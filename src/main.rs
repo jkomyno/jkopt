@@ -1,5 +1,114 @@
 //! The executable entry point; reusable behavior lives in the library.
 
-fn main() {
-    println!("jkopt {}", env!("CARGO_PKG_VERSION"));
+use std::process::ExitCode;
+use std::time::Duration;
+
+use jkopt::{Precision, Settings, Solver, Status};
+
+const USAGE: &str = "\
+Usage: jkopt solve <FILE.mps> [OPTIONS]
+
+Options:
+  --precision <f32|f64>     Working precision of the iteration [default: f64]
+  --tolerance <REL>         Relative optimality tolerance [default: 1e-4]
+  --iteration-limit <N>     Stop after N iterations
+  --time-limit <SECONDS>    Stop after this much wall-clock time
+  --check-every <N>         Iterations between convergence checks [default: 64]
+
+Exit status: 0 if optimal, 1 if a limit was hit first, 2 on bad input.";
+
+fn main() -> ExitCode {
+    match run(std::env::args().skip(1)) {
+        Ok(Status::Optimal) => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::from(1),
+        Err(message) => {
+            eprintln!("jkopt: {message}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
+    match args.next().as_deref() {
+        Some("solve") => {}
+        Some("--help" | "-h") | None => {
+            println!("{USAGE}");
+            return Ok(Status::Optimal);
+        }
+        Some(other) => return Err(format!("unknown command {other:?}\n\n{USAGE}")),
+    }
+    let mut path = None;
+    let mut settings = Settings::default();
+    while let Some(arg) = args.next() {
+        let mut value = || {
+            args.next()
+                .ok_or_else(|| format!("{arg} needs a value\n\n{USAGE}"))
+        };
+        match arg.as_str() {
+            "--precision" => {
+                settings.precision = match value()?.as_str() {
+                    "f32" => Precision::F32,
+                    "f64" => Precision::F64,
+                    other => return Err(format!("unknown precision {other:?}")),
+                }
+            }
+            "--tolerance" => settings.tolerance = parse(&arg, &value()?)?,
+            "--iteration-limit" => settings.iteration_limit = parse(&arg, &value()?)?,
+            "--time-limit" => {
+                let seconds: f64 = parse(&arg, &value()?)?;
+                settings.time_limit = Some(
+                    Duration::try_from_secs_f64(seconds)
+                        .map_err(|error| format!("--time-limit: {error}"))?,
+                );
+            }
+            "--check-every" => settings.check_every = parse(&arg, &value()?)?,
+            flag if flag.starts_with('-') => {
+                return Err(format!("unknown option {flag}\n\n{USAGE}"));
+            }
+            _ if path.is_none() => path = Some(arg),
+            _ => return Err(format!("unexpected argument {arg:?}\n\n{USAGE}")),
+        }
+    }
+    let path = path.ok_or_else(|| format!("missing input file\n\n{USAGE}"))?;
+    let text = std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;
+    let model = jkopt::parse_mps(&text).map_err(|error| format!("{path}: {error}"))?;
+    let problem = &model.problem;
+    println!(
+        "problem     {} ({} rows, {} columns, {} nonzeros)",
+        model.name,
+        problem.num_rows(),
+        problem.num_vars(),
+        problem.constraints().nnz()
+    );
+    if !model.integer_columns.is_empty() {
+        println!(
+            "note        {} integer columns relaxed to continuous",
+            model.integer_columns.len()
+        );
+    }
+
+    let precision = settings.precision;
+    let mut solver = Solver::new(problem, settings).map_err(|error| error.to_string())?;
+    let solution = solver.solve();
+    println!("status      {:?}", solution.status);
+    println!("objective   {:.10e}", solution.objective);
+    println!("dual bound  {:.10e}", solution.dual_objective);
+    println!(
+        "residuals   primal {:.2e}, dual {:.2e}, gap {:.2e}",
+        solution.residuals.primal, solution.residuals.dual, solution.residuals.gap
+    );
+    println!(
+        "iterations  {} ({} restarts, {precision})",
+        solution.iterations, solution.restarts
+    );
+    println!("time        {:.3} s", solution.solve_time.as_secs_f64());
+    Ok(solution.status)
+}
+
+fn parse<T: std::str::FromStr>(flag: &str, text: &str) -> Result<T, String>
+where
+    T::Err: std::fmt::Display,
+{
+    text.parse()
+        .map_err(|error| format!("{flag} {text:?}: {error}"))
 }

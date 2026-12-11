@@ -23,3 +23,8 @@ unimplemented = "warn"
 # The profile that 'dist' will build with
 [profile.dist]
 inherits = "release"
+
+[[bench]]
+name = "netlib"
+path = "benchmarks/harnesses/netlib.rs"
+harness = false
