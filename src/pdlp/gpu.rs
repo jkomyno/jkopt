@@ -1,0 +1,843 @@
+//! The GPU engine: the iteration of the CPU engine, written as CubeCL kernels.
+//!
+//! One source serves every device CubeCL reaches. The kernels follow three
+//! constraints that the CPU engine does not have:
+//!
+//! - **At most seven buffers per kernel.** WebGPU guarantees eight storage
+//!   buffers per shader, and CubeCL spends one on scalars and lengths. The
+//!   per-variable and per-row problem vectors are therefore interleaved into
+//!   one buffer each, and the step that records a candidate is split in two.
+//! - **No reduction in the hot path.** A plain step is two kernels and reads
+//!   nothing back. Only the last step of a batch measures its movement, with
+//!   a tree of chunked sums that ends in three numbers.
+//! - **The working type is the device's.** Reductions accumulate in the
+//!   working precision, not in `f64`, because most GPUs have none. The
+//!   controller only uses them to decide restarts.
+
+use core::marker::PhantomData;
+
+use cubecl::calculate_cube_count_elemwise;
+use cubecl::prelude::*;
+use cubecl::server::Handle;
+use cubecl::std::tensor::TensorHandle;
+
+use super::engine::{Centered, DeviceFailure, Engine, Movement, Steps};
+use super::{Device, SettingsError};
+use crate::scalar::{Precision, Real};
+use crate::sparse::Csr;
+
+/// Elements summed by one invocation of a reduction kernel.
+const CHUNK: usize = 64;
+
+/// A working precision that the kernels can be launched in.
+pub(crate) trait GpuReal: Real + Float + CubeElement + LaunchArg<RuntimeArg = Self> {}
+
+impl GpuReal for f32 {}
+impl GpuReal for f64 {}
+
+/// The product of row `row` of a CSR matrix with `vector`.
+#[cube]
+fn row_dot<F: Float>(ptr: &[u32], idx: &[u32], val: &[F], vector: &[F], row: usize) -> F {
+    let start = ptr[row] as usize;
+    let end = ptr[row + 1] as usize;
+    let mut sum = F::new(0.0_f32);
+    for k in start..end {
+        sum += val[k] * vector[idx[k] as usize];
+    }
+    sum
+}
+
+/// The primal proximal step for one variable. `cols` holds the objective,
+/// lower bound and upper bound of each variable, interleaved.
+#[cube]
+fn primal_proximal<F: Float>(
+    t_ptr: &[u32],
+    t_idx: &[u32],
+    t_val: &[F],
+    y: &[F],
+    cols: &[F],
+    x: F,
+    col: usize,
+    tau: F,
+) -> F {
+    let gradient = cols[col * 3] - row_dot::<F>(t_ptr, t_idx, t_val, y, col);
+    clamp(x - tau * gradient, cols[col * 3 + 1], cols[col * 3 + 2])
+}
+
+/// The dual proximal step for one row, written for the full multiplier
+/// `center + y` as in the CPU engine. `rows` holds the lower bound, upper
+/// bound and dual center of each row, interleaved.
+#[cube]
+fn dual_proximal<F: Float>(
+    a_ptr: &[u32],
+    a_idx: &[u32],
+    a_val: &[F],
+    reflected: &[F],
+    rows: &[F],
+    y: F,
+    row: usize,
+    sigma: F,
+    inv_sigma: F,
+) -> F {
+    let center = rows[row * 3 + 2];
+    let activity = row_dot::<F>(a_ptr, a_idx, a_val, reflected, row);
+    let target = activity - (center + y) * inv_sigma;
+    let projected = clamp(target, rows[row * 3], rows[row * 3 + 1]);
+    let mut proximal = y - sigma * (activity - projected);
+    if projected == target {
+        proximal = F::new(0.0_f32) - center;
+    }
+    proximal
+}
+
+/// A plain primal step: the reflected point for the dual step, and the next
+/// Halpern iterate in place.
+#[cube(launch)]
+fn primal_step<F: Float + LaunchArg>(
+    t_ptr: &[u32],
+    t_idx: &[u32],
+    t_val: &[F],
+    y: &[F],
+    cols: &[F],
+    x: &mut [F],
+    reflected: &mut [F],
+    tau: F,
+    weight: F,
+) {
+    if ABSOLUTE_POS < reflected.len() {
+        let old = x[ABSOLUTE_POS];
+        let proximal = primal_proximal::<F>(t_ptr, t_idx, t_val, y, cols, old, ABSOLUTE_POS, tau);
+        let mirrored = F::new(2.0_f32) * proximal - old;
+        reflected[ABSOLUTE_POS] = mirrored;
+        x[ABSOLUTE_POS] = weight * mirrored;
+    }
+}
+
+/// A plain dual step, in place.
+#[cube(launch)]
+fn dual_step<F: Float + LaunchArg>(
+    a_ptr: &[u32],
+    a_idx: &[u32],
+    a_val: &[F],
+    reflected: &[F],
+    rows: &[F],
+    y: &mut [F],
+    sigma: F,
+    inv_sigma: F,
+    weight: F,
+) {
+    if ABSOLUTE_POS < y.len() {
+        let old = y[ABSOLUTE_POS];
+        let proximal = dual_proximal::<F>(
+            a_ptr,
+            a_idx,
+            a_val,
+            reflected,
+            rows,
+            old,
+            ABSOLUTE_POS,
+            sigma,
+            inv_sigma,
+        );
+        y[ABSOLUTE_POS] = weight * (F::new(2.0_f32) * proximal - old);
+    }
+}
+
+/// The first half of a recorded primal step: the candidate, leaving `x`.
+#[cube(launch)]
+fn primal_candidate<F: Float + LaunchArg>(
+    t_ptr: &[u32],
+    t_idx: &[u32],
+    t_val: &[F],
+    y: &[F],
+    cols: &[F],
+    x: &[F],
+    candidate: &mut [F],
+    tau: F,
+) {
+    if ABSOLUTE_POS < candidate.len() {
+        candidate[ABSOLUTE_POS] = primal_proximal::<F>(
+            t_ptr,
+            t_idx,
+            t_val,
+            y,
+            cols,
+            x[ABSOLUTE_POS],
+            ABSOLUTE_POS,
+            tau,
+        );
+    }
+}
+
+/// The second half of a recorded primal step: the movement of each variable,
+/// the reflected point, and the next Halpern iterate in place.
+#[cube(launch)]
+fn primal_finish<F: Float + LaunchArg>(
+    candidate: &[F],
+    x: &mut [F],
+    reflected: &mut [F],
+    delta: &mut [F],
+    weight: F,
+) {
+    if ABSOLUTE_POS < delta.len() {
+        let old = x[ABSOLUTE_POS];
+        let proximal = candidate[ABSOLUTE_POS];
+        let mirrored = F::new(2.0_f32) * proximal - old;
+        delta[ABSOLUTE_POS] = proximal - old;
+        reflected[ABSOLUTE_POS] = mirrored;
+        x[ABSOLUTE_POS] = weight * mirrored;
+    }
+}
+
+/// The first half of a recorded dual step: the candidate, leaving `y`.
+#[cube(launch)]
+fn dual_candidate<F: Float + LaunchArg>(
+    a_ptr: &[u32],
+    a_idx: &[u32],
+    a_val: &[F],
+    reflected: &[F],
+    rows: &[F],
+    y: &[F],
+    candidate: &mut [F],
+    sigma: F,
+    inv_sigma: F,
+) {
+    if ABSOLUTE_POS < candidate.len() {
+        candidate[ABSOLUTE_POS] = dual_proximal::<F>(
+            a_ptr,
+            a_idx,
+            a_val,
+            reflected,
+            rows,
+            y[ABSOLUTE_POS],
+            ABSOLUTE_POS,
+            sigma,
+            inv_sigma,
+        );
+    }
+}
+
+/// The second half of a recorded dual step. For each row it stores the pair
+/// `(Δy², Δy · (A Δx))` and writes the next Halpern iterate in place.
+#[cube(launch)]
+fn dual_finish<F: Float + LaunchArg>(
+    a_ptr: &[u32],
+    a_idx: &[u32],
+    a_val: &[F],
+    delta_x: &[F],
+    candidate: &[F],
+    y: &mut [F],
+    movement: &mut [F],
+    weight: F,
+) {
+    if ABSOLUTE_POS < y.len() {
+        let old = y[ABSOLUTE_POS];
+        let proximal = candidate[ABSOLUTE_POS];
+        let delta = proximal - old;
+        movement[ABSOLUTE_POS * 2] = delta * delta;
+        movement[ABSOLUTE_POS * 2 + 1] =
+            delta * row_dot::<F>(a_ptr, a_idx, a_val, delta_x, ABSOLUTE_POS);
+        y[ABSOLUTE_POS] = weight * (F::new(2.0_f32) * proximal - old);
+    }
+}
+
+/// Sums of squares over chunks of `input`.
+#[allow(
+    clippy::needless_range_loop,
+    reason = "kernels index buffers; they cannot iterate over them"
+)]
+#[cube(launch)]
+fn sum_squares<F: Float>(input: &[F], output: &mut [F], chunk: u32) {
+    if ABSOLUTE_POS < output.len() {
+        let start = ABSOLUTE_POS * (chunk as usize);
+        let mut end = start + (chunk as usize);
+        if end > input.len() {
+            end = input.len();
+        }
+        let mut sum = F::new(0.0_f32);
+        for k in start..end {
+            sum += input[k] * input[k];
+        }
+        output[ABSOLUTE_POS] = sum;
+    }
+}
+
+/// Sums over chunks of `input`, which interleaves `stride` sequences. The
+/// output interleaves the same way.
+#[cube(launch)]
+fn sum_chunks<F: Float>(input: &[F], output: &mut [F], chunk: u32, stride: u32) {
+    if ABSOLUTE_POS < output.len() {
+        let stride = stride as usize;
+        let component = ABSOLUTE_POS % stride;
+        let items = input.len() / stride;
+        let start = (ABSOLUTE_POS / stride) * (chunk as usize);
+        let mut end = start + (chunk as usize);
+        if end > items {
+            end = items;
+        }
+        let mut sum = F::new(0.0_f32);
+        for k in start..end {
+            sum += input[k * stride + component];
+        }
+        output[ABSOLUTE_POS] = sum;
+    }
+}
+
+/// A device buffer and the number of elements it is declared with.
+struct Buffer {
+    handle: Handle,
+    len: usize,
+}
+
+impl Buffer {
+    /// Copies `data` to the device. An empty slice becomes one unused
+    /// element, since devices reject empty buffers.
+    fn upload<E: CubeElement + Default>(client: &Client, data: &[E]) -> Self {
+        if data.is_empty() {
+            return Self::upload(client, &[E::default()]);
+        }
+        Self {
+            handle: client.create_from_slice(E::as_bytes(data)),
+            len: data.len(),
+        }
+    }
+
+    /// Reserves `len` elements with unspecified contents.
+    fn reserve<E: CubeElement>(client: &Client, len: usize) -> Self {
+        let len = len.max(1);
+        Self {
+            handle: client.empty(len * size_of::<E>()),
+            len,
+        }
+    }
+
+    fn arg<E: CubeElement>(&self) -> BufferArg {
+        TensorHandle::new_contiguous([self.len], self.handle.clone(), E::cube_type())
+            .binding()
+            .into_buffer_arg()
+    }
+}
+
+/// Reads buffers back in one synchronization, as `f64`.
+fn read<T: GpuReal, const N: usize>(
+    client: &Client,
+    buffers: [&Buffer; N],
+) -> Result<[Vec<f64>; N], DeviceFailure> {
+    let handles = buffers.iter().map(|buffer| buffer.handle.clone()).collect();
+    let mut bytes = client.read(handles).map_err(|_| DeviceFailure)?.into_iter();
+    let mut values = [const { Vec::new() }; N];
+    for (values, buffer) in values.iter_mut().zip(buffers) {
+        let bytes = bytes.next().ok_or(DeviceFailure)?;
+        let read = T::from_bytes(&bytes)
+            .get(..buffer.len)
+            .ok_or(DeviceFailure)?;
+        *values = read.iter().map(|&value| Real::to_f64(value)).collect();
+    }
+    Ok(values)
+}
+
+/// How many invocations cover `units` elements, and in what grouping.
+fn grid(client: &Client, units: usize) -> (CubeCount, CubeDim) {
+    let dim = CubeDim::new(client, units);
+    (calculate_cube_count_elemwise(client, units, dim), dim)
+}
+
+/// A CSR matrix on the device.
+struct DeviceCsr {
+    ptr: Buffer,
+    idx: Buffer,
+    val: Buffer,
+}
+
+impl DeviceCsr {
+    fn upload<T: GpuReal>(client: &Client, matrix: &Csr<T>) -> Self {
+        Self {
+            ptr: Buffer::upload(client, matrix.row_ptr()),
+            idx: Buffer::upload(client, matrix.col_idx()),
+            val: Buffer::upload(client, matrix.values()),
+        }
+    }
+}
+
+/// The buffers of a tree of chunked sums over `stride` interleaved sequences
+/// of `items` elements each. The last level holds one sum per sequence.
+struct SumTree {
+    levels: Vec<Buffer>,
+    items: usize,
+    stride: usize,
+}
+
+impl SumTree {
+    fn new<T: GpuReal>(client: &Client, items: usize, stride: usize) -> Self {
+        let mut levels = Vec::new();
+        let mut remaining = items;
+        loop {
+            remaining = remaining.div_ceil(CHUNK);
+            levels.push(Buffer::reserve::<T>(client, remaining * stride));
+            if remaining <= 1 {
+                break;
+            }
+        }
+        Self {
+            levels,
+            items,
+            stride,
+        }
+    }
+
+    /// Reduces `input` to the last level, squaring its elements first when
+    /// `squared` is set.
+    #[allow(clippy::cast_possible_truncation)]
+    fn launch<T: GpuReal>(&self, client: &Client, input: &Buffer, squared: bool) {
+        if self.items == 0 {
+            return;
+        }
+        let mut input = input;
+        for (depth, output) in self.levels.iter().enumerate() {
+            let (count, dim) = grid(client, output.len);
+            if squared && depth == 0 {
+                sum_squares::launch::<T>(
+                    client,
+                    count,
+                    dim,
+                    input.arg::<T>(),
+                    output.arg::<T>(),
+                    CHUNK as u32,
+                );
+            } else {
+                sum_chunks::launch::<T>(
+                    client,
+                    count,
+                    dim,
+                    input.arg::<T>(),
+                    output.arg::<T>(),
+                    CHUNK as u32,
+                    self.stride as u32,
+                );
+            }
+            input = output;
+        }
+    }
+
+    /// The sums, read back from the device. Zero when there is nothing to sum.
+    fn read<T: GpuReal>(&self, client: &Client) -> Result<Vec<f64>, DeviceFailure> {
+        if self.items == 0 {
+            return Ok(vec![0.0; self.stride]);
+        }
+        let [sums] = read::<T, 1>(client, [&self.levels[self.levels.len() - 1]])?;
+        Ok(sums)
+    }
+}
+
+/// Restarted reflected Halpern PDHG on a CubeCL device, in precision `T`.
+pub(crate) struct GpuEngine<T> {
+    client: Client,
+    rows: usize,
+    cols: usize,
+    matrix: DeviceCsr,
+    transpose: DeviceCsr,
+    /// Objective, lower bound and upper bound of each variable, interleaved.
+    col_data: Buffer,
+    /// Lower bound, upper bound and dual center of each row, interleaved.
+    row_data: Buffer,
+    x: Buffer,
+    y: Buffer,
+    reflected: Buffer,
+    candidate_x: Buffer,
+    candidate_y: Buffer,
+    delta_x: Buffer,
+    /// The pair `(Δy², Δy · (A Δx))` of each row, interleaved.
+    row_movement: Buffer,
+    primal_sum: SumTree,
+    dual_sums: SumTree,
+    /// Steps taken since the last recentering.
+    inner: u32,
+    precision: PhantomData<T>,
+}
+
+impl<T: GpuReal> GpuEngine<T> {
+    /// Loads the scaled matrix onto the device behind `client`. The engine
+    /// is unusable until the first recentering supplies the problem vectors.
+    pub(crate) fn new(client: Client, scaled_matrix: &Csr<f64>) -> Self {
+        let (rows, cols) = (scaled_matrix.nrows(), scaled_matrix.ncols());
+        let matrix: Csr<T> = scaled_matrix.cast();
+        let zeros = |len: usize| Buffer::upload(&client, &vec![T::ZERO; len]);
+        Self {
+            transpose: DeviceCsr::upload(&client, &matrix.transpose()),
+            matrix: DeviceCsr::upload(&client, &matrix),
+            col_data: zeros(3 * cols),
+            row_data: zeros(3 * rows),
+            x: zeros(cols),
+            y: zeros(rows),
+            reflected: Buffer::reserve::<T>(&client, cols),
+            candidate_x: Buffer::reserve::<T>(&client, cols),
+            candidate_y: Buffer::reserve::<T>(&client, rows),
+            delta_x: Buffer::reserve::<T>(&client, cols),
+            row_movement: Buffer::reserve::<T>(&client, 2 * rows),
+            primal_sum: SumTree::new::<T>(&client, cols, 1),
+            dual_sums: SumTree::new::<T>(&client, rows, 2),
+            rows,
+            cols,
+            inner: 0,
+            client,
+            precision: PhantomData,
+        }
+    }
+
+    /// The Halpern weight `k / (k + 1)` of the next step.
+    fn next_weight(&mut self) -> T {
+        self.inner += 1;
+        let k = f64::from(self.inner);
+        T::from_f64(k / (k + 1.0))
+    }
+
+    /// One step that keeps nothing but the next iterate.
+    fn step(&mut self, steps: Steps) {
+        let weight = self.next_weight();
+        let client = &self.client;
+        if self.cols > 0 {
+            let (count, dim) = grid(client, self.cols);
+            primal_step::launch::<T>(
+                client,
+                count,
+                dim,
+                self.transpose.ptr.arg::<u32>(),
+                self.transpose.idx.arg::<u32>(),
+                self.transpose.val.arg::<T>(),
+                self.y.arg::<T>(),
+                self.col_data.arg::<T>(),
+                self.x.arg::<T>(),
+                self.reflected.arg::<T>(),
+                T::from_f64(steps.primal),
+                weight,
+            );
+        }
+        if self.rows > 0 {
+            let (count, dim) = grid(client, self.rows);
+            dual_step::launch::<T>(
+                client,
+                count,
+                dim,
+                self.matrix.ptr.arg::<u32>(),
+                self.matrix.idx.arg::<u32>(),
+                self.matrix.val.arg::<T>(),
+                self.reflected.arg::<T>(),
+                self.row_data.arg::<T>(),
+                self.y.arg::<T>(),
+                T::from_f64(steps.dual),
+                T::from_f64(1.0 / steps.dual),
+                weight,
+            );
+        }
+    }
+
+    /// One step that stores its PDHG output as the candidate and measures
+    /// how far it moved.
+    fn record(&mut self, steps: Steps) -> Result<Movement, DeviceFailure> {
+        let weight = self.next_weight();
+        let client = &self.client;
+        if self.cols > 0 {
+            let (count, dim) = grid(client, self.cols);
+            primal_candidate::launch::<T>(
+                client,
+                count.clone(),
+                dim,
+                self.transpose.ptr.arg::<u32>(),
+                self.transpose.idx.arg::<u32>(),
+                self.transpose.val.arg::<T>(),
+                self.y.arg::<T>(),
+                self.col_data.arg::<T>(),
+                self.x.arg::<T>(),
+                self.candidate_x.arg::<T>(),
+                T::from_f64(steps.primal),
+            );
+            primal_finish::launch::<T>(
+                client,
+                count,
+                dim,
+                self.candidate_x.arg::<T>(),
+                self.x.arg::<T>(),
+                self.reflected.arg::<T>(),
+                self.delta_x.arg::<T>(),
+                weight,
+            );
+        }
+        if self.rows > 0 {
+            let (count, dim) = grid(client, self.rows);
+            dual_candidate::launch::<T>(
+                client,
+                count.clone(),
+                dim,
+                self.matrix.ptr.arg::<u32>(),
+                self.matrix.idx.arg::<u32>(),
+                self.matrix.val.arg::<T>(),
+                self.reflected.arg::<T>(),
+                self.row_data.arg::<T>(),
+                self.y.arg::<T>(),
+                self.candidate_y.arg::<T>(),
+                T::from_f64(steps.dual),
+                T::from_f64(1.0 / steps.dual),
+            );
+            dual_finish::launch::<T>(
+                client,
+                count,
+                dim,
+                self.matrix.ptr.arg::<u32>(),
+                self.matrix.idx.arg::<u32>(),
+                self.matrix.val.arg::<T>(),
+                self.delta_x.arg::<T>(),
+                self.candidate_y.arg::<T>(),
+                self.y.arg::<T>(),
+                self.row_movement.arg::<T>(),
+                weight,
+            );
+        }
+        self.primal_sum.launch::<T>(client, &self.delta_x, true);
+        self.dual_sums
+            .launch::<T>(client, &self.row_movement, false);
+        let primal = self.primal_sum.read::<T>(client)?;
+        let dual = self.dual_sums.read::<T>(client)?;
+        Ok(Movement {
+            primal_sq: primal[0],
+            dual_sq: dual[0],
+            cross: dual[1],
+        })
+    }
+}
+
+impl<T: GpuReal> Engine for GpuEngine<T> {
+    fn recenter(&mut self, problem: &Centered<'_>) {
+        let interleave = |first: &[f64], second: &[f64], third: &[f64]| -> Vec<T> {
+            first
+                .iter()
+                .zip(second)
+                .zip(third)
+                .flat_map(|((&a, &b), &c)| [a, b, c])
+                .map(T::from_f64)
+                .collect()
+        };
+        let client = &self.client;
+        self.col_data = Buffer::upload(
+            client,
+            &interleave(problem.objective, problem.var_lower, problem.var_upper),
+        );
+        self.row_data = Buffer::upload(
+            client,
+            &interleave(problem.row_lower, problem.row_upper, problem.dual_center),
+        );
+        self.x = Buffer::upload(client, &vec![T::ZERO; self.cols]);
+        self.y = Buffer::upload(client, &vec![T::ZERO; self.rows]);
+        self.inner = 0;
+    }
+
+    fn advance(&mut self, steps: Steps, iterations: u32) -> Result<Movement, DeviceFailure> {
+        for _ in 1..iterations {
+            self.step(steps);
+        }
+        self.record(steps)
+    }
+
+    fn read_candidate(&self, x: &mut [f64], y: &mut [f64]) -> Result<(), DeviceFailure> {
+        let [candidate_x, candidate_y] =
+            read::<T, 2>(&self.client, [&self.candidate_x, &self.candidate_y])?;
+        x.copy_from_slice(&candidate_x[..self.cols]);
+        y.copy_from_slice(&candidate_y[..self.rows]);
+        Ok(())
+    }
+}
+
+/// Builds the engine for `device`, which is not the CPU.
+///
+/// # Errors
+///
+/// Fails when this build has no support for the device, the machine has no
+/// such device, or the device cannot compute in `precision`.
+pub(crate) fn engine(
+    scaled_matrix: &Csr<f64>,
+    device: Device,
+    precision: Precision,
+) -> Result<Box<dyn Engine>, SettingsError> {
+    let unavailable = SettingsError::DeviceUnavailable { device };
+    let found = match device {
+        #[cfg(feature = "wgpu")]
+        Device::Wgpu => cubecl::Device::wgpu(cubecl::wgpu::WgpuDeviceKind::DefaultDevice),
+        #[cfg(feature = "cuda")]
+        Device::Cuda => cubecl::Device::cuda(0),
+        _ => return Err(unavailable),
+    };
+    let client = found.map_err(|_| unavailable)?.client();
+    fn checked<T: GpuReal>(
+        client: Client,
+        scaled_matrix: &Csr<f64>,
+        device: Device,
+    ) -> Result<Box<dyn Engine>, SettingsError> {
+        if client.properties().supports_type(T::cube_type()) {
+            Ok(Box::new(GpuEngine::<T>::new(client, scaled_matrix)))
+        } else {
+            Err(SettingsError::PrecisionUnsupported {
+                device,
+                precision: T::PRECISION,
+            })
+        }
+    }
+    match precision {
+        Precision::F32 => checked::<f32>(client, scaled_matrix, device),
+        Precision::F64 => checked::<f64>(client, scaled_matrix, device),
+    }
+}
+
+#[cfg(all(test, feature = "wgpu"))]
+mod tests {
+    use super::*;
+    use crate::pdlp::engine::CpuEngine;
+
+    /// A small linear congruential generator, so the test data is fixed.
+    struct Random(u64);
+
+    impl Random {
+        fn unit(&mut self) -> f64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            #[allow(clippy::cast_precision_loss)]
+            let unit = (self.0 >> 11) as f64 / (1_u64 << 53) as f64;
+            unit
+        }
+
+        fn symmetric(&mut self) -> f64 {
+            2.0 * self.unit() - 1.0
+        }
+
+        fn below(&mut self, bound: usize) -> usize {
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                clippy::cast_precision_loss
+            )]
+            let index = (self.unit() * bound as f64) as usize;
+            index.min(bound - 1)
+        }
+
+        /// Bounds around `center`: two-sided, one-sided, free or fixed.
+        fn bounds(&mut self, center: f64) -> (f64, f64) {
+            let (below, above) = (center - self.unit(), center + self.unit());
+            match self.below(5) {
+                0 => (f64::NEG_INFINITY, above),
+                1 => (below, f64::INFINITY),
+                2 => (f64::NEG_INFINITY, f64::INFINITY),
+                3 => (center, center),
+                _ => (below, above),
+            }
+        }
+    }
+
+    /// Problem vectors relative to some center, owned.
+    struct Vectors {
+        objective: Vec<f64>,
+        rows: (Vec<f64>, Vec<f64>),
+        vars: (Vec<f64>, Vec<f64>),
+        dual_center: Vec<f64>,
+    }
+
+    impl Vectors {
+        fn random(random: &mut Random, rows: usize, cols: usize) -> Self {
+            Self {
+                objective: (0..cols).map(|_| random.symmetric()).collect(),
+                rows: (0..rows)
+                    .map(|_| {
+                        let center = 0.3 * random.symmetric();
+                        random.bounds(center)
+                    })
+                    .unzip(),
+                vars: (0..cols).map(|_| random.bounds(0.0)).unzip(),
+                dual_center: (0..rows)
+                    .map(|row| {
+                        if row % 3 == 0 {
+                            0.0
+                        } else {
+                            random.symmetric()
+                        }
+                    })
+                    .collect(),
+            }
+        }
+
+        fn centered(&self) -> Centered<'_> {
+            Centered {
+                objective: &self.objective,
+                row_lower: &self.rows.0,
+                row_upper: &self.rows.1,
+                var_lower: &self.vars.0,
+                var_upper: &self.vars.1,
+                dual_center: &self.dual_center,
+            }
+        }
+    }
+
+    fn close(found: f64, expected: f64, tolerance: f64, what: &str) {
+        assert!(
+            (found - expected).abs() <= tolerance * (1.0 + expected.abs()),
+            "{what}: device {found}, host {expected}"
+        );
+    }
+
+    /// Advances both engines by `iterations` and compares what they report.
+    fn advance_both(gpu: &mut GpuEngine<f32>, cpu: &mut CpuEngine<f32>, iterations: u32) {
+        let steps = Steps {
+            primal: 0.11,
+            dual: 0.07,
+        };
+        let on_device = gpu.advance(steps, iterations).expect("the device answers");
+        let on_host = cpu.advance(steps, iterations).expect("the host answers");
+        close(
+            on_device.primal_sq,
+            on_host.primal_sq,
+            1e-4,
+            "primal movement",
+        );
+        close(on_device.dual_sq, on_host.dual_sq, 1e-4, "dual movement");
+        close(on_device.cross, on_host.cross, 1e-4, "cross movement");
+
+        let (cols, rows) = (gpu.cols, gpu.rows);
+        let (mut x, mut y) = (vec![0.0; cols], vec![0.0; rows]);
+        let (mut host_x, mut host_y) = (vec![0.0; cols], vec![0.0; rows]);
+        gpu.read_candidate(&mut x, &mut y)
+            .expect("the device answers");
+        cpu.read_candidate(&mut host_x, &mut host_y)
+            .expect("the host answers");
+        for (index, (found, expected)) in x.iter().zip(&host_x).enumerate() {
+            close(*found, *expected, 1e-5, &format!("x[{index}]"));
+        }
+        for (index, (found, expected)) in y.iter().zip(&host_y).enumerate() {
+            close(*found, *expected, 1e-5, &format!("y[{index}]"));
+        }
+    }
+
+    #[test]
+    fn steps_match_the_cpu_engine_in_single_precision() {
+        let client = cubecl::Device::wgpu(cubecl::wgpu::WgpuDeviceKind::DefaultDevice)
+            .expect("a wgpu device")
+            .client();
+        // The larger shape needs three levels of sums and several workgroups.
+        for (rows, cols) in [(37, 53), (4_500, 5_000)] {
+            let mut random = Random(0x9E37_79B9_7F4A_7C15 ^ rows as u64);
+            let entries: Vec<_> = (0..rows)
+                .flat_map(|row| (0..4).map(move |_| row))
+                .map(|row| (row, random.below(cols), random.symmetric()))
+                .collect();
+            let matrix = Csr::from_triplets(rows, cols, entries).expect("valid entries");
+            let mut gpu = GpuEngine::<f32>::new(client.clone(), &matrix);
+            let mut cpu = CpuEngine::<f32>::new(&matrix);
+
+            for _ in 0..2 {
+                let vectors = Vectors::random(&mut random, rows, cols);
+                gpu.recenter(&vectors.centered());
+                cpu.recenter(&vectors.centered());
+                for iterations in [1, 1, 6] {
+                    advance_both(&mut gpu, &mut cpu, iterations);
+                }
+            }
+        }
+    }
+}

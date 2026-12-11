@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use jkopt::{Bounds, Csr, Precision, Problem, Settings, Solver, Status};
+use jkopt::{Bounds, Csr, Device, Precision, Problem, Settings, SettingsError, Solver, Status};
 
 /// A small deterministic generator, so the tests need no dependency.
 struct Random(u64);
@@ -268,8 +268,75 @@ fn invalid_settings_are_rejected() {
             ..Settings::default()
         };
         assert_eq!(
-            Solver::new(&problem, settings).unwrap_err().setting,
-            setting
+            Solver::new(&problem, settings).unwrap_err(),
+            SettingsError::NotPositive { setting }
         );
+    }
+}
+
+#[test]
+fn a_device_this_build_lacks_is_rejected() {
+    let (problem, _) = planted(1, 5, 8);
+    let lacking = [
+        #[cfg(not(feature = "wgpu"))]
+        Device::Wgpu,
+        #[cfg(not(feature = "cuda"))]
+        Device::Cuda,
+    ];
+    for device in lacking {
+        let settings = Settings {
+            device,
+            ..Settings::default()
+        };
+        assert_eq!(
+            Solver::new(&problem, settings).unwrap_err(),
+            SettingsError::DeviceUnavailable { device }
+        );
+    }
+}
+
+/// These need a GPU, so they only run with `cargo test --features wgpu`.
+#[cfg(feature = "wgpu")]
+mod wgpu {
+    use super::*;
+
+    fn on_gpu(tolerance: f64) -> Settings {
+        Settings {
+            device: Device::Wgpu,
+            ..settings(Precision::F32, tolerance)
+        }
+    }
+
+    #[test]
+    fn planted_optimum_is_recovered_on_the_gpu() {
+        for seed in 1..=3 {
+            let (problem, optimum) = planted(seed, 40, 60);
+            let solution = Solver::new(&problem, on_gpu(1e-6)).unwrap().solve();
+            assert_eq!(solution.status, Status::Optimal, "seed {seed}");
+            let error = (solution.objective - optimum).abs() / (1.0 + optimum.abs());
+            assert!(error <= 1e-5, "seed {seed}: objective error {error}");
+        }
+    }
+
+    /// The correction design must survive the device's arithmetic, which is
+    /// free to reassociate and contract in ways the host is not.
+    #[test]
+    fn single_precision_on_the_gpu_reaches_double_precision_residuals() {
+        let (problem, _) = planted(7, 30, 45);
+        let solution = Solver::new(&problem, on_gpu(1e-10)).unwrap().solve();
+        assert_eq!(solution.status, Status::Optimal);
+        let residuals = solution.residuals;
+        assert!(residuals.primal.max(residuals.dual).max(residuals.gap) <= 1e-10);
+    }
+
+    #[test]
+    fn a_warm_start_on_the_gpu_takes_no_iterations_at_an_optimum() {
+        let (problem, _) = planted(3, 20, 30);
+        let mut solver = Solver::new(&problem, on_gpu(1e-6)).unwrap();
+        let first = solver.solve();
+        let again = solver.solve();
+        assert_eq!(first.status, Status::Optimal);
+        assert_eq!(again.iterations, 0);
+        assert_eq!(again.x, first.x);
     }
 }

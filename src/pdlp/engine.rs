@@ -54,6 +54,10 @@ pub(crate) struct Movement {
     pub(crate) cross: f64,
 }
 
+/// The device an engine runs on stopped answering, or rejected a kernel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DeviceFailure;
+
 /// Restarted reflected Halpern PDHG on one device.
 ///
 /// The engine keeps a current correction `z`, anchored at the origin, and
@@ -65,10 +69,10 @@ pub(crate) trait Engine {
 
     /// Runs `iterations >= 1` steps and reports the movement of the last one,
     /// whose PDHG output becomes the candidate.
-    fn advance(&mut self, steps: Steps, iterations: u32) -> Movement;
+    fn advance(&mut self, steps: Steps, iterations: u32) -> Result<Movement, DeviceFailure>;
 
     /// Copies the candidate correction out, in scaled coordinates.
-    fn read_candidate(&self, x: &mut [f64], y: &mut [f64]);
+    fn read_candidate(&self, x: &mut [f64], y: &mut [f64]) -> Result<(), DeviceFailure>;
 }
 
 /// The reference engine: single-threaded, safe Rust, no dependencies.
@@ -206,19 +210,20 @@ impl<T: Real> Engine for CpuEngine<T> {
         self.inner = 0;
     }
 
-    fn advance(&mut self, steps: Steps, iterations: u32) -> Movement {
+    fn advance(&mut self, steps: Steps, iterations: u32) -> Result<Movement, DeviceFailure> {
         for _ in 1..iterations {
             self.step(steps, false);
         }
-        self.step(steps, true)
+        Ok(self.step(steps, true))
     }
 
-    fn read_candidate(&self, x: &mut [f64], y: &mut [f64]) {
+    fn read_candidate(&self, x: &mut [f64], y: &mut [f64]) -> Result<(), DeviceFailure> {
         for (out, value) in x.iter_mut().zip(&self.candidate_x) {
             *out = value.to_f64();
         }
         for (out, value) in y.iter_mut().zip(&self.candidate_y) {
             *out = value.to_f64();
         }
+        Ok(())
     }
 }

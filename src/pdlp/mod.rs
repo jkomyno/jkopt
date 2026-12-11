@@ -14,6 +14,8 @@
 //! the cost of the two matrix products the convergence check computes anyway.
 
 mod engine;
+#[cfg(any(feature = "wgpu", feature = "cuda"))]
+mod gpu;
 mod kkt;
 mod scaling;
 
@@ -43,6 +45,43 @@ const PID_PROPORTIONAL: f64 = 0.99;
 const PID_INTEGRAL: f64 = 0.01;
 const PID_SMOOTHING: f64 = 0.3;
 
+/// Where the iteration runs.
+///
+/// Every variant exists in every build, so a program can offer the choice
+/// without conditional compilation. Asking for a device this build or this
+/// machine does not have fails in [`Solver::new`].
+///
+/// # Examples
+///
+/// ```
+/// use jkopt::{Device, Settings};
+///
+/// assert_eq!(Settings::default().device, Device::Cpu);
+/// assert_eq!(Device::Wgpu.to_string(), "wgpu");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum Device {
+    /// One CPU thread. Always available.
+    #[default]
+    Cpu,
+    /// The default GPU, through Metal, Vulkan, DirectX 12 or WebGPU. Needs
+    /// the `wgpu` feature. Most such devices only compute in `f32`.
+    Wgpu,
+    /// The first NVIDIA GPU, through CUDA. Needs the `cuda` feature.
+    Cuda,
+}
+
+impl fmt::Display for Device {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Cpu => "cpu",
+            Self::Wgpu => "wgpu",
+            Self::Cuda => "cuda",
+        })
+    }
+}
+
 /// How a solve is run.
 ///
 /// # Examples
@@ -59,6 +98,9 @@ const PID_SMOOTHING: f64 = 0.3;
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
+    /// Device the iteration runs on. Residuals are always measured on the
+    /// host.
+    pub device: Device,
     /// Precision of the iteration. Residuals are always measured in `f64`.
     pub precision: Precision,
     /// Relative tolerance on the primal residual, dual residual and
@@ -76,6 +118,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            device: Device::default(),
             precision: Precision::default(),
             tolerance: 1e-4,
             iteration_limit: u64::MAX,
@@ -87,14 +130,40 @@ impl Default for Settings {
 
 /// A setting whose value the solver cannot run with.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SettingsError {
-    /// Name of the offending [`Settings`] field.
-    pub setting: &'static str,
+#[non_exhaustive]
+pub enum SettingsError {
+    /// A setting that must be positive is zero, negative or NaN.
+    NotPositive {
+        /// Name of the offending [`Settings`] field.
+        setting: &'static str,
+    },
+    /// The device cannot be used: this build was compiled without its
+    /// feature, or the machine has no such device.
+    DeviceUnavailable {
+        /// The device that was asked for.
+        device: Device,
+    },
+    /// The device exists but cannot compute in the requested precision.
+    PrecisionUnsupported {
+        /// The device that was asked for.
+        device: Device,
+        /// The precision it cannot compute in.
+        precision: Precision,
+    },
 }
 
 impl fmt::Display for SettingsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "setting `{}` must be positive", self.setting)
+        match self {
+            Self::NotPositive { setting } => write!(f, "setting `{setting}` must be positive"),
+            Self::DeviceUnavailable { device } => write!(
+                f,
+                "device `{device}` is not available: it needs the `{device}` feature and a matching device"
+            ),
+            Self::PrecisionUnsupported { device, precision } => {
+                write!(f, "device `{device}` cannot compute in {precision}")
+            }
+        }
     }
 }
 
@@ -112,6 +181,9 @@ pub enum Status {
     TimeLimit,
     /// The iteration produced a non-finite value. The solver state was reset.
     NumericalError,
+    /// The device stopped answering or rejected a kernel. The solver state
+    /// was reset.
+    DeviceError,
 }
 
 /// Relative optimality measures, computed in `f64` on the original problem.
@@ -259,18 +331,19 @@ impl Solver {
     ///
     /// # Errors
     ///
-    /// Returns a [`SettingsError`] when `tolerance` is not a positive number
-    /// or `check_every` is zero.
+    /// Returns a [`SettingsError`] when `tolerance` is not a positive number,
+    /// `check_every` is zero, the device is not available, or the device
+    /// cannot compute in the requested precision.
     pub fn new(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
         // The negated comparison also rejects NaN.
         let positive = settings.tolerance > 0.0;
         if !positive {
-            return Err(SettingsError {
+            return Err(SettingsError::NotPositive {
                 setting: "tolerance",
             });
         }
         if settings.check_every == 0 {
-            return Err(SettingsError {
+            return Err(SettingsError::NotPositive {
                 setting: "check_every",
             });
         }
@@ -281,9 +354,13 @@ impl Solver {
         );
         let norm = scaling::max_singular_value(&matrix);
         let step = if norm > 0.0 { STEP_SAFETY / norm } else { 1.0 };
-        let engine: Box<dyn Engine> = match settings.precision {
-            Precision::F32 => Box::new(CpuEngine::<f32>::new(&matrix)),
-            Precision::F64 => Box::new(CpuEngine::<f64>::new(&matrix)),
+        let engine: Box<dyn Engine> = match (settings.device, settings.precision) {
+            (Device::Cpu, Precision::F32) => Box::new(CpuEngine::<f32>::new(&matrix)),
+            (Device::Cpu, Precision::F64) => Box::new(CpuEngine::<f64>::new(&matrix)),
+            #[cfg(any(feature = "wgpu", feature = "cuda"))]
+            (device, precision) => gpu::engine(&matrix, device, precision)?,
+            #[cfg(not(any(feature = "wgpu", feature = "cuda")))]
+            (device, _) => return Err(SettingsError::DeviceUnavailable { device }),
         };
         Ok(Self {
             center_x: vec![0.0; problem.num_vars()],
@@ -431,7 +508,9 @@ impl Solver {
                 dual: self.step * self.weight.value,
             };
             #[allow(clippy::cast_possible_truncation)]
-            let movement = self.engine.advance(steps, batch as u32);
+            let Ok(movement) = self.engine.advance(steps, batch as u32) else {
+                break Status::DeviceError;
+            };
             iterations += batch;
             epoch_iterations += batch;
             let error = self.fixed_point_error(movement);
@@ -444,8 +523,13 @@ impl Solver {
                 if iterations >= self.settings.iteration_limit {
                     // The limit ends the solve on this step, so it is the
                     // point to report.
-                    self.engine
-                        .read_candidate(&mut correction_x, &mut correction_y);
+                    if self
+                        .engine
+                        .read_candidate(&mut correction_x, &mut correction_y)
+                        .is_err()
+                    {
+                        break Status::DeviceError;
+                    }
                     kkt = self.evaluate_candidate(
                         &correction_x,
                         &correction_y,
@@ -457,8 +541,13 @@ impl Solver {
                 continue;
             };
 
-            self.engine
-                .read_candidate(&mut correction_x, &mut correction_y);
+            if self
+                .engine
+                .read_candidate(&mut correction_x, &mut correction_y)
+                .is_err()
+            {
+                break Status::DeviceError;
+            }
             kkt = self.evaluate_candidate(
                 &correction_x,
                 &correction_y,
@@ -485,7 +574,7 @@ impl Solver {
             }
         };
 
-        if status == Status::NumericalError {
+        if matches!(status, Status::NumericalError | Status::DeviceError) {
             self.center_x.fill(0.0);
             self.center_y.fill(0.0);
             self.weight = PrimalWeight::INITIAL;

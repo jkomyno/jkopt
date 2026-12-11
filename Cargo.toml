@@ -11,6 +11,16 @@ publish = false
 [package.metadata.dist]
 dist = true
 
+[features]
+# Iterate on a GPU through wgpu: Metal, Vulkan, DirectX 12 or WebGPU.
+wgpu = ["dep:cubecl", "cubecl/wgpu"]
+# Iterate on an NVIDIA GPU through CUDA.
+cuda = ["dep:cubecl", "cubecl/cuda"]
+
+[dependencies]
+# Pinned exactly: the kernel interface changes between releases.
+cubecl = { version = "=0.11.4", optional = true }
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
