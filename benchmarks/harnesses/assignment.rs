@@ -46,6 +46,14 @@ fn assignment(size: usize, seed: u64) -> Problem {
     .expect("consistent dimensions")
 }
 
+/// How a participant is named in the output: the CPU with its threads.
+fn label(device: Device, threads: usize) -> String {
+    match device {
+        Device::Cpu => format!("cpu:{threads}"),
+        other => other.to_string(),
+    }
+}
+
 fn median(values: &mut [f64]) -> f64 {
     values.sort_by(f64::total_cmp);
     values[values.len() / 2]
@@ -115,16 +123,21 @@ fn main() -> Result<(), String> {
             #[allow(clippy::cast_precision_loss)]
             let per_iteration = 1e3 * elapsed / solution.iterations.max(1) as f64;
             println!(
-                "{round}\t{device}:{threads}\t{:?}\t{}\t{}\t{elapsed:.4}\t{per_iteration:.4}\t{:.8e}",
-                solution.status, solution.iterations, solution.restarts, solution.objective,
+                "{round}\t{}\t{:?}\t{}\t{}\t{elapsed:.4}\t{per_iteration:.4}\t{:.8e}",
+                label(device, threads),
+                solution.status,
+                solution.iterations,
+                solution.restarts,
+                solution.objective,
             );
             seconds.push(elapsed);
         }
     }
     let medians: Vec<f64> = seconds.iter_mut().map(|s| median(s)).collect();
-    for ((device, threads), median) in devices.iter().zip(&medians) {
+    for (&(device, threads), median) in devices.iter().zip(&medians) {
         eprintln!(
-            "{device}:{threads}: median {median:.3} s, {:.2} times the first device",
+            "{}: median {median:.3} s, {:.2} times the first device",
+            label(device, threads),
             median / medians[0]
         );
     }
