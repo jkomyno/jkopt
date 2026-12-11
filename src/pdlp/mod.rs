@@ -1,4 +1,4 @@
-//! Restarted Halpern PDHG for linear programs.
+//! Restarted Halpern PDHG for linear and conic programs.
 //!
 //! The method is the one implemented by cuPDLPx: PDHG with reflection and
 //! Halpern anchoring, restarts driven by the fixed-point error, and a primal
@@ -13,6 +13,9 @@
 //! by it. A restart therefore doubles as a step of iterative refinement, at
 //! the cost of the two matrix products the convergence check computes anyway.
 
+mod conic;
+#[cfg(feature = "direct")]
+mod direct;
 mod engine;
 #[cfg(any(feature = "wgpu", feature = "cuda"))]
 mod gpu;
@@ -24,6 +27,7 @@ use core::time::Duration;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
 
+use conic::ConicEngine;
 use engine::{Centered, CpuEngine, Engine, Movement, Steps, block_on};
 use kkt::{Kkt, Products};
 use scaling::Scaling;
@@ -35,6 +39,8 @@ use crate::scalar::Precision;
 
 /// Fraction of the inverse spectral norm used as the step size.
 const STEP_SAFETY: f64 = 0.998;
+/// Leaves room for the smooth gradient in the Condat–Vũ step condition.
+const QUADRATIC_STEP_SAFETY: f64 = 0.8;
 /// Restart when the fixed-point error fell to this fraction of its value at the anchor.
 const SUFFICIENT_DECAY: f64 = 0.2;
 /// Restart at this weaker decay if the error has started to grow again.
@@ -161,6 +167,14 @@ pub enum SettingsError {
         /// The precision it cannot compute in.
         precision: Precision,
     },
+    /// Quadratic and conic PDHG currently need a single CPU thread.
+    ConicDeviceUnsupported,
+    /// The direct solver was requested without the `direct` feature.
+    DirectUnavailable,
+    /// The direct solver needs a CPU in `f64`, one thread, and no cone blocks.
+    UnsupportedDirectProblem,
+    /// The direct solver could not factor its system.
+    DirectFactorization,
 }
 
 impl fmt::Display for SettingsError {
@@ -177,6 +191,14 @@ impl fmt::Display for SettingsError {
             Self::PrecisionUnsupported { device, precision } => {
                 write!(f, "device `{device}` cannot compute in {precision}")
             }
+            Self::ConicDeviceUnsupported => {
+                f.write_str("quadratic and conic PDHG currently need a single CPU thread")
+            }
+            Self::DirectUnavailable => f.write_str("the direct solver needs the `direct` feature"),
+            Self::UnsupportedDirectProblem => {
+                f.write_str("the direct solver needs one CPU thread, f64, and no cone blocks")
+            }
+            Self::DirectFactorization => f.write_str("could not factor the direct solver system"),
         }
     }
 }
@@ -205,7 +227,8 @@ pub enum Status {
 pub struct Residuals {
     /// Constraint and bound violation, relative to `1 + ‖bounds‖`.
     pub primal: f64,
-    /// Dual infeasibility, relative to `1 + ‖c‖`.
+    /// Dual infeasibility relative to `1 + ‖c‖` for linear objectives, or
+    /// `1 + max(‖c‖, ‖Qx‖, ‖Aᵀy‖)` for quadratic objectives.
     pub dual: f64,
     /// Gap between primal and dual objective, relative to
     /// `1 + |primal| + |dual|`.
@@ -222,12 +245,15 @@ pub struct Solution {
     pub status: Status,
     /// Primal values, one per variable.
     pub x: Vec<f64>,
-    /// Row multipliers. Reduced costs are `c − Aᵀy`: for a minimization
-    /// problem a positive multiplier marks a row at its lower bound.
+    /// Row multipliers. Reduced costs are `c + Qx − Aᵀy`. For minimization a
+    /// positive scalar multiplier marks a lower bound and a cone multiplier
+    /// belongs to the dual cone.
     pub y: Vec<f64>,
     /// Objective value at `x`.
     pub objective: f64,
-    /// The bound on the optimal objective certified by `y`.
+    /// Dual objective estimate at the returned point. A certified bound
+    /// requires dual feasibility and, for a quadratic objective, exact
+    /// stationarity at `x`.
     pub dual_objective: f64,
     /// How close the point is to optimal.
     pub residuals: Residuals,
@@ -317,15 +343,44 @@ impl PrimalWeight {
 pub struct Solver {
     problem: Problem,
     settings: Settings,
+    backend: Backend,
+    center: Point,
+}
+
+enum Backend {
+    Pdhg(Pdhg),
+    #[cfg(feature = "direct")]
+    Direct(Box<direct::Direct>),
+}
+
+/// A point in original units with multipliers in minimization form.
+struct Point {
+    x: Vec<f64>,
+    y: Vec<f64>,
+}
+
+impl Point {
+    fn zero(problem: &Problem) -> Self {
+        Self {
+            x: vec![0.0; problem.num_vars()],
+            y: vec![0.0; problem.num_rows()],
+        }
+    }
+
+    fn clear(&mut self) {
+        self.x.fill(0.0);
+        self.y.fill(0.0);
+    }
+}
+
+struct Pdhg {
     scaling: Scaling,
     engine: Box<dyn Engine>,
     /// The step size `η`; the primal and dual steps are `η/ω` and `ηω`.
     step: f64,
+    quadratic_norm: f64,
+    cone_offsets: Vec<f64>,
     weight: PrimalWeight,
-    /// The point the engine's corrections are relative to, in original units
-    /// and with multipliers in minimization form.
-    center_x: Vec<f64>,
-    center_y: Vec<f64>,
     /// Whether an earlier solve has already restarted away from its start.
     restarted: bool,
 }
@@ -348,6 +403,7 @@ impl Solver {
     /// Returns a [`SettingsError`] when `tolerance` is not a positive number,
     /// `check_every` or `threads` is zero, the device or the threads are not
     /// available, or the device cannot compute in the requested precision.
+    /// Quadratic and conic models currently require one CPU thread.
     ///
     /// # Panics
     ///
@@ -369,53 +425,135 @@ impl Solver {
     ///
     /// See [`solve_async`](Self::solve_async).
     pub async fn new_async(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
-        // The negated comparison also rejects NaN.
-        let positive = settings.tolerance > 0.0;
-        if !positive {
-            return Err(SettingsError::NotPositive {
-                setting: "tolerance",
-            });
-        }
-        if settings.check_every == 0 {
-            return Err(SettingsError::NotPositive {
-                setting: "check_every",
-            });
-        }
-        if settings.threads == 0 {
-            return Err(SettingsError::NotPositive { setting: "threads" });
+        validate_settings(&settings)?;
+        let general = problem.quadratic().is_some() || !problem.cones().is_empty();
+        if general && (settings.device != Device::Cpu || settings.threads != 1) {
+            return Err(SettingsError::ConicDeviceUnsupported);
         }
         let (scaling, matrix) = Scaling::new(
             problem.constraints(),
             problem.row_bounds(),
             problem.objective(),
+            problem.cones(),
         );
-        let norm = scaling::max_singular_value(&matrix);
-        let step = if norm > 0.0 { STEP_SAFETY / norm } else { 1.0 };
-        let engine: Box<dyn Engine> = match (settings.device, settings.precision) {
-            (Device::Cpu, Precision::F32) => {
+        let quadratic = problem
+            .quadratic()
+            .map(|q| scaling.quadratic(q, problem.sense().sign()));
+        let norm = if quadratic.is_some() {
+            scaling::spectral_bound(&matrix)
+        } else {
+            scaling::max_singular_value(&matrix)
+        };
+        let quadratic_norm = quadratic.as_ref().map_or(0.0, |q| {
+            // The maximum absolute row sum bounds the norm of a symmetric Q.
+            (0..q.nrows())
+                .map(|row| q.row(row).1.iter().map(|value| value.abs()).sum::<f64>())
+                .fold(0.0, f64::max)
+        });
+        let safety = if quadratic.is_some() {
+            QUADRATIC_STEP_SAFETY
+        } else {
+            STEP_SAFETY
+        };
+        let step = if norm > 0.0 { safety / norm } else { 1.0 };
+        let engine: Box<dyn Engine> = match (general, settings.device, settings.precision) {
+            (true, _, Precision::F32) => Box::new(ConicEngine::<f32>::new(
+                &matrix,
+                quadratic.as_ref(),
+                problem.cones(),
+            )),
+            (true, _, Precision::F64) => Box::new(ConicEngine::<f64>::new(
+                &matrix,
+                quadratic.as_ref(),
+                problem.cones(),
+            )),
+            (false, Device::Cpu, Precision::F32) => {
                 Box::new(CpuEngine::<f32>::new(&matrix, settings.threads)?)
             }
-            (Device::Cpu, Precision::F64) => {
+            (false, Device::Cpu, Precision::F64) => {
                 Box::new(CpuEngine::<f64>::new(&matrix, settings.threads)?)
             }
             #[cfg(any(feature = "wgpu", feature = "cuda"))]
-            (device, precision) => gpu::engine(&matrix, device, precision).await?,
+            (false, device, precision) => gpu::engine(&matrix, device, precision).await?,
             #[cfg(not(any(feature = "wgpu", feature = "cuda")))]
-            (device, _) => return Err(SettingsError::DeviceUnavailable { device }),
+            (false, device, _) => return Err(SettingsError::DeviceUnavailable { device }),
         };
+        let mut cone_offsets = Vec::new();
+        if !problem.cones().is_empty() {
+            cone_offsets.resize(problem.num_rows(), 0.0);
+            for block in problem.cones() {
+                cone_offsets[block.rows()].copy_from_slice(block.offset());
+            }
+        }
         Ok(Self {
-            center_x: vec![0.0; problem.num_vars()],
-            center_y: vec![0.0; problem.num_rows()],
+            center: Point::zero(problem),
             problem: problem.clone(),
             settings,
-            scaling,
-            engine,
-            step,
-            weight: PrimalWeight::INITIAL,
-            restarted: false,
+            backend: Backend::Pdhg(Pdhg {
+                scaling,
+                engine,
+                step,
+                quadratic_norm,
+                cone_offsets,
+                weight: PrimalWeight::INITIAL,
+                restarted: false,
+            }),
         })
     }
 
+    /// Prepares a cached sparse direct solver for a bounded LP or convex QP.
+    ///
+    /// The same factorization is reused across linear objective and bound
+    /// updates. The session has the same solve and warm-start methods as
+    /// [`Solver::new`].
+    ///
+    /// # Examples
+    /// ```
+    /// # #[cfg(feature = "direct")]
+    /// # {
+    /// use jkopt::{Bounds, Csr, Problem, Settings, Solver, Status};
+    /// let a = Csr::from_triplets(0, 1, [])?;
+    /// let q = Csr::from_triplets(1, 1, [(0, 0, 2.0)])?;
+    /// let bounds = Bounds::new(vec![0.0], vec![2.0])?;
+    /// let problem = Problem::minimize(vec![-2.0], a, Bounds::free(0), bounds)?
+    ///     .with_quadratic(q)?;
+    /// let mut solver = Solver::new_direct(&problem, Settings::default())?;
+    /// assert_eq!(solver.solve().status, Status::Optimal);
+    /// solver.set_objective(vec![-3.0])?;
+    /// assert!((solver.solve().x[0] - 1.5).abs() < 1e-3);
+    /// # }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Requires the `direct` feature, one CPU thread, `f64`, and a model with
+    /// box constraints only. Also fails on invalid settings or if the sparse
+    /// factorization fails.
+    pub fn new_direct(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
+        validate_settings(&settings)?;
+        #[cfg(feature = "direct")]
+        {
+            if settings.device != Device::Cpu
+                || settings.precision != Precision::F64
+                || settings.threads != 1
+                || !problem.cones().is_empty()
+            {
+                return Err(SettingsError::UnsupportedDirectProblem);
+            }
+            let direct = direct::Direct::new(problem)?;
+            Ok(Self {
+                problem: problem.clone(),
+                settings,
+                center: Point::zero(problem),
+                backend: Backend::Direct(Box::new(direct)),
+            })
+        }
+        #[cfg(not(feature = "direct"))]
+        {
+            let _ = problem;
+            Err(SettingsError::DirectUnavailable)
+        }
+    }
     /// The problem as currently held by the session.
     #[must_use]
     pub fn problem(&self) -> &Problem {
@@ -479,8 +617,8 @@ impl Solver {
             }
         }
         let sign = self.problem.sense().sign();
-        self.center_x.copy_from_slice(x);
-        for (center, y) in self.center_y.iter_mut().zip(y) {
+        self.center.x.copy_from_slice(x);
+        for (center, y) in self.center.y.iter_mut().zip(y) {
             *center = sign * y;
         }
         Ok(())
@@ -534,11 +672,68 @@ impl Solver {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub async fn solve_async(&mut self) -> Solution {
+        match &mut self.backend {
+            Backend::Pdhg(pdhg) => {
+                pdhg.solve(&self.problem, &self.settings, &mut self.center)
+                    .await
+            }
+            #[cfg(feature = "direct")]
+            Backend::Direct(direct) => {
+                let solution = direct.solve(
+                    &self.problem,
+                    &self.settings,
+                    &self.center.x,
+                    &self.center.y,
+                );
+                if matches!(
+                    solution.status,
+                    Status::NumericalError | Status::DeviceError
+                ) {
+                    self.center.clear();
+                } else {
+                    self.center.x.copy_from_slice(&solution.x);
+                    let sign = self.problem.sense().sign();
+                    for (center, y) in self.center.y.iter_mut().zip(&solution.y) {
+                        *center = sign * y;
+                    }
+                }
+                solution
+            }
+        }
+    }
+}
+
+fn validate_settings(settings: &Settings) -> Result<(), SettingsError> {
+    // The negated comparison also rejects NaN.
+    let positive = settings.tolerance > 0.0;
+    if !positive {
+        return Err(SettingsError::NotPositive {
+            setting: "tolerance",
+        });
+    }
+    if settings.check_every == 0 {
+        return Err(SettingsError::NotPositive {
+            setting: "check_every",
+        });
+    }
+    if settings.threads == 0 {
+        return Err(SettingsError::NotPositive { setting: "threads" });
+    }
+    Ok(())
+}
+
+impl Pdhg {
+    async fn solve(
+        &mut self,
+        problem: &Problem,
+        settings: &Settings,
+        center: &mut Point,
+    ) -> Solution {
         let start = Instant::now();
-        let (rows, cols) = (self.problem.num_rows(), self.problem.num_vars());
+        let (rows, cols) = (problem.num_rows(), problem.num_vars());
         // The candidate in original units, the engine's correction, and the
         // products `A x` and `Aᵀ y` at the candidate.
-        let (mut x, mut y) = (vec![0.0; cols], vec![0.0; rows]);
+        let mut candidate = Point::zero(problem);
         let (mut correction_x, mut correction_y) = (vec![0.0; cols], vec![0.0; rows]);
         let mut products = Products::default();
         let mut iterations = 0_u64;
@@ -548,20 +743,24 @@ impl Solver {
         // check; `None` until the first step of an epoch has measured it.
         let mut epoch_error: Option<(f64, f64)> = None;
 
-        let mut kkt =
-            self.evaluate_candidate(&correction_x, &correction_y, &mut x, &mut y, &mut products);
+        let mut kkt = self.evaluate_candidate(
+            problem,
+            center,
+            (&correction_x, &correction_y),
+            &mut candidate,
+            &mut products,
+        );
         let status = loop {
             if !kkt.worst().is_finite() {
                 break Status::NumericalError;
             }
-            if kkt.worst() <= self.settings.tolerance {
+            if kkt.worst() <= settings.tolerance {
                 break Status::Optimal;
             }
-            if iterations >= self.settings.iteration_limit {
+            if iterations >= settings.iteration_limit {
                 break Status::IterationLimit;
             }
-            if self
-                .settings
+            if settings
                 .time_limit
                 .is_some_and(|limit| start.elapsed() >= limit)
             {
@@ -570,7 +769,7 @@ impl Solver {
 
             if epoch_iterations == 0 {
                 // Start an epoch at the candidate just evaluated.
-                self.recenter(&x, &y, &products);
+                self.recenter(problem, center, &candidate, &products);
                 epoch_error = None;
             }
             // Checks are spaced geometrically at the start of an epoch, so a
@@ -579,40 +778,37 @@ impl Solver {
             let batch = match epoch_error {
                 None => 1,
                 Some(_) => {
-                    let spacing = u64::from(self.settings.check_every);
+                    let spacing = u64::from(settings.check_every);
                     epoch_iterations
                         .next_power_of_two()
                         .clamp(FIRST_CHECK.min(spacing), spacing)
                 }
             }
-            .min(self.settings.iteration_limit - iterations);
-            let steps = Steps {
-                primal: self.step / self.weight.value,
-                dual: self.step * self.weight.value,
-            };
+            .min(settings.iteration_limit - iterations);
+            let steps = self.steps();
             #[allow(clippy::cast_possible_truncation)]
             let Ok(movement) = self.engine.advance(steps, batch as u32).await else {
                 break Status::DeviceError;
             };
             iterations += batch;
             epoch_iterations += batch;
-            let error = self.fixed_point_error(movement);
+            let error = self.fixed_point_error(steps, movement);
             if !error.is_finite() {
                 break Status::NumericalError;
             }
             let Some((at_start, previous)) = epoch_error else {
                 // The first step only measures the error at the epoch start.
                 epoch_error = Some((error, error));
-                if iterations >= self.settings.iteration_limit {
+                if iterations >= settings.iteration_limit {
                     // The limit ends the solve on this step, so it is the
                     // point to report.
                     self.engine
                         .read_candidate(&mut correction_x, &mut correction_y);
                     kkt = self.evaluate_candidate(
-                        &correction_x,
-                        &correction_y,
-                        &mut x,
-                        &mut y,
+                        problem,
+                        center,
+                        (&correction_x, &correction_y),
+                        &mut candidate,
                         &mut products,
                     );
                 }
@@ -622,10 +818,10 @@ impl Solver {
             self.engine
                 .read_candidate(&mut correction_x, &mut correction_y);
             kkt = self.evaluate_candidate(
-                &correction_x,
-                &correction_y,
-                &mut x,
-                &mut y,
+                problem,
+                center,
+                (&correction_x, &correction_y),
+                &mut candidate,
                 &mut products,
             );
             #[allow(clippy::cast_precision_loss)]
@@ -648,16 +844,16 @@ impl Solver {
         };
 
         if matches!(status, Status::NumericalError | Status::DeviceError) {
-            self.center_x.fill(0.0);
-            self.center_y.fill(0.0);
+            center.clear();
             self.weight = PrimalWeight::INITIAL;
             self.restarted = false;
         } else {
             // Continue the next solve from the point being returned.
-            self.center_x.copy_from_slice(&x);
-            self.center_y.copy_from_slice(&y);
+            center.x.copy_from_slice(&candidate.x);
+            center.y.copy_from_slice(&candidate.y);
         }
-        let sign = self.problem.sense().sign();
+        let sign = problem.sense().sign();
+        let Point { x, mut y } = candidate;
         for multiplier in &mut y {
             *multiplier *= sign;
         }
@@ -682,43 +878,51 @@ impl Solver {
     /// `y`, and measures it.
     fn evaluate_candidate(
         &self,
-        correction_x: &[f64],
-        correction_y: &[f64],
-        x: &mut [f64],
-        y: &mut [f64],
+        problem: &Problem,
+        center: &Point,
+        (correction_x, correction_y): (&[f64], &[f64]),
+        candidate: &mut Point,
         products: &mut Products,
     ) -> Kkt {
+        let Point { x, y } = candidate;
         x.copy_from_slice(correction_x);
         y.copy_from_slice(correction_y);
         self.scaling.to_original(x, y);
-        let vars = self.problem.var_bounds();
+        let vars = problem.var_bounds();
         for (((x, center), &lower), &upper) in x
             .iter_mut()
-            .zip(&self.center_x)
+            .zip(&center.x)
             .zip(vars.lower())
             .zip(vars.upper())
         {
             *x = (*x + center).clamp(lower, upper);
         }
-        for (y, center) in y.iter_mut().zip(&self.center_y) {
+        for (y, center) in y.iter_mut().zip(&center.y) {
             *y += center;
         }
-        kkt::evaluate(&self.problem, x, y, products)
+        kkt::evaluate(problem, x, y, products)
     }
 
     /// Moves the center to `(x, y)`, given in original units with their
     /// products, and hands the engine the problem relative to it.
-    fn recenter(&mut self, x: &[f64], y: &[f64], products: &Products) {
-        let problem = &self.problem;
+    fn recenter(
+        &mut self,
+        problem: &Problem,
+        center: &mut Point,
+        candidate: &Point,
+        products: &Products,
+    ) {
+        let Point { x, y } = candidate;
         let sign = problem.sense().sign();
         let (rows, vars) = (problem.row_bounds(), problem.var_bounds());
-        self.center_x.copy_from_slice(x);
-        self.center_y.copy_from_slice(y);
+        center.x.copy_from_slice(x);
+        center.y.copy_from_slice(y);
         let reduced_cost = problem
             .objective()
             .iter()
             .zip(&products.aty)
-            .map(|(c, aty)| sign * c - aty);
+            .enumerate()
+            .map(|(col, (c, aty))| sign * c + products.qx.get(col).copied().unwrap_or(0.0) - aty);
         let shift = |bounds: &[f64], by: &[f64]| -> Vec<f64> {
             bounds
                 .iter()
@@ -737,15 +941,43 @@ impl Solver {
             var_lower: &self.scaling.vars(shift(vars.lower(), x).into_iter()),
             var_upper: &self.scaling.vars(shift(vars.upper(), x).into_iter()),
             dual_center: &self.scaling.duals(y.iter().copied()),
+            cone_shift: &self.scaling.rows(
+                self.cone_offsets
+                    .iter()
+                    .zip(&products.activity)
+                    .map(|(b, ax)| b + ax),
+            ),
         });
     }
 
-    /// The norm of `T(z) − z` in the metric of the PDHG operator, scaled by `η`.
-    fn fixed_point_error(&self, movement: Movement) -> f64 {
-        let weight = self.weight.value;
-        (weight * movement.primal_sq + movement.dual_sq / weight + 2.0 * self.step * movement.cross)
-            .max(0.0)
-            .sqrt()
+    fn steps(&self) -> Steps {
+        let primal = self.step / self.weight.value;
+        let dual = self.step * self.weight.value;
+        // τσ‖A‖² ≤ 0.8² and τ‖Q‖ ≤ 0.5 imply
+        // 1/τ − σ‖A‖² > ‖Q‖/2, including after a weight update.
+        let primal = if self.quadratic_norm > 0.0 {
+            primal.min(0.5 / self.quadratic_norm)
+        } else {
+            primal
+        };
+        Steps { primal, dual }
+    }
+
+    /// The norm of `T(z) − z` in the PDHG metric, scaled by `η`.
+    fn fixed_point_error(&self, steps: Steps, movement: Movement) -> f64 {
+        let primal = if self.quadratic_norm > 0.0 {
+            self.step / steps.primal
+        } else {
+            self.weight.value
+        };
+        let squared = primal * movement.primal_sq
+            + movement.dual_sq / self.weight.value
+            + 2.0 * self.step * movement.cross;
+        if squared.is_finite() {
+            squared.max(0.0).sqrt()
+        } else {
+            f64::NAN
+        }
     }
 }
 
@@ -789,15 +1021,24 @@ mod tests {
         let mut solver = Solver::new(&problem(), limited).expect("valid settings");
         // Move the session away from its start, so a reset is observable.
         assert_eq!(solver.solve().status, Status::IterationLimit);
-        assert!(solver.center_x.iter().any(|&x| x != 0.0));
+        assert!(solver.center.x.iter().any(|&x| x != 0.0));
 
-        let working = core::mem::replace(&mut solver.engine, Box::new(Unplugged));
+        let engine = match &mut solver.backend {
+            Backend::Pdhg(pdhg) => &mut pdhg.engine,
+            #[cfg(feature = "direct")]
+            Backend::Direct(_) => unreachable!("constructed with PDHG"),
+        };
+        let working = core::mem::replace(engine, Box::new(Unplugged));
         assert_eq!(solver.solve().status, Status::DeviceError);
-        assert!(solver.center_x.iter().all(|&x| x == 0.0));
-        assert!(solver.center_y.iter().all(|&y| y == 0.0));
+        assert!(solver.center.x.iter().all(|&x| x == 0.0));
+        assert!(solver.center.y.iter().all(|&y| y == 0.0));
 
         // With the device back, the session solves as a new one does.
-        solver.engine = working;
+        match &mut solver.backend {
+            Backend::Pdhg(pdhg) => pdhg.engine = working,
+            #[cfg(feature = "direct")]
+            Backend::Direct(_) => unreachable!("constructed with PDHG"),
+        }
         solver.settings = Settings::default();
         let resumed = solver.solve();
         let fresh = Solver::new(&problem(), Settings::default())

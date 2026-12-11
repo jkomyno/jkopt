@@ -6,9 +6,10 @@ use std::time::Duration;
 use jkopt::{Device, Precision, Settings, Solver, Status};
 
 const USAGE: &str = "\
-Usage: jkopt solve <FILE.mps> [OPTIONS]
+Usage: jkopt solve <FILE.mps|FILE.qps> [OPTIONS]
 
 Options:
+  --method <pdhg|direct>   Solver method [default: pdhg]
   --device <cpu|wgpu|cuda>  Where the iteration runs [default: cpu]
   --threads <N>             CPU threads of the iteration [default: 1]
   --precision <f32|f64>     Working precision of the iteration [default: f64]
@@ -40,6 +41,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
         Some(other) => return Err(format!("unknown command {other:?}\n\n{USAGE}")),
     }
     let mut path = None;
+    let mut direct = false;
     let mut settings = Settings::default();
     while let Some(arg) = args.next() {
         let mut value = || {
@@ -47,6 +49,13 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
                 .ok_or_else(|| format!("{arg} needs a value\n\n{USAGE}"))
         };
         match arg.as_str() {
+            "--method" => {
+                direct = match value()?.as_str() {
+                    "pdhg" => false,
+                    "direct" => true,
+                    other => return Err(format!("unknown method {other:?}")),
+                };
+            }
             "--device" => {
                 settings.device = match value()?.as_str() {
                     "cpu" => Device::Cpu,
@@ -82,7 +91,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
     }
     let path = path.ok_or_else(|| format!("missing input file\n\n{USAGE}"))?;
     let text = std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;
-    let model = jkopt::parse_mps(&text).map_err(|error| format!("{path}: {error}"))?;
+    let model = jkopt::parse_qps(&text).map_err(|error| format!("{path}: {error}"))?;
     let problem = &model.problem;
     println!(
         "problem     {} ({} rows, {} columns, {} nonzeros)",
@@ -99,11 +108,21 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
     }
 
     let (device, precision) = (settings.device, settings.precision);
-    let mut solver = Solver::new(problem, settings).map_err(|error| error.to_string())?;
+    let solver = if direct {
+        Solver::new_direct(problem, settings)
+    } else {
+        Solver::new(problem, settings)
+    };
+    let mut solver = solver.map_err(|error| error.to_string())?;
     let solution = solver.solve();
     println!("status      {:?}", solution.status);
     println!("objective   {:.10e}", solution.objective);
-    println!("dual bound  {:.10e}", solution.dual_objective);
+    let dual_label = if problem.quadratic().is_some() {
+        "dual estimate"
+    } else {
+        "dual bound"
+    };
+    println!("{dual_label}  {:.10e}", solution.dual_objective);
     println!(
         "residuals   primal {:.2e}, dual {:.2e}, gap {:.2e}",
         solution.residuals.primal, solution.residuals.dual, solution.residuals.gap

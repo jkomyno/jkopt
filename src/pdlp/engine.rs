@@ -26,7 +26,7 @@ use crate::sparse::Csr;
 
 /// The scaled problem vectors relative to a center `(x̄, ȳ)`, in `f64`.
 pub(crate) struct Centered<'a> {
-    /// `c − Aᵀȳ`.
+    /// `c + Q x̄ − Aᵀȳ`.
     pub(crate) objective: &'a [f64],
     /// Row bounds minus `A x̄`.
     pub(crate) row_lower: &'a [f64],
@@ -38,6 +38,8 @@ pub(crate) struct Centered<'a> {
     /// inactive, and the rounding error of one recentering is removed by
     /// the next.
     pub(crate) dual_center: &'a [f64],
+    /// `A x̄ + b` on the cone rows, empty for a problem without cones.
+    pub(crate) cone_shift: &'a [f64],
 }
 
 /// Primal and dual step sizes `τ` and `σ`.
@@ -284,7 +286,7 @@ pub(crate) struct CpuEngine<T> {
     inner: u32,
 }
 
-fn cast<T: Real>(values: &[f64]) -> Vec<T> {
+pub(super) fn cast<T: Real>(values: &[f64]) -> Vec<T> {
     values.iter().map(|&v| T::from_f64(v)).collect()
 }
 
@@ -553,6 +555,7 @@ pub(crate) mod testing {
                 var_lower: &self.vars.0,
                 var_upper: &self.vars.1,
                 dual_center: &self.dual_center,
+                cone_shift: &[],
             }
         }
     }

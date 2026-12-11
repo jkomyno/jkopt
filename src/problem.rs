@@ -4,9 +4,10 @@
 //! HiGHS and the PDLP family:
 //!
 //! ```text
-//! minimize    cᵀx + c₀
+//! minimize    ½xᵀQx + cᵀx + c₀
 //! subject to  row_lower ≤ A x ≤ row_upper
 //!             var_lower ≤   x ≤ var_upper
+//!             (A x + b)[block] ∈ K for each cone block
 //! ```
 //!
 //! An equality row has equal bounds and a one-sided row has an infinite bound
@@ -163,7 +164,58 @@ impl Sense {
     }
 }
 
-/// A linear program in bounded form.
+/// An affine second-order cone over consecutive constraint rows.
+///
+/// The selected coordinates of `A x`, plus `offset`, must lie in the Lorentz
+/// cone: the first coordinate must be at least the Euclidean norm of the rest.
+/// The selected rows must have free bounds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SecondOrderCone {
+    first_row: usize,
+    offset: Vec<f64>,
+}
+
+impl SecondOrderCone {
+    /// Creates a cone over `first_row..first_row + offset.len()`.
+    ///
+    /// # Examples
+    /// ```
+    /// use jkopt::{Bounds, Csr, Problem, SecondOrderCone};
+    /// // The cone (1, x) belongs to the Lorentz cone when |x| ≤ 1.
+    /// let a = Csr::from_triplets(2, 1, [(1, 0, 1.0)])?;
+    /// let unit_interval = Problem::minimize(vec![-1.0], a, Bounds::free(2), Bounds::free(1))?
+    ///     .with_cones(vec![SecondOrderCone::new(0, vec![1.0, 0.0])?])?;
+    /// assert_eq!(unit_interval.cones()[0].rows(), 0..2);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Returns [`ProblemError::InvalidCone`] if there are fewer than two
+    /// coordinates, the row range overflows, or an offset is non-finite.
+    pub fn new(first_row: usize, offset: Vec<f64>) -> Result<Self, ProblemError> {
+        if offset.len() < 2
+            || first_row.checked_add(offset.len()).is_none()
+            || offset.iter().any(|value| !value.is_finite())
+        {
+            return Err(ProblemError::InvalidCone { first_row });
+        }
+        Ok(Self { first_row, offset })
+    }
+
+    /// The constraint row indices in this block, in cone coordinate order.
+    #[must_use]
+    pub fn rows(&self) -> core::ops::Range<usize> {
+        self.first_row..self.first_row + self.offset.len()
+    }
+
+    /// The affine offset added to `A x` before testing cone membership.
+    #[must_use]
+    pub fn offset(&self) -> &[f64] {
+        &self.offset
+    }
+}
+
+/// A convex linear, quadratic, or second-order cone program in bounded form.
 ///
 /// # Examples
 ///
@@ -190,6 +242,8 @@ pub struct Problem {
     constraints: Csr<f64>,
     rows: Bounds,
     vars: Bounds,
+    quadratic: Option<Csr<f64>>,
+    cones: Vec<SecondOrderCone>,
 }
 
 /// Why a problem could not be built.
@@ -226,6 +280,13 @@ pub enum ProblemError {
         /// Position of the entry.
         index: usize,
     },
+    /// The Hessian is not finite and symmetric or has a wrong-signed diagonal.
+    InvalidQuadratic,
+    /// A cone is malformed, overlaps another one, or covers invalid rows.
+    InvalidCone {
+        /// First row of the offending block.
+        first_row: usize,
+    },
 }
 
 impl fmt::Display for ProblemError {
@@ -250,6 +311,8 @@ impl fmt::Display for ProblemError {
             Self::NonFiniteStart { what, index } => {
                 write!(f, "{what} entry {index} is not finite")
             }
+            Self::InvalidQuadratic => f.write_str("invalid symmetric Hessian for this objective"),
+            Self::InvalidCone { first_row } => write!(f, "invalid cone at row {first_row}"),
         }
     }
 }
@@ -323,7 +386,87 @@ impl Problem {
             constraints,
             rows,
             vars,
+            quadratic: None,
+            cones: Vec::new(),
         })
+    }
+
+    /// Replaces the term `½xᵀQx` using a full symmetric Hessian.
+    ///
+    /// The caller must supply a positive semidefinite Hessian for minimization
+    /// or a negative semidefinite one for maximization. This method checks
+    /// shape, symmetry, finiteness, and diagonal signs.
+    ///
+    /// # Examples
+    /// ```
+    /// use jkopt::{Bounds, Csr, Problem};
+    /// let a = Csr::from_triplets(0, 1, [])?;
+    /// let q = Csr::from_triplets(1, 1, [(0, 0, 4.0)])?;
+    /// let problem = Problem::minimize(vec![-2.0], a, Bounds::free(0), Bounds::free(1))?
+    ///     .with_quadratic(q)?;
+    /// assert_eq!(problem.objective_value(&[0.5]), -0.5);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Returns [`ProblemError::DimensionMismatch`] for an incompatible shape
+    /// or [`ProblemError::InvalidQuadratic`] if a checked invariant fails.
+    pub fn with_quadratic(mut self, hessian: Csr<f64>) -> Result<Self, ProblemError> {
+        for (what, found) in [
+            ("Hessian rows", hessian.nrows()),
+            ("Hessian columns", hessian.ncols()),
+        ] {
+            if found != self.num_vars() {
+                return Err(ProblemError::DimensionMismatch {
+                    what,
+                    expected: self.num_vars(),
+                    found,
+                });
+            }
+        }
+        let sign = self.sense.sign();
+        for row in 0..hessian.nrows() {
+            let row_index = u32::try_from(row).expect("CSR row");
+            let (columns, values) = hessian.row(row);
+            for (&column, &value) in columns.iter().zip(values) {
+                let (other_columns, other_values) = hessian.row(column as usize);
+                let other = other_columns
+                    .binary_search(&row_index)
+                    .map_or(0.0, |index| other_values[index]);
+                if !value.is_finite()
+                    || value - other != 0.0
+                    || (column == row_index && sign * value < 0.0)
+                {
+                    return Err(ProblemError::InvalidQuadratic);
+                }
+            }
+        }
+        self.quadratic = (hessian.nnz() > 0).then_some(hessian);
+        Ok(self)
+    }
+
+    /// Replaces the affine cone constraints, ordering them by first row.
+    ///
+    /// # Errors
+    /// Returns [`ProblemError::InvalidCone`] if a block overlaps another,
+    /// extends beyond the matrix, or uses a row with a finite bound.
+    pub fn with_cones(mut self, mut cones: Vec<SecondOrderCone>) -> Result<Self, ProblemError> {
+        cones.sort_unstable_by_key(|cone| cone.first_row);
+        check_cone_bounds(&cones, &self.rows)?;
+        self.cones = cones;
+        Ok(self)
+    }
+
+    /// The full symmetric Hessian in the objective's original sense, if any.
+    #[must_use]
+    pub fn quadratic(&self) -> Option<&Csr<f64>> {
+        self.quadratic.as_ref()
+    }
+
+    /// Affine second-order cone blocks in constraint row order.
+    #[must_use]
+    pub fn cones(&self) -> &[SecondOrderCone] {
+        &self.cones
     }
 
     /// Sets the constant term added to the objective value.
@@ -415,7 +558,8 @@ impl Problem {
     /// # Errors
     ///
     /// Returns [`ProblemError::DimensionMismatch`] when `rows` does not have
-    /// one entry per row. The problem is unchanged on error.
+    /// one entry per row or [`ProblemError::InvalidCone`] when a cone row
+    /// would acquire a finite bound. The problem is unchanged on error.
     pub fn set_row_bounds(&mut self, rows: Bounds) -> Result<(), ProblemError> {
         if rows.len() != self.num_rows() {
             return Err(ProblemError::DimensionMismatch {
@@ -424,6 +568,7 @@ impl Problem {
                 found: rows.len(),
             });
         }
+        check_cone_bounds(&self.cones, &rows)?;
         self.rows = rows;
         Ok(())
     }
@@ -446,7 +591,7 @@ impl Problem {
         Ok(())
     }
 
-    /// Evaluates `cᵀx + c₀`.
+    /// Evaluates `½xᵀQx + cᵀx + c₀`.
     ///
     /// # Panics
     ///
@@ -458,7 +603,15 @@ impl Problem {
             self.num_vars(),
             "x must have one entry per variable"
         );
+        let quadratic = self.quadratic().map_or(0.0, |q| {
+            0.5 * x
+                .iter()
+                .enumerate()
+                .map(|(row, value)| value * q.row_dot(row, x))
+                .sum::<f64>()
+        });
         self.offset
+            + quadratic
             + self
                 .objective
                 .iter()
@@ -466,6 +619,24 @@ impl Problem {
                 .map(|(c, x)| c * x)
                 .sum::<f64>()
     }
+}
+
+fn check_cone_bounds(cones: &[SecondOrderCone], bounds: &Bounds) -> Result<(), ProblemError> {
+    let mut end = 0;
+    for cone in cones {
+        let rows = cone.rows();
+        if rows.start < end
+            || rows.end > bounds.len()
+            || bounds.lower()[rows.clone()].iter().any(|v| v.is_finite())
+            || bounds.upper()[rows.clone()].iter().any(|v| v.is_finite())
+        {
+            return Err(ProblemError::InvalidCone {
+                first_row: rows.start,
+            });
+        }
+        end = rows.end;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

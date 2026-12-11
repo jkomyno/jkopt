@@ -14,7 +14,7 @@
 //! one Pock–Chambolle pass with α = 1, then scalar bound and objective
 //! normalization.
 
-use crate::problem::Bounds;
+use crate::problem::{Bounds, SecondOrderCone};
 use crate::sparse::Csr;
 
 const RUIZ_ITERATIONS: usize = 10;
@@ -33,22 +33,30 @@ impl Scaling {
     /// Equilibrates `matrix` and returns the factors with the scaled matrix.
     ///
     /// `rows` and `objective` only determine the two scalar factors.
-    pub(crate) fn new(matrix: &Csr<f64>, rows: &Bounds, objective: &[f64]) -> (Self, Csr<f64>) {
+    pub(crate) fn new(
+        matrix: &Csr<f64>,
+        rows: &Bounds,
+        objective: &[f64],
+        cones: &[SecondOrderCone],
+    ) -> (Self, Csr<f64>) {
         let mut scaled = matrix.clone();
         let mut row = vec![1.0; matrix.nrows()];
         let mut col = vec![1.0; matrix.ncols()];
         let (unit_rows, unit_cols) = (vec![1.0; matrix.nrows()], vec![1.0; matrix.ncols()]);
         for _ in 0..GEOMETRIC_ITERATIONS {
-            let (row_range, _) = abs_range(&scaled);
+            let (mut row_range, _) = abs_range(&scaled);
+            equalize_cone_rows(&mut row_range, cones);
             apply(&mut scaled, &mut row, &mut col, &row_range, &unit_cols);
             let (_, col_range) = abs_range(&scaled);
             apply(&mut scaled, &mut row, &mut col, &unit_rows, &col_range);
         }
         for _ in 0..RUIZ_ITERATIONS {
-            let (row_max, col_max) = abs_reduce(&scaled, f64::max);
+            let (mut row_max, col_max) = abs_reduce(&scaled, f64::max);
+            equalize_cone_rows(&mut row_max, cones);
             apply(&mut scaled, &mut row, &mut col, &row_max, &col_max);
         }
-        let (row_sum, col_sum) = abs_reduce(&scaled, |a, b| a + b);
+        let (mut row_sum, col_sum) = abs_reduce(&scaled, |a, b| a + b);
+        equalize_cone_rows(&mut row_sum, cones);
         apply(&mut scaled, &mut row, &mut col, &row_sum, &col_sum);
 
         let mut scaling = Self {
@@ -59,10 +67,29 @@ impl Scaling {
         };
         let lower = scaling.rows(rows.lower().iter().copied());
         let upper = scaling.rows(rows.upper().iter().copied());
-        scaling.bound = 1.0 / (1.0 + bound_norm(&lower, &upper));
+        let offsets = cones.iter().flat_map(|cone| {
+            scaling.row[cone.rows()]
+                .iter()
+                .zip(cone.offset())
+                .map(|(row, offset)| row * offset)
+        });
+        let offset_norm = offsets.fold(0.0_f64, f64::hypot);
+        scaling.bound = 1.0 / (1.0 + bound_norm(&lower, &upper).hypot(offset_norm));
         let c_norm = scaling.objective(objective.iter().copied());
         scaling.objective = 1.0 / (1.0 + norm(&c_norm));
         (scaling, scaled)
+    }
+
+    /// Scales the minimization Hessian so its gradient uses the same units as `c'`.
+    pub(crate) fn quadratic(&self, matrix: &Csr<f64>, sign: f64) -> Csr<f64> {
+        let mut scaled = matrix.clone();
+        let rows: Vec<_> = self
+            .col
+            .iter()
+            .map(|col| sign * self.objective * col / self.bound)
+            .collect();
+        scaled.scale(&rows, &self.col);
+        scaled
     }
 
     /// Scales objective coefficients given in minimization form.
@@ -105,6 +132,14 @@ impl Scaling {
         for (y, r) in y.iter_mut().zip(&self.row) {
             *y *= r / self.objective;
         }
+    }
+}
+
+fn equalize_cone_rows(magnitudes: &mut [f64], cones: &[SecondOrderCone]) {
+    for cone in cones {
+        let block = &mut magnitudes[cone.rows()];
+        let largest = block.iter().copied().fold(0.0, f64::max);
+        block.fill(largest);
     }
 }
 
@@ -176,6 +211,13 @@ fn apply(
 
 pub(crate) fn norm(values: &[f64]) -> f64 {
     values.iter().map(|v| v * v).sum::<f64>().sqrt()
+}
+
+/// The inequality `‖A‖₂ ≤ √(‖A‖₁ ‖A‖∞)` bounds the quadratic step size.
+pub(super) fn spectral_bound(matrix: &Csr<f64>) -> f64 {
+    let (rows, cols) = abs_reduce(matrix, |a, b| a + b);
+    let largest = |entries: Vec<f64>| entries.into_iter().fold(0.0, f64::max).sqrt();
+    largest(rows) * largest(cols)
 }
 
 /// The norm of the finite row bounds, counting an equality row once.
@@ -252,7 +294,7 @@ mod tests {
         )
         .unwrap();
         let rows = Bounds::equal_to(vec![3.0, 4.0]).unwrap();
-        let (scaling, scaled) = Scaling::new(&a, &rows, &[1.0, 2.0, 3.0]);
+        let (scaling, scaled) = Scaling::new(&a, &rows, &[1.0, 2.0, 3.0], &[]);
         let (row_max, col_max) = abs_reduce(&scaled, f64::max);
         for magnitude in row_max.iter().chain(&col_max) {
             assert!((0.2..=2.0).contains(magnitude), "{magnitude} is not near 1");

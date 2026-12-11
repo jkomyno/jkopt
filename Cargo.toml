@@ -18,10 +18,13 @@ wgpu = ["dep:cubecl", "cubecl/wgpu"]
 cuda = ["dep:cubecl", "cubecl/cuda"]
 # Let the CPU engine split each pass across a thread pool.
 threads = ["dep:rayon"]
+# Reuse a sparse factorization for CPU linear and quadratic programs.
+direct = ["dep:faer"]
 
 [dependencies]
 # Pinned exactly: the kernel interface changes between releases.
 cubecl = { version = "=0.11.4", optional = true }
+faer = { version = "0.24", default-features = false, features = ["sparse-linalg"], optional = true }
 rayon = { version = "1.10", optional = true }
 
 # `std::time::Instant` does not exist in a browser.
@@ -63,4 +66,14 @@ harness = false
 [[bench]]
 name = "mpc"
 path = "benchmarks/harnesses/mpc.rs"
+harness = false
+
+[[bench]]
+name = "conic"
+path = "benchmarks/harnesses/conic.rs"
+harness = false
+
+[[bench]]
+name = "maros"
+path = "benchmarks/harnesses/maros.rs"
 harness = false

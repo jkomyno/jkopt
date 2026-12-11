@@ -213,6 +213,78 @@ machine the median stays under 10 ms at all three horizons, but the 95th
 percentile does not beyond the shortest one, and a small ARM core is several
 times slower. A direct method remains the likely engine for this tier.
 
+## Maros–Mészáros quadratic programs
+
+The [manifest](maros.tsv) pins the 138 QPS files from the
+[original distribution](https://www.doc.ic.ac.uk/~im/#DATA) and records the
+reference objectives. The default solve sweep uses the 116 problems with
+fewer than 50,000 nonzeros in the constraint matrix and full Hessian combined.
+It allows 10 seconds per solve at `1e-4` and reports setup time, solve time,
+original-unit residuals, and relative objective error separately.
+
+```sh
+python3 -I scripts/fetch_benchmarks.py --suite maros
+mise exec -- cargo bench --locked --bench maros -- --parse-only
+mise exec -- cargo bench --locked --bench maros --features direct -- --method direct
+mise exec -- cargo bench --locked --bench maros --features direct -- --method hybrid
+```
+
+The hybrid run gives direct ADMM one tenth of the solve budget and starts
+PDHG on any miss with the remaining budget. Both attempts count toward the
+reported time. Both use the same `f64` optimality checks, with the quadratic
+dual residual normalized by the largest stationarity term. Objective errors
+use the original published BPMPD values. [High-precision follow-up work](https://arxiv.org/html/1803.07178)
+documents discrepancies in some of those reference objectives.
+
+On the M1 Pro, one `f64` sweep solved **96 of 116 (82.8%)** to `1e-4`.
+The direct attempt solved 75 and the PDHG fallback solved 21. Twenty reached
+the 10 s limit. The shifted geometric mean solve time was 1.78 s. Of the
+96 residual passes, 91 were within 1% of the published objective. The other
+five were `liswet7`, `liswet8`, `liswet10`, `liswet11`, and `primalc5`.
+The parse-only sweep verified the dimensions and nonzero counts of all 138
+instances.
+
+## Control QP and clearance SOCP
+
+The [conic harness](harnesses/conic.rs) replays a fixed 200-variable hover
+tracking QP across 1,000 state updates. It times the bounds update and solve
+together, excluding initial setup. The clearance SOCP checks the solver's
+residuals and the objective against an analytic optimum with 5,000 variables.
+
+```sh
+mise exec -- cargo bench --locked --bench conic --features direct -- mpc --gate-ms 2
+mise exec -- cargo bench --locked --bench conic -- keep-out
+```
+
+Recorded on the M1 Pro with `f64` and a `1e-4` tolerance. The ARM64 container
+ran natively on the same host with two CPUs and 2 GiB of memory.
+
+| Workload | Samples | Result |
+| --- | --- | --- |
+| Hover QP, macOS | 5 rounds of 200 warm solves | 1,000 / 1,000 optimal, 0.45 ms p99 |
+| Hover QP, Linux ARM64 | 5 rounds of 200 warm solves | 1,000 / 1,000 optimal, 0.51 ms p99 |
+| Clearance SOCP, macOS | 1 solve | Optimal in 68 steps, `6.74e-5` relative objective error, zero measured clearance violation |
+
+The direct engine uses cached sparse LDLᵀ with ADMM. On the same exported
+control trace, tuned OSQP and Clarabel's interior-point method both solved
+all 800 holdout updates. Their median per-round p99 times were 0.91 ms and
+1.95 ms, respectively. The comparison alternates the solvers within each
+round and verifies all returned solutions at a shared tolerance. Host load
+varied and the per-round ranges overlapped.
+
+```sh
+mise exec -- cargo bench --locked --bench conic -- export-mpc > .cache/mpc.tsv
+OPENBLAS_NUM_THREADS=1 uv run --python 3.12 --script scripts/compare_mpc.py .cache/mpc.tsv --skip 40
+```
+
+To repeat the Linux run from macOS, build the `conic` benchmark with
+`--no-run --target aarch64-unknown-linux-musl --message-format=json`. Select
+the executable from the `conic` compiler artifact. On macOS set
+`CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS` to
+`-C linker=rust-lld -C linker-flavor=ld.lld`. Mount the resulting binary in
+a Linux ARM64 container with `--cpus=2 --memory=2g --memory-swap=2g` and run
+`conic mpc --gate-ms 10`.
+
 ## Conventions
 
 - Compare solved counts and iteration counts before timing anything. They do

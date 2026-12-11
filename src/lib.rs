@@ -1,4 +1,4 @@
-//! A first-order solver for linear programs.
+//! A solver for linear, convex quadratic, and second-order cone programs.
 //!
 //! A [`Problem`] is a linear objective with two-sided bounds on rows and
 //! variables. A [`Solver`] is a session on one problem: it solves, keeps the
@@ -15,6 +15,7 @@
 //!   or WebGPU. In a browser, use [`Solver::new_async`] and
 //!   [`Solver::solve_async`], since a thread cannot block there.
 //! - `cuda`: enable [`Device::Cuda`].
+//! - `direct`: enable [`Solver::new_direct`] for bounded LPs and QPs.
 //!
 //! # Examples
 //!
@@ -44,8 +45,8 @@ mod problem;
 mod scalar;
 mod sparse;
 
-pub use mps::{MpsError, MpsErrorKind, MpsModel, parse_mps};
+pub use mps::{MpsError, MpsErrorKind, MpsModel, parse_mps, parse_qps};
 pub use pdlp::{Device, Residuals, Settings, SettingsError, Solution, Solver, Status};
-pub use problem::{Bounds, Problem, ProblemError, Sense};
+pub use problem::{Bounds, Problem, ProblemError, SecondOrderCone, Sense};
 pub use scalar::{Precision, Real};
 pub use sparse::{Csr, SparseError};

@@ -1,0 +1,431 @@
+//! Box-constrained ADMM with a sparse factorization that survives data updates.
+//!
+//! The step uses the quasi-definite system from the [OSQP algorithm](https://osqp.org/docs/solver/).
+//! The identity block makes variable bounds part of the same projection as row bounds.
+
+use faer::dyn_stack::{MemBuffer, MemStack};
+use faer::linalg::cholesky::ldlt::factor::LdltRegularization;
+use faer::sparse::linalg::cholesky::{
+    LdltRef, SymbolicCholesky, SymmetricOrdering, factorize_symbolic_cholesky,
+};
+use faer::sparse::{SparseColMat, Triplet};
+use faer::{Conj, MatMut, Par, Side};
+
+use super::kkt::{self, Products};
+use super::{Instant, Residuals, Settings, SettingsError, Solution, Status};
+use crate::problem::Problem;
+
+const PRIMAL_REGULARIZATION: f64 = 1e-6;
+const PENALTY: f64 = 1.0;
+/// Stronger penalty for the rows whose projection always lands on their fixed value.
+const EQUALITY_PENALTY: f64 = 100.0;
+const RELAXATION: f64 = 1.6;
+const EQUILIBRATION_PASSES: usize = 10;
+const MIN_SCALE: f64 = 1e-8;
+const MAX_SCALE: f64 = 1e8;
+
+/// Diagonal Ruiz scaling with `x = D x'` and `y = -E λ'`.
+/// The scaled Hessian is `D Q D` and the scaled constraints are `E [A; I] D`.
+struct Equilibration {
+    vars: Vec<f64>,
+    rows: Vec<f64>,
+}
+
+impl Equilibration {
+    fn new(problem: &Problem) -> Self {
+        let rows = problem.num_rows();
+        let cols = problem.num_vars();
+        let mut vars = vec![1.0; cols];
+        let mut scale = vec![1.0; rows + cols];
+        let mut col_norm = vec![0.0_f64; cols];
+        let mut row_norm = vec![0.0_f64; rows + cols];
+        for _ in 0..EQUILIBRATION_PASSES {
+            // The variable bounds contribute one identity row per column,
+            // even where the current bounds are free.
+            for (col, norm) in col_norm.iter_mut().enumerate() {
+                let identity = vars[col] * scale[rows + col];
+                *norm = identity;
+                row_norm[rows + col] = identity;
+            }
+            if let Some(q) = problem.quadratic() {
+                for row in 0..cols {
+                    let (indices, values) = q.row(row);
+                    for (&col, &value) in indices.iter().zip(values) {
+                        let magnitude = value.abs() * (vars[row] * vars[col as usize]);
+                        col_norm[row] = col_norm[row].max(magnitude);
+                    }
+                }
+            }
+            for row in 0..rows {
+                let (indices, values) = problem.constraints().row(row);
+                let mut norm = 0.0_f64;
+                for (&col, &value) in indices.iter().zip(values) {
+                    let col = col as usize;
+                    let magnitude = value.abs() * (scale[row] * vars[col]);
+                    norm = norm.max(magnitude);
+                    col_norm[col] = col_norm[col].max(magnitude);
+                }
+                row_norm[row] = norm;
+            }
+            let update = |(scale, norm): (&mut f64, f64)| {
+                if norm > 0.0 {
+                    *scale = (*scale / norm.sqrt()).clamp(MIN_SCALE, MAX_SCALE);
+                }
+            };
+            vars.iter_mut()
+                .zip(col_norm.iter().copied())
+                .for_each(update);
+            scale
+                .iter_mut()
+                .zip(row_norm.iter().copied())
+                .for_each(update);
+        }
+        Self { vars, rows: scale }
+    }
+}
+
+struct Factorization {
+    symbolic: SymbolicCholesky<usize>,
+    values: Vec<f64>,
+    workspace: MemBuffer,
+}
+
+impl Factorization {
+    fn new(
+        problem: &Problem,
+        equilibration: &Equilibration,
+        penalties: &[f64],
+    ) -> Result<Self, SettingsError> {
+        let cols = problem.num_vars();
+        let rows = problem.num_rows();
+        let size = cols
+            .checked_add(penalties.len())
+            .ok_or(SettingsError::DirectFactorization)?;
+        // The upper triangle of [ Q + σI  Bᵀ ], with B = [ A ] and R diagonal.
+        //                       [   B   −R⁻¹ ]            [ I ]
+        let mut entries = Vec::new();
+        for col in 0..cols {
+            entries.push(Triplet::new(col, col, PRIMAL_REGULARIZATION));
+            entries.push(Triplet::new(
+                col,
+                cols + rows + col,
+                equilibration.vars[col] * equilibration.rows[rows + col],
+            ));
+        }
+        if let Some(quadratic) = problem.quadratic() {
+            let sign = problem.sense().sign();
+            for row in 0..cols {
+                let (indices, values) = quadratic.row(row);
+                for (&col, &value) in indices.iter().zip(values) {
+                    let col = col as usize;
+                    if row <= col {
+                        let scale = equilibration.vars[row] * equilibration.vars[col];
+                        entries.push(Triplet::new(row, col, sign * value * scale));
+                    }
+                }
+            }
+        }
+        for row in 0..rows {
+            let (indices, values) = problem.constraints().row(row);
+            entries.extend(indices.iter().zip(values).map(|(&col, &value)| {
+                let col = col as usize;
+                let scale = equilibration.vars[col] * equilibration.rows[row];
+                Triplet::new(col, cols + row, value * scale)
+            }));
+        }
+        for (index, &penalty) in penalties.iter().enumerate() {
+            entries.push(Triplet::new(cols + index, cols + index, -penalty.recip()));
+        }
+        let matrix = SparseColMat::try_new_from_triplets(size, size, &entries)
+            .map_err(|_| SettingsError::DirectFactorization)?;
+        let symbolic = factorize_symbolic_cholesky(
+            matrix.symbolic(),
+            Side::Upper,
+            SymmetricOrdering::Amd,
+            Default::default(),
+        )
+        .map_err(|_| SettingsError::DirectFactorization)?;
+        let mut values = vec![0.0; symbolic.len_val()];
+        let mut scratch = MemBuffer::new(
+            symbolic.factorize_numeric_ldlt_scratch::<f64>(Par::Seq, Default::default()),
+        );
+        symbolic
+            .factorize_numeric_ldlt(
+                &mut values,
+                matrix.as_ref(),
+                Side::Upper,
+                LdltRegularization::default(),
+                Par::Seq,
+                MemStack::new(&mut scratch),
+                Default::default(),
+            )
+            .map_err(|_| SettingsError::DirectFactorization)?;
+        let workspace = MemBuffer::new(symbolic.solve_in_place_scratch::<f64>(1, Par::Seq));
+        Ok(Self {
+            symbolic,
+            values,
+            workspace,
+        })
+    }
+
+    fn solve_in_place(&mut self, rhs: &mut [f64]) {
+        let rows = rhs.len();
+        LdltRef::new(&self.symbolic, &self.values).solve_in_place_with_conj(
+            Conj::No,
+            MatMut::from_column_major_slice_mut(rhs, rows, 1),
+            Par::Seq,
+            MemStack::new(&mut self.workspace),
+        );
+    }
+}
+
+/// The box split `z ∈ [l, u]`, with upper-positive ADMM multipliers.
+struct BoxSplit {
+    penalty: f64,
+    scale: f64,
+    lower: f64,
+    upper: f64,
+    z: f64,
+    lambda: f64,
+}
+
+pub(super) struct Direct {
+    factorization: Factorization,
+    var_scale: Vec<f64>,
+    objective: Vec<f64>,
+    x: Vec<f64>,
+    split: Vec<BoxSplit>,
+    rhs: Vec<f64>,
+    candidate_x: Vec<f64>,
+    candidate_y: Vec<f64>,
+    products: Products,
+}
+
+impl Direct {
+    pub(super) fn new(problem: &Problem) -> Result<Self, SettingsError> {
+        let cols = problem.num_vars();
+        let rows = problem.num_rows();
+        // Equality weights are chosen at setup. Keeping them fixed lets a
+        // later bound update change the box without changing the factorization.
+        let penalties: Vec<_> = box_bounds(problem)
+            .map(|(&lo, &hi)| if lo == hi { EQUALITY_PENALTY } else { PENALTY })
+            .collect();
+        let equilibration = Equilibration::new(problem);
+        let factorization = Factorization::new(problem, &equilibration, &penalties)?;
+        let size = factorization.symbolic.nrows();
+        Ok(Self {
+            factorization,
+            var_scale: equilibration.vars,
+            objective: vec![0.0; cols],
+            x: vec![0.0; cols],
+            split: penalties
+                .into_iter()
+                .zip(equilibration.rows)
+                .map(|(penalty, scale)| BoxSplit {
+                    penalty,
+                    scale,
+                    lower: 0.0,
+                    upper: 0.0,
+                    z: 0.0,
+                    lambda: 0.0,
+                })
+                .collect(),
+            rhs: vec![0.0; size],
+            candidate_x: vec![0.0; cols],
+            candidate_y: vec![0.0; rows],
+            products: Products::default(),
+        })
+    }
+
+    pub(super) fn solve(
+        &mut self,
+        problem: &Problem,
+        settings: &Settings,
+        x: &[f64],
+        y: &[f64],
+    ) -> Solution {
+        let start = Instant::now();
+        let rows = problem.num_rows();
+        let sign = problem.sense().sign();
+        for (index, &scale) in self.var_scale.iter().enumerate() {
+            self.x[index] = x[index] / scale;
+            self.objective[index] = sign * problem.objective()[index] * scale;
+        }
+        self.candidate_x.copy_from_slice(x);
+        self.candidate_y.copy_from_slice(y);
+        let mut kkt = kkt::evaluate(problem, x, y, &mut self.products);
+        for (index, (split, (&lower, &upper))) in
+            self.split.iter_mut().zip(box_bounds(problem)).enumerate()
+        {
+            let (activity, lambda) = if index < rows {
+                (self.products.activity[index], -y[index])
+            } else {
+                let col = index - rows;
+                let curvature = self.products.qx.get(col).copied().unwrap_or(0.0);
+                let gradient = sign * problem.objective()[col] + curvature;
+                (x[col], self.products.aty[col] - gradient)
+            };
+            split.lower = lower * split.scale;
+            split.upper = upper * split.scale;
+            split.project(activity * split.scale + lambda / (split.scale * split.penalty));
+        }
+
+        let mut iterations = 0_u64;
+        let status = loop {
+            if !kkt.worst().is_finite() {
+                break Status::NumericalError;
+            }
+            if kkt.worst() <= settings.tolerance {
+                break Status::Optimal;
+            }
+            if iterations >= settings.iteration_limit {
+                break Status::IterationLimit;
+            }
+            if settings
+                .time_limit
+                .is_some_and(|limit| start.elapsed() >= limit)
+            {
+                break Status::TimeLimit;
+            }
+
+            let spacing = u64::from(settings.check_every);
+            let batch = iterations
+                .max(1)
+                .min(spacing)
+                .min(settings.iteration_limit - iterations);
+            for _ in 0..batch {
+                self.step();
+                iterations += 1;
+                if settings
+                    .time_limit
+                    .is_some_and(|limit| start.elapsed() >= limit)
+                {
+                    break;
+                }
+            }
+            for ((x, scaled), scale) in self
+                .candidate_x
+                .iter_mut()
+                .zip(&self.x)
+                .zip(&self.var_scale)
+            {
+                *x = scaled * scale;
+            }
+            for (y, split) in self.candidate_y.iter_mut().zip(&self.split) {
+                *y = -split.lambda * split.scale;
+            }
+            kkt = kkt::evaluate(
+                problem,
+                &self.candidate_x,
+                &self.candidate_y,
+                &mut self.products,
+            );
+        };
+
+        Solution {
+            status,
+            x: self.candidate_x.clone(),
+            y: self.candidate_y.iter().map(|y| sign * y).collect(),
+            objective: sign * kkt.primal_objective,
+            dual_objective: sign * kkt.dual_objective,
+            residuals: Residuals {
+                primal: kkt.primal,
+                dual: kkt.dual,
+                gap: kkt.gap,
+            },
+            iterations,
+            restarts: 0,
+            solve_time: start.elapsed(),
+        }
+    }
+
+    fn step(&mut self) {
+        let (primal, dual) = self.rhs.split_at_mut(self.x.len());
+        for ((rhs, x), cost) in primal.iter_mut().zip(&self.x).zip(&self.objective) {
+            *rhs = PRIMAL_REGULARIZATION * x - cost;
+        }
+        for (rhs, split) in dual.iter_mut().zip(&self.split) {
+            *rhs = split.z - split.lambda / split.penalty;
+        }
+        self.factorization.solve_in_place(&mut self.rhs);
+        let (primal, dual) = self.rhs.split_at(self.x.len());
+        for (x, step) in self.x.iter_mut().zip(primal) {
+            *x += RELAXATION * (step - *x);
+        }
+        for (split, step) in self.split.iter_mut().zip(dual) {
+            // The lower block provides B x̃ = z + (ν − λ) / ρ without a sparse product.
+            let multiplier = RELAXATION * step + (1.0 - RELAXATION) * split.lambda;
+            split.project(split.z + multiplier / split.penalty);
+        }
+    }
+}
+
+impl BoxSplit {
+    fn project(&mut self, value: f64) {
+        self.z = value.clamp(self.lower, self.upper);
+        self.lambda = self.penalty * (value - self.z);
+    }
+}
+
+fn box_bounds(problem: &Problem) -> impl Iterator<Item = (&f64, &f64)> {
+    let rows = problem.row_bounds();
+    let vars = problem.var_bounds();
+    rows.lower()
+        .iter()
+        .chain(vars.lower())
+        .zip(rows.upper().iter().chain(vars.upper()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Bounds, Csr};
+
+    #[test]
+    fn a_bound_update_reuses_the_factor_and_reports_maximization_duals() {
+        let mut problem = Problem::maximize(
+            vec![4.0],
+            Csr::from_triplets(1, 1, [(0, 0, 1.0)]).unwrap(),
+            Bounds::at_most(vec![1.0]).unwrap(),
+            Bounds::free(1),
+        )
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(1, 1, [(0, 0, -2.0)]).unwrap())
+        .unwrap();
+        let mut direct = Direct::new(&problem).unwrap();
+        let settings = Settings {
+            tolerance: 1e-8,
+            iteration_limit: 10_000,
+            ..Settings::default()
+        };
+        let first = direct.solve(&problem, &settings, &[0.0], &[0.0]);
+        assert_eq!(first.status, Status::Optimal, "{first:?}");
+        assert!((first.x[0] - 1.0).abs() < 1e-7);
+        assert!((first.y[0] - 2.0).abs() < 1e-7);
+        assert!((first.objective - 3.0).abs() < 1e-7);
+
+        let first_y = [-first.y[0]];
+        let same = direct.solve(&problem, &settings, &first.x, &first_y);
+        assert_eq!(same.status, Status::Optimal);
+        assert_eq!(same.iterations, 0);
+
+        problem
+            .set_row_bounds(Bounds::at_most(vec![1.5]).unwrap())
+            .unwrap();
+        let second = direct.solve(&problem, &settings, &first.x, &first_y);
+        assert_eq!(second.status, Status::Optimal, "{second:?}");
+        assert!((second.x[0] - 1.5).abs() < 1e-7);
+        assert!((second.y[0] - 1.0).abs() < 1e-7);
+        assert!((second.objective - 3.75).abs() < 1e-7);
+
+        problem.set_objective(vec![2.0]).unwrap();
+        problem
+            .set_var_bounds(Bounds::at_least(vec![1.2]).unwrap())
+            .unwrap();
+        let third = direct.solve(&problem, &settings, &second.x, &[-second.y[0]]);
+        assert_eq!(third.status, Status::Optimal, "{third:?}");
+        assert!((third.x[0] - 1.2).abs() < 1e-7);
+        assert!(third.y[0].abs() < 1e-7);
+        assert!((third.objective - 0.96).abs() < 1e-7);
+    }
+}

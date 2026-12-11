@@ -1,9 +1,7 @@
 //! MPS reader.
 //!
-//! Parses the linear subset of the MPS format into a [`Problem`]. Fields are
-//! split on whitespace, which reads both free-format files and the
-//! fixed-format files of the standard collections (Netlib, MIPLIB). Names
-//! that contain spaces are not supported.
+//! Parses linear MPS and quadratic QPS into a [`Problem`]. The reader tries
+//! whitespace-separated fields, then fixed columns for names containing spaces.
 //!
 //! Conventions that the format leaves implicit follow HiGHS: the first `N`
 //! row is the objective and later ones are dropped, a right-hand side on the
@@ -22,7 +20,7 @@ use crate::sparse::{Csr, SparseError};
 pub struct MpsModel {
     /// The `NAME` of the model; empty when absent.
     pub name: String,
-    /// The linear program. Integrality is not part of it; see
+    /// The continuous problem. Integrality is recorded separately; see
     /// [`integer_columns`](Self::integer_columns).
     pub problem: Problem,
     /// Name of every constraint row, in row order.
@@ -30,7 +28,7 @@ pub struct MpsModel {
     /// Name of every column, in column order.
     pub column_names: Vec<String>,
     /// Columns declared integer. A continuous solve treats the model as its
-    /// LP relaxation.
+    /// continuous relaxation.
     pub integer_columns: Vec<usize>,
 }
 
@@ -67,6 +65,10 @@ pub enum MpsErrorKind {
     UnknownColumn(String),
     /// The text has no `N` row to use as the objective.
     MissingObjective,
+    /// The text supplies more than one quadratic objective section.
+    DuplicateQuadraticObjective,
+    /// A `QUADOBJ` entry is above the declared lower triangle.
+    OutsideQuadraticTriangle,
     /// The parsed data does not form a valid matrix.
     Matrix(SparseError),
     /// The parsed data does not form a valid problem.
@@ -91,6 +93,12 @@ impl fmt::Display for MpsError {
             MpsErrorKind::UnknownRow(name) => write!(f, "row {name:?} is not declared"),
             MpsErrorKind::UnknownColumn(name) => write!(f, "column {name:?} is not declared"),
             MpsErrorKind::MissingObjective => f.write_str("no objective row"),
+            MpsErrorKind::DuplicateQuadraticObjective => {
+                f.write_str("more than one quadratic objective section")
+            }
+            MpsErrorKind::OutsideQuadraticTriangle => {
+                f.write_str("QUADOBJ entry is outside the lower triangle")
+            }
             MpsErrorKind::Matrix(error) => write!(f, "{error}"),
             MpsErrorKind::Problem(error) => write!(f, "{error}"),
         }
@@ -116,8 +124,21 @@ enum Section {
     Rhs,
     Ranges,
     Bounds,
+    Quadratic(QuadraticStorage),
     /// `OBJSENSE` written inside `ROWS` by some writers; tolerated and skipped.
     Ignored,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QuadraticStorage {
+    LowerTriangle,
+    Full,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModelFormat {
+    Mps,
+    Qps,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -155,6 +176,7 @@ struct Builder {
     integer: Vec<bool>,
     bounded: Vec<bool>,
     entries: Vec<(usize, usize, f64)>,
+    quadratic: Option<Vec<(usize, usize, f64)>>,
     in_integer_block: bool,
 }
 
@@ -190,11 +212,37 @@ struct Builder {
 /// # Ok::<(), jkopt::MpsError>(())
 /// ```
 pub fn parse_mps(text: &str) -> Result<MpsModel, MpsError> {
+    parse(text, ModelFormat::Mps)
+}
+
+/// Parses QPS, the MPS extension for a quadratic objective.
+///
+/// `QUADOBJ` contains the lower triangle in column order, and `QMATRIX`
+/// contains the full symmetric matrix. The objective contribution is
+/// `0.5 * xᵀQx`. A file without either section describes a linear program.
+///
+/// # Examples
+/// ```
+/// let text = "NAME qp\nROWS\n N cost\nCOLUMNS\n x cost -2\nQUADOBJ\n x x 4\nENDATA\n";
+/// let model = jkopt::parse_qps(text)?;
+/// assert_eq!(model.problem.objective_value(&[2.0]), 4.0);
+/// # Ok::<(), jkopt::MpsError>(())
+/// ```
+///
+/// # Errors
+/// Returns a [`MpsError`] if a quadratic entry references an undeclared
+/// column, the matrix encoding is invalid, or the input violates the
+/// supported MPS syntax.
+pub fn parse_qps(text: &str) -> Result<MpsModel, MpsError> {
+    parse(text, ModelFormat::Qps)
+}
+
+fn parse(text: &str, format: ModelFormat) -> Result<MpsModel, MpsError> {
     // Whitespace splitting reads free format and almost all fixed-format
     // files. A file that fails this way may be fixed format with spaces
     // inside names, so it gets one more reading by column position.
-    parse_with(text, |line| line.split_whitespace().collect())
-        .or_else(|error| parse_with(text, fixed_fields).map_err(|_| error))
+    parse_with(text, format, |line| line.split_whitespace().collect())
+        .or_else(|error| parse_with(text, format, fixed_fields).map_err(|_| error))
 }
 
 /// Splits a data line at the column positions of fixed-format MPS.
@@ -210,6 +258,7 @@ fn fixed_fields(line: &str) -> Vec<&str> {
 
 fn parse_with<'a>(
     text: &'a str,
+    format: ModelFormat,
     data_fields: impl Fn(&'a str) -> Vec<&'a str>,
 ) -> Result<MpsModel, MpsError> {
     let mut builder = Builder::default();
@@ -241,6 +290,14 @@ fn parse_with<'a>(
                 "RHS" => Section::Rhs,
                 "RANGES" => Section::Ranges,
                 "BOUNDS" => Section::Bounds,
+                "QUADOBJ" if format == ModelFormat::Qps => {
+                    builder.start_quadratic().map_err(at)?;
+                    Section::Quadratic(QuadraticStorage::LowerTriangle)
+                }
+                "QMATRIX" if format == ModelFormat::Qps => {
+                    builder.start_quadratic().map_err(at)?;
+                    Section::Quadratic(QuadraticStorage::Full)
+                }
                 "OBJSENSEMAX" => {
                     builder.maximize = true;
                     Section::Ignored
@@ -263,6 +320,9 @@ fn parse_with<'a>(
             Some(Section::Rhs) => builder.rhs_or_range(&fields, false).map_err(at)?,
             Some(Section::Ranges) => builder.rhs_or_range(&fields, true).map_err(at)?,
             Some(Section::Bounds) => builder.bound(&fields).map_err(at)?,
+            Some(Section::Quadratic(storage)) => {
+                builder.quadratic_entry(&fields, storage).map_err(at)?;
+            }
         }
     }
     builder.finish().map_err(|kind| MpsError { line: 0, kind })
@@ -284,6 +344,44 @@ fn name_value_pairs<'a>(fields: &'a [&'a str]) -> Result<&'a [&'a str], MpsError
 }
 
 impl Builder {
+    fn start_quadratic(&mut self) -> Result<(), MpsErrorKind> {
+        if self.quadratic.is_some() {
+            return Err(MpsErrorKind::DuplicateQuadraticObjective);
+        }
+        self.quadratic = Some(Vec::new());
+        Ok(())
+    }
+
+    fn quadratic_entry(
+        &mut self,
+        fields: &[&str],
+        storage: QuadraticStorage,
+    ) -> Result<(), MpsErrorKind> {
+        if fields.len() != 3 && fields.len() != 5 {
+            return Err(MpsErrorKind::MalformedLine);
+        }
+        let column = |name: &str| {
+            self.columns
+                .get(name)
+                .copied()
+                .ok_or_else(|| MpsErrorKind::UnknownColumn(name.to_owned()))
+        };
+        let col = column(fields[0])?;
+        let matrix = self.quadratic.as_mut().expect("quadratic section is open");
+        for &[name, value] in fields[1..].as_chunks::<2>().0 {
+            let row = column(name)?;
+            let coefficient = number(value)?;
+            if storage == QuadraticStorage::LowerTriangle && row < col {
+                return Err(MpsErrorKind::OutsideQuadraticTriangle);
+            }
+            matrix.push((row, col, coefficient));
+            if storage == QuadraticStorage::LowerTriangle && row != col {
+                matrix.push((col, row, coefficient));
+            }
+        }
+        Ok(())
+    }
+
     fn set_sense(&mut self, text: &str) -> Result<(), MpsErrorKind> {
         match text.to_ascii_uppercase().as_str() {
             "MAX" | "MAXIMIZE" => self.maximize = true,
@@ -460,9 +558,17 @@ impl Builder {
         } else {
             Problem::minimize
         };
-        let problem = build(self.objective, constraints, rows, vars)
+        let mut problem = build(self.objective, constraints, rows, vars)
             .and_then(|problem| problem.with_offset(self.offset))
             .map_err(MpsErrorKind::Problem)?;
+        if let Some(entries) = self.quadratic {
+            let columns = self.column_names.len();
+            let quadratic =
+                Csr::from_triplets(columns, columns, entries).map_err(MpsErrorKind::Matrix)?;
+            problem = problem
+                .with_quadratic(quadratic)
+                .map_err(MpsErrorKind::Problem)?;
+        }
         let integer_columns = (0..self.column_names.len())
             .filter(|&col| self.integer[col])
             .collect();
@@ -574,6 +680,41 @@ ENDATA
         assert_eq!(model.problem.row_bounds().upper(), [4.0]);
         assert_eq!(model.problem.var_bounds().upper(), [3.0]);
         assert_eq!(model.problem.constraints().values(), [2.0]);
+    }
+
+    #[test]
+    fn quadratic_formats_give_the_same_objective() {
+        let mps = "ROWS\n N cost\nCOLUMNS\n x cost 1\n y cost 2\nRHS\n rhs cost -3\n";
+        let triangle = format!("{mps}QUADOBJ\n x x 4 y 2\n y y 6\nENDATA\n");
+        let full = format!("{mps}QMATRIX\n x x 4 y 2\n y x 2 y 6\nENDATA\n");
+        let problem = parse_qps(&triangle).unwrap().problem;
+        assert_eq!(problem, parse_qps(&full).unwrap().problem);
+        assert_eq!(problem.objective_value(&[2.0, 3.0]), 58.0);
+        assert!(matches!(
+            parse_mps(&triangle).unwrap_err().kind,
+            MpsErrorKind::UnsupportedSection(_)
+        ));
+    }
+
+    #[test]
+    fn quadratic_entries_must_name_columns_in_the_declared_triangle() {
+        let mps = "ROWS\n N cost\nCOLUMNS\n x cost 1\n y cost 2\nQUADOBJ\n";
+        let unknown = format!("{mps} x z 2\nENDATA\n");
+        assert_eq!(
+            parse_qps(&unknown).unwrap_err(),
+            MpsError {
+                line: 7,
+                kind: MpsErrorKind::UnknownColumn("z".to_owned()),
+            }
+        );
+        let wrong_triangle = format!("{mps} y x 2\nENDATA\n");
+        assert_eq!(
+            parse_qps(&wrong_triangle).unwrap_err(),
+            MpsError {
+                line: 7,
+                kind: MpsErrorKind::OutsideQuadraticTriangle,
+            }
+        );
     }
 
     #[test]

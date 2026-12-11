@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Download benchmark instances listed in a manifest into .cache/benchmarks/.
 
-Each manifest row pins the SHA-256 of the compressed file. A cached file is
-reused only if its hash matches; a download whose hash differs is rejected.
+Each manifest pins a SHA-256 per instance. Cached files are reused only when
+their hashes match, and downloads with a different hash are rejected.
 """
 
 import argparse
@@ -12,17 +12,25 @@ import hashlib
 import pathlib
 import sys
 import urllib.request
+import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SOURCES = {
-    "netlib": "https://raw.githubusercontent.com/coin-or-tools/Data-Netlib/"
-    "f1cc423067407d55d579c9c35fb01edf860dbc24/{name}.mps.gz",
+NETLIB_SOURCE = (
+    "https://raw.githubusercontent.com/coin-or-tools/Data-Netlib/"
+    "f1cc423067407d55d579c9c35fb01edf860dbc24/{name}.mps.gz"
+)
+# Original distribution at https://www.doc.ic.ac.uk/~im/#DATA.
+MAROS_SOURCE = "https://www.doc.ic.ac.uk/~im/"
+MAROS_ARCHIVES = {
+    "QPDATA1.ZIP": "1a851ba04d002c1e623367dd78a4c7d71730fc58f1296e7f83afa41e412b2323",
+    "QPDATA2.ZIP": "8e96a76e3fcdac1999626926f3fa629fa7476b01a51b8d6cd312cc539e79994f",
+    "QPDATA3.ZIP": "bc60bb823783ba10301ad48e4e8cca4d4af2a743ea739551ecb1c0ce40e21ed5",
 }
 
 
-def fetch(suite: str, max_tier: int) -> int:
-    manifest = ROOT / "benchmarks" / f"{suite}.tsv"
-    cache = ROOT / ".cache" / "benchmarks" / suite
+def fetch_netlib(max_tier: int) -> int:
+    manifest = ROOT / "benchmarks" / "netlib.tsv"
+    cache = ROOT / ".cache" / "benchmarks" / "netlib"
     cache.mkdir(parents=True, exist_ok=True)
     failures = 0
     with manifest.open(newline="") as handle:
@@ -32,7 +40,7 @@ def fetch(suite: str, max_tier: int) -> int:
             name = row["name"]
             archive = cache / f"{name}.mps.gz"
             if not archive.exists() or sha256(archive.read_bytes()) != row["sha256"]:
-                url = SOURCES[suite].format(name=name)
+                url = NETLIB_SOURCE.format(name=name)
                 with urllib.request.urlopen(url, timeout=60) as response:
                     data = response.read()
                 if sha256(data) != row["sha256"]:
@@ -44,16 +52,51 @@ def fetch(suite: str, max_tier: int) -> int:
     return failures
 
 
+def fetch_maros() -> int:
+    manifest = ROOT / "benchmarks" / "maros.tsv"
+    cache = ROOT / ".cache" / "benchmarks" / "maros"
+    cache.mkdir(parents=True, exist_ok=True)
+    with manifest.open(newline="") as handle:
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+
+    failures = 0
+    for name, expected in MAROS_ARCHIVES.items():
+        archive = cache / name
+        if not archive.exists() or sha256(archive.read_bytes()) != expected:
+            with urllib.request.urlopen(MAROS_SOURCE + name, timeout=60) as response:
+                data = response.read()
+            if sha256(data) != expected:
+                print(f"{name}: archive checksum mismatch", file=sys.stderr)
+                failures += 1
+                continue
+            archive.write_bytes(data)
+        with zipfile.ZipFile(archive) as files:
+            for row in rows:
+                if row["archive"] != name:
+                    continue
+                path = cache / f"{row['name']}.qps"
+                if path.exists() and sha256(path.read_bytes()) == row["sha256"]:
+                    continue
+                data = files.read(row["member"])
+                if sha256(data) != row["sha256"]:
+                    print(f"{row['name']}: instance checksum mismatch", file=sys.stderr)
+                    failures += 1
+                    continue
+                path.write_bytes(data)
+    return failures
+
+
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=sorted(SOURCES), default="netlib")
-    parser.add_argument("--tier", type=int, default=2, help="highest tier to fetch")
+    parser.add_argument("--suite", choices=("netlib", "maros"), default="netlib")
+    parser.add_argument("--tier", type=int, default=2, help="highest Netlib tier to fetch")
     args = parser.parse_args()
-    return 1 if fetch(args.suite, args.tier) else 0
+    failures = fetch_netlib(args.tier) if args.suite == "netlib" else fetch_maros()
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":

@@ -1,14 +1,15 @@
 # jkopt
 
-A first-order solver for linear programs, written in safe Rust. The iteration
-runs on the CPU or on a GPU, in `f32` or `f64`; every reported residual is
-measured in `f64` on the original problem.
+A solver for linear, convex quadratic, and second-order cone programs,
+written in safe Rust. Every reported residual is measured in `f64` on the
+original problem.
 
 jkopt implements restarted, reflected Halpern PDHG (the method behind cuPDLPx)
 on a bounded-form model, `row_lower ≤ Ax ≤ row_upper` with variable bounds.
-One kernel source serves Metal, Vulkan, DirectX 12 and WebGPU through
-[CubeCL](https://github.com/tracel-ai/cubecl), and the solver is meant to grow
-conic problem classes behind the same interface.
+One LP kernel source serves Metal, Vulkan, DirectX 12 and WebGPU through
+[CubeCL](https://github.com/tracel-ai/cubecl). Quadratic and conic PDHG runs on
+one CPU thread in `f32` or `f64`. The optional `direct` feature adds a CPU
+solver that reuses a sparse factorization for LPs and QPs.
 
 **Status: early.** Linear programs on CPU threads and on a GPU through wgpu,
 including in a browser. The CUDA engine compiles and has never run on NVIDIA
@@ -30,10 +31,11 @@ hardware. No infeasibility detection, no presolve. See
 
 ## Use it
 
-From the command line, on an MPS file:
+Solve an MPS or QPS model from the command line.
 
 ```sh
 mise exec -- cargo run --release -- solve model.mps --precision f32 --tolerance 1e-6
+mise exec -- cargo run --release --features direct -- solve model.qps --method direct
 ```
 
 The exit status is 0 when the solve is optimal, 1 when it stopped for any other
@@ -62,6 +64,12 @@ assert!((solution.objective + 5.0).abs() < 1e-3);
 A `Solver` is a session. It keeps the last point, so solving again resumes, and
 solving after `set_objective`, `set_row_bounds` or `set_var_bounds` warm starts
 from the previous solution.
+
+`Problem::with_quadratic` adds a full symmetric Hessian. Use
+`Problem::with_cones` and `SecondOrderCone` for affine cone constraints on
+consecutive rows with free bounds. `Solver::new_direct` supports box-constrained
+LPs and QPs in `f64` on one CPU thread. Its factorization survives changes to
+the linear objective and row or variable bounds.
 
 ## Precision
 

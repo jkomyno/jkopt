@@ -1,8 +1,9 @@
 # Architecture
 
-jkopt solves linear programs with a first-order method whose iteration can run
-on any device and in single or double precision, while every reported result is
-measured in `f64` on the original problem.
+jkopt solves linear, convex quadratic, and second-order cone programs. LP
+iteration runs on a CPU or GPU. Quadratic and conic iteration runs on one CPU
+thread, and an optional direct solver supports LPs and QPs. Every reported
+residual is measured in `f64` on the original problem.
 
 This guide says which module owns what, how a solve flows, and where to check a
 change. For why the design is this way, read the module documentation it points
@@ -14,14 +15,17 @@ Every part of the crate consumes one model, the bounded form in
 [`src/problem.rs`](../src/problem.rs):
 
 ```text
-minimize    cᵀx + c₀
+minimize    ½xᵀQx + cᵀx + c₀
 subject to  row_lower ≤ A x ≤ row_upper
             var_lower ≤   x ≤ var_upper
+            (A x + b)[block] ∈ K for each cone block
 ```
 
 An equality row has equal bounds. A one-sided row has an infinite bound. MPS
 files map to it without reformulation, and so do bound changes from a
-controller or a branch-and-bound tree. The model is always `f64`.
+controller or a branch-and-bound tree. QPS fills the optional symmetric
+Hessian. An affine cone block uses consecutive free rows and has its own
+offset. The model is always `f64`.
 
 ## Modules
 
@@ -30,9 +34,11 @@ controller or a branch-and-bound tree. The model is always `f64`.
 | [`scalar`](../src/scalar.rs) | `Real`, the sealed trait for `f32` and `f64`, and `Precision`, the run-time choice between them. |
 | [`sparse`](../src/sparse.rs) | `Csr`, the one sparse format, with `u32` indices and validated invariants. |
 | [`problem`](../src/problem.rs) | `Problem` and `Bounds`, with validation at construction and at every update. |
-| [`mps`](../src/mps.rs) | `parse_mps`, from MPS text to a `Problem` plus names. |
+| [`mps`](../src/mps.rs) | `parse_mps` and `parse_qps`, from text to a `Problem` plus names. |
 | [`pdlp`](../src/pdlp/mod.rs) | `Solver`, the session. It owns the solve loop: restarts, the primal weight, termination, and the `f64` center. |
 | [`pdlp::engine`](../src/pdlp/engine.rs) | The `Engine` trait and `CpuEngine`. An engine owns the scaled matrix and the iterates in its working precision. |
+| [`pdlp::conic`](../src/pdlp/conic.rs) | CPU Condat–Vũ steps and second-order cone projections. |
+| [`pdlp::direct`](../src/pdlp/direct.rs) | Sparse LDLᵀ factorization and ADMM with cached factors. |
 | [`pdlp::gpu`](../src/pdlp/gpu.rs) | `GpuEngine`, the same iteration as CubeCL kernels. Compiled only with the `wgpu` or `cuda` feature. |
 | [`pdlp::scaling`](../src/pdlp/scaling.rs) | Diagonal preconditioning and the maps between original and scaled units. |
 | [`pdlp::kkt`](../src/pdlp/kkt.rs) | Residuals and objective values in `f64` on the original problem. |
@@ -57,6 +63,16 @@ interface.
    and measures the result against the original problem. It then stops,
    continues, or restarts. A restart moves the center to the candidate, adapts
    the primal weight, and goes back to step 3.
+
+A quadratic gradient limits the primal step and uses Halpern anchoring without
+full reflection. Cone blocks use a common row scale so equilibration preserves
+the cone. The dual step projects the full affine-cone multiplier before
+returning a correction to the center.
+
+`Solver::new_direct` builds a sparse quasi-definite system for ADMM. Its
+factorization depends on the matrix, the Hessian, and the penalties chosen
+at construction. Bounds and linear objective updates reuse the factorization.
+Both methods call the same original-unit optimality check.
 
 Two properties follow from this split.
 
@@ -125,7 +141,7 @@ the host.
 - One device per solve. Nothing is partitioned across GPUs.
 - The convergence check runs on the host: two `f64` matrix products per
   check, on one thread, whatever the device.
-- Quadratic objectives and cones are not modelled.
+- Quadratic objectives and cones run on one CPU thread.
 
 ## Where to check a change
 
