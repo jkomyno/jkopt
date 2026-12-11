@@ -29,11 +29,21 @@ impl Kkt {
     }
 }
 
-/// Evaluates `x` and `y` against `problem`.
+/// The two products an evaluation computes, kept for the caller to reuse.
+#[derive(Default)]
+pub(crate) struct Products {
+    /// `A x`.
+    pub(crate) activity: Vec<f64>,
+    /// `Aᵀ y`.
+    pub(crate) aty: Vec<f64>,
+}
+
+/// Evaluates `x` and `y` against `problem`, leaving `A x` and `Aᵀ y` in
+/// `products`.
 ///
 /// `y` is the multiplier vector of the minimization form: for a maximization
 /// problem the caller passes the negated user-facing duals.
-pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64]) -> Kkt {
+pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut Products) -> Kkt {
     let sign = problem.sense().sign();
     let a = problem.constraints();
     let (rows, vars) = (problem.row_bounds(), problem.var_bounds());
@@ -41,16 +51,20 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64]) -> Kkt {
     let mut primal_sq = 0.0;
     let mut dual_sq = 0.0;
     let mut dual_objective = sign * problem.offset();
-    let mut aty = vec![0.0; problem.num_vars()];
+    let Products { activity, aty } = products;
+    activity.clear();
+    aty.clear();
+    aty.resize(problem.num_vars(), 0.0);
     for (row, &multiplier) in y.iter().enumerate() {
         let (indices, values) = a.row(row);
-        let mut activity = 0.0;
+        let mut row_activity = 0.0;
         for (&col, value) in indices.iter().zip(values) {
-            activity += value * x[col as usize];
+            row_activity += value * x[col as usize];
             aty[col as usize] += value * multiplier;
         }
+        activity.push(row_activity);
         let (lower, upper) = (rows.lower()[row], rows.upper()[row]);
-        primal_sq += (activity - activity.clamp(lower, upper)).powi(2);
+        primal_sq += (row_activity - row_activity.clamp(lower, upper)).powi(2);
         price(multiplier, lower, upper, &mut dual_objective, &mut dual_sq);
     }
     let mut primal_objective = sign * problem.offset();
@@ -113,7 +127,7 @@ mod tests {
 
     #[test]
     fn the_optimal_pair_has_zero_residuals() {
-        let kkt = evaluate(&problem(), &[1.0, 3.0], &[-1.0]);
+        let kkt = evaluate(&problem(), &[1.0, 3.0], &[-1.0], &mut Products::default());
         assert_eq!(kkt.primal_objective, -7.0);
         assert_eq!(kkt.dual_objective, -7.0);
         assert_eq!(kkt.worst(), 0.0);
@@ -121,11 +135,11 @@ mod tests {
 
     #[test]
     fn violations_show_up_in_the_matching_residual() {
-        let infeasible = evaluate(&problem(), &[3.0, 3.0], &[-1.0]);
+        let infeasible = evaluate(&problem(), &[3.0, 3.0], &[-1.0], &mut Products::default());
         assert!(infeasible.primal > 0.0);
         assert_eq!(infeasible.dual, 0.0);
         // A positive multiplier on a row without a lower bound is dual infeasible.
-        let wrong_sign = evaluate(&problem(), &[1.0, 3.0], &[1.0]);
+        let wrong_sign = evaluate(&problem(), &[1.0, 3.0], &[1.0], &mut Products::default());
         assert!(wrong_sign.dual > 0.0);
         assert_eq!(wrong_sign.primal, 0.0);
     }

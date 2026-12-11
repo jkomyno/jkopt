@@ -48,7 +48,8 @@ impl Scaling {
             bound: 1.0,
             objective: 1.0,
         };
-        let (lower, upper) = scaling.row_bounds(rows);
+        let lower = scaling.rows(rows.lower().iter().copied());
+        let upper = scaling.rows(rows.upper().iter().copied());
         scaling.bound = 1.0 / (1.0 + bound_norm(&lower, &upper));
         let c_norm = scaling.objective(objective.iter().copied());
         scaling.objective = 1.0 / (1.0 + norm(&c_norm));
@@ -62,26 +63,21 @@ impl Scaling {
             .collect()
     }
 
-    /// Scales row bounds; infinities are preserved.
-    pub(crate) fn row_bounds(&self, bounds: &Bounds) -> (Vec<f64>, Vec<f64>) {
-        let scale = |side: &[f64]| -> Vec<f64> {
-            side.iter()
-                .zip(&self.row)
-                .map(|(b, r)| self.bound * r * b)
-                .collect()
-        };
-        (scale(bounds.lower()), scale(bounds.upper()))
+    /// Scales row quantities such as row bounds; infinities are preserved.
+    pub(crate) fn rows(&self, values: impl Iterator<Item = f64>) -> Vec<f64> {
+        values
+            .zip(&self.row)
+            .map(|(value, r)| self.bound * r * value)
+            .collect()
     }
 
-    /// Scales variable bounds; infinities are preserved.
-    pub(crate) fn var_bounds(&self, bounds: &Bounds) -> (Vec<f64>, Vec<f64>) {
-        let scale = |side: &[f64]| -> Vec<f64> {
-            side.iter()
-                .zip(&self.col)
-                .map(|(b, d)| self.bound * b / d)
-                .collect()
-        };
-        (scale(bounds.lower()), scale(bounds.upper()))
+    /// Scales variable quantities such as variable bounds; infinities are
+    /// preserved.
+    pub(crate) fn vars(&self, values: impl Iterator<Item = f64>) -> Vec<f64> {
+        values
+            .zip(&self.col)
+            .map(|(value, d)| self.bound * value / d)
+            .collect()
     }
 
     /// Maps original primal and dual points into scaled coordinates, in place.
@@ -169,10 +165,19 @@ pub(crate) fn max_singular_value(matrix: &Csr<f64>) -> f64 {
     const MAX_ITERATIONS: usize = 5000;
     const TOLERANCE: f64 = 1e-4;
     let transpose = matrix.transpose();
-    // A fixed, sign-varying start vector keeps the estimate deterministic
-    // without being orthogonal to the leading singular vector in practice.
+    // A fixed pseudo-random start in [-1, 1] keeps the estimate deterministic.
+    // Mixed signs matter: an all-positive start is orthogonal to the leading
+    // singular vector of some flow matrices.
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
     let mut v: Vec<f64> = (0..matrix.ncols())
-        .map(|j| 1.0 + 0.5 * ((j % 7) as f64 - 3.0) / 3.0)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            #[allow(clippy::cast_precision_loss)]
+            let unit = (state >> 11) as f64 / (1_u64 << 53) as f64;
+            2.0 * unit - 1.0
+        })
         .collect();
     let mut av = vec![0.0; matrix.nrows()];
     let mut atav = vec![0.0; matrix.ncols()];

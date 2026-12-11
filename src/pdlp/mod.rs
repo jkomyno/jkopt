@@ -6,6 +6,12 @@
 //! is fixed: an [`Engine`] iterates in the working precision, and this module
 //! decides when to restart and when to stop from `f64` measurements on the
 //! original problem.
+//!
+//! The solution itself is accumulated here in `f64`. The engine only ever
+//! iterates on a correction to the current *center*, and every restart moves
+//! the center to the restart point and hands the engine the problem shifted
+//! by it. A restart therefore doubles as a step of iterative refinement, at
+//! the cost of the two matrix products the convergence check computes anyway.
 
 mod engine;
 mod kkt;
@@ -14,7 +20,8 @@ mod scaling;
 use core::fmt;
 use std::time::{Duration, Instant};
 
-use engine::{CpuEngine, Engine, Movement, ScaledProblem, Steps};
+use engine::{Centered, CpuEngine, Engine, Movement, Steps};
+use kkt::{Kkt, Products};
 use scaling::Scaling;
 
 use crate::problem::{Bounds, Problem, ProblemError};
@@ -28,6 +35,8 @@ const SUFFICIENT_DECAY: f64 = 0.2;
 const NECESSARY_DECAY: f64 = 0.5;
 /// Restart once an epoch is this fraction of all iterations so far.
 const ARTIFICIAL_RESTART: f64 = 0.36;
+/// Relative residuals at or below this are `f64` rounding, not signal.
+const RESIDUAL_NOISE: f64 = 1e-15;
 const PID_PROPORTIONAL: f64 = 0.99;
 const PID_INTEGRAL: f64 = 0.01;
 const PID_SMOOTHING: f64 = 0.3;
@@ -147,25 +156,40 @@ pub struct Solution {
 struct PrimalWeight {
     value: f64,
     integral: f64,
+    /// The weight under which primal and dual residuals were most balanced,
+    /// with that imbalance; the fallback when an update cannot be trusted.
+    best: (f64, f64),
 }
 
 impl PrimalWeight {
     const INITIAL: Self = Self {
         value: 1.0,
         integral: 0.0,
+        best: (1.0, f64::INFINITY),
     };
 
     /// Moves the weight toward balancing primal and dual progress, given how
-    /// far each side travelled during the epoch that just ended.
-    fn update(&mut self, primal_drift: f64, dual_drift: f64) {
+    /// far each side travelled during the epoch that just ended and the
+    /// residuals where it ended.
+    fn update(&mut self, primal_drift: f64, dual_drift: f64, kkt: &Kkt) {
         let in_range = |d: f64| d > 1e-16 && d < 1e12;
-        if !in_range(primal_drift) || !in_range(dual_drift) {
-            *self = Self::INITIAL;
-            return;
+        // A residual at rounding level says nothing about balance: with every
+        // variable boxed, for example, the dual residual is always zero.
+        let ratio = kkt.dual / kkt.primal;
+        let comparable = kkt.dual > RESIDUAL_NOISE && kkt.primal > RESIDUAL_NOISE;
+        let balanced = !comparable || (ratio > 1e-8 && ratio < 1e8);
+        if in_range(primal_drift) && in_range(dual_drift) && balanced {
+            let error = dual_drift.ln() - primal_drift.ln() - self.value.ln();
+            self.integral = PID_SMOOTHING * self.integral + error;
+            self.value *= (PID_PROPORTIONAL * error + PID_INTEGRAL * self.integral).exp();
+        } else {
+            self.value = self.best.0;
+            self.integral = 0.0;
         }
-        let error = dual_drift.ln() - primal_drift.ln() - self.value.ln();
-        self.integral = PID_SMOOTHING * self.integral + error;
-        self.value *= (PID_PROPORTIONAL * error + PID_INTEGRAL * self.integral).exp();
+        let imbalance = ratio.log10().abs();
+        if comparable && imbalance < self.best.1 {
+            self.best = (self.value, imbalance);
+        }
     }
 }
 
@@ -210,6 +234,12 @@ pub struct Solver {
     /// The step size `η`; the primal and dual steps are `η/ω` and `ηω`.
     step: f64,
     weight: PrimalWeight,
+    /// The point the engine's corrections are relative to, in scaled
+    /// coordinates.
+    center_x: Vec<f64>,
+    center_y: Vec<f64>,
+    /// Whether an earlier solve has already restarted away from its start.
+    restarted: bool,
 }
 
 impl fmt::Debug for Solver {
@@ -242,7 +272,6 @@ impl Solver {
                 setting: "check_every",
             });
         }
-        let sign = problem.sense().sign();
         let (scaling, matrix) = Scaling::new(
             problem.constraints(),
             problem.row_bounds(),
@@ -250,27 +279,20 @@ impl Solver {
         );
         let norm = scaling::max_singular_value(&matrix);
         let step = if norm > 0.0 { STEP_SAFETY / norm } else { 1.0 };
-        let (row_lower, row_upper) = scaling.row_bounds(problem.row_bounds());
-        let (var_lower, var_upper) = scaling.var_bounds(problem.var_bounds());
-        let scaled = ScaledProblem {
-            matrix,
-            objective: scaling.objective(problem.objective().iter().map(|c| sign * c)),
-            row_lower,
-            row_upper,
-            var_lower,
-            var_upper,
-        };
         let engine: Box<dyn Engine> = match settings.precision {
-            Precision::F32 => Box::new(CpuEngine::<f32>::new(&scaled)),
-            Precision::F64 => Box::new(CpuEngine::<f64>::new(&scaled)),
+            Precision::F32 => Box::new(CpuEngine::<f32>::new(&matrix)),
+            Precision::F64 => Box::new(CpuEngine::<f64>::new(&matrix)),
         };
         Ok(Self {
+            center_x: vec![0.0; problem.num_vars()],
+            center_y: vec![0.0; problem.num_rows()],
             problem: problem.clone(),
             settings,
             scaling,
             engine,
             step,
             weight: PrimalWeight::INITIAL,
+            restarted: false,
         })
     }
 
@@ -287,13 +309,7 @@ impl Solver {
     ///
     /// Fails as [`Problem::set_objective`] does, leaving the session unchanged.
     pub fn set_objective(&mut self, objective: Vec<f64>) -> Result<(), ProblemError> {
-        self.problem.set_objective(objective)?;
-        let sign = self.problem.sense().sign();
-        let scaled = self
-            .scaling
-            .objective(self.problem.objective().iter().map(|c| sign * c));
-        self.engine.set_objective(&scaled);
-        Ok(())
+        self.problem.set_objective(objective)
     }
 
     /// Replaces the bounds on `A x`; the next solve starts from the current
@@ -303,10 +319,7 @@ impl Solver {
     ///
     /// Fails as [`Problem::set_row_bounds`] does, leaving the session unchanged.
     pub fn set_row_bounds(&mut self, rows: Bounds) -> Result<(), ProblemError> {
-        self.problem.set_row_bounds(rows)?;
-        let (lower, upper) = self.scaling.row_bounds(self.problem.row_bounds());
-        self.engine.set_row_bounds(&lower, &upper);
-        Ok(())
+        self.problem.set_row_bounds(rows)
     }
 
     /// Replaces the bounds on `x`; the next solve starts from the current
@@ -316,10 +329,7 @@ impl Solver {
     ///
     /// Fails as [`Problem::set_var_bounds`] does, leaving the session unchanged.
     pub fn set_var_bounds(&mut self, vars: Bounds) -> Result<(), ProblemError> {
-        self.problem.set_var_bounds(vars)?;
-        let (lower, upper) = self.scaling.var_bounds(self.problem.var_bounds());
-        self.engine.set_var_bounds(&lower, &upper);
-        Ok(())
+        self.problem.set_var_bounds(vars)
     }
 
     /// Starts the next solve from `x` and `y`, given in the units and sign
@@ -342,10 +352,12 @@ impl Solver {
             return Err(mismatch("dual start", self.problem.num_rows(), y.len()));
         }
         let sign = self.problem.sense().sign();
-        let mut x = x.to_vec();
-        let mut y: Vec<f64> = y.iter().map(|y| sign * y).collect();
-        self.scaling.to_scaled(&mut x, &mut y);
-        self.engine.set_iterate(&x, &y);
+        self.center_x.copy_from_slice(x);
+        for (center, y) in self.center_y.iter_mut().zip(y) {
+            *center = sign * y;
+        }
+        self.scaling
+            .to_scaled(&mut self.center_x, &mut self.center_y);
         Ok(())
     }
 
@@ -353,26 +365,52 @@ impl Solver {
     ///
     /// The session keeps the returned point and the adapted primal weight, so
     /// calling `solve` again resumes, and calling it after a data update warm
-    /// starts.
+    /// starts. A start that is already optimal returns without iterating.
     pub fn solve(&mut self) -> Solution {
         let start = Instant::now();
-        let sign = self.problem.sense().sign();
-        let mut x = vec![0.0; self.problem.num_vars()];
-        let mut y = vec![0.0; self.problem.num_rows()];
+        let (rows, cols) = (self.problem.num_rows(), self.problem.num_vars());
+        // The candidate in original units, the engine's correction, and the
+        // products `A x` and `Aᵀ y` at the candidate.
+        let (mut x, mut y) = (vec![0.0; cols], vec![0.0; rows]);
+        let (mut correction_x, mut correction_y) = (vec![0.0; cols], vec![0.0; rows]);
+        let mut products = Products::default();
         let mut iterations = 0_u64;
         let mut restarts = 0_u32;
         let mut epoch_iterations = 0_u64;
-        // Fixed-point error at the anchor and at the previous check;
-        // `None` until the first step of an epoch has measured it.
-        let mut anchor_error: Option<(f64, f64)> = None;
+        // Fixed-point error at the start of the epoch and at the previous
+        // check; `None` until the first step of an epoch has measured it.
+        let mut epoch_error: Option<(f64, f64)> = None;
 
-        let (status, kkt) = loop {
-            let batch = match anchor_error {
+        let mut kkt =
+            self.evaluate_candidate(&correction_x, &correction_y, &mut x, &mut y, &mut products);
+        let status = loop {
+            if !kkt.worst().is_finite() {
+                break Status::NumericalError;
+            }
+            if kkt.worst() <= self.settings.tolerance {
+                break Status::Optimal;
+            }
+            if iterations >= self.settings.iteration_limit {
+                break Status::IterationLimit;
+            }
+            if self
+                .settings
+                .time_limit
+                .is_some_and(|limit| start.elapsed() >= limit)
+            {
+                break Status::TimeLimit;
+            }
+
+            if epoch_iterations == 0 {
+                // Start an epoch at the candidate just evaluated.
+                self.recenter(&x, &y, &products);
+                epoch_error = None;
+            }
+            let batch = match epoch_error {
                 None => 1,
                 Some(_) => u64::from(self.settings.check_every),
             }
-            .min(self.settings.iteration_limit - iterations)
-            .max(1);
+            .min(self.settings.iteration_limit - iterations);
             let steps = Steps {
                 primal: self.step / self.weight.value,
                 dual: self.step * self.weight.value,
@@ -382,55 +420,56 @@ impl Solver {
             iterations += batch;
             epoch_iterations += batch;
             let error = self.fixed_point_error(movement);
-
-            self.engine.read_candidate(&mut x, &mut y);
-            self.scaling.to_original(&mut x, &mut y);
-            let kkt = kkt::evaluate(&self.problem, &x, &y);
-            if !error.is_finite() || !kkt.worst().is_finite() {
-                break (Status::NumericalError, kkt);
+            if !error.is_finite() {
+                break Status::NumericalError;
             }
-            if kkt.worst() <= self.settings.tolerance {
-                break (Status::Optimal, kkt);
-            }
-            if iterations >= self.settings.iteration_limit {
-                break (Status::IterationLimit, kkt);
-            }
-            if self
-                .settings
-                .time_limit
-                .is_some_and(|limit| start.elapsed() >= limit)
-            {
-                break (Status::TimeLimit, kkt);
-            }
-
-            let Some((at_anchor, previous)) = anchor_error else {
-                anchor_error = Some((error, error));
+            let Some((at_start, previous)) = epoch_error else {
+                // The first step only measures the error at the epoch start.
+                epoch_error = Some((error, error));
                 continue;
             };
+
+            self.engine
+                .read_candidate(&mut correction_x, &mut correction_y);
+            kkt = self.evaluate_candidate(
+                &correction_x,
+                &correction_y,
+                &mut x,
+                &mut y,
+                &mut products,
+            );
             #[allow(clippy::cast_precision_loss)]
-            let restart = restarts == 0
-                || error <= SUFFICIENT_DECAY * at_anchor
-                || (error <= NECESSARY_DECAY * at_anchor && error > previous)
+            let restart = !self.restarted
+                || error <= SUFFICIENT_DECAY * at_start
+                || (error <= NECESSARY_DECAY * at_start && error > previous)
                 || epoch_iterations as f64 >= ARTIFICIAL_RESTART * iterations as f64;
             if restart {
-                let drift = self.engine.restart();
-                self.weight.update(drift.primal, drift.dual);
+                self.weight.update(
+                    scaling::norm(&correction_x),
+                    scaling::norm(&correction_y),
+                    &kkt,
+                );
+                self.restarted = true;
                 restarts += 1;
                 epoch_iterations = 0;
-                anchor_error = None;
             } else {
-                anchor_error = Some((at_anchor, error));
+                epoch_error = Some((at_start, error));
             }
         };
 
         if status == Status::NumericalError {
-            self.engine
-                .set_iterate(&vec![0.0; x.len()], &vec![0.0; y.len()]);
+            self.center_x.fill(0.0);
+            self.center_y.fill(0.0);
             self.weight = PrimalWeight::INITIAL;
+            self.restarted = false;
         } else {
             // Continue the next solve from the point being returned.
-            self.engine.restart();
+            self.center_x.copy_from_slice(&x);
+            self.center_y.copy_from_slice(&y);
+            self.scaling
+                .to_scaled(&mut self.center_x, &mut self.center_y);
         }
+        let sign = self.problem.sense().sign();
         for multiplier in &mut y {
             *multiplier *= sign;
         }
@@ -449,6 +488,66 @@ impl Solver {
             restarts,
             solve_time: start.elapsed(),
         }
+    }
+
+    /// Forms the candidate `center + correction` in original units in `x` and
+    /// `y`, and measures it.
+    fn evaluate_candidate(
+        &self,
+        correction_x: &[f64],
+        correction_y: &[f64],
+        x: &mut [f64],
+        y: &mut [f64],
+        products: &mut Products,
+    ) -> Kkt {
+        for ((x, center), correction) in x.iter_mut().zip(&self.center_x).zip(correction_x) {
+            *x = center + correction;
+        }
+        for ((y, center), correction) in y.iter_mut().zip(&self.center_y).zip(correction_y) {
+            *y = center + correction;
+        }
+        self.scaling.to_original(x, y);
+        let vars = self.problem.var_bounds();
+        for ((x, &lower), &upper) in x.iter_mut().zip(vars.lower()).zip(vars.upper()) {
+            *x = x.clamp(lower, upper);
+        }
+        kkt::evaluate(&self.problem, x, y, products)
+    }
+
+    /// Moves the center to `(x, y)`, given in original units with their
+    /// products, and hands the engine the problem relative to it.
+    fn recenter(&mut self, x: &[f64], y: &[f64], products: &Products) {
+        let problem = &self.problem;
+        let sign = problem.sense().sign();
+        let (rows, vars) = (problem.row_bounds(), problem.var_bounds());
+        self.center_x.copy_from_slice(x);
+        self.center_y.copy_from_slice(y);
+        self.scaling
+            .to_scaled(&mut self.center_x, &mut self.center_y);
+        let reduced_cost = problem
+            .objective()
+            .iter()
+            .zip(&products.aty)
+            .map(|(c, aty)| sign * c - aty);
+        let shift = |bounds: &[f64], by: &[f64]| -> Vec<f64> {
+            bounds
+                .iter()
+                .zip(by)
+                .map(|(bound, by)| bound - by)
+                .collect()
+        };
+        self.engine.recenter(&Centered {
+            objective: &self.scaling.objective(reduced_cost),
+            row_lower: &self
+                .scaling
+                .rows(shift(rows.lower(), &products.activity).into_iter()),
+            row_upper: &self
+                .scaling
+                .rows(shift(rows.upper(), &products.activity).into_iter()),
+            var_lower: &self.scaling.vars(shift(vars.lower(), x).into_iter()),
+            var_upper: &self.scaling.vars(shift(vars.upper(), x).into_iter()),
+            dual_center: &self.center_y,
+        });
     }
 
     /// The norm of `T(z) − z` in the metric of the PDHG operator, scaled by `η`.
