@@ -24,7 +24,13 @@ pub(crate) struct Kkt {
 }
 
 impl Kkt {
+    /// The largest of the three measures, or NaN when any of them is NaN.
     pub(crate) fn worst(&self) -> f64 {
+        // `f64::max` drops a NaN operand, which would let a point with one
+        // undefined measure pass as optimal.
+        if self.primal.is_nan() || self.dual.is_nan() || self.gap.is_nan() {
+            return f64::NAN;
+        }
         self.primal.max(self.dual).max(self.gap)
     }
 }
@@ -142,5 +148,17 @@ mod tests {
         let wrong_sign = evaluate(&problem(), &[1.0, 3.0], &[1.0], &mut Products::default());
         assert!(wrong_sign.dual > 0.0);
         assert_eq!(wrong_sign.primal, 0.0);
+    }
+
+    #[test]
+    fn an_undefined_measure_makes_the_worst_undefined() {
+        let kkt = Kkt {
+            primal_objective: 0.0,
+            dual_objective: 0.0,
+            primal: 0.0,
+            dual: f64::NAN,
+            gap: 0.0,
+        };
+        assert!(kkt.worst().is_nan());
     }
 }
