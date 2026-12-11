@@ -22,7 +22,7 @@ use cubecl::prelude::*;
 use cubecl::server::Handle;
 use cubecl::std::tensor::TensorHandle;
 
-use super::engine::{Centered, DeviceFailure, Engine, Movement, Steps};
+use super::engine::{Centered, DeviceFailure, Engine, Movement, Pending, Steps};
 use super::{Device, SettingsError};
 use crate::scalar::{Precision, Real};
 use crate::sparse::Csr;
@@ -320,12 +320,13 @@ impl Buffer {
 }
 
 /// Reads buffers back in one synchronization, as `f64`.
-fn read<T: GpuReal, const N: usize>(
+async fn read<T: GpuReal, const N: usize>(
     client: &Client,
     buffers: [&Buffer; N],
 ) -> Result<[Vec<f64>; N], DeviceFailure> {
     let handles = buffers.iter().map(|buffer| buffer.handle.clone()).collect();
-    let mut bytes = client.read(handles).map_err(|_| DeviceFailure)?.into_iter();
+    let read = client.read_async(handles).await;
+    let mut bytes = read.map_err(|_| DeviceFailure)?.into_iter();
     let mut values = [const { Vec::new() }; N];
     for (values, buffer) in values.iter_mut().zip(buffers) {
         let bytes = bytes.next().ok_or(DeviceFailure)?;
@@ -544,7 +545,7 @@ impl<T: GpuReal> GpuEngine<T> {
 
     /// One step that stores its PDHG output as the candidate and measures
     /// how far it moved.
-    fn record(&mut self, steps: Steps) -> Result<Movement, DeviceFailure> {
+    async fn record(&mut self, steps: Steps) -> Result<Movement, DeviceFailure> {
         let weight = self.next_weight();
         let client = &self.client;
         if self.cols > 0 {
@@ -614,7 +615,8 @@ impl<T: GpuReal> GpuEngine<T> {
                 &self.candidate_x,
                 &self.candidate_y,
             ],
-        )?;
+        )
+        .await?;
         self.host_candidate.0.copy_from_slice(&x[..self.cols]);
         self.host_candidate.1.copy_from_slice(&y[..self.rows]);
         Ok(Movement {
@@ -650,17 +652,49 @@ impl<T: GpuReal> Engine for GpuEngine<T> {
         self.inner = 0;
     }
 
-    fn advance(&mut self, steps: Steps, iterations: u32) -> Result<Movement, DeviceFailure> {
+    fn advance(
+        &mut self,
+        steps: Steps,
+        iterations: u32,
+    ) -> Pending<'_, Result<Movement, DeviceFailure>> {
         for _ in 1..iterations {
             self.step(steps);
         }
-        self.record(steps)
+        Box::pin(self.record(steps))
     }
 
-    fn read_candidate(&self, x: &mut [f64], y: &mut [f64]) -> Result<(), DeviceFailure> {
+    fn read_candidate(&self, x: &mut [f64], y: &mut [f64]) {
         x.copy_from_slice(&self.host_candidate.0);
         y.copy_from_slice(&self.host_candidate.1);
-        Ok(())
+    }
+}
+
+/// The client of the default wgpu device.
+///
+/// A browser cannot bring a device up without yielding to its event loop,
+/// so there the setup is awaited here. Elsewhere CubeCL does it on first use.
+#[cfg(feature = "wgpu")]
+async fn wgpu_client() -> Option<Client> {
+    use cubecl::wgpu::WgpuDeviceKind;
+
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let device = cubecl::Device::wgpu(WgpuDeviceKind::DefaultDevice).ok()?;
+        Some(device.client())
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        use cubecl::wgpu::{AutoGraphicsApi, WgpuDevice, WgpuInitError, try_init_setup_async};
+
+        let device = WgpuDevice::new(WgpuDeviceKind::DefaultDevice);
+        let setup = try_init_setup_async::<AutoGraphicsApi>(&device, Default::default()).await;
+        match setup {
+            // A second session finds the device already registered.
+            Ok(_) | Err(WgpuInitError::Registration { .. }) => {
+                Some(cubecl::Device::Wgpu(device).client())
+            }
+            Err(_) => None,
+        }
     }
 }
 
@@ -670,20 +704,19 @@ impl<T: GpuReal> Engine for GpuEngine<T> {
 ///
 /// Fails when this build has no support for the device, the machine has no
 /// such device, or the device cannot compute in `precision`.
-pub(crate) fn engine(
+pub(crate) async fn engine(
     scaled_matrix: &Csr<f64>,
     device: Device,
     precision: Precision,
 ) -> Result<Box<dyn Engine>, SettingsError> {
     let unavailable = SettingsError::DeviceUnavailable { device };
-    let found = match device {
+    let client = match device {
         #[cfg(feature = "wgpu")]
-        Device::Wgpu => cubecl::Device::wgpu(cubecl::wgpu::WgpuDeviceKind::DefaultDevice),
+        Device::Wgpu => wgpu_client().await.ok_or(unavailable)?,
         #[cfg(feature = "cuda")]
-        Device::Cuda => cubecl::Device::cuda(0),
+        Device::Cuda => cubecl::Device::cuda(0).map_err(|_| unavailable)?.client(),
         _ => return Err(unavailable),
     };
-    let client = found.map_err(|_| unavailable)?.client();
     fn checked<T: GpuReal>(
         client: Client,
         scaled_matrix: &Csr<f64>,
@@ -707,8 +740,8 @@ pub(crate) fn engine(
 #[cfg(all(test, feature = "wgpu"))]
 mod tests {
     use super::*;
-    use crate::pdlp::engine::CpuEngine;
     use crate::pdlp::engine::testing::{Random, Vectors};
+    use crate::pdlp::engine::{CpuEngine, block_on};
 
     fn close(found: f64, expected: f64, tolerance: f64, what: &str) {
         assert!(
@@ -723,8 +756,8 @@ mod tests {
             primal: 0.11,
             dual: 0.07,
         };
-        let on_device = gpu.advance(steps, iterations).expect("the device answers");
-        let on_host = cpu.advance(steps, iterations).expect("the host answers");
+        let on_device = block_on(gpu.advance(steps, iterations)).expect("the device answers");
+        let on_host = block_on(cpu.advance(steps, iterations)).expect("the host answers");
         close(
             on_device.primal_sq,
             on_host.primal_sq,
@@ -737,10 +770,8 @@ mod tests {
         let (cols, rows) = (gpu.cols, gpu.rows);
         let (mut x, mut y) = (vec![0.0; cols], vec![0.0; rows]);
         let (mut host_x, mut host_y) = (vec![0.0; cols], vec![0.0; rows]);
-        gpu.read_candidate(&mut x, &mut y)
-            .expect("the device answers");
-        cpu.read_candidate(&mut host_x, &mut host_y)
-            .expect("the host answers");
+        gpu.read_candidate(&mut x, &mut y);
+        cpu.read_candidate(&mut host_x, &mut host_y);
         for (index, (found, expected)) in x.iter().zip(&host_x).enumerate() {
             close(*found, *expected, 1e-5, &format!("x[{index}]"));
         }

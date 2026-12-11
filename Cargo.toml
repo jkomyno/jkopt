@@ -24,6 +24,10 @@ threads = ["dep:rayon"]
 cubecl = { version = "=0.11.4", optional = true }
 rayon = { version = "1.10", optional = true }
 
+# `std::time::Instant` does not exist in a browser.
+[target.'cfg(target_family = "wasm")'.dependencies]
+web-time = "1.1"
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"

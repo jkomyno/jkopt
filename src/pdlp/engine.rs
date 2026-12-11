@@ -17,6 +17,9 @@
 #[cfg(feature = "threads")]
 use rayon::prelude::*;
 
+use core::future::Future;
+use core::pin::Pin;
+
 use super::SettingsError;
 use crate::scalar::Real;
 use crate::sparse::Csr;
@@ -62,6 +65,48 @@ pub(crate) struct Movement {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DeviceFailure;
 
+/// A value an engine may have to wait for its device to produce.
+pub(crate) type Pending<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
+
+/// Runs a future to completion on the calling thread.
+///
+/// # Panics
+///
+/// On `wasm32`, where a thread cannot wait, if the future is not complete
+/// when first polled.
+pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
+    use core::task::{Context, Poll, Waker};
+
+    let mut future = core::pin::pin!(future);
+    #[cfg(not(target_family = "wasm"))]
+    {
+        struct Unpark(std::thread::Thread);
+
+        impl std::task::Wake for Unpark {
+            fn wake(self: std::sync::Arc<Self>) {
+                self.0.unpark();
+            }
+        }
+
+        let waker = Waker::from(std::sync::Arc::new(Unpark(std::thread::current())));
+        let mut context = Context::from_waker(&waker);
+        loop {
+            if let Poll::Ready(output) = future.as_mut().poll(&mut context) {
+                return output;
+            }
+            std::thread::park();
+        }
+    }
+    #[cfg(target_family = "wasm")]
+    match future
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+    {
+        Poll::Ready(output) => output,
+        Poll::Pending => panic!("waiting for a device would block; use the async methods"),
+    }
+}
+
 /// Restarted reflected Halpern PDHG on one device.
 ///
 /// The engine keeps a current correction `z`, anchored at the origin, and
@@ -73,10 +118,18 @@ pub(crate) trait Engine {
 
     /// Runs `iterations >= 1` steps and reports the movement of the last one,
     /// whose PDHG output becomes the candidate.
-    fn advance(&mut self, steps: Steps, iterations: u32) -> Result<Movement, DeviceFailure>;
+    ///
+    /// This is the one place an engine waits for its device, and in a
+    /// browser that wait cannot block, so the result is a future. A host
+    /// engine returns one that is already complete.
+    fn advance(
+        &mut self,
+        steps: Steps,
+        iterations: u32,
+    ) -> Pending<'_, Result<Movement, DeviceFailure>>;
 
     /// Copies the candidate correction out, in scaled coordinates.
-    fn read_candidate(&self, x: &mut [f64], y: &mut [f64]) -> Result<(), DeviceFailure>;
+    fn read_candidate(&self, x: &mut [f64], y: &mut [f64]);
 }
 
 /// The primal half of a step: what it reads and the sizes it steps by.
@@ -366,21 +419,24 @@ impl<T: Real> Engine for CpuEngine<T> {
         self.inner = 0;
     }
 
-    fn advance(&mut self, steps: Steps, iterations: u32) -> Result<Movement, DeviceFailure> {
+    fn advance(
+        &mut self,
+        steps: Steps,
+        iterations: u32,
+    ) -> Pending<'_, Result<Movement, DeviceFailure>> {
         for _ in 1..iterations {
             self.step(steps, false);
         }
-        Ok(self.step(steps, true))
+        Box::pin(core::future::ready(Ok(self.step(steps, true))))
     }
 
-    fn read_candidate(&self, x: &mut [f64], y: &mut [f64]) -> Result<(), DeviceFailure> {
+    fn read_candidate(&self, x: &mut [f64], y: &mut [f64]) {
         for (out, value) in x.iter_mut().zip(&self.candidate_x) {
             *out = value.to_f64();
         }
         for (out, value) in y.iter_mut().zip(&self.candidate_y) {
             *out = value.to_f64();
         }
-        Ok(())
     }
 }
 
@@ -509,8 +565,8 @@ mod tests {
             one.recenter(&vectors.centered());
             many.recenter(&vectors.centered());
             for iterations in [1, 1, 6] {
-                let expected = one.advance(steps, iterations).expect("the host answers");
-                let found = many.advance(steps, iterations).expect("the host answers");
+                let expected = block_on(one.advance(steps, iterations)).expect("the host answers");
+                let found = block_on(many.advance(steps, iterations)).expect("the host answers");
                 for (found, expected) in [
                     (found.primal_sq, expected.primal_sq),
                     (found.dual_sq, expected.dual_sq),

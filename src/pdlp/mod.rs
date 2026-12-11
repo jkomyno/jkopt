@@ -20,11 +20,15 @@ mod kkt;
 mod scaling;
 
 use core::fmt;
-use std::time::{Duration, Instant};
+use core::time::Duration;
+#[cfg(not(target_family = "wasm"))]
+use std::time::Instant;
 
-use engine::{Centered, CpuEngine, Engine, Movement, Steps};
+use engine::{Centered, CpuEngine, Engine, Movement, Steps, block_on};
 use kkt::{Kkt, Products};
 use scaling::Scaling;
+#[cfg(target_family = "wasm")]
+use web_time::Instant;
 
 use crate::problem::{Bounds, Problem, ProblemError};
 use crate::scalar::Precision;
@@ -344,7 +348,27 @@ impl Solver {
     /// Returns a [`SettingsError`] when `tolerance` is not a positive number,
     /// `check_every` or `threads` is zero, the device or the threads are not
     /// available, or the device cannot compute in the requested precision.
+    ///
+    /// # Panics
+    ///
+    /// On `wasm32`, when the device is a GPU: bringing one up there cannot
+    /// block. Use [`new_async`](Self::new_async).
     pub fn new(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
+        block_on(Self::new_async(problem, settings))
+    }
+
+    /// Prepares a session as [`new`](Self::new) does, without blocking the
+    /// thread while a device comes up. This is the constructor for a GPU in
+    /// a browser; on other targets it completes without waiting.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`new`](Self::new) does.
+    ///
+    /// # Examples
+    ///
+    /// See [`solve_async`](Self::solve_async).
+    pub async fn new_async(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
         // The negated comparison also rejects NaN.
         let positive = settings.tolerance > 0.0;
         if !positive {
@@ -375,7 +399,7 @@ impl Solver {
                 Box::new(CpuEngine::<f64>::new(&matrix, settings.threads)?)
             }
             #[cfg(any(feature = "wgpu", feature = "cuda"))]
-            (device, precision) => gpu::engine(&matrix, device, precision)?,
+            (device, precision) => gpu::engine(&matrix, device, precision).await?,
             #[cfg(not(any(feature = "wgpu", feature = "cuda")))]
             (device, _) => return Err(SettingsError::DeviceUnavailable { device }),
         };
@@ -467,7 +491,49 @@ impl Solver {
     /// The session keeps the returned point and the adapted primal weight, so
     /// calling `solve` again resumes, and calling it after a data update warm
     /// starts. A start that is already optimal returns without iterating.
+    ///
+    /// # Panics
+    ///
+    /// On `wasm32`, when the device is a GPU: waiting for one there cannot
+    /// block. Use [`solve_async`](Self::solve_async).
     pub fn solve(&mut self) -> Solution {
+        block_on(self.solve_async())
+    }
+
+    /// Solves as [`solve`](Self::solve) does, yielding to the caller's
+    /// executor whenever the device has to be waited for. A CPU solve never
+    /// yields.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::future::Future;
+    /// use std::pin::pin;
+    /// use std::task::{Context, Poll, Waker};
+    ///
+    /// use jkopt::{Bounds, Csr, Problem, Settings, Solver, Status};
+    ///
+    /// let a = Csr::from_triplets(1, 2, [(0, 0, 1.0), (0, 1, 1.0)])?;
+    /// let problem = Problem::minimize(
+    ///     vec![-1.0, -2.0],
+    ///     a,
+    ///     Bounds::at_most(vec![4.0])?,
+    ///     Bounds::new(vec![0.0, 0.0], vec![3.0, 3.0])?,
+    /// )?;
+    /// let mut solver = Solver::new(&problem, Settings::default())?;
+    ///
+    /// // In a browser, hand the future to the page's executor instead, for
+    /// // example with `wasm_bindgen_futures::spawn_local`. On the CPU it is
+    /// // complete on the first poll.
+    /// let mut solve = pin!(solver.solve_async());
+    /// let mut context = Context::from_waker(Waker::noop());
+    /// let Poll::Ready(solution) = solve.as_mut().poll(&mut context) else {
+    ///     unreachable!("a CPU solve never waits");
+    /// };
+    /// assert_eq!(solution.status, Status::Optimal);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub async fn solve_async(&mut self) -> Solution {
         let start = Instant::now();
         let (rows, cols) = (self.problem.num_rows(), self.problem.num_vars());
         // The candidate in original units, the engine's correction, and the
@@ -525,7 +591,7 @@ impl Solver {
                 dual: self.step * self.weight.value,
             };
             #[allow(clippy::cast_possible_truncation)]
-            let Ok(movement) = self.engine.advance(steps, batch as u32) else {
+            let Ok(movement) = self.engine.advance(steps, batch as u32).await else {
                 break Status::DeviceError;
             };
             iterations += batch;
@@ -540,13 +606,8 @@ impl Solver {
                 if iterations >= self.settings.iteration_limit {
                     // The limit ends the solve on this step, so it is the
                     // point to report.
-                    if self
-                        .engine
-                        .read_candidate(&mut correction_x, &mut correction_y)
-                        .is_err()
-                    {
-                        break Status::DeviceError;
-                    }
+                    self.engine
+                        .read_candidate(&mut correction_x, &mut correction_y);
                     kkt = self.evaluate_candidate(
                         &correction_x,
                         &correction_y,
@@ -558,13 +619,8 @@ impl Solver {
                 continue;
             };
 
-            if self
-                .engine
-                .read_candidate(&mut correction_x, &mut correction_y)
-                .is_err()
-            {
-                break Status::DeviceError;
-            }
+            self.engine
+                .read_candidate(&mut correction_x, &mut correction_y);
             kkt = self.evaluate_candidate(
                 &correction_x,
                 &correction_y,
