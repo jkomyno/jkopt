@@ -17,7 +17,7 @@ Options:
   --time-limit <SECONDS>    Stop after this much wall-clock time
   --check-every <N>         Iterations between convergence checks [default: 64]
 
-Exit status: 0 if optimal, 1 if a limit was hit first, 2 on bad input.";
+Exit status: 0 if optimal, 1 if the solve stopped for any other reason, 2 on bad input.";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1)) {

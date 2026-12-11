@@ -36,8 +36,8 @@ From the command line, on an MPS file:
 mise exec -- cargo run --release -- solve model.mps --precision f32 --tolerance 1e-6
 ```
 
-The exit status is 0 when the solve is optimal, 1 when a limit was hit first,
-and 2 on bad input.
+The exit status is 0 when the solve is optimal, 1 when it stopped for any other
+reason, and 2 on bad input.
 
 As a library:
 

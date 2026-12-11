@@ -748,3 +748,63 @@ impl Solver {
             .sqrt()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::engine::{DeviceFailure, Pending};
+    use super::*;
+    use crate::sparse::Csr;
+
+    /// A device that answers nothing.
+    struct Unplugged;
+
+    impl Engine for Unplugged {
+        fn recenter(&mut self, _: &Centered<'_>) {}
+
+        fn advance(&mut self, _: Steps, _: u32) -> Pending<'_, Result<Movement, DeviceFailure>> {
+            Box::pin(core::future::ready(Err(DeviceFailure)))
+        }
+
+        fn read_candidate(&self, _: &mut [f64], _: &mut [f64]) {}
+    }
+
+    /// minimize −x − 2y  subject to  x + y ≤ 4,  x + 3y ≤ 6,  x, y ≥ 0
+    fn problem() -> Problem {
+        let entries = [(0, 0, 1.0), (0, 1, 1.0), (1, 0, 1.0), (1, 1, 3.0)];
+        Problem::minimize(
+            vec![-1.0, -2.0],
+            Csr::from_triplets(2, 2, entries).expect("a valid matrix"),
+            Bounds::new(vec![f64::NEG_INFINITY; 2], vec![4.0, 6.0]).expect("valid bounds"),
+            Bounds::new(vec![0.0; 2], vec![f64::INFINITY; 2]).expect("valid bounds"),
+        )
+        .expect("a valid problem")
+    }
+
+    #[test]
+    fn a_device_failure_resets_the_session() {
+        let limited = Settings {
+            iteration_limit: 24,
+            ..Settings::default()
+        };
+        let mut solver = Solver::new(&problem(), limited).expect("valid settings");
+        // Move the session away from its start, so a reset is observable.
+        assert_eq!(solver.solve().status, Status::IterationLimit);
+        assert!(solver.center_x.iter().any(|&x| x != 0.0));
+
+        let working = core::mem::replace(&mut solver.engine, Box::new(Unplugged));
+        assert_eq!(solver.solve().status, Status::DeviceError);
+        assert!(solver.center_x.iter().all(|&x| x == 0.0));
+        assert!(solver.center_y.iter().all(|&y| y == 0.0));
+
+        // With the device back, the session solves as a new one does.
+        solver.engine = working;
+        solver.settings = Settings::default();
+        let resumed = solver.solve();
+        let fresh = Solver::new(&problem(), Settings::default())
+            .expect("valid settings")
+            .solve();
+        assert_eq!(resumed.status, Status::Optimal);
+        assert_eq!(resumed.iterations, fresh.iterations);
+        assert_eq!(resumed.objective.to_bits(), fresh.objective.to_bits());
+    }
+}
