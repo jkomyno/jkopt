@@ -66,7 +66,7 @@ const PID_SMOOTHING: f64 = 0.3;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum Device {
-    /// One CPU thread. Always available.
+    /// The CPU, on [`Settings::threads`] threads. Always available.
     #[default]
     Cpu,
     /// The default GPU, through Metal, Vulkan, DirectX 12 or WebGPU. Needs

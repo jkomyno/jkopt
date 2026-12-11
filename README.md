@@ -1,22 +1,25 @@
 # jkopt
 
 A first-order solver for linear programs, written in safe Rust. The iteration
-runs in `f32` or `f64`; every reported residual is measured in `f64` on the
-original problem.
+runs on the CPU or on a GPU, in `f32` or `f64`; every reported residual is
+measured in `f64` on the original problem.
 
 jkopt implements restarted, reflected Halpern PDHG (the method behind cuPDLPx)
-on a bounded-form model, `row_lower ≤ Ax ≤ row_upper` with variable bounds. It
-is the CPU foundation of a solver meant to grow GPU engines (WebGPU, CUDA) and
+on a bounded-form model, `row_lower ≤ Ax ≤ row_upper` with variable bounds.
+One kernel source serves Metal, Vulkan, DirectX 12 and WebGPU through
+[CubeCL](https://github.com/tracel-ai/cubecl), and the solver is meant to grow
 conic problem classes behind the same interface.
 
-**Status: early.** Linear programs on one CPU thread. No infeasibility
-detection, no presolve, no GPU engine yet. See
+**Status: early.** Linear programs on CPU threads and on a GPU through wgpu,
+including in a browser. The CUDA engine compiles and has never run on NVIDIA
+hardware. No infeasibility detection, no presolve. See
 [`docs/architecture.md`](docs/architecture.md) for what exists and where.
 
 ## Table of contents
 
 - [Use it](#use-it)
 - [Precision](#precision)
+- [Devices](#devices)
 - [Benchmarks](#benchmarks)
 - [Prerequisites](#prerequisites)
 - [Available commands](#available-commands)
@@ -68,19 +71,54 @@ rounding error shrinks as the solve converges. On the Netlib set an `f32`
 iteration reaches a relative tolerance of `1e-8` on as many instances as an
 `f64` one.
 
+## Devices
+
+`Settings::device` picks where the iteration runs. Each device other than one
+CPU thread sits behind a Cargo feature, so the default build has no
+dependencies.
+
+| Device | Feature | Notes |
+| --- | --- | --- |
+| `Device::Cpu` | none | One thread. |
+| `Device::Cpu` with `Settings::threads` above one | `threads` | A thread pool splits each pass. |
+| `Device::Wgpu` | `wgpu` | Metal, Vulkan, DirectX 12 or WebGPU. Most such devices only compute in `f32`. |
+| `Device::Cuda` | `cuda` | Compiles. Not yet run on hardware. |
+
+```sh
+mise exec -- cargo run --release --features wgpu -- solve model.mps --device wgpu --precision f32
+mise exec -- cargo run --release --features threads -- solve model.mps --threads 8
+```
+
+Asking for a device the build or the machine does not have is an error from
+`Solver::new`, not a silent fallback.
+
+A GPU pays off on large problems. On a dense assignment problem with a million
+nonzeros the M1 Pro GPU is 3.9 times faster than one CPU thread, and eight
+threads are 3.6 times faster. Below roughly 30 thousand nonzeros one CPU thread wins,
+because each GPU step costs tens of microseconds whatever the problem size.
+
+In a browser the solver runs on WebGPU from a `wasm32` build. There a thread
+cannot block, so use `Solver::new_async` and `Solver::solve_async`.
+[`examples/web.rs`](examples/web.rs) is a complete page:
+
+```sh
+scripts/build_web.sh && python3 -m http.server --directory examples/web
+```
+
 ## Benchmarks
 
-All 91 Netlib linear programs, one CPU thread on an Apple M1 Pro, 10 second
-limit per instance, one run. Solved means the relative primal residual, dual
-residual and objective gap are all below the tolerance.
+All 91 Netlib linear programs on an Apple M1 Pro, one run. Solved means the
+relative primal residual, dual residual and objective gap are all below the
+tolerance.
 
-| Tolerance | `f64` solved | `f32` solved |
-| --- | --- | --- |
-| `1e-4` | 87 / 91 | 86 / 91 |
-| `1e-8` | 82 / 91 | 82 / 91 |
+| Tolerance | `f64`, one CPU thread, 10 s | `f32`, one CPU thread, 10 s | `f32`, GPU, 60 s |
+| --- | --- | --- | --- |
+| `1e-4` | 87 / 91 | 86 / 91 | 89 / 91 |
+| `1e-8` | 82 / 91 | 82 / 91 | 41 / 42 on the small instances |
 
-Solved counts and iteration counts are deterministic. Wall-clock numbers,
-inputs, and how to reproduce are in
+The GPU column has a longer limit because these problems are small for a GPU.
+On the instances both engines solve, the iteration counts are identical on 71
+of 86. Wall-clock numbers, inputs, and how to reproduce are in
 [`benchmarks/README.md`](benchmarks/README.md).
 
 ## Prerequisites
@@ -113,6 +151,9 @@ to preserve the shared agent-skill links.
 | `python3 -I scripts/fetch_benchmarks.py --tier 2` | Download and verify the Netlib models. |
 | `mise exec -- cargo bench --bench netlib -- --tier 1` | Run the Netlib benchmark. |
 | `mise exec -- cargo bench --bench mpc` | Run the receding-horizon warm-start benchmark. |
+| `mise exec -- cargo bench --bench assignment --features wgpu,threads -- --devices cpu,cpu:8,wgpu` | Time devices against each other on a large problem. |
+| `mise exec -- cargo test --features wgpu` | Run the tests that need a GPU. |
+| `scripts/build_web.sh` | Build the browser example. |
 | `mise exec -- cargo doc --locked --no-deps --open` | Build and open API documentation. |
 
 Use `mise exec -- cargo ...` in terminals, editors, and agent sessions to select

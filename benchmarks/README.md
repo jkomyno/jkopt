@@ -16,8 +16,10 @@ mise exec -- cargo bench --bench netlib -- --tier 2 --precision f32 --tolerance 
 ```
 
 The harness prints one TSV row per instance to standard output and a summary
-to standard error. Options: `--tier`, `--precision`, `--tolerance`,
-`--time-limit`, `--check-every`, `--only <name>`.
+to standard error. Options: `--tier`, `--device`, `--threads`, `--precision`,
+`--tolerance`, `--time-limit`, `--check-every`, `--only <name>`. A device other
+than one CPU thread needs its feature, for example
+`cargo bench --bench netlib --features wgpu -- --device wgpu --precision f32`.
 
 What the summary reports:
 
@@ -60,6 +62,95 @@ at `1e-8`.
 For orientation, OR-Tools PDLP on the same files solved 87 at `1e-4` and 80 at
 `1e-8`, with one thread and a 30 s limit. The limits differ, so the counts are
 not a like-for-like comparison.
+
+### Recorded results on a GPU
+
+Same machine, wgpu on Metal, `f32`, one run each, commit `57c6c75`. The limit
+is longer than on the CPU because these problems are small for a GPU: a step
+costs about 45 microseconds on the smallest instances, against half a
+microsecond on one CPU thread.
+
+| Tolerance | Instances | Limit | Solved | SGM10 time | SGM10 iterations | Worst objective error |
+| --- | --- | --- | --- | --- | --- | --- |
+| `1e-4` | all 91 | 60 s | 89 / 91 | 2.31 s | 10260 | 2.0e-3 |
+| `1e-8` | tiers 0 and 1, 42 | 120 s | 41 / 42 | 2.05 s | 10360 | 2.1e-8 |
+
+- **The arithmetic agrees.** Of the 86 instances that the CPU also solves in
+  `f32` at `1e-4`, 71 take exactly the same number of iterations on the GPU
+  and 82 are within 10 percent.
+- **Unsolved at `1e-4`**: `tuff` and `greenbea`. The three that the CPU misses
+  in 10 s and the GPU solves in 60 s are `fit2d` (11 s), `pilot` (41 s) and
+  `greenbeb` (52 s).
+- **Unsolved at `1e-8`**: `tuff`, which the CPU also misses. This run is the
+  check that the device's arithmetic does not break the correction scheme.
+- **Where the GPU already wins.** `dfl001` (36 thousand nonzeros) is 2.1 times
+  faster than one CPU thread, `maros-r7` (145 thousand) 1.5 times, `pilot87`
+  1.2 times. Everything smaller is slower.
+- **Long rows.** Before rows were split (commit `968de0a`) the same run solved
+  86 with an SGM10 time of 3.29 s. Splitting made `d6cube` 12 times faster and
+  `fit2p` 8 times. A threshold of 48 nonzeros instead of 128 was 6 percent
+  slower over the set.
+
+**Check cadence on the GPU**, measured at commit `968de0a`, one run each. A
+check costs one synchronization, so fewer checks pay more than on the CPU.
+
+| `--check-every` | Tiers 0 and 1, SGM10 time | Assignment of 708, solve time |
+| --- | --- | --- |
+| 32 | 1.84 s | |
+| 64 | 1.65 s | 4.97 s |
+| 128 | 1.29 s | 4.56 s |
+| 256 | 1.29 s | 4.71 s |
+| 512 | | 5.52 s |
+
+The default stays at 64, which is the best value on the CPU. Pass
+`--check-every 128` on a GPU.
+
+## Assignment
+
+[`harnesses/assignment.rs`](harnesses/assignment.rs) builds a dense assignment
+problem of `n` workers and jobs with seeded costs: `n²` variables, `2n` rows
+and `2n²` nonzeros. It is the benchmark that is large enough to compare
+devices. They take turns on the same problem, so drift in machine load hits
+them alike.
+
+```sh
+mise exec -- cargo bench --bench assignment --features wgpu,threads -- --size 708 --pairs 3 --devices cpu,cpu:8,wgpu
+```
+
+### Recorded results
+
+Same machine, `n = 708` (501 thousand variables, 1.0 million nonzeros), `f32`,
+tolerance `1e-4`, three rounds, commit `57c6c75`. Every run took 4734
+iterations and reached the same objective.
+
+| Device | Median solve time | Per iteration | Against one thread |
+| --- | --- | --- | --- |
+| CPU, one thread | 13.69 s | 2.89 ms | 1.0 |
+| CPU, eight threads | 3.76 s | 0.79 ms | 3.6 times faster |
+| GPU, wgpu on Metal | 3.54 s | 0.75 ms | 3.9 times faster |
+
+The GPU beats one thread clearly and eight threads barely. On this machine the
+GPU and the CPU share one memory system, and the dual pass, a million gathers
+from a 2 MB vector, takes most of the GPU step.
+
+## Browser
+
+[`examples/web.rs`](../examples/web.rs) is the solver behind one exported
+function, built for `wasm32`, with a page that feeds it an MPS model.
+
+```sh
+scripts/build_web.sh
+cp .cache/benchmarks/netlib/afiro.mps examples/web/
+python3 -m http.server --directory examples/web
+```
+
+Then open `http://localhost:8000/?device=wgpu`, or `?device=cpu`.
+
+Recorded in headless Chrome 158 on the same machine, commit `57c6c75`:
+`afiro` solves on WebGPU in 175 iterations, the same count as natively, with
+the same objective. The first solve takes 2.4 to 3.5 s, mostly shader
+compilation. Repeated solves take 1.0 s, about 50 ms per readback. The same
+page solves it on the CPU in under a millisecond.
 
 ## Receding-horizon control
 

@@ -3,8 +3,18 @@
 //! A [`Problem`] is a linear objective with two-sided bounds on rows and
 //! variables. A [`Solver`] is a session on one problem: it solves, keeps the
 //! point it reached, and warm starts the next solve after the data changes.
-//! The iteration runs in the [`Precision`] chosen in [`Settings`]; residuals
-//! are always measured in `f64` on the original problem.
+//! The iteration runs on the [`Device`] and in the [`Precision`] chosen in
+//! [`Settings`]; residuals are always measured in `f64` on the original problem.
+//!
+//! # Features
+//!
+//! The default build iterates on one CPU thread and has no dependencies.
+//!
+//! - `threads`: let [`Settings::threads`] spread the iteration over a pool.
+//! - `wgpu`: enable [`Device::Wgpu`], a GPU through Metal, Vulkan, DirectX 12
+//!   or WebGPU. In a browser, use [`Solver::new_async`] and
+//!   [`Solver::solve_async`], since a thread cannot block there.
+//! - `cuda`: enable [`Device::Cuda`].
 //!
 //! # Examples
 //!

@@ -33,6 +33,7 @@ controller or a branch-and-bound tree. The model is always `f64`.
 | [`mps`](../src/mps.rs) | `parse_mps`, from MPS text to a `Problem` plus names. |
 | [`pdlp`](../src/pdlp/mod.rs) | `Solver`, the session. It owns the solve loop: restarts, the primal weight, termination, and the `f64` center. |
 | [`pdlp::engine`](../src/pdlp/engine.rs) | The `Engine` trait and `CpuEngine`. An engine owns the scaled matrix and the iterates in its working precision. |
+| [`pdlp::gpu`](../src/pdlp/gpu.rs) | `GpuEngine`, the same iteration as CubeCL kernels. Compiled only with the `wgpu` or `cuda` feature. |
 | [`pdlp::scaling`](../src/pdlp/scaling.rs) | Diagonal preconditioning and the maps between original and scaled units. |
 | [`pdlp::kkt`](../src/pdlp/kkt.rs) | Residuals and objective values in `f64` on the original problem. |
 
@@ -45,7 +46,7 @@ interface.
 1. `Solver::new` scales the matrix once (geometric mean, then Ruiz, then
    Pock-Chambolle, then scalar bound and objective normalization), estimates its largest singular value to
    fix the step size, and loads the scaled matrix into an engine chosen by
-   `Settings::precision`.
+   `Settings::device` and `Settings::precision`.
 2. `Solver::solve` evaluates the current center in `f64`. If it is already
    optimal the solve returns without iterating.
 3. Otherwise the session *recenters*: it hands the engine the problem vectors
@@ -65,6 +66,42 @@ Two properties follow from this split.
 - **The engine interface is three methods.** `recenter`, `advance` and
   `read_candidate`. Warm starts and data updates never reach the engine. They
   change the center or the problem, and the next solve recenters.
+- **An engine waits for its device in one place.** `advance` returns a
+  future, because a browser cannot block while a GPU reads back.
+  `Solver::solve_async` awaits it, and `Solver::solve` runs that to completion
+  on the calling thread. A CPU engine returns a future that is already
+  complete.
+
+## Devices
+
+Both engines take the same steps. On the Netlib set they agree on the
+iteration count for 71 of the 86 instances that both solve in `f32`.
+
+**CPU.** A step is two passes, one over the variables and one over the rows,
+each reading the product it needs straight from CSR. With the `threads`
+feature a pool splits each pass into one contiguous block per thread. The split
+is fixed, so a solve is reproducible for a given thread count, and one thread
+takes exactly the steps of the build without the feature.
+
+**GPU.** The kernels in [`pdlp::gpu`](../src/pdlp/gpu.rs) follow three rules
+that the CPU engine does not need.
+
+- *At most seven buffers per kernel.* WebGPU guarantees eight storage buffers
+  per shader and CubeCL uses one for scalars. The problem vectors are
+  interleaved for this, and the step that records a candidate is split in two.
+- *One synchronization per batch.* Plain steps only queue work. The last step
+  of a batch reduces its movement on the device and reads those sums and the
+  candidate back together. Waiting for the device costs about a third of a
+  millisecond on Metal and tens of milliseconds in a headless browser,
+  whatever the size of the read.
+- *No long rows.* A kernel gathers each row in one thread, so a step would
+  take about a microsecond per nonzero of the longest row. A matrix with a row
+  over 128 nonzeros is cut into segments of the square root of that length.
+  One kernel forms the segment products and the step kernels add them.
+
+Reductions on the GPU accumulate in the working precision. The session only
+uses them to decide restarts. Everything it reports is recomputed in `f64` on
+the host.
 
 ## Invariants worth knowing
 
@@ -84,7 +121,10 @@ Two properties follow from this split.
 
 - Infeasible and unbounded problems are not detected. They run to a limit.
 - There is no presolve.
-- There is no GPU engine. The `Engine` trait is the place one plugs in.
+- The CUDA engine has only been compiled, never run.
+- One device per solve. Nothing is partitioned across GPUs.
+- The convergence check runs on the host: two `f64` matrix products per
+  check, on one thread, whatever the device.
 - Quadratic objectives and cones are not modelled.
 
 ## Where to check a change
@@ -93,6 +133,9 @@ Two properties follow from this split.
 | --- | --- |
 | Anything | `mise run check` |
 | The iteration, restarts, scaling, or the primal weight | `cargo bench --bench netlib -- --tier 1` in both precisions and at `--tolerance 1e-8`. Solved counts and iteration counts are deterministic. Compare them before timing anything. |
+| The GPU engine | `cargo test --features wgpu`, which compares its steps with the CPU engine, then `cargo bench --bench netlib --features wgpu -- --tier 2 --device wgpu --precision f32 --time-limit 60`. Its solved set and most iteration counts should match the CPU in `f32`. |
+| Speed on a device | `cargo bench --bench assignment --features wgpu,threads -- --devices cpu,cpu:8,wgpu` |
+| The browser build | `scripts/build_web.sh`, then load `examples/web/` over HTTP with `afiro.mps` next to the page. |
 | Warm starts or data updates | `cargo bench --bench mpc` |
 | The MPS reader | `cargo bench --bench netlib -- --tier 2`, which parses all 91 files and compares objectives with HiGHS references. |
 
