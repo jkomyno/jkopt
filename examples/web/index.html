@@ -11,8 +11,7 @@
     const report = document.getElementById("report");
     const query = new URLSearchParams(location.search);
     try {
-      await init();
-      const response = await fetch(query.get("model") ?? "afiro.mps");
+      const [, response] = await Promise.all([init(), fetch(query.get("model") ?? "afiro.mps")]);
       if (!response.ok) throw new Error(`${response.url}: ${response.status}`);
       report.textContent = await solve(await response.text(), query.get("device") ?? "wgpu");
     } catch (error) {

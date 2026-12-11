@@ -232,6 +232,20 @@ impl<T: Real> DualPass<'_, T> {
     }
 }
 
+/// The Halpern weight `k / (k + 1)` of step `k`, counted from one after a
+/// recentering. The anchor is the origin, so its term vanishes.
+pub(crate) fn halpern_weight<T: Real>(step: u32) -> T {
+    let k = f64::from(step);
+    T::from_f64(k / (k + 1.0))
+}
+
+/// The length of the blocks that split `len` elements among the threads of
+/// `pool`, one block each.
+#[cfg(feature = "threads")]
+fn block_len(pool: &rayon::ThreadPool, len: usize) -> usize {
+    len.div_ceil(pool.current_num_threads()).max(1)
+}
+
 /// Who runs the two passes of a step.
 enum Workers {
     /// The calling thread.
@@ -239,10 +253,7 @@ enum Workers {
     /// A pool that splits each pass into one contiguous block per thread.
     /// The split is fixed, so a solve is reproducible for a given count.
     #[cfg(feature = "threads")]
-    Pool {
-        pool: rayon::ThreadPool,
-        threads: usize,
-    },
+    Pool(rayon::ThreadPool),
 }
 
 /// The reference engine: safe Rust on the host.
@@ -290,13 +301,12 @@ impl<T: Real> CpuEngine<T> {
         let workers = match threads {
             1 => Workers::One,
             #[cfg(feature = "threads")]
-            threads => Workers::Pool {
-                pool: rayon::ThreadPoolBuilder::new()
+            threads => Workers::Pool(
+                rayon::ThreadPoolBuilder::new()
                     .num_threads(threads)
                     .build()
                     .map_err(|_| SettingsError::ThreadsUnavailable)?,
-                threads,
-            },
+            ),
             #[cfg(not(feature = "threads"))]
             _ => return Err(SettingsError::ThreadsUnavailable),
         };
@@ -325,10 +335,7 @@ impl<T: Real> CpuEngine<T> {
     /// One step. When `record` is set, the PDHG output is stored as the
     /// candidate and its movement is measured.
     fn step(&mut self, steps: Steps, record: bool) -> Movement {
-        // Halpern weight k / (k + 1) for the k-th step; the anchor is the
-        // origin, so its term vanishes.
-        let k = f64::from(self.inner) + 1.0;
-        let weight = T::from_f64(k / (k + 1.0));
+        let weight = halpern_weight(self.inner + 1);
 
         let primal = PrimalPass {
             transpose: &self.transpose,
@@ -349,8 +356,8 @@ impl<T: Real> CpuEngine<T> {
                 &mut self.delta_x,
             ),
             #[cfg(feature = "threads")]
-            Workers::Pool { pool, threads } => {
-                let block = self.x.len().div_ceil(*threads).max(1);
+            Workers::Pool(pool) => {
+                let block = block_len(pool, self.x.len());
                 let sums: Vec<f64> = pool.install(|| {
                     self.x
                         .par_chunks_mut(block)
@@ -382,8 +389,8 @@ impl<T: Real> CpuEngine<T> {
         let (dual_sq, cross) = match &self.workers {
             Workers::One => dual.run(0, &mut self.y, &mut self.candidate_y),
             #[cfg(feature = "threads")]
-            Workers::Pool { pool, threads } => {
-                let block = self.y.len().div_ceil(*threads).max(1);
+            Workers::Pool(pool) => {
+                let block = block_len(pool, self.y.len());
                 let sums: Vec<(f64, f64)> = pool.install(|| {
                     self.y
                         .par_chunks_mut(block)

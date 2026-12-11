@@ -16,7 +16,7 @@ use wasm_bindgen::prelude::*;
 /// known, or the browser offers no such device.
 #[wasm_bindgen]
 pub async fn solve(mps: String, device: String) -> Result<String, JsError> {
-    let model = jkopt::parse_mps(&mps).map_err(|error| JsError::new(&error.to_string()))?;
+    let model = jkopt::parse_mps(&mps)?;
     let device = match device.as_str() {
         "cpu" => Device::Cpu,
         "wgpu" => Device::Wgpu,
@@ -27,9 +27,7 @@ pub async fn solve(mps: String, device: String) -> Result<String, JsError> {
         precision: Precision::F32,
         ..Settings::default()
     };
-    let mut solver = Solver::new_async(&model.problem, settings)
-        .await
-        .map_err(|error| JsError::new(&error.to_string()))?;
+    let mut solver = Solver::new_async(&model.problem, settings).await?;
     let solution = solver.solve_async().await;
     Ok(format!(
         "{} on {device}: {:?}, objective {:.6e}, {} iterations, {:.3} s",

@@ -22,7 +22,7 @@ use cubecl::prelude::*;
 use cubecl::server::Handle;
 use cubecl::std::tensor::TensorHandle;
 
-use super::engine::{Centered, DeviceFailure, Engine, Movement, Pending, Steps};
+use super::engine::{Centered, DeviceFailure, Engine, Movement, Pending, Steps, halpern_weight};
 use super::{Device, SettingsError};
 use crate::scalar::{Precision, Real};
 use crate::sparse::Csr;
@@ -333,35 +333,43 @@ fn sum_chunks<F: Float>(input: &[F], output: &mut [F], chunk: u32, stride: u32) 
     }
 }
 
-/// A device buffer and the number of elements it is declared with.
-struct Buffer {
+/// A device buffer of `E` and the number of elements it is declared with.
+struct Buffer<E> {
     handle: Handle,
     len: usize,
+    element: PhantomData<E>,
 }
 
-impl Buffer {
+impl<E: CubeElement + Default> Buffer<E> {
     /// Copies `data` to the device. An empty slice becomes one unused
     /// element, since devices reject empty buffers.
-    fn upload<E: CubeElement + Default>(client: &Client, data: &[E]) -> Self {
+    fn upload(client: &Client, data: &[E]) -> Self {
         if data.is_empty() {
             return Self::upload(client, &[E::default()]);
         }
         Self {
             handle: client.create_from_slice(E::as_bytes(data)),
             len: data.len(),
+            element: PhantomData,
         }
     }
 
+    /// A buffer of `len` zeros.
+    fn zeros(client: &Client, len: usize) -> Self {
+        Self::upload(client, &vec![E::default(); len])
+    }
+
     /// Reserves `len` elements with unspecified contents.
-    fn reserve<E: CubeElement>(client: &Client, len: usize) -> Self {
+    fn reserve(client: &Client, len: usize) -> Self {
         let len = len.max(1);
         Self {
             handle: client.empty(len * size_of::<E>()),
             len,
+            element: PhantomData,
         }
     }
 
-    fn arg<E: CubeElement>(&self) -> BufferArg {
+    fn arg(&self) -> BufferArg {
         TensorHandle::new_contiguous([self.len], self.handle.clone(), E::cube_type())
             .binding()
             .into_buffer_arg()
@@ -371,7 +379,7 @@ impl Buffer {
 /// Reads buffers back in one synchronization, as `f64`.
 async fn read<T: GpuReal, const N: usize>(
     client: &Client,
-    buffers: [&Buffer; N],
+    buffers: [&Buffer<T>; N],
 ) -> Result<[Vec<f64>; N], DeviceFailure> {
     let handles = buffers.iter().map(|buffer| buffer.handle.clone()).collect();
     let read = client.read_async(handles).await;
@@ -399,47 +407,47 @@ fn grid(client: &Client, units: usize) -> (CubeCount, CubeDim) {
 /// the longest row. A split matrix cuts every row into segments of about the
 /// square root of that length. One kernel forms the product of each segment,
 /// and the step kernels then add a row's segments instead of gathering.
-struct DeviceCsr {
-    ptr: Buffer,
-    idx: Buffer,
-    val: Buffer,
-    split: Option<Split>,
+struct DeviceCsr<T> {
+    ptr: Buffer<u32>,
+    idx: Buffer<u32>,
+    val: Buffer<T>,
+    split: Option<Split<T>>,
 }
 
 /// The second level of a split matrix.
-struct Split {
+struct Split<T> {
     segments: usize,
     /// Where each segment starts among the nonzeros.
-    seg_ptr: Buffer,
+    seg_ptr: Buffer<u32>,
     /// Where each row starts among the segments.
-    row_seg: Buffer,
+    row_seg: Buffer<u32>,
     /// The product of each segment with the vector last multiplied.
-    partial: Buffer,
+    partial: Buffer<T>,
 }
 
 /// The buffers from which a kernel forms the products of a matrix's rows
 /// with a vector, in the argument order of [`row_product`].
-struct Product<'a> {
-    ptr: &'a Buffer,
-    idx: &'a Buffer,
-    val: &'a Buffer,
-    vector: &'a Buffer,
+struct Product<'a, T> {
+    ptr: &'a Buffer<u32>,
+    idx: &'a Buffer<u32>,
+    val: &'a Buffer<T>,
+    vector: &'a Buffer<T>,
     summed: bool,
 }
 
-impl DeviceCsr {
-    fn upload<T: GpuReal>(client: &Client, matrix: &Csr<T>) -> Self {
+impl<T: GpuReal> DeviceCsr<T> {
+    fn upload(client: &Client, matrix: &Csr<T>) -> Self {
         Self {
             ptr: Buffer::upload(client, matrix.row_ptr()),
             idx: Buffer::upload(client, matrix.col_idx()),
             val: Buffer::upload(client, matrix.values()),
-            split: Split::of::<T>(client, matrix.row_ptr()),
+            split: Split::of(client, matrix.row_ptr()),
         }
     }
 
     /// Prepares the products of the rows with `vector`: launches the segment
     /// products if the matrix is split, and names what the step kernel reads.
-    fn times<'a, T: GpuReal>(&'a self, client: &Client, vector: &'a Buffer) -> Product<'a> {
+    fn times<'a>(&'a self, client: &Client, vector: &'a Buffer<T>) -> Product<'a, T> {
         let Some(split) = &self.split else {
             return Product {
                 ptr: &self.ptr,
@@ -454,11 +462,11 @@ impl DeviceCsr {
             client,
             count,
             dim,
-            split.seg_ptr.arg::<u32>(),
-            self.idx.arg::<u32>(),
-            self.val.arg::<T>(),
-            vector.arg::<T>(),
-            split.partial.arg::<T>(),
+            split.seg_ptr.arg(),
+            self.idx.arg(),
+            self.val.arg(),
+            vector.arg(),
+            split.partial.arg(),
         );
         Product {
             ptr: &split.row_seg,
@@ -470,14 +478,13 @@ impl DeviceCsr {
     }
 }
 
-impl Split {
+impl<T: GpuReal> Split<T> {
     /// Splits the rows that `row_ptr` delimits, if one is longer than
     /// [`LONG_ROW`].
     #[allow(clippy::cast_possible_truncation)]
-    fn of<T: GpuReal>(client: &Client, row_ptr: &[u32]) -> Option<Self> {
+    fn of(client: &Client, row_ptr: &[u32]) -> Option<Self> {
         let lengths = row_ptr.windows(2).map(|row| row[1] - row[0]);
         let longest = lengths.max().filter(|&longest| longest > LONG_ROW)?;
-        // Segments of √longest make both levels about equally deep.
         let segment = longest.isqrt() + 1;
         let (mut seg_ptr, mut row_seg) = (vec![0_u32], vec![0_u32]);
         for row in row_ptr.windows(2) {
@@ -493,26 +500,26 @@ impl Split {
             segments,
             seg_ptr: Buffer::upload(client, &seg_ptr),
             row_seg: Buffer::upload(client, &row_seg),
-            partial: Buffer::reserve::<T>(client, segments),
+            partial: Buffer::reserve(client, segments),
         })
     }
 }
 
 /// The buffers of a tree of chunked sums over `stride` interleaved sequences
 /// of `items` elements each. The last level holds one sum per sequence.
-struct SumTree {
-    levels: Vec<Buffer>,
+struct SumTree<T> {
+    levels: Vec<Buffer<T>>,
     items: usize,
     stride: usize,
 }
 
-impl SumTree {
-    fn new<T: GpuReal>(client: &Client, items: usize, stride: usize) -> Self {
+impl<T: GpuReal> SumTree<T> {
+    fn new(client: &Client, items: usize, stride: usize) -> Self {
         let mut levels = Vec::new();
         let mut remaining = items;
         loop {
             remaining = remaining.div_ceil(CHUNK);
-            levels.push(Buffer::reserve::<T>(client, remaining * stride));
+            levels.push(Buffer::reserve(client, remaining * stride));
             if remaining <= 1 {
                 break;
             }
@@ -527,7 +534,7 @@ impl SumTree {
     /// Reduces `input` to the last level, squaring its elements first when
     /// `squared` is set.
     #[allow(clippy::cast_possible_truncation)]
-    fn launch<T: GpuReal>(&self, client: &Client, input: &Buffer, squared: bool) {
+    fn launch(&self, client: &Client, input: &Buffer<T>, squared: bool) {
         if self.items == 0 {
             return;
         }
@@ -539,8 +546,8 @@ impl SumTree {
                     client,
                     count,
                     dim,
-                    input.arg::<T>(),
-                    output.arg::<T>(),
+                    input.arg(),
+                    output.arg(),
                     CHUNK as u32,
                 );
             } else {
@@ -548,8 +555,8 @@ impl SumTree {
                     client,
                     count,
                     dim,
-                    input.arg::<T>(),
-                    output.arg::<T>(),
+                    input.arg(),
+                    output.arg(),
                     CHUNK as u32,
                     self.stride as u32,
                 );
@@ -559,7 +566,7 @@ impl SumTree {
     }
 
     /// The buffer that holds the sums once the device has run the tree.
-    fn sums(&self) -> &Buffer {
+    fn sums(&self) -> &Buffer<T> {
         &self.levels[self.levels.len() - 1]
     }
 
@@ -579,28 +586,27 @@ pub(crate) struct GpuEngine<T> {
     client: Client,
     rows: usize,
     cols: usize,
-    matrix: DeviceCsr,
-    transpose: DeviceCsr,
+    matrix: DeviceCsr<T>,
+    transpose: DeviceCsr<T>,
     /// Objective, lower bound and upper bound of each variable, interleaved.
-    col_data: Buffer,
+    col_data: Buffer<T>,
     /// Lower bound, upper bound and dual center of each row, interleaved.
-    row_data: Buffer,
-    x: Buffer,
-    y: Buffer,
-    reflected: Buffer,
-    candidate_x: Buffer,
-    candidate_y: Buffer,
-    delta_x: Buffer,
+    row_data: Buffer<T>,
+    x: Buffer<T>,
+    y: Buffer<T>,
+    reflected: Buffer<T>,
+    candidate_x: Buffer<T>,
+    candidate_y: Buffer<T>,
+    delta_x: Buffer<T>,
     /// The pair `(Δy², Δy · (A Δx))` of each row, interleaved.
-    row_movement: Buffer,
-    primal_sum: SumTree,
-    dual_sums: SumTree,
+    row_movement: Buffer<T>,
+    primal_sum: SumTree<T>,
+    dual_sums: SumTree<T>,
     /// The candidate as last read back. Every recorded step reads it with
     /// its sums, since one read costs the same synchronization as two.
     host_candidate: (Vec<f64>, Vec<f64>),
     /// Steps taken since the last recentering.
     inner: u32,
-    precision: PhantomData<T>,
 }
 
 impl<T: GpuReal> GpuEngine<T> {
@@ -609,35 +615,32 @@ impl<T: GpuReal> GpuEngine<T> {
     pub(crate) fn new(client: Client, scaled_matrix: &Csr<f64>) -> Self {
         let (rows, cols) = (scaled_matrix.nrows(), scaled_matrix.ncols());
         let matrix: Csr<T> = scaled_matrix.cast();
-        let zeros = |len: usize| Buffer::upload(&client, &vec![T::ZERO; len]);
         Self {
             transpose: DeviceCsr::upload(&client, &matrix.transpose()),
             matrix: DeviceCsr::upload(&client, &matrix),
-            col_data: zeros(3 * cols),
-            row_data: zeros(3 * rows),
-            x: zeros(cols),
-            y: zeros(rows),
-            reflected: Buffer::reserve::<T>(&client, cols),
-            candidate_x: Buffer::reserve::<T>(&client, cols),
-            candidate_y: Buffer::reserve::<T>(&client, rows),
-            delta_x: Buffer::reserve::<T>(&client, cols),
-            row_movement: Buffer::reserve::<T>(&client, 2 * rows),
-            primal_sum: SumTree::new::<T>(&client, cols, 1),
-            dual_sums: SumTree::new::<T>(&client, rows, 2),
+            col_data: Buffer::zeros(&client, 3 * cols),
+            row_data: Buffer::zeros(&client, 3 * rows),
+            x: Buffer::zeros(&client, cols),
+            y: Buffer::zeros(&client, rows),
+            reflected: Buffer::reserve(&client, cols),
+            candidate_x: Buffer::reserve(&client, cols),
+            candidate_y: Buffer::reserve(&client, rows),
+            delta_x: Buffer::reserve(&client, cols),
+            row_movement: Buffer::reserve(&client, 2 * rows),
+            primal_sum: SumTree::new(&client, cols, 1),
+            dual_sums: SumTree::new(&client, rows, 2),
             host_candidate: (vec![0.0; cols], vec![0.0; rows]),
             rows,
             cols,
             inner: 0,
             client,
-            precision: PhantomData,
         }
     }
 
-    /// The Halpern weight `k / (k + 1)` of the next step.
+    /// Counts the next step and returns its Halpern weight.
     fn next_weight(&mut self) -> T {
         self.inner += 1;
-        let k = f64::from(self.inner);
-        T::from_f64(k / (k + 1.0))
+        halpern_weight(self.inner)
     }
 
     /// One step that keeps nothing but the next iterate.
@@ -645,37 +648,37 @@ impl<T: GpuReal> GpuEngine<T> {
         let weight = self.next_weight();
         let client = &self.client;
         if self.cols > 0 {
-            let gradient = self.transpose.times::<T>(client, &self.y);
+            let gradient = self.transpose.times(client, &self.y);
             let (count, dim) = grid(client, self.cols);
             primal_step::launch::<T>(
                 client,
                 count,
                 dim,
-                gradient.ptr.arg::<u32>(),
-                gradient.idx.arg::<u32>(),
-                gradient.val.arg::<T>(),
-                gradient.vector.arg::<T>(),
-                self.col_data.arg::<T>(),
-                self.x.arg::<T>(),
-                self.reflected.arg::<T>(),
+                gradient.ptr.arg(),
+                gradient.idx.arg(),
+                gradient.val.arg(),
+                gradient.vector.arg(),
+                self.col_data.arg(),
+                self.x.arg(),
+                self.reflected.arg(),
                 T::from_f64(steps.primal),
                 weight,
                 gradient.summed,
             );
         }
         if self.rows > 0 {
-            let activity = self.matrix.times::<T>(client, &self.reflected);
+            let activity = self.matrix.times(client, &self.reflected);
             let (count, dim) = grid(client, self.rows);
             dual_step::launch::<T>(
                 client,
                 count,
                 dim,
-                activity.ptr.arg::<u32>(),
-                activity.idx.arg::<u32>(),
-                activity.val.arg::<T>(),
-                activity.vector.arg::<T>(),
-                self.row_data.arg::<T>(),
-                self.y.arg::<T>(),
+                activity.ptr.arg(),
+                activity.idx.arg(),
+                activity.val.arg(),
+                activity.vector.arg(),
+                self.row_data.arg(),
+                self.y.arg(),
                 T::from_f64(steps.dual),
                 T::from_f64(1.0 / steps.dual),
                 weight,
@@ -690,19 +693,19 @@ impl<T: GpuReal> GpuEngine<T> {
         let weight = self.next_weight();
         let client = &self.client;
         if self.cols > 0 {
-            let gradient = self.transpose.times::<T>(client, &self.y);
+            let gradient = self.transpose.times(client, &self.y);
             let (count, dim) = grid(client, self.cols);
             primal_candidate::launch::<T>(
                 client,
                 count.clone(),
                 dim,
-                gradient.ptr.arg::<u32>(),
-                gradient.idx.arg::<u32>(),
-                gradient.val.arg::<T>(),
-                gradient.vector.arg::<T>(),
-                self.col_data.arg::<T>(),
-                self.x.arg::<T>(),
-                self.candidate_x.arg::<T>(),
+                gradient.ptr.arg(),
+                gradient.idx.arg(),
+                gradient.val.arg(),
+                gradient.vector.arg(),
+                self.col_data.arg(),
+                self.x.arg(),
+                self.candidate_x.arg(),
                 T::from_f64(steps.primal),
                 gradient.summed,
             );
@@ -710,53 +713,52 @@ impl<T: GpuReal> GpuEngine<T> {
                 client,
                 count,
                 dim,
-                self.candidate_x.arg::<T>(),
-                self.x.arg::<T>(),
-                self.reflected.arg::<T>(),
-                self.delta_x.arg::<T>(),
+                self.candidate_x.arg(),
+                self.x.arg(),
+                self.reflected.arg(),
+                self.delta_x.arg(),
                 weight,
             );
         }
         if self.rows > 0 {
             let (count, dim) = grid(client, self.rows);
-            let activity = self.matrix.times::<T>(client, &self.reflected);
+            let activity = self.matrix.times(client, &self.reflected);
             dual_candidate::launch::<T>(
                 client,
                 count.clone(),
                 dim,
-                activity.ptr.arg::<u32>(),
-                activity.idx.arg::<u32>(),
-                activity.val.arg::<T>(),
-                activity.vector.arg::<T>(),
-                self.row_data.arg::<T>(),
-                self.y.arg::<T>(),
-                self.candidate_y.arg::<T>(),
+                activity.ptr.arg(),
+                activity.idx.arg(),
+                activity.val.arg(),
+                activity.vector.arg(),
+                self.row_data.arg(),
+                self.y.arg(),
+                self.candidate_y.arg(),
                 T::from_f64(steps.dual),
                 T::from_f64(1.0 / steps.dual),
                 activity.summed,
             );
             // The segment products are overwritten here, after the kernel
             // above has been queued to read them.
-            let moved = self.matrix.times::<T>(client, &self.delta_x);
+            let moved = self.matrix.times(client, &self.delta_x);
             dual_finish::launch::<T>(
                 client,
                 count,
                 dim,
-                moved.ptr.arg::<u32>(),
-                moved.idx.arg::<u32>(),
-                moved.val.arg::<T>(),
-                moved.vector.arg::<T>(),
-                self.candidate_y.arg::<T>(),
-                self.y.arg::<T>(),
-                self.row_movement.arg::<T>(),
+                moved.ptr.arg(),
+                moved.idx.arg(),
+                moved.val.arg(),
+                moved.vector.arg(),
+                self.candidate_y.arg(),
+                self.y.arg(),
+                self.row_movement.arg(),
                 weight,
                 moved.summed,
             );
         }
-        self.primal_sum.launch::<T>(client, &self.delta_x, true);
-        self.dual_sums
-            .launch::<T>(client, &self.row_movement, false);
-        let [primal, dual, x, y] = read::<T, 4>(
+        self.primal_sum.launch(client, &self.delta_x, true);
+        self.dual_sums.launch(client, &self.row_movement, false);
+        let [primal, dual, x, y] = read(
             client,
             [
                 self.primal_sum.sums(),
@@ -796,8 +798,8 @@ impl<T: GpuReal> Engine for GpuEngine<T> {
             client,
             &interleave(problem.row_lower, problem.row_upper, problem.dual_center),
         );
-        self.x = Buffer::upload(client, &vec![T::ZERO; self.cols]);
-        self.y = Buffer::upload(client, &vec![T::ZERO; self.rows]);
+        self.x = Buffer::zeros(client, self.cols);
+        self.y = Buffer::zeros(client, self.rows);
         self.inner = 0;
     }
 
