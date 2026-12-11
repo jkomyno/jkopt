@@ -5,7 +5,7 @@
 /// # Examples
 ///
 /// ```
-/// use rust_template::greeting;
+/// use jkopt::greeting;
 ///
 /// assert_eq!(greeting("Rust"), "Hello, Rust!");
 /// ```

@@ -1,10 +1,10 @@
 [package]
-name = "rust-template"
+name = "jkopt"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
-description = "A minimal Rust library and binary starter."
-repository = "https://github.com/jkomyno/rust-template"
+description = "A multi-backend first-order solver for linear and conic programs."
+repository = "https://github.com/jkomyno/jkopt"
 license = "MIT"
 publish = false
 
