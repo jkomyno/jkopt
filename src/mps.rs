@@ -1,0 +1,556 @@
+//! MPS reader.
+//!
+//! Parses the linear subset of the MPS format into a [`Problem`]. Fields are
+//! split on whitespace, which reads both free-format files and the
+//! fixed-format files of the standard collections (Netlib, MIPLIB). Names
+//! that contain spaces are not supported.
+//!
+//! Conventions that the format leaves implicit follow HiGHS: the first `N`
+//! row is the objective and later ones are dropped, a right-hand side on the
+//! objective row is the negated objective offset, an integer column without
+//! explicit bounds is binary, and a negative `UP` bound on a column whose
+//! lower bound is still the default zero makes the lower bound `-∞`.
+
+use core::fmt;
+use std::collections::HashMap;
+
+use crate::problem::{Bounds, Problem, ProblemError};
+use crate::sparse::{Csr, SparseError};
+
+/// A problem read from MPS text, with the names the text gave its parts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MpsModel {
+    /// The `NAME` of the model; empty when absent.
+    pub name: String,
+    /// The linear program. Integrality is not part of it; see
+    /// [`integer_columns`](Self::integer_columns).
+    pub problem: Problem,
+    /// Name of every constraint row, in row order.
+    pub row_names: Vec<String>,
+    /// Name of every column, in column order.
+    pub column_names: Vec<String>,
+    /// Columns declared integer. A continuous solve treats the model as its
+    /// LP relaxation.
+    pub integer_columns: Vec<usize>,
+}
+
+/// Why MPS text could not be parsed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MpsError {
+    /// One-based line number, or zero when the error concerns the whole text.
+    pub line: usize,
+    /// What went wrong.
+    pub kind: MpsErrorKind,
+}
+
+/// The kinds of MPS parse failure.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum MpsErrorKind {
+    /// A data line appeared before any section header.
+    DataOutsideSection,
+    /// A section this reader does not handle, such as `QUADOBJ` or `SOS`.
+    UnsupportedSection(String),
+    /// A line has the wrong number of fields for its section.
+    MalformedLine,
+    /// A field that should be a number is not one.
+    InvalidNumber(String),
+    /// A row type other than `N`, `E`, `L`, `G`.
+    UnknownRowType(String),
+    /// A bound type this reader does not handle, such as `SC`.
+    UnsupportedBoundType(String),
+    /// A row or column name is declared twice.
+    DuplicateName(String),
+    /// A row is referenced but was never declared in `ROWS`.
+    UnknownRow(String),
+    /// A column is referenced but was never declared in `COLUMNS`.
+    UnknownColumn(String),
+    /// The text has no `N` row to use as the objective.
+    MissingObjective,
+    /// The parsed data does not form a valid matrix.
+    Matrix(SparseError),
+    /// The parsed data does not form a valid problem.
+    Problem(ProblemError),
+}
+
+impl fmt::Display for MpsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.line > 0 {
+            write!(f, "line {}: ", self.line)?;
+        }
+        match &self.kind {
+            MpsErrorKind::DataOutsideSection => f.write_str("data line before any section"),
+            MpsErrorKind::UnsupportedSection(name) => write!(f, "unsupported section {name}"),
+            MpsErrorKind::MalformedLine => f.write_str("wrong number of fields"),
+            MpsErrorKind::InvalidNumber(text) => write!(f, "{text:?} is not a number"),
+            MpsErrorKind::UnknownRowType(text) => write!(f, "unknown row type {text:?}"),
+            MpsErrorKind::UnsupportedBoundType(text) => {
+                write!(f, "unsupported bound type {text:?}")
+            }
+            MpsErrorKind::DuplicateName(name) => write!(f, "name {name:?} is declared twice"),
+            MpsErrorKind::UnknownRow(name) => write!(f, "row {name:?} is not declared"),
+            MpsErrorKind::UnknownColumn(name) => write!(f, "column {name:?} is not declared"),
+            MpsErrorKind::MissingObjective => f.write_str("no objective row"),
+            MpsErrorKind::Matrix(error) => write!(f, "{error}"),
+            MpsErrorKind::Problem(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for MpsError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match &self.kind {
+            MpsErrorKind::Matrix(error) => Some(error),
+            MpsErrorKind::Problem(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Name,
+    ObjSense,
+    Rows,
+    Columns,
+    Rhs,
+    Ranges,
+    Bounds,
+    /// `OBJSENSE` written inside `ROWS` by some writers; tolerated and skipped.
+    Ignored,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowKind {
+    Equal,
+    AtMost,
+    AtLeast,
+}
+
+/// Where a declared row name points.
+#[derive(Clone, Copy)]
+enum RowRef {
+    Objective,
+    Constraint(usize),
+    /// A free row after the first; its entries are dropped.
+    Dropped,
+}
+
+#[derive(Default)]
+struct Builder {
+    name: String,
+    maximize: bool,
+    rows: HashMap<String, RowRef>,
+    has_objective: bool,
+    row_names: Vec<String>,
+    row_kinds: Vec<RowKind>,
+    rhs: Vec<f64>,
+    ranges: Vec<Option<f64>>,
+    columns: HashMap<String, usize>,
+    column_names: Vec<String>,
+    objective: Vec<f64>,
+    offset: f64,
+    lower: Vec<f64>,
+    upper: Vec<f64>,
+    integer: Vec<bool>,
+    bounded: Vec<bool>,
+    entries: Vec<(usize, usize, f64)>,
+    in_integer_block: bool,
+}
+
+/// Parses MPS text into a model.
+///
+/// # Errors
+///
+/// Returns an [`MpsError`] naming the line and the reason when the text is
+/// not valid MPS, uses a section or bound type outside the linear subset
+/// (quadratic terms, SOS sets, semi-continuous bounds), or describes an
+/// invalid problem such as a variable whose lower bound exceeds its upper
+/// bound.
+///
+/// # Examples
+///
+/// ```
+/// let text = "\
+/// NAME          tiny
+/// ROWS
+///  N  cost
+///  L  cap
+/// COLUMNS
+///     x         cost      -1.0   cap        1.0
+///     y         cost      -2.0   cap        1.0
+/// RHS
+///     rhs       cap        4.0
+/// ENDATA
+/// ";
+/// let model = jkopt::parse_mps(text)?;
+/// assert_eq!(model.name, "tiny");
+/// assert_eq!(model.column_names, ["x", "y"]);
+/// assert_eq!(model.problem.row_bounds().upper(), [4.0]);
+/// # Ok::<(), jkopt::MpsError>(())
+/// ```
+pub fn parse_mps(text: &str) -> Result<MpsModel, MpsError> {
+    let mut builder = Builder::default();
+    let mut section = None;
+    for (number, line) in text.lines().enumerate() {
+        let at = |kind| MpsError {
+            line: number + 1,
+            kind,
+        };
+        if line.starts_with('*') || line.trim().is_empty() {
+            continue;
+        }
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if !line.starts_with(char::is_whitespace) {
+            let header = fields[0].to_ascii_uppercase();
+            section = Some(match header.as_str() {
+                "NAME" => {
+                    builder.name = fields.get(1).copied().unwrap_or_default().to_owned();
+                    Section::Name
+                }
+                "OBJSENSE" => {
+                    if let Some(sense) = fields.get(1) {
+                        builder.set_sense(sense).map_err(at)?;
+                    }
+                    Section::ObjSense
+                }
+                "ROWS" => Section::Rows,
+                "COLUMNS" => Section::Columns,
+                "RHS" => Section::Rhs,
+                "RANGES" => Section::Ranges,
+                "BOUNDS" => Section::Bounds,
+                "OBJSENSEMAX" => {
+                    builder.maximize = true;
+                    Section::Ignored
+                }
+                "ENDATA" => break,
+                _ => return Err(at(MpsErrorKind::UnsupportedSection(header))),
+            });
+            continue;
+        }
+        match section {
+            None | Some(Section::Name) => return Err(at(MpsErrorKind::DataOutsideSection)),
+            Some(Section::Ignored) => {}
+            Some(Section::ObjSense) => builder.set_sense(fields[0]).map_err(at)?,
+            Some(Section::Rows) => builder.row(&fields).map_err(at)?,
+            Some(Section::Columns) => builder.column(&fields).map_err(at)?,
+            Some(Section::Rhs) => builder.rhs_or_range(&fields, false).map_err(at)?,
+            Some(Section::Ranges) => builder.rhs_or_range(&fields, true).map_err(at)?,
+            Some(Section::Bounds) => builder.bound(&fields).map_err(at)?,
+        }
+    }
+    builder.finish().map_err(|kind| MpsError { line: 0, kind })
+}
+
+fn number(text: &str) -> Result<f64, MpsErrorKind> {
+    text.parse::<f64>()
+        .or_else(|_| text.replace(['D', 'd'], "E").parse::<f64>())
+        .map_err(|_| MpsErrorKind::InvalidNumber(text.to_owned()))
+}
+
+/// Splits `[set] name value [name value]` lines, whose set name is optional.
+fn name_value_pairs<'a>(fields: &'a [&'a str]) -> Result<&'a [&'a str], MpsErrorKind> {
+    match fields.len() {
+        2 | 4 => Ok(fields),
+        3 | 5 => Ok(&fields[1..]),
+        _ => Err(MpsErrorKind::MalformedLine),
+    }
+}
+
+impl Builder {
+    fn set_sense(&mut self, text: &str) -> Result<(), MpsErrorKind> {
+        match text.to_ascii_uppercase().as_str() {
+            "MAX" | "MAXIMIZE" => self.maximize = true,
+            "MIN" | "MINIMIZE" => self.maximize = false,
+            _ => return Err(MpsErrorKind::MalformedLine),
+        }
+        Ok(())
+    }
+
+    fn row(&mut self, fields: &[&str]) -> Result<(), MpsErrorKind> {
+        let &[kind, name] = fields else {
+            return Err(MpsErrorKind::MalformedLine);
+        };
+        let target = match kind.to_ascii_uppercase().as_str() {
+            "N" if self.has_objective => RowRef::Dropped,
+            "N" => {
+                self.has_objective = true;
+                RowRef::Objective
+            }
+            other => {
+                let kind = match other {
+                    "E" => RowKind::Equal,
+                    "L" => RowKind::AtMost,
+                    "G" => RowKind::AtLeast,
+                    _ => return Err(MpsErrorKind::UnknownRowType(kind.to_owned())),
+                };
+                self.row_names.push(name.to_owned());
+                self.row_kinds.push(kind);
+                self.rhs.push(0.0);
+                self.ranges.push(None);
+                RowRef::Constraint(self.row_kinds.len() - 1)
+            }
+        };
+        if self.rows.insert(name.to_owned(), target).is_some() {
+            return Err(MpsErrorKind::DuplicateName(name.to_owned()));
+        }
+        Ok(())
+    }
+
+    fn row_ref(&self, name: &str) -> Result<RowRef, MpsErrorKind> {
+        self.rows
+            .get(name)
+            .copied()
+            .ok_or_else(|| MpsErrorKind::UnknownRow(name.to_owned()))
+    }
+
+    fn column(&mut self, fields: &[&str]) -> Result<(), MpsErrorKind> {
+        if fields.len() >= 3 && fields[1].eq_ignore_ascii_case("'MARKER'") {
+            self.in_integer_block = fields[2].eq_ignore_ascii_case("'INTORG'");
+            return Ok(());
+        }
+        if fields.len() != 3 && fields.len() != 5 {
+            return Err(MpsErrorKind::MalformedLine);
+        }
+        let name = fields[0];
+        // Entries of one column are contiguous, so only the latest column can match.
+        let col = if self.column_names.last().is_some_and(|last| last == name) {
+            self.column_names.len() - 1
+        } else {
+            let col = self.column_names.len();
+            if self.columns.insert(name.to_owned(), col).is_some() {
+                return Err(MpsErrorKind::DuplicateName(name.to_owned()));
+            }
+            self.column_names.push(name.to_owned());
+            self.objective.push(0.0);
+            self.lower.push(0.0);
+            self.upper.push(f64::INFINITY);
+            self.integer.push(self.in_integer_block);
+            self.bounded.push(false);
+            col
+        };
+        for &[row, value] in fields[1..].as_chunks::<2>().0 {
+            let value = number(value)?;
+            match self.row_ref(row)? {
+                RowRef::Objective => self.objective[col] += value,
+                RowRef::Constraint(row) => self.entries.push((row, col, value)),
+                RowRef::Dropped => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn rhs_or_range(&mut self, fields: &[&str], is_range: bool) -> Result<(), MpsErrorKind> {
+        for &[row, value] in name_value_pairs(fields)?.as_chunks::<2>().0 {
+            let value = number(value)?;
+            match self.row_ref(row)? {
+                RowRef::Constraint(row) if is_range => self.ranges[row] = Some(value),
+                RowRef::Constraint(row) => self.rhs[row] = value,
+                RowRef::Objective if !is_range => self.offset = -value,
+                RowRef::Objective | RowRef::Dropped => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn bound(&mut self, fields: &[&str]) -> Result<(), MpsErrorKind> {
+        let kind = fields[0].to_ascii_uppercase();
+        let takes_value = !matches!(kind.as_str(), "FR" | "MI" | "PL" | "BV");
+        let rest = &fields[1..];
+        // The bound-set name is optional; a value is present unless the type forbids it.
+        let (name, value) = match (takes_value, rest) {
+            (true, [_, name, value] | [name, value]) => (*name, number(value)?),
+            (false, [_, name] | [name]) => (*name, 0.0),
+            // Some writers add a redundant value to `BV`, `FR`, `MI` and `PL` lines.
+            (false, [_, name, _]) => (*name, 0.0),
+            _ => return Err(MpsErrorKind::MalformedLine),
+        };
+        let &col = self
+            .columns
+            .get(name)
+            .ok_or_else(|| MpsErrorKind::UnknownColumn(name.to_owned()))?;
+        match kind.as_str() {
+            "UP" | "UI" => {
+                if value < 0.0 && self.lower[col] == 0.0 && !self.bounded[col] {
+                    self.lower[col] = f64::NEG_INFINITY;
+                }
+                self.upper[col] = value;
+            }
+            "LO" | "LI" => self.lower[col] = value,
+            "FX" => {
+                self.lower[col] = value;
+                self.upper[col] = value;
+            }
+            "FR" => {
+                self.lower[col] = f64::NEG_INFINITY;
+                self.upper[col] = f64::INFINITY;
+            }
+            "MI" => self.lower[col] = f64::NEG_INFINITY,
+            "PL" => self.upper[col] = f64::INFINITY,
+            "BV" => {
+                self.lower[col] = 0.0;
+                self.upper[col] = 1.0;
+            }
+            _ => return Err(MpsErrorKind::UnsupportedBoundType(fields[0].to_owned())),
+        }
+        if matches!(kind.as_str(), "BV" | "LI" | "UI") {
+            self.integer[col] = true;
+        }
+        self.bounded[col] = true;
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<MpsModel, MpsErrorKind> {
+        if !self.has_objective {
+            return Err(MpsErrorKind::MissingObjective);
+        }
+        for col in 0..self.column_names.len() {
+            if self.integer[col] && !self.bounded[col] {
+                self.upper[col] = 1.0;
+            }
+        }
+        let mut row_lower = Vec::with_capacity(self.rhs.len());
+        let mut row_upper = Vec::with_capacity(self.rhs.len());
+        for ((&kind, &rhs), &range) in self.row_kinds.iter().zip(&self.rhs).zip(&self.ranges) {
+            let (lower, upper) = match (kind, range) {
+                (RowKind::Equal, None) => (rhs, rhs),
+                (RowKind::Equal, Some(range)) if range < 0.0 => (rhs + range, rhs),
+                (RowKind::Equal, Some(range)) => (rhs, rhs + range),
+                (RowKind::AtMost, None) => (f64::NEG_INFINITY, rhs),
+                (RowKind::AtMost, Some(range)) => (rhs - range.abs(), rhs),
+                (RowKind::AtLeast, None) => (rhs, f64::INFINITY),
+                (RowKind::AtLeast, Some(range)) => (rhs, rhs + range.abs()),
+            };
+            row_lower.push(lower);
+            row_upper.push(upper);
+        }
+        let constraints =
+            Csr::from_triplets(self.row_names.len(), self.column_names.len(), self.entries)
+                .map_err(MpsErrorKind::Matrix)?;
+        let rows = Bounds::new(row_lower, row_upper).map_err(MpsErrorKind::Problem)?;
+        let vars = Bounds::new(self.lower, self.upper).map_err(MpsErrorKind::Problem)?;
+        let build = if self.maximize {
+            Problem::maximize
+        } else {
+            Problem::minimize
+        };
+        let problem = build(self.objective, constraints, rows, vars)
+            .and_then(|problem| problem.with_offset(self.offset))
+            .map_err(MpsErrorKind::Problem)?;
+        let integer_columns = (0..self.column_names.len())
+            .filter(|&col| self.integer[col])
+            .collect();
+        Ok(MpsModel {
+            name: self.name,
+            problem,
+            row_names: self.row_names,
+            column_names: self.column_names,
+            integer_columns,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::problem::Sense;
+
+    const INF: f64 = f64::INFINITY;
+
+    const FEATURES: &str = "\
+* a comment
+NAME          features
+OBJSENSE
+    MAX
+ROWS
+ N  obj
+ N  ignored
+ E  eq
+ L  le
+ G  ge
+ E  eqneg
+COLUMNS
+    x         obj        1.0   eq         1.0
+    x         le         2.0   ignored    9.0
+    MARKER                 'MARKER'                 'INTORG'
+    b         obj        1.0   ge         1.0
+    i         ge         3.0
+    MARKER                 'MARKER'                 'INTEND'
+    y         eqneg      1.0D+00   le     1.0
+    z         obj       -1.0
+    w         obj        2.5
+RHS
+    rhs       obj       -7.0   eq         5.0
+    rhs       le         8.0   ge         2.0
+RANGES
+    rng       eq         3.0   le         4.0
+    rng       ge         1.5   eqneg     -2.0
+BOUNDS
+ UP bnd       x          4.0
+ UP bnd       y         -1.0
+ FR bnd       z
+ LI bnd       i          2.0
+ MI bnd       w
+ FX           w          6.0
+ENDATA
+";
+
+    #[test]
+    fn every_supported_construct_maps_to_bounded_form() {
+        let model = parse_mps(FEATURES).unwrap();
+        let problem = &model.problem;
+        assert_eq!(model.name, "features");
+        assert_eq!(problem.sense(), Sense::Maximize);
+        assert_eq!(problem.offset(), 7.0);
+        assert_eq!(model.row_names, ["eq", "le", "ge", "eqneg"]);
+        assert_eq!(model.column_names, ["x", "b", "i", "y", "z", "w"]);
+        assert_eq!(problem.objective(), [1.0, 1.0, 0.0, 0.0, -1.0, 2.5]);
+        assert_eq!(problem.row_bounds().lower(), [5.0, 4.0, 2.0, -2.0]);
+        assert_eq!(problem.row_bounds().upper(), [8.0, 8.0, 3.5, 0.0]);
+        assert_eq!(
+            problem.var_bounds().lower(),
+            [0.0, 0.0, 2.0, -INF, -INF, 6.0]
+        );
+        assert_eq!(
+            problem.var_bounds().upper(),
+            [4.0, 1.0, INF, -1.0, INF, 6.0]
+        );
+        assert_eq!(model.integer_columns, [1, 2]);
+        assert_eq!(problem.constraints().nnz(), 6);
+        assert_eq!(
+            problem.constraints().row(1),
+            (&[0_u32, 3][..], &[2.0, 1.0][..])
+        );
+    }
+
+    #[test]
+    fn errors_name_the_line() {
+        let unknown_row = "ROWS\n N obj\nCOLUMNS\n    x  nope  1.0\nENDATA\n";
+        assert_eq!(
+            parse_mps(unknown_row),
+            Err(MpsError {
+                line: 4,
+                kind: MpsErrorKind::UnknownRow("nope".to_owned())
+            })
+        );
+        let quadratic = "ROWS\n N obj\nQUADOBJ\nENDATA\n";
+        assert!(matches!(
+            parse_mps(quadratic),
+            Err(MpsError {
+                line: 3,
+                kind: MpsErrorKind::UnsupportedSection(_)
+            })
+        ));
+        let no_objective = "ROWS\n L c\nENDATA\n";
+        assert_eq!(
+            parse_mps(no_objective).unwrap_err().kind,
+            MpsErrorKind::MissingObjective
+        );
+        let inverted =
+            "ROWS\n N obj\nCOLUMNS\n    x  obj  1.0\nBOUNDS\n LO b x 2\n UP b x 1\nENDATA\n";
+        assert!(matches!(
+            parse_mps(inverted).unwrap_err().kind,
+            MpsErrorKind::Problem(ProblemError::InvalidBounds { index: 0, .. })
+        ));
+    }
+}
