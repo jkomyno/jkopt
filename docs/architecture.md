@@ -42,8 +42,8 @@ interface.
 
 ## How a solve flows
 
-1. `Solver::new` scales the matrix once (Ruiz, then Pock-Chambolle, then scalar
-   bound and objective normalization), estimates its largest singular value to
+1. `Solver::new` scales the matrix once (geometric mean, then Ruiz, then
+   Pock-Chambolle, then scalar bound and objective normalization), estimates its largest singular value to
    fix the step size, and loads the scaled matrix into an engine chosen by
    `Settings::precision`.
 2. `Solver::solve` evaluates the current center in `f64`. If it is already

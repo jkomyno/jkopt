@@ -76,8 +76,8 @@ residual and objective gap are all below the tolerance.
 
 | Tolerance | `f64` solved | `f32` solved |
 | --- | --- | --- |
-| `1e-4` | 85 / 91 | 85 / 91 |
-| `1e-8` | 79 / 91 | 80 / 91 |
+| `1e-4` | 87 / 91 | 86 / 91 |
+| `1e-8` | 82 / 91 | 82 / 91 |
 
 Solved counts and iteration counts are deterministic. Wall-clock numbers,
 inputs, and how to reproduce are in
