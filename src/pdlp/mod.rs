@@ -35,6 +35,8 @@ const SUFFICIENT_DECAY: f64 = 0.2;
 const NECESSARY_DECAY: f64 = 0.5;
 /// Restart once an epoch is this fraction of all iterations so far.
 const ARTIFICIAL_RESTART: f64 = 0.36;
+/// Iterations before the first convergence check of an epoch.
+const FIRST_CHECK: u64 = 8;
 /// Relative residuals at or below this are `f64` rounding, not signal.
 const RESIDUAL_NOISE: f64 = 1e-15;
 const PID_PROPORTIONAL: f64 = 0.99;
@@ -404,9 +406,15 @@ impl Solver {
                 self.recenter(&x, &y, &products);
                 epoch_error = None;
             }
+            // Checks are spaced geometrically at the start of an epoch, so a
+            // solve that starts close to optimal finds out quickly, and then
+            // settle at the configured spacing.
             let batch = match epoch_error {
                 None => 1,
-                Some(_) => u64::from(self.settings.check_every),
+                Some(_) => epoch_iterations.next_power_of_two().clamp(
+                    FIRST_CHECK,
+                    u64::from(self.settings.check_every).max(FIRST_CHECK),
+                ),
             }
             .min(self.settings.iteration_limit - iterations);
             let steps = Steps {
