@@ -1,0 +1,242 @@
+//! Diagonal preconditioning.
+//!
+//! The solver iterates on a rescaled problem and reports results in the
+//! original units. With row scale `r`, column scale `d`, bound scale `β` and
+//! objective scale `γ`, the scaled data are
+//!
+//! ```text
+//! A' = diag(r) A diag(d)      c' = γ d∘c
+//! row bounds' = β r∘bounds    variable bounds' = β bounds/d
+//! x' = β x/d                  y' = γ y/r
+//! ```
+//!
+//! The pipeline follows cuPDLPx: Ruiz equilibration in the infinity norm,
+//! one Pock–Chambolle pass with α = 1, then scalar bound and objective
+//! normalization.
+
+use crate::problem::Bounds;
+use crate::sparse::Csr;
+
+const RUIZ_ITERATIONS: usize = 10;
+
+/// The scale factors that map between original and scaled coordinates.
+pub(crate) struct Scaling {
+    row: Vec<f64>,
+    col: Vec<f64>,
+    bound: f64,
+    objective: f64,
+}
+
+impl Scaling {
+    /// Equilibrates `matrix` and returns the factors with the scaled matrix.
+    ///
+    /// `rows` and `objective` only determine the two scalar factors.
+    pub(crate) fn new(matrix: &Csr<f64>, rows: &Bounds, objective: &[f64]) -> (Self, Csr<f64>) {
+        let mut scaled = matrix.clone();
+        let mut row = vec![1.0; matrix.nrows()];
+        let mut col = vec![1.0; matrix.ncols()];
+        for _ in 0..RUIZ_ITERATIONS {
+            let (row_max, col_max) = abs_reduce(&scaled, f64::max);
+            apply(&mut scaled, &mut row, &mut col, &row_max, &col_max);
+        }
+        let (row_sum, col_sum) = abs_reduce(&scaled, |a, b| a + b);
+        apply(&mut scaled, &mut row, &mut col, &row_sum, &col_sum);
+
+        let mut scaling = Self {
+            row,
+            col,
+            bound: 1.0,
+            objective: 1.0,
+        };
+        let (lower, upper) = scaling.row_bounds(rows);
+        scaling.bound = 1.0 / (1.0 + bound_norm(&lower, &upper));
+        let c_norm = scaling.objective(objective.iter().copied());
+        scaling.objective = 1.0 / (1.0 + norm(&c_norm));
+        (scaling, scaled)
+    }
+
+    /// Scales objective coefficients given in minimization form.
+    pub(crate) fn objective(&self, c: impl Iterator<Item = f64>) -> Vec<f64> {
+        c.zip(&self.col)
+            .map(|(c, d)| self.objective * d * c)
+            .collect()
+    }
+
+    /// Scales row bounds; infinities are preserved.
+    pub(crate) fn row_bounds(&self, bounds: &Bounds) -> (Vec<f64>, Vec<f64>) {
+        let scale = |side: &[f64]| -> Vec<f64> {
+            side.iter()
+                .zip(&self.row)
+                .map(|(b, r)| self.bound * r * b)
+                .collect()
+        };
+        (scale(bounds.lower()), scale(bounds.upper()))
+    }
+
+    /// Scales variable bounds; infinities are preserved.
+    pub(crate) fn var_bounds(&self, bounds: &Bounds) -> (Vec<f64>, Vec<f64>) {
+        let scale = |side: &[f64]| -> Vec<f64> {
+            side.iter()
+                .zip(&self.col)
+                .map(|(b, d)| self.bound * b / d)
+                .collect()
+        };
+        (scale(bounds.lower()), scale(bounds.upper()))
+    }
+
+    /// Maps original primal and dual points into scaled coordinates, in place.
+    pub(crate) fn to_scaled(&self, x: &mut [f64], y: &mut [f64]) {
+        for (x, d) in x.iter_mut().zip(&self.col) {
+            *x *= self.bound / d;
+        }
+        for (y, r) in y.iter_mut().zip(&self.row) {
+            *y *= self.objective / r;
+        }
+    }
+
+    /// Maps scaled primal and dual points back to original units, in place.
+    pub(crate) fn to_original(&self, x: &mut [f64], y: &mut [f64]) {
+        for (x, d) in x.iter_mut().zip(&self.col) {
+            *x *= d / self.bound;
+        }
+        for (y, r) in y.iter_mut().zip(&self.row) {
+            *y *= r / self.objective;
+        }
+    }
+}
+
+/// Reduces the absolute values of every row and every column with `combine`.
+fn abs_reduce(matrix: &Csr<f64>, combine: impl Fn(f64, f64) -> f64) -> (Vec<f64>, Vec<f64>) {
+    let mut rows = vec![0.0; matrix.nrows()];
+    let mut cols = vec![0.0; matrix.ncols()];
+    for (row, row_acc) in rows.iter_mut().enumerate() {
+        let (indices, values) = matrix.row(row);
+        for (&col, value) in indices.iter().zip(values) {
+            *row_acc = combine(*row_acc, value.abs());
+            cols[col as usize] = combine(cols[col as usize], value.abs());
+        }
+    }
+    (rows, cols)
+}
+
+/// Divides rows and columns by the square root of their magnitudes and
+/// accumulates the factors. Empty rows and columns keep their scale.
+fn apply(
+    matrix: &mut Csr<f64>,
+    row: &mut [f64],
+    col: &mut [f64],
+    row_magnitude: &[f64],
+    col_magnitude: &[f64],
+) {
+    let factor = |magnitude: &f64| {
+        if *magnitude > 0.0 {
+            1.0 / magnitude.sqrt()
+        } else {
+            1.0
+        }
+    };
+    let row_factor: Vec<f64> = row_magnitude.iter().map(factor).collect();
+    let col_factor: Vec<f64> = col_magnitude.iter().map(factor).collect();
+    matrix.scale(&row_factor, &col_factor);
+    for (scale, factor) in row.iter_mut().zip(&row_factor) {
+        *scale *= factor;
+    }
+    for (scale, factor) in col.iter_mut().zip(&col_factor) {
+        *scale *= factor;
+    }
+}
+
+pub(crate) fn norm(values: &[f64]) -> f64 {
+    values.iter().map(|v| v * v).sum::<f64>().sqrt()
+}
+
+/// The norm of the finite row bounds, counting an equality row once.
+pub(crate) fn bound_norm(lower: &[f64], upper: &[f64]) -> f64 {
+    let mut sum = 0.0;
+    for (&lo, &hi) in lower.iter().zip(upper) {
+        if hi.is_finite() {
+            sum += hi * hi;
+        }
+        if lo.is_finite() && lo != hi {
+            sum += lo * lo;
+        }
+    }
+    sum.sqrt()
+}
+
+/// Estimates the largest singular value of `matrix` by power iteration.
+pub(crate) fn max_singular_value(matrix: &Csr<f64>) -> f64 {
+    const MAX_ITERATIONS: usize = 5000;
+    const TOLERANCE: f64 = 1e-4;
+    let transpose = matrix.transpose();
+    // A fixed, sign-varying start vector keeps the estimate deterministic
+    // without being orthogonal to the leading singular vector in practice.
+    let mut v: Vec<f64> = (0..matrix.ncols())
+        .map(|j| 1.0 + 0.5 * ((j % 7) as f64 - 3.0) / 3.0)
+        .collect();
+    let mut av = vec![0.0; matrix.nrows()];
+    let mut atav = vec![0.0; matrix.ncols()];
+    let mut sigma_sq = 0.0;
+    for _ in 0..MAX_ITERATIONS {
+        let v_norm = norm(&v);
+        if v_norm == 0.0 {
+            return 0.0;
+        }
+        for value in &mut v {
+            *value /= v_norm;
+        }
+        matrix.mul_vec(&v, &mut av);
+        transpose.mul_vec(&av, &mut atav);
+        sigma_sq = v.iter().zip(&atav).map(|(v, u)| v * u).sum::<f64>();
+        let residual = v
+            .iter()
+            .zip(&atav)
+            .map(|(v, u)| (u - sigma_sq * v).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        v.copy_from_slice(&atav);
+        if residual <= TOLERANCE * sigma_sq {
+            break;
+        }
+    }
+    sigma_sq.max(0.0).sqrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scaling_round_trips_points_and_equilibrates_rows() {
+        let a = Csr::from_triplets(
+            2,
+            3,
+            [(0, 0, 100.0), (0, 1, 1.0), (1, 1, 0.01), (1, 2, 4.0)],
+        )
+        .unwrap();
+        let rows = Bounds::equal_to(vec![3.0, 4.0]).unwrap();
+        let (scaling, scaled) = Scaling::new(&a, &rows, &[1.0, 2.0, 3.0]);
+        let (row_max, col_max) = abs_reduce(&scaled, f64::max);
+        for magnitude in row_max.iter().chain(&col_max) {
+            assert!((0.2..=2.0).contains(magnitude), "{magnitude} is not near 1");
+        }
+        let (mut x, mut y) = (vec![1.0, -2.0, 3.0], vec![0.5, -4.0]);
+        scaling.to_scaled(&mut x, &mut y);
+        scaling.to_original(&mut x, &mut y);
+        for (got, want) in x.iter().zip([1.0, -2.0, 3.0]) {
+            assert!((got - want).abs() < 1e-12);
+        }
+        for (got, want) in y.iter().zip([0.5, -4.0]) {
+            assert!((got - want).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn power_iteration_finds_the_largest_singular_value() {
+        // diag(3, 4) padded with a zero column.
+        let a = Csr::from_triplets(2, 3, [(0, 0, 3.0), (1, 1, 4.0)]).unwrap();
+        assert!((max_singular_value(&a) - 4.0).abs() < 1e-3);
+        let empty = Csr::<f64>::from_triplets(2, 2, []).unwrap();
+        assert_eq!(max_singular_value(&empty), 0.0);
+    }
+}

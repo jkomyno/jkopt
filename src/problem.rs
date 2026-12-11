@@ -378,6 +378,64 @@ impl Problem {
         &self.vars
     }
 
+    /// Replaces the objective coefficients.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProblemError::DimensionMismatch`] when `objective` does not
+    /// have one entry per variable and [`ProblemError::NonFiniteObjective`]
+    /// for a NaN or infinite coefficient. The problem is unchanged on error.
+    pub fn set_objective(&mut self, objective: Vec<f64>) -> Result<(), ProblemError> {
+        if objective.len() != self.num_vars() {
+            return Err(ProblemError::DimensionMismatch {
+                what: "objective coefficients",
+                expected: self.num_vars(),
+                found: objective.len(),
+            });
+        }
+        if let Some(index) = objective.iter().position(|c| !c.is_finite()) {
+            return Err(ProblemError::NonFiniteObjective { index: Some(index) });
+        }
+        self.objective = objective;
+        Ok(())
+    }
+
+    /// Replaces the bounds on `A x`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProblemError::DimensionMismatch`] when `rows` does not have
+    /// one entry per row. The problem is unchanged on error.
+    pub fn set_row_bounds(&mut self, rows: Bounds) -> Result<(), ProblemError> {
+        if rows.len() != self.num_rows() {
+            return Err(ProblemError::DimensionMismatch {
+                what: "row bounds",
+                expected: self.num_rows(),
+                found: rows.len(),
+            });
+        }
+        self.rows = rows;
+        Ok(())
+    }
+
+    /// Replaces the bounds on `x`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProblemError::DimensionMismatch`] when `vars` does not have
+    /// one entry per variable. The problem is unchanged on error.
+    pub fn set_var_bounds(&mut self, vars: Bounds) -> Result<(), ProblemError> {
+        if vars.len() != self.num_vars() {
+            return Err(ProblemError::DimensionMismatch {
+                what: "variable bounds",
+                expected: self.num_vars(),
+                found: vars.len(),
+            });
+        }
+        self.vars = vars;
+        Ok(())
+    }
+
     /// Evaluates `cᵀx + c₀`.
     ///
     /// # Panics
