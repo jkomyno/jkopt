@@ -1,0 +1,159 @@
+//! Floating-point working precisions.
+//!
+//! The solver iterates in a working precision chosen at run time through
+//! [`Precision`] and verifies results in `f64`. [`Real`] is the compile-time
+//! side of that choice: kernels are written once against it and monomorphized
+//! for each supported float.
+
+use core::fmt::{Debug, Display};
+use core::ops::{Add, AddAssign, Div, Mul, MulAssign, Neg, Sub, SubAssign};
+
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for f32 {}
+    impl Sealed for f64 {}
+}
+
+/// A floating-point type that solver kernels can iterate in.
+///
+/// The trait is sealed: `f32` and `f64` are the only implementors, which lets
+/// kernels rely on IEEE 754 semantics for infinities.
+///
+/// # Examples
+///
+/// ```
+/// use jkopt::Real;
+///
+/// fn squared_norm<T: Real>(values: &[T]) -> T {
+///     values.iter().fold(T::ZERO, |sum, &v| sum + v * v)
+/// }
+///
+/// assert_eq!(squared_norm(&[3.0_f32, 4.0]), 25.0);
+/// assert_eq!(squared_norm(&[3.0_f64, 4.0]), 25.0);
+/// ```
+pub trait Real:
+    sealed::Sealed
+    + Copy
+    + PartialOrd
+    + Default
+    + Debug
+    + Display
+    + Send
+    + Sync
+    + 'static
+    + Add<Output = Self>
+    + Sub<Output = Self>
+    + Mul<Output = Self>
+    + Div<Output = Self>
+    + Neg<Output = Self>
+    + AddAssign
+    + SubAssign
+    + MulAssign
+{
+    /// Additive identity.
+    const ZERO: Self;
+    /// Multiplicative identity.
+    const ONE: Self;
+    /// Positive infinity, used for absent upper bounds.
+    const INFINITY: Self;
+    /// Negative infinity, used for absent lower bounds.
+    const NEG_INFINITY: Self;
+    /// The precision this type corresponds to.
+    const PRECISION: Precision;
+
+    /// Rounds an `f64` to this type. Infinities are preserved.
+    fn from_f64(value: f64) -> Self;
+    /// Widens this value to `f64` exactly.
+    fn to_f64(self) -> f64;
+    /// Absolute value.
+    fn abs(self) -> Self;
+    /// Square root.
+    fn sqrt(self) -> Self;
+    /// The larger of two values.
+    fn max(self, other: Self) -> Self;
+    /// The smaller of two values.
+    fn min(self, other: Self) -> Self;
+    /// Whether the value is neither infinite nor NaN.
+    fn is_finite(self) -> bool;
+}
+
+macro_rules! impl_real {
+    ($ty:ty, $precision:expr) => {
+        impl Real for $ty {
+            const ZERO: Self = 0.0;
+            const ONE: Self = 1.0;
+            const INFINITY: Self = <$ty>::INFINITY;
+            const NEG_INFINITY: Self = <$ty>::NEG_INFINITY;
+            const PRECISION: Precision = $precision;
+
+            #[inline]
+            #[allow(clippy::cast_possible_truncation)]
+            fn from_f64(value: f64) -> Self {
+                value as $ty
+            }
+            #[inline]
+            fn to_f64(self) -> f64 {
+                f64::from(self)
+            }
+            #[inline]
+            fn abs(self) -> Self {
+                <$ty>::abs(self)
+            }
+            #[inline]
+            fn sqrt(self) -> Self {
+                <$ty>::sqrt(self)
+            }
+            #[inline]
+            fn max(self, other: Self) -> Self {
+                <$ty>::max(self, other)
+            }
+            #[inline]
+            fn min(self, other: Self) -> Self {
+                <$ty>::min(self, other)
+            }
+            #[inline]
+            fn is_finite(self) -> bool {
+                <$ty>::is_finite(self)
+            }
+        }
+    };
+}
+
+impl_real!(f32, Precision::F32);
+impl_real!(f64, Precision::F64);
+
+/// The working precision a solve iterates in.
+///
+/// Termination is always verified in `f64` against the original problem, so
+/// `F32` trades attainable accuracy for memory and bandwidth, not correctness
+/// of the reported residuals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum Precision {
+    /// Iterate in `f32`. Half the memory traffic; the practical GPU path.
+    F32,
+    /// Iterate in `f64`. The default, and required for tight tolerances.
+    #[default]
+    F64,
+}
+
+impl Display for Precision {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::F32 => "f32",
+            Self::F64 => "f64",
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn infinities_survive_narrowing() {
+        assert_eq!(f32::from_f64(f64::INFINITY), f32::INFINITY);
+        assert_eq!(f32::from_f64(f64::NEG_INFINITY), f32::NEG_INFINITY);
+        assert!(!f32::from_f64(f64::INFINITY).is_finite());
+    }
+}

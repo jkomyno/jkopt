@@ -1,14 +1,7 @@
-//! A small library shared by the binary and external callers.
+//! A multi-backend first-order solver for linear programs.
 
-/// Formats a greeting without taking ownership of the caller's name.
-///
-/// # Examples
-///
-/// ```
-/// use jkopt::greeting;
-///
-/// assert_eq!(greeting("Rust"), "Hello, Rust!");
-/// ```
-pub fn greeting(name: &str) -> String {
-    format!("Hello, {name}!")
-}
+mod scalar;
+mod sparse;
+
+pub use scalar::{Precision, Real};
+pub use sparse::{Csr, SparseError};
