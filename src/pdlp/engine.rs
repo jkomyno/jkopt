@@ -448,7 +448,7 @@ impl<T: Real> Engine for CpuEngine<T> {
 }
 
 /// Fixed pseudo-random engine inputs, shared by the engine tests.
-#[cfg(all(test, any(feature = "threads", feature = "wgpu")))]
+#[cfg(test)]
 pub(crate) mod testing {
     use super::Centered;
     use crate::sparse::Csr;
@@ -525,6 +525,26 @@ pub(crate) mod testing {
             }
         }
 
+        /// The same vectors relative to a center moved by `(x, y)`.
+        ///
+        /// The PDHG operator they define, applied at the origin, is the one
+        /// `self` defines applied at `(x, y)`, minus `(x, y)`.
+        pub(crate) fn around(&self, matrix: &Csr<f64>, x: &[f64], y: &[f64]) -> Self {
+            let mut activity = vec![0.0; matrix.nrows()];
+            matrix.mul_vec(x, &mut activity);
+            let mut pricing = vec![0.0; matrix.ncols()];
+            matrix.transpose().mul_vec(y, &mut pricing);
+            let less = |values: &[f64], shift: &[f64]| -> Vec<f64> {
+                values.iter().zip(shift).map(|(v, s)| v - s).collect()
+            };
+            Self {
+                objective: less(&self.objective, &pricing),
+                rows: (less(&self.rows.0, &activity), less(&self.rows.1, &activity)),
+                vars: (less(&self.vars.0, x), less(&self.vars.1, x)),
+                dual_center: self.dual_center.iter().zip(y).map(|(c, y)| c + y).collect(),
+            }
+        }
+
         pub(crate) fn centered(&self) -> Centered<'_> {
             Centered {
                 objective: &self.objective,
@@ -549,13 +569,83 @@ pub(crate) mod testing {
     }
 }
 
-#[cfg(all(test, feature = "threads"))]
+#[cfg(test)]
 mod tests {
     use super::testing::{Random, Vectors};
     use super::*;
+    use crate::pdlp::scaling::max_singular_value;
+
+    /// One PDHG application `T` is a proximal-point step in the metric
+    /// `M = [[I/τ, Aᵀ], [A, I/σ]]`, so when `τσ‖A‖² < 1` it is firmly
+    /// nonexpansive there:
+    /// `‖Tu − Tv‖² + ‖(I − T)u − (I − T)v‖² ≤ ‖u − v‖²`.
+    ///
+    /// Halpern anchoring and the reflection rely on this, and the
+    /// fixed-point error that drives restarts is measured in the same
+    /// metric. A sign error in either step, or a missing extrapolation,
+    /// breaks it for some pair. The inequality holds for any `M`; the step
+    /// condition only makes `M` positive definite, which this test does
+    /// not probe.
+    #[test]
+    fn one_step_is_firmly_nonexpansive_in_the_pdhg_metric() {
+        let (rows, cols) = (37, 29);
+        let mut random = Random(0x0F1E_2D3C_4B5A_6978);
+        let matrix = random.matrix(rows, cols, 3);
+        let size = 0.9 / max_singular_value(&matrix);
+        let weight = 1.7;
+        let steps = Steps {
+            primal: size / weight,
+            dual: size * weight,
+        };
+        let metric_sq = |x: &[f64], y: &[f64]| {
+            let mut ax = vec![0.0; rows];
+            matrix.mul_vec(x, &mut ax);
+            let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+            dot(x, x) / steps.primal + dot(y, y) / steps.dual + 2.0 * dot(y, &ax)
+        };
+        let mut engine = CpuEngine::<f64>::new(&matrix, 1).expect("one thread");
+        // `T(z) − z`: after a recentering at `z`, the first Halpern step has
+        // weight one half against an anchor at the origin, so its candidate
+        // is the plain PDHG output.
+        let mut movement = |vectors: &Vectors, x: &[f64], y: &[f64]| {
+            engine.recenter(&vectors.around(&matrix, x, y).centered());
+            block_on(engine.advance(steps, 1)).expect("the host answers");
+            let (mut dx, mut dy) = (vec![0.0; cols], vec![0.0; rows]);
+            engine.read_candidate(&mut dx, &mut dy);
+            (dx, dy)
+        };
+        let less =
+            |a: &[f64], b: &[f64]| -> Vec<f64> { a.iter().zip(b).map(|(a, b)| a - b).collect() };
+        let plus =
+            |a: &[f64], b: &[f64]| -> Vec<f64> { a.iter().zip(b).map(|(a, b)| a + b).collect() };
+
+        for pair in 0..200 {
+            let vectors = Vectors::random(&mut random, rows, cols);
+            let ux: Vec<f64> = (0..cols).map(|_| 2.0 * random.symmetric()).collect();
+            let uy: Vec<f64> = (0..rows).map(|_| 2.0 * random.symmetric()).collect();
+            // Near and far pairs: projections switch between them either way.
+            let spread = if pair % 2 == 0 { 2.0 } else { 1e-3 };
+            let vx: Vec<f64> = ux.iter().map(|u| u + spread * random.symmetric()).collect();
+            let vy: Vec<f64> = uy.iter().map(|u| u + spread * random.symmetric()).collect();
+            let (mux, muy) = movement(&vectors, &ux, &uy);
+            let (mvx, mvy) = movement(&vectors, &vx, &vy);
+
+            let (dx, dy) = (less(&ux, &vx), less(&uy, &vy));
+            let (ex, ey) = (less(&mux, &mvx), less(&muy, &mvy));
+            let apart = metric_sq(&dx, &dy);
+            let images = metric_sq(&plus(&dx, &ex), &plus(&dy, &ey));
+            let residuals = metric_sq(&ex, &ey);
+            assert!(apart > 0.0, "the metric must be positive definite");
+            assert!(
+                images + residuals <= apart * (1.0 + 1e-10),
+                "pair {pair}: {images} + {residuals} > {apart}"
+            );
+        }
+    }
 
     /// Splitting a pass changes the order of its sums and nothing else, so
     /// the candidate must be identical and the movement equal to rounding.
+    #[cfg(feature = "threads")]
     #[test]
     fn threads_take_the_same_steps_as_one_thread() {
         let (rows, cols) = (53, 71);
