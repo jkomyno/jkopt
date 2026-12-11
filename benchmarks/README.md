@@ -75,12 +75,14 @@ microsecond on one CPU thread.
 | `1e-4` | all 91 | 60 s | 89 / 91 | 2.31 s | 10260 | 2.0e-3 |
 | `1e-8` | tiers 0 and 1, 42 | 120 s | 41 / 42 | 2.05 s | 10360 | 2.1e-8 |
 
-- **The arithmetic agrees.** Of the 86 instances that the CPU also solves in
-  `f32` at `1e-4`, 71 take exactly the same number of iterations on the GPU
-  and 82 are within 10 percent.
-- **Unsolved at `1e-4`**: `tuff` and `greenbea`. The three that the CPU misses
-  in 10 s and the GPU solves in 60 s are `fit2d` (11 s), `pilot` (41 s) and
-  `greenbeb` (52 s).
+- **Same limit on the CPU.** One CPU thread in `f32` with the same 60 s limit
+  also solves 89 of 91, with an SGM10 time of 1.84 s (one run, commit
+  `bf8e273`). The solved sets differ by one instance each way: the CPU solves
+  `tuff` in 50 s and the GPU does not, and the GPU solves `greenbeb` in 52 s
+  and the CPU does not. Both miss `greenbea`. Over the whole set one CPU
+  thread is still the faster device.
+- **The arithmetic agrees.** Of the 88 instances that both solve, 71 take
+  exactly the same number of iterations and 83 are within 10 percent.
 - **Unsolved at `1e-8`**: `tuff`, which the CPU also misses. This run is the
   check that the device's arithmetic does not break the correction scheme.
 - **Where the GPU already wins.** `dfl001` (36 thousand nonzeros) is 2.1 times

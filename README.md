@@ -117,8 +117,9 @@ tolerance.
 | `1e-8` | 82 / 91 | 82 / 91 | 41 / 42 on the small instances |
 
 The GPU column has a longer limit because these problems are small for a GPU.
-On the instances both engines solve, the iteration counts are identical on 71
-of 86. Wall-clock numbers, inputs, and how to reproduce are in
+With the same 60 s limit one CPU thread in `f32` also solves 89, one of them a
+different instance. On the 88 that both solve, the iteration counts are
+identical on 71. Wall-clock numbers, inputs, and how to reproduce are in
 [`benchmarks/README.md`](benchmarks/README.md).
 
 ## Prerequisites

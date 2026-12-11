@@ -75,7 +75,7 @@ Two properties follow from this split.
 ## Devices
 
 Both engines take the same steps. On the Netlib set they agree on the
-iteration count for 71 of the 86 instances that both solve in `f32`.
+iteration count for 71 of the 88 instances that both solve in `f32`.
 
 **CPU.** A step is two passes, one over the variables and one over the rows,
 each reading the product it needs straight from CSR. With the `threads`
