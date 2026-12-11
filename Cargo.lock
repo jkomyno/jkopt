@@ -2244,6 +2244,8 @@ version = "0.1.0"
 dependencies = [
  "cubecl",
  "rayon",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-time",
 ]
 

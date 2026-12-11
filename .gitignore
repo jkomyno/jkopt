@@ -2,3 +2,5 @@
 .DS_Store
 /references/
 /.cache/
+/examples/web/pkg/
+/examples/web/*.mps
