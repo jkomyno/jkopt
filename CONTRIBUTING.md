@@ -13,7 +13,7 @@ mise run check
 
 Use mise for both development and CI. Nix is not part of the toolchain.
 `mise.toml` pins Rust 1.100.0 and a specific Mr Boxington release.
-`Cargo.toml` declares the minimum supported Rust version, currently 1.85.
+`Cargo.toml` declares the minimum supported Rust version, currently 1.100.
 
 ## Make a change
 
@@ -43,8 +43,8 @@ the check. To fix formatting, run `mise exec -- cargo fmt --all`.
 For compatibility changes, also test the declared MSRV:
 
 ```sh
-mise exec -- rustup toolchain install 1.85.0 --profile minimal
-mise exec -- cargo +1.85.0 test --locked
+mise exec -- rustup toolchain install 1.100.0 --profile minimal
+mise exec -- cargo +1.100.0 test --locked
 ```
 
 Both [CI jobs](.github/workflows/ci.yml) install tools with mise and run Cargo
