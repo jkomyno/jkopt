@@ -340,7 +340,9 @@ impl Solver {
     /// # Errors
     ///
     /// Returns [`ProblemError::DimensionMismatch`] when `x` does not have one
-    /// entry per variable or `y` one entry per row.
+    /// entry per variable or `y` one entry per row, and
+    /// [`ProblemError::NonFiniteStart`] when an entry is NaN or infinite. The
+    /// session is unchanged on error.
     pub fn warm_start(&mut self, x: &[f64], y: &[f64]) -> Result<(), ProblemError> {
         let mismatch = |what, expected, found| ProblemError::DimensionMismatch {
             what,
@@ -352,6 +354,11 @@ impl Solver {
         }
         if y.len() != self.problem.num_rows() {
             return Err(mismatch("dual start", self.problem.num_rows(), y.len()));
+        }
+        for (what, values) in [("primal start", x), ("dual start", y)] {
+            if let Some(index) = values.iter().position(|value| !value.is_finite()) {
+                return Err(ProblemError::NonFiniteStart { what, index });
+            }
         }
         let sign = self.problem.sense().sign();
         self.center_x.copy_from_slice(x);
@@ -411,10 +418,12 @@ impl Solver {
             // settle at the configured spacing.
             let batch = match epoch_error {
                 None => 1,
-                Some(_) => epoch_iterations.next_power_of_two().clamp(
-                    FIRST_CHECK,
-                    u64::from(self.settings.check_every).max(FIRST_CHECK),
-                ),
+                Some(_) => {
+                    let spacing = u64::from(self.settings.check_every);
+                    epoch_iterations
+                        .next_power_of_two()
+                        .clamp(FIRST_CHECK.min(spacing), spacing)
+                }
             }
             .min(self.settings.iteration_limit - iterations);
             let steps = Steps {
@@ -432,6 +441,19 @@ impl Solver {
             let Some((at_start, previous)) = epoch_error else {
                 // The first step only measures the error at the epoch start.
                 epoch_error = Some((error, error));
+                if iterations >= self.settings.iteration_limit {
+                    // The limit ends the solve on this step, so it is the
+                    // point to report.
+                    self.engine
+                        .read_candidate(&mut correction_x, &mut correction_y);
+                    kkt = self.evaluate_candidate(
+                        &correction_x,
+                        &correction_y,
+                        &mut x,
+                        &mut y,
+                        &mut products,
+                    );
+                }
                 continue;
             };
 

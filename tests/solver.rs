@@ -215,6 +215,9 @@ fn an_explicit_warm_start_at_the_solution_is_accepted_as_optimal() {
     fresh.warm_start(&solved.x, &solved.y).unwrap();
     assert_eq!(fresh.solve().iterations, 0);
     assert!(fresh.warm_start(&solved.x[1..], &solved.y).is_err());
+    let mut undefined = solved.y.clone();
+    undefined[0] = f64::NAN;
+    assert!(fresh.warm_start(&solved.x, &undefined).is_err());
 }
 
 #[test]
@@ -229,6 +232,18 @@ fn limits_stop_the_solve_with_the_point_reached_so_far() {
     assert_eq!(solution.status, Status::IterationLimit);
     assert_eq!(solution.iterations, 10);
     assert!(solution.x.iter().all(|x| x.is_finite()));
+
+    // A limit of one step returns the point after that step, not the start.
+    let at = |iteration_limit| {
+        let settings = Settings {
+            iteration_limit,
+            ..settings(Precision::F64, 1e-9)
+        };
+        Solver::new(&problem, settings).unwrap().solve()
+    };
+    let (start, one) = (at(0), at(1));
+    assert_eq!((start.iterations, one.iterations), (0, 1));
+    assert_ne!(start.x, one.x);
 
     let no_time = Settings {
         time_limit: Some(Duration::ZERO),

@@ -219,6 +219,13 @@ pub enum ProblemError {
         /// Position of the coefficient, or `None` for the offset.
         index: Option<usize>,
     },
+    /// A starting point holds a NaN or infinite entry.
+    NonFiniteStart {
+        /// The vector with the offending entry.
+        what: &'static str,
+        /// Position of the entry.
+        index: usize,
+    },
 }
 
 impl fmt::Display for ProblemError {
@@ -239,6 +246,9 @@ impl fmt::Display for ProblemError {
             }
             Self::NonFiniteObjective { index: None } => {
                 f.write_str("objective offset is not finite")
+            }
+            Self::NonFiniteStart { what, index } => {
+                write!(f, "{what} entry {index} is not finite")
             }
         }
     }
