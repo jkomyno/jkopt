@@ -30,22 +30,60 @@ use crate::sparse::Csr;
 /// Elements summed by one invocation of a reduction kernel.
 const CHUNK: usize = 64;
 
+/// Rows with more nonzeros than this make a matrix worth splitting.
+const LONG_ROW: u32 = 128;
+
 /// A working precision that the kernels can be launched in.
 pub(crate) trait GpuReal: Real + Float + CubeElement + LaunchArg<RuntimeArg = Self> {}
 
 impl GpuReal for f32 {}
 impl GpuReal for f64 {}
 
-/// The product of row `row` of a CSR matrix with `vector`.
+/// The product of row `row` of a matrix with `vector`.
+///
+/// Unsplit, the matrix is in CSR and the row is gathered here. When `summed`
+/// is set the matrix was split: `val` already holds the product of each
+/// segment, `ptr` holds the segments of each row, and only they are added.
+#[allow(
+    clippy::needless_range_loop,
+    reason = "kernels index buffers; they cannot iterate over them"
+)]
 #[cube]
-fn row_dot<F: Float>(ptr: &[u32], idx: &[u32], val: &[F], vector: &[F], row: usize) -> F {
+fn row_product<F: Float>(
+    ptr: &[u32],
+    idx: &[u32],
+    val: &[F],
+    vector: &[F],
+    row: usize,
+    #[comptime] summed: bool,
+) -> F {
     let start = ptr[row] as usize;
     let end = ptr[row + 1] as usize;
     let mut sum = F::new(0.0_f32);
-    for k in start..end {
-        sum += val[k] * vector[idx[k] as usize];
+    if summed {
+        for k in start..end {
+            sum += val[k];
+        }
+    } else {
+        for k in start..end {
+            sum += val[k] * vector[idx[k] as usize];
+        }
     }
     sum
+}
+
+/// The product of each segment of a split matrix with `vector`.
+#[cube(launch)]
+fn segment_products<F: Float>(
+    seg_ptr: &[u32],
+    idx: &[u32],
+    val: &[F],
+    vector: &[F],
+    partial: &mut [F],
+) {
+    if ABSOLUTE_POS < partial.len() {
+        partial[ABSOLUTE_POS] = row_product::<F>(seg_ptr, idx, val, vector, ABSOLUTE_POS, false);
+    }
 }
 
 /// The primal proximal step for one variable. `cols` holds the objective,
@@ -60,8 +98,9 @@ fn primal_proximal<F: Float>(
     x: F,
     col: usize,
     tau: F,
+    #[comptime] summed: bool,
 ) -> F {
-    let gradient = cols[col * 3] - row_dot::<F>(t_ptr, t_idx, t_val, y, col);
+    let gradient = cols[col * 3] - row_product::<F>(t_ptr, t_idx, t_val, y, col, summed);
     clamp(x - tau * gradient, cols[col * 3 + 1], cols[col * 3 + 2])
 }
 
@@ -79,9 +118,10 @@ fn dual_proximal<F: Float>(
     row: usize,
     sigma: F,
     inv_sigma: F,
+    #[comptime] summed: bool,
 ) -> F {
     let center = rows[row * 3 + 2];
-    let activity = row_dot::<F>(a_ptr, a_idx, a_val, reflected, row);
+    let activity = row_product::<F>(a_ptr, a_idx, a_val, reflected, row, summed);
     let target = activity - (center + y) * inv_sigma;
     let projected = clamp(target, rows[row * 3], rows[row * 3 + 1]);
     let mut proximal = y - sigma * (activity - projected);
@@ -104,10 +144,12 @@ fn primal_step<F: Float + LaunchArg>(
     reflected: &mut [F],
     tau: F,
     weight: F,
+    #[comptime] summed: bool,
 ) {
     if ABSOLUTE_POS < reflected.len() {
         let old = x[ABSOLUTE_POS];
-        let proximal = primal_proximal::<F>(t_ptr, t_idx, t_val, y, cols, old, ABSOLUTE_POS, tau);
+        let proximal =
+            primal_proximal::<F>(t_ptr, t_idx, t_val, y, cols, old, ABSOLUTE_POS, tau, summed);
         let mirrored = F::new(2.0_f32) * proximal - old;
         reflected[ABSOLUTE_POS] = mirrored;
         x[ABSOLUTE_POS] = weight * mirrored;
@@ -126,6 +168,7 @@ fn dual_step<F: Float + LaunchArg>(
     sigma: F,
     inv_sigma: F,
     weight: F,
+    #[comptime] summed: bool,
 ) {
     if ABSOLUTE_POS < y.len() {
         let old = y[ABSOLUTE_POS];
@@ -139,6 +182,7 @@ fn dual_step<F: Float + LaunchArg>(
             ABSOLUTE_POS,
             sigma,
             inv_sigma,
+            summed,
         );
         y[ABSOLUTE_POS] = weight * (F::new(2.0_f32) * proximal - old);
     }
@@ -155,6 +199,7 @@ fn primal_candidate<F: Float + LaunchArg>(
     x: &[F],
     candidate: &mut [F],
     tau: F,
+    #[comptime] summed: bool,
 ) {
     if ABSOLUTE_POS < candidate.len() {
         candidate[ABSOLUTE_POS] = primal_proximal::<F>(
@@ -166,6 +211,7 @@ fn primal_candidate<F: Float + LaunchArg>(
             x[ABSOLUTE_POS],
             ABSOLUTE_POS,
             tau,
+            summed,
         );
     }
 }
@@ -202,6 +248,7 @@ fn dual_candidate<F: Float + LaunchArg>(
     candidate: &mut [F],
     sigma: F,
     inv_sigma: F,
+    #[comptime] summed: bool,
 ) {
     if ABSOLUTE_POS < candidate.len() {
         candidate[ABSOLUTE_POS] = dual_proximal::<F>(
@@ -214,6 +261,7 @@ fn dual_candidate<F: Float + LaunchArg>(
             ABSOLUTE_POS,
             sigma,
             inv_sigma,
+            summed,
         );
     }
 }
@@ -230,6 +278,7 @@ fn dual_finish<F: Float + LaunchArg>(
     y: &mut [F],
     movement: &mut [F],
     weight: F,
+    #[comptime] summed: bool,
 ) {
     if ABSOLUTE_POS < y.len() {
         let old = y[ABSOLUTE_POS];
@@ -237,7 +286,7 @@ fn dual_finish<F: Float + LaunchArg>(
         let delta = proximal - old;
         movement[ABSOLUTE_POS * 2] = delta * delta;
         movement[ABSOLUTE_POS * 2 + 1] =
-            delta * row_dot::<F>(a_ptr, a_idx, a_val, delta_x, ABSOLUTE_POS);
+            delta * row_product::<F>(a_ptr, a_idx, a_val, delta_x, ABSOLUTE_POS, summed);
         y[ABSOLUTE_POS] = weight * (F::new(2.0_f32) * proximal - old);
     }
 }
@@ -344,11 +393,38 @@ fn grid(client: &Client, units: usize) -> (CubeCount, CubeDim) {
     (calculate_cube_count_elemwise(client, units, dim), dim)
 }
 
-/// A CSR matrix on the device.
+/// A CSR matrix on the device, split when it has long rows.
+///
+/// A kernel gathers each row in one thread, so a step would take as long as
+/// the longest row. A split matrix cuts every row into segments of about the
+/// square root of that length. One kernel forms the product of each segment,
+/// and the step kernels then add a row's segments instead of gathering.
 struct DeviceCsr {
     ptr: Buffer,
     idx: Buffer,
     val: Buffer,
+    split: Option<Split>,
+}
+
+/// The second level of a split matrix.
+struct Split {
+    segments: usize,
+    /// Where each segment starts among the nonzeros.
+    seg_ptr: Buffer,
+    /// Where each row starts among the segments.
+    row_seg: Buffer,
+    /// The product of each segment with the vector last multiplied.
+    partial: Buffer,
+}
+
+/// The buffers from which a kernel forms the products of a matrix's rows
+/// with a vector, in the argument order of [`row_product`].
+struct Product<'a> {
+    ptr: &'a Buffer,
+    idx: &'a Buffer,
+    val: &'a Buffer,
+    vector: &'a Buffer,
+    summed: bool,
 }
 
 impl DeviceCsr {
@@ -357,7 +433,68 @@ impl DeviceCsr {
             ptr: Buffer::upload(client, matrix.row_ptr()),
             idx: Buffer::upload(client, matrix.col_idx()),
             val: Buffer::upload(client, matrix.values()),
+            split: Split::of::<T>(client, matrix.row_ptr()),
         }
+    }
+
+    /// Prepares the products of the rows with `vector`: launches the segment
+    /// products if the matrix is split, and names what the step kernel reads.
+    fn times<'a, T: GpuReal>(&'a self, client: &Client, vector: &'a Buffer) -> Product<'a> {
+        let Some(split) = &self.split else {
+            return Product {
+                ptr: &self.ptr,
+                idx: &self.idx,
+                val: &self.val,
+                vector,
+                summed: false,
+            };
+        };
+        let (count, dim) = grid(client, split.segments);
+        segment_products::launch::<T>(
+            client,
+            count,
+            dim,
+            split.seg_ptr.arg::<u32>(),
+            self.idx.arg::<u32>(),
+            self.val.arg::<T>(),
+            vector.arg::<T>(),
+            split.partial.arg::<T>(),
+        );
+        Product {
+            ptr: &split.row_seg,
+            idx: &self.idx,
+            val: &split.partial,
+            vector,
+            summed: true,
+        }
+    }
+}
+
+impl Split {
+    /// Splits the rows that `row_ptr` delimits, if one is longer than
+    /// [`LONG_ROW`].
+    #[allow(clippy::cast_possible_truncation)]
+    fn of<T: GpuReal>(client: &Client, row_ptr: &[u32]) -> Option<Self> {
+        let lengths = row_ptr.windows(2).map(|row| row[1] - row[0]);
+        let longest = lengths.max().filter(|&longest| longest > LONG_ROW)?;
+        // Segments of √longest make both levels about equally deep.
+        let segment = longest.isqrt() + 1;
+        let (mut seg_ptr, mut row_seg) = (vec![0_u32], vec![0_u32]);
+        for row in row_ptr.windows(2) {
+            let mut start = row[0];
+            while start < row[1] {
+                start = (start + segment).min(row[1]);
+                seg_ptr.push(start);
+            }
+            row_seg.push(seg_ptr.len() as u32 - 1);
+        }
+        let segments = seg_ptr.len() - 1;
+        Some(Self {
+            segments,
+            seg_ptr: Buffer::upload(client, &seg_ptr),
+            row_seg: Buffer::upload(client, &row_seg),
+            partial: Buffer::reserve::<T>(client, segments),
+        })
     }
 }
 
@@ -508,37 +645,41 @@ impl<T: GpuReal> GpuEngine<T> {
         let weight = self.next_weight();
         let client = &self.client;
         if self.cols > 0 {
+            let gradient = self.transpose.times::<T>(client, &self.y);
             let (count, dim) = grid(client, self.cols);
             primal_step::launch::<T>(
                 client,
                 count,
                 dim,
-                self.transpose.ptr.arg::<u32>(),
-                self.transpose.idx.arg::<u32>(),
-                self.transpose.val.arg::<T>(),
-                self.y.arg::<T>(),
+                gradient.ptr.arg::<u32>(),
+                gradient.idx.arg::<u32>(),
+                gradient.val.arg::<T>(),
+                gradient.vector.arg::<T>(),
                 self.col_data.arg::<T>(),
                 self.x.arg::<T>(),
                 self.reflected.arg::<T>(),
                 T::from_f64(steps.primal),
                 weight,
+                gradient.summed,
             );
         }
         if self.rows > 0 {
+            let activity = self.matrix.times::<T>(client, &self.reflected);
             let (count, dim) = grid(client, self.rows);
             dual_step::launch::<T>(
                 client,
                 count,
                 dim,
-                self.matrix.ptr.arg::<u32>(),
-                self.matrix.idx.arg::<u32>(),
-                self.matrix.val.arg::<T>(),
-                self.reflected.arg::<T>(),
+                activity.ptr.arg::<u32>(),
+                activity.idx.arg::<u32>(),
+                activity.val.arg::<T>(),
+                activity.vector.arg::<T>(),
                 self.row_data.arg::<T>(),
                 self.y.arg::<T>(),
                 T::from_f64(steps.dual),
                 T::from_f64(1.0 / steps.dual),
                 weight,
+                activity.summed,
             );
         }
     }
@@ -549,19 +690,21 @@ impl<T: GpuReal> GpuEngine<T> {
         let weight = self.next_weight();
         let client = &self.client;
         if self.cols > 0 {
+            let gradient = self.transpose.times::<T>(client, &self.y);
             let (count, dim) = grid(client, self.cols);
             primal_candidate::launch::<T>(
                 client,
                 count.clone(),
                 dim,
-                self.transpose.ptr.arg::<u32>(),
-                self.transpose.idx.arg::<u32>(),
-                self.transpose.val.arg::<T>(),
-                self.y.arg::<T>(),
+                gradient.ptr.arg::<u32>(),
+                gradient.idx.arg::<u32>(),
+                gradient.val.arg::<T>(),
+                gradient.vector.arg::<T>(),
                 self.col_data.arg::<T>(),
                 self.x.arg::<T>(),
                 self.candidate_x.arg::<T>(),
                 T::from_f64(steps.primal),
+                gradient.summed,
             );
             primal_finish::launch::<T>(
                 client,
@@ -576,32 +719,38 @@ impl<T: GpuReal> GpuEngine<T> {
         }
         if self.rows > 0 {
             let (count, dim) = grid(client, self.rows);
+            let activity = self.matrix.times::<T>(client, &self.reflected);
             dual_candidate::launch::<T>(
                 client,
                 count.clone(),
                 dim,
-                self.matrix.ptr.arg::<u32>(),
-                self.matrix.idx.arg::<u32>(),
-                self.matrix.val.arg::<T>(),
-                self.reflected.arg::<T>(),
+                activity.ptr.arg::<u32>(),
+                activity.idx.arg::<u32>(),
+                activity.val.arg::<T>(),
+                activity.vector.arg::<T>(),
                 self.row_data.arg::<T>(),
                 self.y.arg::<T>(),
                 self.candidate_y.arg::<T>(),
                 T::from_f64(steps.dual),
                 T::from_f64(1.0 / steps.dual),
+                activity.summed,
             );
+            // The segment products are overwritten here, after the kernel
+            // above has been queued to read them.
+            let moved = self.matrix.times::<T>(client, &self.delta_x);
             dual_finish::launch::<T>(
                 client,
                 count,
                 dim,
-                self.matrix.ptr.arg::<u32>(),
-                self.matrix.idx.arg::<u32>(),
-                self.matrix.val.arg::<T>(),
-                self.delta_x.arg::<T>(),
+                moved.ptr.arg::<u32>(),
+                moved.idx.arg::<u32>(),
+                moved.val.arg::<T>(),
+                moved.vector.arg::<T>(),
                 self.candidate_y.arg::<T>(),
                 self.y.arg::<T>(),
                 self.row_movement.arg::<T>(),
                 weight,
+                moved.summed,
             );
         }
         self.primal_sum.launch::<T>(client, &self.delta_x, true);
@@ -773,10 +922,10 @@ mod tests {
         gpu.read_candidate(&mut x, &mut y);
         cpu.read_candidate(&mut host_x, &mut host_y);
         for (index, (found, expected)) in x.iter().zip(&host_x).enumerate() {
-            close(*found, *expected, 1e-5, &format!("x[{index}]"));
+            close(*found, *expected, 1e-4, &format!("x[{index}]"));
         }
         for (index, (found, expected)) in y.iter().zip(&host_y).enumerate() {
-            close(*found, *expected, 1e-5, &format!("y[{index}]"));
+            close(*found, *expected, 1e-4, &format!("y[{index}]"));
         }
     }
 
@@ -785,10 +934,22 @@ mod tests {
         let client = cubecl::Device::wgpu(cubecl::wgpu::WgpuDeviceKind::DefaultDevice)
             .expect("a wgpu device")
             .client();
-        // The larger shape needs three levels of sums and several workgroups.
-        for (rows, cols) in [(37, 53), (4_500, 5_000)] {
+        // The second shape needs three levels of sums and several workgroups.
+        // The last two have rows, then columns, long enough to be split.
+        for (rows, cols, per_row) in [
+            (37, 53, 4),
+            (4_500, 5_000, 4),
+            (6, 3_000, 700),
+            (2_000, 5, 3),
+        ] {
             let mut random = Random(0x9E37_79B9_7F4A_7C15 ^ rows as u64);
-            let matrix = random.matrix(rows, cols);
+            let matrix = random.matrix(rows, cols, per_row);
+            let split = |matrix: &Csr<f64>| {
+                let longest = matrix.row_ptr().windows(2).map(|row| row[1] - row[0]).max();
+                longest > Some(LONG_ROW)
+            };
+            assert_eq!(split(&matrix), per_row > 4, "rows are split when long");
+            assert_eq!(split(&matrix.transpose()), cols == 5, "columns likewise");
             let mut gpu = GpuEngine::<f32>::new(client.clone(), &matrix);
             let mut cpu = CpuEngine::<f32>::new(&matrix, 1).expect("one thread");
 

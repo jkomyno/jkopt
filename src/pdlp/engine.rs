@@ -531,10 +531,10 @@ pub(crate) mod testing {
     }
 
     impl Random {
-        /// A matrix with four entries per row at random columns.
-        pub(crate) fn matrix(&mut self, rows: usize, cols: usize) -> Csr<f64> {
+        /// A matrix with `per_row` entries in each row, at random columns.
+        pub(crate) fn matrix(&mut self, rows: usize, cols: usize, per_row: usize) -> Csr<f64> {
             let entries: Vec<_> = (0..rows)
-                .flat_map(|row| (0..4).map(move |_| row))
+                .flat_map(|row| (0..per_row).map(move |_| row))
                 .map(|row| (row, self.below(cols), self.symmetric()))
                 .collect();
             Csr::from_triplets(rows, cols, entries).expect("valid entries")
@@ -553,7 +553,7 @@ mod tests {
     fn threads_take_the_same_steps_as_one_thread() {
         let (rows, cols) = (53, 71);
         let mut random = Random(0x0123_4567_89AB_CDEF);
-        let matrix = random.matrix(rows, cols);
+        let matrix = random.matrix(rows, cols, 4);
         let steps = Steps {
             primal: 0.11,
             dual: 0.07,
