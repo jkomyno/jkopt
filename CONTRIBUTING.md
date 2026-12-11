@@ -25,8 +25,8 @@ conditions. Add or update tests for changed behavior, bug regressions, or public
 contracts. Prefer existing tests over duplicate coverage.
 
 Use `#[cfg(test)] mod tests` for private internals, `tests/` for public API
-integration tests, and rustdoc examples for usage. The starter's greeting example
-is a doc test. Avoid tests that only check trivial wiring or implementation details.
+integration tests, and rustdoc examples for usage. Avoid tests that only check
+trivial wiring or implementation details.
 
 ## Run checks
 

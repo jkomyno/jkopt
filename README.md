@@ -1,22 +1,87 @@
-# rust-template
+# jkopt
 
-Pragmatic Rust 2024 template for a library, a binary, or both, with
-[mise](https://mise.jdx.dev/), [Mr Boxington](https://github.com/jdx/mr-boxington),
-and shared coding-agent skills.
+A first-order solver for linear programs, written in safe Rust. The iteration
+runs in `f32` or `f64`; every reported residual is measured in `f64` on the
+original problem.
 
-One Cargo package, zero crate dependencies. The development toolchain is defined
-in [`mise.toml`](mise.toml).
+jkopt implements restarted, reflected Halpern PDHG (the method behind cuPDLPx)
+on a bounded-form model, `row_lower ≤ Ax ≤ row_upper` with variable bounds. It
+is the CPU foundation of a solver meant to grow GPU engines (WebGPU, CUDA) and
+conic problem classes behind the same interface.
+
+**Status: early.** Linear programs on one CPU thread. No infeasibility
+detection, no presolve, no GPU engine yet. See
+[`docs/architecture.md`](docs/architecture.md) for what exists and where.
 
 ## Table of contents
 
+- [Use it](#use-it)
+- [Precision](#precision)
+- [Benchmarks](#benchmarks)
 - [Prerequisites](#prerequisites)
-- [Getting started](#getting-started)
-- [What's included](#whats-included)
 - [Available commands](#available-commands)
 - [Releases](#releases)
 - [Coding agents](#coding-agents)
 - [Contributing](#contributing)
 - [License](#license)
+
+## Use it
+
+From the command line, on an MPS file:
+
+```sh
+mise exec -- cargo run --release -- solve model.mps --precision f32 --tolerance 1e-6
+```
+
+The exit status is 0 when the solve is optimal, 1 when a limit was hit first,
+and 2 on bad input.
+
+As a library:
+
+```rust
+use jkopt::{Bounds, Csr, Problem, Settings, Solver, Status};
+
+// minimize −x − 2y  subject to  x + y ≤ 4,  x + 3y ≤ 6,  x, y ≥ 0
+let constraints = Csr::from_triplets(2, 2, [(0, 0, 1.0), (0, 1, 1.0), (1, 0, 1.0), (1, 1, 3.0)])?;
+let problem = Problem::minimize(
+    vec![-1.0, -2.0],
+    constraints,
+    Bounds::new(vec![f64::NEG_INFINITY; 2], vec![4.0, 6.0])?,
+    Bounds::new(vec![0.0; 2], vec![f64::INFINITY; 2])?,
+)?;
+
+let mut solver = Solver::new(&problem, Settings::default())?;
+let solution = solver.solve();
+assert_eq!(solution.status, Status::Optimal);
+assert!((solution.objective + 5.0).abs() < 1e-3);
+```
+
+A `Solver` is a session. It keeps the last point, so solving again resumes, and
+solving after `set_objective`, `set_row_bounds` or `set_var_bounds` warm starts
+from the previous solution.
+
+## Precision
+
+`Settings::precision` picks the type the iteration runs in. The session holds
+the current point in `f64` and asks the engine only for a correction to it, so
+rounding error shrinks as the solve converges. On the Netlib set an `f32`
+iteration reaches a relative tolerance of `1e-8` on as many instances as an
+`f64` one.
+
+## Benchmarks
+
+All 91 Netlib linear programs, one CPU thread on an Apple M1 Pro, 10 second
+limit per instance, one run. Solved means the relative primal residual, dual
+residual and objective gap are all below the tolerance.
+
+| Tolerance | `f64` solved | `f32` solved |
+| --- | --- | --- |
+| `1e-4` | 85 / 91 | 85 / 91 |
+| `1e-8` | 79 / 91 | 80 / 91 |
+
+Solved counts and iteration counts are deterministic. Wall-clock numbers,
+inputs, and how to reproduce are in
+[`benchmarks/README.md`](benchmarks/README.md).
 
 ## Prerequisites
 
@@ -38,70 +103,21 @@ and workflow tools. The first installation needs network access. Nix is not used
 On Windows, enable Developer Mode and clone with `git -c core.symlinks=true clone <repository-url>`
 to preserve the shared agent-skill links.
 
-## Getting started
-
-Create your own repository with [Use this template](https://github.com/jkomyno/rust-template/generate),
-then clone it locally.
-
-After copying this template or cloning your repository, run:
-
-```sh
-mise trust
-mise install rust mr-boxington
-mise run check
-mise exec -- cargo run
-```
-
-The binary prints `Hello, Rust!`. `mise run check` runs formatting, Clippy,
-tests, and documentation checks, matching CI.
-
-Make the template yours:
-
-1. Rename the package in `Cargo.toml` and the `rust_template` imports in `src/`.
-2. Update this README and the package description. Run `mise exec -- cargo check` to refresh `Cargo.lock`.
-3. Replace `greeting` with your API. Keep process I/O in `src/main.rs`.
-4. Set your repository URL and review the MIT license. Keep `publish = false` for binary-only GitHub releases.
-
-For a library only, delete `src/main.rs`. For a binary only, delete `src/lib.rs`
-and replace its call in `src/main.rs`. Add other executables under `src/bin/`.
-Introduce a workspace when you need independently versioned or published packages.
-
-## What's included
-
-- **Rust 2024**, with Rust **1.100.0** pinned in mise. The minimum supported
-  Rust version (MSRV) is **1.100**, tested separately in CI.
-- **Library and binary targets** in [`src/lib.rs`](src/lib.rs) and
-  [`src/main.rs`](src/main.rs), discovered automatically by Cargo.
-- **rustfmt and Clippy**, using default formatting and a small lint set in
-  [`Cargo.toml`](Cargo.toml). Unsafe code is forbidden. CI rejects Clippy and
-  rustdoc warnings.
-- **Mr Boxington**, pinned in mise and enabled through
-  [mise's native Cargo integration](https://mise.jdx.dev/lang/rust.html#cache-cargo-builds-with-mr-boxington).
-  It shares compiled outputs across projects and worktrees and manages build storage.
-- **GitHub Actions**, using mise and Mr Boxington in both the stable and MSRV
-  jobs. The workflow lives in [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
-- **Shared agent instructions and skills**, including idiomatic Rust writing
-  and review guidance from [BeautifulRust](https://github.com/morganlinton/BeautifulRust).
-
-Rust uses its default build settings; dist's named build profile inherits
-`release` without additional optimizations. No remote compilation cache is configured.
-
 ## Available commands
 
 | Command | Purpose |
 | --- | --- |
 | `mise run check` | Run all required stable-Rust checks. |
 | `mise run check-release` | Validate workflows and release packaging. |
-| `mise exec -- cargo run` | Run the binary. |
-| `mise exec -- cargo build --release` | Build optimized library and binary targets. |
-| `mise exec -- cargo fmt --all` | Format Rust source. |
-| `mise exec -- cargo test --locked` | Run tests, including public API doc examples. |
+| `mise exec -- cargo run --release -- solve <FILE.mps>` | Solve a model. |
+| `python3 -I scripts/fetch_benchmarks.py --tier 2` | Download and verify the Netlib models. |
+| `mise exec -- cargo bench --bench netlib -- --tier 1` | Run the Netlib benchmark. |
+| `mise exec -- cargo bench --bench mpc` | Run the receding-horizon warm-start benchmark. |
 | `mise exec -- cargo doc --locked --no-deps --open` | Build and open API documentation. |
-| `mise exec -- mbx cache stats` | Inspect the shared compilation cache. |
 
 Use `mise exec -- cargo ...` in terminals, editors, and agent sessions to select
-the repository's tools and Cargo wrapper. Plain Cargo commands also work in a
-[mise-activated shell](https://mise.jdx.dev/installing-mise.html#shells).
+the repository's tools and Cargo wrapper. The minimum supported Rust version is
+1.100.
 
 ## Releases
 
@@ -120,11 +136,10 @@ use `GITHUB_TOKEN`; no personal token or crates.io credentials are needed.
 After the first stable release is published, install it with:
 
 ```sh
-mise use -g github:jkomyno/rust-template@latest
+mise use -g github:jkomyno/jkopt@latest
 ```
 
-The `github:` prefix allows installation without a mise registry entry. When
-copying this template, update `Cargo.toml`'s repository URL and this command.
+The `github:` prefix allows installation without a mise registry entry.
 PR artifacts can be downloaded from the **Binaries** workflow; they are separate
 from GitHub Releases. Per-commit snapshot releases are not configured.
 

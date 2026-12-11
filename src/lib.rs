@@ -1,4 +1,32 @@
-//! A multi-backend first-order solver for linear programs.
+//! A first-order solver for linear programs.
+//!
+//! A [`Problem`] is a linear objective with two-sided bounds on rows and
+//! variables. A [`Solver`] is a session on one problem: it solves, keeps the
+//! point it reached, and warm starts the next solve after the data changes.
+//! The iteration runs in the [`Precision`] chosen in [`Settings`]; residuals
+//! are always measured in `f64` on the original problem.
+//!
+//! # Examples
+//!
+//! ```
+//! use jkopt::{Bounds, Csr, Problem, Settings, Solver, Status};
+//!
+//! // minimize −x − 2y  subject to  x + y ≤ 4,  x + 3y ≤ 6,  x, y ≥ 0
+//! let constraints =
+//!     Csr::from_triplets(2, 2, [(0, 0, 1.0), (0, 1, 1.0), (1, 0, 1.0), (1, 1, 3.0)])?;
+//! let problem = Problem::minimize(
+//!     vec![-1.0, -2.0],
+//!     constraints,
+//!     Bounds::new(vec![f64::NEG_INFINITY; 2], vec![4.0, 6.0])?,
+//!     Bounds::new(vec![0.0; 2], vec![f64::INFINITY; 2])?,
+//! )?;
+//!
+//! let mut solver = Solver::new(&problem, Settings::default())?;
+//! let solution = solver.solve();
+//! assert_eq!(solution.status, Status::Optimal);
+//! assert!((solution.objective + 5.0).abs() < 1e-3);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
 mod mps;
 mod pdlp;
