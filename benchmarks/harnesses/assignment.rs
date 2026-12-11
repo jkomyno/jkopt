@@ -1,0 +1,128 @@
+//! Paired timing of devices on a dense assignment LP.
+//!
+//! Assigning `n` workers to `n` jobs at minimum cost is an LP with `n²`
+//! variables, `2n` equality rows and `2n²` nonzeros, so one number scales it
+//! to any size. Costs are seeded, and the optimum is integral, which makes
+//! the answer easy to sanity-check: each worker gets one job.
+//!
+//! Devices take turns on the same problem, so drift in machine load hits
+//! them alike. Run
+//! `cargo bench --bench assignment --features wgpu -- --size 708 --devices cpu,wgpu`.
+
+use jkopt::{Bounds, Csr, Device, Precision, Problem, Settings, Solver};
+
+/// A small deterministic generator, so costs are the same on every run.
+struct Random(u64);
+
+impl Random {
+    /// A value in `[0, 1)`.
+    fn unit(&mut self) -> f64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        #[allow(clippy::cast_precision_loss)]
+        let unit = (self.0 >> 11) as f64 / (1_u64 << 53) as f64;
+        unit
+    }
+}
+
+/// The assignment LP of `size` workers and jobs. Variable `size * w + j`
+/// assigns worker `w` to job `j`.
+fn assignment(size: usize, seed: u64) -> Problem {
+    let mut random = Random(seed);
+    let costs = (0..size * size).map(|_| random.unit()).collect();
+    let entries = (0..size * size).flat_map(|var| {
+        let (worker, job) = (var / size, var % size);
+        [(worker, var, 1.0), (size + job, var, 1.0)]
+    });
+    let constraints = Csr::from_triplets(2 * size, size * size, entries).expect("valid entries");
+    Problem::minimize(
+        costs,
+        constraints,
+        Bounds::equal_to(vec![1.0; 2 * size]).expect("finite bounds"),
+        Bounds::nonnegative(size * size),
+    )
+    .expect("consistent dimensions")
+}
+
+fn median(values: &mut [f64]) -> f64 {
+    values.sort_by(f64::total_cmp);
+    values[values.len() / 2]
+}
+
+fn main() -> Result<(), String> {
+    let mut size = 708_usize;
+    let mut pairs = 3_usize;
+    let mut devices = vec![Device::Cpu];
+    let mut settings = Settings {
+        precision: Precision::F32,
+        ..Settings::default()
+    };
+    let mut args = std::env::args().skip(1).filter(|arg| arg != "--bench");
+    while let Some(arg) = args.next() {
+        let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
+        let bad = |error: &dyn std::fmt::Display| format!("{arg} {value:?}: {error}");
+        match arg.as_str() {
+            "--size" => size = value.parse().map_err(|e| bad(&e))?,
+            "--pairs" => pairs = value.parse().map_err(|e| bad(&e))?,
+            "--tolerance" => settings.tolerance = value.parse().map_err(|e| bad(&e))?,
+            "--check-every" => settings.check_every = value.parse().map_err(|e| bad(&e))?,
+            "--iteration-limit" => settings.iteration_limit = value.parse().map_err(|e| bad(&e))?,
+            "--devices" => {
+                devices = value
+                    .split(',')
+                    .map(|device| match device {
+                        "cpu" => Ok(Device::Cpu),
+                        "wgpu" => Ok(Device::Wgpu),
+                        "cuda" => Ok(Device::Cuda),
+                        _ => Err(bad(&"expected cpu, wgpu or cuda")),
+                    })
+                    .collect::<Result<_, _>>()?;
+            }
+            _ => return Err(format!("unknown option {arg}")),
+        }
+    }
+    if size == 0 || pairs == 0 || devices.is_empty() {
+        return Err("size, pairs and devices must not be empty".to_owned());
+    }
+
+    let problem = assignment(size, 1);
+    eprintln!(
+        "assignment of {size}: {} variables, {} rows, {} nonzeros, {} at tolerance {:e}",
+        problem.num_vars(),
+        problem.num_rows(),
+        problem.constraints().nnz(),
+        settings.precision,
+        settings.tolerance,
+    );
+    println!("round\tdevice\tstatus\titerations\trestarts\tseconds\tms_per_iteration\tobjective");
+    let mut seconds = vec![Vec::new(); devices.len()];
+    for round in 0..pairs {
+        for (device, seconds) in devices.iter().zip(&mut seconds) {
+            let settings = Settings {
+                device: *device,
+                ..settings.clone()
+            };
+            // A new session each time: the comparison is between cold solves.
+            let mut solver = Solver::new(&problem, settings).map_err(|error| error.to_string())?;
+            let solution = solver.solve();
+            let elapsed = solution.solve_time.as_secs_f64();
+            #[allow(clippy::cast_precision_loss)]
+            let per_iteration = 1e3 * elapsed / solution.iterations.max(1) as f64;
+            println!(
+                "{round}\t{device}\t{:?}\t{}\t{}\t{elapsed:.4}\t{per_iteration:.4}\t{:.8e}",
+                solution.status, solution.iterations, solution.restarts, solution.objective,
+            );
+            seconds.push(elapsed);
+        }
+    }
+    let medians: Vec<f64> = seconds.iter_mut().map(|s| median(s)).collect();
+    for (device, median) in devices.iter().zip(&medians) {
+        eprintln!(
+            "{device}: median {median:.3} s, {:.2} times the first device",
+            median / medians[0]
+        );
+    }
+    Ok(())
+}

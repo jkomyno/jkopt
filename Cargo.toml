@@ -40,6 +40,11 @@ path = "benchmarks/harnesses/netlib.rs"
 harness = false
 
 [[bench]]
+name = "assignment"
+path = "benchmarks/harnesses/assignment.rs"
+harness = false
+
+[[bench]]
 name = "mpc"
 path = "benchmarks/harnesses/mpc.rs"
 harness = false
