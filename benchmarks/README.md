@@ -154,6 +154,23 @@ the same objective. The first solve takes 2.4 to 3.5 s, mostly shader
 compilation. Repeated solves take 1.0 s, about 50 ms per readback. The same
 page solves it on the CPU in under a millisecond.
 
+## When the GPU wins
+
+Taken from the results above, all on one M1 Pro in `f32` at `1e-4`:
+
+- **Under about 30 thousand nonzeros** one CPU thread wins every Netlib
+  instance. A GPU step has a floor of about 45 µs; one thread needs about 3 ns
+  per nonzero, so the step costs meet near 15 thousand nonzeros, and the
+  1.5 ms readback per check pushes the crossover higher.
+- **From about 30 thousand nonzeros** the GPU beats one thread: `dfl001`
+  (36 thousand) 2.1 times, `pilot87` (73 thousand) 1.2 times, `maros-r7`
+  (145 thousand) 1.5 times.
+- **At 1 million nonzeros** the GPU is 3.9 times faster than one thread and
+  6 percent faster than eight threads. Below that, eight threads match or
+  beat it.
+
+Larger problems and discrete GPUs were not measured.
+
 ## Receding-horizon control
 
 [`harnesses/mpc.rs`](harnesses/mpc.rs) controls a 3D double integrator with an

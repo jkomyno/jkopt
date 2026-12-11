@@ -92,10 +92,29 @@ mise exec -- cargo run --release --features threads -- solve model.mps --threads
 Asking for a device the build or the machine does not have is an error from
 `Solver::new`, not a silent fallback.
 
-A GPU pays off on large problems. On a dense assignment problem with a million
-nonzeros the M1 Pro GPU is 3.9 times faster than one CPU thread, and eight
-threads are 3.6 times faster. Below roughly 30 thousand nonzeros one CPU thread wins,
-because each GPU step costs tens of microseconds whatever the problem size.
+### Which device to pick
+
+Size is measured in nonzeros of the constraint matrix, since one iteration
+reads each of them twice. Measured on an Apple M1 Pro in `f32`:
+
+| Nonzeros | Fastest | Why |
+| --- | --- | --- |
+| Under about 30 thousand | One CPU thread | A GPU step costs about 45 µs whatever the size, and a convergence check about 1.5 ms. One thread takes about 3 ns per nonzero. |
+| 30 thousand to about 1 million | CPU threads, or the GPU against one thread | The GPU is 1.2 to 2.1 times faster than one thread here (`pilot87`, `maros-r7`, `dfl001`). A thread pool is as fast or faster. |
+| About 1 million and up | The GPU | At a million nonzeros the GPU is 3.9 times faster than one thread and just ahead of eight threads (3.6 times). Its lead should grow with size; nothing larger was measured. |
+
+Three things move these lines:
+
+- **Iteration count.** A solve that needs few iterations is dominated by setup
+  and readbacks, which favors the CPU. Warm-started control loops on small
+  models belong on the CPU.
+- **Precision.** Most GPUs only compute in `f32`. That still reaches `1e-8`
+  here, but `f64` iteration means the CPU.
+- **Hardware.** The M1 Pro GPU shares memory with the CPU. A discrete GPU
+  should move the crossover down, and a browser moves it up: a readback there
+  costs about 50 ms instead of a third of a millisecond.
+
+Row length does not matter: long rows are split on the GPU.
 
 In a browser the solver runs on WebGPU from a `wasm32` build. There a thread
 cannot block, so use `Solver::new_async` and `Solver::solve_async`.
