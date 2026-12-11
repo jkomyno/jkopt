@@ -3,12 +3,13 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
-use jkopt::{Precision, Settings, Solver, Status};
+use jkopt::{Device, Precision, Settings, Solver, Status};
 
 const USAGE: &str = "\
 Usage: jkopt solve <FILE.mps> [OPTIONS]
 
 Options:
+  --device <cpu|wgpu|cuda>  Where the iteration runs [default: cpu]
   --precision <f32|f64>     Working precision of the iteration [default: f64]
   --tolerance <REL>         Relative optimality tolerance [default: 1e-4]
   --iteration-limit <N>     Stop after N iterations
@@ -45,6 +46,14 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
                 .ok_or_else(|| format!("{arg} needs a value\n\n{USAGE}"))
         };
         match arg.as_str() {
+            "--device" => {
+                settings.device = match value()?.as_str() {
+                    "cpu" => Device::Cpu,
+                    "wgpu" => Device::Wgpu,
+                    "cuda" => Device::Cuda,
+                    other => return Err(format!("unknown device {other:?}")),
+                }
+            }
             "--precision" => {
                 settings.precision = match value()?.as_str() {
                     "f32" => Precision::F32,
@@ -87,7 +96,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
         );
     }
 
-    let precision = settings.precision;
+    let (device, precision) = (settings.device, settings.precision);
     let mut solver = Solver::new(problem, settings).map_err(|error| error.to_string())?;
     let solution = solver.solve();
     println!("status      {:?}", solution.status);
@@ -98,7 +107,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
         solution.residuals.primal, solution.residuals.dual, solution.residuals.gap
     );
     println!(
-        "iterations  {} ({} restarts, {precision})",
+        "iterations  {} ({} restarts, {precision} on {device})",
         solution.iterations, solution.restarts
     );
     println!("time        {:.3} s", solution.solve_time.as_secs_f64());

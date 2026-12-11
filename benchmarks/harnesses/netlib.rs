@@ -2,12 +2,14 @@
 //!
 //! Run `python3 scripts/fetch_benchmarks.py` first, then
 //! `cargo bench --bench netlib -- --tier 1 --precision f32`. One TSV row per
-//! instance goes to standard output and a summary to standard error.
+//! instance goes to standard output and a summary to standard error. To run
+//! on a GPU, build with its feature and name the device:
+//! `cargo bench --bench netlib --features wgpu -- --device wgpu --precision f32`.
 
 use std::path::Path;
 use std::time::Duration;
 
-use jkopt::{Precision, Settings, Solver, Status};
+use jkopt::{Device, Precision, Settings, Solver, Status};
 
 /// Shift of the shifted geometric mean, in seconds (Mittelmann's convention).
 const SHIFT: f64 = 10.0;
@@ -36,6 +38,14 @@ fn options() -> Result<Options, String> {
             "--time-limit" => options.time_limit = value.parse().map_err(|e| bad(&e))?,
             "--tolerance" => options.settings.tolerance = value.parse().map_err(|e| bad(&e))?,
             "--check-every" => options.settings.check_every = value.parse().map_err(|e| bad(&e))?,
+            "--device" => {
+                options.settings.device = match value.as_str() {
+                    "cpu" => Device::Cpu,
+                    "wgpu" => Device::Wgpu,
+                    "cuda" => Device::Cuda,
+                    _ => return Err(bad(&"expected cpu, wgpu or cuda")),
+                }
+            }
             "--precision" => {
                 options.settings.precision = match value.as_str() {
                     "f32" => Precision::F32,
@@ -130,9 +140,10 @@ fn main() -> Result<(), String> {
     }
     let mean = |log_sum: f64| (log_sum / f64::from(total)).exp() - SHIFT;
     eprintln!(
-        "{} tolerance {:e}, tier <= {}, limit {} s: solved {solved}/{total}, \
+        "{} on {} tolerance {:e}, tier <= {}, limit {} s: solved {solved}/{total}, \
          SGM10 time {:.3} s, SGM10 iterations {:.0}, worst objective error among solved {:.2e}",
         options.settings.precision,
+        options.settings.device,
         options.settings.tolerance,
         options.tier,
         options.time_limit,
