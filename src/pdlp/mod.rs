@@ -234,8 +234,8 @@ pub struct Solver {
     /// The step size `η`; the primal and dual steps are `η/ω` and `ηω`.
     step: f64,
     weight: PrimalWeight,
-    /// The point the engine's corrections are relative to, in scaled
-    /// coordinates.
+    /// The point the engine's corrections are relative to, in original units
+    /// and with multipliers in minimization form.
     center_x: Vec<f64>,
     center_y: Vec<f64>,
     /// Whether an earlier solve has already restarted away from its start.
@@ -356,8 +356,6 @@ impl Solver {
         for (center, y) in self.center_y.iter_mut().zip(y) {
             *center = sign * y;
         }
-        self.scaling
-            .to_scaled(&mut self.center_x, &mut self.center_y);
         Ok(())
     }
 
@@ -466,8 +464,6 @@ impl Solver {
             // Continue the next solve from the point being returned.
             self.center_x.copy_from_slice(&x);
             self.center_y.copy_from_slice(&y);
-            self.scaling
-                .to_scaled(&mut self.center_x, &mut self.center_y);
         }
         let sign = self.problem.sense().sign();
         for multiplier in &mut y {
@@ -500,16 +496,20 @@ impl Solver {
         y: &mut [f64],
         products: &mut Products,
     ) -> Kkt {
-        for ((x, center), correction) in x.iter_mut().zip(&self.center_x).zip(correction_x) {
-            *x = center + correction;
-        }
-        for ((y, center), correction) in y.iter_mut().zip(&self.center_y).zip(correction_y) {
-            *y = center + correction;
-        }
+        x.copy_from_slice(correction_x);
+        y.copy_from_slice(correction_y);
         self.scaling.to_original(x, y);
         let vars = self.problem.var_bounds();
-        for ((x, &lower), &upper) in x.iter_mut().zip(vars.lower()).zip(vars.upper()) {
-            *x = x.clamp(lower, upper);
+        for (((x, center), &lower), &upper) in x
+            .iter_mut()
+            .zip(&self.center_x)
+            .zip(vars.lower())
+            .zip(vars.upper())
+        {
+            *x = (*x + center).clamp(lower, upper);
+        }
+        for (y, center) in y.iter_mut().zip(&self.center_y) {
+            *y += center;
         }
         kkt::evaluate(&self.problem, x, y, products)
     }
@@ -522,8 +522,6 @@ impl Solver {
         let (rows, vars) = (problem.row_bounds(), problem.var_bounds());
         self.center_x.copy_from_slice(x);
         self.center_y.copy_from_slice(y);
-        self.scaling
-            .to_scaled(&mut self.center_x, &mut self.center_y);
         let reduced_cost = problem
             .objective()
             .iter()
@@ -546,7 +544,7 @@ impl Solver {
                 .rows(shift(rows.upper(), &products.activity).into_iter()),
             var_lower: &self.scaling.vars(shift(vars.lower(), x).into_iter()),
             var_upper: &self.scaling.vars(shift(vars.upper(), x).into_iter()),
-            dual_center: &self.center_y,
+            dual_center: &self.scaling.duals(y.iter().copied()),
         });
     }
 

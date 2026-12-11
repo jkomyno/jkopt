@@ -80,14 +80,12 @@ impl Scaling {
             .collect()
     }
 
-    /// Maps original primal and dual points into scaled coordinates, in place.
-    pub(crate) fn to_scaled(&self, x: &mut [f64], y: &mut [f64]) {
-        for (x, d) in x.iter_mut().zip(&self.col) {
-            *x *= self.bound / d;
-        }
-        for (y, r) in y.iter_mut().zip(&self.row) {
-            *y *= self.objective / r;
-        }
+    /// Scales row multipliers.
+    pub(crate) fn duals(&self, values: impl Iterator<Item = f64>) -> Vec<f64> {
+        values
+            .zip(&self.row)
+            .map(|(value, r)| self.objective * value / r)
+            .collect()
     }
 
     /// Maps scaled primal and dual points back to original units, in place.
@@ -225,8 +223,8 @@ mod tests {
         for magnitude in row_max.iter().chain(&col_max) {
             assert!((0.2..=2.0).contains(magnitude), "{magnitude} is not near 1");
         }
-        let (mut x, mut y) = (vec![1.0, -2.0, 3.0], vec![0.5, -4.0]);
-        scaling.to_scaled(&mut x, &mut y);
+        let mut x = scaling.vars([1.0, -2.0, 3.0].into_iter());
+        let mut y = scaling.duals([0.5, -4.0].into_iter());
         scaling.to_original(&mut x, &mut y);
         for (got, want) in x.iter().zip([1.0, -2.0, 3.0]) {
             assert!((got - want).abs() < 1e-12);
