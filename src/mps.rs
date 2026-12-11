@@ -190,6 +190,28 @@ struct Builder {
 /// # Ok::<(), jkopt::MpsError>(())
 /// ```
 pub fn parse_mps(text: &str) -> Result<MpsModel, MpsError> {
+    // Whitespace splitting reads free format and almost all fixed-format
+    // files. A file that fails this way may be fixed format with spaces
+    // inside names, so it gets one more reading by column position.
+    parse_with(text, |line| line.split_whitespace().collect())
+        .or_else(|error| parse_with(text, fixed_fields).map_err(|_| error))
+}
+
+/// Splits a data line at the column positions of fixed-format MPS.
+fn fixed_fields(line: &str) -> Vec<&str> {
+    const FIELDS: [(usize, usize); 6] = [(1, 3), (4, 12), (14, 22), (24, 36), (39, 47), (49, 61)];
+    FIELDS
+        .iter()
+        .filter_map(|&(start, end)| line.get(start.min(line.len())..end.min(line.len())))
+        .map(str::trim)
+        .filter(|field| !field.is_empty())
+        .collect()
+}
+
+fn parse_with<'a>(
+    text: &'a str,
+    data_fields: impl Fn(&'a str) -> Vec<&'a str>,
+) -> Result<MpsModel, MpsError> {
     let mut builder = Builder::default();
     let mut section = None;
     for (number, line) in text.lines().enumerate() {
@@ -200,8 +222,8 @@ pub fn parse_mps(text: &str) -> Result<MpsModel, MpsError> {
         if line.starts_with('*') || line.trim().is_empty() {
             continue;
         }
-        let fields: Vec<&str> = line.split_whitespace().collect();
         if !line.starts_with(char::is_whitespace) {
+            let fields: Vec<&str> = line.split_whitespace().collect();
             let header = fields[0].to_ascii_uppercase();
             section = Some(match header.as_str() {
                 "NAME" => {
@@ -227,6 +249,10 @@ pub fn parse_mps(text: &str) -> Result<MpsModel, MpsError> {
                 _ => return Err(at(MpsErrorKind::UnsupportedSection(header))),
             });
             continue;
+        }
+        let fields = data_fields(line);
+        if fields.is_empty() {
+            return Err(at(MpsErrorKind::MalformedLine));
         }
         match section {
             None | Some(Section::Name) => return Err(at(MpsErrorKind::DataOutsideSection)),
@@ -521,6 +547,33 @@ ENDATA
             problem.constraints().row(1),
             (&[0_u32, 3][..], &[2.0, 1.0][..])
         );
+    }
+
+    #[test]
+    fn fixed_format_names_may_contain_spaces() {
+        let line = |fields: [&str; 6]| {
+            let [kind, a, b, x, c, y] = fields;
+            format!(" {kind:<2} {a:<8}  {b:<8}  {x:>12}   {c:<8}  {y:>12}\n")
+        };
+        let text = [
+            "NAME          spaces\nROWS\n".to_owned(),
+            line(["N", "COST", "", "", "", ""]),
+            line(["L", "ROW 1", "", "", "", ""]),
+            "COLUMNS\n".to_owned(),
+            line(["", "COL A", "COST", "1.0", "ROW 1", "2.0"]),
+            "RHS\n".to_owned(),
+            line(["", "", "ROW 1", "4.0", "", ""]),
+            "BOUNDS\n".to_owned(),
+            line(["UP", "", "COL A", "3.0", "", ""]),
+            "ENDATA\n".to_owned(),
+        ]
+        .concat();
+        let model = parse_mps(&text).unwrap();
+        assert_eq!(model.row_names, ["ROW 1"]);
+        assert_eq!(model.column_names, ["COL A"]);
+        assert_eq!(model.problem.row_bounds().upper(), [4.0]);
+        assert_eq!(model.problem.var_bounds().upper(), [3.0]);
+        assert_eq!(model.problem.constraints().values(), [2.0]);
     }
 
     #[test]
