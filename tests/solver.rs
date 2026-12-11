@@ -1,0 +1,260 @@
+//! Behavior of the solver session, exercised through the public interface.
+
+use std::time::Duration;
+
+use jkopt::{Bounds, Csr, Precision, Problem, Settings, Solver, Status};
+
+/// A small deterministic generator, so the tests need no dependency.
+struct Random(u64);
+
+impl Random {
+    /// A value in `[0, 1)`.
+    fn unit(&mut self) -> f64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 11) as f64 / (1_u64 << 53) as f64
+    }
+
+    /// A value in `[low, high)`.
+    fn range(&mut self, low: f64, high: f64) -> f64 {
+        low + (high - low) * self.unit()
+    }
+
+    fn below(&mut self, bound: usize) -> usize {
+        (self.unit() * bound as f64) as usize
+    }
+}
+
+/// Builds a random linear program around a planted optimal primal-dual pair
+/// and returns it with its optimal objective value.
+///
+/// Every variable sits at its lower bound, at its upper bound, or strictly
+/// between them, with a reduced cost of the matching sign; every row is an
+/// equality, active on one side with a multiplier of the matching sign, or
+/// inactive. The pair then satisfies the optimality conditions exactly.
+fn planted(seed: u64, rows: usize, cols: usize) -> (Problem, f64) {
+    let mut random = Random(seed);
+    let mut entries = Vec::new();
+    for row in 0..rows {
+        for _ in 0..3 {
+            entries.push((row, random.below(cols), random.range(-1.0, 1.0)));
+        }
+    }
+    for col in 0..cols {
+        entries.push((col % rows, col, random.range(0.5, 1.5)));
+    }
+    let a = Csr::from_triplets(rows, cols, entries).unwrap();
+
+    let mut x = vec![0.0; cols];
+    let mut objective = vec![0.0; cols];
+    let (mut var_lower, mut var_upper) = (vec![0.0; cols], vec![0.0; cols]);
+    for col in 0..cols {
+        x[col] = random.range(-2.0, 2.0);
+        (var_lower[col], var_upper[col], objective[col]) = match random.below(4) {
+            0 => (x[col], f64::INFINITY, random.range(0.1, 1.0)),
+            1 => (
+                x[col],
+                x[col] + random.range(1.0, 2.0),
+                random.range(0.1, 1.0),
+            ),
+            2 => (f64::NEG_INFINITY, x[col], -random.range(0.1, 1.0)),
+            _ => (x[col] - 1.0, x[col] + 1.0, 0.0),
+        };
+    }
+    let mut activity = vec![0.0; rows];
+    a.mul_vec(&x, &mut activity);
+    let mut y = vec![0.0; rows];
+    let (mut row_lower, mut row_upper) = (vec![0.0; rows], vec![0.0; rows]);
+    for row in 0..rows {
+        (row_lower[row], row_upper[row], y[row]) = match random.below(4) {
+            0 => (activity[row], activity[row], random.range(-1.0, 1.0)),
+            1 => (activity[row], f64::INFINITY, random.range(0.1, 1.0)),
+            2 => (f64::NEG_INFINITY, activity[row], -random.range(0.1, 1.0)),
+            _ => (activity[row] - 1.0, activity[row] + 1.0, 0.0),
+        };
+    }
+    // c = Aᵀy + reduced costs.
+    let mut aty = vec![0.0; cols];
+    a.transpose().mul_vec(&y, &mut aty);
+    for (cost, aty) in objective.iter_mut().zip(&aty) {
+        *cost += aty;
+    }
+    let optimum = objective.iter().zip(&x).map(|(c, x)| c * x).sum();
+    let problem = Problem::minimize(
+        objective,
+        a,
+        Bounds::new(row_lower, row_upper).unwrap(),
+        Bounds::new(var_lower, var_upper).unwrap(),
+    )
+    .unwrap();
+    (problem, optimum)
+}
+
+fn settings(precision: Precision, tolerance: f64) -> Settings {
+    Settings {
+        precision,
+        tolerance,
+        time_limit: Some(Duration::from_secs(60)),
+        ..Settings::default()
+    }
+}
+
+#[test]
+fn planted_optimum_is_recovered_in_both_precisions() {
+    for seed in 1..=6 {
+        let (problem, optimum) = planted(seed, 20, 30);
+        for precision in [Precision::F32, Precision::F64] {
+            let solution = Solver::new(&problem, settings(precision, 1e-6))
+                .unwrap()
+                .solve();
+            assert_eq!(solution.status, Status::Optimal, "seed {seed}, {precision}");
+            let worst = solution
+                .residuals
+                .primal
+                .max(solution.residuals.dual)
+                .max(solution.residuals.gap);
+            assert!(worst <= 1e-6, "seed {seed}, {precision}: residual {worst}");
+            let error = (solution.objective - optimum).abs() / (1.0 + optimum.abs());
+            assert!(
+                error <= 1e-4,
+                "seed {seed}, {precision}: objective error {error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn single_precision_iteration_reaches_double_precision_residuals() {
+    let (problem, optimum) = planted(7, 40, 60);
+    let solution = Solver::new(&problem, settings(Precision::F32, 1e-10))
+        .unwrap()
+        .solve();
+    assert_eq!(solution.status, Status::Optimal);
+    assert!((solution.objective - optimum).abs() <= 1e-8 * (1.0 + optimum.abs()));
+}
+
+#[test]
+fn maximizing_mirrors_minimizing_the_negated_objective() {
+    let (problem, optimum) = planted(3, 20, 30);
+    let negated = Problem::maximize(
+        problem.objective().iter().map(|c| -c).collect(),
+        problem.constraints().clone(),
+        problem.row_bounds().clone(),
+        problem.var_bounds().clone(),
+    )
+    .unwrap();
+    let min = Solver::new(&problem, settings(Precision::F64, 1e-8))
+        .unwrap()
+        .solve();
+    let max = Solver::new(&negated, settings(Precision::F64, 1e-8))
+        .unwrap()
+        .solve();
+    assert_eq!(max.status, Status::Optimal);
+    assert!((max.objective + optimum).abs() <= 1e-6 * (1.0 + optimum.abs()));
+    assert_eq!(max.iterations, min.iterations);
+    for (max_y, min_y) in max.y.iter().zip(&min.y) {
+        assert_eq!(*max_y, -min_y);
+    }
+}
+
+#[test]
+fn solving_an_optimal_point_again_takes_no_iterations() {
+    let (problem, _) = planted(4, 20, 30);
+    let mut solver = Solver::new(&problem, settings(Precision::F64, 1e-6)).unwrap();
+    let first = solver.solve();
+    assert!(first.iterations > 0);
+    let second = solver.solve();
+    assert_eq!(second.status, Status::Optimal);
+    assert_eq!(second.iterations, 0);
+    assert_eq!(second.x, first.x);
+}
+
+#[test]
+fn a_small_data_change_is_cheaper_from_the_previous_solution() {
+    let (problem, _) = planted(5, 40, 60);
+    let mut session = Solver::new(&problem, settings(Precision::F64, 1e-6)).unwrap();
+    session.solve();
+
+    // The planted pair is strictly complementary, so a small change of the
+    // objective keeps the problem bounded.
+    let mut random = Random(99);
+    let nudged: Vec<f64> = problem
+        .objective()
+        .iter()
+        .map(|c| c + 1e-3 * random.range(-1.0, 1.0))
+        .collect();
+    session.set_objective(nudged.clone()).unwrap();
+    let warm = session.solve();
+
+    let mut changed = problem.clone();
+    changed.set_objective(nudged).unwrap();
+    let cold = Solver::new(&changed, settings(Precision::F64, 1e-6))
+        .unwrap()
+        .solve();
+
+    assert_eq!(cold.status, Status::Optimal);
+    assert_eq!(warm.status, Status::Optimal);
+    assert!((warm.objective - cold.objective).abs() <= 1e-4 * (1.0 + cold.objective.abs()));
+    assert!(
+        warm.iterations < cold.iterations,
+        "warm {} vs cold {}",
+        warm.iterations,
+        cold.iterations
+    );
+}
+
+#[test]
+fn an_explicit_warm_start_at_the_solution_is_accepted_as_optimal() {
+    let (problem, _) = planted(6, 20, 30);
+    let solved = Solver::new(&problem, settings(Precision::F64, 1e-6))
+        .unwrap()
+        .solve();
+    let mut fresh = Solver::new(&problem, settings(Precision::F64, 1e-6)).unwrap();
+    fresh.warm_start(&solved.x, &solved.y).unwrap();
+    assert_eq!(fresh.solve().iterations, 0);
+    assert!(fresh.warm_start(&solved.x[1..], &solved.y).is_err());
+}
+
+#[test]
+fn limits_stop_the_solve_with_the_point_reached_so_far() {
+    let (problem, _) = planted(2, 20, 30);
+    let limited = Settings {
+        iteration_limit: 10,
+        ..settings(Precision::F64, 1e-9)
+    };
+    let mut solver = Solver::new(&problem, limited).unwrap();
+    let solution = solver.solve();
+    assert_eq!(solution.status, Status::IterationLimit);
+    assert_eq!(solution.iterations, 10);
+    assert!(solution.x.iter().all(|x| x.is_finite()));
+
+    let no_time = Settings {
+        time_limit: Some(Duration::ZERO),
+        ..settings(Precision::F64, 1e-9)
+    };
+    let solution = Solver::new(&problem, no_time).unwrap().solve();
+    assert_eq!(solution.status, Status::TimeLimit);
+    assert_eq!(solution.iterations, 0);
+}
+
+#[test]
+fn invalid_settings_are_rejected() {
+    let (problem, _) = planted(1, 5, 8);
+    for (tolerance, check_every, setting) in [
+        (0.0, 64, "tolerance"),
+        (f64::NAN, 64, "tolerance"),
+        (1e-4, 0, "check_every"),
+    ] {
+        let settings = Settings {
+            tolerance,
+            check_every,
+            ..Settings::default()
+        };
+        assert_eq!(
+            Solver::new(&problem, settings).unwrap_err().setting,
+            setting
+        );
+    }
+}
