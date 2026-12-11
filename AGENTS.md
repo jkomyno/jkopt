@@ -31,6 +31,7 @@ Use `mise run check` after code or build changes, matching CI. It runs:
 cargo fmt --all --check
 cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo test --locked
+cargo test --locked --features threads
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 ```
 

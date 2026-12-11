@@ -708,90 +708,7 @@ pub(crate) fn engine(
 mod tests {
     use super::*;
     use crate::pdlp::engine::CpuEngine;
-
-    /// A small linear congruential generator, so the test data is fixed.
-    struct Random(u64);
-
-    impl Random {
-        fn unit(&mut self) -> f64 {
-            self.0 = self
-                .0
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            #[allow(clippy::cast_precision_loss)]
-            let unit = (self.0 >> 11) as f64 / (1_u64 << 53) as f64;
-            unit
-        }
-
-        fn symmetric(&mut self) -> f64 {
-            2.0 * self.unit() - 1.0
-        }
-
-        fn below(&mut self, bound: usize) -> usize {
-            #[allow(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                clippy::cast_precision_loss
-            )]
-            let index = (self.unit() * bound as f64) as usize;
-            index.min(bound - 1)
-        }
-
-        /// Bounds around `center`: two-sided, one-sided, free or fixed.
-        fn bounds(&mut self, center: f64) -> (f64, f64) {
-            let (below, above) = (center - self.unit(), center + self.unit());
-            match self.below(5) {
-                0 => (f64::NEG_INFINITY, above),
-                1 => (below, f64::INFINITY),
-                2 => (f64::NEG_INFINITY, f64::INFINITY),
-                3 => (center, center),
-                _ => (below, above),
-            }
-        }
-    }
-
-    /// Problem vectors relative to some center, owned.
-    struct Vectors {
-        objective: Vec<f64>,
-        rows: (Vec<f64>, Vec<f64>),
-        vars: (Vec<f64>, Vec<f64>),
-        dual_center: Vec<f64>,
-    }
-
-    impl Vectors {
-        fn random(random: &mut Random, rows: usize, cols: usize) -> Self {
-            Self {
-                objective: (0..cols).map(|_| random.symmetric()).collect(),
-                rows: (0..rows)
-                    .map(|_| {
-                        let center = 0.3 * random.symmetric();
-                        random.bounds(center)
-                    })
-                    .unzip(),
-                vars: (0..cols).map(|_| random.bounds(0.0)).unzip(),
-                dual_center: (0..rows)
-                    .map(|row| {
-                        if row % 3 == 0 {
-                            0.0
-                        } else {
-                            random.symmetric()
-                        }
-                    })
-                    .collect(),
-            }
-        }
-
-        fn centered(&self) -> Centered<'_> {
-            Centered {
-                objective: &self.objective,
-                row_lower: &self.rows.0,
-                row_upper: &self.rows.1,
-                var_lower: &self.vars.0,
-                var_upper: &self.vars.1,
-                dual_center: &self.dual_center,
-            }
-        }
-    }
+    use crate::pdlp::engine::testing::{Random, Vectors};
 
     fn close(found: f64, expected: f64, tolerance: f64, what: &str) {
         assert!(
@@ -840,13 +757,9 @@ mod tests {
         // The larger shape needs three levels of sums and several workgroups.
         for (rows, cols) in [(37, 53), (4_500, 5_000)] {
             let mut random = Random(0x9E37_79B9_7F4A_7C15 ^ rows as u64);
-            let entries: Vec<_> = (0..rows)
-                .flat_map(|row| (0..4).map(move |_| row))
-                .map(|row| (row, random.below(cols), random.symmetric()))
-                .collect();
-            let matrix = Csr::from_triplets(rows, cols, entries).expect("valid entries");
+            let matrix = random.matrix(rows, cols);
             let mut gpu = GpuEngine::<f32>::new(client.clone(), &matrix);
-            let mut cpu = CpuEngine::<f32>::new(&matrix);
+            let mut cpu = CpuEngine::<f32>::new(&matrix, 1).expect("one thread");
 
             for _ in 0..2 {
                 let vectors = Vectors::random(&mut random, rows, cols);

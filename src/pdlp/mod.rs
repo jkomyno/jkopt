@@ -113,6 +113,9 @@ pub struct Settings {
     /// Iterations between convergence checks. Smaller values react faster
     /// and cost more; each check is about as expensive as two iterations.
     pub check_every: u32,
+    /// Threads the CPU device iterates on. Defaults to one; more need the
+    /// `threads` feature. Other devices ignore it.
+    pub threads: usize,
 }
 
 impl Default for Settings {
@@ -124,6 +127,7 @@ impl Default for Settings {
             iteration_limit: u64::MAX,
             time_limit: None,
             check_every: 64,
+            threads: 1,
         }
     }
 }
@@ -143,6 +147,9 @@ pub enum SettingsError {
         /// The device that was asked for.
         device: Device,
     },
+    /// More than one thread was asked for, and this build was compiled
+    /// without the `threads` feature or the system could not start them.
+    ThreadsUnavailable,
     /// The device exists but cannot compute in the requested precision.
     PrecisionUnsupported {
         /// The device that was asked for.
@@ -160,6 +167,9 @@ impl fmt::Display for SettingsError {
                 f,
                 "device `{device}` is not available: it needs the `{device}` feature and a matching device"
             ),
+            Self::ThreadsUnavailable => {
+                f.write_str("more than one thread needs the `threads` feature")
+            }
             Self::PrecisionUnsupported { device, precision } => {
                 write!(f, "device `{device}` cannot compute in {precision}")
             }
@@ -332,8 +342,8 @@ impl Solver {
     /// # Errors
     ///
     /// Returns a [`SettingsError`] when `tolerance` is not a positive number,
-    /// `check_every` is zero, the device is not available, or the device
-    /// cannot compute in the requested precision.
+    /// `check_every` or `threads` is zero, the device or the threads are not
+    /// available, or the device cannot compute in the requested precision.
     pub fn new(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
         // The negated comparison also rejects NaN.
         let positive = settings.tolerance > 0.0;
@@ -347,6 +357,9 @@ impl Solver {
                 setting: "check_every",
             });
         }
+        if settings.threads == 0 {
+            return Err(SettingsError::NotPositive { setting: "threads" });
+        }
         let (scaling, matrix) = Scaling::new(
             problem.constraints(),
             problem.row_bounds(),
@@ -355,8 +368,12 @@ impl Solver {
         let norm = scaling::max_singular_value(&matrix);
         let step = if norm > 0.0 { STEP_SAFETY / norm } else { 1.0 };
         let engine: Box<dyn Engine> = match (settings.device, settings.precision) {
-            (Device::Cpu, Precision::F32) => Box::new(CpuEngine::<f32>::new(&matrix)),
-            (Device::Cpu, Precision::F64) => Box::new(CpuEngine::<f64>::new(&matrix)),
+            (Device::Cpu, Precision::F32) => {
+                Box::new(CpuEngine::<f32>::new(&matrix, settings.threads)?)
+            }
+            (Device::Cpu, Precision::F64) => {
+                Box::new(CpuEngine::<f64>::new(&matrix, settings.threads)?)
+            }
             #[cfg(any(feature = "wgpu", feature = "cuda"))]
             (device, precision) => gpu::engine(&matrix, device, precision)?,
             #[cfg(not(any(feature = "wgpu", feature = "cuda")))]

@@ -38,6 +38,7 @@ fn options() -> Result<Options, String> {
             "--time-limit" => options.time_limit = value.parse().map_err(|e| bad(&e))?,
             "--tolerance" => options.settings.tolerance = value.parse().map_err(|e| bad(&e))?,
             "--check-every" => options.settings.check_every = value.parse().map_err(|e| bad(&e))?,
+            "--threads" => options.settings.threads = value.parse().map_err(|e| bad(&e))?,
             "--device" => {
                 options.settings.device = match value.as_str() {
                     "cpu" => Device::Cpu,

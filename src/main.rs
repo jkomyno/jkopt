@@ -10,6 +10,7 @@ Usage: jkopt solve <FILE.mps> [OPTIONS]
 
 Options:
   --device <cpu|wgpu|cuda>  Where the iteration runs [default: cpu]
+  --threads <N>             CPU threads of the iteration [default: 1]
   --precision <f32|f64>     Working precision of the iteration [default: f64]
   --tolerance <REL>         Relative optimality tolerance [default: 1e-4]
   --iteration-limit <N>     Stop after N iterations
@@ -61,6 +62,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
                     other => return Err(format!("unknown precision {other:?}")),
                 }
             }
+            "--threads" => settings.threads = parse(&arg, &value()?)?,
             "--tolerance" => settings.tolerance = parse(&arg, &value()?)?,
             "--iteration-limit" => settings.iteration_limit = parse(&arg, &value()?)?,
             "--time-limit" => {

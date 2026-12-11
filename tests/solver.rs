@@ -275,6 +275,49 @@ fn invalid_settings_are_rejected() {
 }
 
 #[test]
+fn zero_threads_are_rejected() {
+    let (problem, _) = planted(1, 5, 8);
+    let settings = Settings {
+        threads: 0,
+        ..Settings::default()
+    };
+    assert_eq!(
+        Solver::new(&problem, settings).unwrap_err(),
+        SettingsError::NotPositive { setting: "threads" }
+    );
+}
+
+#[cfg(not(feature = "threads"))]
+#[test]
+fn threads_this_build_lacks_are_rejected() {
+    let (problem, _) = planted(1, 5, 8);
+    let settings = Settings {
+        threads: 2,
+        ..Settings::default()
+    };
+    assert_eq!(
+        Solver::new(&problem, settings).unwrap_err(),
+        SettingsError::ThreadsUnavailable
+    );
+}
+
+#[cfg(feature = "threads")]
+#[test]
+fn planted_optimum_is_recovered_on_several_threads() {
+    for precision in [Precision::F32, Precision::F64] {
+        let (problem, optimum) = planted(2, 40, 60);
+        let several = Settings {
+            threads: 4,
+            ..settings(precision, 1e-6)
+        };
+        let solution = Solver::new(&problem, several).unwrap().solve();
+        assert_eq!(solution.status, Status::Optimal, "{precision}");
+        let error = (solution.objective - optimum).abs() / (1.0 + optimum.abs());
+        assert!(error <= 1e-4, "{precision}: objective error {error}");
+    }
+}
+
+#[test]
 fn a_device_this_build_lacks_is_rejected() {
     let (problem, _) = planted(1, 5, 8);
     let lacking = [

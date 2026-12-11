@@ -6,8 +6,8 @@
 //! the answer easy to sanity-check: each worker gets one job.
 //!
 //! Devices take turns on the same problem, so drift in machine load hits
-//! them alike. Run
-//! `cargo bench --bench assignment --features wgpu -- --size 708 --devices cpu,wgpu`.
+//! them alike. `cpu:8` names the CPU on eight threads. Run
+//! `cargo bench --bench assignment --features wgpu,threads -- --size 708 --devices cpu,cpu:8,wgpu`.
 
 use jkopt::{Bounds, Csr, Device, Precision, Problem, Settings, Solver};
 
@@ -54,7 +54,7 @@ fn median(values: &mut [f64]) -> f64 {
 fn main() -> Result<(), String> {
     let mut size = 708_usize;
     let mut pairs = 3_usize;
-    let mut devices = vec![Device::Cpu];
+    let mut devices = vec![(Device::Cpu, 1)];
     let mut settings = Settings {
         precision: Precision::F32,
         ..Settings::default()
@@ -72,11 +72,14 @@ fn main() -> Result<(), String> {
             "--devices" => {
                 devices = value
                     .split(',')
-                    .map(|device| match device {
-                        "cpu" => Ok(Device::Cpu),
-                        "wgpu" => Ok(Device::Wgpu),
-                        "cuda" => Ok(Device::Cuda),
-                        _ => Err(bad(&"expected cpu, wgpu or cuda")),
+                    .map(|device| match device.split_once(':') {
+                        None if device == "cpu" => Ok((Device::Cpu, 1)),
+                        None if device == "wgpu" => Ok((Device::Wgpu, 1)),
+                        None if device == "cuda" => Ok((Device::Cuda, 1)),
+                        Some(("cpu", threads)) => {
+                            Ok((Device::Cpu, threads.parse().map_err(|e| bad(&e))?))
+                        }
+                        _ => Err(bad(&"expected cpu, cpu:<threads>, wgpu or cuda")),
                     })
                     .collect::<Result<_, _>>()?;
             }
@@ -99,9 +102,10 @@ fn main() -> Result<(), String> {
     println!("round\tdevice\tstatus\titerations\trestarts\tseconds\tms_per_iteration\tobjective");
     let mut seconds = vec![Vec::new(); devices.len()];
     for round in 0..pairs {
-        for (device, seconds) in devices.iter().zip(&mut seconds) {
+        for (&(device, threads), seconds) in devices.iter().zip(&mut seconds) {
             let settings = Settings {
-                device: *device,
+                device,
+                threads,
                 ..settings.clone()
             };
             // A new session each time: the comparison is between cold solves.
@@ -111,16 +115,16 @@ fn main() -> Result<(), String> {
             #[allow(clippy::cast_precision_loss)]
             let per_iteration = 1e3 * elapsed / solution.iterations.max(1) as f64;
             println!(
-                "{round}\t{device}\t{:?}\t{}\t{}\t{elapsed:.4}\t{per_iteration:.4}\t{:.8e}",
+                "{round}\t{device}:{threads}\t{:?}\t{}\t{}\t{elapsed:.4}\t{per_iteration:.4}\t{:.8e}",
                 solution.status, solution.iterations, solution.restarts, solution.objective,
             );
             seconds.push(elapsed);
         }
     }
     let medians: Vec<f64> = seconds.iter_mut().map(|s| median(s)).collect();
-    for (device, median) in devices.iter().zip(&medians) {
+    for ((device, threads), median) in devices.iter().zip(&medians) {
         eprintln!(
-            "{device}: median {median:.3} s, {:.2} times the first device",
+            "{device}:{threads}: median {median:.3} s, {:.2} times the first device",
             median / medians[0]
         );
     }

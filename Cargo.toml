@@ -16,10 +16,13 @@ dist = true
 wgpu = ["dep:cubecl", "cubecl/wgpu"]
 # Iterate on an NVIDIA GPU through CUDA.
 cuda = ["dep:cubecl", "cubecl/cuda"]
+# Let the CPU engine split each pass across a thread pool.
+threads = ["dep:rayon"]
 
 [dependencies]
 # Pinned exactly: the kernel interface changes between releases.
 cubecl = { version = "=0.11.4", optional = true }
+rayon = { version = "1.10", optional = true }
 
 [lints.rust]
 unsafe_code = "forbid"

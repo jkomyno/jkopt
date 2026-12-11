@@ -14,6 +14,10 @@
 //! converges, instead of the size of the point. This is what lets an `f32`
 //! engine reach residuals far below `f32` resolution of the solution.
 
+#[cfg(feature = "threads")]
+use rayon::prelude::*;
+
+use super::SettingsError;
 use crate::scalar::Real;
 use crate::sparse::Csr;
 
@@ -75,12 +79,126 @@ pub(crate) trait Engine {
     fn read_candidate(&self, x: &mut [f64], y: &mut [f64]) -> Result<(), DeviceFailure>;
 }
 
-/// The reference engine: single-threaded, safe Rust, no dependencies.
+/// The primal half of a step: what it reads and the sizes it steps by.
+struct PrimalPass<'a, T> {
+    transpose: &'a Csr<T>,
+    y: &'a [T],
+    objective: &'a [T],
+    lower: &'a [T],
+    upper: &'a [T],
+    tau: T,
+    /// The Halpern weight of this step.
+    weight: T,
+    record: bool,
+}
+
+impl<T: Real> PrimalPass<'_, T> {
+    /// Updates the variables starting at `first`, one per element of the
+    /// slices, and returns their share of `‖Δx‖²`.
+    fn run(
+        &self,
+        first: usize,
+        x: &mut [T],
+        reflected: &mut [T],
+        candidate: &mut [T],
+        delta: &mut [T],
+    ) -> f64 {
+        let two = T::ONE + T::ONE;
+        let mut primal_sq = 0.0;
+        for (offset, x) in x.iter_mut().enumerate() {
+            let col = first + offset;
+            let old = *x;
+            let gradient = self.objective[col] - self.transpose.row_dot(col, self.y);
+            let proximal = (old - self.tau * gradient)
+                .max(self.lower[col])
+                .min(self.upper[col]);
+            let mirrored = two * proximal - old;
+            reflected[offset] = mirrored;
+            *x = self.weight * mirrored;
+            if self.record {
+                let moved = proximal - old;
+                candidate[offset] = proximal;
+                delta[offset] = moved;
+                primal_sq += moved.to_f64() * moved.to_f64();
+            }
+        }
+        primal_sq
+    }
+}
+
+/// The dual half of a step: what it reads and the sizes it steps by.
+struct DualPass<'a, T> {
+    matrix: &'a Csr<T>,
+    /// The reflected primal point `2x̂ − x`.
+    reflected: &'a [T],
+    delta_x: &'a [T],
+    lower: &'a [T],
+    upper: &'a [T],
+    center: &'a [T],
+    sigma: T,
+    inv_sigma: T,
+    /// The Halpern weight of this step.
+    weight: T,
+    record: bool,
+}
+
+impl<T: Real> DualPass<'_, T> {
+    /// Updates the rows starting at `first`, one per element of the slices,
+    /// and returns their shares of `‖Δy‖²` and `Δyᵀ A Δx`.
+    fn run(&self, first: usize, y: &mut [T], candidate: &mut [T]) -> (f64, f64) {
+        let two = T::ONE + T::ONE;
+        let (mut dual_sq, mut cross) = (0.0, 0.0);
+        for (offset, y) in y.iter_mut().enumerate() {
+            let row = first + offset;
+            let old = *y;
+            let center = self.center[row];
+            let activity = self.matrix.row_dot(row, self.reflected);
+            // The dual proximal step, written for the full multiplier
+            // `center + y`. A row whose target lies within its bounds gets a
+            // full multiplier of exactly zero, so a row with no bound on one
+            // side can never get a multiplier of the matching sign. Otherwise
+            // the multiplier moves by the violation of the bound it hit;
+            // forming `activity − bound` directly keeps that violation
+            // accurate when `y/σ` dwarfs it.
+            let target = activity - (center + old) * self.inv_sigma;
+            let projected = target.max(self.lower[row]).min(self.upper[row]);
+            let proximal = if projected == target {
+                -center
+            } else {
+                old - self.sigma * (activity - projected)
+            };
+            *y = self.weight * (two * proximal - old);
+            if self.record {
+                let moved = (proximal - old).to_f64();
+                candidate[offset] = proximal;
+                dual_sq += moved * moved;
+                cross += moved * self.matrix.row_dot(row, self.delta_x).to_f64();
+            }
+        }
+        (dual_sq, cross)
+    }
+}
+
+/// Who runs the two passes of a step.
+enum Workers {
+    /// The calling thread.
+    One,
+    /// A pool that splits each pass into one contiguous block per thread.
+    /// The split is fixed, so a solve is reproducible for a given count.
+    #[cfg(feature = "threads")]
+    Pool {
+        pool: rayon::ThreadPool,
+        threads: usize,
+    },
+}
+
+/// The reference engine: safe Rust on the host.
 ///
 /// Each step is two fused passes. The first walks the columns, computing
 /// `Aᵀy` row by row on the transpose and updating `x` in the same loop; the
 /// second walks the rows the same way for `y`. Reductions accumulate in
-/// `f64` regardless of `T`.
+/// `f64` regardless of `T`. With the `threads` feature, each pass can be
+/// split across a thread pool.
 pub(crate) struct CpuEngine<T> {
     matrix: Csr<T>,
     transpose: Csr<T>,
@@ -97,6 +215,7 @@ pub(crate) struct CpuEngine<T> {
     /// The reflected primal point `2x̂ − x` that the dual step reads.
     reflected: Vec<T>,
     delta_x: Vec<T>,
+    workers: Workers,
     /// Steps taken since the last recentering.
     inner: u32,
 }
@@ -106,12 +225,31 @@ fn cast<T: Real>(values: &[f64]) -> Vec<T> {
 }
 
 impl<T: Real> CpuEngine<T> {
-    /// Loads the scaled matrix. The engine is unusable until the first
-    /// [`recenter`](Engine::recenter) supplies the problem vectors.
-    pub(crate) fn new(scaled_matrix: &Csr<f64>) -> Self {
+    /// Loads the scaled matrix, to iterate on `threads >= 1` threads. The
+    /// engine is unusable until the first [`recenter`](Engine::recenter)
+    /// supplies the problem vectors.
+    ///
+    /// # Errors
+    ///
+    /// Fails when more than one thread is asked for and this build has no
+    /// thread pool or the pool cannot start.
+    pub(crate) fn new(scaled_matrix: &Csr<f64>, threads: usize) -> Result<Self, SettingsError> {
+        let workers = match threads {
+            1 => Workers::One,
+            #[cfg(feature = "threads")]
+            threads => Workers::Pool {
+                pool: rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .map_err(|_| SettingsError::ThreadsUnavailable)?,
+                threads,
+            },
+            #[cfg(not(feature = "threads"))]
+            _ => return Err(SettingsError::ThreadsUnavailable),
+        };
         let (rows, cols) = (scaled_matrix.nrows(), scaled_matrix.ncols());
         let matrix: Csr<T> = scaled_matrix.cast();
-        Self {
+        Ok(Self {
             transpose: matrix.transpose(),
             matrix,
             objective: vec![T::ZERO; cols],
@@ -126,74 +264,92 @@ impl<T: Real> CpuEngine<T> {
             candidate_y: vec![T::ZERO; rows],
             reflected: vec![T::ZERO; cols],
             delta_x: vec![T::ZERO; cols],
+            workers,
             inner: 0,
-        }
+        })
     }
 
     /// One step. When `record` is set, the PDHG output is stored as the
     /// candidate and its movement is measured.
     fn step(&mut self, steps: Steps, record: bool) -> Movement {
-        let tau = T::from_f64(steps.primal);
-        let sigma = T::from_f64(steps.dual);
-        let inv_sigma = T::from_f64(1.0 / steps.dual);
         // Halpern weight k / (k + 1) for the k-th step; the anchor is the
         // origin, so its term vanishes.
         let k = f64::from(self.inner) + 1.0;
         let weight = T::from_f64(k / (k + 1.0));
-        let two = T::ONE + T::ONE;
-        let mut movement = Movement {
-            primal_sq: 0.0,
-            dual_sq: 0.0,
-            cross: 0.0,
+
+        let primal = PrimalPass {
+            transpose: &self.transpose,
+            y: &self.y,
+            objective: &self.objective,
+            lower: &self.var_lower,
+            upper: &self.var_upper,
+            tau: T::from_f64(steps.primal),
+            weight,
+            record,
+        };
+        let primal_sq = match &self.workers {
+            Workers::One => primal.run(
+                0,
+                &mut self.x,
+                &mut self.reflected,
+                &mut self.candidate_x,
+                &mut self.delta_x,
+            ),
+            #[cfg(feature = "threads")]
+            Workers::Pool { pool, threads } => {
+                let block = self.x.len().div_ceil(*threads).max(1);
+                let sums: Vec<f64> = pool.install(|| {
+                    self.x
+                        .par_chunks_mut(block)
+                        .zip(self.reflected.par_chunks_mut(block))
+                        .zip(self.candidate_x.par_chunks_mut(block))
+                        .zip(self.delta_x.par_chunks_mut(block))
+                        .enumerate()
+                        .map(|(index, (((x, reflected), candidate), delta))| {
+                            primal.run(index * block, x, reflected, candidate, delta)
+                        })
+                        .collect()
+                });
+                sums.iter().sum()
+            }
         };
 
-        for col in 0..self.x.len() {
-            let x = self.x[col];
-            let gradient = self.objective[col] - self.transpose.row_dot(col, &self.y);
-            let proximal = (x - tau * gradient)
-                .max(self.var_lower[col])
-                .min(self.var_upper[col]);
-            let reflected = two * proximal - x;
-            self.reflected[col] = reflected;
-            self.x[col] = weight * reflected;
-            if record {
-                let delta = proximal - x;
-                self.candidate_x[col] = proximal;
-                self.delta_x[col] = delta;
-                movement.primal_sq += delta.to_f64() * delta.to_f64();
+        let dual = DualPass {
+            matrix: &self.matrix,
+            reflected: &self.reflected,
+            delta_x: &self.delta_x,
+            lower: &self.row_lower,
+            upper: &self.row_upper,
+            center: &self.dual_center,
+            sigma: T::from_f64(steps.dual),
+            inv_sigma: T::from_f64(1.0 / steps.dual),
+            weight,
+            record,
+        };
+        let (dual_sq, cross) = match &self.workers {
+            Workers::One => dual.run(0, &mut self.y, &mut self.candidate_y),
+            #[cfg(feature = "threads")]
+            Workers::Pool { pool, threads } => {
+                let block = self.y.len().div_ceil(*threads).max(1);
+                let sums: Vec<(f64, f64)> = pool.install(|| {
+                    self.y
+                        .par_chunks_mut(block)
+                        .zip(self.candidate_y.par_chunks_mut(block))
+                        .enumerate()
+                        .map(|(index, (y, candidate))| dual.run(index * block, y, candidate))
+                        .collect()
+                });
+                sums.iter()
+                    .fold((0.0, 0.0), |sum, part| (sum.0 + part.0, sum.1 + part.1))
             }
-        }
-
-        for row in 0..self.y.len() {
-            let y = self.y[row];
-            let center = self.dual_center[row];
-            let activity = self.matrix.row_dot(row, &self.reflected);
-            // The dual proximal step, written for the full multiplier
-            // `center + y`. A row whose target lies within its bounds gets a
-            // full multiplier of exactly zero, so a row with no bound on one
-            // side can never get a multiplier of the matching sign. Otherwise
-            // the multiplier moves by the violation of the bound it hit;
-            // forming `activity − bound` directly keeps that violation
-            // accurate when `y/σ` dwarfs it.
-            let target = activity - (center + y) * inv_sigma;
-            let projected = target.max(self.row_lower[row]).min(self.row_upper[row]);
-            let proximal = if projected == target {
-                -center
-            } else {
-                y - sigma * (activity - projected)
-            };
-            let reflected = two * proximal - y;
-            self.y[row] = weight * reflected;
-            if record {
-                let delta = (proximal - y).to_f64();
-                self.candidate_y[row] = proximal;
-                movement.dual_sq += delta * delta;
-                movement.cross += delta * self.matrix.row_dot(row, &self.delta_x).to_f64();
-            }
-        }
+        };
 
         self.inner += 1;
-        movement
+        Movement {
+            primal_sq,
+            dual_sq,
+            cross,
+        }
     }
 }
 
@@ -225,5 +381,146 @@ impl<T: Real> Engine for CpuEngine<T> {
             *out = value.to_f64();
         }
         Ok(())
+    }
+}
+
+/// Fixed pseudo-random engine inputs, shared by the engine tests.
+#[cfg(all(test, any(feature = "threads", feature = "wgpu")))]
+pub(crate) mod testing {
+    use super::Centered;
+    use crate::sparse::Csr;
+
+    /// A small linear congruential generator, so the test data is fixed.
+    pub(crate) struct Random(pub(crate) u64);
+
+    impl Random {
+        pub(crate) fn unit(&mut self) -> f64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            #[allow(clippy::cast_precision_loss)]
+            let unit = (self.0 >> 11) as f64 / (1_u64 << 53) as f64;
+            unit
+        }
+
+        pub(crate) fn symmetric(&mut self) -> f64 {
+            2.0 * self.unit() - 1.0
+        }
+
+        pub(crate) fn below(&mut self, bound: usize) -> usize {
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                clippy::cast_precision_loss
+            )]
+            let index = (self.unit() * bound as f64) as usize;
+            index.min(bound - 1)
+        }
+
+        /// Bounds around `center`: two-sided, one-sided, free or fixed.
+        pub(crate) fn bounds(&mut self, center: f64) -> (f64, f64) {
+            let (below, above) = (center - self.unit(), center + self.unit());
+            match self.below(5) {
+                0 => (f64::NEG_INFINITY, above),
+                1 => (below, f64::INFINITY),
+                2 => (f64::NEG_INFINITY, f64::INFINITY),
+                3 => (center, center),
+                _ => (below, above),
+            }
+        }
+    }
+
+    /// Problem vectors relative to some center, owned.
+    pub(crate) struct Vectors {
+        objective: Vec<f64>,
+        rows: (Vec<f64>, Vec<f64>),
+        vars: (Vec<f64>, Vec<f64>),
+        dual_center: Vec<f64>,
+    }
+
+    impl Vectors {
+        pub(crate) fn random(random: &mut Random, rows: usize, cols: usize) -> Self {
+            Self {
+                objective: (0..cols).map(|_| random.symmetric()).collect(),
+                rows: (0..rows)
+                    .map(|_| {
+                        let center = 0.3 * random.symmetric();
+                        random.bounds(center)
+                    })
+                    .unzip(),
+                vars: (0..cols).map(|_| random.bounds(0.0)).unzip(),
+                dual_center: (0..rows)
+                    .map(|row| {
+                        if row % 3 == 0 {
+                            0.0
+                        } else {
+                            random.symmetric()
+                        }
+                    })
+                    .collect(),
+            }
+        }
+
+        pub(crate) fn centered(&self) -> Centered<'_> {
+            Centered {
+                objective: &self.objective,
+                row_lower: &self.rows.0,
+                row_upper: &self.rows.1,
+                var_lower: &self.vars.0,
+                var_upper: &self.vars.1,
+                dual_center: &self.dual_center,
+            }
+        }
+    }
+
+    impl Random {
+        /// A matrix with four entries per row at random columns.
+        pub(crate) fn matrix(&mut self, rows: usize, cols: usize) -> Csr<f64> {
+            let entries: Vec<_> = (0..rows)
+                .flat_map(|row| (0..4).map(move |_| row))
+                .map(|row| (row, self.below(cols), self.symmetric()))
+                .collect();
+            Csr::from_triplets(rows, cols, entries).expect("valid entries")
+        }
+    }
+}
+
+#[cfg(all(test, feature = "threads"))]
+mod tests {
+    use super::testing::{Random, Vectors};
+    use super::*;
+
+    /// Splitting a pass changes the order of its sums and nothing else, so
+    /// the candidate must be identical and the movement equal to rounding.
+    #[test]
+    fn threads_take_the_same_steps_as_one_thread() {
+        let (rows, cols) = (53, 71);
+        let mut random = Random(0x0123_4567_89AB_CDEF);
+        let matrix = random.matrix(rows, cols);
+        let steps = Steps {
+            primal: 0.11,
+            dual: 0.07,
+        };
+        for threads in [2, 3, 8, 200] {
+            let mut one = CpuEngine::<f64>::new(&matrix, 1).expect("one thread");
+            let mut many = CpuEngine::<f64>::new(&matrix, threads).expect("a thread pool");
+            let vectors = Vectors::random(&mut random, rows, cols);
+            one.recenter(&vectors.centered());
+            many.recenter(&vectors.centered());
+            for iterations in [1, 1, 6] {
+                let expected = one.advance(steps, iterations).expect("the host answers");
+                let found = many.advance(steps, iterations).expect("the host answers");
+                for (found, expected) in [
+                    (found.primal_sq, expected.primal_sq),
+                    (found.dual_sq, expected.dual_sq),
+                    (found.cross, expected.cross),
+                ] {
+                    assert!((found - expected).abs() <= 1e-12 * (1.0 + expected.abs()));
+                }
+                assert_eq!(many.candidate_x, one.candidate_x, "{threads} threads");
+                assert_eq!(many.candidate_y, one.candidate_y, "{threads} threads");
+            }
+        }
     }
 }
