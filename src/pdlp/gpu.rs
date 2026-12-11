@@ -7,9 +7,10 @@
 //!   buffers per shader, and CubeCL spends one on scalars and lengths. The
 //!   per-variable and per-row problem vectors are therefore interleaved into
 //!   one buffer each, and the step that records a candidate is split in two.
-//! - **No reduction in the hot path.** A plain step is two kernels and reads
+//! - **One synchronization per batch.** A plain step is two kernels and reads
 //!   nothing back. Only the last step of a batch measures its movement, with
-//!   a tree of chunked sums that ends in three numbers.
+//!   a tree of chunked sums, and its sums and candidate come back in a single
+//!   read. Waiting for the device costs far more than the bytes.
 //! - **The working type is the device's.** Reductions accumulate in the
 //!   working precision, not in `f64`, because most GPUs have none. The
 //!   controller only uses them to decide restarts.
@@ -419,13 +420,19 @@ impl SumTree {
         }
     }
 
-    /// The sums, read back from the device. Zero when there is nothing to sum.
-    fn read<T: GpuReal>(&self, client: &Client) -> Result<Vec<f64>, DeviceFailure> {
+    /// The buffer that holds the sums once the device has run the tree.
+    fn sums(&self) -> &Buffer {
+        &self.levels[self.levels.len() - 1]
+    }
+
+    /// The sum of sequence `component`, given the contents of
+    /// [`sums`](Self::sums). Zero when there was nothing to sum.
+    fn sum(&self, read: &[f64], component: usize) -> f64 {
         if self.items == 0 {
-            return Ok(vec![0.0; self.stride]);
+            0.0
+        } else {
+            read[component]
         }
-        let [sums] = read::<T, 1>(client, [&self.levels[self.levels.len() - 1]])?;
-        Ok(sums)
     }
 }
 
@@ -450,6 +457,9 @@ pub(crate) struct GpuEngine<T> {
     row_movement: Buffer,
     primal_sum: SumTree,
     dual_sums: SumTree,
+    /// The candidate as last read back. Every recorded step reads it with
+    /// its sums, since one read costs the same synchronization as two.
+    host_candidate: (Vec<f64>, Vec<f64>),
     /// Steps taken since the last recentering.
     inner: u32,
     precision: PhantomData<T>,
@@ -476,6 +486,7 @@ impl<T: GpuReal> GpuEngine<T> {
             row_movement: Buffer::reserve::<T>(&client, 2 * rows),
             primal_sum: SumTree::new::<T>(&client, cols, 1),
             dual_sums: SumTree::new::<T>(&client, rows, 2),
+            host_candidate: (vec![0.0; cols], vec![0.0; rows]),
             rows,
             cols,
             inner: 0,
@@ -595,12 +606,21 @@ impl<T: GpuReal> GpuEngine<T> {
         self.primal_sum.launch::<T>(client, &self.delta_x, true);
         self.dual_sums
             .launch::<T>(client, &self.row_movement, false);
-        let primal = self.primal_sum.read::<T>(client)?;
-        let dual = self.dual_sums.read::<T>(client)?;
+        let [primal, dual, x, y] = read::<T, 4>(
+            client,
+            [
+                self.primal_sum.sums(),
+                self.dual_sums.sums(),
+                &self.candidate_x,
+                &self.candidate_y,
+            ],
+        )?;
+        self.host_candidate.0.copy_from_slice(&x[..self.cols]);
+        self.host_candidate.1.copy_from_slice(&y[..self.rows]);
         Ok(Movement {
-            primal_sq: primal[0],
-            dual_sq: dual[0],
-            cross: dual[1],
+            primal_sq: self.primal_sum.sum(&primal, 0),
+            dual_sq: self.dual_sums.sum(&dual, 0),
+            cross: self.dual_sums.sum(&dual, 1),
         })
     }
 }
@@ -638,10 +658,8 @@ impl<T: GpuReal> Engine for GpuEngine<T> {
     }
 
     fn read_candidate(&self, x: &mut [f64], y: &mut [f64]) -> Result<(), DeviceFailure> {
-        let [candidate_x, candidate_y] =
-            read::<T, 2>(&self.client, [&self.candidate_x, &self.candidate_y])?;
-        x.copy_from_slice(&candidate_x[..self.cols]);
-        y.copy_from_slice(&candidate_y[..self.rows]);
+        x.copy_from_slice(&self.host_candidate.0);
+        y.copy_from_slice(&self.host_candidate.1);
         Ok(())
     }
 }
