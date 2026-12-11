@@ -133,7 +133,6 @@ fn var_bounds(layout: Layout, initial: [f64; 6]) -> Bounds {
     upper[..6].copy_from_slice(&initial);
     for k in 1..=n {
         let state = layout.state(k);
-        lower[state + 2] = 0.0; // stay above the ground
         lower[state + 3..state + 6].fill(-MAX_SPEED);
         upper[state + 3..state + 6].fill(MAX_SPEED);
     }
@@ -181,7 +180,6 @@ fn plant(state: [f64; 6], input: &[f64], noise: &mut u64) -> [f64; 6] {
         let unit = (*noise >> 11) as f64 / (1_u64 << 53) as f64;
         *value += 0.01 * (2.0 * unit - 1.0);
     }
-    next[2] = next[2].max(0.0);
     next
 }
 
