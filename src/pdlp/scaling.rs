@@ -18,6 +18,8 @@ use crate::problem::Bounds;
 use crate::sparse::Csr;
 
 const RUIZ_ITERATIONS: usize = 10;
+/// Passes of geometric-mean scaling before the Ruiz passes.
+const GEOMETRIC_ITERATIONS: usize = 12;
 
 /// The scale factors that map between original and scaled coordinates.
 pub(crate) struct Scaling {
@@ -35,6 +37,13 @@ impl Scaling {
         let mut scaled = matrix.clone();
         let mut row = vec![1.0; matrix.nrows()];
         let mut col = vec![1.0; matrix.ncols()];
+        let (unit_rows, unit_cols) = (vec![1.0; matrix.nrows()], vec![1.0; matrix.ncols()]);
+        for _ in 0..GEOMETRIC_ITERATIONS {
+            let (row_range, _) = abs_range(&scaled);
+            apply(&mut scaled, &mut row, &mut col, &row_range, &unit_cols);
+            let (_, col_range) = abs_range(&scaled);
+            apply(&mut scaled, &mut row, &mut col, &unit_rows, &col_range);
+        }
         for _ in 0..RUIZ_ITERATIONS {
             let (row_max, col_max) = abs_reduce(&scaled, f64::max);
             apply(&mut scaled, &mut row, &mut col, &row_max, &col_max);
@@ -111,6 +120,31 @@ fn abs_reduce(matrix: &Csr<f64>, combine: impl Fn(f64, f64) -> f64) -> (Vec<f64>
         }
     }
     (rows, cols)
+}
+
+/// The product of the smallest and largest nonzero magnitudes of every row and
+/// column, or zero where there is none.
+fn abs_range(matrix: &Csr<f64>) -> (Vec<f64>, Vec<f64>) {
+    let widen = |range: &mut (f64, f64), magnitude: f64| {
+        range.0 = range.0.min(magnitude);
+        range.1 = range.1.max(magnitude);
+    };
+    let mut rows = vec![(f64::INFINITY, 0.0); matrix.nrows()];
+    let mut cols = vec![(f64::INFINITY, 0.0); matrix.ncols()];
+    for (row, row_range) in rows.iter_mut().enumerate() {
+        let (indices, values) = matrix.row(row);
+        for (&col, value) in indices.iter().zip(values) {
+            if *value != 0.0 {
+                widen(row_range, value.abs());
+                widen(&mut cols[col as usize], value.abs());
+            }
+        }
+    }
+    let product = |(low, high): (f64, f64)| if high > 0.0 { low * high } else { 0.0 };
+    (
+        rows.into_iter().map(product).collect(),
+        cols.into_iter().map(product).collect(),
+    )
 }
 
 /// Divides rows and columns by the square root of their magnitudes and
