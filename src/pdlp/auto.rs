@@ -2,6 +2,7 @@
 
 mod assignment;
 mod groups;
+mod packing;
 #[cfg(feature = "direct")]
 mod reduce;
 use super::{
@@ -111,6 +112,7 @@ impl Solver {
         validate_lp(problem, &settings)?;
         if settings.iteration_limit < 128
             || !(assignment::candidate(problem)
+                || packing::candidate(problem)
                 || try_interior(problem)
                 || can_reduce(problem)
                 || groups::candidate(problem))
@@ -171,9 +173,17 @@ impl Solver {
         {
             return Some(point);
         }
+        if *iterations > 0 {
+            return None;
+        }
+        if let Some(point) =
+            packing::solve(&self.problem, iterations, opts.iteration_limit, expired)
+        {
+            return Some(point);
+        }
         #[cfg(feature = "direct")]
         {
-            if expired() || *iterations > 0 {
+            if expired() {
                 return None;
             }
             if can_reduce(&self.problem)

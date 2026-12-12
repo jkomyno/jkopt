@@ -607,3 +607,48 @@ fn odd_cycles_require_fractional_assignments() {
     assert_eq!(sol.x, [0.5; 6]);
     assert!(solver.basis().is_some());
 }
+
+#[test]
+fn packing_redistributes_tied_activities_and_handles_new_capacities() {
+    // Both first-row activities are tight at prices (1, 2). Sharing
+    // equally would consume 5 units of the second resource, which has 2.
+    let lp = Problem::maximize(
+        vec![3., 1., 8.],
+        Csr::from_triplets(2, 3, [(0, 0, 1.), (0, 1, 1.), (1, 0, 1.), (1, 2, 4.)]).unwrap(),
+        Bounds::at_most(vec![10., 2.]).unwrap(),
+        Bounds::nonnegative(3),
+    )
+    .unwrap();
+    let mut solver = Solver::new_auto(&lp, settings()).unwrap();
+    let result = solver.solve();
+    assert_eq!(result.status, Status::Optimal);
+    assert!(solver.basis().is_none());
+    assert!(result.x[0].abs() < 1e-12);
+    assert!((result.y[0] - 1.).abs() < 1e-12 && (result.y[1] - 2.).abs() < 1e-12);
+    assert!((result.objective - 14.).abs() < 1e-12);
+    solver
+        .set_row_bounds(Bounds::at_most(vec![10., 10.]).unwrap())
+        .unwrap();
+    let next = solver.solve();
+    assert_eq!(next.status, Status::Optimal);
+    assert!((next.objective - 30.).abs() < 1e-12);
+    assert!(solver.basis().is_none());
+}
+
+#[test]
+fn packing_falls_back_when_the_optimal_face_leaves_capacity_unused() {
+    // Activity 0 needs more of resource 1 than is available at full
+    // utilization of resource 0. Prices for fully occupied rows fail.
+    let lp = Problem::minimize(
+        vec![-4., -1.],
+        Csr::from_triplets(2, 2, [(0, 0, 1.), (1, 0, 1.), (1, 1, 2.)]).unwrap(),
+        Bounds::at_most(vec![8., 1.]).unwrap(),
+        Bounds::nonnegative(2),
+    )
+    .unwrap();
+    let mut solver = Solver::new_auto(&lp, settings()).unwrap();
+    let result = solver.solve();
+    assert_eq!(result.status, Status::Optimal);
+    assert_eq!(result.x, [1., 0.]);
+    assert!(solver.basis().is_some());
+}
