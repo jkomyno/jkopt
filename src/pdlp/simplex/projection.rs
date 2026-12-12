@@ -3,6 +3,8 @@
 
 use super::{Basic, Certificate, Problem, Simplex, certificate};
 
+const SWEEPS: usize = 256;
+
 impl Simplex {
     // Cyclic projections onto the row intervals with nonbasic variables
     // fixed. In the diagonal metric D_jj = ||A_j||², the projection
@@ -30,7 +32,15 @@ impl Simplex {
                 0.0
             };
         }
-        for _ in 0..256 {
+        // Extrapolate consecutive sweep outputs, never extrapolated inputs.
+        // On a poorly identified face momentum can oscillate. Replay plain
+        // projections from the original point if the first pass fails.
+        let initial = trial.to_vec();
+        let mut previous = trial.to_vec();
+        for k in 0..2 * SWEEPS {
+            if k == SWEEPS {
+                trial.copy_from_slice(&initial);
+            }
             for i in 0..problem.num_rows() {
                 let ax = matrix.row_dot(i, trial);
                 let diff = ax.clamp(rows.lower()[i], rows.upper()[i]) - ax;
@@ -50,6 +60,20 @@ impl Simplex {
                         trial[j] =
                             (trial[j] + step * inv[j] * a).clamp(vars.lower()[j], vars.upper()[j]);
                     }
+                }
+            }
+            if k < SWEEPS {
+                let beta = k as f64 / (k + 3) as f64;
+                for (j, value) in trial.iter_mut().enumerate() {
+                    if inv[j] == 0.0 {
+                        continue;
+                    }
+                    let projected = *value;
+                    if k > 0 {
+                        *value = (projected + beta * (projected - previous[j]))
+                            .clamp(vars.lower()[j], vars.upper()[j]);
+                    }
+                    previous[j] = projected;
                 }
             }
             if done(trial) {
@@ -143,6 +167,36 @@ impl Simplex {
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    #[test]
+    fn accelerates_nearly_parallel_rows_and_can_replay_plain_sweeps() {
+        let lp = Problem::minimize(
+            vec![0.; 2],
+            Csr::from_triplets(2, 2, [(0, 0, 1.), (0, 1, 1.), (1, 0, 1.), (1, 1, 1.4)]).unwrap(),
+            Bounds::equal_to(vec![0.; 2]).unwrap(),
+            Bounds::free(2),
+        )
+        .unwrap();
+        let mut simplex = Simplex::new(&lp).unwrap();
+        simplex.status[..2].fill(Basic);
+        let mut point = [1., 0.];
+        let mut first = [0.; 2];
+        let mut sweeps = 0;
+        let mut reached = false;
+        simplex.project_basic(&lp, &mut point, |x| {
+            sweeps += 1;
+            if sweeps == 1 {
+                first.copy_from_slice(x);
+            }
+            if sweeps <= SWEEPS {
+                reached |= (0..2).all(|i| lp.constraints().row_dot(i, x).abs() < 1e-5);
+            }
+            // Simulate a gap check that rejects the extrapolated points.
+            sweeps == SWEEPS + 1
+        });
+        assert!(reached);
+        assert_eq!(point, first);
+    }
 
     #[test]
     fn row_projections_keep_the_nonbasic_endpoint_fixed() {

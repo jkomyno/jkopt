@@ -112,7 +112,11 @@ If primal feasibility still misses tolerance, it tries [cyclic projections](../s
 A feasible point is a common fixed point of the row and box projections.
 With nonbasic variables fixed, a row correction moves along `D⁻¹a` for
 row normal `a`, where `D` holds squared column norms on the basic variables.
-Only improvements to the worst original-unit KKT residual are retained.
+After sweep `k` (starting at zero), the solver adds `k/(k+3)` times the
+difference between consecutive sweep outputs and clamps basic variables
+to their bounds. If 256 such sweeps fail, it retries up to 256 plain sweeps
+from the original point. Both attempts share the solve deadline. Only
+improvements to the worst original-unit KKT residual are retained.
 
 For an infeasibility witness, infinite endpoints impose sign constraints
 on row prices and on `-Aᵀy`. A second projection loop can repair a small
