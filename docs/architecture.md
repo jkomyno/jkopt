@@ -85,9 +85,27 @@ Fill during elimination can still make the factors dense.
 Each solve reconstructs basic values and reduced costs from the retained
 basis and current data. If a bound edit leaves prices valid, dual simplex
 repairs violated bounds using steepest-edge pricing. A feasible point
-after a cost edit takes the primal path with Devex weights. If both sides
-violate feasibility, the solver uses a temporary zero objective to find
-a feasible basis while tracking the real costs for the optimization phase.
+after a cost edit takes the primal path with Devex weights.
+
+For a dual step, each candidate reaches zero reduced cost at a price
+breakpoint. If moving a boxed variable across its entire interval cannot
+repair the violated row, the solver flips it to the opposite bound and
+continues to the next breakpoint. It combines the flips into one right-hand
+side and solves once before exchanging columns. Each flip and the final
+pivot count against the iteration limit. Repeating a saved basis and its
+nonbasic bound choices triggers least-index pivoting with batching disabled.
+
+On a cold start, a finite minimizer of the objective over the variable
+bounds can supply dual-feasible prices immediately. If both sides are
+infeasible and the objective improves toward an infinite endpoint, the
+solver first minimizes the same objective over recession directions in
+the scaled unit box. A finite lower bound requires a nonnegative direction
+and a finite upper bound requires a nonpositive one. Zero is feasible.
+An optimum of zero gives prices compatible with the original bounds.
+The solver restores those bounds and recomputes values from the basis
+before testing optimality or issuing any certificate. Both phases share
+the time and iteration budgets. If both sides still violate feasibility,
+the solver uses a temporary zero objective while tracking the real costs.
 
 The solver refines the final basis solution against the original matrix.
 If primal feasibility still misses tolerance, it tries [cyclic projections](../src/pdlp/simplex/projection.rs).

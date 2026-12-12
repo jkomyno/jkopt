@@ -119,6 +119,83 @@ fn handles_bound_flips_and_updates_that_remove_or_add_endpoints() {
 }
 
 #[test]
+fn dual_ratio_test_crosses_boxed_variables_and_respects_the_budget() {
+    // The first two breakpoints can each cover one unit of the deficit.
+    // The third column covers the last half unit and enters the basis.
+    let lp = Problem::minimize(
+        vec![1., 2., 3., 4.],
+        Csr::from_triplets(1, 4, (0..4).map(|j| (0, j, 1.))).unwrap(),
+        Bounds::at_least(vec![2.5]).unwrap(),
+        Bounds::new(vec![0.; 4], vec![1., 1., 2., 3.]).unwrap(),
+    )
+    .unwrap();
+    for iteration_limit in [1, 2, 3] {
+        let mut solver = Solver::new_simplex(
+            &lp,
+            Settings {
+                iteration_limit,
+                ..settings()
+            },
+        )
+        .unwrap();
+        let mut result = solver.solve();
+        assert_eq!(result.iterations, iteration_limit);
+        if iteration_limit < 3 {
+            assert_eq!(result.status, Status::IterationLimit);
+            assert_eq!(
+                solver.basis().unwrap().0[iteration_limit as usize - 1],
+                BasisStatus::Basic
+            );
+            for _ in iteration_limit..3 {
+                result = solver.solve();
+            }
+        }
+        assert_eq!(result.status, Status::Optimal);
+        assert_eq!(result.x, [1., 1., 0.5, 0.]);
+        assert_eq!(result.y, [3.]);
+        assert_eq!(solver.solve().iterations, 0);
+    }
+}
+
+#[test]
+fn dual_initialization_restores_original_bounds_before_returning() {
+    // The objective points to infinity on the box. The equality bounds y.
+    // Pricing must pick y over x to finish within one pivot.
+    let lp = Problem::maximize(
+        vec![0., 1.],
+        Csr::from_triplets(1, 2, [(0, 0, 1.), (0, 1, 1.)]).unwrap(),
+        Bounds::equal_to(vec![4.]).unwrap(),
+        Bounds::nonnegative(2),
+    )
+    .unwrap();
+    let mut solver = Solver::new_simplex(
+        &lp,
+        Settings {
+            iteration_limit: 1,
+            ..settings()
+        },
+    )
+    .unwrap();
+    let first = solver.solve();
+    assert_eq!((first.status, first.iterations), (Status::Optimal, 1));
+    assert_eq!(first.x, [0., 4.]);
+    assert_eq!(first.y, [1.]);
+    solver
+        .set_row_bounds(Bounds::equal_to(vec![7.]).unwrap())
+        .unwrap();
+    let next = solver.solve();
+    assert_eq!((next.status, next.iterations), (Status::Optimal, 0));
+    assert_eq!(next.x, [0., 7.]);
+
+    let mut open = Solver::new_simplex(&lp, settings()).unwrap();
+    open.set_row_bounds(Bounds::at_least(vec![2.]).unwrap())
+        .unwrap();
+    let result = open.solve();
+    assert_eq!(result.status, Status::Unbounded);
+    assert!(result.certificate.unwrap().verify(open.problem()));
+}
+
+#[test]
 fn a_pivot_budget_can_be_resumed_and_a_zero_time_budget_stops() {
     let mut solver = Solver::new_simplex(
         &packing(),

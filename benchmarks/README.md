@@ -108,7 +108,7 @@ thread in `f64`. The Netlib cases were used during development.
 
 ```sh
 uv run scripts/compare_netlib.py --tier 1 --time-limit 2 --rounds 5 --tolerance 1e-8 --solvers simplex jkopt highs highs-default > .cache/runs/simplex-netlib.tsv
-uv run scripts/compare_netlib.py --tier 2 --time-limit 15 --rounds 1 --tolerance 1e-8 --solvers simplex highs-default > .cache/runs/simplex-all.tsv
+uv run scripts/compare_netlib.py --tier 2 --time-limit 15 --rounds 1 --tolerance 1e-8 --solvers simplex highs-default highs > .cache/runs/simplex-all.tsv
 mise exec -- cargo bench --locked --bench netlib -- --method simplex --suite infeasible --time-limit 2 --tolerance 1e-8
 mise exec -- cargo bench --locked --bench mpc -- --method simplex --horizons 10,20 --steps 100 --tolerance 1e-8
 ```
@@ -123,29 +123,45 @@ all four configurations.
 
 | Method | Verified | Median SGM10 on common 40 |
 | --- | --- | --- |
-| jkopt revised simplex | 42/42 | 6.09 ms |
-| jkopt PDHG with `direct` | 42/42 | 13.80 ms |
-| HiGHS 1.16.1 defaults | 40/42 | 4.24 ms |
-| HiGHS 1.16.1 at `1e-8` | 40/42 | 4.30 ms |
+| jkopt revised simplex | 42/42 | 3.13 ms |
+| jkopt PDHG with `direct` | 42/42 | 13.76 ms |
+| HiGHS 1.16.1 defaults | 40/42 | 4.23 ms |
+| HiGHS 1.16.1 at `1e-8` | 40/42 | 4.27 ms |
 
-Across all 42 LPs, the median SGM10 fell from 19.96 ms in a separate
-five-round dense simplex baseline to 8.89 ms. Revised simplex was faster
-on 31 of 42 LPs. The largest improvement was `scsd8` (278.42 to 48.71 ms)
-and the largest slowdown was `grow15` (31.42 to 38.09 ms).
+On the common 40, revised simplex won 29 individual median times against
+default HiGHS. Across all 42 LPs the median SGM10 was 4.68 ms, down from
+8.89 ms for the previous revised simplex implementation and 19.96 ms for
+the dense simplex baseline in separate five-round runs.
 
-On the common 40, the dense baseline measured 17.59 ms. Revised simplex
-won 21 of 40 individual median times against default HiGHS. HiGHS had
-the lower aggregate time.
+**Full Netlib suite.** One round used a 15 s limit per LP and the same
+independent `1e-8` check. Every verified solution also passed the reference
+objective check. Both HiGHS configurations exceeded the primal tolerance
+on `grow15`, `grow22` and `greenbea`. The largest jkopt primal residual
+was `9.9983e-9` on `greenbea`, just inside the limit.
 
-**Full Netlib suite.** In one round with a 15 s limit and the same
-`1e-8` check, revised simplex verified 90/91 LPs. It timed out on
-`dfl001`. Default HiGHS verified 88/91. Its primal residual exceeded the
-threshold on `grow15`, `grow22` and `greenbea`. On the 87 common passes,
-SGM10 was 248.17 ms for revised simplex and 77.21 ms for HiGHS.
-On `greenbea`, cyclic projections after basis refinement reduced the
-primal residual from about `1.53e-8` to `9.99e-9`. A separate 120 s run
-of `dfl001` still timed out after 38,466 iterations. Its primal residual
-was `3.86e-14`, but the dual residual was `0.444`.
+| Method | Verified | SGM10 on common 88 | SGM10 with 15 s per failure |
+| --- | --- | --- | --- |
+| jkopt revised simplex | 91/91 | 225.46 ms | 222.51 ms |
+| HiGHS 1.16.1 defaults | 88/91 | 114.29 ms | 420.58 ms |
+| HiGHS 1.16.1 at `1e-8` | 88/91 | 112.76 ms | 419.05 ms |
+
+HiGHS was faster overall on the 88 shared passes. jkopt won 41 of those
+against default HiGHS. The difference on `dfl001` alone accounted for
+6.72 s of the 13.46 s total time gap. The penalty for failed checks
+explains why jkopt ranked first across all 91.
+
+The previous revised simplex implementation (`429aa18`) verified 90/91
+under the same settings in a separate run. On those 90 LPs, SGM10 fell
+from 257.68 ms to 139.93 ms. The old solver also timed out on `dfl001`
+in a separate 120 s run.
+
+| LP | Previous simplex | Current simplex | Default HiGHS |
+| --- | --- | --- | --- |
+| `dfl001` | >15 s | 11.21 s | 4.50 s |
+| `pilot87` | 7.38 s | 4.45 s | 2.45 s |
+| `pilot` | 2.82 s | 1.25 s | 0.75 s |
+| `d2q06c` | 2.97 s | 1.11 s | 0.60 s |
+| `fit2d` | 1.11 s | 0.056 s | 0.093 s |
 
 **Infeasible LPs.** Revised simplex returned verified certificates on
 all 29 cases within two seconds each. The old dense tableau limit had
@@ -159,12 +175,12 @@ state and noise seed.
 
 | Variables | Mode | Median iterations | Median solve | p95 solve |
 | --- | --- | --- | --- | --- |
-| 186 | Cold | 175 | 0.759 ms | 0.896 ms |
-| 186 | Warm | 9 | 0.080 ms | 0.336 ms |
-| 186 | Shifted | 11 | 0.098 ms | 0.364 ms |
-| 366 | Cold | 280 | 2.280 ms | 3.273 ms |
-| 366 | Warm | 18 | 0.267 ms | 0.663 ms |
-| 366 | Shifted | 22 | 0.327 ms | 0.751 ms |
+| 186 | Cold | 175 | 0.661 ms | 0.776 ms |
+| 186 | Warm | 9 | 0.063 ms | 0.292 ms |
+| 186 | Shifted | 11 | 0.090 ms | 0.295 ms |
+| 366 | Cold | 279 | 1.716 ms | 2.469 ms |
+| 366 | Warm | 19 | 0.226 ms | 0.476 ms |
+| 366 | Shifted | 22 | 0.256 ms | 0.744 ms |
 
 ### Local comparison results
 
