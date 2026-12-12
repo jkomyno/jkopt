@@ -9,6 +9,11 @@ from ._cpu import _Solve, native_layer
 from ._device import DeviceSolve, _Operator
 from ._inequality import InequalitySolve
 
+if hasattr(torch.library, "custom_op"):
+    from ._compiled import solve as _compiled_solve
+else:
+    _compiled_solve = None
+
 
 def _check(name, tensor, ndim, dtypes):
     if tensor.device.type not in ("cpu", "cuda") or tensor.layout != torch.strided:
@@ -234,6 +239,9 @@ class QuadraticLayer(nn.Module):
         factorize = self.method == "cholesky" or (
             self.method == "auto" and costs.is_cuda and fits
         )
+        if _compiled_solve is not None and torch.compiler.is_compiling():
+            x, _ = _compiled_solve(*shared, costs, targets, self.tolerance, factorize)
+            return x.to(costs.dtype)
         if costs.is_cuda or factorize:
             op = self._prepare(shared, True) if factorize else None
             return DeviceSolve.apply(op, *shared, costs, targets, self.tolerance)

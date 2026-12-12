@@ -6,7 +6,7 @@ import subprocess
 import torch
 from torch.autograd.function import once_differentiable
 
-from ._device import _Operator
+from ._device import _Operator, gradients
 
 
 def _restricted(normal, rhs, active):
@@ -264,5 +264,7 @@ class InequalitySolve(torch.autograd.Function):
             op, upper, upstream.double(), torch.zeros_like(y), ctx.tolerance, active
         )
         needed = ctx.needs_input_grad[2:5] + ctx.needs_input_grad[6:8]
-        da, dd, dr, dc, db = op.gradients(x, y, w, v, needed, upstream.dtype, upper)
+        da, dd, dr, dc, db = gradients(
+            op.rows, op.cols, x, y, w, v, needed, upstream.dtype, upper
+        )
         return None, None, da, dd, dr, None, dc, db, None

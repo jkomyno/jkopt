@@ -173,33 +173,35 @@ class _Operator(NamedTuple):
                 rho = new
             steps = min(steps * 2, 64, b.shape[0])
 
-    def value_gradient(self, x, y, w, v):
-        result = torch.empty_like(self.values)
-        for t in _tiles(result.numel(), x.shape[0]):
-            i, j = self.rows[t], self.cols[t]
-            result[t] = -(y[:, i] * w[:, j] + v[:, i] * x[:, j]).sum(0)
-        return result
 
-    def gradients(self, x, y, w, v, needed, dtype, upper=None):
-        # Only the equations for the active rows contribute. Inactive
-        # multipliers and their adjoints are zero by construction.
-        da, dd, dr, dc, db = needed
-        compliance = -(v * y).sum(0) if dr else None
-        if dr and upper is not None:
-            compliance = compliance.masked_fill(upper, 0)
-        grads = (
-            self.value_gradient(x, y, w, v) if da else None,
-            (w * x).sum(0) if dd else None,
-            compliance,
-            w if dc else None,
-            v if db else None,
-        )
-        outputs = tuple(g.to(dtype) if g is not None else None for g in grads)
-        if not torch.stack(
-            [torch.isfinite(g).all() for g in outputs if g is not None]
-        ).all():
-            raise RuntimeError("nonfinite quadratic layer gradient")
-        return outputs
+def _value_gradient(rows, cols, x, y, w, v):
+    result = x.new_empty(cols.shape)
+    for t in _tiles(result.numel(), x.shape[0]):
+        i, j = rows[t], cols[t]
+        result[t] = -(y[:, i] * w[:, j] + v[:, i] * x[:, j]).sum(0)
+    return result
+
+
+def gradients(rows, cols, x, y, w, v, needed, dtype, upper=None):
+    # Only the equations for the active rows contribute. Inactive
+    # multipliers and their adjoints are zero by construction.
+    da, dd, dr, dc, db = needed
+    compliance = -(v * y).sum(0) if dr else None
+    if dr and upper is not None:
+        compliance = compliance.masked_fill(upper, 0)
+    grads = (
+        _value_gradient(rows, cols, x, y, w, v) if da else None,
+        (w * x).sum(0) if dd else None,
+        compliance,
+        w if dc else None,
+        v if db else None,
+    )
+    outputs = tuple(g.to(dtype) if g is not None else None for g in grads)
+    if not torch.stack(
+        [torch.isfinite(g).all() for g in outputs if g is not None]
+    ).all():
+        raise RuntimeError("nonfinite quadratic layer gradient")
+    return outputs
 
 
 class DeviceSolve(torch.autograd.Function):
@@ -225,5 +227,7 @@ class DeviceSolve(torch.autograd.Function):
         x, y, *saved = ctx.saved_tensors[7:]
         op = _Operator(*saved)
         w, v = op.solve(upstream, torch.zeros_like(y), ctx.tolerance)
-        grads = op.gradients(x, y, w, v, ctx.needs_input_grad[3:8], upstream.dtype)
+        grads = gradients(
+            op.rows, op.cols, x, y, w, v, ctx.needs_input_grad[3:8], upstream.dtype
+        )
         return None, None, None, *grads, None
