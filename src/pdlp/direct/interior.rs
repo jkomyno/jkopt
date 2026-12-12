@@ -120,7 +120,7 @@ impl Inequalities {
         result
     }
 
-    pub(in crate::pdlp) fn warm_start(&self, x: Vec<f64>, prices: &[f64]) -> Iterate {
+    pub(in crate::pdlp) fn warm_start(&self, x: Vec<f64>, prices: &[f64], floor: f64) -> Iterate {
         // Start each inequality strictly inside the positive orthant.
         let slack = self
             .bounds
@@ -130,7 +130,7 @@ impl Inequalities {
                 if self.fixed[i] {
                     0.0
                 } else {
-                    (self.matrix.row_dot(i, &x) - b).max(1e-2)
+                    (self.matrix.row_dot(i, &x) - b).max(floor)
                 }
             })
             .collect();
@@ -142,7 +142,7 @@ impl Inequalities {
                 if eq {
                     prices[i]
                 } else {
-                    (side * prices[i]).max(1e-2)
+                    (side * prices[i]).max(floor)
                 }
             })
             .collect();
@@ -174,6 +174,20 @@ impl<'a> NewtonSystem<'a> {
         primal_shift: f64,
         dual_shift: f64,
     ) -> Option<Self> {
+        let limit = if problem.phase_one {
+            super::MAX_REFINEMENT_VALUES
+        } else {
+            super::MAX_POLISH_VALUES
+        };
+        Self::with_limit(problem, primal_shift, dual_shift, limit)
+    }
+
+    pub(in crate::pdlp) fn with_limit(
+        problem: &'a Inequalities,
+        primal_shift: f64,
+        dual_shift: f64,
+        limit: usize,
+    ) -> Option<Self> {
         let matrix = &problem.matrix;
         let (n, m) = (matrix.ncols(), matrix.nrows());
         let inequalities = problem.fixed.iter().filter(|&&eq| !eq).count();
@@ -192,14 +206,6 @@ impl<'a> NewtonSystem<'a> {
             entries.push(Triplet::new(n + i, n + i, -dual_shift));
         }
         let upper = SparseColMat::try_new_from_triplets(n + m, n + m, &entries).ok()?;
-        // Repeated numeric factorizations can cost more than continuing
-        // PDHG. Limit polishing to 16 MiB of factor values. Phase I keeps
-        // the larger budget for certificate recovery.
-        let limit = if problem.phase_one {
-            super::MAX_REFINEMENT_VALUES
-        } else {
-            super::MAX_POLISH_VALUES
-        };
         let factor = Factorization::analyze(&upper, limit).ok()?;
         Some(Self {
             problem,

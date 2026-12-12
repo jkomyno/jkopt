@@ -467,3 +467,38 @@ fn auto_solves_a_wide_lp_and_rechecks_its_warm_start_after_edits() {
     assert_eq!(next.status, Status::Optimal);
     assert!((next.objective - 1031.).abs() < 1e-5);
 }
+
+#[cfg(feature = "direct")]
+#[test]
+fn auto_postsolves_equalities_and_rebuilds_after_a_bound_edit() {
+    // x = 1 + z. The upper bound on z initially implies the box on x.
+    let m = 512;
+    let mut lp = Problem::maximize(
+        [vec![2.; m], vec![-1.; m]].concat(),
+        Csr::from_triplets(m, 2 * m, (0..m).flat_map(|i| [(i, i, 1.), (i, i + m, -1.)])).unwrap(),
+        Bounds::equal_to(vec![1.; m]).unwrap(),
+        Bounds::new(vec![0.; 2 * m], [vec![5.; m], vec![2.; m]].concat()).unwrap(),
+    )
+    .unwrap()
+    .with_offset(-3.)
+    .unwrap();
+    let mut solver = Solver::new_auto(&lp, settings()).unwrap();
+    let first = solver.solve();
+    assert_eq!(first.status, Status::Optimal);
+    assert!(solver.basis().is_none());
+    assert!(first.iterations > 0 && first.iterations <= 96);
+    assert!((first.objective - 2045.).abs() < 1e-5);
+    assert!((first.dual_objective - first.objective).abs() < 1e-5);
+    assert!(first.y.iter().all(|v| (v - 2.).abs() < 1e-7));
+    assert_eq!(solver.solve().iterations, 0);
+
+    // Tightening x makes the substitution invalid.
+    let bounds = Bounds::new(vec![0.; 2 * m], vec![2.; 2 * m]).unwrap();
+    solver.set_var_bounds(bounds.clone()).unwrap();
+    let next = solver.solve();
+    assert_eq!(next.status, Status::Optimal);
+    assert!((next.objective - 1533.).abs() < 1e-5);
+    assert!(next.x[..m].iter().all(|v| (v - 2.).abs() < 1e-7));
+    lp.set_var_bounds(bounds).unwrap();
+    assert_eq!(next.objective, lp.objective_value(&next.x));
+}

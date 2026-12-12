@@ -56,7 +56,7 @@ impl Boost {
             && problem.constraints().nnz() <= MAX_RELAX_NONZEROS
         {
             self.relaxed = true;
-            return relax_face(problem, candidate, products, scaling, settings, start);
+            return relax_face(problem, candidate, products, scaling, settings, start, None);
         }
         let vars = problem.var_bounds();
         let rows = problem.row_bounds();
@@ -217,6 +217,32 @@ fn refine(
     best
 }
 
+pub(super) fn interior(
+    problem: &Problem,
+    center: &Point,
+    settings: &Settings,
+    start: Instant,
+    steps: &mut u64,
+) -> Option<Point> {
+    let (scaling, _) = Scaling::new(
+        problem.constraints(),
+        problem.row_bounds(),
+        problem.objective(),
+        &[],
+    );
+    let mut products = Products::default();
+    kkt::evaluate(problem, &center.x, &center.y, &mut products);
+    relax_face(
+        problem,
+        center,
+        &products,
+        &scaling,
+        settings,
+        start,
+        Some(steps),
+    )
+}
+
 fn relax_face(
     problem: &Problem,
     candidate: &Point,
@@ -224,6 +250,7 @@ fn relax_face(
     scaling: &Scaling,
     settings: &Settings,
     start: Instant,
+    mut steps: Option<&mut u64>,
 ) -> Option<Point> {
     let sign = problem.sense().sign();
     let objective = scaling.objective(problem.objective().iter().map(|c| sign * c));
@@ -246,8 +273,22 @@ fn relax_face(
     for value in system.bounds.iter_mut().chain(&mut x) {
         *value /= scale;
     }
-    let mut iterate = system.warm_start(x, &prices);
-    let mut newton = NewtonSystem::new(&system, 1e-7, 1e-9)?;
+    let rows = problem.row_bounds();
+    // Equality multipliers are free. Give the remaining bound slacks
+    // and prices a wider initial margin on cold equality models.
+    let floor = if steps.is_some() && rows.lower() == rows.upper() {
+        0.1
+    } else {
+        0.01
+    };
+    let mut iterate = system.warm_start(x, &prices, floor);
+    // Allow 24 MiB of factor values for a dedicated interior solve.
+    // Optional PDHG polishing retains its smaller budget.
+    let mut newton = if steps.is_some() {
+        NewtonSystem::with_limit(&system, 1e-7, 1e-9, 3 * 1024 * 1024)?
+    } else {
+        NewtonSystem::new(&system, 1e-7, 1e-9)?
+    };
     let mut scratch = Products::default();
     // A loose early iterate can mask a small inconsistency before the
     // displacement settles. Require a tighter check or let PDHG continue.
@@ -265,8 +306,16 @@ fn relax_face(
         if settings
             .time_limit
             .is_some_and(|limit| start.elapsed() >= limit)
-            || newton.step(&mut iterate, &objective).is_none()
         {
+            break;
+        }
+        if let Some(count) = steps.as_deref_mut() {
+            if *count >= settings.iteration_limit {
+                break;
+            }
+            *count += 1;
+        }
+        if newton.step(&mut iterate, &objective).is_none() {
             break;
         }
         let mut point = Point {
@@ -286,7 +335,14 @@ fn relax_face(
         }
         // Keep the best acceptable point even if a later factorization fails.
         // Give loose points more time for the active set to settle.
-        stop = stop.min(step + if error <= 1e-8 { 6 } else { 12 });
+        let extra = if steps.is_some() && error <= 1e-10 {
+            1
+        } else if error <= 1e-8 {
+            6
+        } else {
+            12
+        };
+        stop = stop.min(step + extra);
         let mut trial = (error, point);
         if thresholds
             .next_if(|&threshold| error <= threshold)
@@ -398,6 +454,7 @@ mod tests {
             &scaling,
             &Settings::default(),
             Instant::now(),
+            None,
         )
         .expect("the better vertex releases x0");
         assert!((polished.x[0] - 1.0).abs() < 1e-3);

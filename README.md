@@ -69,8 +69,9 @@ and keeps the last point for the next solve.
 
 For automatic LP selection use `Solver::new_auto(&problem, settings)` or
 `--method auto` on one CPU thread in `f64`. With `--features direct`,
-larger LPs can try PDHG with interior-point refinement before switching
-to simplex. A time or iteration budget applies across both methods.
+larger LPs can try a predictor-corrector interior solve before switching
+to simplex. Equality substitutions are reversed before checking optimality
+on the original problem. Both methods share time and iteration limits.
 Choose simplex explicitly when the caller needs a reusable basis.
 
 For LPs, `Solver::new_simplex(&problem, settings)` keeps the factored
