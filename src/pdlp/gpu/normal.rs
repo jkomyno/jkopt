@@ -140,7 +140,7 @@ impl<T: GpuReal> DeviceCsr<T> {
     }
 }
 
-pub(in crate::pdlp) trait Iteration {
+pub(in crate::pdlp) trait Iteration: Send {
     fn correct(
         &mut self,
         residual: &[f64],
@@ -266,7 +266,17 @@ impl<T: GpuReal> Iteration for Cg<T> {
             let norm = rhs
                 .iter()
                 .zip(&self.scale)
-                .fold(0f64, |v, (r, s)| v.hypot(r * s));
+                .map(|(r, s)| (r * s).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            // Fall back to scaled sums for extreme exponents.
+            let norm = if norm == 0. || !norm.is_finite() {
+                rhs.iter()
+                    .zip(&self.scale)
+                    .fold(0f64, |v, (r, s)| v.hypot(r * s))
+            } else {
+                norm
+            };
             if !norm.is_finite() {
                 return Err(LayerError::Numerical);
             }

@@ -83,3 +83,8 @@ name = "cuda_grid"
 path = "benchmarks/harnesses/cuda_grid.rs"
 harness = false
 required-features = ["cuda"]
+
+[[bench]]
+name = "layer"
+path = "benchmarks/harnesses/layer.rs"
+harness = false

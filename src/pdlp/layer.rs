@@ -370,6 +370,8 @@ impl QuadraticLayer {
         let mut iterations = 0;
         let mut best = f64::INFINITY;
         let mut stalls = 0;
+        #[cfg(all(any(feature = "wgpu", feature = "cuda"), not(target_family = "wasm")))]
+        let mut device_steps = 8usize;
         loop {
             // Reconstruct and check each sample in f64, including after
             // a warm start. Mask completed lanes before the next correction.
@@ -452,7 +454,13 @@ impl QuadraticLayer {
                 }
                 #[cfg(all(any(feature = "wgpu", feature = "cuda"), not(target_family = "wasm")))]
                 Backend::Gpu(device) => {
-                    let scheduled = steps.min(m);
+                    // A short first block avoids dispatching an entire
+                    // check interval for well-conditioned systems. Grow
+                    // the Krylov space if refinement needs more passes.
+                    let scheduled = steps.min(m).min(device_steps);
+                    if iterations > 0 {
+                        device_steps = (device_steps * 2).min(256);
+                    }
                     device.correct(&residual, &mut delta, tolerance, scheduled)?;
                     scheduled
                 }
