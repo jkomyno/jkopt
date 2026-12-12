@@ -1,0 +1,75 @@
+"""Run with a CUDA-enabled PyTorch installation on an NVIDIA device."""
+
+import unittest
+
+import torch
+from jkopt import QuadraticLayer
+from test_fuzz import case, dense_result
+from torch.testing import assert_close
+from torch.utils._python_dispatch import TorchDispatchMode
+from torch.utils._pytree import tree_leaves
+
+
+class _DeviceOnly(TorchDispatchMode):
+    """Allow scalar convergence checks, reject host tensor materialization."""
+
+    def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+        result = func(*args, **(kwargs or {}))
+        for tensor in tree_leaves(result):
+            if isinstance(tensor, torch.Tensor) and not tensor.is_cuda:
+                raise AssertionError(f"{func} produced a host tensor")
+        return result
+
+
+@unittest.skipUnless(torch.cuda.is_available(), "requires CUDA")
+class CudaTests(unittest.TestCase):
+    def test_stream_and_adjoint(self):
+        with torch.cuda.stream(torch.cuda.Stream()):
+            for seed in range(48):
+                with self.subTest(seed=seed):
+                    ptr, rows, cols, inputs, upstream = case(seed)
+                    expected = dense_result(rows, cols, inputs, upstream)
+                    variables = tuple(
+                        t.detach().cuda().requires_grad_() for t in inputs
+                    )
+                    c, b, a, d, r = variables
+                    layer = QuadraticLayer(ptr.cuda(), cols.cuda(), a, d, r)
+                    g = upstream.cuda()
+                    with _DeviceOnly():
+                        x = layer(c, b)
+                        actual = (x, *torch.autograd.grad(x, variables, g))
+                    tol = 2e-6 if c.dtype == torch.float32 else 2e-8
+                    for got, ref in zip(actual, expected, strict=True):
+                        self.assertEqual(got.device, c.device)
+                        assert_close(got, ref.to(c), rtol=tol, atol=tol)
+
+    def test_reject_mixed_devices_and_mutation(self):
+        ptr, _, cols, inputs, _ = case(3)
+        c, b, a, d, r = inputs
+        model = QuadraticLayer(ptr, cols, a, d, r).cuda()
+        with self.assertRaisesRegex(ValueError, "same device"):
+            model(c.cuda(), b)
+        x = model(c.cuda(), b.cuda())
+        with torch.no_grad():
+            model.curvature.mul_(2)
+        with self.assertRaisesRegex(RuntimeError, "modified by an inplace operation"):
+            x.sum().backward()
+
+    def test_tiled_projection(self):
+        # Exercise a second sparse tile and a partial final tile.
+        n, batch = 1025, 1024
+        a = torch.ones(n, device="cuda", dtype=torch.float64, requires_grad=True)
+        model = QuadraticLayer(
+            torch.tensor([0, n], device="cuda"),
+            torch.arange(n, device="cuda"),
+            a,
+            torch.ones_like(a),
+            a.new_zeros(1),
+        )
+        c = torch.linspace(-1, 1, n, device="cuda", dtype=a.dtype).expand(batch, n)
+        b = c.new_ones(batch, 1).requires_grad_()
+        x = model(c, b)
+        da, db = torch.autograd.grad(x.sum(), (a, b))
+        assert_close(x, -c + 1 / n)
+        assert_close(da, -x.sum(0))
+        assert_close(db, torch.ones_like(b))

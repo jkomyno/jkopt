@@ -3,9 +3,11 @@
 import os
 import random
 import unittest
+from functools import partial
 
 import torch
 from jkopt import QuadraticLayer
+from jkopt._device import DeviceSolve
 from torch.testing import assert_close
 
 
@@ -63,11 +65,17 @@ class DifferentialFuzz(unittest.TestCase):
                 c, b, a, d, r = inputs
                 expected = dense_result(rows, cols, inputs, upstream)
                 model = QuadraticLayer(ptr, cols, a, d, r)
-                x = model(c, b)
-                actual = (x, *torch.autograd.grad(x, inputs, upstream))
-                tol = 2e-6 if c.dtype == torch.float32 else 2e-8
-                for got, ref in zip(actual, expected, strict=True):
-                    assert_close(got, ref.to(c.dtype), rtol=tol, atol=tol)
+
+                # Also run the device algorithm on CPU for every CI seed.
+                device = partial(
+                    DeviceSolve.apply, ptr, cols, a, d, r, c, b, model.tolerance
+                )
+
+                for x in (model(c, b), device()):
+                    actual = (x, *torch.autograd.grad(x, inputs, upstream))
+                    tol = 2e-6 if c.dtype == torch.float32 else 2e-8
+                    for got, ref in zip(actual, expected, strict=True):
+                        assert_close(got, ref.to(c.dtype), rtol=tol, atol=tol)
 
                 # Corrupt a previously valid model after warming the cache.
                 if seed % 2 and cols.numel():
@@ -76,3 +84,5 @@ class DifferentialFuzz(unittest.TestCase):
                     ptr[seed % len(ptr)] = -1
                 with self.assertRaises(ValueError):
                     model(c, b)
+                with self.assertRaises(ValueError):
+                    device()

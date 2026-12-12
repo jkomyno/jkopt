@@ -5,7 +5,7 @@ import torch
 from torch import Tensor, nn
 from torch.autograd.function import once_differentiable
 
-from . import _native
+from ._device import DeviceSolve
 
 
 def _array(tensor: Tensor, dtype=torch.float64):
@@ -44,8 +44,8 @@ class _Solve(torch.autograd.Function):
 
 
 def _check(name, tensor, ndim, dtypes):
-    if tensor.device.type != "cpu" or tensor.layout != torch.strided:
-        raise ValueError(f"{name} must be a strided CPU tensor")
+    if tensor.device.type not in ("cpu", "cuda") or tensor.layout != torch.strided:
+        raise ValueError(f"{name} must be a strided CPU or CUDA tensor")
     if tensor.dtype not in dtypes:
         raise TypeError(f"{name} must have dtype in {dtypes}")
     if tensor.ndim != ndim:
@@ -61,8 +61,9 @@ class QuadraticLayer(nn.Module):
     trainable values, curvature or compliance. Other tensors become buffers.
 
     For each sample, return x satisfying D*x + costs = A.T @ y and
-    A @ x + R*y = targets. Use strided CPU tensors with a common float32 or
-    float64 dtype. Rust solves in float64. Only first derivatives are supported.
+    A @ x + R*y = targets. Use strided tensors on one CPU or CUDA device
+    with a common float32 or float64 dtype. Both backends solve in float64.
+    Only first derivatives are supported.
 
     Invalid shapes or coefficients raise ValueError, mismatched dtypes raise
     TypeError and failed numerical verification raises RuntimeError.
@@ -103,6 +104,8 @@ class QuadraticLayer(nn.Module):
         return {**super().__getstate__(), "_cache": None}
 
     def _prepare(self):
+        from . import _native
+
         data = (
             self.row_ptr,
             self.col_idx,
@@ -140,6 +143,15 @@ class QuadraticLayer(nn.Module):
         _check("targets", targets, 2, (costs.dtype,))
         for name in ("values", "curvature", "compliance"):
             _check(name, getattr(self, name), 1, (costs.dtype,))
+        shared = (
+            self.row_ptr,
+            self.col_idx,
+            self.values,
+            self.curvature,
+            self.compliance,
+        )
+        if any(t.device != costs.device for t in (*shared, targets)):
+            raise ValueError("all quadratic layer tensors must be on the same device")
         batch, n = costs.shape
         if (
             not batch
@@ -149,6 +161,8 @@ class QuadraticLayer(nn.Module):
             raise ValueError(
                 "expected costs [batch, columns] and targets [batch, rows]"
             )
+        if costs.is_cuda:
+            return DeviceSolve.apply(*shared, costs, targets, self.tolerance)
         return _Solve.apply(
             self._prepare(),
             costs,
