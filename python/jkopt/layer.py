@@ -63,6 +63,11 @@ class QuadraticLayer(nn.Module):
     solve in float64.
     Only first derivatives are supported.
 
+    With torch.library.custom_op, torch.compile(layer, fullgraph=True)
+    captures the solve and its implicit gradient as custom operators.
+    Compiled calls rebuild the solver and save a coefficient snapshot for
+    backward. Eager calls can reuse a workspace across batches.
+
     Without inequalities, method="auto" uses Rust on CPU and cached
     Cholesky on CUDA for systems with at most 512 rows and 1,048,576
     matrix entries including zeros.

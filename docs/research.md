@@ -74,6 +74,47 @@ derivative with central differences before training. Replace `forecasts`
 with `predictor(features)` and include the predictor's parameters in Adam
 to train the network too. See [the predictor example](../examples/train_layer.py).
 
+## Compile a training objective
+
+With PyTorch 2.4 or newer, wrap the computation that maps a batch to its loss.
+Use the same `project`, `optimizer` and data from the preceding example.
+Keep the parameter update and logging outside the compiled function.
+
+```python
+def objective(forecasts, totals, labels):
+    costs = -project.curvature * forecasts
+    return (project(costs, totals) - labels).square().mean()
+
+compiled_loss = torch.compile(objective, fullgraph=True)
+optimizer.zero_grad()
+loss = compiled_loss(p, b, labels)
+loss.backward()
+optimizer.step()
+print(loss.item())
+```
+
+For an end-to-end example with a trainable predictor, run both commands
+after `mise run check-python`. Each run starts at the same weights and
+checks the allocation totals after every forward pass.
+
+```sh
+.cache/pytorch/bin/python examples/train_layer.py
+.cache/pytorch/bin/python examples/train_layer.py --compile
+```
+
+The [registered operators](../python/jkopt/_compiled.py) keep numerical
+checks and data-dependent iterations inside the solver. PyTorch captures
+the surrounding tensor operations and calls the solver for both the forward
+pass and the first-order adjoint. Inequality gradients use the binding rows
+from their own forward pass. They still raise an error at ambiguous bounds.
+
+Measure steady-state time separately from initial compilation. Compiled calls
+copy the coefficients for backward and rebuild solver state, including any
+Cholesky factor. Eager execution can benefit from warm starts and cached
+factors. For frozen equality problems, create `project.fixed()` before
+compiling if the [fixed projection tradeoffs](#when-geometry-stays-fixed)
+suit your workload.
+
 ## What to measure
 
 Each run generates 512 training examples and 256 independent test examples.

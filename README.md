@@ -172,6 +172,11 @@ The layer sums their gradients over the batch. Keep curvature positive
 and compliance nonnegative. At zero compliance the derivative is one-sided.
 Each forward pass keeps its own solution for backward.
 
+With PyTorch 2.4 or newer, try `torch.compile(project, fullgraph=True)` or
+[compile the predictor, solve and loss together](docs/research.md#compile-a-training-objective).
+Run `.cache/pytorch/bin/python examples/train_layer.py --compile` after setup.
+Compiled solves rebuild their workspaces, so time both modes on your workload.
+
 For repeated predictions with frozen coefficients, call
 `fast = project.fixed()` once and then `fast(costs, targets)`. This
 snapshots a small equality or soft-row problem as one dense linear map.
