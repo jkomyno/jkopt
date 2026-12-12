@@ -125,7 +125,69 @@ unbounded LP.
 
 ### Automatic LP selection
 
-#### Assignment and disjoint sum constraints
+#### Measuring the 20× target
+
+The runner compares `auto` with the fastest qualifying HiGHS configuration
+**per LP**. A configuration qualifies if every round has a positive time
+within budget, passes the independent KKT checks and meets the reference
+objective tolerance. Divide the smallest qualifying HiGHS median by the
+auto median. Report missing comparisons separately. A solver failure
+never counts as a 20× speedup.
+
+These runs used solver revision `70f4ddd`, an Apple M1 Pro, one CPU thread,
+`f64`, HiGHS 1.16.1, Python 3.15.1, a 15 s limit and tolerance `5e-9`.
+The four HiGHS configurations were defaults, tightened, IPM and simplex.
+All five methods passed every round on the [generated LPs](#seeded-lps-with-known-optima).
+
+| Generated seed | Rounds | Auto faster | At least 20× | Median speedup |
+| --- | ---: | ---: | ---: | ---: |
+| 20261212 (development) | 5 | 18/18 | 15/18 | 42.60× |
+| 82711 | 3 | 18/18 | 15/18 | 43.11× |
+| 432515 | 3 | 18/18 | 12/18 | 29.69× |
+| 962003 | 3 | 18/18 | 16/18 | 40.47× |
+
+The last three seeds were first run after the solver changes. These 54
+cases cover the same three generated families, including scaled copies.
+They test changes in data within a family. They give limited evidence for
+other LP structures.
+
+**Netlib tells a different story.** Across three rounds, auto passed
+91/91. The fastest qualifying HiGHS median was available for 88 LPs.
+Auto was faster on 47/88, reached 20× on 0/88 and had a median speedup
+of 1.10×. On the 86 LPs passed by all five configurations, the median
+round SGM10 was 94.83 ms for auto, 110.11 ms for default HiGHS and
+63.21 ms for HiGHS IPM. On `dfl001`, `pilot87` and `greenbeb`, auto
+took 3.736, 1.721 and 0.775 s. IPM took 1.260, 0.973 and 0.180 s.
+
+The table below gives median milliseconds for the development seed.
+The first two columns of times use three rounds each at `b0d828f` and
+`2b31a29`. The last two use the five-round comparison above.
+
+| LP | Previous auto | Reduced Newton | Final auto | Fastest HiGHS |
+| --- | ---: | ---: | ---: | ---: |
+| `packing-192` | 7.893 | 5.937 | 0.242 | 7.348 |
+| `packing-192-scaled` | 7.664 | 5.270 | 0.226 | 7.706 |
+| `packing-512` | 55.456 | 17.547 | 0.637 | 33.546 |
+| `packing-512-scaled` | 57.236 | 16.387 | 0.643 | 32.306 |
+
+The fixed-point method depends on finding a feasible split among tied
+activities. On seed 432515 the two 512-row packing variants took 18.34
+and 17.62 ms. The scaled case had relative objective error `3.06e-11`.
+On the development seed both 512-row variants had zero measured objective
+error. The separate suites verified 29/29 infeasibility certificates
+and solved 600/600 control LPs.
+
+```sh
+mkdir -p .cache/runs
+for seed in 20261212 82711 432515 962003; do
+  rounds=3
+  if [ "$seed" = 20261212 ]; then rounds=5; fi
+  uv run scripts/compare_netlib.py --tier 2 --generated-seed "$seed" --rounds "$rounds" --time-limit 15 --tolerance 5e-9 --solvers auto highs-default highs highs-ipm highs-simplex > ".cache/runs/auto-$seed.tsv"
+done
+uv run scripts/compare_netlib.py --tier 2 --rounds 3 --time-limit 15 --tolerance 5e-9 --solvers auto highs-default highs highs-ipm highs-simplex > .cache/runs/auto-netlib.tsv
+```
+
+#### Earlier assignment and disjoint sum results
 
 Two LPs that previously ran faster in HiGHS guided these changes. The
 table gives median milliseconds over ten rounds per LP on an Apple M1 Pro,

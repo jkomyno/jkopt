@@ -69,13 +69,14 @@ and keeps the last point for the next solve.
 
 For automatic LP selection use `Solver::new_auto(&problem, settings)` or
 `--method auto` on one CPU thread in `f64`. Unit assignment LPs can use
-sparse minimum-cost matching. The solver can also eliminate disjoint
-sum equalities before calling simplex. With `--features direct`,
-larger LPs can try a predictor-corrector interior solve before switching
-to simplex. Equality substitutions are reversed before checking optimality
-on the original problem. Both methods share time and iteration limits.
+sparse minimum-cost matching, including fixed supplies in balance rows.
+Packing LPs with one dominant resource per column can use fixed-point
+iterations. The solver can also eliminate disjoint sum equalities before
+calling simplex. With `--features direct`, larger LPs can try an interior
+solve, including matrix-free Newton steps on wide systems. Every path
+checks optimality on the original problem and shares the solve budget.
 Choose simplex explicitly when the caller needs a reusable basis.
-See the [five-round comparison with HiGHS](benchmarks/README.md#automatic-lp-selection).
+See the [comparisons with HiGHS](benchmarks/README.md#automatic-lp-selection).
 
 For LPs, `Solver::new_simplex(&problem, settings)` keeps the factored
 basis across updates. Call `solver.basis()` to inspect the positions of

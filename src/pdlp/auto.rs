@@ -86,6 +86,8 @@ impl Solver {
     /// Selects a method for a linear program on one CPU thread in `f64`.
     ///
     /// Unit assignment problems can use sparse minimum-cost matching.
+    /// Packing LPs with a dominant resource in each column can use
+    /// fixed-point iterations for prices and quantities.
     /// Disjoint sum constraints can be reduced before simplex.
     /// Other small models use revised simplex. With the `direct` feature,
     /// larger models may start with a bounded predictor-corrector interior

@@ -58,10 +58,14 @@ interface.
 `Solver::new_auto` accepts the same inputs as revised simplex. Budgets
 below 128 iterations go straight to simplex. Otherwise, a [matching
 solver](../src/pdlp/auto/assignment.rs) checks for a unit assignment LP.
-Dividing each equality by its right-hand side must give unit coefficients.
+It first contracts a fixed supply `s = 1` in a balance `sum x_j − s = 0`.
+The supply has the opposite sign to the other terms. This distinguishes
+it from a job that has only one eligible worker. After contraction,
+dividing each equality by its right-hand side must give unit coefficients.
 Each nonnegative variable must link two rows of a bipartite graph and
 allow a value of one. Either objective sense and arbitrary row order work.
 
+Initial right prices take the minimum of zero and the incident costs.
 A shortest augmenting path adds one match per iteration. With node
 prices `y`, an edge from `u` to `v` costs `c_uv − y_u − y_v`. Adjusting
 prices by the remaining distance to the free endpoint keeps these costs
@@ -71,6 +75,31 @@ The solver unscales the prices and checks the original LP. A failed
 search leaves simplex to establish the status. For the complementary
 slackness argument and network flow formulation, see Boyd and
 Vandenberghe, *Convex Optimization*, §§5.5.2 and 10.4.3.
+
+The [packing solver](../src/pdlp/auto/packing.rs) considers maximization
+with positive capacities, nonnegative coefficients and nonnegative
+variables. Divide each row by its largest coefficient, then normalize
+each column by its largest remaining coefficient. The resulting column
+must have the form `e_i + u_j`, where `e_i` is a unit vector and the sum
+of the other coefficients in `u_j` is strictly below one. Call `i` the
+main resource for activity `j`. With normalized profits `c`, the update
+
+```text
+T_i(y) = max(0, max over j with main resource i of (c_j − u_jᵀ y))
+```
+
+is a contraction in the infinity norm. Its fixed point gives feasible
+dual prices because each price covers every activity's remaining profit.
+For the primal point, split the quantity of each main resource equally
+among its tight activities. Let column `i` of `M` be the mean of their
+`u_j` vectors. The capacity update `q ← b − M q` is a contraction in the
+1-norm for fixed shares. Both iterations damp the update by 0.82.
+
+This argument guarantees neither nonnegative quantities nor a useful
+split when several activities tie. If a resource is overdrawn, the solver
+tries retaining the tied activities that consume least of the deficits.
+If this fails or either iteration exhausts 96 sweeps, the general solvers
+can use the remaining budget. The original KKT checks decide acceptance.
 
 With `direct`, the selector also uses dimensions, nonzero counts, column
 degrees and the fraction of equalities to decide whether to try the
@@ -131,6 +160,44 @@ Checks use the original model after restoring all pivots. The session
 retains a successful point and checks it again after edits. If the trial
 fails, simplex gets the remaining budget on the original LP and retains
 its basis for subsequent solves. Certificates always refer to that LP.
+
+### Reduced Newton steps
+
+For a scaled inequality matrix `[A; I]` with at least twice as many
+variables as rows of `A`, the [Newton solver](../src/pdlp/direct/interior/normal.rs)
+eliminates bound multipliers and primal directions. Given the diagonal
+blocks `P, −R, −B` of the regularized system and right-hand side `(r,b,c)`,
+it solves
+
+```text
+W = (P + B⁻¹)⁻¹
+(A W Aᵀ + R) Δy = −b − A W (r − B⁻¹ c)
+Δx = W (r − B⁻¹ c + Aᵀ Δy)
+Δz = −B⁻¹ (c + Δx)
+```
+
+Conjugate gradients uses the inverse diagonal as a preconditioner.
+The relative tolerance in the preconditioned norm is `0.01 sqrt(μ)`
+clamped to `[1e-11, 1e-4]`, with `μ` the mean complementarity.
+No dense product is formed. A failed solve or a miss after 64 iterations
+retries the same Newton step with the augmented factorization. The
+ordering and storage for that fallback are still prepared up front.
+
+Both sparse products gather independent rows from CSR arrays. The
+[CubeCL prototype](../src/pdlp/gpu/normal.rs) fuses the diagonal operations
+with these gathers and keeps the intermediate vector on device. It tests
+the product only. A full device solve still needs the conjugate gradient
+updates, reductions and stopping checks. Automatic LP selection runs on CPU.
+
+Run the product check against an independent CPU calculation on the
+512 × 1,536 shape, a long-row case and a long-column case. The first
+command uses the default wgpu device in single precision. The second
+requires CUDA device 0 with double precision.
+
+```sh
+mise exec -- cargo test --locked --features wgpu --lib normal_product_wgpu
+mise exec -- cargo test --locked --features cuda --lib normal_product_cuda -- --ignored
+```
 
 ## Simplex for repeated LPs
 
