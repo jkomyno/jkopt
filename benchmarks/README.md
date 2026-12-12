@@ -63,6 +63,38 @@ done
 PYTHONPATH=.cache/previous OPENBLAS_NUM_THREADS=1 python benchmarks/torch_layers.py --device cuda --previous --repeats 21
 ```
 
+### Fixed projections
+
+For frozen coefficients and changing costs and targets, `layer.fixed()`
+precomputes a dense linear map. The following run at `12ce5ac` uses the
+same workloads, validation, 21 measured passes and three warm-ups as
+above. Both the linear map and cached PyTorch Cholesky factor are built
+outside the timer. The benchmark includes packing the costs and targets,
+one forward pass and gradients for both inputs. Neither fixed method
+checks residuals in the timed region. The full jkopt layer does.
+
+The GPU reported **NVIDIA H200** for this run. The H100 table above is
+from an earlier run. Each speedup below uses the baseline on the same
+device in the same run.
+
+| Device | Case | Batch | Full jkopt (ms) | Cached PyTorch (ms) | jkopt fixed (ms) | Cached / fixed |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| M1 Pro | Groups | 64 | 0.298 | 0.206 | 0.061 | 3.37× |
+| M1 Pro | Coupled | 64 | 1.971 | 0.218 | 0.083 | 2.63× |
+| M1 Pro | Coupled | 256 | 14.728 | 0.465 | 0.253 | 1.84× |
+| H200 | Groups | 64 | 1.726 | 0.551 | 0.287 | 1.92× |
+| H200 | Coupled | 64 | 1.579 | 0.554 | 0.270 | 2.05× |
+| H200 | Coupled | 256 | 1.639 | 0.596 | 0.262 | 2.27× |
+
+Maximum absolute error for the fixed map and its two gradients was below
+`6.3e-15` on these float64 batches. These are steady-state timings for
+small equality projections. The map costs extra storage and setup, and
+cannot represent changing coefficients or inequalities. To repeat the
+current comparison, use the CPU command above or run
+`python benchmarks/torch_layers.py --device cuda --repeats 21` on CUDA.
+See the raw [M1 Pro](results/fixed-m1-pro.json) and
+[H200](results/fixed-h200.json) samples.
+
 ## Quadratic layer
 
 The [layer benchmark](harnesses/layer.rs) times a complete forward pass

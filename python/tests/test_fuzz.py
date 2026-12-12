@@ -72,9 +72,19 @@ class DifferentialFuzz(unittest.TestCase):
                 )
 
                 factored = QuadraticLayer(ptr, cols, a, d, r, method="cholesky")
+                tol = 2e-6 if c.dtype == torch.float32 else 2e-8
+                frozen = QuadraticLayer(
+                    ptr, cols, a.detach(), d.detach(), r.detach()
+                ).fixed()
+                projection = frozen(c, b)
+                projected = (
+                    projection,
+                    *torch.autograd.grad(projection, (c, b), upstream),
+                )
+                for got, ref in zip(projected, expected[:3], strict=True):
+                    assert_close(got, ref.to(c.dtype), rtol=tol, atol=tol)
                 for x in (model(c, b), device(), factored(c, b)):
                     actual = (x, *torch.autograd.grad(x, inputs, upstream))
-                    tol = 2e-6 if c.dtype == torch.float32 else 2e-8
                     for got, ref in zip(actual, expected, strict=True):
                         assert_close(got, ref.to(c.dtype), rtol=tol, atol=tol)
 
