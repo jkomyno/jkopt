@@ -26,8 +26,10 @@ def operators(a, d, previous, emulate):
     ptr = torch.cat((rows.new_zeros(1), (a != 0).sum(1).cumsum(0)))
     args = (ptr, cols, a[rows, cols], d, d.new_zeros(m))
     methods = {"jkopt": QuadraticLayer(*args)}
+    if not a.is_cuda:
+        methods["jkopt_cholesky"] = QuadraticLayer(*args, method="cholesky")
     if emulate:
-        methods["device_on_cpu"] = partial(DeviceSolve.apply, *args)
+        methods["device_on_cpu"] = partial(DeviceSolve.apply, None, *args)
     if previous:
         from jkopt_previous import QuadraticLayer as Previous
 

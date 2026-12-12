@@ -68,10 +68,11 @@ class DifferentialFuzz(unittest.TestCase):
 
                 # Also run the device algorithm on CPU for every CI seed.
                 device = partial(
-                    DeviceSolve.apply, ptr, cols, a, d, r, c, b, model.tolerance
+                    DeviceSolve.apply, None, ptr, cols, a, d, r, c, b, model.tolerance
                 )
 
-                for x in (model(c, b), device()):
+                factored = QuadraticLayer(ptr, cols, a, d, r, method="cholesky")
+                for x in (model(c, b), device(), factored(c, b)):
                     actual = (x, *torch.autograd.grad(x, inputs, upstream))
                     tol = 2e-6 if c.dtype == torch.float32 else 2e-8
                     for got, ref in zip(actual, expected, strict=True):
@@ -86,3 +87,5 @@ class DifferentialFuzz(unittest.TestCase):
                     model(c, b)
                 with self.assertRaises(ValueError):
                     device()
+                with self.assertRaises(ValueError):
+                    factored(c, b)

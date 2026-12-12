@@ -44,6 +44,8 @@ class _Operator(NamedTuple):
     weights: Tensor
     compliance: Tensor
     inverse: Tensor
+    matrix: Tensor | None = None
+    factor: Tensor | None = None
 
     @classmethod
     def prepare(cls, ptr, cols, values, d, r):
@@ -75,6 +77,17 @@ class _Operator(NamedTuple):
             raise ValueError("invalid quadratic layer preconditioner")
         return cls(rows, cols, values, weights, r, inverse)
 
+    def factorized(self):
+        a = self.values.new_zeros(self.compliance.numel(), self.weights.numel())
+        a[self.rows, self.cols] = self.values
+        normal = (a * self.weights) @ a.T
+        normal.diagonal().add_(self.compliance)
+        factor, info = torch.linalg.cholesky_ex(normal)
+        # An ill-conditioned normal matrix may lose definiteness in f64.
+        if info != 0:
+            return self
+        return self._replace(matrix=a, factor=factor)
+
     def mul(self, x, transpose=False):
         # Variables/rows first, independent samples in the inner dimension.
         src, dst, size = self.cols, self.rows, self.compliance.numel()
@@ -90,12 +103,27 @@ class _Operator(NamedTuple):
         c, b = costs.T.double(), targets.T.double()
         if not (torch.isfinite(c).all() & torch.isfinite(b).all()):
             raise ValueError("nonfinite quadratic layer input")
-        y = b.new_zeros(b.shape)
         weights, r, inv = (
             self.weights[:, None],
             self.compliance[:, None],
             self.inverse[:, None],
         )
+        if self.factor is None:
+            y = b.new_zeros(b.shape)
+        else:
+            # Reuse the same factor for every RHS and the implicit adjoint.
+            rhs = b + self.matrix @ (weights * c)
+            y = torch.cholesky_solve(rhs, self.factor)
+            x = weights * (self.matrix.T @ y - c)
+            residual = b - r * y - self.matrix @ x
+            if (
+                torch.isfinite(x).all()
+                & (residual.abs() <= tolerance * (1 + b.abs())).all()
+            ):
+                return x.T, y.T
+            # Recheck using sparse products and refine from the computed y.
+            if not torch.isfinite(y).all():
+                y = b.new_zeros(b.shape)
         best, stalls = math.inf, 0
         steps = min(8, b.shape[0])
         while True:
@@ -143,10 +171,11 @@ class _Operator(NamedTuple):
 
 class DeviceSolve(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, ptr, cols, values, d, r, costs, targets, tolerance):
+    def forward(ctx, op, ptr, cols, values, d, r, costs, targets, tolerance):
         if not math.isfinite(tolerance) or tolerance <= 0:
             raise ValueError("tolerance must be finite and positive")
-        op = _Operator.prepare(ptr, cols, values, d, r)
+        if op is None:
+            op = _Operator.prepare(ptr, cols, values, d, r)
         x, y = op.solve(costs, targets, tolerance)
         result = x.to(costs.dtype)
         if not torch.isfinite(result).all():
@@ -159,10 +188,11 @@ class DeviceSolve(torch.autograd.Function):
     @staticmethod
     @once_differentiable
     def backward(ctx, upstream):
-        *_, x, y, rows, cols, values, weights, compliance, inv = ctx.saved_tensors
-        op = _Operator(rows, cols, values, weights, compliance, inv)
+        # Reading saved_tensors checks the seven original tensor versions.
+        x, y, *saved = ctx.saved_tensors[7:]
+        op = _Operator(*saved)
         w, v = op.solve(upstream, torch.zeros_like(y), ctx.tolerance)
-        _, _, da, dd, dr, dc, db, _ = ctx.needs_input_grad
+        _, _, _, da, dd, dr, dc, db, _ = ctx.needs_input_grad
         grads = (
             op.value_gradient(x, y, w, v) if da else None,
             (w * x).sum(0) if dd else None,
@@ -175,4 +205,4 @@ class DeviceSolve(torch.autograd.Function):
             [torch.isfinite(g).all() for g in outputs if g is not None]
         ).all():
             raise RuntimeError("nonfinite quadratic layer gradient")
-        return None, None, *outputs, None
+        return None, None, None, *outputs, None

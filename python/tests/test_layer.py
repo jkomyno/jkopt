@@ -44,6 +44,31 @@ def dense(c, b, values, d, r):
 
 
 class LayerTests(unittest.TestCase):
+    def test_factor_refresh_and_saved_graph(self):
+        c, b, a, d, r = problem()
+        model = layer(a, d, r)
+        model.method = "cholesky"
+        with torch.inference_mode():
+            assert_close(model(c, b), dense(c, b, a, d, r))
+        first = model(c, b)
+        with torch.no_grad():
+            # External writes through shared storage bypass version counters.
+            model.curvature.numpy()[0] *= 2
+            assert_close(model(c, b), dense(c, b, a, d, r))
+        # The first adjoint must still use the original factor.
+        original = dense(c, b, a, d.new_tensor([1, 2, 0.5]), r)
+        assert_close(
+            torch.autograd.grad(first.sum(), c), torch.autograd.grad(original.sum(), c)
+        )
+
+    def test_factor_limits(self):
+        c, b, a, d, r = problem()
+        model = layer(a, d, r)
+        model.method = "cholesky"
+        model.compliance = r.new_ones(513)
+        with self.assertRaisesRegex(ValueError, "workspace"):
+            model(c, b.new_ones(2, 513))
+
     def test_dependent_hard_rows_even_with_consistent_targets(self):
         ptr, cols = torch.tensor([0, 2, 4]), torch.tensor([0, 1, 0, 1])
         values, d, r = torch.ones(4), torch.ones(2), torch.zeros(2)
@@ -51,7 +76,7 @@ class LayerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "hard equality"):
             QuadraticLayer(ptr, cols, values, d, r)(c, b)
         with self.assertRaisesRegex(ValueError, "hard equality"):
-            DeviceSolve.apply(ptr, cols, values, d, r, c, b, 1e-10)
+            DeviceSolve.apply(None, ptr, cols, values, d, r, c, b, 1e-10)
 
     def test_dense_forward_and_all_five_gradients(self):
         for dtype in (torch.float64, torch.float32):

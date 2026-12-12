@@ -5,7 +5,7 @@ import torch
 from torch import Tensor, nn
 from torch.autograd.function import once_differentiable
 
-from ._device import DeviceSolve
+from ._device import DeviceSolve, _Operator
 
 
 def _array(tensor: Tensor, dtype=torch.float64):
@@ -65,6 +65,12 @@ class QuadraticLayer(nn.Module):
     with a common float32 or float64 dtype. Both backends solve in float64.
     Only first derivatives are supported.
 
+    method="auto" uses Rust on CPU and cached Cholesky on CUDA for systems
+    with at most 512 rows and 1,048,576 matrix entries including zeros.
+    Use "cholesky" to request that path on either device within those bounds,
+    or "sparse" to force matrix-free solves. Failed factorizations and
+    inaccurate solves fall back to sparse iteration.
+
     Invalid shapes or coefficients raise ValueError, mismatched dtypes raise
     TypeError and failed numerical verification raises RuntimeError.
 
@@ -83,6 +89,7 @@ class QuadraticLayer(nn.Module):
         compliance: Tensor,
         *,
         tolerance: float = 1e-10,
+        method: str = "auto",
     ):
         super().__init__()
         self.register_buffer("row_ptr", row_ptr)
@@ -97,42 +104,56 @@ class QuadraticLayer(nn.Module):
             else:
                 self.register_buffer(name, tensor)
         self.tolerance = tolerance
+        self.method = method
         self._cache = None
 
     def __getstate__(self):
         # Native workspaces are transient, including for deepcopy and spawn.
         return {**super().__getstate__(), "_cache": None}
 
-    def _prepare(self):
-        from . import _native
-
-        data = (
-            self.row_ptr,
-            self.col_idx,
-            self.values,
-            self.curvature,
-            self.compliance,
+    @torch.no_grad()
+    def _prepare(self, data, factorize):
+        # A different stream builds its own factor. No cross-stream reads of
+        # cached storage, even when callers synchronize input tensors themselves.
+        device = data[0].device
+        stream = torch.cuda.current_stream(device) if device.type == "cuda" else None
+        key = (
+            factorize,
+            self.tolerance,
+            device,
+            stream,
+            torch.is_inference_mode_enabled(),
         )
-        # Compare the data itself so optimizer steps, state_dict loads and even
-        # writes through shared NumPy storage invalidate the warm start.
         if self._cache is not None:
-            previous, tolerance, layer = self._cache
-            if tolerance == self.tolerance and all(
-                torch.equal(a, b) for a, b in zip(data, previous, strict=True)
+            previous, old_key, layer = self._cache
+            pairs = list(zip(data, previous, strict=True))
+            if key == old_key and all(
+                a.shape == b.shape and a.dtype == b.dtype for a, b in pairs
             ):
-                return layer
+                # Compare contents to catch writes through shared storage too.
+                if stream is None:
+                    same = all(torch.equal(a, b) for a, b in pairs)
+                else:
+                    same = torch.stack([(a == b).all() for a, b in pairs]).all()
+                if same:
+                    return layer
 
         snapshot = tuple(t.detach().clone() for t in data)
-        ptr, idx, values, curvature, compliance = snapshot
-        layer = _native.Layer(
-            _array(ptr, torch.int64),
-            _array(idx, torch.int64),
-            _array(values),
-            _array(curvature),
-            _array(compliance),
-            self.tolerance,
-        )
-        self._cache = snapshot, self.tolerance, layer
+        if factorize:
+            layer = _Operator.prepare(*snapshot).factorized()
+        else:
+            from . import _native
+
+            ptr, idx, values, curvature, compliance = snapshot
+            layer = _native.Layer(
+                _array(ptr, torch.int64),
+                _array(idx, torch.int64),
+                _array(values),
+                _array(curvature),
+                _array(compliance),
+                self.tolerance,
+            )
+        self._cache = snapshot, key, layer
         return layer
 
     def forward(self, costs: Tensor, targets: Tensor) -> Tensor:
@@ -141,8 +162,6 @@ class QuadraticLayer(nn.Module):
         _check("col_idx", self.col_idx, 1, (torch.int32, torch.int64))
         _check("costs", costs, 2, (torch.float32, torch.float64))
         _check("targets", targets, 2, (costs.dtype,))
-        for name in ("values", "curvature", "compliance"):
-            _check(name, getattr(self, name), 1, (costs.dtype,))
         shared = (
             self.row_ptr,
             self.col_idx,
@@ -150,24 +169,38 @@ class QuadraticLayer(nn.Module):
             self.curvature,
             self.compliance,
         )
+        _, _, values, curvature, compliance = shared
+        _check("values", values, 1, (costs.dtype,))
+        _check("curvature", curvature, 1, (costs.dtype,))
+        _check("compliance", compliance, 1, (costs.dtype,))
         if any(t.device != costs.device for t in (*shared, targets)):
             raise ValueError("all quadratic layer tensors must be on the same device")
         batch, n = costs.shape
         if (
             not batch
-            or n != self.curvature.numel()
-            or targets.shape != (batch, self.compliance.numel())
+            or n != curvature.numel()
+            or targets.shape != (batch, compliance.numel())
         ):
             raise ValueError(
                 "expected costs [batch, columns] and targets [batch, rows]"
             )
-        if costs.is_cuda:
-            return DeviceSolve.apply(*shared, costs, targets, self.tolerance)
+        m = targets.shape[1]
+        fits = m <= 512 and m * n <= 2**20
+        if self.method not in ("auto", "sparse", "cholesky"):
+            raise ValueError("method must be auto, sparse or cholesky")
+        if self.method == "cholesky" and not fits:
+            raise ValueError("Cholesky exceeds the dense workspace limit")
+        factorize = self.method == "cholesky" or (
+            self.method == "auto" and costs.is_cuda and fits
+        )
+        if costs.is_cuda or factorize:
+            op = self._prepare(shared, True) if factorize else None
+            return DeviceSolve.apply(op, *shared, costs, targets, self.tolerance)
         return _Solve.apply(
-            self._prepare(),
+            self._prepare(shared, False),
             costs,
             targets,
-            self.values,
-            self.curvature,
-            self.compliance,
+            values,
+            curvature,
+            compliance,
         )
