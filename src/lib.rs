@@ -12,6 +12,7 @@
 //!
 //! The default build iterates on one CPU thread and has no dependencies.
 //!
+//! - `python`: build the native extension for the PyTorch quadratic layer.
 //! - `threads`: let [`Settings::threads`] spread the iteration over a pool.
 //! - `wgpu`: enable [`Device::Wgpu`], a GPU through Metal, Vulkan, DirectX 12
 //!   or WebGPU. In a browser, use [`Solver::new_async`] and
@@ -45,6 +46,8 @@
 mod mps;
 mod pdlp;
 mod problem;
+#[cfg(feature = "python")]
+mod python;
 mod scalar;
 mod sparse;
 

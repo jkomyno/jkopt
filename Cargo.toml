@@ -11,7 +11,12 @@ publish = false
 [package.metadata.dist]
 dist = true
 
+[lib]
+crate-type = ["rlib", "cdylib"]
+
 [features]
+# Build the native extension for the Python package.
+python = ["dep:numpy", "dep:pyo3"]
 # Iterate on a GPU through wgpu: Metal, Vulkan, DirectX 12 or WebGPU.
 wgpu = ["dep:cubecl", "cubecl/wgpu"]
 # Iterate on an NVIDIA GPU through CUDA.
@@ -25,6 +30,8 @@ direct = ["dep:faer"]
 # Pinned exactly: the kernel interface changes between releases.
 cubecl = { version = "=0.11.4", optional = true }
 faer = { version = "0.24", default-features = false, features = ["sparse-linalg"], optional = true }
+numpy = { version = "0.30", optional = true }
+pyo3 = { version = "0.30", features = ["abi3-py311"], optional = true }
 rayon = { version = "1.10", optional = true }
 
 # `std::time::Instant` does not exist in a browser.

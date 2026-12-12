@@ -1,0 +1,16 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "jkopt"
+dynamic = ["version"]
+description = "Differentiable sparse quadratic optimization for PyTorch"
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26", "torch>=2.2"]
+
+[tool.maturin]
+features = ["python"]
+python-source = "python"
+module-name = "jkopt._native"
+locked = true
