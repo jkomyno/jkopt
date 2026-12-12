@@ -16,7 +16,7 @@ mise exec -- cargo bench --bench netlib -- --tier 2 --precision f32 --tolerance 
 ```
 
 The harness prints one TSV row per instance to standard output and a summary
-to standard error. Options: `--method pdhg|simplex`, `--suite`, `--tier`, `--device`, `--threads`, `--precision`,
+to standard error. Options: `--method auto|pdhg|simplex`, `--suite`, `--tier`, `--device`, `--threads`, `--precision`,
 `--tolerance`, `--time-limit`, `--check-every`, `--only <name>`. A device other
 than one CPU thread needs its feature, for example
 `cargo bench --bench netlib --features wgpu -- --device wgpu --precision f32`.
@@ -51,6 +51,9 @@ uv run scripts/compare_netlib.py --tier 2 --solvers pdlp > .cache/runs/pdlp.tsv
 - All CPU solvers use one thread, fresh sessions and a 10 s budget per LP.
   `--tolerance` defaults to `1e-4`. `highs` sets primal, dual, optimality and
   IPM tolerances to that value. `highs-default` keeps HiGHS's internal defaults.
+  `highs-ipm` and `highs-simplex` select the named algorithm with the same
+  tightened settings as `highs`. Both retain HiGHS presolve and IPM keeps
+  its default crossover setting. `auto` runs jkopt with `direct` enabled.
   PDLP uses the requested absolute and relative tolerances.
 - Time covers solver setup and execution after reading or converting the model.
   For jkopt the timer starts before `Solver::new`. For the Python bindings it
@@ -63,7 +66,9 @@ uv run scripts/compare_netlib.py --tier 2 --solvers pdlp > .cache/runs/pdlp.tsv
   and all three residuals within the same tolerance. Relative error against
   the manifest objective is reported separately.
 - Each round reverses the previous solver order. The summary compares paired
-  SGM10 ratios and counts wins using each LP's median charged time. For
+  SGM10 ratios and counts wins using each LP's median charged time. A second
+  timing summary uses only LPs where all solvers pass every round, including
+  the reference objective check. Its membership depends on the solver list. For
   accuracy it takes the largest of the three residuals in each round and
   uses the median of those maxima per LP. Pairwise comparisons include
   only LPs that both solvers verified in every round. At errors near

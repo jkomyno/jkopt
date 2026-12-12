@@ -76,9 +76,11 @@ def measure(lp, x, y):
     return primal, dual, gap, objective
 
 
-def solve_highs(solver, options, defaults):
+def solve_highs(solver, options, name):
     settings = {"threads": 1, "time_limit": options.time_limit}
-    if not defaults:
+    if name in ("highs-ipm", "highs-simplex"):
+        settings["solver"] = name.removeprefix("highs-")
+    if name != "highs-default":
         for key in ("primal_feasibility_tolerance", "dual_feasibility_tolerance",
                     "optimality_tolerance", "ipm_optimality_tolerance"):
             settings[key] = options.tolerance
@@ -179,8 +181,8 @@ def run_round(name, options, cases):
             key = case["name"]
             if local:
                 result = statuses[key], *read_point(directory / f"{key}.tsv", lp)
-            elif name in ("highs", "highs-default"):
-                result = solve_highs(solver, options, name == "highs-default")
+            elif name.startswith("highs"):
+                result = solve_highs(solver, options, name)
             else:
                 result = solve_pdlp(lp, options)
             yield key, score(lp, case, result, options)
@@ -190,6 +192,13 @@ def residual_medians(samples):
     """Only rank LPs that passed the common checks in every round."""
     return {key: median(max(row.primal, row.dual, row.gap) for row in rows)
             for key, rows in samples.items() if rows and all(row.verified for row in rows)}
+
+
+def jointly_accurate(samples, tolerance):
+    """Require the KKT checks and reference objective in every solver and round."""
+    return [key for key in next(iter(samples.values()))
+            if all(solver[key] and all(row.verified and row.objective_error <= tolerance
+                                       for row in solver[key]) for solver in samples.values())]
 
 
 def compare(options, cases, writer):
@@ -224,6 +233,16 @@ def compare(options, cases, writer):
         if residuals[name]:
             print(f"{name} median worst residual {median(residuals[name].values()):.3g} "
                   f"on {len(residuals[name])} always verified LPs", file=sys.stderr)
+    # Charge failures above, then isolate speed on a fixed, jointly accurate set.
+    common_accurate = jointly_accurate(samples, options.tolerance)
+    if common_accurate:
+        for name, solver in samples.items():
+            paired = [10 * math.expm1(sum(math.log1p(solver[k][r].seconds / 10)
+                                         for k in common_accurate) / len(common_accurate))
+                      for r in range(options.rounds)]
+            print(f"{name} median SGM10 {median(paired):.6f} s on "
+                  f"{len(common_accurate)} jointly accurate LPs", file=sys.stderr)
+
     first = options.solvers[0]
     for other in options.solvers[1:]:
         ratio = median(a / b for a, b in zip(times[first], times[other], strict=True))
@@ -252,7 +271,8 @@ def main():
     parser.add_argument("--time-limit", type=float, default=10.0)
     parser.add_argument("--tolerance", type=float, default=1e-4)
     parser.add_argument("--device", choices=("cpu", "wgpu"), default="cpu")
-    parser.add_argument("--solvers", choices=("jkopt", "auto", "simplex", "highs", "highs-default", "pdlp"), nargs="+",
+    parser.add_argument("--solvers", choices=("jkopt", "auto", "simplex", "highs", "highs-default",
+                                           "highs-ipm", "highs-simplex", "pdlp"), nargs="+",
                         default=["jkopt", "highs", "pdlp"])
     options = parser.parse_args()
     if options.rounds < 1 or not all(math.isfinite(v) and v > 0

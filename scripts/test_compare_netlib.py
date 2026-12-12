@@ -4,7 +4,7 @@ import math
 import unittest
 from types import SimpleNamespace
 
-from compare_netlib import residual_medians, score
+from compare_netlib import jointly_accurate, residual_medians, score
 
 
 class ComparisonTest(unittest.TestCase):
@@ -28,6 +28,13 @@ class ComparisonTest(unittest.TestCase):
         samples = {"verified": [exact, exact._replace(dual=2e-6), exact._replace(gap=1e-5)],
                    "late": [exact, self.check_point(2, -1, 11)]}
         self.assertEqual(residual_medians(samples), {"verified": 2e-6})
+
+    def test_common_set_excludes_any_late_or_inaccurate_round(self):
+        exact = self.check_point(2, -1)
+        a = {k: [exact, exact] for k in ("valid", "late", "inaccurate")}
+        b = dict(a, late=[self.check_point(2, -1, 11), exact],
+                 inaccurate=[exact, exact._replace(objective_error=0.01)])
+        self.assertEqual(jointly_accurate({"a": a, "b": b}, 1e-4), ["valid"])
 
     def test_an_optimal_status_cannot_hide_an_invalid_or_late_point(self):
         for args in [(3, -1), (2, 1), (1, -1), (math.nan, -1), (2, math.inf),
