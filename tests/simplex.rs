@@ -537,3 +537,73 @@ fn auto_recovers_an_original_certificate_when_the_reduced_lp_is_infeasible() {
     assert!(result.certificate.unwrap().verify(&lp));
     assert!(solver.basis().is_some());
 }
+
+#[test]
+fn assignment_reassigns_a_greedy_match_and_restores_scaled_prices() {
+    // Interleave the two sides and reverse one row's sign. Assigning the
+    // first worker to job 1 leaves no profitable edge for the second.
+    let lp = Problem::maximize(
+        vec![9., 8., 7., 0.],
+        Csr::from_triplets(
+            4,
+            4,
+            [
+                (0, 0, -2.),
+                (0, 1, -2.),
+                (1, 0, 3.),
+                (1, 2, 3.),
+                (2, 2, 0.5),
+                (2, 3, 0.5),
+                (3, 1, 4.),
+                (3, 3, 4.),
+            ],
+        )
+        .unwrap(),
+        Bounds::equal_to(vec![-2., 3., 0.5, 4.]).unwrap(),
+        Bounds::nonnegative(4),
+    )
+    .unwrap()
+    .with_offset(1.)
+    .unwrap();
+    let mut solver = Solver::new_auto(&lp, settings()).unwrap();
+    let sol = solver.solve();
+    assert_eq!(sol.status, Status::Optimal);
+    assert_eq!(
+        (sol.iterations, sol.objective, sol.dual_objective),
+        (2, 16., 16.)
+    );
+    assert_eq!(sol.x, [0., 1., 1., 0.]);
+    assert!(solver.basis().is_none());
+    assert_eq!(solver.solve().iterations, 0);
+    solver.set_objective(vec![9., 8., 7., 9.]).unwrap();
+    assert_eq!(solver.solve().x, [1., 0., 0., 1.]);
+    // A fractional upper bound invalidates integral matching.
+    solver
+        .set_var_bounds(Bounds::new(vec![0.; 4], vec![0.5, 1., 1., 1.]).unwrap())
+        .unwrap();
+    let next = solver.solve();
+    assert_eq!(next.status, Status::Optimal);
+    assert_eq!(next.x, [0.5; 4]);
+    assert!(solver.basis().is_some());
+}
+
+#[test]
+fn odd_cycles_require_fractional_assignments() {
+    let lp = Problem::minimize(
+        vec![1.; 6],
+        Csr::from_triplets(
+            6,
+            6,
+            (0..6).flat_map(|j| [(j, j, 1.), (3 * (j / 3) + (j + 1) % 3, j, 1.)]),
+        )
+        .unwrap(),
+        Bounds::equal_to(vec![1.; 6]).unwrap(),
+        Bounds::nonnegative(6),
+    )
+    .unwrap();
+    let mut solver = Solver::new_auto(&lp, settings()).unwrap();
+    let sol = solver.solve();
+    assert_eq!(sol.status, Status::Optimal);
+    assert_eq!(sol.x, [0.5; 6]);
+    assert!(solver.basis().is_some());
+}

@@ -1,5 +1,6 @@
 //! Cold-start LP method selection. Once simplex takes over it owns the session.
 
+mod assignment;
 #[cfg(feature = "direct")]
 mod reduce;
 use super::{
@@ -71,7 +72,8 @@ fn can_reduce(p: &Problem) -> bool {
 impl Solver {
     /// Selects a method for a linear program on one CPU thread in `f64`.
     ///
-    /// Small models use revised simplex. With the `direct` feature,
+    /// Unit assignment problems can use sparse minimum-cost matching.
+    /// Other small models use revised simplex. With the `direct` feature,
     /// larger models may start with a bounded predictor-corrector interior
     /// solve. On equality LPs the trial can eliminate implied bounds
     /// by substitution and recover the original primal and dual solution.
@@ -94,7 +96,9 @@ impl Solver {
     /// ```
     pub fn new_auto(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
         validate_lp(problem, &settings)?;
-        if settings.iteration_limit < 128 || !(try_interior(problem) || can_reduce(problem)) {
+        if settings.iteration_limit < 128
+            || !(assignment::candidate(problem) || try_interior(problem) || can_reduce(problem))
+        {
             return Self::new_simplex(problem, settings);
         }
         Ok(Self {
@@ -110,12 +114,8 @@ impl Solver {
         if let Some(result) = self.accept(&self.center, 0, start) {
             return result;
         }
-        #[cfg(feature = "direct")]
         let mut iterations = 0;
-        #[cfg(not(feature = "direct"))]
-        let iterations = 0;
-        #[cfg(feature = "direct")]
-        if let Some(point) = self.interior_trial(start, &mut iterations)
+        if let Some(point) = self.trial(start, &mut iterations)
             && let Some(result) = self.accept(&point, iterations, start)
         {
             self.center = point;
@@ -135,8 +135,7 @@ impl Solver {
         result
     }
 
-    #[cfg(feature = "direct")]
-    fn interior_trial(&self, start: Instant, iterations: &mut u64) -> Option<Point> {
+    fn trial(&self, start: Instant, iterations: &mut u64) -> Option<Point> {
         let mut opts = self.settings.clone();
         opts.iteration_limit /= 2;
         opts.time_limit = opts.time_limit.map(|t| t / 2);
@@ -145,26 +144,43 @@ impl Solver {
             .max(f64::MIN_POSITIVE)
             .min(self.settings.tolerance);
         let expired = || opts.time_limit.is_some_and(|t| start.elapsed() >= t);
-        let reduction = if can_reduce(&self.problem) {
-            Reduction::new(&self.problem, expired)
-        } else {
-            None
-        };
-        if expired() || (reduction.is_none() && !try_interior(&self.problem)) {
-            return None;
+        if let Some(point) =
+            assignment::solve(&self.problem, iterations, opts.iteration_limit, expired)
+        {
+            return Some(point);
         }
-        if let Some(r) = reduction {
-            let point = super::boost::interior(
-                &r.problem,
-                &r.project(&self.center),
-                &opts,
-                start,
-                iterations,
-            )?;
-            Some(r.recover(point))
-        } else {
-            super::boost::interior(&self.problem, &self.center, &opts, start, iterations)
+        #[cfg(feature = "direct")]
+        {
+            if expired() || *iterations > 0 {
+                return None;
+            }
+            if can_reduce(&self.problem)
+                && let Some(r) = Reduction::new(&self.problem, expired)
+            {
+                let point = if assignment::candidate(&r.problem) {
+                    assignment::solve(&r.problem, iterations, opts.iteration_limit, expired)?
+                } else {
+                    super::boost::interior(
+                        &r.problem,
+                        &r.project(&self.center),
+                        &opts,
+                        start,
+                        iterations,
+                    )?
+                };
+                return Some(r.recover(point));
+            }
+            if !expired() && try_interior(&self.problem) {
+                return super::boost::interior(
+                    &self.problem,
+                    &self.center,
+                    &opts,
+                    start,
+                    iterations,
+                );
+            }
         }
+        None
     }
 
     fn accept(&self, point: &Point, iterations: u64, start: Instant) -> Option<Solution> {

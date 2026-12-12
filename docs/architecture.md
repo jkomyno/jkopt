@@ -55,11 +55,25 @@ interface.
 
 ## Automatic LP selection
 
-`Solver::new_auto` accepts the same inputs as revised simplex. Without
-`direct` it uses simplex throughout. With that feature, the selector
-uses dimensions, nonzero counts, column degrees and the fraction of
-equalities to decide whether to try the interior solver. Small models
-and budgets below 128 iterations go straight to simplex.
+`Solver::new_auto` accepts the same inputs as revised simplex. Budgets
+below 128 iterations go straight to simplex. Otherwise, a [matching
+solver](../src/pdlp/auto/assignment.rs) checks for a unit assignment LP.
+Dividing each equality by its right-hand side must give unit coefficients.
+Each nonnegative variable must link two rows of a bipartite graph and
+allow a value of one. Either objective sense and arbitrary row order work.
+
+A shortest augmenting path adds one match per iteration. With node
+prices `y`, an edge from `u` to `v` costs `c_uv − y_u − y_v`. Adjusting
+prices by the remaining distance to the free endpoint keeps these costs
+nonnegative and makes every matched edge tight. Summing the equalities
+over the matching gives primal and dual objectives of equal value.
+The solver unscales the prices and checks the original LP. A failed
+search leaves simplex to establish the status.
+
+With `direct`, the selector also uses dimensions, nonzero counts, column
+degrees and the fraction of equalities to decide whether to try the
+interior solver. Substitution of a singleton supply into a flow balance
+can expose another assignment problem before that trial.
 
 On eligible all-equality models, [presolve](../src/pdlp/auto/reduce.rs)
 checks a pivot by bounding the contribution of the other variables.

@@ -75,7 +75,7 @@ impl Reduction {
                 }
                 let row = &rows[i];
                 let width = row.len();
-                if !(2..=128).contains(&width) {
+                if !(1..=128).contains(&width) {
                     continue;
                 }
                 let largest = row.values().map(|a| a.abs()).fold(0., f64::max);
@@ -86,7 +86,11 @@ impl Reduction {
                     .copied()
                     .filter(|&j| {
                         let height = cols[j].len();
-                        height <= 32
+                        // Substitute a singleton supply into its balance
+                        // equation. Leave forced assignment edges in place.
+                        (width > 1
+                            || (height == 2 && cols[j].keys().any(|&r| r != i && rhs[r] == 0.)))
+                            && height <= 32
                             && width.saturating_sub(2) * height.saturating_sub(2) <= 2
                             && row[&j].abs() >= 1e-4 * largest
                             && implied(row, j, rhs[i], p.var_bounds())

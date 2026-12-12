@@ -68,7 +68,8 @@ or `set_var_bounds` between solves. The default `Solver::new` uses PDHG
 and keeps the last point for the next solve.
 
 For automatic LP selection use `Solver::new_auto(&problem, settings)` or
-`--method auto` on one CPU thread in `f64`. With `--features direct`,
+`--method auto` on one CPU thread in `f64`. Unit assignment LPs can use
+sparse minimum-cost matching. With `--features direct`,
 larger LPs can try a predictor-corrector interior solve before switching
 to simplex. Equality substitutions are reversed before checking optimality
 on the original problem. Both methods share time and iteration limits.
