@@ -215,7 +215,8 @@ including zeros. Larger matrices use sparse iteration. Use
 `method="sparse"` to force iteration. See the [timings against qpth and
 PyTorch](benchmarks/README.md#pytorch-layers). With inequalities,
 `method="auto"` runs a dense active-set algorithm on CPU or CUDA within
-those same size limits. See [binding constraints and gradients](docs/research.md#when-decisions-have-capacity-limits).
+those same size limits. See [binding constraints and gradients](docs/research.md#when-decisions-have-capacity-limits)
+and the [comparison with qpth and CVXPYLayers](benchmarks/README.md#inequality-projections).
 
 ## Precision
 

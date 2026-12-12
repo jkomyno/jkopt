@@ -95,6 +95,78 @@ current comparison, use the CPU command above or run
 See the raw [M1 Pro](results/fixed-m1-pro.json) and
 [H200](results/fixed-h200.json) samples.
 
+### Inequality projections
+
+The [mixed QP benchmark](torch_inequalities.py) measures one forward pass
+and the gradients of a scalar loss with respect to costs and targets.
+Every sample has 16 variables, one fixed-total equality and 32 bounds.
+Allocation uses nonnegative variables and changing capacities. Coupled
+bounds apply to linear combinations of neighboring variables. The interior
+control leaves every inequality slack. Costs, targets and upstream gradients
+change on each pass. The matrix and positive diagonal curvature stay fixed.
+
+**Apple M1 Pro CPU**, PyTorch 2.15.0, one thread, nine measured passes.
+[Raw timings and errors](results/inequalities-m1-pro.json)
+
+| Case | Batch | jkopt 055cf43 (ms) | jkopt d3e4fbc (ms) | qpth (ms) | CVXPYLayers (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Allocation | 32 | 5.114 | 1.433 | 10.632 | 52.311 |
+| Allocation | 1,024 | 101.232 | 7.210 | 193.690 | 1,275.004 |
+| Coupled | 1,024 | 102.669 | 8.416 | 205.513 | 1,352.944 |
+| Interior | 256 | 3.360 | 1.162 | 43.572 | 310.576 |
+
+**NVIDIA H100 80 GB**, PyTorch 2.9.1+cu128, CUDA 12.8, eleven measured passes.
+[Raw timings, errors and source hashes](results/inequalities-h100.json)
+
+| Case | Batch | jkopt 055cf43 (ms) | jkopt d3e4fbc (ms) | qpth (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Allocation | 32 | 10.415 | 4.326 | 19.424 |
+| Allocation | 1,024 | 20.844 | 7.200 | 35.219 |
+| Coupled | 1,024 | 20.547 | 8.391 | 34.703 |
+| Interior | 256 | 3.087 | 3.102 | 20.012 |
+
+At batch 1,024 the [active-set changes](../docs/architecture.md#differentiable-inequalities)
+cut median time by 12.2–14.0× on the Mac and 2.45–2.89× on the H100.
+The H100 interior median increased by 0.5% with overlapping timing ranges.
+These small synthetic problems have up to 14 strictly binding inequalities
+per sample. Results may differ near switching boundaries, with larger
+matrices, or when training through matrix coefficients.
+
+Each entry is the median wall time after two warm-ups. Method order rotates
+each step. Inputs are already on the target device. Setup, data generation
+and reference checks are outside the timer. CUDA timings include a final
+synchronization. All methods use float64. qpth 0.0.18 uses its batched
+interior-point method with `eps=1e-10` and the extra curvature check off.
+CVXPYLayers 0.1.9 uses SCS with `eps=1e-9` and dense diffcp derivatives,
+one job in each direction. This backend runs on CPU, so the CUDA comparison
+excludes it.
+
+The generator plants the optimum and multipliers. An independent CPU solve
+of the full saddle system on the known binding rows supplies both reference
+gradients. A maximum absolute error above `1e-5` in any output on any pass
+disqualifies that timing. All passed. Worst errors across the two runs
+were below `7.8e-15` for both jkopt versions, `1.5e-7` for qpth and
+`4.1e-8` for CVXPYLayers. The H100 also passed 48 randomized mixed-constraint
+cases checking gradients for all five input families on a separate CUDA stream.
+
+To reproduce, use a Python 3.12 environment with the corresponding PyTorch
+build. Run the CUDA command on an NVIDIA host. The optional comparison
+packages are separate from jkopt's runtime dependencies.
+
+```sh
+python -m pip install 'qpth==0.0.18' 'numpy==1.26.4' 'cvxpy==1.7.5'
+# CPU comparison only
+python -m pip install 'cvxpylayers==0.1.9' 'diffcp==1.1.4' 'scs==3.3.2'
+mkdir -p .cache/inequality-base/jkopt_previous
+for file in __init__ layer _device _inequality; do
+  git show "055cf43:python/jkopt/$file.py" > ".cache/inequality-base/jkopt_previous/$file.py"
+done
+export PYTHONPATH=python:.cache/inequality-base
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+python benchmarks/torch_inequalities.py --previous --repeats 9
+python benchmarks/torch_inequalities.py --device cuda --previous --repeats 11
+```
+
 ## Quadratic layer
 
 The [layer benchmark](harnesses/layer.rs) times a complete forward pass
