@@ -40,6 +40,32 @@ The task checks formatting, runs Clippy on all targets and features, runs tests
 including doc tests, and builds documentation. Clippy and rustdoc warnings fail
 the check. To fix formatting, run `mise exec -- cargo fmt --all`.
 
+### Fuzz testing
+
+`mise run check-python` includes 48 reproducible sparse batches in CI. It
+compares the Rust and PyTorch device algorithms against a dense KKT solve
+and its autograd derivatives on CPU, then corrupts the CSR structure.
+Increase the case count locally or replay the failing seed printed by unittest.
+
+```sh
+JKOPT_FUZZ_CASES=10000 mise run check-python
+JKOPT_FUZZ_SEED=42 JKOPT_FUZZ_CASES=1 mise run check-python
+```
+
+Run the separate coverage-guided libFuzzer target for MPS and QPS parsing
+with AddressSanitizer. The task generates its harness under `.fuzz/`, keeps
+the evolving corpus there and seeds it from `scripts/fuzz/seeds/`. It checks
+agreement on linear models, dimensions, transpose round trips and Hessian
+symmetry. Save failures from `.fuzz/artifacts/models/` as regression tests.
+
+```sh
+mise exec -- rustup toolchain install nightly-2026-08-25 --profile minimal
+mise run fuzz                         # 20,000 executions
+JKOPT_FUZZ_RUNS=100000 mise run fuzz
+```
+
+### Minimum Rust version
+
 For compatibility changes, also test the declared MSRV:
 
 ```sh

@@ -40,3 +40,22 @@ uv pip install --python .cache/pytorch --torch-backend cpu --reinstall-package j
 uv run --no-project --python .cache/pytorch -m unittest discover -s python/tests -v
 uv run --no-project --python .cache/pytorch examples/train_layer.py
 """
+
+[tasks.fuzz]
+description = "Fuzz the MPS and QPS readers with libFuzzer"
+tools = { "cargo:cargo-fuzz" = "0.13.2" }
+run = """
+# cargo-fuzz invokes Cargo again, so select the same compiler for its child.
+nightly=nightly-2026-08-25
+RUSTC="$(rustup which --toolchain "$nightly" rustc)"
+export RUSTC
+host="$("$RUSTC" --print host-tuple)"
+rustfmt --edition 2024 --check scripts/fuzz/models.rs
+if [ ! -f .fuzz/Cargo.toml ]; then
+    cargo +"$nightly" fuzz init --fuzz-dir .fuzz --target models
+fi
+cp scripts/fuzz/models.rs .fuzz/fuzz_targets/models.rs
+mkdir -p .fuzz/corpus/models
+cp scripts/fuzz/seeds/* .fuzz/corpus/models/
+cargo +"$nightly" fuzz run --target "$host" --fuzz-dir .fuzz models -- -runs=${JKOPT_FUZZ_RUNS:-20000} -max_len=4096 -timeout=5
+"""

@@ -6,3 +6,5 @@
 /examples/web/*.mps
 
 __pycache__/
+
+/.fuzz/
