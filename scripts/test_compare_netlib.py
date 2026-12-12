@@ -1,10 +1,14 @@
 """Check the independent Netlib scorer against an LP with a known optimum."""
 
+import csv
 import math
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
-from compare_netlib import jointly_accurate, residual_medians, score
+from compare_netlib import jointly_accurate, load, residual_medians, score, solve_highs
+from generated_lps import generate
 
 
 class ComparisonTest(unittest.TestCase):
@@ -35,6 +39,21 @@ class ComparisonTest(unittest.TestCase):
         b = dict(a, late=[self.check_point(2, -1, 11), exact],
                  inaccurate=[exact, exact._replace(objective_error=0.01)])
         self.assertEqual(jointly_accurate({"a": a, "b": b}, 1e-4), ["valid"])
+
+    def test_generated_scale_pairs_have_the_same_known_optimum(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            with generate(directory, seed=42, tier=0).open() as manifest:
+                cases = list(csv.DictReader(manifest, delimiter="\t"))
+            self.assertEqual(len(cases), 6)
+            for original, scaled in zip(cases[::2], cases[1::2], strict=True):
+                self.assertEqual(original["objective"], scaled["objective"])
+                for case in (original, scaled):
+                    solver, lp = load(case, directory)
+                    point = solve_highs(solver, self.options, "highs-default")
+                    result = score(lp, case, point, self.options)
+                    self.assertTrue(result.verified)
+                    self.assertLess(result.objective_error, 1e-8)
 
     def test_an_optimal_status_cannot_hide_an_invalid_or_late_point(self):
         for args in [(3, -1), (2, 1), (1, -1), (math.nan, -1), (2, math.inf),

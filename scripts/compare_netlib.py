@@ -25,11 +25,11 @@ from ortools.pdlp.python import pdlp
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def load(case):
+def load(case, directory):
     name = case["name"]
     solver = highspy.Highs()
     solver.silent()
-    path = ROOT / ".cache" / "benchmarks" / "netlib" / f"{name}.mps"
+    path = directory / f"{name}.mps"
     if solver.readModel(str(path)) == highspy.HighsStatus.kError:
         raise ValueError(f"could not read {path}")
     solver.ensureRowwise()
@@ -131,6 +131,8 @@ def run_jkopt(directory, options, name):
         "--tolerance", str(options.tolerance), "--device", device,
         "--precision", "f32" if device == "wgpu" else "f64",
     ]
+    if options.generated_seed is not None:
+        command.extend(["--generated-dir", str(options.directory)])
     if options.only:
         command.extend(["--only", options.only])
     result = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)
@@ -177,7 +179,7 @@ def run_round(name, options, cases):
         if local:
             statuses = run_jkopt(directory, options, name)
         for case in cases:
-            solver, lp = load(case)
+            solver, lp = load(case, options.directory)
             key = case["name"]
             if local:
                 result = statuses[key], *read_point(directory / f"{key}.tsv", lp)
@@ -267,12 +269,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tier", type=int, choices=(0, 1, 2), default=0)
     parser.add_argument("--only")
+    parser.add_argument("--generated-seed", type=int,
+                        help="use seeded LPs with known optima instead of Netlib")
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--time-limit", type=float, default=10.0)
     parser.add_argument("--tolerance", type=float, default=1e-4)
     parser.add_argument("--device", choices=("cpu", "wgpu"), default="cpu")
-    parser.add_argument("--solvers", choices=("jkopt", "auto", "simplex", "highs", "highs-default",
-                                           "highs-ipm", "highs-simplex", "pdlp"), nargs="+",
+    parser.add_argument("--solvers", nargs="+",
+                        choices=("jkopt", "auto", "simplex", "highs", "highs-default",
+                                 "highs-ipm", "highs-simplex", "pdlp"),
                         default=["jkopt", "highs", "pdlp"])
     options = parser.parse_args()
     if options.rounds < 1 or not all(math.isfinite(v) and v > 0
@@ -280,7 +285,19 @@ def main():
         parser.error("rounds, time limit and tolerance must be positive and finite")
     if len(set(options.solvers)) != len(options.solvers):
         parser.error("duplicate solver")
-    with (ROOT / "benchmarks/netlib.tsv").open() as f:
+    with tempfile.TemporaryDirectory() as tmp:
+        if options.generated_seed is None:
+            options.directory = ROOT / ".cache" / "benchmarks" / "netlib"
+            manifest = ROOT / "benchmarks/netlib.tsv"
+        else:
+            from generated_lps import generate
+            options.directory = Path(tmp)
+            manifest = generate(options.directory, options.generated_seed, options.tier)
+        run_manifest(manifest, options, parser)
+
+
+def run_manifest(manifest, options, parser):
+    with manifest.open() as f:
         cases = [r for r in csv.DictReader(f, delimiter="\t") if int(r["tier"]) <= options.tier
                  and (options.only is None or r["name"] == options.only)]
     if not cases:

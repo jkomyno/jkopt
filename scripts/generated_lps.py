@@ -1,0 +1,84 @@
+"""Seeded continuous LPs with known optima from complementary primal and dual points."""
+
+import csv
+from hashlib import sha256
+from random import Random
+
+
+def assignment(n, rng, expanded):
+    # Every worker and job gets one match. Optionally route each worker's
+    # flow through an extra balance variable. Its lower bound is implied.
+    perm = list(range(n))
+    rng.shuffle(perm)
+    columns = []
+    for i in range(n):
+        jobs = [perm[i], *rng.sample([j for j in range(n) if j != perm[i]], 6)]
+        for job in jobs:
+            source = 2 * n + i if expanded else i
+            columns.append((int(job == perm[i]), [(source, 1), (n + job, 1)]))
+        if expanded:
+            columns.append((1, [(i, 1), (2 * n + i, -1)]))
+    return "E", n * (3 if expanded else 2), columns
+
+
+def packing(n, rng):
+    # Each activity consumes four different resources. Plant one positive
+    # activity per row and choose capacities so every row binds.
+    columns = []
+    for j in range(3 * n):
+        i = j % n
+        others = rng.sample([k for k in range(n) if k != i], 3)
+        terms = [(i, 16), *((k, rng.randint(1, 4)) for k in others)]
+        columns.append((rng.randint(1, 8) if j < n else 0, terms))
+    return "L", n, columns
+
+
+def write_lp(path, model, rng, scaled):
+    sense, rows, columns = model
+    prices = [-rng.randint(1, 16) for _ in range(rows)]
+    # Draw the same exponents even in the unscaled variant so the costs
+    # and column order agree exactly within a pair.
+    exponents = [rng.randint(-8, 8) for _ in range(rows)]
+    scales = [2 ** exponent if scaled else 1 for exponent in exponents]
+    rhs = [0] * rows
+    objective = 0
+    lines = [f"NAME          {path.stem}", "ROWS", " N  COST"]
+    lines.extend(f" {sense}  R{i}" for i in range(rows))
+    lines.append("COLUMNS")
+    rng.shuffle(columns)
+    for j, (x, terms) in enumerate(columns):
+        # c = A^T y + r with r nonnegative and x_j r_j = 0. Scaling
+        # constraints changes the certificate to y_i / scale_i.
+        cost = sum(a * prices[i] for i, a in terms)
+        if x == 0:
+            cost += rng.randint(0, 8)
+        objective += cost * x
+        lines.append(f"    X{j}  COST  {cost}")
+        for i, a in terms:
+            lines.append(f"    X{j}  R{i}  {a * scales[i]}")
+            rhs[i] += a * x
+    assert objective == sum(b * y for b, y in zip(rhs, prices, strict=True))
+    lines.append("RHS")
+    lines.extend(f"    B  R{i}  {b * scales[i]}" for i, b in enumerate(rhs) if b)
+    lines.append("ENDATA")
+    data = ("\n".join(lines) + "\n").encode("ascii")
+    path.write_bytes(data)
+    return rows, len(columns), sum(len(t) for _, t in columns), objective, sha256(data).hexdigest()
+
+
+def generate(directory, seed, tier):
+    """Write a temporary suite with the same manifest columns as Netlib."""
+    manifest = directory / "cases.tsv"
+    with manifest.open("w", newline="") as out:
+        writer = csv.writer(out, delimiter="\t", lineterminator="\n")
+        writer.writerow(["name", "tier", "rows", "cols", "nnz", "objective", "sha256"])
+        for level, n in enumerate((32, 192, 512)[:tier + 1]):
+            for family in ("assignment", "expanded", "packing"):
+                for scaled in (False, True):
+                    name = f"{family}-{n}" + ("-scaled" if scaled else "")
+                    rng = Random(f"{seed}-{family}-{n}")
+                    model = (packing(n, rng) if family == "packing"
+                             else assignment(n, rng, family == "expanded"))
+                    info = write_lp(directory / f"{name}.mps", model, rng, scaled)
+                    writer.writerow([name, level, *info])
+    return manifest

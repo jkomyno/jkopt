@@ -26,6 +26,7 @@ struct Options {
     tier: u32,
     only: Option<String>,
     points: Option<PathBuf>,
+    generated_dir: Option<PathBuf>,
     time_limit: f64,
     settings: Settings,
 }
@@ -37,6 +38,7 @@ fn options() -> Result<Options, String> {
         tier: 0,
         only: None,
         points: None,
+        generated_dir: None,
         time_limit: 10.0,
         settings: Settings::default(),
     };
@@ -61,6 +63,7 @@ fn options() -> Result<Options, String> {
                 }
             }
             "--tier" => options.tier = value.parse().map_err(|e| bad(&e))?,
+            "--generated-dir" => options.generated_dir = Some(value.into()),
             "--points" => options.points = Some(value.into()),
             "--only" => options.only = Some(value),
             "--time-limit" => options.time_limit = value.parse().map_err(|e| bad(&e))?,
@@ -182,13 +185,20 @@ fn main() -> Result<(), String> {
     let options = options()?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     if let Suite::Infeasible = options.suite {
-        if options.points.is_some() {
-            return Err("--points needs the feasible Netlib suite".into());
+        if options.points.is_some() || options.generated_dir.is_some() {
+            return Err("--points and --generated-dir require the feasible suite".into());
         }
         return check_infeasible(root, &options);
     }
-    let manifest = std::fs::read_to_string(root.join("benchmarks/netlib.tsv"))
-        .map_err(|error| format!("benchmarks/netlib.tsv: {error}"))?;
+    let (inputs, manifest_path) = match &options.generated_dir {
+        Some(dir) => (dir.clone(), dir.join("cases.tsv")),
+        None => (
+            root.join(".cache/benchmarks/netlib"),
+            root.join("benchmarks/netlib.tsv"),
+        ),
+    };
+    let manifest = std::fs::read_to_string(&manifest_path)
+        .map_err(|error| format!("{}: {error}", manifest_path.display()))?;
 
     println!(
         "name\trows\tcols\tnnz\tstatus\titerations\trestarts\tseconds\tprimal\tdual\tgap\tobjective\tobjective_error"
@@ -209,7 +219,14 @@ fn main() -> Result<(), String> {
         if tier > options.tier || options.only.as_deref().is_some_and(|only| only != name) {
             continue;
         }
-        let path = root.join(format!(".cache/benchmarks/netlib/{name}.mps"));
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        {
+            return Err(format!("invalid instance name {name:?}"));
+        }
+        let path = inputs.join(format!("{name}.mps"));
         let text = std::fs::read_to_string(&path).map_err(|error| {
             format!(
                 "{}: {error}; run scripts/fetch_benchmarks.py",

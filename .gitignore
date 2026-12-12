@@ -4,3 +4,5 @@
 /.cache/
 /examples/web/pkg/
 /examples/web/*.mps
+
+__pycache__/

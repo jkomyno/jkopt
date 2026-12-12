@@ -83,6 +83,25 @@ Check the scorer on a small analytic LP, including invalid and late points.
 uv run --no-project --with highspy==1.16.1 --with ortools==10.0.0rc1 python -B scripts/test_compare_netlib.py
 ```
 
+### Seeded LPs with known optima
+
+Use `--generated-seed` to generate temporary MPS files and a manifest
+locally. Each tier adds six LPs. Sizes 32, 192 and 512 each include
+sparse assignment, assignment with explicit flow balance variables, and
+resource packing. Each LP is paired with a copy whose rows and right-hand
+sides are multiplied by powers of two between `2^-8` and `2^8`.
+
+[The generator](../scripts/generated_lps.py) plants a feasible nonnegative
+point `x`, sets `b = Ax`, chooses nonpositive row prices `y`, and sets
+`c = Aᵀy + r` with `r ≥ 0` and `xᵀr = 0`. Thus `cᵀx = bᵀy` certifies the
+reference objective before either solver runs. The comparison uses the
+same point export, unscaled checks and timing rules as Netlib. Record the
+seed and Python version when comparing runs.
+
+```sh
+uv run scripts/compare_netlib.py --generated-seed 20261212 --tier 2 --rounds 5 --time-limit 15 --tolerance 5e-9 --solvers auto simplex highs-default highs highs-ipm highs-simplex > .cache/runs/generated.tsv
+```
+
 ### Check infeasibility certificates
 
 [`infeasible.tsv`](infeasible.tsv) lists all 29 LPs in the
