@@ -250,6 +250,36 @@ mise exec -- cargo test --locked --features cuda --lib normal_product_cuda -- --
 mise exec -- cargo test --locked --features cuda --test layer batched_cuda -- --ignored
 ```
 
+### PyTorch CUDA tensors
+
+The [CUDA implementation](../python/jkopt/_device.py) uses PyTorch
+operations on the calling stream. The Rust CubeCL API takes host slices
+and returns host solutions, so the Python layer dispatches CUDA tensors
+directly to device operations. This avoids raw pointer ownership transfers
+and host staging. It uses fresh workspaces for each call. PyTorch saves the
+forward solution and operator with tensor version checks for backward.
+
+The solver gathers and sums sparse products with the batch dimension
+innermost. It tiles the nonzeros to bound the size of intermediate
+gathers. Each PCG block starts from the reconstructed residual and masks
+converged samples. The first block runs up to eight steps, doubling to a
+maximum of 64 or the row count. Scalar validation and convergence checks
+synchronize with the host. This path does not support CUDA graph capture.
+
+For hard equalities a nonzero column unique to each hard row certifies
+independence. Otherwise the layer checks numerical rank on the normalized
+hard rows with relative tolerance `1e-12`. It rejects ambiguous cases
+above 2,097,152 dense coefficients. This conservative test can reject
+matrices the Rust sparse elimination accepts.
+
+With the package installed in a CUDA-enabled Python environment, run
+`python -m unittest discover -s python/tests -p test_cuda.py -v`.
+The tests run 48 generated problems on a non-default stream and check
+solutions and all five gradients against a CPU dense solve. A dispatch
+guard rejects operations that return CPU tensors during the device solve
+or its adjoint. Separate checks cover mixed devices, in-place mutation
+and a projection spanning two gather tiles. The tests skip without CUDA.
+
 ## Simplex for repeated LPs
 
 `Solver::new_simplex` works with the variables and row activities together.

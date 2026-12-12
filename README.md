@@ -166,14 +166,29 @@ torch.testing.assert_close(predictions.grad, torch.tensor([[2., -2.], [-1., 1.]]
 Pass `nn.Parameter` for trainable CSR values, curvature or compliance.
 The layer sums their gradients over the batch. Keep curvature positive
 and compliance nonnegative. At zero compliance the derivative is one-sided.
-Unchanged coefficients reuse the Rust workspace and warm starts. Each
-forward pass keeps its own solution for backward.
+Each forward pass keeps its own solution for backward.
 
-The Python module supports first-order autograd on strided CPU tensors.
-Use one floating dtype (`float32` or `float64`) and sorted, unique CSR
-column indices per row (`int32` or `int64`). It copies inputs into Rust,
-solves in double precision and returns the input dtype. CUDA and MPS
-tensors are rejected to avoid implicit device transfers.
+Use strided tensors on one CPU or CUDA device, a common floating dtype
+(`float32` or `float64`) and sorted, unique CSR column indices per row
+(`int32` or `int64`). Both paths solve in double precision and support
+first-order autograd. CPU inputs are copied into Rust, which reuses its
+workspace and warm starts while coefficients stay unchanged.
+
+With CUDA-enabled PyTorch, move the layer and inputs to the same GPU.
+
+```python
+project = project.cuda()
+predictions_gpu = predictions.detach().cuda().requires_grad_()
+x_gpu = project(-predictions_gpu, targets.cuda())
+x_gpu.square().sum().backward()
+```
+
+The [CUDA tensor path](docs/architecture.md#pytorch-cuda-tensors) operates
+directly on PyTorch storage on the current stream. Inputs, solutions and
+gradients stay on the GPU. It allocates device workspaces, promotes
+`float32` on device and synchronizes for scalar checks. MPS tensors and
+mixed devices are rejected. See [fuzz testing](CONTRIBUTING.md#fuzz-testing)
+for reproducible CPU checks.
 
 ## Precision
 
