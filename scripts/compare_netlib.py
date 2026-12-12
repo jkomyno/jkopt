@@ -203,6 +203,25 @@ def jointly_accurate(samples, tolerance):
                                        for row in solver[key]) for solver in samples.values())]
 
 
+def highs_speedups(samples, tolerance):
+    """Compare auto with the fastest accurate HiGHS median for each LP."""
+    def valid_time(rows):
+        if rows and all(r.verified and r.objective_error <= tolerance and r.seconds > 0
+                        for r in rows):
+            return median(r.seconds for r in rows)
+        return None
+
+    ratios = {}
+    for key, rows in samples.get("auto", {}).items():
+        elapsed = valid_time(rows)
+        competitors = [time for name, cases in samples.items()
+                       if name.startswith("highs") and len(cases[key]) == len(rows)
+                       and (time := valid_time(cases[key])) is not None]
+        if elapsed and competitors:
+            ratios[key] = min(competitors) / elapsed
+    return ratios
+
+
 def compare(options, cases, writer):
     times = {name: [] for name in options.solvers}
     samples = {name: {case["name"]: [] for case in cases} for name in options.solvers}
@@ -244,6 +263,13 @@ def compare(options, cases, writer):
                       for r in range(options.rounds)]
             print(f"{name} median SGM10 {median(paired):.6f} s on "
                   f"{len(common_accurate)} jointly accurate LPs", file=sys.stderr)
+
+    speedups = highs_speedups(samples, options.tolerance)
+    if speedups:
+        print(f"auto vs fastest verified HiGHS median per LP: {len(speedups)}/{len(cases)} "
+              f"comparable, {sum(v > 1 for v in speedups.values())} faster, "
+              f"{sum(v >= 20 for v in speedups.values())} at least 20x faster, "
+              f"median speedup {median(speedups.values()):.2f}x", file=sys.stderr)
 
     first = options.solvers[0]
     for other in options.solvers[1:]:

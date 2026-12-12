@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from compare_netlib import jointly_accurate, load, residual_medians, score, solve_highs
+from compare_netlib import highs_speedups, jointly_accurate, load, residual_medians, score, solve_highs
 from generated_lps import generate
 
 
@@ -39,6 +39,20 @@ class ComparisonTest(unittest.TestCase):
         b = dict(a, late=[self.check_point(2, -1, 11), exact],
                  inaccurate=[exact, exact._replace(objective_error=0.01)])
         self.assertEqual(jointly_accurate({"a": a, "b": b}, 1e-4), ["valid"])
+
+    def test_speedup_uses_fastest_passing_median_and_excludes_unpaired_cases(self):
+        def runs(*times):
+            return [self.check_point(2, -1, t) for t in times]
+
+        auto = {k: runs(0.05, 0.25, 0.1) for k in ("a", "b", "c", "d")}
+        auto["d"][0] = auto["d"][0]._replace(objective_error=0.01)
+        defaults = {k: runs(4, 3, 1) for k in auto}
+        ipm = {k: runs(2, 2, 3) for k in auto}
+        ipm["b"][0] = ipm["b"][0]._replace(objective_error=0.01)
+        defaults["c"] = runs(1, 2, 11)
+        ipm["c"] = runs(1, 2)
+        samples = {"auto": auto, "highs-default": defaults, "highs-ipm": ipm, "simplex": auto}
+        self.assertEqual(highs_speedups(samples, 1e-4), {"a": 20., "b": 30.})
 
     def test_generated_scale_pairs_have_the_same_known_optimum(self):
         with tempfile.TemporaryDirectory() as tmp:
