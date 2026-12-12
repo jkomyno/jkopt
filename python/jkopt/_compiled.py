@@ -5,6 +5,7 @@ to the adjoint without capturing native handles or data-dependent iterations.
 """
 
 import math
+import typing
 
 import torch
 from torch import Tensor
@@ -12,6 +13,10 @@ from torch import Tensor
 from ._cpu import solve_pair
 from ._device import _Operator, gradients
 from ._inequality import _solve as solve_inequalities
+
+# The PyTorch 2.4 schema parser only recognizes typing.List at runtime.
+_TensorList = typing.List[Tensor]  # noqa: UP006
+_BoolList = typing.List[bool]  # noqa: UP006
 
 
 def _run(
@@ -45,7 +50,7 @@ def solve(
     upper: Tensor | None,
     tolerance: float,
     factorize: bool,
-) -> list[Tensor]:
+) -> _TensorList:
     if not math.isfinite(tolerance) or tolerance <= 0:
         raise ValueError("tolerance must be finite and positive")
     x, y, active, ambiguous = _run(
@@ -83,14 +88,14 @@ def _fake_solve(ptr, cols, values, d, r, costs, targets, upper, tolerance, facto
 
 @torch.library.custom_op("jkopt::adjoint", mutates_args=())
 def _adjoint(
-    shared: list[Tensor],
-    state: list[Tensor],
+    shared: _TensorList,
+    state: _TensorList,
     upper: Tensor | None,
     upstream: Tensor,
     tolerance: float,
     factorize: bool,
-    needed: list[bool],
-) -> list[Tensor]:
+    needed: _BoolList,
+) -> _TensorList:
     x, y, active, ambiguous, *snapshot = state
     ptr, cols, _, d, _ = snapshot[:5]
     if upper is not None:
