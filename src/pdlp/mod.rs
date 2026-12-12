@@ -13,6 +13,7 @@
 //! by it. A restart therefore doubles as a step of iterative refinement, at
 //! the cost of the two matrix products the convergence check computes anyway.
 
+mod auto;
 #[cfg(feature = "direct")]
 mod boost;
 mod certificate;
@@ -397,6 +398,7 @@ pub struct Solver {
 }
 
 enum Backend {
+    Auto,
     Pdhg(Pdhg),
     Simplex(simplex::Simplex),
     #[cfg(feature = "direct")]
@@ -587,15 +589,7 @@ impl Solver {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn new_simplex(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
-        validate_settings(&settings)?;
-        if settings.device != Device::Cpu
-            || settings.precision != Precision::F64
-            || settings.threads != 1
-            || problem.quadratic().is_some()
-            || !problem.cones().is_empty()
-        {
-            return Err(SettingsError::UnsupportedSimplexProblem);
-        }
+        auto::validate_lp(problem, &settings)?;
         let simplex = simplex::Simplex::new(problem)?;
         Ok(Self {
             problem: problem.clone(),
@@ -811,6 +805,7 @@ impl Solver {
     /// ```
     pub async fn solve_async(&mut self) -> Solution {
         match &mut self.backend {
+            Backend::Auto => self.solve_auto(),
             Backend::Simplex(simplex) => simplex.solve(&self.problem, &self.settings),
             Backend::Pdhg(pdhg) => {
                 pdhg.solve(&self.problem, &self.settings, &mut self.center)

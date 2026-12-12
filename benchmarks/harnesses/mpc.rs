@@ -276,7 +276,8 @@ fn main() -> Result<(), String> {
                 method = match value.as_str() {
                     "pdhg" => Solver::new,
                     "simplex" => Solver::new_simplex,
-                    _ => return Err(bad(&"expected pdhg or simplex")),
+                    "auto" => Solver::new_auto,
+                    _ => return Err(bad(&"expected auto, pdhg or simplex")),
                 }
             }
             "--horizons" => {

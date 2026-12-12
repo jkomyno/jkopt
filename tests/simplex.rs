@@ -402,3 +402,68 @@ fn refactors_and_reuses_a_sparse_basis_larger_than_the_old_table_limit() {
     assert!(next.y[..n].iter().all(|&y| (y - 2.).abs() < 1e-10));
     assert!(next.y[n..].iter().all(|&y| y == 0.));
 }
+
+#[test]
+fn auto_keeps_a_small_lp_basis_after_edits_and_honors_limits() {
+    let mut solver = Solver::new_auto(
+        &packing(),
+        Settings {
+            iteration_limit: 1,
+            ..settings()
+        },
+    )
+    .unwrap();
+    let first = solver.solve();
+    assert_eq!(
+        (first.status, first.iterations),
+        (Status::IterationLimit, 1)
+    );
+    assert_eq!(solver.solve().status, Status::Optimal);
+    assert!(solver.basis().is_some());
+    solver
+        .set_row_bounds(Bounds::at_most(vec![9., 6.]).unwrap())
+        .unwrap();
+    let next = solver.solve();
+    assert_eq!(next.iterations, 0);
+    assert_eq!(next.x, [4., 1.]);
+    assert!(matches!(
+        Solver::new_auto(
+            &packing(),
+            Settings {
+                precision: Precision::F32,
+                ..settings()
+            }
+        ),
+        Err(SettingsError::UnsupportedSimplexProblem)
+    ));
+}
+
+#[cfg(feature = "direct")]
+#[test]
+fn auto_solves_a_wide_lp_and_rechecks_its_warm_start_after_edits() {
+    // Independent rows with a unique most profitable column in each.
+    let m = 512;
+    let n = m * 9;
+    let lp = Problem::maximize(
+        (0..n).map(|j| if j % 9 == 0 { 2. } else { 1. }).collect(),
+        Csr::from_triplets(m, n, (0..n).map(|j| (j / 9, j, 1.))).unwrap(),
+        Bounds::at_most(vec![3.; m]).unwrap(),
+        Bounds::nonnegative(n),
+    )
+    .unwrap()
+    .with_offset(7.)
+    .unwrap();
+    let mut solver = Solver::new_auto(&lp, settings()).unwrap();
+    assert!(solver.basis().is_none());
+    let first = solver.solve();
+    assert_eq!(first.status, Status::Optimal);
+    assert!((first.objective - 3079.).abs() < 1e-5);
+    assert!(first.y.iter().all(|v| (v - 2.).abs() < 1e-6));
+    assert_eq!(solver.solve().iterations, 0);
+    solver
+        .set_row_bounds(Bounds::at_most(vec![1.; m]).unwrap())
+        .unwrap();
+    let next = solver.solve();
+    assert_eq!(next.status, Status::Optimal);
+    assert!((next.objective - 1031.).abs() < 1e-5);
+}

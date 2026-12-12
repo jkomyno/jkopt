@@ -119,12 +119,12 @@ def solve_pdlp(lp, options):
 
 def run_jkopt(directory, options, name):
     simplex = name == "simplex"
-    device = "cpu" if simplex else options.device
+    device = options.device if name == "jkopt" else "cpu"
     features = "direct,wgpu" if device == "wgpu" else "direct"
     command = [
         "mise", "exec", "--", "cargo", "bench", "--locked", "--bench", "netlib",
         *([] if simplex else ["--features", features]), "--", "--tier", str(options.tier),
-        "--method", "simplex" if simplex else "pdhg",
+        "--method", "pdhg" if name == "jkopt" else name,
         "--points", str(directory), "--time-limit", str(options.time_limit),
         "--tolerance", str(options.tolerance), "--device", device,
         "--precision", "f32" if device == "wgpu" else "f64",
@@ -171,7 +171,7 @@ def score(lp, case, result, options):
 def run_round(name, options, cases):
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
-        local = name in ("jkopt", "simplex")
+        local = name in ("jkopt", "auto", "simplex")
         if local:
             statuses = run_jkopt(directory, options, name)
         for case in cases:
@@ -252,7 +252,7 @@ def main():
     parser.add_argument("--time-limit", type=float, default=10.0)
     parser.add_argument("--tolerance", type=float, default=1e-4)
     parser.add_argument("--device", choices=("cpu", "wgpu"), default="cpu")
-    parser.add_argument("--solvers", choices=("jkopt", "simplex", "highs", "highs-default", "pdlp"), nargs="+",
+    parser.add_argument("--solvers", choices=("jkopt", "auto", "simplex", "highs", "highs-default", "pdlp"), nargs="+",
                         default=["jkopt", "highs", "pdlp"])
     options = parser.parse_args()
     if options.rounds < 1 or not all(math.isfinite(v) and v > 0

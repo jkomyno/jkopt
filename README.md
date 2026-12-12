@@ -67,6 +67,12 @@ A `Solver` is a session. Update it with `set_objective`, `set_row_bounds`
 or `set_var_bounds` between solves. The default `Solver::new` uses PDHG
 and keeps the last point for the next solve.
 
+For automatic LP selection use `Solver::new_auto(&problem, settings)` or
+`--method auto` on one CPU thread in `f64`. With `--features direct`,
+larger LPs can try PDHG with interior-point refinement before switching
+to simplex. A time or iteration budget applies across both methods.
+Choose simplex explicitly when the caller needs a reusable basis.
+
 For LPs, `Solver::new_simplex(&problem, settings)` keeps the factored
 basis across updates. Call `solver.basis()` to inspect the positions of
 variables and row activities. Simplex runs on one CPU thread in `f64` and

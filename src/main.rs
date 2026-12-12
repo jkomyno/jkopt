@@ -9,7 +9,7 @@ const USAGE: &str = "\
 Usage: jkopt solve <FILE.mps|FILE.qps> [OPTIONS]
 
 Options:
-  --method <pdhg|direct|simplex>  Solver method [default: pdhg]
+  --method <auto|pdhg|direct|simplex>  Solver method [default: pdhg]
   --device <cpu|wgpu|cuda>  Where the iteration runs [default: cpu]
   --grid <ROWSxCOLS>        Split the matrix across CPU tiles or CUDA devices
   --threads <N>             CPU threads of the iteration [default: 1]
@@ -56,6 +56,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
                     "pdhg" => Solver::new,
                     "direct" => Solver::new_direct,
                     "simplex" => Solver::new_simplex,
+                    "auto" => Solver::new_auto,
                     other => return Err(format!("unknown method {other:?}")),
                 };
             }
