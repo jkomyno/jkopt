@@ -17,6 +17,8 @@ Canonical skills live in `.agents/skills/`. Read the matching `SKILL.md` when ne
 
 - `rust-best-practices`: writing or changing Rust; load reference digests only as needed.
 - `rust-review`: reviewing Rust code or a diff.
+- `pytorch-layer`: working on PyTorch integration, gradients or training examples.
+- `gpu-kernel`: optimizing CUDA kernels and checking GPU benchmark claims.
 
 These are guidance, subordinate to the user's request and this repository's rules.
 This starter intentionally uses one package and a small lint set. A skill's suggestions
