@@ -1,9 +1,11 @@
 //! Cold-start LP method selection. Once simplex takes over it owns the session.
 
+mod reduce;
 use super::{
-    Backend, Device, Instant, Point, Precision, Problem, Settings, SettingsError, Solution, Solver,
-    Status, simplex, validate_settings,
+    Backend, Device, Instant, Point, Precision, Problem, Residuals, Settings, SettingsError,
+    Solution, Solver, Status, kkt, simplex, validate_settings,
 };
+use reduce::Reduction;
 
 pub(super) fn validate_lp(problem: &Problem, settings: &Settings) -> Result<(), SettingsError> {
     validate_settings(settings)?;
@@ -54,12 +56,24 @@ fn try_interior(problem: &Problem) -> bool {
     a.nnz() / n >= 4 && equalities * 5 < m * 4
 }
 
+fn can_reduce(p: &Problem) -> bool {
+    let m = p.num_rows();
+    cfg!(feature = "direct")
+        && m >= 512
+        && p.num_vars() >= m
+        && p.num_vars() + m <= 32_768
+        && p.constraints().nnz() <= 200_000
+        && p.row_bounds().lower() == p.row_bounds().upper()
+}
+
 impl Solver {
     /// Selects a method for a linear program on one CPU thread in `f64`.
     ///
-    /// Small and sparse models use revised simplex. With the `direct` feature,
+    /// Small models use revised simplex. With the `direct` feature,
     /// larger models may start with a bounded PDHG trial including interior
-    /// refinement. A failed trial leaves the remaining budget to simplex.
+    /// refinement. On equality LPs the trial can eliminate implied bounds
+    /// by substitution and recover the original primal and dual solution.
+    /// A failed trial leaves the remaining budget to simplex.
     /// Use [`Self::new_simplex`] if a basis is required on every solve.
     ///
     /// # Errors
@@ -78,7 +92,7 @@ impl Solver {
     /// ```
     pub fn new_auto(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
         validate_lp(problem, &settings)?;
-        if settings.iteration_limit < 128 || !try_interior(problem) {
+        if settings.iteration_limit < 128 || !(try_interior(problem) || can_reduce(problem)) {
             return Self::new_simplex(problem, settings);
         }
         Ok(Self {
@@ -91,29 +105,53 @@ impl Solver {
 
     pub(super) fn solve_auto(&mut self) -> Solution {
         let start = Instant::now();
+        if let Some(result) = self.accept(&self.center, 0, 0, start) {
+            return result;
+        }
         let mut opts = self.settings.clone();
         opts.iteration_limit = (opts.iteration_limit / 2).min(512);
         opts.time_limit = opts.time_limit.map(|limit| limit / 2);
-        // Leave room for rounding in the original objective and gap.
         opts.tolerance = (0.25 * opts.tolerance)
             .max(f64::MIN_POSITIVE)
             .min(self.settings.tolerance);
+        let expired = || opts.time_limit.is_some_and(|t| start.elapsed() >= t);
+        let reduction = if can_reduce(&self.problem) {
+            Reduction::new(&self.problem, expired)
+        } else {
+            None
+        };
+        let lp = reduction.as_ref().map_or(&self.problem, |r| &r.problem);
         let mut iterations = 0;
         let mut restarts = 0;
-        if let Ok(mut trial) = Self::new(&self.problem, opts) {
-            trial.center.clone_from(&self.center);
+        if (reduction.is_some() || try_interior(lp))
+            && !expired()
+            && let Ok(mut trial) = Self::new(lp, opts)
+        {
+            trial.center = reduction
+                .as_ref()
+                .map_or_else(|| self.center.clone(), |r| r.project(&self.center));
             trial.settings.time_limit = trial
                 .settings
                 .time_limit
                 .map(|t| t.saturating_sub(start.elapsed()));
             let mut result = trial.solve();
-            if result.status == Status::Optimal || result.certificate.is_some() {
+            iterations = result.iterations;
+            restarts = result.restarts;
+            if let Some(reduced) = reduction {
+                // A certificate on the smaller model must never escape.
+                // Recover original witnesses via simplex on failure.
+                if result.status == Status::Optimal {
+                    let point = reduced.recover(trial.center);
+                    if let Some(solution) = self.accept(&point, iterations, restarts, start) {
+                        self.center = point;
+                        return solution;
+                    }
+                }
+            } else if result.status == Status::Optimal || result.certificate.is_some() {
                 self.center = trial.center;
                 result.solve_time = start.elapsed();
                 return result;
             }
-            iterations = result.iterations;
-            restarts = result.restarts;
         }
         let mut simplex =
             simplex::Simplex::new(&self.problem).expect("LP dimensions checked at construction");
@@ -128,5 +166,37 @@ impl Solver {
         result.restarts += restarts;
         result.solve_time = start.elapsed();
         result
+    }
+
+    fn accept(
+        &self,
+        point: &Point,
+        iterations: u64,
+        restarts: u32,
+        start: Instant,
+    ) -> Option<Solution> {
+        let check = kkt::evaluate(
+            &self.problem,
+            &point.x,
+            &point.y,
+            &mut kkt::Products::default(),
+        );
+        let sign = self.problem.sense().sign();
+        (check.worst() <= self.settings.tolerance).then(|| Solution {
+            status: Status::Optimal,
+            certificate: None,
+            x: point.x.clone(),
+            y: point.y.iter().map(|y| y * sign).collect(),
+            objective: check.primal_objective * sign,
+            dual_objective: check.dual_objective * sign,
+            residuals: Residuals {
+                primal: check.primal,
+                dual: check.dual,
+                gap: check.gap,
+            },
+            iterations,
+            restarts,
+            solve_time: start.elapsed(),
+        })
     }
 }
