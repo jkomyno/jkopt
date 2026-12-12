@@ -250,6 +250,43 @@ mise exec -- cargo test --locked --features cuda --lib normal_product_cuda -- --
 mise exec -- cargo test --locked --features cuda --test layer batched_cuda -- --ignored
 ```
 
+### Fixed PyTorch projections
+
+For fixed A, D and R, the minimizer is linear in the concatenated costs
+and targets. `QuadraticLayer.fixed()` solves the equations for the basis
+vectors in one batch. The resulting map has shape `(n + m, n)`. It is
+limited to 1,048,576 entries and 512 constraint rows. It is a buffer
+independent of the original coefficients. The forward pass multiplies
+inputs by the map and ordinary autograd applies its transpose. This trades
+setup time and dense storage for throughput. Matmul precision and roundoff
+apply after setup. Use the regular layer for per-sample verification.
+
+### Differentiable inequalities
+
+The [PyTorch active-set solver](../python/jkopt/_inequality.py) marks
+upper bounds with `inequalities[i] = True`. With the sign convention above,
+their multipliers satisfy `yᵢ ≤ 0`. Other multipliers are unrestricted.
+The dual minimizes `½ yᵀ H y − hᵀ y` with `H = A D⁻¹ Aᵀ + R` and
+`h = b + A D⁻¹ c`. Thus `h − H y` is the vector of primal slacks.
+
+The solver scales by the inverse square root of the diagonal of H. Each
+sample starts with only equality and soft rows in its working set. A
+restricted solve fixes inactive multipliers to zero. If a multiplier
+would become positive, the solver moves to the first zero crossing and
+releases that inequality. Otherwise it adds the most violated scaled
+inequality. Dense batch factorizations are chunked to bound scratch space.
+For dependent working sets a regularized direction may release a bound.
+The solver accepts only unregularized solutions after checking the row
+residuals, slack and multiplier signs. Termination after `8m + 8` attempts
+or a failed numerical check is an error, never a certificate of infeasibility.
+
+Backward solves the adjoint on the saved working set. Inactive rows have
+zero multiplier and adjoint and therefore zero coefficient and target
+gradients. Marked rows must have zero compliance, and their compliance
+gradient is zero. If a tight inequality has a numerically zero multiplier,
+the selected working set may change under an arbitrarily small perturbation.
+The layer rejects that backward pass.
+
 ### PyTorch CUDA tensors
 
 The [CUDA implementation](../python/jkopt/_device.py) uses PyTorch

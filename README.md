@@ -172,11 +172,25 @@ The layer sums their gradients over the batch. Keep curvature positive
 and compliance nonnegative. At zero compliance the derivative is one-sided.
 Each forward pass keeps its own solution for backward.
 
+For repeated predictions with frozen coefficients, call
+`fast = project.fixed()` once and then `fast(costs, targets)`. This
+snapshots a small equality or soft-row problem as one dense linear map.
+Only costs and targets receive gradients. It checks basis solutions at
+setup and skips per-batch numerical checks. Rebuild after changing the
+matrix or penalties. See [fixed projection timings](benchmarks/README.md#fixed-projections).
+
+For nonnegative allocations, upper limits and other linear inequalities,
+pass a Boolean `inequalities` vector to `QuadraticLayer`. Each marked row
+enforces `Aᵢ x ≤ bᵢ` and requires zero compliance. The
+[allocation example](examples/allocate.py) combines a fixed total with
+lower and upper bounds and differentiates the result with respect to supply
+and capacity. Run it after setup with `.cache/pytorch/bin/python examples/allocate.py`.
+
 Use strided tensors on one CPU or CUDA device, a common floating dtype
 (`float32` or `float64`) and sorted, unique CSR column indices per row
 (`int32` or `int64`). Both paths solve in double precision and support
-first-order autograd. CPU inputs are copied into Rust, which reuses its
-workspace and warm starts while coefficients stay unchanged.
+first-order autograd. The Rust CPU path reuses its workspace and warm
+starts while coefficients stay unchanged.
 
 With CUDA-enabled PyTorch, move the layer and inputs to the same GPU.
 
@@ -194,12 +208,14 @@ gradients stay on the GPU. It allocates device workspaces, promotes
 mixed devices are rejected. See [fuzz testing](CONTRIBUTING.md#fuzz-testing)
 for reproducible CPU checks.
 
-The default `method="auto"` uses Rust on CPU. On CUDA it reuses a dense
+Without inequalities, `method="auto"` uses Rust on CPU. On CUDA it reuses a dense
 Cholesky factor for matrices with at most 512 rows and 1,048,576 entries
 including zeros. Larger matrices use sparse iteration. Use
 `method="cholesky"` to try factor reuse on CPU within those limits or
 `method="sparse"` to force iteration. See the [timings against qpth and
-PyTorch](benchmarks/README.md#pytorch-layers).
+PyTorch](benchmarks/README.md#pytorch-layers). With inequalities,
+`method="auto"` runs a dense active-set algorithm on CPU or CUDA within
+those same size limits. See [binding constraints and gradients](docs/research.md#when-decisions-have-capacity-limits).
 
 ## Precision
 

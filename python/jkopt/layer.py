@@ -88,13 +88,15 @@ class QuadraticLayer(nn.Module):
     path requires method="auto" and the same size limits as Cholesky.
     Backward raises RuntimeError at ambiguous changes of the active set.
 
-    For each sample, return x satisfying D*x + costs = A.T @ y and
-    A @ x + R*y = targets. Use strided tensors on one CPU or CUDA device
-    with a common float32 or float64 dtype. Both backends solve in float64.
+    For each sample, return x satisfying D*x + costs = A.T @ y. Unmarked
+    rows satisfy A_i @ x + R_i*y_i = targets_i. Use strided tensors on one
+    CPU or CUDA device with a common float32 or float64 dtype. Both backends
+    solve in float64.
     Only first derivatives are supported.
 
-    method="auto" uses Rust on CPU and cached Cholesky on CUDA for systems
-    with at most 512 rows and 1,048,576 matrix entries including zeros.
+    Without inequalities, method="auto" uses Rust on CPU and cached
+    Cholesky on CUDA for systems with at most 512 rows and 1,048,576
+    matrix entries including zeros.
     Use "cholesky" to request that path on either device within those bounds,
     or "sparse" to force matrix-free solves. Failed factorizations and
     inaccurate solves fall back to sparse iteration.

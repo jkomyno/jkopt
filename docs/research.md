@@ -112,9 +112,9 @@ done
   rows and combine duplicates. Hard rows must be independent. Give a noisy
   aggregate positive compliance `Rᵢ` to penalize its squared residual by
   `1 / (2 Rᵢ)` instead of enforcing equality.
-- This layer supports free variables, diagonal positive curvature and
-  first-order gradients. Negative site values can represent net exports.
-  It cannot enforce nonnegativity, integer choices or general inequalities.
+- Variables are continuous with positive diagonal curvature. Negative site
+  values can represent net exports. For nonnegative values, use lower bounds
+  as shown below. Integer choices are outside this layer's scope.
 - For this single sum, the correction has a closed form proportional to
   `1 / Dⱼ`. Use that as a baseline. For a small fixed matrix and only
   cost and target gradients, compare against [cached PyTorch
@@ -122,3 +122,51 @@ done
   you need a sparse representation, trainable shared coefficients, mixed
   hard and soft rows or residual checks. Time your own forward and backward
   passes, especially when optimizer updates invalidate the factor every step.
+
+## When decisions have capacity limits
+
+The [allocation example](../examples/allocate.py) answers a different
+question. How much of an extra unit of supply goes to site 0 when each
+site has a capacity? Run `.cache/pytorch/bin/python examples/allocate.py`.
+The layer projects three predicted allocations onto the following constraints.
+
+| Rows | Matrix | Target | Inequality flag |
+| --- | --- | --- | --- |
+| 0 | One row of ones | Total supply | False |
+| 1–3 | Identity | Each site's capacity | True |
+| 4–6 | Negative identity | Zero | True |
+
+Set compliance to zero on all seven rows. Pass a single Boolean vector of
+row flags and one target vector per sample. In the first sample, forecasts
+`[9, 3, −2]` and total supply 10 yield `[6, 4, 0]`. Site 0 is at its cap
+of 6, so extra supply goes elsewhere. Raising its capacity by a small
+amount increases its allocation by the same amount. The example checks
+both derivatives. For the interior sample the three sites split extra
+supply equally.
+
+The active-set algorithm supports up to 512 rows and 1,048,576 dense matrix
+entries on CPU or CUDA. Use `method="auto"`. It raises a runtime error
+if it cannot verify a solution. At a change in binding constraints a unique
+derivative may not exist. Backward rejects the batch if any sample has a
+tight inequality with a near-zero multiplier. Inspect those samples
+separately before interpreting sensitivities.
+
+## When geometry stays fixed
+
+For equality and soft rows, freeze the coefficients after training and
+snapshot the projection for repeated inference or training an upstream model.
+
+```python
+project.requires_grad_(False)
+fast = project.fixed()
+with torch.no_grad():
+    costs = -project.curvature * p
+    torch.testing.assert_close(fast(costs, b), project(costs, b))
+```
+
+The snapshot works with changing costs and targets and supports gradients
+through those inputs. It stores a dense matrix, uses PyTorch matmul precision
+and does no per-batch residual or finiteness checks. Validate on your own
+held-out inputs before switching. Changing the original layer leaves the
+snapshot untouched. Rebuild it if any coefficient changes. Inequality
+projections are piecewise linear and cannot use this shortcut.

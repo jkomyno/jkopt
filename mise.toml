@@ -40,6 +40,7 @@ uv pip install --python .cache/pytorch --torch-backend cpu --reinstall-package j
 uv run --no-project --python .cache/pytorch -m unittest discover -s python/tests -v
 uv run --no-project --python .cache/pytorch examples/train_layer.py
 uv run --no-project --python .cache/pytorch examples/reconcile.py --method cholesky
+uv run --no-project --python .cache/pytorch examples/allocate.py
 """
 
 [tasks.fuzz]
