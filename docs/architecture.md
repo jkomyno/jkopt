@@ -39,6 +39,10 @@ offset. The model is always `f64`.
 | [`pdlp::engine`](../src/pdlp/engine.rs) | The `Engine` trait and `CpuEngine`. An engine owns the scaled matrix and the iterates in its working precision. |
 | [`pdlp::conic`](../src/pdlp/conic.rs) | CPU Condat–Vũ steps and second-order cone projections. |
 | [`pdlp::direct`](../src/pdlp/direct.rs) | Sparse LDLᵀ factorization and ADMM with cached factors. |
+| [`pdlp::presolve`](../src/pdlp/presolve.rs) | Bound propagation and reconstruction of LP contradictions. |
+| [`pdlp::certificate`](../src/pdlp/certificate.rs) | Displacement rays and original-unit verification. |
+| [`pdlp::boost`](../src/pdlp/boost.rs) and [`pdlp::phase1`](../src/pdlp/phase1.rs) | Optional LP refinement and certificate recovery using the direct solver’s factorization code. |
+| [`pdlp::partition`](../src/pdlp/partition.rs) | Matrix tiles for CPU simulation and [CUDA grids](../src/pdlp/gpu/multi.rs). |
 | [`pdlp::gpu`](../src/pdlp/gpu.rs) | `GpuEngine`, the same iteration as CubeCL kernels. Compiled only with the `wgpu` or `cuda` feature. |
 | [`pdlp::scaling`](../src/pdlp/scaling.rs) | Diagonal preconditioning and the maps between original and scaled units. |
 | [`pdlp::kkt`](../src/pdlp/kkt.rs) | Residuals and objective values in `f64` on the original problem. |
@@ -53,8 +57,9 @@ interface.
    Pock-Chambolle, then scalar bound and objective normalization), estimates its largest singular value to
    fix the step size, and loads the scaled matrix into an engine chosen by
    `Settings::device` and `Settings::precision`.
-2. `Solver::solve` evaluates the current center in `f64`. If it is already
-   optimal the solve returns without iterating.
+2. For LPs, `Solver::solve` first propagates bounds and sets isolated
+   variables to their best finite endpoints where possible. A verified
+   contradiction or an already optimal center ends the solve at iteration zero.
 3. Otherwise the session *recenters*: it hands the engine the problem vectors
    shifted by the center, and the engine starts a correction at zero.
 4. The engine advances a batch of reflected Halpern PDHG steps and returns
@@ -74,7 +79,55 @@ factorization depends on the matrix, the Hessian, and the penalties chosen
 at construction. Bounds and linear objective updates reuse the factorization.
 Both methods call the same original-unit optimality check.
 
-Two properties follow from this split.
+At LP restarts the session tests the change in the center as an estimate of
+the minimal displacement vector. A dual ray must separate the row box from
+the image of the variable box. The verifier can replay outward-rounded bound
+propagation to bound otherwise free columns. A primal direction must improve
+the objective, respect every recession bound and have a feasible base point.
+Both tests use the original LP in `f64` and run independently of the optimality
+tolerance. Presolve repeats after updates so derived bounds never persist.
+
+With `direct`, PDHG can try one primal-dual interior point solve at an LP
+restart after 64 iterations. A session that has already restarted can try
+at its first restart on the next solve. This helps when the active bounds
+keep changing. The solver scales variable bounds along with row bounds
+and represents an equality with one free multiplier. It reuses the sparse
+LDLᵀ ordering across steps and reduces primal regularization as coordinates
+grow. If a factorization fails, it retries with the original uniform shift.
+Each step computes the matrix product and transpose product together in
+one pass over the rows. During polishing, iterations refine the Newton
+directions against the unshifted equations only when mean complementarity
+falls to the square root of machine epsilon. Phase I refines throughout.
+
+An interior point must meet the tighter of the requested tolerance and
+`1e-6` in original units. The solver then estimates the active bounds by
+comparing scaled slacks with their multipliers. It fixes variables on those
+bounds, zeros inactive row prices and factors the system on the remaining
+variables and active rows. Separate solves for primal and dual corrections
+reuse this factor. Only improvements in the largest original-unit residual
+replace the saved point. Both polishing stages skip factors that would
+require more than 16 MiB of numeric values each.
+
+If PDHG continues, a stable active set permits the same correction.
+A persistent large gap can trigger a Phase I solve that relaxes all
+inequalities by a shared variable and tests the resulting multipliers as
+a certificate.
+
+An LP that passes the ordinary PDHG checks can still have a gap above the
+requested tolerance when normalized by `1 + max(|primal|, |dual|)`. With
+`direct`, the solver saves that point and allows up to one eighth of the
+completed iterations, capped at 2,048 extra steps, to meet this stricter
+target. The original time and iteration limits still apply. On reaching
+a limit the solver returns the saved point. An optimal starting point
+still takes zero iterations.
+
+A grid splits the scaled matrix into rectangular tiles. Each column of GPUs
+sums its partial Aᵀy products before primal projection. Each row sums its Ax
+products before dual projection. NCCL performs these reductions on one node.
+Movement norms count each replica once, while the cross term sums every tile.
+The CPU simulator uses the same tiles and reduces each product before projection.
+
+Three properties follow from this split.
 
 - **Any precision can reach tight tolerances.** The engine only ever represents
   a correction, so its rounding error scales with the correction, which shrinks
@@ -135,10 +188,9 @@ the host.
 
 ## What is not here yet
 
-- Infeasible and unbounded problems are not detected. They run to a limit.
-- There is no presolve.
-- The CUDA engine has only been compiled, never run.
-- One device per solve. Nothing is partitioned across GPUs.
+- Certificates and presolve cover LPs only. A solver that cannot verify a
+  witness can still reach a limit.
+- Multi-device execution is confined to CUDA on a single host.
 - The convergence check runs on the host: two `f64` matrix products per
   check, on one thread, whatever the device.
 - Quadratic objectives and cones run on one CPU thread.

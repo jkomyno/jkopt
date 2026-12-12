@@ -16,7 +16,7 @@ mise exec -- cargo bench --bench netlib -- --tier 2 --precision f32 --tolerance 
 ```
 
 The harness prints one TSV row per instance to standard output and a summary
-to standard error. Options: `--tier`, `--device`, `--threads`, `--precision`,
+to standard error. Options: `--suite`, `--tier`, `--device`, `--threads`, `--precision`,
 `--tolerance`, `--time-limit`, `--check-every`, `--only <name>`. A device other
 than one CPU thread needs its feature, for example
 `cargo bench --bench netlib --features wgpu -- --device wgpu --precision f32`.
@@ -33,7 +33,127 @@ What the summary reports:
   objective among solved instances. It can exceed the tolerance, because the
   tolerance bounds residuals and not the distance to the optimum.
 
-### Recorded results
+### Compare CPU solvers locally
+
+Use [the comparison runner](../scripts/compare_netlib.py) with `uv` and
+`mise`. The script pins the Python dependencies. It builds jkopt locally
+with `direct` and uses the default PDHG method. Start with tier 0 before
+running all 91 LPs. Results go to stdout as TSV and summaries to stderr.
+
+```sh
+mkdir -p .cache/runs
+python3 -I scripts/fetch_benchmarks.py --tier 2
+uv run scripts/compare_netlib.py --tier 0 > .cache/runs/smoke.tsv
+uv run scripts/compare_netlib.py --tier 2 --rounds 5 --solvers jkopt highs highs-default > .cache/runs/paired.tsv
+uv run scripts/compare_netlib.py --tier 2 --solvers pdlp > .cache/runs/pdlp.tsv
+```
+
+- All CPU solvers use one thread, fresh sessions and a 10 s budget per LP.
+  `--tolerance` defaults to `1e-4`. `highs` sets primal, dual, optimality and
+  IPM tolerances to that value. `highs-default` keeps HiGHS's internal defaults.
+  PDLP uses the requested absolute and relative tolerances.
+- Time covers solver setup and execution after reading or converting the model.
+  For jkopt the timer starts before `Solver::new`. For the Python bindings it
+  covers the native solve call. Parsing, exporting and scoring are outside the
+  timer. A late result or a failed check costs the full budget in SGM10.
+- HiGHS reads the original LP for scoring. The Rust harness exports named
+  primal and dual values with `--points <existing-empty-directory>`. Python
+  checks the ordering and recomputes Ax, Aᵀy, bound violations, reduced costs
+  and the relative objective gap using NumPy. Every solver needs `Optimal`
+  and all three residuals within the same tolerance. Relative error against
+  the manifest objective is reported separately.
+- Each round reverses the previous solver order. The summary compares paired
+  SGM10 ratios and counts wins using each LP's median charged time. For
+  accuracy it takes the largest of the three residuals in each round and
+  uses the median of those maxima per LP. Pairwise comparisons include
+  only LPs that both solvers verified in every round. At errors near
+  `1e-15`, rounding alone can change which solver has the smaller value.
+  Use `--tier 2 --only greenbea` to investigate a single case. For a local Metal
+  comparison, `--device wgpu` runs jkopt in `f32` with host refinement while
+  the other solvers stay on CPU.
+
+Check the scorer on a small analytic LP, including invalid and late points.
+
+```sh
+uv run --no-project --with highspy==1.16.1 --with ortools==10.0.0rc1 python -B scripts/test_compare_netlib.py
+```
+
+### Check infeasibility certificates
+
+[`infeasible.tsv`](infeasible.tsv) lists all 29 LPs in the
+[Netlib infeasible collection](https://netlib.org/lp/infeas/).
+The fetcher checks the SHA-256 of Netlib's [expander](https://netlib.org/lp/data/emps.c)
+before compiling it with `cc`. It also checks each compressed file and the
+expanded MPS. The two suites keep separate copies of `greenbea` because
+[the feasible version has a repair](https://netlib.org/lp/infeas/readme).
+
+```sh
+python3 -I scripts/fetch_benchmarks.py --suite infeasible
+mise exec -- cargo bench --locked --bench netlib --features direct -- --suite infeasible --time-limit 10
+mise exec -- cargo bench --locked --bench netlib --features direct -- --tier 2 --precision f64 --time-limit 10
+```
+
+Each row reports the solve time and whether the solver returned `Infeasible`
+with a Farkas certificate that verifies against the original LP. The command
+fails if any selected LP misses either check. Use `--only <name>` to run one
+case. The feasible sweep also fails if the solver reports an infeasible or
+unbounded LP.
+
+### Local comparison results
+
+All three configurations used one Apple M1 Pro CPU thread, `f64`, 10 s per LP
+and an independent `1e-4` check. Five rounds alternated solver order
+on a working tree based on `04de410`. The objective column counts
+verified solutions within `1e-4` of the HiGHS reference under the relative
+error measure above. The residual column gives the median across LPs of
+each LP's largest residual, summarized across rounds as described above.
+We used these same problems to tune refinement. The results describe this
+machine and this set of problems.
+
+| Solver | Verified | Objective | Median residual | Median SGM10 | SGM10 range |
+| --- | --- | --- | --- | --- | --- |
+| jkopt PDHG with `direct` | 91/91 | 91/91 | 9.04e-16 | 0.1042 s | 0.1039–0.1067 s |
+| HiGHS 1.16.1 defaults | 91/91 | 91/91 | 1.03e-15 | 0.1116 s | 0.1111–0.1130 s |
+| HiGHS 1.16.1 at `1e-4` | 91/91 | 89/91 | 1.46e-15 | 0.1234 s | 0.1224–0.1255 s |
+
+**Time.** jkopt had the lowest SGM10 in every round. Its median paired
+time ratio was 0.935 against default HiGHS and 0.847 against HiGHS at
+`1e-4`. On individual problems jkopt was faster on 11/91 and 10/91,
+respectively. The largest savings against default HiGHS came from
+`dfl001` (1.59 s vs 4.38 s) and `pilot87` (1.36 s vs 2.46 s).
+
+**Accuracy.** jkopt had smaller residuals on 56/91 LPs against default
+HiGHS and 67/91 at matched tolerances. If residuals below `1e-12` count
+as equal, the comparison with default HiGHS becomes 11 wins, 8 losses
+and 72 ties. Both passed `1e-8` on 88/91 LPs. The largest residual was
+1.05e-5 for jkopt on `dfl001` and 1.47e-8 for default HiGHS on `greenbea`.
+The largest relative objective errors were 8.41e-5 and 8.20e-14,
+respectively, against the HiGHS-derived references.
+
+A separate single run of OR-Tools PDLP 10.0.0rc1 verified 84/91, with
+54/91 also within the objective tolerance and SGM10 of 1.226 s. Five LPs
+timed out. PDLP reported `Optimal` for `boeing2` and `sierra`, but the
+independent gap check exceeded `1e-4` on both.
+
+### Before active set refinement of the interior point
+
+In an earlier five-round run, jkopt solved all 91 LPs at the same tolerance
+with a median SGM10 of 0.108 s. Default HiGHS took 0.122 s and HiGHS at
+`1e-4` took 0.133 s. The largest jkopt residual was higher than default
+HiGHS on all 91 LPs. Two jkopt objective errors exceeded `1e-4`, with
+1.28e-3 on `greenbea` and 1.07e-4 on `dfl001`.
+
+### Before early interior point refinement
+
+Before the refinement changes, PDHG with `direct` passed 89/91 at `1e-4`
+in `f64` with 10 s per LP. One local run with setup included measured
+0.714 s SGM10. Earlier solve-only measurements improved from 87/91 to
+89/91. The two additional solves were `fit2d` and `pilot`. The feasible
+versions of `greenbea` and `greenbeb` timed out. There were no false positives,
+and all 29 infeasible LPs had verified certificates. The earlier solve-only
+run took 0.684 s SGM10 with a maximum relative objective error of 2.04e-3.
+
+### Earlier results without refinement
 
 Apple M1 Pro, one thread, 10 s limit per instance, one run each, commit
 `353a1d7`. Solved counts and iteration counts are deterministic. Times were
@@ -106,6 +226,35 @@ check costs one synchronization, so fewer checks pay more than on the CPU.
 
 The default stays at 64, which is the best value on the CPU. Pass
 `--check-every 128` on a GPU.
+
+## One versus two CUDA devices
+
+The [Mittelmann LP collection](https://plato.asu.edu/ftp/lpfeas.html) includes
+`a2864`, with 22,117 rows, 200,787 columns and 20,078,717 nonzeros. Download
+the compressed file and verify it before expanding it.
+
+```sh
+mkdir -p .cache/benchmarks
+curl -fsSL https://plato.asu.edu/ftp/lptestset/a2864.mps.bz2 -o .cache/benchmarks/a2864.mps.bz2
+echo 'f97c2bbf584347f14a4ac6986c88475ea664fbd077aee99a5be9c35f21fad41a  .cache/benchmarks/a2864.mps.bz2' | shasum -a 256 -c - && bzcat .cache/benchmarks/a2864.mps.bz2 > .cache/benchmarks/a2864.mps
+mise exec -- cargo test --locked --release --features cuda --test partition -- --include-ignored
+mise exec -- cargo bench --locked --features cuda --bench cuda_grid -- .cache/benchmarks/a2864.mps
+```
+
+On one host with two NVIDIA H100 80 GB GPUs and NCCL, the harness compared
+one GPU with a 1×2 column partition. It used `f64`, tolerance `1e-4` and
+`check_every = 512`. Each trial built a fresh session. After a warmup pair,
+five pairs alternated run order. All solves reached `Optimal` after 8,117
+iterations with objective −282.96047792.
+
+| GPUs | Median setup | Median solve | Solve range | Median setup + solve |
+| --- | --- | --- | --- | --- |
+| 1 | 5.731 s | 11.379 s | 11.367–11.418 s | 17.128 s |
+| 2 | 5.869 s | 6.567 s | 6.534–6.642 s | 12.436 s |
+
+The median solve speedup was 1.73×. Including session setup gave 1.38×.
+Both measurements exclude file parsing. The last column takes the median
+of each trial's total time.
 
 ## Assignment
 

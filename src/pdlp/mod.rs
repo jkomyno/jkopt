@@ -13,6 +13,9 @@
 //! by it. A restart therefore doubles as a step of iterative refinement, at
 //! the cost of the two matrix products the convergence check computes anyway.
 
+#[cfg(feature = "direct")]
+mod boost;
+mod certificate;
 mod conic;
 #[cfg(feature = "direct")]
 mod direct;
@@ -20,6 +23,10 @@ mod engine;
 #[cfg(any(feature = "wgpu", feature = "cuda"))]
 mod gpu;
 mod kkt;
+mod partition;
+#[cfg(feature = "direct")]
+mod phase1;
+mod presolve;
 mod scaling;
 
 use core::fmt;
@@ -27,6 +34,7 @@ use core::time::Duration;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
 
+pub use certificate::Certificate;
 use conic::ConicEngine;
 use engine::{Centered, CpuEngine, Engine, Movement, Steps, block_on};
 use kkt::{Kkt, Products};
@@ -80,6 +88,22 @@ pub enum Device {
     Wgpu,
     /// The first NVIDIA GPU, through CUDA. Needs the `cuda` feature.
     Cuda,
+    /// Simulate a grid of matrix tiles on one CPU thread.
+    /// The simulator allows up to 64 MiB of replicated row and column pointers.
+    CpuGrid {
+        /// Number of row blocks.
+        rows: usize,
+        /// Number of column blocks.
+        cols: usize,
+    },
+    /// Distribute tiles over the first `rows * cols` CUDA devices in row-major order.
+    /// Multiple devices need NCCL. Only linear programs support grids.
+    CudaGrid {
+        /// Number of row blocks.
+        rows: usize,
+        /// Number of column blocks.
+        cols: usize,
+    },
 }
 
 impl fmt::Display for Device {
@@ -88,6 +112,8 @@ impl fmt::Display for Device {
             Self::Cpu => "cpu",
             Self::Wgpu => "wgpu",
             Self::Cuda => "cuda",
+            Self::CpuGrid { rows, cols } => return write!(f, "cpu:{rows}x{cols}"),
+            Self::CudaGrid { rows, cols } => return write!(f, "cuda:{rows}x{cols}"),
         })
     }
 }
@@ -160,6 +186,8 @@ pub enum SettingsError {
     /// More than one thread was asked for, and this build was compiled
     /// without the `threads` feature or the system could not start them.
     ThreadsUnavailable,
+    /// A grid has invalid dimensions, too much pointer replication or multiple host threads.
+    InvalidGrid,
     /// The device exists but cannot compute in the requested precision.
     PrecisionUnsupported {
         /// The device that was asked for.
@@ -181,10 +209,16 @@ impl fmt::Display for SettingsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotPositive { setting } => write!(f, "setting `{setting}` must be positive"),
+            Self::DeviceUnavailable { device: Device::CudaGrid { .. } } => f.write_str(
+                "a CUDA grid needs the `cuda` feature, enough NVIDIA devices and NCCL for multiple devices"
+            ),
             Self::DeviceUnavailable { device } => write!(
                 f,
                 "device `{device}` is not available: it needs the `{device}` feature and a matching device"
             ),
+            Self::InvalidGrid => {
+                f.write_str("a grid needs nonempty tiles, one host thread and at most 64 MiB of replicated pointers on CPU")
+            }
             Self::ThreadsUnavailable => {
                 f.write_str("more than one thread needs the `threads` feature")
             }
@@ -211,6 +245,10 @@ impl std::error::Error for SettingsError {}
 pub enum Status {
     /// Every residual is within the tolerance.
     Optimal,
+    /// A verified Farkas ray separates the LP's row and variable bounds.
+    Infeasible,
+    /// The LP admits a feasible point and an improving recession direction.
+    Unbounded,
     /// The iteration limit was reached first.
     IterationLimit,
     /// The time limit was reached first.
@@ -243,6 +281,8 @@ pub struct Residuals {
 pub struct Solution {
     /// Why the solve stopped.
     pub status: Status,
+    /// The witness for [`Status::Infeasible`] or [`Status::Unbounded`].
+    pub certificate: Option<Certificate>,
     /// Primal values, one per variable.
     pub x: Vec<f64>,
     /// Row multipliers. Reduced costs are `c + Qx − Aᵀy`. For minimization a
@@ -354,6 +394,7 @@ enum Backend {
 }
 
 /// A point in original units with multipliers in minimization form.
+#[derive(Clone)]
 struct Point {
     x: Vec<f64>,
     y: Vec<f64>,
@@ -403,6 +444,8 @@ impl Solver {
     /// Returns a [`SettingsError`] when `tolerance` is not a positive number,
     /// `check_every` or `threads` is zero, the device or the threads are not
     /// available, or the device cannot compute in the requested precision.
+    /// Grids require a single host thread and nonempty row and column blocks.
+    /// See [`Device::CpuGrid`] for the simulator's memory limit.
     /// Quadratic and conic models currently require one CPU thread.
     ///
     /// # Panics
@@ -472,6 +515,12 @@ impl Solver {
             }
             (false, Device::Cpu, Precision::F64) => {
                 Box::new(CpuEngine::<f64>::new(&matrix, settings.threads)?)
+            }
+            (false, device @ (Device::CpuGrid { .. } | Device::CudaGrid { .. }), precision) => {
+                if settings.threads != 1 {
+                    return Err(SettingsError::InvalidGrid);
+                }
+                partition::engine(&matrix, device, precision).await?
             }
             #[cfg(any(feature = "wgpu", feature = "cuda"))]
             (false, device, precision) => gpu::engine(&matrix, device, precision).await?,
@@ -624,7 +673,8 @@ impl Solver {
         Ok(())
     }
 
-    /// Iterates until the point is optimal to the tolerance or a limit is hit.
+    /// Stops at optimality to the requested tolerance, a verified LP certificate,
+    /// a limit or an error. See [`Status`] for the possible outcomes.
     ///
     /// The session keeps the returned point and the adapted primal weight, so
     /// calling `solve` again resumes, and calling it after a data update warm
@@ -679,12 +729,7 @@ impl Solver {
             }
             #[cfg(feature = "direct")]
             Backend::Direct(direct) => {
-                let solution = direct.solve(
-                    &self.problem,
-                    &self.settings,
-                    &self.center.x,
-                    &self.center.y,
-                );
+                let solution = direct.solve(&self.problem, &self.settings, &mut self.center);
                 if matches!(
                     solution.status,
                     Status::NumericalError | Status::DeviceError
@@ -743,6 +788,20 @@ impl Pdhg {
         // check; `None` until the first step of an epoch has measured it.
         let mut epoch_error: Option<(f64, f64)> = None;
 
+        let linear = problem.quadratic().is_none() && problem.cones().is_empty();
+        #[cfg(feature = "direct")]
+        let mut boost = boost::Boost::default();
+        // A previous solve already supplied a center. Let its first restart
+        // use refinement without waiting for a fresh identification period.
+        #[cfg(feature = "direct")]
+        let warm = self.restarted;
+        #[cfg(feature = "direct")]
+        let mut tried_phase_one = false;
+        let mut certificate = if linear {
+            presolve::inspect(problem, center, settings, start)
+        } else {
+            None
+        };
         let mut kkt = self.evaluate_candidate(
             problem,
             center,
@@ -750,14 +809,33 @@ impl Pdhg {
             &mut candidate,
             &mut products,
         );
+        // The reported gap divides by the sum of both objective magnitudes.
+        // Once feasible, allow a short extension to meet the same tolerance
+        // relative to the larger objective alone. Keep the verified fallback.
+        let mut fallback = None;
+        let mut stop = settings.iteration_limit;
         let status = loop {
+            if let Some(proof) = &certificate {
+                break proof.status();
+            }
             if !kkt.worst().is_finite() {
                 break Status::NumericalError;
             }
             if kkt.worst() <= settings.tolerance {
-                break Status::Optimal;
+                let (p, d) = (kkt.primal_objective, kkt.dual_objective);
+                if !cfg!(feature = "direct")
+                    || !linear
+                    || iterations == 0
+                    || (p - d).abs() <= settings.tolerance * (1.0 + p.abs().max(d.abs()))
+                {
+                    break Status::Optimal;
+                }
+                if fallback.is_none() {
+                    stop = stop.min(iterations.saturating_add((iterations / 8).min(2048)));
+                    fallback = Some((candidate.clone(), kkt));
+                }
             }
-            if iterations >= settings.iteration_limit {
+            if iterations >= stop {
                 break Status::IterationLimit;
             }
             if settings
@@ -784,7 +862,7 @@ impl Pdhg {
                         .clamp(FIRST_CHECK.min(spacing), spacing)
                 }
             }
-            .min(settings.iteration_limit - iterations);
+            .min(stop - iterations);
             let steps = self.steps();
             #[allow(clippy::cast_possible_truncation)]
             let Ok(movement) = self.engine.advance(steps, batch as u32).await else {
@@ -799,7 +877,7 @@ impl Pdhg {
             let Some((at_start, previous)) = epoch_error else {
                 // The first step only measures the error at the epoch start.
                 epoch_error = Some((error, error));
-                if iterations >= settings.iteration_limit {
+                if iterations >= stop {
                     // The limit ends the solve on this step, so it is the
                     // point to report.
                     self.engine
@@ -830,6 +908,41 @@ impl Pdhg {
                 || (error <= NECESSARY_DECAY * at_start && error > previous)
                 || epoch_iterations as f64 >= ARTIFICIAL_RESTART * iterations as f64;
             if restart {
+                if linear {
+                    certificate = certificate::detect(problem, center, &candidate.x, &candidate.y);
+                    #[cfg(feature = "direct")]
+                    if certificate.is_none()
+                        && !tried_phase_one
+                        && iterations >= 4096
+                        && kkt.gap > 0.9
+                    {
+                        tried_phase_one = true;
+                        certificate = phase1::recover(problem, settings, start);
+                    }
+                    if certificate.is_some() {
+                        continue;
+                    }
+                    #[cfg(feature = "direct")]
+                    if (warm || iterations >= 64)
+                        && kkt.worst() > settings.tolerance
+                        && let Some(point) = boost.attempt(
+                            problem,
+                            &candidate,
+                            &products,
+                            &self.scaling,
+                            settings,
+                            start,
+                        )
+                    {
+                        let measured =
+                            kkt::evaluate(problem, &point.x, &point.y, &mut Products::default());
+                        if measured.worst() <= settings.tolerance {
+                            candidate = point;
+                            kkt = measured;
+                            break Status::Optimal;
+                        }
+                    }
+                }
                 self.weight.update(
                     scaling::norm(&correction_x),
                     scaling::norm(&correction_y),
@@ -843,6 +956,14 @@ impl Pdhg {
             }
         };
 
+        let status = if matches!(status, Status::IterationLimit | Status::TimeLimit)
+            && let Some(saved) = fallback
+        {
+            (candidate, kkt) = saved;
+            Status::Optimal
+        } else {
+            status
+        };
         if matches!(status, Status::NumericalError | Status::DeviceError) {
             center.clear();
             self.weight = PrimalWeight::INITIAL;
@@ -859,6 +980,7 @@ impl Pdhg {
         }
         Solution {
             status,
+            certificate,
             x,
             y,
             objective: sign * kkt.primal_objective,

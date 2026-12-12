@@ -1,0 +1,367 @@
+//! Mehrotra predictor-corrector steps for min cᵀx with Ax ≥ b.
+
+use faer::sparse::{SparseColMat, Triplet};
+
+use super::Factorization;
+use crate::pdlp::Scaling;
+use crate::{Csr, Problem};
+
+pub(in crate::pdlp) enum Mode<'a> {
+    PhaseOne,
+    Polish(&'a Scaling),
+}
+
+pub(in crate::pdlp) struct Inequalities {
+    pub(in crate::pdlp) matrix: Csr<f64>,
+    pub(in crate::pdlp) bounds: Vec<f64>,
+    prices: Vec<(usize, f64)>,
+    fixed: Vec<bool>,
+    phase_one: bool,
+}
+
+impl Inequalities {
+    pub(in crate::pdlp) fn new(problem: &Problem, mode: Mode<'_>) -> Option<Self> {
+        let (n, m) = (problem.num_vars(), problem.num_rows());
+        let (rows, vars) = (problem.row_bounds(), problem.var_bounds());
+        let scales = match mode {
+            Mode::PhaseOne => None,
+            Mode::Polish(scaling) => Some((
+                scaling.rows(std::iter::repeat(1.0)),
+                scaling.vars(std::iter::repeat(1.0)),
+            )),
+        };
+        let mut entries = Vec::new();
+        let mut bounds = Vec::new();
+        let mut prices = Vec::new();
+        let mut fixed = Vec::new();
+        let lower = rows.lower().iter().chain(vars.lower());
+        let upper = rows.upper().iter().chain(vars.upper());
+        for (i, (&lo, &hi)) in lower.zip(upper).enumerate() {
+            for (side, bound) in [(1.0, lo), (-1.0, hi)] {
+                if !bound.is_finite() {
+                    continue;
+                }
+                // A fixed row has a free multiplier. In Phase I the shared
+                // violation variable turns it into two distinct inequalities.
+                let equality = scales.is_some() && lo == hi;
+                if equality && side < 0.0 {
+                    continue;
+                }
+                fixed.push(equality);
+                let row = bounds.len();
+                let mut scale = side;
+                if i < m {
+                    let (indices, values) = problem.constraints().row(i);
+                    if let Some((row_scale, var_scale)) = &scales {
+                        scale *= row_scale[i];
+                        for (&col, &a) in indices.iter().zip(values) {
+                            let col = col as usize;
+                            entries.push((row, col, a * scale / var_scale[col]));
+                        }
+                    } else {
+                        let largest = values.iter().map(|a| a.abs()).fold(1e-8, f64::max);
+                        scale /= largest.max(0.01 * bound.abs());
+                        for (&col, &a) in indices.iter().zip(values) {
+                            entries.push((row, col as usize, a * scale));
+                        }
+                    }
+                } else {
+                    entries.push((row, i - m, side));
+                    if let Some((_, var_scale)) = &scales {
+                        scale *= var_scale[i - m];
+                    }
+                }
+                if scales.is_none() {
+                    entries.push((row, n, 1.0));
+                }
+                bounds.push(scale * bound);
+                prices.push((i, if scales.is_some() { side } else { scale }));
+            }
+        }
+        if scales.is_none() {
+            let norm = bounds.iter().map(|b| b.abs()).fold(1.0, f64::max);
+            for b in &mut bounds {
+                *b /= norm;
+            }
+        }
+        let matrix =
+            Csr::from_triplets(bounds.len(), n + usize::from(scales.is_none()), entries).ok()?;
+        Some(Self {
+            matrix,
+            bounds,
+            prices,
+            fixed,
+            phase_one: scales.is_none(),
+        })
+    }
+
+    /// Yields the original row or variable index and whether its lower
+    /// bound is active. Scaled inactive inequalities have small prices.
+    pub(in crate::pdlp) fn active<'a>(
+        &'a self,
+        it: &'a Iterate,
+    ) -> impl Iterator<Item = (usize, bool)> + 'a {
+        self.prices
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, &(j, side))| {
+                (self.fixed[i] || it.slack[i] < it.y[i]).then_some((j, side > 0.0))
+            })
+    }
+
+    pub(in crate::pdlp) fn multipliers(&self, y: &[f64], rows: usize) -> Vec<f64> {
+        let mut result = vec![0.0; rows];
+        for (&(row, scale), &value) in self.prices.iter().zip(y) {
+            if row >= rows {
+                break;
+            }
+            result[row] += scale * value;
+        }
+        result
+    }
+
+    pub(in crate::pdlp) fn warm_start(&self, x: Vec<f64>, prices: &[f64]) -> Iterate {
+        // Start each inequality strictly inside the positive orthant.
+        let slack = self
+            .bounds
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                if self.fixed[i] {
+                    0.0
+                } else {
+                    (self.matrix.row_dot(i, &x) - b).max(1e-2)
+                }
+            })
+            .collect();
+        let y = self
+            .prices
+            .iter()
+            .zip(&self.fixed)
+            .map(|(&(i, side), &eq)| {
+                if eq {
+                    prices[i]
+                } else {
+                    (side * prices[i]).max(1e-2)
+                }
+            })
+            .collect();
+        Iterate { x, slack, y }
+    }
+}
+
+pub(in crate::pdlp) struct Iterate {
+    pub(in crate::pdlp) x: Vec<f64>,
+    pub(in crate::pdlp) slack: Vec<f64>,
+    pub(in crate::pdlp) y: Vec<f64>,
+}
+
+/// The Newton matrix changes only on its diagonal between steps.
+/// Retain the sparse ordering, symbolic factorization and storage.
+pub(in crate::pdlp) struct NewtonSystem<'a> {
+    problem: &'a Inequalities,
+    upper: SparseColMat<usize, f64>,
+    factor: Factorization,
+    signs: Option<Vec<i8>>,
+    primal_shift: f64,
+    dual_shift: f64,
+    inequalities: usize,
+}
+
+impl<'a> NewtonSystem<'a> {
+    pub(in crate::pdlp) fn new(
+        problem: &'a Inequalities,
+        primal_shift: f64,
+        dual_shift: f64,
+    ) -> Option<Self> {
+        let matrix = &problem.matrix;
+        let (n, m) = (matrix.ncols(), matrix.nrows());
+        let inequalities = problem.fixed.iter().filter(|&&eq| !eq).count();
+        if inequalities == 0 {
+            return None;
+        }
+        let mut entries = Vec::with_capacity(n + m + matrix.nnz());
+        for j in 0..n {
+            entries.push(Triplet::new(j, j, primal_shift));
+        }
+        for i in 0..m {
+            let (indices, values) = matrix.row(i);
+            for (&col, &a) in indices.iter().zip(values) {
+                entries.push(Triplet::new(col as usize, n + i, -a));
+            }
+            entries.push(Triplet::new(n + i, n + i, -dual_shift));
+        }
+        let upper = SparseColMat::try_new_from_triplets(n + m, n + m, &entries).ok()?;
+        // Repeated numeric factorizations can cost more than continuing
+        // PDHG. Limit polishing to 16 MiB of factor values. Phase I keeps
+        // the larger budget for certificate recovery.
+        let limit = if problem.phase_one {
+            super::MAX_REFINEMENT_VALUES
+        } else {
+            super::MAX_POLISH_VALUES
+        };
+        let factor = Factorization::analyze(&upper, limit).ok()?;
+        Some(Self {
+            problem,
+            upper,
+            factor,
+            primal_shift,
+            dual_shift,
+            signs: (!problem.phase_one).then(|| {
+                let mut signs = vec![1; n + m];
+                signs[n..].fill(-1);
+                signs
+            }),
+            inequalities,
+        })
+    }
+
+    /// Returns mean complementarity over inequalities before the step.
+    pub(in crate::pdlp) fn step(&mut self, state: &mut Iterate, objective: &[f64]) -> Option<f64> {
+        let Inequalities {
+            matrix,
+            bounds,
+            fixed,
+            ..
+        } = self.problem;
+        let (n, m) = (matrix.ncols(), matrix.nrows());
+        let Iterate { x, slack, y } = state;
+        let mut rhs = vec![0.0; n + m];
+        for (j, &cost) in objective.iter().enumerate() {
+            rhs[j] = -cost;
+            // A constant shift can stall progress on large coordinates.
+            // Regularize the relative step, retaining a small absolute floor.
+            if !self.problem.phase_one {
+                let diagonal = self.upper.col_range(j).end - 1;
+                self.upper.val_mut()[diagonal] =
+                    (self.primal_shift / (1.0 + x[j].abs()).powi(2)).max(1e-13);
+            }
+        }
+        let mut mu = 0.0;
+        for i in 0..m {
+            let (indices, values) = matrix.row(i);
+            let mut activity = 0.0;
+            for (&col, &a) in indices.iter().zip(values) {
+                let j = col as usize;
+                rhs[j] += a * y[i];
+                activity += a * x[j];
+            }
+            let ratio = if fixed[i] { 0.0 } else { slack[i] / y[i] };
+            if !ratio.is_finite() || (!fixed[i] && ratio <= 0.0) {
+                return None;
+            }
+            // The diagonal is last in each sorted upper-triangular column.
+            let diagonal = self.upper.col_range(n + i).end - 1;
+            self.upper.val_mut()[diagonal] = -ratio - self.dual_shift;
+            rhs[n + i] = activity - bounds[i];
+            mu += slack[i] * y[i];
+        }
+        let count = self.inequalities as f64;
+        mu /= count;
+        if !mu.is_finite() || mu <= 0.0 {
+            return None;
+        }
+
+        let factor = &mut self.factor;
+        let signs = self.signs.as_deref();
+        if factor.refactor(&self.upper, signs).is_err() {
+            // Retry an unstable relative step with the original uniform shift.
+            signs?;
+            for j in 0..n {
+                let diagonal = self.upper.col_range(j).end - 1;
+                self.upper.val_mut()[diagonal] = self.primal_shift;
+            }
+            factor.refactor(&self.upper, signs).ok()?;
+        }
+        // Early polishing steps only need to identify the active set.
+        // Refine the unshifted equations near complementarity and throughout
+        // Phase I, where small errors can invalidate the certificate.
+        let refinements = if self.problem.phase_one || mu <= f64::EPSILON.sqrt() {
+            2
+        } else {
+            0
+        };
+        let mut direction = |base: &[f64]| {
+            let mut delta = base.to_vec();
+            factor.solve_in_place(&mut delta);
+            for _ in 0..refinements {
+                let mut residual = base.to_vec();
+                let (dx, dy) = delta.split_at(n);
+                for i in 0..m {
+                    let (indices, values) = matrix.row(i);
+                    let mut activity = 0.0;
+                    for (&col, &a) in indices.iter().zip(values) {
+                        let j = col as usize;
+                        residual[j] += a * dy[i];
+                        activity += a * dx[j];
+                    }
+                    residual[n + i] += activity
+                        + if fixed[i] {
+                            0.0
+                        } else {
+                            (slack[i] / y[i]) * dy[i]
+                        };
+                }
+                factor.solve_in_place(&mut residual);
+                for (value, correction) in delta.iter_mut().zip(residual) {
+                    *value += correction;
+                }
+            }
+            let (dx, dy) = delta.split_at(n);
+            let ds: Vec<_> = (0..m)
+                .map(|i| {
+                    if fixed[i] {
+                        0.0
+                    } else if slack[i] < y[i] {
+                        // Near an active bound, forming A dx + Ax - b - s
+                        // loses the small slack. Use S dy + Y ds instead.
+                        (rhs[n + i] - base[n + i]) - slack[i] * (1.0 + dy[i] / y[i])
+                    } else {
+                        matrix.row_dot(i, dx) + rhs[n + i] - slack[i]
+                    }
+                })
+                .collect();
+            let alpha = fraction(slack, &ds, fixed);
+            let beta = fraction(y, dy, fixed);
+            (delta, ds, alpha, beta)
+        };
+
+        let (affine, ds, alpha, beta) = direction(&rhs);
+        let dy = &affine[n..];
+        let predicted = (0..m)
+            .map(|i| (slack[i] + alpha * ds[i]) * (y[i] + beta * dy[i]))
+            .sum::<f64>()
+            / count;
+        // Maintain centrality during polishing. Phase I needs to drive
+        // multipliers on inactive inequalities all the way to zero.
+        let floor = if self.problem.phase_one { 0.0 } else { 0.02 };
+        let target = mu * (predicted / mu).clamp(0.0, 1.0).powi(3).max(floor);
+        let mut corrected = rhs.clone();
+        for i in 0..m {
+            if fixed[i] {
+                continue;
+            }
+            corrected[n + i] += (ds[i] * dy[i] - target) / y[i];
+        }
+        let (step, ds, alpha, beta) = direction(&corrected);
+        let (dx, dy) = step.split_at(n);
+        for j in 0..n {
+            x[j] += 0.995 * alpha * dx[j];
+        }
+        for i in 0..m {
+            slack[i] += 0.995 * alpha * ds[i];
+            y[i] += 0.995 * beta * dy[i];
+        }
+        Some(mu)
+    }
+}
+
+fn fraction(values: &[f64], direction: &[f64], fixed: &[bool]) -> f64 {
+    values
+        .iter()
+        .zip(direction)
+        .zip(fixed)
+        .filter(|&((_, d), eq)| !eq && *d < 0.0)
+        .map(|((v, d), _)| -v / d)
+        .fold(1.0, f64::min)
+}

@@ -14,8 +14,9 @@
 //! - `wgpu`: enable [`Device::Wgpu`], a GPU through Metal, Vulkan, DirectX 12
 //!   or WebGPU. In a browser, use [`Solver::new_async`] and
 //!   [`Solver::solve_async`], since a thread cannot block there.
-//! - `cuda`: enable [`Device::Cuda`].
-//! - `direct`: enable [`Solver::new_direct`] for bounded LPs and QPs.
+//! - `cuda`: enable [`Device::Cuda`] and [`Device::CudaGrid`].
+//! - `direct`: enable [`Solver::new_direct`] for bounded LPs and QPs, plus
+//!   active-set refinement and additional LP certificate recovery in PDHG.
 //!
 //! # Examples
 //!
@@ -46,7 +47,7 @@ mod scalar;
 mod sparse;
 
 pub use mps::{MpsError, MpsErrorKind, MpsModel, parse_mps, parse_qps};
-pub use pdlp::{Device, Residuals, Settings, SettingsError, Solution, Solver, Status};
+pub use pdlp::{Certificate, Device, Residuals, Settings, SettingsError, Solution, Solver, Status};
 pub use problem::{Bounds, Problem, ProblemError, SecondOrderCone, Sense};
 pub use scalar::{Precision, Real};
 pub use sparse::{Csr, SparseError};

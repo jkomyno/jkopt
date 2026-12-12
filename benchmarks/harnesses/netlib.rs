@@ -1,4 +1,4 @@
-//! Solves the Netlib instances listed in `benchmarks/netlib.tsv`.
+//! Solves the Netlib LPs or checks certificates with `--suite infeasible`.
 //!
 //! Run `python3 scripts/fetch_benchmarks.py` first, then
 //! `cargo bench --bench netlib -- --tier 1 --precision f32`. One TSV row per
@@ -6,25 +6,35 @@
 //! on a GPU, build with its feature and name the device:
 //! `cargo bench --bench netlib --features wgpu -- --device wgpu --precision f32`.
 
-use std::path::Path;
-use std::time::Duration;
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-use jkopt::{Device, Precision, Settings, Solver, Status};
+use jkopt::{Certificate, Device, Precision, Settings, Solver, Status};
 
 /// Shift of the shifted geometric mean, in seconds (Mittelmann's convention).
 const SHIFT: f64 = 10.0;
 
+enum Suite {
+    Netlib,
+    Infeasible,
+}
+
 struct Options {
+    suite: Suite,
     tier: u32,
     only: Option<String>,
+    points: Option<PathBuf>,
     time_limit: f64,
     settings: Settings,
 }
 
 fn options() -> Result<Options, String> {
     let mut options = Options {
+        suite: Suite::Netlib,
         tier: 0,
         only: None,
+        points: None,
         time_limit: 10.0,
         settings: Settings::default(),
     };
@@ -33,7 +43,15 @@ fn options() -> Result<Options, String> {
         let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
         let bad = |error: &dyn std::fmt::Display| format!("{arg} {value:?}: {error}");
         match arg.as_str() {
+            "--suite" => {
+                options.suite = match value.as_str() {
+                    "netlib" => Suite::Netlib,
+                    "infeasible" => Suite::Infeasible,
+                    _ => return Err(bad(&"expected netlib or infeasible")),
+                };
+            }
             "--tier" => options.tier = value.parse().map_err(|e| bad(&e))?,
+            "--points" => options.points = Some(value.into()),
             "--only" => options.only = Some(value),
             "--time-limit" => options.time_limit = value.parse().map_err(|e| bad(&e))?,
             "--tolerance" => options.settings.tolerance = value.parse().map_err(|e| bad(&e))?,
@@ -64,9 +82,101 @@ fn options() -> Result<Options, String> {
     Ok(options)
 }
 
+fn check_infeasible(root: &Path, options: &Options) -> Result<(), String> {
+    let manifest = include_str!("../infeasible.tsv");
+    let mut total = 0;
+    let mut verified = 0;
+    println!("name\trows\tcols\tnnz\tstatus\titerations\trestarts\tseconds\tverified");
+    for line in manifest.lines().skip(1) {
+        let fields: Vec<_> = line.split('\t').collect();
+        let &[name, rows, cols, nnz, _, _] = fields.as_slice() else {
+            return Err(format!("malformed manifest line: {line}"));
+        };
+        if options.only.as_deref().is_some_and(|only| only != name) {
+            continue;
+        }
+        let path = root.join(format!(".cache/benchmarks/infeasible/{name}.mps"));
+        let text = std::fs::read_to_string(&path).map_err(|error| {
+            format!(
+                "{}: {error}; run scripts/fetch_benchmarks.py --suite infeasible",
+                path.display()
+            )
+        })?;
+        let model = jkopt::parse_mps(&text).map_err(|error| format!("{name}: {error}"))?;
+        let problem = &model.problem;
+        let dimensions = [
+            problem.num_rows(),
+            problem.num_vars(),
+            problem.constraints().nnz(),
+        ];
+        if dimensions.map(|v| v.to_string()) != [rows, cols, nnz] {
+            return Err(format!("{name}: dimensions differ from the manifest"));
+        }
+        let mut solver = Solver::new(problem, options.settings.clone())
+            .map_err(|error| format!("{name}: {error}"))?;
+        let solution = solver.solve();
+        let valid = match (solution.status, &solution.certificate) {
+            (Status::Infeasible, Some(cert @ Certificate::Infeasible { .. })) => {
+                cert.verify(problem)
+            }
+            _ => false,
+        };
+        total += 1;
+        if valid {
+            verified += 1;
+        }
+        println!(
+            "{name}\t{rows}\t{cols}\t{nnz}\t{:?}\t{}\t{}\t{:.6}\t{valid}",
+            solution.status,
+            solution.iterations,
+            solution.restarts,
+            solution.solve_time.as_secs_f64()
+        );
+    }
+    if total == 0 {
+        return Err("no instance matched".to_owned());
+    }
+    eprintln!(
+        "{} on {}, tolerance {:e}, limit {} s: verified {verified}/{total} infeasibility certificates",
+        options.settings.precision,
+        options.settings.device,
+        options.settings.tolerance,
+        options.time_limit,
+    );
+    if verified != total {
+        return Err("some infeasible instances lacked a valid certificate".to_owned());
+    }
+    Ok(())
+}
+
+fn export_point(
+    path: &Path,
+    model: &jkopt::MpsModel,
+    solution: &jkopt::Solution,
+    seconds: f64,
+) -> std::io::Result<()> {
+    let mut out = BufWriter::new(std::fs::File::create_new(path)?);
+    writeln!(out, "{seconds}")?;
+    for (names, values) in [
+        (&model.column_names, &solution.x),
+        (&model.row_names, &solution.y),
+    ] {
+        for (name, value) in names.iter().zip(values) {
+            writeln!(out, "{name}\t{value}")?;
+        }
+    }
+    out.flush()
+}
+
 fn main() -> Result<(), String> {
     let options = options()?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if let Suite::Infeasible = options.suite {
+        if options.points.is_some() {
+            return Err("--points needs the feasible Netlib suite".into());
+        }
+        return check_infeasible(root, &options);
+    }
     let manifest = std::fs::read_to_string(root.join("benchmarks/netlib.tsv"))
         .map_err(|error| format!("benchmarks/netlib.tsv: {error}"))?;
 
@@ -74,6 +184,7 @@ fn main() -> Result<(), String> {
         "name\trows\tcols\tnnz\tstatus\titerations\trestarts\tseconds\tprimal\tdual\tgap\tobjective\tobjective_error"
     );
     let (mut total, mut solved) = (0_u32, 0_u32);
+    let mut false_positives = 0;
     let (mut log_time, mut log_iterations) = (0.0, 0.0);
     let mut worst_objective_error = 0.0_f64;
     for line in manifest.lines().skip(1) {
@@ -105,9 +216,18 @@ fn main() -> Result<(), String> {
             }
         };
         let problem = &model.problem;
+        let start = Instant::now();
         let mut solver =
             Solver::new(problem, options.settings.clone()).map_err(|error| error.to_string())?;
         let solution = solver.solve();
+        if let Some(dir) = &options.points {
+            let seconds = start.elapsed().as_secs_f64();
+            export_point(&dir.join(format!("{name}.tsv")), &model, &solution, seconds)
+                .map_err(|e| format!("{name}: {e}"))?;
+        }
+        if matches!(solution.status, Status::Infeasible | Status::Unbounded) {
+            false_positives += 1;
+        }
         let objective_error = (solution.objective - reference).abs() / reference.abs().max(1.0);
         // An unsolved instance is charged the full time limit (PAR-1).
         let seconds = solution.solve_time.as_secs_f64();
@@ -152,5 +272,10 @@ fn main() -> Result<(), String> {
         mean(log_iterations),
         worst_objective_error,
     );
+    if false_positives > 0 {
+        return Err(format!(
+            "{false_positives} feasible LPs reported infeasible or unbounded"
+        ));
+    }
     Ok(())
 }

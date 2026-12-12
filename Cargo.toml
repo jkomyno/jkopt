@@ -77,3 +77,9 @@ harness = false
 name = "maros"
 path = "benchmarks/harnesses/maros.rs"
 harness = false
+
+[[bench]]
+name = "cuda_grid"
+path = "benchmarks/harnesses/cuda_grid.rs"
+harness = false
+required-features = ["cuda"]

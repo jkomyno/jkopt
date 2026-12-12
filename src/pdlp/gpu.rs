@@ -15,6 +15,11 @@
 //!   working precision, not in `f64`, because most GPUs have none. The
 //!   controller only uses them to decide restarts.
 
+#[cfg(feature = "cuda")]
+mod multi;
+#[cfg(feature = "cuda")]
+pub(super) use multi::cuda_grid;
+
 use core::marker::PhantomData;
 
 use cubecl::calculate_cube_count_elemwise;
@@ -72,17 +77,18 @@ fn row_product<F: Float>(
     sum
 }
 
-/// The product of each segment of a split matrix with `vector`.
+/// The product of each row or segment with `vector`.
 #[cube(launch)]
-fn segment_products<F: Float>(
+fn row_products<F: Float>(
     seg_ptr: &[u32],
     idx: &[u32],
     val: &[F],
     vector: &[F],
     partial: &mut [F],
+    #[comptime] summed: bool,
 ) {
     if ABSOLUTE_POS < partial.len() {
-        partial[ABSOLUTE_POS] = row_product::<F>(seg_ptr, idx, val, vector, ABSOLUTE_POS, false);
+        partial[ABSOLUTE_POS] = row_product::<F>(seg_ptr, idx, val, vector, ABSOLUTE_POS, summed);
     }
 }
 
@@ -458,7 +464,7 @@ impl<T: GpuReal> DeviceCsr<T> {
             };
         };
         let (count, dim) = grid(client, split.segments);
-        segment_products::launch::<T>(
+        row_products::launch::<T>(
             client,
             count,
             dim,
@@ -467,6 +473,7 @@ impl<T: GpuReal> DeviceCsr<T> {
             self.val.arg(),
             vector.arg(),
             split.partial.arg(),
+            false,
         );
         Product {
             ptr: &split.row_seg,
@@ -643,58 +650,22 @@ impl<T: GpuReal> GpuEngine<T> {
         halpern_weight(self.inner)
     }
 
-    /// One step that keeps nothing but the next iterate.
-    fn step(&mut self, steps: Steps) {
+    fn step(&mut self, steps: Steps, record: bool) {
         let weight = self.next_weight();
-        let client = &self.client;
         if self.cols > 0 {
-            let gradient = self.transpose.times(client, &self.y);
-            let (count, dim) = grid(client, self.cols);
-            primal_step::launch::<T>(
-                client,
-                count,
-                dim,
-                gradient.ptr.arg(),
-                gradient.idx.arg(),
-                gradient.val.arg(),
-                gradient.vector.arg(),
-                self.col_data.arg(),
-                self.x.arg(),
-                self.reflected.arg(),
-                T::from_f64(steps.primal),
-                weight,
-                gradient.summed,
-            );
+            let gradient = self.transpose.times(&self.client, &self.y);
+            self.primal(steps, weight, gradient, record);
         }
         if self.rows > 0 {
-            let activity = self.matrix.times(client, &self.reflected);
-            let (count, dim) = grid(client, self.rows);
-            dual_step::launch::<T>(
-                client,
-                count,
-                dim,
-                activity.ptr.arg(),
-                activity.idx.arg(),
-                activity.val.arg(),
-                activity.vector.arg(),
-                self.row_data.arg(),
-                self.y.arg(),
-                T::from_f64(steps.dual),
-                T::from_f64(1.0 / steps.dual),
-                weight,
-                activity.summed,
-            );
+            let activity = self.matrix.times(&self.client, &self.reflected);
+            self.dual(steps, weight, activity, record);
         }
     }
 
-    /// One step that stores its PDHG output as the candidate and measures
-    /// how far it moved.
-    async fn record(&mut self, steps: Steps) -> Result<Movement, DeviceFailure> {
-        let weight = self.next_weight();
+    fn primal(&self, steps: Steps, weight: T, gradient: Product<'_, T>, record: bool) {
         let client = &self.client;
-        if self.cols > 0 {
-            let gradient = self.transpose.times(client, &self.y);
-            let (count, dim) = grid(client, self.cols);
+        let (count, dim) = grid(client, self.cols);
+        if record {
             primal_candidate::launch::<T>(
                 client,
                 count.clone(),
@@ -719,10 +690,29 @@ impl<T: GpuReal> GpuEngine<T> {
                 self.delta_x.arg(),
                 weight,
             );
+        } else {
+            primal_step::launch::<T>(
+                client,
+                count,
+                dim,
+                gradient.ptr.arg(),
+                gradient.idx.arg(),
+                gradient.val.arg(),
+                gradient.vector.arg(),
+                self.col_data.arg(),
+                self.x.arg(),
+                self.reflected.arg(),
+                T::from_f64(steps.primal),
+                weight,
+                gradient.summed,
+            );
         }
-        if self.rows > 0 {
-            let (count, dim) = grid(client, self.rows);
-            let activity = self.matrix.times(client, &self.reflected);
+    }
+
+    fn dual(&self, steps: Steps, weight: T, activity: Product<'_, T>, record: bool) {
+        let client = &self.client;
+        let (count, dim) = grid(client, self.rows);
+        if record {
             dual_candidate::launch::<T>(
                 client,
                 count.clone(),
@@ -755,7 +745,27 @@ impl<T: GpuReal> GpuEngine<T> {
                 weight,
                 moved.summed,
             );
+        } else {
+            dual_step::launch::<T>(
+                client,
+                count,
+                dim,
+                activity.ptr.arg(),
+                activity.idx.arg(),
+                activity.val.arg(),
+                activity.vector.arg(),
+                self.row_data.arg(),
+                self.y.arg(),
+                T::from_f64(steps.dual),
+                T::from_f64(1.0 / steps.dual),
+                weight,
+                activity.summed,
+            );
         }
+    }
+
+    async fn read_movement(&mut self) -> Result<Movement, DeviceFailure> {
+        let client = &self.client;
         self.primal_sum.launch(client, &self.delta_x, true);
         self.dual_sums.launch(client, &self.row_movement, false);
         let [primal, dual, x, y] = read(
@@ -808,10 +818,10 @@ impl<T: GpuReal> Engine for GpuEngine<T> {
         steps: Steps,
         iterations: u32,
     ) -> Pending<'_, Result<Movement, DeviceFailure>> {
-        for _ in 1..iterations {
-            self.step(steps);
+        for k in 1..=iterations {
+            self.step(steps, k == iterations);
         }
-        Box::pin(self.record(steps))
+        Box::pin(self.read_movement())
     }
 
     fn read_candidate(&self, x: &mut [f64], y: &mut [f64]) {

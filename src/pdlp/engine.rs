@@ -109,7 +109,7 @@ pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
     }
 }
 
-/// Restarted reflected Halpern PDHG on one device.
+/// Restarted reflected Halpern PDHG on one device or a grid.
 ///
 /// The engine keeps a current correction `z`, anchored at the origin, and
 /// the candidate `T(z)` produced by the most recent call to
@@ -134,9 +134,21 @@ pub(crate) trait Engine {
     fn read_candidate(&self, x: &mut [f64], y: &mut [f64]);
 }
 
+/// A row can span several devices. Its partial products must be added
+/// before the nonlinear projection in either pass.
+pub(super) trait RowProduct<T>: Sync {
+    fn row_dot(&self, row: usize, vector: &[T]) -> T;
+}
+
+impl<T: Real> RowProduct<T> for Csr<T> {
+    fn row_dot(&self, row: usize, vector: &[T]) -> T {
+        Csr::row_dot(self, row, vector)
+    }
+}
+
 /// The primal half of a step: what it reads and the sizes it steps by.
-struct PrimalPass<'a, T> {
-    transpose: &'a Csr<T>,
+struct PrimalPass<'a, T, M> {
+    transpose: &'a M,
     y: &'a [T],
     objective: &'a [T],
     lower: &'a [T],
@@ -147,7 +159,7 @@ struct PrimalPass<'a, T> {
     record: bool,
 }
 
-impl<T: Real> PrimalPass<'_, T> {
+impl<T: Real, M: RowProduct<T>> PrimalPass<'_, T, M> {
     /// Updates the variables starting at `first`, one per element of the
     /// slices, and returns their share of `‖Δx‖²`.
     fn run(
@@ -182,8 +194,8 @@ impl<T: Real> PrimalPass<'_, T> {
 }
 
 /// The dual half of a step: what it reads and the sizes it steps by.
-struct DualPass<'a, T> {
-    matrix: &'a Csr<T>,
+struct DualPass<'a, T, M> {
+    matrix: &'a M,
     /// The reflected primal point `2x̂ − x`.
     reflected: &'a [T],
     delta_x: &'a [T],
@@ -197,7 +209,7 @@ struct DualPass<'a, T> {
     record: bool,
 }
 
-impl<T: Real> DualPass<'_, T> {
+impl<T: Real, M: RowProduct<T>> DualPass<'_, T, M> {
     /// Updates the rows starting at `first`, one per element of the slices,
     /// and returns their shares of `‖Δy‖²` and `Δyᵀ A Δx`.
     fn run(&self, first: usize, y: &mut [T], candidate: &mut [T]) -> (f64, f64) {
@@ -265,9 +277,9 @@ enum Workers {
 /// second walks the rows the same way for `y`. Reductions accumulate in
 /// `f64` regardless of `T`. With the `threads` feature, each pass can be
 /// split across a thread pool.
-pub(crate) struct CpuEngine<T> {
-    matrix: Csr<T>,
-    transpose: Csr<T>,
+pub(crate) struct CpuEngine<T, M = Csr<T>> {
+    matrix: M,
+    transpose: M,
     objective: Vec<T>,
     row_lower: Vec<T>,
     row_upper: Vec<T>,
@@ -300,6 +312,19 @@ impl<T: Real> CpuEngine<T> {
     /// Fails when more than one thread is asked for and this build has no
     /// thread pool or the pool cannot start.
     pub(crate) fn new(scaled_matrix: &Csr<f64>, threads: usize) -> Result<Self, SettingsError> {
+        let matrix: Csr<T> = scaled_matrix.cast();
+        let transpose = matrix.transpose();
+        Self::with_matrices(scaled_matrix, matrix, transpose, threads)
+    }
+}
+
+impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
+    pub(super) fn with_matrices(
+        scaled_matrix: &Csr<f64>,
+        matrix: M,
+        transpose: M,
+        threads: usize,
+    ) -> Result<Self, SettingsError> {
         let workers = match threads {
             1 => Workers::One,
             #[cfg(feature = "threads")]
@@ -313,9 +338,8 @@ impl<T: Real> CpuEngine<T> {
             _ => return Err(SettingsError::ThreadsUnavailable),
         };
         let (rows, cols) = (scaled_matrix.nrows(), scaled_matrix.ncols());
-        let matrix: Csr<T> = scaled_matrix.cast();
         Ok(Self {
-            transpose: matrix.transpose(),
+            transpose,
             matrix,
             objective: vec![T::ZERO; cols],
             row_lower: vec![T::ZERO; rows],
@@ -415,7 +439,7 @@ impl<T: Real> CpuEngine<T> {
     }
 }
 
-impl<T: Real> Engine for CpuEngine<T> {
+impl<T: Real, M: RowProduct<T>> Engine for CpuEngine<T, M> {
     fn recenter(&mut self, problem: &Centered<'_>) {
         self.objective = cast(problem.objective);
         self.row_lower = cast(problem.row_lower);

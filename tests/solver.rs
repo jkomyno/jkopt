@@ -383,3 +383,28 @@ mod wgpu {
         assert_eq!(again.x, first.x);
     }
 }
+
+#[cfg(feature = "direct")]
+#[test]
+fn a_short_gap_refinement_keeps_the_verified_point_at_the_limit() {
+    let (problem, _) = planted(5, 4, 6);
+    let solve = |iteration_limit| {
+        let settings = Settings {
+            iteration_limit,
+            check_every: 4,
+            ..settings(Precision::F64, 0.01)
+        };
+        Solver::new(&problem, settings).unwrap().solve()
+    };
+    // At step 24 the reported gap passes, but the gap relative to
+    // the larger objective is still over 1%. Allow one extra step.
+    let first = solve(24);
+    let limited = solve(25);
+    assert_eq!(first.status, Status::Optimal);
+    assert_eq!(limited.status, Status::Optimal);
+    assert_eq!(limited.iterations, 25);
+    assert_eq!(limited.x, first.x);
+    assert_eq!(limited.y, first.y);
+    assert_eq!(limited.objective, first.objective);
+    assert_eq!(limited.residuals, first.residuals);
+}

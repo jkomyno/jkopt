@@ -3,6 +3,8 @@
 //! The step uses the quasi-definite system from the [OSQP algorithm](https://osqp.org/docs/solver/).
 //! The identity block makes variable bounds part of the same projection as row bounds.
 
+pub(super) mod interior;
+
 use faer::dyn_stack::{MemBuffer, MemStack};
 use faer::linalg::cholesky::ldlt::factor::LdltRegularization;
 use faer::sparse::linalg::cholesky::{
@@ -84,11 +86,15 @@ impl Equilibration {
     }
 }
 
-struct Factorization {
+pub(super) struct Factorization {
     symbolic: SymbolicCholesky<usize>,
     values: Vec<f64>,
     workspace: MemBuffer,
 }
+
+// Keep optional refinements from allocating a dense triangle on large LPs.
+const MAX_REFINEMENT_VALUES: usize = 8 * 1024 * 1024;
+const MAX_POLISH_VALUES: usize = 2 * 1024 * 1024;
 
 impl Factorization {
     fn new(
@@ -136,8 +142,32 @@ impl Factorization {
         for (index, &penalty) in penalties.iter().enumerate() {
             entries.push(Triplet::new(cols + index, cols + index, -penalty.recip()));
         }
-        let matrix = SparseColMat::try_new_from_triplets(size, size, &entries)
+        Self::with_fill_limit(size, &entries, usize::MAX)
+    }
+
+    pub(super) fn factor(
+        size: usize,
+        entries: &[Triplet<usize, usize, f64>],
+    ) -> Result<Self, SettingsError> {
+        Self::with_fill_limit(size, entries, MAX_POLISH_VALUES)
+    }
+
+    fn with_fill_limit(
+        size: usize,
+        entries: &[Triplet<usize, usize, f64>],
+        max_values: usize,
+    ) -> Result<Self, SettingsError> {
+        let matrix = SparseColMat::try_new_from_triplets(size, size, entries)
             .map_err(|_| SettingsError::DirectFactorization)?;
+        let mut factor = Self::analyze(&matrix, max_values)?;
+        factor.refactor(&matrix, None)?;
+        Ok(factor)
+    }
+
+    fn analyze(
+        matrix: &SparseColMat<usize, f64>,
+        max_values: usize,
+    ) -> Result<Self, SettingsError> {
         let symbolic = factorize_symbolic_cholesky(
             matrix.symbolic(),
             Side::Upper,
@@ -145,21 +175,10 @@ impl Factorization {
             Default::default(),
         )
         .map_err(|_| SettingsError::DirectFactorization)?;
-        let mut values = vec![0.0; symbolic.len_val()];
-        let mut scratch = MemBuffer::new(
-            symbolic.factorize_numeric_ldlt_scratch::<f64>(Par::Seq, Default::default()),
-        );
-        symbolic
-            .factorize_numeric_ldlt(
-                &mut values,
-                matrix.as_ref(),
-                Side::Upper,
-                LdltRegularization::default(),
-                Par::Seq,
-                MemStack::new(&mut scratch),
-                Default::default(),
-            )
-            .map_err(|_| SettingsError::DirectFactorization)?;
+        if symbolic.len_val() > max_values {
+            return Err(SettingsError::DirectFactorization);
+        }
+        let values = vec![0.0; symbolic.len_val()];
         let workspace = MemBuffer::new(symbolic.solve_in_place_scratch::<f64>(1, Par::Seq));
         Ok(Self {
             symbolic,
@@ -168,7 +187,34 @@ impl Factorization {
         })
     }
 
-    fn solve_in_place(&mut self, rhs: &mut [f64]) {
+    fn refactor(
+        &mut self,
+        matrix: &SparseColMat<usize, f64>,
+        signs: Option<&[i8]>,
+    ) -> Result<(), SettingsError> {
+        let mut scratch = MemBuffer::new(
+            self.symbolic
+                .factorize_numeric_ldlt_scratch::<f64>(Par::Seq, Default::default()),
+        );
+        self.symbolic
+            .factorize_numeric_ldlt(
+                &mut self.values,
+                matrix.as_ref(),
+                Side::Upper,
+                signs.map_or_else(LdltRegularization::default, |s| LdltRegularization {
+                    dynamic_regularization_signs: Some(s),
+                    dynamic_regularization_epsilon: 1e-14,
+                    dynamic_regularization_delta: 1e-9,
+                }),
+                Par::Seq,
+                MemStack::new(&mut scratch),
+                Default::default(),
+            )
+            .map_err(|_| SettingsError::DirectFactorization)?;
+        Ok(())
+    }
+
+    pub(super) fn solve_in_place(&mut self, rhs: &mut [f64]) {
         let rows = rhs.len();
         LdltRef::new(&self.symbolic, &self.values).solve_in_place_with_conj(
             Conj::No,
@@ -241,10 +287,16 @@ impl Direct {
         &mut self,
         problem: &Problem,
         settings: &Settings,
-        x: &[f64],
-        y: &[f64],
+        center: &mut super::Point,
     ) -> Solution {
         let start = Instant::now();
+        let linear = problem.quadratic().is_none();
+        let mut certificate = if linear {
+            super::presolve::inspect(problem, center, settings, start)
+        } else {
+            None
+        };
+        let (x, y) = (&center.x, &center.y);
         let rows = problem.num_rows();
         let sign = problem.sense().sign();
         for (index, &scale) in self.var_scale.iter().enumerate() {
@@ -272,6 +324,9 @@ impl Direct {
 
         let mut iterations = 0_u64;
         let status = loop {
+            if let Some(proof) = &certificate {
+                break proof.status();
+            }
             if !kkt.worst().is_finite() {
                 break Status::NumericalError;
             }
@@ -314,6 +369,16 @@ impl Direct {
             for (y, split) in self.candidate_y.iter_mut().zip(&self.split) {
                 *y = -split.lambda * split.scale;
             }
+            if linear {
+                certificate = super::certificate::detect(
+                    problem,
+                    center,
+                    &self.candidate_x,
+                    &self.candidate_y,
+                );
+                center.x.copy_from_slice(&self.candidate_x);
+                center.y.copy_from_slice(&self.candidate_y);
+            }
             kkt = kkt::evaluate(
                 problem,
                 &self.candidate_x,
@@ -324,6 +389,7 @@ impl Direct {
 
         Solution {
             status,
+            certificate,
             x: self.candidate_x.clone(),
             y: self.candidate_y.iter().map(|y| sign * y).collect(),
             objective: sign * kkt.primal_objective,
@@ -398,21 +464,23 @@ mod tests {
             iteration_limit: 10_000,
             ..Settings::default()
         };
-        let first = direct.solve(&problem, &settings, &[0.0], &[0.0]);
+        let mut center = crate::pdlp::Point::zero(&problem);
+        let first = direct.solve(&problem, &settings, &mut center);
         assert_eq!(first.status, Status::Optimal, "{first:?}");
         assert!((first.x[0] - 1.0).abs() < 1e-7);
         assert!((first.y[0] - 2.0).abs() < 1e-7);
         assert!((first.objective - 3.0).abs() < 1e-7);
 
-        let first_y = [-first.y[0]];
-        let same = direct.solve(&problem, &settings, &first.x, &first_y);
+        center.x = first.x;
+        center.y = vec![-first.y[0]];
+        let same = direct.solve(&problem, &settings, &mut center);
         assert_eq!(same.status, Status::Optimal);
         assert_eq!(same.iterations, 0);
 
         problem
             .set_row_bounds(Bounds::at_most(vec![1.5]).unwrap())
             .unwrap();
-        let second = direct.solve(&problem, &settings, &first.x, &first_y);
+        let second = direct.solve(&problem, &settings, &mut center);
         assert_eq!(second.status, Status::Optimal, "{second:?}");
         assert!((second.x[0] - 1.5).abs() < 1e-7);
         assert!((second.y[0] - 1.0).abs() < 1e-7);
@@ -422,7 +490,9 @@ mod tests {
         problem
             .set_var_bounds(Bounds::at_least(vec![1.2]).unwrap())
             .unwrap();
-        let third = direct.solve(&problem, &settings, &second.x, &[-second.y[0]]);
+        center.x = second.x;
+        center.y = vec![-second.y[0]];
+        let third = direct.solve(&problem, &settings, &mut center);
         assert_eq!(third.status, Status::Optimal, "{third:?}");
         assert!((third.x[0] - 1.2).abs() < 1e-7);
         assert!(third.y[0].abs() < 1e-7);

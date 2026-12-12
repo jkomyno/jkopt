@@ -11,6 +11,7 @@ Usage: jkopt solve <FILE.mps|FILE.qps> [OPTIONS]
 Options:
   --method <pdhg|direct>   Solver method [default: pdhg]
   --device <cpu|wgpu|cuda>  Where the iteration runs [default: cpu]
+  --grid <ROWSxCOLS>        Split the matrix across CPU tiles or CUDA devices
   --threads <N>             CPU threads of the iteration [default: 1]
   --precision <f32|f64>     Working precision of the iteration [default: f64]
   --tolerance <REL>         Relative optimality tolerance [default: 1e-4]
@@ -42,6 +43,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
     }
     let mut path = None;
     let mut direct = false;
+    let mut grid = None;
     let mut settings = Settings::default();
     while let Some(arg) = args.next() {
         let mut value = || {
@@ -71,6 +73,11 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
                     other => return Err(format!("unknown precision {other:?}")),
                 }
             }
+            "--grid" => {
+                let shape = value()?;
+                let (rows, cols) = shape.split_once('x').ok_or("--grid expects ROWSxCOLS")?;
+                grid = Some((parse(&arg, rows)?, parse(&arg, cols)?));
+            }
             "--threads" => settings.threads = parse(&arg, &value()?)?,
             "--tolerance" => settings.tolerance = parse(&arg, &value()?)?,
             "--iteration-limit" => settings.iteration_limit = parse(&arg, &value()?)?,
@@ -88,6 +95,13 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
             _ if path.is_none() => path = Some(arg),
             _ => return Err(format!("unexpected argument {arg:?}\n\n{USAGE}")),
         }
+    }
+    if let Some((rows, cols)) = grid {
+        settings.device = match settings.device {
+            Device::Cpu => Device::CpuGrid { rows, cols },
+            Device::Cuda => Device::CudaGrid { rows, cols },
+            _ => return Err("--grid requires --device cpu or cuda".to_owned()),
+        };
     }
     let path = path.ok_or_else(|| format!("missing input file\n\n{USAGE}"))?;
     let text = std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;
@@ -116,8 +130,11 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
     let mut solver = solver.map_err(|error| error.to_string())?;
     let solution = solver.solve();
     println!("status      {:?}", solution.status);
+    if let Some(proof) = &solution.certificate {
+        println!("certificate {proof:?}");
+    }
     println!("objective   {:.10e}", solution.objective);
-    let dual_label = if problem.quadratic().is_some() {
+    let dual_label = if problem.quadratic().is_some() || solution.certificate.is_some() {
         "dual estimate"
     } else {
         "dual bound"

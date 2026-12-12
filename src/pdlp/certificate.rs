@@ -1,0 +1,275 @@
+//! LP termination witnesses, always checked in the original coordinates.
+
+use super::{Bounds, Point, Problem, Status, presolve};
+
+/// A numerical certificate for a linear program in its original units.
+///
+/// # Examples
+///
+/// ```
+/// use jkopt::{Bounds, Csr, Problem, Settings, Solver, Status};
+///
+/// let a = Csr::from_triplets(1, 1, [(0, 0, 1.0)])?;
+/// let p = Problem::minimize(vec![0.0], a, Bounds::at_most(vec![-1.0])?, Bounds::nonnegative(1))?;
+/// let result = Solver::new(&p, Settings::default())?.solve();
+/// assert_eq!(result.status, Status::Infeasible);
+/// assert!(result.certificate.is_some_and(|ray| ray.verify(&p)));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum Certificate {
+    /// A Farkas ray. Its sign is independent of the objective sense.
+    Infeasible {
+        /// Row multipliers with min yᵀb over the row box greater than
+        /// max (Aᵀy)ᵀx over the variable box. Verification can tighten
+        /// that box by replaying bound propagation on the supplied LP.
+        y: Vec<f64>,
+    },
+    /// A feasible half-line along which the objective improves strictly.
+    Unbounded {
+        /// A feasible point.
+        feasible: Vec<f64>,
+        /// An improving recession direction.
+        direction: Vec<f64>,
+    },
+}
+
+impl Certificate {
+    pub(super) fn status(&self) -> Status {
+        match self {
+            Self::Infeasible { .. } => Status::Infeasible,
+            Self::Unbounded { .. } => Status::Unbounded,
+        }
+    }
+
+    /// Checks the witness in `f64` against the supplied LP, independently of
+    /// the solver's optimality tolerance. Rejects other problem classes,
+    /// dimension mismatches and non-finite entries.
+    #[must_use]
+    pub fn verify(&self, problem: &Problem) -> bool {
+        if problem.quadratic().is_some() || !problem.cones().is_empty() {
+            return false;
+        }
+        match self {
+            Self::Infeasible { y } => {
+                separates(problem, problem.var_bounds(), y)
+                    || matches!(presolve::propagate(problem, None, || false),
+                             presolve::Reduction::Tightened(vars) if separates(problem, &vars, y))
+            }
+            Self::Unbounded {
+                feasible,
+                direction,
+            } => improves(problem, direction) && is_feasible(problem, feasible),
+        }
+    }
+}
+
+// At an infinite endpoint the sign of a dot product matters even after
+// cancellation. Retain both the multiplication and addition remainders.
+#[derive(Clone, Copy, Default)]
+struct Dot {
+    sum: f64,
+    error: f64,
+}
+
+impl Dot {
+    fn add(&mut self, a: f64, b: f64) {
+        let product = a * b;
+        if a != 0.0 && b != 0.0 && !product.is_normal() {
+            self.error = f64::NAN;
+            return;
+        }
+        let next = self.sum + product;
+        let rounded = next - self.sum;
+        self.error += (self.sum - (next - rounded)) + (product - rounded) + a.mul_add(b, -product);
+        self.sum = next;
+    }
+
+    fn value(self) -> f64 {
+        self.sum + self.error
+    }
+}
+
+fn activity(problem: &Problem, row: usize, x: &[f64]) -> f64 {
+    let (indices, values) = problem.constraints().row(row);
+    let mut dot = Dot::default();
+    for (&col, &a) in indices.iter().zip(values) {
+        dot.add(a, x[col as usize]);
+    }
+    dot.value()
+}
+
+fn separates(problem: &Problem, vars: &Bounds, y: &[f64]) -> bool {
+    if y.len() != problem.num_rows() {
+        return false;
+    }
+    let mut aty = vec![Dot::default(); problem.num_vars()];
+    let mut gap = Dot::default();
+    let mut magnitude = 0.0;
+    let mut price = |bounds: &Bounds, i: usize, multiplier: f64| {
+        if multiplier != 0.0 {
+            let endpoint = if multiplier > 0.0 {
+                bounds.lower()[i]
+            } else {
+                bounds.upper()[i]
+            };
+            let term = multiplier * endpoint;
+            gap.add(multiplier, endpoint);
+            magnitude += term.abs();
+        }
+    };
+    for (row, &value) in y.iter().enumerate() {
+        if value == 0.0 {
+            continue;
+        }
+        price(problem.row_bounds(), row, value);
+        let (indices, values) = problem.constraints().row(row);
+        for (&col, &a) in indices.iter().zip(values) {
+            aty[col as usize].add(value, a);
+        }
+    }
+    for (col, value) in aty.into_iter().enumerate() {
+        price(vars, col, -value.value());
+    }
+    let gap = gap.value();
+    gap.is_finite() && gap > 1e-10 * magnitude
+}
+
+fn recedes(bounds: &Bounds, i: usize, d: f64) -> bool {
+    d.is_finite()
+        && (d >= 0.0 || bounds.lower()[i].is_infinite())
+        && (d <= 0.0 || bounds.upper()[i].is_infinite())
+}
+
+fn improves(problem: &Problem, direction: &[f64]) -> bool {
+    if direction.len() != problem.num_vars() {
+        return false;
+    }
+    let mut slope = Dot::default();
+    let mut magnitude = 0.0;
+    for (col, (&d, &cost)) in direction.iter().zip(problem.objective()).enumerate() {
+        if !recedes(problem.var_bounds(), col, d) {
+            return false;
+        }
+        slope.add(cost, d);
+        magnitude += (cost * d).abs();
+    }
+    let slope = slope.value();
+    slope.is_finite()
+        && problem.sense().sign() * slope < -1e-10 * magnitude
+        && (0..problem.num_rows())
+            .all(|row| recedes(problem.row_bounds(), row, activity(problem, row, direction)))
+}
+
+fn is_feasible(problem: &Problem, x: &[f64]) -> bool {
+    let inside = |bounds: &Bounds, i: usize, value: f64| {
+        value.is_finite() && value >= bounds.lower()[i] && value <= bounds.upper()[i]
+    };
+    x.len() == problem.num_vars()
+        && x.iter()
+            .enumerate()
+            .all(|(i, &v)| inside(problem.var_bounds(), i, v))
+        && (0..problem.num_rows()).all(|i| inside(problem.row_bounds(), i, activity(problem, i, x)))
+}
+
+fn displacement(before: &[f64], after: &[f64], bounds: &Bounds) -> Vec<f64> {
+    after
+        .iter()
+        .zip(before)
+        .enumerate()
+        .map(|(i, (end, start))| {
+            let d = end - start;
+            if (d > 0.0 && bounds.lower()[i].is_infinite())
+                || (d < 0.0 && bounds.upper()[i].is_infinite())
+            {
+                0.0
+            } else {
+                d
+            }
+        })
+        .collect()
+}
+
+/// Try simpler representatives of a noisy ray. Even a tiny coefficient
+/// with the wrong sign on an unbounded variable invalidates a certificate.
+fn checked_ray(mut ray: Vec<f64>, valid: impl Fn(&[f64]) -> bool) -> Option<Vec<f64>> {
+    let norm = ray.iter().map(|v| v.abs()).fold(0.0, f64::max);
+    if norm == 0.0 || ray.iter().any(|v| !v.is_finite()) {
+        return None;
+    }
+    if valid(&ray) {
+        return Some(ray);
+    }
+    for threshold in [1e-12, 1e-10, 1e-8, 1e-5] {
+        let mut changed = false;
+        for v in &mut ray {
+            if *v != 0.0 && v.abs() < threshold * norm {
+                *v = 0.0;
+                changed = true;
+            }
+        }
+        if changed && valid(&ray) {
+            return Some(ray);
+        }
+    }
+    for scale in [1.0, 10.0, 100.0] {
+        let y: Vec<_> = ray.iter().map(|v| (v / norm * scale).round()).collect();
+        if valid(&y) {
+            return Some(y);
+        }
+    }
+    None
+}
+
+pub(super) fn farkas(problem: &Problem, vars: &Bounds, ray: Vec<f64>) -> Option<Certificate> {
+    checked_ray(ray, |y| separates(problem, vars, y)).map(|y| Certificate::Infeasible { y })
+}
+
+pub(super) fn detect(
+    problem: &Problem,
+    previous: &Point,
+    x: &[f64],
+    y: &[f64],
+) -> Option<Certificate> {
+    let ray = displacement(&previous.y, y, problem.row_bounds());
+    if let Some(proof) = farkas(problem, problem.var_bounds(), ray) {
+        return Some(proof);
+    }
+    let direction: Vec<_> = x
+        .iter()
+        .zip(&previous.x)
+        .enumerate()
+        .map(|(i, (end, start))| {
+            let d = end - start;
+            if recedes(problem.var_bounds(), i, d) {
+                d
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let direction = checked_ray(direction, |d| improves(problem, d))?;
+    let feasible = if let Some(point) = [previous.x.as_slice(), x]
+        .into_iter()
+        .find(|v| is_feasible(problem, v))
+    {
+        point.to_vec()
+    } else {
+        let vars = problem.var_bounds();
+        let origin: Vec<_> = vars
+            .lower()
+            .iter()
+            .zip(vars.upper())
+            .map(|(&l, &u)| 0.0_f64.clamp(l, u))
+            .collect();
+        if !is_feasible(problem, &origin) {
+            return None;
+        }
+        origin
+    };
+    Some(Certificate::Unbounded {
+        feasible,
+        direction,
+    })
+}

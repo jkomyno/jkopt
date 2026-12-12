@@ -11,10 +11,9 @@ One LP kernel source serves Metal, Vulkan, DirectX 12 and WebGPU through
 one CPU thread in `f32` or `f64`. The optional `direct` feature adds a CPU
 solver that reuses a sparse factorization for LPs and QPs.
 
-**Status: early.** Linear programs on CPU threads and on a GPU through wgpu,
-including in a browser. The CUDA engine compiles and has never run on NVIDIA
-hardware. No infeasibility detection, no presolve. See
-[`docs/architecture.md`](docs/architecture.md) for what exists and where.
+For LPs, the solver propagates bounds and checks numerical certificates for
+infeasibility and unboundedness. It runs on CPU, in a browser, or on one or
+more NVIDIA GPUs. See [the architecture](docs/architecture.md) for details.
 
 ## Table of contents
 
@@ -35,6 +34,7 @@ Solve an MPS or QPS model from the command line.
 
 ```sh
 mise exec -- cargo run --release -- solve model.mps --precision f32 --tolerance 1e-6
+mise exec -- cargo run --release --features direct -- solve model.mps
 mise exec -- cargo run --release --features direct -- solve model.qps --method direct
 ```
 
@@ -65,6 +65,13 @@ A `Solver` is a session. It keeps the last point, so solving again resumes, and
 solving after `set_objective`, `set_row_bounds` or `set_var_bounds` warm starts
 from the previous solution.
 
+For an LP, `Status::Infeasible` and `Status::Unbounded` include a witness in
+`solution.certificate`. Call `certificate.verify(&problem)` to check it
+against the original LP. An unboundedness witness includes a feasible point
+and an improving direction. A limit gives no conclusion about feasibility.
+The `direct` feature adds interior point and active-set refinement to LP
+solves with PDHG. It also enables Phase I recovery of infeasibility certificates.
+
 `Problem::with_quadratic` adds a full symmetric Hessian. Use
 `Problem::with_cones` and `SecondOrderCone` for affine cone constraints on
 consecutive rows with free bounds. `Solver::new_direct` supports box-constrained
@@ -81,20 +88,23 @@ iteration reaches a relative tolerance of `1e-8` on as many instances as an
 
 ## Devices
 
-`Settings::device` picks where the iteration runs. Each device other than one
-CPU thread sits behind a Cargo feature, so the default build has no
-dependencies.
+`Settings::device` picks where the iteration runs. The default build supports
+one CPU thread, including grid simulation, without external dependencies.
 
 | Device | Feature | Notes |
 | --- | --- | --- |
 | `Device::Cpu` | none | One thread. |
 | `Device::Cpu` with `Settings::threads` above one | `threads` | A thread pool splits each pass. |
 | `Device::Wgpu` | `wgpu` | Metal, Vulkan, DirectX 12 or WebGPU. Most such devices only compute in `f32`. |
-| `Device::Cuda` | `cuda` | Compiles. Not yet run on hardware. |
+| `Device::CpuGrid { rows, cols }` | none | Simulate an LP partition on one thread. |
+| `Device::Cuda` | `cuda` | First NVIDIA GPU. Tested on an H100. |
+| `Device::CudaGrid { rows, cols }` | `cuda` | One GPU per tile on a single host. Multi-GPU solves require NCCL. |
 
 ```sh
 mise exec -- cargo run --release --features wgpu -- solve model.mps --device wgpu --precision f32
 mise exec -- cargo run --release --features threads -- solve model.mps --threads 8
+mise exec -- cargo run --release -- solve model.mps --grid 2x2
+mise exec -- cargo run --release --features cuda -- solve model.mps --device cuda --grid 1x2
 ```
 
 Asking for a device the build or the machine does not have is an error from
@@ -117,7 +127,7 @@ Three things move these lines:
   and readbacks, which favors the CPU. Warm-started control loops on small
   models belong on the CPU.
 - **Precision.** Most GPUs only compute in `f32`. That still reaches `1e-8`
-  here, but `f64` iteration means the CPU.
+  on Metal. CUDA also supports `f64` on capable GPUs.
 - **Hardware.** The M1 Pro GPU shares memory with the CPU. A discrete GPU
   should move the crossover down, and a browser moves it up: a readback there
   costs about 50 ms instead of a third of a millisecond.
@@ -134,7 +144,18 @@ scripts/build_web.sh && python3 -m http.server --directory examples/web
 
 ## Benchmarks
 
-All 91 Netlib linear programs on an Apple M1 Pro, one run. Solved means the
+With `--features direct`, PDHG and CPU refinement passed the independent
+residual and reference objective checks at `1e-4` on all 91 feasible
+Netlib LPs. All 29 infeasible LPs had verified certificates.
+
+In five alternating rounds on one Apple M1 Pro CPU thread with `f64` and
+10 s per LP, jkopt used 6.5% less time than default HiGHS by the median
+paired SGM10 ratio. Large gains on two LPs drove the result. HiGHS was
+faster on 80/91 LPs and had a smaller worst-case residual. See the
+[local comparison](benchmarks/README.md#local-comparison-results) for
+per-problem counts, accuracy and tuning details.
+
+Earlier runs without `direct` on the same machine follow. Solved means the
 relative primal residual, dual residual and objective gap are all below the
 tolerance.
 

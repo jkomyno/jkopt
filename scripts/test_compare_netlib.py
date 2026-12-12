@@ -1,0 +1,40 @@
+"""Check the independent Netlib scorer against an LP with a known optimum."""
+
+import math
+import unittest
+from types import SimpleNamespace
+
+from compare_netlib import residual_medians, score
+
+
+class ComparisonTest(unittest.TestCase):
+    # min 3 - x with x <= 2 and x >= 0. The optimum is (x, y) = (2, -1).
+    lp = SimpleNamespace(
+        num_col_=1, num_row_=1, offset_=3.0, col_cost_=[-1.0],
+        row_lower_=[-math.inf], row_upper_=[2.0], col_lower_=[0.0], col_upper_=[math.inf],
+        a_matrix_=SimpleNamespace(start_=[0, 1], index_=[0], value_=[1.0]),
+    )
+    options = SimpleNamespace(tolerance=1e-4, time_limit=10.0)
+
+    def check_point(self, x, y, seconds=1.0, status="Optimal"):
+        return score(self.lp, {"objective": "1"}, (status, seconds, [x], [y]), self.options)
+
+    def test_recomputes_objective_with_offset_and_signed_duals(self):
+        result = self.check_point(2, -1)
+        self.assertEqual(result[2:], (0, 0, 0, 1, 0, True))
+
+    def test_median_worst_residual_requires_every_round_to_pass(self):
+        exact = self.check_point(2, -1)
+        samples = {"verified": [exact, exact._replace(dual=2e-6), exact._replace(gap=1e-5)],
+                   "late": [exact, self.check_point(2, -1, 11)]}
+        self.assertEqual(residual_medians(samples), {"verified": 2e-6})
+
+    def test_an_optimal_status_cannot_hide_an_invalid_or_late_point(self):
+        for args in [(3, -1), (2, 1), (1, -1), (math.nan, -1), (2, math.inf),
+                     (2, -1, 10.01), (2, -1, 0.1, "TimeLimit")]:
+            with self.subTest(args=args):
+                self.assertFalse(self.check_point(*args).verified)
+
+
+if __name__ == "__main__":
+    unittest.main()
