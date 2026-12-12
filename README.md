@@ -138,6 +138,10 @@ packing, refinement, final checks and gradient assembly. See the
 
 ### PyTorch
 
+Start with the [research walkthrough](docs/research.md). It trains a layer
+to reconcile noisy estimates with a known total, checks a gradient against
+finite differences and compares accuracy on held-out samples.
+
 Run `mise run check-python` to build the native wheel, install it with CPU
 PyTorch in `.cache/pytorch`, check gradients and train the
 [same predictor in Python](examples/train_layer.py). To install from this
@@ -189,6 +193,13 @@ gradients stay on the GPU. It allocates device workspaces, promotes
 `float32` on device and synchronizes for scalar checks. MPS tensors and
 mixed devices are rejected. See [fuzz testing](CONTRIBUTING.md#fuzz-testing)
 for reproducible CPU checks.
+
+The default `method="auto"` uses Rust on CPU. On CUDA it reuses a dense
+Cholesky factor for matrices with at most 512 rows and 1,048,576 entries
+including zeros. Larger matrices use sparse iteration. Use
+`method="cholesky"` to try factor reuse on CPU within those limits or
+`method="sparse"` to force iteration. See the [timings against qpth and
+PyTorch](benchmarks/README.md#pytorch-layers).
 
 ## Precision
 
