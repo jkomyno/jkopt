@@ -183,20 +183,71 @@ No dense product is formed. A failed solve or a miss after 64 iterations
 retries the same Newton step with the augmented factorization. The
 ordering and storage for that fallback are still prepared up front.
 
-Both sparse products gather independent rows from CSR arrays. The
-[CubeCL prototype](../src/pdlp/gpu/normal.rs) fuses the diagonal operations
-with these gathers and keeps the intermediate vector on device. It tests
-the product only. A full device solve still needs the conjugate gradient
-updates, reductions and stopping checks. Automatic LP selection runs on CPU.
+The [CPU iteration](../src/pdlp/pcg.rs) also solves the reduced systems
+below. Automatic LP selection continues to run on CPU.
 
-Run the product check against an independent CPU calculation on the
-512 × 1,536 shape, a long-row case and a long-column case. The first
-command uses the default wgpu device in single precision. The second
-requires CUDA device 0 with double precision.
+## Differentiable quadratic layers
+
+The [layer](../src/pdlp/layer.rs) shares the sparse matrix A, positive
+diagonal D and nonnegative diagonal R. Each sample supplies costs c and
+targets b. The minimizer x and multiplier y satisfy
+
+```text
+D x + c = Aᵀ y
+A x + R y = b
+```
+
+Eliminating x gives `(A D⁻¹ Aᵀ + R) y = b + A D⁻¹ c`. The quadratic form
+of this operator on a vector v is the sum of `‖D⁻¹ᐟ² Aᵀ v‖²` and
+`vᵀ R v`. Both terms vanish only at zero if the rows with zero compliance
+are independent. Setup checks those rows by sparse elimination after
+row normalization. It rejects pivots at or below `1e-12` in magnitude
+and stops if the saved pivot rows exceed 2,097,152 coefficients.
+
+For an upstream vector g, solve the same equations with costs g and
+zero targets to obtain w and v. Differentiating the forward equations
+and eliminating the differentials of x and y gives
+
+```text
+∂L/∂c = w                         ∂L/∂b = v
+∂L/∂D_j = w_j x_j                 ∂L/∂R_i = −v_i y_i
+∂L/∂A_ij = −y_i w_j − v_i x_j
+```
+
+The layer sums shared derivatives over samples and emits matrix
+derivatives only for stored CSR entries. The adjoint differentiates the
+mathematical solution. Its accuracy depends on both solves and their
+conditioning. Only successful forward calls replace the per-slot warm
+starts. Saved outputs retain their own x and y and belong to one layer.
+
+### Device iteration
+
+The [CubeCL implementation](../src/pdlp/gpu/normal.rs) uploads A, its
+transpose and the diagonals once. It interleaves samples so adjacent
+threads gather the same sparse row with different right-hand sides.
+Single samples retain the segmented path for long rows. The GPU keeps
+the correction, residual, search direction, sparse products and reduction
+trees on device throughout each block. Each sample has its own dot
+products, step length and stopping test. Converged samples stop updating.
+
+To limit roundoff in single precision, the host normalizes corrections
+by their initial preconditioned residual norm. The GPU uses a relative
+tolerance floor of `1e-5` in that precision. The first two blocks schedule
+up to eight iterations each. The block size then doubles subject to the
+row count, `check_every`, 256 and the remaining iteration budget.
+The host reads one batch of corrections, accumulates in double precision,
+reconstructs x and checks each row against `tolerance × (1 + |b_i|)`.
+If needed, the next block starts from the new residual. Wall-clock limits
+are checked between blocks. CPU execution uses the same outer checks.
+
+The device tests exercise a single product, then compare entire forward
+and adjoint passes against CPU results with changing batch sizes.
 
 ```sh
 mise exec -- cargo test --locked --features wgpu --lib normal_product_wgpu
+mise exec -- cargo test --locked --features wgpu --test layer
 mise exec -- cargo test --locked --features cuda --lib normal_product_cuda -- --ignored
+mise exec -- cargo test --locked --features cuda --test layer batched_cuda -- --ignored
 ```
 
 ## Simplex for repeated LPs

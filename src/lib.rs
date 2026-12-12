@@ -3,6 +3,8 @@
 //! A [`Problem`] is a linear objective with two-sided bounds on rows and
 //! variables. A [`Solver`] is a session on one problem: it solves, keeps the
 //! point it reached, and warm starts the next solve after the data changes.
+//! [`QuadraticLayer`] solves a batch of diagonal quadratic programs with
+//! shared constraints and differentiates their minimizers.
 //! The iteration runs on the [`Device`] and in the [`Precision`] chosen in
 //! [`Settings`]; residuals are always measured in `f64` on the original problem.
 //!

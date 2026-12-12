@@ -19,6 +19,7 @@ more NVIDIA GPUs. See [the architecture](docs/architecture.md) for details.
 ## Table of contents
 
 - [Use it](#use-it)
+- [Differentiable quadratic layers](#differentiable-quadratic-layers)
 - [Precision](#precision)
 - [Devices](#devices)
 - [Benchmarks](#benchmarks)
@@ -96,6 +97,43 @@ solves with PDHG. It also enables Phase I recovery of infeasibility certificates
 consecutive rows with free bounds. `Solver::new_direct` supports box-constrained
 LPs and QPs in `f64` on one CPU thread. Its factorization survives changes to
 the linear objective and row or variable bounds.
+
+## Differentiable quadratic layers
+
+Use `QuadraticLayer` to project a batch of predictions onto affine
+constraints or fit weighted least squares with diagonal regularization.
+The layer shares one sparse matrix across the batch. Each sample has
+its own linear costs, targets and warm start. Variables are free.
+A row with zero compliance is an equality. Positive compliance sets
+the inverse weight of a squared residual.
+
+```rust
+use jkopt::{Csr, QuadraticLayer, Settings};
+
+// Project two pairs onto x₀ + x₁ = 1. Costs are negated predictions.
+let a = Csr::from_triplets(1, 2, [(0, 0, 1.), (0, 1, 1.)])?;
+let mut layer = QuadraticLayer::new(a, vec![1., 1.], vec![0.], Settings::default())?;
+let out = layer.forward(&[-2., 0., 0., -1.], &[1., 1.])?;
+let grad = layer.backward(&out, &[1., 0., 0., 1.])?;
+assert_eq!(grad.targets, [0.5, 0.5]);
+```
+
+The [training example](examples/train_layer.rs) fits a predictor through
+this projection. `backward` takes the loss gradient on the minimizers and
+returns derivatives for costs, targets and all shared coefficients. It
+uses an implicit adjoint solve, so it stores no iteration history.
+
+```sh
+mise exec -- cargo run --locked --example train_layer
+mise exec -- cargo run --locked --features wgpu --example train_layer -- wgpu
+mise exec -- cargo run --locked --features cuda --example train_layer -- cuda
+```
+
+The CPU path uses one thread in double precision. On native GPU builds
+the conjugate-gradient loop runs on one device. Host code handles
+packing, refinement, final checks and gradient assembly. See the
+[equations](docs/architecture.md#differentiable-quadratic-layers) and
+[batch timings](benchmarks/README.md#quadratic-layer).
 
 ## Precision
 

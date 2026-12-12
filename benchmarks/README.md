@@ -3,6 +3,40 @@
 Programs here use only the public interface of the crate. Inputs are downloaded
 into `.cache/`, which is not tracked.
 
+## Quadratic layer
+
+The [layer benchmark](harnesses/layer.rs) times a complete forward pass
+and a vector-Jacobian product. Each sample has 768 variables and 256
+soft rows. The batch shares one sparse matrix and unit diagonals. The
+harness chooses primal, dual and adjoint vectors first, then constructs
+inputs that make them solutions. It checks all four vectors after each
+timed pass, including the warm-up. This is a synthetic workload.
+
+```sh
+mise exec -- cargo bench --locked --bench layer
+mise exec -- cargo bench --locked --bench layer --features wgpu -- wgpu
+mise exec -- cargo bench --locked --bench layer --features cuda -- cuda
+```
+
+On an Apple M1 Pro, each run used one untimed warm-up and seven timed
+passes. The table reports the median of three run medians. Setup and
+shader compilation were outside the timer. Each pass cleared the warm
+start and included input packing, transfers, iteration, verification and
+gradient assembly. Both paths used tolerance `1e-8`, check interval 16
+and a 128-iteration budget. The GPU used double-precision refinement on
+the host. Across all runs the maximum absolute error against the planted
+vectors was below `1.3e-9`.
+
+| Batch | CPU, one thread, f64 | Mac GPU, f32 | GPU samples/s |
+| ---: | ---: | ---: | ---: |
+| 1 | 0.169 ms | 8.011 ms | 125 |
+| 32 | 5.583 ms | 11.234 ms | 2,849 |
+| 256 | 44.665 ms | 25.359 ms | 10,095 |
+
+At batch 256 the GPU achieved 1.76× the throughput of one CPU thread.
+The CPU was faster at both smaller batch sizes. CUDA performance remains
+unmeasured.
+
 ## Netlib
 
 [`netlib.tsv`](netlib.tsv) lists the 91 feasible Netlib linear programs with
