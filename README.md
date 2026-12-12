@@ -20,6 +20,7 @@ more NVIDIA GPUs. See [the architecture](docs/architecture.md) for details.
 
 - [Use it](#use-it)
 - [Differentiable quadratic layers](#differentiable-quadratic-layers)
+  - [PyTorch](#pytorch)
 - [Precision](#precision)
 - [Devices](#devices)
 - [Benchmarks](#benchmarks)
@@ -134,6 +135,45 @@ the conjugate-gradient loop runs on one device. Host code handles
 packing, refinement, final checks and gradient assembly. See the
 [equations](docs/architecture.md#differentiable-quadratic-layers) and
 [batch timings](benchmarks/README.md#quadratic-layer).
+
+### PyTorch
+
+Run `mise run check-python` to build the native wheel, install it with CPU
+PyTorch in `.cache/pytorch`, check gradients and train the
+[same predictor in Python](examples/train_layer.py). To install from this
+checkout into an existing Python 3.11+ virtual environment, run
+`mise exec -- python -m pip install .` with the environment active.
+
+```python
+import torch
+from jkopt import QuadraticLayer
+
+project = QuadraticLayer(
+    row_ptr=torch.tensor([0, 2]),
+    col_idx=torch.tensor([0, 1]),
+    values=torch.ones(2),
+    curvature=torch.ones(2),
+    compliance=torch.zeros(1),
+)
+predictions = torch.tensor([[2., 0.], [0., 1.]], requires_grad=True)
+targets = torch.ones(2, 1)
+x = project(-predictions, targets)
+torch.testing.assert_close(x, torch.tensor([[1.5, -0.5], [0., 1.]]))
+x.square().sum().backward()
+torch.testing.assert_close(predictions.grad, torch.tensor([[2., -2.], [-1., 1.]]))
+```
+
+Pass `nn.Parameter` for trainable CSR values, curvature or compliance.
+The layer sums their gradients over the batch. Keep curvature positive
+and compliance nonnegative. At zero compliance the derivative is one-sided.
+Unchanged coefficients reuse the Rust workspace and warm starts. Each
+forward pass keeps its own solution for backward.
+
+The Python module supports first-order autograd on strided CPU tensors.
+Use one floating dtype (`float32` or `float64`) and sorted, unique CSR
+column indices per row (`int32` or `int64`). It copies inputs into Rust,
+solves in double precision and returns the input dtype. CUDA and MPS
+tensors are rejected to avoid implicit device transfers.
 
 ## Precision
 
@@ -252,6 +292,7 @@ to preserve the shared agent-skill links.
 | Command | Purpose |
 | --- | --- |
 | `mise run check` | Run all required stable-Rust checks. |
+| `mise run check-python` | Build and test the PyTorch wheel and run the training example. |
 | `mise run check-release` | Validate workflows and release packaging. |
 | `mise exec -- cargo run --release -- solve <FILE.mps>` | Solve a model. |
 | `python3 -I scripts/fetch_benchmarks.py --tier 2` | Download and verify the Netlib models. |

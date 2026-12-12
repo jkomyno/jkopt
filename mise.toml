@@ -30,3 +30,13 @@ run = [
 description = "Run the pinned release controller (Linux or macOS arm64)"
 tools = { release-plz = "0.4.3" }
 run = "release-plz"
+
+[tasks.check-python]
+description = "Build the wheel and test the PyTorch layer on CPU"
+tools = { uv = "0.13.13" }
+run = """
+uv venv --allow-existing --python 3.12 .cache/pytorch
+uv pip install --python .cache/pytorch --torch-backend cpu --reinstall-package jkopt .
+uv run --no-project --python .cache/pytorch -m unittest discover -s python/tests -v
+uv run --no-project --python .cache/pytorch examples/train_layer.py
+"""
