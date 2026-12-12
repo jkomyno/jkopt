@@ -220,8 +220,8 @@ class QuadraticLayer(nn.Module):
             )
         m = targets.shape[1]
         fits = m <= 512 and m * n <= 2**20
-        if self.inequalities is not None:
-            mask = self.inequalities
+        mask = self.inequalities
+        if mask is not None:
             _check("inequalities", mask, 1, (torch.bool,))
             if mask.shape != compliance.shape or mask.device != costs.device:
                 raise ValueError(
@@ -231,7 +231,6 @@ class QuadraticLayer(nn.Module):
                 raise ValueError(
                     "inequalities require method='auto' within the dense workspace limit"
                 )
-            return InequalitySolve.apply(*shared, mask, costs, targets, self.tolerance)
         if self.method not in ("auto", "sparse", "cholesky"):
             raise ValueError("method must be auto, sparse or cholesky")
         if self.method == "cholesky" and not fits:
@@ -240,8 +239,12 @@ class QuadraticLayer(nn.Module):
             self.method == "auto" and costs.is_cuda and fits
         )
         if _compiled_solve is not None and torch.compiler.is_compiling():
-            x, _ = _compiled_solve(*shared, costs, targets, self.tolerance, factorize)
+            x, *_ = _compiled_solve(
+                *shared, costs, targets, mask, self.tolerance, factorize
+            )
             return x.to(costs.dtype)
+        if mask is not None:
+            return InequalitySolve.apply(*shared, mask, costs, targets, self.tolerance)
         if costs.is_cuda or factorize:
             op = self._prepare(shared, True) if factorize else None
             return DeviceSolve.apply(op, *shared, costs, targets, self.tolerance)
