@@ -20,6 +20,14 @@ struct Saved(LayerOutput);
 type Input<'py> = PyReadonlyArray1<'py, f64>;
 type Array<'py> = Bound<'py, PyArray1<f64>>;
 
+#[pymethods]
+impl Saved {
+    // Compiled graphs save tensors instead of a Python solver handle.
+    fn dual<'py>(&self, py: Python<'py>) -> Array<'py> {
+        self.0.dual().to_pyarray(py)
+    }
+}
+
 fn indices(input: PyReadonlyArray1<'_, i64>) -> PyResult<Vec<u32>> {
     input
         .as_slice()?
