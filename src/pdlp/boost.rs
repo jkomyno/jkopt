@@ -285,7 +285,7 @@ fn relax_face(
     // Allow 24 MiB of factor values for a dedicated interior solve.
     // Optional PDHG polishing retains its smaller budget.
     let mut newton = if steps.is_some() {
-        NewtonSystem::with_limit(&system, 1e-7, 1e-9, 3 * 1024 * 1024)?
+        NewtonSystem::for_trial(&system)?
     } else {
         NewtonSystem::new(&system, 1e-7, 1e-9)?
     };

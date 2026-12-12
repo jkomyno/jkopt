@@ -34,13 +34,24 @@ fn try_interior(problem: &Problem) -> bool {
     let a = problem.constraints();
     let (m, n) = (a.nrows(), a.ncols());
     if !cfg!(feature = "direct")
-        || m < 512
+        || m < 128
         || n < m + m / 2
         || n + m > 32_768
         || a.nnz() > 200_000
         || a.nnz() / m < 9
     {
         return false;
+    }
+    if m < 512 {
+        // The matrix-free step is available on wide, one-sided systems.
+        let rows = problem.row_bounds();
+        let vars = problem.var_bounds();
+        return n >= 2 * m
+            && a.nnz() / n >= 4
+            && rows.lower().iter().all(|v| v.is_infinite())
+            && rows.upper().iter().all(|v| v.is_finite())
+            && vars.lower().iter().all(|v| v.is_finite())
+            && vars.upper().iter().all(|v| v.is_infinite());
     }
     let mut degree = vec![0u8; n];
     for &j in a.col_idx() {

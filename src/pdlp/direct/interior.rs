@@ -2,9 +2,11 @@
 
 use faer::sparse::{SparseColMat, Triplet};
 
+mod normal;
 use super::Factorization;
 use crate::pdlp::Scaling;
 use crate::{Csr, Problem};
+use normal::Normal;
 
 pub(in crate::pdlp) enum Mode<'a> {
     PhaseOne,
@@ -162,6 +164,7 @@ pub(in crate::pdlp) struct NewtonSystem<'a> {
     problem: &'a Inequalities,
     upper: SparseColMat<usize, f64>,
     factor: Factorization,
+    normal: Option<Normal>,
     signs: Option<Vec<i8>>,
     primal_shift: f64,
     dual_shift: f64,
@@ -179,14 +182,19 @@ impl<'a> NewtonSystem<'a> {
         } else {
             super::MAX_POLISH_VALUES
         };
-        Self::with_limit(problem, primal_shift, dual_shift, limit)
+        Self::build(problem, primal_shift, dual_shift, limit, None)
     }
 
-    pub(in crate::pdlp) fn with_limit(
+    pub(in crate::pdlp) fn for_trial(problem: &'a Inequalities) -> Option<Self> {
+        Self::build(problem, 1e-7, 1e-9, 3 * 1024 * 1024, Normal::new(problem))
+    }
+
+    fn build(
         problem: &'a Inequalities,
         primal_shift: f64,
         dual_shift: f64,
         limit: usize,
+        normal: Option<Normal>,
     ) -> Option<Self> {
         let matrix = &problem.matrix;
         let (n, m) = (matrix.ncols(), matrix.nrows());
@@ -211,6 +219,7 @@ impl<'a> NewtonSystem<'a> {
             problem,
             upper,
             factor,
+            normal,
             primal_shift,
             dual_shift,
             signs: (!problem.phase_one).then(|| {
@@ -224,6 +233,17 @@ impl<'a> NewtonSystem<'a> {
 
     /// Returns mean complementarity over inequalities before the step.
     pub(in crate::pdlp) fn step(&mut self, state: &mut Iterate, objective: &[f64]) -> Option<f64> {
+        if self.normal.is_some() {
+            if let Some(mu) = self.try_step(state, objective) {
+                return Some(mu);
+            }
+            // Failed directions leave the iterate unchanged.
+            self.normal = None;
+        }
+        self.try_step(state, objective)
+    }
+
+    fn try_step(&mut self, state: &mut Iterate, objective: &[f64]) -> Option<f64> {
         let Inequalities {
             matrix,
             bounds,
@@ -270,7 +290,9 @@ impl<'a> NewtonSystem<'a> {
 
         let factor = &mut self.factor;
         let signs = self.signs.as_deref();
-        if factor.refactor(&self.upper, signs).is_err() {
+        if let Some(normal) = &mut self.normal {
+            normal.prepare(matrix, &self.upper);
+        } else if factor.refactor(&self.upper, signs).is_err() {
             // Retry an unstable relative step with the original uniform shift.
             signs?;
             for j in 0..n {
@@ -290,9 +312,17 @@ impl<'a> NewtonSystem<'a> {
         // Reuse particularly expensive factors for extra triangular solves.
         // Both Phase I and ordinary polishing retain their original directions.
         let correct = !self.problem.phase_one && factor.values.len() > super::MAX_POLISH_VALUES;
+        let mut solve = |rhs: &mut [f64]| {
+            if let Some(normal) = &mut self.normal {
+                normal.solve(matrix, rhs, (0.01 * mu.sqrt()).clamp(1e-11, 1e-4))
+            } else {
+                factor.solve_in_place(rhs);
+                Some(())
+            }
+        };
         let mut direction = |base: &[f64]| {
             let mut delta = base.to_vec();
-            factor.solve_in_place(&mut delta);
+            solve(&mut delta)?;
             for _ in 0..refinements {
                 let mut residual = base.to_vec();
                 let (dx, dy) = delta.split_at(n);
@@ -311,7 +341,7 @@ impl<'a> NewtonSystem<'a> {
                             (slack[i] / y[i]) * dy[i]
                         };
                 }
-                factor.solve_in_place(&mut residual);
+                solve(&mut residual)?;
                 for (value, correction) in delta.iter_mut().zip(residual) {
                     *value += correction;
                 }
@@ -332,10 +362,10 @@ impl<'a> NewtonSystem<'a> {
                 .collect();
             let alpha = fraction(slack, &ds, fixed);
             let beta = fraction(y, dy, fixed);
-            (delta, ds, alpha, beta)
+            Some((delta, ds, alpha, beta))
         };
 
-        let (affine, ds, alpha, beta) = direction(&rhs);
+        let (affine, ds, alpha, beta) = direction(&rhs)?;
         let dy = &affine[n..];
         let predicted = (0..m)
             .map(|i| (slack[i] + alpha * ds[i]) * (y[i] + beta * dy[i]))
@@ -352,7 +382,7 @@ impl<'a> NewtonSystem<'a> {
             }
             corrected[n + i] += (ds[i] * dy[i] - target) / y[i];
         }
-        let (mut step, mut ds, mut alpha, mut beta) = direction(&corrected);
+        let (mut step, mut ds, mut alpha, mut beta) = direction(&corrected)?;
         // Project the predicted complementarity products into a neighborhood
         // of the central path just beyond the feasible step. Keep a correction
         // only when it increases the combined primal and dual step lengths.
@@ -371,7 +401,7 @@ impl<'a> NewtonSystem<'a> {
                         corrected[n + i] -= shift / y[i];
                     }
                 }
-                let next = direction(&corrected);
+                let next = direction(&corrected)?;
                 if next.2 + next.3 < alpha + beta + 0.02
                     || !next.0.iter().chain(&next.1).all(|v| v.is_finite())
                 {
