@@ -1,7 +1,67 @@
 # Benchmarks
 
-Programs here use only the public interface of the crate. Inputs are downloaded
-into `.cache/`, which is not tracked.
+Rust benchmarks use the public interface of the crate. Downloaded inputs
+live in the untracked `.cache/` directory.
+
+## PyTorch layers
+
+The [Python benchmark](torch_layers.py) times a full forward pass and the
+vector-Jacobian product for costs and targets. It models training a network
+behind a fixed equality projection. The shared diagonal Hessian and constraint
+matrix stay constant. Costs, targets and upstream gradients change each step.
+Groups have disjoint support. Coupled rows share variables with nearby rows.
+
+Each entry is the median wall time in milliseconds across 21 passes after
+three warm-ups. Input generation, setup, initial factorization and independent
+validation are outside the timer. The order rotates each pass. CUDA timings
+include synchronization before and after the measured work. All solvers use
+float64. Every solution and both gradients are checked against an independent
+full KKT solve on CPU. Any maximum absolute error above `1e-7` disqualifies
+the timing. All methods passed, with worst error below `4.3e-11`.
+
+**NVIDIA H100 80 GB**, PyTorch 2.9.1+cu128, CUDA 12.8.
+[Raw times and source hashes](results/torch-h100.json)
+
+| Case | Rows × columns | Batch | jkopt b61067e | jkopt 6920529 | qpth | Cached PyTorch |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Groups | 16 × 96 | 64 | 6.596 | 1.595 | 12.893 | 0.515 |
+| Coupled | 32 × 96 | 64 | 16.388 | 1.648 | 12.972 | 0.556 |
+| Coupled | 64 × 192 | 256 | 17.792 | 1.646 | 21.973 | 0.599 |
+
+**Apple M1 Pro CPU**, PyTorch 2.15.0, one PyTorch thread.
+[Raw times](results/torch-m1-pro.json)
+
+| Case | Rows × columns | Batch | jkopt default Rust | jkopt Cholesky | qpth | Cached PyTorch |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Groups | 16 × 96 | 64 | 0.348 | 0.413 | 11.990 | 0.252 |
+| Coupled | 32 × 96 | 64 | 1.977 | 0.415 | 14.551 | 0.243 |
+| Coupled | 64 × 192 | 256 | 15.589 | 1.293 | 204.770 | 0.488 |
+
+The CUDA default now reuses a checked Cholesky factor on these sizes.
+The CPU default retains the Rust solver. Try `method="cholesky"` for repeated
+coupled systems. The specialized PyTorch baseline was fastest throughout.
+It precomputes the weighted matrix and factor, uses ordinary autograd and
+omits runtime validation and residual checks. qpth 0.0.18 uses its batched
+interior-point solver with the redundant inequality `0 x ≤ 1` because its
+empty inequality path failed. Its extra positive-definiteness check is off.
+These small synthetic workloads do not establish performance on general QPs,
+larger sparse systems or workloads that update the matrix each step.
+
+To reproduce in a separate Python 3.12 environment with PyTorch installed,
+run the commands from the repository root with that environment active.
+The comparison dependencies are optional. Use the CUDA command only on
+an NVIDIA host. It loads the previous version from a local Git snapshot.
+
+```sh
+mise exec -- python -m pip install . 'qpth==0.0.18' 'cvxpy==1.7.5' 'numpy==1.26.4'
+OPENBLAS_NUM_THREADS=1 python benchmarks/torch_layers.py --repeats 21
+
+mkdir -p .cache/previous/jkopt_previous
+for file in __init__ layer _device; do
+  git show "b61067e:python/jkopt/$file.py" > ".cache/previous/jkopt_previous/$file.py"
+done
+PYTHONPATH=.cache/previous OPENBLAS_NUM_THREADS=1 python benchmarks/torch_layers.py --device cuda --previous --repeats 21
+```
 
 ## Quadratic layer
 
@@ -34,8 +94,8 @@ vectors was below `1.3e-9`.
 | 256 | 44.665 ms | 25.359 ms | 10,095 |
 
 At batch 256 the GPU achieved 1.76× the throughput of one CPU thread.
-The CPU was faster at both smaller batch sizes. CUDA performance remains
-unmeasured.
+The CPU was faster at both smaller batch sizes. The separate PyTorch CUDA
+experiment above uses different inputs and a different implementation.
 
 ## Netlib
 

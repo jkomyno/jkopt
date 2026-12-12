@@ -256,10 +256,21 @@ The [CUDA implementation](../python/jkopt/_device.py) uses PyTorch
 operations on the calling stream. The Rust CubeCL API takes host slices
 and returns host solutions, so the Python layer dispatches CUDA tensors
 directly to device operations. This avoids raw pointer ownership transfers
-and host staging. It uses fresh workspaces for each call. PyTorch saves the
+and host staging. PyTorch saves the
 forward solution and operator with tensor version checks for backward.
 
-The solver gathers and sums sparse products with the batch dimension
+For up to 512 rows and 1,048,576 matrix entries including zeros, the
+default CUDA path forms the dense matrix and factors
+`A D⁻¹ Aᵀ + R` once. Both forward and adjoint use this Cholesky factor.
+The layer snapshots the shared coefficients on device. It checks their
+contents before reuse, including writes outside PyTorch's version counters.
+Changing device, stream, inference mode, tolerance or coefficients rebuilds
+the cache. A failed factorization falls back to sparse iteration. If the
+direct solution misses the original row tolerance, sparse iteration refines
+it from the computed multipliers when finite. CPU users can select this
+same path with `method="cholesky"`.
+
+The sparse solver gathers and sums products with the batch dimension
 innermost. It tiles the nonzeros to bound the size of intermediate
 gathers. Each PCG block starts from the reconstructed residual and masks
 converged samples. The first block runs up to eight steps, doubling to a
