@@ -125,6 +125,47 @@ unbounded LP.
 
 ### Automatic LP selection
 
+#### Assignment and disjoint sum constraints
+
+Two LPs that previously ran faster in HiGHS guided these changes. The
+table gives median milliseconds over ten rounds per LP on an Apple M1 Pro,
+one CPU thread, double precision, a 15 s limit and tolerance `5e-9`.
+The previous auto measurements used `62435bf`. The remaining columns
+come from alternating solver order at `ddc68f4` with HiGHS 1.16.1.
+
+| LP | Previous auto | Auto | HiGHS defaults | HiGHS tightened | HiGHS IPM | HiGHS simplex |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `assignment-512` | 49.923 | 0.680 | 25.769 | 25.388 | 22.128 | 25.345 |
+| `czprob` | 34.089 | 11.114 | 18.483 | 17.990 | 30.251 | 18.062 |
+
+For each LP and round, auto was faster than each HiGHS configuration
+and had no larger primal residual, dual residual, relative gap or
+reference objective error. All 80 comparisons passed these componentwise
+checks on the original LPs. On `assignment-512`, a separate check with
+exact rational arithmetic on the exported values found feasible primal
+and dual points with equal objectives of −8,847 for all five methods.
+On `czprob`, eliminating disjoint sums reduced the model from 929 rows
+and 3,523 variables to 486 rows and 2,186 variables. Auto's reconstructed
+point had a relative primal residual of `1.04e-16`. The other three
+errors rounded to zero.
+
+Across all 18 generated LPs (seed `20261212`, Python 3.15.1), all five
+methods passed every check in five rounds. Median SGM10 was 7.73 ms
+for auto, 35.63 ms for default HiGHS and 13.62 ms for HiGHS IPM.
+Auto was faster on 18/18 against defaults and 15/18 against IPM.
+Full Pareto dominance still fails. For example, on `packing-512`,
+IPM took 35.15 ms and auto took 57.22 ms. In a separate single round
+auto passed all 91 Netlib LPs and all 18 generated LPs for each of
+seeds `45`, `451` and `907`.
+
+```sh
+uv run scripts/compare_netlib.py --tier 2 --generated-seed 20261212 --only assignment-512 --rounds 10 --time-limit 15 --tolerance 5e-9 --solvers auto highs-default highs highs-ipm highs-simplex > .cache/runs/assignment-512.tsv
+uv run scripts/compare_netlib.py --tier 2 --only czprob --rounds 10 --time-limit 15 --tolerance 5e-9 --solvers auto highs-default highs highs-ipm highs-simplex > .cache/runs/czprob.tsv
+uv run scripts/compare_netlib.py --tier 2 --generated-seed 20261212 --rounds 5 --time-limit 15 --tolerance 5e-9 --solvers auto highs-default highs highs-ipm highs-simplex > .cache/runs/auto-generated.tsv
+```
+
+#### Before matching and disjoint sum reduction
+
 Five rounds on an Apple M1 Pro used one CPU thread, double precision,
 a 15 s limit per LP and the independent `5e-9` checks. Solver order
 reversed each round. All verified solutions also passed the objective

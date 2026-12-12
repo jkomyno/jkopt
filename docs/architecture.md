@@ -68,7 +68,9 @@ prices by the remaining distance to the free endpoint keeps these costs
 nonnegative and makes every matched edge tight. Summing the equalities
 over the matching gives primal and dual objectives of equal value.
 The solver unscales the prices and checks the original LP. A failed
-search leaves simplex to establish the status.
+search leaves simplex to establish the status. For the complementary
+slackness argument and network flow formulation, see Boyd and
+Vandenberghe, *Convex Optimization*, §§5.5.2 and 10.4.3.
 
 With `direct`, the selector also uses dimensions, nonzero counts, column
 degrees and the fraction of equalities to decide whether to try the
@@ -94,6 +96,13 @@ A final clip can leave a residual, so the solver checks the recovered
 point against the original model before returning it. This is a single
 correction, with no convergence assumption. Reduced problem certificates
 never bypass the original-model checks.
+
+To see why the correction splits the excess equally, translate the
+hyperplane by any point on it. The resulting subspace consists of
+zero-sum vectors, so its orthogonal complement is spanned by the
+all-ones vector. Removing the component in that direction subtracts
+the excess divided by the support size from each positive entry.
+See Axler, *Measure, Integration & Real Analysis*, §8B, 8.34 and 8.37.
 
 On eligible all-equality models, [presolve](../src/pdlp/auto/reduce.rs)
 checks a pivot by bounding the contribution of the other variables.
