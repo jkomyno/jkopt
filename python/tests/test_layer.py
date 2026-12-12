@@ -7,6 +7,7 @@ import unittest
 import jkopt.layer
 import torch
 from jkopt import QuadraticLayer
+from jkopt._device import DeviceSolve
 from torch.testing import assert_close
 
 
@@ -43,6 +44,15 @@ def dense(c, b, values, d, r):
 
 
 class LayerTests(unittest.TestCase):
+    def test_dependent_hard_rows_even_with_consistent_targets(self):
+        ptr, cols = torch.tensor([0, 2, 4]), torch.tensor([0, 1, 0, 1])
+        values, d, r = torch.ones(4), torch.ones(2), torch.zeros(2)
+        c, b = torch.zeros(1, 2), torch.zeros(1, 2)
+        with self.assertRaisesRegex(ValueError, "hard equality"):
+            QuadraticLayer(ptr, cols, values, d, r)(c, b)
+        with self.assertRaisesRegex(ValueError, "hard equality"):
+            DeviceSolve.apply(ptr, cols, values, d, r, c, b, 1e-10)
+
     def test_dense_forward_and_all_five_gradients(self):
         for dtype in (torch.float64, torch.float32):
             c, b, a, d, r = problem(dtype)
