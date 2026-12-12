@@ -74,3 +74,20 @@ class CompileTests(unittest.TestCase):
         ambiguous = compiled(c, b)
         with self.assertRaisesRegex(RuntimeError, "boundary"):
             ambiguous.sum().backward()
+
+    def test_coefficient_snapshots(self):
+        c, b, a, d, r = problem()
+        model = layer(a.detach(), d.detach(), r.detach())
+        compiled = torch.compile(model, backend="aot_eager", fullgraph=True)
+        ref = torch.autograd.grad(dense(c, b, a, d, r).sum(), c)
+        x = compiled(c, b)
+        # NumPy shares storage and bypasses PyTorch's version counter.
+        model.curvature.numpy()[0] *= 2
+        assert_close(torch.autograd.grad(x.sum(), c), ref)
+        with torch.inference_mode():
+            assert_close(compiled(c, b), dense(c, b, a, d, r))
+
+        changed = compiled(c, b)
+        model.curvature.add_(1)
+        with self.assertRaisesRegex(RuntimeError, "modified by an inplace operation"):
+            changed.sum().backward()

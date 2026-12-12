@@ -45,7 +45,7 @@ def solve(
     upper: Tensor | None,
     tolerance: float,
     factorize: bool,
-) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+) -> list[Tensor]:
     if not math.isfinite(tolerance) or tolerance <= 0:
         raise ValueError("tolerance must be finite and positive")
     x, y, active, ambiguous = _run(
@@ -53,18 +53,32 @@ def solve(
     )
     if not torch.isfinite(x.to(costs.dtype)).all():
         raise RuntimeError("quadratic layer solution exceeds output range")
-    return x.contiguous(), y.contiguous(), active.contiguous(), ambiguous.contiguous()
+    # Return independent storage from the opaque op. A clone in setup_context
+    # can be optimized away by AOTAutograd, exposing later NumPy writes.
+    snapshot = [t.clone() for t in (ptr, cols, values, d, r, upper) if t is not None]
+    return [
+        x.contiguous(),
+        y.contiguous(),
+        active.contiguous(),
+        ambiguous.contiguous(),
+        *snapshot,
+    ]
 
 
 @solve.register_fake
 def _fake_solve(ptr, cols, values, d, r, costs, targets, upper, tolerance, factorize):
     mask_shape = targets.shape if upper is not None else (0,)
-    return (
+    return [
         costs.new_empty(costs.shape, dtype=torch.float64),
         targets.new_empty(targets.shape, dtype=torch.float64),
         targets.new_empty(mask_shape, dtype=torch.bool),
         targets.new_empty(mask_shape, dtype=torch.bool),
-    )
+        *(
+            torch.empty_like(t)
+            for t in (ptr, cols, values, d, r, upper)
+            if t is not None
+        ),
+    ]
 
 
 @torch.library.custom_op("jkopt::adjoint", mutates_args=())
@@ -77,12 +91,14 @@ def _adjoint(
     factorize: bool,
     needed: list[bool],
 ) -> list[Tensor]:
-    ptr, cols, _, d, _ = shared
-    x, y, active, ambiguous = state
+    x, y, active, ambiguous, *snapshot = state
+    ptr, cols, _, d, _ = snapshot[:5]
+    if upper is not None:
+        upper = snapshot[5]
     if upper is not None and ambiguous.any():
         raise RuntimeError("ambiguous inequality gradient at an active-set boundary")
     w, v, _, _ = _run(
-        *shared,
+        *snapshot[:5],
         upstream,
         torch.zeros_like(y),
         upper,
@@ -112,12 +128,15 @@ def _fake_adjoint(shared, state, upper, upstream, tolerance, factorize, needed):
 
 def _setup(ctx, inputs, output):
     *tensors, ctx.tolerance, ctx.factorize = inputs
-    ctx.mark_non_differentiable(*output[1:])
+    x, *state = output
+    ctx.mark_non_differentiable(*state)
     ctx.set_materialize_grads(False)
-    ctx.save_for_backward(*tensors, *output)
+    # Retain original inputs for PyTorch's version checks.
+    ctx.save_for_backward(*tensors, x, *state)
 
 
-def _backward(ctx, upstream, *_):
+def _backward(ctx, output_grads):
+    upstream = output_grads[0]
     saved = ctx.saved_tensors
     shared, upper, state = list(saved[:5]), saved[7], list(saved[8:])
     needed = list(ctx.needs_input_grad[2:7])
