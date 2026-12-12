@@ -69,7 +69,8 @@ and keeps the last point for the next solve.
 
 For automatic LP selection use `Solver::new_auto(&problem, settings)` or
 `--method auto` on one CPU thread in `f64`. Unit assignment LPs can use
-sparse minimum-cost matching. With `--features direct`,
+sparse minimum-cost matching. The solver can also eliminate disjoint
+sum equalities before calling simplex. With `--features direct`,
 larger LPs can try a predictor-corrector interior solve before switching
 to simplex. Equality substitutions are reversed before checking optimality
 on the original problem. Both methods share time and iteration limits.

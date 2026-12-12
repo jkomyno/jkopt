@@ -75,6 +75,26 @@ degrees and the fraction of equalities to decide whether to try the
 interior solver. Substitution of a singleton supply into a flow balance
 can expose another assignment problem before that trial.
 
+On sparse LPs with many disjoint [sum constraints](../src/pdlp/auto/groups.rs),
+the solver first charges the cost of each auxiliary total directly to its
+constituents. For each group `sum x_j = b`, it chooses a cheapest live
+variable `x_p` and substitutes `x_p = b − sum_{j≠p} x_j` into the other
+rows. Each remaining cost becomes `c_j − c_p`, and nonnegativity of the
+eliminated variable gives a single upper bound on the sum. With two live
+variables this becomes a bound on the other variable. A zero total fixes
+the entire group. The solver skips this reduction if groups overlap or
+the triplet count would more than double.
+
+Simplex solves the smaller LP. For each group the maximum feasible
+price is the least unit cost after subtracting the contributions of
+the other row prices. Fixed zeros do not restrict this price. If clipping
+negative roundoff adds excess mass, an orthogonal projection onto the
+sum hyperplane distributes the excess equally over the positive entries.
+A final clip can leave a residual, so the solver checks the recovered
+point against the original model before returning it. This is a single
+correction, with no convergence assumption. Reduced problem certificates
+never bypass the original-model checks.
+
 On eligible all-equality models, [presolve](../src/pdlp/auto/reduce.rs)
 checks a pivot by bounding the contribution of the other variables.
 If the implied interval for the pivot variable lies inside its box,

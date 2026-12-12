@@ -1,6 +1,7 @@
 //! Cold-start LP method selection. Once simplex takes over it owns the session.
 
 mod assignment;
+mod groups;
 #[cfg(feature = "direct")]
 mod reduce;
 use super::{
@@ -73,6 +74,7 @@ impl Solver {
     /// Selects a method for a linear program on one CPU thread in `f64`.
     ///
     /// Unit assignment problems can use sparse minimum-cost matching.
+    /// Disjoint sum constraints can be reduced before simplex.
     /// Other small models use revised simplex. With the `direct` feature,
     /// larger models may start with a bounded predictor-corrector interior
     /// solve. On equality LPs the trial can eliminate implied bounds
@@ -97,7 +99,10 @@ impl Solver {
     pub fn new_auto(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
         validate_lp(problem, &settings)?;
         if settings.iteration_limit < 128
-            || !(assignment::candidate(problem) || try_interior(problem) || can_reduce(problem))
+            || !(assignment::candidate(problem)
+                || try_interior(problem)
+                || can_reduce(problem)
+                || groups::candidate(problem))
         {
             return Self::new_simplex(problem, settings);
         }
@@ -146,6 +151,12 @@ impl Solver {
         let expired = || opts.time_limit.is_some_and(|t| start.elapsed() >= t);
         if let Some(point) =
             assignment::solve(&self.problem, iterations, opts.iteration_limit, expired)
+        {
+            return Some(point);
+        }
+        if !expired()
+            && groups::candidate(&self.problem)
+            && let Some(point) = groups::solve(&self.problem, &opts, start, iterations)
         {
             return Some(point);
         }
