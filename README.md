@@ -215,7 +215,10 @@ including zeros. Larger matrices use sparse iteration. Use
 `method="sparse"` to force iteration. See the [timings against qpth and
 PyTorch](benchmarks/README.md#pytorch-layers). With inequalities,
 `method="auto"` runs a dense active-set algorithm on CPU or CUDA within
-those same size limits. See [binding constraints and gradients](docs/research.md#when-decisions-have-capacity-limits)
+those same size limits. For 2–64 rows on NVIDIA GPUs with compute capability
+8.0 or newer, it can use [fused Triton pivots](docs/architecture.md#fused-cuda-pivots)
+automatically with Triton 3.5 or newer. Allow for compilation on first use.
+See [binding constraints and gradients](docs/research.md#when-decisions-have-capacity-limits)
 and the [comparison with qpth and CVXPYLayers](benchmarks/README.md#inequality-projections).
 
 ## Precision

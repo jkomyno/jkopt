@@ -269,8 +269,11 @@ their multipliers satisfy `yᵢ ≤ 0`. Other multipliers are unrestricted.
 The dual minimizes `½ yᵀ H y − hᵀ y` with `H = A D⁻¹ Aᵀ + R` and
 `h = b + A D⁻¹ c`. Thus `h − H y` is the vector of primal slacks.
 
-The solver scales by the inverse square root of the diagonal of H. Within
-each batch chunk, all samples share an initial factorization of the equality
+The solver scales by the inverse square root of the diagonal of H.
+
+#### Packed Cholesky
+
+Within each batch chunk, all samples share an initial factorization of the equality
 and soft rows. The solver then adds all violated bounds and solves on the
 resulting working sets. Each round releases bounds with positive multipliers
 and adds newly violated bounds. Samples leave the search as soon as their
@@ -286,6 +289,39 @@ help release a bound. Only unregularized solutions can pass the final checks
 on row residuals, slack and multiplier signs. Exhausting the `8m + 8` pivot
 attempts or failing a numerical check raises an error. Neither establishes
 infeasibility.
+
+#### Fused CUDA pivots
+
+The [Triton kernel](../python/jkopt/_pivot.py) handles 2–64 rows on NVIDIA
+devices with compute capability 8.0 or newer and Triton 3.5 or newer. It
+requires fewer than 2³¹ entries in the batched right-hand side. Other sizes,
+CPU inputs and installations without Triton use packed Cholesky. The first
+call for each shape can incur compilation cost.
+
+Each program keeps one sample's scaled equations in a tableau
+`v = value − T u`. Initially `v` holds slacks, `u` holds scaled multipliers,
+`value` is the scaled right-hand side and `T` is the scaled dual Hessian.
+A pivot swaps `v[p]` and `u[p]`. Thus setting `u = 0` enforces zero slack on
+active rows and zero multiplier on inactive rows. Solving row `p` and
+substituting it in every equation gives the simultaneous update below,
+where `e` is the p-th unit vector.
+
+```text
+delta = (T[:, p] − e) / T[p, p]
+value ← value − delta * value[p]
+T     ← T − delta * (T[p, :] + eᵀ)
+```
+
+Forward pivots unrestricted rows first. It then exchanges the row with
+the largest positive active multiplier or negative inactive slack beyond
+tolerance. Backward pivots exactly the saved rows with no sign restrictions.
+A pivot at or below `1e-12`, or an unfinished search after `2m + 4` exchanges,
+flags the sample for packed Cholesky. Both passes verify the solution in
+original units. Only failed samples retry, and the retry also has to pass
+verification. This keeps per-pivot decisions on the device while retaining
+host checks at the batch level.
+
+#### Gradients
 
 Backward solves the adjoint on the saved working set. Inactive rows have
 zero multiplier and adjoint and therefore zero coefficient and target

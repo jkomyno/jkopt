@@ -167,6 +167,41 @@ python benchmarks/torch_inequalities.py --previous --repeats 9
 python benchmarks/torch_inequalities.py --device cuda --previous --repeats 11
 ```
 
+#### Fused inequality solves on H100
+
+A second run compared `0d903c7` with the [fused pivot implementation](../docs/architecture.md#fused-cuda-pivots)
+at `259f61b`. Both revisions and qpth 0.0.18 ran together on an **NVIDIA
+H100 80 GB** with PyTorch 2.9.1+cu128, CUDA 12.8 and Triton 3.5.1.
+The four cases, seed and checks match the inequality study above. The table
+uses medians of 21 synchronized forward and backward passes after two warm-ups.
+The first compilation falls outside these steady-state timings.
+
+| Case | Batch | Previous (ms) | Fused (ms) | qpth (ms) | Previous / fused | qpth / fused |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Allocation | 32 | 5.139 | 3.037 | 23.793 | 1.69× | 7.83× |
+| Allocation | 1,024 | 8.127 | 3.654 | 40.162 | 2.22× | 10.99× |
+| Coupled | 1,024 | 9.308 | 3.477 | 39.844 | 2.68× | 11.46× |
+| Interior | 256 | 3.778 | 3.036 | 24.603 | 1.24× | 8.10× |
+
+Fused and previous timing ranges were disjoint in all four cases. The
+maximum absolute error across solutions and both gradients was below
+`1.1e-14` for fused jkopt and `8.8e-15` for the previous version. All
+methods passed the shared `1e-5` gate. These results cover one GPU and
+small synthetic QPs with 33 rows. They exclude one-time setup costs.
+
+The [raw report](results/fused-h100.json) includes source hashes, individual
+times, CUDA tests and dispatch counters. Counting warm-ups, all 184 forward
+and adjoint calls used the kernel. Three of 107,456 individual sample solves
+retried with packed Cholesky. Retry time is included. The CUDA suite checked
+48 mixed problems on a separate stream, strided inputs, 33 and 64 rows, and
+a singular adjoint that must request recovery.
+
+To reproduce the timings, use the CUDA environment above with a C compiler
+available for Triton. In the inequality reproduction commands, extract the
+previous files from `0d903c7` and use `--repeats 21`. The standalone command
+prints timings and errors. The recorded run also counted nonempty returns
+from `_fused_duals` and calls and sample counts in `_torch_duals`.
+
 ## Quadratic layer
 
 The [layer benchmark](harnesses/layer.rs) times a complete forward pass
