@@ -44,6 +44,27 @@ def dense(c, b, values, d, r):
 
 
 class LayerTests(unittest.TestCase):
+    def test_fixed_snapshot_gradients_and_mutation(self):
+        for dtype in (torch.float32, torch.float64):
+            c, b, a, d, r = problem(dtype)
+            with self.assertRaisesRegex(ValueError, "frozen"):
+                layer(a, d, r).fixed()
+            r = r.detach()
+            r[0] = 0
+            model = layer(a.detach().clone(), d.detach(), r)
+            with torch.inference_mode():
+                fixed = model.fixed()
+            model.values.zero_()
+            x = fixed(c, b)
+            ref = dense(c, b, a, d, r)
+            assert_close(x, ref)
+            assert_close(
+                torch.autograd.grad(x.square().sum(), (c, b)),
+                torch.autograd.grad(ref.square().sum(), (c, b)),
+            )
+            with self.assertRaises(ValueError):
+                fixed(c[:, :2], b)
+
     def test_factor_refresh_and_saved_graph(self):
         c, b, a, d, r = problem()
         model = layer(a, d, r)

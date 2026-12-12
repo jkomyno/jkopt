@@ -1,5 +1,7 @@
 """PyTorch interface to the native sparse solver and its implicit adjoint."""
 
+import math
+
 import numpy as np
 import torch
 from torch import Tensor, nn
@@ -50,6 +52,25 @@ def _check(name, tensor, ndim, dtypes):
         raise TypeError(f"{name} must have dtype in {dtypes}")
     if tensor.ndim != ndim:
         raise ValueError(f"{name} must have {ndim} dimensions")
+
+
+class _FixedProjection(nn.Module):
+    """A snapshot of the dense map from concatenated costs and targets to x."""
+
+    def __init__(self, matrix):
+        super().__init__()
+        self.register_buffer("matrix", matrix)
+
+    def forward(self, costs, targets):
+        size, n = self.matrix.shape
+        _check("costs", costs, 2, (self.matrix.dtype,))
+        _check("targets", targets, 2, (self.matrix.dtype,))
+        if costs.device != self.matrix.device or targets.device != self.matrix.device:
+            raise ValueError("all projection tensors must be on the same device")
+        batch = costs.shape[0]
+        if not batch or costs.shape[1] != n or targets.shape != (batch, size - n):
+            raise ValueError("invalid fixed projection dimensions")
+        return torch.cat((costs, targets), dim=1) @ self.matrix
 
 
 class QuadraticLayer(nn.Module):
@@ -156,12 +177,9 @@ class QuadraticLayer(nn.Module):
         self._cache = snapshot, key, layer
         return layer
 
-    def forward(self, costs: Tensor, targets: Tensor) -> Tensor:
-        """Map [batch, columns] costs and [batch, rows] targets to minimizers."""
+    def _data(self):
         _check("row_ptr", self.row_ptr, 1, (torch.int32, torch.int64))
         _check("col_idx", self.col_idx, 1, (torch.int32, torch.int64))
-        _check("costs", costs, 2, (torch.float32, torch.float64))
-        _check("targets", targets, 2, (costs.dtype,))
         shared = (
             self.row_ptr,
             self.col_idx,
@@ -170,10 +188,54 @@ class QuadraticLayer(nn.Module):
             self.compliance,
         )
         _, _, values, curvature, compliance = shared
-        _check("values", values, 1, (costs.dtype,))
-        _check("curvature", curvature, 1, (costs.dtype,))
-        _check("compliance", compliance, 1, (costs.dtype,))
-        if any(t.device != costs.device for t in (*shared, targets)):
+        _check("values", values, 1, (torch.float32, torch.float64))
+        _check("curvature", curvature, 1, (values.dtype,))
+        _check("compliance", compliance, 1, (values.dtype,))
+        if any(t.device != values.device for t in shared):
+            raise ValueError("all quadratic layer tensors must be on the same device")
+        return shared
+
+    @torch.inference_mode(False)
+    def fixed(self) -> nn.Module:
+        """Snapshot a small fixed problem for repeated costs and targets.
+
+        Checks the basis solutions once in double precision. The returned
+        module uses ordinary PyTorch matmul precision and autograd without
+        per-batch residual or finiteness checks. Rebuild after changing data.
+        Raises ValueError for trainable coefficients or oversized maps.
+
+        >>> layer = QuadraticLayer(torch.tensor([0, 2]), torch.arange(2),
+        ...                        torch.ones(2), torch.ones(2), torch.zeros(1))
+        >>> layer.fixed()(torch.zeros(1, 2), torch.ones(1, 1))
+        tensor([[0.5000, 0.5000]])
+        """
+        with torch.enable_grad():
+            data = self._data()
+        if any(t.requires_grad for t in data):
+            raise ValueError("fixed projections require frozen coefficients")
+        if not math.isfinite(self.tolerance) or self.tolerance <= 0:
+            raise ValueError("tolerance must be finite and positive")
+        _, _, values, d, r = data
+        m, n = r.numel(), d.numel()
+        if m > 512 or n * (n + m) > 2**20:
+            raise ValueError("fixed projection exceeds the dense workspace limit")
+        op = _Operator.prepare(*data).factorized()
+        # For constant A, D and R the KKT right-hand side is linear in (c,b).
+        # Solve all basis vectors together. No explicit inverse is needed.
+        basis = torch.eye(n + m, device=values.device, dtype=torch.float64)
+        matrix, _ = op.solve(basis[:, :n], basis[:, n:], self.tolerance)
+        matrix = matrix.to(values.dtype).contiguous()
+        if not torch.isfinite(matrix).all():
+            raise RuntimeError("fixed projection exceeds output range")
+        return _FixedProjection(matrix)
+
+    def forward(self, costs: Tensor, targets: Tensor) -> Tensor:
+        """Map [batch, columns] costs and [batch, rows] targets to minimizers."""
+        shared = self._data()
+        _, _, values, curvature, compliance = shared
+        _check("costs", costs, 2, (values.dtype,))
+        _check("targets", targets, 2, (values.dtype,))
+        if costs.device != values.device or targets.device != values.device:
             raise ValueError("all quadratic layer tensors must be on the same device")
         batch, n = costs.shape
         if (
