@@ -2,7 +2,6 @@
 //! exchanges are products of single-column transformations.
 
 use crate::Csr;
-use std::{cmp::Reverse, collections::BinaryHeap};
 
 /// The identity with column `row` replaced by (diagonal, off-diagonal).
 struct Eta {
@@ -36,6 +35,9 @@ impl Eta {
 pub(super) struct Factor {
     factors: Vec<Eta>,
     updates: usize,
+    transpose: Vec<Eta>,
+    update_nnz: usize,
+    factor_nnz: usize,
 }
 
 impl Factor {
@@ -46,19 +48,25 @@ impl Factor {
     }
 
     pub(super) fn solve_transpose(&self, x: &mut [f64]) {
-        for eta in self.factors.iter().rev() {
+        for eta in self.factors.iter().rev().take(self.updates) {
             eta.solve_transpose(x);
+        }
+        for eta in &self.transpose {
+            eta.solve(x);
         }
     }
 
     // B' = B E where the replacement column of E is B⁻¹ a.
     pub(super) fn update(&mut self, row: usize, direction: &[f64]) {
-        let entries = direction
+        // Discard roundoff in update columns only. Rebuilds always use
+        // the original scaled coefficients, including tiny entries.
+        let entries: Vec<_> = direction
             .iter()
             .copied()
             .enumerate()
-            .filter(|&(i, v)| i != row && v != 0.0)
+            .filter(|&(i, v)| i != row && v.abs() > 1e-13)
             .collect();
+        self.update_nnz += entries.len();
         self.factors.push(Eta {
             row,
             diagonal: direction[row],
@@ -71,11 +79,12 @@ impl Factor {
     // update chain. Narrow models have at most n structural basic columns.
     pub(super) fn needs_rebuild(&self, n: usize) -> bool {
         self.updates >= n.clamp(32, 100)
+            || (self.updates >= 24 && self.update_nnz > self.factor_nnz.max(n).saturating_mul(2))
     }
 
-    // Left-looking sparse LU with partial pivoting. Order the unit columns
-    // first, then short columns to limit fill. Store each basic variable at
-    // its pivot row so subsequent solves need no permutation vectors.
+    // Factor the current basis with threshold Markowitz pivoting. Store
+    // the basic columns and their edge weights in pivot row order, so
+    // forward and transpose solves need no explicit permutations.
     pub(super) fn rebuild(
         &mut self,
         columns: &Csr<f64>,
@@ -84,126 +93,340 @@ impl Factor {
     ) -> bool {
         let m = basic.len();
         let n = columns.nrows();
-        let mut order: Vec<_> = basic.iter().copied().zip(weights.iter().copied()).collect();
-        order.sort_by_key(|&(j, _)| {
+        let mut active = vec![true; m];
+        for &j in basic.iter() {
             if j >= n {
-                0
-            } else {
-                columns.row(j).0.len() + 1
+                active[j - n] = false;
             }
-        });
-        let mut used = vec![false; m];
+        }
+        let mut matrix = Elimination::new(m);
+        // Unit activity columns can be eliminated immediately. Their
+        // rows contribute only to the upper triangular factor.
+        let order: Vec<_> = basic.iter().copied().zip(weights.iter().copied()).collect();
+        for (j, weight) in order {
+            if j >= n {
+                basic[j - n] = j;
+                weights[j - n] = weight;
+            } else {
+                matrix.add_column(columns, j, weight, &active);
+            }
+        }
+        let mut pivots: Vec<_> = active
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &v)| (!v).then_some((i, 1.0)))
+            .collect();
         let mut upper = Vec::new();
-        let mut work = Column {
-            values: vec![0.0; m],
-            lower: vec![None; m],
-            touched: Vec::new(),
-            seen: vec![false; m],
-            pending: BinaryHeap::new(),
-        };
         self.factors.clear();
         self.updates = 0;
-        for (j, weight) in order {
-            let row = if j >= n {
-                j - n
-            } else {
-                work.eliminate(columns.row(j), &self.factors);
-                let Some(row) = work.pivot(&used) else {
-                    return false;
-                };
-                let diagonal = work.values[row];
-                let mut below = Vec::new();
-                let mut above = Vec::new();
-                for i in work.touched.drain(..) {
-                    work.seen[i] = false;
-                    let a = std::mem::take(&mut work.values[i]);
-                    if a != 0.0 && i != row {
-                        if used[i] {
-                            above.push((i, a));
-                        } else {
-                            below.push((i, a / diagonal));
-                        }
-                    }
-                }
-                if !below.is_empty() {
-                    work.lower[row] = Some(self.factors.len());
-                    self.factors.push(Eta {
-                        row,
-                        diagonal: 1.0,
-                        entries: below,
-                    });
-                }
-                if diagonal != 1.0 || !above.is_empty() {
-                    upper.push(Eta {
-                        row,
-                        diagonal,
-                        entries: above,
-                    });
-                }
-                row
+        self.update_nnz = 0;
+        for _ in 0..matrix.columns.len() {
+            let Some((k, p)) = matrix.choose() else {
+                return false;
             };
-            used[row] = true;
-            basic[row] = j;
-            weights[row] = weight;
+            let col = &mut matrix.columns[k];
+            let (row, diagonal) = col.entries.swap_remove(p);
+            matrix.buckets.remove(k, col.entries.len() + 1);
+            pivots.push((row, diagonal));
+            basic[row] = col.variable;
+            weights[row] = col.weight;
+            if diagonal != 1.0 || !col.upper.is_empty() {
+                upper.push(Eta {
+                    row,
+                    diagonal,
+                    entries: std::mem::take(&mut col.upper),
+                });
+            }
+            let mut below = std::mem::take(&mut col.entries);
+            for (i, a) in &mut below {
+                *a /= diagonal;
+                remove_index(&mut matrix.rows[*i], k);
+            }
+            for t in std::mem::take(&mut matrix.rows[row]) {
+                if t != k {
+                    matrix.eliminate(t, row, &below);
+                }
+            }
+            if !below.is_empty() {
+                self.factors.push(Eta {
+                    row,
+                    diagonal: 1.,
+                    entries: below,
+                });
+            }
         }
+
+        // Keep both orientations of LU. A unit right-hand side often
+        // reaches few pivots. Scattering from nonzeros skips entire dot
+        // products in BTRAN, including all entries in unreached rows.
+        self.transpose.clear();
+        transpose_into(&upper, pivots.iter().copied(), &mut self.transpose, m);
+        transpose_into(
+            &self.factors,
+            pivots.iter().rev().map(|&(i, _)| (i, 1.0)),
+            &mut self.transpose,
+            m,
+        );
         self.factors.extend(upper.into_iter().rev());
+        self.factor_nnz = self.factors.iter().map(|e| e.entries.len()).sum();
         true
     }
 }
 
-/// Scratch for one column of LU. Only rows touched by elimination need
-/// to be scanned and cleared between columns.
-struct Column {
-    values: Vec<f64>,
-    lower: Vec<Option<usize>>,
-    touched: Vec<usize>,
-    seen: Vec<bool>,
-    pending: BinaryHeap<Reverse<usize>>,
+fn transpose_into(
+    columns: &[Eta],
+    order: impl Iterator<Item = (usize, f64)>,
+    target: &mut Vec<Eta>,
+    m: usize,
+) {
+    let mut rows = vec![Vec::new(); m];
+    for e in columns {
+        for &(i, v) in &e.entries {
+            rows[i].push((e.row, v));
+        }
+    }
+    for (row, diagonal) in order {
+        if diagonal != 1.0 || !rows[row].is_empty() {
+            target.push(Eta {
+                row,
+                diagonal,
+                entries: std::mem::take(&mut rows[row]),
+            });
+        }
+    }
 }
 
-impl Column {
-    fn scatter(&mut self, i: usize, value: f64) {
-        self.values[i] += value;
-        if !self.seen[i] {
-            self.touched.push(i);
-            self.seen[i] = true;
-            if let Some(k) = self.lower[i] {
-                self.pending.push(Reverse(k));
-            }
+struct Column {
+    variable: usize,
+    weight: f64,
+    entries: Vec<(usize, f64)>,
+    upper: Vec<(usize, f64)>,
+}
+
+// Sparse Schur complement. Columns hold the values, rows the indices
+// of columns to update. Only the active entries participate in pricing.
+struct Elimination {
+    columns: Vec<Column>,
+    rows: Vec<Vec<usize>>,
+    buckets: Buckets,
+    positions: Vec<usize>,
+}
+
+impl Elimination {
+    fn new(m: usize) -> Self {
+        Self {
+            columns: Vec::new(),
+            rows: vec![Vec::new(); m],
+            buckets: Buckets::new(m),
+            positions: vec![usize::MAX; m],
         }
     }
 
-    // Process reachable columns of L in elimination order. A column can
-    // introduce entries only at later pivots, so each is queued once.
-    fn eliminate(&mut self, (indices, values): (&[u32], &[f64]), lower: &[Eta]) {
-        for (&i, &v) in indices.iter().zip(values) {
-            self.scatter(i as usize, v);
+    fn add_column(&mut self, matrix: &Csr<f64>, variable: usize, weight: f64, active: &[bool]) {
+        let (ids, values) = matrix.row(variable);
+        let mut col = Column {
+            variable,
+            weight,
+            entries: Vec::new(),
+            upper: Vec::new(),
+        };
+        let k = self.columns.len();
+        for (&i, &a) in ids.iter().zip(values) {
+            let i = i as usize;
+            if a == 0.0 {
+                continue;
+            }
+            if active[i] {
+                self.rows[i].push(k);
+                col.entries.push((i, a));
+            } else {
+                col.upper.push((i, a));
+            }
         }
-        while let Some(Reverse(k)) = self.pending.pop() {
-            let eta = &lower[k];
-            let x = self.values[eta.row];
-            if x != 0.0 {
-                for &(i, v) in &eta.entries {
-                    self.scatter(i, -v * x);
+        self.buckets.insert(k, col.entries.len());
+        self.columns.push(col);
+    }
+
+    // Minimize estimated fill over a bounded sample of shortest columns.
+    // Column length is constant in this sample, so only row length varies.
+    fn choose(&mut self) -> Option<(usize, usize)> {
+        let candidates = self.buckets.shortest()?;
+        let mut best = None;
+        let mut score = usize::MAX;
+        for &k in candidates.iter().rev().take(6) {
+            let entries = &self.columns[k].entries;
+            let largest = entries.iter().map(|v| v.1.abs()).fold(0., f64::max);
+            if !largest.is_finite() || largest == 0.0 {
+                return None;
+            }
+            for (p, &(i, v)) in entries.iter().enumerate() {
+                let cost = self.rows[i].len();
+                if cost < score && v.abs() >= 0.1 * largest {
+                    score = cost;
+                    best = Some((k, p));
+                    if score == 1 || entries.len() == 1 {
+                        return best;
+                    }
                 }
             }
         }
-        self.touched.sort_unstable();
+        best
     }
 
-    fn pivot(&self, used: &[bool]) -> Option<usize> {
-        let mut row = None;
-        let mut largest = 0.0;
-        for &i in &self.touched {
-            let v = self.values[i].abs();
-            if !v.is_finite() {
-                return None;
+    fn eliminate(&mut self, k: usize, row: usize, below: &[(usize, f64)]) {
+        let col = &mut self.columns[k];
+        let v = &mut col.entries;
+        self.buckets.remove(k, v.len());
+        let slot = v
+            .iter()
+            .position(|&(i, _)| i == row)
+            .expect("active row points to a column containing it");
+        let (_, a) = v.swap_remove(slot);
+        col.upper.push((row, a));
+        if !below.is_empty() {
+            let pos = &mut self.positions;
+            for (s, &(i, _)) in v.iter().enumerate() {
+                pos[i] = s;
             }
-            if !used[i] && v > largest {
-                row = Some(i);
-                largest = v;
+            // Each index of the pivot column occurs once. Appended
+            // entries therefore need no lookup until the next column.
+            for &(i, l) in below {
+                let s = pos[i];
+                if s == usize::MAX {
+                    let value = -a * l;
+                    if value != 0.0 {
+                        self.rows[i].push(k);
+                        v.push((i, value));
+                    }
+                } else {
+                    v[s].1 -= a * l;
+                    if v[s].1 == 0.0 {
+                        pos[v[v.len() - 1].0] = s;
+                        v.swap_remove(s);
+                        pos[i] = usize::MAX;
+                        remove_index(&mut self.rows[i], k);
+                    }
+                }
+            }
+            for &(i, _) in v.iter() {
+                pos[i] = usize::MAX;
             }
         }
-        row
+        self.buckets.insert(k, v.len());
+    }
+}
+
+fn remove_index(row: &mut Vec<usize>, k: usize) {
+    let slot = row
+        .iter()
+        .position(|&j| j == k)
+        .expect("active column has a matching row entry");
+    row.swap_remove(slot);
+}
+
+// Constant-time changes of column length after each sparse update.
+struct Buckets {
+    ids: Vec<Vec<usize>>,
+    pos: Vec<usize>,
+    min: usize,
+}
+impl Buckets {
+    fn new(m: usize) -> Self {
+        Self {
+            ids: vec![Vec::new(); m + 1],
+            pos: vec![0; m],
+            min: m,
+        }
+    }
+    fn insert(&mut self, k: usize, len: usize) {
+        self.min = self.min.min(len);
+        self.pos[k] = self.ids[len].len();
+        self.ids[len].push(k);
+    }
+    fn remove(&mut self, k: usize, len: usize) {
+        let ids = &mut self.ids[len];
+        let pos = self.pos[k];
+        ids.swap_remove(pos);
+        if let Some(&moved) = ids.get(pos) {
+            self.pos[moved] = pos;
+        }
+    }
+    fn shortest(&mut self) -> Option<&[usize]> {
+        while self.ids.get(self.min)?.is_empty() {
+            self.min += 1;
+        }
+        (self.min > 0).then_some(&self.ids[self.min])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forward_and_transpose_solves_track_permutations_and_exchanges() {
+        // Three structural columns plus the unit activity column e_1.
+        // Eliminating column 0 cancels an entry of column 1.
+        let columns = Csr::from_triplets(
+            3,
+            4,
+            [
+                (0, 0, 1.),
+                (0, 1, 3.),
+                (0, 2, 1.),
+                (1, 0, 1.),
+                (1, 1, -2.),
+                (1, 2, 1.),
+                (1, 3, 1.),
+                (2, 1, 1.),
+                (2, 2, 1.),
+                (2, 3, 2.),
+            ],
+        )
+        .unwrap();
+        let mut basic = [2, 0, 1, 4];
+        let mut weights = [3., 1., 2., 5.];
+        let mut factor = Factor::default();
+        assert!(factor.rebuild(&columns, &mut basic, &mut weights));
+        assert_eq!(weights, basic.map(|j| (j + 1) as f64));
+
+        let check = |factor: &Factor, basic: [usize; 4]| {
+            let x = [2., -5., 3., 1.];
+            let mut bx = [0.; 4];
+            let mut btx = [0.; 4];
+            for (i, j) in basic.into_iter().enumerate() {
+                if j < 3 {
+                    let (rows, values) = columns.row(j);
+                    for (&r, &v) in rows.iter().zip(values) {
+                        bx[r as usize] += v * x[i];
+                        btx[i] += v * x[r as usize];
+                    }
+                } else {
+                    bx[j - 3] += x[i];
+                    btx[i] = x[j - 3];
+                }
+            }
+            factor.solve(&mut bx);
+            factor.solve_transpose(&mut btx);
+            for i in 0..4 {
+                assert!((bx[i] - x[i]).abs() < 1e-12);
+                assert!((btx[i] - x[i]).abs() < 1e-12);
+            }
+        };
+        check(&factor, basic);
+        let mut direction = [0., 0., 1., 0.];
+        factor.solve(&mut direction);
+        factor.update(1, &direction);
+        basic[1] = 5;
+        check(&factor, basic);
+        assert!(factor.rebuild(&columns, &mut basic, &mut weights));
+        check(&factor, basic);
+    }
+
+    #[test]
+    fn rejects_a_column_that_vanishes_during_elimination() {
+        let columns =
+            Csr::from_triplets(2, 2, [(0, 0, 1.), (0, 1, 2.), (1, 0, 2.), (1, 1, 4.)]).unwrap();
+        assert!(!Factor::default().rebuild(&columns, &mut [0, 1], &mut [1.; 2]));
     }
 }

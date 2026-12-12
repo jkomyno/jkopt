@@ -68,12 +68,19 @@ row. Replacing column `p` of the identity with `d` gives a matrix `E`
 such that the new basis is `BE`.
 
 The [factorization](../src/pdlp/simplex/factor.rs) stores these sparse
-column updates in solve order. After 32 to 100 exchanges, depending on
-the number of variables, sparse LU with partial pivoting rebuilds the
-factors directly from the current columns. This limits the cost and
-roundoff of accumulated updates. Storage grows with the nonzeros of
-the input, factors and updates, plus linear work vectors. Fill during
-elimination can still make the factors dense.
+column updates in solve order. It rebuilds the basis from the scaled
+input after 32 to 100 exchanges, or sooner if the updates grow large
+relative to the factors. Rebuilds eliminate unit activity columns first.
+Threshold Markowitz pivoting then looks at up to six of the shortest
+remaining columns. Among entries at least a tenth as large as their
+column maximum in magnitude, it favors the sparsest row to limit fill.
+The basis and steepest-edge weights follow the same permutation.
+
+The solver stores both orientations of the triangular factors. This
+lets a transpose solve starting from a unit vector skip the entries of
+each pivot whose current right-hand side is zero. Storage grows with
+the nonzeros of the input, factors and updates, plus linear work vectors.
+Fill during elimination can still make the factors dense.
 
 Each solve reconstructs basic values and reduced costs from the retained
 basis and current data. If a bound edit leaves prices valid, dual simplex
