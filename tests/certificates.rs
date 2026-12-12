@@ -48,6 +48,7 @@ fn inconsistent_parallel_rows_yield_a_farkas_ray_in_both_precisions() {
         Bounds::free(2),
     )
     .unwrap();
+
     for precision in [Precision::F32, Precision::F64] {
         let solution = Solver::new(&model, settings(precision)).unwrap().solve();
         assert_eq!(solution.status, Status::Infeasible);
@@ -72,6 +73,7 @@ fn recession_needs_both_a_feasible_point_and_an_improving_direction() {
     .unwrap()
     .with_offset(42.0)
     .unwrap();
+
     for precision in [Precision::F32, Precision::F64] {
         let mut solver = Solver::new(&model, settings(precision)).unwrap();
         let solution = solver.solve();
@@ -93,6 +95,7 @@ fn recession_needs_both_a_feasible_point_and_an_improving_direction() {
         assert!(!cert.verify(solver.problem()));
         assert_eq!(solver.solve().status, Status::Optimal);
     }
+
     for (feasible, direction) in [
         (vec![1., 0.], vec![1., 1.]),
         (vec![0., 0.], vec![1., 0.]),
@@ -118,6 +121,7 @@ fn tiny_prices_on_infinite_bounds_still_matter() {
         Bounds::nonnegative(1),
     )
     .unwrap();
+
     for y in [
         vec![],
         vec![1.0],
@@ -185,6 +189,7 @@ fn cancellation_must_not_hide_a_nonzero_coefficient() {
         ],
     )
     .unwrap();
+
     let feasible = Problem::minimize(
         vec![0.; 2],
         a.clone(),
@@ -256,6 +261,7 @@ fn a_small_price_needs_a_bound_implied_by_the_current_rows() {
         )
         .unwrap()
     };
+
     let proof = Certificate::Infeasible {
         y: vec![0., 1., -1.],
     };

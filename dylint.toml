@@ -1,0 +1,11 @@
+[statement_spacing]
+schema_version = 1
+
+[statement_spacing.grouping]
+bindings = "multiline"
+max_before_control = 0
+overflow = "related-suffix"
+
+[statement_spacing.control_flow]
+after_block = "separate"
+guard_chain = "separate"

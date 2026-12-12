@@ -51,6 +51,7 @@ impl Certificate {
         if problem.quadratic().is_some() || !problem.cones().is_empty() {
             return false;
         }
+
         match self {
             Self::Infeasible { y } => {
                 separates(problem, problem.var_bounds(), y)
@@ -76,6 +77,7 @@ struct Dot {
 impl Dot {
     fn add(&mut self, a: f64, b: f64) {
         let product = a * b;
+
         if a != 0.0 && b != 0.0 && !product.is_normal() {
             self.error = f64::NAN;
             return;
@@ -94,6 +96,7 @@ impl Dot {
 fn activity(problem: &Problem, row: usize, x: &[f64]) -> f64 {
     let (indices, values) = problem.constraints().row(row);
     let mut dot = Dot::default();
+
     for (&col, &a) in indices.iter().zip(values) {
         dot.add(a, x[col as usize]);
     }
@@ -114,17 +117,20 @@ fn separates(problem: &Problem, vars: &Bounds, y: &[f64]) -> bool {
             } else {
                 bounds.upper()[i]
             };
+
             let term = multiplier * endpoint;
             gap.add(multiplier, endpoint);
             magnitude += term.abs();
         }
     };
+
     for (row, &value) in y.iter().enumerate() {
         if value == 0.0 {
             continue;
         }
         price(problem.row_bounds(), row, value);
         let (indices, values) = problem.constraints().row(row);
+
         for (&col, &a) in indices.iter().zip(values) {
             aty[col as usize].add(value, a);
         }
@@ -132,6 +138,7 @@ fn separates(problem: &Problem, vars: &Bounds, y: &[f64]) -> bool {
     for (col, value) in aty.into_iter().enumerate() {
         price(vars, col, -value.value());
     }
+
     let gap = gap.value();
     gap.is_finite() && gap > 1e-10 * magnitude
 }
@@ -146,8 +153,10 @@ fn improves(problem: &Problem, direction: &[f64]) -> bool {
     if direction.len() != problem.num_vars() {
         return false;
     }
+
     let mut slope = Dot::default();
     let mut magnitude = 0.0;
+
     for (col, (&d, &cost)) in direction.iter().zip(problem.objective()).enumerate() {
         if !recedes(problem.var_bounds(), col, d) {
             return false;
@@ -156,6 +165,7 @@ fn improves(problem: &Problem, direction: &[f64]) -> bool {
         magnitude += (cost * d).abs();
     }
     let slope = slope.value();
+
     slope.is_finite()
         && problem.sense().sign() * slope < -1e-10 * magnitude
         && (0..problem.num_rows())
@@ -180,6 +190,7 @@ fn displacement(before: &[f64], after: &[f64], bounds: &Bounds) -> Vec<f64> {
         .enumerate()
         .map(|(i, (end, start))| {
             let d = end - start;
+
             if (d > 0.0 && bounds.lower()[i].is_infinite())
                 || (d < 0.0 && bounds.upper()[i].is_infinite())
             {
@@ -195,14 +206,17 @@ fn displacement(before: &[f64], after: &[f64], bounds: &Bounds) -> Vec<f64> {
 /// with the wrong sign on an unbounded variable invalidates a certificate.
 fn checked_ray(mut ray: Vec<f64>, valid: impl Fn(&[f64]) -> bool) -> Option<Vec<f64>> {
     let norm = ray.iter().map(|v| v.abs()).fold(0.0, f64::max);
+
     if norm == 0.0 || ray.iter().any(|v| !v.is_finite()) {
         return None;
     }
     if valid(&ray) {
         return Some(ray);
     }
+
     for threshold in [1e-12, 1e-10, 1e-8, 1e-5] {
         let mut changed = false;
+
         for v in &mut ray {
             if *v != 0.0 && v.abs() < threshold * norm {
                 *v = 0.0;
@@ -213,8 +227,10 @@ fn checked_ray(mut ray: Vec<f64>, valid: impl Fn(&[f64]) -> bool) -> Option<Vec<
             return Some(ray);
         }
     }
+
     for scale in [1.0, 10.0, 100.0] {
         let y: Vec<_> = ray.iter().map(|v| (v / norm * scale).round()).collect();
+
         if valid(&y) {
             return Some(y);
         }
@@ -233,15 +249,18 @@ pub(super) fn detect(
     y: &[f64],
 ) -> Option<Certificate> {
     let ray = displacement(&previous.y, y, problem.row_bounds());
+
     if let Some(proof) = farkas(problem, problem.var_bounds(), ray) {
         return Some(proof);
     }
+
     let direction: Vec<_> = x
         .iter()
         .zip(&previous.x)
         .enumerate()
         .map(|(i, (end, start))| {
             let d = end - start;
+
             if recedes(problem.var_bounds(), i, d) {
                 d
             } else {
@@ -263,11 +282,13 @@ pub(super) fn detect(
             .zip(vars.upper())
             .map(|(&l, &u)| 0.0_f64.clamp(l, u))
             .collect();
+
         if !is_feasible(problem, &origin) {
             return None;
         }
         origin
     };
+
     Some(Certificate::Unbounded {
         feasible,
         direction,

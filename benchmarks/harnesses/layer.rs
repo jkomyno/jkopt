@@ -35,6 +35,7 @@ fn run(device: Device, precision: Precision, batch: usize) -> Result<(), Box<dyn
     let mut b = Vec::new();
     let mut v = Vec::new();
     let mut upstream = Vec::new();
+
     for k in 0..batch {
         for i in 0..ROWS {
             b.push(a.row_dot(i, &x[k * COLS..]) + y[k * ROWS + i]);
@@ -45,6 +46,7 @@ fn run(device: Device, precision: Precision, batch: usize) -> Result<(), Box<dyn
             upstream.push(at.row_dot(j, &v[k * ROWS..]) - w[k * COLS + j]);
         }
     }
+
     let mut layer = QuadraticLayer::new(
         a,
         vec![1.; COLS],
@@ -58,17 +60,22 @@ fn run(device: Device, precision: Precision, batch: usize) -> Result<(), Box<dyn
             ..Settings::default()
         },
     )?;
+
     let mut times = [0.; 7];
     let mut worst = 0f64;
+
     for round in 0..=times.len() {
         layer.reset();
+
         let begin = Instant::now();
         let output = layer.forward(&c, &b)?;
         let gradient = layer.backward(&output, &upstream)?;
         let ms = begin.elapsed().as_secs_f64() * 1000.;
+
         if round != 0 {
             times[round - 1] = ms;
         }
+
         for (found, expected) in [
             (output.primal(), &x),
             (output.dual(), &y),
@@ -99,11 +106,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         Some("--bench" | "cpu") | None => None,
         _ => return Err("expected cpu, wgpu or cuda".into()),
     };
+
     println!("device\tprecision\tbatch\tforward_backward_ms_p50\tsamples_per_s\tmax_abs_error");
     for batch in [1, 32, 256] {
         run(Device::Cpu, Precision::F64, batch)?;
+
         if let Some(device) = gpu {
             run(device, Precision::F32, batch)?;
+
             if device == Device::Cuda {
                 run(device, Precision::F64, batch)?;
             }

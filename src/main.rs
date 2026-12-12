@@ -41,15 +41,18 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
         }
         Some(other) => return Err(format!("unknown command {other:?}\n\n{USAGE}")),
     }
+
     let mut path = None;
     let mut method: fn(&jkopt::Problem, Settings) -> _ = Solver::new;
     let mut grid = None;
     let mut settings = Settings::default();
+
     while let Some(arg) = args.next() {
         let mut value = || {
             args.next()
                 .ok_or_else(|| format!("{arg} needs a value\n\n{USAGE}"))
         };
+
         match arg.as_str() {
             "--method" => {
                 method = match value()?.as_str() {
@@ -98,6 +101,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
             _ => return Err(format!("unexpected argument {arg:?}\n\n{USAGE}")),
         }
     }
+
     if let Some((rows, cols)) = grid {
         settings.device = match settings.device {
             Device::Cpu => Device::CpuGrid { rows, cols },
@@ -105,6 +109,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
             _ => return Err("--grid requires --device cpu or cuda".to_owned()),
         };
     }
+
     let path = path.ok_or_else(|| format!("missing input file\n\n{USAGE}"))?;
     let text = std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;
     let model = jkopt::parse_qps(&text).map_err(|error| format!("{path}: {error}"))?;
@@ -130,12 +135,14 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
     if let Some(proof) = &solution.certificate {
         println!("certificate {proof:?}");
     }
+
     println!("objective   {:.10e}", solution.objective);
     let dual_label = if problem.quadratic().is_some() || solution.certificate.is_some() {
         "dual estimate"
     } else {
         "dual bound"
     };
+
     println!("{dual_label}  {:.10e}", solution.dual_objective);
     println!(
         "residuals   primal {:.2e}, dual {:.2e}, gap {:.2e}",
@@ -146,6 +153,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
         solution.iterations, solution.restarts
     );
     println!("time        {:.3} s", solution.solve_time.as_secs_f64());
+
     Ok(solution.status)
 }
 

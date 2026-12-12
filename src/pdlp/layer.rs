@@ -43,6 +43,7 @@ impl fmt::Display for LayerError {
         })
     }
 }
+
 impl std::error::Error for LayerError {}
 
 // Sparse elimination only for hard rows. Positive compliance already
@@ -51,12 +52,15 @@ fn check_rank(a: &Csr<f64>, compliance: &[f64]) -> Result<(), LayerError> {
     if compliance.iter().all(|&r| r > 0.) {
         return Ok(());
     }
+
     let mut basis = vec![None::<BTreeMap<u32, f64>>; a.ncols()];
     let mut stored = 0;
+
     for (i, &r) in compliance.iter().enumerate() {
         if r > 0. {
             continue;
         }
+
         let (cols, vals) = a.row(i);
         let scale = vals.iter().fold(0f64, |s, v| s.max(v.abs()));
         let mut row: BTreeMap<_, _> = cols
@@ -64,8 +68,10 @@ fn check_rank(a: &Csr<f64>, compliance: &[f64]) -> Result<(), LayerError> {
             .copied()
             .zip(vals.iter().map(|v| v / scale))
             .collect();
+
         loop {
             let (&j, &v) = row.first_key_value().ok_or(LayerError::Rank)?;
+
             if !v.is_finite() {
                 return Err(LayerError::Rank);
             }
@@ -73,8 +79,10 @@ fn check_rank(a: &Csr<f64>, compliance: &[f64]) -> Result<(), LayerError> {
                 row.remove(&j);
                 continue;
             }
+
             if let Some(pivot) = &basis[j as usize] {
                 row.remove(&j);
+
                 for (&k, &value) in pivot {
                     *row.entry(k).or_default() -= v * value;
                 }
@@ -82,11 +90,14 @@ fn check_rank(a: &Csr<f64>, compliance: &[f64]) -> Result<(), LayerError> {
                 if v.abs() <= 1e-12 {
                     return Err(LayerError::Rank);
                 }
+
                 row.remove(&j);
                 stored += row.len();
+
                 if stored > 2 * 1024 * 1024 {
                     return Err(LayerError::Rank);
                 }
+
                 for x in row.values_mut() {
                     *x /= v;
                 }
@@ -114,11 +125,13 @@ impl LayerOutput {
     pub fn primal(&self) -> &[f64] {
         &self.x
     }
+
     /// Multipliers in the convention `D x + c = Aᵀ y`.
     #[must_use]
     pub fn dual(&self) -> &[f64] {
         &self.y
     }
+
     /// Iteration rounds including refinement. GPU counts scheduled
     /// rounds, including masked steps before the next host check.
     #[must_use]
@@ -201,13 +214,17 @@ impl QuadraticLayer {
         settings: Settings,
     ) -> Result<Self, LayerError> {
         let (m, n) = (a.nrows(), a.ncols());
+
         validate_settings(&settings).map_err(LayerError::Settings)?;
+
         if !settings.tolerance.is_finite() {
             return Err(LayerError::InvalidData);
         }
+
         if m == 0 || n == 0 || curvature.len() != n || compliance.len() != m {
             return Err(LayerError::Shape);
         }
+
         if curvature
             .iter()
             .any(|v| !v.is_finite() || *v <= 0. || !v.recip().is_finite())
@@ -216,19 +233,23 @@ impl QuadraticLayer {
             return Err(LayerError::InvalidData);
         }
         check_rank(&a, &compliance)?;
+
         let weights: Vec<_> = curvature.into_iter().map(f64::recip).collect();
         let mut inverse = Vec::with_capacity(m);
+
         for (i, &r) in compliance.iter().enumerate() {
             let (cols, vals) = a.row(i);
             let d = cols
                 .iter()
                 .zip(vals)
                 .fold(r, |d, (&j, &v)| d + v * v * weights[j as usize]);
+
             if !d.is_finite() || !d.recip().is_finite() {
                 return Err(LayerError::Numerical);
             }
             inverse.push(1. / d);
         }
+
         let at = a.transpose();
         let backend = match settings.device {
             Device::Cpu if settings.threads == 1 && settings.precision == Precision::F64 => {
@@ -283,6 +304,7 @@ impl QuadraticLayer {
         } else {
             vec![0.; targets.len()]
         };
+
         let result = self.solve(costs, targets, y)?;
         self.warm.clone_from(&result.y);
         Ok(result)
@@ -304,31 +326,40 @@ impl QuadraticLayer {
         if !Arc::ptr_eq(&self.id, &output.id) {
             return Err(LayerError::ForeignOutput);
         }
+
         if upstream.len() != output.x.len() {
             return Err(LayerError::Shape);
         }
+
         let zeros = vec![0.; output.y.len()];
         let adj = self.solve(upstream, &zeros, zeros.clone())?;
         let (m, n) = (self.a.nrows(), self.a.ncols());
         let mut curvature = vec![0.; n];
+
         let mut compliance = vec![0.; m];
+
         let mut values = vec![0.; self.a.nnz()];
+
         // For adjoint (w,v), D w + g = Aᵀ v, A w + R v = 0.
         // Hence dc = w, db = v and dA = -y wᵀ - v xᵀ.
         for k in 0..output.x.len() / n {
             let (x, w) = (&output.x[k * n..], &adj.x[k * n..]);
             let (y, v) = (&output.y[k * m..], &adj.y[k * m..]);
+
             for j in 0..n {
                 curvature[j] += w[j] * x[j];
             }
+
             for i in 0..m {
                 compliance[i] -= v[i] * y[i];
                 let start = self.a.row_ptr()[i] as usize;
+
                 for (pos, &j) in self.a.row(i).0.iter().enumerate() {
                     values[start + pos] -= y[i] * w[j as usize] + v[i] * x[j as usize];
                 }
             }
         }
+
         if values
             .iter()
             .chain(&curvature)
@@ -337,6 +368,7 @@ impl QuadraticLayer {
         {
             return Err(LayerError::Numerical);
         }
+
         Ok(LayerGradients {
             costs: adj.x,
             targets: adj.y,
@@ -355,43 +387,55 @@ impl QuadraticLayer {
         let start = Instant::now();
         let (m, n) = (self.a.nrows(), self.a.ncols());
         let batch = costs.len() / n;
+
         if batch == 0
             || !costs.len().is_multiple_of(n)
             || batch.checked_mul(m) != Some(targets.len())
         {
             return Err(LayerError::Shape);
         }
+
         if costs.iter().chain(targets).any(|v| !v.is_finite()) {
             return Err(LayerError::InvalidData);
         }
         let mut x = vec![0.; costs.len()];
+
         let mut residual = vec![0.; y.len()];
+
         let mut delta = vec![0.; y.len()];
         let mut iterations = 0;
         let mut best = f64::INFINITY;
         let mut stalls = 0;
         #[cfg(all(any(feature = "wgpu", feature = "cuda"), not(target_family = "wasm")))]
         let mut device_steps = 8usize;
+
         loop {
             // Reconstruct and check each sample in f64, including after
             // a warm start. Mask completed lanes before the next correction.
             let mut worst = 0f64;
+
             for k in 0..batch {
                 let c = &costs[k * n..][..n];
                 let b = &targets[k * m..][..m];
                 let x = &mut x[k * n..][..n];
                 let y = &y[k * m..][..m];
                 let residual = &mut residual[k * m..][..m];
+
                 self.at.mul_vec(y, x);
+
                 for j in 0..n {
                     x[j] = (x[j] - c[j]) * self.weights[j];
+
                     if !x[j].is_finite() {
                         return Err(LayerError::Numerical);
                     }
                 }
+
                 let mut error = 0f64;
+
                 for i in 0..m {
                     residual[i] = b[i] - self.compliance[i] * y[i] - self.a.row_dot(i, x);
+
                     if !residual[i].is_finite() {
                         return Err(LayerError::Numerical);
                     }
@@ -413,6 +457,7 @@ impl QuadraticLayer {
             if iterations >= self.settings.iteration_limit {
                 return Err(LayerError::IterationLimit);
             }
+
             if self
                 .settings
                 .time_limit
@@ -420,18 +465,22 @@ impl QuadraticLayer {
             {
                 return Err(LayerError::TimeLimit);
             }
+
             if worst < best * 0.99 {
                 best = worst;
                 stalls = 0;
             } else {
                 stalls += 1;
+
                 if stalls >= 8 {
                     return Err(LayerError::Numerical);
                 }
             }
+
             let steps = (self.settings.iteration_limit - iterations)
                 .min(self.settings.check_every as u64)
                 .min(256) as usize;
+
             let tolerance = (self.settings.tolerance * 0.1).clamp(1e-14, 1e-2);
             let used = match &mut self.backend {
                 Backend::Cpu(work) => {
@@ -442,7 +491,9 @@ impl QuadraticLayer {
                         inverse: &self.inverse,
                         diagonal: &self.compliance,
                     };
+
                     let mut used = 0;
+
                     for (rhs, dy) in residual.chunks_exact(m).zip(delta.chunks_exact_mut(m)) {
                         work.residual.copy_from_slice(rhs);
                         let (count, _) = work
@@ -458,17 +509,21 @@ impl QuadraticLayer {
                     // check interval for well-conditioned systems. Grow
                     // the Krylov space if refinement needs more passes.
                     let scheduled = steps.min(m).min(device_steps);
+
                     if iterations > 0 {
                         device_steps = (device_steps * 2).min(256);
                     }
+
                     device.correct(&residual, &mut delta, tolerance, scheduled)?;
                     scheduled
                 }
             };
+
             if used == 0 {
                 return Err(LayerError::Numerical);
             }
             iterations += used as u64;
+
             for (v, &d) in y.iter_mut().zip(&delta) {
                 *v += d;
             }

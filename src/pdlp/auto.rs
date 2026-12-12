@@ -5,6 +5,7 @@ mod groups;
 mod packing;
 #[cfg(feature = "direct")]
 mod reduce;
+
 use super::{
     Backend, Device, Instant, Point, Precision, Problem, Residuals, Settings, SettingsError,
     Solution, Solver, Status, kkt, simplex, validate_settings,
@@ -14,6 +15,7 @@ use reduce::Reduction;
 
 pub(super) fn validate_lp(problem: &Problem, settings: &Settings) -> Result<(), SettingsError> {
     validate_settings(settings)?;
+
     if settings.device != Device::Cpu
         || settings.precision != Precision::F64
         || settings.threads != 1
@@ -34,6 +36,7 @@ pub(super) fn validate_lp(problem: &Problem, settings: &Settings) -> Result<(), 
 fn try_interior(problem: &Problem) -> bool {
     let a = problem.constraints();
     let (m, n) = (a.nrows(), a.ncols());
+
     if !cfg!(feature = "direct")
         || m < 128
         || n < m + m / 2
@@ -43,6 +46,7 @@ fn try_interior(problem: &Problem) -> bool {
     {
         return false;
     }
+
     if m < 512 {
         // The matrix-free step is available on wide, one-sided systems.
         let rows = problem.row_bounds();
@@ -54,14 +58,18 @@ fn try_interior(problem: &Problem) -> bool {
             && vars.lower().iter().all(|v| v.is_finite())
             && vars.upper().iter().all(|v| v.is_infinite());
     }
+
     let mut degree = vec![0u8; n];
+
     for &j in a.col_idx() {
         let d = &mut degree[j as usize];
         *d = d.saturating_add(1);
     }
+
     if degree.iter().filter(|&&d| d == 1).count() > n / 2 {
         return true;
     }
+
     let rows = problem.row_bounds();
     let equalities = rows
         .lower()
@@ -69,6 +77,7 @@ fn try_interior(problem: &Problem) -> bool {
         .zip(rows.upper())
         .filter(|(l, u)| l == u)
         .count();
+
     a.nnz() / n >= 4 && equalities * 5 < m * 4
 }
 
@@ -112,6 +121,7 @@ impl Solver {
     /// ```
     pub fn new_auto(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
         validate_lp(problem, &settings)?;
+
         if settings.iteration_limit < 128
             || !(assignment::candidate(problem)
                 || packing::candidate(problem)
@@ -131,10 +141,13 @@ impl Solver {
 
     pub(super) fn solve_auto(&mut self) -> Solution {
         let start = Instant::now();
+
         if let Some(result) = self.accept(&self.center, 0, start) {
             return result;
         }
+
         let mut iterations = 0;
+
         if let Some(point) = self.trial(start, &mut iterations)
             && let Some(result) = self.accept(&point, iterations, start)
         {
@@ -143,6 +156,7 @@ impl Solver {
         }
         let mut simplex =
             simplex::Simplex::new(&self.problem).expect("LP dimensions checked at construction");
+
         let mut remaining = self.settings.clone();
         remaining.iteration_limit -= iterations;
         remaining.time_limit = remaining
@@ -163,7 +177,9 @@ impl Solver {
         opts.tolerance = (0.25 * opts.tolerance)
             .max(f64::MIN_POSITIVE)
             .min(self.settings.tolerance);
+
         let expired = || opts.time_limit.is_some_and(|t| start.elapsed() >= t);
+
         if let Some(point) =
             assignment::solve(&self.problem, iterations, opts.iteration_limit, expired)
         {
@@ -183,6 +199,7 @@ impl Solver {
         {
             return Some(point);
         }
+
         #[cfg(feature = "direct")]
         {
             if expired() {
@@ -224,6 +241,7 @@ impl Solver {
             &point.y,
             &mut kkt::Products::default(),
         );
+
         let sign = self.problem.sense().sign();
         (check.worst() <= self.settings.tolerance).then(|| Solution {
             status: Status::Optimal,

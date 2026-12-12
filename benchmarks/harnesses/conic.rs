@@ -13,6 +13,7 @@ const STATE: usize = 16;
 const INPUT: usize = 4;
 const DT: f64 = 0.1;
 const GRAVITY: f64 = 9.81;
+
 const DYNAMICS: &[(usize, usize, f64)] = &[
     (0, 3, DT),
     (1, 4, DT),
@@ -39,10 +40,13 @@ const DYNAMICS: &[(usize, usize, f64)] = &[
     (11, 14, 0.1),
     (11, 15, -0.1),
 ];
+
 const MOTOR_LAG: f64 = 0.5;
+
 const STATE_WEIGHTS: [f64; STATE] = [
     16.0, 16.0, 24.0, 2.0, 2.0, 4.0, 7.0, 7.0, 4.0, 1.5, 1.5, 1.0, 0.2, 0.2, 0.2, 0.2,
 ];
+
 const INPUT_WEIGHT: f64 = 0.5;
 const MAX_INPUT: f64 = 0.35;
 
@@ -54,6 +58,7 @@ struct Hover {
 impl Hover {
     fn new(horizon: usize) -> Self {
         let mut dynamics = [[0.0; STATE]; STATE];
+
         for (i, row) in dynamics.iter_mut().enumerate() {
             row[i] = if i < STATE - INPUT { 1.0 } else { MOTOR_LAG };
         }
@@ -80,32 +85,41 @@ impl Hover {
         state[3] = 0.08 * phase.cos();
         state[4] = 0.09 * (0.7 * phase).sin();
         state[8] = 0.06 * (0.4 * phase).sin();
+
         let mut rhs = vec![0.0; self.rows()];
+
         for (out, row) in rhs.iter_mut().zip(&self.dynamics) {
             *out = row.iter().zip(state).map(|(a, x)| a * x).sum();
         }
+
         rhs
     }
 
     fn problem(&self) -> Problem {
         let mut entries = Vec::new();
         let mut diagonal = Vec::new();
+
         let mut lower = vec![f64::NEG_INFINITY; self.vars()];
+
         let mut upper = vec![f64::INFINITY; self.vars()];
+
         for stage in 0..self.horizon {
             let state = stage * STATE;
             let input = self.rows() + stage * INPUT;
             let state_weight = if stage + 1 == self.horizon { 3.0 } else { 1.0 };
+
             for (component, row) in self.dynamics.iter().enumerate() {
                 let index = state + component;
                 entries.push((index, index, 1.0));
                 diagonal.push((index, index, state_weight * STATE_WEIGHTS[component]));
+
                 if stage > 0 {
                     for (column, &value) in row.iter().enumerate().filter(|(_, v)| **v != 0.0) {
                         entries.push((index, state - STATE + column, -value));
                     }
                 }
             }
+
             for motor in 0..INPUT {
                 let index = input + motor;
                 entries.push((state + STATE - INPUT + motor, index, MOTOR_LAG - 1.0));
@@ -116,6 +130,7 @@ impl Hover {
         }
         let a = Csr::from_triplets(self.rows(), self.vars(), entries).expect("valid dynamics");
         let p = Csr::from_triplets(self.vars(), self.vars(), diagonal).expect("valid weights");
+
         Problem::minimize(
             vec![0.0; self.vars()],
             a,
@@ -130,6 +145,7 @@ impl Hover {
 
 fn export_mpc(hover: &Hover, steps: u32) {
     let problem = hover.problem();
+
     println!("shape\t{}\t{}", hover.vars(), hover.rows());
     for (kind, matrix) in [
         ("a", problem.constraints()),
@@ -137,20 +153,24 @@ fn export_mpc(hover: &Hover, steps: u32) {
     ] {
         for row in 0..matrix.nrows() {
             let (indices, values) = matrix.row(row);
+
             for (column, value) in indices.iter().zip(values) {
                 println!("{kind}\t{row}\t{column}\t{value:.17e}");
             }
         }
     }
     let bounds = problem.var_bounds();
+
     for (&lo, &hi) in bounds.lower().iter().zip(bounds.upper()) {
         println!("bounds\t{lo:.17e}\t{hi:.17e}");
     }
+
     for sample in 0..=steps {
         print!("rhs");
         for value in hover.rhs(sample) {
             print!("\t{value:.17e}");
         }
+
         println!();
     }
 }
@@ -189,8 +209,10 @@ fn mpc(hover: &Hover, options: &Options) -> Result<(), String> {
     let rhs: Vec<_> = (1..=options.steps)
         .map(|sample| hover.rhs(sample))
         .collect();
+
     let mut samples = Vec::new();
     let mut failures = 0;
+
     println!(
         "method\tround\tvars\trows\tsteps\tfailed\tsetup_ms\tcold_ms\twarm_p50_ms\twarm_p95_ms\twarm_p99_ms\twarm_iters_p50\tzero_iterations"
     );
@@ -199,15 +221,19 @@ fn mpc(hover: &Hover, options: &Options) -> Result<(), String> {
         let mut solver = options.method.solver(&problem, options.settings.clone())?;
         let setup_ms = setup.elapsed().as_secs_f64() * 1e3;
         let cold = solver.solve();
+
         if cold.status != Status::Optimal {
             return Err(format!("cold solve failed: {:?}", cold.status));
         }
+
         let mut latencies = Vec::new();
         let mut iterations = Vec::new();
         let mut failed = 0;
         let mut zero_iterations = 0;
+
         for (index, values) in rhs.iter().enumerate() {
             let start = Instant::now();
+
             solver
                 .set_row_bounds(Bounds::equal_to(values.clone()).expect("finite replay state"))
                 .expect("unchanged dimensions");
@@ -217,6 +243,7 @@ fn mpc(hover: &Hover, options: &Options) -> Result<(), String> {
             zero_iterations += usize::from(solution.iterations == 0);
             #[expect(clippy::cast_precision_loss, reason = "benchmark quantile output")]
             iterations.push(solution.iterations as f64);
+
             if solution.status != Status::Optimal {
                 eprintln!(
                     "warm solve {} in round {round}: {:?}, residuals {:?}",
@@ -241,10 +268,12 @@ fn mpc(hover: &Hover, options: &Options) -> Result<(), String> {
         );
         samples.extend(latencies);
         failures += failed;
+
         if failed > 0 {
             break;
         }
     }
+
     let p99 = quantile(&samples, 99);
     eprintln!(
         "hover QP: {} model variables, {} warm solves, {failures} failures, p99 {p99:.6} ms",
@@ -254,6 +283,7 @@ fn mpc(hover: &Hover, options: &Options) -> Result<(), String> {
     if failures > 0 {
         return Err(format!("{failures} warm solves failed"));
     }
+
     if let Some(limit) = options.gate_ms
         && p99 >= limit
     {
@@ -267,23 +297,31 @@ fn keep_out(options: &Options) -> Result<(), String> {
     let vars = 2 + 3 * segments;
     let rows = 4 * segments;
     let mut entries = Vec::new();
+
     let mut objective = vec![0.0; vars];
+
     let mut lower = vec![f64::NEG_INFINITY; vars];
+
     let mut upper = vec![f64::INFINITY; vars];
     let mut cones = Vec::new();
+
     lower[..2].fill(0.0);
     upper[..2].fill(0.0);
+
     let mut previous = 0;
+
     for segment in 0..segments {
         let row = 4 * segment;
         let position = 2 + 3 * segment;
         let length = position + 2;
         objective[length] = 1.0;
+
         if segment.is_multiple_of(2) {
             lower[position] = 1.0;
         } else {
             upper[position] = -1.0;
         }
+
         entries.extend([
             (row, length, 1.0),
             (row + 2, position, 1.0),
@@ -294,6 +332,7 @@ fn keep_out(options: &Options) -> Result<(), String> {
         cones.push(SecondOrderCone::new(row, vec![0.0, 1.0, 0.0, 0.0]).expect("valid cone"));
         previous = position;
     }
+
     let matrix = Csr::from_triplets(rows, vars, entries).expect("valid clearance matrix");
     let problem = Problem::minimize(
         objective,
@@ -313,6 +352,7 @@ fn keep_out(options: &Options) -> Result<(), String> {
     let objective_error = (solution.objective - optimum).abs() / optimum;
     let mut previous = [0.0, 0.0];
     let mut max_violation = solution.x[0].abs().max(solution.x[1].abs());
+
     for (index, point) in solution.x[2..].as_chunks::<3>().0.iter().enumerate() {
         let side = if index.is_multiple_of(2) { 1.0 } else { -1.0 };
         let distance = 1.0_f64
@@ -321,8 +361,10 @@ fn keep_out(options: &Options) -> Result<(), String> {
         max_violation = max_violation
             .max(1.0 - side * point[0])
             .max(distance - point[2]);
+
         previous = [point[0], point[1]];
     }
+
     println!(
         "vars\trows\tnnz\tcones\tstatus\titerations\tseconds\tprimal\tdual\tgap\tobjective_error\tmax_violation"
     );
@@ -373,9 +415,11 @@ fn main() -> Result<(), String> {
         method: Method::Direct,
         gate_ms: None,
     };
+
     while let Some(arg) = args.next() {
         let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
         let bad = |error: &dyn std::fmt::Display| format!("{arg} {value:?}: {error}");
+
         match arg.as_str() {
             "--horizon" => options.horizon = value.parse().map_err(|e| bad(&e))?,
             "--segments" => options.segments = value.parse().map_err(|e| bad(&e))?,
@@ -394,15 +438,18 @@ fn main() -> Result<(), String> {
             _ => return Err(format!("unknown option {arg}")),
         }
     }
+
     if options.horizon == 0 || options.segments == 0 || options.steps == 0 || options.rounds == 0 {
         return Err("horizon, segments, steps and rounds must be positive".to_owned());
     }
+
     if options
         .gate_ms
         .is_some_and(|limit| !limit.is_finite() || limit <= 0.0)
     {
         return Err("latency gate must be positive and finite".to_owned());
     }
+
     match command.as_str() {
         "mpc" => {
             options.settings.time_limit = Some(Duration::from_secs(1));

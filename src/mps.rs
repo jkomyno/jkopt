@@ -80,6 +80,7 @@ impl fmt::Display for MpsError {
         if self.line > 0 {
             write!(f, "line {}: ", self.line)?;
         }
+
         match &self.kind {
             MpsErrorKind::DataOutsideSection => f.write_str("data line before any section"),
             MpsErrorKind::UnsupportedSection(name) => write!(f, "unsupported section {name}"),
@@ -263,11 +264,13 @@ fn parse_with<'a>(
 ) -> Result<MpsModel, MpsError> {
     let mut builder = Builder::default();
     let mut section = None;
+
     for (number, line) in text.lines().enumerate() {
         let at = |kind| MpsError {
             line: number + 1,
             kind,
         };
+
         if line.starts_with('*') || line.trim().is_empty() {
             continue;
         }
@@ -308,9 +311,11 @@ fn parse_with<'a>(
             continue;
         }
         let fields = data_fields(line);
+
         if fields.is_empty() {
             return Err(at(MpsErrorKind::MalformedLine));
         }
+
         match section {
             None | Some(Section::Name) => return Err(at(MpsErrorKind::DataOutsideSection)),
             Some(Section::Ignored) => {}
@@ -325,6 +330,7 @@ fn parse_with<'a>(
             }
         }
     }
+
     builder.finish().map_err(|kind| MpsError { line: 0, kind })
 }
 
@@ -360,6 +366,7 @@ impl Builder {
         if fields.len() != 3 && fields.len() != 5 {
             return Err(MpsErrorKind::MalformedLine);
         }
+
         let column = |name: &str| {
             self.columns
                 .get(name)
@@ -368,13 +375,16 @@ impl Builder {
         };
         let col = column(fields[0])?;
         let matrix = self.quadratic.as_mut().expect("quadratic section is open");
+
         for &[name, value] in fields[1..].as_chunks::<2>().0 {
             let row = column(name)?;
             let coefficient = number(value)?;
+
             if storage == QuadraticStorage::LowerTriangle && row < col {
                 return Err(MpsErrorKind::OutsideQuadraticTriangle);
             }
             matrix.push((row, col, coefficient));
+
             if storage == QuadraticStorage::LowerTriangle && row != col {
                 matrix.push((col, row, coefficient));
             }
@@ -408,6 +418,7 @@ impl Builder {
                     "G" => RowKind::AtLeast,
                     _ => return Err(MpsErrorKind::UnknownRowType(kind.to_owned())),
                 };
+
                 self.row_names.push(name.to_owned());
                 self.row_kinds.push(kind);
                 self.rhs.push(0.0);
@@ -415,6 +426,7 @@ impl Builder {
                 RowRef::Constraint(self.row_kinds.len() - 1)
             }
         };
+
         if self.rows.insert(name.to_owned(), target).is_some() {
             return Err(MpsErrorKind::DuplicateName(name.to_owned()));
         }
@@ -442,6 +454,7 @@ impl Builder {
             self.column_names.len() - 1
         } else {
             let col = self.column_names.len();
+
             if self.columns.insert(name.to_owned(), col).is_some() {
                 return Err(MpsErrorKind::DuplicateName(name.to_owned()));
             }
@@ -451,10 +464,13 @@ impl Builder {
             self.upper.push(f64::INFINITY);
             self.integer.push(self.in_integer_block);
             self.bounded.push(false);
+
             col
         };
+
         for &[row, value] in fields[1..].as_chunks::<2>().0 {
             let value = number(value)?;
+
             match self.row_ref(row)? {
                 RowRef::Objective => self.objective[col] += value,
                 RowRef::Constraint(row) => self.entries.push((row, col, value)),
@@ -467,6 +483,7 @@ impl Builder {
     fn rhs_or_range(&mut self, fields: &[&str], is_range: bool) -> Result<(), MpsErrorKind> {
         for &[row, value] in name_value_pairs(fields)?.as_chunks::<2>().0 {
             let value = number(value)?;
+
             match self.row_ref(row)? {
                 RowRef::Constraint(row) if is_range => self.ranges[row] = Some(value),
                 RowRef::Constraint(row) => self.rhs[row] = value,
@@ -493,6 +510,7 @@ impl Builder {
             .columns
             .get(name)
             .ok_or_else(|| MpsErrorKind::UnknownColumn(name.to_owned()))?;
+
         match kind.as_str() {
             "UP" | "UI" => {
                 if value < 0.0 && self.lower[col] == 0.0 && !self.bounded[col] {
@@ -517,9 +535,11 @@ impl Builder {
             }
             _ => return Err(MpsErrorKind::UnsupportedBoundType(fields[0].to_owned())),
         }
+
         if matches!(kind.as_str(), "BV" | "LI" | "UI") {
             self.integer[col] = true;
         }
+
         self.bounded[col] = true;
         Ok(())
     }
@@ -535,6 +555,7 @@ impl Builder {
         }
         let mut row_lower = Vec::with_capacity(self.rhs.len());
         let mut row_upper = Vec::with_capacity(self.rhs.len());
+
         for ((&kind, &rhs), &range) in self.row_kinds.iter().zip(&self.rhs).zip(&self.ranges) {
             let (lower, upper) = match (kind, range) {
                 (RowKind::Equal, None) => (rhs, rhs),
@@ -551,6 +572,7 @@ impl Builder {
         let constraints =
             Csr::from_triplets(self.row_names.len(), self.column_names.len(), self.entries)
                 .map_err(MpsErrorKind::Matrix)?;
+
         let rows = Bounds::new(row_lower, row_upper).map_err(MpsErrorKind::Problem)?;
         let vars = Bounds::new(self.lower, self.upper).map_err(MpsErrorKind::Problem)?;
         let build = if self.maximize {
@@ -558,9 +580,11 @@ impl Builder {
         } else {
             Problem::minimize
         };
+
         let mut problem = build(self.objective, constraints, rows, vars)
             .and_then(|problem| problem.with_offset(self.offset))
             .map_err(MpsErrorKind::Problem)?;
+
         if let Some(entries) = self.quadratic {
             let columns = self.column_names.len();
             let quadratic =
@@ -569,9 +593,11 @@ impl Builder {
                 .with_quadratic(quadratic)
                 .map_err(MpsErrorKind::Problem)?;
         }
+
         let integer_columns = (0..self.column_names.len())
             .filter(|&col| self.integer[col])
             .collect();
+
         Ok(MpsModel {
             name: self.name,
             problem,
@@ -686,6 +712,7 @@ ENDATA
     fn quadratic_formats_give_the_same_objective() {
         let mps = "ROWS\n N cost\nCOLUMNS\n x cost 1\n y cost 2\nRHS\n rhs cost -3\n";
         let triangle = format!("{mps}QUADOBJ\n x x 4 y 2\n y y 6\nENDATA\n");
+
         let full = format!("{mps}QMATRIX\n x x 4 y 2\n y x 2 y 6\nENDATA\n");
         let problem = parse_qps(&triangle).unwrap().problem;
         assert_eq!(problem, parse_qps(&full).unwrap().problem);

@@ -172,18 +172,22 @@ impl Simplex {
                 v.log2().round().clamp(-40.0, 40.0).exp2()
             }
         };
+
         for i in 0..m {
             let (indices, values) = problem.constraints().row(i);
             let largest = values.iter().map(|v| v.abs()).fold(0.0, f64::max);
             scale[n + i] = unit(largest);
+
             for (&j, &v) in indices.iter().zip(values) {
                 let j = j as usize;
                 scale[j] = scale[j].max(v.abs() / scale[n + i]);
             }
         }
+
         for d in &mut scale[..n] {
             *d = 1.0 / unit(*d);
         }
+
         let mut rows = problem.constraints().clone();
         let row_scale: Vec<_> = scale[n..].iter().map(|&d| -1.0 / d).collect();
         rows.scale(&row_scale, &scale[..n]);
@@ -210,6 +214,7 @@ impl Simplex {
             .objective()
             .iter()
             .map(|&v| v * problem.sense().sign());
+
         let dual = n > problem.num_rows()
             && problem.num_rows() > 0
             && costs
@@ -222,10 +227,12 @@ impl Simplex {
                 .filter(|&(c, b)| b.allows(b.nearest(0.0), -c))
                 .count()
                 > problem.num_rows();
+
         for (j, (cost, b)) in costs.zip(intervals(problem)).enumerate() {
             self.status[j] = if dual { b.priced(cost) } else { b.nearest(0.0) };
         }
         self.status[n..].fill(Basic);
+
         for (i, j) in self.basic.iter_mut().enumerate() {
             *j = n + i;
         }
@@ -239,6 +246,7 @@ impl Simplex {
 
     pub(super) fn warm_start(&mut self, problem: &Problem, x: &[f64]) {
         self.cold = false;
+
         for (j, (side, b)) in self.status.iter_mut().zip(intervals(problem)).enumerate() {
             if *side != Basic {
                 let value = if j < x.len() {
@@ -254,9 +262,11 @@ impl Simplex {
     // Scatter a sparse linear combination of rows of [-A I].
     fn price(&self, prices: &mut [f64]) {
         let (structural, activity) = prices.split_at_mut(self.rows.ncols());
+
         for (i, &value) in activity.iter().enumerate() {
             if value != 0.0 {
                 let (indices, entries) = self.rows.row(i);
+
                 for (&j, &a) in indices.iter().zip(entries) {
                     structural[j as usize] += value * a;
                 }
@@ -266,6 +276,7 @@ impl Simplex {
 
     fn pivot_row(&self, row: usize, prices: &mut [f64]) {
         let n = self.rows.ncols();
+
         prices.fill(0.0);
         prices[n + row] = 1.0;
         self.factor.solve_transpose(&mut prices[n..]);
@@ -274,9 +285,12 @@ impl Simplex {
 
     fn pivot_column(&self, column: usize, direction: &mut [f64]) {
         let n = self.rows.ncols();
+
         direction.fill(0.0);
+
         if column < n {
             let (indices, entries) = self.columns.row(column);
+
             for (&i, &a) in indices.iter().zip(entries) {
                 direction[i as usize] = a;
             }
@@ -304,16 +318,20 @@ impl Simplex {
                 }
             })
             .collect();
+
         let mut z = vec![0.0; self.status.len()];
+
         for (j, side) in self.status.iter_mut().enumerate() {
             if *side != Basic {
                 let b = bounds[j];
+
                 if !b.endpoint(*side).is_finite() || *side == Free {
                     *side = b.nearest(0.0);
                 }
                 z[j] = b.endpoint(*side);
             }
         }
+
         let mut reduced: Vec<_> = problem
             .objective()
             .iter()
@@ -321,20 +339,24 @@ impl Simplex {
             .map(|(&v, &d)| v * d * problem.sense().sign())
             .collect();
         reduced.resize(z.len(), 0.0);
+
         let n = self.rows.ncols();
         let mut rhs: Vec<_> = (0..self.basic.len())
             .map(|i| -z[n + i] - self.rows.row_dot(i, &z))
             .collect();
         self.factor.solve(&mut rhs);
+
         for (i, &j) in self.basic.iter().enumerate() {
             z[j] = rhs[i];
             reduced[n + i] = if j < n { -reduced[j] } else { 0.0 };
         }
         self.factor.solve_transpose(&mut reduced[n..]);
         self.price(&mut reduced);
+
         for &j in &self.basic {
             reduced[j] = 0.0;
         }
+
         State {
             phase,
             bounds,
@@ -353,14 +375,18 @@ impl Simplex {
             edge,
             ..
         } = state;
+
         let mut leaving = None;
         let mut largest = 0.0;
+
         for (i, &j) in self.basic.iter().enumerate() {
             let violation = z[j].clamp(bounds[j].lo, bounds[j].hi) - z[j];
+
             if violation.abs() <= eps {
                 continue;
             }
             let score = violation.powi(2) / self.weights[i];
+
             if leaving.is_none_or(|(k, _): (usize, f64)| {
                 if bland {
                     j < self.basic[k]
@@ -372,9 +398,11 @@ impl Simplex {
                 largest = score;
             }
         }
+
         // Skip repricing during a dual-feasible run. Check all reduced
         // costs again after each refactorization and before optimality.
         let mut entering = None;
+
         if leaving.is_none() || !pivot.dual_feasible {
             for (j, &r) in reduced.iter().enumerate() {
                 if r.abs() > dual_eps
@@ -383,6 +411,7 @@ impl Simplex {
                         .is_none_or(|k: usize| r * r * edge[k] > reduced[k] * reduced[k] * edge[j])
                 {
                     entering = Some(j);
+
                     if bland || leaving.is_some() {
                         break;
                     }
@@ -390,12 +419,14 @@ impl Simplex {
             }
         }
         pivot.dual_feasible = leaving.is_some() && entering.is_none();
+
         if let Some((row, sign)) = leaving {
             // If both sides are infeasible, dual simplex with a temporary
             // zero objective finds a feasible point. Continue tracking the
             // real reduced costs for phase II.
             self.pivot_row(row, &mut pivot.prices);
             let step = self.dual_step(state, pivot, row, sign, bland);
+
             if let Step::Pivot { column, .. } = step {
                 self.pivot_column(column, &mut pivot.direction);
             }
@@ -409,6 +440,7 @@ impl Simplex {
                 -reduced[column].signum(),
                 if bland { 0.0 } else { eps * 0.5 },
             );
+
             if let Step::Pivot { row, .. } = step {
                 self.pivot_row(row, &mut pivot.prices);
             }
@@ -419,6 +451,7 @@ impl Simplex {
             for (j, &side) in self.status.iter().enumerate() {
                 if side == Free && reduced[j] == 0.0 {
                     self.pivot_column(j, &mut pivot.direction);
+
                     for sign in [1.0, -1.0] {
                         if let step @ Step::Pivot { row, .. } =
                             self.primal_step(state, &pivot.direction, j, sign, 0.0)
@@ -450,16 +483,19 @@ impl Simplex {
         // Independent lanes avoid a long serial reduction on wide LPs.
         let mut maxima = [1.0f64; 8];
         let (chunks, remainder) = prices.as_chunks::<8>();
+
         for part in chunks {
             for k in 0..8 {
                 maxima[k] = maxima[k].max(part[k].abs());
             }
         }
+
         let max = maxima
             .iter()
             .chain(remainder)
             .map(|v| v.abs())
             .fold(1.0, f64::max);
+
         let candidates = || {
             prices
                 .iter()
@@ -480,8 +516,10 @@ impl Simplex {
                     )
                 })
         };
+
         for (j, step) in candidates() {
             let a = prices[j];
+
             if step < ratio
                 || (!bland
                     && step == ratio
@@ -491,9 +529,11 @@ impl Simplex {
                 best = Some(j);
             }
         }
+
         let Some(mut column) = best else {
             return Step::Infeasible { row, sign };
         };
+
         let to = if sign > 0.0 { Lower } else { Upper };
         // A boxed nonbasic can cross its entire interval at a breakpoint
         // and still leave the basic variable infeasible. Its opposite end
@@ -502,6 +542,7 @@ impl Simplex {
         let leaving = self.basic[row];
         let mut gap = (state.z[leaving] - state.bounds[leaving].endpoint(to)).abs();
         let capacity = |j: usize| prices[j].abs() * (state.bounds[j].hi - state.bounds[j].lo);
+
         if pivot.dual_feasible && !bland && pivot.remaining > 1 && capacity(column) < gap {
             pivot.flips.extend(candidates());
             pivot.flips.sort_unstable_by(|&(j, r), &(k, t)| {
@@ -510,8 +551,10 @@ impl Simplex {
                     .then(j.cmp(&k))
             });
             let mut count = 0;
+
             while count + 1 < pivot.flips.len() && count as u64 + 1 < pivot.remaining {
                 let width = capacity(pivot.flips[count].0);
+
                 if width >= gap {
                     break;
                 }
@@ -521,6 +564,7 @@ impl Simplex {
             column = pivot.flips[count].0;
             pivot.flips.truncate(count);
         }
+
         Step::Pivot { row, column, to }
     }
 
@@ -529,17 +573,22 @@ impl Simplex {
     fn apply_flips(&mut self, state: &mut State, pivot: &mut Pivot) {
         let rhs = &mut pivot.cross;
         let n = self.rows.ncols();
+
         rhs.fill(0.0);
+
         for (j, _) in pivot.flips.drain(..) {
             let to = if self.status[j] == Lower {
                 Upper
             } else {
                 Lower
             };
+
             let value = state.bounds[j].endpoint(to);
             let delta = value - state.z[j];
+
             if j < n {
                 let (indices, values) = self.columns.row(j);
+
                 for (&i, &a) in indices.iter().zip(values) {
                     rhs[i as usize] -= delta * a;
                 }
@@ -550,6 +599,7 @@ impl Simplex {
             self.status[j] = to;
         }
         self.factor.solve(rhs);
+
         for (i, &j) in self.basic.iter().enumerate() {
             state.z[j] += rhs[i];
         }
@@ -569,6 +619,7 @@ impl Simplex {
         // slack, then pick the largest pivot among the close constraints.
         let candidates = self.basic.iter().enumerate().filter_map(|(i, &j)| {
             let rate = -direction[i] * sign;
+
             if rate.abs() <= PIVOT_TOLERANCE {
                 return None;
             }
@@ -581,6 +632,7 @@ impl Simplex {
             .fold(distance, |max, (_, _, _, limit, pivot)| {
                 max.min(limit + margin / pivot)
             });
+
         let mut best = if distance.is_finite() {
             Step::Flip { column, to }
         } else {
@@ -591,7 +643,9 @@ impl Simplex {
         } else {
             usize::MAX
         };
+
         let mut largest = 0.0;
+
         for (i, j, side, limit, pivot) in candidates {
             if limit <= max_step
                 && if margin == 0.0 {
@@ -614,6 +668,7 @@ impl Simplex {
 
     fn move_column(&self, state: &mut State, direction: &[f64], column: usize, delta: f64) {
         state.z[column] += delta;
+
         for (i, &j) in self.basic.iter().enumerate() {
             state.z[j] -= delta * direction[i];
         }
@@ -630,6 +685,7 @@ impl Simplex {
         let leaving = self.basic[row];
         let bound = state.bounds[leaving].endpoint(to);
         let d = pivot.direction[row];
+
         if !d.is_finite() || d.abs() < PIVOT_TOLERANCE * 0.5 {
             return false;
         }
@@ -641,6 +697,7 @@ impl Simplex {
         );
         state.z[leaving] = bound;
         let price = state.reduced[column] / d;
+
         if pivot.dual_feasible {
             for (v, &a) in state.reduced.iter_mut().zip(&pivot.prices) {
                 *v -= price * a;
@@ -658,6 +715,7 @@ impl Simplex {
                     .map(|(v, _)| v * v)
                     .sum::<f64>())
                 / (d * d);
+
             for ((v, &a), w) in state
                 .reduced
                 .iter_mut()
@@ -669,6 +727,7 @@ impl Simplex {
             }
             state.edge[leaving] = norm.max(1.0);
         }
+
         for &j in &self.basic {
             state.reduced[j] = 0.0;
         }
@@ -682,6 +741,7 @@ impl Simplex {
         let norm = inverse_row.iter().map(|a| a * a).sum::<f64>();
         pivot.cross.copy_from_slice(inverse_row);
         self.factor.solve(&mut pivot.cross);
+
         for ((w, &a), &cross) in self
             .weights
             .iter_mut()
@@ -717,6 +777,7 @@ impl Simplex {
             .map(|c| c.abs())
             .fold(0.0, f64::max)
             .min(1.0);
+
         let dual_eps = eps * cost_scale;
         let strict_dual_eps = settings.tolerance * cost_scale;
         let mut pivot = Pivot {
@@ -727,6 +788,7 @@ impl Simplex {
             remaining: 0,
             cross: vec![0.0; self.basic.len()],
         };
+
         // Check for a repeated basis at doubling intervals, independent
         // of how many bounds a single pivot crosses. Switch to least
         // index pivots only on repetition, keeping long runs productive.
@@ -734,12 +796,15 @@ impl Simplex {
         let mut bland = false;
         let mut interval = 1u64;
         let mut remaining = 0;
+
         loop {
             // Full reductions allow vectorization of both finite checks.
             let finite = |xs: &[f64]| xs.iter().fold(true, |all, v| all & v.is_finite());
+
             if !finite(&state.z) || !finite(&state.reduced) {
                 return (Status::NumericalError, None);
             }
+
             if self.status == checkpoint {
                 if bland {
                     return (Status::NumericalError, None);
@@ -755,6 +820,7 @@ impl Simplex {
             remaining -= 1;
             pivot.remaining = settings.iteration_limit.saturating_sub(*iterations);
             let mut step = self.next(state, &mut pivot, eps, dual_eps, bland);
+
             // A large unrelated cost can hide an improving half-line in
             // the normalized dual residual. Check open ends before stopping.
             if matches!(step, Step::Optimal)
@@ -763,15 +829,19 @@ impl Simplex {
             {
                 step = self.next(state, &mut pivot, eps, strict_dual_eps, bland);
             }
+
             if matches!(step, Step::Optimal) {
                 return (Status::Optimal, None);
             }
+
             if *iterations >= settings.iteration_limit {
                 return (Status::IterationLimit, None);
             }
+
             if settings.time_limit.is_some_and(|t| start.elapsed() >= t) {
                 return (Status::TimeLimit, None);
             }
+
             // The auxiliary box always contains zero and is bounded.
             // No terminal witness from it applies to the original LP.
             if state.phase == Phase::DualFeasibility
@@ -779,6 +849,7 @@ impl Simplex {
             {
                 return (Status::NumericalError, None);
             }
+
             let proof = match step {
                 Step::Optimal => unreachable!(),
                 Step::Flip { column, to } => {
@@ -787,6 +858,7 @@ impl Simplex {
                     state.z[column] = target;
                     self.status[column] = to;
                     *iterations += 1;
+
                     continue;
                 }
                 Step::Pivot { row, column, to } => {
@@ -797,7 +869,9 @@ impl Simplex {
                     if !self.pivot(state, &mut pivot, row, column, to) {
                         return (Status::NumericalError, None);
                     }
+
                     *iterations += 1;
+
                     if self.factor.needs_rebuild(n) {
                         if !self
                             .factor
@@ -805,9 +879,11 @@ impl Simplex {
                         {
                             return (Status::NumericalError, None);
                         }
+
                         *state = self.start(problem, state.phase);
                         pivot.dual_feasible = false;
                     }
+
                     continue;
                 }
                 Step::Infeasible { row, sign } => self.separate(
@@ -821,13 +897,16 @@ impl Simplex {
                 Step::Unbounded { column, sign } => {
                     let mut direction = vec![0.0; self.status.len()];
                     direction[column] = sign;
+
                     for (i, &j) in self.basic.iter().enumerate() {
                         direction[j] = -sign * pivot.direction[i];
                     }
                     direction.truncate(n);
+
                     for (a, d) in direction.iter_mut().zip(&self.scale) {
                         *a *= d;
                     }
+
                     let proof = Certificate::Unbounded {
                         feasible: state.z[..n]
                             .iter()
@@ -836,9 +915,11 @@ impl Simplex {
                             .collect(),
                         direction,
                     };
+
                     proof.verify(problem).then_some(proof)
                 }
             };
+
             return (
                 proof
                     .as_ref()
@@ -867,10 +948,13 @@ impl Simplex {
             .zip(&self.scale[n..])
             .map(|(a, d)| a * sign / d)
             .collect();
+
         let vars = problem.var_bounds();
+
         if let Some(proof) = certificate::farkas(problem, vars, y.clone()) {
             return Some(proof);
         }
+
         let expired = || settings.time_limit.is_some_and(|t| start.elapsed() >= t);
         let reduction = presolve::propagate(problem, None, expired);
         let bounds = match &reduction {
@@ -883,6 +967,7 @@ impl Simplex {
             presolve::Reduction::Tightened(b) => b,
             presolve::Reduction::Unchanged => vars,
         };
+
         if let presolve::Reduction::Tightened(_) = reduction
             && let Some(proof) = certificate::farkas(problem, bounds, y.clone())
         {
@@ -892,8 +977,10 @@ impl Simplex {
         // prices each basic column independently. Verify the perturbed ray
         // on the unmodified model, including every nonbasic column.
         let mut shift = vec![0.0; y.len()];
+
         for (i, &j) in self.basic.iter().enumerate() {
             let b = state.bounds[j];
+
             if i == row || b.lo.is_finite() == b.hi.is_finite() {
                 continue;
             }
@@ -911,6 +998,7 @@ impl Simplex {
             .or_else(|| self.project_ray(problem, bounds, y, expired));
         #[cfg(feature = "direct")]
         let proof = proof.or_else(|| super::phase1::recover(problem, settings, start));
+
         proof
     }
 
@@ -934,6 +1022,7 @@ impl Simplex {
             .collect();
         self.factor.solve(&mut residual);
         let mut price = vec![0.0; self.basic.len()];
+
         for (i, &j) in self.basic.iter().enumerate() {
             if j < n {
                 x[j] += self.scale[j] * residual[i];
@@ -942,6 +1031,7 @@ impl Simplex {
             }
         }
         self.factor.solve_transpose(&mut price);
+
         for ((v, a), &scale) in y.iter_mut().zip(price).zip(units) {
             *v -= a / scale;
         }
@@ -962,6 +1052,7 @@ impl Simplex {
         eps: f64,
     ) {
         let n = problem.num_vars();
+
         for (side, &cost) in self.status[..n].iter_mut().zip(&state.reduced) {
             *side = if cost < 0.0 { Upper } else { Lower };
         }
@@ -971,6 +1062,7 @@ impl Simplex {
         // the caller's iteration counter and absolute start time.
         opts.iteration_limit = opts.iteration_limit.min(10 * self.basic.len() as u64);
         let (status, _) = self.run(problem, &opts, start, &mut aux, iterations, eps);
+
         if status == Status::NumericalError {
             self.reset(problem);
             return;
@@ -995,14 +1087,18 @@ impl Simplex {
         let mut x = state.z;
         let activity = x.split_off(problem.num_vars());
         let mut y = state.reduced.split_off(problem.num_vars());
+
         for (v, d) in x.iter_mut().zip(&self.scale) {
             *v *= d;
         }
+
         for (v, d) in y.iter_mut().zip(&self.scale[problem.num_vars()..]) {
             *v /= d;
         }
+
         let mut products = kkt::Products::default();
         let mut kkt = kkt::evaluate(problem, &x, &y, &mut products);
+
         if status == Status::Optimal
             && kkt.worst() > 1e-13
             && settings.time_limit.is_none_or(|t| start.elapsed() < t)
@@ -1010,10 +1106,12 @@ impl Simplex {
             let (mut trial_x, mut trial_y) = (x.clone(), y.clone());
             self.correct(problem, &activity, &products, &mut trial_x, &mut trial_y);
             let refined = kkt::evaluate(problem, &trial_x, &trial_y, &mut products);
+
             if refined.worst() < kkt.worst() {
                 (x, y, kkt) = (trial_x, trial_y, refined);
             }
         }
+
         if status == Status::Optimal
             && kkt.primal > settings.tolerance
             && kkt.dual <= settings.tolerance
@@ -1023,6 +1121,7 @@ impl Simplex {
             let mut trial = x.clone();
             self.project_basic(problem, &mut trial, |point| {
                 let refined = kkt::evaluate(problem, point, &y, &mut products);
+
                 if refined.worst() < kkt.worst() {
                     kkt = refined;
                     x.copy_from_slice(point);
@@ -1030,6 +1129,7 @@ impl Simplex {
                 kkt.worst() <= settings.tolerance || expired()
             });
         }
+
         (x, y, kkt)
     }
 
@@ -1040,6 +1140,7 @@ impl Simplex {
         // current basis already passes all original-unit checks.
         let mut eps = settings.tolerance.clamp(1e-8, 1e-7);
         let mut state = self.start(problem, Phase::Optimize);
+
         if std::mem::take(&mut self.cold)
             && settings.iteration_limit > 0
             && settings.time_limit.is_none_or(|t| start.elapsed() < t)
@@ -1056,6 +1157,7 @@ impl Simplex {
             let (status, certificate) =
                 self.run(problem, settings, start, &mut state, &mut iterations, eps);
             let (x, y, kkt) = self.candidate(problem, settings, start, state, status);
+
             if status != Status::Optimal
                 || eps <= settings.tolerance
                 || kkt.worst() <= settings.tolerance
@@ -1067,7 +1169,9 @@ impl Simplex {
             eps = settings.tolerance;
             state = self.start(problem, Phase::Optimize);
         };
+
         let sign = problem.sense().sign();
+
         if certificate.is_none()
             && (!kkt.worst().is_finite()
                 || (status == Status::Optimal && kkt.worst() > settings.tolerance))
@@ -1078,9 +1182,11 @@ impl Simplex {
             self.reset(problem);
             self.cold = true;
         }
+
         for v in &mut y {
             *v *= sign;
         }
+
         Solution {
             status,
             certificate,

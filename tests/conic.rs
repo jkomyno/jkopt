@@ -22,6 +22,7 @@ fn bounded_quadratic_agrees_across_precisions_and_objective_senses() {
             } else {
                 Problem::maximize
             };
+
             let problem = constructor(
                 vec![-5.0 * sign, -5.0 * sign],
                 Csr::from_triplets(1, 2, [(0, 0, 1.0), (0, 1, 1.0)]).unwrap(),
@@ -70,7 +71,9 @@ fn affine_cone_checks_primal_and_dual_in_original_units() {
     .unwrap()
     .with_quadratic(Csr::from_triplets(1, 1, [(0, 0, 0.5)]).unwrap())
     .unwrap();
+
     let optimum = (1.0_f64 - 0.75_f64.powi(2)).sqrt() - 0.25;
+
     for precision in [Precision::F32, Precision::F64] {
         let mut solver = Solver::new(&problem, settings(precision)).unwrap();
         let answer = solver.solve();
@@ -95,6 +98,7 @@ fn overlapping_and_out_of_range_cones_are_rejected() {
         Bounds::free(1),
     )
     .unwrap();
+
     let block = SecondOrderCone::new(0, vec![0.0; 3]).unwrap();
     let overlapping = SecondOrderCone::new(2, vec![0.0; 2]).unwrap();
     let out_of_range = SecondOrderCone::new(3, vec![0.0; 2]).unwrap();
@@ -120,10 +124,12 @@ fn large_cone_values_cannot_hide_an_infeasible_point() {
         .with_cones(vec![SecondOrderCone::new(0, offset).unwrap()])
         .unwrap()
     };
+
     let options = Settings {
         iteration_limit: 0,
         ..Settings::default()
     };
+
     let big_offset = problem(vec![(1, 0, 100.0)], vec![0.0, 1.5e154]);
     let answer = Solver::new(&big_offset, options.clone()).unwrap().solve();
     assert_eq!(answer.status, Status::IterationLimit);
@@ -146,6 +152,7 @@ fn quadratic_dual_residual_uses_original_stationarity_scale() {
     .unwrap()
     .with_quadratic(Csr::from_triplets(1, 1, [(0, 0, 1.0)]).unwrap())
     .unwrap();
+
     let options = Settings {
         iteration_limit: 0,
         ..Settings::default()

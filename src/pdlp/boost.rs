@@ -61,6 +61,7 @@ impl Boost {
         let vars = problem.var_bounds();
         let rows = problem.row_bounds();
         let mut face = Vec::with_capacity(problem.num_vars() + problem.num_rows());
+
         for (col, &x) in candidate.x.iter().enumerate() {
             face.push(if x == vars.lower()[col] {
                 Side::Lower
@@ -80,6 +81,7 @@ impl Boost {
                 Side::Free
             });
         }
+
         // Degenerate optima can keep a few bounds switching indefinitely.
         let changed = face
             .iter()
@@ -88,10 +90,13 @@ impl Boost {
             .count();
         let stable = !self.previous.is_empty() && changed <= face.len() / 100;
         self.previous = face;
+
         if !stable {
             return None;
         }
+
         self.attempts += 1;
+
         refine(
             problem,
             candidate,
@@ -123,6 +128,7 @@ fn refine(
             .iter()
             .filter(|&&side| side != Side::Free)
             .count();
+
     if size > MAX_ORDER
         || settings
             .time_limit
@@ -130,9 +136,12 @@ fn refine(
     {
         return None;
     }
+
     let mut point = candidate.clone();
+
     let mut free = vec![None; columns.len()];
     let mut n = 0;
+
     for (j, side) in columns.iter().enumerate() {
         match side {
             Side::Free => {
@@ -143,9 +152,11 @@ fn refine(
             Side::Upper => point.x[j] = vars.upper()[j],
         }
     }
+
     let delta = REGULARIZATION;
     let mut entries: Vec<_> = (0..n).map(|j| Triplet::new(j, j, delta)).collect();
     let mut active = Vec::new();
+
     for (i, side) in constraints.iter().enumerate() {
         let b = match side {
             Side::Free => {
@@ -155,10 +166,13 @@ fn refine(
             Side::Lower => rows.lower()[i],
             Side::Upper => rows.upper()[i],
         };
+
         let k = n + active.len();
         active.push((i, b));
         entries.push(Triplet::new(k, k, -delta));
+
         let (indices, values) = problem.constraints().row(i);
+
         for (&j, &a) in indices.iter().zip(values) {
             if let Some(c) = free[j as usize] {
                 entries.push(Triplet::new(c, k, a));
@@ -168,14 +182,19 @@ fn refine(
     if active.is_empty() || n == 0 {
         return None;
     }
+
     let mut factor = Factorization::factor(size, &entries).ok()?;
     let mut products = Products::default();
     let mut best = None;
+
     let mut primal = vec![0.0; size];
+
     let mut dual = vec![0.0; size];
     let mut improved_at = 0;
+
     for step in 0..=MAX_CORRECTIONS {
         let err = kkt::evaluate(problem, &point.x, &point.y, &mut products).worst();
+
         if !err.is_finite() {
             break;
         }
@@ -184,6 +203,7 @@ fn refine(
             improved_at = step;
             best = Some((err, point.clone()));
         }
+
         if step == MAX_CORRECTIONS
             || step - improved_at >= 8
             || error == 0.0
@@ -193,27 +213,33 @@ fn refine(
         {
             break;
         }
+
         primal[..n].fill(0.0);
         dual[n..].fill(0.0);
+
         for (j, c) in free.iter().enumerate() {
             if let Some(c) = c {
                 dual[*c] = problem.sense().sign() * problem.objective()[j] - products.aty[j];
             }
         }
+
         for (k, &(i, b)) in active.iter().enumerate() {
             primal[n + k] = b - products.activity[i];
         }
         factor.solve_in_place(&mut primal);
         factor.solve_in_place(&mut dual);
+
         for (j, c) in free.iter().enumerate() {
             if let Some(c) = c {
                 point.x[j] = (point.x[j] + primal[*c]).clamp(vars.lower()[j], vars.upper()[j]);
             }
         }
+
         for (k, &(i, _)) in active.iter().enumerate() {
             point.y[i] += dual[n + k];
         }
     }
+
     best
 }
 
@@ -230,6 +256,7 @@ pub(super) fn interior(
         problem.objective(),
         &[],
     );
+
     let mut products = Products::default();
     kkt::evaluate(problem, &center.x, &center.y, &mut products);
     relax_face(
@@ -270,9 +297,11 @@ fn relax_face(
     // The row RHS can be zero even when variable bounds span many orders
     // of magnitude. Normalize the whole inequality system before seeding slacks.
     let scale = system.bounds.iter().map(|b| b.abs()).fold(1.0, f64::max);
+
     for value in system.bounds.iter_mut().chain(&mut x) {
         *value /= scale;
     }
+
     let rows = problem.row_bounds();
     // Equality multipliers are free. Give the remaining bound slacks
     // and prices a wider initial margin on cold equality models.
@@ -281,6 +310,7 @@ fn relax_face(
     } else {
         0.01
     };
+
     let mut iterate = system.warm_start(x, &prices, floor);
     // Allow 24 MiB of factor values for a dedicated interior solve.
     // Optional PDHG polishing retains its smaller budget.
@@ -289,6 +319,7 @@ fn relax_face(
     } else {
         NewtonSystem::new(&system, 1e-7, 1e-9)?
     };
+
     let mut scratch = Products::default();
     // A loose early iterate can mask a small inconsistency before the
     // displacement settles. Require a tighter check or let PDHG continue.
@@ -299,34 +330,42 @@ fn relax_face(
     // solution, where slack and multiplier magnitudes separate more clearly.
     let mut thresholds = [target, target.min(1e-9)].into_iter().peekable();
     let mut stop = MAX_RELAX_STEPS;
+
     for step in 0..MAX_RELAX_STEPS {
         if step >= stop {
             break;
         }
+
         if settings
             .time_limit
             .is_some_and(|limit| start.elapsed() >= limit)
         {
             break;
         }
+
         if let Some(count) = steps.as_deref_mut() {
             if *count >= settings.iteration_limit {
                 break;
             }
+
             *count += 1;
         }
+
         if newton.step(&mut iterate, &objective).is_none() {
             break;
         }
+
         let mut point = Point {
             x: iterate.x.iter().map(|v| v * scale).collect(),
             y: system.multipliers(&iterate.y, problem.num_rows()),
         };
         scaling.to_original(&mut point.x, &mut point.y);
+
         for (col, x) in point.x.iter_mut().enumerate() {
             *x = x.clamp(vars.lower()[col], vars.upper()[col]);
         }
         let error = kkt::evaluate(problem, &point.x, &point.y, &mut scratch).worst();
+
         if !error.is_finite() {
             break;
         }
@@ -344,12 +383,14 @@ fn relax_face(
         };
         stop = stop.min(step + extra);
         let mut trial = (error, point);
+
         if thresholds
             .next_if(|&threshold| error <= threshold)
             .is_some()
         {
             let (m, n) = (problem.num_rows(), problem.num_vars());
             let mut face = vec![Side::Free; n + m];
+
             // Inequalities list rows before variables, the face uses the
             // primal-dual order of the reduced system.
             for (j, lower) in system.active(&iterate) {
@@ -367,14 +408,17 @@ fn relax_face(
                 trial = refined;
             }
         }
+
         if trial.0 <= best_error {
             best_error = trial.0;
             best = Some(trial.1);
+
             if best_error <= 2.0 * f64::EPSILON {
                 break;
             }
         }
     }
+
     best
 }
 
@@ -399,10 +443,12 @@ mod tests {
             Bounds::new(vec![0., 0.], vec![f64::INFINITY, 2.]).unwrap(),
         )
         .unwrap();
+
         let point = Point {
             x: vec![1.1, 1.9],
             y: vec![0.2, 0.3, 0.01],
         };
+
         let face = [
             Side::Free,
             Side::Upper,
@@ -441,10 +487,12 @@ mod tests {
             problem.objective(),
             &[],
         );
+
         let candidate = Point {
             x: vec![3.0, 1.0],
             y: vec![-0.5],
         };
+
         let mut products = Products::default();
         kkt::evaluate(&problem, &candidate.x, &candidate.y, &mut products);
         let polished = relax_face(

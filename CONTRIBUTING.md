@@ -40,6 +40,14 @@ The task checks formatting, runs Clippy on all targets and features, runs tests
 including doc tests, and builds documentation. Clippy and rustdoc warnings fail
 the check. To fix formatting, run `mise exec -- cargo fmt --all`.
 
+Clippy cannot load external lints, so `mise run lint` runs it together with
+[rust-statement-spacing](https://github.com/zigai/rust-statement-spacing), which
+checks blank lines between statements. `mise run check` includes both. Run
+`mise run fix-spacing` to insert missing blank lines; `dylint.toml` holds the rules.
+The first run installs Dylint and a pinned nightly compiler. When updating, change
+the revision in both `mise.toml` and `Cargo.toml`, and match the nightly to the
+lint's `rust-toolchain.toml`.
+
 ### Fuzz testing
 
 `mise run check-python` includes 48 reproducible sparse batches in CI. It

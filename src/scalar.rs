@@ -10,7 +10,9 @@ use core::ops::{Add, AddAssign, Div, Mul, MulAssign, Neg, Sub, SubAssign};
 
 mod sealed {
     pub trait Sealed {}
+
     impl Sealed for f32 {}
+
     impl Sealed for f64 {}
 }
 

@@ -16,12 +16,14 @@ impl Normal {
         let a = &system.matrix;
         let n = a.ncols();
         let m = a.nrows().checked_sub(n)?;
+
         if system.phase_one || m == 0 || n < 2 * m || system.fixed.iter().any(|&f| f) {
             return None;
         }
         // Verify [A; I] in the actual scaled inequality representation.
         for j in 0..n {
             let (cols, values) = a.row(m + j);
+
             if cols != [j as u32] || values != [1.] {
                 return None;
             }
@@ -36,6 +38,7 @@ impl Normal {
         )
         .ok()?
         .transpose();
+
         Some(Self {
             transpose,
             weights: vec![0.; n],
@@ -49,18 +52,23 @@ impl Normal {
         let n = a.ncols();
         let m = self.inverse.len();
         let diag = |j| upper.val()[upper.col_range(j).end - 1];
+
         for (i, d) in self.diagonal.iter_mut().enumerate() {
             *d = -diag(n + i);
         }
+
         for (j, w) in self.weights.iter_mut().enumerate() {
             *w = 1. / (diag(j) + 1. / self.diagonal[m + j]);
         }
+
         for (i, inv) in self.inverse.iter_mut().enumerate() {
             let (cols, values) = a.row(i);
             let mut d = self.diagonal[i];
+
             for (&j, &v) in cols.iter().zip(values) {
                 d += v * v * self.weights[j as usize];
             }
+
             *inv = 1. / d;
         }
     }
@@ -73,6 +81,7 @@ impl Normal {
         let (dx, rest) = rhs.split_at_mut(a.ncols());
         let (dy, db) = rest.split_at_mut(m);
         let (r, b) = self.diagonal.split_at(m);
+
         for j in 0..dx.len() {
             dx[j] -= db[j] / b[j];
             self.work.scratch[j] = self.weights[j] * dx[j];
@@ -87,6 +96,7 @@ impl Normal {
             inverse: &self.inverse,
             diagonal: r,
         };
+
         if !self.work.solve(&op, dy, tol, 64)?.1 {
             return None;
         }
@@ -94,6 +104,7 @@ impl Normal {
             dx[j] = self.weights[j] * (dx[j] + self.transpose.row_dot(j, dy));
             db[j] = -(db[j] + dx[j]) / b[j];
         }
+
         rhs.iter().all(|v| v.is_finite()).then_some(())
     }
 }
@@ -131,29 +142,37 @@ mod tests {
         let mut step = NewtonSystem::for_trial(&system).unwrap();
         let mut normal = step.normal.take().unwrap();
         let upper = &mut step.upper;
+
         for j in 0..10 {
             let d = upper.col_range(j).end - 1;
             upper.val_mut()[d] = if j < 4 { 0.1 } else { -(j as f64) };
         }
+
         normal.prepare(&system.matrix, upper);
+
         for mut rhs in [[1., 3., -2., -5., 3., 2., 1., 0., -4., 5.], [0.; 10]] {
             let expected = rhs;
             normal.solve(&system.matrix, &mut rhs, 1e-12).unwrap();
+
             let mut actual = [0.; 10];
+
             for j in 0..10 {
                 for k in upper.col_range(j) {
                     let i = upper.row_idx()[k];
                     let a = upper.val()[k];
                     actual[i] += a * rhs[j];
+
                     if i != j {
                         actual[j] += a * rhs[i];
                     }
                 }
             }
+
             for (a, b) in actual.into_iter().zip(expected) {
                 assert!((a - b).abs() < 1e-11, "{a} vs {b}");
             }
         }
+
         let mut invalid = [f64::NAN; 10];
         assert!(normal.solve(&system.matrix, &mut invalid, 1e-12).is_none());
     }

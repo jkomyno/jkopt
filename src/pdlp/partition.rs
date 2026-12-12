@@ -15,6 +15,7 @@ pub(super) async fn engine(
     let (Device::CpuGrid { rows, cols } | Device::CudaGrid { rows, cols }) = device else {
         return Err(SettingsError::InvalidGrid);
     };
+
     // CubeCL identifies a device within its runtime by a u16 ordinal.
     if rows == 0
         || cols == 0
@@ -26,6 +27,7 @@ pub(super) async fn engine(
     {
         return Err(SettingsError::InvalidGrid);
     }
+
     // Each tile stores row pointers for both A and Aᵀ. Even an empty
     // matrix could otherwise require hundreds of GiB for a thin grid.
     if matches!(device, Device::CpuGrid { .. }) {
@@ -33,14 +35,17 @@ pub(super) async fn engine(
             .nrows()
             .saturating_mul(cols - 1)
             .saturating_add(matrix.ncols().saturating_mul(rows - 1));
+
         if extra > 16 * 1024 * 1024 {
             return Err(SettingsError::InvalidGrid);
         }
     }
+
     let layout = Layout {
         rows: blocks(matrix.nrows(), rows),
         cols: blocks(matrix.ncols(), cols),
     };
+
     match (device, precision) {
         (Device::CpuGrid { .. }, Precision::F32) => layout.simulate::<f32>(matrix),
         (Device::CpuGrid { .. }, Precision::F64) => layout.simulate::<f64>(matrix),
@@ -71,7 +76,9 @@ impl Layout {
         let mut ptr = Vec::with_capacity(rows.len() + 1);
         let mut indices = Vec::new();
         let mut values = Vec::new();
+
         ptr.push(0);
+
         for row in rows.clone() {
             let (idx, val) = matrix.row(row);
             let first = idx.partition_point(|&col| (col as usize) < cols.start);
@@ -80,6 +87,7 @@ impl Layout {
             values.extend_from_slice(&val[first..end]);
             ptr.push(values.len() as u32);
         }
+
         Csr::from_raw_parts(rows.len(), cols.len(), ptr, indices, values)
             .map_err(|_| SettingsError::InvalidGrid)
     }
@@ -87,6 +95,7 @@ impl Layout {
     fn simulate<T: Real>(&self, matrix: &Csr<f64>) -> Result<Box<dyn Engine>, SettingsError> {
         let mut forward = Bands::<T>::new(&self.rows);
         let mut transpose = Bands::<T>::new(&self.cols);
+
         for (i, row) in forward.0.iter_mut().enumerate() {
             for (j, col) in transpose.0.iter_mut().enumerate() {
                 let tile = self.tile(matrix, i, j)?.cast();
@@ -125,6 +134,7 @@ impl<T: Real> RowProduct<T> for Bands<T> {
     fn row_dot(&self, row: usize, mut vector: &[T]) -> T {
         let band = &self.0[self.0.partition_point(|band| band.rows.end <= row)];
         let mut sum = T::ZERO;
+
         for tile in &band.tiles {
             let (local, rest) = vector.split_at(tile.ncols());
             sum += tile.row_dot(row - band.rows.start, local);
@@ -150,11 +160,13 @@ mod tests {
             primal: 0.11,
             dual: 0.07,
         };
+
         for precision in [Precision::F32, Precision::F64] {
             let mut cpu: Box<dyn Engine> = match precision {
                 Precision::F32 => Box::new(CpuEngine::<f32>::new(&matrix, 1).unwrap()),
                 Precision::F64 => Box::new(CpuEngine::<f64>::new(&matrix, 1).unwrap()),
             };
+
             let device = Device::CpuGrid { rows: 3, cols: 4 };
             let mut grid = block_on(engine(&matrix, device, precision)).unwrap();
             let tolerance = if precision == Precision::F32 {
@@ -162,19 +174,23 @@ mod tests {
             } else {
                 1e-12
             };
+
             for _ in 0..2 {
                 let vectors = Vectors::random(&mut random, 17, 23);
                 cpu.recenter(&vectors.centered());
                 grid.recenter(&vectors.centered());
+
                 for batch in [1, 7, 19] {
                     let measure = |e: &mut dyn Engine| {
                         let movement = block_on(e.advance(steps, batch)).unwrap();
                         let mut data = vec![0.; 23 + 17];
                         let (x, y) = data.split_at_mut(23);
                         e.read_candidate(x, y);
+
                         data.extend([movement.primal_sq, movement.dual_sq, movement.cross]);
                         data
                     };
+
                     for (a, b) in measure(&mut *cpu).into_iter().zip(measure(&mut *grid)) {
                         assert!((a - b).abs() <= tolerance * (1. + a.abs()), "{a} vs {b}");
                     }

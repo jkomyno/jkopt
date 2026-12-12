@@ -54,11 +54,13 @@ impl Reduction {
         let mut lo = bounds.lower().to_vec();
         let mut hi = bounds.upper().to_vec();
         let mut upper = vars.upper().to_vec();
+
         let mut remove = vec![false; m];
 
         // A nonnegative total t = sum a_j x_j with no other occurrences
         // can be charged directly to its constituents when all a_j >= 0.
         let mut totals = Vec::new();
+
         for i in 0..m {
             if lo[i] != 0. || hi[i] != 0. {
                 continue;
@@ -68,6 +70,7 @@ impl Reduction {
                 continue;
             };
             let j = idx[t] as usize;
+
             if columns.row(j).0.len() != 1
                 || !upper[j].is_infinite()
                 || values.iter().filter(|&&v| v < 0.).count() != 1
@@ -79,6 +82,7 @@ impl Reduction {
                     costs[k as usize] += v * costs[j];
                 }
             }
+
             upper[j] = 0.;
             remove[i] = true;
             totals.push((i, j));
@@ -87,7 +91,9 @@ impl Reduction {
         // Choose the cheapest live column as the residual amount. Other
         // choices now cost the premium above this group's minimum.
         let mut groups = Vec::new();
+
         let mut owner = vec![None; n];
+
         for i in 0..m {
             if i % 256 == 0 && expired() {
                 return None;
@@ -99,9 +105,11 @@ impl Reduction {
             let Some(&scale) = values.first() else {
                 continue;
             };
+
             if scale <= 0. || values.iter().any(|&v| v != scale) {
                 continue;
             }
+
             let live = || {
                 idx.iter()
                     .map(|&j| j as usize)
@@ -110,12 +118,15 @@ impl Reduction {
             let Some(pivot) = live().min_by(|&j, &k| costs[j].total_cmp(&costs[k])) else {
                 continue;
             };
+
             let total = hi[i] / scale;
+
             if !total.is_finite() {
                 return None;
             }
             // With only one remaining variable the row becomes a bound.
             remove[i] = live().count() <= 2 || total == 0.;
+
             for j in live() {
                 if owner[j].replace(groups.len()).is_some() {
                     return None;
@@ -141,45 +152,58 @@ impl Reduction {
         for group in &groups {
             offset += costs[group.pivot] * group.total;
             let (idx, values) = columns.row(group.pivot);
+
             for (&i, &v) in idx.iter().zip(values) {
                 let i = i as usize;
+
                 if i != group.row {
                     lo[i] -= v * group.total;
                     hi[i] -= v * group.total;
                 }
             }
         }
+
         let rows: Vec<_> = (0..m).filter(|&i| !remove[i]).collect();
         let cols: Vec<_> = (0..n).filter(|&j| upper[j] > 0.).collect();
+
         let mut index = vec![0; m];
+
         for (r, &i) in rows.iter().enumerate() {
             index[i] = r;
         }
+
         let mut entries = Vec::with_capacity(a.nnz());
+
         for (k, &j) in cols.iter().enumerate() {
             if k % 256 == 0 && expired() {
                 return None;
             }
+
             let mut add = |col, sign, skip| {
                 let (idx, values) = columns.row(col);
+
                 for (&i, &v) in idx.iter().zip(values) {
                     let i = i as usize;
+
                     if !remove[i] && i != skip {
                         entries.push((index[i], k, v * sign));
                     }
                 }
             };
             add(j, 1., m);
+
             if let Some(g) = owner[j] {
                 let group = &groups[g];
                 costs[j] -= costs[group.pivot];
                 // Keep the sum inequality expressing x_p >= 0.
                 add(group.pivot, -1., group.row);
             }
+
             if entries.len() > a.nnz().saturating_mul(2) {
                 return None;
             }
         }
+
         let reduced = Problem::minimize(
             cols.iter().map(|&j| costs[j]).collect(),
             Csr::from_triplets(rows.len(), cols.len(), entries).ok()?,
@@ -197,6 +221,7 @@ impl Reduction {
         .ok()?
         .with_offset(offset)
         .ok()?;
+
         Some(Self {
             reduced,
             columns,
@@ -209,18 +234,23 @@ impl Reduction {
 
     fn recover(&self, p: &Problem, primal: Vec<f64>, dual: Vec<f64>) -> Point {
         let mut x = vec![0.; p.num_vars()];
+
         let mut y = vec![0.; p.num_rows()];
+
         for (&j, v) in self.cols.iter().zip(primal) {
             x[j] = v;
         }
         for (&i, v) in self.rows.iter().zip(dual) {
             y[i] = v;
         }
+
         let cost = |j: usize| p.sense().sign() * p.objective()[j];
         let a = p.constraints();
+
         for &(i, j) in &self.totals {
             y[i] = -cost(j);
         }
+
         for group in &self.groups {
             let i = group.row;
             let idx = a.row(i).0;
@@ -234,11 +264,13 @@ impl Reduction {
                     .map(|&j| j as usize)
                     .filter(|&j| p.var_bounds().upper()[j] > 0.)
             };
+
             y[i] = 0.;
             y[i] = live()
                 .map(|j| cost(j) - self.columns.row_dot(j, &y))
                 .fold(f64::INFINITY, f64::min)
                 / group.scale;
+
             // Rounding in Aᵀy can put a tight price just above its cost.
             for j in live() {
                 if self.columns.row_dot(j, &y) > cost(j) {
@@ -260,16 +292,20 @@ impl Group {
         // onto the sum hyperplane on the positive support, then clip.
         let mut sum = 0.;
         let mut support = 0_u32;
+
         for &j in idx {
             let v = &mut x[j as usize];
             *v = v.max(0.);
+
             if *v > 0. {
                 support += 1;
                 sum += *v;
             }
         }
+
         if sum > self.total {
             let change = (sum - self.total) / f64::from(support);
+
             for &j in idx {
                 let v = &mut x[j as usize];
                 *v = (*v - change).max(0.);
@@ -286,14 +322,17 @@ pub(super) fn solve(
 ) -> Option<Point> {
     let expired = || opts.time_limit.is_some_and(|t| start.elapsed() >= t);
     let reduction = Reduction::new(p, expired)?;
+
     if expired() {
         return None;
     }
+
     let mut s = simplex::Simplex::new(&reduction.reduced).ok()?;
     let mut settings = opts.clone();
     settings.time_limit = opts.time_limit.map(|t| t.saturating_sub(start.elapsed()));
     let result = s.solve(&reduction.reduced, &settings);
     *iterations = result.iterations;
+
     (result.status == Status::Optimal).then(|| reduction.recover(p, result.x, result.y))
 }
 
@@ -368,6 +407,7 @@ mod tests {
             scale: 1.,
             total: 2.,
         };
+
         let excess = 8. * f64::EPSILON;
         let mut x = [0., 1. + excess, 1. + excess, 0.];
         group.restore_sum(&[0, 1, 2, 3], &mut x);

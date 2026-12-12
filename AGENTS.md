@@ -32,10 +32,14 @@ Use `mise run check` after code or build changes, matching CI. It runs:
 ```sh
 cargo fmt --all --check
 cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo statement-spacing check --all-features  # through `mise run lint`
 cargo test --locked
 cargo test --locked --features threads
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 ```
+
+`mise run lint` runs Clippy and the blank-line check configured in `dylint.toml`.
+Use it instead of calling Clippy alone. Fix spacing with `mise run fix-spacing`.
 
 Contributor setup, prerequisites, tool updates, and pull request guidance live in
 `CONTRIBUTING.md`.

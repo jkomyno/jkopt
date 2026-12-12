@@ -8,6 +8,7 @@ use jkopt::{Bounds, Csr, Problem, Settings, Solver, Status};
 fn nearly_parallel_rows_recover_both_primal_and_dual_values() {
     let a =
         Csr::from_triplets(2, 2, [(0, 0, 1.0), (0, 1, 1.0), (1, 0, 1.0), (1, 1, 1.05)]).unwrap();
+
     let problem = Problem::maximize(
         vec![1.0, 0.90],
         a,
@@ -15,6 +16,7 @@ fn nearly_parallel_rows_recover_both_primal_and_dual_values() {
         Bounds::free(2),
     )
     .unwrap();
+
     let settings = Settings {
         iteration_limit: 1024,
         tolerance: 1e-5,
@@ -37,6 +39,7 @@ fn zero_rhs_rows_with_a_large_fixed_variable_keep_their_original_units() {
         [(0, 0, 1.), (0, 1, 1.), (0, 2, -1.), (1, 0, 1.), (1, 1, -2.)],
     )
     .unwrap();
+
     let problem = Problem::maximize(
         vec![1., 0., 0.],
         a,
@@ -44,6 +47,7 @@ fn zero_rhs_rows_with_a_large_fixed_variable_keep_their_original_units() {
         Bounds::new(vec![0., 0., 3e6], vec![f64::INFINITY, f64::INFINITY, 3e6]).unwrap(),
     )
     .unwrap();
+
     let mut solver = Solver::new(
         &problem,
         Settings {

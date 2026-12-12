@@ -130,6 +130,7 @@ impl<T: GpuReal> DeviceCsr<T> {
         if batch == 1 {
             return self.times(client, vector);
         }
+
         Product {
             ptr: &self.ptr,
             idx: &self.idx,
@@ -156,6 +157,7 @@ pub(in crate::pdlp) fn prepare(
     precision: Precision,
 ) -> Result<Box<dyn Iteration>, LayerError> {
     let client = block_on(super::client(device)).map_err(LayerError::Settings)?;
+
     if !client.properties().supports_type(match precision {
         Precision::F32 => f32::cube_type(),
         Precision::F64 => f64::cube_type(),
@@ -198,6 +200,7 @@ impl<T: GpuReal> Cg<T> {
             let t = Real::to_f64(T::from_f64(v));
             t.is_finite() && (v == 0. || t != 0.)
         };
+
         if !op
             .a
             .values()
@@ -209,6 +212,7 @@ impl<T: GpuReal> Cg<T> {
         {
             return Err(LayerError::InvalidData);
         }
+
         let upload = |v: &[f64]| {
             Buffer::<T>::upload(
                 &client,
@@ -241,15 +245,18 @@ impl<T: GpuReal> Iteration for Cg<T> {
         let n = self.weights.len;
         let batch = residual.len() / m;
         let size = residual.len();
+
         if batch
             .checked_mul(n.max(m))
             .is_none_or(|v| v > u32::MAX as usize)
         {
             return Err(LayerError::Shape);
         }
+
         if self.work.as_ref().is_some_and(|w| w.direction.len != size) {
             self.work = None;
         }
+
         let w = self.work.get_or_insert_with(|| Work {
             temp: Buffer::reserve(client, n * batch),
             product: Buffer::reserve(client, size),
@@ -261,7 +268,9 @@ impl<T: GpuReal> Iteration for Cg<T> {
         });
 
         let mut scales = Vec::with_capacity(batch);
+
         let mut packed = vec![T::default(); size];
+
         for (k, rhs) in residual.chunks_exact(m).enumerate() {
             let norm = rhs
                 .iter()
@@ -269,6 +278,7 @@ impl<T: GpuReal> Iteration for Cg<T> {
                 .map(|(r, s)| (r * s).powi(2))
                 .sum::<f64>()
                 .sqrt();
+
             // Fall back to scaled sums for extreme exponents.
             let norm = if norm == 0. || !norm.is_finite() {
                 rhs.iter()
@@ -277,16 +287,19 @@ impl<T: GpuReal> Iteration for Cg<T> {
             } else {
                 norm
             };
+
             if !norm.is_finite() {
                 return Err(LayerError::Numerical);
             }
             scales.push(norm);
+
             if norm != 0. {
                 for (i, &v) in rhs.iter().enumerate() {
                     packed[i * batch + k] = T::from_f64(v / norm);
                 }
             }
         }
+
         let r = Buffer::upload(client, &packed);
         let solution = Buffer::<T>::zeros(client, size);
         let (count, dim) = grid(client, size);
@@ -296,7 +309,9 @@ impl<T: GpuReal> Iteration for Cg<T> {
         } else {
             tol
         };
+
         let threshold = T::from_f64(tol * tol);
+
         precondition::launch::<T>(
             client,
             count.clone(),
@@ -307,6 +322,7 @@ impl<T: GpuReal> Iteration for Cg<T> {
             w.terms.arg(),
         );
         w.rho.launch(client, &w.terms, false);
+
         for _ in 0..steps {
             let t = self.at.batched(client, &w.direction, batch);
             weighted::launch::<T>(
@@ -378,7 +394,9 @@ impl<T: GpuReal> Iteration for Cg<T> {
             );
             std::mem::swap(&mut w.rho, &mut w.next);
         }
+
         let [out] = block_on(read(client, [&solution])).map_err(|_| LayerError::Device)?;
+
         for (k, dy) in delta.chunks_exact_mut(m).enumerate() {
             for (i, v) in dy.iter_mut().enumerate() {
                 *v = out[i * batch + k] * scales[k];
@@ -390,9 +408,11 @@ impl<T: GpuReal> Iteration for Cg<T> {
 
 #[cfg(test)]
 use crate::pdlp::engine::testing::Random;
+
 #[cfg(test)]
 fn check<T: GpuReal>(client: &Client, tolerance: f64) {
     let mut rng = Random(0x5187);
+
     for (m, n, degree) in [(512, 1536, 12), (5, 2048, 512), (2048, 5, 3)] {
         let matrix = rng.matrix(m, n, degree);
         let at = matrix.transpose();
@@ -443,6 +463,7 @@ fn check<T: GpuReal>(client: &Client, tolerance: f64) {
         );
         let [found] = block_on(read(client, [&output])).expect("read Newton product");
         let intermediate: Vec<_> = (0..n).map(|j| w[j] * at.row_dot(j, &p)).collect();
+
         for i in 0..m {
             let expected = matrix.row_dot(i, &intermediate) + r[i] * p[i];
             assert!(

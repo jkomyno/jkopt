@@ -104,7 +104,9 @@ impl<T: Real> Csr<T> {
         if u32::try_from(nrows).is_err() || u32::try_from(ncols).is_err() {
             return Err(SparseError::TooLarge);
         }
+
         let mut sorted: Vec<(u32, u32, T)> = Vec::new();
+
         for (row, col, value) in entries {
             if row >= nrows || col >= ncols {
                 return Err(SparseError::EntryOutOfRange { row, col });
@@ -114,27 +116,32 @@ impl<T: Real> Csr<T> {
             }
             sorted.push((index(row), index(col), value));
         }
+
         sorted.sort_unstable_by_key(|&(row, col, _)| (row, col));
 
         let mut row_ptr = vec![0_u32; nrows + 1];
         let mut col_idx = Vec::with_capacity(sorted.len());
         let mut values = Vec::with_capacity(sorted.len());
         let mut entries = sorted.into_iter().peekable();
+
         while let Some((row, col, mut value)) = entries.next() {
             while let Some(&(_, _, duplicate)) = entries.peek().filter(|e| e.0 == row && e.1 == col)
             {
                 value += duplicate;
                 entries.next();
             }
+
             if value != T::ZERO {
                 col_idx.push(col);
                 values.push(value);
                 row_ptr[row as usize + 1] += 1;
             }
         }
+
         if u32::try_from(values.len()).is_err() {
             return Err(SparseError::TooLarge);
         }
+
         for row in 0..nrows {
             row_ptr[row + 1] += row_ptr[row];
         }
@@ -174,14 +181,17 @@ impl<T: Real> Csr<T> {
         }
         for row in 0..nrows {
             let (start, end) = (row_ptr[row] as usize, row_ptr[row + 1] as usize);
+
             if start > end || end > values.len() {
                 return Err(SparseError::MalformedStructure { row });
             }
             for k in start..end {
                 let col = col_idx[k] as usize;
+
                 if col >= ncols {
                     return Err(SparseError::EntryOutOfRange { row, col });
                 }
+
                 if k > start && col_idx[k - 1] >= col_idx[k] {
                     return Err(SparseError::MalformedStructure { row });
                 }
@@ -190,6 +200,7 @@ impl<T: Real> Csr<T> {
                 }
             }
         }
+
         Ok(Self {
             nrows,
             ncols,
@@ -206,6 +217,7 @@ impl<T: Real> Csr<T> {
     #[must_use]
     pub fn transpose(&self) -> Self {
         let mut row_ptr = vec![0_u32; self.ncols + 1];
+
         for &col in &self.col_idx {
             row_ptr[col as usize + 1] += 1;
         }
@@ -213,8 +225,11 @@ impl<T: Real> Csr<T> {
             row_ptr[col + 1] += row_ptr[col];
         }
         let mut next = row_ptr.clone();
+
         let mut col_idx = vec![0_u32; self.nnz()];
+
         let mut values = vec![T::ZERO; self.nnz()];
+
         for row in 0..self.nrows {
             for k in self.row_range(row) {
                 let slot = &mut next[self.col_idx[k] as usize];
@@ -223,6 +238,7 @@ impl<T: Real> Csr<T> {
                 *slot += 1;
             }
         }
+
         Self {
             nrows: self.ncols,
             ncols: self.nrows,
@@ -255,6 +271,7 @@ impl<T: Real> Csr<T> {
     pub fn row_dot(&self, row: usize, x: &[T]) -> T {
         let range = self.row_range(row);
         let mut sum = T::ZERO;
+
         for (&col, &value) in self.col_idx[range.clone()].iter().zip(&self.values[range]) {
             sum += value * x[col as usize];
         }

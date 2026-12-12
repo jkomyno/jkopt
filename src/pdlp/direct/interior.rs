@@ -3,6 +3,7 @@
 use faer::sparse::{SparseColMat, Triplet};
 
 mod normal;
+
 use super::Factorization;
 use crate::pdlp::Scaling;
 use crate::{Csr, Problem};
@@ -32,30 +33,38 @@ impl Inequalities {
                 scaling.vars(std::iter::repeat(1.0)),
             )),
         };
+
         let mut entries = Vec::new();
         let mut bounds = Vec::new();
         let mut prices = Vec::new();
         let mut fixed = Vec::new();
         let lower = rows.lower().iter().chain(vars.lower());
         let upper = rows.upper().iter().chain(vars.upper());
+
         for (i, (&lo, &hi)) in lower.zip(upper).enumerate() {
             for (side, bound) in [(1.0, lo), (-1.0, hi)] {
                 if !bound.is_finite() {
                     continue;
                 }
+
                 // A fixed row has a free multiplier. In Phase I the shared
                 // violation variable turns it into two distinct inequalities.
                 let equality = scales.is_some() && lo == hi;
+
                 if equality && side < 0.0 {
                     continue;
                 }
                 fixed.push(equality);
+
                 let row = bounds.len();
                 let mut scale = side;
+
                 if i < m {
                     let (indices, values) = problem.constraints().row(i);
+
                     if let Some((row_scale, var_scale)) = &scales {
                         scale *= row_scale[i];
+
                         for (&col, &a) in indices.iter().zip(values) {
                             let col = col as usize;
                             entries.push((row, col, a * scale / var_scale[col]));
@@ -63,25 +72,31 @@ impl Inequalities {
                     } else {
                         let largest = values.iter().map(|a| a.abs()).fold(1e-8, f64::max);
                         scale /= largest.max(0.01 * bound.abs());
+
                         for (&col, &a) in indices.iter().zip(values) {
                             entries.push((row, col as usize, a * scale));
                         }
                     }
                 } else {
                     entries.push((row, i - m, side));
+
                     if let Some((_, var_scale)) = &scales {
                         scale *= var_scale[i - m];
                     }
                 }
+
                 if scales.is_none() {
                     entries.push((row, n, 1.0));
                 }
+
                 bounds.push(scale * bound);
                 prices.push((i, if scales.is_some() { side } else { scale }));
             }
         }
+
         if scales.is_none() {
             let norm = bounds.iter().map(|b| b.abs()).fold(1.0, f64::max);
+
             for b in &mut bounds {
                 *b /= norm;
             }
@@ -113,6 +128,7 @@ impl Inequalities {
 
     pub(in crate::pdlp) fn multipliers(&self, y: &[f64], rows: usize) -> Vec<f64> {
         let mut result = vec![0.0; rows];
+
         for (&(row, scale), &value) in self.prices.iter().zip(y) {
             if row >= rows {
                 break;
@@ -136,6 +152,7 @@ impl Inequalities {
                 }
             })
             .collect();
+
         let y = self
             .prices
             .iter()
@@ -199,15 +216,19 @@ impl<'a> NewtonSystem<'a> {
         let matrix = &problem.matrix;
         let (n, m) = (matrix.ncols(), matrix.nrows());
         let inequalities = problem.fixed.iter().filter(|&&eq| !eq).count();
+
         if inequalities == 0 {
             return None;
         }
+
         let mut entries = Vec::with_capacity(n + m + matrix.nnz());
+
         for j in 0..n {
             entries.push(Triplet::new(j, j, primal_shift));
         }
         for i in 0..m {
             let (indices, values) = matrix.row(i);
+
             for (&col, &a) in indices.iter().zip(values) {
                 entries.push(Triplet::new(col as usize, n + i, -a));
             }
@@ -215,6 +236,7 @@ impl<'a> NewtonSystem<'a> {
         }
         let upper = SparseColMat::try_new_from_triplets(n + m, n + m, &entries).ok()?;
         let factor = Factorization::analyze(&upper, limit).ok()?;
+
         Some(Self {
             problem,
             upper,
@@ -252,9 +274,12 @@ impl<'a> NewtonSystem<'a> {
         } = self.problem;
         let (n, m) = (matrix.ncols(), matrix.nrows());
         let Iterate { x, slack, y } = state;
+
         let mut rhs = vec![0.0; n + m];
+
         for (j, &cost) in objective.iter().enumerate() {
             rhs[j] = -cost;
+
             // A constant shift can stall progress on large coordinates.
             // Regularize the relative step, retaining a small absolute floor.
             if !self.problem.phase_one {
@@ -263,16 +288,21 @@ impl<'a> NewtonSystem<'a> {
                     (self.primal_shift / (1.0 + x[j].abs()).powi(2)).max(1e-13);
             }
         }
+
         let mut mu = 0.0;
+
         for i in 0..m {
             let (indices, values) = matrix.row(i);
             let mut activity = 0.0;
+
             for (&col, &a) in indices.iter().zip(values) {
                 let j = col as usize;
                 rhs[j] += a * y[i];
                 activity += a * x[j];
             }
+
             let ratio = if fixed[i] { 0.0 } else { slack[i] / y[i] };
+
             if !ratio.is_finite() || (!fixed[i] && ratio <= 0.0) {
                 return None;
             }
@@ -282,23 +312,28 @@ impl<'a> NewtonSystem<'a> {
             rhs[n + i] = activity - bounds[i];
             mu += slack[i] * y[i];
         }
+
         let count = self.inequalities as f64;
         mu /= count;
+
         if !mu.is_finite() || mu <= 0.0 {
             return None;
         }
 
         let factor = &mut self.factor;
         let signs = self.signs.as_deref();
+
         if let Some(normal) = &mut self.normal {
             normal.prepare(matrix, &self.upper);
         } else if factor.refactor(&self.upper, signs).is_err() {
             // Retry an unstable relative step with the original uniform shift.
             signs?;
+
             for j in 0..n {
                 let diagonal = self.upper.col_range(j).end - 1;
                 self.upper.val_mut()[diagonal] = self.primal_shift;
             }
+
             factor.refactor(&self.upper, signs).ok()?;
         }
         // Early polishing steps only need to identify the active set.
@@ -309,6 +344,7 @@ impl<'a> NewtonSystem<'a> {
         } else {
             0
         };
+
         // Reuse particularly expensive factors for extra triangular solves.
         // Both Phase I and ordinary polishing retain their original directions.
         let correct = !self.problem.phase_one && factor.values.len() > super::MAX_POLISH_VALUES;
@@ -320,15 +356,19 @@ impl<'a> NewtonSystem<'a> {
                 Some(())
             }
         };
+
         let mut direction = |base: &[f64]| {
             let mut delta = base.to_vec();
             solve(&mut delta)?;
+
             for _ in 0..refinements {
                 let mut residual = base.to_vec();
                 let (dx, dy) = delta.split_at(n);
+
                 for i in 0..m {
                     let (indices, values) = matrix.row(i);
                     let mut activity = 0.0;
+
                     for (&col, &a) in indices.iter().zip(values) {
                         let j = col as usize;
                         residual[j] += a * dy[i];
@@ -342,10 +382,12 @@ impl<'a> NewtonSystem<'a> {
                         };
                 }
                 solve(&mut residual)?;
+
                 for (value, correction) in delta.iter_mut().zip(residual) {
                     *value += correction;
                 }
             }
+
             let (dx, dy) = delta.split_at(n);
             let ds: Vec<_> = (0..m)
                 .map(|i| {
@@ -371,11 +413,13 @@ impl<'a> NewtonSystem<'a> {
             .map(|i| (slack[i] + alpha * ds[i]) * (y[i] + beta * dy[i]))
             .sum::<f64>()
             / count;
+
         // Maintain centrality during polishing. Phase I needs to drive
         // multipliers on inactive inequalities all the way to zero.
         let floor = if self.problem.phase_one { 0.0 } else { 0.02 };
         let target = mu * (predicted / mu).clamp(0.0, 1.0).powi(3).max(floor);
         let mut corrected = rhs.clone();
+
         for i in 0..m {
             if fixed[i] {
                 continue;
@@ -383,6 +427,7 @@ impl<'a> NewtonSystem<'a> {
             corrected[n + i] += (ds[i] * dy[i] - target) / y[i];
         }
         let (mut step, mut ds, mut alpha, mut beta) = direction(&corrected)?;
+
         // Project the predicted complementarity products into a neighborhood
         // of the central path just beyond the feasible step. Keep a correction
         // only when it increases the combined primal and dual step lengths.
@@ -393,6 +438,7 @@ impl<'a> NewtonSystem<'a> {
                 }
                 let a = (alpha * 1.08 + 0.08).min(1.);
                 let b = (beta * 1.08 + 0.08).min(1.);
+
                 for i in 0..m {
                     if !fixed[i] {
                         let product = (slack[i] + a * ds[i]) * (y[i] + b * step[n + i]);
@@ -402,6 +448,7 @@ impl<'a> NewtonSystem<'a> {
                     }
                 }
                 let next = direction(&corrected)?;
+
                 if next.2 + next.3 < alpha + beta + 0.02
                     || !next.0.iter().chain(&next.1).all(|v| v.is_finite())
                 {
@@ -410,14 +457,18 @@ impl<'a> NewtonSystem<'a> {
                 (step, ds, alpha, beta) = next;
             }
         }
+
         let (dx, dy) = step.split_at(n);
+
         for j in 0..n {
             x[j] += 0.995 * alpha * dx[j];
         }
+
         for i in 0..m {
             slack[i] += 0.995 * alpha * ds[i];
             y[i] += 0.995 * beta * dy[i];
         }
+
         Some(mu)
     }
 }

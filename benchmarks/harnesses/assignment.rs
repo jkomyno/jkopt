@@ -37,6 +37,7 @@ fn assignment(size: usize, seed: u64) -> Problem {
         [(worker, var, 1.0), (size + job, var, 1.0)]
     });
     let constraints = Csr::from_triplets(2 * size, size * size, entries).expect("valid entries");
+
     Problem::minimize(
         costs,
         constraints,
@@ -68,9 +69,11 @@ fn main() -> Result<(), String> {
         ..Settings::default()
     };
     let mut args = std::env::args().skip(1).filter(|arg| arg != "--bench");
+
     while let Some(arg) = args.next() {
         let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
         let bad = |error: &dyn std::fmt::Display| format!("{arg} {value:?}: {error}");
+
         match arg.as_str() {
             "--size" => size = value.parse().map_err(|e| bad(&e))?,
             "--pairs" => pairs = value.parse().map_err(|e| bad(&e))?,
@@ -94,6 +97,7 @@ fn main() -> Result<(), String> {
             _ => return Err(format!("unknown option {arg}")),
         }
     }
+
     if size == 0 || pairs == 0 || devices.is_empty() {
         return Err("size, pairs and devices must not be empty".to_owned());
     }
@@ -109,6 +113,7 @@ fn main() -> Result<(), String> {
     );
     println!("round\tdevice\tstatus\titerations\trestarts\tseconds\tms_per_iteration\tobjective");
     let mut seconds = vec![Vec::new(); devices.len()];
+
     for round in 0..pairs {
         for (&(device, threads), seconds) in devices.iter().zip(&mut seconds) {
             let settings = Settings {
@@ -133,7 +138,9 @@ fn main() -> Result<(), String> {
             seconds.push(elapsed);
         }
     }
+
     let medians: Vec<f64> = seconds.iter_mut().map(|s| median(s)).collect();
+
     for (&(device, threads), median) in devices.iter().zip(&medians) {
         eprintln!(
             "{}: median {median:.3} s, {:.2} times the first device",

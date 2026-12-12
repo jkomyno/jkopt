@@ -38,9 +38,13 @@ impl Equilibration {
         let rows = problem.num_rows();
         let cols = problem.num_vars();
         let mut vars = vec![1.0; cols];
+
         let mut scale = vec![1.0; rows + cols];
+
         let mut col_norm = vec![0.0_f64; cols];
+
         let mut row_norm = vec![0.0_f64; rows + cols];
+
         for _ in 0..EQUILIBRATION_PASSES {
             // The variable bounds contribute one identity row per column,
             // even where the current bounds are free.
@@ -52,6 +56,7 @@ impl Equilibration {
             if let Some(q) = problem.quadratic() {
                 for row in 0..cols {
                     let (indices, values) = q.row(row);
+
                     for (&col, &value) in indices.iter().zip(values) {
                         let magnitude = value.abs() * (vars[row] * vars[col as usize]);
                         col_norm[row] = col_norm[row].max(magnitude);
@@ -61,6 +66,7 @@ impl Equilibration {
             for row in 0..rows {
                 let (indices, values) = problem.constraints().row(row);
                 let mut norm = 0.0_f64;
+
                 for (&col, &value) in indices.iter().zip(values) {
                     let col = col as usize;
                     let magnitude = value.abs() * (scale[row] * vars[col]);
@@ -69,6 +75,7 @@ impl Equilibration {
                 }
                 row_norm[row] = norm;
             }
+
             let update = |(scale, norm): (&mut f64, f64)| {
                 if norm > 0.0 {
                     *scale = (*scale / norm.sqrt()).clamp(MIN_SCALE, MAX_SCALE);
@@ -82,6 +89,7 @@ impl Equilibration {
                 .zip(row_norm.iter().copied())
                 .for_each(update);
         }
+
         Self { vars, rows: scale }
     }
 }
@@ -107,9 +115,11 @@ impl Factorization {
         let size = cols
             .checked_add(penalties.len())
             .ok_or(SettingsError::DirectFactorization)?;
+
         // The upper triangle of [ Q + σI  Bᵀ ], with B = [ A ] and R diagonal.
         //                       [   B   −R⁻¹ ]            [ I ]
         let mut entries = Vec::new();
+
         for col in 0..cols {
             entries.push(Triplet::new(col, col, PRIMAL_REGULARIZATION));
             entries.push(Triplet::new(
@@ -120,10 +130,13 @@ impl Factorization {
         }
         if let Some(quadratic) = problem.quadratic() {
             let sign = problem.sense().sign();
+
             for row in 0..cols {
                 let (indices, values) = quadratic.row(row);
+
                 for (&col, &value) in indices.iter().zip(values) {
                     let col = col as usize;
+
                     if row <= col {
                         let scale = equilibration.vars[row] * equilibration.vars[col];
                         entries.push(Triplet::new(row, col, sign * value * scale));
@@ -131,6 +144,7 @@ impl Factorization {
                 }
             }
         }
+
         for row in 0..rows {
             let (indices, values) = problem.constraints().row(row);
             entries.extend(indices.iter().zip(values).map(|(&col, &value)| {
@@ -139,6 +153,7 @@ impl Factorization {
                 Triplet::new(col, cols + row, value * scale)
             }));
         }
+
         for (index, &penalty) in penalties.iter().enumerate() {
             entries.push(Triplet::new(cols + index, cols + index, -penalty.recip()));
         }
@@ -175,6 +190,7 @@ impl Factorization {
             Default::default(),
         )
         .map_err(|_| SettingsError::DirectFactorization)?;
+
         if symbolic.len_val() > max_values {
             return Err(SettingsError::DirectFactorization);
         }
@@ -256,9 +272,11 @@ impl Direct {
         let penalties: Vec<_> = box_bounds(problem)
             .map(|(&lo, &hi)| if lo == hi { EQUALITY_PENALTY } else { PENALTY })
             .collect();
+
         let equilibration = Equilibration::new(problem);
         let factorization = Factorization::new(problem, &equilibration, &penalties)?;
         let size = factorization.symbolic.nrows();
+
         Ok(Self {
             factorization,
             var_scale: equilibration.vars,
@@ -296,9 +314,11 @@ impl Direct {
         } else {
             None
         };
+
         let (x, y) = (&center.x, &center.y);
         let rows = problem.num_rows();
         let sign = problem.sense().sign();
+
         for (index, &scale) in self.var_scale.iter().enumerate() {
             self.x[index] = x[index] / scale;
             self.objective[index] = sign * problem.objective()[index] * scale;
@@ -306,6 +326,7 @@ impl Direct {
         self.candidate_x.copy_from_slice(x);
         self.candidate_y.copy_from_slice(y);
         let mut kkt = kkt::evaluate(problem, x, y, &mut self.products);
+
         for (index, (split, (&lower, &upper))) in
             self.split.iter_mut().zip(box_bounds(problem)).enumerate()
         {
@@ -317,6 +338,7 @@ impl Direct {
                 let gradient = sign * problem.objective()[col] + curvature;
                 (x[col], self.products.aty[col] - gradient)
             };
+
             split.lower = lower * split.scale;
             split.upper = upper * split.scale;
             split.project(activity * split.scale + lambda / (split.scale * split.penalty));
@@ -327,15 +349,18 @@ impl Direct {
             if let Some(proof) = &certificate {
                 break proof.status();
             }
+
             if !kkt.worst().is_finite() {
                 break Status::NumericalError;
             }
             if kkt.worst() <= settings.tolerance {
                 break Status::Optimal;
             }
+
             if iterations >= settings.iteration_limit {
                 break Status::IterationLimit;
             }
+
             if settings
                 .time_limit
                 .is_some_and(|limit| start.elapsed() >= limit)
@@ -348,9 +373,11 @@ impl Direct {
                 .max(1)
                 .min(spacing)
                 .min(settings.iteration_limit - iterations);
+
             for _ in 0..batch {
                 self.step();
                 iterations += 1;
+
                 if settings
                     .time_limit
                     .is_some_and(|limit| start.elapsed() >= limit)
@@ -358,6 +385,7 @@ impl Direct {
                     break;
                 }
             }
+
             for ((x, scaled), scale) in self
                 .candidate_x
                 .iter_mut()
@@ -366,6 +394,7 @@ impl Direct {
             {
                 *x = scaled * scale;
             }
+
             for (y, split) in self.candidate_y.iter_mut().zip(&self.split) {
                 *y = -split.lambda * split.scale;
             }
@@ -379,6 +408,7 @@ impl Direct {
                 center.x.copy_from_slice(&self.candidate_x);
                 center.y.copy_from_slice(&self.candidate_y);
             }
+
             kkt = kkt::evaluate(
                 problem,
                 &self.candidate_x,
@@ -407,17 +437,21 @@ impl Direct {
 
     fn step(&mut self) {
         let (primal, dual) = self.rhs.split_at_mut(self.x.len());
+
         for ((rhs, x), cost) in primal.iter_mut().zip(&self.x).zip(&self.objective) {
             *rhs = PRIMAL_REGULARIZATION * x - cost;
         }
+
         for (rhs, split) in dual.iter_mut().zip(&self.split) {
             *rhs = split.z - split.lambda / split.penalty;
         }
         self.factorization.solve_in_place(&mut self.rhs);
         let (primal, dual) = self.rhs.split_at(self.x.len());
+
         for (x, step) in self.x.iter_mut().zip(primal) {
             *x += RELAXATION * (step - *x);
         }
+
         for (split, step) in self.split.iter_mut().zip(dual) {
             // The lower block provides B x̃ = z + (ν − λ) / ρ without a sparse product.
             let multiplier = RELAXATION * step + (1.0 - RELAXATION) * split.lambda;
@@ -464,6 +498,7 @@ mod tests {
             iteration_limit: 10_000,
             ..Settings::default()
         };
+
         let mut center = crate::pdlp::Point::zero(&problem);
         let first = direct.solve(&problem, &settings, &mut center);
         assert_eq!(first.status, Status::Optimal, "{first:?}");

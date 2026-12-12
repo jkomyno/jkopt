@@ -75,6 +75,7 @@ impl<T: Real> ConicEngine<T> {
                 .quadratic
                 .as_ref()
                 .map_or(T::ZERO, |q| q.row_dot(col, &self.x));
+
             let gradient = self.objective[col] + curvature - self.transpose.row_dot(col, &self.y);
             let proximal = (old - tau * gradient)
                 .max(self.var_lower[col])
@@ -85,6 +86,7 @@ impl<T: Real> ConicEngine<T> {
         }
 
         let mut cursor = 0;
+
         for block in &self.cones {
             for row in cursor..block.start {
                 self.candidate_y[row] = self.box_dual(row, sigma, inverse_sigma);
@@ -94,6 +96,7 @@ impl<T: Real> ConicEngine<T> {
                 self.candidate_y[row] = self.y[row] + self.dual_center[row] - sigma * activity;
             }
             project_cone(&mut self.candidate_y[block.clone()]);
+
             for row in block.clone() {
                 self.candidate_y[row] -= self.dual_center[row];
             }
@@ -108,21 +111,26 @@ impl<T: Real> ConicEngine<T> {
             dual_sq: 0.0,
             cross: 0.0,
         };
+
         for (x, &delta) in self.x.iter_mut().zip(&self.delta_x) {
             *x = weight * (*x + self.reflection * delta);
+
             if record {
                 movement.primal_sq += delta.to_f64().powi(2);
             }
         }
+
         for (row, (y, &proximal)) in self.y.iter_mut().zip(&self.candidate_y).enumerate() {
             let delta = proximal - *y;
             *y = weight * (*y + self.reflection * delta);
+
             if record {
                 movement.dual_sq += delta.to_f64().powi(2);
                 movement.cross += delta.to_f64() * self.matrix.row_dot(row, &self.delta_x).to_f64();
             }
         }
         self.inner += 1;
+
         movement
     }
 
@@ -132,6 +140,7 @@ impl<T: Real> ConicEngine<T> {
         let activity = self.matrix.row_dot(row, &self.extrapolated);
         let target = activity - (center + old) * inverse_sigma;
         let projected = target.max(self.row_lower[row]).min(self.row_upper[row]);
+
         if projected == target {
             -center
         } else {
@@ -169,6 +178,7 @@ impl<T: Real> Engine for ConicEngine<T> {
         for (out, value) in x.iter_mut().zip(&self.candidate_x) {
             *out = value.to_f64();
         }
+
         for (out, value) in y.iter_mut().zip(&self.candidate_y) {
             *out = value.to_f64();
         }
@@ -178,6 +188,7 @@ impl<T: Real> Engine for ConicEngine<T> {
 pub(super) fn cone_distance(mut values: impl Iterator<Item = f64>) -> f64 {
     let head = values.next().expect("cone dimension validated");
     let tail = values.fold(0.0_f64, f64::hypot);
+
     if !head.is_finite() || !tail.is_finite() {
         f64::NAN
     } else if tail <= head {
@@ -193,6 +204,7 @@ fn project_cone<T: Real>(values: &mut [T]) {
     let (head, tail) = values.split_first_mut().expect("cone dimension validated");
     let t = head.to_f64();
     let norm = tail.iter().map(|x| x.to_f64()).fold(0.0_f64, f64::hypot);
+
     if !t.is_finite() || !norm.is_finite() {
         *head = T::from_f64(f64::NAN);
         return;
@@ -200,6 +212,7 @@ fn project_cone<T: Real>(values: &mut [T]) {
     if norm <= t {
         return;
     }
+
     if norm <= -t {
         *head = T::ZERO;
         tail.fill(T::ZERO);
@@ -207,6 +220,7 @@ fn project_cone<T: Real>(values: &mut [T]) {
         let new_head = 0.5 * norm + 0.5 * t;
         *head = T::from_f64(new_head);
         let factor = T::from_f64(new_head / norm);
+
         for value in tail {
             *value *= factor;
         }
@@ -221,6 +235,7 @@ mod tests {
     #[test]
     fn lorentz_projection_is_firmly_nonexpansive() {
         let mut random = Random(117);
+
         for _ in 0..100 {
             let a: [f64; 4] = core::array::from_fn(|_| random.symmetric());
             let b: [f64; 4] = core::array::from_fn(|_| random.symmetric());
@@ -231,6 +246,7 @@ mod tests {
             assert!(cone_distance(pb.into_iter()) < 1e-14);
             let mut distance = 0.0;
             let mut projected_plus_remainder = 0.0;
+
             for i in 0..a.len() {
                 let input = a[i] - b[i];
                 let projected = pa[i] - pb[i];
@@ -246,10 +262,12 @@ mod tests {
         let matrix = Csr::from_triplets(2, 2, [(0, 0, 1.0), (1, 1, 1.0)]).unwrap();
         let hessian =
             Csr::from_triplets(2, 2, [(0, 0, 2.0), (0, 1, 0.5), (1, 0, 0.5), (1, 1, 1.0)]).unwrap();
+
         let steps = Steps {
             primal: 0.2,
             dual: 0.8,
         };
+
         let mut engine = ConicEngine::<f64>::new(&matrix, Some(&hessian), &[]);
         engine.recenter(&Centered {
             objective: &[0.0; 2],
@@ -271,12 +289,15 @@ mod tests {
                 engine.candidate_y[1],
             ]
         };
+
         let norm_sq = |[x0, x1, y0, y1]: [f64; 4]| {
             (x0 * x0 + x1 * x1) / steps.primal
                 + (y0 * y0 + y1 * y1) / steps.dual
                 + 2.0 * (x0 * y0 + x1 * y1)
         };
+
         let mut random = Random(74);
+
         for _ in 0..100 {
             let a = core::array::from_fn(|_| 4.0 * random.symmetric());
             let b = core::array::from_fn(|_| 4.0 * random.symmetric());

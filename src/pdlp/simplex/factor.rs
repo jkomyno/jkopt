@@ -13,9 +13,11 @@ struct Eta {
 impl Eta {
     fn solve(&self, x: &mut [f64]) {
         let t = x[self.row];
+
         if t != 0.0 {
             let t = t / self.diagonal;
             x[self.row] = t;
+
             for &(i, v) in &self.entries {
                 x[i] -= t * v;
             }
@@ -24,6 +26,7 @@ impl Eta {
 
     fn solve_transpose(&self, x: &mut [f64]) {
         let mut t = x[self.row];
+
         for &(i, v) in &self.entries {
             t -= x[i] * v;
         }
@@ -93,16 +96,20 @@ impl Factor {
     ) -> bool {
         let m = basic.len();
         let n = columns.nrows();
+
         let mut active = vec![true; m];
+
         for &j in basic.iter() {
             if j >= n {
                 active[j - n] = false;
             }
         }
+
         let mut matrix = Elimination::new(m);
         // Unit activity columns can be eliminated immediately. Their
         // rows contribute only to the upper triangular factor.
         let order: Vec<_> = basic.iter().copied().zip(weights.iter().copied()).collect();
+
         for (j, weight) in order {
             if j >= n {
                 basic[j - n] = j;
@@ -111,15 +118,19 @@ impl Factor {
                 matrix.add_column(columns, j, weight, &active);
             }
         }
+
         let mut pivots: Vec<_> = active
             .iter()
             .enumerate()
             .filter_map(|(i, &v)| (!v).then_some((i, 1.0)))
             .collect();
+
         let mut upper = Vec::new();
+
         self.factors.clear();
         self.updates = 0;
         self.update_nnz = 0;
+
         for _ in 0..matrix.columns.len() {
             let Some((k, p)) = matrix.choose() else {
                 return false;
@@ -130,6 +141,7 @@ impl Factor {
             pivots.push((row, diagonal));
             basic[row] = col.variable;
             weights[row] = col.weight;
+
             if diagonal != 1.0 || !col.upper.is_empty() {
                 upper.push(Eta {
                     row,
@@ -137,7 +149,9 @@ impl Factor {
                     entries: std::mem::take(&mut col.upper),
                 });
             }
+
             let mut below = std::mem::take(&mut col.entries);
+
             for (i, a) in &mut below {
                 *a /= diagonal;
                 remove_index(&mut matrix.rows[*i], k);
@@ -147,6 +161,7 @@ impl Factor {
                     matrix.eliminate(t, row, &below);
                 }
             }
+
             if !below.is_empty() {
                 self.factors.push(Eta {
                     row,
@@ -180,6 +195,7 @@ fn transpose_into(
     m: usize,
 ) {
     let mut rows = vec![Vec::new(); m];
+
     for e in columns {
         for &(i, v) in &e.entries {
             rows[i].push((e.row, v));
@@ -230,9 +246,12 @@ impl Elimination {
             entries: Vec::new(),
             upper: Vec::new(),
         };
+
         let k = self.columns.len();
+
         for (&i, &a) in ids.iter().zip(values) {
             let i = i as usize;
+
             if a == 0.0 {
                 continue;
             }
@@ -253,23 +272,28 @@ impl Elimination {
         let candidates = self.buckets.shortest()?;
         let mut best = None;
         let mut score = usize::MAX;
+
         for &k in candidates.iter().rev().take(6) {
             let entries = &self.columns[k].entries;
             let largest = entries.iter().map(|v| v.1.abs()).fold(0., f64::max);
+
             if !largest.is_finite() || largest == 0.0 {
                 return None;
             }
             for (p, &(i, v)) in entries.iter().enumerate() {
                 let cost = self.rows[i].len();
+
                 if cost < score && v.abs() >= 0.1 * largest {
                     score = cost;
                     best = Some((k, p));
+
                     if score == 1 || entries.len() == 1 {
                         return best;
                     }
                 }
             }
         }
+
         best
     }
 
@@ -283,8 +307,10 @@ impl Elimination {
             .expect("active row points to a column containing it");
         let (_, a) = v.swap_remove(slot);
         col.upper.push((row, a));
+
         if !below.is_empty() {
             let pos = &mut self.positions;
+
             for (s, &(i, _)) in v.iter().enumerate() {
                 pos[i] = s;
             }
@@ -292,14 +318,17 @@ impl Elimination {
             // entries therefore need no lookup until the next column.
             for &(i, l) in below {
                 let s = pos[i];
+
                 if s == usize::MAX {
                     let value = -a * l;
+
                     if value != 0.0 {
                         self.rows[i].push(k);
                         v.push((i, value));
                     }
                 } else {
                     v[s].1 -= a * l;
+
                     if v[s].1 == 0.0 {
                         pos[v[v.len() - 1].0] = s;
                         v.swap_remove(s);
@@ -330,6 +359,7 @@ struct Buckets {
     pos: Vec<usize>,
     min: usize,
 }
+
 impl Buckets {
     fn new(m: usize) -> Self {
         Self {
@@ -338,19 +368,23 @@ impl Buckets {
             min: m,
         }
     }
+
     fn insert(&mut self, k: usize, len: usize) {
         self.min = self.min.min(len);
         self.pos[k] = self.ids[len].len();
         self.ids[len].push(k);
     }
+
     fn remove(&mut self, k: usize, len: usize) {
         let ids = &mut self.ids[len];
         let pos = self.pos[k];
         ids.swap_remove(pos);
+
         if let Some(&moved) = ids.get(pos) {
             self.pos[moved] = pos;
         }
     }
+
     fn shortest(&mut self) -> Option<&[usize]> {
         while self.ids.get(self.min)?.is_empty() {
             self.min += 1;
@@ -384,6 +418,7 @@ mod tests {
             ],
         )
         .unwrap();
+
         let mut basic = [2, 0, 1, 4];
         let mut weights = [3., 1., 2., 5.];
         let mut factor = Factor::default();
@@ -394,9 +429,11 @@ mod tests {
             let x = [2., -5., 3., 1.];
             let mut bx = [0.; 4];
             let mut btx = [0.; 4];
+
             for (i, j) in basic.into_iter().enumerate() {
                 if j < 3 {
                     let (rows, values) = columns.row(j);
+
                     for (&r, &v) in rows.iter().zip(values) {
                         bx[r as usize] += v * x[i];
                         btx[i] += v * x[r as usize];
@@ -408,12 +445,14 @@ mod tests {
             }
             factor.solve(&mut bx);
             factor.solve_transpose(&mut btx);
+
             for i in 0..4 {
                 assert!((bx[i] - x[i]).abs() < 1e-12);
                 assert!((btx[i] - x[i]).abs() < 1e-12);
             }
         };
         check(&factor, basic);
+
         let mut direction = [0., 0., 1., 0.];
         factor.solve(&mut direction);
         factor.update(1, &direction);

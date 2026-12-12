@@ -68,14 +68,17 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
     let mut cone = cones.next();
     let mut offset_norm = 0.0_f64;
     let (mut cone_primal, mut cone_dual) = (0.0_f64, 0.0_f64);
+
     for (row, &multiplier) in y.iter().enumerate() {
         let (indices, values) = a.row(row);
         let mut row_activity = 0.0;
+
         for (&col, value) in indices.iter().zip(values) {
             row_activity += value * x[col as usize];
             aty[col as usize] += value * multiplier;
         }
         activity.push(row_activity);
+
         if let Some(block) = cone
             && block.rows().contains(&row)
         {
@@ -85,10 +88,12 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
                 let affine = values.iter().zip(block.offset()).map(|(a, b)| a + b);
                 cone_primal = cone_primal.hypot(cone_distance(affine));
                 cone_dual = cone_dual.hypot(cone_distance(multipliers.iter().copied()));
+
                 for (&y, &offset) in multipliers.iter().zip(block.offset()) {
                     dual_objective -= y * offset;
                     offset_norm = offset_norm.hypot(offset);
                 }
+
                 cone = cones.next();
             }
         } else {
@@ -97,8 +102,11 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
             price(multiplier, lower, upper, &mut dual_objective, &mut dual_sq);
         }
     }
+
     let mut primal_objective = sign * problem.offset();
+
     qx.clear();
+
     if let Some(q) = problem.quadratic() {
         qx.extend((0..x.len()).map(|row| sign * q.row_dot(row, x)));
         let quadratic = 0.5 * x.iter().zip(qx.iter()).map(|(x, qx)| x * qx).sum::<f64>();
@@ -123,6 +131,7 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
     let mut dual_scale = norm(problem.objective());
     let quadratic = problem.quadratic().is_some();
     let general = quadratic || !problem.cones().is_empty();
+
     if quadratic {
         // A quadratic or constraint term may dominate a small linear cost.
         dual_scale = dual_scale.max(norm(qx)).max(norm(aty));
@@ -150,6 +159,7 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
 /// absent.
 fn price(multiplier: f64, lower: f64, upper: f64, objective: &mut f64, residual_sq: &mut f64) {
     let bound = if multiplier > 0.0 { lower } else { upper };
+
     if multiplier == 0.0 {
     } else if bound.is_finite() {
         *objective += bound * multiplier;

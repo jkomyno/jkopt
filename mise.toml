@@ -12,11 +12,34 @@ description = "Check formatting, lints, tests, and documentation"
 env = { RUSTDOCFLAGS = "-D warnings" }
 run = [
     "cargo fmt --all --check",
-    "cargo clippy --locked --all-targets --all-features -- -D warnings",
+    { task = "lint" },
     "cargo test --locked",
     "cargo test --locked --features threads",
     "cargo doc --locked --no-deps",
 ]
+
+[tasks.lint]
+description = "Run Clippy, then check blank lines between statements"
+tools = { "cargo:cargo-dylint" = "6.3.1", "cargo:dylint-link" = "6.3.1", "cargo:https://github.com/zigai/rust-statement-spacing" = { version = "rev:343087646dd7140c4e6736dfdad8d181b5a76add", crate = "cargo-statement-spacing" } }
+run = """
+cargo clippy --locked --all-targets --all-features -- -D warnings
+# The lint library links against this compiler's internals. Put rustup's Cargo
+# first: the mbx wrapper would mix it with the pinned stable compiler.
+export PATH="$CARGO_HOME/bin:$PATH"
+rustup toolchain install nightly-2026-08-20 --profile minimal --component llvm-tools-preview,rustc-dev,rustfmt --no-self-update
+cargo statement-spacing check --all-features --snapshot-exclude .claude/skills --snapshot-exclude mise.toml
+"""
+
+[tasks.fix-spacing]
+description = "Insert the blank lines required by the lint task"
+tools = { "cargo:cargo-dylint" = "6.3.1", "cargo:dylint-link" = "6.3.1", "cargo:https://github.com/zigai/rust-statement-spacing" = { version = "rev:343087646dd7140c4e6736dfdad8d181b5a76add", crate = "cargo-statement-spacing" } }
+run = """
+# The lint library links against this compiler's internals. Put rustup's Cargo
+# first: the mbx wrapper would mix it with the pinned stable compiler.
+export PATH="$CARGO_HOME/bin:$PATH"
+rustup toolchain install nightly-2026-08-20 --profile minimal --component llvm-tools-preview,rustc-dev,rustfmt --no-self-update
+cargo statement-spacing fix --format-first --all-features --snapshot-exclude .claude/skills --snapshot-exclude mise.toml
+"""
 
 [tasks.check-release]
 description = "Validate workflows and binary packaging configuration"

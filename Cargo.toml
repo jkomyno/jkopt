@@ -42,6 +42,12 @@ web-time = "1.1"
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4"
 
+# Blank-line lints, run by `mise run lint`. Keep the revision aligned with mise.toml.
+[workspace.metadata.dylint]
+libraries = [
+    { git = "https://github.com/zigai/rust-statement-spacing", rev = "343087646dd7140c4e6736dfdad8d181b5a76add", pattern = "lint" },
+]
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"

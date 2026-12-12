@@ -35,9 +35,11 @@ fn compare(device: Device) {
             iteration_limit: 5000,
             ..Settings::default()
         };
+
         let lp = problem();
         let mut cpu = Solver::new(&lp, settings.clone()).unwrap();
         let mut grid = Solver::new(&lp, Settings { device, ..settings }).unwrap();
+
         for bound in [4., 2.5] {
             let rows = Bounds::at_most(vec![bound, 3., 4.]).unwrap();
             cpu.set_row_bounds(rows.clone()).unwrap();
@@ -62,6 +64,7 @@ fn partitioned_solves_survive_bound_updates() {
 #[test]
 fn invalid_grids_fail_during_setup() {
     let lp = problem();
+
     for (rows, cols) in [(0, 1), (1, 0), (4, 1), (1, 6), (usize::MAX, 2)] {
         let settings = Settings {
             device: Device::CpuGrid { rows, cols },
@@ -105,6 +108,7 @@ fn thin_grids_cannot_turn_an_empty_matrix_into_a_large_allocation() {
         Bounds::free(5000),
     )
     .unwrap();
+
     let settings = Settings {
         device: Device::CpuGrid {
             rows: 1,

@@ -32,6 +32,7 @@ impl Backend {
             Self::Pdhg => Solver::new(problem, settings),
             Self::Direct => Solver::new_direct(problem, settings),
         };
+
         let setup = start.elapsed();
         Attempt {
             backend: self,
@@ -67,19 +68,24 @@ impl Method {
             Ok(solution) => solution.solve_time,
             Err(_) => Duration::ZERO,
         };
+
         let remaining = limit.saturating_sub(used);
+
         if remaining.is_zero() {
             return direct;
         }
+
         let mut pdhg_settings = settings.clone();
         pdhg_settings.time_limit = Some(remaining);
         let mut pdhg = Backend::Pdhg.solve(problem, pdhg_settings);
         pdhg.setup += direct.setup;
+
         if let Ok(first) = direct.solution {
             if let Ok(final_solution) = &mut pdhg.solution {
                 final_solution.solve_time += first.solve_time;
                 final_solution.iterations =
                     final_solution.iterations.saturating_add(first.iterations);
+
                 final_solution.restarts = final_solution.restarts.saturating_add(first.restarts);
             } else {
                 // Keep the point already reached if the fallback fails at setup.
@@ -117,13 +123,16 @@ fn options() -> Result<Options, String> {
         settings: Settings::default(),
     };
     let mut args = std::env::args().skip(1).filter(|arg| arg != "--bench");
+
     while let Some(arg) = args.next() {
         if arg == "--parse-only" {
             options.parse_only = true;
             continue;
         }
+
         let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
         let bad = |error: &dyn std::fmt::Display| format!("{arg} {value:?}: {error}");
+
         match arg.as_str() {
             "--only" => options.only = Some(value),
             "--max-nnz" => options.max_nnz = value.parse().map_err(|error| bad(&error))?,
@@ -192,6 +201,7 @@ impl<'a> Instance<'a> {
         else {
             return Err(format!("malformed manifest line: {line}"));
         };
+
         let size = |label, field: &str| {
             field
                 .parse::<usize>()
@@ -216,7 +226,9 @@ impl<'a> Instance<'a> {
             problem.constraints().nnz(),
             problem.quadratic().map_or(0, jkopt::Csr::nnz),
         );
+
         let expected = (self.rows, self.cols, self.nnz_a, self.nnz_q);
+
         if actual != expected {
             return Err(format!(
                 "{}: parsed (rows, cols, nnz_a, nnz_q) {actual:?}, expected {expected:?}",
@@ -240,17 +252,21 @@ fn main() -> Result<(), String> {
         .settings
         .time_limit
         .expect("benchmark has a time limit");
+
     let (mut total, mut parsed, mut solved) = (0_u32, 0_u32, 0_u32);
     let mut log_time = 0.0;
     let mut worst_objective_error = 0.0_f64;
+
     for line in manifest.lines().skip(1) {
         let instance = Instance::parse(line)?;
         let name = instance.name;
+
         if options.only.as_deref().is_some_and(|only| only != name)
             || (!options.parse_only && instance.nnz_a + instance.nnz_q >= options.max_nnz)
         {
             continue;
         }
+
         total += 1;
         let path = root.join(format!(".cache/benchmarks/maros/{name}.qps"));
         let text = std::fs::read_to_string(&path).map_err(|error| {
@@ -259,10 +275,12 @@ fn main() -> Result<(), String> {
                 path.display()
             )
         })?;
+
         let prefix = format!(
             "{name}\t{}\t{}\t{}\t{}",
             instance.rows, instance.cols, instance.nnz_a, instance.nnz_q,
         );
+
         let problem = match parse_qps(&text) {
             Ok(model) => model.problem,
             Err(error) => {
@@ -272,11 +290,14 @@ fn main() -> Result<(), String> {
             }
         };
         instance.validate_shape(&problem)?;
+
         parsed += 1;
+
         if options.parse_only {
             println!("{prefix}\tParsed\t\t\t\t\t\t\t\t\t");
             continue;
         }
+
         let attempt = options.method.solve(&problem, &options.settings, limit);
         let setup = attempt.setup.as_secs_f64();
         let backend = attempt.backend.name();
@@ -288,9 +309,11 @@ fn main() -> Result<(), String> {
                 continue;
             }
         };
+
         let seconds = solution.solve_time.as_secs_f64();
         let objective_error =
             (solution.objective - instance.objective).abs() / instance.objective.abs().max(1.0);
+
         if solution.status == Status::Optimal {
             solved += 1;
             log_time += (seconds + SHIFT).ln();
@@ -308,9 +331,11 @@ fn main() -> Result<(), String> {
             solution.objective,
         );
     }
+
     if total == 0 {
         return Err("no instance matched".to_owned());
     }
+
     if options.parse_only {
         eprintln!("parsed {parsed}/{total} Maros–Mészáros instances");
         return if parsed == total {
@@ -319,6 +344,7 @@ fn main() -> Result<(), String> {
             Err(format!("failed to parse {} instances", total - parsed))
         };
     }
+
     let mean = (log_time / f64::from(total)).exp() - SHIFT;
     eprintln!(
         "Maros–Mészáros {} {} tolerance {:e}, fewer than {} nonzeros, limit {} s: solved {solved}/{total}, SGM10 solve time {mean:.3} s, worst relative BPMPD objective error among solved {worst_objective_error:.2e}",

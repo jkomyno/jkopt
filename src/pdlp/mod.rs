@@ -25,7 +25,9 @@ mod engine;
 mod gpu;
 mod kkt;
 mod layer;
+
 pub use layer::{LayerError, LayerGradients, LayerOutput, QuadraticLayer};
+
 mod partition;
 mod pcg;
 #[cfg(feature = "direct")]
@@ -348,6 +350,7 @@ impl PrimalWeight {
         let ratio = kkt.dual / kkt.primal;
         let comparable = kkt.dual > RESIDUAL_NOISE && kkt.primal > RESIDUAL_NOISE;
         let balanced = !comparable || (ratio > 1e-8 && ratio < 1e8);
+
         if in_range(primal_drift) && in_range(dual_drift) && balanced {
             let error = dual_drift.ln() - primal_drift.ln() - self.value.ln();
             self.integral = PID_SMOOTHING * self.integral + error;
@@ -356,7 +359,9 @@ impl PrimalWeight {
             self.value = self.best.0;
             self.integral = 0.0;
         }
+
         let imbalance = ratio.log10().abs();
+
         if comparable && imbalance < self.best.1 {
             self.best = (self.value, imbalance);
         }
@@ -487,30 +492,37 @@ impl Solver {
     /// See [`solve_async`](Self::solve_async).
     pub async fn new_async(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
         validate_settings(&settings)?;
+
         let general = problem.quadratic().is_some() || !problem.cones().is_empty();
+
         if general && (settings.device != Device::Cpu || settings.threads != 1) {
             return Err(SettingsError::ConicDeviceUnsupported);
         }
+
         let (scaling, matrix) = Scaling::new(
             problem.constraints(),
             problem.row_bounds(),
             problem.objective(),
             problem.cones(),
         );
+
         let quadratic = problem
             .quadratic()
             .map(|q| scaling.quadratic(q, problem.sense().sign()));
+
         let norm = if quadratic.is_some() {
             scaling::spectral_bound(&matrix)
         } else {
             scaling::max_singular_value(&matrix)
         };
+
         let quadratic_norm = quadratic.as_ref().map_or(0.0, |q| {
             // The maximum absolute row sum bounds the norm of a symmetric Q.
             (0..q.nrows())
                 .map(|row| q.row(row).1.iter().map(|value| value.abs()).sum::<f64>())
                 .fold(0.0, f64::max)
         });
+
         let safety = if quadratic.is_some() {
             QUADRATIC_STEP_SAFETY
         } else {
@@ -538,6 +550,7 @@ impl Solver {
                 if settings.threads != 1 {
                     return Err(SettingsError::InvalidGrid);
                 }
+
                 partition::engine(&matrix, device, precision).await?
             }
             #[cfg(any(feature = "wgpu", feature = "cuda"))]
@@ -545,9 +558,12 @@ impl Solver {
             #[cfg(not(any(feature = "wgpu", feature = "cuda")))]
             (false, device, _) => return Err(SettingsError::DeviceUnavailable { device }),
         };
+
         let mut cone_offsets = Vec::new();
+
         if !problem.cones().is_empty() {
             cone_offsets.resize(problem.num_rows(), 0.0);
+
             for block in problem.cones() {
                 cone_offsets[block.rows()].copy_from_slice(block.offset());
             }
@@ -684,6 +700,7 @@ impl Solver {
             Err(SettingsError::DirectUnavailable)
         }
     }
+
     /// The problem as currently held by the session.
     #[must_use]
     pub fn problem(&self) -> &Problem {
@@ -737,12 +754,14 @@ impl Solver {
             expected,
             found,
         };
+
         if x.len() != self.problem.num_vars() {
             return Err(mismatch("primal start", self.problem.num_vars(), x.len()));
         }
         if y.len() != self.problem.num_rows() {
             return Err(mismatch("dual start", self.problem.num_rows(), y.len()));
         }
+
         for (what, values) in [("primal start", x), ("dual start", y)] {
             if let Some(index) = values.iter().position(|value| !value.is_finite()) {
                 return Err(ProblemError::NonFiniteStart { what, index });
@@ -754,6 +773,7 @@ impl Solver {
         }
         let sign = self.problem.sense().sign();
         self.center.x.copy_from_slice(x);
+
         for (center, y) in self.center.y.iter_mut().zip(y) {
             *center = sign * y;
         }
@@ -820,6 +840,7 @@ impl Solver {
             #[cfg(feature = "direct")]
             Backend::Direct(direct) => {
                 let solution = direct.solve(&self.problem, &self.settings, &mut self.center);
+
                 if matches!(
                     solution.status,
                     Status::NumericalError | Status::DeviceError
@@ -828,6 +849,7 @@ impl Solver {
                 } else {
                     self.center.x.copy_from_slice(&solution.x);
                     let sign = self.problem.sense().sign();
+
                     for (center, y) in self.center.y.iter_mut().zip(&solution.y) {
                         *center = sign * y;
                     }
@@ -841,16 +863,19 @@ impl Solver {
 fn validate_settings(settings: &Settings) -> Result<(), SettingsError> {
     // The negated comparison also rejects NaN.
     let positive = settings.tolerance > 0.0;
+
     if !positive {
         return Err(SettingsError::NotPositive {
             setting: "tolerance",
         });
     }
+
     if settings.check_every == 0 {
         return Err(SettingsError::NotPositive {
             setting: "check_every",
         });
     }
+
     if settings.threads == 0 {
         return Err(SettingsError::NotPositive { setting: "threads" });
     }
@@ -877,7 +902,6 @@ impl Pdhg {
         // Fixed-point error at the start of the epoch and at the previous
         // check; `None` until the first step of an epoch has measured it.
         let mut epoch_error: Option<(f64, f64)> = None;
-
         let linear = problem.quadratic().is_none() && problem.cones().is_empty();
         #[cfg(feature = "direct")]
         let mut boost = boost::Boost::default();
@@ -892,6 +916,7 @@ impl Pdhg {
         } else {
             None
         };
+
         let mut kkt = self.evaluate_candidate(
             problem,
             center,
@@ -899,6 +924,7 @@ impl Pdhg {
             &mut candidate,
             &mut products,
         );
+
         // The reported gap divides by the sum of both objective magnitudes.
         // Once feasible, allow a short extension to meet the same tolerance
         // relative to the larger objective alone. Keep the verified fallback.
@@ -908,11 +934,14 @@ impl Pdhg {
             if let Some(proof) = &certificate {
                 break proof.status();
             }
+
             if !kkt.worst().is_finite() {
                 break Status::NumericalError;
             }
+
             if kkt.worst() <= settings.tolerance {
                 let (p, d) = (kkt.primal_objective, kkt.dual_objective);
+
                 if !cfg!(feature = "direct")
                     || !linear
                     || iterations == 0
@@ -925,9 +954,11 @@ impl Pdhg {
                     fallback = Some((candidate.clone(), kkt));
                 }
             }
+
             if iterations >= stop {
                 break Status::IterationLimit;
             }
+
             if settings
                 .time_limit
                 .is_some_and(|limit| start.elapsed() >= limit)
@@ -953,20 +984,24 @@ impl Pdhg {
                 }
             }
             .min(stop - iterations);
+
             let steps = self.steps();
             #[allow(clippy::cast_possible_truncation)]
             let Ok(movement) = self.engine.advance(steps, batch as u32).await else {
                 break Status::DeviceError;
             };
+
             iterations += batch;
             epoch_iterations += batch;
             let error = self.fixed_point_error(steps, movement);
+
             if !error.is_finite() {
                 break Status::NumericalError;
             }
             let Some((at_start, previous)) = epoch_error else {
                 // The first step only measures the error at the epoch start.
                 epoch_error = Some((error, error));
+
                 if iterations >= stop {
                     // The limit ends the solve on this step, so it is the
                     // point to report.
@@ -980,6 +1015,7 @@ impl Pdhg {
                         &mut products,
                     );
                 }
+
                 continue;
             };
 
@@ -992,14 +1028,17 @@ impl Pdhg {
                 &mut candidate,
                 &mut products,
             );
+
             #[allow(clippy::cast_precision_loss)]
             let restart = !self.restarted
                 || error <= SUFFICIENT_DECAY * at_start
                 || (error <= NECESSARY_DECAY * at_start && error > previous)
                 || epoch_iterations as f64 >= ARTIFICIAL_RESTART * iterations as f64;
+
             if restart {
                 if linear {
                     certificate = certificate::detect(problem, center, &candidate.x, &candidate.y);
+
                     #[cfg(feature = "direct")]
                     if certificate.is_none()
                         && !tried_phase_one
@@ -1012,6 +1051,7 @@ impl Pdhg {
                     if certificate.is_some() {
                         continue;
                     }
+
                     #[cfg(feature = "direct")]
                     if (warm || iterations >= 64)
                         && kkt.worst() > settings.tolerance
@@ -1026,6 +1066,7 @@ impl Pdhg {
                     {
                         let measured =
                             kkt::evaluate(problem, &point.x, &point.y, &mut Products::default());
+
                         if measured.worst() <= settings.tolerance {
                             candidate = point;
                             kkt = measured;
@@ -1054,6 +1095,7 @@ impl Pdhg {
         } else {
             status
         };
+
         if matches!(status, Status::NumericalError | Status::DeviceError) {
             center.clear();
             self.weight = PrimalWeight::INITIAL;
@@ -1063,11 +1105,14 @@ impl Pdhg {
             center.x.copy_from_slice(&candidate.x);
             center.y.copy_from_slice(&candidate.y);
         }
+
         let sign = problem.sense().sign();
         let Point { x, mut y } = candidate;
+
         for multiplier in &mut y {
             *multiplier *= sign;
         }
+
         Solution {
             status,
             certificate,
@@ -1100,7 +1145,9 @@ impl Pdhg {
         x.copy_from_slice(correction_x);
         y.copy_from_slice(correction_y);
         self.scaling.to_original(x, y);
+
         let vars = problem.var_bounds();
+
         for (((x, center), &lower), &upper) in x
             .iter_mut()
             .zip(&center.x)
@@ -1109,9 +1156,11 @@ impl Pdhg {
         {
             *x = (*x + center).clamp(lower, upper);
         }
+
         for (y, center) in y.iter_mut().zip(&center.y) {
             *y += center;
         }
+
         kkt::evaluate(problem, x, y, products)
     }
 
@@ -1127,6 +1176,7 @@ impl Pdhg {
         let Point { x, y } = candidate;
         let sign = problem.sense().sign();
         let (rows, vars) = (problem.row_bounds(), problem.var_bounds());
+
         center.x.copy_from_slice(x);
         center.y.copy_from_slice(y);
         let reduced_cost = problem
@@ -1135,6 +1185,7 @@ impl Pdhg {
             .zip(&products.aty)
             .enumerate()
             .map(|(col, (c, aty))| sign * c + products.qx.get(col).copied().unwrap_or(0.0) - aty);
+
         let shift = |bounds: &[f64], by: &[f64]| -> Vec<f64> {
             bounds
                 .iter()
@@ -1182,9 +1233,11 @@ impl Pdhg {
         } else {
             self.weight.value
         };
+
         let squared = primal * movement.primal_sq
             + movement.dual_sq / self.weight.value
             + 2.0 * self.step * movement.cross;
+
         if squared.is_finite() {
             squared.max(0.0).sqrt()
         } else {
@@ -1239,6 +1292,7 @@ mod tests {
             Backend::Pdhg(pdhg) => &mut pdhg.engine,
             _ => unreachable!("constructed with PDHG"),
         };
+
         let working = core::mem::replace(engine, Box::new(Unplugged));
         assert_eq!(solver.solve().status, Status::DeviceError);
         assert!(solver.center.x.iter().all(|&x| x == 0.0));
@@ -1249,6 +1303,7 @@ mod tests {
             Backend::Pdhg(pdhg) => pdhg.engine = working,
             _ => unreachable!("constructed with PDHG"),
         }
+
         solver.settings = Settings::default();
         let resumed = solver.solve();
         let fresh = Solver::new(&problem(), Settings::default())

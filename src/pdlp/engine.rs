@@ -92,10 +92,12 @@ pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
 
         let waker = Waker::from(std::sync::Arc::new(Unpark(std::thread::current())));
         let mut context = Context::from_waker(&waker);
+
         loop {
             if let Poll::Ready(output) = future.as_mut().poll(&mut context) {
                 return output;
             }
+
             std::thread::park();
         }
     }
@@ -172,6 +174,7 @@ impl<T: Real, M: RowProduct<T>> PrimalPass<'_, T, M> {
     ) -> f64 {
         let two = T::ONE + T::ONE;
         let mut primal_sq = 0.0;
+
         for (offset, x) in x.iter_mut().enumerate() {
             let col = first + offset;
             let old = *x;
@@ -179,9 +182,11 @@ impl<T: Real, M: RowProduct<T>> PrimalPass<'_, T, M> {
             let proximal = (old - self.tau * gradient)
                 .max(self.lower[col])
                 .min(self.upper[col]);
+
             let mirrored = two * proximal - old;
             reflected[offset] = mirrored;
             *x = self.weight * mirrored;
+
             if self.record {
                 let moved = proximal - old;
                 candidate[offset] = proximal;
@@ -189,6 +194,7 @@ impl<T: Real, M: RowProduct<T>> PrimalPass<'_, T, M> {
                 primal_sq += moved.to_f64() * moved.to_f64();
             }
         }
+
         primal_sq
     }
 }
@@ -215,6 +221,7 @@ impl<T: Real, M: RowProduct<T>> DualPass<'_, T, M> {
     fn run(&self, first: usize, y: &mut [T], candidate: &mut [T]) -> (f64, f64) {
         let two = T::ONE + T::ONE;
         let (mut dual_sq, mut cross) = (0.0, 0.0);
+
         for (offset, y) in y.iter_mut().enumerate() {
             let row = first + offset;
             let old = *y;
@@ -235,6 +242,7 @@ impl<T: Real, M: RowProduct<T>> DualPass<'_, T, M> {
                 old - self.sigma * (activity - projected)
             };
             *y = self.weight * (two * proximal - old);
+
             if self.record {
                 let moved = (proximal - old).to_f64();
                 candidate[offset] = proximal;
@@ -242,6 +250,7 @@ impl<T: Real, M: RowProduct<T>> DualPass<'_, T, M> {
                 cross += moved * self.matrix.row_dot(row, self.delta_x).to_f64();
             }
         }
+
         (dual_sq, cross)
     }
 }
@@ -337,6 +346,7 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
             #[cfg(not(feature = "threads"))]
             _ => return Err(SettingsError::ThreadsUnavailable),
         };
+
         let (rows, cols) = (scaled_matrix.nrows(), scaled_matrix.ncols());
         Ok(Self {
             transpose,
@@ -431,6 +441,7 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
         };
 
         self.inner += 1;
+
         Movement {
             primal_sq,
             dual_sq,
@@ -467,6 +478,7 @@ impl<T: Real, M: RowProduct<T>> Engine for CpuEngine<T, M> {
         for (out, value) in x.iter_mut().zip(&self.candidate_x) {
             *out = value.to_f64();
         }
+
         for (out, value) in y.iter_mut().zip(&self.candidate_y) {
             *out = value.to_f64();
         }
@@ -510,6 +522,7 @@ pub(crate) mod testing {
         /// Bounds around `center`: two-sided, one-sided, free or fixed.
         pub(crate) fn bounds(&mut self, center: f64) -> (f64, f64) {
             let (below, above) = (center - self.unit(), center + self.unit());
+
             match self.below(5) {
                 0 => (f64::NEG_INFINITY, above),
                 1 => (below, f64::INFINITY),
@@ -563,6 +576,7 @@ pub(crate) mod testing {
             let less = |values: &[f64], shift: &[f64]| -> Vec<f64> {
                 values.iter().zip(shift).map(|(v, s)| v - s).collect()
             };
+
             Self {
                 objective: less(&self.objective, &pricing),
                 rows: (less(&self.rows.0, &activity), less(&self.rows.1, &activity)),
@@ -624,12 +638,14 @@ mod tests {
             primal: size / weight,
             dual: size * weight,
         };
+
         let metric_sq = |x: &[f64], y: &[f64]| {
             let mut ax = vec![0.0; rows];
             matrix.mul_vec(x, &mut ax);
             let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
             dot(x, x) / steps.primal + dot(y, y) / steps.dual + 2.0 * dot(y, &ax)
         };
+
         let mut engine = CpuEngine::<f64>::new(&matrix, 1).expect("one thread");
         // `T(z) − z`: after a recentering at `z`, the first Halpern step has
         // weight one half against an anchor at the origin, so its candidate
@@ -641,8 +657,10 @@ mod tests {
             engine.read_candidate(&mut dx, &mut dy);
             (dx, dy)
         };
+
         let less =
             |a: &[f64], b: &[f64]| -> Vec<f64> { a.iter().zip(b).map(|(a, b)| a - b).collect() };
+
         let plus =
             |a: &[f64], b: &[f64]| -> Vec<f64> { a.iter().zip(b).map(|(a, b)| a + b).collect() };
 
@@ -682,15 +700,18 @@ mod tests {
             primal: 0.11,
             dual: 0.07,
         };
+
         for threads in [2, 3, 8, 200] {
             let mut one = CpuEngine::<f64>::new(&matrix, 1).expect("one thread");
             let mut many = CpuEngine::<f64>::new(&matrix, threads).expect("a thread pool");
             let vectors = Vectors::random(&mut random, rows, cols);
             one.recenter(&vectors.centered());
             many.recenter(&vectors.centered());
+
             for iterations in [1, 1, 6] {
                 let expected = block_on(one.advance(steps, iterations)).expect("the host answers");
                 let found = block_on(many.advance(steps, iterations)).expect("the host answers");
+
                 for (found, expected) in [
                     (found.primal_sq, expected.primal_sq),
                     (found.dual_sq, expected.dual_sq),
@@ -698,6 +719,7 @@ mod tests {
                 ] {
                     assert!((found - expected).abs() <= 1e-12 * (1.0 + expected.abs()));
                 }
+
                 assert_eq!(many.candidate_x, one.candidate_x, "{threads} threads");
                 assert_eq!(many.candidate_y, one.candidate_y, "{threads} threads");
             }

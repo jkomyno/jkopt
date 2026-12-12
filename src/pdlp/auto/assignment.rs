@@ -27,23 +27,30 @@ fn graph(p: &Problem) -> Option<Graph> {
     let (m, n) = (p.num_rows(), p.num_vars());
     let a = p.constraints();
     let vars = p.var_bounds();
+
     if !candidate(p)
         || vars.lower().iter().any(|&v| v != 0.)
         || vars.upper().iter().any(|&v| v < 1.)
     {
         return None;
     }
+
     let mut edges = vec![[m; 2]; n];
+
     for (i, &rhs) in p.row_bounds().lower().iter().enumerate() {
         let (cols, values) = a.row(i);
+
         if cols.is_empty() || (rhs != 0. && values.iter().any(|&v| v != rhs)) {
             return None;
         }
+
         for &j in cols {
             let edge = &mut edges[j as usize];
+
             if edge[1] != m {
                 return None;
             }
+
             *edge = [i, edge[0]];
         }
     }
@@ -51,17 +58,22 @@ fn graph(p: &Problem) -> Option<Graph> {
     // Keep original indices so matching needs no rebuilt model or fill.
     let mut scale = p.row_bounds().lower().to_vec();
     let mut supplies = Vec::new();
+
     let mut fixed = vec![false; n];
+
     let mut removed = vec![false; m];
+
     for (i, rhs) in scale.iter_mut().enumerate() {
         if *rhs != 0. {
             continue;
         }
+
         let (cols, values) = a.row(i);
         // A job with just one eligible worker is also a singleton. Only
         // the supply has the opposite sign to all other coefficients.
         let positive = values.iter().filter(|&&v| v > 0.).count();
         let mut supply = None;
+
         for (&j, &v) in cols.iter().zip(values) {
             let j = j as usize;
             let [u, w] = edges[j];
@@ -71,12 +83,14 @@ fn graph(p: &Problem) -> Option<Graph> {
             } else {
                 cols.len() - positive
             };
+
             if same_sign == 1 && a.row(r).0.len() == 1 && p.row_bounds().lower()[r] != 0. {
                 supply = Some((j, r, -v));
                 break;
             }
         }
         let (j, r, s) = supply?;
+
         if s == 0.
             || cols.len() < 2
             || cols
@@ -86,23 +100,28 @@ fn graph(p: &Problem) -> Option<Graph> {
         {
             return None;
         }
+
         *rhs = s;
         fixed[j] = true;
         removed[r] = true;
         supplies.push((j, r, i));
     }
+
     // The nonzero count and the degree cap imply exactly two ends per edge.
     let mut color = vec![None; m];
     let mut left = Vec::with_capacity(m / 2);
     let mut stack = Vec::new();
+
     for root in 0..m {
         if removed[root] || color[root].is_some() {
             continue;
         }
         color[root] = Some(true);
         stack.push(root);
+
         while let Some(i) = stack.pop() {
             let side = color[i]?;
+
             if side {
                 left.push(i);
             }
@@ -111,10 +130,12 @@ fn graph(p: &Problem) -> Option<Graph> {
                     continue;
                 }
                 let edge = &mut edges[j as usize];
+
                 if edge[usize::from(!side)] != i {
                     edge.swap(0, 1);
                 }
                 let other = edge[usize::from(side)];
+
                 match color[other] {
                     None => {
                         color[other] = Some(!side);
@@ -142,9 +163,11 @@ pub(super) fn solve(
     expired: impl Fn() -> bool,
 ) -> Option<Point> {
     let m = p.num_rows();
+
     if expired() {
         return None;
     }
+
     let Graph {
         edges,
         left,
@@ -152,11 +175,15 @@ pub(super) fn solve(
         supplies,
         fixed,
     } = graph(p)?;
+
     if left.len() as u64 > limit {
         return None;
     }
+
     let cost = |j: usize| p.sense().sign() * p.objective()[j];
+
     let mut y = vec![0.; m];
+
     // Start with feasible prices on the right. Subtracting the cheapest
     // incident cost removes large column offsets before the first search.
     for (j, &[_, v]) in edges.iter().enumerate() {
@@ -164,16 +191,21 @@ pub(super) fn solve(
             y[v] = f64::min(y[v], cost(j));
         }
     }
+
     let mut mate = vec![None::<usize>; m];
+
     let mut dist = vec![f64::INFINITY; m];
+
     let mut from = vec![0; m];
     let mut queue = BinaryHeap::new();
     let mut reached = Vec::new();
     let mut touched = Vec::new();
+
     for &root in &left {
         if expired() {
             return None;
         }
+
         *iterations += 1;
         // Dual feasibility on the newly introduced left vertex.
         y[root] = p
@@ -187,6 +219,7 @@ pub(super) fn solve(
                 cost(j) - y[edges[j][1]]
             })
             .fold(f64::INFINITY, f64::min);
+
         // Only clear right vertices touched by the last search. Every
         // left distance is overwritten on entry to the alternating tree.
         for v in touched.drain(..) {
@@ -195,17 +228,21 @@ pub(super) fn solve(
         dist[root] = 0.;
         queue.clear();
         reached.clear();
+
         let mut u = root;
         let mut end = loop {
             reached.push(u);
+
             // Matched edges are tight. Crossing one backwards costs zero.
             for &j in p.constraints().row(u).0 {
                 let j = j as usize;
+
                 if fixed[j] {
                     continue;
                 }
                 let v = edges[j][1];
                 let d = dist[u] + (cost(j) - y[u] - y[v]).max(0.);
+
                 if d < dist[v] {
                     if dist[v].is_infinite() {
                         touched.push(v);
@@ -219,26 +256,32 @@ pub(super) fn solve(
             }
             let v = loop {
                 let Reverse((bits, _, v)) = queue.pop()?;
+
                 if bits == dist[v].to_bits() {
                     break v;
                 }
             };
+
             let Some(j) = mate[v] else { break v };
             u = edges[j][0];
             dist[u] = dist[v];
+
             if expired() {
                 return None;
             }
         };
+
         // Shift the prices along the search tree. Its matched edges stay
         // tight and all edges on the augmenting path become tight.
         for &i in &reached {
             let delta = dist[end] - dist[i];
             y[i] += delta;
+
             if let Some(j) = mate[i] {
                 y[edges[j][1]] -= delta;
             }
         }
+
         loop {
             let j = from[end];
             let i = edges[j][0];
@@ -247,7 +290,9 @@ pub(super) fn solve(
             end = edges[old][1];
         }
     }
+
     let mut x = vec![0.; p.num_vars()];
+
     for i in left {
         x[mate[i]?] = 1.;
     }
@@ -255,8 +300,10 @@ pub(super) fn solve(
         x[j] = 1.;
         y[r] = cost(j) + y[i];
     }
+
     for (v, rhs) in y.iter_mut().zip(scale) {
         *v /= rhs;
     }
+
     Some(Point { x, y })
 }

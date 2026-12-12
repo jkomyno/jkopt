@@ -18,13 +18,17 @@ impl Simplex {
         let matrix = problem.constraints();
         let vars = problem.var_bounds();
         let rows = problem.row_bounds();
+
         let mut inv = vec![0.0; trial.len()];
+
         for i in 0..problem.num_rows() {
             let (indices, values) = matrix.row(i);
+
             for (&j, &v) in indices.iter().zip(values) {
                 inv[j as usize] += v * v;
             }
         }
+
         for (j, v) in inv.iter_mut().enumerate() {
             *v = if *v > 0.0 && self.status[j] == Basic {
                 v.recip()
@@ -32,29 +36,36 @@ impl Simplex {
                 0.0
             };
         }
+
         // Extrapolate consecutive sweep outputs, never extrapolated inputs.
         // On a poorly identified face momentum can oscillate. Replay plain
         // projections from the original point if the first pass fails.
         let initial = trial.to_vec();
         let mut previous = trial.to_vec();
+
         for k in 0..2 * SWEEPS {
             if k == SWEEPS {
                 trial.copy_from_slice(&initial);
             }
+
             for i in 0..problem.num_rows() {
                 let ax = matrix.row_dot(i, trial);
                 let diff = ax.clamp(rows.lower()[i], rows.upper()[i]) - ax;
+
                 if diff == 0.0 {
                     continue;
                 }
+
                 let (indices, values) = matrix.row(i);
                 let norm = indices
                     .iter()
                     .zip(values)
                     .map(|(&j, &a)| inv[j as usize] * a * a)
                     .sum::<f64>();
+
                 if norm > 0.0 {
                     let step = diff / norm;
+
                     for (&j, &a) in indices.iter().zip(values) {
                         let j = j as usize;
                         trial[j] =
@@ -62,20 +73,26 @@ impl Simplex {
                     }
                 }
             }
+
             if k < SWEEPS {
                 let beta = k as f64 / (k + 3) as f64;
+
                 for (j, value) in trial.iter_mut().enumerate() {
                     if inv[j] == 0.0 {
                         continue;
                     }
+
                     let projected = *value;
+
                     if k > 0 {
                         *value = (projected + beta * (projected - previous[j]))
                             .clamp(vars.lower()[j], vars.upper()[j]);
                     }
+
                     previous[j] = projected;
                 }
             }
+
             if done(trial) {
                 break;
             }
@@ -95,31 +112,40 @@ impl Simplex {
     ) -> Option<Certificate> {
         let units = &self.scale[problem.num_vars()..];
         let rows = problem.row_bounds();
+
         for (v, d) in y.iter_mut().zip(units) {
             *v *= d;
         }
+
         let norm = y.iter().map(|v| v.abs()).fold(0.0, f64::max);
+
         for v in &mut y {
             if v.abs() < 1e-12 * norm {
                 *v = 0.0;
             }
         }
+
         for _ in 0..64 {
             if expired() {
                 break;
             }
+
             for j in 0..problem.num_vars() {
                 let lower = bounds.lower()[j].is_finite();
                 let upper = bounds.upper()[j].is_finite();
+
                 if lower && upper {
                     continue;
                 }
+
                 let (indices, values) = self.columns.row(j);
                 let mut price = 0.0;
                 let mut magnitude = 0.0;
                 let mut length = 0.0;
+
                 for (&i, &a) in indices.iter().zip(values) {
                     let v = y[i as usize];
+
                     if v != 0.0 {
                         price += a * v;
                         magnitude += (a * v).abs();
@@ -129,6 +155,7 @@ impl Simplex {
                 if length == 0.0 {
                     continue;
                 }
+
                 // Aim just inside one-sided constraints. The compensated
                 // verifier still rejects any wrong sign, however small.
                 let margin = 1e-14 * magnitude;
@@ -139,12 +166,16 @@ impl Simplex {
                 } else {
                     0.0
                 };
+
                 if target != price {
                     let step = (target - price) / length;
+
                     for (&i, &a) in indices.iter().zip(values) {
                         let i = i as usize;
+
                         if y[i] != 0.0 {
                             y[i] += step * a;
+
                             if (y[i] < 0.0 && rows.upper()[i].is_infinite())
                                 || (y[i] > 0.0 && rows.lower()[i].is_infinite())
                             {
@@ -154,7 +185,9 @@ impl Simplex {
                     }
                 }
             }
+
             let trial = y.iter().zip(units).map(|(v, d)| v / d).collect();
+
             if let Some(cert) = certificate::farkas(problem, bounds, trial) {
                 return Some(cert);
             }
@@ -179,15 +212,18 @@ mod tests {
         .unwrap();
         let mut simplex = Simplex::new(&lp).unwrap();
         simplex.status[..2].fill(Basic);
+
         let mut point = [1., 0.];
         let mut first = [0.; 2];
         let mut sweeps = 0;
         let mut reached = false;
         simplex.project_basic(&lp, &mut point, |x| {
             sweeps += 1;
+
             if sweeps == 1 {
                 first.copy_from_slice(x);
             }
+
             if sweeps <= SWEEPS {
                 reached |= (0..2).all(|i| lp.constraints().row_dot(i, x).abs() < 1e-5);
             }

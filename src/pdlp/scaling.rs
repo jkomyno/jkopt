@@ -40,9 +40,12 @@ impl Scaling {
         cones: &[SecondOrderCone],
     ) -> (Self, Csr<f64>) {
         let mut scaled = matrix.clone();
+
         let mut row = vec![1.0; matrix.nrows()];
+
         let mut col = vec![1.0; matrix.ncols()];
         let (unit_rows, unit_cols) = (vec![1.0; matrix.nrows()], vec![1.0; matrix.ncols()]);
+
         for _ in 0..GEOMETRIC_ITERATIONS {
             let (mut row_range, _) = abs_range(&scaled);
             equalize_cone_rows(&mut row_range, cones);
@@ -55,6 +58,7 @@ impl Scaling {
             equalize_cone_rows(&mut row_max, cones);
             apply(&mut scaled, &mut row, &mut col, &row_max, &col_max);
         }
+
         let (mut row_sum, col_sum) = abs_reduce(&scaled, |a, b| a + b);
         equalize_cone_rows(&mut row_sum, cones);
         apply(&mut scaled, &mut row, &mut col, &row_sum, &col_sum);
@@ -129,6 +133,7 @@ impl Scaling {
         for (x, d) in x.iter_mut().zip(&self.col) {
             *x *= d / self.bound;
         }
+
         for (y, r) in y.iter_mut().zip(&self.row) {
             *y *= r / self.objective;
         }
@@ -146,9 +151,12 @@ fn equalize_cone_rows(magnitudes: &mut [f64], cones: &[SecondOrderCone]) {
 /// Reduces the absolute values of every row and every column with `combine`.
 fn abs_reduce(matrix: &Csr<f64>, combine: impl Fn(f64, f64) -> f64) -> (Vec<f64>, Vec<f64>) {
     let mut rows = vec![0.0; matrix.nrows()];
+
     let mut cols = vec![0.0; matrix.ncols()];
+
     for (row, row_acc) in rows.iter_mut().enumerate() {
         let (indices, values) = matrix.row(row);
+
         for (&col, value) in indices.iter().zip(values) {
             *row_acc = combine(*row_acc, value.abs());
             cols[col as usize] = combine(cols[col as usize], value.abs());
@@ -164,10 +172,14 @@ fn abs_range(matrix: &Csr<f64>) -> (Vec<f64>, Vec<f64>) {
         range.0 = range.0.min(magnitude);
         range.1 = range.1.max(magnitude);
     };
+
     let mut rows = vec![(f64::INFINITY, 0.0); matrix.nrows()];
+
     let mut cols = vec![(f64::INFINITY, 0.0); matrix.ncols()];
+
     for (row, row_range) in rows.iter_mut().enumerate() {
         let (indices, values) = matrix.row(row);
+
         for (&col, value) in indices.iter().zip(values) {
             if *value != 0.0 {
                 widen(row_range, value.abs());
@@ -175,7 +187,9 @@ fn abs_range(matrix: &Csr<f64>) -> (Vec<f64>, Vec<f64>) {
             }
         }
     }
+
     let product = |(low, high): (f64, f64)| if high > 0.0 { low * high } else { 0.0 };
+
     (
         rows.into_iter().map(product).collect(),
         cols.into_iter().map(product).collect(),
@@ -201,9 +215,11 @@ fn apply(
     let row_factor: Vec<f64> = row_magnitude.iter().map(factor).collect();
     let col_factor: Vec<f64> = col_magnitude.iter().map(factor).collect();
     matrix.scale(&row_factor, &col_factor);
+
     for (scale, factor) in row.iter_mut().zip(&row_factor) {
         *scale *= factor;
     }
+
     for (scale, factor) in col.iter_mut().zip(&col_factor) {
         *scale *= factor;
     }
@@ -223,6 +239,7 @@ pub(super) fn spectral_bound(matrix: &Csr<f64>) -> f64 {
 /// The norm of the finite row bounds, counting an equality row once.
 pub(crate) fn bound_norm(lower: &[f64], upper: &[f64]) -> f64 {
     let mut sum = 0.0;
+
     for (&lo, &hi) in lower.iter().zip(upper) {
         if hi.is_finite() {
             sum += hi * hi;
@@ -253,14 +270,19 @@ pub(crate) fn max_singular_value(matrix: &Csr<f64>) -> f64 {
             2.0 * unit - 1.0
         })
         .collect();
+
     let mut av = vec![0.0; matrix.nrows()];
+
     let mut atav = vec![0.0; matrix.ncols()];
     let mut sigma_sq = 0.0;
+
     for _ in 0..MAX_ITERATIONS {
         let v_norm = norm(&v);
+
         if v_norm == 0.0 {
             return 0.0;
         }
+
         for value in &mut v {
             *value /= v_norm;
         }
@@ -274,10 +296,12 @@ pub(crate) fn max_singular_value(matrix: &Csr<f64>) -> f64 {
             .sum::<f64>()
             .sqrt();
         v.copy_from_slice(&atav);
+
         if residual <= TOLERANCE * sigma_sq {
             break;
         }
     }
+
     sigma_sq.max(0.0).sqrt()
 }
 
@@ -293,18 +317,23 @@ mod tests {
             [(0, 0, 100.0), (0, 1, 1.0), (1, 1, 0.01), (1, 2, 4.0)],
         )
         .unwrap();
+
         let rows = Bounds::equal_to(vec![3.0, 4.0]).unwrap();
         let (scaling, scaled) = Scaling::new(&a, &rows, &[1.0, 2.0, 3.0], &[]);
         let (row_max, col_max) = abs_reduce(&scaled, f64::max);
+
         for magnitude in row_max.iter().chain(&col_max) {
             assert!((0.2..=2.0).contains(magnitude), "{magnitude} is not near 1");
         }
+
         let mut x = scaling.vars([1.0, -2.0, 3.0].into_iter());
         let mut y = scaling.duals([0.5, -4.0].into_iter());
         scaling.to_original(&mut x, &mut y);
+
         for (got, want) in x.iter().zip([1.0, -2.0, 3.0]) {
             assert!((got - want).abs() < 1e-12);
         }
+
         for (got, want) in y.iter().zip([0.5, -4.0]) {
             assert!((got - want).abs() < 1e-12);
         }

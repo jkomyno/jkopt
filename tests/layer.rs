@@ -19,6 +19,7 @@ fn model(data: &[f64], options: Settings) -> QuadraticLayer {
 const DATA: [f64; 20] = [
     1., -2., 0.4, 1.5, -1., 1., 2., 0.5, 0.3, 0.7, 0.1, 2., -1., -3., 0.4, 1., 2., 4., -1., 3.,
 ];
+
 const UP: [f64; 6] = [1., 2., -1., 0.2, -0.4, 3.];
 
 #[test]
@@ -44,6 +45,7 @@ fn every_vjp_entry_matches_central_differences_on_a_batch() {
         grad.targets,
     ]
     .concat();
+
     let loss = |d: &[f64]| {
         model(d, settings())
             .forward(&d[10..16], &d[16..])
@@ -55,6 +57,7 @@ fn every_vjp_entry_matches_central_differences_on_a_batch() {
             .sum::<f64>()
     };
     assert_eq!(derivatives.len(), DATA.len());
+
     for (i, &expected) in derivatives.iter().enumerate() {
         let mut d = DATA;
         let h = 1e-5;
@@ -77,6 +80,7 @@ fn hard_and_soft_rows_reuse_slots_and_reject_invalid_batches() {
     let (c, b) = (&data[10..16], &data[16..]);
     let out = layer.forward(c, b).unwrap();
     assert!(out.iterations() > 0);
+
     for ((x, y), target) in out
         .primal()
         .chunks(3)
@@ -138,6 +142,7 @@ fn device_matches_cpu(device: jkopt::Device, precision: jkopt::Precision) {
         (0..m).flat_map(|i| [(i, i, 1.), (i, i + m, -0.4), (i, (i + 1) % m, 0.2)]),
     )
     .unwrap();
+
     let build = |options| {
         QuadraticLayer::new(
             a.clone(),
@@ -154,9 +159,11 @@ fn device_matches_cpu(device: jkopt::Device, precision: jkopt::Precision) {
         check_every: 16,
         ..settings()
     });
+
     for batch in [17, 1, 3] {
         let mut b: Vec<_> = (0..m * batch).map(|i| (i as f64).sin()).collect();
         let mut c: Vec<_> = (0..n * batch).map(|i| (i as f64).cos()).collect();
+
         if batch > 1 {
             b[..m].fill(0.);
             c[..n].fill(0.);

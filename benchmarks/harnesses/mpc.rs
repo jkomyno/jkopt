@@ -31,33 +31,41 @@ impl Layout {
     fn state(self, k: usize) -> usize {
         6 * k
     }
+
     /// Input `k` in `0..N`.
     fn input(self, k: usize) -> usize {
         6 * (self.horizon + 1) + 3 * k
     }
+
     /// Tracking error bound for state `k` in `1..=N`.
     fn tracking(self, k: usize) -> usize {
         self.input(self.horizon) + 6 * (k - 1)
     }
+
     /// Input magnitude bound for input `k` in `0..N`.
     fn effort(self, k: usize) -> usize {
         self.tracking(self.horizon + 1) + 3 * k
     }
+
     fn vars(self) -> usize {
         self.effort(self.horizon)
     }
+
     /// Dynamics rows linking state `k` to state `k + 1`.
     fn dynamics_row(self, k: usize) -> usize {
         6 * k
     }
+
     /// The two rows per component bounding the tracking error of state `k`.
     fn tracking_row(self, k: usize) -> usize {
         6 * self.horizon + 12 * (k - 1)
     }
+
     /// The two rows per component bounding input `k`.
     fn effort_row(self, k: usize) -> usize {
         18 * self.horizon + 6 * k
     }
+
     fn rows(self) -> usize {
         24 * self.horizon
     }
@@ -66,6 +74,7 @@ impl Layout {
 fn problem(layout: Layout, initial: [f64; 6]) -> Problem {
     let n = layout.horizon;
     let mut entries = Vec::new();
+
     for k in 0..n {
         let (now, next, input, row) = (
             layout.state(k),
@@ -73,6 +82,7 @@ fn problem(layout: Layout, initial: [f64; 6]) -> Problem {
             layout.input(k),
             layout.dynamics_row(k),
         );
+
         for i in 0..3 {
             // p' = p + dt v + dt²/2 u
             entries.push((row + i, next + i, 1.0));
@@ -127,10 +137,13 @@ fn problem(layout: Layout, initial: [f64; 6]) -> Problem {
 
 fn var_bounds(layout: Layout, initial: [f64; 6]) -> Bounds {
     let n = layout.horizon;
+
     let mut lower = vec![f64::NEG_INFINITY; layout.vars()];
+
     let mut upper = vec![f64::INFINITY; layout.vars()];
     lower[..6].copy_from_slice(&initial);
     upper[..6].copy_from_slice(&initial);
+
     for k in 1..=n {
         let state = layout.state(k);
         lower[state + 3..state + 6].fill(-MAX_SPEED);
@@ -162,20 +175,24 @@ fn shift(layout: Layout, solution: &Solution) -> (Vec<f64>, Vec<f64>) {
     advance(&mut y, &|k| layout.dynamics_row(k), 0, n - 1, 6);
     advance(&mut y, &|k| layout.tracking_row(k), 1, n, 12);
     advance(&mut y, &|k| layout.effort_row(k), 0, n - 1, 6);
+
     (x, y)
 }
 
 /// Applies the first input to the plant, with a small seeded disturbance.
 fn plant(state: [f64; 6], input: &[f64], noise: &mut u64) -> [f64; 6] {
     let mut next = state;
+
     for i in 0..3 {
         next[i] = state[i] + DT * state[3 + i] + DT * DT / 2.0 * input[i];
         next[3 + i] = state[3 + i] + DT * input[i];
     }
+
     for value in &mut next {
         *noise = noise
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1_442_695_040_888_963_407);
+
         #[allow(clippy::cast_precision_loss)]
         let unit = (*noise >> 11) as f64 / (1_u64 << 53) as f64;
         *value += 0.01 * (2.0 * unit - 1.0);
@@ -212,10 +229,12 @@ fn closed_loop(
         solve_ms: Vec::new(),
         setup_ms: Vec::new(),
     };
+
     let mut state = START;
     let mut noise = 42_u64;
     let mut session: Option<Solver> = None;
     let mut previous: Option<Solution> = None;
+
     for _ in 0..steps {
         let setup = Instant::now();
         let mut solver = match session.take() {
@@ -227,10 +246,12 @@ fn closed_loop(
             }
             _ => method(&problem(layout, state), settings.clone()).map_err(|e| e.to_string())?,
         };
+
         if let (Mode::Shifted, Some(previous)) = (mode, &previous) {
             let (x, y) = shift(layout, previous);
             solver.warm_start(&x, &y).expect("same dimensions");
         }
+
         run.setup_ms.push(setup.elapsed().as_secs_f64() * 1e3);
 
         let solution = solver.solve();
@@ -238,11 +259,13 @@ fn closed_loop(
         #[allow(clippy::cast_precision_loss)]
         run.iterations.push(solution.iterations as f64);
         run.solve_ms.push(solution.solve_time.as_secs_f64() * 1e3);
+
         let input = layout.input(0);
         state = plant(state, &solution.x[input..input + 3], &mut noise);
         previous = Some(solution);
         session = Some(solver);
     }
+
     Ok(run)
 }
 
@@ -268,9 +291,11 @@ fn main() -> Result<(), String> {
         ..Settings::default()
     };
     let mut args = std::env::args().skip(1).filter(|arg| arg != "--bench");
+
     while let Some(arg) = args.next() {
         let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
         let bad = |error: &dyn std::fmt::Display| format!("{arg} {value:?}: {error}");
+
         match arg.as_str() {
             "--method" => {
                 method = match value.as_str() {
@@ -299,6 +324,7 @@ fn main() -> Result<(), String> {
             _ => return Err(format!("unknown option {arg}")),
         }
     }
+
     if horizons.iter().any(|&n| n < 2) || steps == 0 {
         return Err("horizons must be at least 2 and steps at least 1".to_owned());
     }
@@ -309,6 +335,7 @@ fn main() -> Result<(), String> {
     for horizon in horizons {
         let layout = Layout { horizon };
         let nnz = problem(layout, START).constraints().nnz();
+
         for (mode, name) in [
             (Mode::Cold, "cold"),
             (Mode::Warm, "warm"),

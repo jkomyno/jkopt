@@ -30,6 +30,7 @@ fn gather(indices: &[usize], values: &[f64]) -> Vec<f64> {
 
 fn implied(row: &Sparse, j: usize, rhs: f64, bounds: &Bounds) -> bool {
     let (mut lo, mut hi) = (rhs, rhs);
+
     for (&k, &a) in row {
         if k != j {
             let l = a * bounds.lower()[k];
@@ -50,9 +51,12 @@ impl Reduction {
         let a = p.constraints();
         let (m, n) = (a.nrows(), a.ncols());
         let mut rows = vec![Sparse::new(); m];
+
         let mut cols = vec![Sparse::new(); n];
+
         for (i, row) in rows.iter_mut().enumerate() {
             let (indices, values) = a.row(i);
+
             for (&j, &v) in indices.iter().zip(values) {
                 if v != 0. {
                     row.insert(j as usize, v);
@@ -60,6 +64,7 @@ impl Reduction {
                 }
             }
         }
+
         let mut rhs = p.row_bounds().lower().to_vec();
         let sign = p.sense().sign();
         let mut cost: Vec<_> = p.objective().iter().map(|v| v * sign).collect();
@@ -67,17 +72,22 @@ impl Reduction {
         let mut pivots = Vec::new();
         let mut order: Vec<_> = (0..m).collect();
         order.sort_by_key(|&i| rows[i].len());
+
         for _ in 0..3 {
             let before = pivots.len();
+
             for &i in &order {
                 if expired() {
                     return None;
                 }
+
                 let row = &rows[i];
                 let width = row.len();
+
                 if !(1..=128).contains(&width) {
                     continue;
                 }
+
                 let largest = row.values().map(|a| a.abs()).fold(0., f64::max);
                 // At worst the pivot creates (width-1)(height-1) entries
                 // while removing width+height-1. Permit no net fill.
@@ -99,21 +109,27 @@ impl Reduction {
                 else {
                     continue;
                 };
+
                 let mut terms = std::mem::take(&mut rows[i]);
                 let mut prices = std::mem::take(&mut cols[j]);
                 let value = terms.remove(&j)?;
                 prices.remove(&i);
+
                 for (&k, &v) in &terms {
                     cols[k].remove(&i);
                     cost[k] -= v * (cost[j] / value);
                 }
                 offset += rhs[i] * (cost[j] / value);
+
                 for (&r, &entry) in &prices {
                     rows[r].remove(&j);
+
                     let factor = entry / value;
                     rhs[r] -= factor * rhs[i];
+
                     for (&k, &v) in &terms {
                         let new = rows[r].get(&k).copied().unwrap_or_default() - factor * v;
+
                         if new == 0. {
                             rows[r].remove(&k);
                             cols[k].remove(&r);
@@ -133,30 +149,40 @@ impl Reduction {
                     prices,
                 });
             }
+
             if pivots.len() == before {
                 break;
             }
         }
+
         // Only rebuild the matrix for a material reduction in order.
         if pivots.is_empty() || pivots.len() * 10 < m || expired() {
             return None;
         }
         let mut keep_row = vec![true; m];
+
         let mut keep_col = vec![true; n];
+
         for pivot in &pivots {
             keep_row[pivot.row] = false;
             keep_col[pivot.col] = false;
         }
+
         let live_rows: Vec<_> = (0..m).filter(|&i| keep_row[i]).collect();
         let live_cols: Vec<_> = (0..n).filter(|&j| keep_col[j]).collect();
+
         let mut index = vec![0; n];
+
         for (k, &j) in live_cols.iter().enumerate() {
             index[j] = k;
         }
+
         let mut entries = Vec::new();
+
         for (r, &i) in live_rows.iter().enumerate() {
             entries.extend(rows[i].iter().map(|(&j, &v)| (r, index[j], v)));
         }
+
         let vars = p.var_bounds();
         let problem = Problem::minimize(
             gather(&live_cols, &cost),
@@ -188,18 +214,22 @@ impl Reduction {
 
     pub fn recover(&self, point: Point) -> Point {
         let mut x = vec![0.; self.cols.len() + self.pivots.len()];
+
         let mut y = vec![0.; self.rows.len() + self.pivots.len()];
+
         for (&j, v) in self.cols.iter().zip(point.x) {
             x[j] = v;
         }
         for (&i, v) in self.rows.iter().zip(point.y) {
             y[i] = v;
         }
+
         for p in self.pivots.iter().rev() {
             // Solve the eliminated equation and enforce zero reduced cost.
             x[p.col] = p.terms.iter().fold(p.rhs, |b, (&k, &a)| b - a * x[k]) / p.value;
             y[p.row] = p.prices.iter().fold(p.cost, |c, (&r, &a)| c - a * y[r]) / p.value;
         }
+
         Point { x, y }
     }
 }

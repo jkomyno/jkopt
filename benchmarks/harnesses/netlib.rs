@@ -43,9 +43,11 @@ fn options() -> Result<Options, String> {
         settings: Settings::default(),
     };
     let mut args = std::env::args().skip(1).filter(|arg| arg != "--bench");
+
     while let Some(arg) = args.next() {
         let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
         let bad = |error: &dyn std::fmt::Display| format!("{arg} {value:?}: {error}");
+
         match arg.as_str() {
             "--suite" => {
                 options.suite = match value.as_str() {
@@ -88,6 +90,7 @@ fn options() -> Result<Options, String> {
             _ => return Err(format!("unknown option {arg}")),
         }
     }
+
     options.settings.time_limit = Some(
         Duration::try_from_secs_f64(options.time_limit)
             .map_err(|e| format!("--time-limit: {e}"))?,
@@ -99,15 +102,18 @@ fn check_infeasible(root: &Path, options: &Options) -> Result<(), String> {
     let manifest = include_str!("../infeasible.tsv");
     let mut total = 0;
     let mut verified = 0;
+
     println!("name\trows\tcols\tnnz\tstatus\titerations\trestarts\tseconds\tverified");
     for line in manifest.lines().skip(1) {
         let fields: Vec<_> = line.split('\t').collect();
         let &[name, rows, cols, nnz, _, _] = fields.as_slice() else {
             return Err(format!("malformed manifest line: {line}"));
         };
+
         if options.only.as_deref().is_some_and(|only| only != name) {
             continue;
         }
+
         let path = root.join(format!(".cache/benchmarks/infeasible/{name}.mps"));
         let text = std::fs::read_to_string(&path).map_err(|error| {
             format!(
@@ -122,9 +128,11 @@ fn check_infeasible(root: &Path, options: &Options) -> Result<(), String> {
             problem.num_vars(),
             problem.constraints().nnz(),
         ];
+
         if dimensions.map(|v| v.to_string()) != [rows, cols, nnz] {
             return Err(format!("{name}: dimensions differ from the manifest"));
         }
+
         let mut solver = (options.method)(problem, options.settings.clone())
             .map_err(|error| format!("{name}: {error}"))?;
         let solution = solver.solve();
@@ -134,7 +142,9 @@ fn check_infeasible(root: &Path, options: &Options) -> Result<(), String> {
             }
             _ => false,
         };
+
         total += 1;
+
         if valid {
             verified += 1;
         }
@@ -146,6 +156,7 @@ fn check_infeasible(root: &Path, options: &Options) -> Result<(), String> {
             solution.solve_time.as_secs_f64()
         );
     }
+
     if total == 0 {
         return Err("no instance matched".to_owned());
     }
@@ -170,6 +181,7 @@ fn export_point(
 ) -> std::io::Result<()> {
     let mut out = BufWriter::new(std::fs::File::create_new(path)?);
     writeln!(out, "{seconds}")?;
+
     for (names, values) in [
         (&model.column_names, &solution.x),
         (&model.row_names, &solution.y),
@@ -178,18 +190,21 @@ fn export_point(
             writeln!(out, "{name}\t{value}")?;
         }
     }
+
     out.flush()
 }
 
 fn main() -> Result<(), String> {
     let options = options()?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+
     if let Suite::Infeasible = options.suite {
         if options.points.is_some() || options.generated_dir.is_some() {
             return Err("--points and --generated-dir require the feasible suite".into());
         }
         return check_infeasible(root, &options);
     }
+
     let (inputs, manifest_path) = match &options.generated_dir {
         Some(dir) => (dir.clone(), dir.join("cases.tsv")),
         None => (
@@ -207,6 +222,7 @@ fn main() -> Result<(), String> {
     let mut false_positives = 0;
     let (mut log_time, mut log_iterations) = (0.0, 0.0);
     let mut worst_objective_error = 0.0_f64;
+
     for line in manifest.lines().skip(1) {
         let fields: Vec<&str> = line.split('\t').collect();
         let &[name, tier, _rows, _cols, _nnz, reference, _sha256] = fields.as_slice() else {
@@ -216,9 +232,11 @@ fn main() -> Result<(), String> {
         let reference: f64 = reference
             .parse()
             .map_err(|e| format!("{name}: objective: {e}"))?;
+
         if tier > options.tier || options.only.as_deref().is_some_and(|only| only != name) {
             continue;
         }
+
         if name.is_empty()
             || !name
                 .bytes()
@@ -226,6 +244,7 @@ fn main() -> Result<(), String> {
         {
             return Err(format!("invalid instance name {name:?}"));
         }
+
         let path = inputs.join(format!("{name}.mps"));
         let text = std::fs::read_to_string(&path).map_err(|error| {
             format!(
@@ -233,6 +252,7 @@ fn main() -> Result<(), String> {
                 path.display()
             )
         })?;
+
         total += 1;
         let model = match jkopt::parse_mps(&text) {
             Ok(model) => model,
@@ -242,22 +262,27 @@ fn main() -> Result<(), String> {
                 continue;
             }
         };
+
         let problem = &model.problem;
         let start = Instant::now();
         let mut solver = (options.method)(problem, options.settings.clone())
             .map_err(|error| error.to_string())?;
         let solution = solver.solve();
+
         if let Some(dir) = &options.points {
             let seconds = start.elapsed().as_secs_f64();
             export_point(&dir.join(format!("{name}.tsv")), &model, &solution, seconds)
                 .map_err(|e| format!("{name}: {e}"))?;
         }
+
         if matches!(solution.status, Status::Infeasible | Status::Unbounded) {
             false_positives += 1;
         }
+
         let objective_error = (solution.objective - reference).abs() / reference.abs().max(1.0);
         // An unsolved instance is charged the full time limit (PAR-1).
         let seconds = solution.solve_time.as_secs_f64();
+
         if solution.status == Status::Optimal {
             solved += 1;
             log_time += (seconds + SHIFT).ln();
@@ -265,10 +290,12 @@ fn main() -> Result<(), String> {
         } else {
             log_time += (options.time_limit + SHIFT).ln();
         }
+
         #[allow(clippy::cast_precision_loss)]
         {
             log_iterations += (solution.iterations as f64 + SHIFT).ln();
         }
+
         println!(
             "{name}\t{}\t{}\t{}\t{:?}\t{}\t{}\t{seconds:.4}\t{:.2e}\t{:.2e}\t{:.2e}\t{:.10e}\t{objective_error:.2e}",
             problem.num_rows(),
@@ -283,9 +310,11 @@ fn main() -> Result<(), String> {
             solution.objective,
         );
     }
+
     if total == 0 {
         return Err("no instance matched".to_owned());
     }
+
     let mean = |log_sum: f64| (log_sum / f64::from(total)).exp() - SHIFT;
     eprintln!(
         "{} on {} tolerance {:e}, tier <= {}, limit {} s: solved {solved}/{total}, \

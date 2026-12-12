@@ -9,6 +9,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .skip(1)
         .find(|arg| arg != "--bench")
         .ok_or("expected an MPS file")?;
+
     let lp = parse_mps(&std::fs::read_to_string(path)?)?.problem;
     eprintln!(
         "{} rows, {} columns, {} nonzeros",
@@ -19,6 +20,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let devices = [Device::Cuda, Device::CudaGrid { rows: 1, cols: 2 }];
     let mut objective = None::<f64>;
     let mut times = [[0.0; 5]; 2];
+
     println!("trial\tdevice\tsetup_s\tsolve_s\titerations\tobjective\tprimal\tdual\tgap");
     for trial in 0..=5 {
         for index in [trial % 2, 1 - trial % 2] {
@@ -31,6 +33,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 check_every: 512,
                 ..Settings::default()
             };
+
             let start = Instant::now();
             let mut solver = Solver::new(&lp, settings)?;
             let setup = start.elapsed().as_secs_f64();
@@ -44,15 +47,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             assert_eq!(result.status, Status::Optimal);
             let reference = objective.get_or_insert(result.objective);
             assert!((result.objective - *reference).abs() <= 1e-4 * (1.0 + reference.abs()));
+
             if trial > 0 {
                 times[index][trial - 1] = seconds;
             }
         }
     }
+
     let [one, two] = times.map(|mut samples| {
         samples.sort_by(f64::total_cmp);
         samples[2]
     });
+
     eprintln!(
         "Median solve after warmup: {one:.3} s on one GPU, {two:.3} s on two ({:.2}x)",
         one / two

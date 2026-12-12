@@ -23,12 +23,14 @@ pub(in crate::pdlp) fn cuda_grid(
         .map(|i| cubecl::Device::cuda(i).map_err(|_| unavailable.clone()))
         .collect::<Result<Vec<_>, _>>()?;
     let clients: Vec<_> = devices.iter().map(cubecl::Device::client).collect();
+
     if count > 1
         && (DeviceHandle::<dyn Server>::is_blocking()
             || clients.iter().any(|client| !client.has_device_transport()))
     {
         return Err(unavailable);
     }
+
     match precision {
         Precision::F32 => build::<f32>(matrix, device, layout, clients),
         Precision::F64 => build::<f64>(matrix, device, layout, clients),
@@ -46,7 +48,9 @@ fn build<T: GpuReal>(
         .iter()
         .map(|client| client.service_id().device)
         .collect();
+
     let mut tiles = Vec::with_capacity(clients.len());
+
     for (ordinal, client) in clients.into_iter().enumerate() {
         if !client.properties().supports_type(T::cube_type()) {
             return Err(SettingsError::PrecisionUnsupported {
@@ -54,6 +58,7 @@ fn build<T: GpuReal>(
                 precision: T::PRECISION,
             });
         }
+
         let (i, j) = (ordinal / width, ordinal % width);
         let (rows, cols) = (layout.rows[i].clone(), layout.cols[j].clone());
         let column = ids[j..].iter().step_by(width).copied().collect();
@@ -141,8 +146,10 @@ impl<T: GpuReal> CudaGrid<T> {
     fn step(&mut self, steps: Steps, record: bool) {
         self.inner += 1;
         let weight = halpern_weight(self.inner);
+
         for tile in &self.tiles {
             let e = &tile.local;
+
             if let Some(exchange) = &tile.gradient {
                 exchange.start(&e.client, e.transpose.times(&e.client, &e.y));
             }
@@ -154,10 +161,12 @@ impl<T: GpuReal> CudaGrid<T> {
                 None => e.transpose.times(&e.client, &e.y),
             };
             e.primal(steps, weight, product, record);
+
             if let Some(exchange) = &tile.activity {
                 exchange.start(&e.client, e.matrix.times(&e.client, &e.reflected));
             }
         }
+
         for tile in &self.tiles {
             let e = &tile.local;
             let product = match &tile.activity {
@@ -172,6 +181,7 @@ impl<T: GpuReal> CudaGrid<T> {
 impl<T: GpuReal> Engine for CudaGrid<T> {
     fn recenter(&mut self, problem: &Centered<'_>) {
         self.inner = 0;
+
         for tile in &mut self.tiles {
             tile.local.recenter(&Centered {
                 objective: &problem.objective[tile.cols.clone()],
@@ -196,25 +206,31 @@ impl<T: GpuReal> Engine for CudaGrid<T> {
             static SUBMIT: Mutex<()> = Mutex::new(());
             {
                 let _submission = SUBMIT.lock().map_err(|_| DeviceFailure)?;
+
                 for k in 1..=iterations {
                     self.step(steps, k == iterations);
                 }
             }
+
             let mut total = Movement {
                 primal_sq: 0.,
                 dual_sq: 0.,
                 cross: 0.,
             };
+
             for tile in &mut self.tiles {
                 let part = tile.local.read_movement().await?;
+
                 // Norms count each replica once. Every tile contributes its
                 // own Δyᵢᵀ Aᵢⱼ Δxⱼ to the cross term.
                 if tile.rows.start == 0 {
                     total.primal_sq += part.primal_sq;
                 }
+
                 if tile.cols.start == 0 {
                     total.dual_sq += part.dual_sq;
                 }
+
                 total.cross += part.cross;
             }
             Ok(total)

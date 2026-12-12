@@ -43,6 +43,7 @@ fn reuses_basic_columns_for_row_edits_then_repairs_a_branch_and_reprices() {
     let edited = solver.solve();
     assert_eq!((edited.status, edited.iterations), (Status::Optimal, 0));
     assert_eq!(edited.x, [4., 1.]);
+
     for upper in [1., 4., 0., f64::INFINITY, 2.] {
         solver
             .set_var_bounds(Bounds::new(vec![0., 0.], vec![upper, f64::INFINITY]).unwrap())
@@ -53,11 +54,13 @@ fn reuses_basic_columns_for_row_edits_then_repairs_a_branch_and_reprices() {
             .solve();
         assert_eq!(reoptimized.status, Status::Optimal);
         assert!((reoptimized.objective - fresh.objective).abs() < 1e-10);
+
         if upper == 1. {
             assert_eq!(reoptimized.iterations, 1);
             assert_eq!(reoptimized.x, [1., 2.5]);
         }
     }
+
     solver.set_objective(vec![-3., 2.]).unwrap();
     let repriced = solver.solve();
     assert_eq!(repriced.status, Status::Optimal);
@@ -129,6 +132,7 @@ fn dual_ratio_test_crosses_boxed_variables_and_respects_the_budget() {
         Bounds::new(vec![0.; 4], vec![1., 1., 2., 3.]).unwrap(),
     )
     .unwrap();
+
     for iteration_limit in [1, 2, 3] {
         let mut solver = Solver::new_simplex(
             &lp,
@@ -140,12 +144,14 @@ fn dual_ratio_test_crosses_boxed_variables_and_respects_the_budget() {
         .unwrap();
         let mut result = solver.solve();
         assert_eq!(result.iterations, iteration_limit);
+
         if iteration_limit < 3 {
             assert_eq!(result.status, Status::IterationLimit);
             assert_eq!(
                 solver.basis().unwrap().0[iteration_limit as usize - 1],
                 BasisStatus::Basic
             );
+
             for _ in iteration_limit..3 {
                 result = solver.solve();
             }
@@ -168,6 +174,7 @@ fn dual_initialization_restores_original_bounds_before_returning() {
         Bounds::nonnegative(2),
     )
     .unwrap();
+
     let mut solver = Solver::new_simplex(
         &lp,
         Settings {
@@ -241,6 +248,7 @@ fn degenerate_cycling_example_terminates_at_a_vertex() {
         ],
     )
     .unwrap();
+
     let lp = Problem::maximize(
         vec![10., -57., -9., -24.],
         a,
@@ -307,6 +315,7 @@ fn strict_repricing_respects_the_remaining_budget_and_finds_an_open_ray() {
         Bounds::new(vec![0.; 2], vec![1.; 2]).unwrap(),
     )
     .unwrap();
+
     let mut solver = Solver::new_simplex(
         &lp,
         Settings {
@@ -379,6 +388,7 @@ fn refactors_and_reuses_a_sparse_basis_larger_than_the_old_table_limit() {
             (i + 1, i + 1, 1.),
         ]
     });
+
     let lp = Problem::maximize(
         [4., 3.].repeat(n / 2),
         Csr::from_triplets(m, n, entries).unwrap(),
@@ -523,6 +533,7 @@ fn auto_recovers_an_original_certificate_when_the_reduced_lp_is_infeasible() {
         Bounds::nonnegative(2 * m),
     )
     .unwrap();
+
     let mut solver = Solver::new_auto(
         &lp,
         Settings {
@@ -698,6 +709,7 @@ fn wide_interior_solve_handles_nonzero_lower_bounds() {
     let n = 4 * m;
     let terms =
         (0..n).flat_map(|j| (0..4).map(move |k| ((j + k) % m, j, if k == 0 { 4. } else { 1. })));
+
     let lp = Problem::maximize(
         [vec![7.; m], vec![6.; 3 * m]].concat(),
         Csr::from_triplets(m, n, terms).unwrap(),

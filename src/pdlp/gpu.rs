@@ -19,6 +19,7 @@
 mod multi;
 #[cfg(not(target_family = "wasm"))]
 pub(super) mod normal;
+
 #[cfg(feature = "cuda")]
 pub(super) use multi::cuda_grid;
 
@@ -44,6 +45,7 @@ const LONG_ROW: u32 = 128;
 pub(crate) trait GpuReal: Real + Float + CubeElement + LaunchArg<RuntimeArg = Self> {}
 
 impl GpuReal for f32 {}
+
 impl GpuReal for f64 {}
 
 /// The product of row `row` of a matrix with `vector`.
@@ -393,6 +395,7 @@ async fn read<T: GpuReal, const N: usize>(
     let read = client.read_async(handles).await;
     let mut bytes = read.map_err(|_| DeviceFailure)?.into_iter();
     let mut values = [const { Vec::new() }; N];
+
     for (values, buffer) in values.iter_mut().zip(buffers) {
         let bytes = bytes.next().ok_or(DeviceFailure)?;
         let read = T::from_bytes(&bytes)
@@ -400,6 +403,7 @@ async fn read<T: GpuReal, const N: usize>(
             .ok_or(DeviceFailure)?;
         *values = read.iter().map(|&value| Real::to_f64(value)).collect();
     }
+
     Ok(values)
 }
 
@@ -496,8 +500,10 @@ impl<T: GpuReal> Split<T> {
         let longest = lengths.max().filter(|&longest| longest > LONG_ROW)?;
         let segment = longest.isqrt() + 1;
         let (mut seg_ptr, mut row_seg) = (vec![0_u32], vec![0_u32]);
+
         for row in row_ptr.windows(2) {
             let mut start = row[0];
+
             while start < row[1] {
                 start = (start + segment).min(row[1]);
                 seg_ptr.push(start);
@@ -526,9 +532,11 @@ impl<T: GpuReal> SumTree<T> {
     fn new(client: &Client, items: usize, stride: usize) -> Self {
         let mut levels = Vec::new();
         let mut remaining = items;
+
         loop {
             remaining = remaining.div_ceil(CHUNK);
             levels.push(Buffer::reserve(client, remaining * stride));
+
             if remaining <= 1 {
                 break;
             }
@@ -547,9 +555,12 @@ impl<T: GpuReal> SumTree<T> {
         if self.items == 0 {
             return;
         }
+
         let mut input = input;
+
         for (depth, output) in self.levels.iter().enumerate() {
             let (count, dim) = grid(client, output.len);
+
             if squared && depth == 0 {
                 sum_squares::launch::<T>(
                     client,
@@ -570,6 +581,7 @@ impl<T: GpuReal> SumTree<T> {
                     self.stride as u32,
                 );
             }
+
             input = output;
         }
     }
@@ -654,6 +666,7 @@ impl<T: GpuReal> GpuEngine<T> {
 
     fn step(&mut self, steps: Steps, record: bool) {
         let weight = self.next_weight();
+
         if self.cols > 0 {
             let gradient = self.transpose.times(&self.client, &self.y);
             self.primal(steps, weight, gradient, record);
@@ -667,6 +680,7 @@ impl<T: GpuReal> GpuEngine<T> {
     fn primal(&self, steps: Steps, weight: T, gradient: Product<'_, T>, record: bool) {
         let client = &self.client;
         let (count, dim) = grid(client, self.cols);
+
         if record {
             primal_candidate::launch::<T>(
                 client,
@@ -714,6 +728,7 @@ impl<T: GpuReal> GpuEngine<T> {
     fn dual(&self, steps: Steps, weight: T, activity: Product<'_, T>, record: bool) {
         let client = &self.client;
         let (count, dim) = grid(client, self.rows);
+
         if record {
             dual_candidate::launch::<T>(
                 client,
@@ -801,6 +816,7 @@ impl<T: GpuReal> Engine for GpuEngine<T> {
                 .map(T::from_f64)
                 .collect()
         };
+
         let client = &self.client;
         self.col_data = Buffer::upload(
             client,
@@ -885,6 +901,7 @@ pub(crate) async fn engine(
     precision: Precision,
 ) -> Result<Box<dyn Engine>, SettingsError> {
     let client = client(device).await?;
+
     fn checked<T: GpuReal>(
         client: Client,
         scaled_matrix: &Csr<f64>,
@@ -899,6 +916,7 @@ pub(crate) async fn engine(
             })
         }
     }
+
     match precision {
         Precision::F32 => checked::<f32>(client, scaled_matrix, device),
         Precision::F64 => checked::<f64>(client, scaled_matrix, device),
@@ -940,9 +958,11 @@ mod tests {
         let (mut host_x, mut host_y) = (vec![0.0; cols], vec![0.0; rows]);
         gpu.read_candidate(&mut x, &mut y);
         cpu.read_candidate(&mut host_x, &mut host_y);
+
         for (index, (found, expected)) in x.iter().zip(&host_x).enumerate() {
             close(*found, *expected, 1e-4, &format!("x[{index}]"));
         }
+
         for (index, (found, expected)) in y.iter().zip(&host_y).enumerate() {
             close(*found, *expected, 1e-4, &format!("y[{index}]"));
         }
@@ -953,6 +973,7 @@ mod tests {
         let client = cubecl::Device::wgpu(cubecl::wgpu::WgpuDeviceKind::DefaultDevice)
             .expect("a wgpu device")
             .client();
+
         // The second shape needs three levels of sums and several workgroups.
         // The last two have rows, then columns, long enough to be split.
         for (rows, cols, per_row) in [
@@ -976,6 +997,7 @@ mod tests {
                 let vectors = Vectors::random(&mut random, rows, cols);
                 gpu.recenter(&vectors.centered());
                 cpu.recenter(&vectors.centered());
+
                 for iterations in [1, 1, 6] {
                     advance_both(&mut gpu, &mut cpu, iterations);
                 }

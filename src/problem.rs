@@ -61,6 +61,7 @@ impl Bounds {
         for (index, (&lo, &hi)) in lower.iter().zip(&upper).enumerate() {
             // The negated comparison also rejects NaN on either side.
             let ordered = lo <= hi;
+
             if !ordered || lo == f64::INFINITY || hi == f64::NEG_INFINITY {
                 return Err(ProblemError::InvalidBounds {
                     index,
@@ -363,6 +364,7 @@ impl Problem {
             expected,
             found,
         };
+
         if objective.len() != constraints.ncols() {
             return Err(mismatch(
                 "objective coefficients",
@@ -376,9 +378,11 @@ impl Problem {
         if rows.len() != constraints.nrows() {
             return Err(mismatch("row bounds", constraints.nrows(), rows.len()));
         }
+
         if let Some(index) = objective.iter().position(|c| !c.is_finite()) {
             return Err(ProblemError::NonFiniteObjective { index: Some(index) });
         }
+
         Ok(Self {
             sense,
             objective,
@@ -425,14 +429,17 @@ impl Problem {
             }
         }
         let sign = self.sense.sign();
+
         for row in 0..hessian.nrows() {
             let row_index = u32::try_from(row).expect("CSR row");
             let (columns, values) = hessian.row(row);
+
             for (&column, &value) in columns.iter().zip(values) {
                 let (other_columns, other_values) = hessian.row(column as usize);
                 let other = other_columns
                     .binary_search(&row_index)
                     .map_or(0.0, |index| other_values[index]);
+
                 if !value.is_finite()
                     || value - other != 0.0
                     || (column == row_index && sign * value < 0.0)
@@ -546,6 +553,7 @@ impl Problem {
                 found: objective.len(),
             });
         }
+
         if let Some(index) = objective.iter().position(|c| !c.is_finite()) {
             return Err(ProblemError::NonFiniteObjective { index: Some(index) });
         }
@@ -623,8 +631,10 @@ impl Problem {
 
 fn check_cone_bounds(cones: &[SecondOrderCone], bounds: &Bounds) -> Result<(), ProblemError> {
     let mut end = 0;
+
     for cone in cones {
         let rows = cone.rows();
+
         if rows.start < end
             || rows.end > bounds.len()
             || bounds.lower()[rows.clone()].iter().any(|v| v.is_finite())
