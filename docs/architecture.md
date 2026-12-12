@@ -38,6 +38,7 @@ offset. The model is always `f64`.
 | [`pdlp`](../src/pdlp/mod.rs) | `Solver`, the session. It owns the solve loop: restarts, the primal weight, termination, and the `f64` center. |
 | [`pdlp::engine`](../src/pdlp/engine.rs) | The `Engine` trait and `CpuEngine`. An engine owns the scaled matrix and the iterates in its working precision. |
 | [`pdlp::conic`](../src/pdlp/conic.rs) | CPU Condat–Vũ steps and second-order cone projections. |
+| [`pdlp::auto`](../src/pdlp/auto.rs) | CPU LP method selection, reversible equality pivots and original-unit recovery. |
 | [`pdlp::simplex`](../src/pdlp/simplex.rs) | Bounded-variable primal and dual revised simplex with a reusable sparse factorization. |
 | [`pdlp::direct`](../src/pdlp/direct.rs) | Sparse LDLᵀ factorization and ADMM with cached factors. |
 | [`pdlp::presolve`](../src/pdlp/presolve.rs) | Bound propagation and reconstruction of LP contradictions. |
@@ -51,6 +52,42 @@ offset. The model is always `f64`.
 Process I/O lives in [`src/main.rs`](../src/main.rs). Benchmark programs live
 in [`benchmarks/harnesses/`](../benchmarks/harnesses) and use only the public
 interface.
+
+## Automatic LP selection
+
+`Solver::new_auto` accepts the same inputs as revised simplex. Without
+`direct` it uses simplex throughout. With that feature, the selector
+uses dimensions, nonzero counts, column degrees and the fraction of
+equalities to decide whether to try the interior solver. Small models
+and budgets below 128 iterations go straight to simplex.
+
+On eligible all-equality models, [presolve](../src/pdlp/auto/reduce.rs)
+checks a pivot by bounding the contribution of the other variables.
+If the implied interval for the pivot variable lies inside its box,
+the equation determines that variable. The pivot removes its row and
+column, adjusts costs, the objective offset and the other equations,
+and saves both the row and column. The fill bound ensures the number
+of nonzeros cannot increase. The solver rebuilds the matrix only after
+eliminating at least a tenth of its rows.
+
+For a pivot at `(i,j)`, reverse substitution uses the saved data in
+minimization form. The first equation reconstructs feasibility and the
+second sets the reduced cost of the eliminated variable to zero.
+
+```text
+x_j = (b_i − Σ_{k≠j} A_ik x_k) / A_ij
+y_i = (c_j − Σ_{r≠i} A_rj y_r) / A_ij
+```
+
+The predictor-corrector trial starts from the current point. It can
+spend up to half the time and iteration budgets, capped at 96 Newton
+steps. Its factor values are limited to 24 MiB. Above 16 MiB it can
+reuse a factor for up to three extra centrality corrections, keeping
+only directions that increase the sum of feasible step lengths.
+Checks use the original model after restoring all pivots. The session
+retains a successful point and checks it again after edits. If the trial
+fails, simplex gets the remaining budget on the original LP and retains
+its basis for subsequent solves. Certificates always refer to that LP.
 
 ## Simplex for repeated LPs
 

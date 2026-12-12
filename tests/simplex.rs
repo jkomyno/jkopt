@@ -502,3 +502,38 @@ fn auto_postsolves_equalities_and_rebuilds_after_a_bound_edit() {
     lp.set_var_bounds(bounds).unwrap();
     assert_eq!(next.objective, lp.objective_value(&next.x));
 }
+
+#[cfg(feature = "direct")]
+#[test]
+fn auto_recovers_an_original_certificate_when_the_reduced_lp_is_infeasible() {
+    // The first equation is inconsistent. Every remaining x_i = z_i
+    // can be substituted out before the interior attempt.
+    let m = 512;
+    let mut rhs = vec![0.; m];
+    rhs[0] = -1.;
+    let lp = Problem::minimize(
+        vec![1.; 2 * m],
+        Csr::from_triplets(
+            m,
+            2 * m,
+            (0..m).flat_map(|i| [(i, i, 1.), (i, i + m, if i == 0 { 1. } else { -1. })]),
+        )
+        .unwrap(),
+        Bounds::equal_to(rhs).unwrap(),
+        Bounds::nonnegative(2 * m),
+    )
+    .unwrap();
+    let mut solver = Solver::new_auto(
+        &lp,
+        Settings {
+            iteration_limit: 128,
+            ..settings()
+        },
+    )
+    .unwrap();
+    let result = solver.solve();
+    assert!(result.iterations > 0 && result.iterations <= 128);
+    assert_eq!(result.status, Status::Infeasible);
+    assert!(result.certificate.unwrap().verify(&lp));
+    assert!(solver.basis().is_some());
+}
