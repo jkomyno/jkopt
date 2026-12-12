@@ -109,7 +109,10 @@ the solver uses a temporary zero objective while tracking the real costs.
 
 The first pricing pass clamps the requested tolerance to `[1e-8, 1e-7]`
 in scaled coordinates. This prevents a very small tolerance from changing
-the pivot order just to eliminate tiny scaled violations. Acceptance always
+the pivot order just to eliminate tiny scaled violations. Before stopping,
+simplex checks for reduced costs pointing to an infinite bound at the
+stricter pricing threshold. A large unrelated cost can otherwise hide a
+small improving ray in the normalized dual residual. Acceptance always
 uses the requested tolerance on the original problem. If refinement and
 repair fail that check after a looser pass, simplex reconstructs the point
 from the retained basis and resumes pricing at the requested tolerance.

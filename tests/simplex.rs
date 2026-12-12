@@ -335,6 +335,22 @@ fn strict_repricing_respects_the_remaining_budget_and_finds_an_open_ray() {
 }
 
 #[test]
+fn a_large_unrelated_cost_cannot_hide_a_small_improving_ray() {
+    // The normalized dual residual at zero passes 1e-9, but the first
+    // variable has an improving direction larger than that tolerance.
+    let lp = Problem::minimize(
+        vec![-6e-9, 1e4],
+        Csr::from_triplets(0, 2, []).unwrap(),
+        Bounds::free(0),
+        Bounds::nonnegative(2),
+    )
+    .unwrap();
+    let result = Solver::new_simplex(&lp, settings()).unwrap().solve();
+    assert_eq!(result.status, Status::Unbounded);
+    assert!(result.certificate.unwrap().verify(&lp));
+}
+
+#[test]
 fn a_small_objective_still_exposes_an_improving_half_line() {
     let lp = Problem::minimize(
         vec![-1e-12],

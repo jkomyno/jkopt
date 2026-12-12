@@ -118,6 +118,15 @@ struct State {
     reference: Vec<bool>,
 }
 
+impl State {
+    fn has_open_price(&self, eps: f64) -> bool {
+        self.reduced
+            .iter()
+            .zip(&self.bounds)
+            .any(|(&r, b)| (r < -eps && b.hi.is_infinite()) || (r > eps && b.lo.is_infinite()))
+    }
+}
+
 // Only the entering column and leaving row of B⁻¹ M are needed.
 struct Pivot {
     direction: Vec<f64>,
@@ -702,13 +711,14 @@ impl Simplex {
         let n = problem.num_vars();
         // Preserve the sign of an improving direction even when the
         // entire objective is smaller than the feasibility tolerance.
-        let dual_eps = eps
-            * problem
-                .objective()
-                .iter()
-                .map(|c| c.abs())
-                .fold(0.0, f64::max)
-                .min(1.0);
+        let cost_scale = problem
+            .objective()
+            .iter()
+            .map(|c| c.abs())
+            .fold(0.0, f64::max)
+            .min(1.0);
+        let dual_eps = eps * cost_scale;
+        let strict_dual_eps = settings.tolerance * cost_scale;
         let mut pivot = Pivot {
             direction: vec![0.0; self.basic.len()],
             prices: vec![0.0; self.status.len()],
@@ -744,7 +754,15 @@ impl Simplex {
             }
             remaining -= 1;
             pivot.remaining = settings.iteration_limit.saturating_sub(*iterations);
-            let step = self.next(state, &mut pivot, eps, dual_eps, bland);
+            let mut step = self.next(state, &mut pivot, eps, dual_eps, bland);
+            // A large unrelated cost can hide an improving half-line in
+            // the normalized dual residual. Check open ends before stopping.
+            if matches!(step, Step::Optimal)
+                && dual_eps > strict_dual_eps
+                && state.has_open_price(strict_dual_eps)
+            {
+                step = self.next(state, &mut pivot, eps, strict_dual_eps, bland);
+            }
             if matches!(step, Step::Optimal) {
                 return (Status::Optimal, None);
             }
@@ -1029,11 +1047,7 @@ impl Simplex {
                 .basic
                 .iter()
                 .any(|&j| state.z[j] < state.bounds[j].lo || state.z[j] > state.bounds[j].hi)
-            && state
-                .reduced
-                .iter()
-                .zip(&state.bounds)
-                .any(|(&r, b)| (r < 0.0 && b.hi.is_infinite()) || (r > 0.0 && b.lo.is_infinite()))
+            && state.has_open_price(0.0)
         {
             self.dual_phase_one(problem, settings, start, &mut iterations, &state, eps);
             state = self.start(problem, Phase::Optimize);
