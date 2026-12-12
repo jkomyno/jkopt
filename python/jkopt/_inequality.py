@@ -1,6 +1,7 @@
 """Batched dual active sets for diagonal QPs with mixed constraint rows."""
 
 import math
+import subprocess
 
 import torch
 from torch.autograd.function import once_differentiable
@@ -111,6 +112,74 @@ def _search(normal, rhs, upper, threshold):
     return z, active
 
 
+def _torch_duals(normal, rhs, upper, threshold, working):
+    # Bound the workspace for distinct factorizations across samples.
+    size = max(1, 2**20 // normal.numel())
+    duals, sets = [], []
+    for start in range(0, len(rhs), size):
+        part = slice(start, start + size)
+        if working is None:
+            z, active = _search(normal, rhs[part], upper, threshold[part])
+        else:
+            active = working[part]
+            mask = active[:1] if (active == active[:1]).all() else active
+            z, singular = _restricted(normal, rhs[part], mask)
+            if singular.any():
+                raise RuntimeError("singular inequality adjoint")
+        duals.append(z)
+        sets.append(active)
+    return torch.cat(duals), torch.cat(sets)
+
+
+def _fused_duals(normal, rhs, upper, threshold, working):
+    # Triton is optional. Larger systems still use packed Cholesky solves.
+    m = len(normal)
+    if (
+        not rhs.is_cuda
+        or not torch.version.cuda
+        or not 2 <= m <= 64
+        or rhs.numel() >= 2**31
+    ):
+        return None
+    if torch.cuda.get_device_capability(rhs.device)[0] < 8:
+        return None
+    try:
+        import triton
+    except ImportError:
+        return None
+    if tuple(map(int, triton.__version__.split(".")[:2])) < (3, 5):
+        return None
+    from ._pivot import pivot_kernel
+
+    z = torch.empty(rhs.shape, device=rhs.device, dtype=rhs.dtype)
+    active = torch.empty_like(z, dtype=torch.bool)
+    failed = active.new_empty(len(rhs))
+    try:
+        with torch.cuda.device(rhs.device):
+            pivot_kernel[(len(rhs),)](
+                normal.contiguous(),
+                rhs.contiguous(),
+                upper.contiguous(),
+                threshold.contiguous(),
+                active if working is None else working.contiguous(),
+                z,
+                active,
+                failed,
+                m,
+                triton.next_power_of_2(m),
+                working is not None,
+                num_warps=4 if m > 16 else 1,
+            )
+    except (triton.TritonError, subprocess.CalledProcessError):
+        # Compilation or resource limits can vary by toolchain and GPU.
+        return None
+    except RuntimeError as exc:
+        if "Failed to find C compiler" not in str(exc):
+            raise
+        return None
+    return z, active, failed
+
+
 def _solve(op, upper, c, b, tolerance, working=None):
     a, normal = op.dense_system()
     scale = op.inverse.sqrt()
@@ -120,32 +189,43 @@ def _solve(op, upper, c, b, tolerance, working=None):
     if not (torch.isfinite(rhs).all() & torch.isfinite(normal).all()):
         raise ValueError("nonfinite inequality system")
 
-    # Bound the workspace for distinct factorizations across samples.
-    size = max(1, 2**20 // normal.numel())
-    duals, sets = [], []
-    for start in range(0, len(c), size):
-        part = slice(start, start + size)
+    scaled = threshold * scale
+    fused = _fused_duals(normal, rhs, upper, scaled, working)
+    if fused is None:
+        z, active = _torch_duals(normal, rhs, upper, scaled, working)
+    else:
+        z, active, failed = fused
+
+    # Verify in original coordinates even for apparently successful pivots.
+    # A failed or inaccurate fused lane gets one checked Cholesky retry.
+    while True:
+        y = z * scale
+        x = (y @ a - c) * op.weights
+        slack = b - x @ a.T - y * op.compliance
+        valid = torch.isfinite(x).all(1) & torch.isfinite(y).all(1)
+        valid &= (~active | (slack.abs() <= threshold)).all(1)
         if working is None:
-            z, active = _search(normal, rhs[part], upper, threshold[part] * scale)
-        else:
-            active = working[part]
-            mask = active[:1] if (active == active[:1]).all() else active
-            z, singular = _restricted(normal, rhs[part], mask)
-            if singular.any():
-                raise RuntimeError("singular inequality adjoint")
-        duals.append(z)
-        sets.append(active)
-    z, active = torch.cat(duals), torch.cat(sets)
-    y = z * scale
-    x = (y @ a - c) * op.weights
-    slack = b - x @ a.T - y * op.compliance
-    valid = torch.isfinite(x).all() & torch.isfinite(y).all()
-    valid &= (~active | (slack.abs() <= threshold)).all()
-    if working is None:
-        valid &= (active | (slack >= -threshold)).all()
-        valid &= (~upper | (y <= 0)).all()
-    if not valid:
-        raise RuntimeError("inequality solve failed numerical verification")
+            valid &= (active | (slack >= -threshold)).all(1)
+            valid &= (~upper | (y <= 0)).all(1)
+        elif fused is not None:
+            valid &= (active == working).all(1)
+        if fused is not None:
+            valid &= ~failed & (active | (z == 0)).all(1)
+            if working is None:
+                valid &= (upper | active).all(1)
+        if valid.all():
+            break
+        if fused is None:
+            raise RuntimeError("inequality solve failed numerical verification")
+        retry = (~valid).nonzero().flatten()
+        z[retry], active[retry] = _torch_duals(
+            normal,
+            rhs[retry],
+            upper,
+            scaled[retry],
+            None if working is None else working[retry],
+        )
+        fused = None
     # A tight row with zero multiplier can have two distinct one-sided VJPs.
     ambiguous = upper & torch.where(
         active, z.abs() <= tolerance * (1 + rhs.abs()), slack.abs() <= threshold

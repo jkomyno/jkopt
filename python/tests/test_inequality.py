@@ -3,9 +3,10 @@
 import os
 import random
 import unittest
+from unittest.mock import patch
 
 import torch
-from jkopt import QuadraticLayer
+from jkopt import QuadraticLayer, _inequality
 from torch.testing import assert_close
 
 
@@ -120,6 +121,76 @@ class InequalityTests(unittest.TestCase):
             for seed in range(48):
                 with self.subTest(seed=seed):
                     planted(seed, "cuda")
+
+    def test_partial_fused_retry(self):
+        # Simulate a failed pivot and a false success. Only those two samples
+        # should restart, even when the initial answer looks finite.
+        c = torch.tensor([[-3.0], [1.0], [-4.0]], requires_grad=True)
+        b = torch.ones_like(c, requires_grad=True)
+        layer = QuadraticLayer(
+            torch.arange(2),
+            torch.tensor([0]),
+            c.new_ones(1),
+            c.new_ones(1),
+            c.new_zeros(1),
+            inequalities=torch.tensor([True]),
+        )
+
+        def candidate(normal, rhs, upper, threshold, working):
+            mask = torch.tensor([[True], [False], [True]])
+            dual = (rhs * mask).clone()
+            dual[2] = 0
+            return dual, mask, torch.tensor([False, True, False])
+
+        with (
+            patch.object(_inequality, "_fused_duals", candidate),
+            patch.object(
+                _inequality, "_torch_duals", wraps=_inequality._torch_duals
+            ) as retry,
+        ):
+            x = layer(c, b)
+            dc, db = torch.autograd.grad(x.sum(), (c, b))
+        assert_close(x, c.new_tensor([[1], [-1], [1]]))
+        assert_close(dc, c.new_tensor([[0], [-1], [0]]))
+        assert_close(db, c.new_tensor([[1], [0], [1]]))
+        self.assertEqual([len(call.args[1]) for call in retry.call_args_list], [2, 2])
+
+    @unittest.skipUnless(torch.cuda.is_available(), "requires CUDA")
+    def test_fused_cuda(self):
+        with torch.cuda.stream(torch.cuda.Stream()):
+            for m in (33, 64):
+                h = torch.eye(m, device="cuda", dtype=torch.double)
+                rhs = (
+                    torch.linspace(-1, 1, 3 * m, device="cuda", dtype=h.dtype)
+                    .view(m, 3)
+                    .T
+                )
+                upper = torch.ones(2 * m, device="cuda", dtype=torch.bool)[::2]
+                upper[0] = False
+                threshold = torch.full_like(rhs, 1e-10)
+                result = _inequality._fused_duals(h, rhs, upper, threshold, None)
+                if result is None:
+                    self.skipTest("requires supported NVIDIA hardware and Triton")
+                z, active, failed = result
+                self.assertFalse(failed.any())
+                assert_close(active, ~upper | (rhs < -threshold))
+                assert_close(z, rhs * active)
+                w, mask, failed = _inequality._fused_duals(
+                    h, -rhs, upper, threshold, active
+                )
+                self.assertFalse(failed.any())
+                assert_close(mask, active)
+                assert_close(w, -rhs * active)
+
+            # Duplicate required rows must request recovery.
+            _, _, failed = _inequality._fused_duals(
+                h.new_ones(2, 2),
+                h.new_ones(1, 2),
+                upper[:2],
+                threshold[:1, :2],
+                torch.ones(1, 2, device="cuda", dtype=torch.bool),
+            )
+            self.assertTrue(failed.all())
 
     def test_box_gradcheck(self):
         def solve(c, b, a, d):
