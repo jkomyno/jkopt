@@ -123,6 +123,66 @@ fails if any selected LP misses either check. Use `--only <name>` to run one
 case. The feasible sweep also fails if the solver reports an infeasible or
 unbounded LP.
 
+### Automatic LP selection
+
+Five rounds on an Apple M1 Pro used one CPU thread, double precision,
+a 15 s limit per LP and the independent `5e-9` checks. Solver order
+reversed each round. All verified solutions also passed the objective
+check. The common column uses a fixed set of 86 LPs. The final column
+charges 15 s for any failure. Both report the median round SGM10.
+
+| Method | Passed every round | Common 86 | All 91 with penalties |
+| --- | ---: | ---: | ---: |
+| jkopt auto | 91/91 | 95.32 ms | 102.52 ms |
+| HiGHS defaults | 86/91 | 109.77 ms | 625.41 ms |
+| HiGHS tightened | 87/91 | 109.42 ms | 527.30 ms |
+| HiGHS simplex | 87/91 | 111.39 ms | 529.44 ms |
+| HiGHS IPM | 88/91 | 64.15 ms | 374.06 ms |
+
+The earlier [simplex run](#simplex) measured 220.74 ms on the same
+86 LPs in a separate single round. Netlib informed the selection rules.
+On these 86 LPs, jkopt beat default HiGHS on 47 individual median times.
+Its worst residual was lower on 34, higher on 49 and tied on 3. The
+median SGM10 met the 100 ms target on this set. Individual rounds
+ranged from 93.8 to 100.03 ms.
+
+HiGHS 1.16.1 IPM had the lowest aggregate time on that set. Its returned
+points exceeded the primal tolerance on `grow15`, `grow22` and `greenbea`. The largest
+jkopt primal residual was `4.998e-9` on `greenbea`, close to the cutoff.
+The largest relative reference objective error was `2.88e-10` on `dfl001`.
+
+On the 88 cases shared by jkopt and HiGHS IPM, jkopt had the lower
+median time on 72. A few expensive cases account for much of
+the remaining gap. The table gives median seconds for three of them.
+
+| LP | jkopt auto | HiGHS defaults | HiGHS IPM |
+| --- | ---: | ---: | ---: |
+| `dfl001` | 3.750 | 4.522 | 1.268 |
+| `pilot87` | 1.693 | 2.509 | 0.986 |
+| `greenbeb` | 0.772 | 0.366 | 0.180 |
+
+The separate infeasibility suite verified 29/29 certificates. The control
+benchmark solved all 600 LPs across cold, warm and shifted starts. At
+horizon 20 the median warm solve took 0.226 ms and the cold solve took
+1.807 ms. Both horizons used the simplex path.
+
+```sh
+uv run scripts/compare_netlib.py --tier 2 --time-limit 15 --rounds 5 --tolerance 5e-9 --solvers auto highs-default highs highs-ipm highs-simplex > .cache/runs/auto-netlib.tsv
+mise exec -- cargo bench --locked --bench netlib --features direct -- --suite infeasible --method auto --time-limit 2 --tolerance 5e-9
+mise exec -- cargo bench --locked --bench mpc --features direct -- --method auto --horizons 10,20 --steps 100 --tolerance 5e-9
+```
+
+On the [seeded LPs](#seeded-lps-with-known-optima) generated after
+method selection was fixed, all six configurations passed 18/18 in each
+of five rounds. With seed `20261212` and Python 3.15.1 the median SGM10
+was 23.07 ms for jkopt auto, 25.79 ms for jkopt simplex, 35.18 ms for
+default HiGHS, 35.13 ms for tightened HiGHS, 35.25 ms for HiGHS simplex
+and 13.30 ms for HiGHS IPM. The 512-worker assignment took 52 ms in
+auto and 25 ms in default HiGHS. Packing at size 512 took 56 ms in auto
+and 181 ms in default HiGHS. These synthetic families provide a check
+on generalization beyond Netlib. Broader production workloads remain
+untested.
+
 ### Simplex
 
 Use `simplex` in the comparison runner to test the dependency-free CPU

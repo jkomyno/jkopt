@@ -73,6 +73,7 @@ larger LPs can try a predictor-corrector interior solve before switching
 to simplex. Equality substitutions are reversed before checking optimality
 on the original problem. Both methods share time and iteration limits.
 Choose simplex explicitly when the caller needs a reusable basis.
+See the [five-round comparison with HiGHS](benchmarks/README.md#automatic-lp-selection).
 
 For LPs, `Solver::new_simplex(&problem, settings)` keeps the factored
 basis across updates. Call `solver.basis()` to inspect the positions of
