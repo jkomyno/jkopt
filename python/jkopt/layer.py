@@ -8,6 +8,7 @@ from torch import Tensor, nn
 from torch.autograd.function import once_differentiable
 
 from ._device import DeviceSolve, _Operator
+from ._inequality import InequalitySolve
 
 
 def _array(tensor: Tensor, dtype=torch.float64):
@@ -81,6 +82,12 @@ class QuadraticLayer(nn.Module):
     nonnegative, with zero denoting a hard equality. Pass nn.Parameter for
     trainable values, curvature or compliance. Other tensors become buffers.
 
+    Optionally mark rows with a Boolean vector inequalities. Each marked
+    row enforces A_i @ x <= targets_i and requires zero compliance. Use
+    negative coefficients and targets for lower bounds. This dense active-set
+    path requires method="auto" and the same size limits as Cholesky.
+    Backward raises RuntimeError at ambiguous changes of the active set.
+
     For each sample, return x satisfying D*x + costs = A.T @ y and
     A @ x + R*y = targets. Use strided tensors on one CPU or CUDA device
     with a common float32 or float64 dtype. Both backends solve in float64.
@@ -109,12 +116,14 @@ class QuadraticLayer(nn.Module):
         curvature: Tensor,
         compliance: Tensor,
         *,
+        inequalities: Tensor | None = None,
         tolerance: float = 1e-10,
         method: str = "auto",
     ):
         super().__init__()
         self.register_buffer("row_ptr", row_ptr)
         self.register_buffer("col_idx", col_idx)
+        self.register_buffer("inequalities", inequalities)
         for name, tensor in (
             ("values", values),
             ("curvature", curvature),
@@ -209,6 +218,8 @@ class QuadraticLayer(nn.Module):
         >>> layer.fixed()(torch.zeros(1, 2), torch.ones(1, 1))
         tensor([[0.5000, 0.5000]])
         """
+        if self.inequalities is not None:
+            raise ValueError("inequalities do not define a fixed linear projection")
         with torch.enable_grad():
             data = self._data()
         if any(t.requires_grad for t in data):
@@ -248,6 +259,18 @@ class QuadraticLayer(nn.Module):
             )
         m = targets.shape[1]
         fits = m <= 512 and m * n <= 2**20
+        if self.inequalities is not None:
+            mask = self.inequalities
+            _check("inequalities", mask, 1, (torch.bool,))
+            if mask.shape != compliance.shape or mask.device != costs.device:
+                raise ValueError(
+                    "expected one inequality flag per row on the input device"
+                )
+            if self.method != "auto" or not fits:
+                raise ValueError(
+                    "inequalities require method='auto' within the dense workspace limit"
+                )
+            return InequalitySolve.apply(*shared, mask, costs, targets, self.tolerance)
         if self.method not in ("auto", "sparse", "cholesky"):
             raise ValueError("method must be auto, sparse or cholesky")
         if self.method == "cholesky" and not fits:

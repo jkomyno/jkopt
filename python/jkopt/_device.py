@@ -48,7 +48,7 @@ class _Operator(NamedTuple):
     factor: Tensor | None = None
 
     @classmethod
-    def prepare(cls, ptr, cols, values, d, r):
+    def prepare(cls, ptr, cols, values, d, r, inequalities=None):
         m, n, nnz = r.numel(), d.numel(), values.numel()
         if not m or not n or ptr.numel() != m + 1 or cols.numel() != nnz:
             raise ValueError("invalid quadratic layer dimensions")
@@ -67,8 +67,16 @@ class _Operator(NamedTuple):
         if ((rows[:-1] == rows[1:]) & (cols[:-1] >= cols[1:])).any():
             raise ValueError("CSR columns must be strictly increasing in each row")
         values, weights, r = values.double(), d.double().reciprocal(), r.double()
-        _check_rank(rows, cols, values, r == 0, n)
+        hard = r == 0
+        if inequalities is not None:
+            if (inequalities & ~hard).any():
+                raise ValueError("inequality rows require zero compliance")
+            hard = hard & ~inequalities
+        _check_rank(rows, cols, values, hard, n)
         diag = r.index_add(0, rows, values.square() * weights[cols])
+        if inequalities is not None:
+            # A zero inequality row may be strictly slack.
+            diag = torch.where(inequalities & (diag == 0), 1.0, diag)
         inverse = diag.reciprocal()
         if not (
             torch.isfinite(weights).all()
@@ -77,11 +85,15 @@ class _Operator(NamedTuple):
             raise ValueError("invalid quadratic layer preconditioner")
         return cls(rows, cols, values, weights, r, inverse)
 
-    def factorized(self):
+    def dense_system(self):
         a = self.values.new_zeros(self.compliance.numel(), self.weights.numel())
         a[self.rows, self.cols] = self.values
         normal = (a * self.weights) @ a.T
         normal.diagonal().add_(self.compliance)
+        return a, normal
+
+    def factorized(self):
+        a, normal = self.dense_system()
         factor, info = torch.linalg.cholesky_ex(normal)
         # An ill-conditioned normal matrix may lose definiteness in f64.
         if info != 0:
@@ -168,6 +180,27 @@ class _Operator(NamedTuple):
             result[t] = -(y[:, i] * w[:, j] + v[:, i] * x[:, j]).sum(0)
         return result
 
+    def gradients(self, x, y, w, v, needed, dtype, upper=None):
+        # Only the equations for the active rows contribute. Inactive
+        # multipliers and their adjoints are zero by construction.
+        da, dd, dr, dc, db = needed
+        compliance = -(v * y).sum(0) if dr else None
+        if dr and upper is not None:
+            compliance = compliance.masked_fill(upper, 0)
+        grads = (
+            self.value_gradient(x, y, w, v) if da else None,
+            (w * x).sum(0) if dd else None,
+            compliance,
+            w if dc else None,
+            v if db else None,
+        )
+        outputs = tuple(g.to(dtype) if g is not None else None for g in grads)
+        if not torch.stack(
+            [torch.isfinite(g).all() for g in outputs if g is not None]
+        ).all():
+            raise RuntimeError("nonfinite quadratic layer gradient")
+        return outputs
+
 
 class DeviceSolve(torch.autograd.Function):
     @staticmethod
@@ -192,17 +225,5 @@ class DeviceSolve(torch.autograd.Function):
         x, y, *saved = ctx.saved_tensors[7:]
         op = _Operator(*saved)
         w, v = op.solve(upstream, torch.zeros_like(y), ctx.tolerance)
-        _, _, _, da, dd, dr, dc, db, _ = ctx.needs_input_grad
-        grads = (
-            op.value_gradient(x, y, w, v) if da else None,
-            (w * x).sum(0) if dd else None,
-            -(v * y).sum(0) if dr else None,
-            w if dc else None,
-            v if db else None,
-        )
-        outputs = tuple(g.to(upstream.dtype) if g is not None else None for g in grads)
-        if not torch.stack(
-            [torch.isfinite(g).all() for g in outputs if g is not None]
-        ).all():
-            raise RuntimeError("nonfinite quadratic layer gradient")
-        return None, None, None, *outputs, None
+        grads = op.gradients(x, y, w, v, ctx.needs_input_grad[3:8], upstream.dtype)
+        return None, None, None, *grads, None
