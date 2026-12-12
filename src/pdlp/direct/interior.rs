@@ -287,6 +287,9 @@ impl<'a> NewtonSystem<'a> {
         } else {
             0
         };
+        // Reuse particularly expensive factors for extra triangular solves.
+        // Both Phase I and ordinary polishing retain their original directions.
+        let correct = !self.problem.phase_one && factor.values.len() > super::MAX_POLISH_VALUES;
         let mut direction = |base: &[f64]| {
             let mut delta = base.to_vec();
             factor.solve_in_place(&mut delta);
@@ -349,7 +352,34 @@ impl<'a> NewtonSystem<'a> {
             }
             corrected[n + i] += (ds[i] * dy[i] - target) / y[i];
         }
-        let (step, ds, alpha, beta) = direction(&corrected);
+        let (mut step, mut ds, mut alpha, mut beta) = direction(&corrected);
+        // Project the predicted complementarity products into a neighborhood
+        // of the central path just beyond the feasible step. Keep a correction
+        // only when it increases the combined primal and dual step lengths.
+        if correct && target.is_finite() {
+            for _ in 0..3 {
+                if alpha.min(beta) > 0.95 {
+                    break;
+                }
+                let a = (alpha * 1.08 + 0.08).min(1.);
+                let b = (beta * 1.08 + 0.08).min(1.);
+                for i in 0..m {
+                    if !fixed[i] {
+                        let product = (slack[i] + a * ds[i]) * (y[i] + b * step[n + i]);
+                        let shift = (product.clamp(0.1 * target, 10. * target) - product)
+                            .max(-10. * target);
+                        corrected[n + i] -= shift / y[i];
+                    }
+                }
+                let next = direction(&corrected);
+                if next.2 + next.3 < alpha + beta + 0.02
+                    || !next.0.iter().chain(&next.1).all(|v| v.is_finite())
+                {
+                    break;
+                }
+                (step, ds, alpha, beta) = next;
+            }
+        }
         let (dx, dy) = step.split_at(n);
         for j in 0..n {
             x[j] += 0.995 * alpha * dx[j];
