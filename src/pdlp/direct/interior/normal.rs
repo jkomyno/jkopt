@@ -1,20 +1,14 @@
 //! Matrix-free Schur complement for wide systems with simple lower bounds.
 
 use super::{Csr, Inequalities};
+use crate::pdlp::pcg::{Operator, Workspace};
 
 pub(super) struct Normal {
     transpose: Csr<f64>,
     weights: Vec<f64>,
     inverse: Vec<f64>,
     diagonal: Vec<f64>,
-    scratch: Vec<f64>,
-    residual: Vec<f64>,
-    search: Vec<f64>,
-    product: Vec<f64>,
-}
-
-fn dot(x: &[f64], y: &[f64]) -> f64 {
-    x.iter().zip(y).map(|(a, b)| a * b).sum()
+    work: Workspace,
 }
 
 impl Normal {
@@ -47,10 +41,7 @@ impl Normal {
             weights: vec![0.; n],
             inverse: vec![0.; m],
             diagonal: vec![0.; m + n],
-            scratch: vec![0.; n],
-            residual: vec![0.; m],
-            search: vec![0.; m],
-            product: vec![0.; m],
+            work: Workspace::new(m, n),
         })
     }
 
@@ -84,45 +75,19 @@ impl Normal {
         let (r, b) = self.diagonal.split_at(m);
         for j in 0..dx.len() {
             dx[j] -= db[j] / b[j];
-            self.scratch[j] = self.weights[j] * dx[j];
+            self.work.scratch[j] = self.weights[j] * dx[j];
         }
         for i in 0..m {
-            self.residual[i] = -dy[i] - a.row_dot(i, &self.scratch);
-            self.search[i] = self.inverse[i] * self.residual[i];
+            self.work.residual[i] = -dy[i] - a.row_dot(i, &self.work.scratch);
         }
-        dy.fill(0.);
-        let mut norm = dot(&self.search, &self.residual);
-        let target = norm * tol * tol;
-        for _ in 0..64 {
-            if norm <= target {
-                break;
-            }
-            // Two independent CSR gathers. Neither pass scatters to shared outputs.
-            self.transpose.mul_vec(&self.search, &mut self.scratch);
-            for (v, &w) in self.scratch.iter_mut().zip(&self.weights) {
-                *v *= w;
-            }
-            for i in 0..m {
-                self.product[i] = r[i] * self.search[i] + a.row_dot(i, &self.scratch);
-            }
-            let alpha = norm / dot(&self.search, &self.product);
-            if !(alpha.is_finite() && alpha > 0.) {
-                return None;
-            }
-            let mut next = 0.;
-            for i in 0..m {
-                dy[i] += alpha * self.search[i];
-                self.residual[i] -= alpha * self.product[i];
-                self.product[i] = self.residual[i] * self.inverse[i];
-                next += self.residual[i] * self.product[i];
-            }
-            let beta = next / norm;
-            for i in 0..m {
-                self.search[i] = self.product[i] + beta * self.search[i];
-            }
-            norm = next;
-        }
-        if !norm.is_finite() || norm > target {
+        let op = Operator {
+            a,
+            transpose: &self.transpose,
+            weights: &self.weights,
+            inverse: &self.inverse,
+            diagonal: r,
+        };
+        if !self.work.solve(&op, dy, tol, 64)?.1 {
             return None;
         }
         for j in 0..dx.len() {

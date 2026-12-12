@@ -24,7 +24,10 @@ mod engine;
 #[cfg(any(feature = "wgpu", feature = "cuda"))]
 mod gpu;
 mod kkt;
+mod layer;
+pub use layer::{LayerError, LayerGradients, LayerOutput, QuadraticLayer};
 mod partition;
+mod pcg;
 #[cfg(feature = "direct")]
 mod phase1;
 mod presolve;
@@ -202,6 +205,8 @@ pub enum SettingsError {
     ConicDeviceUnsupported,
     /// Simplex needs a linear program on one CPU thread in double precision.
     UnsupportedSimplexProblem,
+    /// The quadratic layer cannot run on this device, thread count or precision.
+    UnsupportedLayer,
     /// The combined variable and row count overflows the index type.
     SimplexTooLarge,
     /// The direct solver was requested without the `direct` feature.
@@ -235,6 +240,7 @@ impl fmt::Display for SettingsError {
             Self::ConicDeviceUnsupported => {
                 f.write_str("quadratic and conic PDHG currently need a single CPU thread")
             }
+            Self::UnsupportedLayer => f.write_str("unsupported quadratic layer device, thread count or precision"),
             Self::UnsupportedSimplexProblem => f.write_str("simplex needs a linear program, one CPU thread and f64"),
             Self::SimplexTooLarge => f.write_str("simplex dimensions overflow the index type"),
             Self::DirectUnavailable => f.write_str("the direct solver needs the `direct` feature"),

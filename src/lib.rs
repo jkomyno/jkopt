@@ -48,7 +48,8 @@ mod sparse;
 
 pub use mps::{MpsError, MpsErrorKind, MpsModel, parse_mps, parse_qps};
 pub use pdlp::{
-    BasisStatus, Certificate, Device, Residuals, Settings, SettingsError, Solution, Solver, Status,
+    BasisStatus, Certificate, Device, LayerError, LayerGradients, LayerOutput, QuadraticLayer,
+    Residuals, Settings, SettingsError, Solution, Solver, Status,
 };
 pub use problem::{Bounds, Problem, ProblemError, SecondOrderCone, Sense};
 pub use scalar::{Precision, Real};
