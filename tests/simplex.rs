@@ -297,6 +297,44 @@ fn unrestricted_zero_cost_variable_moves_to_a_vertex_when_one_exists() {
 }
 
 #[test]
+fn strict_repricing_respects_the_remaining_budget_and_finds_an_open_ray() {
+    // The second reduced cost is smaller than the initial pricing epsilon.
+    // At (1, 0) the gap still exceeds the requested 1e-9 tolerance.
+    let lp = Problem::minimize(
+        vec![-1., -6e-9],
+        Csr::from_triplets(0, 2, []).unwrap(),
+        Bounds::free(0),
+        Bounds::new(vec![0.; 2], vec![1.; 2]).unwrap(),
+    )
+    .unwrap();
+    let mut solver = Solver::new_simplex(
+        &lp,
+        Settings {
+            iteration_limit: 1,
+            ..settings()
+        },
+    )
+    .unwrap();
+    let first = solver.solve();
+    assert_eq!(
+        (first.status, first.iterations),
+        (Status::IterationLimit, 1)
+    );
+    assert_eq!(first.x, [1., 0.]);
+    assert!(first.residuals.gap > settings().tolerance);
+    let next = solver.solve();
+    assert_eq!((next.status, next.iterations), (Status::Optimal, 1));
+    assert_eq!(next.x, [1., 1.]);
+
+    solver
+        .set_var_bounds(Bounds::new(vec![0.; 2], vec![1., f64::INFINITY]).unwrap())
+        .unwrap();
+    let open = solver.solve();
+    assert_eq!(open.status, Status::Unbounded);
+    assert!(open.certificate.unwrap().verify(solver.problem()));
+}
+
+#[test]
 fn a_small_objective_still_exposes_an_improving_half_line() {
     let lp = Problem::minimize(
         vec![-1e-12],

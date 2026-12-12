@@ -163,6 +163,17 @@ in a separate 120 s run.
 | `d2q06c` | 2.97 s | 1.11 s | 0.60 s |
 | `fit2d` | 1.11 s | 0.056 s | 0.093 s |
 
+**Tighter accuracy.** On the same machine, a separate round at `5e-9`
+verified 91/91 LPs and their reference objectives in 221.38 ms SGM10.
+Momentum in the final projection loop recovered `greenbea` with a primal
+residual of `4.998e-9`. Starting pricing at `1e-8` recovered `dfl001` in
+11.15 s after a timeout with strict pricing from the start. The independent
+checker still applied `5e-9` throughout. Reproduce with
+
+```sh
+uv run scripts/compare_netlib.py --tier 2 --time-limit 15 --rounds 1 --tolerance 5e-9 --solvers simplex > .cache/runs/simplex-tight.tsv
+```
+
 **Infeasible LPs.** Revised simplex returned verified certificates on
 all 29 cases within two seconds each. The old dense tableau limit had
 excluded six of these cases.

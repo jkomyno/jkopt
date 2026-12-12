@@ -107,6 +107,14 @@ before testing optimality or issuing any certificate. Both phases share
 the time and iteration budgets. If both sides still violate feasibility,
 the solver uses a temporary zero objective while tracking the real costs.
 
+The first pricing pass clamps the requested tolerance to `[1e-8, 1e-7]`
+in scaled coordinates. This prevents a very small tolerance from changing
+the pivot order just to eliminate tiny scaled violations. Acceptance always
+uses the requested tolerance on the original problem. If refinement and
+repair fail that check after a looser pass, simplex reconstructs the point
+from the retained basis and resumes pricing at the requested tolerance.
+The retry shares the iteration count and deadline with the first pass.
+
 The solver refines the final basis solution against the original matrix.
 If primal feasibility still misses tolerance, it tries [cyclic projections](../src/pdlp/simplex/projection.rs).
 A feasible point is a common fixed point of the row and box projections.

@@ -697,8 +697,8 @@ impl Simplex {
         start: Instant,
         state: &mut State,
         iterations: &mut u64,
+        eps: f64,
     ) -> (Status, Option<Certificate>) {
-        let eps = settings.tolerance.min(1e-7);
         let n = problem.num_vars();
         // Preserve the sign of an improving direction even when the
         // entire objective is smaller than the feasibility tolerance.
@@ -941,6 +941,7 @@ impl Simplex {
         start: Instant,
         iterations: &mut u64,
         state: &State,
+        eps: f64,
     ) {
         let n = problem.num_vars();
         for (side, &cost) in self.status[..n].iter_mut().zip(&state.reduced) {
@@ -951,7 +952,7 @@ impl Simplex {
         // Bound the cost of finding a starting basis. Both phases share
         // the caller's iteration counter and absolute start time.
         opts.iteration_limit = opts.iteration_limit.min(10 * self.basic.len() as u64);
-        let (status, _) = self.run(problem, &opts, start, &mut aux, iterations);
+        let (status, _) = self.run(problem, &opts, start, &mut aux, iterations, eps);
         if status == Status::NumericalError {
             self.reset(problem);
             return;
@@ -963,29 +964,16 @@ impl Simplex {
         }
     }
 
-    pub(super) fn solve(&mut self, problem: &Problem, settings: &Settings) -> Solution {
-        let start = Instant::now();
-        let mut iterations = 0;
-        let mut state = self.start(problem, Phase::Optimize);
-        if std::mem::take(&mut self.cold)
-            && settings.iteration_limit > 0
-            && settings.time_limit.is_none_or(|t| start.elapsed() < t)
-            && self
-                .basic
-                .iter()
-                .any(|&j| state.z[j] < state.bounds[j].lo || state.z[j] > state.bounds[j].hi)
-            && state
-                .reduced
-                .iter()
-                .zip(&state.bounds)
-                .any(|(&r, b)| (r < 0.0 && b.hi.is_infinite()) || (r > 0.0 && b.lo.is_infinite()))
-        {
-            self.dual_phase_one(problem, settings, start, &mut iterations, &state);
-            state = self.start(problem, Phase::Optimize);
-        }
-        let (mut status, certificate) =
-            self.run(problem, settings, start, &mut state, &mut iterations);
-        let sign = problem.sense().sign();
+    // Convert the scaled basis solution to original units before deciding
+    // whether to accept it, refine it or resume pricing.
+    fn candidate(
+        &self,
+        problem: &Problem,
+        settings: &Settings,
+        start: Instant,
+        mut state: State,
+        status: Status,
+    ) -> (Vec<f64>, Vec<f64>, kkt::Kkt) {
         let mut x = state.z;
         let activity = x.split_off(problem.num_vars());
         let mut y = state.reduced.split_off(problem.num_vars());
@@ -1010,6 +998,7 @@ impl Simplex {
         }
         if status == Status::Optimal
             && kkt.primal > settings.tolerance
+            && kkt.dual <= settings.tolerance
             && settings.time_limit.is_none_or(|t| start.elapsed() < t)
         {
             let expired = || settings.time_limit.is_some_and(|t| start.elapsed() >= t);
@@ -1023,6 +1012,48 @@ impl Simplex {
                 kkt.worst() <= settings.tolerance || expired()
             });
         }
+        (x, y, kkt)
+    }
+
+    pub(super) fn solve(&mut self, problem: &Problem, settings: &Settings) -> Solution {
+        let start = Instant::now();
+        let mut iterations = 0;
+        // Avoid chasing tiny violations in scaled coordinates when the
+        // current basis already passes all original-unit checks.
+        let mut eps = settings.tolerance.clamp(1e-8, 1e-7);
+        let mut state = self.start(problem, Phase::Optimize);
+        if std::mem::take(&mut self.cold)
+            && settings.iteration_limit > 0
+            && settings.time_limit.is_none_or(|t| start.elapsed() < t)
+            && self
+                .basic
+                .iter()
+                .any(|&j| state.z[j] < state.bounds[j].lo || state.z[j] > state.bounds[j].hi)
+            && state
+                .reduced
+                .iter()
+                .zip(&state.bounds)
+                .any(|(&r, b)| (r < 0.0 && b.hi.is_infinite()) || (r > 0.0 && b.lo.is_infinite()))
+        {
+            self.dual_phase_one(problem, settings, start, &mut iterations, &state, eps);
+            state = self.start(problem, Phase::Optimize);
+        }
+        let (mut status, certificate, x, mut y, kkt) = loop {
+            let (status, certificate) =
+                self.run(problem, settings, start, &mut state, &mut iterations, eps);
+            let (x, y, kkt) = self.candidate(problem, settings, start, state, status);
+            if status != Status::Optimal
+                || eps <= settings.tolerance
+                || kkt.worst() <= settings.tolerance
+            {
+                break (status, certificate, x, y, kkt);
+            }
+            // A loose stopping test can miss a profitable pivot or a ray.
+            // Reprice once from the retained basis, sharing both budgets.
+            eps = settings.tolerance;
+            state = self.start(problem, Phase::Optimize);
+        };
+        let sign = problem.sense().sign();
         if certificate.is_none()
             && (!kkt.worst().is_finite()
                 || (status == Status::Optimal && kkt.worst() > settings.tolerance))
