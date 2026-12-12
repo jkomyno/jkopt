@@ -164,15 +164,51 @@ in a separate 120 s run.
 | `fit2d` | 1.11 s | 0.056 s | 0.093 s |
 
 **Tighter accuracy.** On the same machine, a separate round at `5e-9`
-verified 91/91 LPs and their reference objectives in 221.38 ms SGM10.
+with the strict check for open bounds verified 91/91 LPs and their
+reference objectives. Each failed check costs 15 s in the last column.
+
+| Method | Verified | SGM10 on common 86 | SGM10 on all 91 |
+| --- | ---: | ---: | ---: |
+| jkopt revised simplex | 91/91 | 220.74 ms | 227.23 ms |
+| HiGHS 1.16.1 defaults | 86/91 | 110.90 ms | 626.53 ms |
+| HiGHS 1.16.1 at `5e-9` | 87/91 | 107.92 ms | 525.78 ms |
+
 Momentum in the final projection loop recovered `greenbea` with a primal
 residual of `4.998e-9`. Starting pricing at `1e-8` recovered `dfl001` in
-11.15 s after a timeout with strict pricing from the start. The independent
+11.44 s after a timeout with strict pricing from the start. The independent
 checker still applied `5e-9` throughout. Reproduce with
 
 ```sh
-uv run scripts/compare_netlib.py --tier 2 --time-limit 15 --rounds 1 --tolerance 5e-9 --solvers simplex > .cache/runs/simplex-tight.tsv
+uv run scripts/compare_netlib.py --tier 2 --time-limit 15 --rounds 1 --tolerance 5e-9 --solvers simplex highs-default highs > .cache/runs/simplex-tight.tsv
 ```
+
+**Pricing and rebuild experiments.** The following trials used the same
+settings with `--solvers simplex`. Each row is a single run. All variants verified
+91/91 LPs and passed the objective check. The control and trials predate
+the strict check for improving directions at infinite bounds.
+
+| Variant | SGM10 | `dfl001` | `pilot87` | `maros-r7` |
+| --- | ---: | ---: | ---: | ---: |
+| Control (`4494d7b`) | 221.38 ms | 11.15 s | 4.50 s | 1.40 s |
+| Alternate dual edge (`7f9a3a9`) | 230.89 ms | 10.30 s | 4.22 s | 2.67 s |
+| Sampled inverse defect (`3518d37`) | 235.52 ms | 11.51 s | 4.15 s | 2.69 s |
+| Pivot discrepancy alone | 221.45 ms | 11.51 s | 4.20 s | 1.27 s |
+
+The alternate edge trial priced the runner-up after three consecutive
+zero-price pivots. It took the alternative only if its final breakpoint
+was positive after accounting for bound flips. This saved time on
+`dfl001` and `d2q06c` but cost more overall.
+
+The inverse defect trial measured the effect of an update on `I − BH`,
+where `H` is the stored approximate inverse. For a column `a` replacing
+column `p` and stored update `d`, the increment has spectral norm
+`‖a − Bd‖₂ ‖e_pᵀH‖₂ / |d_p|` in exact arithmetic. The second factor
+divided by the pivot magnitude is already available from the edge weight.
+The trial summed these estimates every 16 updates and whenever the
+two pivot estimates differed by more than `1e-10` relative to the
+forward pivot. It rebuilt above `1e-5`. Sampling can miss errors between
+checks. A separate control rebuilt on a relative pivot discrepancy above
+`1e-8` alone. None showed a suite-wide speed advantage.
 
 **Infeasible LPs.** Revised simplex returned verified certificates on
 all 29 cases within two seconds each. The old dense tableau limit had
