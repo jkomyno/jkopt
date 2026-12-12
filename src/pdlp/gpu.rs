@@ -17,8 +17,8 @@
 
 #[cfg(feature = "cuda")]
 mod multi;
-#[cfg(all(test, not(target_family = "wasm")))]
-mod normal;
+#[cfg(not(target_family = "wasm"))]
+pub(super) mod normal;
 #[cfg(feature = "cuda")]
 pub(super) use multi::cuda_grid;
 
@@ -861,6 +861,18 @@ async fn wgpu_client() -> Option<Client> {
     }
 }
 
+async fn client(device: Device) -> Result<Client, SettingsError> {
+    let unavailable = SettingsError::DeviceUnavailable { device };
+    let client = match device {
+        #[cfg(feature = "wgpu")]
+        Device::Wgpu => wgpu_client().await.ok_or(unavailable)?,
+        #[cfg(feature = "cuda")]
+        Device::Cuda => cubecl::Device::cuda(0).map_err(|_| unavailable)?.client(),
+        _ => return Err(unavailable),
+    };
+    Ok(client)
+}
+
 /// Builds the engine for `device`, which is not the CPU.
 ///
 /// # Errors
@@ -872,14 +884,7 @@ pub(crate) async fn engine(
     device: Device,
     precision: Precision,
 ) -> Result<Box<dyn Engine>, SettingsError> {
-    let unavailable = SettingsError::DeviceUnavailable { device };
-    let client = match device {
-        #[cfg(feature = "wgpu")]
-        Device::Wgpu => wgpu_client().await.ok_or(unavailable)?,
-        #[cfg(feature = "cuda")]
-        Device::Cuda => cubecl::Device::cuda(0).map_err(|_| unavailable)?.client(),
-        _ => return Err(unavailable),
-    };
+    let client = client(device).await?;
     fn checked<T: GpuReal>(
         client: Client,
         scaled_matrix: &Csr<f64>,

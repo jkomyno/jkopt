@@ -119,7 +119,8 @@ impl LayerOutput {
     pub fn dual(&self) -> &[f64] {
         &self.y
     }
-    /// Maximum iteration count across the batch, including refinement.
+    /// Iteration rounds including refinement. GPU counts scheduled
+    /// rounds, including masked steps before the next host check.
     #[must_use]
     pub fn iterations(&self) -> u64 {
         self.iterations
@@ -141,6 +142,12 @@ pub struct LayerGradients {
     pub curvature: Vec<f64>,
     /// Derivatives for the shared row compliance, one-sided at zero.
     pub compliance: Vec<f64>,
+}
+
+enum Backend {
+    Cpu(pcg::Workspace),
+    #[cfg(all(any(feature = "wgpu", feature = "cuda"), not(target_family = "wasm")))]
+    Gpu(Box<dyn super::gpu::normal::Iteration>),
 }
 
 /// Batched, implicitly differentiable quadratic optimization.
@@ -173,7 +180,7 @@ pub struct QuadraticLayer {
     inverse: Vec<f64>,
     settings: Settings,
     warm: Vec<f64>,
-    work: pcg::Workspace,
+    backend: Backend,
 }
 
 impl QuadraticLayer {
@@ -184,7 +191,9 @@ impl QuadraticLayer {
     /// Requires a nonempty matrix, finite positive curvature per column,
     /// finite nonnegative compliance per row and independent hard rows.
     /// The conservative sparse rank check rejects small pivots or excessive
-    /// fill. CPU execution uses one thread and double precision.
+    /// fill. CPU execution uses one thread and double precision. Native
+    /// wgpu and CUDA builds can use a single device in a supported
+    /// precision. Device and precision errors never switch to CPU.
     pub fn new(
         a: Csr<f64>,
         curvature: Vec<f64>,
@@ -221,12 +230,27 @@ impl QuadraticLayer {
             inverse.push(1. / d);
         }
         let at = a.transpose();
-        if settings.device != Device::Cpu
-            || settings.threads != 1
-            || settings.precision != Precision::F64
-        {
-            return Err(LayerError::Settings(SettingsError::UnsupportedLayer));
-        }
+        let backend = match settings.device {
+            Device::Cpu if settings.threads == 1 && settings.precision == Precision::F64 => {
+                Backend::Cpu(pcg::Workspace::new(m, n))
+            }
+            #[cfg(all(any(feature = "wgpu", feature = "cuda"), not(target_family = "wasm")))]
+            Device::Wgpu | Device::Cuda => {
+                let op = pcg::Operator {
+                    a: &a,
+                    transpose: &at,
+                    weights: &weights,
+                    inverse: &inverse,
+                    diagonal: &compliance,
+                };
+                Backend::Gpu(super::gpu::normal::prepare(
+                    &op,
+                    settings.device,
+                    settings.precision,
+                )?)
+            }
+            _ => return Err(LayerError::Settings(SettingsError::UnsupportedLayer)),
+        };
         Ok(Self {
             id: Arc::new(()),
             a,
@@ -236,7 +260,7 @@ impl QuadraticLayer {
             inverse,
             settings,
             warm: Vec::new(),
-            work: pcg::Workspace::new(m, n),
+            backend,
         })
     }
 
@@ -407,22 +431,32 @@ impl QuadraticLayer {
                 .min(self.settings.check_every as u64)
                 .min(256) as usize;
             let tolerance = (self.settings.tolerance * 0.1).clamp(1e-14, 1e-2);
-            let op = pcg::Operator {
-                a: &self.a,
-                transpose: &self.at,
-                weights: &self.weights,
-                inverse: &self.inverse,
-                diagonal: &self.compliance,
+            let used = match &mut self.backend {
+                Backend::Cpu(work) => {
+                    let op = pcg::Operator {
+                        a: &self.a,
+                        transpose: &self.at,
+                        weights: &self.weights,
+                        inverse: &self.inverse,
+                        diagonal: &self.compliance,
+                    };
+                    let mut used = 0;
+                    for (rhs, dy) in residual.chunks_exact(m).zip(delta.chunks_exact_mut(m)) {
+                        work.residual.copy_from_slice(rhs);
+                        let (count, _) = work
+                            .solve(&op, dy, tolerance, steps)
+                            .ok_or(LayerError::Numerical)?;
+                        used = used.max(count);
+                    }
+                    used
+                }
+                #[cfg(all(any(feature = "wgpu", feature = "cuda"), not(target_family = "wasm")))]
+                Backend::Gpu(device) => {
+                    let scheduled = steps.min(m);
+                    device.correct(&residual, &mut delta, tolerance, scheduled)?;
+                    scheduled
+                }
             };
-            let mut used = 0;
-            for (rhs, dy) in residual.chunks_exact(m).zip(delta.chunks_exact_mut(m)) {
-                self.work.residual.copy_from_slice(rhs);
-                let (count, _) = self
-                    .work
-                    .solve(&op, dy, tolerance, steps)
-                    .ok_or(LayerError::Numerical)?;
-                used = used.max(count);
-            }
             if used == 0 {
                 return Err(LayerError::Numerical);
             }

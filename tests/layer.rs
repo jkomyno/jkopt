@@ -127,3 +127,71 @@ fn rank_and_limits_do_not_silently_produce_gradients() {
     );
     assert_eq!(layer.forward(&[0.; 6], &[0.; 4]).unwrap().iterations(), 0);
 }
+
+#[cfg(any(feature = "wgpu", feature = "cuda"))]
+fn device_matches_cpu(device: jkopt::Device, precision: jkopt::Precision) {
+    let m = 137;
+    let n = 2 * m;
+    let a = Csr::from_triplets(
+        m,
+        n,
+        (0..m).flat_map(|i| [(i, i, 1.), (i, i + m, -0.4), (i, (i + 1) % m, 0.2)]),
+    )
+    .unwrap();
+    let build = |options| {
+        QuadraticLayer::new(
+            a.clone(),
+            (0..n).map(|i| 1. + (i % 4) as f64).collect(),
+            (0..m).map(|i| 0.25 * (i % 3) as f64).collect(),
+            options,
+        )
+        .unwrap()
+    };
+    let mut host = build(settings());
+    let mut accelerator = build(Settings {
+        device,
+        precision,
+        check_every: 16,
+        ..settings()
+    });
+    for batch in [17, 1, 3] {
+        let mut b: Vec<_> = (0..m * batch).map(|i| (i as f64).sin()).collect();
+        let mut c: Vec<_> = (0..n * batch).map(|i| (i as f64).cos()).collect();
+        if batch > 1 {
+            b[..m].fill(0.);
+            c[..n].fill(0.);
+        }
+        let expected = host.forward(&c, &b).unwrap();
+        let actual = accelerator.forward(&c, &b).unwrap();
+        let close = |a: &[f64], b: &[f64]| {
+            assert_eq!(a.len(), b.len());
+            for (&v, &w) in a.iter().zip(b) {
+                assert!((v - w).abs() < 1e-8 * (1. + v.abs()), "{v} vs {w}");
+            }
+        };
+        close(expected.primal(), actual.primal());
+        close(expected.dual(), actual.dual());
+        assert_eq!(accelerator.forward(&c, &b).unwrap().iterations(), 0);
+        let left = host.backward(&expected, &c).unwrap();
+        let right = accelerator.backward(&actual, &c).unwrap();
+        close(&left.costs, &right.costs);
+        close(&left.targets, &right.targets);
+        close(&left.values, &right.values);
+        close(&left.curvature, &right.curvature);
+        close(&left.compliance, &right.compliance);
+    }
+}
+
+#[cfg(feature = "wgpu")]
+#[test]
+fn batched_wgpu_forward_and_adjoint() {
+    device_matches_cpu(jkopt::Device::Wgpu, jkopt::Precision::F32);
+}
+
+#[cfg(feature = "cuda")]
+#[test]
+#[ignore = "requires an NVIDIA GPU"]
+fn batched_cuda_forward_and_adjoint() {
+    device_matches_cpu(jkopt::Device::Cuda, jkopt::Precision::F64);
+    device_matches_cpu(jkopt::Device::Cuda, jkopt::Precision::F32);
+}
