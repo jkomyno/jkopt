@@ -652,3 +652,38 @@ fn packing_falls_back_when_the_optimal_face_leaves_capacity_unused() {
     assert_eq!(result.x, [1., 0.]);
     assert!(solver.basis().is_some());
 }
+
+#[test]
+fn assignment_distinguishes_a_singleton_job_from_a_fixed_supply() {
+    // x0 is the only edge to job 0. It precedes the supply column x3
+    // in the reversed balance equation -2 x0 - 2 x1 + 2 x3 = 0.
+    let lp = Problem::minimize(
+        vec![8., 7., 5., 4.],
+        Csr::from_triplets(
+            5,
+            4,
+            [
+                (0, 0, -2.),
+                (0, 1, -2.),
+                (0, 3, 2.),
+                (1, 0, 3.),
+                (2, 1, 1.),
+                (2, 2, 1.),
+                (3, 2, 1.),
+                (4, 3, 0.5),
+            ],
+        )
+        .unwrap(),
+        Bounds::equal_to(vec![0., 3., 1., 1., 0.5]).unwrap(),
+        Bounds::nonnegative(4),
+    )
+    .unwrap();
+    let mut solver = Solver::new_auto(&lp, settings()).unwrap();
+    let result = solver.solve();
+    assert_eq!(result.status, Status::Optimal);
+    assert_eq!(result.iterations, 2);
+    assert_eq!(result.x, [1., 0., 1., 1.]);
+    assert_eq!((result.objective, result.dual_objective), (17., 17.));
+    assert_eq!(2. * result.y[0] + 0.5 * result.y[4], 4.);
+    assert!(solver.basis().is_none());
+}

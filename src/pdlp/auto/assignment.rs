@@ -7,15 +7,23 @@ use std::collections::BinaryHeap;
 pub(super) fn candidate(p: &Problem) -> bool {
     let m = p.num_rows();
     m > 0
-        && m.is_multiple_of(2)
         && p.constraints().nnz() == p.num_vars().saturating_mul(2)
         && p.row_bounds().lower() == p.row_bounds().upper()
+}
+
+struct Graph {
+    edges: Vec<[usize; 2]>,
+    left: Vec<usize>,
+    scale: Vec<f64>,
+    // A supply variable fixed to one, its singleton row and its balance row.
+    supplies: Vec<(usize, usize, usize)>,
+    fixed: Vec<bool>,
 }
 
 // Normalize each equality by its RHS. Every variable must link two
 // different rows with coefficient one on each end. Color each component
 // independently so row and column permutations do not affect recognition.
-fn graph(p: &Problem) -> Option<(Vec<[usize; 2]>, Vec<usize>)> {
+fn graph(p: &Problem) -> Option<Graph> {
     let (m, n) = (p.num_rows(), p.num_vars());
     let a = p.constraints();
     let vars = p.var_bounds();
@@ -28,7 +36,7 @@ fn graph(p: &Problem) -> Option<(Vec<[usize; 2]>, Vec<usize>)> {
     let mut edges = vec![[m; 2]; n];
     for (i, &rhs) in p.row_bounds().lower().iter().enumerate() {
         let (cols, values) = a.row(i);
-        if rhs == 0. || cols.is_empty() || values.iter().any(|&v| v != rhs) {
+        if cols.is_empty() || (rhs != 0. && values.iter().any(|&v| v != rhs)) {
             return None;
         }
         for &j in cols {
@@ -39,12 +47,56 @@ fn graph(p: &Problem) -> Option<(Vec<[usize; 2]>, Vec<usize>)> {
             *edge = [i, edge[0]];
         }
     }
+    // Contract a singleton supply x_s = 1 into sum x_j - x_s = 0.
+    // Keep original indices so matching needs no rebuilt model or fill.
+    let mut scale = p.row_bounds().lower().to_vec();
+    let mut supplies = Vec::new();
+    let mut fixed = vec![false; n];
+    let mut removed = vec![false; m];
+    for (i, rhs) in scale.iter_mut().enumerate() {
+        if *rhs != 0. {
+            continue;
+        }
+        let (cols, values) = a.row(i);
+        // A job with just one eligible worker is also a singleton. Only
+        // the supply has the opposite sign to all other coefficients.
+        let positive = values.iter().filter(|&&v| v > 0.).count();
+        let mut supply = None;
+        for (&j, &v) in cols.iter().zip(values) {
+            let j = j as usize;
+            let [u, w] = edges[j];
+            let r = if u == i { w } else { u };
+            let same_sign = if v > 0. {
+                positive
+            } else {
+                cols.len() - positive
+            };
+            if same_sign == 1 && a.row(r).0.len() == 1 && p.row_bounds().lower()[r] != 0. {
+                supply = Some((j, r, -v));
+                break;
+            }
+        }
+        let (j, r, s) = supply?;
+        if s == 0.
+            || cols.len() < 2
+            || cols
+                .iter()
+                .zip(values)
+                .any(|(&k, &v)| k as usize != j && v != s)
+        {
+            return None;
+        }
+        *rhs = s;
+        fixed[j] = true;
+        removed[r] = true;
+        supplies.push((j, r, i));
+    }
     // The nonzero count and the degree cap imply exactly two ends per edge.
     let mut color = vec![None; m];
     let mut left = Vec::with_capacity(m / 2);
     let mut stack = Vec::new();
     for root in 0..m {
-        if color[root].is_some() {
+        if removed[root] || color[root].is_some() {
             continue;
         }
         color[root] = Some(true);
@@ -55,6 +107,9 @@ fn graph(p: &Problem) -> Option<(Vec<[usize; 2]>, Vec<usize>)> {
                 left.push(i);
             }
             for &j in a.row(i).0 {
+                if fixed[j as usize] {
+                    continue;
+                }
                 let edge = &mut edges[j as usize];
                 if edge[usize::from(!side)] != i {
                     edge.swap(0, 1);
@@ -71,7 +126,13 @@ fn graph(p: &Problem) -> Option<(Vec<[usize; 2]>, Vec<usize>)> {
             }
         }
     }
-    (left.len() == m / 2).then_some((edges, left))
+    (2 * left.len() + supplies.len() == m).then_some(Graph {
+        edges,
+        left,
+        scale,
+        supplies,
+        fixed,
+    })
 }
 
 pub(super) fn solve(
@@ -81,12 +142,28 @@ pub(super) fn solve(
     expired: impl Fn() -> bool,
 ) -> Option<Point> {
     let m = p.num_rows();
-    if (m / 2) as u64 > limit || expired() {
+    if expired() {
         return None;
     }
-    let (edges, left) = graph(p)?;
+    let Graph {
+        edges,
+        left,
+        scale,
+        supplies,
+        fixed,
+    } = graph(p)?;
+    if left.len() as u64 > limit {
+        return None;
+    }
     let cost = |j: usize| p.sense().sign() * p.objective()[j];
     let mut y = vec![0.; m];
+    // Start with feasible prices on the right. Subtracting the cheapest
+    // incident cost removes large column offsets before the first search.
+    for (j, &[_, v]) in edges.iter().enumerate() {
+        if !fixed[j] {
+            y[v] = f64::min(y[v], cost(j));
+        }
+    }
     let mut mate = vec![None::<usize>; m];
     let mut dist = vec![f64::INFINITY; m];
     let mut from = vec![0; m];
@@ -104,6 +181,7 @@ pub(super) fn solve(
             .row(root)
             .0
             .iter()
+            .filter(|&&j| !fixed[j as usize])
             .map(|&j| {
                 let j = j as usize;
                 cost(j) - y[edges[j][1]]
@@ -123,6 +201,9 @@ pub(super) fn solve(
             // Matched edges are tight. Crossing one backwards costs zero.
             for &j in p.constraints().row(u).0 {
                 let j = j as usize;
+                if fixed[j] {
+                    continue;
+                }
                 let v = edges[j][1];
                 let d = dist[u] + (cost(j) - y[u] - y[v]).max(0.);
                 if d < dist[v] {
@@ -170,7 +251,11 @@ pub(super) fn solve(
     for i in left {
         x[mate[i]?] = 1.;
     }
-    for (v, rhs) in y.iter_mut().zip(p.row_bounds().lower()) {
+    for (j, r, i) in supplies {
+        x[j] = 1.;
+        y[r] = cost(j) + y[i];
+    }
+    for (v, rhs) in y.iter_mut().zip(scale) {
         *v /= rhs;
     }
     Some(Point { x, y })
