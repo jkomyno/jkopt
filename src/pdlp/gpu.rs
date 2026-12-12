@@ -17,6 +17,8 @@
 
 #[cfg(feature = "cuda")]
 mod multi;
+#[cfg(all(test, not(target_family = "wasm")))]
+mod normal;
 #[cfg(feature = "cuda")]
 pub(super) use multi::cuda_grid;
 

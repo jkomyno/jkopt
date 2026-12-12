@@ -687,3 +687,28 @@ fn assignment_distinguishes_a_singleton_job_from_a_fixed_supply() {
     assert_eq!(2. * result.y[0] + 0.5 * result.y[4], 4.);
     assert!(solver.basis().is_none());
 }
+
+#[cfg(feature = "direct")]
+#[test]
+fn wide_interior_solve_handles_nonzero_lower_bounds() {
+    // Every column consumes seven units across four rows. Summing
+    // capacities bounds total production by 2m. Only the first m
+    // activities earn seven, so the others should stay at 1/8.
+    let m = 128;
+    let n = 4 * m;
+    let terms =
+        (0..n).flat_map(|j| (0..4).map(move |k| ((j + k) % m, j, if k == 0 { 4. } else { 1. })));
+    let lp = Problem::maximize(
+        [vec![7.; m], vec![6.; 3 * m]].concat(),
+        Csr::from_triplets(m, n, terms).unwrap(),
+        Bounds::at_most(vec![14.; m]).unwrap(),
+        Bounds::new(vec![0.125; n], vec![f64::INFINITY; n]).unwrap(),
+    )
+    .unwrap();
+    let mut solver = Solver::new_auto(&lp, settings()).unwrap();
+    let sol = solver.solve();
+    assert_eq!(sol.status, Status::Optimal);
+    assert!(solver.basis().is_none());
+    assert!((sol.objective - (14. - 3. / 8.) * m as f64).abs() < 1e-6);
+    assert!(sol.x[m..].iter().all(|x| (x - 0.125).abs() < 1e-8));
+}
