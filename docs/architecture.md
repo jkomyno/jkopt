@@ -269,16 +269,23 @@ their multipliers satisfy `yᵢ ≤ 0`. Other multipliers are unrestricted.
 The dual minimizes `½ yᵀ H y − hᵀ y` with `H = A D⁻¹ Aᵀ + R` and
 `h = b + A D⁻¹ c`. Thus `h − H y` is the vector of primal slacks.
 
-The solver scales by the inverse square root of the diagonal of H. Each
-sample starts with only equality and soft rows in its working set. A
-restricted solve fixes inactive multipliers to zero. If a multiplier
-would become positive, the solver moves to the first zero crossing and
-releases that inequality. Otherwise it adds the most violated scaled
-inequality. Dense batch factorizations are chunked to bound scratch space.
-For dependent working sets a regularized direction may release a bound.
-The solver accepts only unregularized solutions after checking the row
-residuals, slack and multiplier signs. Termination after `8m + 8` attempts
-or a failed numerical check is an error, never a certificate of infeasibility.
+The solver scales by the inverse square root of the diagonal of H. Within
+each batch chunk, all samples share an initial factorization of the equality
+and soft rows. The solver then adds all violated bounds and solves on the
+resulting working sets. Each round releases bounds with positive multipliers
+and adds newly violated bounds. Samples leave the search as soon as their
+working set is unchanged and their unregularized factorization succeeds.
+The solver packs the systems to the largest remaining working set, padding
+shorter ones with identity rows and zero right-hand sides.
+
+Simultaneous updates can cycle or select dependent rows. After six rounds,
+the remaining samples restart from zero multipliers. A single pivot releases
+the first inequality whose multiplier would cross zero or adds the most
+violated scaled inequality. For dependent sets, a regularized direction may
+help release a bound. Only unregularized solutions can pass the final checks
+on row residuals, slack and multiplier signs. Exhausting the `8m + 8` pivot
+attempts or failing a numerical check raises an error. Neither establishes
+infeasibility.
 
 Backward solves the adjoint on the saved working set. Inactive rows have
 zero multiplier and adjoint and therefore zero coefficient and target

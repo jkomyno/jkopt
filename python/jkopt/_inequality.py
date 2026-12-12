@@ -10,8 +10,24 @@ from ._device import _Operator
 
 def _restricted(normal, rhs, active):
     """Solve on each sample's working set. Inactive multipliers stay zero."""
-    system = normal * (active.unsqueeze(1) & active.unsqueeze(2))
-    system.diagonal(dim1=1, dim2=2).add_(~active)
+    # Pack each working set to the largest active count in this batch.
+    # Shorter sets get identity padding with zero right-hand sides.
+    k = int(active.sum(1).max())
+    if k == 0:
+        return torch.zeros_like(rhs), active.any(1)
+    if k < normal.shape[0]:
+        # Keep the same row order when backward regroups the samples.
+        order = torch.arange(len(normal), device=rhs.device) + (~active) * len(normal)
+        idx = order.topk(k, dim=1, largest=False).indices
+        system = normal[idx.unsqueeze(2), idx.unsqueeze(1)]
+        keep = active.gather(1, idx)
+        system *= keep.unsqueeze(1) & keep.unsqueeze(2)
+        b = rhs.gather(1, idx.expand(len(rhs), -1))
+    else:
+        keep = active
+        b = rhs
+        system = normal * (active.unsqueeze(1) & active.unsqueeze(2))
+    system.diagonal(dim1=1, dim2=2).add_(~keep)
     factor, info = torch.linalg.cholesky_ex(system)
     bad = (info != 0) | (factor.diagonal(dim1=1, dim2=2).amin(1) < 1e-7)
     if bad.any():
@@ -19,11 +35,20 @@ def _restricted(normal, rhs, active):
         # direction can release it, but never accept this as the solution.
         system.diagonal(dim1=1, dim2=2).add_(bad[:, None] * 1e-8)
         factor = torch.linalg.cholesky(system)
-    z = torch.cholesky_solve((rhs * active).unsqueeze(2), factor).squeeze(2)
+    if len(active) == 1:
+        # The initial equality-only set is shared across the entire batch.
+        z = torch.cholesky_solve((b * keep).T, factor[0]).T
+    else:
+        tmp = torch.linalg.solve_triangular(
+            factor, (b * keep).unsqueeze(2), upper=False
+        )
+        z = torch.linalg.solve_triangular(factor.mT, tmp, upper=True).squeeze(2)
+    if k < normal.shape[0]:
+        z = torch.zeros_like(rhs).scatter_(1, idx.expand(len(rhs), -1), z)
     return z, bad
 
 
-def _search(normal, rhs, upper, threshold):
+def _pivot_search(normal, rhs, upper, threshold):
     # With y = scale * z, minimize 1/2 z' normal z - rhs' z. Upper
     # constraints require z <= 0. Unmarked multipliers are unrestricted.
     m = rhs.shape[1]
@@ -55,6 +80,37 @@ def _search(normal, rhs, upper, threshold):
     raise RuntimeError("inequality active-set iteration limit reached")
 
 
+def _search(normal, rhs, upper, threshold):
+    # Try simultaneous changes first. An unchanged mask certifies both
+    # dual signs and primal slacks only for an unregularized solve.
+    initial = (~upper)[None, :]
+    z, singular = _restricted(normal, rhs, initial)
+    if singular.any():
+        raise RuntimeError("dependent equality working set")
+    violated = upper & (rhs - z @ normal.T < -threshold)
+    pending = violated.any(1).nonzero().flatten()
+    active = initial | violated
+    for _ in range(6):
+        if not len(pending):
+            return z, active
+        mask = active[pending]
+        sub = rhs[pending]
+        trial, singular = _restricted(normal, sub, mask)
+        drop = mask & upper & (trial > 0)
+        add = ~mask & (sub - trial @ normal.T < -threshold[pending])
+        z[pending] = trial
+        active[pending] = (mask & ~drop) | add
+        pending = pending[singular | (drop | add).any(1)]
+
+    # Simultaneous changes can cycle or select dependent rows. Restart
+    # only unresolved samples from a dual-feasible point using single pivots.
+    if len(pending):
+        z[pending], active[pending] = _pivot_search(
+            normal, rhs[pending], upper, threshold[pending]
+        )
+    return z, active
+
+
 def _solve(op, upper, c, b, tolerance, working=None):
     a, normal = op.dense_system()
     scale = op.inverse.sqrt()
@@ -73,7 +129,8 @@ def _solve(op, upper, c, b, tolerance, working=None):
             z, active = _search(normal, rhs[part], upper, threshold[part] * scale)
         else:
             active = working[part]
-            z, singular = _restricted(normal, rhs[part], active)
+            mask = active[:1] if (active == active[:1]).all() else active
+            z, singular = _restricted(normal, rhs[part], mask)
             if singular.any():
                 raise RuntimeError("singular inequality adjoint")
         duals.append(z)

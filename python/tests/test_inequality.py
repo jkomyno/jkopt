@@ -83,6 +83,30 @@ class InequalityTests(unittest.TestCase):
         x.sum().backward()
         assert_close(b.grad, torch.tensor([[0.0, -1.0, -1.0]]))
 
+    def test_dependent_trial_in_heterogeneous_batch(self):
+        # Both upper bounds initially bind in the last sample. Regularizing
+        # their singular system leaves both multipliers negative, so single
+        # pivots must recover just the tighter bound. Other samples finish
+        # earlier, with zero or one binding row.
+        c = torch.tensor(
+            [[0.0], [-2.0], [-2.0]], dtype=torch.double, requires_grad=True
+        )
+        b = c.new_tensor([[1, 2], [3, 1], [1, 1 + 1e-10]], requires_grad=True)
+        layer = QuadraticLayer(
+            torch.arange(3),
+            torch.tensor([0, 0]),
+            c.new_ones(2),
+            c.new_ones(1),
+            c.new_zeros(2),
+            inequalities=torch.ones(2, dtype=torch.bool),
+            tolerance=1e-12,
+        )
+        x = layer(c, b)
+        assert_close(x, c.new_tensor([[0], [1], [1]]))
+        dc, db = torch.autograd.grad(x.sum(), (c, b))
+        assert_close(dc, c.new_tensor([[-1], [0], [0]]))
+        assert_close(db, c.new_tensor([[0, 0], [0, 1], [1, 0]]))
+
     def test_mixed_fuzz(self):
         start = int(os.getenv("JKOPT_FUZZ_SEED", "0"))
         count = int(os.getenv("JKOPT_FUZZ_CASES", "48"))
