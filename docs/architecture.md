@@ -38,6 +38,7 @@ offset. The model is always `f64`.
 | [`pdlp`](../src/pdlp/mod.rs) | `Solver`, the session. It owns the solve loop: restarts, the primal weight, termination, and the `f64` center. |
 | [`pdlp::engine`](../src/pdlp/engine.rs) | The `Engine` trait and `CpuEngine`. An engine owns the scaled matrix and the iterates in its working precision. |
 | [`pdlp::conic`](../src/pdlp/conic.rs) | CPU Condat–Vũ steps and second-order cone projections. |
+| [`pdlp::simplex`](../src/pdlp/simplex.rs) | Bounded-variable primal and dual revised simplex with a reusable sparse factorization. |
 | [`pdlp::direct`](../src/pdlp/direct.rs) | Sparse LDLᵀ factorization and ADMM with cached factors. |
 | [`pdlp::presolve`](../src/pdlp/presolve.rs) | Bound propagation and reconstruction of LP contradictions. |
 | [`pdlp::certificate`](../src/pdlp/certificate.rs) | Displacement rays and original-unit verification. |
@@ -51,7 +52,58 @@ Process I/O lives in [`src/main.rs`](../src/main.rs). Benchmark programs live
 in [`benchmarks/harnesses/`](../benchmarks/harnesses) and use only the public
 interface.
 
-## How a solve flows
+## Simplex for repeated LPs
+
+`Solver::new_simplex` works with the variables and row activities together.
+Writing `z = (x, Ax)` turns the row equations into `[-A I] z = 0`. The
+initial basis consists of the activity columns, so its inverse is the
+identity. The solver stores the scaled structural matrix by row and by
+column. The identity block is implicit.
+
+For a basis `B`, entering column `a` and leaving position `p`, the two
+[revised simplex](https://www.maths.ed.ac.uk/hall/HuHa13/HuHa13.pdf)
+solves are `Bd = a` and `Bᵀu = e_p`. They give the entering direction
+and the price change. Multiplying `u` by the sparse rows gives the pivot
+row. Replacing column `p` of the identity with `d` gives a matrix `E`
+such that the new basis is `BE`.
+
+The [factorization](../src/pdlp/simplex/factor.rs) stores these sparse
+column updates in solve order. After 32 to 100 exchanges, depending on
+the number of variables, sparse LU with partial pivoting rebuilds the
+factors directly from the current columns. This limits the cost and
+roundoff of accumulated updates. Storage grows with the nonzeros of
+the input, factors and updates, plus linear work vectors. Fill during
+elimination can still make the factors dense.
+
+Each solve reconstructs basic values and reduced costs from the retained
+basis and current data. If a bound edit leaves prices valid, dual simplex
+repairs violated bounds using steepest-edge pricing. A feasible point
+after a cost edit takes the primal path with Devex weights. If both sides
+violate feasibility, the solver uses a temporary zero objective to find
+a feasible basis while tracking the real costs for the optimization phase.
+
+The solver refines the final basis solution against the original matrix.
+If primal feasibility still misses tolerance, it tries [cyclic projections](../src/pdlp/simplex/projection.rs).
+A feasible point is a common fixed point of the row and box projections.
+With nonbasic variables fixed, a row correction moves along `D⁻¹a` for
+row normal `a`, where `D` holds squared column norms on the basic variables.
+Only improvements to the worst original-unit KKT residual are retained.
+
+For an infeasibility witness, infinite endpoints impose sign constraints
+on row prices and on `-Aᵀy`. A second projection loop can repair a small
+sign error after cancellation. Both loops are bounded applications of
+[projection methods for linear inequalities](https://www.cambridge.org/core/services/aop-cambridge-core/content/view/8EDDF8B5F08B146AC71A5CF4F304A560/S0008414X00023828a.pdf/the-relaxation-method-for-linear-inequalities.pdf).
+The independent LP verifier must accept a witness before the solver
+reports infeasibility or unboundedness. A numerical failure resets the
+session to the initial basis.
+
+`Solver::basis` exposes variable and row positions in the original order.
+An explicit `warm_start` chooses the nearest available endpoints for
+nonbasic columns from the supplied primal point. The basis determines
+the multipliers. An unrestricted nonbasic column can remain at zero
+when the feasible set contains a line and has no vertex.
+
+## How a PDHG solve flows
 
 1. `Solver::new` scales the matrix once (geometric mean, then Ruiz, then
    Pock-Chambolle, then scalar bound and objective normalization), estimates its largest singular value to
@@ -182,8 +234,8 @@ the host.
   signs are restored on the way out.
 - A row whose activity lies strictly inside its bounds gets a multiplier of
   exactly zero from the engine.
-- The session keeps the returned point and the adapted primal weight. Solving
-  again resumes, and solving after `set_objective`, `set_row_bounds` or
+- PDHG keeps its center and adapted primal weight. Simplex keeps its basis.
+  Solving again resumes, and solving after `set_objective`, `set_row_bounds` or
   `set_var_bounds` warm starts.
 
 ## What is not here yet
@@ -204,6 +256,7 @@ the host.
 | The GPU engine | `cargo test --features wgpu`, which compares its steps with the CPU engine, then `cargo bench --bench netlib --features wgpu -- --tier 2 --device wgpu --precision f32 --time-limit 60`. Its solved set and most iteration counts should match the CPU in `f32`. |
 | Speed on a device | `cargo bench --bench assignment --features wgpu,threads -- --devices cpu,cpu:8,wgpu` |
 | The browser build | `scripts/build_web.sh`, then load `examples/web/` over HTTP with `afiro.mps` next to the page. |
+| Simplex | `mise exec -- cargo test --locked --test simplex` and the [simplex comparison](../benchmarks/README.md#simplex). |
 | Warm starts or data updates | `cargo bench --bench mpc` |
 | The MPS reader | `cargo bench --bench netlib -- --tier 2`, which parses all 91 files and compares objectives with HiGHS references. |
 

@@ -22,6 +22,7 @@ enum Suite {
 
 struct Options {
     suite: Suite,
+    method: fn(&jkopt::Problem, Settings) -> Result<Solver, jkopt::SettingsError>,
     tier: u32,
     only: Option<String>,
     points: Option<PathBuf>,
@@ -32,6 +33,7 @@ struct Options {
 fn options() -> Result<Options, String> {
     let mut options = Options {
         suite: Suite::Netlib,
+        method: Solver::new,
         tier: 0,
         only: None,
         points: None,
@@ -49,6 +51,13 @@ fn options() -> Result<Options, String> {
                     "infeasible" => Suite::Infeasible,
                     _ => return Err(bad(&"expected netlib or infeasible")),
                 };
+            }
+            "--method" => {
+                options.method = match value.as_str() {
+                    "pdhg" => Solver::new,
+                    "simplex" => Solver::new_simplex,
+                    _ => return Err(bad(&"expected pdhg or simplex")),
+                }
             }
             "--tier" => options.tier = value.parse().map_err(|e| bad(&e))?,
             "--points" => options.points = Some(value.into()),
@@ -112,7 +121,7 @@ fn check_infeasible(root: &Path, options: &Options) -> Result<(), String> {
         if dimensions.map(|v| v.to_string()) != [rows, cols, nnz] {
             return Err(format!("{name}: dimensions differ from the manifest"));
         }
-        let mut solver = Solver::new(problem, options.settings.clone())
+        let mut solver = (options.method)(problem, options.settings.clone())
             .map_err(|error| format!("{name}: {error}"))?;
         let solution = solver.solve();
         let valid = match (solution.status, &solution.certificate) {
@@ -217,8 +226,8 @@ fn main() -> Result<(), String> {
         };
         let problem = &model.problem;
         let start = Instant::now();
-        let mut solver =
-            Solver::new(problem, options.settings.clone()).map_err(|error| error.to_string())?;
+        let mut solver = (options.method)(problem, options.settings.clone())
+            .map_err(|error| error.to_string())?;
         let solution = solver.solve();
         if let Some(dir) = &options.points {
             let seconds = start.elapsed().as_secs_f64();

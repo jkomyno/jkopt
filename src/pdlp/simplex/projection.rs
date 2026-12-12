@@ -1,0 +1,183 @@
+//! Bounded attempts to repair roundoff when basis solves alone miss a
+//! terminal check. Only the original-model verifiers can accept a point.
+
+use super::{Basic, Certificate, Problem, Simplex, certificate};
+
+impl Simplex {
+    // Cyclic projections onto the row intervals with nonbasic variables
+    // fixed. In the diagonal metric D_jj = ||A_j||², the projection
+    // direction of row a is D⁻¹a. Clamp to the box after each correction.
+    pub(super) fn project_basic(
+        &self,
+        problem: &Problem,
+        trial: &mut [f64],
+        mut done: impl FnMut(&[f64]) -> bool,
+    ) {
+        let matrix = problem.constraints();
+        let vars = problem.var_bounds();
+        let rows = problem.row_bounds();
+        let mut inv = vec![0.0; trial.len()];
+        for i in 0..problem.num_rows() {
+            let (indices, values) = matrix.row(i);
+            for (&j, &v) in indices.iter().zip(values) {
+                inv[j as usize] += v * v;
+            }
+        }
+        for (j, v) in inv.iter_mut().enumerate() {
+            *v = if *v > 0.0 && self.status[j] == Basic {
+                v.recip()
+            } else {
+                0.0
+            };
+        }
+        for _ in 0..256 {
+            for i in 0..problem.num_rows() {
+                let ax = matrix.row_dot(i, trial);
+                let diff = ax.clamp(rows.lower()[i], rows.upper()[i]) - ax;
+                if diff == 0.0 {
+                    continue;
+                }
+                let (indices, values) = matrix.row(i);
+                let norm = indices
+                    .iter()
+                    .zip(values)
+                    .map(|(&j, &a)| inv[j as usize] * a * a)
+                    .sum::<f64>();
+                if norm > 0.0 {
+                    let step = diff / norm;
+                    for (&j, &a) in indices.iter().zip(values) {
+                        let j = j as usize;
+                        trial[j] =
+                            (trial[j] + step * inv[j] * a).clamp(vars.lower()[j], vars.upper()[j]);
+                    }
+                }
+            }
+            if done(trial) {
+                break;
+            }
+        }
+    }
+
+    // An infinite endpoint imposes a halfspace on the row prices. The
+    // signed price of a lower-bounded variable must be nonnegative, and
+    // conversely for an upper bound. Cycle through those projections on
+    // the support of the candidate ray to repair cancellation errors.
+    pub(super) fn project_ray(
+        &self,
+        problem: &Problem,
+        bounds: &crate::Bounds,
+        mut y: Vec<f64>,
+        expired: impl Fn() -> bool,
+    ) -> Option<Certificate> {
+        let units = &self.scale[problem.num_vars()..];
+        let rows = problem.row_bounds();
+        for (v, d) in y.iter_mut().zip(units) {
+            *v *= d;
+        }
+        let norm = y.iter().map(|v| v.abs()).fold(0.0, f64::max);
+        for v in &mut y {
+            if v.abs() < 1e-12 * norm {
+                *v = 0.0;
+            }
+        }
+        for _ in 0..64 {
+            if expired() {
+                break;
+            }
+            for j in 0..problem.num_vars() {
+                let lower = bounds.lower()[j].is_finite();
+                let upper = bounds.upper()[j].is_finite();
+                if lower && upper {
+                    continue;
+                }
+                let (indices, values) = self.columns.row(j);
+                let mut price = 0.0;
+                let mut magnitude = 0.0;
+                let mut length = 0.0;
+                for (&i, &a) in indices.iter().zip(values) {
+                    let v = y[i as usize];
+                    if v != 0.0 {
+                        price += a * v;
+                        magnitude += (a * v).abs();
+                        length += a * a;
+                    }
+                }
+                if length == 0.0 {
+                    continue;
+                }
+                // Aim just inside one-sided constraints. The compensated
+                // verifier still rejects any wrong sign, however small.
+                let margin = 1e-14 * magnitude;
+                let target = if lower {
+                    price.max(margin)
+                } else if upper {
+                    price.min(-margin)
+                } else {
+                    0.0
+                };
+                if target != price {
+                    let step = (target - price) / length;
+                    for (&i, &a) in indices.iter().zip(values) {
+                        let i = i as usize;
+                        if y[i] != 0.0 {
+                            y[i] += step * a;
+                            if (y[i] < 0.0 && rows.upper()[i].is_infinite())
+                                || (y[i] > 0.0 && rows.lower()[i].is_infinite())
+                            {
+                                y[i] = 0.0;
+                            }
+                        }
+                    }
+                }
+            }
+            let trial = y.iter().zip(units).map(|(v, d)| v / d).collect();
+            if let Some(cert) = certificate::farkas(problem, bounds, trial) {
+                return Some(cert);
+            }
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Bounds, Csr};
+
+    #[test]
+    fn row_projections_keep_the_nonbasic_endpoint_fixed() {
+        let lp = Problem::maximize(
+            vec![1., 0.],
+            Csr::from_triplets(1, 2, [(0, 0, 2.), (0, 1, 1.)]).unwrap(),
+            Bounds::at_most(vec![6.]).unwrap(),
+            Bounds::new(vec![0., 2.], vec![5., 4.]).unwrap(),
+        )
+        .unwrap();
+        let mut simplex = Simplex::new(&lp).unwrap();
+        let result = simplex.solve(&lp, &crate::Settings::default());
+        assert_eq!(result.x, [2., 2.]);
+        let mut point = [2.01, 2.];
+        simplex.project_basic(&lp, &mut point, |_| true);
+        assert_eq!(point, [2., 2.]);
+    }
+
+    #[test]
+    fn repairs_a_wrong_sign_after_cancellation_on_an_unbounded_column() {
+        // x = 2 and -3x = -3 contradict each other. With x >= 0,
+        // the rounded multiplier 1/3 leaves Aᵀy very slightly positive.
+        let lp = Problem::minimize(
+            vec![0.],
+            Csr::from_triplets(2, 1, [(0, 0, 1.), (1, 0, -3.)]).unwrap(),
+            Bounds::equal_to(vec![2., -3.]).unwrap(),
+            Bounds::nonnegative(1),
+        )
+        .unwrap();
+        let simplex = Simplex::new(&lp).unwrap();
+        let y = vec![1., 1. / 3.];
+        assert!(!Certificate::Infeasible { y: y.clone() }.verify(&lp));
+        let proof = simplex
+            .project_ray(&lp, lp.var_bounds(), y, || false)
+            .unwrap();
+        assert!(proof.verify(&lp));
+    }
+}

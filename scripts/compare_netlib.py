@@ -117,14 +117,17 @@ def solve_pdlp(lp, options):
     return status, elapsed, result.primal_solution, result.dual_solution
 
 
-def run_jkopt(directory, options):
-    features = "direct,wgpu" if options.device == "wgpu" else "direct"
+def run_jkopt(directory, options, name):
+    simplex = name == "simplex"
+    device = "cpu" if simplex else options.device
+    features = "direct,wgpu" if device == "wgpu" else "direct"
     command = [
         "mise", "exec", "--", "cargo", "bench", "--locked", "--bench", "netlib",
-        "--features", features, "--", "--tier", str(options.tier),
+        *([] if simplex else ["--features", features]), "--", "--tier", str(options.tier),
+        "--method", "simplex" if simplex else "pdhg",
         "--points", str(directory), "--time-limit", str(options.time_limit),
-        "--tolerance", str(options.tolerance), "--device", options.device,
-        "--precision", "f32" if options.device == "wgpu" else "f64",
+        "--tolerance", str(options.tolerance), "--device", device,
+        "--precision", "f32" if device == "wgpu" else "f64",
     ]
     if options.only:
         command.extend(["--only", options.only])
@@ -168,12 +171,13 @@ def score(lp, case, result, options):
 def run_round(name, options, cases):
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
-        if name == "jkopt":
-            statuses = run_jkopt(directory, options)
+        local = name in ("jkopt", "simplex")
+        if local:
+            statuses = run_jkopt(directory, options, name)
         for case in cases:
             solver, lp = load(case)
             key = case["name"]
-            if name == "jkopt":
+            if local:
                 result = statuses[key], *read_point(directory / f"{key}.tsv", lp)
             elif name in ("highs", "highs-default"):
                 result = solve_highs(solver, options, name == "highs-default")
@@ -248,7 +252,7 @@ def main():
     parser.add_argument("--time-limit", type=float, default=10.0)
     parser.add_argument("--tolerance", type=float, default=1e-4)
     parser.add_argument("--device", choices=("cpu", "wgpu"), default="cpu")
-    parser.add_argument("--solvers", choices=("jkopt", "highs", "highs-default", "pdlp"), nargs="+",
+    parser.add_argument("--solvers", choices=("jkopt", "simplex", "highs", "highs-default", "pdlp"), nargs="+",
                         default=["jkopt", "highs", "pdlp"])
     options = parser.parse_args()
     if options.rounds < 1 or not all(math.isfinite(v) and v > 0

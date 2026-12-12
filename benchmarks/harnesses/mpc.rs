@@ -197,7 +197,15 @@ struct Run {
     setup_ms: Vec<f64>,
 }
 
-fn closed_loop(layout: Layout, settings: &Settings, mode: Mode, steps: usize) -> Run {
+type Method = fn(&Problem, Settings) -> Result<Solver, jkopt::SettingsError>;
+
+fn closed_loop(
+    layout: Layout,
+    settings: &Settings,
+    mode: Mode,
+    steps: usize,
+    method: Method,
+) -> Result<Run, String> {
     let mut run = Run {
         solved: 0,
         iterations: Vec::new(),
@@ -217,7 +225,7 @@ fn closed_loop(layout: Layout, settings: &Settings, mode: Mode, steps: usize) ->
                     .expect("same dimensions");
                 solver
             }
-            _ => Solver::new(&problem(layout, state), settings.clone()).expect("valid settings"),
+            _ => method(&problem(layout, state), settings.clone()).map_err(|e| e.to_string())?,
         };
         if let (Mode::Shifted, Some(previous)) = (mode, &previous) {
             let (x, y) = shift(layout, previous);
@@ -235,7 +243,7 @@ fn closed_loop(layout: Layout, settings: &Settings, mode: Mode, steps: usize) ->
         previous = Some(solution);
         session = Some(solver);
     }
-    run
+    Ok(run)
 }
 
 /// The value below which `fraction` of the samples fall.
@@ -252,6 +260,7 @@ fn quantile(samples: &[f64], fraction: f64) -> f64 {
 }
 
 fn main() -> Result<(), String> {
+    let mut method: Method = Solver::new;
     let mut horizons = vec![10, 20, 50];
     let mut steps = 40;
     let mut settings = Settings {
@@ -263,6 +272,13 @@ fn main() -> Result<(), String> {
         let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
         let bad = |error: &dyn std::fmt::Display| format!("{arg} {value:?}: {error}");
         match arg.as_str() {
+            "--method" => {
+                method = match value.as_str() {
+                    "pdhg" => Solver::new,
+                    "simplex" => Solver::new_simplex,
+                    _ => return Err(bad(&"expected pdhg or simplex")),
+                }
+            }
             "--horizons" => {
                 horizons = value
                     .split(',')
@@ -297,7 +313,7 @@ fn main() -> Result<(), String> {
             (Mode::Warm, "warm"),
             (Mode::Shifted, "shifted"),
         ] {
-            let run = closed_loop(layout, &settings, mode, steps);
+            let run = closed_loop(layout, &settings, mode, steps, method)?;
             // The first step of a session is a cold solve; leave it out of
             // the warm statistics so they describe steady state.
             let skip = usize::from(mode != Mode::Cold && steps > 1);

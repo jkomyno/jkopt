@@ -8,8 +8,9 @@ jkopt implements restarted, reflected Halpern PDHG (the method behind cuPDLPx)
 on a bounded-form model, `row_lower ≤ Ax ≤ row_upper` with variable bounds.
 One LP kernel source serves Metal, Vulkan, DirectX 12 and WebGPU through
 [CubeCL](https://github.com/tracel-ai/cubecl). Quadratic and conic PDHG runs on
-one CPU thread in `f32` or `f64`. The optional `direct` feature adds a CPU
-solver that reuses a sparse factorization for LPs and QPs.
+one CPU thread in `f32` or `f64`. For LPs, sparse revised simplex can reuse
+a basis after bounds or costs change. The optional `direct` feature
+adds a CPU solver that reuses a sparse factorization for LPs and QPs.
 
 For LPs, the solver propagates bounds and checks numerical certificates for
 infeasibility and unboundedness. It runs on CPU, in a browser, or on one or
@@ -34,6 +35,7 @@ Solve an MPS or QPS model from the command line.
 
 ```sh
 mise exec -- cargo run --release -- solve model.mps --precision f32 --tolerance 1e-6
+mise exec -- cargo run --release -- solve model.mps --method simplex
 mise exec -- cargo run --release --features direct -- solve model.mps
 mise exec -- cargo run --release --features direct -- solve model.qps --method direct
 ```
@@ -61,9 +63,15 @@ assert_eq!(solution.status, Status::Optimal);
 assert!((solution.objective + 5.0).abs() < 1e-3);
 ```
 
-A `Solver` is a session. It keeps the last point, so solving again resumes, and
-solving after `set_objective`, `set_row_bounds` or `set_var_bounds` warm starts
-from the previous solution.
+A `Solver` is a session. Update it with `set_objective`, `set_row_bounds`
+or `set_var_bounds` between solves. The default `Solver::new` uses PDHG
+and keeps the last point for the next solve.
+
+For LPs, `Solver::new_simplex(&problem, settings)` keeps the factored
+basis across updates. Call `solver.basis()` to inspect the positions of
+variables and row activities. Simplex runs on one CPU thread in `f64` and
+needs no feature flag. Memory use depends on fill in the sparse factors.
+See the [simplex benchmarks](benchmarks/README.md#simplex).
 
 For an LP, `Status::Infeasible` and `Status::Unbounded` include a witness in
 `solution.certificate`. Call `certificate.verify(&problem)` to check it
@@ -80,7 +88,7 @@ the linear objective and row or variable bounds.
 
 ## Precision
 
-`Settings::precision` picks the type the iteration runs in. The session holds
+`Settings::precision` picks the type the iteration runs in. The PDHG session holds
 the current point in `f64` and asks the engine only for a correction to it, so
 rounding error shrinks as the solve converges. On the Netlib set an `f32`
 iteration reaches a relative tolerance of `1e-8` on as many instances as an

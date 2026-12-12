@@ -408,3 +408,26 @@ fn a_short_gap_refinement_keeps_the_verified_point_at_the_limit() {
     assert_eq!(limited.objective, first.objective);
     assert_eq!(limited.residuals, first.residuals);
 }
+
+#[test]
+fn simplex_recovers_planted_optima_and_matching_row_prices() {
+    for seed in 1..=32 {
+        let (problem, optimum) = planted(seed, 20, 30);
+        let mut solver = Solver::new_simplex(
+            &problem,
+            Settings {
+                iteration_limit: 2000,
+                ..settings(Precision::F64, 1e-9)
+            },
+        )
+        .unwrap();
+        let result = solver.solve();
+        assert_eq!(result.status, Status::Optimal, "seed {seed}");
+        assert!((result.objective - optimum).abs() < 1e-8, "seed {seed}");
+        assert!(
+            (result.dual_objective - optimum).abs() < 1e-8,
+            "seed {seed}"
+        );
+        assert_eq!(solver.solve().iterations, 0);
+    }
+}

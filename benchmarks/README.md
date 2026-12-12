@@ -16,7 +16,7 @@ mise exec -- cargo bench --bench netlib -- --tier 2 --precision f32 --tolerance 
 ```
 
 The harness prints one TSV row per instance to standard output and a summary
-to standard error. Options: `--suite`, `--tier`, `--device`, `--threads`, `--precision`,
+to standard error. Options: `--method pdhg|simplex`, `--suite`, `--tier`, `--device`, `--threads`, `--precision`,
 `--tolerance`, `--time-limit`, `--check-every`, `--only <name>`. A device other
 than one CPU thread needs its feature, for example
 `cargo bench --bench netlib --features wgpu -- --device wgpu --precision f32`.
@@ -98,6 +98,73 @@ with a Farkas certificate that verifies against the original LP. The command
 fails if any selected LP misses either check. Use `--only <name>` to run one
 case. The feasible sweep also fails if the solver reports an infeasible or
 unbounded LP.
+
+### Simplex
+
+Use `simplex` in the comparison runner to test the dependency-free CPU
+solver. The `jkopt` entry continues to run PDHG with `direct`. For these
+measurements the machine was an M1 Pro and every solver ran on one CPU
+thread in `f64`. The Netlib cases were used during development.
+
+```sh
+uv run scripts/compare_netlib.py --tier 1 --time-limit 2 --rounds 5 --tolerance 1e-8 --solvers simplex jkopt highs highs-default > .cache/runs/simplex-netlib.tsv
+uv run scripts/compare_netlib.py --tier 2 --time-limit 15 --rounds 1 --tolerance 1e-8 --solvers simplex highs-default > .cache/runs/simplex-all.tsv
+mise exec -- cargo bench --locked --bench netlib -- --method simplex --suite infeasible --time-limit 2 --tolerance 1e-8
+mise exec -- cargo bench --locked --bench mpc -- --method simplex --horizons 10,20 --steps 100 --tolerance 1e-8
+```
+
+**Small LPs.** Each of five rounds checked the original LP at `1e-8`. Both
+jkopt methods passed all 42 LPs, including the objective check. Both
+HiGHS configurations reported 42 optimal solutions. The independently
+measured primal residuals for `grow15` and `grow22` were about `1.23e-8`
+and `1.22e-8`. To separate speed from the two time penalties, the timing
+column uses only the 40 LPs that passed every check in every round for
+all four configurations.
+
+| Method | Verified | Median SGM10 on common 40 |
+| --- | --- | --- |
+| jkopt revised simplex | 42/42 | 6.09 ms |
+| jkopt PDHG with `direct` | 42/42 | 13.80 ms |
+| HiGHS 1.16.1 defaults | 40/42 | 4.24 ms |
+| HiGHS 1.16.1 at `1e-8` | 40/42 | 4.30 ms |
+
+Across all 42 LPs, the median SGM10 fell from 19.96 ms in a separate
+five-round dense simplex baseline to 8.89 ms. Revised simplex was faster
+on 31 of 42 LPs. The largest improvement was `scsd8` (278.42 to 48.71 ms)
+and the largest slowdown was `grow15` (31.42 to 38.09 ms).
+
+On the common 40, the dense baseline measured 17.59 ms. Revised simplex
+won 21 of 40 individual median times against default HiGHS. HiGHS had
+the lower aggregate time.
+
+**Full Netlib suite.** In one round with a 15 s limit and the same
+`1e-8` check, revised simplex verified 90/91 LPs. It timed out on
+`dfl001`. Default HiGHS verified 88/91. Its primal residual exceeded the
+threshold on `grow15`, `grow22` and `greenbea`. On the 87 common passes,
+SGM10 was 248.17 ms for revised simplex and 77.21 ms for HiGHS.
+On `greenbea`, cyclic projections after basis refinement reduced the
+primal residual from about `1.53e-8` to `9.99e-9`. A separate 120 s run
+of `dfl001` still timed out after 38,466 iterations. Its primal residual
+was `3.86e-14`, but the dual residual was `0.444`.
+
+**Infeasible LPs.** Revised simplex returned verified certificates on
+all 29 cases within two seconds each. The old dense tableau limit had
+excluded six of these cases.
+
+**Reusing a basis.** The closed-loop control benchmark changes the initial
+state bounds after every step. All 100 solves passed in each mode at
+each horizon. Times exclude setup. Warm and shifted statistics exclude
+the first solve. Each mode runs its own trajectory from the same initial
+state and noise seed.
+
+| Variables | Mode | Median iterations | Median solve | p95 solve |
+| --- | --- | --- | --- | --- |
+| 186 | Cold | 175 | 0.759 ms | 0.896 ms |
+| 186 | Warm | 9 | 0.080 ms | 0.336 ms |
+| 186 | Shifted | 11 | 0.098 ms | 0.364 ms |
+| 366 | Cold | 280 | 2.280 ms | 3.273 ms |
+| 366 | Warm | 18 | 0.267 ms | 0.663 ms |
+| 366 | Shifted | 22 | 0.327 ms | 0.751 ms |
 
 ### Local comparison results
 

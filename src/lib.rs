@@ -47,7 +47,9 @@ mod scalar;
 mod sparse;
 
 pub use mps::{MpsError, MpsErrorKind, MpsModel, parse_mps, parse_qps};
-pub use pdlp::{Certificate, Device, Residuals, Settings, SettingsError, Solution, Solver, Status};
+pub use pdlp::{
+    BasisStatus, Certificate, Device, Residuals, Settings, SettingsError, Solution, Solver, Status,
+};
 pub use problem::{Bounds, Problem, ProblemError, SecondOrderCone, Sense};
 pub use scalar::{Precision, Real};
 pub use sparse::{Csr, SparseError};

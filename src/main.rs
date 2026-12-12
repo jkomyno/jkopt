@@ -9,7 +9,7 @@ const USAGE: &str = "\
 Usage: jkopt solve <FILE.mps|FILE.qps> [OPTIONS]
 
 Options:
-  --method <pdhg|direct>   Solver method [default: pdhg]
+  --method <pdhg|direct|simplex>  Solver method [default: pdhg]
   --device <cpu|wgpu|cuda>  Where the iteration runs [default: cpu]
   --grid <ROWSxCOLS>        Split the matrix across CPU tiles or CUDA devices
   --threads <N>             CPU threads of the iteration [default: 1]
@@ -42,7 +42,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
         Some(other) => return Err(format!("unknown command {other:?}\n\n{USAGE}")),
     }
     let mut path = None;
-    let mut direct = false;
+    let mut method: fn(&jkopt::Problem, Settings) -> _ = Solver::new;
     let mut grid = None;
     let mut settings = Settings::default();
     while let Some(arg) = args.next() {
@@ -52,9 +52,10 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
         };
         match arg.as_str() {
             "--method" => {
-                direct = match value()?.as_str() {
-                    "pdhg" => false,
-                    "direct" => true,
+                method = match value()?.as_str() {
+                    "pdhg" => Solver::new,
+                    "direct" => Solver::new_direct,
+                    "simplex" => Solver::new_simplex,
                     other => return Err(format!("unknown method {other:?}")),
                 };
             }
@@ -122,12 +123,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
     }
 
     let (device, precision) = (settings.device, settings.precision);
-    let solver = if direct {
-        Solver::new_direct(problem, settings)
-    } else {
-        Solver::new(problem, settings)
-    };
-    let mut solver = solver.map_err(|error| error.to_string())?;
+    let mut solver = method(problem, settings).map_err(|error| error.to_string())?;
     let solution = solver.solve();
     println!("status      {:?}", solution.status);
     if let Some(proof) = &solution.certificate {

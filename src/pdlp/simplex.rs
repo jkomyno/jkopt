@@ -1,0 +1,840 @@
+//! Bounded-variable primal and dual revised simplex.
+//!
+//! Write z = (x, Ax) and M = [-A I], so Mz = 0. Fixing the nonbasic
+//! variables determines z_B = -B⁻¹ N z_N. Reduced costs are c - Mᵀ B⁻ᵀ c_B.
+//! Their last m entries are row prices in minimization form. Internally
+//! each coordinate is divided by its power-of-two scale.
+
+mod factor;
+mod projection;
+
+use super::{
+    Certificate, Instant, Problem, Residuals, Settings, SettingsError, Solution, Status,
+    certificate, kkt, presolve,
+};
+use crate::Csr;
+use factor::Factor;
+
+const PIVOT_TOLERANCE: f64 = 1e-8;
+
+/// Position of a variable or row activity in a simplex basis.
+/// See [`Solver::basis`](super::Solver::basis) for an example.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BasisStatus {
+    /// Its value is determined by the other columns and the row equations.
+    Basic,
+    /// At its finite lower bound.
+    Lower,
+    /// At its finite upper bound.
+    Upper,
+    /// An unrestricted nonbasic column held at zero.
+    Free,
+}
+
+use BasisStatus::{Basic, Free, Lower, Upper};
+
+#[derive(Clone, Copy)]
+struct Interval {
+    lo: f64,
+    hi: f64,
+}
+
+impl Interval {
+    fn allows(self, side: BasisStatus, direction: f64) -> bool {
+        self.lo != self.hi
+            && match side {
+                Basic => false,
+                Free => true,
+                Lower => direction > 0.0,
+                Upper => direction < 0.0,
+            }
+    }
+
+    fn endpoint(self, side: BasisStatus) -> f64 {
+        match side {
+            Lower => self.lo,
+            Upper => self.hi,
+            Free => 0.0,
+            Basic => unreachable!("a basic value is determined by its equation"),
+        }
+    }
+
+    fn nearest(self, x: f64) -> BasisStatus {
+        if self.lo.is_finite() && (!self.hi.is_finite() || x - self.lo <= self.hi - x) {
+            Lower
+        } else if self.hi.is_finite() {
+            Upper
+        } else {
+            Free
+        }
+    }
+}
+
+fn intervals(problem: &Problem) -> impl Iterator<Item = Interval> {
+    [problem.var_bounds(), problem.row_bounds()]
+        .into_iter()
+        .flat_map(|bounds| {
+            bounds
+                .lower()
+                .iter()
+                .zip(bounds.upper())
+                .map(|(&lo, &hi)| Interval { lo, hi })
+        })
+}
+
+pub(super) struct Simplex {
+    rows: Csr<f64>,
+    columns: Csr<f64>,
+    factor: Factor,
+    weights: Vec<f64>,
+    scale: Vec<f64>,
+    basic: Vec<usize>,
+    status: Vec<BasisStatus>,
+}
+
+struct State {
+    bounds: Vec<Interval>,
+    z: Vec<f64>,
+    reduced: Vec<f64>,
+    edge: Vec<f64>,
+    reference: Vec<bool>,
+}
+
+// Only the entering column and leaving row of B⁻¹ M are needed.
+struct Pivot {
+    direction: Vec<f64>,
+    prices: Vec<f64>,
+    cross: Vec<f64>,
+}
+
+enum Step {
+    Optimal,
+    Flip {
+        column: usize,
+        to: BasisStatus,
+    },
+    Pivot {
+        row: usize,
+        column: usize,
+        to: BasisStatus,
+    },
+    Infeasible {
+        row: usize,
+        sign: f64,
+    },
+    Unbounded {
+        column: usize,
+        sign: f64,
+    },
+}
+
+impl Simplex {
+    pub(super) fn new(problem: &Problem) -> Result<Self, SettingsError> {
+        let (n, m) = (problem.num_vars(), problem.num_rows());
+        let width = n.checked_add(m).ok_or(SettingsError::SimplexTooLarge)?;
+        // Equilibrate once using powers of two to keep endpoint changes exact.
+        let mut scale = vec![0.0_f64; width];
+        let unit = |v: f64| {
+            if v == 0.0 {
+                1.0
+            } else {
+                v.log2().round().clamp(-40.0, 40.0).exp2()
+            }
+        };
+        for i in 0..m {
+            let (indices, values) = problem.constraints().row(i);
+            let largest = values.iter().map(|v| v.abs()).fold(0.0, f64::max);
+            scale[n + i] = unit(largest);
+            for (&j, &v) in indices.iter().zip(values) {
+                let j = j as usize;
+                scale[j] = scale[j].max(v.abs() / scale[n + i]);
+            }
+        }
+        for d in &mut scale[..n] {
+            *d = 1.0 / unit(*d);
+        }
+        let mut rows = problem.constraints().clone();
+        let row_scale: Vec<_> = scale[n..].iter().map(|&d| -1.0 / d).collect();
+        rows.scale(&row_scale, &scale[..n]);
+        let mut simplex = Self {
+            columns: rows.transpose(),
+            rows,
+            factor: Factor::default(),
+            weights: vec![1.0; m],
+            scale,
+            basic: vec![0; m],
+            status: vec![Basic; width],
+        };
+        simplex.reset(problem);
+        Ok(simplex)
+    }
+
+    fn reset(&mut self, problem: &Problem) {
+        let n = problem.num_vars();
+        for (j, b) in intervals(problem).enumerate() {
+            self.status[j] = if j < n { b.nearest(0.0) } else { Basic };
+        }
+        for (i, j) in self.basic.iter_mut().enumerate() {
+            *j = n + i;
+        }
+        self.factor = Factor::default();
+        self.weights.fill(1.0);
+    }
+
+    pub(super) fn basis(&self) -> (&[BasisStatus], &[BasisStatus]) {
+        self.status.split_at(self.status.len() - self.basic.len())
+    }
+
+    pub(super) fn warm_start(&mut self, problem: &Problem, x: &[f64]) {
+        for (j, (side, b)) in self.status.iter_mut().zip(intervals(problem)).enumerate() {
+            if *side != Basic {
+                let value = if j < x.len() {
+                    x[j]
+                } else {
+                    problem.constraints().row_dot(j - x.len(), x)
+                };
+                *side = b.nearest(value);
+            }
+        }
+    }
+
+    // Scatter a sparse linear combination of rows of [-A I].
+    fn price(&self, prices: &mut [f64]) {
+        let (structural, activity) = prices.split_at_mut(self.rows.ncols());
+        for (i, &value) in activity.iter().enumerate() {
+            if value != 0.0 {
+                let (indices, entries) = self.rows.row(i);
+                for (&j, &a) in indices.iter().zip(entries) {
+                    structural[j as usize] += value * a;
+                }
+            }
+        }
+    }
+
+    fn pivot_row(&self, row: usize, prices: &mut [f64]) {
+        let n = self.rows.ncols();
+        prices.fill(0.0);
+        prices[n + row] = 1.0;
+        self.factor.solve_transpose(&mut prices[n..]);
+        self.price(prices);
+    }
+
+    fn pivot_column(&self, column: usize, direction: &mut [f64]) {
+        let n = self.rows.ncols();
+        direction.fill(0.0);
+        if column < n {
+            let (indices, entries) = self.columns.row(column);
+            for (&i, &a) in indices.iter().zip(entries) {
+                direction[i as usize] = a;
+            }
+        } else {
+            direction[column - n] = 1.0;
+        }
+        self.factor.solve(direction);
+    }
+
+    // Recompute both sides from the retained basis after data edits.
+    fn start(&mut self, problem: &Problem) -> State {
+        let bounds: Vec<_> = intervals(problem)
+            .zip(&self.scale)
+            .map(|(b, &d)| Interval {
+                lo: b.lo / d,
+                hi: b.hi / d,
+            })
+            .collect();
+        let mut z = vec![0.0; self.status.len()];
+        for (j, side) in self.status.iter_mut().enumerate() {
+            if *side != Basic {
+                let b = bounds[j];
+                if !b.endpoint(*side).is_finite() || *side == Free {
+                    *side = b.nearest(0.0);
+                }
+                z[j] = b.endpoint(*side);
+            }
+        }
+        let mut reduced: Vec<_> = problem
+            .objective()
+            .iter()
+            .zip(&self.scale)
+            .map(|(&v, &d)| v * d * problem.sense().sign())
+            .collect();
+        reduced.resize(z.len(), 0.0);
+        let n = self.rows.ncols();
+        let mut rhs: Vec<_> = (0..self.basic.len())
+            .map(|i| -z[n + i] - self.rows.row_dot(i, &z))
+            .collect();
+        self.factor.solve(&mut rhs);
+        for (i, &j) in self.basic.iter().enumerate() {
+            z[j] = rhs[i];
+            reduced[n + i] = if j < n { -reduced[j] } else { 0.0 };
+        }
+        self.factor.solve_transpose(&mut reduced[n..]);
+        self.price(&mut reduced);
+        for &j in &self.basic {
+            reduced[j] = 0.0;
+        }
+        State {
+            bounds,
+            z,
+            reduced,
+            edge: vec![1.0; self.status.len()],
+            reference: self.status.iter().map(|&s| s != Basic).collect(),
+        }
+    }
+
+    fn next(&self, state: &State, pivot: &mut Pivot, eps: f64, dual_eps: f64, bland: bool) -> Step {
+        let State {
+            bounds,
+            z,
+            reduced,
+            edge,
+            ..
+        } = state;
+        let mut leaving = None;
+        let mut largest = 0.0;
+        for (i, &j) in self.basic.iter().enumerate() {
+            let violation = z[j].clamp(bounds[j].lo, bounds[j].hi) - z[j];
+            if violation.abs() <= eps {
+                continue;
+            }
+            let score = violation.powi(2) / self.weights[i];
+            if leaving.is_none_or(|(k, _): (usize, f64)| {
+                if bland {
+                    j < self.basic[k]
+                } else {
+                    score > largest
+                }
+            }) {
+                leaving = Some((i, violation.signum()));
+                largest = score;
+            }
+        }
+        // During a dual step we need only the existence of a dual
+        // violation to decide whether to use the temporary objective.
+        let mut entering = None;
+        for (j, &r) in reduced.iter().enumerate() {
+            if r.abs() > dual_eps
+                && bounds[j].allows(self.status[j], -r)
+                && entering
+                    .is_none_or(|k: usize| r * r * edge[k] > reduced[k] * reduced[k] * edge[j])
+            {
+                entering = Some(j);
+                if bland || leaving.is_some() {
+                    break;
+                }
+            }
+        }
+        if let Some((row, sign)) = leaving {
+            // If both sides are infeasible, dual simplex with a temporary
+            // zero objective finds a feasible point. Continue tracking the
+            // real reduced costs for phase II.
+            self.pivot_row(row, &mut pivot.prices);
+            let step = self.dual_step(state, &pivot.prices, row, sign, entering.is_some(), bland);
+            if let Step::Pivot { column, .. } = step {
+                self.pivot_column(column, &mut pivot.direction);
+            }
+            step
+        } else if let Some(column) = entering {
+            self.pivot_column(column, &mut pivot.direction);
+            let step = self.primal_step(
+                state,
+                &pivot.direction,
+                column,
+                -reduced[column].signum(),
+                if bland { 0.0 } else { eps * 0.5 },
+            );
+            if let Step::Pivot { row, .. } = step {
+                self.pivot_row(row, &mut pivot.prices);
+            }
+            step
+        } else {
+            // A free nonbasic variable at zero can lie inside an optimal
+            // face. Move to an endpoint if one exists. A line has none.
+            for (j, &side) in self.status.iter().enumerate() {
+                if side == Free && reduced[j] == 0.0 {
+                    self.pivot_column(j, &mut pivot.direction);
+                    for sign in [1.0, -1.0] {
+                        if let step @ Step::Pivot { row, .. } =
+                            self.primal_step(state, &pivot.direction, j, sign, 0.0)
+                        {
+                            self.pivot_row(row, &mut pivot.prices);
+                            return step;
+                        }
+                    }
+                }
+            }
+            Step::Optimal
+        }
+    }
+
+    fn dual_step(
+        &self,
+        state: &State,
+        prices: &[f64],
+        row: usize,
+        sign: f64,
+        phase_one: bool,
+        bland: bool,
+    ) -> Step {
+        // Moving column j by d moves the violated basic variable by -T_ij d.
+        // Limit the price change to keep all reduced costs dual feasible.
+        let mut best = None;
+        let mut ratio = f64::INFINITY;
+        // Avoid magnifying errors from an ill-conditioned inverse row.
+        let max = prices.iter().map(|v| v.abs()).fold(1.0, f64::max);
+        for (j, &a) in prices.iter().enumerate() {
+            if a.abs() <= PIVOT_TOLERANCE * max
+                || !state.bounds[j].allows(self.status[j], -sign * a)
+            {
+                continue;
+            }
+            let step = if phase_one {
+                0.0
+            } else {
+                (-sign * state.reduced[j] / a).max(0.0)
+            };
+            if step < ratio
+                || (!bland
+                    && step == ratio
+                    && best.is_some_and(|k: usize| a.abs() > prices[k].abs()))
+            {
+                ratio = step;
+                best = Some(j);
+            }
+        }
+        match best {
+            Some(column) => Step::Pivot {
+                row,
+                column,
+                to: if sign > 0.0 { Lower } else { Upper },
+            },
+            None => Step::Infeasible { row, sign },
+        }
+    }
+
+    fn primal_step(
+        &self,
+        state: &State,
+        direction: &[f64],
+        column: usize,
+        sign: f64,
+        margin: f64,
+    ) -> Step {
+        let to = if sign > 0.0 { Upper } else { Lower };
+        let distance = (state.bounds[column].endpoint(to) - state.z[column]).abs();
+        // Harris ratio test. First bound the step with a little feasibility
+        // slack, then pick the largest pivot among the close constraints.
+        let candidates = self.basic.iter().enumerate().filter_map(|(i, &j)| {
+            let rate = -direction[i] * sign;
+            if rate.abs() <= PIVOT_TOLERANCE {
+                return None;
+            }
+            let side = if rate > 0.0 { Upper } else { Lower };
+            let limit = ((state.bounds[j].endpoint(side) - state.z[j]) / rate).max(0.0);
+            limit.is_finite().then_some((i, j, side, limit, rate.abs()))
+        });
+        let max_step = candidates
+            .clone()
+            .fold(distance, |max, (_, _, _, limit, pivot)| {
+                max.min(limit + margin / pivot)
+            });
+        let mut best = if distance.is_finite() {
+            Step::Flip { column, to }
+        } else {
+            Step::Unbounded { column, sign }
+        };
+        let mut first = if distance <= max_step {
+            column
+        } else {
+            usize::MAX
+        };
+        let mut largest = 0.0;
+        for (i, j, side, limit, pivot) in candidates {
+            if limit <= max_step
+                && if margin == 0.0 {
+                    j < first
+                } else {
+                    pivot > largest
+                }
+            {
+                first = j;
+                largest = pivot;
+                best = Step::Pivot {
+                    row: i,
+                    column,
+                    to: side,
+                };
+            }
+        }
+        best
+    }
+
+    fn move_column(&self, state: &mut State, direction: &[f64], column: usize, delta: f64) {
+        state.z[column] += delta;
+        for (i, &j) in self.basic.iter().enumerate() {
+            state.z[j] -= delta * direction[i];
+        }
+    }
+
+    fn pivot(
+        &mut self,
+        state: &mut State,
+        pivot: &mut Pivot,
+        row: usize,
+        column: usize,
+        to: BasisStatus,
+    ) -> bool {
+        let leaving = self.basic[row];
+        let bound = state.bounds[leaving].endpoint(to);
+        let d = pivot.direction[row];
+        if !d.is_finite() || d.abs() < PIVOT_TOLERANCE * 0.5 {
+            return false;
+        }
+        self.move_column(
+            state,
+            &pivot.direction,
+            column,
+            (state.z[leaving] - bound) / d,
+        );
+        state.z[leaving] = bound;
+        let price = state.reduced[column] / d;
+        // Primal Devex. Use the squared length projected onto the
+        // columns that were nonbasic at the most recent pricing reset.
+        // The leaving edge has this length divided by the squared pivot.
+        let norm = (f64::from(state.reference[column])
+            + pivot
+                .direction
+                .iter()
+                .zip(&self.basic)
+                .filter(|&(_, &j)| state.reference[j])
+                .map(|(v, _)| v * v)
+                .sum::<f64>())
+            / (d * d);
+        for ((v, &a), w) in state
+            .reduced
+            .iter_mut()
+            .zip(&pivot.prices)
+            .zip(&mut state.edge)
+        {
+            *w = w.max(a * a * norm);
+            *v -= price * a;
+        }
+        for &j in &self.basic {
+            state.reduced[j] = 0.0;
+        }
+        state.edge[leaving] = norm.max(1.0);
+        state.reduced[leaving] = -price;
+        state.reduced[column] = 0.0;
+
+        // Dual steepest edge. After the exchange, inverse row i becomes
+        // r_i - (direction[i] / d) r_row. One forward solve supplies all
+        // cross terms <r_i, r_row> for the squared norms.
+        let inverse_row = &pivot.prices[self.rows.ncols()..];
+        let norm = inverse_row.iter().map(|a| a * a).sum::<f64>();
+        pivot.cross.copy_from_slice(inverse_row);
+        self.factor.solve(&mut pivot.cross);
+        for ((w, &a), &cross) in self
+            .weights
+            .iter_mut()
+            .zip(&pivot.direction)
+            .zip(&pivot.cross)
+        {
+            let t = a / d;
+            *w = (*w + t * (t * norm - 2.0 * cross)).max(1e-12);
+        }
+        self.weights[row] = norm / (d * d);
+        self.factor.update(row, &pivot.direction);
+        self.basic[row] = column;
+        self.status[leaving] = to;
+        self.status[column] = Basic;
+        true
+    }
+
+    fn run(
+        &mut self,
+        problem: &Problem,
+        settings: &Settings,
+        start: Instant,
+        state: &mut State,
+        iterations: &mut u64,
+    ) -> (Status, Option<Certificate>) {
+        let eps = settings.tolerance.min(1e-7);
+        let n = problem.num_vars();
+        // Preserve the sign of an improving direction even when the
+        // entire objective is smaller than the feasibility tolerance.
+        let dual_eps = eps
+            * problem
+                .objective()
+                .iter()
+                .map(|c| c.abs())
+                .fold(0.0, f64::max)
+                .min(1.0);
+        let mut pivot = Pivot {
+            direction: vec![0.0; self.basic.len()],
+            prices: vec![0.0; self.status.len()],
+            cross: vec![0.0; self.basic.len()],
+        };
+        let mut checkpoint = Vec::new();
+        loop {
+            if !state.z.iter().chain(&state.reduced).all(|v| v.is_finite()) {
+                return (Status::NumericalError, None);
+            }
+            // Switch to least-index choices on long degenerate runs.
+            let bland = *iterations >= 2 * self.status.len() as u64;
+            // A repeated basis under least-index pivoting indicates a
+            // numerical cycle. Compare at doubling intervals in O(m+n) space.
+            if bland {
+                if self.status == checkpoint {
+                    return (Status::NumericalError, None);
+                }
+                if checkpoint.is_empty() || iterations.is_power_of_two() {
+                    checkpoint.clone_from(&self.status);
+                }
+            }
+            let step = self.next(state, &mut pivot, eps, dual_eps, bland);
+            if matches!(step, Step::Optimal) {
+                return (Status::Optimal, None);
+            }
+            if *iterations >= settings.iteration_limit {
+                return (Status::IterationLimit, None);
+            }
+            if settings.time_limit.is_some_and(|t| start.elapsed() >= t) {
+                return (Status::TimeLimit, None);
+            }
+            let proof = match step {
+                Step::Optimal => unreachable!(),
+                Step::Flip { column, to } => {
+                    let target = state.bounds[column].endpoint(to);
+                    self.move_column(state, &pivot.direction, column, target - state.z[column]);
+                    state.z[column] = target;
+                    self.status[column] = to;
+                    *iterations += 1;
+                    continue;
+                }
+                Step::Pivot { row, column, to } => {
+                    if !self.pivot(state, &mut pivot, row, column, to) {
+                        return (Status::NumericalError, None);
+                    }
+                    *iterations += 1;
+                    if self.factor.needs_rebuild(n) {
+                        if !self
+                            .factor
+                            .rebuild(&self.columns, &mut self.basic, &mut self.weights)
+                        {
+                            return (Status::NumericalError, None);
+                        }
+                        *state = self.start(problem);
+                    }
+                    continue;
+                }
+                Step::Infeasible { row, sign } => self.separate(
+                    problem,
+                    settings,
+                    start,
+                    state,
+                    &pivot.prices[n..],
+                    (row, sign),
+                ),
+                Step::Unbounded { column, sign } => {
+                    let mut direction = vec![0.0; self.status.len()];
+                    direction[column] = sign;
+                    for (i, &j) in self.basic.iter().enumerate() {
+                        direction[j] = -sign * pivot.direction[i];
+                    }
+                    direction.truncate(n);
+                    for (a, d) in direction.iter_mut().zip(&self.scale) {
+                        *a *= d;
+                    }
+                    let proof = Certificate::Unbounded {
+                        feasible: state.z[..n]
+                            .iter()
+                            .zip(&self.scale)
+                            .map(|(v, d)| v * d)
+                            .collect(),
+                        direction,
+                    };
+                    proof.verify(problem).then_some(proof)
+                }
+            };
+            return (
+                proof
+                    .as_ref()
+                    .map_or(Status::NumericalError, Certificate::status),
+                proof,
+            );
+        }
+    }
+
+    // A blocked dual pivot supplies a combination of rows whose minimum
+    // over the box is positive, contradicting Mz=0. Small roundoff on a
+    // basic column can still select an infinite endpoint. Try an interior
+    // price on one-sided basic columns before giving up on the witness.
+    fn separate(
+        &self,
+        problem: &Problem,
+        settings: &Settings,
+        start: Instant,
+        state: &State,
+        inverse: &[f64],
+        (row, sign): (usize, f64),
+    ) -> Option<Certificate> {
+        let n = problem.num_vars();
+        let y: Vec<_> = inverse
+            .iter()
+            .zip(&self.scale[n..])
+            .map(|(a, d)| a * sign / d)
+            .collect();
+        let vars = problem.var_bounds();
+        if let Some(proof) = certificate::farkas(problem, vars, y.clone()) {
+            return Some(proof);
+        }
+        let expired = || settings.time_limit.is_some_and(|t| start.elapsed() >= t);
+        let reduction = presolve::propagate(problem, None, expired);
+        let bounds = match &reduction {
+            presolve::Reduction::Conflict(ray) => {
+                if let Some(proof) = certificate::farkas(problem, vars, ray.clone()) {
+                    return Some(proof);
+                }
+                vars
+            }
+            presolve::Reduction::Tightened(b) => b,
+            presolve::Reduction::Unchanged => vars,
+        };
+        if let presolve::Reduction::Tightened(_) = reduction
+            && let Some(proof) = certificate::farkas(problem, bounds, y.clone())
+        {
+            return Some(proof);
+        }
+        // Since T_B is the identity, a signed sum of other tableau rows
+        // prices each basic column independently. Verify the perturbed ray
+        // on the unmodified model, including every nonbasic column.
+        let mut shift = vec![0.0; y.len()];
+        for (i, &j) in self.basic.iter().enumerate() {
+            let b = state.bounds[j];
+            if i == row || b.lo.is_finite() == b.hi.is_finite() {
+                continue;
+            }
+            let side = if b.lo.is_finite() { 1.0 } else { -1.0 };
+            shift[i] = side;
+        }
+        self.factor.solve_transpose(&mut shift);
+        let shifted = y
+            .iter()
+            .zip(shift)
+            .zip(&self.scale[n..])
+            .map(|((&a, b), d)| a + 1e-9 * b / d)
+            .collect();
+        let proof = certificate::farkas(problem, bounds, shifted)
+            .or_else(|| self.project_ray(problem, bounds, y, expired));
+        #[cfg(feature = "direct")]
+        let proof = proof.or_else(|| super::phase1::recover(problem, settings, start));
+        proof
+    }
+
+    // Refine primal and dual values against the original sparse matrix.
+    fn correct(
+        &self,
+        problem: &Problem,
+        activity: &[f64],
+        products: &kkt::Products,
+        x: &mut [f64],
+        y: &mut [f64],
+    ) {
+        let n = x.len();
+        let units = &self.scale[n..];
+        let mut residual: Vec<_> = products
+            .activity
+            .iter()
+            .zip(units)
+            .zip(activity)
+            .map(|((&ax, &scale), &value)| ax / scale - value)
+            .collect();
+        self.factor.solve(&mut residual);
+        let mut price = vec![0.0; self.basic.len()];
+        for (i, &j) in self.basic.iter().enumerate() {
+            if j < n {
+                x[j] += self.scale[j] * residual[i];
+                price[i] = (problem.sense().sign() * problem.objective()[j] - products.aty[j])
+                    * self.scale[j];
+            }
+        }
+        self.factor.solve_transpose(&mut price);
+        for ((v, a), &scale) in y.iter_mut().zip(price).zip(units) {
+            *v -= a / scale;
+        }
+    }
+
+    pub(super) fn solve(&mut self, problem: &Problem, settings: &Settings) -> Solution {
+        let start = Instant::now();
+        let mut state = self.start(problem);
+        let mut iterations = 0;
+        let (mut status, certificate) =
+            self.run(problem, settings, start, &mut state, &mut iterations);
+        let sign = problem.sense().sign();
+        let mut x = state.z;
+        let activity = x.split_off(problem.num_vars());
+        let mut y = state.reduced.split_off(problem.num_vars());
+        for (v, d) in x.iter_mut().zip(&self.scale) {
+            *v *= d;
+        }
+        for (v, d) in y.iter_mut().zip(&self.scale[problem.num_vars()..]) {
+            *v /= d;
+        }
+        let mut products = kkt::Products::default();
+        let mut kkt = kkt::evaluate(problem, &x, &y, &mut products);
+        if status == Status::Optimal
+            && kkt.worst() > 1e-13
+            && settings.time_limit.is_none_or(|t| start.elapsed() < t)
+        {
+            let (mut trial_x, mut trial_y) = (x.clone(), y.clone());
+            self.correct(problem, &activity, &products, &mut trial_x, &mut trial_y);
+            let refined = kkt::evaluate(problem, &trial_x, &trial_y, &mut products);
+            if refined.worst() < kkt.worst() {
+                (x, y, kkt) = (trial_x, trial_y, refined);
+            }
+        }
+        if status == Status::Optimal
+            && kkt.primal > settings.tolerance
+            && settings.time_limit.is_none_or(|t| start.elapsed() < t)
+        {
+            let expired = || settings.time_limit.is_some_and(|t| start.elapsed() >= t);
+            let mut trial = x.clone();
+            self.project_basic(problem, &mut trial, |point| {
+                let refined = kkt::evaluate(problem, point, &y, &mut products);
+                if refined.worst() < kkt.worst() {
+                    kkt = refined;
+                    x.copy_from_slice(point);
+                }
+                kkt.worst() <= settings.tolerance || expired()
+            });
+        }
+        if certificate.is_none()
+            && (!kkt.worst().is_finite()
+                || (status == Status::Optimal && kkt.worst() > settings.tolerance))
+        {
+            status = Status::NumericalError;
+        }
+        if status == Status::NumericalError {
+            self.reset(problem);
+        }
+        for v in &mut y {
+            *v *= sign;
+        }
+        Solution {
+            status,
+            certificate,
+            x,
+            y,
+            objective: sign * kkt.primal_objective,
+            dual_objective: sign * kkt.dual_objective,
+            residuals: Residuals {
+                primal: kkt.primal,
+                dual: kkt.dual,
+                gap: kkt.gap,
+            },
+            iterations,
+            restarts: 0,
+            solve_time: start.elapsed(),
+        }
+    }
+}

@@ -1,0 +1,273 @@
+//! Original-unit checks on reusable simplex bases and terminal witnesses.
+
+use jkopt::{
+    BasisStatus, Bounds, Csr, Precision, Problem, Settings, SettingsError, Solver, Status,
+};
+use std::time::Duration;
+
+fn settings() -> Settings {
+    Settings {
+        tolerance: 1e-9,
+        iteration_limit: 5000,
+        ..Settings::default()
+    }
+}
+
+fn packing() -> Problem {
+    // The unique maximum is (2, 2) at the intersection of the two rows.
+    Problem::maximize(
+        vec![3., 2.],
+        Csr::from_triplets(2, 2, [(0, 0, 2.), (0, 1, 1.), (1, 0, 1.), (1, 1, 2.)]).unwrap(),
+        Bounds::at_most(vec![6., 6.]).unwrap(),
+        Bounds::nonnegative(2),
+    )
+    .unwrap()
+    .with_offset(-2.)
+    .unwrap()
+}
+
+#[test]
+fn reuses_basic_columns_for_row_edits_then_repairs_a_branch_and_reprices() {
+    let mut solver = Solver::new_simplex(&packing(), settings()).unwrap();
+    let result = solver.solve();
+    assert_eq!(result.status, Status::Optimal);
+    assert_eq!(result.objective, 8.);
+    assert_eq!(
+        solver.basis().unwrap(),
+        (&[BasisStatus::Basic; 2][..], &[BasisStatus::Upper; 2][..])
+    );
+    assert_eq!(solver.solve().iterations, 0);
+    solver
+        .set_row_bounds(Bounds::at_most(vec![9., 6.]).unwrap())
+        .unwrap();
+    let edited = solver.solve();
+    assert_eq!((edited.status, edited.iterations), (Status::Optimal, 0));
+    assert_eq!(edited.x, [4., 1.]);
+    for upper in [1., 4., 0., f64::INFINITY, 2.] {
+        solver
+            .set_var_bounds(Bounds::new(vec![0., 0.], vec![upper, f64::INFINITY]).unwrap())
+            .unwrap();
+        let reoptimized = solver.solve();
+        let fresh = Solver::new_simplex(solver.problem(), settings())
+            .unwrap()
+            .solve();
+        assert_eq!(reoptimized.status, Status::Optimal);
+        assert!((reoptimized.objective - fresh.objective).abs() < 1e-10);
+        if upper == 1. {
+            assert_eq!(reoptimized.iterations, 1);
+            assert_eq!(reoptimized.x, [1., 2.5]);
+        }
+    }
+    solver.set_objective(vec![-3., 2.]).unwrap();
+    let repriced = solver.solve();
+    assert_eq!(repriced.status, Status::Optimal);
+    assert_eq!(repriced.x, [0., 3.]);
+    assert_eq!(repriced.y, [0., 1.]);
+    assert_eq!(repriced.dual_objective, 4.);
+}
+
+#[test]
+fn a_failed_branch_and_an_unbounded_edit_both_return_checkable_rays() {
+    // 2x - y = 4 with unrestricted x and y in [0,2].
+    let lp = Problem::maximize(
+        vec![1., 0.],
+        Csr::from_triplets(1, 2, [(0, 0, 2.), (0, 1, -1.)]).unwrap(),
+        Bounds::equal_to(vec![4.]).unwrap(),
+        Bounds::new(vec![f64::NEG_INFINITY, 0.], vec![f64::INFINITY, 2.]).unwrap(),
+    )
+    .unwrap();
+    let mut solver = Solver::new_simplex(&lp, settings()).unwrap();
+    let first = solver.solve();
+    assert_eq!(first.status, Status::Optimal);
+    assert_eq!(first.x, [3., 2.]);
+    solver
+        .set_var_bounds(Bounds::new(vec![0., 0.], vec![1., 2.]).unwrap())
+        .unwrap();
+    let branch = solver.solve();
+    assert_eq!(branch.status, Status::Infeasible);
+    assert!(branch.certificate.unwrap().verify(solver.problem()));
+    solver.set_var_bounds(Bounds::nonnegative(2)).unwrap();
+    let open = solver.solve();
+    assert_eq!(open.status, Status::Unbounded);
+    assert!(open.certificate.unwrap().verify(solver.problem()));
+    solver.set_var_bounds(lp.var_bounds().clone()).unwrap();
+    assert_eq!(solver.solve().x, first.x);
+}
+
+#[test]
+fn handles_bound_flips_and_updates_that_remove_or_add_endpoints() {
+    let lp = Problem::minimize(
+        vec![1., -2.],
+        Csr::from_triplets(0, 2, []).unwrap(),
+        Bounds::free(0),
+        Bounds::new(vec![-3., 0.], vec![0., 2.]).unwrap(),
+    )
+    .unwrap();
+    let mut solver = Solver::new_simplex(&lp, settings()).unwrap();
+    solver.warm_start(&[-3., 2.], &[]).unwrap();
+    let first = solver.solve();
+    assert_eq!((first.objective, first.iterations), (-7., 0));
+    solver.set_objective(vec![-1., 2.]).unwrap();
+    let reversed = solver.solve();
+    assert_eq!((reversed.objective, reversed.iterations), (0., 2));
+    solver.set_var_bounds(Bounds::free(2)).unwrap();
+    assert_eq!(solver.solve().status, Status::Unbounded);
+    solver
+        .set_var_bounds(Bounds::equal_to(vec![5., 4.]).unwrap())
+        .unwrap();
+    assert_eq!(solver.solve().objective, 3.);
+}
+
+#[test]
+fn a_pivot_budget_can_be_resumed_and_a_zero_time_budget_stops() {
+    let mut solver = Solver::new_simplex(
+        &packing(),
+        Settings {
+            iteration_limit: 1,
+            ..settings()
+        },
+    )
+    .unwrap();
+    let first = solver.solve();
+    assert_eq!(
+        (first.status, first.iterations),
+        (Status::IterationLimit, 1)
+    );
+    assert_eq!(solver.solve().status, Status::Optimal);
+    let mut stopped = Solver::new_simplex(
+        &packing(),
+        Settings {
+            time_limit: Some(Duration::ZERO),
+            ..settings()
+        },
+    )
+    .unwrap();
+    assert_eq!(stopped.solve().status, Status::TimeLimit);
+}
+
+#[test]
+fn degenerate_cycling_example_terminates_at_a_vertex() {
+    // Beale's example has a cycle under largest-reduced-cost pivoting.
+    let a = Csr::from_triplets(
+        3,
+        4,
+        [
+            (0, 0, 0.5),
+            (0, 1, -5.5),
+            (0, 2, -2.5),
+            (0, 3, 9.),
+            (1, 0, 0.5),
+            (1, 1, -1.5),
+            (1, 2, -0.5),
+            (1, 3, 1.),
+            (2, 0, 1.),
+        ],
+    )
+    .unwrap();
+    let lp = Problem::maximize(
+        vec![10., -57., -9., -24.],
+        a,
+        Bounds::at_most(vec![0., 0., 1.]).unwrap(),
+        Bounds::nonnegative(4),
+    )
+    .unwrap();
+    let solution = Solver::new_simplex(&lp, settings()).unwrap().solve();
+    assert_eq!(solution.status, Status::Optimal);
+    assert!((solution.objective - 1.).abs() < 1e-10);
+}
+
+#[test]
+fn rejects_unsupported_models_and_settings() {
+    let qp = packing()
+        .with_quadratic(Csr::from_triplets(2, 2, [(0, 0, -1.)]).unwrap())
+        .unwrap();
+    assert!(matches!(
+        Solver::new_simplex(&qp, settings()),
+        Err(SettingsError::UnsupportedSimplexProblem)
+    ));
+    assert!(matches!(
+        Solver::new_simplex(
+            &packing(),
+            Settings {
+                precision: Precision::F32,
+                ..settings()
+            }
+        ),
+        Err(SettingsError::UnsupportedSimplexProblem)
+    ));
+    assert!(
+        Solver::new(&packing(), settings())
+            .unwrap()
+            .basis()
+            .is_none()
+    );
+}
+
+#[test]
+fn unrestricted_zero_cost_variable_moves_to_a_vertex_when_one_exists() {
+    let lp = Problem::minimize(
+        vec![0.],
+        Csr::from_triplets(1, 1, [(0, 0, 2.)]).unwrap(),
+        Bounds::new(vec![-2.], vec![2.]).unwrap(),
+        Bounds::free(1),
+    )
+    .unwrap();
+    let mut solver = Solver::new_simplex(&lp, settings()).unwrap();
+    let result = solver.solve();
+    assert_eq!(result.status, Status::Optimal);
+    assert_eq!(result.x[0].abs(), 1.);
+    assert_eq!(solver.basis().unwrap().0, [BasisStatus::Basic]);
+}
+
+#[test]
+fn a_small_objective_still_exposes_an_improving_half_line() {
+    let lp = Problem::minimize(
+        vec![-1e-12],
+        Csr::from_triplets(0, 1, []).unwrap(),
+        Bounds::free(0),
+        Bounds::nonnegative(1),
+    )
+    .unwrap();
+    let result = Solver::new_simplex(&lp, settings()).unwrap().solve();
+    assert_eq!(result.status, Status::Unbounded);
+    assert!(result.certificate.unwrap().verify(&lp));
+}
+
+#[test]
+fn refactors_and_reuses_a_sparse_basis_larger_than_the_old_table_limit() {
+    // Even the identity block alone would need 72 MB as a dense matrix.
+    // Each pair of variables has a unique solution at two active bounds.
+    let (m, n) = (3000, 240);
+    // Use asymmetric blocks so an accidental transposed solve changes
+    // both the primal values and the row prices.
+    let entries = (0..n).step_by(2).flat_map(|i| {
+        [
+            (i, i, 1.),
+            (i, i + 1, 2.),
+            (i + 1, i, 3.),
+            (i + 1, i + 1, 1.),
+        ]
+    });
+    let lp = Problem::maximize(
+        [4., 3.].repeat(n / 2),
+        Csr::from_triplets(m, n, entries).unwrap(),
+        Bounds::at_most([3., 4.].repeat(m / 2)).unwrap(),
+        Bounds::nonnegative(n),
+    )
+    .unwrap();
+    let mut solver = Solver::new_simplex(&lp, settings()).unwrap();
+    let first = solver.solve();
+    assert_eq!(first.status, Status::Optimal);
+    assert!(first.iterations >= n as u64);
+    assert!(first.x.iter().all(|&x| (x - 1.).abs() < 1e-10));
+    assert!(first.y[..n].iter().all(|&y| (y - 1.).abs() < 1e-10));
+    solver
+        .set_row_bounds(Bounds::at_most([6., 8.].repeat(m / 2)).unwrap())
+        .unwrap();
+    solver.set_objective([8., 6.].repeat(n / 2)).unwrap();
+    let next = solver.solve();
+    assert_eq!((next.status, next.iterations), (Status::Optimal, 0));
+    assert!(next.x.iter().all(|&x| (x - 2.).abs() < 1e-10));
+    assert!(next.y[..n].iter().all(|&y| (y - 2.).abs() < 1e-10));
+    assert!(next.y[n..].iter().all(|&y| y == 0.));
+}

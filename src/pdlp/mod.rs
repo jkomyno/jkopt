@@ -28,6 +28,7 @@ mod partition;
 mod phase1;
 mod presolve;
 mod scaling;
+mod simplex;
 
 use core::fmt;
 use core::time::Duration;
@@ -39,6 +40,7 @@ use conic::ConicEngine;
 use engine::{Centered, CpuEngine, Engine, Movement, Steps, block_on};
 use kkt::{Kkt, Products};
 use scaling::Scaling;
+pub use simplex::BasisStatus;
 #[cfg(target_family = "wasm")]
 use web_time::Instant;
 
@@ -197,6 +199,10 @@ pub enum SettingsError {
     },
     /// Quadratic and conic PDHG currently need a single CPU thread.
     ConicDeviceUnsupported,
+    /// Simplex needs a linear program on one CPU thread in double precision.
+    UnsupportedSimplexProblem,
+    /// The combined variable and row count overflows the index type.
+    SimplexTooLarge,
     /// The direct solver was requested without the `direct` feature.
     DirectUnavailable,
     /// The direct solver needs a CPU in `f64`, one thread, and no cone blocks.
@@ -228,6 +234,8 @@ impl fmt::Display for SettingsError {
             Self::ConicDeviceUnsupported => {
                 f.write_str("quadratic and conic PDHG currently need a single CPU thread")
             }
+            Self::UnsupportedSimplexProblem => f.write_str("simplex needs a linear program, one CPU thread and f64"),
+            Self::SimplexTooLarge => f.write_str("simplex dimensions overflow the index type"),
             Self::DirectUnavailable => f.write_str("the direct solver needs the `direct` feature"),
             Self::UnsupportedDirectProblem => {
                 f.write_str("the direct solver needs one CPU thread, f64, and no cone blocks")
@@ -253,7 +261,8 @@ pub enum Status {
     IterationLimit,
     /// The time limit was reached first.
     TimeLimit,
-    /// The iteration produced a non-finite value. The solver state was reset.
+    /// The iteration produced a non-finite value or simplex could not verify
+    /// the final basis or certificate. The solver state was reset.
     NumericalError,
     /// The device stopped answering or rejected a kernel. The solver state
     /// was reset.
@@ -389,6 +398,7 @@ pub struct Solver {
 
 enum Backend {
     Pdhg(Pdhg),
+    Simplex(simplex::Simplex),
     #[cfg(feature = "direct")]
     Direct(Box<direct::Direct>),
 }
@@ -550,6 +560,77 @@ impl Solver {
         })
     }
 
+    /// Prepares sparse revised primal and dual simplex for an LP.
+    ///
+    /// The session reuses its factored basis across changes to bounds and costs.
+    /// A pivot or a move to the opposite bound counts as one iteration.
+    /// The solver checks the original LP before reporting optimality.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid settings, non-linear models, devices other than a
+    /// single CPU thread in `f64`, and dimensions whose sum overflows `usize`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use jkopt::{Bounds, Csr, Problem, Settings, Solver, Status};
+    /// let a = Csr::from_triplets(1, 2, [(0, 0, 1.), (0, 1, 1.)])?;
+    /// let lp = Problem::maximize(vec![2., 1.], a,
+    ///     Bounds::at_most(vec![3.])?, Bounds::nonnegative(2))?;
+    /// let mut solver = Solver::new_simplex(&lp, Settings::default())?;
+    /// assert_eq!(solver.solve().status, Status::Optimal);
+    /// solver.set_var_bounds(Bounds::new(vec![0., 0.], vec![1., 3.])?)?;
+    /// let child = solver.solve();
+    /// assert_eq!(child.x, [1., 2.]);
+    /// assert_eq!(child.iterations, 1);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn new_simplex(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
+        validate_settings(&settings)?;
+        if settings.device != Device::Cpu
+            || settings.precision != Precision::F64
+            || settings.threads != 1
+            || problem.quadratic().is_some()
+            || !problem.cones().is_empty()
+        {
+            return Err(SettingsError::UnsupportedSimplexProblem);
+        }
+        let simplex = simplex::Simplex::new(problem)?;
+        Ok(Self {
+            problem: problem.clone(),
+            settings,
+            center: Point::zero(problem),
+            backend: Backend::Simplex(simplex),
+        })
+    }
+
+    /// Returns the current simplex basis in variable and row order.
+    /// Other methods return `None`. After edits, the next solve reconciles
+    /// the nonbasic positions with the new bounds.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use jkopt::{BasisStatus, Bounds, Csr, Problem, Settings, Solver};
+    /// let a = Csr::from_triplets(1, 1, [(0, 0, 1.)])?;
+    /// let lp = Problem::maximize(vec![1.], a,
+    ///     Bounds::at_most(vec![3.])?, Bounds::nonnegative(1))?;
+    /// let mut solver = Solver::new_simplex(&lp, Settings::default())?;
+    /// solver.solve();
+    /// let (variables, rows) = solver.basis().unwrap();
+    /// assert_eq!(variables, [BasisStatus::Basic]);
+    /// assert_eq!(rows, [BasisStatus::Upper]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn basis(&self) -> Option<(&[BasisStatus], &[BasisStatus])> {
+        match &self.backend {
+            Backend::Simplex(simplex) => Some(simplex.basis()),
+            _ => None,
+        }
+    }
+
     /// Prepares a cached sparse direct solver for a bounded LP or convex QP.
     ///
     /// The same factorization is reused across linear objective and bound
@@ -640,7 +721,9 @@ impl Solver {
     }
 
     /// Starts the next solve from `x` and `y`, given in the units and sign
-    /// conventions of [`Solution`].
+    /// conventions of [`Solution`]. Simplex retains its basic columns and
+    /// selects the nearest finite bounds for nonbasic variables and row
+    /// activities using `x`. It recomputes prices from the basis.
     ///
     /// # Errors
     ///
@@ -665,6 +748,10 @@ impl Solver {
                 return Err(ProblemError::NonFiniteStart { what, index });
             }
         }
+        if let Backend::Simplex(simplex) = &mut self.backend {
+            simplex.warm_start(&self.problem, x);
+            return Ok(());
+        }
         let sign = self.problem.sense().sign();
         self.center.x.copy_from_slice(x);
         for (center, y) in self.center.y.iter_mut().zip(y) {
@@ -678,7 +765,8 @@ impl Solver {
     ///
     /// The session keeps the returned point and the adapted primal weight, so
     /// calling `solve` again resumes, and calling it after a data update warm
-    /// starts. A start that is already optimal returns without iterating.
+    /// starts. Simplex retains its basis instead. A starting point or basis
+    /// that is already optimal returns without iterating.
     ///
     /// # Panics
     ///
@@ -723,6 +811,7 @@ impl Solver {
     /// ```
     pub async fn solve_async(&mut self) -> Solution {
         match &mut self.backend {
+            Backend::Simplex(simplex) => simplex.solve(&self.problem, &self.settings),
             Backend::Pdhg(pdhg) => {
                 pdhg.solve(&self.problem, &self.settings, &mut self.center)
                     .await
@@ -1147,8 +1236,7 @@ mod tests {
 
         let engine = match &mut solver.backend {
             Backend::Pdhg(pdhg) => &mut pdhg.engine,
-            #[cfg(feature = "direct")]
-            Backend::Direct(_) => unreachable!("constructed with PDHG"),
+            _ => unreachable!("constructed with PDHG"),
         };
         let working = core::mem::replace(engine, Box::new(Unplugged));
         assert_eq!(solver.solve().status, Status::DeviceError);
@@ -1158,8 +1246,7 @@ mod tests {
         // With the device back, the session solves as a new one does.
         match &mut solver.backend {
             Backend::Pdhg(pdhg) => pdhg.engine = working,
-            #[cfg(feature = "direct")]
-            Backend::Direct(_) => unreachable!("constructed with PDHG"),
+            _ => unreachable!("constructed with PDHG"),
         }
         solver.settings = Settings::default();
         let resumed = solver.solve();
