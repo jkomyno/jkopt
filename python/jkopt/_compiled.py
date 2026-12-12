@@ -38,7 +38,9 @@ def _run(
     return x, y, x.new_empty(0, dtype=torch.bool), x.new_empty(0, dtype=torch.bool)
 
 
-@torch.library.custom_op("jkopt::solve", mutates_args=())
+# Inductor can reuse generated callers across installs. Bump both operator
+# names together when changing the layout of the saved tensor list.
+@torch.library.custom_op("jkopt::quadratic_solve_v1", mutates_args=())
 def solve(
     ptr: Tensor,
     cols: Tensor,
@@ -86,7 +88,7 @@ def _fake_solve(ptr, cols, values, d, r, costs, targets, upper, tolerance, facto
     ]
 
 
-@torch.library.custom_op("jkopt::adjoint", mutates_args=())
+@torch.library.custom_op("jkopt::quadratic_adjoint_v1", mutates_args=())
 def _adjoint(
     shared: _TensorList,
     state: _TensorList,
