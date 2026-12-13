@@ -486,6 +486,38 @@ nonbasic columns from the supplied primal point. The basis determines
 the multipliers. An unrestricted nonbasic column can remain at zero
 when the feasible set contains a line and has no vertex.
 
+## Mixed-integer search
+
+[`solve_milp`](../src/pdlp/milp.rs) keeps the original linear problem
+and a set of integral column indices. At the root it uses row propagation
+to recover missing finite bounds where possible, then rounds integer
+endpoints inward. An empty discrete interval proves infeasibility.
+Unresolved infinite integer bounds and integer endpoints beyond ±2⁵³
+are rejected. Continuous variables can remain unbounded.
+
+The solver keeps one revised simplex basis. At each fractional solution
+it tries rounding the discrete coordinates, checks row activities and
+variable bounds in original units and recomputes the objective with
+compensated products and sums. It branches on the most fractional
+coordinate, visiting the nearer half first. Each stack frame stores
+the previous interval, the pending sibling and its inherited bound.
+A verified infeasibility certificate closes a node. An unbounded LP
+relaxation stops the search with `UnboundedRelaxation`.
+
+In minimization form the lower bound for row prices `y` is
+`offset + min_z yᵀz + min_x (c − Aᵀy)ᵀx`, where `z` and `x` range
+over the row and variable boxes. A nonzero price pointing at an
+infinite endpoint requires an implied bound or the search keeps its
+inherited lower bound. The global bound accounts for open siblings
+and nodes pruned within the gap tolerance. Maximization reverses the
+sign on output. The reported gap divides the absolute difference by
+`max(1, |incumbent|)`. These checks use floating-point arithmetic.
+
+The first implementation has no cuts, parallel tree search or
+integer-specific presolver beyond domain rounding. See the
+[enumeration tests](../tests/milp.rs) and
+[public stress measurements](../benchmarks/stress.md).
+
 ## How a PDHG solve flows
 
 1. `Solver::new` scales the matrix once (geometric mean, then Ruiz, then

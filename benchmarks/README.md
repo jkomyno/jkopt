@@ -3,6 +3,14 @@
 Rust benchmarks use the public interface of the crate. Downloaded inputs
 live in the untracked `.cache/` directory.
 
+## Progressive stress suite
+
+Start with [the results and commands](stress.md). The [public LP and MILP
+manifest](stress-sources.md) keeps integer reference objectives separate
+from continuous relaxations. [Production planning](lots.md) supplies a
+deterministic integer oracle. The [convex suite](convex.md) includes
+matched cold and warm updates and a [browser replay](stress-browser.md).
+
 ## PyTorch layers
 
 The [Python benchmark](torch_layers.py) times a full forward pass and the

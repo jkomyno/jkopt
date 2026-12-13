@@ -1,6 +1,6 @@
 # jkopt
 
-A solver for linear, convex quadratic, and second-order cone programs,
+A solver for linear, mixed-integer linear, convex quadratic and second-order cone programs,
 written in safe Rust. Every reported residual is measured in `f64` on the
 original problem.
 
@@ -20,6 +20,7 @@ more NVIDIA GPUs. See [the architecture](docs/architecture.md) and
 ## Table of contents
 
 - [Use it](#use-it)
+  - [Mixed-integer linear programs](#mixed-integer-linear-programs)
 - [Differentiable quadratic layers](#differentiable-quadratic-layers)
   - [PyTorch](#pytorch)
 - [Precision](#precision)
@@ -101,6 +102,33 @@ LPs and QPs in `f64` on one CPU thread. Its factorization survives changes to
 the linear objective and row or variable bounds. For QPs with `direct`,
 `Solver::new_auto` starts with the same cached steps and can try a sparse
 interior solve within the remaining budget. For cones, use `Solver::new`.
+
+### Mixed-integer linear programs
+
+For MPS files with integer columns, choose `--method milp` to enforce
+integrality or `--relax` to run a continuous method. The CLI now rejects
+an implicit relaxation. Try both on the same small production model.
+
+```sh
+python3 scripts/generate_lots.py
+mise exec -- cargo build --release --locked
+model=.cache/benchmarks/lots/lots-8.mps
+target/release/jkopt solve "$model" --relax --method simplex
+target/release/jkopt solve "$model" --method milp --node-limit 100000 --time-limit 5
+```
+
+The integer optimum is 777. Use `--solution path.tsv` to save the best
+feasible point by column name. The file must be new. A limited MILP
+search can return an incumbent without proving optimality.
+
+In Rust, pass `&model.problem` and `&model.integer_columns` from
+`parse_mps` to `solve_milp`, followed by `Settings` and a node limit.
+`Solver` consumes the continuous problem alone. The integer search uses
+one f64 CPU thread and requires finite integer bounds within ±2⁵³ after
+propagation. The CLI defaults to 10,000 nodes. `--tolerance` controls
+the relative gap. Time and pivot budgets span the whole search.
+See [search details](docs/architecture.md#mixed-integer-search) and
+[measured limits](benchmarks/stress.md).
 
 ## Differentiable quadratic layers
 
@@ -305,6 +333,11 @@ WebGPU or `?model=example.qps` for another file served from the same directory.
 [Timings](benchmarks/README.md#repeated-solves) separate setup from updates.
 
 ## Benchmarks
+
+The [progressive stress suite](benchmarks/stress.md) covers large
+Mittelmann LPs, MIPLIB relaxations and integer searches, production
+planning, MPC, Maros and QPLIB. It includes raw timings, gaps, memory
+limits and warm-start comparisons.
 
 On an M1 Pro, the automatic QP solver with `direct` passed independent
 residual checks on [138 of 138 Maros–Mészáros QPs](benchmarks/README.md#full-automatic-qp-sweep)
