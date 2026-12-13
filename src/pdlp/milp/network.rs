@@ -114,6 +114,100 @@ impl Network {
         })
     }
 
+    // Ignore arc capacities. For each two-terminal component, record
+    // the minimum inflow, cost there, and a single surcharge for ANY
+    // larger inflow. A leaf pays once for all positive flow.
+    fn series_bound(&self, stop: &impl Fn() -> bool) -> Option<u64> {
+        use std::collections::BTreeMap;
+        #[derive(Clone, Copy)]
+        struct Edge {
+            minimum: i64,
+            // Outflow equals inflow minus internal net demand.
+            demand: i64,
+            cost: u64,
+            extra: u64,
+        }
+        impl Edge {
+            fn parallel(&mut self, b: Self) {
+                // All excess can take the cheaper of the two routes.
+                self.minimum += b.minimum;
+                self.demand += b.demand;
+                self.cost += b.cost;
+                self.extra = self.extra.min(b.extra);
+            }
+            fn series(self, balance: i64, b: Self) -> Self {
+                let used = self.demand + balance;
+                let minimum = self.minimum.max(used + b.minimum);
+                let cost = self.cost
+                    + b.cost
+                    + if minimum > self.minimum {
+                        self.extra
+                    } else {
+                        0
+                    }
+                    + if minimum - used > b.minimum {
+                        b.extra
+                    } else {
+                        0
+                    };
+                Self {
+                    minimum,
+                    demand: used + b.demand,
+                    cost,
+                    extra: self.cost + b.cost + self.extra + b.extra - cost,
+                }
+            }
+        }
+
+        let n = self.balance.len();
+        if n > 512 || self.arcs.len() > 2048 {
+            return None;
+        }
+        let mut edges = BTreeMap::new();
+        for arc in &self.arcs {
+            let edge = Edge {
+                minimum: 0,
+                demand: 0,
+                cost: 0,
+                extra: arc.cost,
+            };
+            edges
+                .entry((arc.from, arc.to))
+                .and_modify(|a: &mut Edge| a.parallel(edge))
+                .or_insert(edge);
+        }
+        let mut degree = vec![[0; 2]; n];
+        while edges.len() > 1 {
+            if stop() {
+                return None;
+            }
+            degree.fill([0; 2]);
+            for &(u, v) in edges.keys() {
+                degree[u][0] += 1;
+                degree[v][1] += 1;
+            }
+            let mid = degree.iter().position(|&d| d == [1, 1])?;
+            let &(u, _) = edges.keys().find(|&&(_, v)| v == mid)?;
+            let &(_, v) = edges.keys().find(|&&(u, _)| u == mid)?;
+            if u == v {
+                return None;
+            }
+            let a = edges.remove(&(u, mid))?;
+            let b = edges.remove(&(mid, v))?;
+            let merged = a.series(self.balance[mid], b);
+            edges
+                .entry((u, v))
+                .and_modify(|a| a.parallel(merged))
+                .or_insert(merged);
+        }
+        let ((u, v), edge) = edges.pop_first()?;
+        let input = -self.balance[u];
+        if input < edge.minimum || input - edge.demand != self.balance[v] {
+            return None;
+        }
+        Some(edge.cost + if input > edge.minimum { edge.extra } else { 0 })
+    }
+
     // Directed Steiner tree relaxation for a single source. Every feasible
     // support contains a rooted tree reaching all positive demands. Drop
     // capacities here, then check the reconstructed flow in the original LP.
@@ -386,7 +480,13 @@ pub(super) fn trial(
     if best.is_some() {
         found();
     }
-    let bound = p.offset() + graph.pack(&mut prices, &stop) as f64;
+    let series = graph.series_bound(&stop).unwrap_or(0);
+    if let Some(point) = &best
+        && point.objective == p.offset() + series as f64
+    {
+        return Some((best?, Some(p.offset() + series as f64)));
+    }
+    let bound = p.offset() + series.max(graph.pack(&mut prices, &stop)) as f64;
     for (v, a) in prices.iter_mut().zip(&graph.arcs) {
         *v = *v * 4 + a.cost;
     }
@@ -484,6 +584,34 @@ mod tests {
             assert!(point.objective >= optimum as f64 - 7.);
             assert!(bound.unwrap() <= optimum as f64 - 7.);
             assert_eq!(point.violation, 0.);
+        }
+    }
+
+    #[test]
+    fn series_and_parallel_prices_match_all_splits_with_internal_supplies() {
+        // The left path consumes d internally, the right produces s.
+        for d in 0..=3 {
+            for s in 0..=3 {
+                for input in d..=7 {
+                    let edges = [(0, 1, 2), (1, 3, 5), (0, 2, 4), (2, 3, 7), (0, 3, 6)];
+                    let (p, ids) = instance(&edges, &[-input, d, -s, input - d + s], 10.);
+                    let g = Network::read(&p, &ids).unwrap();
+                    let mut best = u64::MAX;
+                    for left in d..=input {
+                        for right in 0..=input - left {
+                            let flows = [left, left - d, right, right + s, input - left - right];
+                            let cost = edges
+                                .iter()
+                                .zip(flows)
+                                .filter(|&(_, x)| x > 0)
+                                .map(|(a, _)| a.2)
+                                .sum();
+                            best = best.min(cost);
+                        }
+                    }
+                    assert_eq!(g.series_bound(&|| false), Some(best));
+                }
+            }
         }
     }
 
