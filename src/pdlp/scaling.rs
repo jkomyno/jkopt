@@ -258,9 +258,17 @@ pub(crate) fn bound_norm(lower: &[f64], upper: &[f64]) -> f64 {
     sum.sqrt()
 }
 
-/// Estimates the largest singular value of `matrix` by power iteration.
-pub(crate) fn max_singular_value(matrix: &Csr<f64>) -> f64 {
-    const MAX_ITERATIONS: usize = 5000;
+/// The last scaling pass divides each entry by sqrt(r_i c_j), where r
+/// and c are absolute row and column sums. Cauchy-Schwarz gives
+/// (Ax)_i² ≤ Σ_j |a_ij| x_j² / c_j for the scaled product. Summing over
+/// rows bounds the norm by one, even if power iteration converges slowly.
+pub(super) fn scaled_norm(matrix: &Csr<f64>) -> f64 {
+    let passes = if matrix.nnz() >= 500_000 { 64 } else { 5000 };
+    power_iteration(matrix, passes).unwrap_or(1.0)
+}
+
+/// Estimates the largest singular value, returning None on exhaustion.
+pub(super) fn power_iteration(matrix: &Csr<f64>, passes: usize) -> Option<f64> {
     const TOLERANCE: f64 = 1e-4;
     let transpose = matrix.transpose();
     // A fixed pseudo-random start in [-1, 1] keeps the estimate deterministic.
@@ -281,13 +289,12 @@ pub(crate) fn max_singular_value(matrix: &Csr<f64>) -> f64 {
     let mut av = vec![0.0; matrix.nrows()];
 
     let mut atav = vec![0.0; matrix.ncols()];
-    let mut sigma_sq = 0.0;
 
-    for _ in 0..MAX_ITERATIONS {
+    for _ in 0..passes {
         let v_norm = norm(&v);
 
         if v_norm == 0.0 {
-            return 0.0;
+            return Some(0.0);
         }
 
         for value in &mut v {
@@ -295,7 +302,7 @@ pub(crate) fn max_singular_value(matrix: &Csr<f64>) -> f64 {
         }
         matrix.mul_vec(&v, &mut av);
         transpose.mul_vec(&av, &mut atav);
-        sigma_sq = v.iter().zip(&atav).map(|(v, u)| v * u).sum::<f64>();
+        let sigma_sq = v.iter().zip(&atav).map(|(v, u)| v * u).sum::<f64>();
         let residual = v
             .iter()
             .zip(&atav)
@@ -305,11 +312,11 @@ pub(crate) fn max_singular_value(matrix: &Csr<f64>) -> f64 {
         v.copy_from_slice(&atav);
 
         if residual <= TOLERANCE * sigma_sq {
-            break;
+            return Some(sigma_sq.max(0.0).sqrt());
         }
     }
 
-    sigma_sq.max(0.0).sqrt()
+    None
 }
 
 #[cfg(test)]
@@ -350,8 +357,9 @@ mod tests {
     fn power_iteration_finds_the_largest_singular_value() {
         // diag(3, 4) padded with a zero column.
         let a = Csr::from_triplets(2, 3, [(0, 0, 3.0), (1, 1, 4.0)]).unwrap();
-        assert!((max_singular_value(&a) - 4.0).abs() < 1e-3);
+        assert!((power_iteration(&a, 64).unwrap() - 4.0).abs() < 1e-3);
         let empty = Csr::<f64>::from_triplets(2, 2, []).unwrap();
-        assert_eq!(max_singular_value(&empty), 0.0);
+        assert_eq!(power_iteration(&empty, 64), Some(0.0));
+        assert_eq!(power_iteration(&a, 1), None);
     }
 }

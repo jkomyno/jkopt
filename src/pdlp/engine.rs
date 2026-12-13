@@ -625,7 +625,7 @@ pub(crate) mod testing {
 mod tests {
     use super::testing::{Random, Vectors};
     use super::*;
-    use crate::pdlp::scaling::max_singular_value;
+    use crate::pdlp::scaling::power_iteration;
 
     /// One PDHG application `T` is a proximal-point step in the metric
     /// `M = [[I/τ, Aᵀ], [A, I/σ]]`, so when `τσ‖A‖² < 1` it is firmly
@@ -643,7 +643,7 @@ mod tests {
         let (rows, cols) = (37, 29);
         let mut random = Random(0x0F1E_2D3C_4B5A_6978);
         let matrix = random.matrix(rows, cols, 3);
-        let size = 0.9 / max_singular_value(&matrix);
+        let size = 0.9 / power_iteration(&matrix, 5000).unwrap();
         let weight = 1.7;
         let steps = Steps {
             primal: size / weight,

@@ -489,9 +489,17 @@ when the feasible set contains a line and has no vertex.
 ## How a PDHG solve flows
 
 1. `Solver::new` scales the matrix once (geometric mean, then Ruiz, then
-   Pock-Chambolle, then scalar bound and objective normalization), estimates its largest singular value to
-   fix the step size, and loads the scaled matrix into an engine chosen by
-   `Settings::device` and `Settings::precision`.
+   Pock-Chambolle, then scalar bound and objective normalization). It
+   sets the step size and loads the scaled matrix into an engine chosen by
+   `Settings::device` and `Settings::precision`. For linear objectives,
+   power iteration estimates the largest singular value. At 500,000 or
+   more constraint nonzeros, it gets 64 passes instead of 5,000. On
+   exhaustion the solver uses one, an upper bound from the final scaling
+   pass. If `r` and `c` are the absolute row and column sums before that
+   pass, Cauchy-Schwarz gives
+   `(Σⱼ aᵢⱼ xⱼ / √(rᵢ cⱼ))² ≤ Σⱼ |aᵢⱼ| xⱼ² / cⱼ`.
+   Summing over nonempty rows proves the bound. Cone blocks use a
+   common row divisor at least as large as each individual divisor.
 2. For LPs, `Solver::solve` first propagates bounds and sets isolated
    variables to their best finite endpoints where possible. A verified
    contradiction or an already optimal center ends the solve at iteration zero.

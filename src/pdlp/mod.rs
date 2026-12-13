@@ -529,7 +529,7 @@ impl Solver {
         let norm = if quadratic.is_some() {
             scaling::spectral_bound(&matrix)
         } else {
-            scaling::max_singular_value(&matrix)
+            scaling::scaled_norm(&matrix)
         };
 
         let quadratic_norm = quadratic.as_ref().map_or(0.0, |q| {
