@@ -128,7 +128,8 @@ search can return an incumbent without proving optimality. The CLI
 prints `first_incumbent_s` when it finds a verified integer point.
 In Rust, `MilpSolution.first_incumbent_time` is an optional duration
 measured from the start of the solve. See the
-[first-incumbent benchmarks](benchmarks/incumbents.md).
+[first-incumbent benchmarks](benchmarks/incumbents.md) and how
+[roster exchanges](benchmarks/roster.md) improve the schedule afterward.
 
 In Rust, pass `&model.problem` and `&model.integer_columns` from
 `parse_mps` to `solve_milp`, followed by `Settings` and a node limit.

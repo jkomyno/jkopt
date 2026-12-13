@@ -626,6 +626,18 @@ propagation and fixing to 24 times the sum of rows and nonzeros. These
 visits are preprocessing work outside the LP iteration count. See
 [incumbent quality and timing](../benchmarks/incumbents.md).
 
+A verified dive can seed [roster exchanges](../src/pdlp/milp/roster.rs)
+on minimization problems with consecutive shift coverage equalities and
+daily exclusivity rows. Swapping assignments over the same interval
+between two workers preserves both row families. Packed integer scores
+guide the search. The solver stops proposing swaps halfway through the
+wall-clock budget or after a fixed number of batches. A second dive
+uses the proposed assignments to reconstruct auxiliary variables under
+the original deadline. Only a strictly cheaper point that passes the
+original checks can replace the incumbent. Neither the first incumbent
+timestamp nor the lower bound changes. See [quality and cost of roster
+exchanges](../benchmarks/roster.md).
+
 On models with more rows than columns the solver can try LP crossover
 from a verified unit-box objective-face point before solving the root.
 This trial uses the LP row bounds after integer cuts. It does not inherit

@@ -6,6 +6,9 @@ models and returned no integer points on the four hard cases. The
 `nursesched-medium-hint03` before simplex starts. The other three models
 do not meet its structural requirements.
 
+The [subsequent roster experiment](roster.md) uses this schedule as
+a starting point and measures the cost of improving it.
+
 ## Incumbent quality
 
 Across three one-second trials the schedule appeared after 41.35, 42.41
