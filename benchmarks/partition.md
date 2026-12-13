@@ -9,6 +9,92 @@ model names or known solutions enter the search.
 The [airline follow-up](airline.md) revisits the two largest models,
 `air04` and `air05`, with row reductions and neighborhood search.
 
+## Follow-up on the three missed proofs
+
+The initial comparison below identified three models where HiGHS proved the
+optimum and jkopt timed out. These cases now inform development.
+All results here use one M1 Pro CPU thread, 1e-8 tolerances and
+a 100,000 LP limit for jkopt. Both jkopt binaries used release builds
+with `direct,wgpu`. The MILP search ran on the CPU.
+
+### Time to proof against the previous build
+
+The [paired run](results/milp-root-before-after-m1-pro.tsv) gave
+`2d3fd9d` and `6cd7dce` 30 seconds per model. Each ran once, alternating
+which build went first. The runner checked each incumbent against the
+original MPS using a separate reader and compared every proof with
+the pinned MIPLIB optimum. The ratios use the 30-second limit for
+each unfinished proof. They are lower bounds on the speedup in this
+run. Solver time excludes loading the model. Wall time includes process
+startup, parsing and solution export.
+
+| Model | Before | After | Solver speedup | Wall before | Wall after | Wall speedup |
+|---|---:|---:|---:|---:|---:|---:|
+| mod010 | >30 s | 201.548 ms | >148× | 30.02 s | 216.05 ms | >138× |
+| disctom | >30 s | 1.535 ms | >19,549× | 30.02 s | 21.57 ms | >1,390× |
+| neos-913984 | >30 s | 1.477 ms | >20,309× | 30.07 s | 75.34 ms | >398× |
+
+[Three additional solves per model](results/milp-root-trials-m1-pro.tsv)
+record first incumbent time, LP counts, iterations and peak process RSS.
+The new build's median solve times were 201.65 ms on `mod010`,
+1.67 ms on `disctom` and 1.43 ms on `neos-913984`. The first incumbent
+on `mod010` arrived after a median 20.48 ms. All three trials took
+389 LP solves and 4,907 simplex iterations to prove its optimum.
+
+- On `neos-913984`, 1,000 signed equalities each require one choice
+  of cost one. Greedy assignment met all 76 weighted quotas.
+- On `disctom`, 100 disjoint row totals fix the sum at 5,000, with
+  cost −1 per selected cell. Rectangle exchanges matched the remaining
+  totals. Both [fixed-cost problems](../docs/architecture.md#fixed-cost-binary-groups)
+  finished before the root LP.
+- On `mod010`, 144 unit equalities cover every column. The model also
+  requires 46 selections with a separate weighted capacity of 20.
+  [Pair branching](../docs/architecture.md#larger-partitions) uses the
+  unit rows while every LP retains both side constraints.
+
+### Five-second comparison on all ten models
+
+In a [single alternating comparison](results/milp-root-highs-m1-pro.tsv)
+both solvers proved the same five optima. With a one-second shift and
+timeouts charged five seconds, the geometric mean to proof was 1.518 s
+for jkopt and 2.033 s for HiGHS 1.16.1. This is a 1.34× ratio across
+the ten models. The first run on these models is preserved below.
+
+| Model | jkopt solver | HiGHS solver | Solver speedup | Wall speedup |
+|---|---:|---:|---:|---:|
+| mod010 | 200.79 ms | 450.18 ms | 2.24× | 2.13× |
+| disctom | 1.61 ms | 2,140.81 ms | 1,327× | 88.93× |
+| neos-913984 | 1.53 ms | 698.48 ms | 456× | 11.36× |
+
+jkopt ran as a fresh CLI process and exported each feasible point.
+HiGHS ran through highspy in the existing Python process. The wall
+times reflect these different interfaces. HiGHS found feasible points
+on eight models and jkopt on seven. The independent reader measured
+zero maximum violation on all seven jkopt incumbents. HiGHS alone
+found solutions to `qap10` and `supportcase18`, and jkopt alone found
+one on `eilC76-2`. Neither found one on `neos-2328163-agri`.
+Both timed out with feasible points on `neos-820879`.
+
+### Reproduction
+
+Save the earlier and current release binaries as `$before` and `$after`.
+Use the same fetch command as in the first run below.
+
+```sh
+set -- mod010 disctom neos-913984
+uv run scripts/compare_roster.py "$after" --before "$before" --limit 30 --trials 1 --names "$@"
+python3 scripts/run_stress.py stress --names "$@" --method milp --tolerance 1e-8 --nodes 100000 --seconds 30 --wall 40 --binary "$after"
+set -- supportcase16 supportcase14 mod010 neos-2328163-agri qap10 supportcase18 disctom neos-820879 neos-913984 eilC76-2
+uv run scripts/compare_roster.py "$after" --limit 5 --trials 1 --names "$@"
+python3 scripts/check_partition.py "$after" --capacity 7
+```
+
+The capacity test adds a weighted upper bound to each of 256 seeded
+partitions. The exact subset dynamic program tracks the remaining
+capacity, and the point checker recomputes the load from the selected
+columns. All 256 proofs matched, including bounds checked at earlier
+stops. The original 256 cases also passed.
+
 ## First run on ten additional binary models
 
 We [froze the inputs and selection rule](stress-sources.md#selection-and-references)

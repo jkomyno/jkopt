@@ -1,0 +1,7 @@
+name	trial	solver	limit_s	status	objective	bound	gap	solve_s	wall_s
+mod010	1	jkopt	30	Optimal	6548.0	6547.999999999977	3.4724141e-15	0.201547708	0.216052
+mod010	1	before	30	TimeLimit	6669.0	6532.083333333323	0.0205303144	30.000036333	30.022402
+disctom	1	before	30	TimeLimit	inf	-inf	inf	30.000163333	30.019563
+disctom	1	jkopt	30	Optimal	-5000.0	-5000.0	0.0	0.001534583	0.021572
+neos-913984	1	jkopt	30	Optimal	1000.0	1000.0	0.0	0.001477125	0.07534
+neos-913984	1	before	30	TimeLimit	inf	-inf	inf	30.000708625	30.069689
