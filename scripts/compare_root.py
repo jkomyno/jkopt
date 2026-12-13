@@ -21,6 +21,11 @@ def main():
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
     parser.add_argument("--trials", type=int, default=3)
+    parser.add_argument(
+        "--tree",
+        action="store_true",
+        help="compare integer search at one node and 100000 nodes only",
+    )
     args = parser.parse_args()
     if args.trials < 1 or not all(b.is_file() for b in (args.before, args.after)):
         parser.error("expected two binary paths and positive trial count")
@@ -52,10 +57,16 @@ def main():
     builds = [("before", args.before), ("after", args.after)]
     for row, path in cases("stress", 3, list(LIMITS), "milp"):
         name = row["name"]
-        for method in ("simplex", "auto", "milp"):
-            flags = ["--method", method, "--tolerance", "1e-8"]
-            if method == "milp":
-                flags.extend(["--node-limit", "100000"])
+        methods = ("root", "milp") if args.tree else ("simplex", "auto", "milp")
+        for method in methods:
+            flags = [
+                "--method",
+                "milp" if method == "root" else method,
+                "--tolerance",
+                "1e-8",
+            ]
+            if method in ("root", "milp"):
+                flags.extend(["--node-limit", "1" if method == "root" else "100000"])
             else:
                 flags.append("--relax")
             if method == "simplex":
