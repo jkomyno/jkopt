@@ -128,23 +128,27 @@ fn seeded_binary_models_match_exhaustive_enumeration() {
     for seed in 0..240 {
         let n = if seed < 120 { 7 } else { 9 };
         let ids = (0..n).collect::<Vec<_>>();
-        let costs = (0..n).map(|_| sample() - 3.).collect();
+        // Pad the last eight cases to exercise sibling basis restores.
+        let width = if seed >= 232 { 2048 } else { n };
+        let mut costs = (0..n).map(|_| sample() - 3.).collect::<Vec<_>>();
+        costs.resize(width, 0.);
         let weights = (0..3 * n)
             .map(|k| (k / n, k % n, sample()))
             .collect::<Vec<_>>();
-        let a = Csr::from_triplets(3, n, weights).unwrap();
+        let a = Csr::from_triplets(3, width, weights).unwrap();
         let p = Problem::maximize(
             costs,
             a,
             Bounds::at_most(vec![14., 17., 16.]).unwrap(),
-            Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+            Bounds::new(vec![0.; width], vec![1.; width]).unwrap(),
         )
         .unwrap();
 
         let mut best = 0.0_f64;
 
         for mask in 0..(1 << n) {
-            let x = (0..n).map(|j| ((mask >> j) & 1) as f64).collect::<Vec<_>>();
+            let mut x = (0..n).map(|j| ((mask >> j) & 1) as f64).collect::<Vec<_>>();
+            x.resize(width, 0.);
 
             if (0..3).all(|i| p.constraints().row_dot(i, &x) <= p.row_bounds().upper()[i]) {
                 best = best.max(p.objective_value(&x));

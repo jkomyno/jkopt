@@ -327,13 +327,22 @@ impl Simplex {
         }
     }
 
-    pub(super) fn extend_basis(&mut self, problem: &Problem, parent: &Self) {
-        self.restore_partition(problem, &parent.partition_basis());
+    pub(super) fn restore_branch(
+        &mut self,
+        problem: &Problem,
+        basis: &PartitionBasis,
+        sides: &[BasisStatus],
+    ) {
+        self.restore_partition(problem, basis);
 
         if !self.cold {
             let n = problem.num_vars();
-            self.status[..n].copy_from_slice(&parent.status[..n]);
+            self.status[..n].copy_from_slice(sides);
         }
+    }
+
+    pub(super) fn extend_basis(&mut self, problem: &Problem, parent: &Self) {
+        self.restore_branch(problem, &parent.partition_basis(), parent.basis().0);
     }
 
     // Approximate multipliers only propose an aggregation. The separator

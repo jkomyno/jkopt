@@ -140,11 +140,17 @@ impl fmt::Display for MilpError {
 
 impl std::error::Error for MilpError {}
 
+struct SavedBasis {
+    rows: super::simplex::PartitionBasis,
+    sides: Vec<super::simplex::BasisStatus>,
+}
+
 struct Branch {
     col: usize,
     value: f64,
     original: (f64, f64),
     sibling: Option<(f64, f64)>,
+    saved: Option<Box<SavedBasis>>,
     parent_objective: f64,
     bound: f64,
 }
@@ -1111,6 +1117,7 @@ pub fn solve_milp(
                                     value,
                                     original: (lo[j], hi[j]),
                                     sibling: None,
+                                    saved: None,
                                     parent_objective: lp.objective,
                                     bound,
                                 });
@@ -1269,7 +1276,29 @@ pub fn solve_milp(
                         } else {
                             (right, left)
                         };
+                        // On wide problems a distant descendant can leave thousands
+                        // of nonbasic columns on the wrong side for a sibling.
+                        // Bound saved basis storage to four MiB per search.
+                        let saved = if learn
+                            && node.num_vars() >= 2048
+                            && node.num_vars() / 8 >= node.num_rows()
+                            && path.len()
+                                < (4 << 20)
+                                    / (size_of::<SavedBasis>()
+                                        + node.num_vars()
+                                        + 24 * node.num_rows())
+                            && let super::Backend::Simplex(simplex) = &solver.backend
+                        {
+                            Some(Box::new(SavedBasis {
+                                rows: simplex.partition_basis(),
+                                sides: simplex.basis().0.to_vec(),
+                            }))
+                        } else {
+                            None
+                        };
+
                         path.push(Branch {
+                            saved,
                             col: j,
                             value,
                             original: (lo[j], hi[j]),
@@ -1292,6 +1321,13 @@ pub fn solve_milp(
 
             if let Some(sibling) = branch.sibling.take() {
                 (lo[j], hi[j]) = sibling;
+
+                if let Some(saved) = branch.saved.take()
+                    && let super::Backend::Simplex(simplex) = &mut solver.backend
+                {
+                    simplex.restore_branch(&solver.problem, &saved.rows, &saved.sides);
+                }
+
                 bound = branch.bound;
                 continue 'search;
             }
