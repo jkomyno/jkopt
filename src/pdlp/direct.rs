@@ -555,6 +555,47 @@ mod tests {
     use crate::{Bounds, Csr};
 
     #[test]
+    fn dense_newton_blocks_solve_the_original_equations() {
+        // Uneven panels exercise the tails of dense updates inside sparse LDLᵀ.
+        for n in [31, 32, 33, 257] {
+            let mut entries = Vec::new();
+
+            for i in 0..n {
+                let scale = 2_f64.powi((i % 17) as i32 - 8);
+                entries.push(Triplet::new(i, i, scale));
+                entries.push(Triplet::new(n + i, n + i, -scale.recip()));
+
+                for j in 0..n {
+                    let value = ((i * 37 + j * 17 + i * j) % 101) as f64 - 50.5;
+                    entries.push(Triplet::new(i, n + j, value / 128.));
+                }
+            }
+
+            let mut factor = Factorization::factor(2 * n, &entries).unwrap();
+            let rhs: Vec<_> = (0..2 * n).map(|i| 1. + (i % 13) as f64).collect();
+            let mut x = rhs.clone();
+            factor.solve_in_place(&mut x);
+
+            let mut residual = rhs.clone();
+            let mut scale = rhs;
+
+            for Triplet { row, col, val } in entries {
+                residual[row] -= val * x[col];
+                scale[row] += (val * x[col]).abs();
+
+                if row != col {
+                    residual[col] -= val * x[row];
+                    scale[col] += (val * x[row]).abs();
+                }
+            }
+
+            for (r, s) in residual.iter().zip(scale) {
+                assert!(r.abs() / s < 1e-11, "n={n}, residual={r}, scale={s}");
+            }
+        }
+    }
+
+    #[test]
     fn a_bound_update_reuses_the_factor_and_reports_maximization_duals() {
         let mut problem = Problem::maximize(
             vec![4.0],

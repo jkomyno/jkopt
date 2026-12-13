@@ -34,6 +34,10 @@ numpy = { version = "0.30", optional = true }
 pyo3 = { version = "0.30", features = ["abi3-py311"], optional = true }
 rayon = { version = "1.10", optional = true }
 
+# Use cache-aware dense kernels for sparse factors on Apple Silicon.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+faer = { version = "0.24", default-features = false, features = ["std"], optional = true }
+
 # `std::time::Instant` does not exist in a browser.
 [target.'cfg(target_family = "wasm")'.dependencies]
 web-time = "1.1"
