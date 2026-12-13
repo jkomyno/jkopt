@@ -1395,6 +1395,16 @@ and forces the other side. The search applies all such implications
 together, saving the previous intervals for backtracking. If both
 sides of a split are infeasible, the parent closes immediately.
 
+On eligible models with at least 2,048 columns and at least eight
+times as many columns as rows, the search can save the parent basis
+for a pending sibling. It stores basic indices, edge weights and row
+and column statuses. Restoring them requires refactorization. Limiting
+snapshot depth keeps the saved data within 4 MiB. Deeper branches use
+the current basis. On wide matrices, simplex can collect the
+nonzero entries of an inverse row even when the basis solve is dense.
+It uses sparse pricing only when the row indices and all their matrix
+entries fit the existing sparse work limit.
+
 The separate [relaxation_batch API](../src/pdlp/milp/batch.rs) builds a
 sparse direct sum for the continuous solver. For k boxes the index of
 variable j in lane l is `j*k+l`. Rows follow the same rule. This lets
