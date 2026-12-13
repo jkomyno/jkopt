@@ -96,6 +96,7 @@ impl Dot {
 pub(super) fn linear_objective(problem: &Problem, x: &[f64]) -> f64 {
     let mut dot = Dot::default();
     dot.add(1., problem.offset());
+
     for (&c, &v) in problem.objective().iter().zip(x) {
         dot.add(c, v);
     }
@@ -128,10 +129,12 @@ fn box_minimum(problem: &Problem, vars: &Bounds, y: &[f64], cost: Option<f64>) -
 
     if let Some(sign) = cost {
         gap.add(sign, problem.offset());
+
         for (r, &c) in reduced.iter_mut().zip(problem.objective()) {
             r.add(sign, c);
         }
     }
+
     let mut magnitude = 0.0;
     let mut price = |bounds: &Bounds, i: usize, multiplier: f64| {
         if multiplier != 0.0 {

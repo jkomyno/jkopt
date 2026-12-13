@@ -171,10 +171,13 @@ pub fn solve_milp(
     use MilpStatus::*;
 
     let start = Instant::now();
+
     auto::validate_lp(problem, &settings).map_err(MilpError::Relaxation)?;
+
     if settings.tolerance >= 1.0 {
         return Err(MilpError::InvalidTolerance);
     }
+
     let mut result = MilpSolution {
         status: Infeasible,
         incumbent: None,
@@ -184,17 +187,23 @@ pub fn solve_milp(
         iterations: 0,
         solve_time: Duration::ZERO,
     };
+
     if let Some(&j) = integer_columns.iter().find(|&&j| j >= problem.num_vars()) {
         return Err(MilpError::InvalidColumn(j));
     }
+
     let expired = || settings.time_limit.is_some_and(|t| start.elapsed() >= t);
     let mut vars = problem.var_bounds();
     let tightened;
-    if integer_columns
+
+    if vars
+        .lower()
         .iter()
-        .any(|&j| !vars.lower()[j].is_finite() || !vars.upper()[j].is_finite())
+        .chain(vars.upper())
+        .any(|v| !v.is_finite())
     {
         tightened = presolve::propagate(problem, None, expired);
+
         if expired() {
             result.status = TimeLimit;
             result.solve_time = start.elapsed();
@@ -204,6 +213,7 @@ pub fn solve_milp(
             if !(super::Certificate::Infeasible { y }).verify(problem) {
                 result.status = NumericalError;
             }
+
             result.solve_time = start.elapsed();
             return Ok(result);
         }
@@ -221,10 +231,12 @@ pub fn solve_milp(
         lo[j] = lo[j].ceil();
         hi[j] = hi[j].floor();
     }
+
     if integer_columns.iter().any(|&j| lo[j] > hi[j]) {
         result.solve_time = start.elapsed();
         return Ok(result);
     }
+
     let sign = problem.sense().sign();
     let mut solver =
         Solver::new_simplex(problem, settings.clone()).map_err(MilpError::Relaxation)?;
@@ -242,16 +254,21 @@ pub fn solve_milp(
             if result.nodes >= node_limit {
                 break NodeLimit;
             }
+
             solver.settings.time_limit = settings
                 .time_limit
                 .map(|t| t.saturating_sub(start.elapsed()));
+
             if solver.settings.time_limit == Some(Duration::ZERO) {
                 break TimeLimit;
             }
+
             solver.settings.iteration_limit = settings.iteration_limit - result.iterations;
+
             if solver.settings.iteration_limit == 0 {
                 break IterationLimit;
             }
+
             let vars = Bounds::new(lo.clone(), hi.clone()).expect("nonempty branch");
             solver
                 .set_var_bounds(vars)
@@ -272,6 +289,7 @@ pub fn solve_milp(
                     for y in &mut lp.y {
                         *y *= sign;
                     }
+
                     if let Some(b) = certificate::lower_bound(node, node.var_bounds(), &lp.y)
                         .or_else(|| {
                             // A tiny reduced cost can price an infinite endpoint.
@@ -287,6 +305,7 @@ pub fn solve_milp(
                     {
                         bound = bound.max(b);
                     }
+
                     let split = integer_columns
                         .iter()
                         .copied()
@@ -331,8 +350,10 @@ pub fn solve_milp(
         }
 
         closed = closed.min(bound);
+
         while let Some(branch) = path.last_mut() {
             let j = branch.col;
+
             if let Some(sibling) = branch.sibling.take() {
                 (lo[j], hi[j]) = sibling;
                 bound = branch.bound;
@@ -341,6 +362,7 @@ pub fn solve_milp(
             (lo[j], hi[j]) = branch.original;
             path.pop();
         }
+
         break if result.incumbent.is_some() {
             Optimal
         } else {
@@ -352,12 +374,15 @@ pub fn solve_milp(
         .iter()
         .filter(|b| b.sibling.is_some())
         .fold(bound.min(closed).min(best), |b, branch| b.min(branch.bound));
+
     if global.is_finite() {
         result.best_bound = Some(sign * global);
+
         if best.is_finite() {
             result.gap = Some((best - global) / best.abs().max(1.0));
         }
     }
+
     result.solve_time = start.elapsed();
     Ok(result)
 }

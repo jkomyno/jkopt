@@ -297,6 +297,7 @@ fn parse_with<'a>(
         }
         if !line.starts_with(char::is_whitespace) {
             builder.check_integer_block_closed()?;
+
             let fields: Vec<&str> = line.split_whitespace().collect();
             let header = fields[0].to_ascii_uppercase();
             section = Some(match header.as_str() {
@@ -354,6 +355,7 @@ fn parse_with<'a>(
     }
 
     builder.check_integer_block_closed()?;
+
     builder.finish().map_err(|kind| MpsError { line: 0, kind })
 }
 

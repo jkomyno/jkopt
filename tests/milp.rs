@@ -1,4 +1,5 @@
 //! Mixed-integer search and independent enumeration checks.n
+
 use jkopt::{Bounds, Csr, MilpError, MilpStatus, Problem, Settings, solve_milp};
 use std::time::Duration;
 
@@ -56,6 +57,7 @@ fn fractional_bounds_mixed_variables_and_offset() {
     .unwrap()
     .with_offset(-12.)
     .unwrap();
+
     let solve = |p: &Problem| solve_milp(p, &[0], Settings::default(), 30).unwrap();
     let answer = solve(&p);
     assert_eq!(answer.status, MilpStatus::Optimal);
@@ -71,7 +73,7 @@ fn unbounded_relaxation_does_not_prove_milp_unbounded() {
     let p = Problem::minimize(
         vec![0., -1.],
         Csr::from_triplets(1, 2, [(0, 0, 1.)]).unwrap(),
-        Bounds::equal_to(vec![0.5]).unwrap(),
+        Bounds::at_least(vec![0.5]).unwrap(),
         Bounds::new(vec![0., 0.], vec![1., f64::INFINITY]).unwrap(),
     )
     .unwrap();
@@ -123,14 +125,17 @@ fn seeded_binary_models_match_exhaustive_enumeration() {
             Bounds::new(vec![0.; 7], vec![1.; 7]).unwrap(),
         )
         .unwrap();
+
         let mut best = 0.0_f64;
 
         for mask in 0..128 {
             let x = (0..7).map(|j| ((mask >> j) & 1) as f64).collect::<Vec<_>>();
+
             if (0..3).all(|i| p.constraints().row_dot(i, &x) <= p.row_bounds().upper()[i]) {
                 best = best.max(p.objective_value(&x));
             }
         }
+
         let r = solve_milp(&p, &[0, 1, 2, 3, 4, 5, 6], Settings::default(), 300).unwrap();
         assert_eq!(r.status, MilpStatus::Optimal, "case {seed} {r:?}");
         assert_eq!(r.incumbent.unwrap().objective, best, "case {seed}");
@@ -142,6 +147,7 @@ fn seeded_binary_models_match_exhaustive_enumeration() {
 fn propagation_distinguishes_timeout_from_conflict() {
     let mut p = one(-1.);
     p.set_var_bounds(Bounds::nonnegative(1)).unwrap();
+
     let settings = Settings {
         time_limit: Some(Duration::ZERO),
         ..Settings::default()

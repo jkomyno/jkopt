@@ -133,6 +133,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
         if relax {
             return Err("--relax conflicts with --method milp".into());
         }
+
         let result = jkopt::solve_milp(
             problem,
             &model.integer_columns,
@@ -140,6 +141,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
             node_limit.unwrap_or(10000),
         )
         .map_err(|e| e.to_string())?;
+
         println!("status      {:?}", result.status);
         println!("integers    {}", model.integer_columns.len());
         if let Some(point) = result.incumbent {
@@ -147,24 +149,31 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
             println!("violation   {:.8e}", point.violation);
             write_point(&point.x)?;
         }
+
         if let Some(bound) = result.best_bound {
             println!("best bound  {bound:.16e}");
         }
+
         if let Some(gap) = result.gap {
             println!("gap         {gap:.8e}");
         }
+
         println!("nodes       {}", result.nodes);
         println!("iterations  {}", result.iterations);
         println!("time        {:.9} s", result.solve_time.as_secs_f64());
+
         return Ok(result.status == MilpStatus::Optimal);
     }
+
     if node_limit.is_some() {
         return Err("--node-limit requires --method milp".into());
     }
+
     if !model.integer_columns.is_empty() {
         if !relax {
             return Err("integer columns require --method milp or --relax".into());
         }
+
         println!(
             "note        {} integer columns relaxed to continuous",
             model.integer_columns.len()
@@ -207,15 +216,18 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
     if solution.status == Status::Optimal {
         write_point(&solution.x)?;
     }
+
     Ok(solution.status == Status::Optimal)
 }
 
 fn save_point(path: &str, names: &[String], x: &[f64]) -> std::io::Result<()> {
     use std::io::{BufWriter, Write};
     let mut file = BufWriter::new(std::fs::File::create_new(path)?);
+
     for (name, value) in names.iter().zip(x) {
         writeln!(file, "{name}\t{value}")?;
     }
+
     file.flush()
 }
 

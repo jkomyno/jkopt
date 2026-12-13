@@ -66,6 +66,7 @@ fn main() -> Result<(), Error> {
                 if solver.problem() != problem {
                     return Err("LIPMWALK changed more than costs and row bounds".into());
                 }
+
                 if result.status != Status::Optimal {
                     return Err("unsolved LIPMWALK step".into());
                 }
