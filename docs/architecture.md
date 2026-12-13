@@ -637,6 +637,31 @@ the original deadline. Only a strictly cheaper point that passes the
 original checks can replace the incumbent. The first incumbent timestamp
 is unchanged. See [quality and cost of roster exchanges](../benchmarks/roster.md).
 
+### Fixed-cost binary groups
+
+The [margin solver](../src/pdlp/milp/margins.rs) looks for disjoint
+cardinality equalities covering every binary variable. A group $G$
+requires $\sum_{j\in G}x_j=k_G$ with a common cost $c_G$. Both signs
+of the equality are allowed. Including the objective offset, the cost
+of every feasible solution is $c_0+\sum_G c_G k_G$, even for fractional
+assignments. A feasible binary point therefore closes the gap before
+simplex runs. The result reports presolve and zero LP nodes.
+
+For groups that choose one item, the solver tries assigning each item
+to the eligible quota with the largest remaining deficit. Each choice
+can have a different positive weight. When three partitions describe
+a binary table, the solver instead fills the largest row totals first,
+using columns with the largest remaining counts. It then flips the four
+corners of rectangles to reduce errors in the third set of totals.
+Moving two opposite ones to the other two corners preserves the first
+two sets of totals. Flat arrays hold the cell indices and residuals.
+Both axes are limited to 512 entries and a work budget bounds the scan.
+
+In either case the solver checks the binary point against every original
+bound and constraint with zero tolerance. If recognition or construction
+fails, the general search retains the original model. A failed repair
+gives no information about infeasibility.
+
 ### Set partitioning at the root
 
 Before solving the root LP, the solver looks for an inexpensive
@@ -700,6 +725,16 @@ Nonnegativity and any incident unit equality imply $x_j \leq 1$.
 The integer tree retains the finite bounds for splitting and checking
 the dual bound. Fixed columns keep their bounds in both models.
 
+The same bound simplification works with extra rows if every column
+belongs to at least one unit equality. The solver puts the unit rows
+first and uses only those rows to generate subset cuts and branch on
+pairs. Every relaxation retains the other equalities and upper
+inequalities. Ranged rows and lower inequalities stay on the general
+path because restoring the partition basis assumes nonbasic row
+activities are at their upper bounds. The mixed path skips the pure
+cover reductions, pricing and neighborhood search. It can branch on
+pairs before finding a feasible point.
+
 The [row reduction](../src/pdlp/milp/partition/reduce.rs) compares
 unit equalities by the columns still allowed to be one. If one set
 contains another, subtracting the two equations forces all extra
@@ -760,14 +795,14 @@ small penalty for overlap on already paired columns.
 
 Each search collects up to 1,024 candidates and ranks them by activity.
 A round adds at most 16 distinct inequalities. Across eight rounds, added
-entries cannot exceed the number of entries in the reduced equalities.
+entries cannot exceed the number of entries in the LP before separation.
 Each reoptimization counts toward the LP solve limit and shares the
 iteration and time budgets. Only the original root feeds the cover
 heuristics. New row activities enter the basis with zero dual price.
 
-Once an incumbent exists, the [node queue](../src/pdlp/milp/partition/queue.rs)
-uses Ryan–Foster branching. Two rows must be covered either by one
-column or by two different columns. The first child excludes columns
+The [node queue](../src/pdlp/milp/partition/queue.rs) uses Ryan–Foster
+branching. Pure partitions first require an incumbent. Two rows must be
+covered either by one column or by two different columns. The first child excludes columns
 covering both rows. The second excludes columns covering just one.
 These alternatives partition the feasible covers. Switching paths
 undoes only the exclusions from the previous path.
