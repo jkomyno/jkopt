@@ -89,6 +89,7 @@ pub(super) fn trial(
     p: &Problem,
     simplex: &Simplex,
     integers: &[usize],
+    fixed: &[(u32, bool)],
     stop: impl Fn() -> bool,
 ) -> Option<Vec<f64>> {
     let (n, m) = (p.num_vars(), p.num_rows());
@@ -152,6 +153,15 @@ pub(super) fn trial(
         queued: vec![true; m],
         work: a.nnz().saturating_add(m).saturating_mul(24),
     };
+    for &(col, on) in fixed {
+        let j = col as usize;
+        let value = f64::from(on);
+        if value > d.hi[j] {
+            return None;
+        }
+        d.lo[j] = value;
+        d.hi[j] = value;
+    }
     // Prefer a column shared by many equalities, then the cheaper
     // direction. Processing in input order breaks remaining ties.
     d.propagate(&stop)?;

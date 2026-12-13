@@ -778,3 +778,60 @@ fn signed_unit_dives_never_exclude_a_better_integer_point() {
     }
     assert!(improved > 0);
 }
+
+#[test]
+fn roster_exchanges_preserve_cover_and_recheck_private_constraints() {
+    // Two of three workers cover each day. The dive fills the first two
+    // workers every day. Each third shift incurs one unit of overtime.
+    for locked in [false, true] {
+        let mut entries = vec![];
+        let mut lo = vec![2.; 3];
+        let mut hi = lo.clone();
+        for w in 0..3 {
+            for d in 0..3 {
+                let j = 3 * w + d;
+                entries.extend([(d, j, 1.), (3 + j, j, 1.), (12 + w, j, 1.)]);
+                lo.push(f64::NEG_INFINITY);
+                hi.push(1.);
+            }
+        }
+        for w in 0..3 {
+            entries.push((12 + w, 9 + w, -1.));
+            lo.push(f64::NEG_INFINITY);
+            hi.push(2.);
+        }
+        if locked {
+            // The surrogate ignores this row. No exchange is feasible.
+            entries.extend([(15, 6, 1.), (15, 7, 1.), (15, 8, 1.)]);
+            lo.push(f64::NEG_INFINITY);
+            hi.push(0.);
+        }
+        let mut c = vec![0.; 9];
+        c.extend([1.; 3]);
+        let p = Problem::minimize(
+            c,
+            Csr::from_triplets(lo.len(), 12, entries).unwrap(),
+            Bounds::new(lo, hi).unwrap(),
+            Bounds::new(vec![0.; 12], vec![1.; 12]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(7.)
+        .unwrap();
+        let result = solve_milp(
+            &p,
+            &(0..12).collect::<Vec<_>>(),
+            Settings {
+                iteration_limit: 1,
+                ..Settings::default()
+            },
+            1,
+        )
+        .unwrap();
+        let point = result.incumbent.unwrap();
+        assert_eq!(point.objective, if locked { 9. } else { 7. });
+        assert_eq!(point.violation, 0.);
+        for d in 0..3 {
+            assert_eq!(point.x[d] + point.x[3 + d] + point.x[6 + d], 2.);
+        }
+    }
+}

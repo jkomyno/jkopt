@@ -10,6 +10,7 @@ mod dive;
 mod flow;
 mod integral;
 mod packing;
+mod roster;
 
 /// Why a mixed-integer solve stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -451,7 +452,7 @@ pub fn solve_milp(
 
     if !dive_stop()
         && let super::Backend::Simplex(simplex) = &solver.backend
-        && let Some(x) = dive::trial(original, simplex, integer_columns, dive_stop)
+        && let Some(x) = dive::trial(original, simplex, integer_columns, &[], dive_stop)
         && !dive_stop()
         && let Some(point) = candidate(original, x, integer_columns, settings.tolerance.min(1e-8))
     {
@@ -470,6 +471,22 @@ pub fn solve_milp(
             <= solver.settings.tolerance * point.objective.abs().max(1.)
         {
             result.first_incumbent_time = Some(start.elapsed());
+            let improve_stop = || {
+                settings
+                    .time_limit
+                    .is_some_and(|t| start.elapsed() >= t / 2)
+            };
+            let mut point = point;
+            if bound < sign * point.objective
+                && let Some(fixed) = roster::improve(original, &point, improve_stop)
+                && let Some(x) = dive::trial(original, simplex, integer_columns, &fixed, expired)
+                && let Some(better) =
+                    candidate(original, x, integer_columns, solver.settings.tolerance)
+                && sign * better.objective < sign * point.objective
+                && bound <= sign * better.objective
+            {
+                point = better;
+            }
             result.incumbent = Some(point);
         }
     }

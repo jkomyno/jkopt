@@ -1,0 +1,302 @@
+//! Recognize cover equalities followed by per-worker, per-day cliques.
+//! The indexing convention only guides proposals. The full model checks them.
+
+use super::{Cost, Plan, Problem, Roster, WIDTH};
+
+#[derive(Clone, Copy)]
+enum Role {
+    Other,
+    Shift(usize, usize, usize),
+    Group(usize, usize),
+    Interval(usize, usize, u32),
+}
+
+fn layout(p: &Problem, seed: &[f64], roles: &mut [Role]) -> Option<Roster> {
+    let a = p.constraints();
+    let r = p.row_bounds();
+    let workers = a.row(0).0.len();
+    if !(2..=128).contains(&workers) {
+        return None;
+    }
+    let covers = (0..p.num_rows())
+        .take_while(|&i| {
+            let (js, v) = a.row(i);
+            r.lower()[i] == r.upper()[i] && js.len() == workers && v.iter().all(|&x| x == 1.)
+        })
+        .count();
+    if covers == 0 || covers == p.num_rows() {
+        return None;
+    }
+    let kinds = a.row(covers).0.len();
+    if !(1..=4).contains(&kinds) || !covers.is_multiple_of(kinds) {
+        return None;
+    }
+    let days = covers / kinds;
+    if !(3..WIDTH).contains(&days) || covers + workers * days > p.num_rows() {
+        return None;
+    }
+    let mut cover = vec![usize::MAX; p.num_vars()];
+    for i in 0..covers {
+        for &j in a.row(i).0 {
+            if p.var_bounds().upper()[j as usize] != 1.
+                || std::mem::replace(&mut cover[j as usize], i) != usize::MAX
+            {
+                return None;
+            }
+        }
+    }
+    let mut plans = vec![Plan::default(); workers];
+    let mut columns = vec![u32::MAX; workers * covers];
+    for (w, plan) in plans.iter_mut().enumerate() {
+        for d in 0..days {
+            let i = covers + w * days + d;
+            let (js, v) = a.row(i);
+            if js.len() != kinds || r.upper()[i] != 1. || v.iter().any(|&x| x != 1.) {
+                return None;
+            }
+            for &col in js {
+                let j = col as usize;
+                let t = cover[j];
+                if !matches!(roles[j], Role::Other)
+                    || t / kinds != d
+                    || std::mem::replace(&mut columns[w * covers + t], col) != u32::MAX
+                {
+                    return None;
+                }
+                let k = t % kinds + 1;
+                roles[j] = Role::Shift(w, d, k);
+                if seed[j] == 1. {
+                    plan.shifts[d] = k as u8;
+                    plan.work |= 1 << d;
+                }
+            }
+        }
+    }
+    Some(Roster {
+        days,
+        kinds,
+        plans,
+        columns,
+        costs: (0..workers).map(|_| Cost::new(days)).collect(),
+    })
+}
+
+fn windows(
+    p: &Problem,
+    roster: &mut Roster,
+    roles: &mut [Role],
+    stop: &impl Fn() -> bool,
+) -> Option<()> {
+    let r = p.row_bounds();
+    let a = p.constraints();
+    // A day can activate a group of days. An equality partitions work
+    // (or rest) into intervals. Collect the support of each interval.
+    for i in 0..p.num_rows() {
+        if i % 256 == 0 && stop() {
+            return None;
+        }
+        let (js, v) = a.row(i);
+        let eq = r.lower()[i] == r.upper()[i];
+        if !eq && (js.len() != roster.kinds + 1 || r.lower()[i] != 0.) {
+            continue;
+        }
+        let mut shifts = js
+            .iter()
+            .zip(v)
+            .filter_map(|(&j, &x)| match roles[j as usize] {
+                Role::Shift(w, d, _) => Some((w, d, x)),
+                _ => None,
+            });
+        let Some((w, d, x)) = shifts.next() else {
+            continue;
+        };
+        if shifts.filter(|&s| s == (w, d, x)).count() + 1 != roster.kinds {
+            continue;
+        }
+        for (&j, &y) in js.iter().zip(v) {
+            let role = &mut roles[j as usize];
+            if matches!(role, Role::Shift(..)) {
+                continue;
+            }
+            if eq && x == 1. && r.lower()[i] == (y + 1.) / 2. {
+                interval(role, w, usize::from(y > 0.), d)?;
+            } else if !eq && x < 0. && y > 0. {
+                let cost = &mut roster.costs[w];
+                let g = match *role {
+                    Role::Other if cost.groups.len() < 8 => {
+                        cost.groups.push(0);
+                        *role = Role::Group(w, cost.groups.len() - 1);
+                        cost.groups.len() - 1
+                    }
+                    Role::Group(owner, g) if owner == w => g,
+                    _ => return None,
+                };
+                cost.groups[g] |= 1 << d;
+            }
+        }
+    }
+    for i in 0..p.num_rows() {
+        if i % 256 == 0 && stop() {
+            return None;
+        }
+        if r.lower()[i] != 0. || r.upper()[i] != 0. {
+            continue;
+        }
+        let (js, v) = a.row(i);
+        let Some((w, g)) = js
+            .iter()
+            .zip(v)
+            .find_map(|(&j, &y)| match roles[j as usize] {
+                Role::Group(w, g) if y > 0. => Some((w, g)),
+                _ => None,
+            })
+        else {
+            continue;
+        };
+        for (&j, &x) in js.iter().zip(v) {
+            if x < 0. {
+                interval(&mut roles[j as usize], w, 2, g)?;
+            }
+        }
+    }
+    Some(())
+}
+
+fn interval(role: &mut Role, w: usize, kind: usize, d: usize) -> Option<()> {
+    let mask = match *role {
+        Role::Other => 0,
+        Role::Interval(owner, k, m) if owner == w && kind == k => m,
+        _ => return None,
+    };
+    *role = Role::Interval(w, kind, mask | 1 << d);
+    Some(())
+}
+
+pub(super) fn compile(p: &Problem, seed: &[f64], stop: &impl Fn() -> bool) -> Option<Roster> {
+    if p.num_rows() == 0 || p.sense() != crate::Sense::Minimize || stop() {
+        return None;
+    }
+    let mut roles = vec![Role::Other; p.num_vars()];
+    let mut roster = layout(p, seed, &mut roles)?;
+    windows(p, &mut roster, &mut roles, stop)?;
+    for (j, &role) in roles.iter().enumerate() {
+        if j % 1024 == 0 && stop() {
+            return None;
+        }
+        let price = p.objective()[j];
+        if !(0.0..=65535.).contains(&price) || price.fract() != 0. {
+            return None;
+        }
+        let price = price as u16;
+        match role {
+            Role::Interval(w, k, mask) => {
+                let start = mask.trailing_zeros() as usize;
+                let end = 32 - mask.leading_zeros() as usize;
+                if mask.count_ones() as usize != end - start {
+                    return None;
+                }
+                roster.costs[w].runs[k * WIDTH * WIDTH + start * WIDTH + end] = price;
+            }
+            Role::Shift(w, d, k) => {
+                let start = d.min(roster.days - 3);
+                for (code, value) in roster.costs[w].local[start].iter_mut().enumerate() {
+                    if code / [1, 5, 25][d - start] % 5 == k {
+                        *value = value.checked_add(price)?;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    penalties(p, &mut roster, &roles, stop)?;
+    Some(roster)
+}
+
+// Compile one-sided slack penalties into a count or three-day table.
+// Shared slacks can overestimate costs, so require agreement at the seed.
+fn penalties(
+    p: &Problem,
+    roster: &mut Roster,
+    roles: &[Role],
+    stop: &impl Fn() -> bool,
+) -> Option<()> {
+    let r = p.row_bounds();
+    for i in 0..p.num_rows() {
+        if i % 128 == 0 && stop() {
+            return None;
+        }
+        if r.lower()[i] == r.upper()[i] {
+            continue;
+        }
+        let (js, v) = p.constraints().row(i);
+        let mut slack = None;
+        let mut owner = None;
+        let mut mask = 0u32;
+        let mut count = true;
+        for (&j, &x) in js.iter().zip(v) {
+            let w = match roles[j as usize] {
+                Role::Other => {
+                    if slack.is_some() {
+                        return None;
+                    }
+                    slack = Some((p.objective()[j as usize], x));
+                    continue;
+                }
+                Role::Shift(w, d, _) => {
+                    mask |= 1 << d;
+                    count &= x > 0.;
+                    w
+                }
+                Role::Group(w, g) => {
+                    mask |= roster.costs[w].groups[g];
+                    count = false;
+                    w
+                }
+                Role::Interval(..) => continue,
+            };
+            if owner.replace(w).is_some_and(|other| other != w) {
+                return None;
+            }
+        }
+        let (Some(w), Some((price, sign))) = (owner, slack) else {
+            continue;
+        };
+        let penalty = |activity: f64| {
+            let amount = if sign > 0. {
+                r.lower()[i].ceil() - activity
+            } else {
+                activity - r.upper()[i].floor()
+            };
+            let cost = amount.max(0.) * price;
+            (cost <= 65535.).then_some(cost as u16)
+        };
+        let cost = &mut roster.costs[w];
+        if count && js.len() == roster.days * roster.kinds + 1 {
+            for (n, c) in cost.count.iter_mut().enumerate().take(roster.days + 1) {
+                *c = c.checked_add(penalty(n as f64)?)?;
+            }
+            continue;
+        }
+        let start = (mask.trailing_zeros() as usize).min(roster.days - 3);
+        if mask >> (start + 3) != 0 {
+            return None;
+        }
+        for (code, c) in cost.local[start].iter_mut().enumerate() {
+            let shifts = [code % 5, code / 5 % 5, code / 25];
+            let work = (0..3).fold(0u32, |m, k| m | u32::from(shifts[k] != 0) << (start + k));
+            let mut activity = 0.;
+            for (&j, &x) in js.iter().zip(v) {
+                let on = match roles[j as usize] {
+                    Role::Shift(_, d, k) => shifts[d - start] == k,
+                    Role::Group(_, g) => work & cost.groups[g] != 0,
+                    _ => false,
+                };
+                if on {
+                    activity += x;
+                }
+            }
+            *c = c.checked_add(penalty(activity)?)?;
+        }
+    }
+    Some(())
+}
