@@ -1,0 +1,117 @@
+name	development	reference_status	reference	solver	position	limit_s	wall_limit_s	status	accepted	check	objective	bound	gap	nodes	solve_s	wall_s	peak_mib	sense	first_incumbent_s	detail
+academictimetablesmall	0	opt	0	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.268715500	0.673617	97.23	min		-
+academictimetablesmall	0	opt	0	jkopt	2	0.25	8.0	TimeLimit	0			0.0000000000000000e0		1	0.250680791	0.348025	79.55	min		-
+app1-2	0	opt	-41	jkopt	1	0.25	8.0	TimeLimit	0					1	0.251431959	0.327147	69.27	min		-
+app1-2	0	opt	-41	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.273066875	0.563541	116.03	min		-
+atlanta-ip	0	opt	90.009878614	jkopt	1	0.25	8.0	TimeLimit	0					1	0.250760875	0.329245	81.95	min		-
+atlanta-ip	0	opt	90.009878614	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.271404125	0.528629	101.52	min		-
+blp-ar98	0	opt	6205.2147104	jkopt	1	0.25	8.0	TimeLimit	0					1	0.250626875	0.313875	50.73	min		-
+blp-ar98	0	opt	6205.2147104	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.260759083	0.534247	79.58	min		-
+blp-ic98	0	opt	4491.44758395	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.263862750	0.514795	87.02	min		-
+blp-ic98	0	opt	4491.44758395	jkopt	2	0.25	8.0	TimeLimit	0			4.3311683525980743e3		22	0.250211958	0.313192	58.45	min		-
+brazil3	0	opt	24	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.284299000	0.493174	84.16	min		-
+brazil3	0	opt	24	jkopt	2	0.25	8.0	TimeLimit	0					1	0.250553458	0.311194	50.08	min		-
+chromaticindex512-7	0	opt	4	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	2.211810708	2.466938	114.33	min		-
+chromaticindex512-7	0	opt	4	jkopt	2	0.25	8.0	TimeLimit	0		4.0000000000000000e0	1.0000000000000000e0	0.75	1	0.251898750	0.322207	67.94	min	0.008754750	-
+cmflsp50-24-8-8	0	opt	55789389.886	jkopt	1	0.25	8.0	TimeLimit	0					1	0.250432125	0.303002	49.39	min		-
+cmflsp50-24-8-8	0	opt	55789389.886	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			2240280.5300000003		0	0.306687333	0.528104	112.14	min		-
+comp07-2idx	0	opt	6	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.260243667	0.434277	72.28	min		-
+comp07-2idx	0	opt	6	jkopt	2	0.25	8.0	TimeLimit	0		5.0100000000000000e2			1	0.250605958	0.294608	43.27	min	0.011272667	-
+cryptanalysiskb128n5obj14	0	inf		jkopt	1	0.25	8.0	TimeLimit	0					1	0.251612084	0.364578	115.02	min		-
+cryptanalysiskb128n5obj14	0	inf		HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.426771958	0.777495	131.27	min		-
+cryptanalysiskb128n5obj16	0	opt	0	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.426586500	0.784923	131.97	min		-
+cryptanalysiskb128n5obj16	0	opt	0	jkopt	2	0.25	8.0	TimeLimit	0					1	0.251534292	0.368654	114.0	min		-
+fast0507	0	opt	174	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.453675500	0.79392	116.77	min		-
+fast0507	0	opt	174	jkopt	2	0.25	8.0	TimeLimit	0		2.2000000000000000e2			1	0.251812209	0.352087	87.62	min	0.009713750	-
+germanrr	0	opt	47095869.649	jkopt	1	0.25	8.0	TimeLimit	0					1	0.250445834	0.298487	40.73	min		-
+germanrr	0	opt	47095869.649	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.262509834	0.447579	76.03	min		-
+hypothyroid-k1	0	opt	-2851	jkopt	1	0.25	8.0	TimeLimit	0					1	0.250690375	0.336341	87.66	min		-
+hypothyroid-k1	0	opt	-2851	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.270931041	0.573089	81.09	min		-
+lectsched-5-obj	0	opt	24	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.338452167	0.5677	94.33	min		-
+lectsched-5-obj	0	opt	24	jkopt	2	0.25	8.0	TimeLimit	0					1	0.254155291	0.323318	81.55	min		-
+leo2	0	opt	404077441.12	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.260817417	0.452598	76.41	min		-
+leo2	0	opt	404077441.12	jkopt	2	0.25	8.0	TimeLimit	0					1	0.250421459	0.300392	45.97	min		-
+momentum1	0	opt	109143.4935	jkopt	1	0.25	8.0	TimeLimit	0					1	0.250886500	0.293325	51.69	min		-
+momentum1	0	opt	109143.4935	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.255751125	0.410191	82.34	min		-
+mushroom-best	0	opt	0.0553337612	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.298338000	0.558513	71.69	min		-
+mushroom-best	0	opt	0.0553337612	jkopt	2	0.25	8.0	TimeLimit	0			1.2682926828363948e-5		2	0.250806917	0.307336	73.41	min		-
+n2seq36q	0	opt	52200	jkopt	1	0.25	8.0	TimeLimit	0		5.6600000000000000e4	2.0000000000000000e2	0.9964664310954063	1	0.250347334	0.318167	57.06	min	0.004326625	-
+n2seq36q	0	opt	52200	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.316617292	0.599859	85.38	min		-
+n3div36	0	opt	130800	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.262158542	0.715824	86.86	min		-
+n3div36	0	opt	130800	jkopt	2	0.25	8.0	TimeLimit	0		2.1480000000000000e5	1.1433337474120007e5	0.4677217190819364	6	0.250574084	0.360112	89.33	min	0.007177042	-
+neos-1122047	0	opt	161	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.262952000	0.465317	119.09	min		-
+neos-1122047	0	opt	161	jkopt	2	0.25	8.0	TimeLimit	0			1.6100000000000000e2		72	0.250711625	0.309991	69.02	min		-
+neos-1171448	0	opt	-309	jkopt	1	0.25	8.0	Optimal	1		-3.0900000000000000e2	-3.0900000000000000e2	0.0	0	0.001562459	0.039148	26.42	min	0.001562417	-
+neos-1171448	0	opt	-309	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0		-308.0	-7371.0	22.931818181818183	0	0.419299291	0.566382	102.88	min		-
+neos-2746589-doon	0	opt	2008.199999999999	jkopt	1	0.25	8.0	TimeLimit	0					1	0.251676334	0.33677	76.52	min		-
+neos-2746589-doon	0	opt	2008.199999999999	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.594653583	0.870404	119.81	min		-
+neos-3988577-wolgan	0	inf		HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.439030459	0.714136	105.75	min		-
+neos-3988577-wolgan	0	inf		jkopt	2	0.25	8.0	TimeLimit	0			1.0000000000000000e0		1	0.251116375	0.337535	87.06	min		-
+neos-4300652-rahue	0	opt	2.1416	jkopt	1	0.25	8.0	TimeLimit	0					1	0.250990625	0.328384	98.11	min		-
+neos-4300652-rahue	0	opt	2.1416	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.278162167	0.513849	147.78	min		-
+neos-4722843-widden	0	opt	25009.662227	jkopt	1	0.25	8.0	TimeLimit	0					1	0.251688834	0.3748	116.86	min		-
+neos-4722843-widden	0	opt	25009.662227	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.317411459	0.67074	177.95	min		-
+neos-5188808-nattai	0	opt	0.110283622999984	jkopt	1	0.25	8.0	TimeLimit	0					1	0.250501458	0.296954	56.36	min		-
+neos-5188808-nattai	0	opt	0.110283622999984	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.258261333	0.419898	87.66	min		-
+neos-5195221-niemur	0	opt	0.0038354326	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.304372333	0.501499	95.81	min		-
+neos-5195221-niemur	0	opt	0.0038354326	jkopt	2	0.25	8.0	TimeLimit	0					1	0.250850833	0.308115	71.83	min		-
+neos-662469	0	opt	184379.9999999999	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.291858459	0.48681	110.64	min		-
+neos-662469	0	opt	184379.9999999999	jkopt	2	0.25	8.0	TimeLimit	0					1	0.250583250	0.29959	43.23	min		-
+neos-787933	0	opt	30	jkopt	1	0.25	8.0	TimeLimit	0			1.0000000000000000e0		1	0.251393334	0.404181	152.44	min		-
+neos-787933	0	opt	30	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.299820208	0.724371	217.97	min		-
+neos-827175	0	opt	112.00152	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0		112.00196	0.0	1.0	0	0.387272667	0.551096	128.72	min		-
+neos-827175	0	opt	112.00152	jkopt	2	0.25	8.0	TimeLimit	0					1	0.250399416	0.292053	47.0	min		-
+neos-860300	0	opt	3200.999999999998	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.371863542	0.623474	77.59	min		-
+neos-860300	0	opt	3200.999999999998	jkopt	2	0.25	8.0	TimeLimit	0			2.0563525672183864e3		25	0.252261667	0.325876	105.34	min		-
+neos-933966	0	opt	318	jkopt	1	0.25	8.0	TimeLimit	0		4.8200200000000000e5			1	0.250665667	0.310225	50.8	min	0.005862375	-
+neos-933966	0	opt	318	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.263074208	0.461522	90.61	min		-
+neos-957323	0	opt	-237.7566815	jkopt	1	0.25	8.0	TimeLimit	0		-2.9998370369999998e0			1	0.251326917	0.36992	97.22	min	0.009506917	-
+neos-957323	0	opt	-237.7566815	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.396825042	0.784723	121.3	min		-
+neos-960392	0	opt	-238	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.264306042	0.518204	100.58	min		-
+neos-960392	0	opt	-238	jkopt	2	0.25	8.0	TimeLimit	0		-9.0000000000000000e0			1	0.250563500	0.312211	65.27	min	0.004899958	-
+neos8	0	opt	-3719	jkopt	1	0.25	8.0	TimeLimit	0		-2.6220000000000000e3			1	0.252081584	0.348989	100.69	min	0.008415542	-
+neos8	0	opt	-3719	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.427602042	0.688057	101.69	min		-
+ns1952667	0	opt	0	jkopt	1	0.25	8.0	TimeLimit	0			0.0000000000000000e0		33	0.250324000	0.315656	85.05	min		-
+ns1952667	0	opt	0	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.289519500	0.536988	77.17	min		-
+nursesched-sprint02	1	opt	57.99999999999999	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	1.228570291	1.521265	144.36	min		-
+nursesched-sprint02	1	opt	57.99999999999999	jkopt	2	0.25	8.0	Optimal	1		5.8000000000000000e1	5.8000000000000000e1	0.0	0	0.075147583	0.144001	50.88	min	0.013145208	-
+nw04	1	opt	16862	jkopt	1	0.25	8.0	Optimal	1		1.6862000000000000e4	1.6862000000000000e4	0.0	1	0.100468583	0.253552	120.22	min	0.100278000	-
+nw04	1	opt	16862	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.279595125	0.757854	156.12	min		-
+opm2-z10-s4	0	opt	-33269	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.294107750	0.712138	134.27	min		-
+opm2-z10-s4	0	opt	-33269	jkopt	2	0.25	8.0	TimeLimit	0					1	0.252129250	0.40533	145.69	min		-
+radiationm18-12-05	0	opt	17566	jkopt	1	0.25	8.0	TimeLimit	0					1	0.250673833	0.306337	62.42	min		-
+radiationm18-12-05	0	opt	17566	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			17562.0		0	0.254988208	0.444522	108.72	min		-
+rail01	0	opt	-70.5699643	jkopt	1	0.25	8.0	TimeLimit	0					1	0.253051875	0.399552	129.97	min		-
+rail01	0	opt	-70.5699643	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.296073958	0.738705	160.8	min		-
+rail507	0	opt	174	jkopt	1	0.25	8.0	TimeLimit	0		2.2200000000000000e2			1	0.252944125	0.378312	103.81	min	0.019678125	-
+rail507	0	opt	174	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.838066250	1.321485	128.89	min		-
+rmatr200-p5	0	opt	4521	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0		5795.0	0.0	1.0	0	0.500141375	0.737523	214.83	min		-
+rmatr200-p5	0	opt	4521	jkopt	2	0.25	8.0	TimeLimit	0					1	0.250616334	0.317192	64.83	min		-
+rocII-5-11	0	opt	-6.675504731538	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.281995333	0.641275	91.38	min		-
+rocII-5-11	0	opt	-6.675504731538	jkopt	2	0.25	8.0	TimeLimit	0					1	0.251219000	0.342807	92.8	min		-
+satellites2-40	0	opt	-19	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.264810417	0.52963	106.77	min		-
+satellites2-40	0	opt	-19	jkopt	2	0.25	8.0	TimeLimit	0					1	0.251819041	0.328181	70.91	min		-
+satellites2-60-fs	0	opt	-19.0000000001	jkopt	1	0.25	8.0	TimeLimit	0					1	0.250592416	0.299607	44.77	min		-
+satellites2-60-fs	0	opt	-19.0000000001	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.318506833	0.510242	107.27	min		-
+sing326	0	opt	7753674.85376	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.412751875	0.691209	168.78	min		-
+sing326	0	opt	7753674.85376	jkopt	2	0.25	8.0	TimeLimit	0					1	0.251203583	0.350261	89.78	min		-
+sing44	0	opt	8128831.1772	jkopt	1	0.25	8.0	TimeLimit	0					1	0.252806250	0.352826	99.95	min		-
+sing44	0	opt	8128831.1772	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.431087125	0.725107	181.53	min		-
+sp97ar	0	opt	660705645.759	jkopt	1	0.25	8.0	TimeLimit	0		9.9016655520000005e8			1	0.250551750	0.322859	60.86	min	0.006510791	-
+sp97ar	0	opt	660705645.759	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.313319875	0.596587	86.45	min		-
+sp98ar	0	opt	529740623.2	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.266011875	0.637501	89.52	min		-
+sp98ar	0	opt	529740623.2	jkopt	2	0.25	8.0	TimeLimit	0		8.6082251456000006e8			1	0.250740250	0.34436	78.86	min	0.009070333	-
+supportcase33	0	opt	-345	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.275730250	0.601929	90.95	min		-
+supportcase33	0	opt	-345	jkopt	2	0.25	8.0	TimeLimit	0		0.0000000000000000e0			1	0.250645500	0.332397	75.81	min	0.004681208	-
+supportcase40	0	opt	24256.3122898	jkopt	1	0.25	8.0	TimeLimit	0					1	0.250661459	0.301177	56.86	min		-
+supportcase40	0	opt	24256.3122898	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0		34359.82824718952	-697.8247789144516	1.0203093209283294	0	0.257740833	0.443194	96.95	min		-
+tbfp-network	0	opt	24.16319444	jkopt	1	0.25	8.0	TimeLimit	0			1.6666666669999999e-1		1	0.252029250	0.334419	70.11	min		-
+tbfp-network	0	opt	24.16319444	HiGHS-1.16.1	2	0.25	8.0	TimeLimit	0			-inf		0	0.283011375	0.529575	156.52	min		-
+thor50dday	0	opt	40417	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.322855500	0.749517	208.59	min		-
+thor50dday	0	opt	40417	jkopt	2	0.25	8.0	TimeLimit	0					1	0.251128000	0.387001	108.17	min		-
+triptim1	0	opt	22.8680999999999	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.365331750	0.831138	113.14	min		-
+triptim1	0	opt	22.8680999999999	jkopt	2	0.25	8.0	TimeLimit	0					1	0.251535084	0.373476	106.45	min		-
+uccase9	0	opt	10993.131409	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.273245750	0.688904	126.19	min		-
+uccase9	0	opt	10993.131409	jkopt	2	0.25	8.0	TimeLimit	0					1	0.253198875	0.369498	113.77	min		-
+unitcal_7	0	opt	19635558.244	HiGHS-1.16.1	1	0.25	8.0	TimeLimit	0			-inf		0	0.292688958	0.460381	170.97	min		-
+unitcal_7	0	opt	19635558.244	jkopt	2	0.25	8.0	TimeLimit	0					1	0.252769208	0.302489	64.83	min		-

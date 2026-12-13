@@ -15,7 +15,7 @@ adds a CPU solver that reuses a sparse factorization for LPs and QPs.
 For LPs, the solver propagates bounds and checks numerical certificates for
 infeasibility and unboundedness. It runs on CPU, in a browser, or on one or
 more NVIDIA GPUs. See [the architecture](docs/architecture.md) and
-[milestones 5–9](docs/milestones.md) for implementation details and validation results.
+[milestones 5–10](docs/milestones.md) for implementation details and validation results.
 
 ## Table of contents
 
@@ -141,6 +141,8 @@ The [capacity benchmark](benchmarks/activation.md) shows how repeated
 resource constraints can prove a mixed-integer optimum before simplex.
 For [single-machine scheduling](benchmarks/schedule.md), jkopt can
 bound partial job orders and verify an optimal schedule directly.
+For general mixed-integer models, [sparse repair](benchmarks/milp-10.md)
+can find a feasible point before the first LP finishes.
 
 In Rust, pass `&model.problem` and `&model.integer_columns` from
 `parse_mps` to `solve_milp`, followed by `Settings` and a node limit.

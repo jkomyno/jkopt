@@ -1162,6 +1162,34 @@ when variables and minimization costs are nonnegative. This cutoff
 rechecks the incumbent with outward rounding and includes no objective
 offset because it cancels on both sides.
 
+### Sparse repair
+
+When earlier dives leave no incumbent, [the mixed-integer pass](../src/pdlp/milp/jump.rs)
+starts at zero clipped to the tightened box. It keeps the indices of
+violated rows in a dense vector. A second vector records each row's
+position so the pass can remove a repaired row in constant time.
+
+In a selected row, each candidate column can jump toward the nearer
+violated endpoint. Integer jumps round away from zero before clipping
+to the box. The transpose identifies every affected row. The pass
+scores the total change in weighted violation, breaks ties by cost
+and raises the weight of rows selected repeatedly. A short tabu period
+discourages cycling. Only rows incident to the changed column need
+activity updates.
+
+After checking the first feasible point, the pass spends slack on
+profitable individual moves. It then tries fixing one discrete variable
+at its preferred endpoint and repairing the other variables for up to
+48 steps. It records each changed coordinate and restores them in reverse
+order if the attempt fails or costs too much. Each phase retains the
+best point checked in original units. Approximate activities and move
+scores never contribute to a proof.
+
+The pass shares the initial dive deadline. It skips unit partitions,
+models with fewer than 16 integer columns, and models exceeding 100,000
+rows, 100,000 columns or 500,000 nonzeros. Separate work limits cap
+initial repair and exchanges even without a wall-clock limit.
+
 ### Switched quantities
 
 [Activation packing](../src/pdlp/milp/activation.rs) recognizes nonnegative

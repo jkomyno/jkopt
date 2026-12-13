@@ -1,4 +1,4 @@
-# Milestones 5–9
+# Milestones 5–10
 
 ## Milestone 5. Portable solver sessions
 
@@ -63,3 +63,12 @@ The current tree still needs individual CPU checks for pruning.
 The [MIPLIB comparison](../benchmarks/milp-9.md) separates the ten
 development models from the full 240-model suite. All ten development
 proofs and a general performance lead over HiGHS remain open.
+
+## Milestone 10. Early feasible solutions across MILP families
+
+Find and improve feasible points before solving the root LP. The
+[sparse repair pass](architecture.md#sparse-repair) handles both
+integer and continuous variables. Its move scores never certify a
+bound. The [MIPLIB evaluation](../benchmarks/milp-10.md) compares
+coverage, time to first point, final objectives and proofs separately
+under a 250 ms CPU solve budget.
