@@ -750,6 +750,18 @@ pub fn solve_milp(
                     }
                     separating = false;
 
+                    let pair = if implied_upper
+                        && split.is_some()
+                        && path.is_empty()
+                        && best.is_finite()
+                        && !dominated(bound, best)
+                        && result.nodes < node_limit
+                    {
+                        queue.propose(&solver, partition_rows, &lp.x, expired)
+                    } else {
+                        None
+                    };
+
                     if let Some(point) =
                         candidate(node, lp.x, integer_columns, solver.settings.tolerance).and_then(
                             |point| {
@@ -781,14 +793,12 @@ pub fn solve_milp(
                             break NumericalError;
                         };
 
-                        if implied_upper
-                            && path.is_empty()
-                            && best.is_finite()
+                        if let Some(pair) = pair
                             && let super::Backend::Simplex(simplex) = &solver.backend
-                            && queue.split(j, bound, simplex)
                         {
+                            queue.split(pair, bound, simplex);
                             bound = queue
-                                .next(&mut lo, &mut hi, &mut solver)
+                                .next(&mut hi, &mut solver)
                                 .expect("two queued children");
                             continue;
                         }
@@ -827,7 +837,7 @@ pub fn solve_milp(
             path.pop();
         }
 
-        if let Some(next) = queue.next(&mut lo, &mut hi, &mut solver) {
+        if let Some(next) = queue.next(&mut hi, &mut solver) {
             bound = next;
             continue;
         }
