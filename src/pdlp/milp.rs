@@ -765,9 +765,12 @@ pub fn solve_milp(
                         if implied_upper
                             && path.is_empty()
                             && best.is_finite()
-                            && queue.split(j, bound)
+                            && let super::Backend::Simplex(simplex) = &solver.backend
+                            && queue.split(j, bound, simplex)
                         {
-                            bound = queue.next(&mut lo, &mut hi).expect("two queued children");
+                            bound = queue
+                                .next(&mut lo, &mut hi, &mut solver)
+                                .expect("two queued children");
                             continue;
                         }
                         let left = (lo[j], floor);
@@ -805,7 +808,7 @@ pub fn solve_milp(
             path.pop();
         }
 
-        if let Some(next) = queue.next(&mut lo, &mut hi) {
+        if let Some(next) = queue.next(&mut lo, &mut hi, &mut solver) {
             bound = next;
             continue;
         }

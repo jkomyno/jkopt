@@ -95,6 +95,14 @@ fn intervals(problem: &Problem) -> impl Iterator<Item = Interval> {
         })
 }
 
+// Unit partitions need only the basic columns and their steepest-edge
+// weights. Each unfixed structural column has just a lower bound and
+// each row has a finite upper bound (an equality or a packing cut).
+pub(super) struct PartitionBasis {
+    basic: Vec<usize>,
+    weights: Vec<f64>,
+}
+
 pub(super) struct Simplex {
     rows: Csr<f64>,
     columns: Csr<f64>,
@@ -281,6 +289,41 @@ impl Simplex {
     // this adjacency without depending on the signs or scales in [-A I].
     pub(super) fn column_rows(&self, j: usize) -> &[u32] {
         self.columns.row(j).0
+    }
+
+    pub(super) fn partition_basis(&self) -> PartitionBasis {
+        PartitionBasis {
+            basic: self.basic.clone(),
+            weights: self.weights.clone(),
+        }
+    }
+
+    // Both children inherit dual feasibility from the parent. Appending
+    // rows also preserves it when the new activities start basic at zero
+    // price. Refactor once, falling back to the identity on failure.
+    pub(super) fn restore_partition(&mut self, problem: &Problem, parent: &PartitionBasis) {
+        let n = problem.num_vars();
+        let m = parent.basic.len();
+        self.basic[..m].copy_from_slice(&parent.basic);
+        self.weights[..m].copy_from_slice(&parent.weights);
+
+        for i in m..self.basic.len() {
+            self.basic[i] = n + i;
+            self.weights[i] = 1.;
+        }
+        self.status[..n].fill(Lower);
+        self.status[n..].fill(Upper);
+
+        for &j in &self.basic {
+            self.status[j] = Basic;
+        }
+        self.cold = !self
+            .factor
+            .rebuild(&self.columns, &mut self.basic, &mut self.weights);
+
+        if self.cold {
+            self.reset(problem);
+        }
     }
 
     pub(super) fn basis(&self) -> (&[BasisStatus], &[BasisStatus]) {
