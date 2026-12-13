@@ -21,10 +21,13 @@ struct Model {
 fn grid(p: &Problem, n: usize) -> Option<Vec<usize>> {
     let a = p.constraints();
     let mut rows = Vec::new();
+
     let mut first = vec![false; p.num_vars()];
+
     for (i, &b) in p.row_bounds().lower().iter().enumerate() {
         if b == 1. {
             let (cols, v) = a.row(i);
+
             if cols.len() != n || v.iter().any(|&v| v != 1.) {
                 return None;
             }
@@ -38,17 +41,22 @@ fn grid(p: &Problem, n: usize) -> Option<Vec<usize>> {
             return None;
         }
     }
+
     if rows.len() != 2 * n {
         return None;
     }
+
     let (left, right): (Vec<_>, Vec<_>) = rows
         .iter()
         .copied()
         .partition(|&i| i == rows[0] || a.row(i).0.iter().all(|&j| !first[j as usize]));
+
     if left.len() != n {
         return None;
     }
+
     let mut coord = vec![usize::MAX; p.num_vars()];
+
     for (i, r) in left.into_iter().enumerate() {
         for &j in a.row(r).0 {
             if std::mem::replace(&mut coord[j as usize], i) != usize::MAX {
@@ -56,10 +64,13 @@ fn grid(p: &Problem, n: usize) -> Option<Vec<usize>> {
             }
         }
     }
+
     let mut cells = vec![usize::MAX; n * n];
+
     for (k, r) in right.into_iter().enumerate() {
         for &j in a.row(r).0 {
             let i = std::mem::replace(&mut coord[j as usize], usize::MAX);
+
             if i >= n || std::mem::replace(&mut cells[i * n + k], j as usize) != usize::MAX {
                 return None;
             }
@@ -71,13 +82,16 @@ fn grid(p: &Problem, n: usize) -> Option<Vec<usize>> {
 impl Model {
     fn recognize(p: &Problem, integers: &[usize]) -> Option<Self> {
         let bounds = p.row_bounds();
+
         if p.sense() != crate::Sense::Minimize
             || p.num_rows() > 2 * MAX + 2 * CELLS * (MAX - 1)
             || bounds.lower() != bounds.upper()
         {
             return None;
         }
+
         let n = (2..=MAX).find(|&n| p.num_vars() == n * n + n * n * (n - 1) * (n - 1) / 2)?;
+
         if !super::binary(p, integers)
             || p.objective()
                 .iter()
@@ -86,22 +100,31 @@ impl Model {
             return None;
         }
         let cells = grid(p, n)?;
+
         let mut placement = vec![None; p.num_vars()];
+
         for (u, &j) in cells.iter().enumerate() {
             placement[j] = Some(u);
         }
+
         let mut links = [0; CELLS];
         let mut equations = Vec::new();
+
         let mut owners = vec![[usize::MAX; 4]; p.num_vars()];
+
         for (i, &rhs) in bounds.lower().iter().enumerate() {
             if rhs != 0. {
                 continue;
             }
+
             let (cols, values) = p.constraints().row(i);
+
             if cols.len() != n {
                 return None;
             }
+
             let mut owner = None;
+
             for (&j, &v) in cols.iter().zip(values) {
                 if v == -1. && owner.is_none() {
                     owner = Some(placement[j as usize]?);
@@ -112,12 +135,14 @@ impl Model {
             let u = owner?;
             links[u] += 1;
             equations.push((u, i));
+
             for &j in cols {
                 if placement[j as usize].is_none() {
                     *owners[j as usize].iter_mut().find(|v| **v == usize::MAX)? = u;
                 }
             }
         }
+
         // Summing the 2(n-1) links of a placement gives
         // 2 sum_v y_uv = 2(n-1) x_u. Every product occurs twice
         // at each endpoint. Unselected placements force all their
@@ -127,13 +152,16 @@ impl Model {
             return None;
         }
         let mut column = vec![[usize::MAX; CELLS]; n * n];
+
         let mut cost = vec![[0; CELLS]; n * n];
+
         for (j, ends) in owners.iter_mut().enumerate() {
             let (u, v) = if let Some(u) = placement[j] {
                 (u, u)
             } else {
                 ends.sort_unstable();
                 let [u, b, v, d] = *ends;
+
                 if u != b
                     || v != d
                     || v == usize::MAX
@@ -156,8 +184,10 @@ impl Model {
         for (u, i) in equations {
             let mut facilities = 0u16;
             let mut locations = 0u16;
+
             for &j in p.constraints().row(i).0 {
                 let j = j as usize;
+
                 if placement[j].is_some() {
                     continue;
                 }
@@ -170,12 +200,14 @@ impl Model {
                 return None;
             }
         }
+
         // The dimension check and uniqueness exhaust all compatible pairs.
         Some(Self { n, column, cost })
     }
 
     fn point(&self, p: &Problem, integers: &[usize], order: &[usize]) -> Option<Incumbent> {
         let mut x = vec![0.; p.num_vars()];
+
         for (i, &u) in order.iter().enumerate() {
             for &v in &order[..=i] {
                 x[self.column[u][v]] = 1.;
@@ -190,11 +222,14 @@ impl Model {
     fn stars(&self, stop: &impl Fn() -> bool) -> Option<Vec<u32>> {
         let n = self.n;
         let mut table = vec![0; (n * n) << n];
+
         for u in 0..n * n {
             if stop() {
                 return None;
             }
+
             let costs = &mut table[u << n..][..1 << n];
+
             for mask in 1usize..1 << n {
                 if mask & (1 << (u % n)) != 0 {
                     continue;
@@ -202,6 +237,7 @@ impl Model {
                 let row = n - mask.count_ones() as usize;
                 let row = row - usize::from(row <= u / n);
                 let mut best = u32::MAX;
+
                 for k in bits(mask) {
                     best = best.min(self.cost[u][row * n + k] + costs[mask ^ (1 << k)]);
                 }
@@ -241,6 +277,7 @@ impl Search<'_> {
         stop: &impl Fn() -> bool,
     ) -> Option<()> {
         self.visits += 1;
+
         if self.visits.is_multiple_of(256) && stop() {
             return None;
         }
@@ -254,25 +291,31 @@ impl Search<'_> {
         // Each future pair occurs at both endpoints. Placement costs
         // and interactions with already fixed choices are counted once.
         let mut bound = 2 * cost;
+
         for row in depth..n {
             let mut min = u32::MAX;
+
             for k in bits(mask) {
                 let u = row * n + k;
                 min = min.min(2 * prices[u] + self.stars[(u << n) + (mask ^ (1 << k))]);
             }
             bound += min;
+
             if bound >= 2 * self.limit {
                 return Some(());
             }
         }
+
         for k in bits(mask) {
             let u = depth * n + k;
             let value = cost + prices[u];
+
             if value >= self.limit {
                 continue;
             }
             self.path[depth] = u;
             let mut child = *prices;
+
             for (x, &v) in child.iter_mut().zip(&self.model.cost[u]) {
                 *x += v;
             }
@@ -293,18 +336,22 @@ pub(super) fn solve(
     let mut best = [0; MAX];
     let mut prices = [0; CELLS];
     let mut limit = 0;
+
     for (u, price) in prices.iter_mut().enumerate().take(n * n) {
         *price = model.cost[u][u];
     }
     for i in 0..n {
         let u = i * n + i;
         best[i] = u;
+
         for &v in &best[..=i] {
             limit += model.cost[u][v];
         }
     }
     let initial = model.point(p, integers, &best[..n])?;
+
     found();
+
     let Some(stars) = model.stars(&stop) else {
         return Some((initial, false));
     };
@@ -332,8 +379,11 @@ mod tests {
         let mut random = seed;
         let mut cost = Vec::new();
         let mut entries = Vec::new();
+
         let mut rhs = vec![1.; 2 * n];
+
         let mut link = vec![vec![0; 2 * n]; size];
+
         for (u, links) in link.iter_mut().enumerate() {
             for (axis, r) in links.iter_mut().enumerate() {
                 if axis != u / n && axis != n + u % n {
@@ -342,15 +392,18 @@ mod tests {
                 }
             }
         }
+
         // Interleave placement and pair columns.
         for u in 0..size {
             entries.extend([(u / n, cost.len(), 1.), (n + u % n, cost.len(), 1.)]);
+
             for &r in &link[u] {
                 if r != 0 {
                     entries.push((r, cost.len(), -1.));
                 }
             }
-            for v in u..size {
+
+            for (v, value) in matrix[u].iter_mut().enumerate().skip(u) {
                 if u != v {
                     if u / n == v / n || u % n == v % n {
                         continue;
@@ -361,14 +414,17 @@ mod tests {
                         }
                     }
                 }
+
                 random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
-                matrix[u][v] = (random >> 32) as u32 % 101;
-                cost.push(f64::from(matrix[u][v]));
+                *value = (random >> 32) as u32 % 101;
+                cost.push(f64::from(*value));
             }
         }
+
         if broken {
             entries.pop();
         }
+
         let vars = Bounds::new(vec![0.; cost.len()], vec![1.; cost.len()]).unwrap();
         let a = Csr::from_triplets(rhs.len(), cost.len(), entries).unwrap();
         (
@@ -383,6 +439,7 @@ mod tests {
     fn enumerate(order: &mut [usize], i: usize, c: &[Vec<u32>]) -> u32 {
         if i == order.len() {
             let mut cost = 0;
+
             for (j, &a) in order.iter().enumerate() {
                 for (k, &b) in order.iter().enumerate().skip(j) {
                     cost += c[j * order.len() + a][k * order.len() + b];
@@ -390,7 +447,9 @@ mod tests {
             }
             return cost;
         }
+
         let mut best = u32::MAX;
+
         for j in i..order.len() {
             order.swap(i, j);
             best = best.min(enumerate(order, i + 1, c));
@@ -422,13 +481,16 @@ mod tests {
         let model = Model::recognize(&p, &cols).unwrap();
         let mut entries = Vec::new();
         let mut changed = 0;
+
         // These links retain the multiplicity of every pair but would
         // forbid both permutations using facility 0 at location 1.
         for i in 0..p.num_rows() {
             let (js, vs) = p.constraints().row(i);
             let owner = model.column[1][1];
+
             if p.row_bounds().lower()[i] == 0. && js.contains(&(owner as u32)) {
                 let pair = if changed < 2 { [3, 8] } else { [5, 6] };
+
                 entries.push((i, owner, -1.));
                 entries.extend(pair.map(|v| (i, model.column[1][v], 1.)));
                 changed += 1;

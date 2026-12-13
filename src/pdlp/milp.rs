@@ -417,12 +417,15 @@ pub fn solve_milp(
         result.solve_time = start.elapsed();
         return Ok(result);
     }
+
     let mut first = None;
+
     if let Some((point, complete)) = assignment::solve(problem, integer_columns, expired, || {
         first = Some(start.elapsed())
     }) {
         result.method = MilpMethod::QuadraticAssignment;
         result.first_incumbent_time = first;
+
         if complete {
             result.status = Optimal;
             result.best_bound = Some(point.objective);
@@ -433,6 +436,7 @@ pub fn solve_milp(
             result.gap = Some((point.objective - problem.offset()) / point.objective.abs().max(1.));
             result.status = TimeLimit;
         }
+
         result.incumbent = Some(point);
         result.solve_time = start.elapsed();
         return Ok(result);
