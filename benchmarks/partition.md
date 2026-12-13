@@ -58,6 +58,17 @@ uv run scripts/compare_roster.py target/release/jkopt --limit 45 --trials 1 --na
 python3 scripts/run_stress.py stress --names air04 air05 --method milp --nodes 256 --tolerance 1e-8 --seconds 20 --wall 30 --binary target/release/jkopt
 ```
 
+### Independent small-model checks
+
+Run `python3 scripts/check_partition.py target/release/jkopt` for 256
+seeded models with 157 binary variables. Each repeats and shuffles 13
+equalities ten times to exercise row reduction. An exact dynamic program
+on the original 13 rows computes the optimum. The script alternates
+minimization and maximization, checks every exported schedule and verifies
+that interrupted bounds improve or stay fixed without excluding the optimum.
+With LP budgets of 1, 9, 19 and 2,048, respectively 11, 56, 25 and 164
+additional cases closed. Every final objective matched the oracle.
+
 ## First evaluation
 
 Commit `0b65d5b` reserved `air04`, `air05` and `irp` until the first
