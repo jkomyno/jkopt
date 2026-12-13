@@ -202,6 +202,26 @@ previous files from `0d903c7` and use `--repeats 21`. The standalone command
 prints timings and errors. The recorded run also counted nonempty returns
 from `_fused_duals` and calls and sample counts in `_torch_duals`.
 
+## Higher derivatives and replay
+
+On an NVIDIA H100 80 GB, [eight CUDA checks](results/torch-higher-h100.json)
+passed with PyTorch 2.15.0+cu132. They included an eager Hessian product
+on three distinct faces, a compiled forward and first derivative with
+`aot_eager`, and five replays of a captured compact projection and its
+cost and target gradients. The [training example](../examples/sensitivity.py)
+checked a mixed derivative and reduced held-out mean squared error from
+0.05305 to 0.00000831. The measurement is a correctness run. It does
+not establish throughput or a speedup over a dense solve.
+
+On the Mac, seeds 0 through 2047 also checked compact and full projections
+and double-precision Hessian products against independent dense solves.
+Run the installed package with
+
+```sh
+mise run check-python
+PYTHONPATH=python/tests JKOPT_FUZZ_CASES=2048 .cache/pytorch/bin/python -m unittest test_higher test_fuzz
+```
+
 ## Quadratic layer
 
 The [layer benchmark](harnesses/layer.rs) times a complete forward pass

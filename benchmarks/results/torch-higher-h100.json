@@ -1,0 +1,30 @@
+{
+  "device": "NVIDIA H100 80GB HBM3",
+  "torch": "2.15.0+cu132",
+  "cuda": "13.2",
+  "tests": "test_higher_and_compiled (test_cuda.CudaTests.test_higher_and_compiled) ... ok\ntest_higher_distinct_faces (test_cuda.CudaTests.test_higher_distinct_faces) ... ok\ntest_reject_mixed_devices_and_mutation (test_cuda.CudaTests.test_reject_mixed_devices_and_mutation) ... ok\ntest_stream_and_adjoint (test_cuda.CudaTests.test_stream_and_adjoint) ... ok\ntest_tiled_projection (test_cuda.CudaTests.test_tiled_projection) ... ok\ntest_replay (test_graph.GraphTests.test_replay) ... ok\ntest_mixed_cuda (test_inequality.InequalityTests.test_mixed_cuda) ... ok\ntest_fused_cuda (test_inequality.InequalityTests.test_fused_cuda) ... ok\n\n----------------------------------------------------------------------\nRan 8 tests in 11.908s\n\nOK\n",
+  "passed": true,
+  "hashes": {
+    "jkopt/_inequality.py": "a530ce6c69ba971dded5c13c33e705ebc67f5958c7019dd562ea0f8079bd3e51",
+    "jkopt/_compiled.py": "5d605f2db0e7a3aab1e9b31ee638af4425ff23eaca3979e4a08b2904bb6fa51f",
+    "jkopt/__init__.py": "03cbf17bdb976a60cce020a5a6d955c1c4f32be3a1f916060add8781004a4ac9",
+    "jkopt/_pivot.py": "b096f3400abfa970c4224693acbe52831ed433f220851583557f4133fb0b19a3",
+    "jkopt/_cpu.py": "448341f55806e3fdd6d7f7932b54673a095ec9bdad8cea9873a7efdd09eedd7d",
+    "jkopt/layer.py": "daf326a31f19b1be61b96844619e12c3ffe56e12dc5627059725ea9ec4524036",
+    "jkopt/_device.py": "9d41898487b10be205bb06af0ecf5f54d88d690d90a0d75756a7a31c0455f9d8",
+    "test_layer.py": "c914799c00ebea51c7dd0d6ff46199358bc61644a6ddd6f9a21c3028fc6071aa",
+    "test_higher.py": "c6ab8f4af4b27262f8e5a85a5a809cb835cd4c7a0a954b8bf64b5068b6ac501c",
+    "test_compile.py": "680805217b206fd6238d10e2d24a5a7a33ae079b3152b2b9c746c19c9eb7e12a",
+    "test_inequality.py": "77887ca8f98ebf97ccac7e27bd2aaf70f7c1fc16582b5a0486bf981e18c8a7f8",
+    "test_cuda.py": "17f883d3ec0192dbb13e450d83f898d36cb821520bfd935fb2fc4d9cc2d119a9",
+    "test_graph.py": "fae911c7138e9d7c560cefec97faf0e81d37c99d563d40c86ad8588d20ad136b",
+    "test_fuzz.py": "7870b8fa9f4e76212e674192e0436f72376c708b97009db2a30ed78c5aa7ac97",
+    "sensitivity.py": "ba7ec0e68c0c8d57370b87843387a22f4d0cd7e93426f7cf4f5132bfb8cfcfef"
+  },
+  "training": {
+    "uniform_mse": 0.053047806294020894,
+    "learned_mse": 8.311914330944816e-06,
+    "feasibility": 4.440892098500626e-16
+  },
+  "seconds": 14.70734022
+}
