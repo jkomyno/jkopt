@@ -916,9 +916,40 @@ fn column_pushes_cross_a_large_fractional_face_and_obey_the_limit() {
             assert_eq!(count, n as u64);
             let r = s.solve();
             assert_eq!((r.status, r.iterations), (Status::Optimal, 0));
-            assert!(r.x.chunks_exact(2).all(|v| v == [0., 1.] || v == [1., 0.]));
+            assert!(
+                r.x.as_chunks::<2>()
+                    .0
+                    .iter()
+                    .all(|&v| v == [0., 1.] || v == [1., 0.])
+            );
         }
     }
+}
+
+#[test]
+fn noisy_blocker_does_not_reverse_a_column_push() {
+    let n = 257;
+    let mut cost = vec![0.; n];
+    cost[0] = -1.;
+    let p = Problem::minimize(
+        cost,
+        Csr::from_triplets(2, n, [(0, 0, 1e-6), (0, 1, 1.), (1, 1, 1.)]).unwrap(),
+        Bounds::new(vec![0., 0.49999896], vec![0.49999991, 1.]).unwrap(),
+        Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+    )
+    .unwrap();
+
+    let mut x = vec![0.5; n];
+    x[0] = 0.01;
+    let mut s = Solver::new(&p, settings()).unwrap();
+    s.warm_start(&x, &[0.; 2]).unwrap();
+    assert_eq!(s.crossover(settings()).unwrap(), n as u64);
+    // Row zero is already violated by 1e-7. Moving x[0] backwards
+    // by 0.1 would make row one block x[1] before x[0] reaches one.
+    assert_eq!(s.basis().unwrap().0[0], BasisStatus::Upper);
+    let r = s.solve();
+    assert_eq!(r.status, Status::Optimal);
+    assert!((r.objective + 0.95).abs() < 1e-9);
 }
 
 #[test]

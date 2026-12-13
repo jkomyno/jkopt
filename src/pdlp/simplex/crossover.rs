@@ -104,7 +104,12 @@ impl Simplex {
                     let leaving = self.basic[row];
                     let d =
                         (state.z[leaving] - state.bounds[leaving].endpoint(to)) / direction[row];
-                    (d, Some((row, to)))
+
+                    // Match primal_step's zero distance for an already
+                    // violated bound. A small pivot can amplify the noise
+                    // into a large move in the opposite direction.
+                    let delta = if d * sign < 0. { 0. } else { d };
+                    (delta, Some((row, to)))
                 }
                 _ => unreachable!("finite unit box"),
             };
