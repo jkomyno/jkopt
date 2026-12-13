@@ -18,9 +18,7 @@ from typing import NamedTuple
 
 import highspy
 import numpy as np
-from ortools.linear_solver import linear_solver_pb2
-from ortools.pdlp import solve_log_pb2, solvers_pb2
-from ortools.pdlp.python import pdlp
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -43,7 +41,7 @@ def load(case, directory):
     return solver, lp
 
 
-def measure(lp, x, y):
+def measure(lp, x, y, qx=None):
     """Rebuild primal feasibility, dual feasibility and gap in original units."""
     x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
     if x.shape != (lp.num_col_,) or y.shape != (lp.num_row_,):
@@ -66,12 +64,15 @@ def measure(lp, x, y):
     norm = np.linalg.norm
     primal = norm(violation) / (1 + norm(rhs[np.isfinite(rhs)]))
 
-    prices = np.r_[y, cost - aty]
+    curvature = 0.0 if qx is None else 0.5 * (x @ qx)
+    gradient = cost if qx is None else cost + qx
+    dual_scale = norm(cost) if qx is None else max(norm(cost), norm(qx), norm(aty))
+    prices = np.r_[y, gradient - aty]
     ends = np.where(prices > 0, lower, upper)
     finite = np.isfinite(ends)
-    dual = norm(prices[~finite]) / (1 + norm(cost))
-    objective = cost @ x + lp.offset_
-    bound = ends[finite] @ prices[finite] + lp.offset_
+    dual = norm(prices[~finite]) / (1 + dual_scale)
+    objective = cost @ x + lp.offset_ + curvature
+    bound = ends[finite] @ prices[finite] + lp.offset_ - curvature
     gap = abs(objective - bound) / (1 + abs(objective) + abs(bound))
     return primal, dual, gap, objective
 
@@ -96,6 +97,10 @@ def solve_highs(solver, options, name):
 
 
 def solve_pdlp(lp, options):
+    from ortools.linear_solver import linear_solver_pb2
+    from ortools.pdlp import solve_log_pb2, solvers_pb2
+    from ortools.pdlp.python import pdlp
+
     model = linear_solver_pb2.MPModelProto(objective_offset=lp.offset_)
     for lo, hi, cost in zip(lp.col_lower_, lp.col_upper_, lp.col_cost_, strict=True):
         model.variable.add(lower_bound=lo, upper_bound=hi, objective_coefficient=cost)

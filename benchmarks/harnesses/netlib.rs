@@ -6,7 +6,7 @@
 //! on a GPU, build with its feature and name the device:
 //! `cargo bench --bench netlib --features wgpu -- --device wgpu --precision f32`.
 
-use std::io::{BufWriter, Write};
+mod point;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -173,27 +173,6 @@ fn check_infeasible(root: &Path, options: &Options) -> Result<(), String> {
     Ok(())
 }
 
-fn export_point(
-    path: &Path,
-    model: &jkopt::MpsModel,
-    solution: &jkopt::Solution,
-    seconds: f64,
-) -> std::io::Result<()> {
-    let mut out = BufWriter::new(std::fs::File::create_new(path)?);
-    writeln!(out, "{seconds}")?;
-
-    for (names, values) in [
-        (&model.column_names, &solution.x),
-        (&model.row_names, &solution.y),
-    ] {
-        for (name, value) in names.iter().zip(values) {
-            writeln!(out, "{name}\t{value}")?;
-        }
-    }
-
-    out.flush()
-}
-
 fn main() -> Result<(), String> {
     let options = options()?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -271,7 +250,7 @@ fn main() -> Result<(), String> {
 
         if let Some(dir) = &options.points {
             let seconds = start.elapsed().as_secs_f64();
-            export_point(&dir.join(format!("{name}.tsv")), &model, &solution, seconds)
+            point::export_point(&dir.join(format!("{name}.tsv")), &model, &solution, seconds)
                 .map_err(|e| format!("{name}: {e}"))?;
         }
 

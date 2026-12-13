@@ -6,7 +6,9 @@
 //! The hybrid method spends up to one tenth of the solve limit on the direct
 //! backend, then gives the remaining solve time to a fresh PDHG session.
 
-use std::path::Path;
+mod point;
+
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use jkopt::{Precision, Problem, Settings, Solution, Solver, Status, parse_qps};
@@ -108,6 +110,7 @@ impl Method {
 }
 
 struct Options {
+    points: Option<PathBuf>,
     only: Option<String>,
     max_nnz: usize,
     parse_only: bool,
@@ -118,6 +121,7 @@ struct Options {
 
 fn options() -> Result<Options, String> {
     let mut options = Options {
+        points: None,
         only: None,
         max_nnz: 50_000,
         parse_only: false,
@@ -137,6 +141,15 @@ fn options() -> Result<Options, String> {
         let bad = |error: &dyn std::fmt::Display| format!("{arg} {value:?}: {error}");
 
         match arg.as_str() {
+            "--points" => options.points = Some(value.into()),
+            "--device" => {
+                options.settings.device = match value.as_str() {
+                    "cpu" => jkopt::Device::Cpu,
+                    "wgpu" => jkopt::Device::Wgpu,
+                    "cuda" => jkopt::Device::Cuda,
+                    _ => return Err(bad(&"expected cpu, wgpu or cuda")),
+                };
+            }
             "--only" => options.only = Some(value),
             "--max-nnz" => options.max_nnz = value.parse().map_err(|error| bad(&error))?,
             "--time-limit" => options.time_limit = value.parse().map_err(|error| bad(&error))?,
@@ -171,6 +184,11 @@ fn options() -> Result<Options, String> {
             "--method {} needs the direct feature",
             options.method.name()
         ));
+    }
+    if options.settings.device != jkopt::Device::Cpu
+        && !matches!(options.method, Method::Single(Backend::Pdhg))
+    {
+        return Err("only PDHG supports GPU execution".into());
     }
     options.settings.time_limit = Some(
         Duration::try_from_secs_f64(options.time_limit)
@@ -285,15 +303,16 @@ fn main() -> Result<(), String> {
             instance.rows, instance.cols, instance.nnz_a, instance.nnz_q,
         );
 
-        let problem = match parse_qps(&text) {
-            Ok(model) => model.problem,
+        let model = match parse_qps(&text) {
+            Ok(model) => model,
             Err(error) => {
                 println!("{prefix}\tParseError: {error}\t\t\t\t\t\t\t\t\t");
                 log_time += (options.time_limit + SHIFT).ln();
                 continue;
             }
         };
-        instance.validate_shape(&problem)?;
+        let problem = &model.problem;
+        instance.validate_shape(problem)?;
 
         parsed += 1;
 
@@ -302,7 +321,7 @@ fn main() -> Result<(), String> {
             continue;
         }
 
-        let attempt = options.method.solve(&problem, &options.settings, limit);
+        let attempt = options.method.solve(problem, &options.settings, limit);
         let setup = attempt.setup.as_secs_f64();
         let backend = attempt.backend.name();
         let solution = match attempt.solution {
@@ -315,6 +334,15 @@ fn main() -> Result<(), String> {
         };
 
         let seconds = solution.solve_time.as_secs_f64();
+        if let Some(dir) = &options.points {
+            point::export_point(
+                &dir.join(format!("{name}.tsv")),
+                &model,
+                &solution,
+                setup + seconds,
+            )
+            .map_err(|e| format!("{name}: {e}"))?;
+        }
         let objective_error =
             (solution.objective - instance.objective).abs() / instance.objective.abs().max(1.0);
 
