@@ -1,5 +1,5 @@
-//! Reliability branching. Probe objectives influence variable choice only.
-//! All pruning still goes through the ordinary node certificate checks.
+//! Reliability branching. Probe objectives guide variable choice. Only
+//! independently checked bounds and infeasibility rays restrict the tree.
 
 use super::super::{Solution, simplex::Simplex};
 use super::{
@@ -35,6 +35,19 @@ struct Probe {
     j: usize,
     value: f64,
     up: bool,
+}
+
+struct Trial {
+    iterations: u64,
+    objective: Option<f64>,
+    lower: f64,
+}
+
+pub(super) struct Decision {
+    pub column: usize,
+    pub lower: f64,
+    // Each entry retains the side opposite a verified infeasible child.
+    pub forced: Vec<(usize, bool)>,
 }
 
 pub(super) struct Brancher {
@@ -114,7 +127,7 @@ impl Brancher {
         lp: &Solution,
         ids: &[usize],
         budget: Limits<'_>,
-    ) -> Option<(usize, f64, f64, f64)> {
+    ) -> Option<Decision> {
         if self.prices.is_empty() {
             return None;
         }
@@ -143,6 +156,8 @@ impl Brancher {
             candidates.truncate(3);
         }
         candidates.sort_by(rank);
+        let mut lower = f64::NEG_INFINITY;
+        let mut forced = Vec::new();
 
         let spare = budget.nodes.saturating_sub(budget.result.nodes + 1);
         let mut probes = vec![];
@@ -176,14 +191,27 @@ impl Brancher {
             let trials: Vec<_> = probes.iter().map(probe).collect();
             self.remaining -= probes.len();
 
-            for (v, answer) in probes.into_iter().zip(trials) {
-                if let Some((steps, objective)) = answer {
-                    budget.result.nodes += 1;
-                    budget.result.iterations += steps;
+            let mut sides = [[f64::NEG_INFINITY; 2]; 3];
 
-                    if let Some(cost) = objective {
+            for (v, answer) in probes.into_iter().zip(trials) {
+                if let Some(trial) = answer {
+                    budget.result.nodes += 1;
+                    budget.result.iterations += trial.iterations;
+
+                    if let Some(cost) = trial.objective {
                         self.observe(v.j, v.value, v.up, p.sense().sign() * (cost - lp.objective));
                     }
+                    let k = candidates.iter().position(|&j| j == v.j).unwrap();
+                    sides[k][usize::from(v.up)] = trial.lower;
+                }
+            }
+            // Each split covers every integer point. Either child may
+            // contain the optimum, so only the weaker bound transfers.
+            for (&j, [down, up]) in candidates.iter().zip(sides) {
+                lower = lower.max(down.min(up));
+
+                if down == f64::INFINITY || up == f64::INFINITY {
+                    forced.push((j, down == f64::INFINITY));
                 }
             }
         }
@@ -192,7 +220,11 @@ impl Brancher {
             .into_iter()
             .max_by(|&j, &k| self.score(j, x[j]).total_cmp(&self.score(k, x[k])))?;
 
-        Some((j, x[j].floor(), x[j].ceil(), x[j]))
+        Some(Decision {
+            column: j,
+            lower,
+            forced,
+        })
     }
 }
 
@@ -202,7 +234,7 @@ fn evaluate(
     v: Probe,
     settings: &Settings,
     start: Instant,
-) -> Option<(u64, Option<f64>)> {
+) -> Option<Trial> {
     if settings.time_limit.is_some_and(|t| start.elapsed() >= t) {
         return None;
     }
@@ -228,11 +260,24 @@ fn evaluate(
     if settings.time_limit == Some(Duration::ZERO) {
         return None;
     }
-    let lp = simplex.solve(&child, &settings);
-    Some((
-        lp.iterations,
-        (lp.status == Status::Optimal).then_some(lp.objective),
-    ))
+    let mut lp = simplex.solve(&child, &settings);
+    let lower = match lp.status {
+        Status::Infeasible if lp.certificate.as_ref().is_some_and(|c| c.verify(&child)) => {
+            f64::INFINITY
+        }
+        Status::Optimal | Status::IterationLimit | Status::TimeLimit => {
+            super::prices::project(&child, &mut lp.y);
+            super::certificate::lower_bound(&child, child.var_bounds(), &lp.y)
+                .unwrap_or(f64::NEG_INFINITY)
+        }
+        _ => f64::NEG_INFINITY,
+    };
+
+    Some(Trial {
+        iterations: lp.iterations,
+        objective: (lp.status == Status::Optimal).then_some(lp.objective),
+        lower,
+    })
 }
 
 #[cfg(test)]
@@ -269,7 +314,10 @@ mod tests {
         let full = solve(1, 10000, 512);
         assert_eq!(full.status, MilpStatus::Optimal);
         assert_eq!(full.incumbent.as_ref().unwrap().objective, 8.);
-        assert!(full.nodes > 16);
+        // Three batches each fix up to three variables. No infeasible
+        // side needs a second solve, even with a tight node budget.
+        assert_eq!(full.nodes, 20);
+        assert_eq!(solve(1, 10000, 8).best_bound, Some(5.5));
 
         for threads in [1, if cfg!(feature = "threads") { 3 } else { 1 }] {
             for limit in [1, 10, 24, 150] {

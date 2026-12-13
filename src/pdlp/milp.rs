@@ -819,7 +819,7 @@ pub fn solve_milp(
 
     result.method = MilpMethod::BranchAndBound;
     result.status = 'search: loop {
-        if !dominated(bound, best) {
+        if bound != f64::INFINITY && !dominated(bound, best) {
             if result.nodes >= node_limit {
                 break NodeLimit;
             }
@@ -1075,21 +1075,47 @@ pub fn solve_milp(
                         && split.is_some_and(|(_, l, r, _)| r - l == 1.)
                         && !dominated(bound, best)
                         && let super::Backend::Simplex(simplex) = &solver.backend
-                    {
-                        brancher
-                            .choose(
-                                node,
-                                simplex,
-                                &lp,
-                                integer_columns,
-                                branching::Limits {
-                                    start,
-                                    settings: &settings,
-                                    nodes: node_limit,
-                                    result: &mut result,
-                                },
-                            )
-                            .or(split)
+                        && let Some(decision) = brancher.choose(
+                            node,
+                            simplex,
+                            &lp,
+                            integer_columns,
+                            branching::Limits {
+                                start,
+                                settings: &settings,
+                                nodes: node_limit,
+                                result: &mut result,
+                            },
+                        ) {
+                        bound = bound.max(decision.lower);
+
+                        if bound == f64::INFINITY || dominated(bound, best) {
+                            continue;
+                        }
+                        if !decision.forced.is_empty() {
+                            // These implications are local to this parent.
+                            // Undo them on backtracking, without a sibling LP.
+                            for (j, up) in decision.forced {
+                                let value = lp.x[j];
+                                path.push(Branch {
+                                    col: j,
+                                    value,
+                                    original: (lo[j], hi[j]),
+                                    sibling: None,
+                                    bound,
+                                });
+
+                                if up {
+                                    lo[j] = value.ceil();
+                                } else {
+                                    hi[j] = value.floor();
+                                }
+                            }
+                            continue;
+                        }
+
+                        let j = decision.column;
+                        Some((j, lp.x[j].floor(), lp.x[j].ceil(), lp.x[j]))
                     } else {
                         split
                     };
