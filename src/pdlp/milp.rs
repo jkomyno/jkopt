@@ -6,6 +6,7 @@ use super::{
 };
 use core::fmt;
 
+mod flow;
 mod integral;
 
 /// Why a mixed-integer solve stopped.
@@ -242,6 +243,14 @@ pub fn solve_milp(
     }
 
     let expired = || settings.time_limit.is_some_and(|t| start.elapsed() >= t);
+    if node_limit > 0
+        && settings.iteration_limit > 0
+        && let Some(flow) = flow::Flow::recognize(problem, integer_columns)
+    {
+        flow.solve(problem, integer_columns, &mut result, expired);
+        result.solve_time = start.elapsed();
+        return Ok(result);
+    }
     let original = problem;
     let scaled = equilibrate(problem);
     let problem = scaled.as_ref().unwrap_or(original);
