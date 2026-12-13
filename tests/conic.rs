@@ -275,3 +275,28 @@ fn batched_gpu_cones_with_box_rows_and_changing_costs() {
         }
     }
 }
+
+#[cfg(feature = "direct")]
+#[test]
+fn stiff_quadratic_tracks_changed_equalities() {
+    let problem = Problem::minimize(
+        vec![0.0; 2],
+        Csr::from_triplets(1, 2, [(0, 0, 1.0), (0, 1, 1.0)]).unwrap(),
+        Bounds::equal_to(vec![3.0]).unwrap(),
+        Bounds::nonnegative(2),
+    )
+    .unwrap()
+    .with_quadratic(Csr::from_triplets(2, 2, [(0, 0, 1e4), (1, 1, 2e4)]).unwrap())
+    .unwrap();
+    let mut solver = Solver::new_direct(&problem, settings(Precision::F64)).unwrap();
+
+    for total in [3.0, 6.0, 1.0] {
+        solver
+            .set_row_bounds(Bounds::equal_to(vec![total]).unwrap())
+            .unwrap();
+        let result = solver.solve();
+        assert_eq!(result.status, Status::Optimal);
+        assert!((result.x[0] - 2.0 * total / 3.0).abs() < 1e-6);
+        assert!((result.x[1] - total / 3.0).abs() < 1e-6);
+    }
+}

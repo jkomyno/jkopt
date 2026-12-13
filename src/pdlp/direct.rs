@@ -270,11 +270,22 @@ impl Direct {
         let rows = problem.num_rows();
         // Equality weights are chosen at setup. Keeping them fixed lets a
         // later bound update change the box without changing the factorization.
-        let penalties: Vec<_> = box_bounds(problem)
-            .map(|(&lo, &hi)| if lo == hi { EQUALITY_PENALTY } else { PENALTY })
-            .collect();
-
         let equilibration = Equilibration::new(problem);
+        // When curvature shrinks the primal coordinates, the corresponding
+        // equality rows need larger multipliers to restore feasibility.
+        // Cap the increase to keep the negative KKT diagonal away from zero.
+        let penalties: Vec<_> = box_bounds(problem)
+            .zip(&equilibration.rows)
+            .map(|((&lo, &hi), &scale)| {
+                if lo != hi {
+                    PENALTY
+                } else if problem.quadratic().is_some() {
+                    EQUALITY_PENALTY * scale.powi(2).clamp(1.0, EQUALITY_PENALTY)
+                } else {
+                    EQUALITY_PENALTY
+                }
+            })
+            .collect();
         let factorization = Factorization::new(problem, &equilibration, &penalties)?;
         let size = factorization.symbolic.nrows();
 
