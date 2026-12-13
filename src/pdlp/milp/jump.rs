@@ -203,12 +203,12 @@ impl Walk<'_> {
         order
     }
 
-    fn polish(&mut self, order: Vec<usize>, stop: &impl Fn() -> bool) {
+    fn polish(&mut self, order: &[usize], stop: &impl Fn() -> bool) {
         let (lo, hi) = (self.lo, self.hi);
         let cost = self.p.objective();
         self.budget = 500_000;
 
-        for j in order {
+        for &j in order {
             if self.budget == 0 || stop() {
                 break;
             }
@@ -282,20 +282,38 @@ pub(super) fn trial(
     if stop() {
         return Some(seed);
     }
-    let order = walk.improve(&stop);
+    let mut order = walk.improve(&stop);
 
     if let Some(improved) = candidate(p, walk.x.clone(), ids, 0.)
         && p.sense().sign() * (improved.objective - seed.objective) < 0.
     {
         seed = improved;
     }
-    walk.polish(order, &stop);
 
-    Some(
-        candidate(p, walk.x, ids, 0.)
-            .filter(|v| p.sense().sign() * (v.objective - seed.objective) < 0.)
-            .unwrap_or(seed),
-    )
+    // Early exchanges can consume slack that is much more valuable
+    // elsewhere. Revisit the columns in deterministic shuffled orders.
+    let mut state = 71u32;
+
+    for pass in 0..4 {
+        if stop() {
+            break;
+        }
+
+        if pass != 0 {
+            for k in (1..order.len()).rev() {
+                state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                order.swap(k, state as usize % (k + 1));
+            }
+        }
+        walk.polish(&order, &stop);
+
+        if let Some(point) = candidate(p, walk.x.clone(), ids, 0.)
+            && p.sense().sign() * (point.objective - seed.objective) < 0.
+        {
+            seed = point;
+        }
+    }
+    Some(seed)
 }
 
 #[cfg(test)]
@@ -345,6 +363,34 @@ mod tests {
         let point = trial(&p, &[0, 1, 2, 3], &[0.; 4], &[1.; 4], || false, || {}).unwrap();
         assert_eq!(point.x, [1., 0., 1., 0.]);
         assert_eq!(point.objective, 3.);
+    }
+
+    #[test]
+    fn later_exchange_can_reuse_a_shared_charge() {
+        // x alone earns 10 and costs 7+5, so its first exchange fails.
+        // Once y pays for z, adding x only needs the last switch.
+        let p = Problem::maximize(
+            vec![10., 8., -7., -5.],
+            Csr::from_triplets(
+                3,
+                4,
+                [
+                    (0, 0, 1.),
+                    (0, 2, -1.),
+                    (1, 0, 1.),
+                    (1, 3, -1.),
+                    (2, 1, 1.),
+                    (2, 2, -1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::at_most(vec![0.; 3]).unwrap(),
+            Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
+        )
+        .unwrap();
+        let point = trial(&p, &[0, 1, 2, 3], &[0.; 4], &[1.; 4], || false, || {}).unwrap();
+        assert_eq!(point.x, [1.; 4]);
+        assert_eq!(point.objective, 6.);
     }
 
     #[test]
