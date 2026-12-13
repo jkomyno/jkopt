@@ -43,3 +43,41 @@ The fetcher checks both the source digest and the final QPS digest before
 writing each converted file. The tests use HiGHS to read small conversions
 independently. A matching digest proves reproducibility only. Check the solve
 status and residuals separately.
+
+## Cold and warm LIPMWALK solves
+
+```sh
+uv run scripts/fetch_convex.py --suite mpc
+mise exec -- cargo run --locked --release --features direct --example lipmwalk
+```
+
+On an M1 Pro, the warm session took **45.30 ms** for six updates compared
+with **37.65 ms** for six fresh solves. The cold-to-warm ratio was **0.83×**.
+The first three updates needed more iterations from the previous solution.
+This outweighed the saving in setup time.
+
+| Direct CPU f64 | Cold | Warm |
+| --- | ---: | ---: |
+| Median setup per update | 65.0 µs | 0.65 µs |
+| Median total per update | 5.08 ms | 6.29 ms |
+| Six-update totals, min to max | 37.38 to 37.76 ms | 44.51 to 45.42 ms |
+| Iterations per six updates | 42,880 | 51,648 |
+| Optimal solves | 36/36 | 36/36 |
+| Under 10 ms | 30/36 | 30/36 |
+| Under 50 ms | 36/36 | 36/36 |
+| Worst relative residual or gap | 1.00e-4 | 9.94e-5 |
+
+The [trial log](results/lipmwalk-m1-pro.tsv) covers six paired repetitions.
+The example initializes the warm session on LIPMWALK0, then measures steps
+1 through 6. Cold time includes solver construction and factorization.
+Warm time includes setting the costs and row bounds. Both totals include
+the solve. File I/O, parsing and the seed solve are outside the timers.
+The example checks that the updated model equals the next input exactly.
+It alternates which mode goes first between repetitions.
+
+This local run used one CPU thread, default tolerance 1e-4 and a one-second
+limit per solve. Other builds and browser tests shared the machine.
+The worst absolute objective difference divided by one plus the absolute
+reference objective was below 5.31e-6. The references came from independent
+HiGHS 1.16.1 solves of the same QPS bytes with one thread and
+`qp_regularization_value=1e-12`. This result covers one short sequence.
