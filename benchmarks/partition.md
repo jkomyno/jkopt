@@ -9,6 +9,9 @@ model names or known solutions enter the search.
 The [airline follow-up](airline.md) revisits the two largest models,
 `air04` and `air05`, with row reductions and neighborhood search.
 
+The [assignment follow-up](milp-assignment.md) closes two more proofs
+on the ten-model set, `qap10` and `supportcase18`.
+
 ## Follow-up on the three missed proofs
 
 The initial comparison below identified three models where HiGHS proved the
