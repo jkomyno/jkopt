@@ -422,3 +422,49 @@ fn one_sided_prices_do_not_discard_a_finite_bound() {
     assert_eq!(r.incumbent.unwrap().objective, -14.);
     assert!(r.gap.unwrap() < 1e-8);
 }
+
+#[test]
+fn excluding_the_zero_cost_face_only_raises_the_integer_bound() {
+    // With z=0 both x+y=1 and x=y are required. Both values of a
+    // binary x fail, but the continuous relaxation admits (1/2,1/2,0).
+    for sign in [1., -1.] {
+        let build = if sign == 1. {
+            Problem::minimize
+        } else {
+            Problem::maximize
+        };
+        let p = build(
+            vec![0., 0., sign * 0.25],
+            Csr::from_triplets(
+                4,
+                3,
+                [
+                    (0, 0, 1.),
+                    (0, 1, 1.),
+                    (0, 2, 1.),
+                    (1, 0, -1.),
+                    (1, 1, -1.),
+                    (1, 2, 1.),
+                    (2, 0, 1.),
+                    (2, 1, -1.),
+                    (2, 2, 1.),
+                    (3, 0, -1.),
+                    (3, 1, 1.),
+                    (3, 2, 1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::at_least(vec![1., -1., 0., 0.]).unwrap(),
+            Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
+        )
+        .unwrap();
+        let limited = solve_milp(&p, &[0, 1, 2], Settings::default(), 1).unwrap();
+        assert_eq!(limited.best_bound, Some(sign * 0.25));
+        let solved = solve_milp(&p, &[0, 1, 2], Settings::default(), 100).unwrap();
+        assert_eq!(solved.status, MilpStatus::Optimal);
+        assert_eq!(solved.incumbent.unwrap().objective, sign * 0.25);
+        let mixed = solve_milp(&p, &[2, 2, 2], Settings::default(), 100).unwrap();
+        assert_eq!(mixed.status, MilpStatus::Optimal);
+        assert_eq!(mixed.incumbent.unwrap().objective, 0.);
+    }
+}

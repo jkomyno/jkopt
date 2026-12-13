@@ -375,6 +375,8 @@ pub fn solve_milp(
     };
 
     let sign = problem.sense().sign();
+    let mut bound =
+        super::face::binary_bound(original, integer_columns, expired).unwrap_or(f64::NEG_INFINITY);
     let mut solver =
         Solver::new_simplex(problem, settings.clone()).map_err(MilpError::Relaxation)?;
     solver
@@ -382,7 +384,6 @@ pub fn solve_milp(
         .expect("same number of rows");
     solver.settings.tolerance = settings.tolerance.min(1e-8);
     let mut path = Vec::<Branch>::new();
-    let mut bound = f64::NEG_INFINITY;
     let mut closed = f64::INFINITY;
     let mut best = f64::INFINITY;
     let dominated = |b: f64, cost: f64| {
