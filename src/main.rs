@@ -3,13 +3,16 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
-use jkopt::{Device, Precision, Settings, Solver, Status};
+use jkopt::{Device, MilpStatus, Precision, Settings, Solver, Status};
 
 const USAGE: &str = "\
 Usage: jkopt solve <FILE.mps|FILE.qps> [OPTIONS]
 
 Options:
-  --method <auto|pdhg|direct|simplex>  Solver method [default: pdhg]
+  --method <auto|pdhg|direct|simplex|milp>  Solver method [default: pdhg]
+  --relax                   Explicitly ignore integer restrictions
+  --node-limit <N>          MILP relaxation limit [default: 10000]
+  --solution <FILE>         Write named primal values to a new TSV file
   --device <cpu|wgpu|cuda>  Where the iteration runs [default: cpu]
   --grid <ROWSxCOLS>        Split the matrix across CPU tiles or CUDA devices
   --threads <N>             CPU threads of the iteration [default: 1]
@@ -23,7 +26,7 @@ Exit status: 0 if optimal, 1 if the solve stopped for any other reason, 2 on bad
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1)) {
-        Ok(Status::Optimal) => ExitCode::SUCCESS,
+        Ok(true) => ExitCode::SUCCESS,
         Ok(_) => ExitCode::from(1),
         Err(message) => {
             eprintln!("jkopt: {message}");
@@ -32,18 +35,21 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
+fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
     match args.next().as_deref() {
         Some("solve") => {}
         Some("--help" | "-h") | None => {
             println!("{USAGE}");
-            return Ok(Status::Optimal);
+            return Ok(true);
         }
         Some(other) => return Err(format!("unknown command {other:?}\n\n{USAGE}")),
     }
 
     let mut path = None;
-    let mut method: fn(&jkopt::Problem, Settings) -> _ = Solver::new;
+    let mut method = String::from("pdhg");
+    let mut relax = false;
+    let mut node_limit = None;
+    let mut output = None;
     let mut grid = None;
     let mut settings = Settings::default();
 
@@ -54,15 +60,10 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
         };
 
         match arg.as_str() {
-            "--method" => {
-                method = match value()?.as_str() {
-                    "pdhg" => Solver::new,
-                    "direct" => Solver::new_direct,
-                    "simplex" => Solver::new_simplex,
-                    "auto" => Solver::new_auto,
-                    other => return Err(format!("unknown method {other:?}")),
-                };
-            }
+            "--method" => method = value()?,
+            "--relax" => relax = true,
+            "--node-limit" => node_limit = Some(parse(&arg, &value()?)?),
+            "--solution" => output = Some(value()?),
             "--device" => {
                 settings.device = match value()?.as_str() {
                     "cpu" => Device::Cpu,
@@ -121,7 +122,49 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
         problem.num_vars(),
         problem.constraints().nnz()
     );
+    let write_point = |x: &[f64]| -> Result<(), String> {
+        if let Some(path) = &output {
+            save_point(path, &model.column_names, x).map_err(|e| format!("{path}: {e}"))?;
+        }
+        Ok(())
+    };
+
+    if method == "milp" {
+        if relax {
+            return Err("--relax conflicts with --method milp".into());
+        }
+        let result = jkopt::solve_milp(
+            problem,
+            &model.integer_columns,
+            settings,
+            node_limit.unwrap_or(10000),
+        )
+        .map_err(|e| e.to_string())?;
+        println!("status      {:?}", result.status);
+        println!("integers    {}", model.integer_columns.len());
+        if let Some(point) = result.incumbent {
+            println!("objective   {:.16e}", point.objective);
+            println!("violation   {:.8e}", point.violation);
+            write_point(&point.x)?;
+        }
+        if let Some(bound) = result.best_bound {
+            println!("best bound  {bound:.16e}");
+        }
+        if let Some(gap) = result.gap {
+            println!("gap         {gap:.8e}");
+        }
+        println!("nodes       {}", result.nodes);
+        println!("iterations  {}", result.iterations);
+        println!("time        {:.9} s", result.solve_time.as_secs_f64());
+        return Ok(result.status == MilpStatus::Optimal);
+    }
+    if node_limit.is_some() {
+        return Err("--node-limit requires --method milp".into());
+    }
     if !model.integer_columns.is_empty() {
+        if !relax {
+            return Err("integer columns require --method milp or --relax".into());
+        }
         println!(
             "note        {} integer columns relaxed to continuous",
             model.integer_columns.len()
@@ -129,14 +172,21 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
     }
 
     let (device, precision) = (settings.device, settings.precision);
-    let mut solver = method(problem, settings).map_err(|error| error.to_string())?;
+    let mut solver = match method.as_str() {
+        "pdhg" => Solver::new(problem, settings),
+        "direct" => Solver::new_direct(problem, settings),
+        "simplex" => Solver::new_simplex(problem, settings),
+        "auto" => Solver::new_auto(problem, settings),
+        other => return Err(format!("unknown method {other:?}")),
+    }
+    .map_err(|error| error.to_string())?;
     let solution = solver.solve();
     println!("status      {:?}", solution.status);
     if let Some(proof) = &solution.certificate {
         println!("certificate {proof:?}");
     }
 
-    println!("objective   {:.10e}", solution.objective);
+    println!("objective   {:.16e}", solution.objective);
     let dual_label = if problem.quadratic().is_some() || solution.certificate.is_some() {
         "dual estimate"
     } else {
@@ -145,16 +195,28 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<Status, String> {
 
     println!("{dual_label}  {:.10e}", solution.dual_objective);
     println!(
-        "residuals   primal {:.2e}, dual {:.2e}, gap {:.2e}",
+        "residuals   primal {:.8e}, dual {:.8e}, gap {:.8e}",
         solution.residuals.primal, solution.residuals.dual, solution.residuals.gap
     );
     println!(
         "iterations  {} ({} restarts, {precision} on {device})",
         solution.iterations, solution.restarts
     );
-    println!("time        {:.3} s", solution.solve_time.as_secs_f64());
+    println!("time        {:.9} s", solution.solve_time.as_secs_f64());
 
-    Ok(solution.status)
+    if solution.status == Status::Optimal {
+        write_point(&solution.x)?;
+    }
+    Ok(solution.status == Status::Optimal)
+}
+
+fn save_point(path: &str, names: &[String], x: &[f64]) -> std::io::Result<()> {
+    use std::io::{BufWriter, Write};
+    let mut file = BufWriter::new(std::fs::File::create_new(path)?);
+    for (name, value) in names.iter().zip(x) {
+        writeln!(file, "{name}\t{value}")?;
+    }
+    file.flush()
 }
 
 fn parse<T: std::str::FromStr>(flag: &str, text: &str) -> Result<T, String>
