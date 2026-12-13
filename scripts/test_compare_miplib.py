@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import compare_miplib
+import report_miplib
 from compare_miplib import HIGHS, audit, compare, maximizes, slack, solve, unpack
 
 # min -x with 2x <= 5 and integer x in [0, 4]. The optimum is -2.
@@ -80,6 +81,35 @@ class AuditTest(unittest.TestCase):
         self.assertEqual(slack("0.0"), 1e-8)
         self.assertAlmostEqual(slack("12.345"), 5e-4)
         self.assertAlmostEqual(slack("1.23e5"), 500)
+
+
+class ReportTest(unittest.TestCase):
+    def test_requires_one_pair_and_penalizes_missing_proofs(self):
+        manifest = [
+            {"name": "a", "development": "1", "status": "best", "objective": "3"}
+        ]
+        row = {
+            "name": "a",
+            "development": "1",
+            "reference_status": "best",
+            "reference": "3",
+            "status": "TimeLimit",
+            "accepted": "0",
+            "limit_s": "5",
+            "wall_limit_s": "6",
+            "check": "",
+            "objective": "",
+            "peak_mib": "",
+            "solve_s": "0.01",
+        }
+        pair = [dict(row, solver=s) for s in ["jkopt", HIGHS]]
+        self.assertEqual(set(report_miplib.validate(pair, manifest)), {HIGHS, "jkopt"})
+        self.assertEqual(report_miplib.summarize(pair)["shifted_s"], "5.000000")
+        with self.assertRaises(ValueError):
+            report_miplib.validate(pair + pair[:1], manifest)
+        pair[0]["accepted"] = "1"
+        with self.assertRaises(ValueError):
+            report_miplib.validate(pair, manifest)
 
 
 class RunTest(unittest.TestCase):
