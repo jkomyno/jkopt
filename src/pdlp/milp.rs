@@ -26,6 +26,7 @@ mod mir;
 mod neighborhood;
 mod packing;
 mod partition;
+mod prices;
 mod repair;
 mod roster;
 mod schedule;
@@ -826,6 +827,18 @@ pub fn solve_milp(
             }
 
             let vars = Bounds::new(lo.clone(), hi.clone()).expect("nonempty branch");
+
+            if result.nodes == 0
+                && let Some(b) = prices::trial(original, &vars, expired)
+                && b <= best
+            {
+                bound = bound.max(b);
+
+                if dominated(bound, best) {
+                    break Optimal;
+                }
+            }
+
             let (vars, certificate_box) = if implied_upper || unit_covered {
                 let upper = hi
                     .iter()
