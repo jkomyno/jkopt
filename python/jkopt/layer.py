@@ -27,12 +27,14 @@ def _check(name, tensor, ndim, dtypes):
 class _FixedProjection(nn.Module):
     """A snapshot of the dense map from concatenated costs and targets to x."""
 
-    def __init__(self, matrix):
+    def __init__(self, matrix, weights=None):
         super().__init__()
         self.register_buffer("matrix", matrix)
+        self.register_buffer("weights", weights)
 
     def forward(self, costs, targets):
-        size, n = self.matrix.shape
+        size = self.matrix.shape[0]
+        n = self.matrix.shape[1] if self.weights is None else self.weights.numel()
         _check("costs", costs, 2, (self.matrix.dtype,))
         _check("targets", targets, 2, (self.matrix.dtype,))
         if costs.device != self.matrix.device or targets.device != self.matrix.device:
@@ -40,7 +42,10 @@ class _FixedProjection(nn.Module):
         batch = costs.shape[0]
         if not batch or costs.shape[1] != n or targets.shape != (batch, size - n):
             raise ValueError("invalid fixed projection dimensions")
-        return torch.cat((costs, targets), dim=1) @ self.matrix
+        projected = torch.cat((costs, targets), dim=1) @ self.matrix
+        if self.weights is None:
+            return projected
+        return projected @ self.matrix[:n].T - costs * self.weights
 
 
 class QuadraticLayer(nn.Module):
@@ -172,10 +177,15 @@ class QuadraticLayer(nn.Module):
         return shared
 
     @torch.inference_mode(False)
-    def fixed(self) -> nn.Module:
+    def fixed(self, *, compact: bool = False) -> nn.Module:
         """Snapshot a small fixed problem for repeated costs and targets.
 
-        Checks the basis solutions once in double precision. The returned
+        For wide systems use compact=True to store an (n + m) by m
+        factor and n weights instead of an (n + m) by n matrix. Both
+        versions support CUDA Graph replay for fixed shapes. Construct
+        the snapshot before capture.
+
+        Checks the map once in double precision. The returned
         module uses ordinary PyTorch matmul precision and autograd without
         per-batch residual or finiteness checks. Rebuild after changing data.
         Raises ValueError for trainable coefficients or oversized maps.
@@ -195,9 +205,30 @@ class QuadraticLayer(nn.Module):
             raise ValueError("tolerance must be finite and positive")
         _, _, values, d, r = data
         m, n = r.numel(), d.numel()
-        if m > 512 or n * (n + m) > 2**20:
+        if m > 512 or (m if compact else n) * (n + m) > 2**20:
             raise ValueError("fixed projection exceeds the dense workspace limit")
         op = _Operator.prepare(*data).factorized()
+        if compact:
+            if op.factor is None:
+                raise RuntimeError(
+                    "compact projection requires a stable Cholesky factor"
+                )
+            # L L.T = A D^-1 A.T + R. Store the transpose of
+            # L^-1 [A D^-1, I]. The first n rows also recover x from
+            # the whitened dual, without ever constructing an n by n map.
+            identity = torch.eye(m, device=d.device, dtype=torch.float64)
+            rhs = torch.cat((op.matrix * op.weights, identity), dim=1)
+            transform = torch.linalg.solve_triangular(op.factor, rhs, upper=False)
+            matrix = transform.T.to(values.dtype).contiguous()
+            weights = op.weights.to(values.dtype)
+            residual = (op.factor @ transform - rhs).abs()
+            if not (
+                torch.isfinite(matrix).all()
+                & torch.isfinite(weights).all()
+                & (residual <= self.tolerance * (1 + rhs.abs())).all()
+            ):
+                raise RuntimeError("compact projection failed numerical verification")
+            return _FixedProjection(matrix, weights)
         # For constant A, D and R the KKT right-hand side is linear in (c,b).
         # Solve all basis vectors together. No explicit inverse is needed.
         basis = torch.eye(n + m, device=values.device, dtype=torch.float64)
