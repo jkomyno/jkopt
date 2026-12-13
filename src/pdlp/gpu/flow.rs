@@ -8,7 +8,7 @@ use super::*;
 fn paths(data: &[u32], starts: &[u32], table: &mut [u32], #[comptime] width: usize) {
     let mut previous = Shared::new_slice(width);
     let s = UNIT_POS as usize;
-    let path = CUBE_POS as usize;
+    let path = CUBE_POS;
     let infinity = 1_000_000_000u32;
     previous[s] = if s == 0 { 0u32 } else { infinity };
     sync_cube();

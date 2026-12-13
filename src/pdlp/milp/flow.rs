@@ -152,7 +152,8 @@ impl Flow {
         let mut initial = vec![INF; w];
         initial[0] = 0;
         for pair in self.starts.windows(2) {
-            for i in pair[0]..pair[1] {
+            for (idx, stage) in self.stages[pair[0]..pair[1]].iter().enumerate() {
+                let i = pair[0] + idx;
                 if expired() {
                     return None;
                 }
@@ -162,7 +163,7 @@ impl Flow {
                 } else {
                     &prefix[prefix.len() - w..]
                 };
-                let [demand, cap, fixed, unit, hold, limit] = self.stages[i].data;
+                let [demand, cap, fixed, unit, hold, limit] = stage.data;
                 let after = &mut rest[..=limit as usize];
                 for (stock, &prior) in before.iter().enumerate() {
                     if prior == INF {

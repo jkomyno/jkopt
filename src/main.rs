@@ -143,6 +143,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
         .map_err(|e| e.to_string())?;
 
         println!("status      {:?}", result.status);
+        println!("method      {:?}", result.method);
         println!("integers    {}", model.integer_columns.len());
         if let Some(point) = result.incumbent {
             println!("objective   {:.16e}", point.objective);

@@ -41,9 +41,25 @@ pub struct Incumbent {
     pub violation: f64,
 }
 
+/// Algorithm that produced the reported search state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MilpMethod {
+    /// Stopped during validation of integer domains, propagation or root cuts.
+    Presolve,
+    /// Exact bounded-state dynamic programming on disjoint flow paths.
+    FixedChargeFlow(Device),
+    /// Exact meet-in-the-middle search over weighted unused capacity.
+    BinaryPacking,
+    /// Depth-first branch and bound using a shared CPU simplex basis.
+    BranchAndBound,
+}
+
 /// Search progress, including when a limit interrupts the solve.
 #[derive(Clone, Debug)]
 pub struct MilpSolution {
+    /// Method selected for this problem.
+    pub method: MilpMethod,
     /// Reason the search ended.
     pub status: MilpStatus,
     /// Best feasible point found, if any.
@@ -250,6 +266,7 @@ pub fn solve_milp(
     }
 
     let mut result = MilpSolution {
+        method: MilpMethod::Presolve,
         status: Infeasible,
         incumbent: None,
         best_bound: None,
@@ -276,6 +293,7 @@ pub fn solve_milp(
         return Ok(result);
     }
     if let Some(flow) = flow::Flow::recognize(problem, integer_columns) {
+        result.method = MilpMethod::FixedChargeFlow(device);
         flow.solve(problem, integer_columns, &mut result, device, expired)?;
         result.solve_time = start.elapsed();
         return Ok(result);
@@ -284,6 +302,7 @@ pub fn solve_milp(
         return Err(MilpError::UnsupportedDeviceModel);
     }
     if let Some(point) = packing::solve(problem, integer_columns, expired) {
+        result.method = MilpMethod::BinaryPacking;
         result.best_bound = Some(point.objective);
         result.gap = Some(0.);
         result.incumbent = Some(point);
@@ -358,6 +377,7 @@ pub fn solve_milp(
         cost.is_finite() && cost - b <= settings.tolerance * cost.abs().max(1.0)
     };
 
+    result.method = MilpMethod::BranchAndBound;
     result.status = 'search: loop {
         if !dominated(bound, best) {
             if result.nodes >= node_limit {

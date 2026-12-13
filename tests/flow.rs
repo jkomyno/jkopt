@@ -1,5 +1,5 @@
 //! Fixed-charge flow recognition, independent solutions and device agreement.
-use jkopt::{Bounds, Csr, Device, MilpStatus, Problem, Settings, solve_milp};
+use jkopt::{Bounds, Csr, Device, MilpMethod, MilpStatus, Problem, Settings, solve_milp};
 
 // Each path has two stages, in reverse row order and with switches first.
 fn paths(count: usize, limit: f64, demand: f64) -> Problem {
@@ -52,6 +52,7 @@ fn check(device: Device, count: usize, limit: u32, demand: u32) {
         .filter(|s| demand - s <= 6)
         .map(|s| 4 + 2 * (s + 1) + s + 8 * (demand - s) + 7 * u32::from(s < demand))
         .min();
+    assert_eq!(result.method, MilpMethod::FixedChargeFlow(device));
     assert_eq!(result.nodes, 0);
     if let Some(value) = expected {
         assert_eq!(result.status, MilpStatus::Optimal);
