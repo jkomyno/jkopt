@@ -64,6 +64,9 @@ pub struct MilpSolution {
     pub status: MilpStatus,
     /// Best feasible point found, if any.
     pub incumbent: Option<Incumbent>,
+    /// Elapsed solver time to the first verified integer point. Later
+    /// improvements leave this unchanged. Absent if no point was found.
+    pub first_incumbent_time: Option<Duration>,
     /// Lower bound for minimization, upper for maximization, if finite.
     pub best_bound: Option<f64>,
     /// Absolute objective gap divided by max(1, |incumbent objective|).
@@ -326,6 +329,7 @@ pub fn solve_milp(
         method: MilpMethod::Presolve,
         status: Infeasible,
         incumbent: None,
+        first_incumbent_time: None,
         best_bound: None,
         gap: None,
         nodes: 0,
@@ -354,6 +358,7 @@ pub fn solve_milp(
     if let Some(flow) = flow::Flow::recognize(problem, integer_columns) {
         result.method = MilpMethod::FixedChargeFlow(device);
         flow.solve(problem, integer_columns, &mut result, device, expired)?;
+        result.first_incumbent_time = result.incumbent.as_ref().map(|_| start.elapsed());
         result.solve_time = start.elapsed();
         return Ok(result);
     }
@@ -363,6 +368,7 @@ pub fn solve_milp(
     }
 
     if let Some(point) = packing::solve(problem, integer_columns, expired) {
+        result.first_incumbent_time = Some(start.elapsed());
         result.method = MilpMethod::BinaryPacking;
         result.best_bound = Some(point.objective);
         result.gap = Some(0.);
@@ -573,6 +579,9 @@ pub fn solve_milp(
                         && bound - sign * point.objective
                             <= solver.settings.tolerance * point.objective.abs().max(1.0)
                     {
+                        result
+                            .first_incumbent_time
+                            .get_or_insert_with(|| start.elapsed());
                         best = sign * point.objective;
                         result.incumbent = Some(point);
                     }

@@ -145,6 +145,9 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
         println!("status      {:?}", result.status);
         println!("method      {:?}", result.method);
         println!("integers    {}", model.integer_columns.len());
+        if let Some(elapsed) = result.first_incumbent_time {
+            println!("first_incumbent_s {:.9}", elapsed.as_secs_f64());
+        }
         if let Some(point) = result.incumbent {
             println!("objective   {:.16e}", point.objective);
             println!("violation   {:.8e}", point.violation);

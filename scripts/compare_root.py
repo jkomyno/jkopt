@@ -60,6 +60,8 @@ def main():
             "primal",
             "dual",
             "gap",
+            "first_incumbent_s",
+            "violation",
             "solve_s",
             "wall_s",
             "peak_mib",

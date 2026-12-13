@@ -36,6 +36,7 @@ FIELDS = [
     "violation",
     "nodes",
     "iterations",
+    "first_incumbent_s",
     "solve_s",
     "wall_s",
     "peak_mib",
@@ -120,6 +121,7 @@ def measure(command, timeout):
                 run["bound"] = parts[2]
         elif key in (
             "objective",
+            "first_incumbent_s",
             "iterations",
             "status",
             "nodes",

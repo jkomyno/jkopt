@@ -29,11 +29,13 @@ fn limits_keep_the_parent_bound_and_only_feasible_incumbents() {
     let solve = |settings, nodes| solve_milp(&p, &[0], settings, nodes).unwrap();
     let root = solve(Settings::default(), 1);
     assert_eq!(root.status, MilpStatus::NodeLimit);
+    assert!(root.first_incumbent_time.unwrap() <= root.solve_time);
     assert_eq!(root.incumbent.unwrap().x, [2., 0.]);
     assert_eq!(root.best_bound, Some(2.25));
     assert_eq!(root.gap, Some(0.125));
     let other = solve_milp(&mixed(5.5), &[0], Settings::default(), 1).unwrap();
     assert!(other.incumbent.is_none());
+    assert_eq!(other.first_incumbent_time, None);
     assert_eq!(other.best_bound, Some(2.75));
     assert_eq!(other.gap, None);
     let time = solve(
