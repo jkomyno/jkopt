@@ -1,4 +1,4 @@
-# Milestones 5–8
+# Milestones 5–9
 
 ## Milestone 5. Portable solver sessions
 
@@ -50,3 +50,16 @@ cover eager higher derivatives, compiled first derivatives and CUDA Graph
 replay of a frozen projection. On CPU, compiled forwards
 with `backend="eager"` also support Hessian-vector products. Full solver
 graph capture and double backward under AOTAutograd remain open.
+
+## Milestone 9. Mixed-integer search and independent evaluation
+
+[Root cuts and primal heuristics](architecture.md#root-cuts-and-primal-heuristics)
+strengthen the relaxation and search for feasible points.
+[Parallel branching probes](architecture.md#parallel-probes-and-packed-relaxations)
+share the tree's time and iteration limits. The sparse batch API lets
+researchers evaluate node relaxations on Metal or other PDHG devices.
+The current tree still needs individual CPU checks for pruning.
+
+The [MIPLIB comparison](../benchmarks/milp-9.md) separates the ten
+development models from the full 240-model suite. All ten development
+proofs and a general performance lead over HiGHS remain open.

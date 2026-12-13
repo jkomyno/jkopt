@@ -5,7 +5,8 @@ live in the untracked `.cache/` directory.
 
 ## Progressive stress suite
 
-Start with [airline crew scheduling](airline.md),
+Start with [the complete MIPLIB comparison](milp-9.md),
+[airline crew scheduling](airline.md),
 [six MIPLIB set partitioning models](partition.md),
 [five MIPLIB nurse rosters](roster-proofs.md),
 [time to a proved optimum](calendar-cover.md),

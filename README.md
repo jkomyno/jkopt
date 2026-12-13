@@ -15,7 +15,7 @@ adds a CPU solver that reuses a sparse factorization for LPs and QPs.
 For LPs, the solver propagates bounds and checks numerical certificates for
 infeasibility and unboundedness. It runs on CPU, in a browser, or on one or
 more NVIDIA GPUs. See [the architecture](docs/architecture.md) and
-[milestones 5–8](docs/milestones.md) for implementation details and validation results.
+[milestones 5–9](docs/milestones.md) for implementation details and validation results.
 
 ## Table of contents
 
@@ -141,10 +141,14 @@ can also use three- and five-row cuts and branch on pairs of rows.
 In Rust, pass `&model.problem` and `&model.integer_columns` from
 `parse_mps` to `solve_milp`, followed by `Settings` and a node limit.
 `Solver` consumes the continuous problem alone. `MilpSolution.method`
-identifies the algorithm. General search uses one f64 CPU thread and
+identifies the algorithm. General search uses f64 CPU simplex. It
 requires finite integer bounds within ±2⁵³ after propagation. The CLI
 defaults to 10,000 LP nodes. `--tolerance` controls the relative gap.
-Time and pivot budgets span the search.
+Time and pivot budgets span the search. With the `threads` feature,
+`--threads 4` lets [strong branching probes](docs/architecture.md#parallel-probes-and-packed-relaxations)
+run concurrently. Rust callers can use `relaxation_batch` to test multiple
+node boxes with a continuous CPU or GPU solver. The batch returns a single
+aggregate status.
 
 jkopt also recognizes [fixed-charge production paths](benchmarks/lots.md)
 and small binary packing problems with a weighted unused-capacity
