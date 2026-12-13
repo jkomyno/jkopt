@@ -83,6 +83,7 @@ fn gcd(mut a: i64, mut b: i64) -> i64 {
 
 pub(super) struct Cuts {
     pub rows: Bounds,
+    pub objective_step: Option<i64>,
     // A short, sorted list only for columns whose interior has holes.
     domains: Vec<(usize, Vec<f64>)>,
 }
@@ -100,6 +101,21 @@ impl Cuts {
         for &j in integers {
             discrete[j] = true;
         }
+
+        let objective_step = problem
+            .objective()
+            .iter()
+            .zip(discrete.iter())
+            .try_fold(0, |d, (&c, &integer)| {
+                if c == 0. {
+                    Some(d)
+                } else if integer && c.fract() == 0. && c.abs() <= (1_u64 << 51) as f64 {
+                    Some(gcd(d, c.abs() as i64))
+                } else {
+                    None
+                }
+            })
+            .filter(|&step| step > 0);
 
         let mut lower = problem.row_bounds().lower().to_vec();
         let mut upper = problem.row_bounds().upper().to_vec();
@@ -199,6 +215,7 @@ impl Cuts {
         Some(Self {
             rows: Bounds::new(lower, upper).ok()?,
             domains,
+            objective_step,
         })
     }
 

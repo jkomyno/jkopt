@@ -17,7 +17,91 @@ pub(super) fn project(p: &Problem, prices: &mut [f64]) {
     }
 }
 
-pub(super) fn trial(p: &Problem, vars: &Bounds, stop: impl Fn() -> bool) -> Option<f64> {
+// If every priced variable is integer, c'x is a multiple of the gcd.
+// Recompute the dual minimum without the offset, rounding outwards after
+// each fused operation. A one-ulp overestimate must never cross a multiple.
+fn objective_cut(p: &Problem, vars: &Bounds, y: &[f64], step: i64) -> Option<f64> {
+    let sign = p.sense().sign();
+    let mut reduced: Vec<_> = p.objective().iter().map(|&c| [sign * c; 2]).collect();
+    let mut lower = 0.;
+
+    for (i, &price) in y.iter().enumerate() {
+        if price == 0. {
+            continue;
+        }
+        let rows = p.row_bounds();
+        let rhs = if price > 0. {
+            rows.lower()[i]
+        } else {
+            rows.upper()[i]
+        };
+        lower = price.mul_add(rhs, lower).next_down();
+        let (cols, values) = p.constraints().row(i);
+
+        for (&j, &a) in cols.iter().zip(values) {
+            let [l, h] = &mut reduced[j as usize];
+            *l = (-price).mul_add(a, *l).next_down();
+            *h = (-price).mul_add(a, *h).next_up();
+        }
+    }
+
+    for (j, [l, h]) in reduced.into_iter().enumerate() {
+        if !l.is_finite() || !h.is_finite() {
+            return None;
+        }
+        if l == 0. && h == 0. {
+            continue;
+        }
+        let at = |x: f64| {
+            let cost = if x < 0. { h } else { l };
+            if cost == 0. {
+                lower
+            } else {
+                cost.mul_add(x, lower).next_down()
+            }
+        };
+        let a = at(vars.lower()[j]);
+        let b = at(vars.upper()[j]);
+
+        if a.is_nan() || b.is_nan() {
+            return None;
+        }
+        lower = a.min(b);
+    }
+    if !lower.is_finite() || lower.abs() > (1_u64 << 51) as f64 {
+        return None;
+    }
+
+    let rhs = lower.ceil() as i64;
+    let multiple = (-(-rhs).div_euclid(step) * step) as f64;
+    let offset = sign * p.offset();
+    let cut = multiple + offset;
+
+    if offset.fract() == 0. && offset.abs() <= (1_u64 << 51) as f64 {
+        Some(cut)
+    } else {
+        Some(cut.next_down())
+    }
+}
+
+pub(super) fn bound(p: &Problem, vars: &Bounds, y: &[f64], step: Option<i64>) -> Option<f64> {
+    let b = certificate::lower_bound(p, vars, y)?;
+
+    if let Some(step) = step
+        && (b - p.sense().sign() * p.offset()) % step as f64 != 0.
+        && let Some(cut) = objective_cut(p, vars, y, step)
+    {
+        return Some(b.max(cut));
+    }
+    Some(b)
+}
+
+pub(super) fn trial(
+    p: &Problem,
+    vars: &Bounds,
+    step: Option<i64>,
+    stop: impl Fn() -> bool,
+) -> Option<f64> {
     let a = p.constraints();
 
     if p.num_vars() < 128
@@ -29,7 +113,7 @@ pub(super) fn trial(p: &Problem, vars: &Bounds, stop: impl Fn() -> bool) -> Opti
         return None;
     }
     let mut prices = vec![0.; p.num_rows()];
-    let bound = certificate::lower_bound(p, vars, &prices);
+    let initial = certificate::lower_bound(p, vars, &prices);
     let mut reduced: Vec<_> = p.objective().iter().map(|c| p.sense().sign() * c).collect();
     let mut breaks = Vec::new();
     let rows = p.row_bounds();
@@ -94,14 +178,14 @@ pub(super) fn trial(p: &Problem, vars: &Bounds, stop: impl Fn() -> bool) -> Opti
     }
 
     if !changed || stop() {
-        return bound;
+        return initial;
     }
 
-    let improved = certificate::lower_bound(p, vars, &prices);
+    let improved = bound(p, vars, &prices, step);
 
-    match (bound, improved) {
+    match (initial, improved) {
         (Some(b), Some(c)) => Some(b.max(c)),
-        _ => bound.or(improved),
+        _ => initial.or(improved),
     }
 }
 
@@ -144,7 +228,9 @@ mod tests {
             .with_offset(-2.)
             .unwrap();
             let vars = p.var_bounds();
-            let lower = trial(&p, vars, || false).unwrap();
+            let lower = trial(&p, vars, None, || false).unwrap();
+            let rounded = trial(&p, vars, Some(1), || false).unwrap();
+            assert!(rounded >= lower);
             let cheap = certificate::lower_bound(&p, vars, &[0.; 5]).unwrap();
             assert!(lower >= cheap);
             raised += usize::from(lower > cheap + 1e-8);
@@ -157,7 +243,7 @@ mod tests {
                 }
 
                 if (0..5).all(|i| (-4. ..=5.).contains(&p.constraints().row_dot(i, &x))) {
-                    assert!(lower <= p.sense().sign() * p.objective_value(&x) + 1e-9);
+                    assert!(rounded <= p.sense().sign() * p.objective_value(&x) + 1e-9);
                 }
             }
         }

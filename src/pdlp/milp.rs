@@ -835,7 +835,7 @@ pub fn solve_milp(
             let vars = Bounds::new(lo.clone(), hi.clone()).expect("nonempty branch");
 
             if result.nodes == 0
-                && let Some(b) = prices::trial(original, &vars, expired)
+                && let Some(b) = prices::trial(original, &vars, cuts.objective_step, expired)
                 && b <= best
             {
                 bound = bound.max(b);
@@ -898,6 +898,11 @@ pub fn solve_milp(
             retried = false;
             let node = solver.problem();
 
+            let step = if result.nodes == 1 {
+                cuts.objective_step
+            } else {
+                None
+            };
             let domain = certificate_box.as_ref().unwrap_or(node.var_bounds());
 
             if matches!(
@@ -911,7 +916,7 @@ pub fn solve_milp(
                 Status::TimeLimit | Status::IterationLimit => {
                     // An unfinished simplex iterate can still certify a dual
                     // bound. Its primal point need not satisfy the rows.
-                    if let Some(b) = certificate::lower_bound(node, domain, &lp.y) {
+                    if let Some(b) = prices::bound(node, domain, &lp.y, step) {
                         bound = bound.max(b);
                     }
                     break if lp.status == Status::TimeLimit {
@@ -925,7 +930,7 @@ pub fn solve_milp(
                     bound = f64::INFINITY;
                 }
                 Status::Optimal => {
-                    if let Some(b) = certificate::lower_bound(node, domain, &lp.y)
+                    if let Some(b) = prices::bound(node, domain, &lp.y, step)
                         .or_else(|| certificate::repair_prices(node, domain, &lp.y))
                         .or_else(|| {
                             // A tiny reduced cost can price an infinite endpoint.

@@ -18,7 +18,7 @@ fn limits_keep_the_parent_bound_and_only_feasible_incumbents() {
     // A continuous slack keeps the LP fractional after integer row cuts.
     let mixed = |cap| {
         Problem::maximize(
-            vec![1., 0.],
+            vec![1., -0.125],
             Csr::from_triplets(1, 2, [(0, 0, 2.), (0, 1, 1.)]).unwrap(),
             Bounds::at_most(vec![cap]).unwrap(),
             Bounds::new(vec![0., 0.], vec![4., 1.]).unwrap(),
@@ -1288,4 +1288,23 @@ fn interrupted_root_certifies_only_the_rows_already_priced() {
         assert_eq!(stopped.status, MilpStatus::IterationLimit);
         assert_eq!(stopped.best_bound, Some(sign * 0.5));
     }
+}
+
+#[test]
+fn objective_cut_uses_cost_gcd_and_excludes_the_offset() {
+    // A continuous slack prevents row rounding. The LP maximizes at
+    // x=2.25, but the objective before the offset must be a multiple of 6.
+    let p = Problem::maximize(
+        vec![6., 0.],
+        Csr::from_triplets(1, 2, [(0, 0, 2.), (0, 1, 1.)]).unwrap(),
+        Bounds::at_most(vec![4.5]).unwrap(),
+        Bounds::new(vec![0., 0.], vec![4., 1.]).unwrap(),
+    )
+    .unwrap()
+    .with_offset(-17.)
+    .unwrap();
+    let result = solve_milp(&p, &[0], Settings::default(), 1).unwrap();
+    assert_eq!(result.status, MilpStatus::Optimal);
+    assert_eq!(result.best_bound, Some(-5.));
+    assert_eq!(result.incumbent.unwrap().objective, -5.);
 }
