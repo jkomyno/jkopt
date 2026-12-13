@@ -9,6 +9,55 @@ model names or known solutions enter the search.
 The [airline follow-up](airline.md) revisits the two largest models,
 `air04` and `air05`, with row reductions and neighborhood search.
 
+## Pair branching and five-row cuts
+
+On an Apple M1 Pro, jkopt at `a41c74d` proved all six optima within
+45 seconds per model. HiGHS 1.16.1 proved five. Both solvers used one
+CPU thread, a relative gap tolerance of 1e-8 and the same input order
+within each MPS. The [matched run](results/partition-pairs-highs-m1-pro.tsv)
+alternated which solver went first. Each time below is a single solve,
+excluding input parsing. All six models influenced development.
+
+| Model | jkopt | HiGHS | Verified jkopt cost |
+|---|---:|---:|---:|
+| air03 | 0.048 s | 2.141 s | 340,160 |
+| air04 | 26.151 s | 21.721 s | 56,137 |
+| air05 | 21.550 s | 19.876 s | 26,374 |
+| nw04 | 0.247 s | 21.566 s | 16,862 |
+| eil33-2 | 0.047 s | Timeout | 934.007916 |
+| irp | 0.087 s | 13.474 s | 12159.492836 |
+
+The shifted geometric mean was 2.114 s for jkopt and 15.788 s for
+HiGHS, a 7.47× ratio with a one-second shift and timeouts charged
+45 seconds. HiGHS was faster on both large airline models. A shorter
+deadline can change the ranking. A separate MPS reader checked all six
+jkopt schedules against their original rows, bounds, integrality and
+objective. The maximum violation was zero. Optimality relies on
+numerical solver bounds, with objectives also checked against MIPLIB.
+
+The [earlier build](airline.md#reoptimization-and-root-cuts) used
+three-row cuts and split individual columns. The new search adds
+[five-row inequalities and branches on pairs of rows](../docs/architecture.md#larger-partitions).
+A separate [256-LP comparison](results/partition-pairs-progress-m1-pro.tsv)
+holds the solve count fixed, including cut rounds. Both builds reached
+that limit with open proofs. The gap on `air04` fell from 0.482% to
+0.215% and on `air05` from 0.755% to 0.524%. The second model took
+3.43 s versus 3.24 s previously. Peak RSS at this limit stayed below
+40 MiB on both. This memory measurement covers only the first 256 LPs.
+
+### Reproduce the pair comparison
+
+Build both revisions with the same release flags. Use the current
+revision's binary for the HiGHS run and each binary in turn for the
+fixed LP budget.
+
+```sh
+python3 scripts/fetch_stress.py --names air03 air04 air05 nw04 eil33-2 irp
+mise exec -- cargo build --release --locked --features direct,wgpu --bin jkopt
+uv run scripts/compare_roster.py target/release/jkopt --limit 45 --trials 1 --names air03 air04 air05 nw04 irp eil33-2
+python3 scripts/run_stress.py stress --names air04 air05 --method milp --nodes 256 --tolerance 1e-8 --seconds 20 --wall 30 --binary target/release/jkopt
+```
+
 ## First evaluation
 
 Commit `0b65d5b` reserved `air04`, `air05` and `irp` until the first
