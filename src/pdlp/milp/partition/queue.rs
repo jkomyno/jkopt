@@ -20,7 +20,7 @@ impl Queue {
     // Once the queue is full, finish a subtree by depth-first search
     // before switching again. Only unfixed binary columns can branch.
     pub(in crate::pdlp::milp) fn split(&mut self, j: usize, bound: f64, simplex: &Simplex) -> bool {
-        if self.open.len() >= 63 || self.current.len() >= 32 {
+        if self.open.len() >= 255 || self.current.len() >= 32 {
             return false;
         }
         let parent = Rc::new(simplex.partition_basis());

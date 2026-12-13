@@ -1069,16 +1069,17 @@ fn large_partition_drops_redundant_rows_and_retains_branch_bounds() {
 // equalities to exercise compression. The tiny objective offset keeps
 // the fixed-point pricing shortcut from closing the model.
 fn partition_cycles(size: usize) -> Problem {
-    let groups = 7;
-    let m = groups * size * 7;
+    let groups = 9;
+    let repeats = 5;
+    let m = groups * size * repeats;
     let n = m + groups * size;
     let mut entries = Vec::new();
 
     let mut costs = vec![5.; n];
 
     for i in 0..m {
-        let group = i / (7 * size);
-        let k = (i / 7) % size;
+        let group = i / (repeats * size);
+        let k = (i / repeats) % size;
         let base = group * 2 * size;
         costs[base..base + size].fill(0.);
         costs[base + size..base + 2 * size].fill(1.);
@@ -1088,8 +1089,8 @@ fn partition_cycles(size: usize) -> Problem {
             (i, base + k + size, 1.),
         ]);
 
-        if i % 7 != 0 {
-            entries.push((i, groups * 2 * size + i - 1 - i / 7, 1.));
+        if i % repeats != 0 {
+            entries.push((i, groups * 2 * size + i - 1 - i / repeats, 1.));
         }
     }
 
@@ -1105,18 +1106,32 @@ fn partition_cycles(size: usize) -> Problem {
 }
 
 #[test]
-fn partition_cuts_close_seven_triangles_in_one_reoptimization() {
+fn partition_cuts_close_nine_triangles_in_one_reoptimization() {
     let p = partition_cycles(3);
     let integers = (0..p.num_vars()).collect::<Vec<_>>();
     let solve = |budget| solve_milp(&p, &integers, Settings::default(), budget).unwrap();
     let root = solve(1);
     assert_eq!(root.status, MilpStatus::NodeLimit);
     assert!(root.best_bound.unwrap() < 1.);
+    let interrupted = solve_milp(
+        &p,
+        &integers,
+        Settings {
+            iteration_limit: root.iterations + 1,
+            ..Settings::default()
+        },
+        2,
+    )
+    .unwrap();
+    assert_eq!(interrupted.status, MilpStatus::IterationLimit);
+    assert_eq!(interrupted.iterations, root.iterations + 1);
+    assert_eq!(interrupted.best_bound, root.best_bound);
+
     let result = solve(2);
     assert_eq!(result.nodes, 2);
     assert_eq!(result.status, MilpStatus::Optimal);
-    assert_eq!(result.incumbent.unwrap().objective, 7.);
-    assert_eq!(result.best_bound, Some(7.));
+    assert_eq!(result.incumbent.unwrap().objective, 9.);
+    assert_eq!(result.best_bound, Some(9.));
 }
 
 #[test]
@@ -1127,22 +1142,22 @@ fn partition_queue_keeps_all_sibling_bounds_through_the_depth_first_fallback() {
     let integers = (0..n).collect::<Vec<_>>();
     let mut previous = 0.;
 
-    for budget in [1, 3, 31, 66, 128, 10000] {
+    for budget in [1, 3, 31, 258, 10000] {
         let result = solve_milp(&p, &integers, Settings::default(), budget).unwrap();
         let bound = result.best_bound.unwrap();
         assert!(
-            bound >= previous && bound <= 7.,
+            bound >= previous && bound <= 9.,
             "{budget} nodes, {previous} to {bound}"
         );
         previous = bound;
-        assert_eq!(result.incumbent.unwrap().objective, 7.);
+        assert_eq!(result.incumbent.unwrap().objective, 9.);
 
         if budget < 10000 {
             assert_eq!(result.status, MilpStatus::NodeLimit);
             assert_eq!(result.nodes, budget);
         } else {
             assert_eq!(result.status, MilpStatus::Optimal);
-            assert_eq!(bound, 7.);
+            assert_eq!(bound, 9.);
         }
     }
 }
