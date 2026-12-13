@@ -6,6 +6,9 @@ models informed development. The new code recognizes structure in the
 constraints, variable domains and costs. It uses neither model names nor
 reference values.
 
+The [binary cover follow-up](milp-conflict.md) revisits the remaining
+gap on `neos-820879`.
+
 ## Time to proof against HiGHS
 
 The [ten-model run](results/milp-assignment-highs-m1-pro.tsv) and
