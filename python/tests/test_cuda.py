@@ -94,3 +94,22 @@ class CudaTests(unittest.TestCase):
                 torch.autograd.grad(x.sum(), inputs),
                 torch.autograd.grad(ref.sum(), inputs),
             )
+
+    def test_higher_distinct_faces(self):
+        from test_higher import hvp
+
+        c = torch.tensor([[-2.0], [0.1], [3.0]], device="cuda", dtype=torch.double)
+        inputs = c, c.new_ones(3, 2), c.new_tensor([1.0, -1.0]), c.new_ones(1)
+        c, b, a, d = (t.requires_grad_() for t in inputs)
+        model = QuadraticLayer(
+            torch.arange(3, device="cuda"),
+            torch.tensor([0, 0], device="cuda"),
+            a,
+            d,
+            c.new_zeros(2),
+            inequalities=torch.ones(2, dtype=torch.bool, device="cuda"),
+        )
+        x = model(c, b)
+        ref = torch.stack((b[0, 0] / a[0], -c[1, 0] / d[0], b[2, 1] / a[1]))
+        assert_close(x[:, 0], ref)
+        assert_close(hvp(x.sin().sum(), inputs), hvp(ref.sin().sum(), inputs))
