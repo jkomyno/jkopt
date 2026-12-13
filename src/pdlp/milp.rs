@@ -478,7 +478,11 @@ pub fn solve_milp(
 
     if !expired()
         && let Some((point, lower)) = activation::trial(problem, integer_columns, expired)
-            .or_else(|| network::trial(problem, integer_columns, expired))
+            .or_else(|| {
+                network::trial(problem, integer_columns, expired, || {
+                    first = Some(start.elapsed())
+                })
+            })
             .or_else(|| {
                 schedule::trial(problem, integer_columns, expired, || {
                     first = Some(start.elapsed())

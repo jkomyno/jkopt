@@ -290,6 +290,7 @@ impl Network {
         let mut pred = vec![None; b.len()];
         let mut heap = BinaryHeap::new();
         let mut work = 3_000_000usize;
+        let multiple = b.iter().filter(|&&v| v < 0).count() > 1;
         while b.iter().any(|&v| v > 0) {
             if stop() {
                 return None;
@@ -311,6 +312,19 @@ impl Network {
                 if b[v] > 0 {
                     break v;
                 }
+                // An earlier choice of source may block another sink.
+                // Allow cancellation up to the flow already on each arc.
+                if multiple {
+                    work = work.checked_sub(self.incoming[v].len())?;
+                    for &k in &self.incoming[v] {
+                        let a = &self.arcs[k];
+                        if x[a.flow] > 0. && cost < dist[a.from] {
+                            dist[a.from] = cost;
+                            pred[a.from] = Some(k);
+                            heap.push(Reverse((cost, a.from)));
+                        }
+                    }
+                }
                 work = work.checked_sub(1 + self.outgoing[v].len())?;
                 for &k in &self.outgoing[v] {
                     let a = &self.arcs[k];
@@ -323,18 +337,30 @@ impl Network {
                 }
             };
             let mut source = sink;
+            let mut amount = b[sink];
             while let Some(k) = pred[source] {
-                source = self.arcs[k].from;
+                let a = &self.arcs[k];
+                if source == a.from {
+                    amount = amount.min(x[a.flow] as i64);
+                    source = a.to;
+                } else {
+                    source = a.from;
+                }
             }
-            let amount = b[sink].min(-b[source]);
+            amount = amount.min(-b[source]);
             b[sink] -= amount;
             b[source] += amount;
             let mut v = sink;
             while let Some(k) = pred[v] {
                 let a = &self.arcs[k];
-                x[a.flow] += amount as f64;
-                x[a.switch] = 1.;
-                v = a.from;
+                if v == a.from {
+                    x[a.flow] -= amount as f64;
+                    v = a.to;
+                } else {
+                    x[a.flow] += amount as f64;
+                    v = a.from;
+                }
+                x[a.switch] = f64::from(x[a.flow] > 0.);
             }
         }
         Some(x)
@@ -345,6 +371,7 @@ pub(super) fn trial(
     p: &Problem,
     ids: &[usize],
     stop: impl Fn() -> bool,
+    found: impl FnOnce(),
 ) -> Option<(Incumbent, Option<f64>)> {
     let graph = Network::read(p, ids)?;
     if let Some((x, lower)) = graph.tree(&stop)
@@ -356,6 +383,9 @@ pub(super) fn trial(
     let mut best = graph
         .route(&prices, &stop)
         .and_then(|x| candidate(p, x, ids, 0.));
+    if best.is_some() {
+        found();
+    }
     let bound = p.offset() + graph.pack(&mut prices, &stop) as f64;
     for (v, a) in prices.iter_mut().zip(&graph.arcs) {
         *v = *v * 4 + a.cost;
@@ -450,7 +480,7 @@ mod tests {
                 );
             }
 
-            let (point, bound) = trial(&p, &ids, || false).unwrap();
+            let (point, bound) = trial(&p, &ids, || false, || {}).unwrap();
             assert!(point.objective >= optimum as f64 - 7.);
             assert!(bound.unwrap() <= optimum as f64 - 7.);
             assert_eq!(point.violation, 0.);
@@ -458,10 +488,17 @@ mod tests {
     }
 
     #[test]
+    fn reroute_when_only_one_source_can_reach_the_last_sink() {
+        let (p, ids) = instance(&[(0, 2, 1), (1, 2, 2), (0, 3, 3)], &[-1, -1, 1, 1], 1.);
+        let (point, _) = trial(&p, &ids, || false, || {}).unwrap();
+        assert_eq!(point.x, [0., 1., 1., 0., 1., 1.]);
+    }
+
+    #[test]
     fn interrupted_or_over_capacity_routes_cannot_claim_optimality() {
         let (p, ids) = instance(&[(0, 1, 1), (1, 2, 1)], &[-2, 1, 1], 1.);
-        assert!(trial(&p, &ids, || false).is_none());
-        assert!(trial(&p, &ids, || true).is_none());
+        assert!(trial(&p, &ids, || false, || {}).is_none());
+        assert!(trial(&p, &ids, || true, || {}).is_none());
         assert!(Network::read(&p, &[2, 2]).is_none());
     }
 }
