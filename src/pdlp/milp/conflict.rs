@@ -171,6 +171,7 @@ impl Conflicts {
             }
         }
 
+        packing_conflicts(p, &mut rows);
         let mut dead = vec![0u64; words];
 
         for (j, &u) in hi.iter().enumerate() {
@@ -181,6 +182,7 @@ impl Conflicts {
 
         let mut bad = vec![0; words];
 
+        let mut one = vec![0; words];
         let mut missing = vec![vec![0; words]; 12];
 
         for _ in 0..5 {
@@ -202,18 +204,20 @@ impl Conflicts {
                     unavailable(&full, &rows, &g.inside, &dead, s);
                 }
                 for (k, g) in groups.iter().enumerate() {
-                    for w in 0..words {
-                        let mut none = full[w];
-                        let mut one = 0;
-
-                        for (i, m) in missing[..groups.len()].iter().enumerate() {
-                            if i != k {
-                                one = (one & m[w]) | none;
-                                none &= m[w];
-                            }
+                    // Consecutive independent words let LLVM vectorize
+                    // the zero/one-available recurrences on SIMD targets.
+                    bad.copy_from_slice(&full);
+                    one.fill(0);
+                    for (i, m) in missing[..groups.len()].iter().enumerate() {
+                        if i != k {
+                            intersect(&mut bad, &mut one, m);
                         }
-                        bad[w] = if *need == 1 { none } else { one };
-                        dead[w] |= bad[w] & missing[k][w];
+                    }
+                    if *need == 2 {
+                        bad.copy_from_slice(&one);
+                    }
+                    for ((d, &forced), &absent) in dead.iter_mut().zip(&bad).zip(&missing[k]) {
+                        *d |= forced & absent;
                     }
                     exclude(&mut rows, &g.outside, &bad);
                 }
@@ -337,6 +341,37 @@ impl Conflicts {
     }
 }
 
+// A nonnegative packing row forbids any pair that exceeds its capacity.
+// The two small integer terms sum exactly, even on a fractional RHS.
+fn packing_conflicts(p: &Problem, rows: &mut [Vec<u64>]) {
+    for (i, &cap) in p.row_bounds().upper().iter().enumerate() {
+        let (js, a) = p.constraints().row(i);
+        if !cap.is_finite()
+            || js.len() > 128
+            || a.iter()
+                .any(|&v| !(0.0..=1e9).contains(&v) || v.fract() != 0.)
+        {
+            continue;
+        }
+        for (k, &j) in js.iter().enumerate() {
+            for (l, &other) in js[..k].iter().enumerate() {
+                if a[k] + a[l] > cap {
+                    let (u, v) = (j as usize, other as usize);
+                    rows[u][v / 64] |= 1 << (v % 64);
+                    rows[v][u / 64] |= 1 << (u % 64);
+                }
+            }
+        }
+    }
+}
+
+fn intersect(none: &mut [u64], one: &mut [u64], missing: &[u64]) {
+    for ((n, o), &m) in none.iter_mut().zip(one).zip(missing) {
+        *o = (*o & m) | *n;
+        *n &= m;
+    }
+}
+
 fn unavailable(full: &[u64], rows: &[Vec<u64>], cols: &[usize], dead: &[u64], bad: &mut [u64]) {
     bad.copy_from_slice(full);
 
@@ -372,6 +407,32 @@ pub(super) fn pivot(x: &[f64], lo: &[f64], hi: &[f64]) -> Option<(usize, f64, f6
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    #[test]
+    fn weighted_pair_conflicts_require_nonnegative_other_terms() {
+        let p = Problem::minimize(
+            vec![0.; 4],
+            Csr::from_triplets(
+                2,
+                4,
+                [
+                    (0, 0, 4.),
+                    (0, 1, 5.),
+                    (0, 2, 3.),
+                    (1, 0, 9.),
+                    (1, 2, 9.),
+                    (1, 3, -10.),
+                ],
+            )
+            .unwrap(),
+            Bounds::at_most(vec![8., 10.]).unwrap(),
+            Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
+        )
+        .unwrap();
+        let mut rows = vec![vec![0]; 4];
+        packing_conflicts(&p, &mut rows);
+        assert_eq!(rows, [[2], [1], [0], [0]]);
+    }
 
     #[test]
     fn probing_preserves_feasible_choices_and_conflicts_across_word_boundaries() {
