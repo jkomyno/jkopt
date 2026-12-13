@@ -84,6 +84,13 @@ impl Scaling {
         (scaling, scaled)
     }
 
+    /// Rebuilds the scaled operator only if an f64 correction is needed.
+    pub(super) fn constraints(&self, matrix: &Csr<f64>) -> Csr<f64> {
+        let mut scaled = matrix.clone();
+        scaled.scale(&self.row, &self.col);
+        scaled
+    }
+
     /// Scales the minimization Hessian so its gradient uses the same units as `c'`.
     pub(crate) fn quadratic(&self, matrix: &Csr<f64>, sign: f64) -> Csr<f64> {
         let mut scaled = matrix.clone();

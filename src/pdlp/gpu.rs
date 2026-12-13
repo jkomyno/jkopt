@@ -15,6 +15,7 @@
 //!   working precision, not in `f64`, because most GPUs have none. The
 //!   controller only uses them to decide restarts.
 
+mod cones;
 #[cfg(feature = "cuda")]
 mod multi;
 #[cfg(not(target_family = "wasm"))]
@@ -151,8 +152,13 @@ fn dual_proximal<F: Float>(
     inv_sigma: F,
     #[comptime] summed: bool,
 ) -> F {
-    let center = rows[row * 3 + 2];
     let activity = row_product::<F>(a_ptr, a_idx, a_val, reflected, row, summed);
+    box_proximal::<F>(rows, y, row, activity, sigma, inv_sigma)
+}
+
+#[cube]
+fn box_proximal<F: Float>(rows: &[F], y: F, row: usize, activity: F, sigma: F, inv_sigma: F) -> F {
+    let center = rows[row * 3 + 2];
     let target = activity - (center + y) * inv_sigma;
     let projected = clamp(target, rows[row * 3], rows[row * 3 + 1]);
     let mut proximal = y - sigma * (activity - projected);
@@ -647,6 +653,7 @@ pub(crate) struct GpuEngine<T> {
     transpose: DeviceCsr<T>,
     /// Scaled symmetric Hessian and the scratch objective with curvature.
     quadratic: Option<(DeviceCsr<T>, Buffer<T>)>,
+    cones: Option<cones::Cones<T>>,
     /// Objective, lower bound and upper bound of each variable, interleaved.
     col_data: Buffer<T>,
     /// Lower bound, upper bound and dual center of each row, interleaved.
@@ -679,6 +686,7 @@ impl<T: GpuReal> GpuEngine<T> {
         let matrix: Csr<T> = scaled_matrix.cast();
         Self {
             quadratic: None,
+            cones: None,
             transpose: DeviceCsr::upload(&client, &matrix.transpose()),
             matrix: DeviceCsr::upload(&client, &matrix),
             col_data: Buffer::zeros(&client, 3 * cols),
@@ -793,7 +801,22 @@ impl<T: GpuReal> GpuEngine<T> {
         let client = &self.client;
         let (count, dim) = grid(client, self.rows);
 
-        if record {
+        if let Some(cones) = &self.cones {
+            cones.dual(self, activity, steps);
+
+            if !record {
+                cones::update::launch::<T>(
+                    client,
+                    count,
+                    dim,
+                    self.candidate_y.arg(),
+                    self.y.arg(),
+                    weight,
+                    self.quadratic.is_some(),
+                );
+                return;
+            }
+        } else if record {
             dual_candidate::launch::<T>(
                 client,
                 count.clone(),
@@ -808,24 +831,6 @@ impl<T: GpuReal> GpuEngine<T> {
                 T::from_f64(steps.dual),
                 T::from_f64(1.0 / steps.dual),
                 activity.summed,
-            );
-            // The segment products are overwritten here, after the kernel
-            // above has been queued to read them.
-            let moved = self.matrix.times(client, &self.delta_x);
-            dual_finish::launch::<T>(
-                client,
-                count,
-                dim,
-                moved.ptr.arg(),
-                moved.idx.arg(),
-                moved.val.arg(),
-                moved.vector.arg(),
-                self.candidate_y.arg(),
-                self.y.arg(),
-                self.row_movement.arg(),
-                weight,
-                self.quadratic.is_some(),
-                moved.summed,
             );
         } else {
             dual_step::launch::<T>(
@@ -844,7 +849,26 @@ impl<T: GpuReal> GpuEngine<T> {
                 self.quadratic.is_some(),
                 activity.summed,
             );
+            return;
         }
+        // The segment products are overwritten here, after the kernel
+        // above has been queued to read them.
+        let moved = self.matrix.times(client, &self.delta_x);
+        dual_finish::launch::<T>(
+            client,
+            count,
+            dim,
+            moved.ptr.arg(),
+            moved.idx.arg(),
+            moved.val.arg(),
+            moved.vector.arg(),
+            self.candidate_y.arg(),
+            self.y.arg(),
+            self.row_movement.arg(),
+            weight,
+            self.quadratic.is_some(),
+            moved.summed,
+        );
     }
 
     fn reduce_movement(&self) {
@@ -896,10 +920,12 @@ impl<T: GpuReal> GpuEngine<T> {
             }
             Ok(())
         };
+
         let mut primal = [0.0];
         let mut dual = [0.0; 2];
         // Empty matrices have a one-element placeholder for each empty buffer.
         let dual_len = if self.rows == 0 { 0 } else { 2 };
+
         copy(&mut primal)?;
         copy(&mut dual[..dual_len])?;
         copy(&mut self.host_candidate.0)?;
@@ -928,6 +954,10 @@ impl<T: GpuReal> Engine for GpuEngine<T> {
         };
 
         let client = &self.client;
+
+        if let Some(cones) = &mut self.cones {
+            cones.recenter(client, problem.cone_shift);
+        }
         self.col_data = Buffer::upload(
             client,
             &interleave(problem.objective, problem.var_lower, problem.var_upper),
@@ -949,6 +979,7 @@ impl<T: GpuReal> Engine for GpuEngine<T> {
         for k in 1..=iterations {
             self.step(steps, k == iterations);
         }
+
         Box::pin(async move { Ok(self.read_movement(false).await?[1]) })
     }
 
@@ -1033,6 +1064,7 @@ async fn client(device: Device) -> Result<Client, SettingsError> {
 pub(crate) async fn engine(
     scaled_matrix: &Csr<f64>,
     quadratic: Option<&Csr<f64>>,
+    cones: &[crate::SecondOrderCone],
     device: Device,
     precision: Precision,
 ) -> Result<Box<dyn Engine>, SettingsError> {
@@ -1042,10 +1074,12 @@ pub(crate) async fn engine(
         client: Client,
         scaled_matrix: &Csr<f64>,
         quadratic: Option<&Csr<f64>>,
+        cones: &[crate::SecondOrderCone],
         device: Device,
     ) -> Result<Box<dyn Engine>, SettingsError> {
         if client.properties().supports_type(T::cube_type()) {
             let mut engine = GpuEngine::<T>::new(client, scaled_matrix);
+            engine.cones = cones::Cones::new(&engine.client, engine.rows, cones);
             engine.quadratic = quadratic.map(|q| {
                 (
                     DeviceCsr::upload(&engine.client, &q.cast()),
@@ -1062,8 +1096,8 @@ pub(crate) async fn engine(
     }
 
     match precision {
-        Precision::F32 => checked::<f32>(client, scaled_matrix, quadratic, device),
-        Precision::F64 => checked::<f64>(client, scaled_matrix, quadratic, device),
+        Precision::F32 => checked::<f32>(client, scaled_matrix, quadratic, cones, device),
+        Precision::F64 => checked::<f64>(client, scaled_matrix, quadratic, cones, device),
     }
 }
 

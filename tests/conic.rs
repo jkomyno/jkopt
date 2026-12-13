@@ -210,3 +210,68 @@ fn direct_session_reuses_the_returned_maximization_point_after_updates() {
     assert!(updated.y[0].abs() < 1e-6);
     assert_eq!(solver.solve().iterations, 0);
 }
+
+#[cfg(feature = "wgpu")]
+#[test]
+fn batched_gpu_cones_with_box_rows_and_changing_costs() {
+    // Each independent cone imposes |x + offset| <= radius, with a
+    // third coordinate to exercise nontrivial tail norms. A separate row
+    // limits x from above. Vary both the branch and the cone placement.
+    let count = 137;
+    let mut entries = Vec::new();
+    let mut cones = Vec::new();
+
+    let mut upper = vec![f64::INFINITY; count * 4];
+    let mut expected = Vec::new();
+
+    for i in 0..count {
+        let row = 4 * i;
+        let offset = f64::from(u32::try_from(i % 9).unwrap()) / 20.0;
+        entries.extend([(row, i, 1.0), (row + 2, i, 1.0)]);
+        upper[row] = 0.5;
+        cones.push(SecondOrderCone::new(row + 1, vec![1.0, offset, 0.6]).unwrap());
+        expected.push(((0.8 - offset).min(0.5), -0.8 - offset));
+    }
+
+    let linear = Problem::minimize(
+        vec![-1.0; count],
+        Csr::from_triplets(count * 4, count, entries).unwrap(),
+        Bounds::at_most(upper).unwrap(),
+        Bounds::free(count),
+    )
+    .unwrap()
+    .with_cones(cones)
+    .unwrap();
+    let smooth = linear
+        .clone()
+        .with_quadratic(Csr::from_triplets(count, count, (0..count).map(|i| (i, i, 0.25))).unwrap())
+        .unwrap();
+
+    for problem in [linear, smooth] {
+        let mut solver = Solver::new(
+            &problem,
+            Settings {
+                device: jkopt::Device::Wgpu,
+                iteration_limit: 5000,
+                ..settings(Precision::F32)
+            },
+        )
+        .unwrap();
+
+        for sign in [-1.0, 1.0, -1e4, 1e4] {
+            solver.set_objective(vec![sign; count]).unwrap();
+            let solution = solver.solve();
+            assert_eq!(
+                solution.status,
+                Status::Optimal,
+                "cost {sign}, {:?}",
+                solution.residuals
+            );
+
+            for (i, (&x, &(hi, lo))) in solution.x.iter().zip(&expected).enumerate() {
+                let target = if sign < 0.0 { hi } else { lo };
+                assert!((x - target).abs() < 1e-6, "block {i}, {x} vs {target}");
+            }
+        }
+    }
+}

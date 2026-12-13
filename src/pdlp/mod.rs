@@ -478,7 +478,7 @@ impl Solver {
     /// available, or the device cannot compute in the requested precision.
     /// Grids require a single host thread and nonempty row and column blocks.
     /// See [`Device::CpuGrid`] for the simulator's memory limit.
-    /// Quadratic models support one CPU thread or one GPU. Cones require one CPU thread.
+    /// Quadratic and conic models support one CPU thread or one GPU.
     ///
     /// # Panics
     ///
@@ -509,8 +509,7 @@ impl Solver {
                 || matches!(
                     settings.device,
                     Device::CpuGrid { .. } | Device::CudaGrid { .. }
-                )
-                || (!problem.cones().is_empty() && settings.device != Device::Cpu))
+                ))
         {
             return Err(SettingsError::ConicDeviceUnsupported);
         }
@@ -571,7 +570,14 @@ impl Solver {
             }
             #[cfg(any(feature = "wgpu", feature = "cuda"))]
             (_, device, precision) => {
-                gpu::engine(&matrix, quadratic.as_ref(), device, precision).await?
+                gpu::engine(
+                    &matrix,
+                    quadratic.as_ref(),
+                    problem.cones(),
+                    device,
+                    precision,
+                )
+                .await?
             }
             #[cfg(not(any(feature = "wgpu", feature = "cuda")))]
             (_, device, _) => return Err(SettingsError::DeviceUnavailable { device }),
@@ -924,12 +930,14 @@ impl Pdhg {
         correction_y.clear();
         correction_x.resize(cols, 0.0);
         correction_y.resize(rows, 0.0);
+
         let mut iterations = 0_u64;
         let mut restarts = 0_u32;
         let mut epoch_iterations = 0_u64;
         // Fixed-point error at the start of the epoch and at the previous
         // check; `None` until the first step of an epoch has measured it.
         let mut epoch_error: Option<(f64, f64)> = None;
+        let mut refinement: Option<Box<dyn Engine>> = None;
         let linear = problem.quadratic().is_none() && problem.cones().is_empty();
         #[cfg(feature = "direct")]
         let mut boost = boost::Boost::default();
@@ -996,7 +1004,27 @@ impl Pdhg {
 
             if epoch_iterations == 0 {
                 // Start an epoch at the candidate just evaluated.
-                self.recenter(problem, center, &candidate, &products);
+                // A cone projection subtracts the dual center after computing
+                // a full norm. In f32 that subtraction loses corrections at
+                // the scale of one ulp of the center. Finish the tight tail
+                // in f64, retaining the same step bound and iteration budget.
+                if !problem.cones().is_empty()
+                    && settings.precision == Precision::F32
+                    && settings.tolerance < 1e-6
+                    && kkt.worst() <= 1e-5
+                    && refinement.is_none()
+                {
+                    let matrix = self.scaling.constraints(problem.constraints());
+                    let q = problem
+                        .quadratic()
+                        .map(|q| self.scaling.quadratic(q, problem.sense().sign()));
+                    refinement = Some(Box::new(ConicEngine::<f64>::new(
+                        &matrix,
+                        q.as_ref(),
+                        problem.cones(),
+                    )));
+                }
+                self.recenter(problem, center, &candidate, &products, refinement.as_mut());
                 epoch_error = None;
             }
             // Checks are spaced geometrically at the start of an epoch, so a
@@ -1022,8 +1050,13 @@ impl Pdhg {
                 let following = FIRST_CHECK
                     .min(u64::from(settings.check_every))
                     .min(remaining - 1);
+
                 #[allow(clippy::cast_possible_truncation)]
-                match self.engine.advance_epoch(steps, following as u32) {
+                match refinement
+                    .as_mut()
+                    .unwrap_or(&mut self.engine)
+                    .advance_epoch(steps, following as u32)
+                {
                     Some(pending) => Some((following + 1, pending.await)),
                     None => None,
                 }
@@ -1041,10 +1074,16 @@ impl Pdhg {
                     break Status::NumericalError;
                 }
                 epoch_error = Some((error, error));
+
                 (count, last)
             } else {
                 #[allow(clippy::cast_possible_truncation)]
-                let Ok(last) = self.engine.advance(steps, batch as u32).await else {
+                let Ok(last) = refinement
+                    .as_mut()
+                    .unwrap_or(&mut self.engine)
+                    .advance(steps, batch as u32)
+                    .await
+                else {
                     break Status::DeviceError;
                 };
                 (batch, last)
@@ -1064,7 +1103,9 @@ impl Pdhg {
                 if iterations >= stop {
                     // The limit ends the solve on this step, so it is the
                     // point to report.
-                    self.engine
+                    refinement
+                        .as_ref()
+                        .unwrap_or(&self.engine)
                         .read_candidate(&mut correction_x, &mut correction_y);
                     kkt = self.evaluate_candidate(
                         problem,
@@ -1078,7 +1119,9 @@ impl Pdhg {
                 continue;
             };
 
-            self.engine
+            refinement
+                .as_ref()
+                .unwrap_or(&self.engine)
                 .read_candidate(&mut correction_x, &mut correction_y);
             kkt = self.evaluate_candidate(
                 problem,
@@ -1170,6 +1213,7 @@ impl Pdhg {
             correction_y,
             products,
         };
+
         let sign = problem.sense().sign();
         let Point { x, mut y } = candidate;
 
@@ -1236,6 +1280,7 @@ impl Pdhg {
         center: &mut Point,
         candidate: &Point,
         products: &Products,
+        refinement: Option<&mut Box<dyn Engine>>,
     ) {
         let Point { x, y } = candidate;
         let sign = problem.sense().sign();
@@ -1253,7 +1298,8 @@ impl Pdhg {
         fn shift<'a>(bounds: &'a [f64], by: &'a [f64]) -> impl Iterator<Item = f64> + 'a {
             bounds.iter().zip(by).map(|(bound, by)| bound - by)
         }
-        self.engine.recenter(&Centered {
+
+        refinement.unwrap_or(&mut self.engine).recenter(&Centered {
             objective: &self.scaling.objective(reduced_cost),
             row_lower: &self.scaling.rows(shift(rows.lower(), &products.activity)),
             row_upper: &self.scaling.rows(shift(rows.upper(), &products.activity)),
