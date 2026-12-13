@@ -137,6 +137,9 @@ struct Pivot {
     support: Vec<usize>,
     cross: Vec<f64>,
     cross_support: Vec<usize>,
+    // Basic row positions outside their bounds, in original scan order.
+    // Empty invalidates both the mask and the incremental finite checks.
+    violations: Vec<u64>,
     // A dual-feasible pivot preserves reduced-cost signs in exact arithmetic.
     dual_feasible: bool,
     flips: Vec<(usize, f64)>,
@@ -431,6 +434,49 @@ impl Simplex {
         }
     }
 
+    // Only a sparse dual exchange without bound flips can retain the mask.
+    // The pivot row is in affected (nonzero diagonal), so this also checks
+    // the new basic column. The leaving variable has a finite endpoint and
+    // price. All other writes are covered by the two solve supports.
+    fn check_state(&self, state: &State, pivot: &mut Pivot, eps: f64) -> bool {
+        let violated = |j: usize| {
+            let v = state.z[j];
+            (v.clamp(state.bounds[j].lo, state.bounds[j].hi) - v).abs() > eps
+        };
+        let mask = &mut pivot.violations;
+        if mask.is_empty() {
+            let finite = |xs: &[f64]| xs.iter().fold(true, |all, v| all & v.is_finite());
+            if !finite(&state.z) || !finite(&state.reduced) {
+                return false;
+            }
+            if Factor::index_limit(self.basic.len()) > 0 {
+                mask.resize(self.basic.len().div_ceil(64), 0);
+                for (i, &j) in self.basic.iter().enumerate() {
+                    if violated(j) {
+                        mask[i / 64] |= 1 << (i % 64);
+                    }
+                }
+            }
+        } else {
+            for &i in &pivot.affected {
+                let j = self.basic[i];
+                if !state.z[j].is_finite() {
+                    return false;
+                }
+                let bit = 1 << (i % 64);
+                if violated(j) {
+                    mask[i / 64] |= bit;
+                } else {
+                    mask[i / 64] &= !bit;
+                }
+            }
+            if pivot.support.iter().any(|&j| !state.reduced[j].is_finite()) {
+                return false;
+            }
+        }
+        true
+    }
+
     fn next(&self, state: &State, pivot: &mut Pivot, eps: f64, dual_eps: f64, bland: bool) -> Step {
         let State {
             bounds,
@@ -443,11 +489,12 @@ impl Simplex {
         let mut leaving = None;
         let mut largest = 0.0;
 
-        for (i, &j) in self.basic.iter().enumerate() {
+        let mut consider = |i: usize| {
+            let j = self.basic[i];
             let violation = z[j].clamp(bounds[j].lo, bounds[j].hi) - z[j];
 
             if violation.abs() <= eps {
-                continue;
+                return;
             }
             let score = violation.powi(2) / self.weights[i];
 
@@ -460,6 +507,17 @@ impl Simplex {
             }) {
                 leaving = Some((i, violation.signum()));
                 largest = score;
+            }
+        };
+        if pivot.violations.is_empty() {
+            (0..self.basic.len()).for_each(consider);
+        } else {
+            for (k, &word) in pivot.violations.iter().enumerate() {
+                let mut bits = word;
+                while bits != 0 {
+                    consider(k * 64 + bits.trailing_zeros() as usize);
+                    bits &= bits - 1;
+                }
             }
         }
 
@@ -770,10 +828,14 @@ impl Simplex {
         if !d.is_finite() || d.abs() < PIVOT_TOLERANCE * 0.5 {
             return false;
         }
-        self.move_column(state, pivot, column, (state.z[leaving] - bound) / d);
+        let delta = (state.z[leaving] - bound) / d;
+        self.move_column(state, pivot, column, delta);
         state.z[leaving] = bound;
         let price = state.reduced[column] / d;
         let indexed = pivot.dual_feasible && !pivot.support.is_empty() && price.is_finite();
+        if !indexed || pivot.affected.is_empty() || !delta.is_finite() {
+            pivot.violations.clear();
+        }
 
         if indexed {
             for &j in &pivot.support {
@@ -902,6 +964,7 @@ impl Simplex {
             remaining: 0,
             cross: vec![0.0; self.basic.len()],
             cross_support: Vec::new(),
+            violations: Vec::new(),
         };
 
         // Check for a repeated basis at doubling intervals, independent
@@ -913,10 +976,7 @@ impl Simplex {
         let mut remaining = 0;
 
         loop {
-            // Full reductions allow vectorization of both finite checks.
-            let finite = |xs: &[f64]| xs.iter().fold(true, |all, v| all & v.is_finite());
-
-            if !finite(&state.z) || !finite(&state.reduced) {
+            if !self.check_state(state, &mut pivot, eps) {
                 return (Status::NumericalError, None);
             }
 
@@ -968,6 +1028,7 @@ impl Simplex {
             let proof = match step {
                 Step::Optimal => unreachable!(),
                 Step::Flip { column, to } => {
+                    pivot.violations.clear();
                     let target = state.bounds[column].endpoint(to);
                     self.move_column(state, &pivot, column, target - state.z[column]);
                     state.z[column] = target;
@@ -978,6 +1039,7 @@ impl Simplex {
                 }
                 Step::Pivot { row, column, to } => {
                     if !pivot.flips.is_empty() {
+                        pivot.violations.clear();
                         *iterations += pivot.flips.len() as u64;
                         self.apply_flips(state, &mut pivot);
                     }
@@ -996,6 +1058,7 @@ impl Simplex {
                         }
 
                         *state = self.start(problem, state.phase);
+                        pivot.violations.clear();
                         pivot.dual_feasible = false;
                     }
 
