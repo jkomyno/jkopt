@@ -393,12 +393,30 @@ impl Simplex {
         clear_work(prices, support);
         self.factor.unit_transpose(row, &mut prices[n..], support);
 
+        let limit = Factor::index_limit(prices.len());
+
+        // A short basis can still price a very wide matrix. Collect its
+        // nonzero rows when their entire scatter fits the sparse budget.
+        if support.is_empty() && n >= 8 * self.basic.len() && limit > 0 {
+            let mut size = 0;
+
+            for (i, &v) in prices[n..].iter().enumerate() {
+                if v != 0. {
+                    size += 1 + self.rows.row(i).0.len();
+
+                    if size > limit {
+                        support.clear();
+                        break;
+                    }
+                    support.push(i);
+                }
+            }
+        }
         if support.is_empty() {
             self.price(prices);
             return;
         }
         let count = support.len();
-        let limit = Factor::index_limit(prices.len());
 
         for k in 0..count {
             let i = support[k];

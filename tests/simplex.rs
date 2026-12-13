@@ -1029,10 +1029,11 @@ fn noisy_crossover_agrees_with_vertex_enumeration() {
 fn sparse_dual_pivots_match_dense_after_flips_and_refactors() {
     // Pad an identical LP with redundant rows. One column touches enough
     // rows to force dense forward solves between indexed solves.
-    let solve = |m| {
+    let solve = |m, padding| {
         let groups = 140;
-        let n = 3 * groups;
-        let mut entries = (0..n).map(|j| (j / 3, j, 1.)).collect::<Vec<_>>();
+        let active = 3 * groups;
+        let n = active + padding;
+        let mut entries = (0..active).map(|j| (j / 3, j, 1.)).collect::<Vec<_>>();
         entries.extend((groups..groups + 160).map(|i| (i, 211, 1.)));
         let mut b = vec![-1.; m];
 
@@ -1040,8 +1041,10 @@ fn sparse_dual_pivots_match_dense_after_flips_and_refactors() {
             *v = if i % 2 == 0 { 1.5 } else { 0.5 };
         }
 
+        let mut costs = [1., 2., 3.].repeat(groups);
+        costs.resize(n, 1.);
         let p = Problem::minimize(
-            [1., 2., 3.].repeat(groups),
+            costs,
             Csr::from_triplets(m, n, entries).unwrap(),
             Bounds::at_least(b).unwrap(),
             Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
@@ -1054,10 +1057,13 @@ fn sparse_dual_pivots_match_dense_after_flips_and_refactors() {
 
         (
             r.iterations,
-            r.x,
+            r.x[..active].to_vec(),
             r.y[..groups].to_vec(),
-            s.basis().unwrap().0.to_vec(),
+            s.basis().unwrap().0[..active].to_vec(),
         )
     };
-    assert_eq!(solve(2048), solve(512));
+    let dense = solve(512, 0);
+    assert_eq!(solve(2048, 0), dense);
+    // Extra columns trigger indexed pricing with a short dense basis.
+    assert_eq!(solve(512, 4096), dense);
 }
