@@ -9,6 +9,12 @@ struct Walk<'a> {
     columns: Csr<f64>,
     x: Vec<f64>,
     integer: Vec<bool>,
+    lo: &'a [f64],
+    hi: &'a [f64],
+    tabu: Vec<usize>,
+    step: usize,
+    budget: usize,
+    history: Vec<(usize, f64, f64)>,
     activity: Vec<f64>,
     weight: Vec<f64>,
     // Dense set of violated rows with O(1) insertion and swap removal.
@@ -52,13 +58,13 @@ impl Walk<'_> {
         }
     }
 
-    fn repair(&mut self, lo: &[f64], hi: &[f64], stop: &impl Fn() -> bool) -> Option<()> {
-        let mut budget = 1_000_000usize;
-
-        let mut tabu = vec![0; self.x.len()];
+    fn repair(&mut self, pinned: Option<usize>, stop: &impl Fn() -> bool) -> Option<()> {
         let mut state = 1u32;
+        let limit = if pinned.is_some() { 48 } else { 20_000 };
 
-        for step in 0..20_000 {
+        for _ in 0..limit {
+            self.step += 1;
+
             if self.bad.is_empty() {
                 return Some(());
             }
@@ -77,7 +83,12 @@ impl Walk<'_> {
 
             for (&j, &a) in cols.iter().zip(values) {
                 let j = j as usize;
-                budget = budget.checked_sub(1)?;
+                self.budget = self.budget.checked_sub(1)?;
+
+                if pinned == Some(j) {
+                    continue;
+                }
+
                 let raw = gap / a;
                 let delta = if !self.integer[j] {
                     raw
@@ -87,7 +98,7 @@ impl Walk<'_> {
                     raw.floor()
                 };
 
-                let value = (self.x[j] + delta).clamp(lo[j], hi[j]);
+                let value = (self.x[j] + delta).clamp(self.lo[j], self.hi[j]);
                 let d = value - self.x[j];
 
                 if d == 0. || !value.is_finite() {
@@ -95,7 +106,12 @@ impl Walk<'_> {
                 }
 
                 let (rows, weights) = self.columns.row(j);
-                budget = budget.checked_sub(rows.len())?;
+
+                if self.budget < rows.len() {
+                    self.budget = 0;
+                    return None;
+                }
+                self.budget -= rows.len();
                 let mut score = 0.;
 
                 for (&r, &v) in rows.iter().zip(weights) {
@@ -104,7 +120,7 @@ impl Walk<'_> {
                     score +=
                         self.weight[r] * (self.error(r, y + d * v).abs() - self.error(r, y).abs());
                 }
-                if tabu[j] > step && score >= 0. {
+                if self.tabu[j] > self.step && score >= 0. {
                     continue;
                 }
                 let key = (score, d * self.p.sense().sign() * self.p.objective()[j]);
@@ -115,22 +131,48 @@ impl Walk<'_> {
                 }
             }
             if let Some((j, value)) = chosen {
+                if pinned.is_some() {
+                    self.history.push((j, self.x[j], value - self.x[j]));
+                }
                 self.change(j, value);
-                tabu[j] = step + 5;
+                self.tabu[j] = self.step + 5;
             }
         }
         None
     }
 
+    // Try a profitable discrete change with that column pinned. Other
+    // moves may temporarily break feasibility. Undo in reverse order,
+    // including repeated edits to a column, if repair or pricing fails.
+    fn exchange(&mut self, j: usize, value: f64, stop: &impl Fn() -> bool) {
+        self.history.push((j, self.x[j], value - self.x[j]));
+        self.change(j, value);
+        let feasible = self.repair(Some(j), stop).is_some();
+        let change: f64 = self
+            .history
+            .iter()
+            .map(|&(i, _, d)| self.p.objective()[i] * d)
+            .sum();
+
+        if feasible && self.p.sense().sign() * change < 0. {
+            self.history.clear();
+        } else {
+            while let Some((col, old, _)) = self.history.pop() {
+                self.change(col, old);
+            }
+        }
+    }
+
     // Spend the available slack on profitable columns. In covering
     // problems this also removes redundant choices after repair.
-    fn improve(&mut self, lo: &[f64], hi: &[f64], stop: &impl Fn() -> bool) {
+    fn improve(&mut self, stop: &impl Fn() -> bool) -> Vec<usize> {
+        let (lo, hi) = (self.lo, self.hi);
         let cost = self.p.objective();
         let b = self.p.row_bounds();
         let mut order: Vec<_> = (0..cost.len()).filter(|&j| cost[j] != 0.).collect();
         order.sort_unstable_by(|&j, &k| cost[k].abs().total_cmp(&cost[j].abs()).then(j.cmp(&k)));
 
-        for j in order {
+        for &j in &order {
             if stop() {
                 break;
             }
@@ -157,6 +199,31 @@ impl Walk<'_> {
                 self.change(j, self.x[j] + sign * step);
             }
         }
+
+        order
+    }
+
+    fn polish(&mut self, order: Vec<usize>, stop: &impl Fn() -> bool) {
+        let (lo, hi) = (self.lo, self.hi);
+        let cost = self.p.objective();
+        self.budget = 500_000;
+
+        for j in order {
+            if self.budget == 0 || stop() {
+                break;
+            }
+            if self.integer[j] {
+                let value = if self.p.sense().sign() * cost[j] > 0. {
+                    lo[j]
+                } else {
+                    hi[j]
+                };
+
+                if value != self.x[j] {
+                    self.exchange(j, value, stop);
+                }
+            }
+        }
     }
 }
 
@@ -166,6 +233,7 @@ pub(super) fn trial(
     lo: &[f64],
     hi: &[f64],
     stop: impl Fn() -> bool,
+    found: impl FnOnce(),
 ) -> Option<Incumbent> {
     let n = p.num_vars();
     let m = p.num_rows();
@@ -186,6 +254,12 @@ pub(super) fn trial(
     a.mul_vec(&x, &mut activity);
     let mut walk = Walk {
         p,
+        lo,
+        hi,
+        tabu: vec![0; n],
+        step: 0,
+        budget: 1_000_000,
+        history: vec![],
         columns: a.transpose(),
         x,
         integer,
@@ -200,9 +274,22 @@ pub(super) fn trial(
     for i in 0..m {
         walk.refresh(i);
     }
-    walk.repair(lo, hi, &stop)?;
-    let seed = candidate(p, walk.x.clone(), ids, 0.)?;
-    walk.improve(lo, hi, &stop);
+    walk.repair(None, &stop)?;
+    let mut seed = candidate(p, walk.x.clone(), ids, 0.)?;
+
+    found();
+
+    if stop() {
+        return Some(seed);
+    }
+    let order = walk.improve(&stop);
+
+    if let Some(improved) = candidate(p, walk.x.clone(), ids, 0.)
+        && p.sense().sign() * (improved.objective - seed.objective) < 0.
+    {
+        seed = improved;
+    }
+    walk.polish(order, &stop);
 
     Some(
         candidate(p, walk.x, ids, 0.)
@@ -237,11 +324,27 @@ mod tests {
         )
         .unwrap();
         let b = p.var_bounds();
-        let run = |stop: fn() -> bool| trial(&p, &[0], b.lower(), b.upper(), stop);
+        let run = |stop: fn() -> bool| trial(&p, &[0], b.lower(), b.upper(), stop, || {});
         assert!(run(|| true).is_none());
         let point = run(|| false).unwrap();
         assert_eq!(point.x, [-4., 4.5, 0.5]);
         assert_eq!(point.violation, 0.);
+    }
+
+    #[test]
+    fn profitable_exchanges_keep_their_repairs_and_reject_costly_ones() {
+        // Neither x nor y can increase alone. Turning x on is worth
+        // paying for z. Paying for w to turn y on would lose money.
+        let p = Problem::maximize(
+            vec![5., 4., -2., -6.],
+            Csr::from_triplets(2, 4, [(0, 0, 1.), (0, 2, -1.), (1, 1, 1.), (1, 3, -1.)]).unwrap(),
+            Bounds::at_most(vec![0.; 2]).unwrap(),
+            Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
+        )
+        .unwrap();
+        let point = trial(&p, &[0, 1, 2, 3], &[0.; 4], &[1.; 4], || false, || {}).unwrap();
+        assert_eq!(point.x, [1., 0., 1., 0.]);
+        assert_eq!(point.objective, 3.);
     }
 
     #[test]
@@ -253,6 +356,6 @@ mod tests {
             Bounds::nonnegative(1),
         )
         .unwrap();
-        assert!(trial(&p, &[0], &[0.], &[1.], || false).is_none());
+        assert!(trial(&p, &[0], &[0.], &[1.], || false, || {}).is_none());
     }
 }

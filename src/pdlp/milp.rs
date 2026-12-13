@@ -663,11 +663,15 @@ pub fn solve_milp(
     if result.incumbent.is_none()
         && !partition
         && integer_columns.len() >= 16
-        && let Some(point) = repair::trial(original, integer_columns, &lo, &hi, dive_stop)
-            .or_else(|| jump::trial(original, integer_columns, &lo, &hi, dive_stop))
+        && let Some(point) =
+            repair::trial(original, integer_columns, &lo, &hi, dive_stop).or_else(|| {
+                jump::trial(original, integer_columns, &lo, &hi, dive_stop, || {
+                    first = Some(start.elapsed())
+                })
+            })
         && sign * point.objective >= bound
     {
-        result.first_incumbent_time = Some(start.elapsed());
+        result.first_incumbent_time = Some(first.unwrap_or_else(|| start.elapsed()));
         result.incumbent = Some(point);
     }
 
