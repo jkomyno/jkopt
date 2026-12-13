@@ -60,7 +60,8 @@ def main():
     )
     order = [("before", args.before), ("after", args.after)]
     with TemporaryDirectory() as tmp:
-        for seed in range(1, 9):
+        # Seeds 1-8 informed the dive policy. Keep 9-16 separate.
+        for seed in range(1, 17):
             model = Path(tmp) / f"permutation-{seed}.mps"
             model.write_text(shuffled(path.read_text(), seed))
             for label, binary in order:

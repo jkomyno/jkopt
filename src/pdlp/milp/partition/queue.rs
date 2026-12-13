@@ -115,8 +115,8 @@ impl Queue {
         }
     }
 
-    // Follow the rounded child in place during the initial dive. Once
-    // there is an incumbent, compare both children with all open bounds.
+    // Follow the rounded child in place during a dive. Otherwise
+    // compare both children with all open bounds.
     pub(in crate::pdlp::milp) fn column(
         &mut self,
         j: usize,

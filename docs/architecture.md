@@ -765,10 +765,13 @@ rounds, reusing the previous basis. The upper bound of one on unfixed
 columns follows from their unit equalities. Certificates still use
 the finite node box.
 
-The first dive branches near 0.51 to favor rounding up in close
-decisions. This parameter was tuned on `neos-820879`. Once a feasible
-point is available, the [queue](../src/pdlp/milp/partition/queue.rs)
-visits the smallest inherited lower bound first. Each sibling pair
+Column branching targets 0.51 to favor rounding up in close decisions.
+This parameter was tuned on `neos-820879`. The search follows the nearer
+child until it finds a feasible point. During the first 128 LP solves,
+it can also continue a dive when the incumbent exceeds the current
+node bound by more than 2% of the incumbent magnitude (floored at one).
+Otherwise the [queue](../src/pdlp/milp/partition/queue.rs) visits the
+smallest inherited lower bound first. Each sibling pair
 shares a basis snapshot with the nonbasic row sides, so a covering
 row can resume at its lower bound. The queue holds at most 1,024 open
 nodes with up to 64 column decisions per path. At either limit,

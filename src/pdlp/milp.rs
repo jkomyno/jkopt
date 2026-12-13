@@ -911,12 +911,18 @@ pub fn solve_milp(
                             continue;
                         }
 
+                        // Continue a few early dives if the incumbent is still
+                        // far from this node's bound. This changes only the
+                        // visit order. Both children stay in the search.
+                        let dive = !best.is_finite()
+                            || (result.nodes < 128 && best - bound > 0.02 * best.abs().max(1.));
+
                         if unit_covered
                             && path.is_empty()
                             && let super::Backend::Simplex(simplex) = &solver.backend
-                            && queue.column(j, value >= 0.5, !best.is_finite(), bound, simplex)
+                            && queue.column(j, value >= 0.5, dive, bound, simplex)
                         {
-                            if best.is_finite() {
+                            if !dive {
                                 bound = queue
                                     .next(&mut lo, &mut hi, &mut solver)
                                     .expect("queued children");
