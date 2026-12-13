@@ -124,6 +124,7 @@ fn select<const N: usize>(
     if candidates.is_empty() {
         return Some((cuts, rhs));
     }
+
     let mut counts = vec![0_u8; p.num_vars()];
     // The added rows together may use at most the original number of entries.
     let original = a.row_ptr()[m] as usize;
@@ -215,6 +216,7 @@ pub(in crate::pdlp::milp) fn strengthen(
 
     let mut lower = p.row_bounds().lower().to_vec();
     lower.resize(height, f64::NEG_INFINITY);
+
     let mut upper = p.row_bounds().upper().to_vec();
     upper.resize(height, rhs);
     let rows = Bounds::new(lower, upper).ok()?;
@@ -285,6 +287,7 @@ mod tests {
                 .filter(move |&i| (MASKS[j % 13] >> i) & 1 == 1)
                 .map(move |i| (j / 13 * 5 + i, j, 1.))
         });
+
         let costs = [0., 0., 0., 0., 0., -3., -3., -2., -1., -1., -1., -1., -1.];
         let p = Problem::maximize(
             costs.repeat(2),

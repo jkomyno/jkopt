@@ -34,11 +34,15 @@ impl Queue {
         if self.open.len() + 2 > (4 * m).min(1024) || self.current.len() >= 32 {
             return None;
         }
+
         let Backend::Simplex(simplex) = &solver.backend else {
             return None;
         };
+
         let a = solver.problem().constraints();
+
         let mut mass = vec![0.; m];
+
         let mut largest = vec![0_f64; m];
         let mut best = None;
         let mut score = 0.;
@@ -48,15 +52,19 @@ impl Queue {
             if stop() {
                 return None;
             }
+
             mass.fill(0.);
             largest.fill(0.);
 
             for &col in a.row(i).0 {
                 let v = x[col as usize];
+
                 if v <= 0. {
                     continue;
                 }
+
                 let rows = simplex.column_rows(col as usize);
+
                 if work < rows.len() {
                     break 'rows;
                 }
@@ -64,6 +72,7 @@ impl Queue {
 
                 for &row in rows {
                     let j = row as usize;
+
                     if j > i && j < m {
                         mass[j] += v;
                         largest[j] = largest[j].max(v);
@@ -76,6 +85,7 @@ impl Queue {
 
                 if v > 1e-6 && v < 1. - 1e-6 {
                     let weight = v * (1. - v) * (1. + v - largest[j]);
+
                     if weight > score {
                         score = weight;
                         best = Some(Pair(i, j));
@@ -107,17 +117,22 @@ impl Queue {
         for j in self.removed.drain(..) {
             hi[j] = 1.;
         }
+
         let a = p.constraints();
+
         for &(Pair(i, j), together) in &self.current {
             for (u, v) in [(i, j), (j, i)] {
                 let other = a.row(v).0;
+
                 for &col in a.row(u).0 {
                     let k = col as usize;
+
                     if hi[k] > 0. && other.binary_search(&col).is_ok() != together {
                         hi[k] = 0.;
                         self.removed.push(k);
                     }
                 }
+
                 if !together {
                     break;
                 }
@@ -144,6 +159,7 @@ impl Queue {
         if let Backend::Simplex(simplex) = &mut solver.backend {
             simplex.restore_partition(&solver.problem, &parent);
         }
+
         self.current = path;
         self.apply(solver.problem(), hi);
 
@@ -169,6 +185,7 @@ mod tests {
                 .filter(move |i| mask & (1 << i) != 0)
                 .map(move |i| (i, j, 1.))
         });
+
         let mut hi = vec![1.; 8];
         hi[7] = 0.;
         let p = Problem::minimize(
@@ -178,13 +195,16 @@ mod tests {
             Bounds::new(vec![0.; 8], hi.clone()).unwrap(),
         )
         .unwrap();
+
         let mut queue = Queue::default();
         let mut visits = [0; 128];
+
         for a in [true, false] {
             for b in [true, false] {
                 queue.current = vec![(Pair(0, 1), a), (Pair(1, 2), b)];
                 queue.apply(&p, &mut hi);
                 assert_eq!(hi[7], 0.);
+
                 for (mask, count) in visits.iter_mut().enumerate() {
                     if (0..7).all(|j| mask & (1 << j) == 0 || hi[j] == 1.) {
                         *count += 1;
@@ -195,6 +215,7 @@ mod tests {
 
         for (mask, count) in visits.iter().enumerate() {
             let x: Vec<_> = (0..8).map(|j| f64::from(mask & (1 << j) != 0)).collect();
+
             if (0..3).all(|i| p.constraints().row_dot(i, &x) == 1.) {
                 assert_eq!(*count, 1, "cover {mask}");
             }

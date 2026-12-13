@@ -802,6 +802,7 @@ pub fn solve_milp(
                                 .expect("two queued children");
                             continue;
                         }
+
                         let left = (lo[j], floor);
                         let right = (ceil, hi[j]);
                         let (first, second) = if value - floor < ceil - value {

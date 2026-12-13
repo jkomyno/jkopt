@@ -116,6 +116,7 @@ pub(super) fn candidates(
         touched: Vec::new(),
         work: p.constraints().nnz().saturating_mul(64),
     };
+
     let mut found: Vec<(f64, [usize; 5])> = Vec::new();
     let mut neighbors = Vec::new();
 
@@ -123,6 +124,7 @@ pub(super) fn candidates(
         if stop() {
             return None;
         }
+
         if growth.add(i).is_none() {
             break;
         }
