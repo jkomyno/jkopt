@@ -531,16 +531,16 @@ impl Dual {
         let mut best = 0;
         let mut best_prices = prices;
         let mut work = 6_000_000;
+        let free_groups = self.families.iter().all(|(cal, _)| cal.groups.is_empty());
+        let mut relax = false;
 
-        // Counted pricing has bounded polynomial work per worker, so it
-        // can use a longer cooling schedule under the same work cap.
-        let rounds = if self.families.iter().all(|(cal, _)| cal.groups.is_empty()) {
-            96
-        } else {
-            32
-        };
+        // With polynomial pricing, spend most rounds on individual costs.
+        // A costly group search can also switch the next stage to that path.
+        let coarse = if free_groups { 32 } else { 96 };
+        let fine = if free_groups { 64 } else { 32 };
 
-        'stage: for (batch, rounds, initial) in [(&grouped, 96, 6.), (&individual, rounds, 0.5)] {
+        'stage: for (batch, rounds, initial) in [(&grouped, coarse, 6.), (&individual, fine, 0.5)] {
+            let rounds = if relax { 96 } else { rounds };
             prices = best_prices;
             let mut velocity = [0.; WIDTH];
 
@@ -554,8 +554,24 @@ impl Dual {
                     }
 
                     let adjusted = std::array::from_fn(|i| prices[i] - shift[i]);
-                    let Some((cost, mask)) = Pricing::minimum(cal, &adjusted, &mut work, &stop)
-                    else {
+                    // If a single pricing problem exhausts its allowance,
+                    // drop nonnegative group charges for the rest of this
+                    // search. Never use a relaxed minimum to enumerate
+                    // covers. combine() recomputes exact minima separately.
+                    let priced = if relax || cal.groups.is_empty() {
+                        cal.counted(&adjusted, &mut work, &stop)
+                    } else {
+                        let limit = work.min(65_536);
+                        let mut remaining = limit;
+                        let exact = Pricing::minimum(cal, &adjusted, &mut remaining, &stop);
+                        work -= limit - remaining;
+
+                        exact.or_else(|| {
+                            relax = true;
+                            cal.counted(&adjusted, &mut work, &stop)
+                        })
+                    };
+                    let Some((cost, mask)) = priced else {
                         break 'stage;
                     };
                     value += n * cost;
@@ -777,6 +793,14 @@ mod tests {
 
                     sum
                 };
+
+                let (relaxed, _) = calendar.counted(&prices, &mut work, &|| false).unwrap();
+                assert!(relaxed <= value);
+
+                if trial % 2 == 0 {
+                    assert_eq!(relaxed, value);
+                }
+
                 assert_eq!(value, full(witness));
                 assert_eq!(value, (0..1 << days).map(full).min().unwrap());
             }
