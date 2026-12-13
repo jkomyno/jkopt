@@ -7,6 +7,8 @@ use super::{
 use core::fmt;
 
 mod assignment;
+mod batch;
+pub use batch::{BatchError, relaxation_batch};
 mod bins;
 mod branching;
 mod conflict;

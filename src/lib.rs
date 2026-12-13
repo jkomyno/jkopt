@@ -52,7 +52,10 @@ mod scalar;
 mod sparse;
 
 pub use mps::{MpsError, MpsErrorKind, MpsModel, parse_mps, parse_qps};
-pub use pdlp::milp::{Incumbent, MilpError, MilpMethod, MilpSolution, MilpStatus, solve_milp};
+pub use pdlp::milp::{
+    BatchError, Incumbent, MilpError, MilpMethod, MilpSolution, MilpStatus, relaxation_batch,
+    solve_milp,
+};
 pub use pdlp::{
     BasisStatus, Certificate, Device, LayerError, LayerGradients, LayerOutput, QuadraticLayer,
     Residuals, Settings, SettingsError, Solution, Solver, Status,
