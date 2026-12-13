@@ -253,3 +253,27 @@ fn disjunctions_and_negative_row_rounding_keep_all_valid_values() {
     assert_eq!(r.status, MilpStatus::Optimal);
     assert_eq!(r.incumbent.unwrap().x, [-4., -1.]);
 }
+
+#[test]
+fn opposing_row_scales_keep_the_same_integer_optimum() {
+    for k in [-60, 0, 60] {
+        let a = 2_f64.powi(k);
+        let p = Problem::maximize(
+            vec![2., 3.],
+            Csr::from_triplets(
+                2,
+                2,
+                [(0, 0, a), (0, 1, a), (1, 0, -2. / a), (1, 1, 1. / a)],
+            )
+            .unwrap(),
+            Bounds::at_most(vec![a, 2. / a]).unwrap(),
+            Bounds::new(vec![0., 0.], vec![1., 1.]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(7.)
+        .unwrap();
+        let r = solve_milp(&p, &[0, 1], Settings::default(), 4).unwrap();
+        assert_eq!(r.status, MilpStatus::Optimal);
+        assert_eq!(r.incumbent.unwrap().objective, 10.);
+    }
+}

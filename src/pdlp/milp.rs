@@ -140,6 +140,53 @@ fn candidate(
     })
 }
 
+// Simplex limits its internal scaling. Normalize extreme rows first, but
+// only when every stored coefficient and endpoint round-trips exactly.
+fn equilibrate(problem: &Problem) -> Option<Problem> {
+    let mut factors = Vec::new();
+    let rows = problem.row_bounds();
+    for i in 0..problem.num_rows() {
+        let values = problem.constraints().row(i).1;
+        let peak = values.iter().fold(0.0_f64, |m, a| m.max(a.abs()));
+        if peak == 0. || (2f64.powi(-20)..=2f64.powi(20)).contains(&peak) {
+            continue;
+        }
+        let shift = (3 - peak.log2().floor() as i32).clamp(-1000, 1000);
+        let factor = 2f64.powi(shift);
+        if values
+            .iter()
+            .copied()
+            .chain([rows.lower()[i], rows.upper()[i]])
+            .all(|v| (v * factor) / factor == v)
+        {
+            if factors.is_empty() {
+                factors.resize(problem.num_rows(), 1.);
+            }
+            factors[i] = factor;
+        }
+    }
+    if factors.is_empty() {
+        return None;
+    }
+    let scale = |v: &[f64]| v.iter().zip(&factors).map(|(x, d)| x * d).collect();
+    let rows = Bounds::new(scale(rows.lower()), scale(rows.upper())).ok()?;
+    let mut a = problem.constraints().clone();
+    a.scale(&factors, &vec![1.; problem.num_vars()]);
+    let build = match problem.sense() {
+        crate::Sense::Minimize => Problem::minimize,
+        crate::Sense::Maximize => Problem::maximize,
+    };
+    build(
+        problem.objective().to_vec(),
+        a,
+        rows,
+        problem.var_bounds().clone(),
+    )
+    .ok()?
+    .with_offset(problem.offset())
+    .ok()
+}
+
 /// Solves a linear program with discrete columns by depth-first branch and bound.
 ///
 /// Pass the zero-based indices from [`crate::MpsModel::integer_columns`].
@@ -195,6 +242,9 @@ pub fn solve_milp(
     }
 
     let expired = || settings.time_limit.is_some_and(|t| start.elapsed() >= t);
+    let original = problem;
+    let scaled = equilibrate(problem);
+    let problem = scaled.as_ref().unwrap_or(original);
     let mut vars = problem.var_bounds();
     let tightened;
 
@@ -321,7 +371,20 @@ pub fn solve_milp(
                         .map(|(j, l, r)| (j, l, r, lp.x[j]));
 
                     if let Some(point) =
-                        candidate(node, lp.x, integer_columns, solver.settings.tolerance)
+                        candidate(node, lp.x, integer_columns, solver.settings.tolerance).and_then(
+                            |point| {
+                                if scaled.is_some() {
+                                    candidate(
+                                        original,
+                                        point.x,
+                                        integer_columns,
+                                        solver.settings.tolerance,
+                                    )
+                                } else {
+                                    Some(point)
+                                }
+                            },
+                        )
                         && sign * point.objective < best
                         && bound - sign * point.objective
                             <= solver.settings.tolerance * point.objective.abs().max(1.0)
