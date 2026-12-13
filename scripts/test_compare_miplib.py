@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import compare_miplib
+import compare_miplib_root
 import report_miplib
 from compare_miplib import HIGHS, audit, compare, maximizes, slack, solve, unpack
 
@@ -226,6 +227,20 @@ class RunTest(unittest.TestCase):
                 self.assertEqual([row["accepted"] for row in rows], [0, 0])
         run = solve([self.stub("exec sleep 10")], Path("tiny.mps"), 0.2)
         self.assertEqual(run["status"], "WallLimit")
+
+    def test_root_comparison_checks_points_and_bounds_even_at_the_limit(self):
+        report = (
+            "for last; do :; done\n"
+            "printf 'x\\t2\\n' > \"$last\"\n"
+            "echo 'status IterationLimit'\necho 'objective -2'\n"
+            "echo 'best bound -3'\necho 'time 0.01 s'\nexit 1"
+        )
+        binary = self.stub(report)
+        runs = list(compare_miplib_root.compare(self.row, binary, binary))
+        self.assertEqual([r[1] for r in runs], ["before", "after"])
+        for bad in (report.replace("bound -3", "bound 0"), report.replace("t2", "t3")):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                list(compare_miplib_root.compare(self.row, self.stub(bad), binary))
 
 
 if __name__ == "__main__":
