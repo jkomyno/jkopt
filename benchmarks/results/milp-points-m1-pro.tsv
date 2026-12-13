@@ -1,0 +1,9 @@
+name	objective	violation
+flugpl	1201500	0
+gr4x6	202.35	0
+enlight4	infeasible	-
+lots-4	391	0
+lots-8	777	0
+lots-16	1418	0
+lots-32	2856	0
+lots-64	5877	1.7763568e-15

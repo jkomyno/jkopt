@@ -1,0 +1,6 @@
+name	limit_mib	status	exit	peak_bytes	oom_kill	solve_s
+flugpl	128	Optimal	0	4976640	0	0.221300022
+enlight4	128	Infeasible	1	3915776	0	0.004204290
+16_n14	64	OOM	137	67108864	1	-
+16_n14	128	TimeLimit	1	134217728	0	1.029361937
+16_n14	512	TimeLimit	1	143540224	0	1.045221638
