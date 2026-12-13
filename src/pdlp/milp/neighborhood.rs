@@ -175,6 +175,7 @@ impl Search<'_, '_> {
         cost: f64,
     ) -> Option<Incumbent> {
         let mut lo = vec![0.; x.len()];
+
         let mut hi = vec![1.; x.len()];
         let mut fixed = 0;
 
@@ -233,6 +234,7 @@ impl Search<'_, '_> {
             .objective()
             .iter()
             .all(|c| c.fract() == 0. && c.abs() <= 1e6);
+
         let below = |cost: f64| {
             if whole {
                 cost - 1. + INTEGRAL
@@ -344,8 +346,10 @@ fn ball(p: &Problem, center: &[f64], radius: usize) -> Option<Problem> {
     entries.extend(center.iter().enumerate().map(|(j, v)| (m, j, 1. - 2. * v)));
     let mut lo = p.row_bounds().lower().to_vec();
     let mut hi = p.row_bounds().upper().to_vec();
+
     lo.push(f64::NEG_INFINITY);
     hi.push(radius as f64 - center.iter().sum::<f64>());
+
     let build = match p.sense() {
         Sense::Minimize => Problem::minimize,
         Sense::Maximize => Problem::maximize,
@@ -392,6 +396,7 @@ mod tests {
             calls += 1;
             Some(s.solve())
         };
+
         let settings = Settings::default();
         let point = run(&p, &all, &[0.5; 5], Some(&start), &settings, &mut solve).unwrap();
 

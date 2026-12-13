@@ -213,6 +213,7 @@ pub(in crate::pdlp::milp) fn append_many(solver: &Solver, cuts: Vec<(Cut, f64)>)
     if cuts.is_empty() {
         return None;
     }
+
     let Backend::Simplex(simplex) = &solver.backend else {
         return None;
     };
@@ -224,6 +225,7 @@ pub(in crate::pdlp::milp) fn append_many(solver: &Solver, cuts: Vec<(Cut, f64)>)
     let mut values = a.values().to_vec();
 
     let mut upper = p.row_bounds().upper().to_vec();
+
     for ((cols, coefficients), rhs) in cuts {
         upper.push(rhs);
         indices.extend(cols);

@@ -67,10 +67,13 @@ pub fn relaxation_batch(p: &Problem, nodes: &[Bounds]) -> Result<Problem, BatchE
     if p.quadratic().is_some() || !p.cones().is_empty() {
         return Err(BatchError::Nonlinear);
     }
+
     let k = nodes.len();
+
     if k == 0 {
         return Err(BatchError::Empty);
     }
+
     let a = p.constraints();
     let size = |n: usize| {
         n.checked_mul(k)
@@ -79,6 +82,7 @@ pub fn relaxation_batch(p: &Problem, nodes: &[Bounds]) -> Result<Problem, BatchE
     };
     let (m, n, nnz) = (size(a.nrows())?, size(a.ncols())?, size(a.nnz())?);
     let parent = p.var_bounds();
+
     for (lane, b) in nodes.iter().enumerate() {
         if b.len() != parent.len()
             || (0..b.len())
@@ -87,21 +91,27 @@ pub fn relaxation_batch(p: &Problem, nodes: &[Bounds]) -> Result<Problem, BatchE
             return Err(BatchError::InvalidNode(lane));
         }
     }
+
     let mut ptr = Vec::with_capacity(
         m.checked_add(1)
             .ok_or(BatchError::Sparse(SparseError::TooLarge))?,
     );
+
     let mut idx = Vec::with_capacity(nnz);
     let mut val = Vec::with_capacity(nnz);
+
     ptr.push(0);
+
     for i in 0..a.nrows() {
         let (cols, values) = a.row(i);
+
         for lane in 0..k {
             idx.extend(cols.iter().map(|&j| (j as usize * k + lane) as u32));
             val.extend_from_slice(values);
             ptr.push(val.len() as u32);
         }
     }
+
     let matrix = Csr::from_raw_parts(m, n, ptr, idx, val).map_err(BatchError::Sparse)?;
     let repeat = |v: &[f64]| v.iter().flat_map(|&x| std::iter::repeat_n(x, k)).collect();
     let rows = Bounds::new(
@@ -109,8 +119,10 @@ pub fn relaxation_batch(p: &Problem, nodes: &[Bounds]) -> Result<Problem, BatchE
         repeat(p.row_bounds().upper()),
     )
     .map_err(BatchError::Problem)?;
+
     let mut lo = Vec::with_capacity(n);
     let mut hi = Vec::with_capacity(n);
+
     for j in 0..a.ncols() {
         for b in nodes {
             lo.push(b.lower()[j]);
@@ -122,6 +134,7 @@ pub fn relaxation_batch(p: &Problem, nodes: &[Bounds]) -> Result<Problem, BatchE
         Sense::Minimize => Problem::minimize,
         Sense::Maximize => Problem::maximize,
     };
+
     build(repeat(p.objective()), matrix, rows, vars)
         .and_then(|lp| lp.with_offset(p.offset() * k as f64))
         .map_err(BatchError::Problem)
@@ -148,6 +161,7 @@ mod tests {
     fn rejects_invalid_boxes() {
         let lp = model();
         assert_eq!(relaxation_batch(&lp, &[]).unwrap_err(), BatchError::Empty);
+
         for bad in [Bounds::nonnegative(1), Bounds::free(2)] {
             assert_eq!(
                 relaxation_batch(&lp, &[lp.var_bounds().clone(), bad]).unwrap_err(),
@@ -175,6 +189,7 @@ mod tests {
         .solve();
         assert_eq!(result.status, Status::Optimal);
         let mut total = 0.;
+
         for (l, b) in boxes.iter().enumerate() {
             let mut single = lp.clone();
             single.set_var_bounds(b.clone()).unwrap();
@@ -189,6 +204,7 @@ mod tests {
             .solve();
             assert_eq!(cpu.status, Status::Optimal);
             total += cpu.objective;
+
             for (j, &x) in cpu.x.iter().enumerate() {
                 assert!((result.x[j * boxes.len() + l] - x).abs() < 1e-3);
             }

@@ -18,6 +18,7 @@ struct State {
 fn estimate(left: u128, columns: &[(u128, i128)]) -> Option<(i128, u128)> {
     let mut remaining = left;
     let mut score = 0;
+
     for &(mask, share) in columns {
         if mask & !left != 0 {
             continue;
@@ -25,6 +26,7 @@ fn estimate(left: u128, columns: &[(u128, i128)]) -> Option<(i128, u128)> {
         let new = mask & remaining;
         score += share * i128::from(new.count_ones());
         remaining ^= new;
+
         if remaining == 0 {
             return Some((score, new.isolate_lowest_one()));
         }
@@ -43,18 +45,22 @@ pub(super) fn cover<const N: usize>(
     let m = all.count_ones() as usize;
     let mut rows = vec![Vec::new(); m];
     let mut shares = Vec::new();
+
     for (k, col) in columns.iter().enumerate() {
         let mask = col.mask[0];
+
         if k >= m * 12 && mask.count_ones() != 1 {
             continue;
         }
         shares.push((mask, col.price / i128::from(mask.count_ones())));
         let mut bits = mask;
+
         while bits != 0 {
             rows[bits.trailing_zeros() as usize].push(col);
             bits &= bits - 1;
         }
     }
+
     shares.sort_unstable_by_key(|&(_, price)| price);
     let (_, pivot) = estimate(all, &shares)?;
     let mut beam = vec![State {
@@ -65,31 +71,39 @@ pub(super) fn cover<const N: usize>(
         parent: 0,
         col: 0,
     }];
+
     let mut next = Vec::new();
     let mut path = Vec::new();
     let mut best = i128::MAX;
     let mut winner = None;
     let mut work = 0;
+
     while !beam.is_empty() {
         for state in beam.drain(..) {
             if stop() || work >= 150_000 {
                 return winner;
             }
+
             let parent = path.len();
             path.push((state.parent, state.col));
+
             for col in rows[state.pivot.trailing_zeros() as usize]
                 .iter()
                 .filter(|c| c.mask[0] & !state.left == 0)
                 .take(32)
             {
                 let cost = state.cost + col.price;
+
                 if cost >= best {
                     break;
                 }
+
                 let left = state.left ^ col.mask[0];
+
                 if left == 0 {
                     let mut point = vec![col.index];
                     let mut j = parent;
+
                     while j != 0 {
                         point.push(path[j].1);
                         j = path[j].0;
@@ -98,7 +112,9 @@ pub(super) fn cover<const N: usize>(
                     best = cost;
                     continue;
                 }
+
                 work += 1;
+
                 if let Some((extra, pivot)) = estimate(left, &shares) {
                     next.push(State {
                         left,
@@ -111,12 +127,14 @@ pub(super) fn cover<const N: usize>(
                 }
             }
         }
+
         next.sort_unstable_by_key(|s| (s.left, s.cost, s.col, s.parent));
         next.dedup_by_key(|s| s.left);
         next.sort_unstable_by_key(|s| (s.score, s.left));
         next.truncate(WIDTH);
         std::mem::swap(&mut next, &mut beam);
     }
+
     winner
 }
 

@@ -18,11 +18,13 @@ struct Cost {
 impl Cost {
     fn update(&mut self, gain: f64, step: f64) {
         let unit = gain / step;
+
         if unit.is_finite() && step > 1e-7 {
             self.total += unit.max(0.);
             self.count += 1;
         }
     }
+
     fn mean(self) -> f64 {
         self.total / f64::from(self.count.max(1))
     }
@@ -80,11 +82,13 @@ impl Brancher {
         if self.prices.is_empty() {
             return;
         }
+
         let step = if up {
             value.ceil() - value
         } else {
             value - value.floor()
         };
+
         let side = usize::from(up);
         self.prices[j][side].update(gain, step);
         self.average[side].update(gain, step);
@@ -114,6 +118,7 @@ impl Brancher {
         if self.prices.is_empty() {
             return None;
         }
+
         let b = p.var_bounds();
         let x = &lp.x;
         let mut candidates = ids
@@ -126,17 +131,22 @@ impl Brancher {
                     && (x[j] - x[j].round()).abs() > 1e-6
             })
             .collect::<Vec<_>>();
+
         if candidates.len() < 2 {
             return None;
         }
+
         let rank = |&j: &usize, &k: &usize| self.score(k, x[k]).total_cmp(&self.score(j, x[j]));
+
         if candidates.len() > 3 {
             candidates.select_nth_unstable_by(3, rank);
             candidates.truncate(3);
         }
         candidates.sort_by(rank);
+
         let spare = budget.nodes.saturating_sub(budget.result.nodes + 1);
         let mut probes = vec![];
+
         for &j in &candidates {
             for up in [false, true] {
                 if probes.len() < self.remaining
@@ -149,6 +159,7 @@ impl Brancher {
         }
         let iters = (budget.settings.iteration_limit - budget.result.iterations)
             / (probes.len().max(1) as u64);
+
         if !probes.is_empty() && iters > 0 {
             let mut settings = budget.settings.clone();
             settings.iteration_limit = iters.min(48);
@@ -164,19 +175,23 @@ impl Brancher {
             #[cfg(not(feature = "threads"))]
             let trials: Vec<_> = probes.iter().map(probe).collect();
             self.remaining -= probes.len();
+
             for (v, answer) in probes.into_iter().zip(trials) {
                 if let Some((steps, objective)) = answer {
                     budget.result.nodes += 1;
                     budget.result.iterations += steps;
+
                     if let Some(cost) = objective {
                         self.observe(v.j, v.value, v.up, p.sense().sign() * (cost - lp.objective));
                     }
                 }
             }
         }
+
         let j = candidates
             .into_iter()
             .max_by(|&j, &k| self.score(j, x[j]).total_cmp(&self.score(k, x[k])))?;
+
         Some((j, x[j].floor(), x[j].ceil(), x[j]))
     }
 }
@@ -191,9 +206,11 @@ fn evaluate(
     if settings.time_limit.is_some_and(|t| start.elapsed() >= t) {
         return None;
     }
+
     let mut child = p.clone();
     let mut lo = p.var_bounds().lower().to_vec();
     let mut hi = p.var_bounds().upper().to_vec();
+
     if v.up {
         lo[v.j] = v.value.ceil();
     } else {
@@ -202,10 +219,12 @@ fn evaluate(
     child.set_var_bounds(Bounds::new(lo, hi).ok()?).ok()?;
     let mut simplex = Simplex::new(&child).ok()?;
     simplex.extend_basis(&child, parent);
+
     let mut settings = settings.clone();
     settings.time_limit = settings
         .time_limit
         .map(|t| t.saturating_sub(start.elapsed()));
+
     if settings.time_limit == Some(Duration::ZERO) {
         return None;
     }
@@ -232,6 +251,7 @@ mod tests {
             Bounds::new(vec![0.; 8], vec![1.; 8]).unwrap(),
         )
         .unwrap();
+
         let ids = (0..8).collect::<Vec<_>>();
         let solve = |threads, limit, nodes| {
             solve_milp(
@@ -250,12 +270,14 @@ mod tests {
         assert_eq!(full.status, MilpStatus::Optimal);
         assert_eq!(full.incumbent.as_ref().unwrap().objective, 8.);
         assert!(full.nodes > 16);
+
         for threads in [1, if cfg!(feature = "threads") { 3 } else { 1 }] {
             for limit in [1, 10, 24, 150] {
                 let stopped = solve(threads, limit, 8);
                 assert!(stopped.nodes <= 8 && stopped.iterations <= limit);
                 assert!(stopped.best_bound.is_none_or(|b| b <= 8.));
             }
+
             let again = solve(threads, 10000, 512);
             assert_eq!(
                 (again.nodes, again.iterations),

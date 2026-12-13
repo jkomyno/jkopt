@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 pub(super) fn aggregate(p: &Problem, integers: &[usize]) -> Option<Problem> {
     let a = p.constraints();
     let b = p.row_bounds();
+
     if p.num_rows() > 10000
         || a.nnz() > 500_000
         || !a.values().contains(&-2.)
@@ -19,18 +20,23 @@ pub(super) fn aggregate(p: &Problem, integers: &[usize]) -> Option<Problem> {
         return None;
     }
     let mut owner = vec![None; p.num_vars()];
+
     for i in 0..p.num_rows() {
         let (js, vs) = a.row(i);
+
         if b.upper()[i] == 1. && vs.iter().all(|&v| v == 1.) {
             for &j in js {
                 owner[j as usize].get_or_insert(i);
             }
         }
     }
+
     let mut links = BTreeMap::<(usize, u32), Vec<u32>>::new();
     let mut keep = Vec::new();
+
     for i in 0..p.num_rows() {
         let (js, vs) = a.row(i);
+
         if b.lower()[i] == 0.
             && b.upper()[i] == f64::INFINITY
             && js.len() >= 3
@@ -50,17 +56,21 @@ pub(super) fn aggregate(p: &Problem, integers: &[usize]) -> Option<Problem> {
     if links.is_empty() || links.len() > p.num_rows() - keep.len() {
         return None;
     }
+
     let mut entries = Vec::with_capacity(a.nnz());
     let mut lo = Vec::new();
     let mut hi = Vec::new();
+
     for (i, r) in keep.into_iter().enumerate() {
         let (js, vs) = a.row(r);
         entries.extend(js.iter().zip(vs).map(|(&j, &v)| (i, j as usize, v)));
         lo.push(b.lower()[r]);
         hi.push(b.upper()[r]);
     }
+
     for ((_, x), mut zs) in links {
         let i = lo.len();
+
         zs.sort_unstable();
         zs.dedup();
         entries.push((i, x as usize, -1.));
@@ -68,28 +78,35 @@ pub(super) fn aggregate(p: &Problem, integers: &[usize]) -> Option<Problem> {
         lo.push(f64::NEG_INFINITY);
         hi.push(0.);
     }
+
     let build = match p.sense() {
         crate::Sense::Minimize => Problem::minimize,
         crate::Sense::Maximize => Problem::maximize,
     };
+
     let mut c = p.objective().to_vec();
     let mut offset = p.offset();
     let sign = p.sense().sign();
+
     if c.iter()
         .chain([&offset])
         .all(|v| v.fract() == 0. && v.abs() <= 1e8)
     {
         for i in 0..p.num_rows() {
             let (js, vs) = a.row(i);
+
             if b.lower()[i] == 1. && b.upper()[i] == 1. && vs.iter().all(|&v| v == 1.) {
                 let shift = js.iter().map(|&j| sign * c[j as usize]).fold(0., f64::min);
+
                 for &j in js {
                     c[j as usize] -= sign * shift;
                 }
+
                 offset += sign * shift;
             }
         }
     }
+
     build(
         c,
         Csr::from_triplets(lo.len(), p.num_vars(), entries).ok()?,
@@ -111,6 +128,7 @@ mod tests {
         // One trigger is mandatory. All three require both 3 and 4.
         let entries =
             (0..3).flat_map(|j| [(0, j, 1.), (j + 1, j, -2.), (j + 1, 3, 1.), (j + 1, 4, 1.)]);
+
         let p = Problem::minimize(
             vec![-3., -2., -1., 10., 10.],
             Csr::from_triplets(4, 5, entries).unwrap(),
@@ -124,6 +142,7 @@ mod tests {
         .unwrap()
         .with_offset(7.)
         .unwrap();
+
         let ids = [0, 1, 2, 3, 4];
         let q = aggregate(&p, &ids).unwrap();
         let objective = |p: &Problem| {
@@ -134,6 +153,7 @@ mod tests {
         };
         assert!(objective(&p) < objective(&q));
         assert_eq!(objective(&q), 24.);
+
         for mask in 0..32 {
             let eval = |p: &Problem| {
                 super::super::candidate(
@@ -146,6 +166,7 @@ mod tests {
             };
             assert_eq!(eval(&p), eval(&q));
         }
+
         assert!(aggregate(&p, &ids[..4]).is_none());
     }
 }

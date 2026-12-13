@@ -183,6 +183,7 @@ impl Conflicts {
         let mut bad = vec![0; words];
 
         let mut one = vec![0; words];
+
         let mut missing = vec![vec![0; words]; 12];
 
         for _ in 0..5 {
@@ -197,17 +198,20 @@ impl Conflicts {
                     exclude(&mut rows, to, &bad);
                 }
             }
+
             // If at most need-1 other groups can still contribute, this
             // unit must choose inside the cover, excluding its complement.
             for Cover { groups, need } in &rules.covers {
                 for (g, s) in groups.iter().zip(&mut missing) {
                     unavailable(&full, &rows, &g.inside, &dead, s);
                 }
+
                 for (k, g) in groups.iter().enumerate() {
                     // Consecutive independent words let LLVM vectorize
                     // the zero/one-available recurrences on SIMD targets.
                     bad.copy_from_slice(&full);
                     one.fill(0);
+
                     for (i, m) in missing[..groups.len()].iter().enumerate() {
                         if i != k {
                             intersect(&mut bad, &mut one, m);
@@ -216,6 +220,7 @@ impl Conflicts {
                     if *need == 2 {
                         bad.copy_from_slice(&one);
                     }
+
                     for ((d, &forced), &absent) in dead.iter_mut().zip(&bad).zip(&missing[k]) {
                         *d |= forced & absent;
                     }
@@ -346,6 +351,7 @@ impl Conflicts {
 fn packing_conflicts(p: &Problem, rows: &mut [Vec<u64>]) {
     for (i, &cap) in p.row_bounds().upper().iter().enumerate() {
         let (js, a) = p.constraints().row(i);
+
         if !cap.is_finite()
             || js.len() > 128
             || a.iter()
@@ -429,6 +435,7 @@ mod tests {
             Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
         )
         .unwrap();
+
         let mut rows = vec![vec![0]; 4];
         packing_conflicts(&p, &mut rows);
         assert_eq!(rows, [[2], [1], [0], [0]]);
