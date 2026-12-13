@@ -271,8 +271,9 @@ mod tests {
                 let mut list: Vec<_> = (0..4)
                     .map(|_| (i64::from(draw() % 1024), (draw() % 16) << 27))
                     .collect();
-                list.sort_unstable();
+                list.sort_unstable_by_key(|p| (p.1, p.0));
                 list.dedup_by_key(|p| p.1);
+                list.sort_unstable();
                 for d in bits(list[draw() as usize % list.len()].1.into()) {
                     demand[d] += 1;
                 }

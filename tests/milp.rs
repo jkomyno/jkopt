@@ -851,26 +851,37 @@ fn pricing_requires_proof_that_adjacent_intervals_cannot_split() {
     // Two workers are needed on both of the first two days. Each maximal
     // two-day run costs three. Without a join row the two free singletons
     // can be used instead and that cost cannot be assumed.
-    for join in [true, false] {
-        let mut lo = vec![2., 2., 0.];
+    for (join, triangle, expected) in [(true, false, 6.), (false, false, 0.), (true, true, 1.)] {
+        // With three workers, the free plans are a full run or each
+        // worker's own singleton. A half mix covers two workers daily.
+        // The six shifts cannot be a sum of three odd counts, so at
+        // least one unit must be paid. Two full runs and one rest attain it.
+        let workers = if triangle { 3 } else { 2 };
+        let mut lo = vec![2., 2., if triangle { 2. } else { 0. }];
         let mut hi = lo.clone();
         let mut entries = vec![];
-        let mut costs = vec![0.; 6];
+        let mut costs = vec![0.; 3 * workers];
 
-        for j in 0..6 {
+        for j in 0..3 * workers {
             entries.extend([(j % 3, j, 1.), (3 + j, j, 1.)]);
             lo.push(f64::NEG_INFINITY);
             hi.push(1.);
         }
 
-        for w in 0..2 {
+        for w in 0..workers {
             for rest in [false, true] {
                 let mut runs = vec![];
 
                 for start in 0..3 {
                     for end in start + 1..=3 {
                         runs.push((start, end, costs.len()));
-                        costs.push(if !rest && start == 0 && end == 2 {
+                        costs.push(if triangle {
+                            if rest {
+                                f64::from(end - start == 3)
+                            } else {
+                                f64::from(end - start != 3 && !(start == w && end == w + 1))
+                            }
+                        } else if !rest && start == 0 && end == 2 {
                             3.
                         } else {
                             0.
@@ -922,11 +933,11 @@ fn pricing_requires_proof_that_adjacent_intervals_cannot_split() {
             1,
         )
         .unwrap();
-        assert_eq!(result.best_bound, Some(if join { 6. } else { 0. }));
+        assert_eq!(result.best_bound, Some(expected));
 
         if join {
             assert_eq!(result.status, MilpStatus::Optimal);
-            assert_eq!(result.incumbent.unwrap().objective, 6.);
+            assert_eq!(result.incumbent.unwrap().objective, expected);
             assert_eq!(result.iterations, 0);
         }
     }
