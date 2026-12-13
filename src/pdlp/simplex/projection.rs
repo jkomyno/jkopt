@@ -221,6 +221,7 @@ mod tests {
             Bounds::new(vec![1., 0.], vec![1., 1.]).unwrap(),
         )
         .unwrap();
+
         let mut point = [1., 0.5];
         project_rows(&p, &mut point, &[0., 1.]);
         assert_eq!(point, [1., 0.5]);

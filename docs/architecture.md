@@ -445,6 +445,16 @@ accumulation and tie order while avoiding full scans of the dual ratio
 candidates, basic values and edge weights. If the index list grows past
 one sixteenth of the vector during a scatter, dense loops take over.
 
+On sparse dual steps the solver keeps one bit per basic row to record
+bound violations. The first scan sets the bits. Each exchange revisits
+the positions reached by the incoming column, including the pivot row.
+The solver reads set bits in row order to preserve tie breaking. A batch
+of bound flips refreshes the rows reached by the combined right-hand
+side before the pivot. Dense updates, primal steps and refactorizations
+invalidate the bits and restore full finite checks. The same support
+lists let the next solve clear only previously written entries of its
+work vectors.
+
 Each solve reconstructs basic values and reduced costs from the retained
 basis and current data. If a bound edit leaves prices valid, dual simplex
 repairs violated bounds using steepest-edge pricing. A feasible point
@@ -603,6 +613,15 @@ passes after one third of the overall deadline. Sequential column pushes
 are charged to the iteration budget and can use at most one third of it.
 The root solve applies the current variable bounds and recomputes the
 point. See [measured limits](../benchmarks/crossover.md).
+
+On tall unit boxes with a constant objective, a feasible point suffices
+for the node relaxation. During the first third of the time budget the
+solver tries a balanced point at each node, respecting the current
+branch bounds. If needed it makes up to 32 cyclic row projection sweeps,
+keeping fixed coordinates unchanged. It checks the point against the
+node KKT conditions before acceptance. Each sweep costs one iteration,
+with one iteration reserved for simplex. A failed trial falls back to
+simplex without pruning the node. See the [MILP child measurements](../benchmarks/reoptimization.md).
 
 The solver keeps one revised simplex basis. At each fractional solution
 it tries rounding the discrete coordinates, checks row activities and
