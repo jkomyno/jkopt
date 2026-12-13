@@ -8,6 +8,7 @@ use core::fmt;
 
 mod flow;
 mod integral;
+mod packing;
 
 /// Why a mixed-integer solve stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -281,6 +282,14 @@ pub fn solve_milp(
     }
     if device != Device::Cpu {
         return Err(MilpError::UnsupportedDeviceModel);
+    }
+    if let Some(point) = packing::solve(problem, integer_columns, expired) {
+        result.best_bound = Some(point.objective);
+        result.gap = Some(0.);
+        result.incumbent = Some(point);
+        result.status = MilpStatus::Optimal;
+        result.solve_time = start.elapsed();
+        return Ok(result);
     }
     let original = problem;
     let scaled = equilibrate(problem);

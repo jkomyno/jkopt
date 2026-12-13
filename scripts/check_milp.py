@@ -62,8 +62,8 @@ def main():
     args = parser.parse_args()
     print("name\tobjective\tviolation")
     selections = {
-        "stress": ["flugpl", "gr4x6", "enlight4"],
-        "lots": [f"lots-{n}" for n in (4, 8, 16, 32, 64)],
+        "stress": ["flugpl", "gr4x6", "enlight4", "enlight_hard", "markshare_4_0"],
+        "lots": [f"lots-{n}" for n in (4, 8, 16, 32, 64, 128)],
     }
     with tempfile.TemporaryDirectory() as tmp:
         for group, names in selections.items():

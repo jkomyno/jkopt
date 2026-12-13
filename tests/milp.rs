@@ -277,3 +277,43 @@ fn opposing_row_scales_keep_the_same_integer_optimum() {
         assert_eq!(r.incumbent.unwrap().objective, 10.);
     }
 }
+
+#[test]
+fn weighted_capacity_pairs_match_exhaustive_search() {
+    for seed in 1..60 {
+        let mut entries = vec![(0, 0, 1.), (1, 1, 1.)];
+        for j in 0..9 {
+            entries.push((0, j + 2, ((seed * j + 2 * j * j) % 17) as f64));
+            entries.push((1, j + 2, ((seed * seed + j * j + 1) % 13) as f64));
+        }
+        let a = Csr::from_triplets(2, 11, entries).unwrap();
+        let mut costs = vec![0.; 11];
+        costs[0] = 2.;
+        costs[1] = 3.;
+        let mut hi = vec![1.; 11];
+        hi[..2].fill(f64::INFINITY);
+        let p = Problem::minimize(
+            costs,
+            a,
+            Bounds::equal_to(vec![29., 17.]).unwrap(),
+            Bounds::new(vec![0.; 11], hi).unwrap(),
+        )
+        .unwrap();
+        let mut best = f64::INFINITY;
+        for mask in 0..512 {
+            let mut x = [0.; 11];
+            for j in 0..9 {
+                x[j + 2] = ((mask >> j) & 1) as f64;
+            }
+            x[0] = 29. - p.constraints().row_dot(0, &x);
+            x[1] = 17. - p.constraints().row_dot(1, &x);
+            if x[0] >= 0. && x[1] >= 0. {
+                best = best.min(p.objective_value(&x));
+            }
+        }
+        let r = solve_milp(&p, &[2, 3, 4, 5, 6, 7, 8, 9, 10], Settings::default(), 1).unwrap();
+        assert_eq!(r.nodes, 0);
+        assert_eq!(r.status, MilpStatus::Optimal);
+        assert_eq!(r.incumbent.unwrap().objective, best);
+    }
+}
