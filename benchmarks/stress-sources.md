@@ -10,9 +10,9 @@ python3 scripts/fetch_stress.py --names bdry2 supportcase22
 
 | Tier | Models | Download | Expanded | Largest matrix |
 | --- | ---: | ---: | ---: | ---: |
-| 1 | 7 | 3.5 MiB | 30 MiB | 524,288 nonzeros |
-| 2 | 12 | 24 MiB | 377 MiB | 1,500,003 nonzeros |
-| 3 | 15 | 94 MiB | 1,557 MiB | 20,078,717 nonzeros |
+| 1 | 8 | 3.5 MiB | 30 MiB | 524,288 nonzeros |
+| 2 | 13 | 24 MiB | 377 MiB | 1,500,003 nonzeros |
+| 3 | 16 | 94 MiB | 1,557 MiB | 20,078,717 nonzeros |
 
 The fetcher checks both the archive and the expanded MPS against SHA-256
 hashes. It reuses verified files in `.cache/benchmarks/stress/`. Three
@@ -36,6 +36,11 @@ command should print `Infeasible` and exit with status 1. Compare LP results
 only with other continuous relaxations. In particular, an integer optimum
 does not validate an LP result.
 
+[gr4x6](https://miplib.zib.de/instance_details_gr4x6.html) exercises root
+propagation. Each capacity row bounds a continuous variable through a
+binary switch. With the original file, the integer optimum is 202.35
+and the continuous optimum is 185.55.
+
 ## Selection and references
 
 Five large LPs come from the [Mittelmann LPfeas](https://plato.asu.edu/ftp/lpfeas.html)
@@ -48,7 +53,7 @@ Rows, columns and matrix nonzeros count the MPS data loaded by HiGHS
 objective entries or omit isolated network nodes.
 
 Six MIPs come from the [MIPLIB 2017 benchmark](https://miplib.zib.de/tag_benchmark.html)
-and three more from the [collection](https://miplib.zib.de/tag_collection.html).
+and four more from the [collection](https://miplib.zib.de/tag_collection.html).
 The sample includes small integrality checks, hard scheduling and partitioning
 problems, and two open cases. Tier measures input size. The separate
 `difficulty` column records MIPLIB's labels on 2026-12-13.

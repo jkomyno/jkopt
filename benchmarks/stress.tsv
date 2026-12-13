@@ -1,5 +1,6 @@
 tier	name	kind	suite	difficulty	rows	cols	nnz	mip_optimum	url	format	sha256	mps_sha256	mip_status
 1	flugpl	milp	miplib-collection	easy	18	18	46	1201500	https://miplib.zib.de/WebData/instances/flugpl.mps.gz	gzip	d0b817caf496c95336f64815a740d6a54db1e37924785fcfd3c5da3ee6a15640	a1f0cb79a95639450dd984473a00efca24365457153d7fcb859c6581ddab4c2c	opt
+1	gr4x6	milp	miplib-collection	easy	34	48	96	202.35	https://miplib.zib.de/WebData/instances/gr4x6.mps.gz	gzip	ecb539938284a6453b8b94f47dfdd88d635e47cfd2977365f7246bb62ed562c7	ea26ad68f05f0bc48027634871bc270916657da096b72d670fcf755b3a43c739	opt
 1	enlight4	milp	miplib-collection	easy	16	32	80		https://miplib.zib.de/WebData/instances/enlight4.mps.gz	gzip	aedbc5548d52217e0c585f942ed45e69884c19cefee6cdc2203cdc87ac45d49a	186960641817b3d03ca570975a24d024bc61698b5ff6ea2aeb3b06f2aad9bd2d	inf
 1	markshare_4_0	milp	miplib-benchmark	easy	4	34	123	1	https://miplib.zib.de/WebData/instances/markshare_4_0.mps.gz	gzip	1a1feb04f5637db9f69be53bd6224fcd9fe5b8d750870d9b2002b535d25f4353	a05d1c8c1a1e0646ea31965fd5e05af7a41801db3cb1820b2ab4cd95c7bc32db	opt
 1	markshare2	milp	miplib-benchmark	hard	7	74	434	1	https://miplib.zib.de/WebData/instances/markshare2.mps.gz	gzip	8b1ea0bee5d89f3247cfbf6fd5fbd1234ea48e1d7081a8b7fbd827602b4b8914	35013a309b073f42e163e01a485909055b52a5d816fdd18345576473f8ed1458	opt
