@@ -82,6 +82,63 @@ Neither run establishes a time-to-proof speedup. For jkopt, the extra
 time improved the bounds while the costs stayed at the one-second
 values.
 
+## Reoptimization and root cuts
+
+This follow-up changes the proof search on the same two development
+models. It preserves the verified costs of 56,138 and 26,374.
+The [architecture notes](../docs/architecture.md#larger-partitions)
+describe the cuts and the assumptions behind the basis snapshots.
+
+### Twelve LP solves
+
+The [three trials per build](results/airline-reoptimization-m1-pro.tsv)
+rotate the build order and use a 30-second ceiling. Each run reached
+the 12-solve limit with a proof still open. The budget includes the
+root, every reoptimization after adding cuts and any branch LPs.
+The table gives medians. Changes to the relaxation or pivot sequence
+can change which branches the solver explores.
+
+| Model | Build | Pivots | Time | Lower bound | Peak RSS |
+|---|---|---:|---:|---:|---:|
+| air04 | Previous `51d35dc` | 68,260 | 9.647 s | 55,602.75 | 31.42 MiB |
+| air04 | Parent basis `dfb5254` | 4,397 | 1.030 s | 55,602.75 | 30.30 MiB |
+| air04 | With cuts `b95d3c3` | 3,762 | 0.954 s | 55,653.93 | 36.80 MiB |
+| air05 | Previous `51d35dc` | 4,159 | 0.617 s | 25,963.77 | 33.81 MiB |
+| air05 | Parent basis `dfb5254` | 2,179 | 0.449 s | 25,972.83 | 33.20 MiB |
+| air05 | With cuts `b95d3c3` | 1,890 | 0.435 s | 26,032.07 | 37.41 MiB |
+
+The median time to process 12 LPs improved by 10.12× and 1.42×.
+The baseline and parent-basis builds visited only branch LPs after
+the initial root. The last build spent part of that budget tightening
+the root and used more memory. At 12 solves neither queue can fill.
+Local load varied, while the pivot counts repeated for every build
+and model. These ratios measure progress under a work limit. Time to
+prove optimality remains unknown.
+
+### Time limits
+
+Across [three one-second trials](results/airline-cuts-m1-pro.tsv),
+the median gap on `air04` fell from 0.995% to 0.862%. On `air05`
+it fell from 1.495% to 0.978%. All 12 exported schedules passed the
+independent check with zero violation. The [four regression cases](results/airline-cuts-regression-m1-pro.tsv)
+still finished with proofs in under one second.
+
+In [one fresh 15-second pair per model](results/airline-cuts-highs-m1-pro.tsv),
+jkopt found cheaper schedules and stronger lower bounds than HiGHS
+on both models. Both solvers reached the deadline on both models.
+
+| Model | Solver | Bound | Feasible cost | Relative proof gap |
+|---|---|---:|---:|---:|
+| air04 | jkopt `b95d3c3` | 55,873.60 | 56,138 | 0.471% |
+| air04 | HiGHS 1.16.1 | 55,669.00 | 56,148 | 0.853% |
+| air05 | jkopt `b95d3c3` | 26,176.38 | 26,374 | 0.749% |
+| air05 | HiGHS 1.16.1 | 25,982.00 | 26,402 | 1.591% |
+
+The two new jkopt schedules passed independent verification with
+zero violation. The six-model proof count remains four. Both airline
+instances informed the design, so the comparison gives no estimate
+of performance on unseen problems.
+
 ## Reproduce
 
 The comparison script checks exported jkopt solutions using a separate
@@ -108,4 +165,19 @@ after="$work/d47ad37/target/release/jkopt"
 uv run scripts/compare_roster.py "$after" --before "$before" --limit 1 --trials 3 --names "$@"
 uv run scripts/compare_roster.py "$after" --before "$before" --limit 1 --trials 1 --names air03 nw04 irp eil33-2
 uv run scripts/compare_roster.py "$after" --limit 15 --trials 1 --names "$@"
+```
+
+For the follow-up, use the same archive and release build steps with
+`51d35dc`, `dfb5254` and `b95d3c3`. Run the three builds in that order,
+then rotate the starting build once for each subsequent trial.
+
+```sh
+for rev in 51d35dc dfb5254 b95d3c3; do
+  python3 scripts/run_stress.py stress --names air04 air05 --method milp --nodes 12 --tolerance 1e-8 --seconds 30 --wall 40 --binary "$work/$rev/target/release/jkopt"
+done
+before="$work/51d35dc/target/release/jkopt"
+after="$work/b95d3c3/target/release/jkopt"
+uv run scripts/compare_roster.py "$after" --before "$before" --limit 1 --trials 3 --names air04 air05
+uv run scripts/compare_roster.py "$after" --before "$before" --limit 1 --trials 1 --names air03 nw04 irp eil33-2
+uv run scripts/compare_roster.py "$after" --limit 15 --trials 1 --names air04 air05
 ```
