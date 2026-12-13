@@ -15,6 +15,7 @@ const SHIFT: f64 = 10.0;
 
 #[derive(Clone, Copy)]
 enum Backend {
+    Auto,
     Pdhg,
     Direct,
 }
@@ -29,6 +30,7 @@ impl Backend {
     fn solve(self, problem: &Problem, settings: Settings) -> Attempt {
         let start = Instant::now();
         let solver = match self {
+            Self::Auto => Solver::new_auto(problem, settings),
             Self::Pdhg => Solver::new(problem, settings),
             Self::Direct => Solver::new_direct(problem, settings),
         };
@@ -43,6 +45,7 @@ impl Backend {
 
     fn name(self) -> &'static str {
         match self {
+            Self::Auto => "auto",
             Self::Pdhg => "pdhg",
             Self::Direct => "direct",
         }
@@ -141,8 +144,9 @@ fn options() -> Result<Options, String> {
                 options.method = match value.as_str() {
                     "pdhg" => Method::Single(Backend::Pdhg),
                     "direct" => Method::Single(Backend::Direct),
+                    "auto" => Method::Single(Backend::Auto),
                     "hybrid" => Method::Hybrid,
-                    _ => return Err(bad(&"expected pdhg, direct or hybrid")),
+                    _ => return Err(bad(&"expected pdhg, direct, auto or hybrid")),
                 };
             }
             "--tolerance" => {

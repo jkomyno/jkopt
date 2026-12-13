@@ -259,15 +259,36 @@ pub(super) fn interior(
 
     let mut products = Products::default();
     kkt::evaluate(problem, &center.x, &center.y, &mut products);
-    relax_face(
-        problem,
-        center,
-        &products,
-        &scaling,
-        settings,
-        start,
-        Some(steps),
-    )
+    let mut attempt = |normalize| {
+        if *steps >= settings.iteration_limit
+            || settings.time_limit.is_some_and(|t| start.elapsed() >= t)
+        {
+            return None;
+        }
+        relax_face(
+            problem,
+            center,
+            &products,
+            &scaling,
+            settings,
+            start,
+            Some(Trial { steps, normalize }),
+        )
+    };
+
+    // A QP can have curvature many orders larger than its scaled linear
+    // term. Retry from the original point with balanced objective units
+    // and a wider initial margin. Both passes debit the same budget.
+    let point = attempt(false);
+    if problem.quadratic().is_some() && point.is_none() {
+        return attempt(true);
+    }
+    point
+}
+
+struct Trial<'a> {
+    steps: &'a mut u64,
+    normalize: bool,
 }
 
 fn relax_face(
@@ -277,10 +298,10 @@ fn relax_face(
     scaling: &Scaling,
     settings: &Settings,
     start: Instant,
-    mut steps: Option<&mut u64>,
+    mut trial: Option<Trial<'_>>,
 ) -> Option<Point> {
     let sign = problem.sense().sign();
-    let objective = scaling.objective(problem.objective().iter().map(|c| sign * c));
+    let mut objective = scaling.objective(problem.objective().iter().map(|c| sign * c));
     let mut x = scaling.vars(candidate.x.iter().copied());
     let mut prices = scaling.duals(candidate.y.iter().copied());
     prices.extend(
@@ -289,7 +310,8 @@ fn relax_face(
                 .objective()
                 .iter()
                 .zip(&products.aty)
-                .map(|(c, aty)| sign * c - aty),
+                .enumerate()
+                .map(|(j, (c, aty))| sign * c + products.qx.get(j).copied().unwrap_or(0.0) - aty),
         ),
     );
     let vars = problem.var_bounds();
@@ -298,6 +320,26 @@ fn relax_face(
     // of magnitude. Normalize the whole inequality system before seeding slacks.
     let scale = system.bounds.iter().map(|b| b.abs()).fold(1.0, f64::max);
 
+    // The extra substitution x' = x / scale leaves linear costs unchanged
+    // after dividing the objective by scale, but multiplies Q by scale.
+    system.hessian = problem
+        .quadratic()
+        .map(|q| scaling.quadratic(q, sign * scale));
+
+    let normalize = trial.as_ref().is_some_and(|t| t.normalize);
+    let mut magnitude = 1.0;
+
+    if normalize && let Some(q) = &mut system.hessian {
+        magnitude = q.values().iter().fold(1.0_f64, |z, v| z.max(v.abs()));
+        if !magnitude.is_finite() {
+            return None;
+        }
+        q.scale(&vec![magnitude.recip(); q.nrows()], &vec![1.0; q.ncols()]);
+        for value in objective.iter_mut().chain(&mut prices) {
+            *value /= magnitude;
+        }
+    }
+
     for value in system.bounds.iter_mut().chain(&mut x) {
         *value /= scale;
     }
@@ -305,7 +347,7 @@ fn relax_face(
     let rows = problem.row_bounds();
     // Equality multipliers are free. Give the remaining bound slacks
     // and prices a wider initial margin on cold equality models.
-    let floor = if steps.is_some() && rows.lower() == rows.upper() {
+    let floor = if normalize || (trial.is_some() && rows.lower() == rows.upper()) {
         0.1
     } else {
         0.01
@@ -314,7 +356,7 @@ fn relax_face(
     let mut iterate = system.warm_start(x, &prices, floor);
     // Allow 24 MiB of factor values for a dedicated interior solve.
     // Optional PDHG polishing retains its smaller budget.
-    let mut newton = if steps.is_some() {
+    let mut newton = if trial.is_some() {
         NewtonSystem::for_trial(&system)?
     } else {
         NewtonSystem::new(&system, 1e-7, 1e-9)?
@@ -325,7 +367,11 @@ fn relax_face(
     // displacement settles. Require a tighter check or let PDHG continue.
     let target = settings.tolerance.min(1e-6);
     let mut best = None;
-    let mut best_error = target;
+    let mut best_error = if system.hessian.is_some() {
+        settings.tolerance
+    } else {
+        target
+    };
     // Try once on the first acceptable face and again closer to the
     // solution, where slack and multiplier magnitudes separate more clearly.
     let mut thresholds = [target, target.min(1e-9)].into_iter().peekable();
@@ -343,7 +389,7 @@ fn relax_face(
             break;
         }
 
-        if let Some(count) = steps.as_deref_mut() {
+        if let Some(count) = trial.as_mut().map(|t| &mut *t.steps) {
             if *count >= settings.iteration_limit {
                 break;
             }
@@ -359,6 +405,11 @@ fn relax_face(
             x: iterate.x.iter().map(|v| v * scale).collect(),
             y: system.multipliers(&iterate.y, problem.num_rows()),
         };
+        if normalize {
+            for y in &mut point.y {
+                *y *= magnitude;
+            }
+        }
         scaling.to_original(&mut point.x, &mut point.y);
 
         for (col, x) in point.x.iter_mut().enumerate() {
@@ -370,11 +421,16 @@ fn relax_face(
             break;
         }
         if error > target {
+            // Preserve a verified point while seeking higher accuracy.
+            if error < best_error {
+                best = Some(point);
+                best_error = error;
+            }
             continue;
         }
         // Keep the best acceptable point even if a later factorization fails.
         // Give loose points more time for the active set to settle.
-        let extra = if steps.is_some() && error <= 1e-10 {
+        let extra = if trial.is_some() && error <= 1e-10 {
             1
         } else if error <= 1e-8 {
             6
@@ -384,9 +440,11 @@ fn relax_face(
         stop = stop.min(step + extra);
         let mut trial = (error, point);
 
-        if thresholds
-            .next_if(|&threshold| error <= threshold)
-            .is_some()
+        // The active-face correction below solves an LP stationarity system.
+        if system.hessian.is_none()
+            && thresholds
+                .next_if(|&threshold| error <= threshold)
+                .is_some()
         {
             let (m, n) = (problem.num_rows(), problem.num_vars());
             let mut face = vec![Side::Free; n + m];
@@ -426,6 +484,62 @@ fn relax_face(
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    #[test]
+    fn quadratic_newton_directions_include_curvature_and_respect_limits() {
+        // The off-diagonal term couples the coordinates. At (1, 2) the
+        // signed gradient is (1, 1), the price of x + y >= 3.
+        for sign in [1.0, -1.0] {
+            for equality in [false, true] {
+                let make = if sign > 0.0 {
+                    Problem::minimize
+                } else {
+                    Problem::maximize
+                };
+                let rows = if equality {
+                    Bounds::equal_to(vec![3.0])
+                } else {
+                    Bounds::new(vec![3.0], vec![f64::INFINITY])
+                }
+                .unwrap();
+                let problem = make(
+                    vec![-3.0 * sign, -4.0 * sign],
+                    Csr::from_triplets(1, 2, [(0, 0, 1.0), (0, 1, 1.0)]).unwrap(),
+                    rows,
+                    Bounds::free(2),
+                )
+                .unwrap()
+                .with_quadratic(
+                    Csr::from_triplets(
+                        2,
+                        2,
+                        [
+                            (0, 0, 2.0 * sign),
+                            (1, 1, 2.0 * sign),
+                            (0, 1, sign),
+                            (1, 0, sign),
+                        ],
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+
+                let center = Point::zero(&problem);
+                let opts = Settings {
+                    tolerance: 1e-9,
+                    ..Settings::default()
+                };
+                let mut steps = opts.iteration_limit;
+                assert!(interior(&problem, &center, &opts, Instant::now(), &mut steps).is_none());
+                steps = 0;
+                let point = interior(&problem, &center, &opts, Instant::now(), &mut steps).unwrap();
+                assert!(steps > 0 && steps <= opts.iteration_limit);
+                assert!((point.x[0] - 1.0).abs() < 1e-7);
+                assert!((point.x[1] - 2.0).abs() < 1e-7);
+                assert!((point.y[0] - 1.0).abs() < 1e-7);
+            }
+        }
+    }
 
     #[test]
     fn refine_recovers_a_vertex_despite_redundant_active_rows() {

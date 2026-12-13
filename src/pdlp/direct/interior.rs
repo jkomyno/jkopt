@@ -1,4 +1,4 @@
-//! Mehrotra predictor-corrector steps for min cᵀx with Ax ≥ b.
+//! Mehrotra predictor-corrector steps for min ½xᵀQx + cᵀx with Ax ≥ b.
 
 use faer::sparse::{SparseColMat, Triplet};
 
@@ -17,6 +17,7 @@ pub(in crate::pdlp) enum Mode<'a> {
 pub(in crate::pdlp) struct Inequalities {
     pub(in crate::pdlp) matrix: Csr<f64>,
     pub(in crate::pdlp) bounds: Vec<f64>,
+    pub(in crate::pdlp) hessian: Option<Csr<f64>>,
     prices: Vec<(usize, f64)>,
     fixed: Vec<bool>,
     phase_one: bool,
@@ -108,6 +109,7 @@ impl Inequalities {
             bounds,
             prices,
             fixed,
+            hessian: None,
             phase_one: scales.is_none(),
         })
     }
@@ -183,6 +185,7 @@ pub(in crate::pdlp) struct NewtonSystem<'a> {
     factor: Factorization,
     normal: Option<Normal>,
     signs: Option<Vec<i8>>,
+    curvature: Vec<f64>,
     primal_shift: f64,
     dual_shift: f64,
     inequalities: usize,
@@ -203,7 +206,14 @@ impl<'a> NewtonSystem<'a> {
     }
 
     pub(in crate::pdlp) fn for_trial(problem: &'a Inequalities) -> Option<Self> {
-        Self::build(problem, 1e-7, 1e-9, 3 * 1024 * 1024, Normal::new(problem))
+        let limit = 3 * 1024 * 1024;
+        if problem.hessian.is_some() {
+            // A shift on the dual block softens equalities and active
+            // bounds. Keep it small for ill-conditioned difference rows
+            // and refine both directions against the unshifted system.
+            return Self::build(problem, 1e-10, 1e-15, limit, None);
+        }
+        Self::build(problem, 1e-7, 1e-9, limit, Normal::new(problem))
     }
 
     fn build(
@@ -217,14 +227,39 @@ impl<'a> NewtonSystem<'a> {
         let (n, m) = (matrix.ncols(), matrix.nrows());
         let inequalities = problem.fixed.iter().filter(|&&eq| !eq).count();
 
-        if inequalities == 0 {
+        if inequalities == 0 && problem.hessian.is_none() {
             return None;
         }
 
         let mut entries = Vec::with_capacity(n + m + matrix.nnz());
 
+        // The Q diagonal survives both relative regularization and a
+        // uniform-shift retry. Only its upper triangle enters sparse LDLᵀ.
+        let mut curvature = Vec::new();
+
+        if let Some(q) = &problem.hessian {
+            curvature.resize(n, 0.0);
+
+            for (i, diagonal) in curvature.iter_mut().enumerate() {
+                let (indices, values) = q.row(i);
+
+                for (&col, &value) in indices.iter().zip(values) {
+                    let j = col as usize;
+
+                    if j == i {
+                        *diagonal = value;
+                    } else if j > i {
+                        entries.push(Triplet::new(i, j, value));
+                    }
+                }
+            }
+        }
         for j in 0..n {
-            entries.push(Triplet::new(j, j, primal_shift));
+            entries.push(Triplet::new(
+                j,
+                j,
+                primal_shift + curvature.get(j).copied().unwrap_or(0.0),
+            ));
         }
         for i in 0..m {
             let (indices, values) = matrix.row(i);
@@ -240,6 +275,7 @@ impl<'a> NewtonSystem<'a> {
         Some(Self {
             problem,
             upper,
+            curvature,
             factor,
             normal,
             primal_shift,
@@ -278,14 +314,19 @@ impl<'a> NewtonSystem<'a> {
         let mut rhs = vec![0.0; n + m];
 
         for (j, &cost) in objective.iter().enumerate() {
-            rhs[j] = -cost;
+            rhs[j] = -cost
+                - self
+                    .problem
+                    .hessian
+                    .as_ref()
+                    .map_or(0.0, |q| q.row_dot(j, x));
 
             // A constant shift can stall progress on large coordinates.
             // Regularize the relative step, retaining a small absolute floor.
             if !self.problem.phase_one {
                 let diagonal = self.upper.col_range(j).end - 1;
-                self.upper.val_mut()[diagonal] =
-                    (self.primal_shift / (1.0 + x[j].abs()).powi(2)).max(1e-13);
+                self.upper.val_mut()[diagonal] = self.curvature.get(j).copied().unwrap_or(0.0)
+                    + (self.primal_shift / (1.0 + x[j].abs()).powi(2)).max(1e-13);
             }
         }
 
@@ -314,9 +355,9 @@ impl<'a> NewtonSystem<'a> {
         }
 
         let count = self.inequalities as f64;
-        mu /= count;
+        mu /= count.max(1.0);
 
-        if !mu.is_finite() || mu <= 0.0 {
+        if !mu.is_finite() || (self.inequalities > 0 && mu <= 0.0) {
             return None;
         }
 
@@ -331,7 +372,8 @@ impl<'a> NewtonSystem<'a> {
 
             for j in 0..n {
                 let diagonal = self.upper.col_range(j).end - 1;
-                self.upper.val_mut()[diagonal] = self.primal_shift;
+                self.upper.val_mut()[diagonal] =
+                    self.curvature.get(j).copied().unwrap_or(0.0) + self.primal_shift;
             }
 
             factor.refactor(&self.upper, signs).ok()?;
@@ -339,7 +381,10 @@ impl<'a> NewtonSystem<'a> {
         // Early polishing steps only need to identify the active set.
         // Refine the unshifted equations near complementarity and throughout
         // Phase I, where small errors can invalidate the certificate.
-        let refinements = if self.problem.phase_one || mu <= f64::EPSILON.sqrt() {
+        let refinements = if self.problem.hessian.is_some()
+            || self.problem.phase_one
+            || mu <= f64::EPSILON.sqrt()
+        {
             2
         } else {
             0
@@ -365,6 +410,11 @@ impl<'a> NewtonSystem<'a> {
                 let mut residual = base.to_vec();
                 let (dx, dy) = delta.split_at(n);
 
+                if let Some(q) = &self.problem.hessian {
+                    for (j, item) in residual[..n].iter_mut().enumerate() {
+                        *item -= q.row_dot(j, dx);
+                    }
+                }
                 for i in 0..m {
                     let (indices, values) = matrix.row(i);
                     let mut activity = 0.0;
@@ -408,6 +458,14 @@ impl<'a> NewtonSystem<'a> {
         };
 
         let (affine, ds, alpha, beta) = direction(&rhs)?;
+        if self.inequalities == 0 {
+            // Equality QPs have no complementarity to center. The full
+            // Newton step solves the linear KKT equations directly.
+            for (value, step) in x.iter_mut().chain(y).zip(affine) {
+                *value += step;
+            }
+            return Some(0.0);
+        }
         let dy = &affine[n..];
         let predicted = (0..m)
             .map(|i| (slack[i] + alpha * ds[i]) * (y[i] + beta * dy[i]))

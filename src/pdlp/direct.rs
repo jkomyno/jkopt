@@ -252,6 +252,7 @@ struct BoxSplit {
 }
 
 pub(super) struct Direct {
+    pub(super) try_interior: bool,
     factorization: Factorization,
     var_scale: Vec<f64>,
     objective: Vec<f64>,
@@ -278,6 +279,7 @@ impl Direct {
         let size = factorization.symbolic.nrows();
 
         Ok(Self {
+            try_interior: false,
             factorization,
             var_scale: equilibration.vars,
             objective: vec![0.0; cols],
@@ -345,6 +347,7 @@ impl Direct {
         }
 
         let mut iterations = 0_u64;
+        let mut trial = self.try_interior;
         let status = loop {
             if let Some(proof) = &certificate {
                 break proof.status();
@@ -368,6 +371,28 @@ impl Direct {
                 break Status::TimeLimit;
             }
 
+            // Let fast warm updates finish on the cached factor first. Limit
+            // the extra factorization to one attempt per solve. Failure leaves
+            // the ADMM state intact and consumes the same iteration budget.
+            if trial && iterations >= 128 {
+                trial = false;
+                let mut options = settings.clone();
+                options.time_limit = settings.time_limit.map(|t| t / 2);
+
+                if options.time_limit.is_none_or(|t| start.elapsed() < t)
+                    && let Some(point) =
+                        super::boost::interior(problem, center, &options, start, &mut iterations)
+                {
+                    let checked = kkt::evaluate(problem, &point.x, &point.y, &mut self.products);
+                    if checked.worst() <= settings.tolerance {
+                        self.candidate_x = point.x;
+                        self.candidate_y = point.y;
+                        kkt = checked;
+                        break Status::Optimal;
+                    }
+                }
+                continue;
+            }
             let spacing = u64::from(settings.check_every);
             let batch = iterations
                 .max(1)

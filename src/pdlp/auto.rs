@@ -92,7 +92,10 @@ fn can_reduce(p: &Problem) -> bool {
 }
 
 impl Solver {
-    /// Selects a method for a linear program on one CPU thread in `f64`.
+    /// Selects a method for an LP or convex QP on one CPU thread in `f64`.
+    ///
+    /// With `direct`, box-constrained QPs start with cached ADMM steps and
+    /// can try a bounded interior solve if the initial steps are insufficient.
     ///
     /// Unit assignment problems can use sparse minimum-cost matching.
     /// Packing LPs with a dominant resource in each column can use
@@ -107,7 +110,8 @@ impl Solver {
     ///
     /// # Errors
     ///
-    /// Returns the same settings and model errors as [`Self::new_simplex`].
+    /// Returns the errors of [`Self::new_simplex`] for LPs and
+    /// [`Self::new_direct`] for quadratic models.
     ///
     /// ```
     /// use jkopt::{Bounds, Csr, Problem, Settings, Solver, Status};
@@ -120,6 +124,15 @@ impl Solver {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn new_auto(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
+        #[cfg(feature = "direct")]
+        if problem.quadratic().is_some() {
+            let mut solver = Self::new_direct(problem, settings)?;
+
+            if let Backend::Direct(direct) = &mut solver.backend {
+                direct.try_interior = true;
+            }
+            return Ok(solver);
+        }
         validate_lp(problem, &settings)?;
 
         if settings.iteration_limit < 128
