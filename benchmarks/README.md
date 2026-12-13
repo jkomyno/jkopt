@@ -398,6 +398,62 @@ three solves per method, the reduced Newton system lowered median
 solve time on `pilot87` from 1.748 to 1.465 s and on `pilot` from 0.754
 to 0.593 s. Both problems kept their original iteration counts.
 
+### Sparse factors on Apple Silicon
+
+The `direct` feature now enables `faer/std` on macOS arm64. This lets
+the dense matrix products inside sparse factorizations use the host
+cache sizes and reuse packing storage on the calling thread. It adds
+no solver threads. The default build still has no CPU dependencies.
+We tested an experimental Apple matrix kernel separately and left it
+out after the initial five-case screen against the standard-library build.
+
+On macOS 27.2.1 with an M1 Pro, an instrumented build spent 3.11 of
+3.76 s in the 33 numerical factorizations on `dfl001`. The table uses
+[three paired trials](results/netlib-dense-kernels-m1-pro.tsv) of
+uninstrumented release binaries with the same five LPs as the workspace
+experiment. Times are medians, with the new build first in rounds one
+and three. Both builds used `direct,wgpu`, `auto` on one CPU thread,
+`f64`, a tolerance of `5e-9` and a 15 s solve limit.
+
+| Model | Before (`1a5bf27`) | After (`75dbeae`) | Iterations for both |
+|---|---:|---:|---:|
+| dfl001 | 3.841 s | 2.654 s | 33 |
+| pilot87 | 1.514 s | 1.049 s | 51 |
+| pilot | 0.613 s | 0.435 s | 59 |
+| maros-r7 | 0.592 s | 0.452 s | 18 |
+| greenbeb | 0.813 s | 0.828 s | 7,925 |
+
+All 30 runs met the solver residual and reference objective checks.
+Maximum process RSS went from 67.00 to 66.03 MiB. The last LP uses
+simplex and ran 1.8% slower. Small changes can reflect machine load.
+
+A [separate full run](results/netlib-dense-kernels-full-m1-pro.tsv)
+used the CPU-only benchmark and independently checked the exported
+primal and dual points in the original units. Both jkopt versions passed all 91 LPs at `5e-9`,
+including the objective comparison. The largest primal residual was
+`4.998e-9` on `greenbea` in both versions. The shifted geometric mean
+with a 10 s shift fell 18.7%, from 96.94 to 78.81 ms. The new build
+ran faster on 61 LPs. The largest slowdown was 18 ms on `greenbeb`.
+Each solver ran once, with the earlier revision labeled `auto-before`.
+
+HiGHS IPM 1.16.1 passed 88 of 91, with primal residuals above tolerance
+on `grow15`, `grow22` and `greenbea`. On those 88 common passes, the new
+build won 73 times with a median speedup of 2.29× and no 20× wins.
+HiGHS had the lower shifted geometric mean with a 10 s shift, 67.84 ms
+versus 76.79 ms. The largest remaining time deficits were 1.26 s on
+`dfl001` and 0.61 s on `greenbeb`. These LPs informed development.
+
+To repeat, build each revision separately and alternate which
+binary runs first in each round. For the full run use `auto` alone
+on the earlier revision and both solvers on the new revision.
+
+```sh
+mise exec -- cargo build --release --locked --features direct,wgpu --bin jkopt
+python3 scripts/run_stress.py netlib --names dfl001 greenbeb pilot87 pilot maros-r7 --method auto --tolerance 5e-9 --seconds 15 --binary target/release/jkopt
+export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+uv run scripts/compare_netlib.py --solvers auto highs-ipm --tier 2 --time-limit 15 --rounds 1 --tolerance 5e-9
+```
+
 ### Sparse factorization workspace experiment
 
 On the M1 Pro, [three alternating trials](results/netlib-workspace-m1-pro.tsv)
