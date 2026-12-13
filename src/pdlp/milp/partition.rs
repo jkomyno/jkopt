@@ -1,5 +1,7 @@
 //! Root pricing and exact cover for binary unit equalities.
 
+mod exchange;
+pub(super) use exchange::improve;
 mod reduce;
 pub(super) use reduce::reduce;
 

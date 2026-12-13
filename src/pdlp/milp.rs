@@ -639,7 +639,7 @@ pub fn solve_milp(
                 Status::TimeLimit => break TimeLimit,
                 Status::IterationLimit => break IterationLimit,
                 Status::Unbounded => break UnboundedRelaxation,
-                Status::Infeasible if lp.certificate.is_some_and(|c| c.verify(node)) => {
+                Status::Infeasible if lp.certificate.as_ref().is_some_and(|c| c.verify(node)) => {
                     bound = f64::INFINITY;
                 }
                 Status::Optimal => {
@@ -680,6 +680,21 @@ pub fn solve_milp(
                     let split = cuts
                         .split(integer_columns, &lp.x, &lo, &hi)
                         .map(|(j, l, r)| (j, l, r, lp.x[j]));
+
+                    if result.nodes == 1
+                        && implied_upper
+                        && split.is_some()
+                        && !dominated(bound, best)
+                        && let Some(incumbent) = &result.incumbent
+                        && let super::Backend::Simplex(simplex) = &solver.backend
+                        && let Some(x) = partition::improve(node, simplex, &lp, incumbent, expired)
+                        && let Some(point) = candidate(original, x, integer_columns, 0.)
+                        && sign * point.objective < best
+                        && sign * point.objective >= bound
+                    {
+                        best = sign * point.objective;
+                        result.incumbent = Some(point);
+                    }
 
                     if let Some(point) =
                         candidate(node, lp.x, integer_columns, solver.settings.tolerance).and_then(
