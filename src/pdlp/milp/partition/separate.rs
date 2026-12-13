@@ -182,6 +182,7 @@ fn select<const N: usize>(
 pub(in crate::pdlp::milp) fn strengthen(
     solver: &Solver,
     m: usize,
+    original_rows: usize,
     x: &[f64],
     stop: impl Fn() -> bool,
 ) -> Option<Solver> {
@@ -190,10 +191,15 @@ pub(in crate::pdlp::milp) fn strengthen(
     };
 
     let p = solver.problem();
-    let (mut cuts, mut rhs) = select(p, m, triples(p, simplex, m, x, &stop)?, &stop)?;
+    let (mut cuts, mut rhs) = select(p, original_rows, triples(p, simplex, m, x, &stop)?, &stop)?;
 
     if cuts.is_empty() {
-        (cuts, rhs) = select(p, m, five::candidates(p, simplex, m, x, &stop)?, &stop)?;
+        (cuts, rhs) = select(
+            p,
+            original_rows,
+            five::candidates(p, simplex, m, x, &stop)?,
+            &stop,
+        )?;
     }
 
     if cuts.is_empty() {
@@ -257,8 +263,8 @@ mod tests {
         let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
         let root = solver.solve();
         assert_eq!(root.objective, 10.);
-        assert!(strengthen(&solver, 3, &root.x, || true).is_none());
-        let mut next = strengthen(&solver, 3, &root.x, || false).unwrap();
+        assert!(strengthen(&solver, 3, 3, &root.x, || true).is_none());
+        let mut next = strengthen(&solver, 3, 3, &root.x, || false).unwrap();
         let a = next.problem().constraints();
         assert_eq!(a.row(3).0, [0, 1, 2, 3]);
         assert_eq!(a.row_dot(3, &root.x), 1.5);
@@ -274,7 +280,7 @@ mod tests {
         let reoptimized = next.solve();
         assert_eq!(reoptimized.status, Status::Optimal);
         assert_eq!(reoptimized.objective, 9.);
-        assert!(strengthen(&next, 3, &root.x, || false).is_none());
+        assert!(strengthen(&next, 3, 3, &root.x, || false).is_none());
     }
 
     #[test]
@@ -299,13 +305,13 @@ mod tests {
         let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
         let root = solver.solve();
         assert!(root.objective.abs() < 1e-9);
-        assert!(strengthen(&solver, 10, &root.x, || true).is_none());
+        assert!(strengthen(&solver, 10, 10, &root.x, || true).is_none());
 
         // Hide the second block from the first round.
         let mut x = root.x.clone();
         x[13..].fill(0.);
-        let first = strengthen(&solver, 10, &x, || false).unwrap();
-        let mut second = strengthen(&first, 10, &root.x, || false).unwrap();
+        let first = strengthen(&solver, 10, 10, &x, || false).unwrap();
+        let mut second = strengthen(&first, 10, 10, &root.x, || false).unwrap();
         let a = second.problem().constraints();
         let values = [1., 1., 1., 1., 1., 2., 2., 1.];
         assert_eq!(first.problem().num_rows(), 11);
@@ -329,6 +335,6 @@ mod tests {
         let reoptimized = second.solve();
         assert_eq!(reoptimized.status, Status::Optimal);
         assert!((reoptimized.objective + 2.).abs() < 1e-9);
-        assert!(strengthen(&second, 10, &root.x, || false).is_none());
+        assert!(strengthen(&second, 10, 10, &root.x, || false).is_none());
     }
 }

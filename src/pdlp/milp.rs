@@ -528,11 +528,13 @@ pub fn solve_milp(
     // In a unit partition every column incident to a row is at most one.
     // Keep the finite box for branching and certificates, but let dual
     // simplex pivot without flipping unfixed columns to redundant upper bounds.
-    let implied_upper = partition
-        && problem.num_rows() > 128
+    let wide = problem.num_rows() > 128
         && problem.num_rows() < problem.num_vars()
         && problem.objective().iter().all(|&x| sign * x >= 0.)
-        && lo.iter().all(|&v| v == 0.)
+        && lo.iter().all(|&v| v == 0.);
+
+    let mut implied_upper = wide
+        && partition
         && match &solver.backend {
             super::Backend::Simplex(simplex) => {
                 (0..problem.num_vars()).all(|j| !simplex.column_rows(j).is_empty())
@@ -578,7 +580,21 @@ pub fn solve_milp(
             simplex.crossover(&solver.problem, &point, settings.iteration_limit / 3, stop);
     }
 
-    let partition_rows = solver.problem().num_rows();
+    let mut partition_rows = solver.problem().num_rows();
+
+    if wide
+        && !partition
+        && let Some((reordered, units)) =
+            partition::with_side_rows(solver.problem(), integer_columns)
+    {
+        solver = Solver::new_simplex(&reordered, solver.settings.clone())
+            .map_err(MilpError::Relaxation)?;
+
+        partition_rows = units;
+        implied_upper = true;
+    }
+
+    let original_rows = solver.problem().num_rows();
     let mut separating = implied_upper;
     let mut path = Vec::<Branch>::new();
     let mut queue = partition::Queue::default();
@@ -696,6 +712,7 @@ pub fn solve_milp(
                         .map(|(j, l, r)| (j, l, r, lp.x[j]));
 
                     if result.nodes == 1
+                        && partition
                         && implied_upper
                         && split.is_some()
                         && !dominated(bound, best)
@@ -749,8 +766,13 @@ pub fn solve_milp(
                         && split.is_some()
                         && !dominated(bound, best)
                         && !expired()
-                        && let Some(next) =
-                            partition::strengthen(&solver, partition_rows, &lp.x, expired)
+                        && let Some(next) = partition::strengthen(
+                            &solver,
+                            partition_rows,
+                            original_rows,
+                            &lp.x,
+                            expired,
+                        )
                     {
                         solver = next;
                         continue;
@@ -760,7 +782,7 @@ pub fn solve_milp(
                     let pair = if implied_upper
                         && split.is_some()
                         && path.is_empty()
-                        && best.is_finite()
+                        && (best.is_finite() || !partition)
                         && !dominated(bound, best)
                         && result.nodes < node_limit
                     {

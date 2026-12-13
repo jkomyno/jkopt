@@ -36,6 +36,7 @@ fn groups(p: &Problem, used: &mut [bool], stop: &impl Fn() -> bool) -> Option<Ve
         for &j in cols {
             covered[j as usize] = true;
         }
+
         *taken = true;
         groups.push((i, count as usize));
     }
@@ -59,14 +60,17 @@ pub(super) fn solve(p: &Problem, integers: &[usize], stop: impl Fn() -> bool) ->
     }
 
     let mut seen = vec![false; n];
+
     if integers
         .iter()
         .any(|&j| std::mem::replace(&mut seen[j], true))
     {
         return None;
     }
+
     let mut used = vec![false; m];
     let groups = groups(p, &mut used, &stop)?;
+
     if a.nnz() / n == 3 {
         return candidate(p, table(p, groups, used, stop)?, integers, 0.);
     }
@@ -80,6 +84,7 @@ pub(super) fn solve(p: &Problem, integers: &[usize], stop: impl Fn() -> bool) ->
         if taken {
             continue;
         }
+
         let (cols, values) = a.row(i);
 
         for (&j, &v) in cols.iter().zip(values) {
@@ -93,11 +98,13 @@ pub(super) fn solve(p: &Problem, integers: &[usize], stop: impl Fn() -> bool) ->
         if count != 1 || stop() {
             return None;
         }
+
         let &j = a.row(i).0.iter().max_by(|&&j, &&k| {
             let score =
                 |col: u32| quota[col as usize].map_or(f64::NEG_INFINITY, |(row, _)| deficit[row]);
             score(j).total_cmp(&score(k))
         })?;
+
         let (row, weight) = quota[j as usize]?;
         deficit[row] -= weight;
         x[j as usize] = 1.;
@@ -119,20 +126,25 @@ fn table(
     let cols = groups(p, &mut used, &stop)?;
     let width = cols.len();
     let n = p.num_vars();
+
     if rows.len().checked_mul(width)? != n || width > 512 || rows.len() > 512 {
         return None;
     }
 
     let a = p.constraints();
+
     let mut tag = vec![usize::MAX; n];
+
     let mut deficit = vec![0_i32; used.len()];
 
     for (i, &taken) in used.iter().enumerate() {
         if taken {
             continue;
         }
+
         let (js, values) = a.row(i);
         let b = p.row_bounds().lower()[i];
+
         if b != p.row_bounds().upper()[i]
             || b.fract() != 0.
             || !(0.0..=js.len() as f64).contains(&b)
@@ -141,20 +153,24 @@ fn table(
             return None;
         }
         deficit[i] = b as i32;
+
         for &j in js {
             if std::mem::replace(&mut tag[j as usize], i) != usize::MAX {
                 return None;
             }
         }
     }
+
     if tag.contains(&usize::MAX) {
         return None;
     }
 
     let mut axis = vec![0; n];
     let mut left = Vec::with_capacity(width);
+
     for (j, &(col, count)) in cols.iter().enumerate() {
         left.push(count);
+
         for &k in a.row(col).0 {
             axis[k as usize] = j;
         }
@@ -164,25 +180,31 @@ fn table(
     // to columns with the largest remaining counts (Gale–Ryser).
     rows.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
     let mut cells = vec![usize::MAX; n];
+
     let mut x = vec![0.; n];
     let mut order: Vec<_> = (0..width).collect();
+
     for (&(i, count), row) in rows.iter().zip(cells.chunks_exact_mut(width)) {
         if stop() || a.row(i).0.len() != width {
             return None;
         }
         for &k in a.row(i).0 {
             let k = k as usize;
+
             if std::mem::replace(&mut row[axis[k]], k) != usize::MAX {
                 return None;
             }
         }
+
         order.sort_unstable_by_key(|&j| (std::cmp::Reverse(left[j]), -deficit[tag[row[j]]], j));
+
         for &j in &order[..count] {
             left[j] = left[j].checked_sub(1)?;
             x[row[j]] = 1.;
             deficit[tag[row[j]]] -= 1;
         }
     }
+
     if left.iter().any(|&v| v != 0) || deficit.iter().sum::<i32>() != 0 {
         return None;
     }
@@ -213,39 +235,51 @@ fn repair(
         poll = remaining;
         stop()
     };
+
     for _ in 0..=n {
         work = work.checked_sub(deficit.len())?;
+
         if deficit.iter().all(|&d| d == 0) {
             return Some(());
         }
+
         if stop() {
             return None;
         }
+
         let mut next = None;
+
         'scan: for pos in (start..n).chain(0..start) {
             if interrupted(work) {
                 return None;
             }
             work = work.checked_sub(1)?;
             let a = cells[pos];
+
             if x[a] == 0. || deficit[tag[a]] >= 0 {
                 continue;
             }
+
             let j = pos % width;
             let offset = pos - j;
             work = work.checked_sub(width)?;
+
             for l in 0..width {
                 let c = cells[offset + l];
+
                 if x[c] != 0. || deficit[tag[c]] <= 0 {
                     continue;
                 }
+
                 if interrupted(work) {
                     return None;
                 }
                 work = work.checked_sub(n / width)?;
+
                 for row in cells.chunks_exact(width) {
                     let b = row[l];
                     let d = row[j];
+
                     if x[b] == 0. || x[d] != 0. {
                         continue;
                     }
@@ -257,8 +291,10 @@ fn repair(
                         - 2
                         - i32::from(tag[a] == tag[b])
                         - i32::from(tag[c] == tag[d]);
+
                     if gain > 0 || (gain == 0 && next.is_none()) {
                         next = Some(([a, b, c, d], pos));
+
                         if gain > 0 {
                             break 'scan;
                         }
@@ -267,6 +303,7 @@ fn repair(
             }
         }
         let ([a, b, c, d], pos) = next?;
+
         for j in [a, b] {
             x[j] = 0.;
             deficit[tag[j]] += 1;
@@ -275,6 +312,7 @@ fn repair(
             x[j] = 1.;
             deficit[tag[j]] -= 1;
         }
+
         start = (pos + 1) % n;
     }
     None
@@ -310,6 +348,7 @@ mod tests {
         .unwrap()
         .with_offset(7.)
         .unwrap();
+
         let integers = [3, 1, 0, 2];
         let point = solve(&p, &integers, || false).unwrap();
         assert_eq!(point.objective, 6.);
@@ -333,6 +372,7 @@ mod tests {
                 (6 + (j / 3 + j % 3) % 3, j, 1.),
             ]
         });
+
         let mut p = Problem::minimize(
             vec![-1.; 9],
             Csr::from_triplets(9, 9, entries).unwrap(),
@@ -340,6 +380,7 @@ mod tests {
             Bounds::new(vec![0.; 9], vec![1.; 9]).unwrap(),
         )
         .unwrap();
+
         let integers: Vec<_> = (0..9).collect();
         let point = solve(&p, &integers, || false).unwrap();
         assert_eq!((point.objective, point.violation), (-3., 0.));

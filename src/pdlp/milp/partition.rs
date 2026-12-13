@@ -190,19 +190,16 @@ impl<const N: usize> Search<N> {
     }
 }
 
-pub(super) fn recognize(p: &Problem, integers: &[usize]) -> bool {
+fn binary(p: &Problem, integers: &[usize]) -> bool {
     let m = p.num_rows();
     let n = p.num_vars();
-    let rows = p.row_bounds();
     let vars = p.var_bounds();
 
     if !(1..=1024).contains(&m)
         || !(1..=131072).contains(&n)
         || integers.len() != n
-        || rows.lower().iter().chain(rows.upper()).any(|&x| x != 1.)
         || vars.lower().iter().any(|&x| x != 0.)
         || vars.upper().iter().any(|&x| x != 1.)
-        || p.constraints().values().iter().any(|&x| x != 1.)
     {
         return false;
     }
@@ -212,6 +209,83 @@ pub(super) fn recognize(p: &Problem, integers: &[usize]) -> bool {
     integers
         .iter()
         .all(|&j| !std::mem::replace(&mut seen[j], true))
+}
+
+pub(super) fn recognize(p: &Problem, integers: &[usize]) -> bool {
+    let rows = p.row_bounds();
+    rows.lower().iter().chain(rows.upper()).all(|&x| x == 1.)
+        && p.constraints().values().iter().all(|&x| x == 1.)
+        && binary(p, integers)
+}
+
+// Put unit equalities first so cuts and pair branches only use their
+// incidences. The LP and its bound still include every side constraint.
+pub(super) fn with_side_rows(p: &Problem, integers: &[usize]) -> Option<(Problem, usize)> {
+    let n = p.num_vars();
+    let m = p.num_rows();
+    let rows = p.row_bounds();
+    let a = p.constraints();
+
+    // Nonbasic row activities are restored at their upper endpoint.
+    // Allow equalities and upper inequalities, leaving ranges to simplex.
+    if !binary(p, integers)
+        || rows
+            .lower()
+            .iter()
+            .zip(rows.upper())
+            .any(|(&lo, &hi)| !hi.is_finite() || lo.is_finite() && lo != hi)
+    {
+        return None;
+    }
+
+    let mut covered = vec![false; n];
+    let (mut order, side): (Vec<_>, Vec<_>) = (0..m).partition(|&i| {
+        let (cols, vals) = a.row(i);
+
+        if rows.lower()[i] != 1. || rows.upper()[i] != 1. || vals.iter().any(|&v| v != 1.) {
+            return false;
+        }
+
+        for &j in cols {
+            covered[j as usize] = true;
+        }
+        true
+    });
+    let units = order.len();
+
+    if units <= 128 || side.is_empty() || covered.contains(&false) {
+        return None;
+    }
+    order.extend(side);
+    let mut ptr = vec![0];
+    let mut cols = Vec::with_capacity(a.nnz());
+    let mut values = Vec::with_capacity(a.nnz());
+
+    for &i in &order {
+        let (js, vs) = a.row(i);
+        cols.extend_from_slice(js);
+        values.extend_from_slice(vs);
+        ptr.push(cols.len() as u32);
+    }
+    let matrix = crate::Csr::from_raw_parts(m, n, ptr, cols, values).ok()?;
+    let reorder = |v: &[f64]| order.iter().map(|&i| v[i]).collect();
+    let bounds = crate::Bounds::new(reorder(rows.lower()), reorder(rows.upper())).ok()?;
+    let build = match p.sense() {
+        crate::Sense::Minimize => Problem::minimize,
+        crate::Sense::Maximize => Problem::maximize,
+    };
+    Some((
+        build(
+            p.objective().to_vec(),
+            matrix,
+            bounds,
+            p.var_bounds().clone(),
+        )
+        .ok()?
+        .with_offset(p.offset())
+        .ok()?,
+        units,
+    ))
 }
 
 // Columns spanning consecutive rows are arcs between row boundaries.

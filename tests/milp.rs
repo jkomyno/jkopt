@@ -1172,3 +1172,92 @@ fn partition_queue_keeps_all_sibling_bounds_through_the_depth_first_fallback() {
         }
     }
 }
+
+#[test]
+fn partition_with_side_constraints_matches_enumerated_cycle_covers() {
+    // Seven edge columns and seven singletons on an odd cycle. Pad with
+    // forced singletons so the wide partition path runs. Interleave a
+    // weighted capacity row and a cardinality equality with the unit rows.
+    let n = 136;
+    let integers: Vec<_> = (0..n).collect();
+
+    for seed in 0..12 {
+        let mut entries = Vec::new();
+
+        let mut costs = vec![0.; n];
+        let mut lower = vec![1.; 131];
+        let mut upper = lower.clone();
+        let sign = if seed % 2 == 0 { 1. } else { -1. };
+        let weight = |j: usize| ((seed * 17 + j * 5) % 9 + 1) as f64;
+        let capacity = (5 + seed) as f64;
+        lower[0] = f64::NEG_INFINITY;
+        upper[0] = capacity;
+        lower[8] = 4.;
+        upper[8] = 4.;
+
+        for i in 0..7 {
+            entries.extend([
+                (0, i, weight(i)),
+                (1 + i, i, 1.),
+                (1 + i, (i + 1) % 7, 1.),
+                (1 + i, 7 + i, 1.),
+                (8, i, 1.),
+                (8, 7 + i, 1.),
+            ]);
+            costs[7 + i] = sign * (i + 1) as f64;
+        }
+        for j in 14..n {
+            entries.push((j - 5, j, 1.));
+        }
+
+        let build = if sign > 0. {
+            Problem::minimize
+        } else {
+            Problem::maximize
+        };
+
+        let p = build(
+            costs,
+            Csr::from_triplets(131, n, entries).unwrap(),
+            Bounds::new(lower, upper).unwrap(),
+            Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(13.)
+        .unwrap();
+
+        let optimum = (0u32..128)
+            .filter(|mask| mask.count_ones() == 3)
+            .filter_map(|mask| {
+                let chosen = |j: usize| mask & (1 << j) != 0;
+
+                if (0..7).any(|i| chosen(i) && chosen((i + 1) % 7))
+                    || (0..7).filter(|&j| chosen(j)).map(weight).sum::<f64>() > capacity
+                {
+                    return None;
+                }
+
+                (0..7)
+                    .find(|&i| !chosen(i) && !chosen((i + 1) % 7))
+                    .map(|i| (i + 1) as f64)
+            })
+            .min_by(f64::total_cmp);
+
+        for budget in [1, 3, 128] {
+            let result = solve_milp(&p, &integers, Settings::default(), budget).unwrap();
+
+            if let Some(cost) = optimum {
+                let expected = 13. + sign * cost;
+                assert!(sign * (result.best_bound.unwrap() - expected) <= 1e-8);
+
+                if result.status == MilpStatus::NodeLimit && budget < 128 {
+                    continue;
+                }
+                assert_eq!(result.status, MilpStatus::Optimal, "seed {seed}");
+                assert_eq!(result.incumbent.unwrap().objective, expected);
+            } else if budget == 128 {
+                assert_eq!(result.status, MilpStatus::Infeasible, "seed {seed}");
+            }
+        }
+    }
+}
