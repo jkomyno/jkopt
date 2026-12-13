@@ -131,6 +131,8 @@ impl State {
 struct Pivot {
     direction: Vec<f64>,
     prices: Vec<f64>,
+    // Empty selects dense pricing. Otherwise sorted, unique, and includes every nonzero.
+    support: Vec<usize>,
     cross: Vec<f64>,
     // A dual-feasible pivot preserves reduced-cost signs in exact arithmetic.
     dual_feasible: bool,
@@ -274,13 +276,41 @@ impl Simplex {
         }
     }
 
-    fn pivot_row(&self, row: usize, prices: &mut [f64]) {
+    fn pivot_row(&self, row: usize, pivot: &mut Pivot) {
         let n = self.rows.ncols();
-
-        prices.fill(0.0);
-        prices[n + row] = 1.0;
-        self.factor.solve_transpose(&mut prices[n..]);
-        self.price(prices);
+        let prices = &mut pivot.prices;
+        let support = &mut pivot.support;
+        prices.fill(0.);
+        self.factor.unit_transpose(row, &mut prices[n..], support);
+        if support.is_empty() {
+            self.price(prices);
+            return;
+        }
+        let count = support.len();
+        let limit = prices.len() / 16;
+        for k in 0..count {
+            let i = support[k];
+            support[k] = n + i;
+            let value = prices[n + i];
+            if value == 0. {
+                continue;
+            }
+            let (indices, entries) = self.rows.row(i);
+            if support.len() + indices.len() <= limit {
+                support.extend(indices.iter().map(|&j| j as usize));
+            } else {
+                // Restart only the structural scatter with a dense scan.
+                prices[..n].fill(0.);
+                support.clear();
+                self.price(prices);
+                return;
+            }
+            for (&j, &a) in indices.iter().zip(entries) {
+                prices[j as usize] += value * a;
+            }
+        }
+        support.sort_unstable();
+        support.dedup();
     }
 
     fn pivot_column(&self, column: usize, direction: &mut [f64]) {
@@ -424,7 +454,7 @@ impl Simplex {
             // If both sides are infeasible, dual simplex with a temporary
             // zero objective finds a feasible point. Continue tracking the
             // real reduced costs for phase II.
-            self.pivot_row(row, &mut pivot.prices);
+            self.pivot_row(row, pivot);
             let step = self.dual_step(state, pivot, row, sign, bland);
 
             if let Step::Pivot { column, .. } = step {
@@ -442,7 +472,7 @@ impl Simplex {
             );
 
             if let Step::Pivot { row, .. } = step {
-                self.pivot_row(row, &mut pivot.prices);
+                self.pivot_row(row, pivot);
             }
             step
         } else {
@@ -456,7 +486,7 @@ impl Simplex {
                         if let step @ Step::Pivot { row, .. } =
                             self.primal_step(state, &pivot.direction, j, sign, 0.0)
                         {
-                            self.pivot_row(row, &mut pivot.prices);
+                            self.pivot_row(row, pivot);
                             return step;
                         }
                     }
@@ -481,26 +511,32 @@ impl Simplex {
         let mut ratio = f64::INFINITY;
         // Avoid magnifying errors from an ill-conditioned inverse row.
         // Independent lanes avoid a long serial reduction on wide LPs.
-        let mut maxima = [1.0f64; 8];
-        let (chunks, remainder) = prices.as_chunks::<8>();
+        let support = &pivot.support;
+        let max = if support.is_empty() {
+            let mut maxima = [1.0f64; 8];
+            let (chunks, remainder) = prices.as_chunks::<8>();
 
-        for part in chunks {
-            for k in 0..8 {
-                maxima[k] = maxima[k].max(part[k].abs());
+            for part in chunks {
+                for k in 0..8 {
+                    maxima[k] = maxima[k].max(part[k].abs());
+                }
             }
-        }
 
-        let max = maxima
-            .iter()
-            .chain(remainder)
-            .map(|v| v.abs())
-            .fold(1.0, f64::max);
-
+            maxima
+                .iter()
+                .chain(remainder)
+                .map(|v| v.abs())
+                .fold(1.0, f64::max)
+        } else {
+            support.iter().map(|&j| prices[j].abs()).fold(1., f64::max)
+        };
         let candidates = || {
-            prices
+            let dense = if support.is_empty() { prices.len() } else { 0 };
+            prices[..dense]
                 .iter()
                 .copied()
                 .enumerate()
+                .chain(support.iter().map(|&j| (j, prices[j])))
                 .filter(|&(j, a)| {
                     a.abs() > PIVOT_TOLERANCE * max
                         && state.bounds[j].allows(self.status[j], -sign * a)
@@ -698,7 +734,14 @@ impl Simplex {
         state.z[leaving] = bound;
         let price = state.reduced[column] / d;
 
-        if pivot.dual_feasible {
+        let indexed = pivot.dual_feasible && !pivot.support.is_empty() && price.is_finite();
+        if indexed {
+            for &j in &pivot.support {
+                if self.status[j] != Basic {
+                    state.reduced[j] -= price * pivot.prices[j];
+                }
+            }
+        } else if pivot.dual_feasible {
             for (v, &a) in state.reduced.iter_mut().zip(&pivot.prices) {
                 *v -= price * a;
             }
@@ -728,8 +771,10 @@ impl Simplex {
             state.edge[leaving] = norm.max(1.0);
         }
 
-        for &j in &self.basic {
-            state.reduced[j] = 0.0;
+        if !indexed {
+            for &j in &self.basic {
+                state.reduced[j] = 0.0;
+            }
         }
         state.reduced[leaving] = -price;
         state.reduced[column] = 0.0;
@@ -783,6 +828,7 @@ impl Simplex {
         let mut pivot = Pivot {
             direction: vec![0.0; self.basic.len()],
             prices: vec![0.0; self.status.len()],
+            support: Vec::new(),
             dual_feasible: false,
             flips: Vec::new(),
             remaining: 0,

@@ -59,6 +59,40 @@ impl Factor {
         }
     }
 
+    // Solve B^T u = e_row and collect a superset of nonzero positions.
+    // A transposed update writes only its pivot. A triangular scatter
+    // reaches only the destinations of a nonzero source. Stop collecting
+    // once the full scan will be cheaper, but always finish the solve.
+    pub(super) fn unit_transpose(&self, row: usize, x: &mut [f64], touched: &mut Vec<usize>) {
+        x[row] = 1.;
+        touched.clear();
+        let limit = x.len() / 16;
+        if limit < 128 {
+            self.solve_transpose(x);
+            return;
+        }
+        touched.push(row);
+        for e in self.factors.iter().rev().take(self.updates) {
+            e.solve_transpose(x);
+            if x[e.row] != 0. {
+                touched.push(e.row);
+            }
+        }
+        for e in &self.transpose {
+            if x[e.row] != 0. {
+                if touched.len() + e.entries.len() <= limit && !touched.is_empty() {
+                    touched.extend(e.entries.iter().map(|&(i, _)| i));
+                } else {
+                    touched.clear();
+                }
+                e.solve(x);
+            }
+        }
+        // Restore input row order for deterministic floating-point sums.
+        touched.sort_unstable();
+        touched.dedup();
+    }
+
     // B' = B E where the replacement column of E is B⁻¹ a.
     pub(super) fn update(&mut self, row: usize, direction: &[f64]) {
         // Discard roundoff in update columns only. Rebuilds always use
@@ -460,6 +494,52 @@ mod tests {
         check(&factor, basic);
         assert!(factor.rebuild(&columns, &mut basic, &mut weights));
         check(&factor, basic);
+    }
+
+    #[test]
+    fn unit_support_matches_dense_transpose_after_exchanges_and_cancellation() {
+        let mut factor = Factor::default();
+        let n = 4096;
+        // Two update pivots feed the same destination with opposite signs.
+        for row in [3, 7] {
+            let mut d = vec![0.; n];
+            d[row] = 2.;
+            d[1] = 1.;
+            factor.update(row, &d);
+        }
+        factor.transpose = vec![
+            Eta {
+                row: 3,
+                diagonal: 1.,
+                entries: vec![(4, 1.), (11, 1.)],
+            },
+            Eta {
+                row: 7,
+                diagonal: 1.,
+                entries: vec![(4, -1.)],
+            },
+            Eta {
+                row: 11,
+                diagonal: 2.,
+                entries: vec![(14, 0.5)],
+            },
+        ];
+        let mut support = Vec::new();
+        for row in [1, 3, 7, 11, 14, 4095] {
+            let mut dense = vec![0.; n];
+            dense[row] = 1.;
+            factor.solve_transpose(&mut dense);
+            let mut actual = vec![0.; n];
+            factor.unit_transpose(row, &mut actual, &mut support);
+            assert_eq!(actual, dense);
+            assert!(support.windows(2).all(|v| v[0] < v[1]));
+            assert!(
+                actual
+                    .iter()
+                    .enumerate()
+                    .all(|(i, &v)| v == 0. || support.contains(&i))
+            );
+        }
     }
 
     #[test]
