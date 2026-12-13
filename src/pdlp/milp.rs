@@ -1,8 +1,8 @@
 //! Depth-first branch and bound with a single reusable simplex basis.
 
 use super::{
-    Bounds, Duration, Instant, Problem, Settings, SettingsError, Solver, Status, auto, certificate,
-    presolve,
+    Bounds, Device, Duration, Instant, Problem, Settings, SettingsError, Solver, Status, auto,
+    certificate, presolve,
 };
 use core::fmt;
 
@@ -65,6 +65,8 @@ pub struct MilpSolution {
 pub enum MilpError {
     /// The relaxation cannot be solved with these settings.
     Relaxation(SettingsError),
+    /// This device only supports the fixed-charge path solver.
+    UnsupportedDeviceModel,
     /// A zero-based integer column is missing.
     InvalidColumn(usize),
     /// Integer bounds must be finite and within ±2⁵³.
@@ -77,6 +79,9 @@ impl fmt::Display for MilpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Relaxation(error) => error.fmt(f),
+            Self::UnsupportedDeviceModel => {
+                f.write_str("GPU MILP requires a supported fixed-charge flow model")
+            }
             Self::InvalidColumn(j) => write!(f, "integer column {j} is out of range"),
             Self::InvalidDomain(j) => {
                 write!(f, "integer column {j} needs finite bounds within ±2^53")
@@ -188,7 +193,15 @@ fn equilibrate(problem: &Problem) -> Option<Problem> {
     .ok()
 }
 
-/// Solves a linear program with discrete columns by depth-first branch and bound.
+/// Solves a linear program with discrete columns.
+///
+/// The CPU recognizes small fixed-charge flow paths before depth-first
+/// branch and bound. Native Wgpu and CUDA devices support only those
+/// paths, using exact u32 dynamic programming and a host feasibility check.
+/// Each path links balanced periods by inventory with at most 128 levels.
+/// Production requires a binary switch. Bounds, demands and costs must
+/// be small nonnegative integers. See the production planning example
+/// in the benchmark suite for the complete form.
 ///
 /// Pass the zero-based indices from [`crate::MpsModel::integer_columns`].
 /// The search shares the time and iteration limits across nodes. The relative
@@ -197,8 +210,10 @@ fn equilibrate(problem: &Problem) -> Option<Problem> {
 ///
 /// # Errors
 ///
-/// Requires a single-threaded f64 CPU LP, tolerance in (0, 1), and finite
-/// integer domains within ±2⁵³ after bound propagation. Continuous variables can have infinite bounds.
+/// Requires single-threaded f64 settings, tolerance in (0, 1), and finite
+/// integer domains within ±2⁵³ after bound propagation. Continuous
+/// variables can have infinite bounds. Unsupported GPU models return
+/// [`MilpError::UnsupportedDeviceModel`].
 ///
 /// # Examples
 ///
@@ -222,6 +237,11 @@ pub fn solve_milp(
 
     let start = Instant::now();
 
+    let device = settings.device;
+    let mut settings = settings;
+    if matches!(device, Device::Wgpu | Device::Cuda) {
+        settings.device = Device::Cpu;
+    }
     auto::validate_lp(problem, &settings).map_err(MilpError::Relaxation)?;
 
     if settings.tolerance >= 1.0 {
@@ -243,13 +263,24 @@ pub fn solve_milp(
     }
 
     let expired = || settings.time_limit.is_some_and(|t| start.elapsed() >= t);
-    if node_limit > 0
-        && settings.iteration_limit > 0
-        && let Some(flow) = flow::Flow::recognize(problem, integer_columns)
-    {
-        flow.solve(problem, integer_columns, &mut result, expired);
+    if expired() || node_limit == 0 || settings.iteration_limit == 0 {
+        result.status = if expired() {
+            TimeLimit
+        } else if node_limit == 0 {
+            NodeLimit
+        } else {
+            IterationLimit
+        };
         result.solve_time = start.elapsed();
         return Ok(result);
+    }
+    if let Some(flow) = flow::Flow::recognize(problem, integer_columns) {
+        flow.solve(problem, integer_columns, &mut result, device, expired)?;
+        result.solve_time = start.elapsed();
+        return Ok(result);
+    }
+    if device != Device::Cpu {
+        return Err(MilpError::UnsupportedDeviceModel);
     }
     let original = problem;
     let scaled = equilibrate(problem);

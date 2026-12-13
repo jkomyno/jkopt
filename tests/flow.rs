@@ -81,3 +81,17 @@ fn fractional_demands_preserve_continuous_quantities() {
     assert!(r.nodes > 0);
     assert_eq!(r.incumbent.unwrap().x, [1., 0., 0.5, 1.5, 0.]);
 }
+
+#[cfg(all(feature = "wgpu", not(target_family = "wasm")))]
+#[test]
+fn independent_gpu_paths_handle_partial_lanes_and_infeasibility() {
+    for (count, stock, demand) in [
+        (1, 0, 1),
+        (23, 6, 7),
+        (33, 32, 6),
+        (3, 127, 12),
+        (2, 32, 14),
+    ] {
+        check(Device::Wgpu, count, stock, demand);
+    }
+}

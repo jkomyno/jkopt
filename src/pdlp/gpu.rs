@@ -16,6 +16,8 @@
 //!   controller only uses them to decide restarts.
 
 mod cones;
+#[cfg(not(target_family = "wasm"))]
+pub(super) mod flow;
 #[cfg(feature = "cuda")]
 mod multi;
 #[cfg(not(target_family = "wasm"))]

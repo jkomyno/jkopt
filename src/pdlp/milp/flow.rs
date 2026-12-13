@@ -2,7 +2,7 @@
 //! the remaining problem is a network flow with integral bounds and supply.
 //! An integral optimal flow exists even when production and stock are continuous.
 
-use super::{MilpSolution, MilpStatus, Problem, candidate};
+use super::{Device, MilpError, MilpSolution, MilpStatus, Problem, candidate};
 
 const INF: u32 = 1_000_000_000;
 
@@ -238,18 +238,41 @@ impl Flow {
         problem: &Problem,
         integers: &[usize],
         result: &mut MilpSolution,
+        device: Device,
         expired: impl Fn() -> bool,
-    ) {
-        let Some(table) = self.cpu(&expired) else {
+    ) -> Result<(), MilpError> {
+        let values = match device {
+            Device::Cpu => self.cpu(&expired),
+            #[cfg(all(any(feature = "wgpu", feature = "cuda"), not(target_family = "wasm")))]
+            Device::Wgpu | Device::Cuda if !expired() => {
+                let params = self.stages.iter().map(|s| s.data).collect::<Vec<_>>();
+                Some(
+                    crate::pdlp::block_on(crate::pdlp::gpu::flow::solve(
+                        device,
+                        &params,
+                        &self.starts,
+                        self.width,
+                    ))
+                    .map_err(MilpError::Relaxation)?,
+                )
+            }
+            _ if expired() => None,
+            _ => {
+                return Err(MilpError::Relaxation(
+                    super::SettingsError::DeviceUnavailable { device },
+                ));
+            }
+        };
+        let Some(table) = values.filter(|_| !expired()) else {
             result.status = MilpStatus::TimeLimit;
-            return;
+            return Ok(());
         };
         if self.starts[1..]
             .iter()
             .any(|&end| table[(end - 1) * self.width] == INF)
         {
             result.status = MilpStatus::Infeasible;
-            return;
+            return Ok(());
         }
         let mut x = vec![0.; problem.num_vars()];
         result.status = MilpStatus::NumericalError;
@@ -262,5 +285,6 @@ impl Flow {
             result.incumbent = Some(point);
             result.status = MilpStatus::Optimal;
         }
+        Ok(())
     }
 }
