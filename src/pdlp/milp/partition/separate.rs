@@ -202,10 +202,19 @@ pub(in crate::pdlp::milp) fn strengthen(
         )?;
     }
 
+    append(solver, cuts, rhs)
+}
+
+pub(in crate::pdlp::milp) fn append(solver: &Solver, cuts: Vec<Cut>, rhs: f64) -> Option<Solver> {
     if cuts.is_empty() {
         return None;
     }
 
+    let Backend::Simplex(simplex) = &solver.backend else {
+        return None;
+    };
+
+    let p = solver.problem();
     let a = p.constraints();
     let mut ptr = a.row_ptr().to_vec();
     let mut indices = a.col_idx().to_vec();
@@ -237,7 +246,7 @@ pub(in crate::pdlp::milp) fn strengthen(
     let mut next = Solver::new_simplex(&problem, solver.settings.clone()).ok()?;
 
     if let Backend::Simplex(new) = &mut next.backend {
-        new.restore_partition(&problem, &simplex.partition_basis());
+        new.extend_basis(&problem, simplex);
     }
     Some(next)
 }

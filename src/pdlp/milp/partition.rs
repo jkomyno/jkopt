@@ -2,7 +2,7 @@
 
 mod separate;
 
-pub(super) use separate::strengthen;
+pub(super) use separate::{append, strengthen};
 
 mod exchange;
 

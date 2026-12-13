@@ -8,6 +8,7 @@ use core::fmt;
 
 mod assignment;
 mod bins;
+mod conflict;
 mod dive;
 mod flow;
 mod integral;
@@ -647,6 +648,13 @@ pub fn solve_milp(
         implied_upper = true;
     }
 
+    let mut graph = if wide && !implied_upper {
+        conflict::Conflicts::probe(solver.problem(), integer_columns, &mut hi, expired)
+    } else {
+        None
+    };
+
+    let unit_covered = graph.is_some();
     let original_rows = solver.problem().num_rows();
     let mut separating = implied_upper;
     let mut path = Vec::<Branch>::new();
@@ -677,7 +685,7 @@ pub fn solve_milp(
             }
 
             let vars = Bounds::new(lo.clone(), hi.clone()).expect("nonempty branch");
-            let (vars, certificate_box) = if implied_upper {
+            let (vars, certificate_box) = if implied_upper || unit_covered {
                 let upper = hi
                     .iter()
                     .zip(&lo)
@@ -764,6 +772,12 @@ pub fn solve_milp(
                         .split(integer_columns, &lp.x, &lo, &hi)
                         .map(|(j, l, r)| (j, l, r, lp.x[j]));
 
+                    let split = if unit_covered && split.is_some() {
+                        conflict::pivot(&lp.x, &lo, &hi).or(split)
+                    } else {
+                        split
+                    };
+
                     if result.nodes == 1
                         && partition
                         && implied_upper
@@ -810,6 +824,18 @@ pub fn solve_milp(
                         }
                     }
 
+                    if let Some(g) = graph.take()
+                        && result.nodes <= 8
+                        && result.iterations < settings.iteration_limit
+                        && result.nodes < node_limit
+                        && split.is_some()
+                        && !dominated(bound, best)
+                        && let Some(next) = g.strengthen(&solver, &lp.x, expired)
+                    {
+                        solver = next;
+                        graph = Some(g);
+                        continue;
+                    }
                     // Each strengthened root is another LP solve. Keep the
                     // previous bound if its reoptimization is interrupted.
                     if separating
@@ -847,7 +873,7 @@ pub fn solve_milp(
                     if let Some(point) =
                         candidate(node, lp.x, integer_columns, solver.settings.tolerance).and_then(
                             |point| {
-                                if scaled.is_some() || implied_upper {
+                                if scaled.is_some() || implied_upper || unit_covered {
                                     candidate(
                                         original,
                                         point.x,

@@ -326,6 +326,14 @@ impl Simplex {
         }
     }
 
+    pub(super) fn extend_basis(&mut self, problem: &Problem, parent: &Self) {
+        self.restore_partition(problem, &parent.partition_basis());
+
+        if !self.cold {
+            self.status[..parent.status.len()].copy_from_slice(&parent.status);
+        }
+    }
+
     pub(super) fn basis(&self) -> (&[BasisStatus], &[BasisStatus]) {
         self.status.split_at(self.status.len() - self.basic.len())
     }
