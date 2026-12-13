@@ -1,0 +1,445 @@
+//! Primal heuristics for binary models. A feasibility pump looks for a first
+//! point, then RINS and local branching search boxes and balls around the best
+//! one. Nothing here prunes the tree: callers only receive verified points.
+
+use super::super::{Backend, BasisStatus, Solution};
+use super::{Bounds, Incumbent, Problem, Settings, Solver, Status, candidate, certificate};
+use crate::{Csr, Sense};
+use std::collections::BTreeSet;
+
+const PUMP_LPS: usize = 24;
+const DIVE_LPS: usize = 16;
+const ROUNDS: usize = 4;
+const RADIUS: usize = 10;
+const INTEGRAL: f64 = 1e-6;
+
+type Oracle<'a> = dyn FnMut(&mut Solver) -> Option<Solution> + 'a;
+
+pub(super) fn run(
+    p: &Problem,
+    integers: &[usize],
+    root: &[f64],
+    incumbent: Option<&Incumbent>,
+    settings: &Settings,
+    solve: &mut Oracle<'_>,
+) -> Option<Incumbent> {
+    let n = p.num_vars();
+
+    // Every round can build a simplex session, which the LP budget does not
+    // interrupt. Keep that setup small.
+    if n > 20_000
+        || !(1..=20_000).contains(&p.num_rows())
+        || p.constraints().nnz() > 1_000_000
+        || root.len() != n
+        || root.iter().any(|v| !v.is_finite())
+        || !super::binary(p, integers)
+    {
+        return None;
+    }
+
+    let constant = p.objective().iter().all(|&c| c == 0.);
+
+    if constant && incumbent.is_some() {
+        return None;
+    }
+
+    let sign = p.sense().sign();
+    let mut settings = settings.clone();
+    settings.tolerance = settings.tolerance.min(1e-8);
+    let mut base = Solver::new_simplex(p, settings.clone()).ok()?;
+    let mut s = Search {
+        p,
+        integers,
+        spent: false,
+        solve,
+    };
+
+    let mut found = None;
+    let (mut x, mut cost) = if let Some(point) = incumbent {
+        (point.x.clone(), sign * point.objective)
+    } else {
+        let point = s.pump(&mut base, root)?;
+        // Return immediately to timestamp the first incumbent. The caller
+        // can start an improvement pass with its remaining LP allowance.
+        return Some(point);
+    };
+
+    let mut radius = RADIUS;
+    let mut moved = true;
+
+    for _ in 0..ROUNDS {
+        if s.spent {
+            break;
+        }
+
+        // RINS depends only on the incumbent. Repeating it without a new
+        // one would solve the same LPs.
+        let mut point = if moved {
+            s.rins(&mut base, root, &x, cost)
+        } else {
+            None
+        };
+
+        if point.is_none() && !s.spent {
+            point = s.local(&base, &settings, &x, cost, radius);
+        }
+
+        moved = point.is_some();
+
+        if let Some(point) = point {
+            x.clone_from(&point.x);
+            cost = sign * point.objective;
+            found = Some(point);
+        } else if radius >= n {
+            // The ball already covered the whole cube.
+            break;
+        } else {
+            radius *= 2;
+        }
+    }
+
+    found
+}
+
+struct Search<'a, 'b> {
+    p: &'a Problem,
+    integers: &'a [usize],
+    spent: bool,
+    solve: &'a mut Oracle<'b>,
+}
+
+impl Search<'_, '_> {
+    fn ask(&mut self, solver: &mut Solver) -> Option<Solution> {
+        let lp = (self.solve)(solver);
+        self.spent |= lp.is_none();
+        lp
+    }
+
+    // Alternate between rounding and the LP point closest to the rounding.
+    // The original costs fade out so early points still favor good ones.
+    fn pump(&mut self, solver: &mut Solver, root: &[f64]) -> Option<Incumbent> {
+        let p = self.p;
+        let sign = p.sense().sign();
+        let norm = p.objective().iter().map(|c| c * c).sum::<f64>().sqrt();
+        let scale = if norm > 0. && norm.is_finite() {
+            (p.num_vars() as f64).sqrt() / norm
+        } else {
+            0.
+        };
+
+        let mut target = root.iter().map(|&v| v >= 0.5).collect::<Vec<_>>();
+        let mut seen = BTreeSet::new();
+        let mut repeats = 0;
+        let mut weight = 1.;
+
+        for k in 0..=PUMP_LPS {
+            let x = target.iter().map(|&on| f64::from(on)).collect();
+
+            if let Some(point) = candidate(p, x, self.integers, 0.) {
+                return Some(point);
+            }
+
+            if k == PUMP_LPS {
+                break;
+            }
+
+            weight *= 0.7;
+            let costs = p.objective().iter().zip(&target).map(|(c, &on)| {
+                weight * scale * c + sign * (1. - weight) * if on { -1. } else { 1. }
+            });
+            solver.set_objective(costs.collect()).ok()?;
+            let lp = self.ask(solver)?;
+
+            if lp.status != Status::Optimal {
+                return None;
+            }
+
+            seen.insert(target);
+            target = lp.x.iter().map(|&v| v >= 0.5).collect();
+
+            if seen.contains(&target) {
+                repeats += 1;
+                perturb(&mut target, &lp.x, 8 * repeats);
+            }
+        }
+
+        None
+    }
+
+    // Fix the variables on which the relaxation and the incumbent agree.
+    fn rins(
+        &mut self,
+        solver: &mut Solver,
+        root: &[f64],
+        x: &[f64],
+        cost: f64,
+    ) -> Option<Incumbent> {
+        let mut lo = vec![0.; x.len()];
+        let mut hi = vec![1.; x.len()];
+        let mut fixed = 0;
+
+        for (j, (&r, &v)) in root.iter().zip(x).enumerate() {
+            if (r - v).abs() <= INTEGRAL {
+                (lo[j], hi[j]) = (v, v);
+                fixed += 1;
+            }
+        }
+
+        // With few fixings this is the root again. With none left open the
+        // box contains only the incumbent.
+        if fixed * 10 < x.len() * 3 || fixed == x.len() {
+            return None;
+        }
+
+        self.dive(solver, lo, hi, cost)
+    }
+
+    fn local(
+        &mut self,
+        base: &Solver,
+        settings: &Settings,
+        x: &[f64],
+        cost: f64,
+        radius: usize,
+    ) -> Option<Incumbent> {
+        let mut solver = Solver::new_simplex(&ball(self.p, x, radius)?, settings.clone()).ok()?;
+
+        // An unsolved parent has only slacks in its basis. Leave the child
+        // cold in that case so simplex can choose its own start.
+        if base
+            .basis()
+            .is_some_and(|(vars, _)| vars.contains(&BasisStatus::Basic))
+            && let (Backend::Simplex(child), Backend::Simplex(parent)) =
+                (&mut solver.backend, &base.backend)
+        {
+            child.extend_basis(&solver.problem, parent);
+        }
+
+        self.dive(&mut solver, vec![0.; x.len()], vec![1.; x.len()], cost)
+    }
+
+    // Round a batch of variables after each LP. If that closes the box, undo
+    // the batch and try the opposite value of its least certain member once.
+    fn dive(
+        &mut self,
+        solver: &mut Solver,
+        mut lo: Vec<f64>,
+        mut hi: Vec<f64>,
+        cost: f64,
+    ) -> Option<Incumbent> {
+        let p = self.p;
+        let sign = p.sense().sign();
+        let whole = p
+            .objective()
+            .iter()
+            .all(|c| c.fract() == 0. && c.abs() <= 1e6);
+        let below = |cost: f64| {
+            if whole {
+                cost - 1. + INTEGRAL
+            } else {
+                cost - INTEGRAL * cost.abs().max(1.)
+            }
+        };
+
+        let mut cutoff = if cost.is_finite() { below(cost) } else { cost };
+        let mut found = None;
+        let mut batch = Vec::<(usize, f64)>::new();
+
+        for _ in 0..DIVE_LPS {
+            let bounds = Bounds::new(lo.clone(), hi.clone()).expect("ordered binary box");
+            solver.set_var_bounds(bounds).expect("same variables");
+
+            let Some(lp) = self.ask(solver) else { break };
+            let value = sign * certificate::linear_objective(p, &lp.x);
+
+            match lp.status {
+                Status::Optimal if value <= cutoff => {
+                    batch = roundings(&lp.x, &lo, &hi);
+
+                    if let Some(point) = candidate(p, lp.x, self.integers, 0.)
+                        && sign * point.objective <= cutoff
+                    {
+                        cutoff = below(sign * point.objective);
+                        found = Some(point);
+                    }
+
+                    if batch.is_empty() || value > cutoff {
+                        break;
+                    }
+
+                    for &(j, v) in &batch {
+                        (lo[j], hi[j]) = (v, v);
+                    }
+                }
+                Status::Optimal | Status::Infeasible => {
+                    let Some(&(last, v)) = batch.last() else {
+                        break;
+                    };
+
+                    for (j, _) in batch.drain(..) {
+                        (lo[j], hi[j]) = (0., 1.);
+                    }
+
+                    (lo[last], hi[last]) = (1. - v, 1. - v);
+                }
+                _ => break,
+            }
+        }
+
+        found
+    }
+}
+
+// Keep selected variables, then round the fifth of the fractional ones that
+// are closest to an integer. Ties go up, since a one propagates further.
+fn roundings(x: &[f64], lo: &[f64], hi: &[f64]) -> Vec<(usize, f64)> {
+    let open = |j: &usize| lo[*j] < hi[*j];
+    let distance = |j: usize| x[j].min(1. - x[j]);
+    let mut fractional = (0..x.len())
+        .filter(open)
+        .filter(|&j| distance(j) > INTEGRAL)
+        .collect::<Vec<_>>();
+
+    if fractional.is_empty() {
+        return Vec::new();
+    }
+
+    fractional.sort_by(|&j, &k| {
+        distance(j)
+            .total_cmp(&distance(k))
+            .then(x[k].total_cmp(&x[j]))
+    });
+    fractional.truncate(fractional.len().div_ceil(5));
+
+    (0..x.len())
+        .filter(open)
+        .filter(|&j| x[j] >= 1. - INTEGRAL)
+        .chain(fractional)
+        .map(|j| (j, f64::from(x[j] >= 0.5)))
+        .collect()
+}
+
+// Leave a cycle by flipping the roundings that moved furthest from the LP.
+fn perturb(target: &mut [bool], x: &[f64], count: usize) {
+    let mut order = (0..x.len()).collect::<Vec<_>>();
+    let distance = |j: usize| (x[j] - f64::from(target[j])).abs();
+    order.sort_by(|&j, &k| distance(k).total_cmp(&distance(j)));
+
+    for j in order.into_iter().take(count) {
+        target[j] = !target[j];
+    }
+}
+
+// Append the Hamming ball sum(x: center=0) + sum(1-x: center=1) <= radius.
+fn ball(p: &Problem, center: &[f64], radius: usize) -> Option<Problem> {
+    let (m, n) = (p.num_rows(), p.num_vars());
+    let a = p.constraints();
+    let mut entries = Vec::with_capacity(a.nnz() + n);
+
+    for i in 0..m {
+        let (cols, values) = a.row(i);
+        entries.extend(cols.iter().zip(values).map(|(&j, &v)| (i, j as usize, v)));
+    }
+
+    entries.extend(center.iter().enumerate().map(|(j, v)| (m, j, 1. - 2. * v)));
+    let mut lo = p.row_bounds().lower().to_vec();
+    let mut hi = p.row_bounds().upper().to_vec();
+    lo.push(f64::NEG_INFINITY);
+    hi.push(radius as f64 - center.iter().sum::<f64>());
+    let build = match p.sense() {
+        Sense::Minimize => Problem::minimize,
+        Sense::Maximize => Problem::maximize,
+    };
+
+    build(
+        p.objective().to_vec(),
+        Csr::from_triplets(m + 1, n, entries).ok()?,
+        Bounds::new(lo, hi).ok()?,
+        p.var_bounds().clone(),
+    )
+    .ok()?
+    .with_offset(p.offset())
+    .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unit(n: usize) -> Bounds {
+        Bounds::new(vec![0.; n], vec![1.; n]).unwrap()
+    }
+
+    // Vertex cover on an odd cycle: the LP is one half everywhere.
+    fn cycle(n: usize) -> Problem {
+        let edges = (0..n).flat_map(|i| [(i, i, 1.), (i, (i + 1) % n, 1.)]);
+        Problem::minimize(
+            vec![1.; n],
+            Csr::from_triplets(n, n, edges).unwrap(),
+            Bounds::at_least(vec![1.; n]).unwrap(),
+            unit(n),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn improves_an_incumbent_within_the_lp_limit() {
+        let p = cycle(5);
+        let all = [0, 1, 2, 3, 4];
+        let start = candidate(&p, vec![1.; 5], &all, 0.).unwrap();
+        let mut calls = 0;
+        let mut solve = |s: &mut Solver| {
+            calls += 1;
+            Some(s.solve())
+        };
+        let settings = Settings::default();
+        let point = run(&p, &all, &[0.5; 5], Some(&start), &settings, &mut solve).unwrap();
+
+        assert_eq!(point.objective, 3.);
+        assert!(candidate(&p, point.x, &all, 0.).is_some());
+        assert!(calls <= 2 * ROUNDS * DIVE_LPS);
+
+        let spent = run(&p, &all, &[0.5; 5], Some(&start), &settings, &mut |_| None);
+        assert!(spent.is_none());
+    }
+
+    #[test]
+    fn pumps_a_first_point_and_improves_a_maximum() {
+        let a = Csr::from_triplets(1, 3, (0..3).map(|j| (0, j, 1.))).unwrap();
+        let rows = Bounds::equal_to(vec![1.]).unwrap();
+        let p = Problem::maximize(vec![1., 2., 3.], a, rows, unit(3)).unwrap();
+        let root = [1. / 3.; 3];
+        let settings = Settings::default();
+        let mut solve = |s: &mut Solver| Some(s.solve());
+        let point = run(&p, &[0, 1, 2], &root, None, &settings, &mut solve).unwrap();
+
+        assert_eq!(point.x, [0., 0., 1.]);
+    }
+
+    #[test]
+    fn dive_reverses_an_infeasible_rounding() {
+        let a = Csr::from_triplets(1, 1, [(0, 0, 5.)]).unwrap();
+        let rows = Bounds::at_most(vec![4.]).unwrap();
+        let p = Problem::maximize(vec![1.], a, rows, unit(1)).unwrap();
+        let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
+        let mut s = Search {
+            p: &p,
+            integers: &[0],
+            spent: false,
+            solve: &mut |s| Some(s.solve()),
+        };
+        let point = s.dive(&mut solver, vec![0.], vec![1.], f64::INFINITY);
+
+        assert_eq!(point.unwrap().x, [0.]);
+    }
+
+    #[test]
+    fn ball_counts_flips_in_both_directions() {
+        let p = cycle(5);
+        let near = ball(&p, &[1., 1., 1., 1., 0.], 2).unwrap();
+        let inside = |x: [f64; 5]| candidate(&near, x.to_vec(), &[0, 1, 2, 3, 4], 0.).is_some();
+
+        assert!(inside([1., 0., 1., 1., 1.]));
+        assert!(!inside([0., 1., 0., 1., 1.]));
+    }
+}

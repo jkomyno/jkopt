@@ -15,6 +15,7 @@ mod integral;
 mod links;
 mod margins;
 mod mir;
+mod neighborhood;
 mod packing;
 mod partition;
 mod roster;
@@ -684,6 +685,9 @@ pub fn solve_milp(
         0
     };
     let mut separating = implied_upper;
+    let mut root_hint = None;
+    let mut improved = false;
+    let mut pumped = false;
     let mut path = Vec::<Branch>::new();
     let mut queue = partition::Queue::default();
     let mut closed = f64::INFINITY;
@@ -897,6 +901,18 @@ pub fn solve_milp(
                     }
                     separating = false;
 
+                    if root_hint.is_none()
+                        && !partition
+                        && !implied_upper
+                        && !wide
+                        && (16..=20_000).contains(&original.num_vars())
+                        && original.num_rows() <= 4096
+                        && split.is_some()
+                        && !dominated(bound, best)
+                        && binary(original, integer_columns)
+                    {
+                        root_hint = Some(lp.x.clone());
+                    }
                     let pair = if implied_upper
                         && split.is_some()
                         && path.is_empty()
@@ -937,6 +953,54 @@ pub fn solve_milp(
                         result.incumbent = Some(point);
                     }
 
+                    if let Some(root) = root_hint.as_ref()
+                        && !improved
+                        && !dominated(bound, best)
+                        && (!pumped || result.incumbent.is_some())
+                        && result.nodes < node_limit
+                        && !expired()
+                    {
+                        let had = result.incumbent.is_some();
+                        improved = had;
+                        pumped = true;
+                        let deadline = settings
+                            .time_limit
+                            .map(|t| start.elapsed() + t.saturating_sub(start.elapsed()) / 10);
+                        let mut calls = 0;
+                        let mut ask = |lp: &mut Solver| {
+                            if calls >= 32
+                                || result.nodes >= node_limit
+                                || result.iterations >= settings.iteration_limit
+                                || deadline.is_some_and(|t| start.elapsed() >= t)
+                            {
+                                return None;
+                            }
+                            lp.settings.iteration_limit =
+                                (settings.iteration_limit - result.iterations).min(4096);
+                            lp.settings.time_limit =
+                                deadline.map(|t| t.saturating_sub(start.elapsed()));
+                            calls += 1;
+                            result.nodes += 1;
+                            let trial = lp.solve();
+                            result.iterations += trial.iterations;
+                            Some(trial)
+                        };
+                        if let Some(trial) = neighborhood::run(
+                            original,
+                            integer_columns,
+                            root,
+                            result.incumbent.as_ref(),
+                            &settings,
+                            &mut ask,
+                        ) && sign * trial.objective < best
+                        {
+                            best = sign * trial.objective;
+                            result
+                                .first_incumbent_time
+                                .get_or_insert_with(|| start.elapsed());
+                            result.incumbent = Some(trial);
+                        }
+                    }
                     if !dominated(bound, best) {
                         let Some((j, floor, ceil, value)) = split else {
                             break NumericalError;
