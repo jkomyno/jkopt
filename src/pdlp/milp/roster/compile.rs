@@ -1,7 +1,58 @@
 //! Recognize cover equalities followed by per-worker, per-day cliques.
 //! The indexing convention only guides proposals. The full model checks them.
 
-use super::{Cost, Plan, Problem, Roster, WIDTH};
+use super::{Block, Plan, Prices, Problem, Roster, WIDTH};
+
+struct Cost {
+    local: Vec<[u16; 125]>,
+    runs: Vec<u16>,
+    count: [u16; WIDTH],
+    groups: Vec<u32>,
+}
+
+impl Cost {
+    fn new(days: usize) -> Self {
+        Self {
+            local: vec![[0; 125]; days - 2],
+            runs: vec![0; 3 * WIDTH * WIDTH],
+            count: [0; WIDTH],
+            groups: vec![],
+        }
+    }
+
+    fn pack(self, blocks: &mut Vec<Block>) -> Prices {
+        // At most (29 + 24) blocks per worker, 128 workers.
+        let mut intern = |block: Block| -> u16 {
+            if let Some(i) = blocks.iter().position(|b| b == &block) {
+                return i as u16;
+            }
+            blocks.push(block);
+            (blocks.len() - 1) as u16
+        };
+        let mut prices = Prices {
+            count: self.count,
+            ..Prices::default()
+        };
+        prices.groups[..self.groups.len()].copy_from_slice(&self.groups);
+        for (id, row) in prices.local.iter_mut().zip(self.local) {
+            let mut block = [0; 128];
+            block[..125].copy_from_slice(&row);
+            *id = intern(block);
+        }
+        for (id, block) in prices.runs.iter_mut().zip(self.runs.as_chunks::<128>().0) {
+            *id = intern(*block);
+        }
+        prices
+    }
+}
+
+struct Builder {
+    days: usize,
+    kinds: usize,
+    columns: Vec<u32>,
+    plans: Vec<Plan>,
+    costs: Vec<Cost>,
+}
 
 #[derive(Clone, Copy)]
 enum Role {
@@ -11,7 +62,7 @@ enum Role {
     Interval(usize, usize, u32),
 }
 
-fn layout(p: &Problem, seed: &[f64], roles: &mut [Role]) -> Option<Roster> {
+fn layout(p: &Problem, seed: &[f64], roles: &mut [Role]) -> Option<Builder> {
     let a = p.constraints();
     let r = p.row_bounds();
     let workers = a.row(0).0.len();
@@ -72,7 +123,7 @@ fn layout(p: &Problem, seed: &[f64], roles: &mut [Role]) -> Option<Roster> {
             }
         }
     }
-    Some(Roster {
+    Some(Builder {
         days,
         kinds,
         plans,
@@ -83,7 +134,7 @@ fn layout(p: &Problem, seed: &[f64], roles: &mut [Role]) -> Option<Roster> {
 
 fn windows(
     p: &Problem,
-    roster: &mut Roster,
+    roster: &mut Builder,
     roles: &mut [Role],
     stop: &impl Fn() -> bool,
 ) -> Option<()> {
@@ -209,14 +260,29 @@ pub(super) fn compile(p: &Problem, seed: &[f64], stop: &impl Fn() -> bool) -> Op
         }
     }
     penalties(p, &mut roster, &roles, stop)?;
-    Some(roster)
+    let mut blocks = vec![];
+    let mut prices = Vec::with_capacity(roster.costs.len());
+    for cost in roster.costs {
+        if stop() {
+            return None;
+        }
+        prices.push(cost.pack(&mut blocks));
+    }
+    Some(Roster {
+        days: roster.days,
+        kinds: roster.kinds,
+        columns: roster.columns,
+        plans: roster.plans,
+        prices,
+        blocks,
+    })
 }
 
 // Compile one-sided slack penalties into a count or three-day table.
 // Shared slacks can overestimate costs, so require agreement at the seed.
 fn penalties(
     p: &Problem,
-    roster: &mut Roster,
+    roster: &mut Builder,
     roles: &[Role],
     stop: &impl Fn() -> bool,
 ) -> Option<()> {

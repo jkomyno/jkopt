@@ -156,7 +156,7 @@ pub(super) fn trial(
     for &(col, on) in fixed {
         let j = col as usize;
         let value = f64::from(on);
-        if value > d.hi[j] {
+        if value < d.lo[j] || value > d.hi[j] {
             return None;
         }
         d.lo[j] = value;

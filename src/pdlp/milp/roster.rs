@@ -5,38 +5,41 @@ use super::{Incumbent, Problem};
 mod compile;
 
 const WIDTH: usize = 32;
+#[repr(C)]
 #[derive(Default, Clone, Copy)]
 struct Plan {
     work: u32,
     shifts: [u8; WIDTH],
 }
 
-struct Cost {
-    local: Vec<[u16; 125]>,
-    runs: Vec<u16>,
+// The same block holds either 5^3 local prices or four rows of
+// interval prices. Indices are offsets in a shared, read-only buffer.
+type Block = [u16; 128];
+
+#[repr(C)]
+#[derive(Default)]
+struct Prices {
+    local: [u16; WIDTH],
+    runs: [u16; 3 * WIDTH * WIDTH / 128],
     count: [u16; WIDTH],
-    groups: Vec<u32>,
+    groups: [u32; 8],
 }
 
-impl Cost {
-    fn new(days: usize) -> Self {
-        Self {
-            local: vec![[0; 125]; days - 2],
-            runs: vec![0; 3 * WIDTH * WIDTH],
-            count: [0; WIDTH],
-            groups: vec![],
-        }
+impl Prices {
+    fn run(&self, blocks: &[Block], kind: usize, start: usize, end: usize) -> i32 {
+        let index = (kind * WIDTH + start) * WIDTH + end;
+        let block = self.runs[index / 128];
+        blocks[block as usize][index % 128] as i32
     }
 
-    fn score(&self, p: Plan) -> i32 {
+    fn score(&self, blocks: &[Block], days: usize, p: &Plan) -> i32 {
         let mut score = self.count[p.work.count_ones() as usize] as i32;
-        let days = self.local.len() + 2;
         let mut edges = ((p.work ^ (p.work << 1)) & !1) | (1 << days);
         let mut start = 0;
         while edges != 0 {
             let end = edges.trailing_zeros() as usize;
             let rest = usize::from(p.work & (1 << start) == 0);
-            score += self.runs[rest * WIDTH * WIDTH + start * WIDTH + end] as i32;
+            score += self.run(blocks, rest, start, end);
             start = end;
             edges &= edges - 1;
         }
@@ -46,10 +49,11 @@ impl Cost {
         while groups != 0 {
             let start = groups.trailing_zeros() as usize;
             let end = start + (groups >> start).trailing_ones() as usize;
-            score += self.runs[2 * WIDTH * WIDTH + start * WIDTH + end] as i32;
+            score += self.run(blocks, 2, start, end);
             groups &= !((1 << end) - 1);
         }
-        for (table, s) in self.local.iter().zip(p.shifts.windows(3)) {
+        for (&id, s) in self.local.iter().zip(p.shifts[..days].windows(3)) {
+            let table = &blocks[id as usize];
             score += table[s[0] as usize + 5 * s[1] as usize + 25 * s[2] as usize] as i32;
         }
         score
@@ -61,18 +65,21 @@ struct Roster {
     kinds: usize,
     columns: Vec<u32>,
     plans: Vec<Plan>,
-    costs: Vec<Cost>,
+    prices: Vec<Prices>,
+    blocks: Vec<Block>,
 }
 
 impl Roster {
     fn search(&mut self, expected: f64, stop: &impl Fn() -> bool) -> Option<Vec<Plan>> {
         let n = self.plans.len();
         let mut scores: Vec<_> = self
-            .costs
+            .prices
             .iter()
             .zip(&self.plans)
-            .map(|(c, &p)| c.score(p))
+            .map(|(c, p)| c.score(&self.blocks, self.days, p))
             .collect();
+        // At most 128 workers, each with <= 31 daily runs, 8 group
+        // runs, 29 local windows and a count term, all priced in u16.
         let mut total: i32 = scores.iter().sum();
         if total as f64 != expected || total == 0 {
             return None;
@@ -94,6 +101,15 @@ impl Roster {
                 break;
             }
             let temperature = 4. * 0.04f64.powf(epoch as f64 / 1000.);
+            // Integer Metropolis thresholds. Above 67 units the probability
+            // at the hottest epoch is less than one draw in 2^24.
+            let mut accept = [0u32; 68];
+            for (delta, threshold) in accept.iter_mut().enumerate().skip(1) {
+                *threshold = ((-(delta as f64) / temperature).exp() * 16777216.).ceil() as u32;
+                if *threshold <= 1 {
+                    break;
+                }
+            }
             for _ in 0..batch {
                 let i = draw(n);
                 let j = draw(n);
@@ -116,11 +132,11 @@ impl Roster {
                 let change = (a.work ^ b.work) & ((1 << end) - (1 << start));
                 a.work ^= change;
                 b.work ^= change;
-                let sa = self.costs[i].score(a);
-                let sb = self.costs[j].score(b);
+                let sa = self.prices[i].score(&self.blocks, self.days, &a);
+                let sb = self.prices[j].score(&self.blocks, self.days, &b);
                 let delta = sa + sb - scores[i] - scores[j];
                 if delta > 0
-                    && draw(1 << 24) as f64 >= (-f64::from(delta) / temperature).exp() * 16777216.
+                    && draw(1 << 24) as u32 >= accept.get(delta as usize).copied().unwrap_or(0)
                 {
                     continue;
                 }
@@ -145,7 +161,9 @@ pub(super) fn improve(
     stop: impl Fn() -> bool,
 ) -> Option<Vec<(u32, bool)>> {
     let mut roster = compile::compile(p, &point.x, &stop)?;
-    let plans = roster.search(point.objective - p.offset(), &stop)?;
+    // Avoid cancellation when the model has a large objective offset.
+    let expected = p.objective().iter().zip(&point.x).map(|(c, x)| c * x).sum();
+    let plans = roster.search(expected, &stop)?;
     let mut fixed = Vec::with_capacity(roster.columns.len());
     for (plan, cols) in plans
         .iter()
