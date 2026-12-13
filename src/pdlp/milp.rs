@@ -19,6 +19,7 @@ mod dive;
 mod domains;
 mod flow;
 mod integral;
+mod jump;
 mod links;
 mod margins;
 mod mir;
@@ -663,6 +664,7 @@ pub fn solve_milp(
         && !partition
         && integer_columns.len() >= 16
         && let Some(point) = repair::trial(original, integer_columns, &lo, &hi, dive_stop)
+            .or_else(|| jump::trial(original, integer_columns, &lo, &hi, dive_stop))
         && sign * point.objective >= bound
     {
         result.first_incumbent_time = Some(start.elapsed());
