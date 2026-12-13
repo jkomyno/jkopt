@@ -11,21 +11,27 @@ pub(in crate::pdlp::milp) fn reduce(
     let m = p.num_rows();
     let mut keep = vec![true; m];
     let mut active = upper.to_vec();
+
     let mut marks = vec![0; upper.len()];
     let mut stamp = 0;
     let mut work = p.constraints().nnz().saturating_mul(64);
+
     'reduce: for _ in 0..8 {
         let mut changed = false;
+
         for i in 0..m {
             if !keep[i] {
                 continue;
             }
+
             if stop() {
                 return None;
             }
+
             let mut count = 0;
             let mut pivot = None;
             stamp += 1;
+
             for &j in p.constraints().row(i).0 {
                 if active[j as usize] != 0. {
                     count += 1;
@@ -33,37 +39,47 @@ pub(in crate::pdlp::milp) fn reduce(
                     pivot.get_or_insert(j);
                 }
             }
+
             for &k in simplex.column_rows(pivot? as usize) {
                 let k = k as usize;
+
                 if i == k || !keep[k] {
                     continue;
                 }
                 let cols = p.constraints().row(k).0;
+
                 if work < cols.len() {
                     break 'reduce;
                 }
                 work -= cols.len();
+
                 if cols.iter().filter(|&&j| marks[j as usize] == stamp).count() == count {
                     for &j in cols {
                         if marks[j as usize] != stamp {
                             active[j as usize] = 0.;
                         }
                     }
+
                     keep[k] = false;
                     changed = true;
                 }
             }
         }
+
         if !changed {
             break;
         }
     }
+
     let kept: Vec<_> = (0..m).filter(|&i| keep[i]).collect();
+
     if kept.len() == m {
         return None;
     }
+
     let mut ptr = vec![0];
     let mut indices = Vec::new();
+
     for &i in &kept {
         indices.extend(
             p.constraints()
@@ -82,12 +98,15 @@ pub(in crate::pdlp::milp) fn reduce(
         crate::Sense::Minimize => Problem::minimize,
         crate::Sense::Maximize => Problem::maximize,
     };
+
     let vars = crate::Bounds::new(p.var_bounds().lower().to_vec(), active.clone()).ok()?;
     let reduced = build(p.objective().to_vec(), matrix, rows, vars)
         .ok()?
         .with_offset(p.offset())
         .ok()?;
+
     upper.copy_from_slice(&active);
+
     Some((reduced, kept))
 }
 
@@ -105,6 +124,7 @@ mod tests {
             .iter()
             .enumerate()
             .flat_map(|(i, row)| row.iter().map(move |&j| (i, j, 1.)));
+
         let p = Problem::minimize(
             vec![1.; 6],
             Csr::from_triplets(5, 6, entries).unwrap(),
@@ -119,6 +139,7 @@ mod tests {
         let (q, kept) = reduce(&p, &simplex, &mut hi, || false).unwrap();
         assert_eq!(hi, [1., 1., 0., 1., 1., 0.]);
         assert_eq!(kept, [0, 2]);
+
         for mask in 0..64 {
             let x: Vec<_> = (0..6).map(|j| f64::from(mask & (1 << j) != 0)).collect();
             let valid = |model: &Problem| {
@@ -128,6 +149,7 @@ mod tests {
                     && (0..model.num_rows()).all(|i| model.constraints().row_dot(i, &x) == 1.)
             };
             assert_eq!(valid(&p), valid(&q), "mask {mask}");
+
             for (i, &r) in kept.iter().enumerate() {
                 if x[2] == 0. && x[5] == 0. {
                     assert_eq!(

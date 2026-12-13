@@ -28,6 +28,7 @@ impl Queue {
             .enumerate()
             .min_by(|(_, a), (_, b)| a.0.total_cmp(&b.0))?;
         let (bound, child) = self.open.swap_remove(k);
+
         for &(j, _) in &self.current {
             lo[j] = 0.;
             hi[j] = 1.;
@@ -37,6 +38,7 @@ impl Queue {
             hi[j] = v;
         }
         self.current = child;
+
         Some(bound)
     }
 

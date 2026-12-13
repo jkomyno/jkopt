@@ -1,4 +1,4 @@
-//! Depth-first branch and bound with a single reusable simplex basis.
+//! Branch and bound with a single reusable simplex basis.
 
 use super::{
     Bounds, Device, Duration, Instant, Problem, Settings, SettingsError, Solver, Status, auto,
@@ -54,7 +54,7 @@ pub enum MilpMethod {
     FixedChargeFlow(Device),
     /// Exact meet-in-the-middle search over weighted unused capacity.
     BinaryPacking,
-    /// Depth-first branch and bound using a shared CPU simplex basis.
+    /// Branch and bound using a shared CPU simplex basis.
     BranchAndBound,
 }
 
@@ -273,7 +273,7 @@ fn feasible_node(
 
 /// Solves a linear program with discrete columns.
 ///
-/// The CPU recognizes small fixed-charge flow paths before depth-first
+/// The CPU recognizes small fixed-charge flow paths before
 /// branch and bound. Native Wgpu and CUDA devices support only those
 /// paths, using exact u32 dynamic programming and a host feasibility check.
 /// Each path links balanced periods by inventory with at most 128 levels.
@@ -532,15 +532,19 @@ pub fn solve_milp(
             }
             _ => false,
         };
+
     let mut retained_rows = None;
+
     if implied_upper
         && let super::Backend::Simplex(simplex) = &solver.backend
         && let Some((small, kept)) = partition::reduce(problem, simplex, &mut hi, expired)
     {
         solver =
             Solver::new_simplex(&small, solver.settings.clone()).map_err(MilpError::Relaxation)?;
+
         retained_rows = Some(kept);
     }
+
     // A feasible point on the cheapest box face may not be a vertex.
     // Cross it over before the root so children inherit a reusable basis.
     // Only attempt this on tall systems, and reserve time for the tree.
@@ -727,11 +731,13 @@ pub fn solve_milp(
                         && let Some(rows) = &retained_rows
                     {
                         let mut y = vec![0.; problem.num_rows()];
+
                         for (&i, &v) in rows.iter().zip(&lp.y) {
                             y[i] = v;
                         }
                         lp.y = y;
                     }
+
                     if result.nodes == 1
                         && split.is_some()
                         && !dominated(bound, best)
@@ -755,6 +761,7 @@ pub fn solve_milp(
                         let Some((j, floor, ceil, value)) = split else {
                             break NumericalError;
                         };
+
                         if implied_upper
                             && path.is_empty()
                             && best.is_finite()
@@ -802,6 +809,7 @@ pub fn solve_milp(
             bound = next;
             continue;
         }
+
         break if result.incumbent.is_some() {
             Optimal
         } else {
@@ -815,6 +823,7 @@ pub fn solve_milp(
         .fold(bound.min(closed).min(best), |b, branch| b.min(branch.bound));
 
     let global = queue.lower(global);
+
     if global.is_finite() {
         result.best_bound = Some(sign * global);
 

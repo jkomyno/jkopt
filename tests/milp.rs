@@ -1007,6 +1007,7 @@ fn interval_partition_is_an_incumbent_even_when_the_lp_stops_early() {
         Bounds::new(vec![0.; 5], vec![1.; 5]).unwrap(),
     )
     .unwrap();
+
     let cols = [0, 1, 2, 3, 4];
     let limited = solve_milp(
         &p,
@@ -1033,9 +1034,11 @@ fn large_partition_drops_redundant_rows_and_retains_branch_bounds() {
     let m = 132;
     let n = m + 6;
     let mut entries = Vec::new();
+
     for i in 0..m {
         let k = i % 3;
         entries.extend([(i, k, 1.), (i, (k + 1) % 3, 1.), (i, k + 3, 1.)]);
+
         if i >= 3 {
             entries.push((i, i + 3, 1.));
         }
@@ -1044,6 +1047,7 @@ fn large_partition_drops_redundant_rows_and_retains_branch_bounds() {
     for i in 0..m {
         entries.push((i, n - 3 + i % 3, 1.));
     }
+
     let mut costs = vec![8.; n];
     costs[..6].copy_from_slice(&[0., 0., 0., 4., 2., 3.]);
     let p = Problem::minimize(
@@ -1070,7 +1074,9 @@ fn partition_queue_keeps_all_sibling_bounds_through_the_depth_first_fallback() {
     let m = groups * 3 * 7;
     let n = m + groups * 3;
     let mut entries = Vec::new();
+
     let mut costs = vec![5.; n];
+
     for i in 0..m {
         let group = i / 21;
         let k = (i / 7) % 3;
@@ -1081,10 +1087,12 @@ fn partition_queue_keeps_all_sibling_bounds_through_the_depth_first_fallback() {
             (i, base + (k + 1) % 3, 1.),
             (i, base + k + 3, 1.),
         ]);
+
         if i % 7 != 0 {
             entries.push((i, groups * 6 + i - 1 - i / 7, 1.));
         }
     }
+
     let p = Problem::minimize(
         costs,
         Csr::from_triplets(m, n, entries).unwrap(),
@@ -1094,8 +1102,10 @@ fn partition_queue_keeps_all_sibling_bounds_through_the_depth_first_fallback() {
     .unwrap()
     .with_offset(1e-30)
     .unwrap();
+
     let integers = (0..n).collect::<Vec<_>>();
     let mut previous = 0.;
+
     for budget in [1, 3, 31, 66, 128, 10000] {
         let result = solve_milp(&p, &integers, Settings::default(), budget).unwrap();
         let bound = result.best_bound.unwrap();
@@ -1105,6 +1115,7 @@ fn partition_queue_keeps_all_sibling_bounds_through_the_depth_first_fallback() {
         );
         previous = bound;
         assert_eq!(result.incumbent.unwrap().objective, 7.);
+
         if budget < 10000 {
             assert_eq!(result.status, MilpStatus::NodeLimit);
             assert_eq!(result.nodes, budget);

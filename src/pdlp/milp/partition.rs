@@ -1,10 +1,15 @@
 //! Root pricing and exact cover for binary unit equalities.
 
 mod exchange;
+
 pub(super) use exchange::improve;
+
 mod queue;
+
 pub(super) use queue::Queue;
+
 mod reduce;
+
 pub(super) use reduce::reduce;
 
 use super::super::simplex::Simplex;
@@ -199,6 +204,7 @@ pub(super) fn recognize(p: &Problem, integers: &[usize]) -> bool {
     }
 
     let mut seen = vec![false; n];
+
     integers
         .iter()
         .all(|&j| !std::mem::replace(&mut seen[j], true))
@@ -210,8 +216,10 @@ pub(super) fn recognize(p: &Problem, integers: &[usize]) -> bool {
 pub(super) fn intervals(p: &Problem, simplex: &Simplex) -> Option<Vec<f64>> {
     let m = p.num_rows();
     let mut cost = vec![f64::INFINITY; m + 1];
+
     let mut pred = vec![None; m + 1];
     cost[0] = 0.;
+
     for i in 0..m {
         if !cost[i].is_finite() {
             continue;
@@ -220,10 +228,12 @@ pub(super) fn intervals(p: &Problem, simplex: &Simplex) -> Option<Vec<f64>> {
             let j = j as usize;
             let rows = simplex.column_rows(j);
             let end = i + rows.len();
+
             if rows[0] as usize != i || *rows.last()? as usize + 1 != end {
                 continue;
             }
             let next = cost[i] + p.sense().sign() * p.objective()[j];
+
             if next < cost[end] {
                 cost[end] = next;
                 pred[end] = Some((i, j));
@@ -231,7 +241,9 @@ pub(super) fn intervals(p: &Problem, simplex: &Simplex) -> Option<Vec<f64>> {
         }
     }
     let mut end = m;
+
     let mut x = vec![0.; p.num_vars()];
+
     while end > 0 {
         let (i, j) = pred[end]?;
         x[j] = 1.;
@@ -252,6 +264,7 @@ pub(super) fn solve(
     stop: impl Fn() -> bool,
 ) -> Option<Trial> {
     let m = p.num_rows();
+
     if dual.len() != m || !recognize(p, integers) || stop() {
         return None;
     }
@@ -284,6 +297,7 @@ fn price<const N: usize>(
     ];
 
     let mut magnitude = 0;
+
     for (j, col) in columns.iter_mut().enumerate() {
         col.index = j as u32;
         col.price = fixed(sign * p.objective()[j])?;
