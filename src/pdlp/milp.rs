@@ -8,6 +8,7 @@ use core::fmt;
 
 mod assignment;
 mod bins;
+mod branching;
 mod conflict;
 mod dive;
 mod flow;
@@ -129,6 +130,7 @@ impl std::error::Error for MilpError {}
 
 struct Branch {
     col: usize,
+    value: f64,
     original: (f64, f64),
     sibling: Option<(f64, f64)>,
     bound: f64,
@@ -315,10 +317,13 @@ fn feasible_node(
 /// The search shares the time and iteration limits across nodes. The relative
 /// gap target is `settings.tolerance`. LP tolerance and absolute feasibility
 /// tolerance are capped at 1e-8. Bounds and feasibility are numerical.
+/// With the `threads` feature the CPU can evaluate up to six candidate
+/// relaxations concurrently. Each simplex solve uses one thread. Probe
+/// solves and neighborhood searches count toward the shared limits.
 ///
 /// # Errors
 ///
-/// Requires single-threaded f64 settings, tolerance in (0, 1), and finite
+/// Requires f64 settings, tolerance in (0, 1), and finite
 /// integer domains within ±2⁵³ after bound propagation. Continuous
 /// variables can have infinite bounds. Unsupported GPU models return
 /// [`MilpError::UnsupportedDeviceModel`].
@@ -352,6 +357,13 @@ pub fn solve_milp(
         settings.device = Device::Cpu;
     }
 
+    let threads = settings.threads;
+    if device == Device::Cpu && threads > 1 {
+        if !cfg!(feature = "threads") {
+            return Err(MilpError::Relaxation(SettingsError::ThreadsUnavailable));
+        }
+        settings.threads = 1;
+    }
     auto::validate_lp(problem, &settings).map_err(MilpError::Relaxation)?;
 
     if settings.tolerance >= 1.0 {
@@ -685,6 +697,15 @@ pub fn solve_milp(
         0
     };
     let mut separating = implied_upper;
+    let learn = !partition
+        && !implied_upper
+        && !unit_covered
+        && integer_columns.len() >= 8
+        && problem.num_vars() <= 20_000
+        && problem.num_rows() <= 4096
+        && problem.constraints().nnz() <= 500_000;
+    let mut brancher =
+        branching::Brancher::new(if learn { problem.num_vars() } else { 0 }, threads)?;
     let mut root_hint = None;
     let mut improved = false;
     let mut pumped = false;
@@ -913,6 +934,36 @@ pub fn solve_milp(
                     {
                         root_hint = Some(lp.x.clone());
                     }
+                    if let Some(parent) = path.last() {
+                        brancher.observe(
+                            parent.col,
+                            parent.value,
+                            lo[parent.col] > parent.value,
+                            bound - parent.bound,
+                        );
+                    }
+                    let split = if learn
+                        && split.is_some_and(|(_, l, r, _)| r - l == 1.)
+                        && !dominated(bound, best)
+                        && let super::Backend::Simplex(simplex) = &solver.backend
+                    {
+                        brancher
+                            .choose(
+                                node,
+                                simplex,
+                                &lp,
+                                integer_columns,
+                                branching::Limits {
+                                    start,
+                                    settings: &settings,
+                                    nodes: node_limit,
+                                    result: &mut result,
+                                },
+                            )
+                            .or(split)
+                    } else {
+                        split
+                    };
                     let pair = if implied_upper
                         && split.is_some()
                         && path.is_empty()
@@ -1048,6 +1099,7 @@ pub fn solve_milp(
                         };
                         path.push(Branch {
                             col: j,
+                            value,
                             original: (lo[j], hi[j]),
                             sibling: Some(second),
                             bound,
