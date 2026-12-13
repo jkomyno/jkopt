@@ -912,3 +912,69 @@ fn column_pushes_cross_a_large_fractional_face_and_obey_the_limit() {
         }
     }
 }
+
+#[test]
+fn noisy_crossover_agrees_with_vertex_enumeration() {
+    // Include a known feasible point, duplicate normals, narrow faces,
+    // and irrelevant dual hints. Enumerate every pair of bounding lines.
+    let mut seed = 7129_u64;
+    let mut next = || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        ((seed >> 32) % 11) as f64 - 5.
+    };
+    for trial in 0..400 {
+        let mut rows = vec![(1., 0., 1.), (-1., 0., 0.), (0., 1., 1.), (0., -1., 0.)];
+        for _ in 0..4 {
+            let (a, b) = (next(), next());
+            rows.push((a, b, (a + b) * 0.5 + 0.125 * next().max(0.)));
+        }
+        let (a, b, c) = rows[4];
+        rows.push((a * 1024., b * 1024., c * 1024.));
+        let cost = [next(), next()];
+        let mut best = f64::INFINITY;
+        for &(u, v, h) in &rows {
+            for &(w, z, k) in &rows {
+                let det = u * z - v * w;
+                if det == 0. {
+                    continue;
+                }
+                let x = (h * z - v * k) / det;
+                let y = (u * k - h * w) / det;
+                if rows.iter().all(|&(a, b, c)| a * x + b * y <= c + 1e-10) {
+                    best = best.min(cost[0] * x + cost[1] * y);
+                }
+            }
+        }
+        let build = if trial % 2 == 0 {
+            Problem::minimize
+        } else {
+            Problem::maximize
+        };
+        let sign = if trial % 2 == 0 { 1. } else { -1. };
+        let p = build(
+            cost.map(|v| sign * v).to_vec(),
+            Csr::from_triplets(
+                rows.len(),
+                2,
+                rows.iter()
+                    .enumerate()
+                    .flat_map(|(i, &(a, b, _))| [(i, 0, a), (i, 1, b)]),
+            )
+            .unwrap(),
+            Bounds::at_most(rows.iter().map(|r| r.2).collect()).unwrap(),
+            Bounds::new(vec![0.; 2], vec![1.; 2]).unwrap(),
+        )
+        .unwrap();
+        let mut s = Solver::new(&p, settings()).unwrap();
+        let noise = if trial % 3 == 0 { 0.2 } else { 1e-8 };
+        s.warm_start(&[0.5 + next() * noise, 0.5 + next() * noise], &[next(); 9])
+            .unwrap();
+        s.crossover(settings()).unwrap();
+        let r = s.solve();
+        assert_eq!(r.status, Status::Optimal, "{trial}: {r:?}");
+        assert!(
+            (sign * r.objective - best).abs() < 1e-7,
+            "{trial}: {r:?} vs {best}"
+        );
+    }
+}

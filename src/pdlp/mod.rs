@@ -651,12 +651,14 @@ impl Solver {
     /// Switches an LP session to CPU simplex using its latest primal and dual
     /// point as a hint. Call [`Self::solve`] to repair and verify the basis.
     /// A simplex session keeps its existing basis. The supplied settings
-    /// apply to subsequent solves, excluding this setup call.
+    /// govern setup and subsequent solves with separate budgets. Setup
+    /// checks its time limit between passes and column pushes.
     ///
     /// The rank search handles up to 256 interior variables. Feasible unit
-    /// boxes with more interior variables can use sequential column pushes
-    /// up to 2,048 columns and 4,096 rows. The return value counts these
-    /// setup steps. Other large cases use the ordinary simplex basis.
+    /// boxes with a zero-cost variable and more interior variables can use
+    /// sequential column pushes up to 2,048 columns and 4,096 rows. The
+    /// return value counts sequential pushes attempted, including any
+    /// discarded on fallback. Other large cases use the ordinary basis.
     ///
     /// # Errors
     ///
@@ -677,12 +679,13 @@ impl Solver {
         let mut steps = 0;
         auto::validate_lp(&self.problem, &settings)?;
         if !matches!(self.backend, Backend::Simplex(_)) {
+            let start = Instant::now();
             let mut simplex = simplex::Simplex::new(&self.problem)?;
             steps = simplex.crossover(
                 &self.problem,
                 &self.center,
                 settings.iteration_limit,
-                || false,
+                || settings.time_limit.is_some_and(|t| start.elapsed() >= t),
             );
             self.backend = Backend::Simplex(simplex);
         }

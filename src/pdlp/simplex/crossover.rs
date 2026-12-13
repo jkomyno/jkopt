@@ -7,6 +7,8 @@ use crate::pdlp::{Point, Problem};
 
 const MAX_ORDER: usize = 256;
 const MAX_WORK: usize = 16_000_000;
+// Bound repeated input sweeps separately from the dense elimination.
+const MAX_SCAN: usize = 64_000_000;
 
 type Pivot = (usize, usize, Vec<f64>);
 
@@ -136,7 +138,11 @@ impl Simplex {
     fn small_basis(&mut self, p: &Problem, point: &Point, expired: impl Fn() -> bool) {
         let mut x = point.x.clone();
         let mut work = 0;
-        for pass in 0..=8 {
+        let sweep = p.constraints().nnz().saturating_add(p.num_rows()).max(1);
+        // Each push needs an active-set pass and a blocking-bound pass.
+        // Keep one more pass for the final independent submatrix.
+        let pushes = (MAX_SCAN / sweep).saturating_sub(1).min(16) / 2;
+        for pass in 0..=pushes {
             let Some((cols, pivots)) = self.independent(p, &x, &point.y, &mut work, &expired)
             else {
                 return;
@@ -144,12 +150,15 @@ impl Simplex {
             if expired() {
                 return;
             }
-            if pass < 8
+            if pass < pushes
                 && pivots.len() < cols.len()
                 && work < MAX_WORK
                 && self.push(p, &mut x, &cols, &pivots, &expired)
             {
                 continue;
+            }
+            if expired() {
+                return;
             }
             self.warm_start(p, &x);
             if !pivots.is_empty() {
@@ -230,6 +239,11 @@ impl Simplex {
                     row[k] = v;
                 }
             }
+            let row_scale = row.iter().map(|v| v.abs()).fold(0., f64::max);
+            if row_scale == 0. {
+                continue;
+            }
+            *work += order;
             for (_, k, basis) in &pivots {
                 *work += 1;
                 if row[*k] != 0. {
@@ -248,7 +262,7 @@ impl Simplex {
                 .max_by(|&u, &v| row[u].abs().total_cmp(&row[v].abs()))
                 .unwrap();
             let d = row[k];
-            if !d.is_finite() || d.abs() < 1e-7 {
+            if !d.is_finite() || d.abs() < 1e-7 * row_scale.max(1.) {
                 continue;
             }
             for v in &mut row {
@@ -286,6 +300,14 @@ impl Simplex {
         for (&j, &v) in cols.iter().zip(&d) {
             delta[j] = v * self.scale[j];
         }
+        if delta.iter().any(|v| !v.is_finite()) {
+            return false;
+        }
+        let derivative = p.sense().sign()
+            * cols
+                .iter()
+                .map(|&j| p.objective()[j] * delta[j])
+                .sum::<f64>();
         let mut forward = f64::INFINITY;
         let mut back = f64::INFINITY;
         let mut bound = |value: f64, slope: f64, lo: f64, hi: f64| {
@@ -316,7 +338,11 @@ impl Simplex {
                 );
             }
         }
-        let step = if forward.is_finite() && forward > 0. {
+        // Prefer a non-increasing objective when noisy input leaves a
+        // choice of signs. Simplex still recomputes all basic values.
+        let step = if derivative > 0. && back.is_finite() && back > 0. {
+            -back
+        } else if forward.is_finite() && forward > 0. {
             forward
         } else if back.is_finite() && back > 0. {
             -back
