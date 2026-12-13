@@ -24,6 +24,7 @@ mod links;
 mod margins;
 mod mir;
 mod neighborhood;
+mod network;
 mod packing;
 mod partition;
 mod prices;
@@ -476,8 +477,9 @@ pub fn solve_milp(
     let mut bound = f64::NEG_INFINITY;
 
     if !expired()
-        && let Some((point, lower)) =
-            activation::trial(problem, integer_columns, expired).or_else(|| {
+        && let Some((point, lower)) = activation::trial(problem, integer_columns, expired)
+            .or_else(|| network::trial(problem, integer_columns, expired))
+            .or_else(|| {
                 schedule::trial(problem, integer_columns, expired, || {
                     first = Some(start.elapsed())
                 })

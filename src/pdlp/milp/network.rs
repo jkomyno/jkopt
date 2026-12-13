@@ -1,0 +1,355 @@
+//! Fixed-charge transshipment. Route demand on shared arcs and pack
+//! directed cuts against the activation costs using integer arithmetic.
+
+use super::{Incumbent, Problem, candidate};
+use crate::Sense;
+use std::{cmp::Reverse, collections::BinaryHeap};
+
+struct Arc {
+    from: usize,
+    to: usize,
+    flow: usize,
+    switch: usize,
+    cost: u64,
+}
+
+struct Network {
+    balance: Vec<i64>,
+    arcs: Vec<Arc>,
+    incoming: Vec<Vec<usize>>,
+    outgoing: Vec<Vec<usize>>,
+}
+
+fn small(x: f64) -> Option<i64> {
+    (x.abs() <= 1_000_000. && x.fract() == 0.).then_some(x as i64)
+}
+
+impl Network {
+    fn read(p: &Problem, ids: &[usize]) -> Option<Self> {
+        let n = ids.len();
+        let m = p.num_rows().checked_sub(n)?;
+        if p.sense() != Sense::Minimize
+            || !(2..=10_000).contains(&n)
+            || !(2..=2048).contains(&m)
+            || p.num_vars() != 2 * n
+            || p.constraints().nnz() != 4 * n
+            || p.var_bounds().lower().iter().any(|&x| x != 0.)
+        {
+            return None;
+        }
+        small(p.offset())?;
+        let mut binary = vec![false; 2 * n];
+        for &j in ids {
+            if std::mem::replace(&mut binary[j], true)
+                || p.var_bounds().upper()[j] != 1.
+                || small(p.objective()[j])? < 0
+            {
+                return None;
+            }
+        }
+
+        let mut balance = Vec::with_capacity(m);
+        let mut ends = vec![[None; 2]; 2 * n];
+        let mut link = vec![None; 2 * n];
+        let rows = p.row_bounds();
+        for i in 0..p.num_rows() {
+            let (js, vs) = p.constraints().row(i);
+            if rows.lower()[i] == rows.upper()[i] {
+                let node = balance.len();
+                balance.push(small(rows.lower()[i])?);
+                for (&j, &v) in js.iter().zip(vs) {
+                    let j = j as usize;
+                    if binary[j]
+                        || v.abs() != 1.
+                        || ends[j][usize::from(v > 0.)].replace(node).is_some()
+                    {
+                        return None;
+                    }
+                }
+            } else {
+                // x - M*z <= 0. Each switch pays for exactly one arc.
+                if js.len() != 2 || rows.upper()[i] != 0. {
+                    return None;
+                }
+                let k = vs.iter().position(|&v| v == 1.)?;
+                let (j, z) = (js[k] as usize, js[1 - k] as usize);
+                if binary[j]
+                    || !binary[z]
+                    || small(vs[1 - k])? >= 0
+                    || link[j].replace(z).is_some()
+                    || link[z].replace(j).is_some()
+                {
+                    return None;
+                }
+            }
+        }
+        if balance.len() != m || balance.iter().sum::<i64>() != 0 {
+            return None;
+        }
+        let mut incoming = vec![vec![]; m];
+        let mut outgoing = vec![vec![]; m];
+        let mut arcs = Vec::with_capacity(n);
+        for (j, &[from, to]) in ends.iter().enumerate() {
+            if !binary[j] {
+                let (from, to, z) = (from?, to?, link[j]?);
+                if p.objective()[j] != 0. {
+                    return None;
+                }
+                incoming[to].push(arcs.len());
+                outgoing[from].push(arcs.len());
+                arcs.push(Arc {
+                    from,
+                    to,
+                    flow: j,
+                    switch: z,
+                    cost: p.objective()[z] as u64,
+                });
+            }
+        }
+        Some(Self {
+            balance,
+            arcs,
+            incoming,
+            outgoing,
+        })
+    }
+
+    // A positive net demand inside S forces at least one active arc
+    // entering S. Grow S backwards along zero residual cost arcs, then
+    // charge the cheapest incoming cost to every arc crossing that cut.
+    fn pack(&self, residual: &mut [u64], stop: &impl Fn() -> bool) -> u64 {
+        let mut total = 0;
+        let mut seen = vec![false; self.balance.len()];
+        let mut set = Vec::new();
+        let mut boundary = Vec::new();
+        let mut work = 2_000_000usize;
+        let mut active: Vec<_> = self
+            .balance
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &v)| (v > 0).then_some(i))
+            .collect();
+        while !active.is_empty() {
+            let mut next = vec![];
+            for &root in &active {
+                if stop() {
+                    return total;
+                }
+                seen.fill(false);
+                set.clear();
+                seen[root] = true;
+                set.push(root);
+                let mut demand = 0;
+                let mut i = 0;
+                while i < set.len() {
+                    let v = set[i];
+                    i += 1;
+                    demand += self.balance[v];
+                    let Some(left) = work.checked_sub(self.incoming[v].len() + 1) else {
+                        return total;
+                    };
+                    work = left;
+                    for &k in &self.incoming[v] {
+                        let u = self.arcs[k].from;
+                        if residual[k] == 0 && !seen[u] {
+                            seen[u] = true;
+                            set.push(u);
+                        }
+                    }
+                }
+                if demand <= 0 {
+                    continue;
+                }
+                boundary.clear();
+                for &v in &set {
+                    boundary.extend(
+                        self.incoming[v]
+                            .iter()
+                            .copied()
+                            .filter(|&k| !seen[self.arcs[k].from]),
+                    );
+                }
+                let Some(price) = boundary.iter().map(|&k| residual[k]).min() else {
+                    continue;
+                };
+                total += price;
+                for &k in &boundary {
+                    residual[k] -= price;
+                }
+                next.push(root);
+            }
+            active = next;
+        }
+        total
+    }
+
+    // Send one outstanding demand at a time. Once an arc has been
+    // activated, further flow incurs no additional charge.
+    fn route(&self, prices: &[u64], stop: &impl Fn() -> bool) -> Option<Vec<f64>> {
+        let mut b = self.balance.clone();
+        let mut x = vec![0.; 2 * self.arcs.len()];
+        let mut dist = vec![u64::MAX; b.len()];
+        let mut pred = vec![None; b.len()];
+        let mut heap = BinaryHeap::new();
+        let mut work = 3_000_000usize;
+        while b.iter().any(|&v| v > 0) {
+            if stop() {
+                return None;
+            }
+            heap.clear();
+            dist.fill(u64::MAX);
+            pred.fill(None);
+            for (v, &d) in b.iter().enumerate() {
+                if d < 0 {
+                    dist[v] = 0;
+                    heap.push(Reverse((0, v)));
+                }
+            }
+            let sink = loop {
+                let Reverse((cost, v)) = heap.pop()?;
+                if dist[v] != cost {
+                    continue;
+                }
+                if b[v] > 0 {
+                    break v;
+                }
+                work = work.checked_sub(1 + self.outgoing[v].len())?;
+                for &k in &self.outgoing[v] {
+                    let a = &self.arcs[k];
+                    let new = cost + if x[a.switch] == 0. { prices[k] } else { 0 };
+                    if new < dist[a.to] {
+                        dist[a.to] = new;
+                        pred[a.to] = Some(k);
+                        heap.push(Reverse((new, a.to)));
+                    }
+                }
+            };
+            let mut source = sink;
+            while let Some(k) = pred[source] {
+                source = self.arcs[k].from;
+            }
+            let amount = b[sink].min(-b[source]);
+            b[sink] -= amount;
+            b[source] += amount;
+            let mut v = sink;
+            while let Some(k) = pred[v] {
+                let a = &self.arcs[k];
+                x[a.flow] += amount as f64;
+                x[a.switch] = 1.;
+                v = a.from;
+            }
+        }
+        Some(x)
+    }
+}
+
+pub(super) fn trial(
+    p: &Problem,
+    ids: &[usize],
+    stop: impl Fn() -> bool,
+) -> Option<(Incumbent, Option<f64>)> {
+    let graph = Network::read(p, ids)?;
+    let mut prices: Vec<_> = graph.arcs.iter().map(|a| a.cost).collect();
+    let mut best = graph
+        .route(&prices, &stop)
+        .and_then(|x| candidate(p, x, ids, 0.));
+    let bound = p.offset() + graph.pack(&mut prices, &stop) as f64;
+    for (v, a) in prices.iter_mut().zip(&graph.arcs) {
+        *v = *v * 4 + a.cost;
+    }
+    if let Some(point) = graph
+        .route(&prices, &stop)
+        .and_then(|x| candidate(p, x, ids, 0.))
+        && best.as_ref().is_none_or(|b| point.objective < b.objective)
+    {
+        best = Some(point);
+    }
+    Some((best?, Some(bound)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Bounds, Csr};
+
+    fn instance(edges: &[(usize, usize, u64)], b: &[i64], capacity: f64) -> (Problem, Vec<usize>) {
+        let n = edges.len();
+        let mut cost = vec![0.; n];
+        let mut lower: Vec<_> = b.iter().map(|&v| v as f64).collect();
+        let mut upper = lower.clone();
+        let mut entries = Vec::new();
+        for (i, &(u, v, c)) in edges.iter().enumerate() {
+            let r = lower.len();
+            entries.extend([(u, i, -1.), (v, i, 1.), (r, i, 1.), (r, i + n, -capacity)]);
+            lower.push(f64::NEG_INFINITY);
+            upper.push(0.);
+            cost.push(c as f64);
+        }
+        let mut hi = vec![f64::INFINITY; n];
+        hi.resize(2 * n, 1.);
+        let p = Problem::minimize(
+            cost,
+            Csr::from_triplets(lower.len(), 2 * n, entries).unwrap(),
+            Bounds::new(lower, upper).unwrap(),
+            Bounds::new(vec![0.; 2 * n], hi).unwrap(),
+        )
+        .unwrap()
+        .with_offset(-7.)
+        .unwrap();
+        (p, (n..2 * n).rev().collect())
+    }
+
+    #[test]
+    fn cuts_never_overcharge_a_feasible_flow() {
+        let mut state = 43u64;
+        for i in 0..128 {
+            let mut edges = vec![];
+            for j in 0..4 {
+                for k in [1, 2] {
+                    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    edges.push((j, (j + k) % 4, (state >> 32) % 19));
+                }
+            }
+            let b = if i % 2 == 0 {
+                [-2, 0, 1, 1]
+            } else {
+                [-1, 1, -1, 1]
+            };
+            let (p, ids) = instance(&edges, &b, 2.);
+            let g = Network::read(&p, &ids).unwrap();
+            let mut residual: Vec<_> = g.arcs.iter().map(|a| a.cost).collect();
+            let lower = g.pack(&mut residual, &|| false);
+            // Two unit demands. Enumerate all arc loads from 0 to 2.
+            let mut optimum = u64::MAX;
+            for mut code in 0..3u32.pow(8) {
+                let mut net = [0; 4];
+                let mut cost = 0;
+                for &(u, v, c) in &edges {
+                    let x = i64::from(code % 3);
+                    code /= 3;
+                    net[u] -= x;
+                    net[v] += x;
+                    if x > 0 {
+                        cost += c;
+                    }
+                }
+                if net == b {
+                    optimum = optimum.min(cost);
+                }
+            }
+            assert!(lower <= optimum);
+            let (point, bound) = trial(&p, &ids, || false).unwrap();
+            assert!(point.objective >= optimum as f64 - 7.);
+            assert!(bound.unwrap() <= optimum as f64 - 7.);
+            assert_eq!(point.violation, 0.);
+        }
+    }
+
+    #[test]
+    fn interrupted_or_over_capacity_routes_cannot_claim_optimality() {
+        let (p, ids) = instance(&[(0, 1, 1), (1, 2, 1)], &[-2, 1, 1], 1.);
+        assert!(trial(&p, &ids, || false).is_none());
+        assert!(trial(&p, &ids, || true).is_none());
+        assert!(Network::read(&p, &[2, 2]).is_none());
+    }
+}
