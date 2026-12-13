@@ -1,0 +1,9 @@
+name	trial	solver	limit_s	status	objective	bound	gap	solve_s	wall_s
+nursesched-sprint02	1	jkopt	25	Optimal	58.0	58.0	0.0	0.157391292	0.228467
+nursesched-sprint02	1	HiGHS-1.16.1	25	Optimal	58.0	58.0	0.0	17.403098999988288	17.611606167047285
+nursesched-sprint02	2	HiGHS-1.16.1	25	Optimal	58.0	58.0	0.0	17.16137254203204	17.36502945900429
+nursesched-sprint02	2	jkopt	25	Optimal	58.0	58.0	0.0	0.161036833	0.252521
+nursesched-sprint02	3	jkopt	25	Optimal	58.0	58.0	0.0	0.162412458	0.240721
+nursesched-sprint02	3	HiGHS-1.16.1	25	Optimal	58.0	58.0	0.0	17.076632749987766	17.291983250062913
+nursesched-sprint-late03	1	jkopt	25	Optimal	48.0	48.0	0.0	0.232866	0.306347
+nursesched-sprint-late03	1	HiGHS-1.16.1	25	TimeLimit	96.0	47.0	0.5104166666666666	25.024323166930117	25.26195724995341

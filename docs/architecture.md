@@ -666,18 +666,42 @@ solver charges a shared slack once at the largest amount its rows
 require. It minimizes each three-day penalty table independently over
 shift choices. Ignoring compatibility between windows is a relaxation.
 
-A backward dynamic program bounds the remaining cost of alternating
-runs, omitting nonnegative group, count and local penalties. A depth-first
-search visits the most promising completions first and adds those
-penalties at complete masks. The first stage groups identical calendars
-and drops nonnegative shift costs. The second stage restores each
-worker's cheapest shift cost per day. Floating-point updates choose
-day prices. Pricing, accumulation and rounding the final lower bound
-up to an integer all use integer arithmetic with a scale of 1,024.
+The first stage groups identical calendars and drops nonnegative shift
+costs. The second stage restores each worker's cheapest shift cost per
+day. Floating-point updates choose day prices. Pricing, accumulation and
+rounding the final lower bound up to an integer all use integer arithmetic
+with a scale of 1,024.
 
-Only complete pricing rounds contribute a bound. The two stages share
-a six-million-prefix work cap. See the [independent day-price
-check](../benchmarks/calendar-pricing.md).
+When group runs are free, a forward dynamic program prices one worker.
+A state records the end of a completed run, the last two work bits and
+the total days worked. The next run must alternate. Its cost depends on
+its endpoints, and each three-day penalty is known as soon as the third
+day is appended. At the same state every continuation therefore has the
+same incremental cost. Keeping the cheapest prefix and its 32-bit work
+mask suffices. The final state pays the count penalty once. For a horizon
+of $n$ days the recurrence uses $O(n^2)$ states and $O(n^3)$ transitions.
+The count dimension is contiguous. At 31 days the table occupies 64 KiB
+on the M1 Pro. Each worker can be priced independently at fixed day prices.
+
+When group runs carry charges, a backward dynamic program bounds the
+remaining cost of alternating runs, omitting nonnegative group, count
+and local penalties. A depth-first search visits the most promising
+completions first and adds those penalties at complete masks. Enumeration
+also uses this search, since merging prefixes would lose tied masks.
+
+Only complete pricing rounds contribute a bound. Both stages share a
+six-million-prefix budget. The forward program counts one unit per
+history and count slot per run boundary, including unreachable slots.
+Each slot has at most 31 continuations. With free group runs the stages
+use 32 and 64 rounds. Otherwise they start with 96 and 32 rounds.
+
+If a group search exceeds 65,536 prefix expansions, pricing switches
+to the forward program and drops nonnegative group charges for the
+remaining calls. Every returned minimum still bounds that worker's
+cost from below. The solver discards the interrupted search. If the
+switch happened during the first stage, the second gets 96 rounds.
+Calendar cover always recomputes exact minima before enumeration.
+See the [independent day-price checks](../benchmarks/roster-transfer.md).
 
 ### Integer calendar cover
 
@@ -711,7 +735,13 @@ matching schedule, the solver tries a separate list restricted to half
 a cost unit of individual excess. This attempt cannot raise the bound.
 When masks are available, the solver fills shift quotas and swaps shift
 labels without changing anyone's active days. Otherwise it uses the
-original exchange search. Both paths require a fresh integer dive and
+interval exchange search. With a positive lower bound and at most
+2,048 shift columns the solver tries two cooling schedules. One runs
+two 500-batch cycles, restoring the best point and recomputing cached
+costs before the second. The other starts from the original seed and
+runs 375 batches. These searches can run independently. The CPU tries
+them serially and stops at the lower bound. Larger rosters use one
+1,500-batch cycle. Both paths require a fresh integer dive and
 verification of a candidate in original coordinates.
 
 The pricing and cover searches share half of the overall time limit.

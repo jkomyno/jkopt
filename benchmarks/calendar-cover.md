@@ -8,7 +8,9 @@ bound of 114 under a one-second limit.
 
 This model guided development and parameter selection. The result
 measures a specialized roster algorithm on one input. It gives no
-general speed ratio for MILP, GPU or embedded execution.
+general speed ratio for MILP, GPU or embedded execution. A
+[follow-up study](roster-transfer.md) adds four MIPLIB rosters and
+reports the initial holdout results separately from later tuning.
 
 ## Where the last point comes from
 
