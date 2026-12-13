@@ -1,5 +1,9 @@
 //! Root pricing and exact cover for binary unit equalities.
 
+mod separate;
+
+pub(super) use separate::strengthen;
+
 mod exchange;
 
 pub(super) use exchange::improve;

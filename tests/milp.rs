@@ -1065,35 +1065,35 @@ fn large_partition_drops_redundant_rows_and_retains_branch_bounds() {
     assert_eq!(result.best_bound, Some(2.));
 }
 
-#[test]
-fn partition_queue_keeps_all_sibling_bounds_through_the_depth_first_fallback() {
-    // Seven independent triangles need one paid singleton each. Repeat
-    // the equalities to exercise compression. The tiny objective offset
-    // is outside the fixed-point search, leaving the proof to the tree.
+// Independent odd cycles need one paid singleton each. Repeat the
+// equalities to exercise compression. The tiny objective offset keeps
+// the fixed-point pricing shortcut from closing the model.
+fn partition_cycles(size: usize) -> Problem {
     let groups = 7;
-    let m = groups * 3 * 7;
-    let n = m + groups * 3;
+    let m = groups * size * 7;
+    let n = m + groups * size;
     let mut entries = Vec::new();
 
     let mut costs = vec![5.; n];
 
     for i in 0..m {
-        let group = i / 21;
-        let k = (i / 7) % 3;
-        let base = group * 6;
-        costs[base..base + 6].copy_from_slice(&[0., 0., 0., 1., 1., 1.]);
+        let group = i / (7 * size);
+        let k = (i / 7) % size;
+        let base = group * 2 * size;
+        costs[base..base + size].fill(0.);
+        costs[base + size..base + 2 * size].fill(1.);
         entries.extend([
             (i, base + k, 1.),
-            (i, base + (k + 1) % 3, 1.),
-            (i, base + k + 3, 1.),
+            (i, base + (k + 1) % size, 1.),
+            (i, base + k + size, 1.),
         ]);
 
         if i % 7 != 0 {
-            entries.push((i, groups * 6 + i - 1 - i / 7, 1.));
+            entries.push((i, groups * 2 * size + i - 1 - i / 7, 1.));
         }
     }
 
-    let p = Problem::minimize(
+    Problem::minimize(
         costs,
         Csr::from_triplets(m, n, entries).unwrap(),
         Bounds::equal_to(vec![1.; m]).unwrap(),
@@ -1101,8 +1101,29 @@ fn partition_queue_keeps_all_sibling_bounds_through_the_depth_first_fallback() {
     )
     .unwrap()
     .with_offset(1e-30)
-    .unwrap();
+    .unwrap()
+}
 
+#[test]
+fn partition_cuts_close_seven_triangles_in_one_reoptimization() {
+    let p = partition_cycles(3);
+    let integers = (0..p.num_vars()).collect::<Vec<_>>();
+    let solve = |budget| solve_milp(&p, &integers, Settings::default(), budget).unwrap();
+    let root = solve(1);
+    assert_eq!(root.status, MilpStatus::NodeLimit);
+    assert!(root.best_bound.unwrap() < 1.);
+    let result = solve(2);
+    assert_eq!(result.nodes, 2);
+    assert_eq!(result.status, MilpStatus::Optimal);
+    assert_eq!(result.incumbent.unwrap().objective, 7.);
+    assert_eq!(result.best_bound, Some(7.));
+}
+
+#[test]
+fn partition_queue_keeps_all_sibling_bounds_through_the_depth_first_fallback() {
+    // Five-cycles survive the three-row cuts.
+    let p = partition_cycles(5);
+    let n = p.num_vars();
     let integers = (0..n).collect::<Vec<_>>();
     let mut previous = 0.;
 

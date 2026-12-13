@@ -1,4 +1,4 @@
-//! Branch and bound with a single reusable simplex basis.
+//! Branch and bound with reusable simplex bases.
 
 use super::{
     Bounds, Device, Duration, Instant, Problem, Settings, SettingsError, Solver, Status, auto,
@@ -54,7 +54,7 @@ pub enum MilpMethod {
     FixedChargeFlow(Device),
     /// Exact meet-in-the-middle search over weighted unused capacity.
     BinaryPacking,
-    /// Branch and bound using a shared CPU simplex basis.
+    /// Branch and bound using reusable CPU simplex bases.
     BranchAndBound,
 }
 
@@ -74,7 +74,7 @@ pub struct MilpSolution {
     pub best_bound: Option<f64>,
     /// Absolute objective gap divided by max(1, |incumbent objective|).
     pub gap: Option<f64>,
-    /// LP solves started, including the root.
+    /// LP solves started, including the root and each round of cuts.
     pub nodes: u64,
     /// Total simplex iterations, sequential crossover pushes and projection sweeps.
     pub iterations: u64,
@@ -571,6 +571,8 @@ pub fn solve_milp(
             simplex.crossover(&solver.problem, &point, settings.iteration_limit / 3, stop);
     }
 
+    let partition_rows = solver.problem().num_rows();
+    let mut separating = implied_upper;
     let mut path = Vec::<Branch>::new();
     let mut queue = partition::Queue::default();
     let mut closed = f64::INFINITY;
@@ -701,32 +703,6 @@ pub fn solve_milp(
                         result.incumbent = Some(point);
                     }
 
-                    if let Some(point) =
-                        candidate(node, lp.x, integer_columns, solver.settings.tolerance).and_then(
-                            |point| {
-                                if scaled.is_some() || implied_upper {
-                                    candidate(
-                                        original,
-                                        point.x,
-                                        integer_columns,
-                                        solver.settings.tolerance,
-                                    )
-                                } else {
-                                    Some(point)
-                                }
-                            },
-                        )
-                        && sign * point.objective < best
-                        && bound - sign * point.objective
-                            <= solver.settings.tolerance * point.objective.abs().max(1.0)
-                    {
-                        result
-                            .first_incumbent_time
-                            .get_or_insert_with(|| start.elapsed());
-                        best = sign * point.objective;
-                        result.incumbent = Some(point);
-                    }
-
                     if result.nodes == 1
                         && let Some(rows) = &retained_rows
                     {
@@ -755,6 +731,49 @@ pub fn solve_milp(
                             best = sign * point.objective;
                             result.incumbent = Some(point);
                         }
+                    }
+
+                    // Each strengthened root is another LP solve. Keep the
+                    // previous bound if its reoptimization is interrupted.
+                    if separating
+                        && result.nodes <= 8
+                        && result.nodes < node_limit
+                        && result.iterations < settings.iteration_limit
+                        && split.is_some()
+                        && !dominated(bound, best)
+                        && !expired()
+                        && let Some(next) =
+                            partition::strengthen(&solver, partition_rows, &lp.x, expired)
+                    {
+                        solver = next;
+                        continue;
+                    }
+                    separating = false;
+
+                    if let Some(point) =
+                        candidate(node, lp.x, integer_columns, solver.settings.tolerance).and_then(
+                            |point| {
+                                if scaled.is_some() || implied_upper {
+                                    candidate(
+                                        original,
+                                        point.x,
+                                        integer_columns,
+                                        solver.settings.tolerance,
+                                    )
+                                } else {
+                                    Some(point)
+                                }
+                            },
+                        )
+                        && sign * point.objective < best
+                        && bound - sign * point.objective
+                            <= solver.settings.tolerance * point.objective.abs().max(1.0)
+                    {
+                        result
+                            .first_incumbent_time
+                            .get_or_insert_with(|| start.elapsed());
+                        best = sign * point.objective;
+                        result.incumbent = Some(point);
                     }
 
                     if !dominated(bound, best) {
