@@ -137,12 +137,14 @@ solution costs, proof gaps and timings against HiGHS.
 For [binary set partitioning](benchmarks/partition.md), jkopt can use
 root LP prices to search for a minimum-cost exact cover. Large partitions
 can also use three- and five-row cuts and branch on pairs of rows.
+The [capacity benchmark](benchmarks/activation.md) shows how repeated
+resource constraints can prove a mixed-integer optimum before simplex.
 
 In Rust, pass `&model.problem` and `&model.integer_columns` from
 `parse_mps` to `solve_milp`, followed by `Settings` and a node limit.
 `Solver` consumes the continuous problem alone. `MilpSolution.method`
 identifies the algorithm. General search uses f64 CPU simplex. It
-requires finite integer bounds within ±2⁵³ after propagation. The CLI
+requires finite integer bounds within ±2⁵³ after [domain reductions](docs/architecture.md#finite-integer-domains). The CLI
 defaults to 10,000 LP nodes. `--tolerance` controls the relative gap.
 Time and pivot budgets span the search. With the `threads` feature,
 `--threads 4` lets [strong branching probes](docs/architecture.md#parallel-probes-and-packed-relaxations)

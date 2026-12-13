@@ -4,6 +4,9 @@ The experiments use the CPU search at `a8ba1ea`, one f64 thread and a
 tolerance of 1e-8. The machine has 32 GiB of RAM. The [search design](../docs/architecture.md#root-cuts-and-primal-heuristics)
 describes the cuts, bounded auxiliary LPs and validity checks.
 
+The [follow-up on finite domains and switched quantities](activation.md)
+retests all nine rejected models and checks a new proof for `neos-1171448`.
+
 ## MIPLIB 2017 coverage
 
 The [manifest](miplib.tsv) pins the compressed bytes of every model in the

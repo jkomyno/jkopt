@@ -588,7 +588,7 @@ algorithm ran. Several structures can finish without simplex.
 Other CPU models use branch and bound. The solver rescales extreme
 rows by powers of two only when the coefficients and endpoints round-trip
 exactly. It checks incumbents in original units. At the root it uses row propagation
-to recover missing finite bounds where possible, then rounds integer
+and [domain reductions](#finite-integer-domains) before rounding integer
 endpoints inward. An empty discrete interval proves infeasibility.
 Unresolved infinite integer bounds and integer endpoints beyond ±2⁵³
 are rejected. Continuous variables can remain unbounded.
@@ -1123,6 +1123,61 @@ sign on output. The reported gap divides the absolute difference by
 Tree traversal is serial. CPU branch probes can run concurrently. See the
 [enumeration tests](../tests/milp.rs), [flow checks](../tests/flow.rs)
 and [MILP measurements](../benchmarks/milp.md).
+
+### Finite integer domains
+
+[Domain inference](../src/pdlp/milp/domains.rs) separates bounds on
+every feasible point from bounds that preserve a best representative.
+For a nonnegative box, combining finite upper rows with nonnegative
+multipliers gives `qᵀx ≤ b`. If all coefficients are strictly positive,
+each coordinate is at most `b/q_j`. Cyclic projections suggest prices.
+The solver recomputes the coefficients downward and the right side
+upward before using any bounds.
+
+For one-sided integers, flip the sign if needed so decreasing each
+selected value cannot worsen the objective. Fix the other coordinates.
+A covering constraint with finite worst-case demand yields a threshold
+above which decreasing an individual term by one remains feasible.
+Take H as the maximum of these integer thresholds and the lower
+endpoints. The remaining supported dependencies have the form
+`t_i ≥ t_j + d`. Let D be a nonnegative integer upper bound on every d.
+
+Among representatives no larger than the starting point, minimize the
+sum of the k selected coordinates. At least one coordinate is at most
+H, since otherwise all could decrease by one. Sort the values clipped
+from below at H. A gap greater than D would let the upper group
+decrease by one. The gap protects differences crossing the split,
+and differences internal to the group stay unchanged. The maximum is
+therefore at most `H + (k-1)D`. Nonnegative integer totals defined by
+weighted sums can follow the reduction when their other uses permit
+it. Unresolved dependencies reject the reduction. The resulting bounds
+apply to integer search, including its node LPs. The original standalone
+LP relaxation retains its full domain.
+
+A [local repair pass](../src/pdlp/milp/repair.rs) tries unit changes in
+small integer models. It increases penalties on persistently violated
+rows and discourages immediate reversals. Once feasible, it seeks
+cost-decreasing moves. A checked incumbent can bound improving solutions
+when variables and minimization costs are nonnegative. This cutoff
+rechecks the incumbent with outward rounding and includes no objective
+offset because it cancels on both sides.
+
+### Switched quantities
+
+[Activation packing](../src/pdlp/milp/activation.rs) recognizes nonnegative
+quantities linked to individual binary switches. The first-fit heuristic
+reserves the switch's load before computing how much production fits.
+For repeated blocks the solver removes the widest disjoint capacity
+rows and identifies connected components by incidence. A conflict graph
+on at most 128 groups records pairs that cannot both run at full
+capacity in a representative block. Saturation-degree coloring groups
+compatible quantities. Each placement checks the remaining resource
+capacities, including switch costs in shared rows.
+
+The conflict graph only proposes a schedule. A separate pass assigns
+dual prices to disjoint unit rows and recomputes the LP box bound.
+Only a verified point that meets that bound can finish the solve here.
+See the [capacity proof and permutation checks](../benchmarks/activation.md).
 
 ### Root cuts and primal heuristics
 
