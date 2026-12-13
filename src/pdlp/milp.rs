@@ -27,6 +27,7 @@ mod neighborhood;
 mod network;
 mod packing;
 mod partition;
+mod precedence;
 mod prices;
 mod repair;
 mod roster;
@@ -434,6 +435,10 @@ pub fn solve_milp(
         .or_else(|| {
             bins::solve(problem, integer_columns, expired)
                 .map(|point| (MilpMethod::BinPacking, point))
+        })
+        .or_else(|| {
+            precedence::solve(problem, integer_columns, expired)
+                .map(|point| (MilpMethod::Presolve, point))
         })
         .or_else(|| {
             margins::solve(problem, integer_columns, expired)
