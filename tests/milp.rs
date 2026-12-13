@@ -681,3 +681,86 @@ fn a_dive_can_supply_an_incumbent_before_the_lp_finishes() {
     assert_eq!(full.status, MilpStatus::Optimal);
     assert_eq!(full.incumbent.unwrap().objective, 8.);
 }
+
+#[test]
+fn signed_unit_dives_never_exclude_a_better_integer_point() {
+    let mut seed = 873_u64;
+    let mut sample = || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (seed >> 32) as i32 & 7
+    };
+    let mut improved = 0;
+    for trial in 0..256 {
+        // Either buy the linked pair, or select two independent bits.
+        let mut rows = vec![[1.; 6], [1., 1., -1., 0., 0., 0.]];
+        let mut rhs = vec![2., 0.];
+        for _ in 0..3 {
+            rows.push(std::array::from_fn(|_| f64::from(sample() % 3 - 1)));
+            rhs.push(f64::from(sample() % 4 - 1));
+        }
+        let cost = (0..6).map(|_| f64::from(sample() - 3)).collect();
+        let make = if trial % 2 == 0 {
+            Problem::minimize
+        } else {
+            Problem::maximize
+        };
+        let p = make(
+            cost,
+            Csr::from_triplets(
+                5,
+                6,
+                rows.iter()
+                    .enumerate()
+                    .flat_map(|(i, row)| row.iter().enumerate().map(move |(j, &v)| (i, j, v))),
+            )
+            .unwrap(),
+            Bounds::new(vec![2., 0., -3., -3., -3.], rhs.clone()).unwrap(),
+            Bounds::new(vec![0.; 6], vec![1.; 6]).unwrap(),
+        )
+        .unwrap();
+        let sign = p.sense().sign();
+        let mut best = f64::INFINITY;
+        for mask in 0_u32..64 {
+            if mask.count_ones() != 2 {
+                continue;
+            }
+            let x = std::array::from_fn::<_, 6, _>(|j| f64::from((mask >> j) & 1));
+            if x[0] + x[1] == x[2]
+                && rows
+                    .iter()
+                    .zip(&rhs)
+                    .all(|(row, &h)| row.iter().zip(x).map(|(a, b)| a * b).sum::<f64>() <= h)
+            {
+                best = best.min(sign * p.objective_value(&x));
+            }
+        }
+        let solve = |iteration_limit| {
+            solve_milp(
+                &p,
+                &[0, 1, 2, 3, 4, 5],
+                Settings {
+                    iteration_limit,
+                    ..Settings::default()
+                },
+                200,
+            )
+            .unwrap()
+        };
+        let early = solve(1);
+        if let Some(point) = early.incumbent {
+            assert!(sign * point.objective >= best && point.violation == 0.);
+            if sign * point.objective > best {
+                improved += 1;
+            }
+        }
+        let r = solve(1000);
+        if best.is_finite() {
+            assert_eq!(r.status, MilpStatus::Optimal, "{trial}");
+            assert_eq!(sign * r.incumbent.unwrap().objective, best, "{trial}");
+        } else {
+            assert_eq!(r.status, MilpStatus::Infeasible, "{trial}");
+            assert!(r.incumbent.is_none());
+        }
+    }
+    assert!(improved > 0);
+}

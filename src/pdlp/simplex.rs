@@ -277,6 +277,12 @@ impl Simplex {
         self.weights.fill(1.0);
     }
 
+    // Scaling preserves the row indices. A primal heuristic can borrow
+    // this adjacency without depending on the signs or scales in [-A I].
+    pub(super) fn column_rows(&self, j: usize) -> &[u32] {
+        self.columns.row(j).0
+    }
+
     pub(super) fn basis(&self) -> (&[BasisStatus], &[BasisStatus]) {
         self.status.split_at(self.status.len() - self.basic.len())
     }

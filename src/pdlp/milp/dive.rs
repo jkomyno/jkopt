@@ -1,12 +1,12 @@
 //! Construct a primal hint by fixing one column at a time in unsatisfied
 //! equalities. All domain changes are private to this attempt.
 
+use super::super::simplex::Simplex;
 use super::Problem;
-use crate::Csr;
 
 struct Dive<'a> {
     p: &'a Problem,
-    columns: Csr<f64>,
+    simplex: &'a Simplex,
     lo: Vec<f64>,
     hi: Vec<f64>,
     dirty: Vec<usize>,
@@ -15,16 +15,18 @@ struct Dive<'a> {
 }
 
 impl Dive<'_> {
-    fn change(&mut self, j: usize, l: f64, h: f64) {
+    fn change(&mut self, j: usize, l: f64, h: f64) -> Option<()> {
+        self.work = self.work.checked_sub(self.simplex.column_rows(j).len())?;
         self.lo[j] = l;
         self.hi[j] = h;
-        for &row in self.columns.row(j).0 {
+        for &row in self.simplex.column_rows(j) {
             let i = row as usize;
             if !self.queued[i] {
                 self.queued[i] = true;
                 self.dirty.push(i);
             }
         }
+        Some(())
     }
 
     // At a row maximum, decreasing a positive term or increasing a
@@ -64,7 +66,7 @@ impl Dive<'_> {
                     return None;
                 }
                 if l != new_l || h != new_h {
-                    self.change(j, new_l, new_h);
+                    self.change(j, new_l, new_h)?;
                 }
             }
         }
@@ -72,7 +74,12 @@ impl Dive<'_> {
     }
 }
 
-pub(super) fn trial(p: &Problem, integers: &[usize], stop: impl Fn() -> bool) -> Option<Vec<f64>> {
+pub(super) fn trial(
+    p: &Problem,
+    simplex: &Simplex,
+    integers: &[usize],
+    stop: impl Fn() -> bool,
+) -> Option<Vec<f64>> {
     let (n, m) = (p.num_vars(), p.num_rows());
     let b = p.var_bounds();
     let r = p.row_bounds();
@@ -86,8 +93,6 @@ pub(super) fn trial(p: &Problem, integers: &[usize], stop: impl Fn() -> bool) ->
             .upper()
             .iter()
             .all(|&v| v <= (1_u64 << 20) as f64 && v.fract() == 0.)
-        || !(0..m).any(|i| r.lower()[i] == r.upper()[i] && r.lower()[i] > 1.)
-        || !(0..m).all(|i| a.row(i).1.iter().all(|v| v.abs() == 1.))
         || stop()
     {
         return None;
@@ -99,9 +104,29 @@ pub(super) fn trial(p: &Problem, integers: &[usize], stop: impl Fn() -> bool) ->
     {
         return None;
     }
+    let mut degree = vec![0usize; n];
+    let mut demand = false;
+    for i in 0..m {
+        let (cols, values) = a.row(i);
+        if (i % 256 == 0 && stop()) || values.iter().any(|v| v.abs() != 1.) {
+            return None;
+        }
+        if r.lower()[i] == r.upper()[i] {
+            if r.lower()[i].fract() != 0. {
+                return None;
+            }
+            demand |= r.lower()[i] > 1.;
+            for &j in cols {
+                degree[j as usize] += 1;
+            }
+        }
+    }
+    if !demand {
+        return None;
+    }
     let mut d = Dive {
         p,
-        columns: a.transpose(),
+        simplex,
         lo: b.lower().to_vec(),
         hi: b.upper().to_vec(),
         dirty: (0..m).collect(),
@@ -110,18 +135,11 @@ pub(super) fn trial(p: &Problem, integers: &[usize], stop: impl Fn() -> bool) ->
     };
     // Prefer a column shared by many equalities, then the cheaper
     // direction. Processing in input order breaks remaining ties.
-    let degree: Vec<_> = (0..n)
-        .map(|j| {
-            d.columns
-                .row(j)
-                .0
-                .iter()
-                .filter(|&&i| r.lower()[i as usize] == r.upper()[i as usize])
-                .count()
-        })
-        .collect();
     d.propagate(&stop)?;
     for i in 0..m {
+        if i % 256 == 0 && stop() {
+            return None;
+        }
         if r.lower()[i] != r.upper()[i] {
             continue;
         }
@@ -149,7 +167,7 @@ pub(super) fn trial(p: &Problem, integers: &[usize], stop: impl Fn() -> bool) ->
                         .then(k.cmp(&j))
                 })?;
             let value = d.lo[j] + gap.abs().min(d.hi[j] - d.lo[j]);
-            d.change(j, value, value);
+            d.change(j, value, value)?;
             d.propagate(&stop)?;
         }
     }

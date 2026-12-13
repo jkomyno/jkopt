@@ -435,13 +435,23 @@ pub fn solve_milp(
     let mut bound =
         super::face::binary_bound(original, integer_columns, expired).unwrap_or(f64::NEG_INFINITY);
 
+    let mut solver =
+        Solver::new_simplex(problem, settings.clone()).map_err(MilpError::Relaxation)?;
+    solver
+        .set_row_bounds(cuts.rows.clone())
+        .expect("same number of rows");
+    solver.settings.tolerance = settings.tolerance.min(1e-8);
+    let dive_start = start.elapsed();
     let dive_stop = || {
         settings
             .time_limit
-            .is_some_and(|t| start.elapsed() >= t / 10)
+            .is_some_and(|t| start.elapsed() >= dive_start + t.saturating_sub(dive_start) / 10)
     };
+
     if !dive_stop()
-        && let Some(x) = dive::trial(original, integer_columns, dive_stop)
+        && let super::Backend::Simplex(simplex) = &solver.backend
+        && let Some(x) = dive::trial(original, simplex, integer_columns, dive_stop)
+        && !dive_stop()
         && let Some(point) = candidate(original, x, integer_columns, settings.tolerance.min(1e-8))
     {
         // A primal hint can only improve the incumbent. Obtain a separate
@@ -455,18 +465,14 @@ pub fn solve_milp(
         {
             bound = b;
         }
-        if bound <= sign * point.objective {
+        if bound - sign * point.objective
+            <= solver.settings.tolerance * point.objective.abs().max(1.)
+        {
             result.first_incumbent_time = Some(start.elapsed());
             result.incumbent = Some(point);
         }
     }
 
-    let mut solver =
-        Solver::new_simplex(problem, settings.clone()).map_err(MilpError::Relaxation)?;
-    solver
-        .set_row_bounds(cuts.rows.clone())
-        .expect("same number of rows");
-    solver.settings.tolerance = settings.tolerance.min(1e-8);
     // A feasible point on the cheapest box face may not be a vertex.
     // Cross it over before the root so children inherit a reusable basis.
     // Only attempt this on tall systems, and reserve time for the tree.
