@@ -73,6 +73,43 @@ the time limit on the second run. The budget can expire before the
 previous failure occurs. These observations do not prove convergence
 or a general stability factor.
 
+## Five seconds on the ten development models
+
+The [single paired trial](results/milp-9-highs-m1-pro.tsv) produced
+**seven proofs for jkopt and five for HiGHS**. The shifted geometric
+means were 0.764 s and 2.056 s (2.69×). Every exported jkopt point,
+including the two from unfinished solves, had zero measured violation.
+All ten models have informed solver design.
+
+| Model | jkopt solve | HiGHS solve | HiGHS time / jkopt time |
+|---|---:|---:|---:|
+| supportcase16 | 46.55 ms | 49.73 ms | 1.07× |
+| supportcase14 | 61.39 ms | 46.28 ms | 0.75× |
+| mod010 | 207.79 ms | 471.86 ms | 2.27× |
+| disctom | 1.56 ms | 2,172.85 ms | 1,393× |
+| neos-913984 | 1.75 ms | 782.84 ms | 446× |
+| qap10 | 2.44 ms | limit | >2,048× |
+| supportcase18 | 0.48 ms | limit | >10,349× |
+
+The last two ratios divide five seconds by the unrounded jkopt proof
+time. They are lower bounds for this trial. The four largest gains
+come from [existing structural methods](milp-assignment.md). These
+observations do not establish a 100× general improvement from the new
+cuts or branching rules.
+
+| Unfinished model | jkopt incumbent | jkopt bound | HiGHS incumbent | HiGHS bound |
+|---|---:|---:|---:|---:|
+| neos-2328163-agri | none | 27,254.625 | none | 27,095 |
+| neos-820879 | 25,468 | 25,267.56 | 25,609 | 25,207 |
+| eilC76-2 | 852.783085 | 743.95 | none | none |
+
+A [separate before and after trial](results/milp-9-before-m1-pro.tsv)
+compared the preceding release binary (`direct,wgpu`) with the new
+one (`threads,direct,wgpu`), both on a single CPU thread. On `eilC76-2`
+the incumbent fell from 3,630.856792 to 852.783085. The relative gap fell
+from 79.70% to 12.75%. The lower bound on `neos-2328163-agri` increased
+from 26,069 to 27,254.625. Neither version found a feasible point there.
+
 ## Reproduction
 
 From the repository root, with Python 3.12 or newer and uv installed,
@@ -107,6 +144,8 @@ HiGHS runs in an existing Python process for this comparison. Each jkopt
 wall time includes CLI startup, MPS loading and solution export.
 
 ```sh
+python3 scripts/fetch_stress.py --names supportcase16 supportcase14 mod010 \
+  neos-2328163-agri qap10 supportcase18 disctom neos-820879 neos-913984 eilC76-2
 uv run scripts/compare_roster.py target/release/jkopt --limit 5 --trials 1 \
   --names supportcase16 supportcase14 mod010 neos-2328163-agri qap10 \
   supportcase18 disctom neos-820879 neos-913984 eilC76-2
