@@ -5,7 +5,8 @@ live in the untracked `.cache/` directory.
 
 ## Progressive stress suite
 
-Start with [MILP child relaxations](reoptimization.md), [LP crossover](crossover.md),
+Start with [time to a feasible integer point](incumbents.md),
+[MILP child relaxations](reoptimization.md), [LP crossover](crossover.md),
 [root LP experiments](root.md), [MILP comparison](milp.md) or the
 [original stress sweep](stress.md). The [public LP and MILP
 manifest](stress-sources.md) keeps integer reference objectives separate

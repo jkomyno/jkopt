@@ -605,6 +605,27 @@ equality has one fractional coefficient, its product with the corresponding
 variable must be integral. For short domains the solver retains the
 possible values and branches across gaps first.
 
+Before the root, the [integer dive](../src/pdlp/milp/dive.rs) can try a
+primal point on models with a nonconstant objective, signed unit entries
+and an equality demanding more than one unit. Every column must be
+integer with a zero lower bound and an integral upper bound at most
+2²⁰. These restrictions apply only to the heuristic.
+
+The dive keeps local bounds. It propagates each row's attainable range
+and revisits rows incident to changed columns using the simplex matrix
+index. From the vector of current lower bounds, it fills each equality
+in input order. Columns shared by more equalities get priority, then
+lower signed cost and lower column index. A conflict discards the entire
+attempt. No tentative bound survives. Only a candidate checked against
+the original model can update the incumbent. A zero-price box bound
+can supply an independent lower bound when binary probing does not apply.
+
+The dive checks a soft deadline at one tenth of the remaining time after
+simplex setup. A separate counter limits the row and column visits during
+propagation and fixing to 24 times the sum of rows and nonzeros. These
+visits are preprocessing work outside the LP iteration count. See
+[incumbent quality and timing](../benchmarks/incumbents.md).
+
 On models with more rows than columns the solver can try LP crossover
 from a verified unit-box objective-face point before solving the root.
 This trial uses the LP row bounds after integer cuts. It does not inherit

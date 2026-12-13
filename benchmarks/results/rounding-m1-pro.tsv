@@ -1,0 +1,17 @@
+name	round	lp_status	iterations	violated_rows	max_violation	wall_ms
+supportcase30	0	Optimal	108	1028	3.00000000e1	6.186
+supportcase30	1	Optimal	126	1028	3.00000000e1	9.594
+nursesched-medium-hint03	0	TimeLimit	125	2000	1.00000000e1	388.620
+nursesched-medium-hint03	1	TimeLimit	125	1904	1.00000000e1	567.838
+nursesched-medium-hint03	2	TimeLimit	125	1894	1.00000000e1	743.198
+nursesched-medium-hint03	3	TimeLimit	125	1876	1.00000000e1	915.529
+nursesched-medium-hint03	4	TimeLimit	125	1856	1.00000000e1	1087.711
+nursesched-medium-hint03	5	TimeLimit	125	1850	1.00000000e1	1256.662
+physiciansched3-3	0	TimeLimit	18	2942	1.27731109e4	559.729
+physiciansched3-3	1	TimeLimit	18	2976	1.21855180e4	719.405
+physiciansched3-3	2	TimeLimit	18	2933	1.24618957e4	879.910
+physiciansched3-3	3	TimeLimit	18	2932	1.25295593e4	1039.278
+physiciansched3-3	4	TimeLimit	18	2926	1.25873603e4	1199.717
+physiciansched3-3	5	TimeLimit	18	2927	1.26333205e4	1363.063
+supportcase22	0	TimeLimit	27	11	1.00000000e0	825.059
+supportcase22	1	TimeLimit	27	11	1.00000000e0	1005.437
