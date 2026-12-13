@@ -3,7 +3,8 @@
 import numpy as np
 import torch
 from torch import Tensor
-from torch.autograd.function import once_differentiable
+
+from ._device import higher_gradients
 
 
 def native_layer(ptr, cols, values, d, r, tolerance):
@@ -47,17 +48,42 @@ def _restore(array: np.ndarray, like: Tensor) -> Tensor:
 
 class _Solve(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, layer, costs, targets, values, curvature, compliance):
+    def forward(ctx, prepared, costs, targets, values, curvature, compliance):
+        layer, (ptr, cols) = prepared
         x, saved = layer.forward(_array(costs), _array(targets))
         # Each graph owns the solver and solution from its particular forward.
         ctx.layer, ctx.solution = layer, saved
-        ctx.save_for_backward(costs, targets, values, curvature, compliance)
+        ctx.save_for_backward(costs, targets, values, curvature, compliance, ptr, cols)
         return _restore(x, costs)
 
     @staticmethod
-    @once_differentiable
     def backward(ctx, upstream):
-        inputs = ctx.saved_tensors  # Includes PyTorch's in-place mutation check.
+        inputs = ctx.saved_tensors[:5]  # Also checks in-place mutations.
+        if torch.is_grad_enabled():
+            c, b, a, d, r = inputs
+            ptr, cols = ctx.saved_tensors[5:]
+            rows = torch.repeat_interleave(ptr.long().diff(), output_size=cols.numel())
+            layer = ctx.layer
+
+            def solve(costs, targets):
+                primal, dual = layer.adjoint(_array(costs), _array(targets))
+                return (
+                    torch.from_numpy(primal).view_as(costs),
+                    torch.from_numpy(dual).view_as(targets),
+                )
+
+            da, dd, dr, dc, db = higher_gradients(
+                solve,
+                rows,
+                cols.long(),
+                (a, d, r, c, b),
+                torch.from_numpy(ctx.solution.primal()).view_as(c),
+                torch.from_numpy(ctx.solution.dual()).view_as(b),
+                upstream,
+                ctx.needs_input_grad[3:] + ctx.needs_input_grad[1:3],
+            )
+            return None, dc, db, da, dd, dr
+
         grads = ctx.layer.backward(ctx.solution, _array(upstream))
         results = zip(grads, inputs, ctx.needs_input_grad[1:], strict=True)
         return None, *(_restore(g, t) if needed else None for g, t, needed in results)

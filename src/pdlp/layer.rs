@@ -310,6 +310,16 @@ impl QuadraticLayer {
         Ok(result)
     }
 
+    // A dual upstream is nonzero in higher-order VJPs. Adjoint solves must
+    // neither depend on nor replace the next forward pass's warm start.
+    pub(crate) fn adjoint(
+        &mut self,
+        primal: &[f64],
+        dual: &[f64],
+    ) -> Result<LayerOutput, LayerError> {
+        self.solve(primal, dual, vec![0.; dual.len()])
+    }
+
     /// Backpropagate a scalar loss through a saved forward pass. Supply
     /// `d loss / d x` in the same layout as [`LayerOutput::primal`].
     /// This solves the adjoint equations independently of the forward trace.
@@ -332,7 +342,7 @@ impl QuadraticLayer {
         }
 
         let zeros = vec![0.; output.y.len()];
-        let adj = self.solve(upstream, &zeros, zeros.clone())?;
+        let adj = self.adjoint(upstream, &zeros)?;
         let (m, n) = (self.a.nrows(), self.a.ncols());
         let mut curvature = vec![0.; n];
 

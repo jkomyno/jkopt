@@ -4,9 +4,8 @@ import math
 import subprocess
 
 import torch
-from torch.autograd.function import once_differentiable
 
-from ._device import _Operator, gradients
+from ._device import _Operator, gradients, higher_gradients
 
 
 def _restricted(normal, rhs, active):
@@ -252,7 +251,6 @@ class InequalitySolve(torch.autograd.Function):
         return output
 
     @staticmethod
-    @once_differentiable
     def backward(ctx, upstream):
         upper, x, y, active, ambiguous, *saved = ctx.saved_tensors[7:]
         if ambiguous.any():
@@ -260,10 +258,25 @@ class InequalitySolve(torch.autograd.Function):
                 "ambiguous inequality gradient at an active-set boundary"
             )
         op = _Operator(*saved)
+        needed = ctx.needs_input_grad[2:5] + ctx.needs_input_grad[6:8]
+        if torch.is_grad_enabled():
+            tolerance = ctx.tolerance
+            da, dd, dr, dc, db = higher_gradients(
+                lambda c, b: _solve(op, upper, c, b, tolerance, active)[:2],
+                op.rows,
+                op.cols,
+                ctx.saved_tensors[2:7],
+                x,
+                y,
+                upstream,
+                needed,
+                upper,
+            )
+            return None, None, da, dd, dr, None, dc, db, None
+
         w, v, _, _ = _solve(
             op, upper, upstream.double(), torch.zeros_like(y), ctx.tolerance, active
         )
-        needed = ctx.needs_input_grad[2:5] + ctx.needs_input_grad[6:8]
         da, dd, dr, dc, db = gradients(
             op.rows, op.cols, x, y, w, v, needed, upstream.dtype, upper
         )

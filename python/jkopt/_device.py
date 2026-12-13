@@ -5,7 +5,6 @@ from typing import NamedTuple
 
 import torch
 from torch import Tensor
-from torch.autograd.function import once_differentiable
 
 
 def _check_rank(rows, cols, values, hard, n):
@@ -204,6 +203,40 @@ def gradients(rows, cols, x, y, w, v, needed, dtype, upper=None):
     return outputs
 
 
+class _Pair(torch.autograd.Function):
+    """Differentiate both outputs of a solve on a fixed active set.
+
+    The symmetric system [-D, A.T; A, R] maps (x, y) to (c, b).
+    Its transpose solve therefore uses the same operator, including
+    nonzero dual upstreams. No solver iterations enter the autograd graph.
+    """
+
+    @staticmethod
+    def forward(ctx, solve, rows, cols, upper, a, d, r, c, b, known):
+        x, y = solve(c, b) if known is None else known
+        ctx.solve = solve
+        ctx.save_for_backward(rows, cols, upper, a, d, r, x, y)
+        return x, y
+
+    @staticmethod
+    def backward(ctx, gx, gy):
+        rows, cols, upper, a, d, r, x, y = ctx.saved_tensors
+        w, v = _Pair.apply(ctx.solve, rows, cols, upper, a, d, r, gx, gy, None)
+        grads = gradients(
+            rows, cols, x, y, w, v, ctx.needs_input_grad[4:9], a.dtype, upper
+        )
+        return None, None, None, None, *grads, None
+
+
+def higher_gradients(solve, rows, cols, inputs, x, y, upstream, needed, upper=None):
+    """Reattach the saved primal and dual when create_graph=True."""
+    a, d, r, c, b = inputs
+    shared = solve, rows, cols, upper, a.double(), d.double(), r.double()
+    x, y = _Pair.apply(*shared, c.double(), b.double(), (x.detach(), y.detach()))
+    w, v = _Pair.apply(*shared, upstream.double(), torch.zeros_like(y), None)
+    return gradients(rows, cols, x, y, w, v, needed, a.dtype, upper)
+
+
 class DeviceSolve(torch.autograd.Function):
     @staticmethod
     def forward(ctx, op, ptr, cols, values, d, r, costs, targets, tolerance):
@@ -221,11 +254,24 @@ class DeviceSolve(torch.autograd.Function):
         return result
 
     @staticmethod
-    @once_differentiable
     def backward(ctx, upstream):
         # Reading saved_tensors checks the seven original tensor versions.
         x, y, *saved = ctx.saved_tensors[7:]
         op = _Operator(*saved)
+        if torch.is_grad_enabled():
+            tolerance = ctx.tolerance
+            grads = higher_gradients(
+                lambda c, b: op.solve(c, b, tolerance),
+                op.rows,
+                op.cols,
+                ctx.saved_tensors[2:7],
+                x,
+                y,
+                upstream,
+                ctx.needs_input_grad[3:8],
+            )
+            return None, None, None, *grads, None
+
         w, v = op.solve(upstream, torch.zeros_like(y), ctx.tolerance)
         grads = gradients(
             op.rows, op.cols, x, y, w, v, ctx.needs_input_grad[3:8], upstream.dtype

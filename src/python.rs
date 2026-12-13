@@ -22,6 +22,11 @@ type Array<'py> = Bound<'py, PyArray1<f64>>;
 
 #[pymethods]
 impl Saved {
+    // Higher derivatives use the original double-precision solution.
+    fn primal<'py>(&self, py: Python<'py>) -> Array<'py> {
+        self.0.primal().to_pyarray(py)
+    }
+
     // Compiled graphs save tensors instead of a Python solver handle.
     fn dual<'py>(&self, py: Python<'py>) -> Array<'py> {
         self.0.dual().to_pyarray(py)
@@ -88,6 +93,18 @@ impl Layer {
         let output = py.detach(|| self.lock()?.forward(&costs, &targets).map_err(layer_error))?;
         // PyTorch may mutate the returned tensor. Keep the original for the adjoint.
         Ok((output.primal().to_pyarray(py), Saved(output)))
+    }
+
+    fn adjoint<'py>(
+        &self,
+        py: Python<'py>,
+        primal: Input<'_>,
+        dual: Input<'_>,
+    ) -> PyResult<(Array<'py>, Array<'py>)> {
+        let primal = primal.as_slice()?.to_vec();
+        let dual = dual.as_slice()?.to_vec();
+        let output = py.detach(|| self.lock()?.adjoint(&primal, &dual).map_err(layer_error))?;
+        Ok((output.primal().to_pyarray(py), output.dual().to_pyarray(py)))
     }
 
     fn backward<'py>(
