@@ -1,5 +1,6 @@
 //! Root pricing and exact cover for binary unit equalities.
 
+mod beam;
 mod separate;
 
 pub(super) use separate::{append, append_many, strengthen};
@@ -450,6 +451,15 @@ fn price<const N: usize>(
         }
 
         radius = radius.checked_mul(4)?;
+    }
+
+    if N == 1
+        && n > 10_000
+        && search.best.is_empty()
+        && !stop()
+        && let Some(path) = beam::cover(&columns, all[0], &stop)
+    {
+        search.best = path;
     }
 
     let point = if search.best.is_empty() {
