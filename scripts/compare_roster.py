@@ -130,6 +130,9 @@ def main():
         if row["mip_status"] != "opt":
             parser.error(f"expected a known optimum for {row['name']}")
         optimum = float(row["mip_optimum"])
+        # Some fractional MIPLIB references carry more digits than the
+        # costs in the distributed MPS. Keep integer checks absolute.
+        slack = TOL if optimum.is_integer() else max(TOL, 1e-10 * abs(optimum))
         for trial in range(1, args.trials + 1):
             for label, binary in order:
                 result = (
@@ -138,7 +141,7 @@ def main():
                     else highs(path, args.limit)
                 )
                 status, cost, bound, gap, *_ = result
-                if not (bound <= optimum + TOL and cost >= optimum - TOL):
+                if not (bound <= optimum + slack and cost >= optimum - slack):
                     raise ValueError((path, label, result))
                 if status == "Optimal" and not (
                     math.isclose(cost, optimum, abs_tol=TOL, rel_tol=TOL)
