@@ -29,6 +29,7 @@ fn objective_cut(p: &Problem, vars: &Bounds, y: &[f64], step: i64) -> Option<f64
         if price == 0. {
             continue;
         }
+
         let rows = p.row_bounds();
         let rhs = if price > 0. {
             rows.lower()[i]
@@ -52,8 +53,10 @@ fn objective_cut(p: &Problem, vars: &Bounds, y: &[f64], step: i64) -> Option<f64
         if l == 0. && h == 0. {
             continue;
         }
+
         let at = |x: f64| {
             let cost = if x < 0. { h } else { l };
+
             if cost == 0. {
                 lower
             } else {
@@ -68,6 +71,7 @@ fn objective_cut(p: &Problem, vars: &Bounds, y: &[f64], step: i64) -> Option<f64
         }
         lower = a.min(b);
     }
+
     if !lower.is_finite() || lower.abs() > (1_u64 << 51) as f64 {
         return None;
     }

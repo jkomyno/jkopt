@@ -1209,6 +1209,37 @@ directions with nonfinite initial deficit. It can supply a bound
 even when the root LP runs out of time. Only the independently
 recomputed [box minimum](../src/pdlp/certificate.rs) can raise the
 search bound. The zero-price bound remains available if repricing fails.
+A simplex solve stopped by its time or iteration limit also provides
+row prices. The search checks their box minimum against the current
+node, even when the primal iterate violates constraints.
+
+When every nonzero cost is integral and belongs to an integer column,
+the objective excluding its offset is a multiple of the cost GCD.
+At the root, jkopt recomputes a conservative dual minimum without
+the offset. Each fused multiply-add rounds outward by one representable
+step. For a reduced-cost interval, the lower endpoint prices positive
+variable values and the upper endpoint prices negative ones. Taking
+the smaller value at the two box endpoints gives a lower bound.
+The solver rounds this bound up to a multiple using integer division,
+then restores the offset. Nonfinite or oversized intermediates skip
+the cut.
+
+### Precedence constraints with a quota
+
+The [precedence pass](../src/pdlp/milp/precedence.rs) looks for a
+quota row whose coefficients equal the minimization costs on all
+binary switches. Continuous variables have zero cost. A quota of
+`b` proves a lower bound of `ceil(b)` before the offset.
+
+For constraints of the form `t_v ≥ t_u + lag + delay × switch`,
+start the continuous variables at their lower bounds and propagate
+the lags with switches off. A switch is available if every affected
+constraint has slack for its delay. Each row has at most one switch.
+Descending subset sums track which available switches attain the
+quota exactly. The solver checks the resulting point against every
+original row and bound with zero violation tolerance. It falls back
+to ordinary search if this attempt fails, including when the limited
+propagation sweeps cannot construct a schedule.
 
 ### Fixed-charge networks
 
@@ -1354,8 +1385,15 @@ fewer than two observations, the solver can try both children of up to
 three candidates. It spends at most 48 iterations per probe and 24 probes
 per search. Each probe has a private simplex state initialized from the
 parent basis. Results enter the pseudocosts in candidate order, and all
-work counts toward the shared search limits. A probe can change the next
-branching variable. Only the regular node checks can authorize pruning.
+work counts toward the shared search limits. Pseudocosts use changes
+in LP objectives and guide the choice of variable.
+
+For each split the smaller of the two independently checked child
+bounds also bounds the parent. An unchecked side contributes negative
+infinity. A verified infeasibility ray contributes positive infinity
+and forces the other side. The search applies all such implications
+together, saving the previous intervals for backtracking. If both
+sides of a split are infeasible, the parent closes immediately.
 
 The separate [relaxation_batch API](../src/pdlp/milp/batch.rs) builds a
 sparse direct sum for the continuous solver. For k boxes the index of

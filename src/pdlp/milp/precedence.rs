@@ -36,6 +36,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     }
 
     let mut x = vars.lower().to_vec();
+
     let mut available = vec![false; n];
 
     for &j in ids {
@@ -43,6 +44,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
             return None;
         }
     }
+
     if (0..n).any(|j| !x[j].is_finite() || (!available[j] && c[j] != 0.)) {
         return None;
     }
@@ -71,6 +73,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         if !(2..=3).contains(&js.len()) || !lag.is_finite() {
             return None;
         }
+
         let (mut from, mut to, mut switch) = (None, None, None);
 
         for (&j, &a) in js.iter().zip(vs) {
@@ -93,6 +96,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
             switch,
         });
     }
+
     let target = target?;
 
     if ids.len().checked_mul(target)? > 4_000_000 {
@@ -112,9 +116,11 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
                 changed = true;
             }
         }
+
         if stop() {
             return None;
         }
+
         if !changed {
             break;
         }
@@ -142,9 +148,11 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
                 via[t] = j;
             }
         }
+
         if stop() {
             return None;
         }
+
         if via[target] != usize::MAX {
             let mut t = target;
 
@@ -198,6 +206,7 @@ mod tests {
             .with_offset(12.)
             .unwrap()
         };
+
         let costs = vec![0., 0., -2., -3., -5.];
         let p = model(5., costs.clone());
         let trial = |p: &Problem| solve(p, &[4, 2, 3], || false);

@@ -1292,6 +1292,7 @@ fn interrupted_root_certifies_only_the_rows_already_priced() {
             Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
         )
         .unwrap();
+
         let stopped = solve_milp(
             &problem,
             &[0],

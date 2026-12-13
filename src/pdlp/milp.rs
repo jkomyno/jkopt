@@ -909,6 +909,7 @@ pub fn solve_milp(
             } else {
                 None
             };
+
             let domain = certificate_box.as_ref().unwrap_or(node.var_bounds());
 
             if matches!(
@@ -925,6 +926,7 @@ pub fn solve_milp(
                     if let Some(b) = prices::bound(node, domain, &lp.y, step) {
                         bound = bound.max(b);
                     }
+
                     break if lp.status == Status::TimeLimit {
                         TimeLimit
                     } else {
@@ -1068,6 +1070,7 @@ pub fn solve_milp(
                     {
                         root_hint = Some(lp.x.clone());
                     }
+
                     if let Some(parent) = path.last() {
                         brancher.observe(
                             parent.col,
@@ -1118,6 +1121,7 @@ pub fn solve_milp(
                                     hi[j] = value.floor();
                                 }
                             }
+
                             continue;
                         }
 

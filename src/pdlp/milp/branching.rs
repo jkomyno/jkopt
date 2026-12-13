@@ -156,6 +156,7 @@ impl Brancher {
             candidates.truncate(3);
         }
         candidates.sort_by(rank);
+
         let mut lower = f64::NEG_INFINITY;
         let mut forced = Vec::new();
 
@@ -201,10 +202,12 @@ impl Brancher {
                     if let Some(cost) = trial.objective {
                         self.observe(v.j, v.value, v.up, p.sense().sign() * (cost - lp.objective));
                     }
+
                     let k = candidates.iter().position(|&j| j == v.j).unwrap();
                     sides[k][usize::from(v.up)] = trial.lower;
                 }
             }
+
             // Each split covers every integer point. Either child may
             // contain the optimum, so only the weaker bound transfers.
             for (&j, [down, up]) in candidates.iter().zip(sides) {
