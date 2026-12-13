@@ -1,4 +1,6 @@
-//! Three-row subset inequalities for binary unit partitions.
+//! Three- and five-row subset inequalities for binary unit partitions.
+
+mod five;
 
 use super::{Problem, Simplex};
 use crate::pdlp::{Backend, Solver};
@@ -6,6 +8,9 @@ use crate::{Bounds, Csr, Sense};
 
 const BATCH: usize = 16;
 const MAX_CANDIDATES: usize = 1024;
+
+// Sorted columns and their coefficients.
+type Cut = (Vec<u32>, Vec<f64>);
 
 // For rows i,j,k let w be the mass of columns covering a given set.
 // Their cut activity is w(ij) + w(ik) + w(jk) - 2w(ijk). A violation
@@ -101,9 +106,78 @@ fn triples(
     Some(candidates)
 }
 
-// Any two columns touching at least two of these three rows intersect,
-// hence at most one can be selected. Construct the inequality from all
-// columns, including those with zero mass at the current vertex.
+// Halve the sum of N unit equalities, N odd, and round down both the
+// coefficients and the right-hand side. Every binary cover satisfies the
+// result. Construct it from all columns, including those with zero mass
+// at the current vertex.
+fn select<const N: usize>(
+    p: &Problem,
+    m: usize,
+    candidates: Vec<(f64, [usize; N])>,
+    stop: &impl Fn() -> bool,
+) -> Option<(Vec<Cut>, f64)> {
+    let a = p.constraints();
+    let upper = p.row_bounds().upper();
+    let rhs = (N / 2) as f64;
+    let mut cuts = Vec::new();
+
+    if candidates.is_empty() {
+        return Some((cuts, rhs));
+    }
+    let mut counts = vec![0_u8; p.num_vars()];
+    // The added rows together may use at most the original number of entries.
+    let original = a.row_ptr()[m] as usize;
+    let mut space = original.checked_sub(a.nnz() - original)?;
+
+    for (_, set) in candidates {
+        if stop() {
+            return None;
+        }
+
+        let mut cols = Vec::new();
+
+        for i in set {
+            for &col in a.row(i).0 {
+                counts[col as usize] += 1;
+
+                if counts[col as usize] == 2 {
+                    cols.push(col);
+                }
+            }
+        }
+
+        cols.sort_unstable();
+        let values: Vec<_> = cols
+            .iter()
+            .map(|&col| f64::from(counts[col as usize] / 2))
+            .collect();
+
+        for i in set {
+            for &col in a.row(i).0 {
+                counts[col as usize] = 0;
+            }
+        }
+
+        let cut = (cols, values);
+
+        if cut.0.len() <= space
+            && !cuts.contains(&cut)
+            && !(m..p.num_rows()).any(|r| upper[r] == rhs && a.row(r) == (&cut.0[..], &cut.1[..]))
+        {
+            space -= cut.0.len();
+            cuts.push(cut);
+
+            if cuts.len() == BATCH {
+                break;
+            }
+        }
+    }
+
+    Some((cuts, rhs))
+}
+
+// Append violated cuts and keep the basis for dual reoptimization. Five-row
+// cuts are only tried when no three-row cut can be added.
 pub(in crate::pdlp::milp) fn strengthen(
     solver: &Solver,
     m: usize,
@@ -115,77 +189,35 @@ pub(in crate::pdlp::milp) fn strengthen(
     };
 
     let p = solver.problem();
-    let candidates = triples(p, simplex, m, x, &stop)?;
+    let (mut cuts, mut rhs) = select(p, m, triples(p, simplex, m, x, &stop)?, &stop)?;
 
-    if candidates.is_empty() {
-        return None;
-    }
-
-    let a = p.constraints();
-    let mut cuts = Vec::new();
-
-    let mut counts = vec![0_u8; p.num_vars()];
-    // The added rows together may use at most the original number of entries.
-    let original = a.row_ptr()[m] as usize;
-    let mut space = original.checked_sub(a.nnz() - original)?;
-
-    for (_, triple) in candidates {
-        if stop() {
-            return None;
-        }
-
-        let mut cut = Vec::new();
-
-        for i in triple {
-            for &col in a.row(i).0 {
-                counts[col as usize] += 1;
-
-                if counts[col as usize] == 2 {
-                    cut.push(col);
-                }
-            }
-        }
-        for i in triple {
-            for &col in a.row(i).0 {
-                counts[col as usize] = 0;
-            }
-        }
-
-        cut.sort_unstable();
-
-        if cut.len() <= space
-            && !cuts.contains(&cut)
-            && !(m..p.num_rows()).any(|r| a.row(r).0 == cut)
-        {
-            space -= cut.len();
-            cuts.push(cut);
-
-            if cuts.len() == BATCH {
-                break;
-            }
-        }
+    if cuts.is_empty() {
+        (cuts, rhs) = select(p, m, five::candidates(p, simplex, m, x, &stop)?, &stop)?;
     }
 
     if cuts.is_empty() {
         return None;
     }
 
+    let a = p.constraints();
     let mut ptr = a.row_ptr().to_vec();
     let mut indices = a.col_idx().to_vec();
+    let mut values = a.values().to_vec();
 
-    for cut in cuts {
-        indices.extend(cut);
+    for (cols, coefficients) in cuts {
+        indices.extend(cols);
+        values.extend(coefficients);
         ptr.push(u32::try_from(indices.len()).ok()?);
     }
 
     let height = ptr.len() - 1;
-
-    let values = vec![1.; indices.len()];
     let matrix = Csr::from_raw_parts(height, p.num_vars(), ptr, indices, values).ok()?;
 
-    let mut lower = vec![1.; m];
+    let mut lower = p.row_bounds().lower().to_vec();
     lower.resize(height, f64::NEG_INFINITY);
-    let rows = Bounds::new(lower, vec![1.; height]).ok()?;
+    let mut upper = p.row_bounds().upper().to_vec();
+    upper.resize(height, rhs);
+    let rows = Bounds::new(lower, upper).ok()?;
     let build = match p.sense() {
         Sense::Minimize => Problem::minimize,
         Sense::Maximize => Problem::maximize,
@@ -241,5 +273,59 @@ mod tests {
         assert_eq!(reoptimized.status, Status::Optimal);
         assert_eq!(reoptimized.objective, 9.);
         assert!(strengthen(&next, 3, &root.x, || false).is_none());
+    }
+
+    #[test]
+    fn five_row_cuts_keep_coefficients_of_two_across_rounds() {
+        // Two blocks, each a fractional five-cycle, columns touching four,
+        // five and three rows, and five singletons.
+        const MASKS: [usize; 13] = [3, 6, 12, 24, 17, 15, 31, 13, 1, 2, 4, 8, 16];
+        let entries = (0..26).flat_map(|j| {
+            (0..5)
+                .filter(move |&i| (MASKS[j % 13] >> i) & 1 == 1)
+                .map(move |i| (j / 13 * 5 + i, j, 1.))
+        });
+        let costs = [0., 0., 0., 0., 0., -3., -3., -2., -1., -1., -1., -1., -1.];
+        let p = Problem::maximize(
+            costs.repeat(2),
+            Csr::from_triplets(10, 26, entries).unwrap(),
+            Bounds::equal_to(vec![1.; 10]).unwrap(),
+            Bounds::nonnegative(26),
+        )
+        .unwrap();
+        let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
+        let root = solver.solve();
+        assert!(root.objective.abs() < 1e-9);
+        assert!(strengthen(&solver, 10, &root.x, || true).is_none());
+
+        // Hide the second block from the first round.
+        let mut x = root.x.clone();
+        x[13..].fill(0.);
+        let first = strengthen(&solver, 10, &x, || false).unwrap();
+        let mut second = strengthen(&first, 10, &root.x, || false).unwrap();
+        let a = second.problem().constraints();
+        let values = [1., 1., 1., 1., 1., 2., 2., 1.];
+        assert_eq!(first.problem().num_rows(), 11);
+        assert_eq!(second.problem().num_rows(), 12);
+        assert_eq!(a.row(10), (&[0, 1, 2, 3, 4, 5, 6, 7][..], &values[..]));
+        assert_eq!(
+            a.row(11),
+            (&[13, 14, 15, 16, 17, 18, 19, 20][..], &values[..])
+        );
+        assert_eq!(second.problem().row_bounds().upper()[9..], [1., 2., 2.]);
+        assert!((a.row_dot(10, &root.x) - 2.5).abs() < 1e-9);
+
+        for mask in 0..1 << 13 {
+            let x: Vec<_> = (0..26).map(|j| f64::from(mask & (1 << j) != 0)).collect();
+
+            if (0..5).all(|i| a.row_dot(i, &x) == 1.) {
+                assert!(a.row_dot(10, &x) <= 2., "lost cover {mask}");
+            }
+        }
+
+        let reoptimized = second.solve();
+        assert_eq!(reoptimized.status, Status::Optimal);
+        assert!((reoptimized.objective + 2.).abs() < 1e-9);
+        assert!(strengthen(&second, 10, &root.x, || false).is_none());
     }
 }

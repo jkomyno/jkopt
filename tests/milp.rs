@@ -1135,9 +1135,20 @@ fn partition_cuts_close_nine_triangles_in_one_reoptimization() {
 }
 
 #[test]
-fn partition_queue_keeps_all_sibling_bounds_through_the_depth_first_fallback() {
-    // Five-cycles survive the three-row cuts.
+fn five_row_cuts_close_independent_pentagons_before_branching() {
     let p = partition_cycles(5);
+    let integers = (0..p.num_vars()).collect::<Vec<_>>();
+    let result = solve_milp(&p, &integers, Settings::default(), 2).unwrap();
+    assert_eq!(result.nodes, 2);
+    assert_eq!(result.status, MilpStatus::Optimal);
+    assert_eq!(result.incumbent.unwrap().objective, 9.);
+    assert_eq!(result.best_bound, Some(9.));
+}
+
+#[test]
+fn partition_queue_keeps_all_sibling_bounds_through_the_depth_first_fallback() {
+    // Seven-cycles survive both the three- and five-row cuts.
+    let p = partition_cycles(7);
     let n = p.num_vars();
     let integers = (0..n).collect::<Vec<_>>();
     let mut previous = 0.;
