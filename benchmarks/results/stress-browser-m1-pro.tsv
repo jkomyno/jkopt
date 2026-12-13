@@ -1,0 +1,18 @@
+model	device	adapter	init_ms	prepare_ms	update	status	elapsed_ms	solver_s	iterations	objective	worst_residual	wasm_bytes	error
+lipmwalk0	cpu		55.400	28.400	0	Optimal	345.700	0.341600	443448	-2.342636e0	9.998e-5	4456448	-
+lipmwalk0	cpu		55.400	28.400	1	Optimal	264.300	0.260500	343423	-2.357868e0	9.961e-5	4456448	-
+lipmwalk0	cpu		55.400	28.400	2	Optimal	586.400	0.583300	766833	-2.393285e0	9.999e-5	4456448	-
+lipmwalk0	cpu		55.400	28.400	3	Optimal	472.800	0.469700	617713	-2.355272e0	9.997e-5	4456448	-
+lipmwalk0	cpu		55.400	28.400	4	Optimal	312.100	0.307800	403576	-2.373884e0	1.000e-4	4456448	-
+lipmwalk0	cpu		55.400	28.400	5	Optimal	437.100	0.433900	571256	-2.413799e0	9.999e-5	4456448	-
+lipmwalk0	cpu		55.400	28.400	6	Optimal	227.700	0.224800	298374	-2.294121e0	9.999e-5	4456448	-
+lipmwalk0	wgpu	google/swiftshader	55.400	133.500		timeout							page.waitForFunction: Timeout 40000ms exceeded.
+whlipbal0	cpu		54.500	34.400	0	Optimal	2403.100	2.399200	870129	-4.567997e1	9.999e-5	4587520	-
+whlipbal0	cpu		54.500	34.400	1	Optimal	5008.700	5.005400	1822940	-4.615884e1	9.999e-5	4587520	-
+whlipbal0	cpu		54.500	34.400	2	Optimal	8287.200	8.284300	3031950	-4.695057e1	9.999e-5	4587520	-
+whlipbal0	cpu		54.500	34.400	3	Optimal	8265.400	8.262400	3060309	-4.720577e1	1.000e-4	4587520	-
+whlipbal0	cpu		54.500	34.400	4	Optimal	7223.600	7.220800	2723669	-4.722587e1	9.999e-5	4587520	-
+whlipbal0	cpu		54.500	34.400	5	Optimal	6357.700	6.354900	2380700	-4.683854e1	9.999e-5	4587520	-
+whlipbal0	cpu		54.500	34.400	6	Optimal	4765.900	4.763200	1786211	-4.620304e1	1.000e-4	4587520	-
+whlipbal0	cpu		54.500	34.400		timeout							page.waitForFunction: Timeout 40000ms exceeded.
+whlipbal0	wgpu	google/swiftshader	42.600	108.200		timeout							page.waitForFunction: Timeout 40000ms exceeded.
