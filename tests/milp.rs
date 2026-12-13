@@ -509,6 +509,7 @@ fn crossover_seeds_a_fractional_root_without_fixing_its_children() {
         Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
     )
     .unwrap();
+
     let solve = |limit| solve_milp(&p, &[0, 1, 2, 3], Settings::default(), limit).unwrap();
     let root = solve(1);
     assert_eq!(root.status, MilpStatus::NodeLimit);

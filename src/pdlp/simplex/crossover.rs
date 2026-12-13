@@ -23,6 +23,7 @@ impl Simplex {
         expired: impl Fn() -> bool,
     ) -> u64 {
         let interior = point.x.iter().filter(|&&v| v > 0. && v < 1.).count();
+
         if interior > MAX_ORDER
             && p.num_vars() <= 2048
             && p.num_rows() <= 4096
@@ -50,6 +51,7 @@ impl Simplex {
         let n = p.num_vars();
         self.warm_start(p, x);
         let mut state = self.start(p, Phase::Optimize);
+
         for (j, &v) in x.iter().enumerate() {
             state.z[j] = v / self.scale[j];
         }
@@ -58,32 +60,40 @@ impl Simplex {
         }
         let mut direction = vec![0.; p.num_rows()];
         let mut count = 0;
+
         for (j, &v) in x.iter().enumerate() {
             if v == 0. || v == 1. {
                 continue;
             }
+
             if expired() {
                 self.reset(p);
                 self.cold = true;
                 return count;
             }
+
             direction.fill(0.);
+
             let (ids, values) = self.columns.row(j);
+
             for (&i, &a) in ids.iter().zip(values) {
                 direction[i as usize] = a;
             }
             self.factor.solve(&mut direction);
+
             let cost = p.objective()[j] * p.sense().sign();
             let sign = if cost > 0. || (cost == 0. && v <= 0.5) {
                 -1.
             } else {
                 1.
             };
+
             if !direction.iter().all(|v| v.is_finite()) {
                 self.reset(p);
                 self.cold = true;
                 return count;
             }
+
             count += 1;
             let (delta, pivot) = match self.primal_step(&state, &direction, j, sign, 1e-10) {
                 Step::Flip { to, .. } => {
@@ -98,12 +108,14 @@ impl Simplex {
                 }
                 _ => unreachable!("finite unit box"),
             };
+
             if !delta.is_finite() {
                 self.reset(p);
                 self.cold = true;
                 return count;
             }
             state.z[j] += delta;
+
             for (i, &col) in self.basic.iter().enumerate() {
                 state.z[col] -= delta * direction[i];
             }
@@ -114,6 +126,7 @@ impl Simplex {
                 self.status[j] = Basic;
                 self.basic[row] = j;
                 self.factor.update(row, &direction, &[]);
+
                 if self.factor.needs_rebuild(n)
                     && !self
                         .factor
@@ -125,6 +138,7 @@ impl Simplex {
                 }
             }
         }
+
         if !self
             .factor
             .rebuild(&self.columns, &mut self.basic, &mut self.weights)
@@ -132,6 +146,7 @@ impl Simplex {
             self.reset(p);
             self.cold = true;
         }
+
         count
     }
 
@@ -142,11 +157,13 @@ impl Simplex {
         // Each push needs an active-set pass and a blocking-bound pass.
         // Keep one more pass for the final independent submatrix.
         let pushes = (MAX_SCAN / sweep).saturating_sub(1).min(16) / 2;
+
         for pass in 0..=pushes {
             let Some((cols, pivots)) = self.independent(p, &x, &point.y, &mut work, &expired)
             else {
                 return;
             };
+
             if expired() {
                 return;
             }
@@ -160,10 +177,13 @@ impl Simplex {
             if expired() {
                 return;
             }
+
             self.warm_start(p, &x);
+
             if !pivots.is_empty() {
                 self.install(p, &x, &cols, pivots);
             }
+
             return;
         }
     }
@@ -179,10 +199,12 @@ impl Simplex {
         let n = p.num_vars();
 
         let mut cols = Vec::new();
+
         let mut pos = vec![usize::MAX; n];
 
         for (j, b) in intervals(p).take(n).enumerate() {
             let margin = 1e-7 * (1. + x[j].abs());
+
             if x[j] - b.lo > margin && b.hi - x[j] > margin {
                 if cols.len() == MAX_ORDER {
                     return None;
@@ -192,6 +214,7 @@ impl Simplex {
             }
         }
         let order = cols.len();
+
         if expired() {
             return None;
         }
@@ -202,10 +225,12 @@ impl Simplex {
 
         let rows = p.row_bounds();
         let mut active = Vec::new();
+
         for i in 0..p.num_rows() {
             if i % 512 == 0 && expired() {
                 return None;
             }
+
             if !self
                 .rows
                 .row(i)
@@ -217,58 +242,77 @@ impl Simplex {
             }
             let v = p.constraints().row_dot(i, x);
             let d = (v - rows.lower()[i]).abs().min((v - rows.upper()[i]).abs());
+
             if v.is_finite() && d <= 1e-6 * (1. + v.abs()) {
                 active.push(i);
             }
         }
+
         // Prefer complementary constraints. Multipliers only break ties
         // in which independent rows we keep, never determine prices.
         active.sort_unstable_by(|&i, &j| y[j].abs().total_cmp(&y[i].abs()).then(i.cmp(&j)));
         let mut pivots = Vec::<(usize, usize, Vec<f64>)>::new();
 
         let mut row = vec![0.; order];
+
         'rows: for i in active {
             if expired() {
                 return None;
             }
+
             row.fill(0.);
+
             let (ids, a) = self.rows.row(i);
+
             for (&j, &v) in ids.iter().zip(a) {
                 let k = pos[j as usize];
+
                 if k != usize::MAX {
                     row[k] = v;
                 }
             }
+
             let row_scale = row.iter().map(|v| v.abs()).fold(0., f64::max);
+
             if row_scale == 0. {
                 continue;
             }
+
             *work += order;
+
             for (_, k, basis) in &pivots {
                 *work += 1;
+
                 if row[*k] != 0. {
                     let t = row[*k];
+
                     for (v, &u) in row.iter_mut().zip(basis) {
                         *v -= t * u;
                     }
                     row[*k] = 0.;
                     *work += order;
                 }
+
                 if *work > MAX_WORK {
                     break 'rows;
                 }
             }
+
             let k = (0..order)
                 .max_by(|&u, &v| row[u].abs().total_cmp(&row[v].abs()))
                 .unwrap();
+
             let d = row[k];
+
             if !d.is_finite() || d.abs() < 1e-7 * row_scale.max(1.) {
                 continue;
             }
+
             for v in &mut row {
                 *v /= d;
             }
             pivots.push((i, k, row.clone()));
+
             if pivots.len() == order {
                 break;
             }
@@ -293,21 +337,27 @@ impl Simplex {
             return false;
         };
         d[free] = 1.;
+
         for (_, k, row) in pivots.iter().rev() {
             d[*k] = -row.iter().zip(&d).map(|(a, b)| a * b).sum::<f64>();
         }
+
         let mut delta = vec![0.; p.num_vars()];
+
         for (&j, &v) in cols.iter().zip(&d) {
             delta[j] = v * self.scale[j];
         }
+
         if delta.iter().any(|v| !v.is_finite()) {
             return false;
         }
+
         let derivative = p.sense().sign()
             * cols
                 .iter()
                 .map(|&j| p.objective()[j] * delta[j])
                 .sum::<f64>();
+
         let mut forward = f64::INFINITY;
         let mut back = f64::INFINITY;
         let mut bound = |value: f64, slope: f64, lo: f64, hi: f64| {
@@ -319,16 +369,21 @@ impl Simplex {
                 back = back.min((value - hi) / slope);
             }
         };
+
         let b = p.var_bounds();
+
         for &j in cols {
             bound(x[j], delta[j], b.lower()[j], b.upper()[j]);
         }
+
         let b = p.row_bounds();
+
         for i in 0..p.num_rows() {
             if i % 512 == 0 && expired() {
                 return false;
             }
             let slope = p.constraints().row_dot(i, &delta);
+
             if slope != 0. {
                 bound(
                     p.constraints().row_dot(i, x),
@@ -338,6 +393,7 @@ impl Simplex {
                 );
             }
         }
+
         // Prefer a non-increasing objective when noisy input leaves a
         // choice of signs. Simplex still recomputes all basic values.
         let step = if derivative > 0. && back.is_finite() && back > 0. {
@@ -349,6 +405,7 @@ impl Simplex {
         } else {
             return false;
         };
+
         if cols.iter().any(|&j| !(x[j] + step * delta[j]).is_finite()) {
             return false;
         }
@@ -361,6 +418,7 @@ impl Simplex {
     fn install(&mut self, p: &Problem, x: &[f64], cols: &[usize], pivots: Vec<Pivot>) {
         let n = p.num_vars();
         let rows = p.row_bounds();
+
         for (i, k, _) in pivots {
             let j = cols[k];
             self.basic[i] = j;

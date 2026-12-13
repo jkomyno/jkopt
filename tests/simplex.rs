@@ -784,6 +784,7 @@ fn crossover_selects_independent_rows_and_keeps_a_reusable_basis() {
     .unwrap();
     let mut s = Solver::new(&lp, settings()).unwrap();
     s.warm_start(&[0.25 + 1e-8, 0.75], &[1., 0.9, 0.]).unwrap();
+
     let invalid = Settings {
         precision: Precision::F32,
         ..settings()
@@ -814,18 +815,22 @@ fn pdhg_crossover_recomputes_untrusted_prices_and_repairs_infeasibility() {
         Bounds::new(vec![0.], vec![1.]).unwrap(),
     )
     .unwrap();
+
     for start in [false, true] {
         let mut s = Solver::new(&p, settings()).unwrap();
+
         if start {
             s.warm_start(&[0.9], &[-1e6]).unwrap();
         } else {
             assert_eq!(s.solve().status, Status::Optimal);
         }
+
         s.crossover(settings()).unwrap();
         let r = s.solve();
         assert_eq!(r.status, Status::Optimal);
         assert_eq!(r.x, [0.25]);
         assert_eq!(r.y, [1.]);
+
         if !start {
             assert_eq!(r.iterations, 0);
         }
@@ -869,6 +874,7 @@ fn large_interior_uses_the_ordinary_basis() {
     let mut s = Solver::new(&p, settings()).unwrap();
     s.warm_start(&vec![0.5; n], &[1.]).unwrap();
     s.crossover(settings()).unwrap();
+
     let mut cold = Solver::new_simplex(&p, settings()).unwrap();
     assert_eq!(s.basis(), cold.basis());
     let r = s.solve();
@@ -886,6 +892,7 @@ fn column_pushes_cross_a_large_fractional_face_and_obey_the_limit() {
         Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
     )
     .unwrap();
+
     for limit in [10, 1000] {
         let mut s = Solver::new_auto(&p, settings()).unwrap();
         assert_eq!(s.solve().x, vec![0.5; n]);
@@ -895,6 +902,7 @@ fn column_pushes_cross_a_large_fractional_face_and_obey_the_limit() {
                 ..settings()
             })
             .unwrap();
+
         if limit < n as u64 {
             assert_eq!(count, 0);
             assert!(
@@ -922,29 +930,36 @@ fn noisy_crossover_agrees_with_vertex_enumeration() {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
         ((seed >> 32) % 11) as f64 - 5.
     };
+
     for trial in 0..400 {
         let mut rows = vec![(1., 0., 1.), (-1., 0., 0.), (0., 1., 1.), (0., -1., 0.)];
+
         for _ in 0..4 {
             let (a, b) = (next(), next());
             rows.push((a, b, (a + b) * 0.5 + 0.125 * next().max(0.)));
         }
         let (a, b, c) = rows[4];
         rows.push((a * 1024., b * 1024., c * 1024.));
+
         let cost = [next(), next()];
         let mut best = f64::INFINITY;
+
         for &(u, v, h) in &rows {
             for &(w, z, k) in &rows {
                 let det = u * z - v * w;
+
                 if det == 0. {
                     continue;
                 }
                 let x = (h * z - v * k) / det;
                 let y = (u * k - h * w) / det;
+
                 if rows.iter().all(|&(a, b, c)| a * x + b * y <= c + 1e-10) {
                     best = best.min(cost[0] * x + cost[1] * y);
                 }
             }
         }
+
         let build = if trial % 2 == 0 {
             Problem::minimize
         } else {

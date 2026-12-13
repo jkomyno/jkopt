@@ -677,7 +677,9 @@ impl Solver {
     /// ```
     pub fn crossover(&mut self, settings: Settings) -> Result<u64, SettingsError> {
         let mut steps = 0;
+
         auto::validate_lp(&self.problem, &settings)?;
+
         if !matches!(self.backend, Backend::Simplex(_)) {
             let start = Instant::now();
             let mut simplex = simplex::Simplex::new(&self.problem)?;
@@ -690,6 +692,7 @@ impl Solver {
             self.backend = Backend::Simplex(simplex);
         }
         self.settings = settings;
+
         Ok(steps)
     }
 

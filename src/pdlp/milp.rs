@@ -392,6 +392,7 @@ pub fn solve_milp(
             .time_limit
             .is_some_and(|limit| start.elapsed() >= limit / 3)
     };
+
     if problem.num_rows() > problem.num_vars()
         && let Some(point) = super::face::trial(&solver.problem, stop)
         && !stop()
@@ -403,6 +404,7 @@ pub fn solve_milp(
         result.iterations =
             simplex.crossover(&solver.problem, &point, settings.iteration_limit / 3, stop);
     }
+
     let mut path = Vec::<Branch>::new();
     let mut closed = f64::INFINITY;
     let mut best = f64::INFINITY;
