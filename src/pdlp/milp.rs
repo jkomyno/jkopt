@@ -6,6 +6,7 @@ use super::{
 };
 use core::fmt;
 
+mod dive;
 mod flow;
 mod integral;
 mod packing;
@@ -434,6 +435,32 @@ pub fn solve_milp(
     let mut bound =
         super::face::binary_bound(original, integer_columns, expired).unwrap_or(f64::NEG_INFINITY);
 
+    let dive_stop = || {
+        settings
+            .time_limit
+            .is_some_and(|t| start.elapsed() >= t / 10)
+    };
+    if !dive_stop()
+        && let Some(x) = dive::trial(original, integer_columns, dive_stop)
+        && let Some(point) = candidate(original, x, integer_columns, settings.tolerance.min(1e-8))
+    {
+        // A primal hint can only improve the incumbent. Obtain a separate
+        // box bound if the binary probe did not apply.
+        if !bound.is_finite()
+            && let Some(b) = certificate::lower_bound(
+                original,
+                original.var_bounds(),
+                &vec![0.; original.num_rows()],
+            )
+        {
+            bound = b;
+        }
+        if bound <= sign * point.objective {
+            result.first_incumbent_time = Some(start.elapsed());
+            result.incumbent = Some(point);
+        }
+    }
+
     let mut solver =
         Solver::new_simplex(problem, settings.clone()).map_err(MilpError::Relaxation)?;
     solver
@@ -468,7 +495,10 @@ pub fn solve_milp(
 
     let mut path = Vec::<Branch>::new();
     let mut closed = f64::INFINITY;
-    let mut best = f64::INFINITY;
+    let mut best = result
+        .incumbent
+        .as_ref()
+        .map_or(f64::INFINITY, |p| sign * p.objective);
     let dominated = |b: f64, cost: f64| {
         cost.is_finite() && cost - b <= settings.tolerance * cost.abs().max(1.0)
     };

@@ -636,3 +636,48 @@ fn constant_objective_search_matches_binary_enumeration() {
     }
     assert!((1..256).contains(&feasible));
 }
+
+#[test]
+fn a_dive_can_supply_an_incumbent_before_the_lp_finishes() {
+    let p = Problem::minimize(
+        vec![1., 2., 3., 4., 5.],
+        Csr::from_triplets(
+            3,
+            5,
+            [
+                (0, 0, 1.),
+                (0, 1, 1.),
+                (0, 2, 1.),
+                (1, 0, 1.),
+                (1, 3, -1.),
+                (2, 1, 1.),
+                (2, 4, -1.),
+            ],
+        )
+        .unwrap(),
+        Bounds::new(vec![2., 0., 0.], vec![2., 0., 0.]).unwrap(),
+        Bounds::new(vec![0.; 5], vec![1., 1., 1., 2., 2.]).unwrap(),
+    )
+    .unwrap();
+    let solve = |iteration_limit| {
+        solve_milp(
+            &p,
+            &[0, 1, 2, 3, 4],
+            Settings {
+                iteration_limit,
+                ..Settings::default()
+            },
+            100,
+        )
+        .unwrap()
+    };
+    let limited = solve(1);
+    assert_eq!(limited.status, MilpStatus::IterationLimit);
+    assert_eq!(limited.iterations, 1);
+    assert_eq!(limited.best_bound, Some(0.));
+    assert_eq!(limited.incumbent.unwrap().x, [1., 1., 0., 1., 1.]);
+    assert!(limited.first_incumbent_time.unwrap() <= limited.solve_time);
+    let full = solve(100);
+    assert_eq!(full.status, MilpStatus::Optimal);
+    assert_eq!(full.incumbent.unwrap().objective, 8.);
+}
