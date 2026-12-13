@@ -59,11 +59,12 @@ description = "Build the wheel and test the PyTorch layer on CPU"
 tools = { uv = "0.13.13" }
 run = """
 uv venv --allow-existing --python 3.12 .cache/pytorch
-uv pip install --python .cache/pytorch --torch-backend cpu --reinstall-package jkopt .
+uv pip install --python .cache/pytorch --torch-backend cpu --reinstall-package jkopt . "torch==2.15.0"
 uv run --no-project --python .cache/pytorch -m unittest discover -s python/tests -v
 uv run --no-project --python .cache/pytorch examples/train_layer.py
 uv run --no-project --python .cache/pytorch examples/reconcile.py --method cholesky
 uv run --no-project --python .cache/pytorch examples/allocate.py
+uv run --no-project --python .cache/pytorch examples/sensitivity.py
 """
 
 [tasks.fuzz]

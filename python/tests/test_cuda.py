@@ -73,3 +73,24 @@ class CudaTests(unittest.TestCase):
         assert_close(x, -c + 1 / n)
         assert_close(da, -x.sum(0))
         assert_close(db, torch.ones_like(b))
+
+    def test_higher_and_compiled(self):
+        from test_higher import hvp
+        from test_layer import dense, layer, problem
+
+        for method in ("sparse", "cholesky"):
+            inputs = tuple(t.detach().cuda().requires_grad_() for t in problem())
+            c, b, a, d, r = inputs
+            model = layer(a, d, r).cuda()
+            model.method = method
+            actual = hvp(model(c, b).sin().sum(), inputs)
+            expected = hvp(dense(*inputs).sin().sum(), inputs)
+            assert_close(actual, expected, rtol=1e-6, atol=1e-7)
+            compiled = torch.compile(model, fullgraph=True, backend="aot_eager")
+            x = compiled(c, b)
+            ref = dense(*inputs)
+            assert_close(x, ref)
+            assert_close(
+                torch.autograd.grad(x.sum(), inputs),
+                torch.autograd.grad(ref.sum(), inputs),
+            )
