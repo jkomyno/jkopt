@@ -136,10 +136,23 @@ struct Pivot {
     // Empty selects dense pricing. Otherwise sorted, unique, and includes every nonzero.
     support: Vec<usize>,
     cross: Vec<f64>,
+    cross_support: Vec<usize>,
     // A dual-feasible pivot preserves reduced-cost signs in exact arithmetic.
     dual_feasible: bool,
     flips: Vec<(usize, f64)>,
     remaining: u64,
+}
+
+// Each solve records a superset of its writes. Empty means that the
+// previous solve was dense, including the first use of a workspace.
+fn clear_work(values: &mut [f64], support: &mut Vec<usize>) {
+    if support.is_empty() {
+        values.fill(0.);
+    } else {
+        for i in support.drain(..) {
+            values[i] = 0.;
+        }
+    }
 }
 
 enum Step {
@@ -282,7 +295,7 @@ impl Simplex {
         let n = self.rows.ncols();
         let prices = &mut pivot.prices;
         let support = &mut pivot.support;
-        prices.fill(0.);
+        clear_work(prices, support);
         self.factor.unit_transpose(row, &mut prices[n..], support);
 
         if support.is_empty() {
@@ -326,12 +339,10 @@ impl Simplex {
     fn pivot_column(&self, column: usize, pivot: &mut Pivot) {
         let direction = &mut pivot.direction;
         let affected = &mut pivot.affected;
-        affected.clear();
+        clear_work(direction, affected);
 
         let limit = Factor::index_limit(direction.len());
         let n = self.rows.ncols();
-
-        direction.fill(0.0);
 
         if column < n {
             let (indices, entries) = self.columns.row(column);
@@ -634,6 +645,7 @@ impl Simplex {
         let rhs = &mut pivot.cross;
         let n = self.rows.ncols();
 
+        pivot.cross_support.clear();
         rhs.fill(0.0);
 
         for (j, _) in pivot.flips.drain(..) {
@@ -810,10 +822,27 @@ impl Simplex {
         // Dual steepest edge. After the exchange, inverse row i becomes
         // r_i - (direction[i] / d) r_row. One forward solve supplies all
         // cross terms <r_i, r_row> for the squared norms.
-        let inverse_row = &pivot.prices[self.rows.ncols()..];
-        let norm = inverse_row.iter().map(|a| a * a).sum::<f64>();
-        pivot.cross.copy_from_slice(inverse_row);
-        self.factor.solve(&mut pivot.cross);
+        let n = self.rows.ncols();
+        let inverse_row = &pivot.prices[n..];
+        let touched = &mut pivot.cross_support;
+        let norm = if pivot.support.is_empty() {
+            touched.clear();
+            pivot.cross.copy_from_slice(inverse_row);
+            self.factor.solve(&mut pivot.cross);
+            inverse_row.iter().map(|a| a * a).sum::<f64>()
+        } else {
+            clear_work(&mut pivot.cross, touched);
+            let first = pivot.support.partition_point(|&j| j < n);
+            let mut norm = 0.;
+            for &j in &pivot.support[first..] {
+                let v = pivot.prices[j];
+                norm += v * v;
+                pivot.cross[j - n] = v;
+                touched.push(j - n);
+            }
+            self.factor.forward(&mut pivot.cross, touched);
+            norm
+        };
 
         let update = |w: &mut f64, a: f64, cross: f64| {
             let t = a / d;
@@ -872,6 +901,7 @@ impl Simplex {
             flips: Vec::new(),
             remaining: 0,
             cross: vec![0.0; self.basic.len()],
+            cross_support: Vec::new(),
         };
 
         // Check for a repeated basis at doubling intervals, independent

@@ -1024,3 +1024,37 @@ fn noisy_crossover_agrees_with_vertex_enumeration() {
         );
     }
 }
+
+#[test]
+fn sparse_dual_pivots_match_dense_after_flips_and_refactors() {
+    // Pad an identical LP with redundant rows. One column touches enough
+    // rows to force dense forward solves between indexed solves.
+    let solve = |m| {
+        let groups = 140;
+        let n = 3 * groups;
+        let mut entries = (0..n).map(|j| (j / 3, j, 1.)).collect::<Vec<_>>();
+        entries.extend((groups..groups + 160).map(|i| (i, 211, 1.)));
+        let mut b = vec![-1.; m];
+        for (i, v) in b[..groups].iter_mut().enumerate() {
+            *v = if i % 2 == 0 { 1.5 } else { 0.5 };
+        }
+        let p = Problem::minimize(
+            [1., 2., 3.].repeat(groups),
+            Csr::from_triplets(m, n, entries).unwrap(),
+            Bounds::at_least(b).unwrap(),
+            Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+        )
+        .unwrap();
+        let mut s = Solver::new_simplex(&p, settings()).unwrap();
+        let r = s.solve();
+        assert_eq!(r.status, Status::Optimal);
+        assert_eq!(r.objective, 175.);
+        (
+            r.iterations,
+            r.x,
+            r.y[..groups].to_vec(),
+            s.basis().unwrap().0.to_vec(),
+        )
+    };
+    assert_eq!(solve(2048), solve(512));
+}
