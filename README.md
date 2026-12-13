@@ -14,7 +14,8 @@ adds a CPU solver that reuses a sparse factorization for LPs and QPs.
 
 For LPs, the solver propagates bounds and checks numerical certificates for
 infeasibility and unboundedness. It runs on CPU, in a browser, or on one or
-more NVIDIA GPUs. See [the architecture](docs/architecture.md) for details.
+more NVIDIA GPUs. See [the architecture](docs/architecture.md) and
+[milestones 5–8](docs/milestones.md) for implementation details and validation results.
 
 ## Table of contents
 
