@@ -16,6 +16,7 @@ mod bins;
 mod branching;
 mod conflict;
 mod dive;
+mod domains;
 mod flow;
 mod integral;
 mod links;
@@ -518,6 +519,17 @@ pub fn solve_milp(
     let mut lo = vars.lower().to_vec();
     let mut hi = vars.upper().to_vec();
 
+    if integer_columns
+        .iter()
+        .any(|&j| !lo[j].is_finite() || !hi[j].is_finite())
+    {
+        domains::cap(problem, integer_columns, &mut lo, &mut hi, expired);
+        if expired() {
+            result.status = TimeLimit;
+            result.solve_time = start.elapsed();
+            return Ok(result);
+        }
+    }
     for &j in integer_columns {
         if lo[j].abs().max(hi[j].abs()) > (1_u64 << 53) as f64 {
             return Err(MilpError::InvalidDomain(j));
