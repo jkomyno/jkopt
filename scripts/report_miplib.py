@@ -1,4 +1,4 @@
-"""Validate a complete paired MIPLIB sweep and print per-cohort coverage."""
+"""Validate a paired MIPLIB sweep against all or a specified set of inputs."""
 
 import argparse
 import csv
@@ -42,6 +42,10 @@ def validate(rows, manifest):
         )
         if int(r["accepted"]) != passed:
             raise ValueError(f"inconsistent acceptance for {r['name']} {r['solver']}")
+        if r.get("first_incumbent_s") and not (
+            r["objective"] and 0 <= float(r["first_incumbent_s"]) <= float(r["solve_s"])
+        ):
+            raise ValueError(f"invalid first incumbent time for {r['name']}")
     return solvers
 
 
@@ -52,10 +56,17 @@ def summarize(rows):
     ]
     shifted = math.expm1(fmean(map(math.log1p, charged)))
     peaks = [float(r["peak_mib"]) for r in rows if r["peak_mib"]]
+    first = [
+        float(r["first_incumbent_s"])
+        for r in rows
+        if r.get("first_incumbent_s") and r["objective"] and not r["check"]
+    ]
     return {
         "models": len(rows),
         "accepted": sum(int(r["accepted"]) for r in rows),
         "points": sum(bool(r["objective"]) and not r["check"] for r in rows),
+        "timed_points": len(first),
+        "median_first_s": median(first) if first else "-",
         "checks_failed": sum(bool(r["check"]) for r in rows),
         "shifted_s": f"{shifted:.6f}",
         "rss_samples": len(peaks),
@@ -64,20 +75,53 @@ def summarize(rows):
     }
 
 
+def paired_costs(rows):
+    """Count objective wins only when both solvers returned a checked point."""
+    costs = {}
+    wins = Counter()
+    for r in rows:
+        if not r["objective"] or r["check"] or not r.get("sense"):
+            continue
+        name = r["name"]
+        if name not in costs:
+            costs[name] = r
+            continue
+        other = costs[name]
+        if r["sense"] != other["sense"] or r["sense"] not in ("min", "max"):
+            raise ValueError(f"invalid objective sense for {name}")
+        a, b = float(r["objective"]), float(other["objective"])
+        if math.isclose(a, b, rel_tol=1e-8, abs_tol=1e-8):
+            wins["tie"] += 1
+        elif (a < b) == (r["sense"] == "min"):
+            wins[r["solver"]] += 1
+        else:
+            wins[other["solver"]] += 1
+    return wins
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sweep", type=Path)
-    rows = read(parser.parse_args().sweep)
-    solvers = validate(rows, read(MANIFEST))
+    parser.add_argument("--names", nargs="+", help="require exactly these models")
+    args = parser.parse_args()
+    rows = read(args.sweep)
+    manifest = read(MANIFEST)
+    if args.names:
+        names = set(args.names)
+        manifest = [r for r in manifest if r["name"] in names]
+        if len(manifest) != len(names):
+            parser.error("unknown input in --names")
+    solvers = validate(rows, manifest)
     for label, dev in [("all", None), ("development", "1"), ("other", "0")]:
+        cohort = [r for r in rows if dev is None or r["development"] == dev]
+        if not cohort:
+            continue
         for s in solvers:
-            runs = [
-                r
-                for r in rows
-                if r["solver"] == s and (dev is None or r["development"] == dev)
-            ]
+            runs = [r for r in cohort if r["solver"] == s]
             print(label, s, *(f"{k}={v}" for k, v in summarize(runs).items()))
             print(" ", dict(sorted(Counter(r["status"] for r in runs).items())))
+        if wins := paired_costs(cohort):
+            print(label, "paired objective wins", dict(wins))
     failures = [r for r in rows if r["check"]]
     for r in failures:
         print(r["name"], r["solver"], r["check"])

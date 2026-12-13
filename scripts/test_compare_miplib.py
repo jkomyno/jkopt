@@ -84,6 +84,27 @@ class AuditTest(unittest.TestCase):
 
 
 class ReportTest(unittest.TestCase):
+    def test_paired_costs_require_two_valid_points_and_respect_sense(self):
+        rows = []
+        for name, sense, value in [
+            ("a", "max", 2),
+            ("b", "min", 2),
+            ("c", "min", 1.000000001),
+            ("d", "min", 0),
+        ]:
+            row = {
+                "name": name,
+                "sense": sense,
+                "check": "",
+                "objective": "1",
+                "solver": HIGHS,
+            }
+            rows.extend([row, dict(row, objective=str(value), solver="jkopt")])
+        rows[-1]["check"] = "invalid"
+        expected = {"jkopt": 1, HIGHS: 1, "tie": 1}
+        self.assertEqual(report_miplib.paired_costs(rows), expected)
+        self.assertEqual(report_miplib.paired_costs(reversed(rows)), expected)
+
     def test_requires_one_pair_and_penalizes_missing_proofs(self):
         manifest = [
             {"name": "a", "development": "1", "status": "best", "objective": "3"}
@@ -107,6 +128,12 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(report_miplib.summarize(pair)["shifted_s"], "5.000000")
         with self.assertRaises(ValueError):
             report_miplib.validate(pair + pair[:1], manifest)
+        pair[0].update(first_incumbent_s="0.02", objective="4")
+        with self.assertRaises(ValueError):
+            report_miplib.validate(pair, manifest)
+        pair[0]["first_incumbent_s"] = "0.005"
+        report_miplib.validate(pair, manifest)
+        self.assertEqual(report_miplib.summarize(pair)["median_first_s"], 0.005)
         pair[0]["accepted"] = "1"
         with self.assertRaises(ValueError):
             report_miplib.validate(pair, manifest)
@@ -166,11 +193,14 @@ class RunTest(unittest.TestCase):
             "for last; do :; done\n"
             "printf 'x\\t%s\\n' > \"$last\"\n"
             "echo 'status Optimal'\necho 'objective -2'\n"
-            "echo 'best bound -2'\necho 'time 0.1 s'"
+            "echo 'first_incumbent_s 0.02'\necho 'best bound -2'\necho 'time 0.1 s'"
         )
         rows, runs = self.run_pair(self.stub(report.replace("%s", "2")))
         self.assertEqual([row["solver"] for row in rows], ["jkopt", HIGHS])
+        self.assertEqual(runs["jkopt"]["first_incumbent_s"], "0.02")
+        self.assertEqual(runs[HIGHS]["first_incumbent_s"], "")
         for run in rows:
+            self.assertEqual(run["sense"], "min")
             self.assertEqual((run["accepted"], run["check"]), (1, ""), run)
             self.assertEqual(float(run["objective"]), -2)
         rows, runs = self.run_pair(self.stub(report.replace("%s", "3")), index=1)

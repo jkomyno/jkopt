@@ -46,6 +46,8 @@ FIELDS = [
     "solve_s",
     "wall_s",
     "peak_mib",
+    "sense",
+    "first_incumbent_s",
     "detail",
 ]
 
@@ -265,6 +267,7 @@ def compare(row, index, binary, seconds, wall, cap):
             )
             run.update(
                 name=row["name"],
+                sense="" if failure else ("max" if sign < 0 else "min"),
                 development=row["development"],
                 reference_status=row["status"],
                 reference=row["objective"],
