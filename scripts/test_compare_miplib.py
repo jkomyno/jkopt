@@ -1,0 +1,172 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["highspy==1.16.1", "numpy==2.5.5"]
+# ///
+"""Check MIPLIB result audits and the paired runs on a tiny model."""
+
+import gzip
+import hashlib
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import compare_miplib
+from compare_miplib import HIGHS, audit, compare, maximizes, slack, solve, unpack
+
+# min -x with 2x <= 5 and integer x in [0, 4]. The optimum is -2.
+MODEL = b"""NAME tiny
+ROWS
+ N cost
+ L cap
+COLUMNS
+ M1 'MARKER' 'INTORG'
+ x cost -1 cap 2
+ M2 'MARKER' 'INTEND'
+RHS
+ RHS cap 5
+BOUNDS
+ UP BND x 4
+ENDATA
+"""
+
+
+def reference(status="opt", objective="10"):
+    return {"status": status, "objective": objective}
+
+
+def result(status="Optimal", objective=None, bound=None):
+    values = {"status": status, "objective": objective, "bound": bound}
+    return {k: v for k, v in values.items() if v is not None}
+
+
+class AuditTest(unittest.TestCase):
+    def test_accepts_consistent_claims(self):
+        for row, run, sign in [
+            (reference(), result("Optimal", "10", "10"), 1),
+            (reference(), result("TimeLimit", "12", "9"), 1),
+            (reference(), result("TimeLimit"), 1),
+            (reference(), result("WallLimit"), 1),
+            (reference(), result("TimeLimit", "8", "11"), -1),
+            (reference("best"), result("Optimal", "9", "9"), 1),
+            (reference("best", ""), result("Optimal", "9", "9"), 1),
+            (reference("inf", ""), result("Infeasible"), 1),
+            (reference("unkn", ""), result("Infeasible"), 1),
+        ]:
+            with self.subTest(row=row, run=run):
+                self.assertEqual(audit(row, run, sign), "")
+
+    def test_rejects_false_claims(self):
+        for row, run, sign in [
+            (reference(), result("Optimal", "11", "11"), 1),
+            (reference(), result("Optimal", "10", "9"), 1),
+            (reference(), result("Optimal", "10"), 1),
+            (reference(), result("Optimal"), 1),
+            (reference(), result("TimeLimit", "9", "8"), 1),
+            (reference(), result("TimeLimit", None, "10.1"), 1),
+            (reference(), result("TimeLimit", "12", "13"), 1),
+            (reference(), result("TimeLimit", "nan", "9"), 1),
+            (reference(), result("TimeLimit", "11", "12"), -1),
+            (reference(), result("Infeasible"), 1),
+            (reference("best"), result("Optimal", "11", "11"), 1),
+            (reference("best"), result("TimeLimit", None, "11"), 1),
+            (reference("inf", ""), result("TimeLimit", "1", "0"), 1),
+        ]:
+            with self.subTest(row=row, run=run):
+                self.assertNotEqual(audit(row, run, sign), "")
+
+    def test_slack_respects_printed_digits_but_keeps_integers_tight(self):
+        self.assertAlmostEqual(slack("924"), 924e-8, places=12)
+        self.assertEqual(slack("0.0"), 1e-8)
+        self.assertAlmostEqual(slack("12.345"), 5e-4)
+        self.assertAlmostEqual(slack("1.23e5"), 500)
+
+
+class RunTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        packed = gzip.compress(MODEL)
+        (self.tmp / "tiny.mps.gz").write_bytes(packed)
+        self.row = {
+            "name": "tiny",
+            "status": "opt",
+            "objective": "-2",
+            "sha256": hashlib.sha256(packed).hexdigest(),
+            "development": "1",
+        }
+        cache = patch.object(compare_miplib, "CACHE", self.tmp)
+        cache.start()
+        self.addCleanup(cache.stop)
+
+    def stub(self, body):
+        path = self.tmp / "stub"
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+        return path
+
+    def run_pair(self, binary, index=0, cap=1 << 20, **changes):
+        rows = list(compare(self.row | changes, index, binary, 5.0, 30.0, cap))
+        return rows, {row["solver"]: row for row in rows}
+
+    def test_unpack_checks_the_archive_and_the_cap(self):
+        target = self.tmp / "a.mps"
+        self.assertTrue(unpack(self.row, target, len(MODEL)))
+        self.assertEqual(target.read_bytes(), MODEL)
+        self.assertFalse(unpack(self.row, self.tmp / "b.mps", len(MODEL) - 1))
+        with self.assertRaises(ValueError):
+            unpack(self.row | {"sha256": "0"}, self.tmp / "c.mps", len(MODEL))
+
+    def test_reads_the_objective_sense(self):
+        path = self.tmp / "sense.mps"
+        for text, expected in [
+            ("NAME a\nROWS\n N max\nCOLUMNS\n", False),
+            ("NAME a\nOBJSENSE\n    MAX\nROWS\n", True),
+            ("NAME a\nOBJSENSE MAXIMIZE\nROWS\n", True),
+            ("NAME a\nOBJSENSE\n* MAX\n  MIN\nROWS\n", False),
+        ]:
+            path.write_text(text)
+            with self.subTest(text=text):
+                self.assertEqual(maximizes(path), expected)
+
+    def test_pairs_alternate_and_exports_are_checked(self):
+        # The solution path is the last argument.
+        report = (
+            "for last; do :; done\n"
+            "printf 'x\\t%s\\n' > \"$last\"\n"
+            "echo 'status Optimal'\necho 'objective -2'\n"
+            "echo 'best bound -2'\necho 'time 0.1 s'"
+        )
+        rows, runs = self.run_pair(self.stub(report.replace("%s", "2")))
+        self.assertEqual([row["solver"] for row in rows], ["jkopt", HIGHS])
+        for run in rows:
+            self.assertEqual((run["accepted"], run["check"]), (1, ""), run)
+            self.assertEqual(float(run["objective"]), -2)
+        rows, runs = self.run_pair(self.stub(report.replace("%s", "3")), index=1)
+        self.assertEqual([row["solver"] for row in rows], [HIGHS, "jkopt"])
+        self.assertEqual(runs["jkopt"]["accepted"], 0)
+        self.assertIn("solution check failed", runs["jkopt"]["check"])
+        self.assertEqual(runs[HIGHS]["accepted"], 1)
+
+    def test_failures_stay_as_rows(self):
+        stub = self.stub("echo 'jkopt: unsupported section SOS' >&2\nexit 2")
+        _, runs = self.run_pair(stub)
+        self.assertEqual(runs["jkopt"]["status"], "Unsupported")
+        self.assertIn("SOS", runs["jkopt"]["detail"])
+        self.assertEqual(runs[HIGHS]["status"], "Optimal")
+        for changes, status in [
+            ({"cap": 10}, "TooLarge"),
+            ({"sha256": "0"}, "InputError"),
+            ({"name": "absent"}, "InputError"),
+        ]:
+            with self.subTest(changes=changes):
+                rows, _ = self.run_pair(stub, **changes)
+                self.assertEqual([row["status"] for row in rows], [status] * 2)
+                self.assertEqual([row["accepted"] for row in rows], [0, 0])
+        run = solve([self.stub("exec sleep 10")], Path("tiny.mps"), 0.2)
+        self.assertEqual(run["status"], "WallLimit")
+
+
+if __name__ == "__main__":
+    unittest.main()

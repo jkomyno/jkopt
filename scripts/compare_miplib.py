@@ -1,0 +1,330 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["highspy==1.16.1", "numpy==2.5.5"]
+# ///
+"""Compare the jkopt CLI with HiGHS on cached MIPLIB inputs, one thread each."""
+
+import argparse
+import csv
+import gzip
+import hashlib
+import io
+import math
+import subprocess
+import sys
+import zlib
+from contextlib import redirect_stderr
+from decimal import Decimal
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import perf_counter
+
+import highspy
+from check_milp import verify
+from run_stress import ROOT, measure
+
+TOL = 1e-8
+MANIFEST = ROOT / "benchmarks" / "miplib.tsv"
+CACHE = ROOT / ".cache" / "benchmarks" / "miplib"
+HIGHS = f"HiGHS-{highspy.Highs().version()}"
+FIELDS = [
+    "name",
+    "development",
+    "reference_status",
+    "reference",
+    "solver",
+    "position",
+    "limit_s",
+    "wall_limit_s",
+    "status",
+    "accepted",
+    "check",
+    "objective",
+    "bound",
+    "gap",
+    "nodes",
+    "solve_s",
+    "wall_s",
+    "peak_mib",
+    "detail",
+]
+
+
+def highs_worker(path, seconds):
+    """Solve in this process and print the fields that `measure` reads."""
+    model = highspy.Highs()
+    model.silent()
+    for key, value in (
+        ("threads", 1),
+        ("mip_rel_gap", TOL),
+        ("mip_abs_gap", TOL),
+        ("mip_feasibility_tolerance", TOL),
+        ("primal_feasibility_tolerance", TOL),
+        ("dual_feasibility_tolerance", TOL),
+        ("time_limit", float(seconds)),
+    ):
+        if model.setOptionValue(key, value) != highspy.HighsStatus.kOk:
+            raise ValueError(f"HiGHS rejected option {key}")
+    if model.readModel(path) == highspy.HighsStatus.kError:
+        print(f"HiGHS could not read {path}", file=sys.stderr)
+        return 2
+    start = perf_counter()
+    model.run()
+    elapsed = perf_counter() - start
+    info = model.getInfo()
+    status = model.getModelStatus().name.removeprefix("k")
+    print(f"status {status}")
+    feasible = int(highspy.SolutionStatus.kSolutionStatusFeasible)
+    if int(info.primal_solution_status) == feasible and math.isfinite(
+        info.objective_function_value
+    ):
+        print(f"objective {info.objective_function_value!r}")
+    # Other statuses can leave the bound at a default value.
+    if status in ("Optimal", "TimeLimit"):
+        print(f"best bound {info.mip_dual_bound!r}")
+    print(f"nodes {info.mip_node_count}")
+    print(f"time {elapsed:.9f}")
+    return 0 if status == "Optimal" else 1
+
+
+def worker(task, *args):
+    return [sys.executable, Path(__file__).resolve(), f"--worker-{task}", *args]
+
+
+def unpack(row, target, cap):
+    """Check and expand one archive. Return False if it exceeds `cap` bytes."""
+    with (CACHE / f"{row['name']}.mps.gz").open("rb") as packed:
+        if hashlib.file_digest(packed, "sha256").hexdigest() != row["sha256"]:
+            raise ValueError("archive does not match manifest")
+        packed.seek(0)
+        size = 0
+        with gzip.open(packed) as source, target.open("xb") as sink:
+            while chunk := source.read(1 << 20):
+                size += len(chunk)
+                if size > cap:
+                    return False
+                sink.write(chunk)
+    return True
+
+
+def maximizes(path):
+    in_sense = False
+    with path.open(encoding="utf-8", errors="replace") as source:
+        for line in source:
+            words = line.upper().split()
+            if not words or line.startswith("*"):
+                continue
+            if not line[0].isspace():
+                if words[0] in ("COLUMNS", "OBJSENSEMAX"):
+                    return words[0] == "OBJSENSEMAX"
+                in_sense = words.pop(0) == "OBJSENSE"
+            if in_sense and words:
+                return words[0] in ("MAX", "MAXIMIZE")
+    return False
+
+
+def slack(reference):
+    """Allow the solver tolerance or half a unit in the last printed digit."""
+    value = Decimal(reference)
+    exponent = value.as_tuple().exponent
+    exact = exponent <= 0 and value == value.to_integral_value()
+    rounding = 0.0 if exact else float(Decimal(1).scaleb(exponent) / 2)
+    return max(TOL * max(1.0, abs(float(value))), rounding)
+
+
+def audit(row, run, sign=1):
+    """Describe the first false claim in a run, or return an empty string.
+
+    Use sign -1 for maximization, so that bounds are always lower bounds here.
+    """
+    status, known = run["status"], row["status"]
+    cost = sign * float(run["objective"]) if "objective" in run else math.inf
+    bound = sign * float(run["bound"]) if "bound" in run else -math.inf
+    if math.isnan(cost) or math.isnan(bound) or cost == -math.inf:
+        return "objective or bound is not a number"
+    scale = TOL * max(1.0, abs(cost)) if math.isfinite(cost) else 0.0
+    if bound > cost + scale:
+        return "bound crosses the objective"
+    if status == "Optimal" and not (
+        math.isfinite(cost) and cost - bound <= scale * (1 + 1e-6)
+    ):
+        return "optimal status without a closed gap"
+    if status == "Infeasible" and math.isfinite(cost):
+        return "infeasible status with a solution"
+    if known == "inf" and (math.isfinite(cost) or status in ("Optimal", "Unbounded")):
+        return "reference is infeasible"
+    if known in ("opt", "best") and status == "Infeasible":
+        return "reference is feasible"
+    if known == "opt" and status == "Unbounded":
+        return "reference is bounded"
+    if known not in ("opt", "best") or not row["objective"]:
+        return ""
+    reference, margin = sign * float(row["objective"]), slack(row["objective"])
+    if bound > reference + margin:
+        return "bound excludes the reference"
+    if known == "opt" and cost < reference - margin:
+        return "objective beats the known optimum"
+    if status == "Optimal" and cost > reference + margin:
+        return "optimal status above the reference"
+    return ""
+
+
+def check_point(path, point, objective, wall):
+    """Verify the export in another process. Return an error or an empty string."""
+    if not point.is_file():
+        return "solution file is missing"
+    try:
+        result = subprocess.run(
+            worker("verify", path, point, objective),
+            capture_output=True,
+            text=True,
+            timeout=wall,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return "solution check timed out"
+    if result.returncode == 0:
+        return ""
+    lines = result.stderr.strip().splitlines() or [f"exit {result.returncode}"]
+    return f"solution check failed: {lines[-1]}"
+
+
+def solve(command, path, wall):
+    """Run one solver, turning every failure into a status and a detail."""
+    log = io.StringIO()
+    try:
+        with redirect_stderr(log):
+            run = measure(command, wall)
+    except (OSError, ValueError, IndexError) as error:
+        run = {"status": "HarnessError"}
+        log.write(str(error))
+    lines = log.getvalue().replace(str(path), path.name).strip().splitlines()
+    run["detail"] = lines[0].strip() if lines else ""
+    if run["status"] == "InputError" and any(
+        text in run["detail"].lower() for text in ("unsupported", "needs finite bounds")
+    ):
+        run["status"] = "Unsupported"
+    return run
+
+
+def compare(row, index, binary, seconds, wall, cap):
+    """Yield one result per solver. The manifest index decides who runs first."""
+    order = ["jkopt", HIGHS]
+    if index % 2:
+        order.reverse()
+    with TemporaryDirectory() as tmp:
+        path, point = Path(tmp) / f"{row['name']}.mps", Path(tmp) / "point.tsv"
+        failure, sign = None, 1
+        try:
+            if unpack(row, path, cap):
+                sign = -1 if maximizes(path) else 1
+            else:
+                failure = {"status": "TooLarge", "detail": f"expands past {cap} bytes"}
+        except (OSError, EOFError, ValueError, zlib.error) as error:
+            detail = str(error).replace(f"{ROOT}/", "")
+            failure = {"status": "InputError", "detail": detail}
+        commands = {
+            "jkopt": [
+                binary,
+                "solve",
+                path,
+                "--method",
+                "milp",
+                "--threads",
+                "1",
+                "--tolerance",
+                str(TOL),
+                "--time-limit",
+                str(seconds),
+                # Time is the only intended limit for either solver.
+                "--node-limit",
+                "1000000000",
+                "--solution",
+                point,
+            ],
+            HIGHS: worker("highs", path, str(seconds)),
+        }
+        for position, label in enumerate(order, 1):
+            run = dict(failure) if failure else solve(commands[label], path, wall)
+            if not failure:
+                run["check"] = audit(row, run, sign)
+                if label == "jkopt" and "objective" in run and not run["check"]:
+                    run["check"] = check_point(path, point, run["objective"], wall)
+            if "objective" in run and "bound" in run:
+                cost, bound = float(run["objective"]), float(run["bound"])
+                run["gap"] = sign * (cost - bound) / max(1.0, abs(cost))
+            else:
+                run.pop("gap", None)
+            run["accepted"] = int(
+                run["status"] in ("Optimal", "Infeasible")
+                and not run["check"]
+                and float(run["solve_s"]) <= seconds
+            )
+            run.update(
+                name=row["name"],
+                development=row["development"],
+                reference_status=row["status"],
+                reference=row["objective"],
+                solver=label,
+                position=position,
+                limit_s=seconds,
+                wall_limit_s=wall,
+            )
+            yield {key: run.get(key, "") for key in FIELDS}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--names", nargs="+")
+    parser.add_argument("--seconds", type=float, default=5.0, help="solver time limit")
+    parser.add_argument(
+        "--wall",
+        type=float,
+        help="process time limit per solver, including parsing (default seconds + 30)",
+    )
+    parser.add_argument("--offset", type=int, default=0, help="selected rows to skip")
+    parser.add_argument("--count", type=int, help="selected rows to run after offset")
+    parser.add_argument(
+        "--max-mib",
+        type=int,
+        default=256,
+        help="report larger expanded inputs as TooLarge without solving (default 256)",
+    )
+    args = parser.parse_args()
+    wall = args.seconds + 30 if args.wall is None else args.wall
+    if not 0 < args.seconds <= wall < math.inf:
+        parser.error("expected positive finite limits and wall >= seconds")
+    if args.offset < 0 or (args.count is not None and args.count < 1):
+        parser.error("expected offset >= 0 and count >= 1")
+    if args.max_mib < 1:
+        parser.error("expected max-mib >= 1")
+    if not args.binary.is_file():
+        parser.error(f"build the release binary first ({args.binary})")
+    with MANIFEST.open(newline="") as source:
+        rows = list(enumerate(csv.DictReader(source, delimiter="\t")))
+    if args.names:
+        missing = set(args.names) - {row["name"] for _, row in rows}
+        if missing:
+            parser.error(f"unknown inputs {sorted(missing)}")
+        rows = [(i, row) for i, row in rows if row["name"] in args.names]
+    end = None if args.count is None else args.offset + args.count
+    writer = csv.DictWriter(sys.stdout, FIELDS, delimiter="\t", lineterminator="\n")
+    writer.writeheader()
+    sys.stdout.flush()
+    for index, row in rows[args.offset : end]:
+        for result in compare(
+            row, index, args.binary.resolve(), args.seconds, wall, args.max_mib << 20
+        ):
+            writer.writerow(result)
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    match sys.argv[1:]:
+        case ["--worker-highs", model_path, limit]:
+            sys.exit(highs_worker(model_path, limit))
+        case ["--worker-verify", model_path, point_path, value]:
+            verify(Path(model_path), Path(point_path), float(value))
+        case _:
+            main()
