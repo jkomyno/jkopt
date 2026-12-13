@@ -103,6 +103,8 @@ pub(super) struct Factorization {
 // Keep optional refinements from allocating a dense triangle on large LPs.
 const MAX_REFINEMENT_VALUES: usize = 8 * 1024 * 1024;
 const MAX_POLISH_VALUES: usize = 2 * 1024 * 1024;
+pub(super) const TRIAL_VALUES: usize = 3 * 1024 * 1024;
+const MAX_QP_TRIAL_VALUES: usize = 16 * 1024 * 1024;
 
 impl Factorization {
     fn new(
@@ -252,7 +254,7 @@ struct BoxSplit {
 }
 
 pub(super) struct Direct {
-    pub(super) try_interior: bool,
+    trial_limit: Option<usize>,
     factorization: Factorization,
     var_scale: Vec<f64>,
     objective: Vec<f64>,
@@ -290,7 +292,7 @@ impl Direct {
         let size = factorization.symbolic.nrows();
 
         Ok(Self {
-            try_interior: false,
+            trial_limit: None,
             factorization,
             var_scale: equilibration.vars,
             objective: vec![0.0; cols],
@@ -312,6 +314,25 @@ impl Direct {
             candidate_y: vec![0.0; rows],
             products: Products::default(),
         })
+    }
+
+    pub(super) fn enable_interior(&mut self, problem: &Problem) {
+        // Off-diagonal curvature couples columns and can make each Newton
+        // step more expensive than many solves on the cached ADMM factor.
+        // Only expand the budget when Q adds no edges to the KKT graph.
+        let fill = self.factorization.values.len();
+        let expand = fill > TRIAL_VALUES
+            && problem.quadratic().is_some_and(|q| {
+                q.nnz() <= q.nrows()
+                    && (0..q.nrows()).all(|i| q.row(i).0.iter().all(|&j| j as usize == i))
+            });
+        // Allow 25% headroom for double-sided rows, capped at 128 MiB
+        // of numeric values in addition to the existing ADMM factor.
+        self.trial_limit = Some(if expand {
+            fill.saturating_add(fill / 4).min(MAX_QP_TRIAL_VALUES)
+        } else {
+            TRIAL_VALUES
+        });
     }
 
     pub(super) fn solve(
@@ -358,7 +379,9 @@ impl Direct {
         }
 
         let mut iterations = 0_u64;
-        let mut trial = self.try_interior;
+        let mut trial = self.trial_limit;
+        let large = trial.is_some_and(|limit| limit > TRIAL_VALUES);
+        let warmup = if large { 32 } else { 128 };
         let status = loop {
             if let Some(proof) = &certificate {
                 break proof.status();
@@ -385,14 +408,25 @@ impl Direct {
             // Let fast warm updates finish on the cached factor first. Limit
             // the extra factorization to one attempt per solve. Failure leaves
             // the ADMM state intact and consumes the same iteration budget.
-            if trial && iterations >= 128 {
-                trial = false;
+            if iterations >= warmup
+                && let Some(budget) = trial.take()
+            {
                 let mut options = settings.clone();
-                options.time_limit = settings.time_limit.map(|t| t / 2);
+                // On large factors the repeated triangular solves dominate.
+                // Reserve one tenth of the time for resuming ADMM on failure.
+                options.time_limit = settings
+                    .time_limit
+                    .map(|t| if large { t - t / 10 } else { t / 2 });
 
                 if options.time_limit.is_none_or(|t| start.elapsed() < t)
-                    && let Some(point) =
-                        super::boost::interior(problem, center, &options, start, &mut iterations)
+                    && let Some(point) = super::boost::interior(
+                        problem,
+                        center,
+                        &options,
+                        start,
+                        &mut iterations,
+                        budget,
+                    )
                 {
                     let checked = kkt::evaluate(problem, &point.x, &point.y, &mut self.products);
 

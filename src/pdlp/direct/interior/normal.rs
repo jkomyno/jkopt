@@ -139,7 +139,7 @@ mod tests {
         .unwrap();
         let (scaling, _) = Scaling::new(lp.constraints(), lp.row_bounds(), lp.objective(), &[]);
         let system = Inequalities::new(&lp, Mode::Polish(&scaling)).unwrap();
-        let mut step = NewtonSystem::for_trial(&system).unwrap();
+        let mut step = NewtonSystem::for_trial(&system, crate::pdlp::direct::TRIAL_VALUES).unwrap();
         let mut normal = step.normal.take().unwrap();
         let upper = &mut step.upper;
 

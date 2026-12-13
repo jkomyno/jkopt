@@ -249,6 +249,7 @@ pub(super) fn interior(
     settings: &Settings,
     start: Instant,
     steps: &mut u64,
+    factor_limit: usize,
 ) -> Option<Point> {
     let (scaling, _) = Scaling::new(
         problem.constraints(),
@@ -272,7 +273,11 @@ pub(super) fn interior(
             &scaling,
             settings,
             start,
-            Some(Trial { steps, normalize }),
+            Some(Trial {
+                steps,
+                normalize,
+                factor_limit,
+            }),
         )
     };
 
@@ -291,6 +296,7 @@ pub(super) fn interior(
 struct Trial<'a> {
     steps: &'a mut u64,
     normalize: bool,
+    factor_limit: usize,
 }
 
 fn relax_face(
@@ -359,10 +365,13 @@ fn relax_face(
     };
 
     let mut iterate = system.warm_start(x, &prices, floor);
-    // Allow 24 MiB of factor values for a dedicated interior solve.
     // Optional PDHG polishing retains its smaller budget.
-    let mut newton = if trial.is_some() {
-        NewtonSystem::for_trial(&system)?
+    let extended = trial
+        .as_ref()
+        .is_some_and(|t| t.factor_limit > super::direct::TRIAL_VALUES);
+
+    let mut newton = if let Some(options) = &trial {
+        NewtonSystem::for_trial(&system, options.factor_limit)?
     } else {
         NewtonSystem::new(&system, 1e-7, 1e-9)?
     };
@@ -427,6 +436,11 @@ fn relax_face(
 
         if !error.is_finite() {
             break;
+        }
+        // On large factors, stop at requested accuracy. The caller checks
+        // this candidate again in original units before accepting it.
+        if extended && error <= settings.tolerance {
+            return Some(point);
         }
         if error > target {
             // Preserve a verified point while seeking higher accuracy.
@@ -540,14 +554,23 @@ mod tests {
                     tolerance: 1e-9,
                     ..Settings::default()
                 };
-                let mut steps = opts.iteration_limit;
-                assert!(interior(&problem, &center, &opts, Instant::now(), &mut steps).is_none());
-                steps = 0;
-                let point = interior(&problem, &center, &opts, Instant::now(), &mut steps).unwrap();
-                assert!(steps > 0 && steps <= opts.iteration_limit);
-                assert!((point.x[0] - 1.0).abs() < 1e-7);
-                assert!((point.x[1] - 2.0).abs() < 1e-7);
-                assert!((point.y[0] - 1.0).abs() < 1e-7);
+
+                let ordinary = crate::pdlp::direct::TRIAL_VALUES;
+
+                for budget in [ordinary, 2 * ordinary] {
+                    let run = |steps: &mut u64| {
+                        interior(&problem, &center, &opts, Instant::now(), steps, budget)
+                    };
+
+                    let mut steps = opts.iteration_limit;
+                    assert!(run(&mut steps).is_none());
+                    steps = 0;
+                    let point = run(&mut steps).unwrap();
+                    assert!(steps > 0 && steps <= opts.iteration_limit);
+                    assert!((point.x[0] - 1.0).abs() < 1e-7);
+                    assert!((point.x[1] - 2.0).abs() < 1e-7);
+                    assert!((point.y[0] - 1.0).abs() < 1e-7);
+                }
             }
         }
     }

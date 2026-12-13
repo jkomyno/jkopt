@@ -129,7 +129,7 @@ impl Solver {
             let mut solver = Self::new_direct(problem, settings)?;
 
             if let Backend::Direct(direct) = &mut solver.backend {
-                direct.try_interior = true;
+                direct.enable_interior(problem);
             }
             return Ok(solver);
         }
@@ -230,6 +230,7 @@ impl Solver {
                         &opts,
                         start,
                         iterations,
+                        super::direct::TRIAL_VALUES,
                     )?
                 };
                 return Some(r.recover(point));
@@ -241,6 +242,7 @@ impl Solver {
                     &opts,
                     start,
                     iterations,
+                    super::direct::TRIAL_VALUES,
                 );
             }
         }

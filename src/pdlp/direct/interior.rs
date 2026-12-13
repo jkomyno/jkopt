@@ -207,9 +207,7 @@ impl<'a> NewtonSystem<'a> {
         Self::build(problem, primal_shift, dual_shift, limit, None)
     }
 
-    pub(in crate::pdlp) fn for_trial(problem: &'a Inequalities) -> Option<Self> {
-        let limit = 3 * 1024 * 1024;
-
+    pub(in crate::pdlp) fn for_trial(problem: &'a Inequalities, limit: usize) -> Option<Self> {
         if problem.hessian.is_some() {
             // A shift on the dual block softens equalities and active
             // bounds. Keep it small for ill-conditioned difference rows
@@ -403,7 +401,8 @@ impl<'a> NewtonSystem<'a> {
         // Early polishing steps only need to identify the active set.
         // Refine the unshifted equations near complementarity and throughout
         // Phase I, where small errors can invalidate the certificate.
-        let refinements = if self.problem.hessian.is_some()
+        let refinements = if (self.problem.hessian.is_some()
+            && factor.values.len() <= super::TRIAL_VALUES)
             || self.problem.phase_one
             || mu <= f64::EPSILON.sqrt()
         {

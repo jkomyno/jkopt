@@ -525,13 +525,21 @@ Quadratic equality rows can receive a higher capped penalty according to
 their Ruiz scale. These weights stay fixed across bound updates.
 
 For a box-constrained QP, `Solver::new_auto` with `direct` starts with
-the cached ADMM factor. After at least 128 iterations it can try a sparse
-predictor-corrector step sequence including the scaled Hessian. The trial
-uses the first half of the wall-time budget, including elapsed time, and
-debits the shared iteration count. It may retry with normalized curvature.
-Both attempts refine against the unshifted equations. If neither meets
-the original-unit tolerance, ADMM continues from its prior state.
-Every method calls the same original-unit optimality check.
+the cached ADMM factor. It can try a sparse predictor-corrector solve
+including the scaled Hessian, with one retry using normalized curvature.
+Ordinarily it waits at least 128 iterations, limits numeric Newton factor
+values to 24 MiB and allows the trial up to half the solve time including
+elapsed time.
+
+When the ADMM factor already exceeds that size and the Hessian is diagonal,
+the trial can start after 32 iterations and run until 90% of the time limit.
+It allows up to 1.25 times the cached factor entries, capped at 128 MiB of
+additional numeric values. Index arrays and workspaces use extra memory.
+For these large factors, refinement against the unshifted equations waits
+until near complementarity. The trial stops at the requested tolerance.
+Time checks occur between steps, so one factorization can exceed the
+remaining time. All attempts debit the same iteration count. If the
+original-unit check fails, ADMM resumes from its prior state.
 
 At LP restarts the session tests the change in the center as an estimate of
 the minimal displacement vector. A dual ray must separate the row box from
