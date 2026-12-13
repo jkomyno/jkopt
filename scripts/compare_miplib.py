@@ -61,13 +61,16 @@ def highs_worker(path, seconds):
         ("mip_feasibility_tolerance", TOL),
         ("primal_feasibility_tolerance", TOL),
         ("dual_feasibility_tolerance", TOL),
-        ("time_limit", float(seconds)),
     ):
         if model.setOptionValue(key, value) != highspy.HighsStatus.kOk:
             raise ValueError(f"HiGHS rejected option {key}")
     if model.readModel(path) == highspy.HighsStatus.kError:
         print(f"HiGHS could not read {path}", file=sys.stderr)
         return 2
+    # HiGHS also applies time_limit to its MPS reader. Both parsers are
+    # budgeted by the process deadline, separately from optimization.
+    if model.setOptionValue("time_limit", float(seconds)) != highspy.HighsStatus.kOk:
+        raise ValueError("HiGHS rejected the solve time limit")
     start = perf_counter()
     model.run()
     elapsed = perf_counter() - start
@@ -270,6 +273,7 @@ def compare(row, index, binary, seconds, wall, cap):
                 limit_s=seconds,
                 wall_limit_s=wall,
             )
+            run["detail"] = run.get("detail") or "-"
             yield {key: run.get(key, "") for key in FIELDS}
 
 
