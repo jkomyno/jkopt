@@ -356,6 +356,7 @@ pub fn solve_milp(
         result.solve_time = start.elapsed();
         return Ok(result);
     }
+
     if let Some(flow) = flow::Flow::recognize(problem, integer_columns) {
         result.method = MilpMethod::FixedChargeFlow(device);
         flow.solve(problem, integer_columns, &mut result, device, expired)?;
@@ -505,6 +506,7 @@ pub fn solve_milp(
         .incumbent
         .as_ref()
         .map_or(f64::INFINITY, |p| sign * p.objective);
+
     let dominated = |b: f64, cost: f64| {
         cost.is_finite() && cost - b <= settings.tolerance * cost.abs().max(1.0)
     };

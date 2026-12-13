@@ -19,8 +19,10 @@ impl Dive<'_> {
         self.work = self.work.checked_sub(self.simplex.column_rows(j).len())?;
         self.lo[j] = l;
         self.hi[j] = h;
+
         for &row in self.simplex.column_rows(j) {
             let i = row as usize;
+
             if !self.queued[i] {
                 self.queued[i] = true;
                 self.dirty.push(i);
@@ -34,16 +36,21 @@ impl Dive<'_> {
     fn propagate(&mut self, stop: &impl Fn() -> bool) -> Option<()> {
         let p = self.p;
         let b = p.row_bounds();
+
         while let Some(i) = self.dirty.pop() {
             self.queued[i] = false;
             let (cols, values) = p.constraints().row(i);
             self.work = self.work.checked_sub(cols.len() + 1)?;
+
             if stop() {
                 return None;
             }
+
             let (mut min, mut max) = (0., 0.);
+
             for (&j, &a) in cols.iter().zip(values) {
                 let j = j as usize;
+
                 if a > 0. {
                     min += self.lo[j];
                     max += self.hi[j];
@@ -54,17 +61,21 @@ impl Dive<'_> {
             }
             let low = max - b.lower()[i].ceil();
             let high = b.upper()[i].floor() - min;
+
             if low < 0. || high < 0. {
                 return None;
             }
+
             for (&j, &a) in cols.iter().zip(values) {
                 let j = j as usize;
                 let (l, h) = (self.lo[j], self.hi[j]);
                 let (down, up) = if a > 0. { (low, high) } else { (high, low) };
                 let (new_l, new_h) = (l.max(h - down), h.min(l + up));
+
                 if new_l > new_h {
                     return None;
                 }
+
                 if l != new_l || h != new_h {
                     self.change(j, new_l, new_h)?;
                 }
@@ -84,6 +95,7 @@ pub(super) fn trial(
     let b = p.var_bounds();
     let r = p.row_bounds();
     let a = p.constraints();
+
     // The CSR row length is at most 2^32. Integer domains up to 2^20
     // keep every signed unit row sum exactly representable in f64.
     if integers.len() != n
@@ -98,16 +110,20 @@ pub(super) fn trial(
         return None;
     }
     let mut seen = vec![false; n];
+
     if integers
         .iter()
         .any(|&j| std::mem::replace(&mut seen[j], true))
     {
         return None;
     }
+
     let mut degree = vec![0usize; n];
     let mut demand = false;
+
     for i in 0..m {
         let (cols, values) = a.row(i);
+
         if (i % 256 == 0 && stop()) || values.iter().any(|v| v.abs() != 1.) {
             return None;
         }
@@ -116,14 +132,17 @@ pub(super) fn trial(
                 return None;
             }
             demand |= r.lower()[i] > 1.;
+
             for &j in cols {
                 degree[j as usize] += 1;
             }
         }
     }
+
     if !demand {
         return None;
     }
+
     let mut d = Dive {
         p,
         simplex,
@@ -136,6 +155,7 @@ pub(super) fn trial(
     // Prefer a column shared by many equalities, then the cheaper
     // direction. Processing in input order breaks remaining ties.
     d.propagate(&stop)?;
+
     for i in 0..m {
         if i % 256 == 0 && stop() {
             return None;
@@ -144,12 +164,15 @@ pub(super) fn trial(
             continue;
         }
         let (cols, values) = a.row(i);
+
         loop {
             d.work = d.work.checked_sub(cols.len() + 1)?;
             let gap = r.lower()[i] - a.row_dot(i, &d.lo);
+
             if gap == 0. {
                 break;
             }
+
             let j = cols
                 .iter()
                 .zip(values)
@@ -166,10 +189,12 @@ pub(super) fn trial(
                         })
                         .then(k.cmp(&j))
                 })?;
+
             let value = d.lo[j] + gap.abs().min(d.hi[j] - d.lo[j]);
             d.change(j, value, value)?;
             d.propagate(&stop)?;
         }
     }
+
     Some(d.lo)
 }
