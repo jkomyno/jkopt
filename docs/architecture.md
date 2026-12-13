@@ -639,6 +639,14 @@ is unchanged. See [quality and cost of roster exchanges](../benchmarks/roster.md
 
 ### Set partitioning at the root
 
+Before solving the root LP, the solver looks for an inexpensive
+partition among columns that span consecutive rows. A column spanning
+rows $i$ through $k$ is an arc from boundary $i$ to $k+1$. A shortest
+path through this acyclic graph gives the cheapest such partition in
+one scan of the incidence matrix. A different row order can hide this
+structure. A missing path says nothing about feasibility. Any proposed
+incumbent must satisfy the original problem.
+
 After a fractional root LP, the [partition search](../src/pdlp/milp/partition.rs)
 can price an exact cover. Every variable must be binary and appear
 in at least one row. Every row must require exactly one selection
@@ -682,6 +690,43 @@ scratch and wall-clock limits can interrupt the search. Ordinary
 branch and bound retains any verified progress. These operations
 run inside the root and do not add LP nodes or simplex iterations.
 See the [MIPLIB comparison](../benchmarks/partition.md).
+
+### Larger partitions
+
+When a partition has more than 128 rows, more columns than rows,
+nonnegative minimization costs, zero lower bounds and no empty columns,
+the solver can omit upper bounds on unfixed variables in simplex.
+Nonnegativity and any incident unit equality imply $x_j \leq 1$.
+The integer tree retains the finite bounds for splitting and checking
+the dual bound. Fixed columns keep their bounds in both models.
+
+The [row reduction](../src/pdlp/milp/partition/reduce.rs) compares
+unit equalities by the columns still allowed to be one. If one set
+contains another, subtracting the two equations forces all extra
+variables to zero. The solver drops the larger equality and repeats
+for up to eight passes, with a limit on incidence comparisons.
+It preserves column indices and expands the reduced row prices with
+zeros before pricing on the original model.
+
+With a feasible incumbent and a fractional root, the solver tries
+[large neighborhood search](../src/pdlp/milp/partition/exchange.rs).
+It retains subsets of the incumbent, favoring columns with high LP
+values. With $m$ retained rows, a pool combines the incumbent choices
+with the first $3m$ to $6m$ columns ordered by LP value and reduced
+cost. Columns that conflict with fixed choices are removed. A search
+branches on the uncovered row with fewest choices. Selecting a column removes every
+conflicting choice once. A stack restores the live counts on return.
+Two deterministic starts allow 256 and 512 neighborhoods with at most
+400 visits per neighborhood and depth at most 128. These attempts
+can improve the incumbent. They cannot remove branches or prove a bound.
+
+Once an incumbent exists, the [node queue](../src/pdlp/milp/partition/queue.rs)
+selects the smallest inherited lower bound in minimization form.
+It stores at most 64 pending nodes with at most 32 binary fixings per
+node. At either limit the solver uses depth-first search for that
+subtree before resuming the queue. Every pending bound contributes
+to the global bound, including when a limit interrupts a relaxation.
+See the [airline comparison](../benchmarks/airline.md).
 
 ### Roster lower bound
 
@@ -840,8 +885,9 @@ The solver keeps one revised simplex basis. At each fractional solution
 it tries rounding the discrete coordinates, checks row activities and
 variable bounds in original units and recomputes the objective with
 compensated products and sums. After exhausting the domain gaps, the
-solver branches on the most fractional coordinate, visiting the nearer
-half first. Each stack frame stores
+solver branches on the most fractional coordinate. A depth-first search
+visits the nearer half first. The [partition queue](#larger-partitions)
+can change this order. Each stack frame stores
 the previous interval, the pending sibling and its inherited bound.
 A verified infeasibility certificate closes a node. An unbounded LP
 relaxation stops the search with `UnboundedRelaxation`.

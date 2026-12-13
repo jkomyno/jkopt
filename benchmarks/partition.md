@@ -6,6 +6,9 @@ the root LP's row prices and a packed representation of the rows
 covered by each column. It runs on one CPU thread. No reference costs,
 model names or known solutions enter the search.
 
+The [airline follow-up](airline.md) revisits the two largest models,
+`air04` and `air05`, with row reductions and neighborhood search.
+
 ## First evaluation
 
 Commit `0b65d5b` reserved `air04`, `air05` and `irp` until the first
