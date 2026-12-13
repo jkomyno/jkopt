@@ -1,5 +1,6 @@
 //! Root pricing and exact cover for binary unit equalities.
 
+use super::super::simplex::Simplex;
 use super::{Incumbent, Problem, candidate};
 
 // Keep costs exact, including fractional binary64 objectives. At most 1024
@@ -173,6 +174,65 @@ impl<const N: usize> Search<N> {
     }
 }
 
+pub(super) fn recognize(p: &Problem, integers: &[usize]) -> bool {
+    let m = p.num_rows();
+    let n = p.num_vars();
+    let rows = p.row_bounds();
+    let vars = p.var_bounds();
+
+    if !(1..=1024).contains(&m)
+        || !(1..=131072).contains(&n)
+        || integers.len() != n
+        || rows.lower().iter().chain(rows.upper()).any(|&x| x != 1.)
+        || vars.lower().iter().any(|&x| x != 0.)
+        || vars.upper().iter().any(|&x| x != 1.)
+        || p.constraints().values().iter().any(|&x| x != 1.)
+    {
+        return false;
+    }
+
+    let mut seen = vec![false; n];
+    integers
+        .iter()
+        .all(|&j| !std::mem::replace(&mut seen[j], true))
+}
+
+// Columns spanning consecutive rows are arcs between row boundaries.
+// A shortest path tiles the rows. Other columns can improve on this
+// restricted cover, so its cost can only supply a primal incumbent.
+pub(super) fn intervals(p: &Problem, simplex: &Simplex) -> Option<Vec<f64>> {
+    let m = p.num_rows();
+    let mut cost = vec![f64::INFINITY; m + 1];
+    let mut pred = vec![None; m + 1];
+    cost[0] = 0.;
+    for i in 0..m {
+        if !cost[i].is_finite() {
+            continue;
+        }
+        for &j in p.constraints().row(i).0 {
+            let j = j as usize;
+            let rows = simplex.column_rows(j);
+            let end = i + rows.len();
+            if rows[0] as usize != i || *rows.last()? as usize + 1 != end {
+                continue;
+            }
+            let next = cost[i] + p.sense().sign() * p.objective()[j];
+            if next < cost[end] {
+                cost[end] = next;
+                pred[end] = Some((i, j));
+            }
+        }
+    }
+    let mut end = m;
+    let mut x = vec![0.; p.num_vars()];
+    while end > 0 {
+        let (i, j) = pred[end]?;
+        x[j] = 1.;
+        end = i;
+    }
+    Some(x)
+}
+
 pub(super) struct Trial {
     pub bound: f64,
     pub point: Option<Incumbent>,
@@ -185,20 +245,7 @@ pub(super) fn solve(
     stop: impl Fn() -> bool,
 ) -> Option<Trial> {
     let m = p.num_rows();
-    let n = p.num_vars();
-    let rows = p.row_bounds();
-    let vars = p.var_bounds();
-
-    if !(1..=1024).contains(&m)
-        || !(1..=131072).contains(&n)
-        || dual.len() != m
-        || integers.len() != n
-        || rows.lower().iter().chain(rows.upper()).any(|&x| x != 1.)
-        || vars.lower().iter().any(|&x| x != 0.)
-        || vars.upper().iter().any(|&x| x != 1.)
-        || p.constraints().values().iter().any(|&x| x != 1.)
-        || stop()
-    {
+    if dual.len() != m || !recognize(p, integers) || stop() {
         return None;
     }
 
@@ -224,22 +271,14 @@ fn price<const N: usize>(
         Column {
             mask: [0; N],
             price: 0,
-            index: u32::MAX
+            index: 0
         };
         n
     ];
 
-    for &j in integers {
-        columns[j].index = j as u32;
-    }
-
     let mut magnitude = 0;
-
     for (j, col) in columns.iter_mut().enumerate() {
-        if col.index == u32::MAX {
-            return None;
-        }
-
+        col.index = j as u32;
         col.price = fixed(sign * p.objective()[j])?;
         magnitude = magnitude.max(col.price.abs());
     }

@@ -451,9 +451,15 @@ pub fn solve_milp(
             .is_some_and(|t| start.elapsed() >= dive_start + t.saturating_sub(dive_start) / 10)
     };
 
+    let partition = partition::recognize(original, integer_columns);
+
     if !dive_stop()
         && let super::Backend::Simplex(simplex) = &solver.backend
-        && let Some(x) = dive::trial(original, simplex, integer_columns, &[], dive_stop)
+        && let Some(x) = (if partition {
+            partition::intervals(original, simplex)
+        } else {
+            dive::trial(original, simplex, integer_columns, &[], dive_stop)
+        })
         && !dive_stop()
         && let Some(point) = candidate(original, x, integer_columns, settings.tolerance.min(1e-8))
     {
@@ -487,7 +493,8 @@ pub fn solve_milp(
                     .is_some_and(|t| start.elapsed() >= t - t / 3)
             };
 
-            if bound < sign * point.objective
+            if !partition
+                && bound < sign * point.objective
                 && let Some(trial) =
                     roster::improve(original, simplex, &point, pricing_stop, exchange_stop)
             {

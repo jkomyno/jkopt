@@ -950,7 +950,7 @@ fn partition_pricing_closes_a_fractional_triangle_at_the_root() {
     // Three free pairs admit the fractional half solution. A partition
     // must pay for at least one singleton.
     let p = Problem::minimize(
-        vec![0., 0., 0., 2., 3., 1.],
+        vec![0., 0., 0., 2., 1., 3.],
         Csr::from_triplets(
             3,
             6,
@@ -976,4 +976,52 @@ fn partition_pricing_closes_a_fractional_triangle_at_the_root() {
     assert_eq!(result.nodes, 1);
     assert_eq!(result.best_bound, Some(1.));
     assert_eq!(result.incumbent.unwrap().objective, 1.);
+}
+
+#[test]
+fn interval_partition_is_an_incumbent_even_when_the_lp_stops_early() {
+    // Two adjacent pairs cost 7. Interleaved pairs cost 2 and are
+    // invisible to a shortest path over row boundaries.
+    let p = Problem::minimize(
+        vec![4., 3., 1., 1., 12.],
+        Csr::from_triplets(
+            4,
+            5,
+            [
+                (0, 0, 1.),
+                (1, 0, 1.),
+                (2, 1, 1.),
+                (3, 1, 1.),
+                (0, 2, 1.),
+                (2, 2, 1.),
+                (1, 3, 1.),
+                (3, 3, 1.),
+                (0, 4, 1.),
+                (1, 4, 1.),
+                (2, 4, 1.),
+                (3, 4, 1.),
+            ],
+        )
+        .unwrap(),
+        Bounds::equal_to(vec![1.; 4]).unwrap(),
+        Bounds::new(vec![0.; 5], vec![1.; 5]).unwrap(),
+    )
+    .unwrap();
+    let cols = [0, 1, 2, 3, 4];
+    let limited = solve_milp(
+        &p,
+        &cols,
+        Settings {
+            iteration_limit: 1,
+            ..Default::default()
+        },
+        10,
+    )
+    .unwrap();
+    assert_eq!(limited.status, MilpStatus::IterationLimit);
+    assert_eq!(limited.incumbent.unwrap().objective, 7.);
+    assert!(limited.best_bound.unwrap() <= 2.);
+    let result = solve_milp(&p, &cols, Settings::default(), 10).unwrap();
+    assert_eq!(result.status, MilpStatus::Optimal);
+    assert_eq!(result.incumbent.unwrap().objective, 2.);
 }
