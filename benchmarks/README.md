@@ -5,7 +5,7 @@ live in the untracked `.cache/` directory.
 
 ## Progressive stress suite
 
-Start with [the results and commands](stress.md). The [public LP and MILP
+Start with [the MILP comparison](milp.md) or the [original stress sweep](stress.md). The [public LP and MILP
 manifest](stress-sources.md) keeps integer reference objectives separate
 from continuous relaxations. [Production planning](lots.md) supplies a
 deterministic integer oracle. The [convex suite](convex.md) includes

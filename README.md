@@ -123,12 +123,26 @@ search can return an incumbent without proving optimality.
 
 In Rust, pass `&model.problem` and `&model.integer_columns` from
 `parse_mps` to `solve_milp`, followed by `Settings` and a node limit.
-`Solver` consumes the continuous problem alone. The integer search uses
-one f64 CPU thread and requires finite integer bounds within ±2⁵³ after
-propagation. The CLI defaults to 10,000 nodes. `--tolerance` controls
-the relative gap. Time and pivot budgets span the whole search.
-See [search details](docs/architecture.md#mixed-integer-search) and
-[measured limits](benchmarks/stress.md).
+`Solver` consumes the continuous problem alone. `MilpSolution.method`
+identifies the algorithm. General search uses one f64 CPU thread and
+requires finite integer bounds within ±2⁵³ after propagation. The CLI
+defaults to 10,000 LP nodes. `--tolerance` controls the relative gap.
+Time and pivot budgets span the search.
+
+jkopt also recognizes [fixed-charge production paths](benchmarks/lots.md)
+and small binary packing problems with a weighted unused-capacity
+objective. These can finish with zero LP nodes. The path solver also
+runs on native GPUs. Use the default f64 settings for host checks.
+The kernel uses exact 32-bit integer costs.
+
+```sh
+python3 scripts/generate_lots.py
+mise exec -- cargo run --locked --release --features wgpu -- solve \
+  .cache/benchmarks/lots/lots-128.mps --method milp --device wgpu
+```
+
+See [algorithm details](docs/architecture.md#mixed-integer-search) and
+[CPU, GPU and stability measurements](benchmarks/milp.md).
 
 ## Differentiable quadratic layers
 

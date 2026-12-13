@@ -1,5 +1,8 @@
 # Stress results on Apple M1 Pro
 
+For current integer results see [the new MILP comparison](milp.md).
+This page records the initial baseline at `1c0579e`.
+
 The [124 native runs](results/stress-m1-pro.tsv) cover a sample of six
 [Mittelmann LPs and ten MIPLIB models](stress-sources.md),
 [22 continuous QPs](convex.md), [six production planning MILPs](lots.md)

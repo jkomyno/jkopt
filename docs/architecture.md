@@ -489,34 +489,69 @@ when the feasible set contains a line and has no vertex.
 ## Mixed-integer search
 
 [`solve_milp`](../src/pdlp/milp.rs) keeps the original linear problem
-and a set of integral column indices. At the root it uses row propagation
+and a set of integral column indices. `MilpSolution.method` records which
+algorithm ran. Two exact special cases can finish without simplex.
+
+- [Fixed-charge flow](../src/pdlp/milp/flow.rs) recognizes disjoint
+  paths by constraint incidence, independent of column names and row
+  order. Fixing the production switches leaves an integral network
+  flow. The minimum over integer inventory levels therefore attains
+  the continuous flow optimum for each switch schedule. The CPU
+  updates contiguous ranges of ending stocks with a common marginal
+  cost. The [CubeCL kernel](../src/pdlp/gpu/flow.rs) assigns one group
+  per independent path and one lane per inventory level. The recurrence
+  uses a shared vector and two barriers per period. One readback returns
+  the cost tables for reconstruction and feasibility checking.
+- [Binary packing](../src/pdlp/milp/packing.rs) accepts up to eight
+  equalities and 32 binary items. Each row has one private, nonnegative
+  continuous slack with coefficient one and enough room for the entire
+  capacity. Only the slacks have costs. Coefficients, capacities and
+  prices are nonnegative integers that fit in u16. The solver enumerates
+  feasible subsets of each half and sorts the right half by weighted
+  resource use. A pair cannot use more than the total weighted capacity.
+  For each left subset, binary search skips right subsets above this
+  bound. The first compatible partner maximizes the saving. After four
+  million pair checks the solver falls back to general search.
+
+Other CPU models use branch and bound. The solver rescales extreme
+rows by powers of two only when the coefficients and endpoints round-trip
+exactly. It checks incumbents in original units. At the root it uses row propagation
 to recover missing finite bounds where possible, then rounds integer
 endpoints inward. An empty discrete interval proves infeasibility.
 Unresolved infinite integer bounds and integer endpoints beyond ±2⁵³
 are rejected. Continuous variables can remain unbounded.
 
+[Root cuts](../src/pdlp/milp/integral.rs) round each pure integer
+row inward to multiples of its coefficient GCD. On systems of at most
+512 variables, packed XOR elimination on up to 512 equalities detects
+inconsistent parities and tightens single-variable bounds. If an integral
+equality has one fractional coefficient, its product with the corresponding
+variable must be integral. For short domains the solver retains the
+possible values and branches across gaps first.
+
 The solver keeps one revised simplex basis. At each fractional solution
 it tries rounding the discrete coordinates, checks row activities and
 variable bounds in original units and recomputes the objective with
-compensated products and sums. It branches on the most fractional
-coordinate, visiting the nearer half first. Each stack frame stores
+compensated products and sums. After exhausting the domain gaps, the
+solver branches on the most fractional coordinate, visiting the nearer
+half first. Each stack frame stores
 the previous interval, the pending sibling and its inherited bound.
 A verified infeasibility certificate closes a node. An unbounded LP
 relaxation stops the search with `UnboundedRelaxation`.
 
 In minimization form the lower bound for row prices `y` is
 `offset + min_z yᵀz + min_x (c − Aᵀy)ᵀx`, where `z` and `x` range
-over the row and variable boxes. A nonzero price pointing at an
-infinite endpoint requires an implied bound or the search keeps its
-inherited lower bound. The global bound accounts for open siblings
+over the row and variable boxes. Row prices are projected onto
+admissible signs before recomputing reduced costs. A nonzero reduced
+cost pointing at an infinite variable endpoint requires an implied
+bound or the search keeps its inherited lower bound. The global bound accounts for open siblings
 and nodes pruned within the gap tolerance. Maximization reverses the
 sign on output. The reported gap divides the absolute difference by
 `max(1, |incumbent|)`. These checks use floating-point arithmetic.
 
-The first implementation has no cuts, parallel tree search or
-integer-specific presolver beyond domain rounding. See the
-[enumeration tests](../tests/milp.rs) and
-[public stress measurements](../benchmarks/stress.md).
+The tree search remains single-threaded. See the
+[enumeration tests](../tests/milp.rs), [flow checks](../tests/flow.rs)
+and [MILP measurements](../benchmarks/milp.md).
 
 ## How a PDHG solve flows
 

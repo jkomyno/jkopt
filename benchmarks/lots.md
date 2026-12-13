@@ -1,7 +1,8 @@
 # Production lot sizing
 
-Use these six MILPs to measure how much a node budget buys as the
-planning horizon doubles from 4 to 128 periods. Each instance extends the
+These six MILPs measure the cost of doubling the planning horizon from
+4 to 128 periods. The [path solver](milp.md) closes all six without LP
+nodes. Each instance extends the
 same demand and cost sequence. The generator needs only Python 3.11+.
 
 ```sh
@@ -41,3 +42,19 @@ though the MPS allows fractional production and stock.
 
 HiGHS 1.16.1 read all six MPS files and matched every reference cost with
 one thread and a zero relative MIP gap.
+
+## Path solver limits
+
+For minimization, the solver recognizes up to 4,096 periods in total
+across independent paths. Each period has one binary setup variable, one
+production variable and, except at the end, one inventory carry. The only
+rows are balance and a production upper bound controlled by setup.
+All variables start at zero lower bounds. Demands, capacities, costs and
+finite upper bounds must be nonnegative integers at most 65,535.
+Inventory capacity is at most 127. A conservative sum of maximum costs,
+excluding the constant objective offset, must be below one billion.
+
+The CPU falls back to branch and bound for unsupported structures.
+Explicit GPU requests on unsupported structures return an error. A path
+launch runs as one dispatch and cannot be interrupted mid-kernel. Elapsed
+time includes the host readback and construction of the feasible point.

@@ -1,0 +1,11 @@
+build	power	models	wrong	unresolved
+before	-60	10000	0	70
+before	-30	10000	0	11
+before	0	10000	0	14
+before	30	10000	0	14
+before	60	10000	0	1017
+after	-60	10000	0	0
+after	-30	10000	0	0
+after	0	10000	0	0
+after	30	10000	0	0
+after	60	10000	0	0
