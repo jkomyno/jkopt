@@ -8,6 +8,7 @@ mod compile;
 
 const WIDTH: usize = 32;
 const EPOCHS: usize = 1500;
+const BATCH_LIMIT: usize = 2048;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Score {
@@ -53,6 +54,10 @@ impl Prices {
             score += self.run(blocks, rest, start, end);
             start = end;
             edges &= edges - 1;
+        }
+
+        if self.groups == [0; 8] {
+            return score;
         }
 
         let mut groups = self
@@ -177,15 +182,50 @@ impl Roster {
         fixed_days: bool,
         stop: &impl Fn() -> bool,
     ) -> Option<Vec<Plan>> {
+        let (best, saved) = if fixed_days {
+            self.cool(target, true, 10, 1, stop)
+        } else {
+            let initial: i32 = (0..self.plans.len()).map(|w| self.score(w).total).sum();
+
+            if initial as f64 != expected || initial <= target {
+                return None;
+            }
+            if target > 0 && self.columns.len() <= BATCH_LIMIT {
+                // Two independent cooling schedules from the same seed.
+                // Together they use 2 * 500 + 375 of the 1,500 batches.
+                let seed = self.plans.clone();
+                let first = self.cool(target, false, 3, 2, stop);
+
+                if first.0 <= target || stop() {
+                    first
+                } else {
+                    self.plans = seed;
+                    let second = self.cool(target, false, 4, 1, stop);
+
+                    if second.0 < first.0 { second } else { first }
+                }
+            } else {
+                // A capped batch samples fewer moves than shift columns.
+                // Use the whole budget for a single slow cooling cycle.
+                self.cool(target, false, 1, 1, stop)
+            }
+        };
+        ((best as f64) < expected).then_some(saved)
+    }
+
+    fn cool(
+        &mut self,
+        target: i32,
+        fixed_days: bool,
+        stride: usize,
+        cycles: usize,
+        stop: &impl Fn() -> bool,
+    ) -> (i32, Vec<Plan>) {
         let n = self.plans.len();
         let mut scores: Vec<_> = (0..n).map(|k| self.score(k)).collect();
         // At most 128 workers, each with <= 31 daily runs, 8 group
         // runs, 29 local windows and a count term, all priced in u16.
         let mut total: i32 = scores.iter().map(|s| s.total).sum();
-
-        if !fixed_days && (total as f64 != expected || total == 0) {
-            return None;
-        }
         let mut best = total;
         let mut saved = self.plans.clone();
         let mut seed = 123456789u32;
@@ -198,18 +238,8 @@ impl Roster {
 
         // Scale work down for small rosters. A proposal only touches two
         // workers and their cached totals. Keep the best across uphill moves.
-        let batch = self.columns.len().min(2048);
-
-        // With a priced target but no cover, try four cooling cycles
-        // within the original proposal budget. Restart from the best
-        // schedule while continuing the same deterministic random stream.
-        let (stride, batches) = if fixed_days {
-            (10, EPOCHS / 10)
-        } else if target > 0 {
-            (4, EPOCHS)
-        } else {
-            (1, EPOCHS)
-        };
+        let batch = self.columns.len().min(BATCH_LIMIT);
+        let batches = EPOCHS / stride * cycles;
         let challengers = if fixed_days { 0 } else { 3 };
 
         for step in 0..batches {
@@ -296,7 +326,7 @@ impl Roster {
             }
         }
 
-        ((best as f64) < expected).then_some(saved)
+        (best, saved)
     }
 }
 
