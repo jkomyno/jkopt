@@ -137,3 +137,50 @@ fn seeded_binary_models_match_exhaustive_enumeration() {
         assert!(r.gap.unwrap() < 1e-9);
     }
 }
+
+#[test]
+fn propagation_distinguishes_timeout_from_conflict() {
+    let mut p = one(-1.);
+    p.set_var_bounds(Bounds::nonnegative(1)).unwrap();
+    let settings = Settings {
+        time_limit: Some(Duration::ZERO),
+        ..Settings::default()
+    };
+    assert_eq!(
+        solve_milp(&p, &[0], settings, 1).unwrap().status,
+        MilpStatus::TimeLimit
+    );
+    assert_eq!(
+        solve_milp(&p, &[0], Settings::default(), 1).unwrap().status,
+        MilpStatus::Infeasible
+    );
+}
+
+#[test]
+fn tiny_rows_cannot_authorize_infeasible_rounding() {
+    let p = Problem::maximize(
+        vec![1.],
+        Csr::from_triplets(1, 1, [(0, 0, 1e-7)]).unwrap(),
+        Bounds::at_most(vec![9.5e-8]).unwrap(),
+        Bounds::new(vec![0.], vec![1.]).unwrap(),
+    )
+    .unwrap();
+    let result = solve_milp(&p, &[0], Settings::default(), 10).unwrap();
+    assert_eq!(result.status, MilpStatus::Optimal);
+    assert_eq!(result.incumbent.unwrap().x, [0.]);
+}
+
+#[test]
+fn objective_survives_cancellation() {
+    let p = Problem::minimize(
+        vec![1e16, 1., -1e16],
+        Csr::from_triplets(0, 3, []).unwrap(),
+        Bounds::free(0),
+        Bounds::equal_to(vec![1.; 3]).unwrap(),
+    )
+    .unwrap();
+    let r = solve_milp(&p, &[0], Settings::default(), 5).unwrap();
+    assert_eq!(r.status, MilpStatus::Optimal);
+    assert_eq!(r.incumbent.unwrap().objective, 1.);
+    assert_eq!(r.best_bound, Some(1.));
+}

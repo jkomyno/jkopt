@@ -93,6 +93,15 @@ impl Dot {
     }
 }
 
+pub(super) fn linear_objective(problem: &Problem, x: &[f64]) -> f64 {
+    let mut dot = Dot::default();
+    dot.add(1., problem.offset());
+    for (&c, &v) in problem.objective().iter().zip(x) {
+        dot.add(c, v);
+    }
+    dot.value()
+}
+
 pub(super) fn activity(problem: &Problem, row: usize, x: &[f64]) -> f64 {
     let (indices, values) = problem.constraints().row(row);
     let mut dot = Dot::default();
@@ -156,8 +165,8 @@ fn box_minimum(problem: &Problem, vars: &Bounds, y: &[f64], cost: Option<f64>) -
     (gap.value(), magnitude)
 }
 
-pub(super) fn lower_bound(problem: &Problem, y: &[f64]) -> Option<f64> {
-    let (bound, _) = box_minimum(problem, problem.var_bounds(), y, Some(problem.sense().sign()));
+pub(super) fn lower_bound(problem: &Problem, vars: &Bounds, y: &[f64]) -> Option<f64> {
+    let (bound, _) = box_minimum(problem, vars, y, Some(problem.sense().sign()));
     bound.is_finite().then_some(bound)
 }
 

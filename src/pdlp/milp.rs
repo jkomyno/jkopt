@@ -103,27 +103,34 @@ fn candidate(
     }
 
     let mut violation = 0.0_f64;
-    let mut check = |bounds: &Bounds, i: usize, value: f64| {
+    let mut check = |bounds: &Bounds, i: usize, value: f64, scale: f64| {
         let distance = (value - value.clamp(bounds.lower()[i], bounds.upper()[i])).abs();
         violation = violation.max(distance);
-        distance <= tolerance
+        distance <= tolerance * scale
     };
 
     if !x
         .iter()
         .enumerate()
-        .all(|(j, &v)| check(problem.var_bounds(), j, v))
+        .all(|(j, &v)| check(problem.var_bounds(), j, v, 1.0))
         || !(0..problem.num_rows()).all(|i| {
             check(
                 problem.row_bounds(),
                 i,
                 certificate::activity(problem, i, &x),
+                problem
+                    .constraints()
+                    .row(i)
+                    .1
+                    .iter()
+                    .fold(0.0_f64, |m, a| m.max(a.abs()))
+                    .min(1.0),
             )
         })
     {
         return None;
     }
-    let objective = problem.objective_value(&x);
+    let objective = certificate::linear_objective(problem, &x);
     objective.is_finite().then_some(Incumbent {
         x,
         objective,
@@ -177,15 +184,29 @@ pub fn solve_milp(
         iterations: 0,
         solve_time: Duration::ZERO,
     };
+    if let Some(&j) = integer_columns.iter().find(|&&j| j >= problem.num_vars()) {
+        return Err(MilpError::InvalidColumn(j));
+    }
+    let expired = || settings.time_limit.is_some_and(|t| start.elapsed() >= t);
     let mut vars = problem.var_bounds();
     let tightened;
     if integer_columns
         .iter()
-        .any(|&j| j < vars.len() && (!vars.lower()[j].is_finite() || !vars.upper()[j].is_finite()))
+        .any(|&j| !vars.lower()[j].is_finite() || !vars.upper()[j].is_finite())
     {
-        tightened = presolve::propagate(problem, None, || {
-            settings.time_limit.is_some_and(|t| start.elapsed() >= t)
-        });
+        tightened = presolve::propagate(problem, None, expired);
+        if expired() {
+            result.status = TimeLimit;
+            result.solve_time = start.elapsed();
+            return Ok(result);
+        }
+        if let presolve::Reduction::Conflict(y) = tightened {
+            if !(super::Certificate::Infeasible { y }).verify(problem) {
+                result.status = NumericalError;
+            }
+            result.solve_time = start.elapsed();
+            return Ok(result);
+        }
         if let presolve::Reduction::Tightened(ref bounds) = tightened {
             vars = bounds;
         }
@@ -194,9 +215,6 @@ pub fn solve_milp(
     let mut hi = vars.upper().to_vec();
 
     for &j in integer_columns {
-        if j >= lo.len() {
-            return Err(MilpError::InvalidColumn(j));
-        }
         if lo[j].abs().max(hi[j].abs()) > (1_u64 << 53) as f64 {
             return Err(MilpError::InvalidDomain(j));
         }
@@ -254,7 +272,19 @@ pub fn solve_milp(
                     for y in &mut lp.y {
                         *y *= sign;
                     }
-                    if let Some(b) = certificate::lower_bound(node, &lp.y) {
+                    if let Some(b) = certificate::lower_bound(node, node.var_bounds(), &lp.y)
+                        .or_else(|| {
+                            // A tiny reduced cost can price an infinite endpoint.
+                            // Retry only with bounds implied by the node's rows.
+                            if let presolve::Reduction::Tightened(vars) =
+                                presolve::propagate(node, None, expired)
+                            {
+                                certificate::lower_bound(node, &vars, &lp.y)
+                            } else {
+                                None
+                            }
+                        })
+                    {
                         bound = bound.max(b);
                     }
                     let split = integer_columns
@@ -269,6 +299,8 @@ pub fn solve_milp(
                     if let Some(point) =
                         candidate(node, lp.x, integer_columns, solver.settings.tolerance)
                         && sign * point.objective < best
+                        && bound - sign * point.objective
+                            <= solver.settings.tolerance * point.objective.abs().max(1.0)
                     {
                         best = sign * point.objective;
                         result.incumbent = Some(point);
