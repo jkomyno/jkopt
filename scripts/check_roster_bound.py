@@ -4,6 +4,7 @@
 # ///
 """Cross-check a saved roster price vector using independent HiGHS MILPs."""
 
+import argparse
 import math
 import re
 
@@ -13,36 +14,76 @@ from run_stress import cases
 
 # Numerators of day prices from the CPU benchmark. They need not be optimal.
 SCALE = 1024
-PRICES = [
-    8191,
-    -1802,
-    -1802,
-    1279,
-    668,
-    1278,
-    668,
-    -1,
-    972,
-    972,
-    987,
-    1162,
-    495,
-    651,
-    -974,
-    676,
-    676,
-    676,
-    1567,
-    1353,
-    530,
-    682,
-    2287,
-    2287,
-    693,
-    458,
-    272,
-    272,
-]
+CERTIFICATES = {
+    "nursesched-medium-hint03": (
+        115941,
+        114,
+        [
+            8191,
+            -1802,
+            -1802,
+            1279,
+            668,
+            1278,
+            668,
+            -1,
+            972,
+            972,
+            987,
+            1162,
+            495,
+            651,
+            -974,
+            676,
+            676,
+            676,
+            1567,
+            1353,
+            530,
+            682,
+            2287,
+            2287,
+            693,
+            458,
+            272,
+            272,
+        ],
+    ),
+    "nursesched-sprint02": (
+        59108,
+        58,
+        [
+            1968,
+            1063,
+            1063,
+            2048,
+            1026,
+            1025,
+            2048,
+            1025,
+            1536,
+            1536,
+            1025,
+            1025,
+            1026,
+            1387,
+            1686,
+            1717,
+            1717,
+            2049,
+            1774,
+            2048,
+            1775,
+            1299,
+            1417,
+            1417,
+            1895,
+            1059,
+            1143,
+            1776,
+        ],
+    ),
+}
 
 
 def check(status):
@@ -51,7 +92,13 @@ def check(status):
 
 
 def main():
-    _, path = next(cases("stress", 3, ["nursesched-medium-hint03"], "milp"))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--name", choices=CERTIFICATES, default="nursesched-medium-hint03"
+    )
+    name = parser.parse_args().name
+    expected, rounded, prices = CERTIFICATES[name]
+    _, path = next(cases("stress", 3, [name], "milp"))
     reader = hp.Highs()
     reader.silent()
     check(reader.readModel(str(path)))
@@ -77,7 +124,7 @@ def main():
         if match := re.fullmatch(r"shiftCover\((\d+),.\)", name):
             if rlo[i] != rhi[i]:
                 raise ValueError(name)
-            price = PRICES[int(match[1]) - 1]
+            price = prices[int(match[1]) - 1]
             costs[js] -= price * data[sl]
             constant += price * rlo[i]
         else:
@@ -131,7 +178,7 @@ def main():
         print(f"{worker}\t{round(bound)}", flush=True)
     print(f"cover\t{constant:.0f}")
     print(f"total\t{lower:.0f}")
-    if lower != 115941 or math.ceil(lower / SCALE) != 114:
+    if lower != expected or math.ceil(lower / SCALE) != rounded:
         raise ValueError(f"unexpected dual value {lower / SCALE}")
 
 
