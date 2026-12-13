@@ -132,6 +132,17 @@ pub(crate) trait Engine {
         iterations: u32,
     ) -> Pending<'_, Result<Movement, DeviceFailure>>;
 
+    /// Optionally combine the initial movement measurement with the first
+    /// checked batch. The host never inspects the initial candidate in this
+    /// case. Engines that gain nothing from batching return `None`.
+    fn advance_epoch(
+        &mut self,
+        _steps: Steps,
+        _following: u32,
+    ) -> Option<Pending<'_, Result<[Movement; 2], DeviceFailure>>> {
+        None
+    }
+
     /// Copies the candidate correction out, in scaled coordinates.
     fn read_candidate(&self, x: &mut [f64], y: &mut [f64]);
 }

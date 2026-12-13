@@ -387,6 +387,7 @@ impl<E: CubeElement + Default> Buffer<E> {
 }
 
 /// Reads buffers back in one synchronization, as `f64`.
+#[cfg(any(not(target_family = "wasm"), feature = "cuda"))]
 async fn read<T: GpuReal, const N: usize>(
     client: &Client,
     buffers: [&Buffer<T>; N],
@@ -623,6 +624,9 @@ pub(crate) struct GpuEngine<T> {
     row_movement: Buffer<T>,
     primal_sum: SumTree<T>,
     dual_sums: SumTree<T>,
+    // Only the roots need separate storage across the two reductions.
+    initial_primal: Buffer<T>,
+    initial_dual: Buffer<T>,
     /// The candidate as last read back. Every recorded step reads it with
     /// its sums, since one read costs the same synchronization as two.
     host_candidate: (Vec<f64>, Vec<f64>),
@@ -650,6 +654,8 @@ impl<T: GpuReal> GpuEngine<T> {
             row_movement: Buffer::reserve(&client, 2 * rows),
             primal_sum: SumTree::new(&client, cols, 1),
             dual_sums: SumTree::new(&client, rows, 2),
+            initial_primal: Buffer::reserve(&client, 1),
+            initial_dual: Buffer::reserve(&client, 2),
             host_candidate: (vec![0.0; cols], vec![0.0; rows]),
             rows,
             cols,
@@ -781,27 +787,71 @@ impl<T: GpuReal> GpuEngine<T> {
         }
     }
 
-    async fn read_movement(&mut self) -> Result<Movement, DeviceFailure> {
-        let client = &self.client;
-        self.primal_sum.launch(client, &self.delta_x, true);
-        self.dual_sums.launch(client, &self.row_movement, false);
-        let [primal, dual, x, y] = read(
-            client,
-            [
-                self.primal_sum.sums(),
-                self.dual_sums.sums(),
-                &self.candidate_x,
-                &self.candidate_y,
-            ],
-        )
-        .await?;
-        self.host_candidate.0.copy_from_slice(&x[..self.cols]);
-        self.host_candidate.1.copy_from_slice(&y[..self.rows]);
-        Ok(Movement {
-            primal_sq: self.primal_sum.sum(&primal, 0),
-            dual_sq: self.dual_sums.sum(&dual, 0),
-            cross: self.dual_sums.sum(&dual, 1),
-        })
+    fn reduce_movement(&self) {
+        self.primal_sum.launch(&self.client, &self.delta_x, true);
+        self.dual_sums
+            .launch(&self.client, &self.row_movement, false);
+    }
+
+    fn movement(&self, primal: &[f64], dual: &[f64]) -> Movement {
+        Movement {
+            primal_sq: self.primal_sum.sum(primal, 0),
+            dual_sq: self.dual_sums.sum(dual, 0),
+            cross: self.dual_sums.sum(dual, 1),
+        }
+    }
+
+    async fn read_movement(&mut self, paired: bool) -> Result<[Movement; 2], DeviceFailure> {
+        self.reduce_movement();
+        let mut buffers = vec![
+            self.primal_sum.sums(),
+            self.dual_sums.sums(),
+            &self.candidate_x,
+            &self.candidate_y,
+        ];
+
+        if paired {
+            buffers.extend([&self.initial_primal, &self.initial_dual]);
+        }
+
+        // Decode directly into the session's candidate storage. In
+        // particular, avoid allocating a second pair of large host vectors.
+        let handles = buffers
+            .into_iter()
+            .map(|buffer| buffer.handle.clone())
+            .collect();
+        let bytes = self
+            .client
+            .read_async(handles)
+            .await
+            .map_err(|_| DeviceFailure)?;
+        let mut iter = bytes.iter();
+        let mut copy = |dest: &mut [f64]| -> Result<(), DeviceFailure> {
+            let values = T::from_bytes(iter.next().ok_or(DeviceFailure)?)
+                .get(..dest.len())
+                .ok_or(DeviceFailure)?;
+
+            for (out, &value) in dest.iter_mut().zip(values) {
+                *out = Real::to_f64(value);
+            }
+            Ok(())
+        };
+        let mut primal = [0.0];
+        let mut dual = [0.0; 2];
+        // Empty matrices have a one-element placeholder for each empty buffer.
+        let dual_len = if self.rows == 0 { 0 } else { 2 };
+        copy(&mut primal)?;
+        copy(&mut dual[..dual_len])?;
+        copy(&mut self.host_candidate.0)?;
+        copy(&mut self.host_candidate.1)?;
+        let last = self.movement(&primal, &dual);
+
+        if paired {
+            copy(&mut primal)?;
+            copy(&mut dual[..dual_len])?;
+        }
+
+        Ok([self.movement(&primal, &dual), last])
     }
 }
 
@@ -839,7 +889,32 @@ impl<T: GpuReal> Engine for GpuEngine<T> {
         for k in 1..=iterations {
             self.step(steps, k == iterations);
         }
-        Box::pin(self.read_movement())
+        Box::pin(async move { Ok(self.read_movement(false).await?[1]) })
+    }
+
+    fn advance_epoch(
+        &mut self,
+        steps: Steps,
+        following: u32,
+    ) -> Option<Pending<'_, Result<[Movement; 2], DeviceFailure>>> {
+        self.step(steps, true);
+        self.reduce_movement();
+
+        // Preserve just three scalars. All intermediate levels can be
+        // overwritten as soon as the first reduction has been queued.
+        core::mem::swap(
+            self.primal_sum.levels.last_mut().expect("root"),
+            &mut self.initial_primal,
+        );
+        core::mem::swap(
+            self.dual_sums.levels.last_mut().expect("root"),
+            &mut self.initial_dual,
+        );
+
+        for k in 1..=following {
+            self.step(steps, k == following);
+        }
+        Some(Box::pin(self.read_movement(true)))
     }
 
     fn read_candidate(&self, x: &mut [f64], y: &mut [f64]) {
@@ -995,6 +1070,31 @@ mod tests {
 
             for _ in 0..2 {
                 let vectors = Vectors::random(&mut random, rows, cols);
+                gpu.recenter(&vectors.centered());
+                cpu.recenter(&vectors.centered());
+
+                let steps = Steps {
+                    primal: 0.11,
+                    dual: 0.07,
+                };
+                let pair = block_on(gpu.advance_epoch(steps, 8).expect("combined check"))
+                    .expect("the device answers");
+
+                for (actual, count) in pair.into_iter().zip([1, 8]) {
+                    let expected = block_on(cpu.advance(steps, count)).expect("CPU");
+                    close(actual.primal_sq, expected.primal_sq, 1e-4, "paired primal");
+                    close(actual.dual_sq, expected.dual_sq, 1e-4, "paired dual");
+                    close(actual.cross, expected.cross, 1e-4, "paired cross");
+                }
+
+                // Compare against the original sequence on the same GPU.
+                // Long split rows can amplify CPU/GPU rounding over many steps.
+                let paired = gpu.host_candidate.clone();
+                gpu.recenter(&vectors.centered());
+                let _ = block_on(gpu.advance(steps, 1)).expect("first");
+                let _ = block_on(gpu.advance(steps, 8)).expect("following");
+                assert_eq!(paired, gpu.host_candidate);
+
                 gpu.recenter(&vectors.centered());
                 cpu.recenter(&vectors.centered());
 

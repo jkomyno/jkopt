@@ -986,9 +986,40 @@ impl Pdhg {
             .min(stop - iterations);
 
             let steps = self.steps();
-            #[allow(clippy::cast_possible_truncation)]
-            let Ok(movement) = self.engine.advance(steps, batch as u32).await else {
-                break Status::DeviceError;
+            // Only the movement from step one drives the first restart.
+            // Submit it with the following batch when the device can keep
+            // both reductions resident. Respect the last single-step limit.
+            let remaining = stop - iterations;
+            let paired = if epoch_error.is_none() && remaining > 1 {
+                let following = FIRST_CHECK
+                    .min(u64::from(settings.check_every))
+                    .min(remaining - 1);
+                #[allow(clippy::cast_possible_truncation)]
+                match self.engine.advance_epoch(steps, following as u32) {
+                    Some(pending) => Some((following + 1, pending.await)),
+                    None => None,
+                }
+            } else {
+                None
+            };
+
+            let (batch, movement) = if let Some((count, result)) = paired {
+                let Ok([initial, last]) = result else {
+                    break Status::DeviceError;
+                };
+                let error = self.fixed_point_error(steps, initial);
+
+                if !error.is_finite() {
+                    break Status::NumericalError;
+                }
+                epoch_error = Some((error, error));
+                (count, last)
+            } else {
+                #[allow(clippy::cast_possible_truncation)]
+                let Ok(last) = self.engine.advance(steps, batch as u32).await else {
+                    break Status::DeviceError;
+                };
+                (batch, last)
             };
 
             iterations += batch;

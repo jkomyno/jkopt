@@ -219,7 +219,7 @@ impl<T: GpuReal> Engine for CudaGrid<T> {
             };
 
             for tile in &mut self.tiles {
-                let part = tile.local.read_movement().await?;
+                let part = tile.local.read_movement(false).await?[1];
 
                 // Norms count each replica once. Every tile contributes its
                 // own Δyᵢᵀ Aᵢⱼ Δxⱼ to the cross term.
