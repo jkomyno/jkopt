@@ -111,7 +111,7 @@ pub enum MilpError {
     UnsupportedDeviceModel,
     /// A zero-based integer column is missing.
     InvalidColumn(usize),
-    /// Integer bounds must be finite and within ±2⁵³.
+    /// Search requires finite integer domains within ±2⁵³ after reductions.
     InvalidDomain(usize),
     /// The relative gap tolerance must be finite and strictly between zero and one.
     InvalidTolerance,
@@ -331,7 +331,9 @@ fn feasible_node(
 /// # Errors
 ///
 /// Requires f64 settings, tolerance in (0, 1), and finite
-/// integer domains within ±2⁵³ after bound propagation. Continuous
+/// integer domains within ±2⁵³ after propagation and finite-domain
+/// reductions. One-sided domains can be restricted if every solution
+/// has a representative at least as good in the finite box. Continuous
 /// variables can have infinite bounds. Unsupported GPU models return
 /// [`MilpError::UnsupportedDeviceModel`].
 ///
@@ -469,14 +471,17 @@ pub fn solve_milp(
     }
     let sign = problem.sense().sign();
     let mut bound = f64::NEG_INFINITY;
+
     if !expired()
         && let Some((point, lower)) = activation::trial(problem, integer_columns, expired)
     {
         bound = lower.unwrap_or(f64::NEG_INFINITY);
+
         if bound <= sign * point.objective {
             result.first_incumbent_time = Some(start.elapsed());
             let optimal = sign * point.objective == bound;
             result.incumbent = Some(point);
+
             if optimal {
                 result.best_bound = Some(sign * bound);
                 result.gap = Some(0.);
@@ -526,12 +531,14 @@ pub fn solve_milp(
     {
         domains::cap(problem, integer_columns, &mut lo, &mut hi, expired);
         domains::aggregate(problem, integer_columns, &lo, &mut hi, expired);
+
         if expired() {
             result.status = TimeLimit;
             result.solve_time = start.elapsed();
             return Ok(result);
         }
     }
+
     if result.incumbent.is_none()
         && integer_columns.iter().any(|&j| !hi[j].is_finite())
         && !expired()

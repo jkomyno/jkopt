@@ -17,6 +17,7 @@ impl<'a> Packing<'a> {
         let b = p.var_bounds();
         let a = p.constraints();
         let rows = p.row_bounds();
+
         if ids.is_empty()
             || ids.len().checked_mul(2)? != n
             || n > 131072
@@ -28,21 +29,26 @@ impl<'a> Packing<'a> {
             return None;
         }
         let mut binary = vec![false; n];
+
         for &j in ids {
             if binary[j] || b.upper()[j] != 1. {
                 return None;
             }
             binary[j] = true;
         }
+
         let mut switch = vec![usize::MAX; n];
         let mut units = vec![];
+
         for (i, &rhs) in rows.upper().iter().enumerate() {
             let (js, vs) = a.row(i);
+
             if let Some(k) = vs.iter().position(|&v| v < 0.) {
                 if js.len() != 2 || rhs != 0. || vs[1 - k] <= 0. {
                     return None;
                 }
                 let (x, z) = (js[1 - k] as usize, js[k] as usize);
+
                 if binary[x] || !binary[z] || switch[x] != usize::MAX || switch[z] != usize::MAX {
                     return None;
                 }
@@ -56,9 +62,11 @@ impl<'a> Packing<'a> {
                 units.push(i);
             }
         }
+
         if switch.contains(&usize::MAX) {
             return None;
         }
+
         Some(Self {
             p,
             columns: a.transpose(),
@@ -76,8 +84,10 @@ impl<'a> Packing<'a> {
             .iter()
             .map(|v| -p.sense().sign() * v)
             .collect();
+
         let mut order = self.units.clone();
         let ratio = |i: usize| p.row_bounds().upper()[i] / p.constraints().row(i).0.len() as f64;
+
         // Break ties consistently across copies of the same resource.
         // Otherwise different blocks can leave different fractions of a
         // budget uncovered, preventing a complete dual cover.
@@ -88,14 +98,17 @@ impl<'a> Packing<'a> {
             .map(|&i| p.constraints().row(i).0.len())
             .max()
             .unwrap_or_default();
+
         for &i in &self.units {
             let cols = p.constraints().row(i).0;
+
             if cols.len() == widest {
                 for &j in cols {
                     group[j as usize] = i as u64 + 1;
                 }
             }
         }
+
         let key = |i| {
             p.constraints()
                 .row(i)
@@ -105,16 +118,20 @@ impl<'a> Packing<'a> {
                 .sum::<u64>()
         };
         order.sort_by_cached_key(|&i| (ratio(i).to_bits(), key(i)));
+
         for i in order {
             let cols = p.constraints().row(i).0;
+
             if cols.iter().all(|&j| need[j as usize] > 0.) {
                 let cost = cols.iter().map(|&j| need[j as usize]).fold(0., f64::max);
                 prices[i] = -cost;
+
                 for &j in cols {
                     need[j as usize] = 0.;
                 }
             }
         }
+
         certificate::lower_bound(p, p.var_bounds(), &prices)
     }
 
@@ -122,14 +139,17 @@ impl<'a> Packing<'a> {
     // Some rows use the switch and the associated quantity together.
     fn adjust(&self, j: usize, value: f64, slack: &mut [f64], sign: f64) -> bool {
         let mut ok = value <= self.p.var_bounds().upper()[j];
+
         for (col, v) in [(self.switch[j], 1.), (j, value)] {
             let (is, a) = self.columns.row(col);
+
             for (&i, &w) in is.iter().zip(a) {
                 let r = &mut slack[i as usize];
                 *r -= sign * w * v;
                 ok &= *r >= 0.;
             }
         }
+
         ok
     }
 
@@ -141,26 +161,33 @@ impl<'a> Packing<'a> {
         let a = p.constraints();
         let rhs = p.row_bounds().upper();
         let width = self.units.iter().map(|&i| a.row(i).0.len()).max()?;
+
         let mut budget = vec![false; p.num_rows()];
+
         let mut owner = vec![usize::MAX; p.num_vars()];
         let mut count = 0;
         let mut total = 0.;
         let mut cap = f64::INFINITY;
+
         for &i in &self.units {
             let js = a.row(i).0;
+
             if js.len() == width {
                 if count > 0 && rhs[i] != total {
                     return None;
                 }
                 total = rhs[i];
                 budget[i] = true;
+
                 for &j in js {
                     let j = j as usize;
+
                     if owner[j] != usize::MAX {
                         return None;
                     }
                     owner[j] = count;
                 }
+
                 count += 1;
             } else {
                 cap = cap.min(rhs[i]);
@@ -174,19 +201,25 @@ impl<'a> Packing<'a> {
         }
         let mut seen = vec![false; p.num_vars()];
         let mut lanes = vec![];
+
         for j in 0..p.num_vars() {
             if seen[j] {
                 continue;
             }
+
             let mut lane = vec![usize::MAX; count];
+
             let mut stack = vec![j];
             seen[j] = true;
+
             while let Some(col) = stack.pop() {
                 if owner[col] != usize::MAX {
                     let slot = &mut lane[owner[col]];
+
                     if *slot != usize::MAX {
                         return None;
                     }
+
                     *slot = col;
                 }
                 for &i in self.columns.row(col).0 {
@@ -199,11 +232,13 @@ impl<'a> Packing<'a> {
                     }
                 }
             }
+
             if lane.contains(&usize::MAX) {
                 return None;
             }
             lanes.push(lane);
         }
+
         Some((lanes, total, cap))
     }
 
@@ -215,22 +250,28 @@ impl<'a> Packing<'a> {
         let profit = |j: usize| -self.p.sense().sign() * self.p.objective()[j];
         let mut order = ids.to_vec();
         order.sort_by(|&i, &j| profit(self.switch[j]).total_cmp(&profit(self.switch[i])));
+
         for z in order {
             if stop() {
                 break;
             }
+
             let j = self.switch[z];
             let (rows, weights) = self.columns.row(z);
+
             for (&i, &w) in rows.iter().zip(weights) {
                 slack[i as usize] -= w;
             }
+
             let (is, a) = self.columns.row(j);
             let mut v = self.p.var_bounds().upper()[j];
+
             for (&i, &w) in is.iter().zip(a) {
                 if w > 0. {
                     v = v.min(slack[i as usize] / w);
                 }
             }
+
             for (&i, &w) in rows.iter().zip(weights) {
                 slack[i as usize] += w;
             }
@@ -250,17 +291,22 @@ impl<'a> Packing<'a> {
         let (lanes, total, cap) = self.groups()?;
         let first = lanes.first()?;
         let mut graph = vec![0u128; first.len()];
+
         let mut x = vec![0.; self.p.num_vars()];
         let mut slack = self.p.row_bounds().upper().to_vec();
+
         for (g, &j) in first.iter().enumerate() {
             if stop() {
                 return None;
             }
+
             slack.copy_from_slice(self.p.row_bounds().upper());
             self.adjust(j, cap, &mut slack, 1.);
+
             for (h, &k) in first[..g].iter().enumerate() {
                 let ok = self.adjust(k, cap, &mut slack, 1.);
                 self.adjust(k, cap, &mut slack, -1.);
+
                 if !ok {
                     graph[g] |= 1 << h;
                     graph[h] |= 1 << g;
@@ -272,15 +318,20 @@ impl<'a> Packing<'a> {
 
         slack.copy_from_slice(self.p.row_bounds().upper());
         let mut remaining = vec![total; colors.len()];
+
         for lane in lanes {
             if stop() {
                 return None;
             }
+
             let mut room = cap;
+
             for (&mask, left) in colors.iter().zip(&mut remaining) {
                 let v = room.min(*left);
+
                 if v > 0. {
                     let mut ok = true;
+
                     for i in bits(mask) {
                         ok &= self.adjust(lane[i], v, &mut slack, 1.);
                     }
@@ -288,21 +339,26 @@ impl<'a> Packing<'a> {
                         for i in bits(mask) {
                             self.adjust(lane[i], v, &mut slack, -1.);
                         }
+
                         continue;
                     }
+
                     for i in bits(mask) {
                         let j = lane[i];
                         x[j] = v;
                         x[self.switch[j]] = 1.;
                     }
+
                     *left -= v;
                     room -= v;
+
                     if room == 0. {
                         break;
                     }
                 }
             }
         }
+
         Some(x)
     }
 }
@@ -323,17 +379,20 @@ fn bits(mut mask: u128) -> impl Iterator<Item = usize> {
 fn color(graph: &[u128]) -> Vec<u128> {
     let mut groups = Vec::new();
     let mut left = u128::MAX >> (128 - graph.len());
+
     while let Some(i) = bits(left).max_by_key(|&i| {
         let hit = groups.iter().filter(|&&g| graph[i] & g != 0).count();
         (hit, graph[i].count_ones(), std::cmp::Reverse(i))
     }) {
         left ^= 1 << i;
+
         if let Some(group) = groups.iter_mut().find(|g| **g & graph[i] == 0) {
             *group |= 1 << i;
         } else {
             groups.push(1 << i);
         }
     }
+
     groups
 }
 
@@ -348,6 +407,7 @@ pub(super) fn trial(
     let mut best = packing
         .schedule(&stop)
         .and_then(|x| super::candidate(p, x, ids, 0.));
+
     if best
         .as_ref()
         .is_none_or(|point| Some(sign * point.objective) != bound)
@@ -358,6 +418,7 @@ pub(super) fn trial(
     {
         best = Some(point);
     }
+
     Some((best?, bound))
 }
 
@@ -372,6 +433,7 @@ mod tests {
         // middle quantity competes separately with both of its neighbors.
         let mut entries = Vec::new();
         let mut rhs = vec![3.; 3];
+
         for k in 0..5 {
             for g in 0..3 {
                 let j = 5 * g + k;
@@ -384,6 +446,7 @@ mod tests {
                 rhs.push(1.);
             }
         }
+
         let p = Problem::maximize(
             [vec![1.; 15], vec![0.; 15]].concat(),
             Csr::from_triplets(rhs.len(), 30, entries).unwrap(),

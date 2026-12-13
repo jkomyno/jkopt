@@ -25,7 +25,8 @@ pub(super) fn cap(
 ) -> Option<()> {
     let mut direction = vec![0.; lo.len()];
     let mut base = f64::NEG_INFINITY;
-    let mut count = 0;
+    let mut count = 0usize;
+
     for &j in ids {
         let cost = p.sense().sign() * p.objective()[j];
         let (d, l) = if lo[j].is_finite() && hi[j].is_infinite() && cost >= 0. {
@@ -35,6 +36,7 @@ pub(super) fn cap(
         } else {
             continue;
         };
+
         if direction[j] == 0. {
             count += 1;
         }
@@ -44,43 +46,55 @@ pub(super) fn cap(
     if count == 0 {
         return None;
     }
+
     let sums = totals(p, &direction, lo)?;
+
     let mut derived = vec![false; lo.len()];
+
     let mut defining = vec![false; p.num_rows()];
+
     for &(i, j) in &sums {
         derived[j] = true;
         defining[i] = true;
     }
+
     let mut step = 0f64;
     let b = p.row_bounds();
+
     for (i, &skip) in defining.iter().enumerate() {
         if skip {
             continue;
         }
+
         if i % 256 == 0 && stop() {
             return None;
         }
         let (cols, vs) = p.constraints().row(i);
+
         for (s, mut demand) in [(1., b.lower()[i]), (-1., -b.upper()[i])] {
             if !demand.is_finite() {
                 continue;
             }
+
             let mut positive = 0;
             let mut negative = 0;
             let mut gain = 0.;
             let mut loss = 0.;
             let mut minimum = 0.;
+
             for (&j, &a) in cols.iter().zip(vs) {
                 let j = j as usize;
                 let v = a * s;
                 let w = v * direction[j];
                 let endpoint = if v > 0. { lo[j] } else { hi[j] };
+
                 if w > 0. {
                     // The reduction of a derived total can be larger
                     // than a unit step. Only allow uses that benefit.
                     if derived[j] {
                         return None;
                     }
+
                     positive += 1;
                     gain = w;
                     minimum = (minimum + (v * endpoint).next_down()).next_down();
@@ -94,6 +108,7 @@ pub(super) fn cap(
             if positive == 0 {
                 continue;
             }
+
             // A total may stay large even when each input is small.
             // Never use its change to justify lowering another variable.
             if cols.iter().any(|&j| derived[j as usize]) || !demand.is_finite() {
@@ -106,13 +121,16 @@ pub(super) fn cap(
                 step = step.max((demand / gain).next_up().ceil());
                 continue;
             }
+
             for (&j, &a) in cols.iter().zip(vs) {
                 let j = j as usize;
                 let w = s * a * direction[j];
+
                 if w > 0. {
                     let l = if direction[j] > 0. { lo[j] } else { -hi[j] };
                     let other = (minimum - (w * l).next_up()).next_down();
                     let cap = ((demand - other).next_up() / w).next_up().ceil();
+
                     if !cap.is_finite() {
                         return None;
                     }
@@ -121,14 +139,18 @@ pub(super) fn cap(
             }
         }
     }
+
     if base.abs() > EXACT || step > EXACT {
         return None;
     }
     let max = base as i128 + (count as i128 - 1) * step as i128;
+
     if max > EXACT as i128 {
         return None;
     }
+
     let mut limits = hi.to_vec();
+
     for &j in ids {
         if direction[j] > 0. && !derived[j] {
             limits[j] = max as f64;
@@ -138,12 +160,15 @@ pub(super) fn cap(
     // right endpoint. Publish no partial caps in that case.
     for _ in 0..16 {
         let mut changed = false;
+
         for &(i, j) in &sums {
             if limits[j].is_finite() {
                 continue;
             }
+
             let (cols, vs) = p.constraints().row(i);
             let mut limit = 0.;
+
             for (&k, &a) in cols.iter().zip(vs) {
                 if k as usize != j {
                     limit = (limit + (a * limits[k as usize]).next_up()).next_up();
@@ -158,9 +183,11 @@ pub(super) fn cap(
             break;
         }
     }
+
     if sums.iter().any(|&(_, j)| !limits[j].is_finite()) {
         return None;
     }
+
     for &j in ids {
         if direction[j] > 0. {
             hi[j] = limits[j];
@@ -177,7 +204,9 @@ pub(super) fn cap(
 // even with fixed continuous contributors. Never move an input up.
 fn totals(p: &Problem, direction: &[f64], lo: &[f64]) -> Option<Vec<(usize, usize)>> {
     let mut sums = Vec::new();
+
     let mut defined = vec![false; lo.len()];
+
     for i in 0..p.num_rows() {
         if p.row_bounds().lower()[i] != 0. || p.row_bounds().upper()[i] != 0. {
             continue;
@@ -187,9 +216,11 @@ fn totals(p: &Problem, direction: &[f64], lo: &[f64]) -> Option<Vec<(usize, usiz
             continue;
         };
         let j = cols[k] as usize;
+
         if vs[k] != -1. || direction[j] != 1. || p.var_bounds().lower()[j] != 0. || cols.len() < 3 {
             continue;
         }
+
         if cols.iter().zip(vs).all(|(&c, &a)| {
             let k = c as usize;
             j == k || (a > 0. && a.fract() == 0. && lo[k] >= 0. && direction[k] >= 0.)
@@ -200,6 +231,7 @@ fn totals(p: &Problem, direction: &[f64], lo: &[f64]) -> Option<Vec<(usize, usiz
             sums.push((i, j));
         }
     }
+
     Some(sums)
 }
 
@@ -224,14 +256,17 @@ pub(super) fn aggregate(
     let cols = p.constraints().transpose();
     let b = p.row_bounds().upper();
     let mut y = vec![0.; b.len()];
+
     for _ in 0..64 {
         if stop() {
             return None;
         }
+
         for j in 0..lo.len() {
             let (rows, vs) = cols.row(j);
             let mut dot = 0.;
             let mut norm = 0.;
+
             for (&i, &a) in rows.iter().zip(vs) {
                 if b[i as usize].is_finite() {
                     dot += a * y[i as usize];
@@ -240,15 +275,19 @@ pub(super) fn aggregate(
             }
             if dot < 1. && norm > 0. {
                 let t = (1. - dot) / norm;
+
                 for (&i, &a) in rows.iter().zip(vs) {
                     let i = i as usize;
+
                     if b[i].is_finite() {
                         y[i] = (y[i] + t * a).max(0.);
                     }
                 }
             }
         }
+
         let mut rhs = 0.;
+
         for (&v, &r) in y.iter().zip(b) {
             if v > 0. {
                 rhs = (rhs + (v * r).next_up()).next_up();
@@ -257,10 +296,13 @@ pub(super) fn aggregate(
         if !rhs.is_finite() || rhs < 0. {
             continue;
         }
+
         let mut limits = Vec::new();
+
         for (j, &lower) in lo.iter().enumerate() {
             let (rows, vs) = cols.row(j);
             let mut q = 0.;
+
             for (&i, &v) in rows.iter().zip(vs) {
                 q = (q + (v * y[i as usize]).next_down()).next_down();
             }
@@ -268,6 +310,7 @@ pub(super) fn aggregate(
                 break;
             }
             let limit = (rhs / q).next_up();
+
             if !limit.is_finite() || limit < lower || limit > EXACT {
                 break;
             }
@@ -293,15 +336,19 @@ pub(super) fn cutoff(
     x: &[f64],
 ) -> Option<()> {
     let sign = p.sense().sign();
+
     if lo.iter().any(|&l| l < 0.) || p.objective().iter().any(|&c| sign * c < 0.) {
         return None;
     }
     let rows = p.row_bounds();
+
     for i in 0..p.num_rows() {
         let (cols, vs) = p.constraints().row(i);
         let (mut l, mut h) = (0., 0.);
+
         for (&j, &v) in cols.iter().zip(vs) {
             let t = v * x[j as usize];
+
             if !t.is_finite() {
                 return None;
             }
@@ -312,12 +359,15 @@ pub(super) fn cutoff(
             return None;
         }
     }
+
     let mut cost = 0.;
+
     for (&c, &v) in p.objective().iter().zip(x) {
         cost = (cost + (sign * c * v).next_up()).next_up();
     }
     for &j in ids {
         let price = sign * p.objective()[j];
+
         if price > 0. {
             hi[j] = hi[j].min((cost / price).next_up());
         }
@@ -336,10 +386,12 @@ mod tests {
         // would incorrectly exclude the optimum z = 8.
         for dependent in [false, true] {
             let mut rows = vec![(0, 0, 2.), (0, 1, 1.), (0, 2, -1.), (1, 0, 1.)];
+
             if dependent {
                 rows.push((2, 0, 1.));
                 rows.push((2, 2, -1.));
             }
+
             let p = Problem::minimize(
                 vec![0., 0., 1.],
                 Csr::from_triplets(3, 3, rows).unwrap(),
@@ -347,8 +399,10 @@ mod tests {
                 Bounds::nonnegative(3),
             )
             .unwrap();
+
             let mut hi = vec![f64::INFINITY; 3];
             let result = cap(&p, &[0, 1, 2], &mut [0.; 3], &mut hi, || false);
+
             if dependent {
                 assert!(result.is_none());
                 assert_eq!(hi, [f64::INFINITY; 3]);
@@ -395,5 +449,79 @@ mod tests {
         let r = solve_milp(&p, &[0, 1], Settings::default(), 100).unwrap();
         assert_eq!(r.status, MilpStatus::Optimal);
         assert_eq!(r.incumbent.unwrap().objective, -4.);
+    }
+
+    #[test]
+    fn finite_representatives_preserve_enumerated_optima() {
+        // Permute signs and prices, including cost-free directions.
+        // Check every point in a larger box against the best point
+        // in the representative box. All arithmetic here is integral.
+        let mut seed = 915_u32;
+        let mut draw = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 16) % 4
+        };
+
+        for _ in 0..128 {
+            let sign = if draw() % 2 == 0 { 1. } else { -1. };
+            let costs = [draw(), draw(), draw()].map(f64::from);
+            let (d, e, f) = (
+                f64::from(draw()) - 1.,
+                f64::from(draw()) - 1.,
+                f64::from(draw()) + 1.,
+            );
+            let p = Problem::minimize(
+                vec![costs[0], sign * costs[1], costs[2]],
+                Csr::from_triplets(
+                    3,
+                    3,
+                    [
+                        (0, 0, 1.),
+                        (0, 1, -sign),
+                        (1, 1, sign),
+                        (1, 2, -1.),
+                        (2, 0, 2.),
+                        (2, 2, 3.),
+                    ],
+                )
+                .unwrap(),
+                Bounds::at_least(vec![d, e, f]).unwrap(),
+                Bounds::new(
+                    vec![0., if sign < 0. { f64::NEG_INFINITY } else { 0. }, 0.],
+                    vec![
+                        f64::INFINITY,
+                        if sign < 0. { 0. } else { f64::INFINITY },
+                        f64::INFINITY,
+                    ],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let mut lo = p.var_bounds().lower().to_vec();
+            let mut hi = p.var_bounds().upper().to_vec();
+            cap(&p, &[0, 1, 2], &mut lo, &mut hi, || false).unwrap();
+            let mut full = f64::INFINITY;
+            let mut restricted = f64::INFINITY;
+
+            for i in 0..=16 {
+                for j in 0..=16 {
+                    for k in 0..=16 {
+                        let (x, y, z) = (i as f64, j as f64, k as f64);
+
+                        if x - y < d || y - z < e || 2. * x + 3. * z < f {
+                            continue;
+                        }
+                        let value = x * costs[0] + y * costs[1] + z * costs[2];
+                        full = full.min(value);
+
+                        if x <= hi[0] && sign * y >= lo[1] && sign * y <= hi[1] && z <= hi[2] {
+                            restricted = restricted.min(value);
+                        }
+                    }
+                }
+            }
+            assert!(full.is_finite());
+            assert_eq!(full, restricted);
+        }
     }
 }
