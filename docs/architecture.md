@@ -609,7 +609,7 @@ Before the root, the [integer dive](../src/pdlp/milp/dive.rs) can try a
 primal point on models with a nonconstant objective, signed unit entries
 and an equality demanding more than one unit. Every column must be
 integer with a zero lower bound and an integral upper bound at most
-2²⁰. These restrictions apply only to the heuristic.
+2²⁰. These restrictions apply to the dive and its roster extensions.
 
 The dive keeps local bounds. It propagates each row's attainable range
 and revisits rows incident to changed columns using the simplex matrix
@@ -634,9 +634,53 @@ guide the search. The solver stops proposing swaps halfway through the
 wall-clock budget or after a fixed number of batches. A second dive
 uses the proposed assignments to reconstruct auxiliary variables under
 the original deadline. Only a strictly cheaper point that passes the
-original checks can replace the incumbent. Neither the first incumbent
-timestamp nor the lower bound changes. See [quality and cost of roster
-exchanges](../benchmarks/roster.md).
+original checks can replace the incumbent. The first incumbent timestamp
+is unchanged. See [quality and cost of roster exchanges](../benchmarks/roster.md).
+
+### Roster lower bound
+
+[Calendar pricing](../src/pdlp/milp/roster/compile/bound.rs) requires
+a zero objective offset and nonnegative integral costs. It uses the
+integer dive's domain and signed-unit checks. Before pricing, the solver
+reconstructs interval coverage equations for every day and matches their
+columns, signs and bounds against the input. It also requires inequalities
+that prevent adjacent intervals of the same type. These equations imply
+that a worker's binary work mask uniquely determines the maximal work
+and rest runs. Group indicators need both directions of the logical OR
+over their days, plus the same interval checks for active groups. If a
+required row is missing, the exchange search can still propose a point.
+
+Let $m_w$ be worker $w$'s work mask and $d$ the daily demand vector
+summed across shift types. Every feasible assignment satisfies
+$\sum_w m_w = d$. Let $C_w(m)$ underestimate the worker's cost.
+For any day prices $y$ the following expression bounds the objective
+from below.
+
+$$
+y^T d + \sum_w \min_m ( C_w(m) - y^T m )
+$$
+
+Substituting the masks of any feasible assignment cancels the price
+terms. Independent minimization can only decrease that value. The
+solver charges a shared slack once at the largest amount its rows
+require. It minimizes each three-day penalty table independently over
+shift choices. Ignoring compatibility between windows is a relaxation.
+
+A backward dynamic program bounds the remaining cost of alternating
+runs, omitting nonnegative group, count and local penalties. A depth-first
+search visits the most promising completions first and adds those
+penalties at complete masks. The first stage groups identical calendars
+and drops nonnegative shift costs. The second stage restores each
+worker's cheapest shift cost per day. Floating-point updates choose
+day prices. Pricing, accumulation and rounding the final lower bound
+up to an integer all use integer arithmetic with a scale of 1,024.
+
+Only complete pricing rounds contribute a bound. The solver stops
+pricing at two thirds of the overall time budget, after six million
+prefix expansions or when both stages finish. See the [independent
+cross-check](../benchmarks/calendar-pricing.md).
+
+### Root crossover and tree search
 
 On models with more rows than columns the solver can try LP crossover
 from a verified unit-box objective-face point before solving the root.

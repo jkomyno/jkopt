@@ -9,7 +9,8 @@ of 237.9, from 3,093 to 13. The reference only enters the comparison.
 This is one model used during development. Both versions reached the
 one-second limit at the root with lower bound zero and a 100% solver
 gap. The reduction measures solution quality. We have no proof of a
-tighter bound.
+tighter bound in this comparison. The [subsequent pricing experiment](calendar-pricing.md)
+raises the lower bound while keeping the same schedule cost.
 
 ## Matched CPU measurements
 
