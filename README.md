@@ -134,6 +134,8 @@ On supported models, [integer calendar cover](benchmarks/calendar-cover.md)
 can prove optimality before the first general LP solve. The
 [five-roster comparison](benchmarks/roster-proofs.md) reports
 solution costs, proof gaps and timings against HiGHS.
+For [binary set partitioning](benchmarks/partition.md), jkopt can use
+root LP prices to search for a minimum-cost exact cover.
 
 In Rust, pass `&model.problem` and `&model.integer_columns` from
 `parse_mps` to `solve_milp`, followed by `Settings` and a node limit.
