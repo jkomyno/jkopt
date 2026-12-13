@@ -208,16 +208,20 @@ const SCALE: i64 = 1024;
 
 type Prices = [i64; WIDTH];
 
+mod cover;
+
 struct Pricing<'a> {
     calendar: &'a Calendar,
     stop: &'a dyn Fn() -> bool,
     prefix: Prices,
     suffix: [Prices; 2],
     best: (i64, u32),
+    // In enumeration mode the cutoff stays fixed to include every tie.
+    pool: Option<Vec<(i64, u32)>>,
     order: [[[u8; WIDTH]; WIDTH]; 2],
 }
 
-impl Pricing<'_> {
+impl<'a> Pricing<'a> {
     fn arc(&self, k: usize, start: usize, end: usize) -> i64 {
         let cost = i64::from(self.calendar.runs[(k * WIDTH + start) * WIDTH + end]) * SCALE;
 
@@ -240,9 +244,17 @@ impl Pricing<'_> {
             return Some(());
         }
         if start == self.calendar.days {
-            self.best = self
-                .best
-                .min((cost + self.calendar.extra(mask) * SCALE, mask));
+            let value = cost + self.calendar.extra(mask) * SCALE;
+            if let Some(items) = &mut self.pool {
+                if value < self.best.0 {
+                    if items.len() == 64 {
+                        return None;
+                    }
+                    items.push((value, mask));
+                }
+            } else {
+                self.best = self.best.min((value, mask));
+            }
             return Some(());
         }
 
@@ -264,18 +276,18 @@ impl Pricing<'_> {
         Some(())
     }
 
-    fn minimum(
-        calendar: &Calendar,
+    fn prepare(
+        calendar: &'a Calendar,
         prices: &Prices,
-        work: &mut usize,
-        stop: &impl Fn() -> bool,
-    ) -> Option<(i64, u32)> {
+        stop: &'a impl Fn() -> bool,
+    ) -> Option<Self> {
         let mut dp = Pricing {
             calendar,
             stop,
             prefix: [0; WIDTH],
             suffix: [[0; WIDTH]; 2],
             best: (i64::MAX, 0),
+            pool: None,
             order: [[[0; WIDTH]; WIDTH]; 2],
         };
 
@@ -303,10 +315,34 @@ impl Pricing<'_> {
             }
         }
 
+        Some(dp)
+    }
+    fn run(&mut self, work: &mut usize) -> Option<()> {
         for k in 0..2 {
-            dp.visit(k, 0, 0, 0, work)?;
+            self.visit(k, 0, 0, 0, work)?;
         }
+        Some(())
+    }
+    fn minimum(
+        calendar: &'a Calendar,
+        prices: &Prices,
+        work: &mut usize,
+        stop: &'a impl Fn() -> bool,
+    ) -> Option<(i64, u32)> {
+        let mut dp = Self::prepare(calendar, prices, stop)?;
+        dp.run(work)?;
         Some(dp.best)
+    }
+    fn collect(mut self, minimum: i64, limit: i64, work: &mut usize) -> Option<Vec<(i64, u32)>> {
+        self.pool = Some(vec![]);
+        self.best.0 = minimum + limit + 1;
+        self.run(work)?;
+        let mut items = self.pool?;
+        for (v, _) in &mut items {
+            *v -= minimum;
+        }
+        items.sort_unstable();
+        (!items.is_empty()).then_some(items)
     }
 }
 
@@ -390,7 +426,7 @@ impl Dual {
     // demand.y + sum_w min_m (cost_w(m) - m.y), because selected
     // worker masks sum to demand. Only completed rounds count. Floating
     // point selects the next prices and never enters this inequality.
-    pub(in super::super) fn lower(&self, stop: impl Fn() -> bool) -> f64 {
+    pub(in super::super) fn lower(&self, stop: impl Fn() -> bool) -> (f64, Option<Vec<u32>>) {
         let demand = self.demand;
         let grouped: Vec<_> = self
             .families
@@ -458,14 +494,91 @@ impl Dual {
             }
         }
 
-        // Original objective coefficients and all variables are integral.
-        ((best + SCALE - 1) / SCALE) as f64
+        let rounded = (best + SCALE - 1) / SCALE;
+        self.combine(best_prices, &stop)
+            .unwrap_or((rounded as f64, None))
+    }
+
+    fn combine(&self, prices: Prices, stop: &impl Fn() -> bool) -> Option<(f64, Option<Vec<u32>>)> {
+        let mut value = prices
+            .iter()
+            .zip(self.demand)
+            .map(|(a, b)| a * b)
+            .sum::<i64>();
+        let mut minima = vec![];
+        let mut work = 2_000_000;
+        for (idx, shift) in &self.workers {
+            if stop() {
+                return None;
+            }
+            let adjusted = std::array::from_fn(|i| prices[i] - shift[i]);
+            let (minimum, _) =
+                Pricing::minimum(&self.families[*idx].0, &adjusted, &mut work, stop)?;
+            value += minimum;
+            minima.push(minimum);
+        }
+        // All original costs are integers. A cover reaching the rounded
+        // bound must fit inside the fractional remainder in scaled units.
+        let mut bound = (value + SCALE - 1) / SCALE;
+        let slack = bound * SCALE - value;
+        // Include all calendars within the proof budget. Expand short
+        // lists up to half a unit for a separate primal attempt. Hitting
+        // any resource limit abandons the proof, even for a tied mask.
+        let mut lists = vec![];
+        for ((idx, shift), minimum) in self.workers.iter().zip(minima) {
+            if stop() {
+                return None;
+            }
+            let adjusted = std::array::from_fn(|i| prices[i] - shift[i]);
+            let dp = Pricing::prepare(&self.families[*idx].0, &adjusted, stop)?;
+            lists.push(dp.collect(minimum, slack.max(SCALE / 2), &mut work)?);
+        }
+        let mut full = lists.clone();
+        for list in &mut full {
+            list.retain(|&(v, _)| v <= slack);
+        }
+        let plan = match cover::solve(&full, &self.demand, slack, stop) {
+            cover::Outcome::Found(plan) => Some(plan),
+            cover::Outcome::Interrupted => None,
+            cover::Outcome::Impossible => {
+                bound += 1;
+                // This smaller search is only a source of candidates.
+                // Its failure can never justify another increase.
+                for list in &mut lists {
+                    list.retain(|&(v, _)| v <= SCALE / 2);
+                }
+                match cover::solve(&lists, &self.demand, slack + SCALE, stop) {
+                    cover::Outcome::Found(plan) => Some(plan),
+                    _ => None,
+                }
+            }
+        };
+        Some((bound as f64, plan))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn complete_ties_or_abandon_the_stronger_bound() {
+        for days in [6, 7] {
+            let calendar = Calendar::project(&Cost::new(days));
+            let prices = [0; WIDTH];
+            let mut work = 0;
+            let dp = Pricing::prepare(&calendar, &prices, &|| false).unwrap();
+            assert!(dp.collect(0, 0, &mut work).is_none());
+            let mut work = 1000;
+            let dp = Pricing::prepare(&calendar, &prices, &|| false).unwrap();
+            let pool = dp.collect(0, 0, &mut work);
+            if days == 6 {
+                assert_eq!(pool.unwrap(), (0..64).map(|m| (0, m)).collect::<Vec<_>>());
+            } else {
+                assert!(pool.is_none());
+            }
+        }
+    }
 
     #[test]
     fn exact_prices_match_exhaustive_masks_and_discard_partial_searches() {

@@ -146,14 +146,40 @@ impl Roster {
         }
     }
 
-    fn search(&mut self, expected: f64, stop: &impl Fn() -> bool) -> Option<Vec<Plan>> {
+    fn assign(&mut self, p: &Problem, masks: &[u32]) {
+        for (plan, &mask) in self.plans.iter_mut().zip(masks) {
+            *plan = Plan {
+                work: mask,
+                ..Plan::default()
+            };
+        }
+        for d in 0..self.days {
+            let mut slots = self
+                .plans
+                .iter_mut()
+                .filter(|plan| plan.work & (1 << d) != 0);
+            for k in 0..self.kinds {
+                let count = p.row_bounds().lower()[d * self.kinds + k] as usize;
+                for plan in slots.by_ref().take(count) {
+                    plan.shifts[d] = (k + 1) as u8;
+                }
+            }
+        }
+    }
+
+    fn search(
+        &mut self,
+        expected: f64,
+        target: Option<i32>,
+        stop: &impl Fn() -> bool,
+    ) -> Option<Vec<Plan>> {
         let n = self.plans.len();
         let mut scores: Vec<_> = (0..n).map(|k| self.score(k)).collect();
         // At most 128 workers, each with <= 31 daily runs, 8 group
         // runs, 29 local windows and a count term, all priced in u16.
         let mut total: i32 = scores.iter().map(|s| s.total).sum();
 
-        if total as f64 != expected || total == 0 {
+        if target.is_none() && (total as f64 != expected || total == 0) {
             return None;
         }
         let mut best = total;
@@ -170,19 +196,22 @@ impl Roster {
         // workers and their cached totals. Keep the best across uphill moves.
         let batch = self.columns.len().min(2048);
 
-        for epoch in 0..EPOCHS {
-            if stop() || best == 0 {
+        // When day totals already match, exchange shift labels only.
+        // A shorter cooling schedule suffices for this smaller search.
+        let stride = if target.is_some() { 10 } else { 1 };
+        let challengers = if target.is_some() { 0 } else { 3 };
+        for epoch in (0..EPOCHS).step_by(stride) {
+            if stop() || best <= target.unwrap_or(0) {
                 break;
             }
 
             let accept = thresholds(epoch);
-
             for _ in 0..batch {
                 // A four-way tournament targets expensive assignments.
                 // The other worker remains uniform, even at zero cost.
                 let mut i = draw(n);
 
-                for _ in 0..3 {
+                for _ in 0..challengers {
                     let k = draw(n);
 
                     if scores[k].total > scores[i].total {
@@ -210,8 +239,11 @@ impl Roster {
                 if a.shifts[start..end] == b.shifts[start..end] {
                     continue;
                 }
-                a.shifts[start..end].swap_with_slice(&mut b.shifts[start..end]);
                 let change = (a.work ^ b.work) & ((1 << end) - (1 << start));
+                if target.is_some() && change != 0 {
+                    continue;
+                }
+                a.shifts[start..end].swap_with_slice(&mut b.shifts[start..end]);
                 a.work ^= change;
                 b.work ^= change;
                 let sa = self.rescore(i, scores[i], &a, start, end);
@@ -255,7 +287,17 @@ pub(super) fn improve(
     let (mut roster, dual) = compile::compile(p, simplex, &point.x, &stop)?;
     // Avoid cancellation when the model has a large objective offset.
     let expected = p.objective().iter().zip(&point.x).map(|(c, x)| c * x).sum();
-    let fixed = roster.search(expected, &stop).map(|plans| {
+    let (lower, masks) = dual.map_or((None, None), |dp| {
+        let (b, m) = dp.lower(&stop);
+        (Some(b), m)
+    });
+    let plans = if let Some(m) = masks {
+        roster.assign(p, &m);
+        roster.search(expected, lower.map(|v| v as i32), &price_stop)
+    } else {
+        roster.search(expected, None, &price_stop)
+    };
+    let fixed = plans.map(|plans| {
         let mut fixed = Vec::with_capacity(roster.columns.len());
 
         for (plan, cols) in plans
@@ -271,8 +313,6 @@ pub(super) fn improve(
         }
         fixed
     });
-
-    let lower = dual.map(|dp| dp.lower(price_stop));
 
     Some(Trial { fixed, lower })
 }
