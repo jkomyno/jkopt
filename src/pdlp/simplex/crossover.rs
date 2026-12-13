@@ -8,6 +8,8 @@ use crate::pdlp::{Point, Problem};
 const MAX_ORDER: usize = 256;
 const MAX_WORK: usize = 16_000_000;
 
+type Pivot = (usize, usize, Vec<f64>);
+
 impl Simplex {
     // Called only on a fresh identity basis. The echelon rows are disposable
     // rank tests. Actual solves use a fresh factorization of the scaled input.
@@ -17,8 +19,41 @@ impl Simplex {
         point: &Point,
         expired: impl Fn() -> bool,
     ) {
+        let mut x = point.x.clone();
+        let mut work = 0;
+        for pass in 0..=8 {
+            let Some((cols, pivots)) = self.independent(p, &x, &point.y, &mut work, &expired)
+            else {
+                return;
+            };
+            if expired() {
+                return;
+            }
+            if pass < 8
+                && pivots.len() < cols.len()
+                && work < MAX_WORK
+                && self.push(p, &mut x, &cols, &pivots, &expired)
+            {
+                continue;
+            }
+            self.warm_start(p, &x);
+            if !pivots.is_empty() {
+                self.install(p, &x, &cols, pivots);
+            }
+            return;
+        }
+    }
+
+    fn independent(
+        &self,
+        p: &Problem,
+        x: &[f64],
+        y: &[f64],
+        work: &mut usize,
+        expired: impl Fn() -> bool,
+    ) -> Option<(Vec<usize>, Vec<Pivot>)> {
         let n = p.num_vars();
-        let x = &point.x;
+
         let mut cols = Vec::new();
         let mut pos = vec![usize::MAX; n];
 
@@ -26,7 +61,7 @@ impl Simplex {
             let margin = 1e-7 * (1. + x[j].abs());
             if x[j] - b.lo > margin && b.hi - x[j] > margin {
                 if cols.len() == MAX_ORDER {
-                    return;
+                    return None;
                 }
                 pos[j] = cols.len();
                 cols.push(j);
@@ -34,18 +69,18 @@ impl Simplex {
         }
         let order = cols.len();
         if expired() {
-            return;
+            return None;
         }
-        self.warm_start(p, x);
+
         if order == 0 {
-            return;
+            return Some((cols, vec![]));
         }
 
         let rows = p.row_bounds();
         let mut active = Vec::new();
         for i in 0..p.num_rows() {
             if i % 512 == 0 && expired() {
-                return;
+                return None;
             }
             if !self
                 .rows
@@ -64,18 +99,13 @@ impl Simplex {
         }
         // Prefer complementary constraints. Multipliers only break ties
         // in which independent rows we keep, never determine prices.
-        active.sort_unstable_by(|&i, &j| {
-            point.y[j]
-                .abs()
-                .total_cmp(&point.y[i].abs())
-                .then(i.cmp(&j))
-        });
+        active.sort_unstable_by(|&i, &j| y[j].abs().total_cmp(&y[i].abs()).then(i.cmp(&j)));
         let mut pivots = Vec::<(usize, usize, Vec<f64>)>::new();
-        let mut work = 0;
+
         let mut row = vec![0.; order];
         'rows: for i in active {
             if expired() {
-                return;
+                return None;
             }
             row.fill(0.);
             let (ids, a) = self.rows.row(i);
@@ -86,16 +116,16 @@ impl Simplex {
                 }
             }
             for (_, k, basis) in &pivots {
-                work += 1;
+                *work += 1;
                 if row[*k] != 0. {
                     let t = row[*k];
                     for (v, &u) in row.iter_mut().zip(basis) {
                         *v -= t * u;
                     }
                     row[*k] = 0.;
-                    work += order;
+                    *work += order;
                 }
-                if work > MAX_WORK {
+                if *work > MAX_WORK {
                     break 'rows;
                 }
             }
@@ -114,9 +144,82 @@ impl Simplex {
                 break;
             }
         }
-        if pivots.is_empty() || expired() {
-            return;
+
+        Some((cols, pivots))
+    }
+
+    // Choose a free coordinate, then back-substitute through the echelon
+    // rows to preserve their activities. The first blocking bound can be
+    // on a variable or on a row that was inactive at the previous point.
+    fn push(
+        &self,
+        p: &Problem,
+        x: &mut [f64],
+        cols: &[usize],
+        pivots: &[Pivot],
+        expired: impl Fn() -> bool,
+    ) -> bool {
+        let mut d = vec![0.; cols.len()];
+        let Some(free) = (0..cols.len()).find(|k| pivots.iter().all(|(_, j, _)| j != k)) else {
+            return false;
+        };
+        d[free] = 1.;
+        for (_, k, row) in pivots.iter().rev() {
+            d[*k] = -row.iter().zip(&d).map(|(a, b)| a * b).sum::<f64>();
         }
+        let mut delta = vec![0.; p.num_vars()];
+        for (&j, &v) in cols.iter().zip(&d) {
+            delta[j] = v * self.scale[j];
+        }
+        let mut forward = f64::INFINITY;
+        let mut back = f64::INFINITY;
+        let mut bound = |value: f64, slope: f64, lo: f64, hi: f64| {
+            if slope > 0. {
+                forward = forward.min((hi - value) / slope);
+                back = back.min((value - lo) / slope);
+            } else if slope < 0. {
+                forward = forward.min((lo - value) / slope);
+                back = back.min((value - hi) / slope);
+            }
+        };
+        let b = p.var_bounds();
+        for &j in cols {
+            bound(x[j], delta[j], b.lower()[j], b.upper()[j]);
+        }
+        let b = p.row_bounds();
+        for i in 0..p.num_rows() {
+            if i % 512 == 0 && expired() {
+                return false;
+            }
+            let slope = p.constraints().row_dot(i, &delta);
+            if slope != 0. {
+                bound(
+                    p.constraints().row_dot(i, x),
+                    slope,
+                    b.lower()[i],
+                    b.upper()[i],
+                );
+            }
+        }
+        let step = if forward.is_finite() && forward > 0. {
+            forward
+        } else if back.is_finite() && back > 0. {
+            -back
+        } else {
+            return false;
+        };
+        if cols.iter().any(|&j| !(x[j] + step * delta[j]).is_finite()) {
+            return false;
+        }
+        for &j in cols {
+            x[j] += step * delta[j];
+        }
+        true
+    }
+
+    fn install(&mut self, p: &Problem, x: &[f64], cols: &[usize], pivots: Vec<Pivot>) {
+        let n = p.num_vars();
+        let rows = p.row_bounds();
         for (i, k, _) in pivots {
             let j = cols[k];
             self.basic[i] = j;

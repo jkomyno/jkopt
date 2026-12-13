@@ -831,3 +831,47 @@ fn pdhg_crossover_recomputes_untrusted_prices_and_repairs_infeasibility() {
         }
     }
 }
+
+#[test]
+fn crossover_push_hits_an_inactive_row_before_the_box() {
+    let p = Problem::minimize(
+        vec![0., 0.],
+        Csr::from_triplets(2, 2, [(0, 0, 1.), (0, 1, 1.), (1, 0, 1.)]).unwrap(),
+        Bounds::new(vec![1., 0.25], vec![1., 0.75]).unwrap(),
+        Bounds::new(vec![0.; 2], vec![1.; 2]).unwrap(),
+    )
+    .unwrap();
+    let mut s = Solver::new(&p, settings()).unwrap();
+    s.warm_start(&[0.5, 0.5], &[0., 0.]).unwrap();
+    s.crossover(settings()).unwrap();
+    assert_eq!(s.basis().unwrap().0, &[BasisStatus::Basic; 2]);
+    let r = s.solve();
+    assert_eq!((r.status, r.iterations), (Status::Optimal, 0));
+    assert_eq!(r.x[0] + r.x[1], 1.);
+    assert!([0.25, 0.75].contains(&r.x[0]));
+    s.set_row_bounds(Bounds::new(vec![1., 0.375], vec![1., 0.625]).unwrap())
+        .unwrap();
+    let r = s.solve();
+    assert_eq!((r.status, r.iterations), (Status::Optimal, 0));
+    assert!([0.375, 0.625].contains(&r.x[0]));
+}
+
+#[test]
+fn large_interior_uses_the_ordinary_basis() {
+    let n = 257;
+    let p = Problem::minimize(
+        vec![1.; n],
+        Csr::from_triplets(1, n, (0..n).map(|j| (0, j, 1.))).unwrap(),
+        Bounds::equal_to(vec![128.5]).unwrap(),
+        Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+    )
+    .unwrap();
+    let mut s = Solver::new(&p, settings()).unwrap();
+    s.warm_start(&vec![0.5; n], &[1.]).unwrap();
+    s.crossover(settings()).unwrap();
+    let mut cold = Solver::new_simplex(&p, settings()).unwrap();
+    assert_eq!(s.basis(), cold.basis());
+    let r = s.solve();
+    assert_eq!(r.status, Status::Optimal);
+    assert_eq!(r.objective, cold.solve().objective);
+}
