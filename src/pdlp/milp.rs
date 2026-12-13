@@ -27,6 +27,7 @@ mod packing;
 mod partition;
 mod repair;
 mod roster;
+mod schedule;
 
 /// Why a mixed-integer solve stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -474,6 +475,7 @@ pub fn solve_milp(
 
     if !expired()
         && let Some((point, lower)) = activation::trial(problem, integer_columns, expired)
+            .or_else(|| schedule::trial(problem, integer_columns))
     {
         bound = lower.unwrap_or(f64::NEG_INFINITY);
 
