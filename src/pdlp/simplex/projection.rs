@@ -28,6 +28,11 @@ pub(in crate::pdlp) fn project_rows(problem: &Problem, trial: &mut [f64], inv: &
         if norm > 0.0 {
             let step = diff / norm;
 
+            // With a subnormal norm, an infinite step would turn even
+            // a fixed coordinate into NaN through multiplication by zero.
+            if !step.is_finite() {
+                continue;
+            }
             for (&j, &a) in indices.iter().zip(values) {
                 let j = j as usize;
                 trial[j] = (trial[j] + step * inv[j] * a).clamp(vars.lower()[j], vars.upper()[j]);
@@ -206,6 +211,20 @@ impl Simplex {
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    #[test]
+    fn an_overflowing_step_preserves_fixed_coordinates() {
+        let p = Problem::minimize(
+            vec![0.; 2],
+            Csr::from_triplets(1, 2, [(0, 0, 1.), (0, 1, 1e-160)]).unwrap(),
+            Bounds::equal_to(vec![2.]).unwrap(),
+            Bounds::new(vec![1., 0.], vec![1., 1.]).unwrap(),
+        )
+        .unwrap();
+        let mut point = [1., 0.5];
+        project_rows(&p, &mut point, &[0., 1.]);
+        assert_eq!(point, [1., 0.5]);
+    }
 
     #[test]
     fn accelerates_nearly_parallel_rows_and_can_replay_plain_sweeps() {

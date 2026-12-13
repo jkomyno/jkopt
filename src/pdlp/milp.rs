@@ -501,6 +501,10 @@ pub fn solve_milp(
                     .time_limit
                     .map(|t| t.saturating_sub(start.elapsed()));
 
+                if solver.settings.time_limit == Some(Duration::ZERO) {
+                    break TimeLimit;
+                }
+
                 solver.settings.iteration_limit = settings.iteration_limit - result.iterations;
                 solver.solve()
             };
