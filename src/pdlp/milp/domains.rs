@@ -44,9 +44,19 @@ pub(super) fn cap(
     if count == 0 {
         return None;
     }
+    let sums = totals(p, &direction, lo)?;
+    let mut derived = vec![false; lo.len()];
+    let mut defining = vec![false; p.num_rows()];
+    for &(i, j) in &sums {
+        derived[j] = true;
+        defining[i] = true;
+    }
     let mut step = 0f64;
     let b = p.row_bounds();
-    for i in 0..p.num_rows() {
+    for (i, &skip) in defining.iter().enumerate() {
+        if skip {
+            continue;
+        }
         if i % 256 == 0 && stop() {
             return None;
         }
@@ -66,6 +76,11 @@ pub(super) fn cap(
                 let w = v * direction[j];
                 let endpoint = if v > 0. { lo[j] } else { hi[j] };
                 if w > 0. {
+                    // The reduction of a derived total can be larger
+                    // than a unit step. Only allow uses that benefit.
+                    if derived[j] {
+                        return None;
+                    }
                     positive += 1;
                     gain = w;
                     minimum = (minimum + (v * endpoint).next_down()).next_down();
@@ -79,7 +94,9 @@ pub(super) fn cap(
             if positive == 0 {
                 continue;
             }
-            if !demand.is_finite() {
+            // A total may stay large even when each input is small.
+            // Never use its change to justify lowering another variable.
+            if cols.iter().any(|&j| derived[j as usize]) || !demand.is_finite() {
                 return None;
             }
             if negative != 0 {
@@ -111,9 +128,42 @@ pub(super) fn cap(
     if max > EXACT as i128 {
         return None;
     }
+    let mut limits = hi.to_vec();
+    for &j in ids {
+        if direction[j] > 0. && !derived[j] {
+            limits[j] = max as f64;
+        }
+    }
+    // Unresolved dependencies (including cycles) leave an infinite
+    // right endpoint. Publish no partial caps in that case.
+    for _ in 0..16 {
+        let mut changed = false;
+        for &(i, j) in &sums {
+            if limits[j].is_finite() {
+                continue;
+            }
+            let (cols, vs) = p.constraints().row(i);
+            let mut limit = 0.;
+            for (&k, &a) in cols.iter().zip(vs) {
+                if k as usize != j {
+                    limit = (limit + (a * limits[k as usize]).next_up()).next_up();
+                }
+            }
+            if limit.is_finite() && limit <= EXACT {
+                limits[j] = limit.ceil();
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    if sums.iter().any(|&(_, j)| !limits[j].is_finite()) {
+        return None;
+    }
     for &j in ids {
         if direction[j] > 0. {
-            hi[j] = max as f64;
+            hi[j] = limits[j];
         }
         if direction[j] < 0. {
             lo[j] = -(max as f64);
@@ -122,10 +172,73 @@ pub(super) fn cap(
     Some(())
 }
 
+// A nonnegative integer total z = sum a_j x_j can be recomputed
+// when a contributor decreases. Integral weights keep z integral
+// even with fixed continuous contributors. Never move an input up.
+fn totals(p: &Problem, direction: &[f64], lo: &[f64]) -> Option<Vec<(usize, usize)>> {
+    let mut sums = Vec::new();
+    let mut defined = vec![false; lo.len()];
+    for i in 0..p.num_rows() {
+        if p.row_bounds().lower()[i] != 0. || p.row_bounds().upper()[i] != 0. {
+            continue;
+        }
+        let (cols, vs) = p.constraints().row(i);
+        let Some(k) = vs.iter().position(|&a| a < 0.) else {
+            continue;
+        };
+        let j = cols[k] as usize;
+        if vs[k] != -1. || direction[j] != 1. || p.var_bounds().lower()[j] != 0. || cols.len() < 3 {
+            continue;
+        }
+        if cols.iter().zip(vs).all(|(&c, &a)| {
+            let k = c as usize;
+            j == k || (a > 0. && a.fract() == 0. && lo[k] >= 0. && direction[k] >= 0.)
+        }) {
+            if std::mem::replace(&mut defined[j], true) {
+                return None;
+            }
+            sums.push((i, j));
+        }
+    }
+    Some(sums)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Bounds, Csr, MilpStatus, Settings, solve_milp};
+
+    #[test]
+    fn totals_follow_reduced_inputs_but_cannot_justify_another_reduction() {
+        // z = 2x+y, x >= 4. Publishing a common cap for x and z
+        // would incorrectly exclude the optimum z = 8.
+        for dependent in [false, true] {
+            let mut rows = vec![(0, 0, 2.), (0, 1, 1.), (0, 2, -1.), (1, 0, 1.)];
+            if dependent {
+                rows.push((2, 0, 1.));
+                rows.push((2, 2, -1.));
+            }
+            let p = Problem::minimize(
+                vec![0., 0., 1.],
+                Csr::from_triplets(3, 3, rows).unwrap(),
+                Bounds::new(vec![0., 4., -6.], vec![0., f64::INFINITY, f64::INFINITY]).unwrap(),
+                Bounds::nonnegative(3),
+            )
+            .unwrap();
+            let mut hi = vec![f64::INFINITY; 3];
+            let result = cap(&p, &[0, 1, 2], &mut [0.; 3], &mut hi, || false);
+            if dependent {
+                assert!(result.is_none());
+                assert_eq!(hi, [f64::INFINITY; 3]);
+            } else {
+                result.unwrap();
+                assert!(hi[2].is_finite() && hi[2] >= 8.);
+                let r = solve_milp(&p, &[0, 1, 2], Settings::default(), 20).unwrap();
+                assert_eq!(r.status, MilpStatus::Optimal);
+                assert_eq!(r.incumbent.unwrap().objective, 8.);
+            }
+        }
+    }
 
     #[test]
     fn shift_an_entire_tight_cycle_and_keep_the_cheapest_point() {
