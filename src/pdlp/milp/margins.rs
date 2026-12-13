@@ -183,7 +183,7 @@ fn table(
             deficit[tag[row[j]]] -= 1;
         }
     }
-    if left.iter().any(|&v| v != 0) {
+    if left.iter().any(|&v| v != 0) || deficit.iter().sum::<i32>() != 0 {
         return None;
     }
 
@@ -205,6 +205,14 @@ fn repair(
     let n = cells.len();
     let mut work = 1024 * n;
     let mut start = 0;
+    let mut poll = work;
+    let mut interrupted = |remaining| {
+        if poll - remaining < 8192 {
+            return false;
+        }
+        poll = remaining;
+        stop()
+    };
     for _ in 0..=n {
         work = work.checked_sub(deficit.len())?;
         if deficit.iter().all(|&d| d == 0) {
@@ -215,7 +223,7 @@ fn repair(
         }
         let mut next = None;
         'scan: for pos in (start..n).chain(0..start) {
-            if pos.is_multiple_of(1024) && stop() {
+            if interrupted(work) {
                 return None;
             }
             work = work.checked_sub(1)?;
@@ -230,6 +238,9 @@ fn repair(
                 let c = cells[offset + l];
                 if x[c] != 0. || deficit[tag[c]] <= 0 {
                     continue;
+                }
+                if interrupted(work) {
+                    return None;
                 }
                 work = work.checked_sub(n / width)?;
                 for row in cells.chunks_exact(width) {
@@ -310,6 +321,31 @@ mod tests {
         p.set_objective(vec![2., 2., -3., -3.]).unwrap();
         p.set_row_bounds(Bounds::new(vec![-1., 1., 4., 2.], vec![-1., 1., 4., 4.]).unwrap())
             .unwrap();
+        assert!(solve(&p, &integers, || false).is_none());
+    }
+
+    #[test]
+    fn binary_table_preserves_all_three_margins() {
+        let entries = (0..9).flat_map(|j| {
+            [
+                (j / 3, j, 1.),
+                (3 + j % 3, j, 1.),
+                (6 + (j / 3 + j % 3) % 3, j, 1.),
+            ]
+        });
+        let mut p = Problem::minimize(
+            vec![-1.; 9],
+            Csr::from_triplets(9, 9, entries).unwrap(),
+            Bounds::equal_to(vec![1.; 9]).unwrap(),
+            Bounds::new(vec![0.; 9], vec![1.; 9]).unwrap(),
+        )
+        .unwrap();
+        let integers: Vec<_> = (0..9).collect();
+        let point = solve(&p, &integers, || false).unwrap();
+        assert_eq!((point.objective, point.violation), (-3., 0.));
+        let mut rhs = vec![1.; 9];
+        rhs[8] = 2.;
+        p.set_row_bounds(Bounds::equal_to(rhs).unwrap()).unwrap();
         assert!(solve(&p, &integers, || false).is_none());
     }
 
