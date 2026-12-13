@@ -3,6 +3,7 @@
 use faer::sparse::{SparseColMat, Triplet};
 
 mod normal;
+mod schur;
 
 use super::Factorization;
 use crate::pdlp::Scaling;
@@ -181,6 +182,7 @@ pub(in crate::pdlp) struct Iterate {
 /// Retain the sparse ordering, symbolic factorization and storage.
 pub(in crate::pdlp) struct NewtonSystem<'a> {
     problem: &'a Inequalities,
+    reduced: Option<schur::Schur>,
     upper: SparseColMat<usize, f64>,
     factor: Factorization,
     normal: Option<Normal>,
@@ -207,6 +209,7 @@ impl<'a> NewtonSystem<'a> {
 
     pub(in crate::pdlp) fn for_trial(problem: &'a Inequalities) -> Option<Self> {
         let limit = 3 * 1024 * 1024;
+
         if problem.hessian.is_some() {
             // A shift on the dual block softens equalities and active
             // bounds. Keep it small for ill-conditioned difference rows
@@ -254,6 +257,7 @@ impl<'a> NewtonSystem<'a> {
                 }
             }
         }
+
         for j in 0..n {
             entries.push(Triplet::new(
                 j,
@@ -272,10 +276,25 @@ impl<'a> NewtonSystem<'a> {
         let upper = SparseColMat::try_new_from_triplets(n + m, n + m, &entries).ok()?;
         let factor = Factorization::analyze(&upper, limit).ok()?;
 
+        // Keep both numeric factors within the trial limit. Only condense
+        // expensive LP trials when the reduced factor saves at least 10%.
+        let fill = factor.values.len();
+        let reduced = if !problem.phase_one
+            && limit > super::MAX_POLISH_VALUES
+            && fill >= 200_000
+            && problem.hessian.is_none()
+            && normal.is_none()
+        {
+            schur::Schur::new(matrix, (limit - fill).min(fill * 9 / 10))
+        } else {
+            None
+        };
+
         Some(Self {
             problem,
             upper,
             curvature,
+            reduced,
             factor,
             normal,
             primal_shift,
@@ -291,12 +310,13 @@ impl<'a> NewtonSystem<'a> {
 
     /// Returns mean complementarity over inequalities before the step.
     pub(in crate::pdlp) fn step(&mut self, state: &mut Iterate, objective: &[f64]) -> Option<f64> {
-        if self.normal.is_some() {
+        if self.normal.is_some() || self.reduced.is_some() {
             if let Some(mu) = self.try_step(state, objective) {
                 return Some(mu);
             }
             // Failed directions leave the iterate unchanged.
             self.normal = None;
+            self.reduced = None;
         }
         self.try_step(state, objective)
     }
@@ -366,6 +386,8 @@ impl<'a> NewtonSystem<'a> {
 
         if let Some(normal) = &mut self.normal {
             normal.prepare(matrix, &self.upper);
+        } else if let Some(s) = &mut self.reduced {
+            s.prepare(matrix, &self.upper)?;
         } else if factor.refactor(&self.upper, signs).is_err() {
             // Retry an unstable relative step with the original uniform shift.
             signs?;
@@ -396,6 +418,8 @@ impl<'a> NewtonSystem<'a> {
         let mut solve = |rhs: &mut [f64]| {
             if let Some(normal) = &mut self.normal {
                 normal.solve(matrix, rhs, (0.01 * mu.sqrt()).clamp(1e-11, 1e-4))
+            } else if let Some(s) = &mut self.reduced {
+                s.solve(matrix, rhs)
             } else {
                 factor.solve_in_place(rhs);
                 Some(())
@@ -415,6 +439,7 @@ impl<'a> NewtonSystem<'a> {
                         *item -= q.row_dot(j, dx);
                     }
                 }
+
                 for i in 0..m {
                     let (indices, values) = matrix.row(i);
                     let mut activity = 0.0;
@@ -458,6 +483,7 @@ impl<'a> NewtonSystem<'a> {
         };
 
         let (affine, ds, alpha, beta) = direction(&rhs)?;
+
         if self.inequalities == 0 {
             // Equality QPs have no complementarity to center. The full
             // Newton step solves the linear KKT equations directly.
@@ -466,6 +492,7 @@ impl<'a> NewtonSystem<'a> {
             }
             return Some(0.0);
         }
+
         let dy = &affine[n..];
         let predicted = (0..m)
             .map(|i| (slack[i] + alpha * ds[i]) * (y[i] + beta * dy[i]))
