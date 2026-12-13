@@ -1,4 +1,4 @@
-//! Solves an MPS model in a browser, on WebGPU or on the CPU.
+//! Solves an MPS or QPS model in a browser, on WebGPU or on the CPU.
 //!
 //! Build with `scripts/build_web.sh`. See `examples/web/index.html` for a
 //! one-shot solve and `examples/web/bench.html` for a persistent session.
@@ -51,14 +51,14 @@ impl Session {
     }
 }
 
-/// Parses MPS once and allocates the device workspace.
+/// Parses MPS or QPS once and allocates the device workspace.
 ///
 /// # Errors
 ///
 /// Fails on malformed models, unknown devices and unavailable backends.
 #[wasm_bindgen]
 pub async fn prepare(mps: String, device: String) -> Result<Session, JsError> {
-    let model = jkopt::parse_mps(&mps)?;
+    let model = jkopt::parse_qps(&mps)?;
     let device = match device.as_str() {
         "cpu" => Device::Cpu,
         "wgpu" => Device::Wgpu,
