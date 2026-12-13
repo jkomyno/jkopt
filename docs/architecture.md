@@ -1098,7 +1098,8 @@ The solver updates a revised simplex basis. At each fractional solution
 it tries rounding the discrete coordinates, checks row activities and
 variable bounds in original units and recomputes the objective with
 compensated products and sums. After exhausting the domain gaps, the
-solver branches on the most fractional coordinate. A depth-first search
+solver tries reliability branching on eligible models and falls back to
+the most fractional coordinate. A depth-first search
 visits the nearer half first. The [partition queue](#larger-partitions)
 can instead branch on pairs of rows.
 [Binary covers with balances](#binary-covers-with-balance-constraints)
@@ -1111,15 +1112,78 @@ In minimization form the lower bound for row prices `y` is
 `offset + min_z yᵀz + min_x (c − Aᵀy)ᵀx`, where `z` and `x` range
 over the row and variable boxes. Row prices are projected onto
 admissible signs before recomputing reduced costs. A nonzero reduced
-cost pointing at an infinite variable endpoint requires an implied
-bound or the search keeps its inherited lower bound. The global bound accounts for open siblings
+cost pointing at an infinite variable endpoint triggers a retry with
+nearby prices, followed by a search for implied finite bounds. Each
+trial repeats the full bound check. If all fail, the inherited bound
+still applies. The global bound accounts for open siblings
 and nodes pruned within the gap tolerance. Maximization reverses the
 sign on output. The reported gap divides the absolute difference by
 `max(1, |incumbent|)`. These checks use floating-point arithmetic.
 
-The tree search remains single-threaded. See the
+Tree traversal is serial. CPU branch probes can run concurrently. See the
 [enumeration tests](../tests/milp.rs), [flow checks](../tests/flow.rs)
 and [MILP measurements](../benchmarks/milp.md).
+
+### Root cuts and primal heuristics
+
+The [MIR separator](../src/pdlp/milp/mir.rs) runs for at most two rounds
+on eligible general models. Each round appends at most eight violated rows.
+It requires an integral matrix and uses small integral endpoints. It can
+skip an unsupported row or model without affecting feasibility.
+
+For a row with nonnegative variables after translation or complementation,
+write the right side as `d q + r` with `0 < r < d`. The transformed right
+side is `q (d-r)`. For an integer variable with coefficient `d k + s`,
+`0 ≤ s < d`, its transformed coefficient is
+`k (d-r) + max(0, s-r)`. A continuous coefficient `a` becomes `min(0, a)`.
+All divisions use Euclidean remainders, including for negative coefficients.
+
+The Gomory pass takes a fractional basic integer and uses a row of the
+inverse basis to select multipliers. Rounding those multipliers changes
+the strength of a cut. Its validity follows from rebuilding an identity
+`sum_i q_i (A_i x − activity_i) = 0` with integer multipliers. The separator
+applies MIR to that identity and substitutes the row activities back out.
+It uses bounded i128 arithmetic and only emits exactly representable
+coefficients. The seeded tests enumerate the endpoints of each feasible
+continuous interval for every binary assignment.
+
+The [implication aggregator](../src/pdlp/milp/links.rs) uses the fact that
+a binary trigger requiring all members of a group also implies each member
+individually. If several triggers imply the same variable and a packing
+row permits at most one trigger, their sum is bounded by that variable.
+The [conflict graph](../src/pdlp/milp/conflict.rs) also records incompatible
+pairs whose combined weight exceeds a nonnegative packing row's capacity.
+Wordwise intersections operate on contiguous u64 arrays.
+
+For eligible binary models, the [feasibility pump](../src/pdlp/milp/neighborhood.rs)
+alternates rounding and minimizing distance to a binary target. With an
+incumbent, RINS fixes decisions shared with the LP relaxation. Local
+branching limits the Hamming distance from the incumbent. A pass can
+request up to 32 auxiliary LPs within a tenth of the remaining time.
+On wide exact covers of at most 128 rows, a [beam search](../src/pdlp/milp/partition/beam.rs)
+retains up to 256 partial partitions ranked by reduced cost and an estimate
+of the cost of covering the remaining rows. These searches supply checked
+incumbents only. Failure to find a point never closes a node.
+
+### Parallel probes and packed relaxations
+
+[Reliability branching](../src/pdlp/milp/branching.rs) learns the objective
+change per unit branch distance for each direction. For directions with
+fewer than two observations, the solver can try both children of up to
+three candidates. It spends at most 48 iterations per probe and 24 probes
+per search. Each probe has a private simplex state initialized from the
+parent basis. Results enter the pseudocosts in candidate order, and all
+work counts toward the shared search limits. A probe can change the next
+branching variable. Only the regular node checks can authorize pruning.
+
+The separate [relaxation_batch API](../src/pdlp/milp/batch.rs) builds a
+sparse direct sum for the continuous solver. For k boxes the index of
+variable j in lane l is `j*k+l`. Rows follow the same rule. This lets
+the existing GPU kernels operate on many small LPs together. The matrix
+has k copies of each nonzero. There is one objective and one convergence
+test for the whole batch. Infeasibility of a single lane can make the
+combined LP infeasible. Individual lanes need their own bound checks
+before any pruning. The general MILP search uses CPU simplex for probes.
 
 ## How a PDHG solve flows
 
@@ -1304,7 +1368,7 @@ the host.
 - Multi-device execution is confined to CUDA on a single host.
 - The final convergence check still computes `Ax`, `Aᵀy` and, for QPs,
   `Qx` on a single host thread in `f64`.
-- CPU thread pools and GPU grids support linear PDHG only.
+- GPU grids support linear PDHG only. CPU thread pools also support MILP probes.
 
 ## Where to check a change
 
