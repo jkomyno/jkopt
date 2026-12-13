@@ -427,8 +427,19 @@ pub fn solve_milp(
                     bound = f64::INFINITY;
                 }
                 Status::Optimal => {
-                    for y in &mut lp.y {
+                    // A tiny wrong-sign row price on a one-sided inequality
+                    // makes its box minimum infinite. Project onto admissible
+                    // signs before recomputing all reduced costs.
+                    let rows = node.row_bounds();
+
+                    for (i, y) in lp.y.iter_mut().enumerate() {
                         *y *= sign;
+
+                        if (*y > 0. && !rows.lower()[i].is_finite())
+                            || (*y < 0. && !rows.upper()[i].is_finite())
+                        {
+                            *y = 0.;
+                        }
                     }
 
                     if let Some(b) = certificate::lower_bound(node, node.var_bounds(), &lp.y)

@@ -392,3 +392,33 @@ fn signed_integer_rows_preserve_the_enumerated_optimum_and_bound() {
         }
     }
 }
+
+#[test]
+fn one_sided_prices_do_not_discard_a_finite_bound() {
+    // Seed 54 of the scaling sweep has a tiny positive multiplier on an upper row.
+    let a = [
+        [-3, -6, 0, 7, 6, -2, -5, 2, -2],
+        [1, -3, -1, 1, 2, 1, 5, 0, 0],
+        [-1, -5, 1, 7, -6, -2, -5, 4, -2],
+        [5, -1, 0, -2, -6, -2, 3, 1, -2],
+    ];
+    let entries = a.iter().enumerate().flat_map(|(i, row)| {
+        row.iter()
+            .enumerate()
+            .map(move |(j, &v)| (i, j, f64::from(v)))
+    });
+
+    let mut lower = vec![f64::NEG_INFINITY; 4];
+    lower[0] = -1.;
+    let p = Problem::minimize(
+        vec![-1., -3., -2., 4., -3., -9., 3., 14., 1.],
+        Csr::from_triplets(4, 9, entries).unwrap(),
+        Bounds::new(lower, vec![-1., 11., -10., -4.]).unwrap(),
+        Bounds::new(vec![0.; 9], vec![1.; 9]).unwrap(),
+    )
+    .unwrap();
+    let r = solve_milp(&p, &[0, 1, 2, 3, 4, 5, 6, 7, 8], Settings::default(), 2048).unwrap();
+    assert_eq!(r.status, MilpStatus::Optimal);
+    assert_eq!(r.incumbent.unwrap().objective, -14.);
+    assert!(r.gap.unwrap() < 1e-8);
+}
