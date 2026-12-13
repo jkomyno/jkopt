@@ -203,6 +203,128 @@ fn totals(p: &Problem, direction: &[f64], lo: &[f64]) -> Option<Vec<(usize, usiz
     Some(sums)
 }
 
+// A nonnegative multiplier on finite upper rows gives q'x <= b.
+// For x >= 0 and q > 0, each x_j <= b/q_j. Cyclic projections only
+// suggest multipliers. Rebuild the sum with directed rounding.
+pub(super) fn aggregate(
+    p: &Problem,
+    ids: &[usize],
+    lo: &[f64],
+    hi: &mut [f64],
+    stop: impl Fn() -> bool,
+) -> Option<()> {
+    if p.num_vars() > 512
+        || p.num_rows() > 4096
+        || p.constraints().nnz() > 50_000
+        || lo.iter().any(|&l| l < 0.)
+        || !ids.iter().any(|&j| hi[j].is_infinite())
+    {
+        return None;
+    }
+    let cols = p.constraints().transpose();
+    let b = p.row_bounds().upper();
+    let mut y = vec![0.; b.len()];
+    for _ in 0..64 {
+        if stop() {
+            return None;
+        }
+        for j in 0..lo.len() {
+            let (rows, vs) = cols.row(j);
+            let mut dot = 0.;
+            let mut norm = 0.;
+            for (&i, &a) in rows.iter().zip(vs) {
+                if b[i as usize].is_finite() {
+                    dot += a * y[i as usize];
+                    norm += a * a;
+                }
+            }
+            if dot < 1. && norm > 0. {
+                let t = (1. - dot) / norm;
+                for (&i, &a) in rows.iter().zip(vs) {
+                    let i = i as usize;
+                    if b[i].is_finite() {
+                        y[i] = (y[i] + t * a).max(0.);
+                    }
+                }
+            }
+        }
+        let mut rhs = 0.;
+        for (&v, &r) in y.iter().zip(b) {
+            if v > 0. {
+                rhs = (rhs + (v * r).next_up()).next_up();
+            }
+        }
+        if !rhs.is_finite() || rhs < 0. {
+            continue;
+        }
+        let mut limits = Vec::new();
+        for (j, &lower) in lo.iter().enumerate() {
+            let (rows, vs) = cols.row(j);
+            let mut q = 0.;
+            for (&i, &v) in rows.iter().zip(vs) {
+                q = (q + (v * y[i as usize]).next_down()).next_down();
+            }
+            if !(q > 0. && q.is_finite()) {
+                break;
+            }
+            let limit = (rhs / q).next_up();
+            if !limit.is_finite() || limit < lower || limit > EXACT {
+                break;
+            }
+            limits.push(limit);
+        }
+        if limits.len() == lo.len() {
+            for &j in ids {
+                hi[j] = hi[j].min(limits[j]);
+            }
+            return Some(());
+        }
+    }
+    None
+}
+
+// A feasible incumbent in a nonnegative cost orthant bounds every
+// improving solution. Check its activities outward before using it.
+pub(super) fn cutoff(
+    p: &Problem,
+    ids: &[usize],
+    lo: &[f64],
+    hi: &mut [f64],
+    x: &[f64],
+) -> Option<()> {
+    let sign = p.sense().sign();
+    if lo.iter().any(|&l| l < 0.) || p.objective().iter().any(|&c| sign * c < 0.) {
+        return None;
+    }
+    let rows = p.row_bounds();
+    for i in 0..p.num_rows() {
+        let (cols, vs) = p.constraints().row(i);
+        let (mut l, mut h) = (0., 0.);
+        for (&j, &v) in cols.iter().zip(vs) {
+            let t = v * x[j as usize];
+            if !t.is_finite() {
+                return None;
+            }
+            l = (l + t.next_down()).next_down();
+            h = (h + t.next_up()).next_up();
+        }
+        if !(l >= rows.lower()[i] && h <= rows.upper()[i]) {
+            return None;
+        }
+    }
+    let mut cost = 0.;
+    for (&c, &v) in p.objective().iter().zip(x) {
+        cost = (cost + (sign * c * v).next_up()).next_up();
+    }
+    for &j in ids {
+        let price = sign * p.objective()[j];
+        if price > 0. {
+            hi[j] = hi[j].min((cost / price).next_up());
+        }
+    }
+    Some(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

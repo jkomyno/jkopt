@@ -25,6 +25,7 @@ mod mir;
 mod neighborhood;
 mod packing;
 mod partition;
+mod repair;
 mod roster;
 
 /// Why a mixed-integer solve stopped.
@@ -524,11 +525,21 @@ pub fn solve_milp(
         .any(|&j| !lo[j].is_finite() || !hi[j].is_finite())
     {
         domains::cap(problem, integer_columns, &mut lo, &mut hi, expired);
+        domains::aggregate(problem, integer_columns, &lo, &mut hi, expired);
         if expired() {
             result.status = TimeLimit;
             result.solve_time = start.elapsed();
             return Ok(result);
         }
+    }
+    if result.incumbent.is_none()
+        && integer_columns.iter().any(|&j| !hi[j].is_finite())
+        && !expired()
+        && let Some(point) = repair::trial(original, integer_columns, &lo, &hi, expired)
+    {
+        domains::cutoff(original, integer_columns, &lo, &mut hi, &point.x);
+        result.first_incumbent_time = Some(start.elapsed());
+        result.incumbent = Some(point);
     }
     for &j in integer_columns {
         if lo[j].abs().max(hi[j].abs()) > (1_u64 << 53) as f64 {
@@ -632,6 +643,17 @@ pub fn solve_milp(
             }
             result.incumbent = Some(point);
         }
+    }
+
+    // Let structure-specific dives run first on bounded models.
+    if result.incumbent.is_none()
+        && !partition
+        && integer_columns.len() >= 16
+        && let Some(point) = repair::trial(original, integer_columns, &lo, &hi, dive_stop)
+        && sign * point.objective >= bound
+    {
+        result.first_incumbent_time = Some(start.elapsed());
+        result.incumbent = Some(point);
     }
 
     // In a unit partition every column incident to a row is at most one.
