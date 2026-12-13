@@ -472,7 +472,7 @@ pub fn solve_milp(
             <= solver.settings.tolerance * point.objective.abs().max(1.)
         {
             result.first_incumbent_time = Some(start.elapsed());
-            let improve_stop = || {
+            let pricing_stop = || {
                 settings
                     .time_limit
                     .is_some_and(|t| start.elapsed() >= t / 2)
@@ -480,7 +480,7 @@ pub fn solve_milp(
 
             let mut point = point;
 
-            let price_stop = || {
+            let exchange_stop = || {
                 settings
                     .time_limit
                     .is_some_and(|t| start.elapsed() >= t - t / 3)
@@ -488,7 +488,7 @@ pub fn solve_milp(
 
             if bound < sign * point.objective
                 && let Some(trial) =
-                    roster::improve(original, simplex, &point, improve_stop, price_stop)
+                    roster::improve(original, simplex, &point, pricing_stop, exchange_stop)
             {
                 if let Some(fixed) = trial.fixed
                     && let Some(x) =

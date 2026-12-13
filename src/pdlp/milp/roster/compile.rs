@@ -451,6 +451,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cooling_restarts_retain_the_best_feasible_exchange() {
+        // One shift each day. Moving one of the first worker's three
+        // shifts saves the overtime fee. The target deliberately stays
+        // below the unavoidable base cost, so the search must restart.
+        let mut blocks = vec![];
+        let mut cost = Cost::new(3);
+        cost.count[..4].copy_from_slice(&[2, 2, 2, 5]);
+        let mut roster = Roster {
+            days: 3,
+            kinds: 1,
+            columns: (0..6).collect(),
+            plans: vec![Plan::default(); 2],
+            prices: vec![cost.pack(&mut blocks), Cost::new(3).pack(&mut blocks)],
+            blocks,
+        };
+        roster.plans[0].work = 7;
+        roster.plans[0].shifts[..3].fill(1);
+
+        let calls = std::cell::Cell::new(0);
+        let best = roster
+            .search(5., 1, false, &|| {
+                calls.set(calls.get() + 1);
+                false
+            })
+            .unwrap();
+        assert_eq!(calls.get(), super::super::EPOCHS);
+        assert_eq!(best[0].work ^ best[1].work, 7);
+        roster.plans = best;
+        assert_eq!(roster.score(0).total + roster.score(1).total, 2);
+    }
+
+    #[test]
     fn incremental_scores_match_unpacked_prices_for_every_interval() {
         let days = 31;
         let mut cost = Cost::new(days);

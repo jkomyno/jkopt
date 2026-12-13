@@ -173,7 +173,8 @@ impl Roster {
     fn search(
         &mut self,
         expected: f64,
-        target: Option<i32>,
+        target: i32,
+        fixed_days: bool,
         stop: &impl Fn() -> bool,
     ) -> Option<Vec<Plan>> {
         let n = self.plans.len();
@@ -182,7 +183,7 @@ impl Roster {
         // runs, 29 local windows and a count term, all priced in u16.
         let mut total: i32 = scores.iter().map(|s| s.total).sum();
 
-        if target.is_none() && (total as f64 != expected || total == 0) {
+        if !fixed_days && (total as f64 != expected || total == 0) {
             return None;
         }
         let mut best = total;
@@ -199,14 +200,33 @@ impl Roster {
         // workers and their cached totals. Keep the best across uphill moves.
         let batch = self.columns.len().min(2048);
 
-        // When day totals already match, exchange shift labels only.
-        // A shorter cooling schedule suffices for this smaller search.
-        let stride = if target.is_some() { 10 } else { 1 };
-        let challengers = if target.is_some() { 0 } else { 3 };
+        // With a priced target but no cover, try four cooling cycles
+        // within the original proposal budget. Restart from the best
+        // schedule while continuing the same deterministic random stream.
+        let (stride, batches) = if fixed_days {
+            (10, EPOCHS / 10)
+        } else if target > 0 {
+            (4, EPOCHS)
+        } else {
+            (1, EPOCHS)
+        };
+        let challengers = if fixed_days { 0 } else { 3 };
 
-        for epoch in (0..EPOCHS).step_by(stride) {
-            if stop() || best <= target.unwrap_or(0) {
+        for step in 0..batches {
+            if stop() || best <= target {
                 break;
+            }
+
+            let epoch = step * stride % EPOCHS;
+
+            if epoch == 0 && step != 0 {
+                self.plans.copy_from_slice(&saved);
+
+                for (w, score) in scores.iter_mut().enumerate() {
+                    *score = self.score(w);
+                }
+
+                total = best;
             }
 
             let accept = thresholds(epoch);
@@ -246,7 +266,7 @@ impl Roster {
                 }
                 let change = (a.work ^ b.work) & ((1 << end) - (1 << start));
 
-                if target.is_some() && change != 0 {
+                if fixed_days && change != 0 {
                     continue;
                 }
 
@@ -275,6 +295,7 @@ impl Roster {
                 }
             }
         }
+
         ((best as f64) < expected).then_some(saved)
     }
 }
@@ -289,22 +310,25 @@ pub(super) fn improve(
     simplex: &Simplex,
     point: &Incumbent,
     stop: impl Fn() -> bool,
-    price_stop: impl Fn() -> bool,
+    exchange_stop: impl Fn() -> bool,
 ) -> Option<Trial> {
     let (mut roster, dual) = compile::compile(p, simplex, &point.x, &stop)?;
     // Avoid cancellation when the model has a large objective offset.
     let expected = p.objective().iter().zip(&point.x).map(|(c, x)| c * x).sum();
+
     let (lower, masks) = dual.map_or((None, None), |dp| {
         let (b, m) = dp.lower(&stop);
         (Some(b), m)
     });
-
-    let plans = if let Some(m) = masks {
-        roster.assign(p, &m);
-        roster.search(expected, lower.map(|v| v as i32), &price_stop)
-    } else {
-        roster.search(expected, None, &price_stop)
-    };
+    if let Some(m) = &masks {
+        roster.assign(p, m);
+    }
+    let plans = roster.search(
+        expected,
+        lower.unwrap_or(0.) as i32,
+        masks.is_some(),
+        &exchange_stop,
+    );
 
     let fixed = plans.map(|plans| {
         let mut fixed = Vec::with_capacity(roster.columns.len());
