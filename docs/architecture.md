@@ -556,7 +556,7 @@ search and factorization are setup work outside that count.
 
 [`solve_milp`](../src/pdlp/milp.rs) keeps the original linear problem
 and a set of integral column indices. `MilpSolution.method` records which
-algorithm ran. Two exact special cases can finish without simplex.
+algorithm ran. Several structures can finish without simplex.
 
 - [Fixed-charge flow](../src/pdlp/milp/flow.rs) recognizes disjoint
   paths by constraint incidence, independent of column names and row
@@ -578,6 +578,12 @@ algorithm ran. Two exact special cases can finish without simplex.
   For each left subset, binary search skips right subsets above this
   bound. The first compatible partner maximizes the saving. After four
   million pair checks the solver falls back to general search.
+- [Unit-cost bins](../src/pdlp/milp/bins.rs) can close a packing with
+  a verified load bound, including some models with bundled placements.
+- [Pair-linked assignments](../src/pdlp/milp/assignment.rs) can eliminate
+  binary products and search over at most ten facilities.
+- [Fixed-cost groups](#fixed-cost-binary-groups) can close a constant
+  objective by constructing a feasible binary point.
 
 Other CPU models use branch and bound. The solver rescales extreme
 rows by powers of two only when the coefficients and endpoints round-trip
@@ -636,6 +642,69 @@ uses the proposed assignments to reconstruct auxiliary variables under
 the original deadline. Only a strictly cheaper point that passes the
 original checks can replace the incumbent. The first incumbent timestamp
 is unchanged. See [quality and cost of roster exchanges](../benchmarks/roster.md).
+
+### Unit-cost bins
+
+Each item row selects one column. A bundled column may cover several
+items or use several bins. Each capacity row has a distinct binary
+switch of cost one. Let $C$ be the maximum capacity, $w_i$ the smallest
+positive total load of a single-item placement of item $i$, and $I_j$
+the items served by column $j$. Check for **every** column that the
+sum of its positive loads is at least $\sum_{i\in I_j} w_i$.
+Summing the rows now gives
+
+$$
+\sum_i w_i \leq \text{total load} \leq C \sum_b z_b,
+$$
+
+where $z_b$ is the switch for bin $b$. All other costs must be
+nonnegative. A feasible solution using only zero-cost placements and
+exactly $\lceil \sum_i w_i / C \rceil$ switches is optimal.
+
+The construction uses best fit in descending weight order, allowing
+temporary overload. Moving net weight $d$ from load $a$ to load $b$
+reduces the sum of squared loads by $2d(a-b-d)$. The solver tries
+single moves and exchanges using this score. It assigns packs to
+distinct eligible bins in order of increasing choice count. The
+original rows must pass with zero violation, including any smaller
+capacities. Failure to build a packing leaves the general search intact.
+
+### Pair-linked assignments
+
+Two orthogonal families of unit equalities force a permutation of
+$n$ locations among $n$ facilities. A placement $u$ specifies one
+facility and one location. For each compatible pair $u,v$ there is
+one additional binary column $y_{uv}$. Recognition checks that each
+placement has $2(n-1)$ links and each pair occurs twice per endpoint.
+Summing the links for $u$ gives
+
+$$
+\sum_v y_{uv}=(n-1)x_u.
+$$
+
+An unselected placement forces every incident product to zero. A
+selected placement has exactly $n-1$ selected neighbors, so every
+product between selected placements equals one. Conversely, each
+link ranges over all compatible placements of another facility or
+all compatible users of another location. Every permutation therefore
+satisfies the links. Recognition uses the matrix and bounds alone.
+
+For a search prefix, charge all fixed placements and pairs once.
+For each remaining choice $u$, let $p_u$ include its placement cost
+and interactions with the fixed prefix. A subset dynamic program
+computes $s_u$, the least cost of pairing $u$ with a bijection of the
+remaining other facilities to their available locations. The search
+bounds twice the remaining cost by summing the minimum of $2p_u+s_u$
+over the choices for each facility. Each remaining pair contributes
+at both endpoints. Allowing those minimizing bijections to disagree
+only lowers the bound.
+
+The solver accepts nonnegative integer costs up to one million.
+With at most ten facilities, the doubled bound fits in a 32-bit
+integer and the subset table takes at most 400 KiB. The objective
+offset is constant and excluded from comparisons. The solver checks
+the initial and final assignments against the original MILP and
+reports a time limit if the permutation search stops early.
 
 ### Fixed-cost binary groups
 
