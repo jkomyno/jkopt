@@ -299,4 +299,76 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn seeded_cuts_preserve_all_mixed_integer_slices() {
+        // Each binary assignment leaves one continuous interval. Checking
+        // both endpoints proves a linear cut holds throughout that slice.
+        let mut seed = 2843_u32;
+        let mut draw = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            f64::from((seed >> 16) % 11) - 5.
+        };
+
+        let mut checked = 0;
+
+        for _ in 0..256 {
+            let values = (0..30).map(|k| (k / 6, k % 6, draw())).collect::<Vec<_>>();
+            let p = Problem::minimize(
+                (0..6).map(|_| draw()).collect(),
+                Csr::from_triplets(5, 6, values).unwrap(),
+                Bounds::at_most((0..5).map(|_| draw().abs()).collect()).unwrap(),
+                Bounds::new(vec![0., 0., 0., 0., 0., -2.], vec![1., 1., 1., 1., 1., 3.]).unwrap(),
+            )
+            .unwrap();
+            let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
+            let root = solver.solve();
+            assert_eq!(root.status, Status::Optimal);
+            let Some(next) = separate(&solver, &[0, 1, 2, 3, 4], &root.x, || false) else {
+                continue;
+            };
+            let q = next.problem();
+            assert!(q.num_rows() <= p.num_rows() + 8);
+
+            for mask in 0..32_u32 {
+                let mut x = [0.; 6];
+
+                for (j, v) in x[..5].iter_mut().enumerate() {
+                    *v = f64::from(mask >> j & 1);
+                }
+
+                let (mut lo, mut hi) = (-2_f64, 3_f64);
+
+                for i in 0..p.num_rows() {
+                    let rhs = p.row_bounds().upper()[i] - p.constraints().row_dot(i, &x);
+                    let a = p.constraints().row_dot(i, &[0., 0., 0., 0., 0., 1.]);
+
+                    if a < 0. {
+                        lo = lo.max(rhs / a);
+                    } else if a > 0. {
+                        hi = hi.min(rhs / a);
+                    } else if rhs < 0. {
+                        hi = f64::NEG_INFINITY;
+                    }
+                }
+                if lo > hi {
+                    continue;
+                }
+
+                for z in [lo, hi] {
+                    x[5] = z;
+
+                    for i in p.num_rows()..q.num_rows() {
+                        let rhs = q.row_bounds().upper()[i];
+                        assert!(
+                            q.constraints().row_dot(i, &x) <= rhs + 1e-7,
+                            "mask {mask}, z {z}, cut {i}"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 1000);
+    }
 }
