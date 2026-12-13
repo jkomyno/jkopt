@@ -1,5 +1,7 @@
 # Root LP experiments on Apple M1 Pro
 
+For the follow-up with reusable simplex bases, see [LP crossover](crossover.md).
+
 The four [previous root timeouts](milp.md) cover two different questions.
 Can jkopt certify the continuous relaxation cheaply? Can it also prove
 anything about an integer solution? The first two cases now have exact

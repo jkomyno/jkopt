@@ -79,7 +79,12 @@ iterations. The solver can also eliminate disjoint sum equalities before
 calling simplex. With `--features direct`, larger LPs can try an interior
 solve, including matrix-free Newton steps on wide systems. Every path
 checks optimality on the original problem and shares the solve budget.
-Choose simplex explicitly when the caller needs a reusable basis.
+Choose simplex explicitly when the caller needs a reusable basis from
+the start. To switch from PDHG or automatic selection after an LP solve,
+call `solver.crossover(Settings::default())?`, then `solver.solve()`.
+The second solve repairs and verifies the basis on the CPU. The
+[crossover experiment](benchmarks/crossover.md) measures the entire
+sequence, including setup.
 See the [comparisons with HiGHS](benchmarks/README.md#automatic-lp-selection).
 
 For LPs, `Solver::new_simplex(&problem, settings)` keeps the factored

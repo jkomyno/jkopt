@@ -506,6 +506,42 @@ nonbasic columns from the supplied primal point. The basis determines
 the multipliers. An unrestricted nonbasic column can remain at zero
 when the feasible set contains a line and has no vertex.
 
+## LP crossover
+
+[`Solver::crossover`](../src/pdlp/mod.rs) takes the current
+LP point as a hint for a CPU simplex basis. It keeps an existing simplex
+basis if there is one. Setup and the subsequent solve have separate
+limits. The next solve recomputes basic values and prices, repairs
+infeasibility and checks the original KKT conditions. A limited first-order
+solve can supply the hint. Its status never certifies the new solve.
+
+For at most 256 interior columns, the [basis search](../src/pdlp/simplex/crossover.rs)
+projects nearly tight rows onto those columns and selects independent
+rows by scaled elimination. It prioritizes rows with larger absolute
+multipliers. A missing pivot leaves a direction
+along which the selected row activities stay constant in exact arithmetic.
+Back-substitution computes that direction, then a ratio test against
+all rows and variable bounds finds a blocking endpoint. Up to eight
+such steps can add a tight row or remove an interior variable. Input size
+limits the number of repeated sweeps and a separate work counter caps
+elimination. The small echelon matrix is discarded. Its row and column
+indices identify a square submatrix, and the remaining row activities
+supply identity columns. The solver refactors this basis from the scaled
+input. Failed factorization restores the initial basis.
+
+This adapts the idea of increasing the rank of a partial basis from
+*Linear Programming Computation*, Chapters 19 and 20. Ordinary revised
+simplex takes over after initialization. The implementation does not
+run the book's full deficient-basis simplex algorithm.
+
+For larger interior sets on nearly feasible unit boxes with a zero-cost
+column, up to 2,048 variables and 4,096 rows, start with every row
+activity basic. Each interior variable in turn moves toward a box endpoint.
+If another basic variable blocks that motion, exchange the two columns.
+The solver refactors periodically and once more before returning. The
+public method reports how many sequential pushes were attempted. Rank
+search and factorization are setup work outside that count.
+
 ## Mixed-integer search
 
 [`solve_milp`](../src/pdlp/milp.rs) keeps the original linear problem
@@ -558,6 +594,15 @@ inconsistent parities and tightens single-variable bounds. If an integral
 equality has one fractional coefficient, its product with the corresponding
 variable must be integral. For short domains the solver retains the
 possible values and branches across gaps first.
+
+On models with more rows than columns the solver can try LP crossover
+from a verified unit-box objective-face point before solving the root.
+This trial uses the LP row bounds after integer cuts. It does not inherit
+conditional fixings from binary probing. The trial stops starting new
+passes after one third of the overall deadline. Sequential column pushes
+are charged to the iteration budget and can use at most one third of it.
+The root solve applies the current variable bounds and recomputes the
+point. See [measured limits](../benchmarks/crossover.md).
 
 The solver keeps one revised simplex basis. At each fractional solution
 it tries rounding the discrete coordinates, checks row activities and

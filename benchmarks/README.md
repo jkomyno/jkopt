@@ -5,7 +5,8 @@ live in the untracked `.cache/` directory.
 
 ## Progressive stress suite
 
-Start with [the root LP experiments](root.md), [MILP comparison](milp.md)
+Start with [LP crossover](crossover.md), [root LP experiments](root.md),
+[MILP comparison](milp.md)
 or [original stress sweep](stress.md). The [public LP and MILP
 manifest](stress-sources.md) keeps integer reference objectives separate
 from continuous relaxations. [Production planning](lots.md) supplies a
