@@ -1060,3 +1060,57 @@ fn large_partition_drops_redundant_rows_and_retains_branch_bounds() {
     assert!(point.x[6..].iter().all(|&x| x == 0.));
     assert_eq!(result.best_bound, Some(2.));
 }
+
+#[test]
+fn partition_queue_keeps_all_sibling_bounds_through_the_depth_first_fallback() {
+    // Seven independent triangles need one paid singleton each. Repeat
+    // the equalities to exercise compression. The tiny objective offset
+    // is outside the fixed-point search, leaving the proof to the tree.
+    let groups = 7;
+    let m = groups * 3 * 7;
+    let n = m + groups * 3;
+    let mut entries = Vec::new();
+    let mut costs = vec![5.; n];
+    for i in 0..m {
+        let group = i / 21;
+        let k = (i / 7) % 3;
+        let base = group * 6;
+        costs[base..base + 6].copy_from_slice(&[0., 0., 0., 1., 1., 1.]);
+        entries.extend([
+            (i, base + k, 1.),
+            (i, base + (k + 1) % 3, 1.),
+            (i, base + k + 3, 1.),
+        ]);
+        if i % 7 != 0 {
+            entries.push((i, groups * 6 + i - 1 - i / 7, 1.));
+        }
+    }
+    let p = Problem::minimize(
+        costs,
+        Csr::from_triplets(m, n, entries).unwrap(),
+        Bounds::equal_to(vec![1.; m]).unwrap(),
+        Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+    )
+    .unwrap()
+    .with_offset(1e-30)
+    .unwrap();
+    let integers = (0..n).collect::<Vec<_>>();
+    let mut previous = 0.;
+    for budget in [1, 3, 31, 66, 128, 10000] {
+        let result = solve_milp(&p, &integers, Settings::default(), budget).unwrap();
+        let bound = result.best_bound.unwrap();
+        assert!(
+            bound >= previous && bound <= 7.,
+            "{budget} nodes, {previous} to {bound}"
+        );
+        previous = bound;
+        assert_eq!(result.incumbent.unwrap().objective, 7.);
+        if budget < 10000 {
+            assert_eq!(result.status, MilpStatus::NodeLimit);
+            assert_eq!(result.nodes, budget);
+        } else {
+            assert_eq!(result.status, MilpStatus::Optimal);
+            assert_eq!(bound, 7.);
+        }
+    }
+}

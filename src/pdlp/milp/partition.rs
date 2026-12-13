@@ -2,6 +2,8 @@
 
 mod exchange;
 pub(super) use exchange::improve;
+mod queue;
+pub(super) use queue::Queue;
 mod reduce;
 pub(super) use reduce::reduce;
 

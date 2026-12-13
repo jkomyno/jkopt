@@ -568,6 +568,7 @@ pub fn solve_milp(
     }
 
     let mut path = Vec::<Branch>::new();
+    let mut queue = partition::Queue::default();
     let mut closed = f64::INFINITY;
     let mut best = result
         .incumbent
@@ -754,6 +755,14 @@ pub fn solve_milp(
                         let Some((j, floor, ceil, value)) = split else {
                             break NumericalError;
                         };
+                        if implied_upper
+                            && path.is_empty()
+                            && best.is_finite()
+                            && queue.split(j, bound)
+                        {
+                            bound = queue.next(&mut lo, &mut hi).expect("two queued children");
+                            continue;
+                        }
                         let left = (lo[j], floor);
                         let right = (ceil, hi[j]);
                         let (first, second) = if value - floor < ceil - value {
@@ -789,6 +798,10 @@ pub fn solve_milp(
             path.pop();
         }
 
+        if let Some(next) = queue.next(&mut lo, &mut hi) {
+            bound = next;
+            continue;
+        }
         break if result.incumbent.is_some() {
             Optimal
         } else {
@@ -801,6 +814,7 @@ pub fn solve_milp(
         .filter(|b| b.sibling.is_some())
         .fold(bound.min(closed).min(best), |b, branch| b.min(branch.bound));
 
+    let global = queue.lower(global);
     if global.is_finite() {
         result.best_bound = Some(sign * global);
 
