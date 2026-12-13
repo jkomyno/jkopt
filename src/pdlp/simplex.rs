@@ -5,6 +5,7 @@
 //! Their last m entries are row prices in minimization form. Internally
 //! each coordinate is divided by its power-of-two scale.
 
+mod crossover;
 mod factor;
 mod projection;
 

@@ -648,6 +648,40 @@ impl Solver {
         })
     }
 
+    /// Switches an LP session to CPU simplex using its latest primal and dual
+    /// point as a hint. Call [`Self::solve`] to repair and verify the basis.
+    /// A simplex session keeps its existing basis. The supplied settings
+    /// apply to subsequent solves, excluding this setup call.
+    ///
+    /// The rank search handles up to 256 interior variables. Larger cases
+    /// start from the ordinary simplex basis.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::new_simplex`] without changing the session.
+    ///
+    /// ```
+    /// use jkopt::{Bounds, Csr, Problem, Settings, Solver, Status};
+    /// let p = Problem::minimize(vec![1.], Csr::from_triplets(1, 1, [(0, 0, 1.)])?,
+    ///     Bounds::equal_to(vec![0.5])?, Bounds::nonnegative(1))?;
+    /// let mut s = Solver::new(&p, Settings::default())?;
+    /// s.solve();
+    /// s.crossover(Settings::default())?;
+    /// assert_eq!(s.solve().status, Status::Optimal);
+    /// assert!(s.basis().is_some());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn crossover(&mut self, settings: Settings) -> Result<(), SettingsError> {
+        auto::validate_lp(&self.problem, &settings)?;
+        if !matches!(self.backend, Backend::Simplex(_)) {
+            let mut simplex = simplex::Simplex::new(&self.problem)?;
+            simplex.crossover(&self.problem, &self.center, || false);
+            self.backend = Backend::Simplex(simplex);
+        }
+        self.settings = settings;
+        Ok(())
+    }
+
     /// Returns the current simplex basis in variable and row order.
     /// Other methods return `None`. After edits, the next solve reconciles
     /// the nonbasic positions with the new bounds.

@@ -760,3 +760,74 @@ fn unit_box_objective_face_is_checked_again_after_edits() {
     assert!(r.x[2] >= 0.75);
     assert!(solver.basis().is_some());
 }
+
+#[test]
+fn crossover_selects_independent_rows_and_keeps_a_reusable_basis() {
+    let lp = Problem::maximize(
+        vec![1., -1.],
+        Csr::from_triplets(
+            3,
+            2,
+            [
+                (0, 0, 1.),
+                (0, 1, 1.),
+                (1, 0, 2.),
+                (1, 1, 2. + 1e-13),
+                (2, 0, 1.),
+                (2, 1, -1.),
+            ],
+        )
+        .unwrap(),
+        Bounds::equal_to(vec![1., 2. + 0.75e-13, -0.5]).unwrap(),
+        Bounds::new(vec![0.; 2], vec![1.; 2]).unwrap(),
+    )
+    .unwrap();
+    let mut s = Solver::new(&lp, settings()).unwrap();
+    s.warm_start(&[0.25 + 1e-8, 0.75], &[1., 0.9, 0.]).unwrap();
+    let invalid = Settings {
+        precision: Precision::F32,
+        ..settings()
+    };
+    assert_eq!(
+        s.crossover(invalid),
+        Err(SettingsError::UnsupportedSimplexProblem)
+    );
+    assert!(s.basis().is_none());
+    s.crossover(settings()).unwrap();
+    assert_eq!(s.basis().unwrap().0, &[BasisStatus::Basic; 2]);
+    let r = s.solve();
+    assert_eq!((r.status, r.iterations), (Status::Optimal, 0));
+    assert!((r.objective + 0.5).abs() < 1e-10);
+    s.set_objective(vec![2., 1.]).unwrap();
+    s.crossover(settings()).unwrap();
+    let r = s.solve();
+    assert_eq!((r.status, r.iterations), (Status::Optimal, 0));
+    assert!((r.objective - 1.25).abs() < 1e-10);
+}
+
+#[test]
+fn pdhg_crossover_recomputes_untrusted_prices_and_repairs_infeasibility() {
+    let p = Problem::minimize(
+        vec![1.],
+        Csr::from_triplets(1, 1, [(0, 0, 1.)]).unwrap(),
+        Bounds::at_least(vec![0.25]).unwrap(),
+        Bounds::new(vec![0.], vec![1.]).unwrap(),
+    )
+    .unwrap();
+    for start in [false, true] {
+        let mut s = Solver::new(&p, settings()).unwrap();
+        if start {
+            s.warm_start(&[0.9], &[-1e6]).unwrap();
+        } else {
+            assert_eq!(s.solve().status, Status::Optimal);
+        }
+        s.crossover(settings()).unwrap();
+        let r = s.solve();
+        assert_eq!(r.status, Status::Optimal);
+        assert_eq!(r.x, [0.25]);
+        assert_eq!(r.y, [1.]);
+        if !start {
+            assert_eq!(r.iterations, 0);
+        }
+    }
+}
