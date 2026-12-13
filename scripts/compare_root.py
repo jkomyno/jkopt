@@ -16,15 +16,31 @@ LIMITS = {
 }
 
 
+# Constant-cost feasibility can change the relaxation algorithm entirely.
+# Compare completion at one and two nodes there. Freeze MILP work elsewhere.
+MILP_LIMITS = {
+    "nursesched-medium-hint03": 11500,
+    "physiciansched3-3": 5000,
+    "supportcase22": 450,
+}
+NODE_LIMITS = {"root": "1", "child": "2", "milp": "100000", "fixed": "100000"}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
     parser.add_argument("--trials", type=int, default=3)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--tree",
         action="store_true",
         help="compare integer search at one node and 100000 nodes only",
+    )
+    mode.add_argument(
+        "--reopt",
+        action="store_true",
+        help="compare fixed MILP work or child completion, then full search",
     )
     args = parser.parse_args()
     if args.trials < 1 or not all(b.is_file() for b in (args.before, args.after)):
@@ -58,20 +74,21 @@ def main():
     for row, path in cases("stress", 3, list(LIMITS), "milp"):
         name = row["name"]
         methods = ("root", "milp") if args.tree else ("simplex", "auto", "milp")
+        if args.reopt:
+            methods = (
+                ("fixed", "milp") if name in MILP_LIMITS else ("root", "child", "milp")
+            )
         for method in methods:
-            flags = [
-                "--method",
-                "milp" if method == "root" else method,
-                "--tolerance",
-                "1e-8",
-            ]
-            if method in ("root", "milp"):
-                flags.extend(["--node-limit", "1" if method == "root" else "100000"])
+            solver = "milp" if method in NODE_LIMITS else method
+            flags = ["--method", solver, "--tolerance", "1e-8"]
+            if solver == "milp":
+                flags.extend(["--node-limit", NODE_LIMITS[method]])
             else:
                 flags.append("--relax")
-            if method == "simplex":
+            if method in ("simplex", "fixed"):
+                limits = LIMITS if method == "simplex" else MILP_LIMITS
                 flags.extend(
-                    ["--iteration-limit", str(LIMITS[name]), "--time-limit", "3"]
+                    ["--iteration-limit", str(limits[name]), "--time-limit", "3"]
                 )
             else:
                 flags.extend(["--time-limit", "1"])
