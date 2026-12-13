@@ -5,6 +5,14 @@ use super::{Incumbent, Problem};
 mod compile;
 
 const WIDTH: usize = 32;
+const EPOCHS: usize = 1500;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Score {
+    calendar: i32,
+    total: i32,
+}
+
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
 struct Plan {
@@ -32,27 +40,38 @@ impl Prices {
         blocks[block as usize][index % 128] as i32
     }
 
-    fn score(&self, blocks: &[Block], days: usize, p: &Plan) -> i32 {
-        let mut score = self.count[p.work.count_ones() as usize] as i32;
-        let mut edges = ((p.work ^ (p.work << 1)) & !1) | (1 << days);
+    fn calendar(&self, blocks: &[Block], days: usize, work: u32) -> i32 {
+        let mut score = self.count[work.count_ones() as usize] as i32;
+        let mut edges = ((work ^ (work << 1)) & !1) | (1 << days);
         let mut start = 0;
         while edges != 0 {
             let end = edges.trailing_zeros() as usize;
-            let rest = usize::from(p.work & (1 << start) == 0);
+            let rest = usize::from(work & (1 << start) == 0);
             score += self.run(blocks, rest, start, end);
             start = end;
             edges &= edges - 1;
         }
-        let mut groups = self.groups.iter().enumerate().fold(0u32, |m, (g, &mask)| {
-            m | (u32::from(mask & p.work != 0) << g)
-        });
+        let mut groups = self
+            .groups
+            .iter()
+            .enumerate()
+            .fold(0u32, |m, (g, &mask)| m | (u32::from(mask & work != 0) << g));
         while groups != 0 {
             let start = groups.trailing_zeros() as usize;
             let end = start + (groups >> start).trailing_ones() as usize;
             score += self.run(blocks, 2, start, end);
             groups &= !((1 << end) - 1);
         }
-        for (&id, s) in self.local.iter().zip(p.shifts[..days].windows(3)) {
+        score
+    }
+
+    // Price every complete three-day window in [start, end).
+    fn local_cost(&self, blocks: &[Block], plan: &Plan, start: usize, end: usize) -> i32 {
+        let mut score = 0;
+        for (&id, s) in self.local[start..]
+            .iter()
+            .zip(plan.shifts[start..end].windows(3))
+        {
             let table = &blocks[id as usize];
             score += table[s[0] as usize + 5 * s[1] as usize + 25 * s[2] as usize] as i32;
         }
@@ -69,18 +88,60 @@ struct Roster {
     blocks: Vec<Block>,
 }
 
+// Integer Metropolis thresholds. Above 67 units the probability
+// at the hottest epoch is less than one draw in 2^24.
+fn thresholds(epoch: usize) -> [u32; 68] {
+    let temperature = 4. * 0.04f64.powf(epoch as f64 / EPOCHS as f64);
+    let mut accept = [0u32; 68];
+    for (delta, threshold) in accept.iter_mut().enumerate().skip(1) {
+        *threshold = ((-(delta as f64) / temperature).exp() * 16777216.).ceil() as u32;
+        if *threshold <= 1 {
+            break;
+        }
+    }
+    accept
+}
+
 impl Roster {
+    fn score(&self, worker: usize) -> Score {
+        let prices = &self.prices[worker];
+        let plan = &self.plans[worker];
+        let calendar = prices.calendar(&self.blocks, self.days, plan.work);
+        Score {
+            calendar,
+            total: calendar + prices.local_cost(&self.blocks, plan, 0, self.days),
+        }
+    }
+
+    fn rescore(&self, worker: usize, old: Score, plan: &Plan, start: usize, end: usize) -> Score {
+        let prices = &self.prices[worker];
+        let before = &self.plans[worker];
+        let calendar = if before.work == plan.work {
+            old.calendar
+        } else {
+            prices.calendar(&self.blocks, self.days, plan.work)
+        };
+        // Only windows overlapping the exchange can change.
+        let window = |p: &Plan| {
+            prices.local_cost(
+                &self.blocks,
+                p,
+                start.saturating_sub(2),
+                (end + 2).min(self.days),
+            )
+        };
+        Score {
+            calendar,
+            total: old.total - old.calendar + calendar + window(plan) - window(before),
+        }
+    }
+
     fn search(&mut self, expected: f64, stop: &impl Fn() -> bool) -> Option<Vec<Plan>> {
         let n = self.plans.len();
-        let mut scores: Vec<_> = self
-            .prices
-            .iter()
-            .zip(&self.plans)
-            .map(|(c, p)| c.score(&self.blocks, self.days, p))
-            .collect();
+        let mut scores: Vec<_> = (0..n).map(|k| self.score(k)).collect();
         // At most 128 workers, each with <= 31 daily runs, 8 group
         // runs, 29 local windows and a count term, all priced in u16.
-        let mut total: i32 = scores.iter().sum();
+        let mut total: i32 = scores.iter().map(|s| s.total).sum();
         if total as f64 != expected || total == 0 {
             return None;
         }
@@ -96,22 +157,21 @@ impl Roster {
         // Scale work down for small rosters. A proposal only touches two
         // workers and their cached totals. Keep the best across uphill moves.
         let batch = self.columns.len().min(2048);
-        for epoch in 0..1000 {
+        for epoch in 0..EPOCHS {
             if stop() || best == 0 {
                 break;
             }
-            let temperature = 4. * 0.04f64.powf(epoch as f64 / 1000.);
-            // Integer Metropolis thresholds. Above 67 units the probability
-            // at the hottest epoch is less than one draw in 2^24.
-            let mut accept = [0u32; 68];
-            for (delta, threshold) in accept.iter_mut().enumerate().skip(1) {
-                *threshold = ((-(delta as f64) / temperature).exp() * 16777216.).ceil() as u32;
-                if *threshold <= 1 {
-                    break;
-                }
-            }
+            let accept = thresholds(epoch);
             for _ in 0..batch {
-                let i = draw(n);
+                // A four-way tournament targets expensive assignments.
+                // The other worker remains uniform, even at zero cost.
+                let mut i = draw(n);
+                for _ in 0..3 {
+                    let k = draw(n);
+                    if scores[k].total > scores[i].total {
+                        i = k;
+                    }
+                }
                 let j = draw(n);
                 if i == j {
                     continue;
@@ -132,9 +192,9 @@ impl Roster {
                 let change = (a.work ^ b.work) & ((1 << end) - (1 << start));
                 a.work ^= change;
                 b.work ^= change;
-                let sa = self.prices[i].score(&self.blocks, self.days, &a);
-                let sb = self.prices[j].score(&self.blocks, self.days, &b);
-                let delta = sa + sb - scores[i] - scores[j];
+                let sa = self.rescore(i, scores[i], &a, start, end);
+                let sb = self.rescore(j, scores[j], &b, start, end);
+                let delta = sa.total + sb.total - scores[i].total - scores[j].total;
                 if delta > 0
                     && draw(1 << 24) as u32 >= accept.get(delta as usize).copied().unwrap_or(0)
                 {

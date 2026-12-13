@@ -366,3 +366,62 @@ fn penalties(
     }
     Some(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incremental_scores_match_unpacked_prices_for_every_interval() {
+        let days = 31;
+        let mut cost = Cost::new(days);
+        for (i, price) in cost.runs.iter_mut().enumerate() {
+            *price = i as u16;
+        }
+        for (d, table) in cost.local.iter_mut().enumerate() {
+            for (code, price) in table.iter_mut().enumerate() {
+                *price = (d + code) as u16;
+            }
+        }
+        cost.groups = (0..8).map(|g| 3 << (g * 4)).collect();
+        let mut blocks = vec![];
+        let prices = cost.pack(&mut blocks);
+        let initial = Plan::default();
+        let roster = Roster {
+            days,
+            kinds: 4,
+            columns: vec![],
+            plans: vec![initial],
+            prices: vec![prices],
+            blocks,
+        };
+        let base = roster.score(0);
+        for start in 0..days {
+            for end in start + 1..=days {
+                let mut plan = initial;
+                plan.work = (1 << end) - (1 << start);
+                for d in start..end {
+                    plan.shifts[d] = (1 + d % 4) as u8;
+                }
+                let score = roster.rescore(0, base, &plan, start, end);
+                let mut expected = start * 32 + end;
+                if start > 0 {
+                    expected += 1024 + start;
+                }
+                if end < days {
+                    expected += 1024 + end * 32 + days;
+                }
+                let active: Vec<_> = (0..8)
+                    .filter(|g| (3u32 << (4 * g)) & plan.work != 0)
+                    .collect();
+                if let (Some(first), Some(last)) = (active.first(), active.last()) {
+                    expected += 2048 + first * 32 + last + 1;
+                }
+                for (d, s) in plan.shifts[..days].windows(3).enumerate() {
+                    expected += d + usize::from(s[0] + 5 * s[1] + 25 * s[2]);
+                }
+                assert_eq!(score.total, expected as i32, "{start}..{end}");
+            }
+        }
+    }
+}
