@@ -2,10 +2,11 @@
 # requires-python = ">=3.12"
 # dependencies = ["highspy==1.16.1", "numpy==2.5.5"]
 # ///
-"""Measure time to a proved roster optimum, excluding MPS parsing."""
+"""Compare verified roster solutions and time to proof on pinned MIPLIB inputs."""
 
 import argparse
 import csv
+import math
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -71,16 +72,19 @@ def jkopt(path, binary, limit):
             ],
             timeout=limit + 10,
         )
-        if not point.exists():
+        if "objective" in fields:
+            objective = float(fields["objective"])
+            with redirect_stdout(sys.stderr):
+                verify(path, point, objective)
+        elif fields["status"] in ("TimeLimit", "NodeLimit", "IterationLimit"):
+            objective = math.inf
+        else:
             raise ValueError(fields)
-        objective = float(fields["objective"])
-        with redirect_stdout(sys.stderr):
-            verify(path, point, objective)
         return (
             fields["status"],
             objective,
-            float(fields["bound"]),
-            float(fields["gap"]),
+            float(fields.get("bound", -math.inf)),
+            float(fields.get("gap", math.inf)),
             float(fields["solve_s"]),
             fields["wall_s"],
         )
@@ -91,13 +95,19 @@ def main():
     parser.add_argument("binary", type=Path)
     parser.add_argument("--limit", type=int, default=30)
     parser.add_argument("--trials", type=int, default=3)
+    parser.add_argument("--names", nargs="+", default=["nursesched-medium-hint03"])
+    parser.add_argument(
+        "--before",
+        type=Path,
+        help="compare with a previous jkopt build instead of HiGHS",
+    )
     args = parser.parse_args()
     if min(args.limit, args.trials) < 1:
         parser.error("expected a positive time limit and trial count")
-    row, path = next(cases("stress", 3, ["nursesched-medium-hint03"], "milp"))
     out = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     out.writerow(
         [
+            "name",
             "trial",
             "solver",
             "limit_s",
@@ -109,22 +119,35 @@ def main():
             "wall_s",
         ]
     )
-    order = ["jkopt", f"HiGHS-{highspy.Highs().version()}"]
-    for trial in range(1, args.trials + 1):
-        for label in order:
-            result = (
-                jkopt(path, args.binary, args.limit)
-                if label == "jkopt"
-                else highs(path, args.limit)
-            )
-            if (
-                result[0] == "Optimal"
-                and abs(result[1] - float(row["mip_optimum"])) > TOL
-            ):
-                raise ValueError(result)
-            out.writerow([trial, label, args.limit, *result])
-            sys.stdout.flush()
-        order.reverse()
+    order = [
+        ("jkopt", args.binary),
+        (
+            "before" if args.before else f"HiGHS-{highspy.Highs().version()}",
+            args.before,
+        ),
+    ]
+    for row, path in cases("stress", 3, args.names, "milp"):
+        if not row["name"].startswith("nursesched-"):
+            parser.error(f"expected a nurse roster, got {row['name']}")
+        optimum = float(row["mip_optimum"])
+        for trial in range(1, args.trials + 1):
+            for label, binary in order:
+                result = (
+                    jkopt(path, binary, args.limit)
+                    if binary is not None
+                    else highs(path, args.limit)
+                )
+                status, cost, bound, gap, *_ = result
+                if not (bound <= optimum + TOL and cost >= optimum - TOL):
+                    raise ValueError((path, label, result))
+                if status == "Optimal" and not (
+                    math.isclose(cost, optimum, abs_tol=TOL, rel_tol=TOL)
+                    and 0 <= gap <= TOL
+                ):
+                    raise ValueError((path, label, result))
+                out.writerow([row["name"], trial, label, args.limit, *result])
+                sys.stdout.flush()
+            order.reverse()
 
 
 if __name__ == "__main__":
