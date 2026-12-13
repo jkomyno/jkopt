@@ -120,6 +120,20 @@ struct State {
 }
 
 impl State {
+    fn violated(&self, j: usize, eps: f64) -> bool {
+        let v = self.z[j];
+        (v.clamp(self.bounds[j].lo, self.bounds[j].hi) - v).abs() > eps
+    }
+
+    fn update_violation(&self, mask: &mut [u64], row: usize, j: usize, eps: f64) {
+        let bit = 1 << (row % 64);
+        if self.violated(j, eps) {
+            mask[row / 64] |= bit;
+        } else {
+            mask[row / 64] &= !bit;
+        }
+    }
+
     fn has_open_price(&self, eps: f64) -> bool {
         self.reduced
             .iter()
@@ -434,15 +448,11 @@ impl Simplex {
         }
     }
 
-    // Only a sparse dual exchange without bound flips can retain the mask.
+    // Sparse dual exchanges retain the mask. Flips update it separately.
     // The pivot row is in affected (nonzero diagonal), so this also checks
     // the new basic column. The leaving variable has a finite endpoint and
     // price. All other writes are covered by the two solve supports.
     fn check_state(&self, state: &State, pivot: &mut Pivot, eps: f64) -> bool {
-        let violated = |j: usize| {
-            let v = state.z[j];
-            (v.clamp(state.bounds[j].lo, state.bounds[j].hi) - v).abs() > eps
-        };
         let mask = &mut pivot.violations;
         if mask.is_empty() {
             let finite = |xs: &[f64]| xs.iter().fold(true, |all, v| all & v.is_finite());
@@ -452,7 +462,7 @@ impl Simplex {
             if Factor::index_limit(self.basic.len()) > 0 {
                 mask.resize(self.basic.len().div_ceil(64), 0);
                 for (i, &j) in self.basic.iter().enumerate() {
-                    if violated(j) {
+                    if state.violated(j, eps) {
                         mask[i / 64] |= 1 << (i % 64);
                     }
                 }
@@ -463,12 +473,7 @@ impl Simplex {
                 if !state.z[j].is_finite() {
                     return false;
                 }
-                let bit = 1 << (i % 64);
-                if violated(j) {
-                    mask[i / 64] |= bit;
-                } else {
-                    mask[i / 64] &= !bit;
-                }
+                state.update_violation(mask, i, j, eps);
             }
             if pivot.support.iter().any(|&j| !state.reduced[j].is_finite()) {
                 return false;
@@ -699,12 +704,14 @@ impl Simplex {
 
     // Form the combined change to the right hand side for all flips so
     // they cost a single forward solve, independent of the batch size.
-    fn apply_flips(&mut self, state: &mut State, pivot: &mut Pivot) {
+    fn apply_flips(&mut self, state: &mut State, pivot: &mut Pivot, eps: f64) {
         let rhs = &mut pivot.cross;
         let n = self.rows.ncols();
 
-        pivot.cross_support.clear();
-        rhs.fill(0.0);
+        let touched = &mut pivot.cross_support;
+        clear_work(rhs, touched);
+        let limit = Factor::index_limit(rhs.len());
+        let mut indexed = limit > 0;
 
         for (j, _) in pivot.flips.drain(..) {
             let to = if self.status[j] == Lower {
@@ -718,20 +725,46 @@ impl Simplex {
 
             if j < n {
                 let (indices, values) = self.columns.row(j);
-
+                indexed &= touched.len() + indices.len() <= limit;
+                if indexed {
+                    touched.extend(indices.iter().map(|&i| i as usize));
+                }
                 for (&i, &a) in indices.iter().zip(values) {
                     rhs[i as usize] -= delta * a;
                 }
             } else {
+                indexed &= touched.len() < limit;
+                if indexed {
+                    touched.push(j - n);
+                }
                 rhs[j - n] -= delta;
             }
             state.z[j] = value;
             self.status[j] = to;
         }
-        self.factor.solve(rhs);
+        if !indexed {
+            touched.clear();
+        }
+        self.factor.forward(rhs, touched);
 
-        for (i, &j) in self.basic.iter().enumerate() {
-            state.z[j] += rhs[i];
+        if touched.is_empty() {
+            pivot.violations.clear();
+            for (i, &j) in self.basic.iter().enumerate() {
+                state.z[j] += rhs[i];
+            }
+        } else {
+            // Forward solve sorts and deduplicates shared destinations.
+            // Refresh these rows before reusing cross for edge weights.
+            for &i in touched.iter() {
+                let j = self.basic[i];
+                state.z[j] += rhs[i];
+                if !state.z[j].is_finite() {
+                    pivot.violations.clear();
+                }
+                if !pivot.violations.is_empty() {
+                    state.update_violation(&mut pivot.violations, i, j, eps);
+                }
+            }
         }
     }
 
@@ -1039,9 +1072,8 @@ impl Simplex {
                 }
                 Step::Pivot { row, column, to } => {
                     if !pivot.flips.is_empty() {
-                        pivot.violations.clear();
                         *iterations += pivot.flips.len() as u64;
-                        self.apply_flips(state, &mut pivot);
+                        self.apply_flips(state, &mut pivot, eps);
                     }
                     if !self.pivot(state, &mut pivot, row, column, to) {
                         return (Status::NumericalError, None);
