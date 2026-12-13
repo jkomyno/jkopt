@@ -214,6 +214,24 @@ fn direct_session_reuses_the_returned_maximization_point_after_updates() {
 #[cfg(feature = "wgpu")]
 #[test]
 fn batched_gpu_cones_with_box_rows_and_changing_costs() {
+    check_cones(jkopt::Device::Wgpu, Precision::F32);
+}
+
+#[cfg(feature = "cuda")]
+#[test]
+#[ignore = "requires an NVIDIA GPU"]
+fn cuda_quadratics_and_mixed_cone_batches() {
+    for precision in [Precision::F32, Precision::F64] {
+        check_quadratic(Settings {
+            device: jkopt::Device::Cuda,
+            ..settings(precision)
+        });
+        check_cones(jkopt::Device::Cuda, precision);
+    }
+}
+
+#[cfg(any(feature = "wgpu", feature = "cuda"))]
+fn check_cones(device: jkopt::Device, precision: Precision) {
     // Each independent cone imposes |x + offset| <= radius, with a
     // third coordinate to exercise nontrivial tail norms. A separate row
     // limits x from above. Vary both the branch and the cone placement.
@@ -251,9 +269,9 @@ fn batched_gpu_cones_with_box_rows_and_changing_costs() {
         let mut solver = Solver::new(
             &problem,
             Settings {
-                device: jkopt::Device::Wgpu,
+                device,
                 iteration_limit: 5000,
-                ..settings(Precision::F32)
+                ..settings(precision)
             },
         )
         .unwrap();

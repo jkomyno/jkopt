@@ -839,6 +839,21 @@ floating-point inputs. A positive margin proves separation. Six rays
 needed one to three passes of independent, outward-rounded bound
 propagation to obtain finite endpoints. Only display rounds the margin.
 
+## Single-device CUDA quadratics and cones
+
+```sh
+mise exec -- cargo test --release --locked --features cuda --test conic -- --ignored --exact cuda_quadratics_and_mixed_cone_batches
+```
+
+[The release test](results/conic-h200.json) ran on one NVIDIA H200 with
+`f32` and `f64` iterations. It checked a coupled quadratic of both objective
+senses and 137 affine cones interleaved with scalar bounds, with and without
+quadratic curvature. The session changes costs four times. At the tight
+tolerance, `f32` cone solves may finish on the CPU in `f64`. This is a
+correctness check. It gives no kernel speedup estimate. A debug build
+on H100 aborted in `buildid` 1.1.0 while CubeCL initialized the device
+on Linux. The release test used the same sources.
+
 ## One versus two CUDA devices
 
 The [Mittelmann LP collection](https://plato.asu.edu/ftp/lpfeas.html) includes
