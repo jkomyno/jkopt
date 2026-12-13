@@ -238,6 +238,19 @@ class RunTest(unittest.TestCase):
         binary = self.stub(report)
         runs = list(compare_miplib_root.compare(self.row, binary, binary))
         self.assertEqual([r[1] for r in runs], ["before", "after"])
+        checked = self.stub(
+            'case "$*" in *"--time-limit 2 --node-limit 8 --iteration-limit 10"*) ;; *) exit 2;; esac\n'
+            + report
+        )
+        repeated = list(
+            compare_miplib_root.compare(
+                self.row, checked, checked, nodes=8, iterations=10, seconds=2, repeat=2
+            )
+        )
+        self.assertEqual(
+            [(r[1], r[-1]) for r in repeated],
+            [("before", 1), ("after", 1), ("after", 2), ("before", 2)],
+        )
         for bad in (report.replace("bound -3", "bound 0"), report.replace("t2", "t3")):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 list(compare_miplib_root.compare(self.row, self.stub(bad), binary))
