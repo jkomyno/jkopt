@@ -41,7 +41,10 @@ returned points using HiGHS to read the original constraints. Maximum
 violation was 1.82e-12. The infeasible status for `enlight4` agreed
 with the MIPLIB reference.
 
-Five cases still time out. `supportcase30`, `supportcase22`,
+The [follow-up comparison](root.md) isolates simplex work, standalone LP
+relaxations and binary bounds on the four root timeouts.
+
+Five cases still time out in this baseline. `supportcase30`, `supportcase22`,
 `nursesched-medium-hint03` and `physiciansched3-3` spend the budget
 at the root LP. `markshare2` explores tens of thousands of nodes.
 

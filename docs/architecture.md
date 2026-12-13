@@ -56,7 +56,18 @@ interface.
 ## Automatic LP selection
 
 For LPs, `Solver::new_auto` accepts the same inputs as revised simplex. Budgets
-below 128 iterations go straight to simplex. Otherwise, a [matching
+below 128 iterations go straight to simplex. On unit boxes with at least
+one zero-cost variable, the [objective face trial](../src/pdlp/face.rs)
+first fixes priced variables to their cheapest endpoints. A row whose
+maximum equals its lower bound forces every free term to its maximizing
+endpoint. The analogous rule holds at the upper bound. Propagation uses
+integer coefficients with absolute sum at most 2⁵² after omitting fixed
+zeros. The trial tries midpoints and distributes the remaining right-hand
+side of unit sum equalities equally. A feasible point attains the box
+bound with zero row prices. The solver checks the original KKT conditions,
+including rows skipped during propagation. Failure discards all fixings.
+
+A [matching
 solver](../src/pdlp/auto/assignment.rs) checks for a unit assignment LP.
 It first contracts a fixed supply `s = 1` in a balance `sum x_j − s = 0`.
 The supply has the opposite sign to the other terms. This distinguishes
@@ -425,6 +436,15 @@ each pivot whose current right-hand side is zero. Storage grows with
 the nonzeros of the input, factors and updates, plus linear work vectors.
 Fill during elimination can still make the factors dense.
 
+For at least 2,048 rows, the simplex pivot records positions reached by
+nonzero sources in the forward and transpose solves. This is a conservative
+support set even with cancellation. The approach follows Scott and Tůma,
+*Algorithms for Sparse Linear Systems*, Theorem 5.2. The solver still visits
+the factors in solve order. Sorted unique positions preserve the original
+accumulation and tie order while avoiding full scans of the dual ratio
+candidates, basic values and edge weights. If the index list grows past
+one sixteenth of the vector during a scatter, dense loops take over.
+
 Each solve reconstructs basic values and reduced costs from the retained
 basis and current data. If a bound edit leaves prices valid, dual simplex
 repairs violated bounds using steepest-edge pricing. A feasible point
@@ -520,6 +540,16 @@ to recover missing finite bounds where possible, then rounds integer
 endpoints inward. An empty discrete interval proves infeasibility.
 Unresolved infinite integer bounds and integer endpoints beyond ±2⁵³
 are rejected. Continuous variables can remain unbounded.
+
+For binary unit boxes with nonnegative minimization costs, the solver can
+[probe the zero-cost face](../src/pdlp/face.rs). An endpoint is impossible
+if moving a binary term there from its best endpoint loses more than the
+available row slack. If propagation contradicts a row, or if both choices
+of a high-degree free bit lead to contradictions, every feasible integer
+solution must pay at least the smallest positive cost above the offset.
+Only this bound survives. No conditional fixings reach the simplex basis.
+Maximization uses the sign-reversed objective. See the [paired root
+measurements](../benchmarks/root.md).
 
 [Root cuts](../src/pdlp/milp/integral.rs) round each pure integer
 row inward to multiples of its coefficient GCD. On systems of at most
