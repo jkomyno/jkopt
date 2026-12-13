@@ -69,6 +69,83 @@ fn parity(lists: &[Vec<(i64, u32)>], domains: &[u64], demand: &Prices) -> bool {
     true
 }
 
+fn propagate(lists: &[Vec<(i64, u32)>], domains: &mut [u64], demand: &Prices) -> bool {
+    // Sum mandatory and possible coverage. Saturated day totals
+    // determine every undecided worker's bit on that day.
+    let mut bounds = Vec::with_capacity(domains.len());
+
+    loop {
+        bounds.clear();
+
+        let mut lo = [0i64; WIDTH];
+        let mut hi = [0i64; WIDTH];
+
+        for (list, &set) in lists.iter().zip(domains.iter()) {
+            let (mut all, mut any) = (u32::MAX, 0u32);
+
+            for j in bits(set) {
+                all &= list[j].1;
+                any |= list[j].1;
+            }
+            bounds.push((all, any));
+
+            for d in bits(all.into()) {
+                lo[d] += 1;
+            }
+
+            for d in bits(any.into()) {
+                hi[d] += 1;
+            }
+        }
+
+        let (mut off, mut on) = (0, 0);
+
+        for d in 0..WIDTH {
+            if lo[d] > demand[d] || hi[d] < demand[d] {
+                return false;
+            }
+            if lo[d] == demand[d] {
+                off |= 1u32 << d;
+            }
+            if hi[d] == demand[d] {
+                on |= 1u32 << d;
+            }
+        }
+
+        let mut changed = false;
+
+        for ((list, set), (all, any)) in lists
+            .iter()
+            .zip(domains.iter_mut())
+            .zip(bounds.iter().copied())
+        {
+            let forbid = off & !all;
+            let require = on & any;
+
+            if (forbid & any) | (require & !all) == 0 {
+                continue;
+            }
+
+            for j in bits(*set) {
+                let m = list[j].1;
+
+                if m & forbid != 0 || m & require != require {
+                    *set &= !(1 << j);
+                    changed = true;
+                }
+            }
+
+            if *set == 0 {
+                return false;
+            }
+        }
+
+        if !changed {
+            return true;
+        }
+    }
+}
+
 struct Search<'a> {
     lists: &'a [Vec<(i64, u32)>],
     demand: &'a Prices,
@@ -79,10 +156,15 @@ struct Search<'a> {
 
 impl Search<'_> {
     fn branch(&mut self, mut domains: Vec<u64>, mut y: Prices, depth: usize) -> Outcome {
-        if depth > 48 || self.nodes == 0 || (self.stop)() {
+        if depth > 64 || self.nodes == 0 || (self.stop)() {
             return Outcome::Interrupted;
         }
         self.nodes -= 1;
+
+        if !propagate(self.lists, &mut domains, self.demand) {
+            return Outcome::Impossible;
+        }
+
         let rounds = if depth == 0 { 500 } else { 64 };
 
         let mut freq = vec![[0u16; WIDTH]; domains.len()];
@@ -272,6 +354,24 @@ pub(super) fn solve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saturated_days_force_other_days_until_stable() {
+        let lists = [
+            vec![(0, 0), (0, 3)],
+            vec![(0, 2), (0, 4)],
+            vec![(0, 0), (0, 4)],
+        ];
+
+        let mut demand = [0; WIDTH];
+        demand[..3].fill(1);
+
+        let mut sets = [3; 3];
+        assert!(propagate(&lists, &mut sets, &demand));
+        assert_eq!(sets, [2, 2, 1]);
+        demand[2] = 0;
+        assert!(!propagate(&lists, &mut [3; 3], &demand));
+    }
 
     #[test]
     fn parity_rejects_a_fractional_cover_and_limits_do_not_prove_infeasibility() {
