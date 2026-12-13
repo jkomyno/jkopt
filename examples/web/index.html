@@ -3,7 +3,7 @@
   <meta charset="utf-8" />
   <title>jkopt in the browser</title>
   <!-- Serve this directory after scripts/build_web.sh. Query parameters:
-       model (a path to an MPS file, default afiro.mps) and device (wgpu or cpu). -->
+       model (a path to an MPS or QPS file, default allocation.qps) and device (wgpu or cpu). -->
   <pre id="report">solving</pre>
   <script type="module">
     import init, { solve } from "./pkg/web.js";
@@ -11,7 +11,7 @@
     const report = document.getElementById("report");
     const query = new URLSearchParams(location.search);
     try {
-      const [, response] = await Promise.all([init(), fetch(query.get("model") ?? "afiro.mps")]);
+      const [, response] = await Promise.all([init(), fetch(query.get("model") ?? "allocation.qps")]);
       if (!response.ok) throw new Error(`${response.url}: ${response.status}`);
       report.textContent = await solve(await response.text(), query.get("device") ?? "wgpu");
     } catch (error) {

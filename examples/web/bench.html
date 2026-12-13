@@ -14,7 +14,7 @@ function log(row) {
   output.textContent = rows.map(item => JSON.stringify(item)).join("\n");
 }
 try {
-  const response = await fetch(query.get("model") ?? "afiro.mps");
+  const response = await fetch(query.get("model") ?? "allocation.qps");
   if (!response.ok) throw new Error(response.statusText);
   const text = await response.text();
   const start = performance.now();
