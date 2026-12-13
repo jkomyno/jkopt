@@ -845,3 +845,80 @@ fn roster_exchanges_preserve_cover_and_recheck_private_constraints() {
         }
     }
 }
+
+#[test]
+fn pricing_requires_proof_that_adjacent_intervals_cannot_split() {
+    // Two workers are needed on both of the first two days. Each maximal
+    // two-day run costs three. Without a join row the two free singletons
+    // can be used instead and that cost cannot be assumed.
+    for join in [true, false] {
+        let mut lo = vec![2., 2., 0.];
+        let mut hi = lo.clone();
+        let mut entries = vec![];
+        let mut costs = vec![0.; 6];
+        for j in 0..6 {
+            entries.extend([(j % 3, j, 1.), (3 + j, j, 1.)]);
+            lo.push(f64::NEG_INFINITY);
+            hi.push(1.);
+        }
+        for w in 0..2 {
+            for rest in [false, true] {
+                let mut runs = vec![];
+                for start in 0..3 {
+                    for end in start + 1..=3 {
+                        runs.push((start, end, costs.len()));
+                        costs.push(if !rest && start == 0 && end == 2 {
+                            3.
+                        } else {
+                            0.
+                        });
+                    }
+                }
+                for d in 0..3 {
+                    let i = lo.len();
+                    entries.push((i, w * 3 + d, 1.));
+                    for &(s, e, j) in &runs {
+                        if s <= d && d < e {
+                            entries.push((i, j, if rest { 1. } else { -1. }));
+                        }
+                    }
+                    lo.push(f64::from(rest));
+                    hi.push(f64::from(rest));
+                    if d > 0 && (join || rest || d != 1) {
+                        for &(s, e, j) in &runs {
+                            if s == d || e == d {
+                                entries.push((lo.len(), j, 1.));
+                            }
+                        }
+                        lo.push(f64::NEG_INFINITY);
+                        hi.push(1.);
+                    }
+                }
+            }
+        }
+        let n = costs.len();
+        let p = Problem::minimize(
+            costs,
+            Csr::from_triplets(lo.len(), n, entries).unwrap(),
+            Bounds::new(lo, hi).unwrap(),
+            Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+        )
+        .unwrap();
+        let result = solve_milp(
+            &p,
+            &(0..n).collect::<Vec<_>>(),
+            Settings {
+                iteration_limit: 1,
+                ..Settings::default()
+            },
+            1,
+        )
+        .unwrap();
+        assert_eq!(result.best_bound, Some(if join { 6. } else { 0. }));
+        if join {
+            assert_eq!(result.status, MilpStatus::Optimal);
+            assert_eq!(result.incumbent.unwrap().objective, 6.);
+            assert_eq!(result.iterations, 0);
+        }
+    }
+}

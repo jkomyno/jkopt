@@ -480,15 +480,30 @@ pub fn solve_milp(
 
             let mut point = point;
 
+            let price_stop = || {
+                settings
+                    .time_limit
+                    .is_some_and(|t| start.elapsed() >= t - t / 3)
+            };
             if bound < sign * point.objective
-                && let Some(fixed) = roster::improve(original, simplex, &point, improve_stop)
-                && let Some(x) = dive::trial(original, simplex, integer_columns, &fixed, expired)
-                && let Some(better) =
-                    candidate(original, x, integer_columns, solver.settings.tolerance)
-                && sign * better.objective < sign * point.objective
-                && bound <= sign * better.objective
+                && let Some(trial) =
+                    roster::improve(original, simplex, &point, improve_stop, price_stop)
             {
-                point = better;
+                if let Some(fixed) = trial.fixed
+                    && let Some(x) =
+                        dive::trial(original, simplex, integer_columns, &fixed, expired)
+                    && let Some(better) =
+                        candidate(original, x, integer_columns, solver.settings.tolerance)
+                    && sign * better.objective < sign * point.objective
+                    && bound <= sign * better.objective
+                {
+                    point = better;
+                }
+                if let Some(lower) = trial.lower
+                    && lower <= sign * point.objective
+                {
+                    bound = bound.max(lower);
+                }
             }
             result.incumbent = Some(point);
         }

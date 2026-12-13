@@ -3,6 +3,8 @@
 
 use super::{Block, Plan, Prices, Problem, Roster, Simplex, WIDTH};
 
+mod bound;
+
 struct Cost {
     local: Vec<[u16; 125]>,
     runs: Vec<u16>,
@@ -255,7 +257,7 @@ pub(super) fn compile(
     simplex: &Simplex,
     seed: &[f64],
     stop: &impl Fn() -> bool,
-) -> Option<Roster> {
+) -> Option<(Roster, Option<bound::Dual>)> {
     if p.num_rows() == 0 || p.sense() != crate::Sense::Minimize || stop() {
         return None;
     }
@@ -274,29 +276,33 @@ pub(super) fn compile(
         }
         let price = price as u16;
 
-        match role {
-            Role::Interval(w, k, mask) => {
-                let start = mask.trailing_zeros() as usize;
-                let end = 32 - mask.leading_zeros() as usize;
+        if let Role::Interval(w, k, mask) = role {
+            let start = mask.trailing_zeros() as usize;
+            let end = 32 - mask.leading_zeros() as usize;
 
-                if mask.count_ones() as usize != end - start {
-                    return None;
-                }
-                roster.costs[w].runs[k * WIDTH * WIDTH + start * WIDTH + end] = price;
+            if mask.count_ones() as usize != end - start {
+                return None;
             }
-            Role::Shift(w, d, k) => {
-                let start = d.min(roster.days - 3);
-
-                for (code, value) in roster.costs[w].local[start].iter_mut().enumerate() {
-                    if code / [1, 5, 25][d - start] % 5 == k {
-                        *value = value.checked_add(price)?;
-                    }
-                }
-            }
-            _ => {}
+            roster.costs[w].runs[k * WIDTH * WIDTH + start * WIDTH + end] = price;
         }
     }
     penalties(p, &mut roster, &roles, simplex, stop)?;
+    // Project only the interval and slack costs. Day pricing adds
+    // the cheapest shift separately, so include shift prices only after
+    // the projection to avoid double charging.
+    let dual = bound::prepare(p, simplex, &roster, &roles, stop);
+    for (j, &role) in roles.iter().enumerate() {
+        if let Role::Shift(w, d, k) = role {
+            let price = p.objective()[j] as u16;
+            let start = d.min(roster.days - 3);
+
+            for (code, value) in roster.costs[w].local[start].iter_mut().enumerate() {
+                if code / [1, 5, 25][d - start] % 5 == k {
+                    *value = value.checked_add(price)?;
+                }
+            }
+        }
+    }
     let mut blocks = vec![];
     let mut prices = Vec::with_capacity(roster.costs.len());
 
@@ -307,14 +313,17 @@ pub(super) fn compile(
 
         prices.push(cost.pack(&mut blocks));
     }
-    Some(Roster {
-        days: roster.days,
-        kinds: roster.kinds,
-        columns: roster.columns,
-        plans: roster.plans,
-        prices,
-        blocks,
-    })
+    Some((
+        Roster {
+            days: roster.days,
+            kinds: roster.kinds,
+            columns: roster.columns,
+            plans: roster.plans,
+            prices,
+            blocks,
+        },
+        dual,
+    ))
 }
 
 // A paid slack can relax multiple rows. For each shift pattern, charge

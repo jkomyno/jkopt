@@ -240,28 +240,37 @@ impl Roster {
     }
 }
 
+pub(super) struct Trial {
+    pub fixed: Option<Vec<(u32, bool)>>,
+    pub lower: Option<f64>,
+}
+
 pub(super) fn improve(
     p: &Problem,
     simplex: &Simplex,
     point: &Incumbent,
     stop: impl Fn() -> bool,
-) -> Option<Vec<(u32, bool)>> {
-    let mut roster = compile::compile(p, simplex, &point.x, &stop)?;
+    price_stop: impl Fn() -> bool,
+) -> Option<Trial> {
+    let (mut roster, dual) = compile::compile(p, simplex, &point.x, &stop)?;
     // Avoid cancellation when the model has a large objective offset.
     let expected = p.objective().iter().zip(&point.x).map(|(c, x)| c * x).sum();
-    let plans = roster.search(expected, &stop)?;
-    let mut fixed = Vec::with_capacity(roster.columns.len());
+    let fixed = roster.search(expected, &stop).map(|plans| {
+        let mut fixed = Vec::with_capacity(roster.columns.len());
 
-    for (plan, cols) in plans
-        .iter()
-        .zip(roster.columns.chunks_exact(roster.kinds * roster.days))
-    {
-        for (t, &j) in cols.iter().enumerate() {
-            fixed.push((
-                j,
-                plan.shifts[t / roster.kinds] as usize == t % roster.kinds + 1,
-            ));
+        for (plan, cols) in plans
+            .iter()
+            .zip(roster.columns.chunks_exact(roster.kinds * roster.days))
+        {
+            for (t, &j) in cols.iter().enumerate() {
+                fixed.push((
+                    j,
+                    plan.shifts[t / roster.kinds] as usize == t % roster.kinds + 1,
+                ));
+            }
         }
-    }
-    Some(fixed)
+        fixed
+    });
+    let lower = dual.map(|dp| dp.lower(price_stop));
+    Some(Trial { fixed, lower })
 }
