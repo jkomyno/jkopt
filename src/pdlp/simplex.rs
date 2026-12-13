@@ -336,6 +336,19 @@ impl Simplex {
         }
     }
 
+    // Approximate multipliers only propose an aggregation. The separator
+    // rounds them and recomputes the entire equation from the input.
+    pub(super) fn tableau(&self, j: usize) -> Option<Vec<f64>> {
+        let k = self.basic.iter().position(|&v| v == j)?;
+        let mut prices = vec![0.; self.basic.len()];
+        prices[k] = -self.scale[j];
+        self.factor.solve_transpose(&mut prices);
+        for (v, d) in prices.iter_mut().zip(&self.scale[self.columns.nrows()..]) {
+            *v /= d;
+        }
+        Some(prices)
+    }
+
     pub(super) fn basis(&self) -> (&[BasisStatus], &[BasisStatus]) {
         self.status.split_at(self.status.len() - self.basic.len())
     }

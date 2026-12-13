@@ -206,10 +206,13 @@ pub(in crate::pdlp::milp) fn strengthen(
 }
 
 pub(in crate::pdlp::milp) fn append(solver: &Solver, cuts: Vec<Cut>, rhs: f64) -> Option<Solver> {
+    append_many(solver, cuts.into_iter().map(|c| (c, rhs)).collect())
+}
+
+pub(in crate::pdlp::milp) fn append_many(solver: &Solver, cuts: Vec<(Cut, f64)>) -> Option<Solver> {
     if cuts.is_empty() {
         return None;
     }
-
     let Backend::Simplex(simplex) = &solver.backend else {
         return None;
     };
@@ -220,7 +223,9 @@ pub(in crate::pdlp::milp) fn append(solver: &Solver, cuts: Vec<Cut>, rhs: f64) -
     let mut indices = a.col_idx().to_vec();
     let mut values = a.values().to_vec();
 
-    for (cols, coefficients) in cuts {
+    let mut upper = p.row_bounds().upper().to_vec();
+    for ((cols, coefficients), rhs) in cuts {
+        upper.push(rhs);
         indices.extend(cols);
         values.extend(coefficients);
         ptr.push(u32::try_from(indices.len()).ok()?);
@@ -232,8 +237,6 @@ pub(in crate::pdlp::milp) fn append(solver: &Solver, cuts: Vec<Cut>, rhs: f64) -
     let mut lower = p.row_bounds().lower().to_vec();
     lower.resize(height, f64::NEG_INFINITY);
 
-    let mut upper = p.row_bounds().upper().to_vec();
-    upper.resize(height, rhs);
     let rows = Bounds::new(lower, upper).ok()?;
     let build = match p.sense() {
         Sense::Minimize => Problem::minimize,

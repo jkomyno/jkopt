@@ -14,6 +14,7 @@ mod flow;
 mod integral;
 mod links;
 mod margins;
+mod mir;
 mod packing;
 mod partition;
 mod roster;
@@ -649,7 +650,11 @@ pub fn solve_milp(
         implied_upper = true;
     }
 
-    let linked = links::aggregate(solver.problem(), integer_columns);
+    let linked = if !implied_upper {
+        links::aggregate(solver.problem(), integer_columns)
+    } else {
+        None
+    };
     if let Some(ref p) = linked {
         solver = Solver::new_simplex(p, solver.settings.clone()).map_err(MilpError::Relaxation)?;
     }
@@ -673,6 +678,11 @@ pub fn solve_milp(
             covered.iter().all(|&b| b)
         });
     let original_rows = solver.problem().num_rows();
+    let mut mir_rounds = if !partition && !implied_upper && !unit_covered {
+        2
+    } else {
+        0
+    };
     let mut separating = implied_upper;
     let mut path = Vec::<Branch>::new();
     let mut queue = partition::Queue::default();
@@ -841,6 +851,18 @@ pub fn solve_milp(
                         }
                     }
 
+                    if mir_rounds > 0
+                        && split.is_some()
+                        && result.nodes < node_limit
+                        && result.iterations < settings.iteration_limit
+                        && !dominated(bound, best)
+                        && let Some(next) = mir::separate(&solver, integer_columns, &lp.x, expired)
+                    {
+                        mir_rounds -= 1;
+                        solver = next;
+                        continue;
+                    }
+                    mir_rounds = 0;
                     if let Some(g) = graph.take()
                         && result.nodes <= 8
                         && result.iterations < settings.iteration_limit
