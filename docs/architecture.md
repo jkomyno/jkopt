@@ -630,8 +630,8 @@ A verified dive can seed [roster exchanges](../src/pdlp/milp/roster.rs)
 on minimization problems with consecutive shift coverage equalities and
 daily exclusivity rows. Swapping assignments over the same interval
 between two workers preserves both row families. Packed integer scores
-guide the search. The solver stops proposing swaps halfway through the
-wall-clock budget or after a fixed number of batches. A second dive
+guide the search. The solver limits the number of swap proposals
+and stops starting batches at two thirds of the time budget. A second dive
 uses the proposed assignments to reconstruct auxiliary variables under
 the original deadline. Only a strictly cheaper point that passes the
 original checks can replace the incumbent. The first incumbent timestamp
@@ -675,10 +675,50 @@ worker's cheapest shift cost per day. Floating-point updates choose
 day prices. Pricing, accumulation and rounding the final lower bound
 up to an integer all use integer arithmetic with a scale of 1,024.
 
-Only complete pricing rounds contribute a bound. The solver stops
-pricing at two thirds of the overall time budget, after six million
-prefix expansions or when both stages finish. See the [independent
-cross-check](../benchmarks/calendar-pricing.md).
+Only complete pricing rounds contribute a bound. The two stages share
+a six-million-prefix work cap. See the [independent day-price
+check](../benchmarks/calendar-pricing.md).
+
+### Integer calendar cover
+
+The [cover search](../src/pdlp/milp/roster/compile/bound/cover.rs)
+can raise the rounded day-price bound by one. Let $L$ be the scaled
+dual value, $S=1024$ and $B=\lceil L/S \rceil$. At fixed prices, the
+excess of a worker's calendar is its priced cost above that worker's
+minimum. These excesses are nonnegative integers. A schedule of cost
+$B$ requires a calendar from every worker with total excess at most
+$SB-L$. In particular every individual excess must fit that budget.
+
+A second traversal of the pricing program enumerates these calendars,
+including ties. Each calendar stores active days in a 32-bit mask.
+A worker's domain occupies one 64-bit word, with a set bit for each
+remaining calendar. Branches share the immutable lists. If a list
+overflows, enumeration runs out of work or the deadline interrupts a
+search, the solver retains the earlier bound. It cannot exclude a
+schedule based on a partial list.
+
+Each branch re-prices the lists against daily demand. A calendar can
+be dropped when its reduced cost alone exceeds the remaining budget.
+The solver also checks the parity of daily demand. Starting with one
+reference mask per worker, every change to aggregate coverage modulo
+two is an XOR of differences from those references. If Gaussian
+elimination over the binary field cannot express the required change,
+the branch is impossible. Otherwise the search splits on whether a
+worker covers a day. Both alternatives must fail to exclude that branch.
+
+An exhaustive failure proves a lower bound of $B+1$. To look for a
+matching schedule, the solver tries a separate list restricted to half
+a cost unit of individual excess. This attempt cannot raise the bound.
+When masks are available, the solver fills shift quotas and swaps shift
+labels without changing anyone's active days. Otherwise it uses the
+original exchange search. Both paths require a fresh integer dive and
+verification of a candidate in original coordinates.
+
+The pricing and cover searches share half of the overall time limit.
+The cover search tries at most 1,024 nodes per attempt with depth at
+most 48. Exchanges stop at two thirds of the overall time budget.
+These are preprocessing operations. The public LP iteration and tree
+node counters count the subsequent general search only.
 
 ### Root crossover and tree search
 

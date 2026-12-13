@@ -7,6 +7,9 @@ The upper endpoint comes from the [verified schedule](roster.md).
 The [manifest](stress.tsv) lists the known optimum as 115. The solver
 uses neither that value nor the saved prices in its search.
 
+The [next experiment](calendar-cover.md) closes the remaining gap by
+combining complete lists of low-cost calendars.
+
 ## Matched CPU runs
 
 [All 54 measurements](results/calendar-pricing-m1-pro.tsv) compare

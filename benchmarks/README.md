@@ -5,7 +5,8 @@ live in the untracked `.cache/` directory.
 
 ## Progressive stress suite
 
-Start with [calendar pricing](calendar-pricing.md), [roster exchanges](roster.md),
+Start with [time to a proved optimum](calendar-cover.md),
+[calendar pricing](calendar-pricing.md), [roster exchanges](roster.md),
 [time to a feasible integer point](incumbents.md),
 [MILP child relaxations](reoptimization.md), [LP crossover](crossover.md),
 [root LP experiments](root.md), [MILP comparison](milp.md) or the

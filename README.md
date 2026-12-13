@@ -130,6 +130,8 @@ In Rust, `MilpSolution.first_incumbent_time` is an optional duration
 measured from the start of the solve. See the
 [first-incumbent benchmarks](benchmarks/incumbents.md) and how
 [roster exchanges](benchmarks/roster.md) improve the schedule afterward.
+On supported models, [integer calendar cover](benchmarks/calendar-cover.md)
+can prove optimality before the first general LP solve.
 
 In Rust, pass `&model.problem` and `&model.integer_columns` from
 `parse_mps` to `solve_milp`, followed by `Settings` and a node limit.
