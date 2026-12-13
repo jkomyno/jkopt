@@ -153,13 +153,16 @@ impl Roster {
                 ..Plan::default()
             };
         }
+
         for d in 0..self.days {
             let mut slots = self
                 .plans
                 .iter_mut()
                 .filter(|plan| plan.work & (1 << d) != 0);
+
             for k in 0..self.kinds {
                 let count = p.row_bounds().lower()[d * self.kinds + k] as usize;
+
                 for plan in slots.by_ref().take(count) {
                     plan.shifts[d] = (k + 1) as u8;
                 }
@@ -200,12 +203,14 @@ impl Roster {
         // A shorter cooling schedule suffices for this smaller search.
         let stride = if target.is_some() { 10 } else { 1 };
         let challengers = if target.is_some() { 0 } else { 3 };
+
         for epoch in (0..EPOCHS).step_by(stride) {
             if stop() || best <= target.unwrap_or(0) {
                 break;
             }
 
             let accept = thresholds(epoch);
+
             for _ in 0..batch {
                 // A four-way tournament targets expensive assignments.
                 // The other worker remains uniform, even at zero cost.
@@ -240,9 +245,11 @@ impl Roster {
                     continue;
                 }
                 let change = (a.work ^ b.work) & ((1 << end) - (1 << start));
+
                 if target.is_some() && change != 0 {
                     continue;
                 }
+
                 a.shifts[start..end].swap_with_slice(&mut b.shifts[start..end]);
                 a.work ^= change;
                 b.work ^= change;
@@ -291,12 +298,14 @@ pub(super) fn improve(
         let (b, m) = dp.lower(&stop);
         (Some(b), m)
     });
+
     let plans = if let Some(m) = masks {
         roster.assign(p, &m);
         roster.search(expected, lower.map(|v| v as i32), &price_stop)
     } else {
         roster.search(expected, None, &price_stop)
     };
+
     let fixed = plans.map(|plans| {
         let mut fixed = Vec::with_capacity(roster.columns.len());
 

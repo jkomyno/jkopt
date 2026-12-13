@@ -245,6 +245,7 @@ impl<'a> Pricing<'a> {
         }
         if start == self.calendar.days {
             let value = cost + self.calendar.extra(mask) * SCALE;
+
             if let Some(items) = &mut self.pool {
                 if value < self.best.0 {
                     if items.len() == 64 {
@@ -317,12 +318,14 @@ impl<'a> Pricing<'a> {
 
         Some(dp)
     }
+
     fn run(&mut self, work: &mut usize) -> Option<()> {
         for k in 0..2 {
             self.visit(k, 0, 0, 0, work)?;
         }
         Some(())
     }
+
     fn minimum(
         calendar: &'a Calendar,
         prices: &Prices,
@@ -333,11 +336,13 @@ impl<'a> Pricing<'a> {
         dp.run(work)?;
         Some(dp.best)
     }
+
     fn collect(mut self, minimum: i64, limit: i64, work: &mut usize) -> Option<Vec<(i64, u32)>> {
         self.pool = Some(vec![]);
         self.best.0 = minimum + limit + 1;
         self.run(work)?;
         let mut items = self.pool?;
+
         for (v, _) in &mut items {
             *v -= minimum;
         }
@@ -494,7 +499,7 @@ impl Dual {
             }
         }
 
-        let rounded = (best + SCALE - 1) / SCALE;
+        let rounded = (best + SCALE - 1).div_euclid(SCALE);
         self.combine(best_prices, &stop)
             .unwrap_or((rounded as f64, None))
     }
@@ -505,43 +510,53 @@ impl Dual {
             .zip(self.demand)
             .map(|(a, b)| a * b)
             .sum::<i64>();
+
         let mut minima = vec![];
         let mut work = 2_000_000;
+
         for (idx, shift) in &self.workers {
             if stop() {
                 return None;
             }
+
             let adjusted = std::array::from_fn(|i| prices[i] - shift[i]);
             let (minimum, _) =
                 Pricing::minimum(&self.families[*idx].0, &adjusted, &mut work, stop)?;
             value += minimum;
             minima.push(minimum);
         }
+
         // All original costs are integers. A cover reaching the rounded
         // bound must fit inside the fractional remainder in scaled units.
-        let mut bound = (value + SCALE - 1) / SCALE;
+        let mut bound = (value + SCALE - 1).div_euclid(SCALE);
         let slack = bound * SCALE - value;
         // Include all calendars within the proof budget. Expand short
         // lists up to half a unit for a separate primal attempt. Hitting
         // any resource limit abandons the proof, even for a tied mask.
         let mut lists = vec![];
+
         for ((idx, shift), minimum) in self.workers.iter().zip(minima) {
             if stop() {
                 return None;
             }
+
             let adjusted = std::array::from_fn(|i| prices[i] - shift[i]);
             let dp = Pricing::prepare(&self.families[*idx].0, &adjusted, stop)?;
             lists.push(dp.collect(minimum, slack.max(SCALE / 2), &mut work)?);
         }
+
         let mut full = lists.clone();
+
         for list in &mut full {
             list.retain(|&(v, _)| v <= slack);
         }
+
         let plan = match cover::solve(&full, &self.demand, slack, stop) {
             cover::Outcome::Found(plan) => Some(plan),
             cover::Outcome::Interrupted => None,
             cover::Outcome::Impossible => {
                 bound += 1;
+
                 // This smaller search is only a source of candidates.
                 // Its failure can never justify another increase.
                 for list in &mut lists {
@@ -553,6 +568,7 @@ impl Dual {
                 }
             }
         };
+
         Some((bound as f64, plan))
     }
 }
@@ -572,6 +588,7 @@ mod tests {
             let mut work = 1000;
             let dp = Pricing::prepare(&calendar, &prices, &|| false).unwrap();
             let pool = dp.collect(0, 0, &mut work);
+
             if days == 6 {
                 assert_eq!(pool.unwrap(), (0..64).map(|m| (0, m)).collect::<Vec<_>>());
             } else {

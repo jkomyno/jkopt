@@ -857,9 +857,11 @@ fn pricing_requires_proof_that_adjacent_intervals_cannot_split() {
         // The six shifts cannot be a sum of three odd counts, so at
         // least one unit must be paid. Two full runs and one rest attain it.
         let workers = if triangle { 3 } else { 2 };
+
         let mut lo = vec![2., 2., if triangle { 2. } else { 0. }];
         let mut hi = lo.clone();
         let mut entries = vec![];
+
         let mut costs = vec![0.; 3 * workers];
 
         for j in 0..3 * workers {

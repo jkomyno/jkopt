@@ -1,5 +1,6 @@
 //! Select one calendar per worker with exact day totals. Branch domains
 //! are bitsets over immutable, sorted lists of (excess cost, work mask).
+
 use super::{Prices, WIDTH};
 
 // Extra fractional bits for re-pricing the finite lists. With <=128
@@ -35,14 +36,19 @@ fn parity(lists: &[Vec<(i64, u32)>], domains: &[u64], demand: &Prices) -> bool {
         .iter()
         .enumerate()
         .fold(0u32, |m, (d, n)| m | ((n & 1) as u32) << d);
+
     let mut basis = [0u32; WIDTH];
+
     for (list, &set) in lists.iter().zip(domains) {
         let first = list[set.trailing_zeros() as usize].1;
         rhs ^= first;
+
         for j in bits(set & (set - 1)) {
             let mut diff = list[j].1 ^ first;
+
             while diff != 0 {
                 let pivot = &mut basis[diff.trailing_zeros() as usize];
+
                 if *pivot == 0 {
                     *pivot = diff;
                     break;
@@ -51,8 +57,10 @@ fn parity(lists: &[Vec<(i64, u32)>], domains: &[u64], demand: &Prices) -> bool {
             }
         }
     }
+
     while rhs != 0 {
         let pivot = basis[rhs.trailing_zeros() as usize];
+
         if pivot == 0 {
             return false;
         }
@@ -76,20 +84,26 @@ impl Search<'_> {
         }
         self.nodes -= 1;
         let rounds = if depth == 0 { 500 } else { 64 };
+
         let mut freq = vec![[0u16; WIDTH]; domains.len()];
         let mut velocity = [0.; WIDTH];
         let mut best = i64::MIN;
         let mut prices = y;
+
         let mut plan = vec![0; domains.len()];
+
         let mut minima = vec![0; domains.len()];
+
         // Each update proposes another vector of day prices. Only the
         // exact integer lower bound at those prices can prune a branch.
         for round in 0..rounds {
             if round % 32 == 0 && (self.stop)() {
                 return Outcome::Interrupted;
             }
+
             let mut value = y.iter().zip(self.demand).map(|(a, b)| a * b).sum::<i64>();
             let mut grad = *self.demand;
+
             for (w, &set) in domains.iter().enumerate() {
                 let list = &self.lists[w];
                 let (min, mask) = bits(set)
@@ -99,21 +113,26 @@ impl Search<'_> {
                 minima[w] = min;
                 value += min;
                 plan[w] = mask;
+
                 for d in bits(mask.into()) {
                     grad[d] -= 1;
                     freq[w][d] += 1;
                 }
             }
+
             if value > self.limit {
                 return Outcome::Impossible;
             }
+
             if grad == [0; WIDTH] {
                 return Outcome::Found(plan);
             }
+
             if value > best {
                 best = value;
                 prices = y;
             }
+
             // Any choice that alone spends more than the remaining
             // budget above this dual value cannot occur in a cover.
             if round % 4 == 0 {
@@ -125,11 +144,14 @@ impl Search<'_> {
                     }
                 }
             }
+
             let mut norm = 0.;
+
             for (v, g) in velocity.iter_mut().zip(grad) {
                 *v = 0.7 * *v + g as f64;
                 norm += *v * *v;
             }
+
             if norm == 0. {
                 break;
             }
@@ -138,26 +160,32 @@ impl Search<'_> {
             } else {
                 0.7 * (self.limit - value) as f64 / norm
             };
+
             for (p, v) in y.iter_mut().zip(velocity) {
                 *p = p
                     .saturating_add((step * v).round() as i64)
                     .clamp(-(1 << 24), 1 << 24);
             }
         }
+
         if !parity(self.lists, &domains, self.demand) {
             return Outcome::Impossible;
         }
+
         // Split a worker on a day that varied frequently across the
         // minimizers, favoring workers with few remaining calendars.
         let mut choice = None;
         let mut priority = 0.;
+
         for (w, (list, set)) in self.lists.iter().zip(&mut domains).enumerate() {
             let min = bits(*set)
                 .map(|j| reduced(list[j], &prices))
                 .min()
                 .expect("filter retains a minimizer");
+
             let mut both = u32::MAX;
             let mut any = 0;
+
             for j in bits(*set) {
                 if reduced(list[j], &prices) - min > self.limit - best {
                     *set &= !(1 << j);
@@ -166,9 +194,11 @@ impl Search<'_> {
                 both &= list[j].1;
                 any |= list[j].1;
             }
+
             for d in bits((both ^ any).into()) {
                 let f = freq[w][d];
                 let score = f64::from(1 + f.min(rounds - f)) / f64::from(set.count_ones()).sqrt();
+
                 if score > priority {
                     priority = score;
                     choice = Some((w, d, 2 * f >= rounds));
@@ -180,10 +210,12 @@ impl Search<'_> {
             // Re-evaluate it before ruling it out.
             let mut need = *self.demand;
             let mut cost = 0;
+
             for (w, &set) in domains.iter().enumerate() {
                 let (v, m) = self.lists[w][set.trailing_zeros() as usize];
                 cost += v * UNIT;
                 plan[w] = m;
+
                 for d in bits(m.into()) {
                     need[d] -= 1;
                 }
@@ -194,7 +226,9 @@ impl Search<'_> {
                 Outcome::Impossible
             };
         };
+
         let mut other = domains.clone();
+
         for j in bits(domains[w]) {
             if (self.lists[w][j].1 >> d & 1 != 0) == on {
                 other[w] &= !(1 << j);
@@ -219,10 +253,12 @@ pub(super) fn solve(
     if lists.iter().any(|v| v.is_empty() || v.len() > 64) {
         return Outcome::Interrupted;
     }
+
     let domains = lists
         .iter()
         .map(|list| u64::MAX >> (64 - list.len()))
         .collect();
+
     let mut search = Search {
         lists,
         demand,
@@ -264,9 +300,11 @@ mod tests {
             seed ^= seed << 5;
             seed
         };
+
         for _ in 0..128 {
             let mut lists = vec![];
             let mut demand = [0; WIDTH];
+
             for _ in 0..4 {
                 let mut list: Vec<_> = (0..4)
                     .map(|_| (i64::from(draw() % 1024), (draw() % 16) << 27))
@@ -274,17 +312,21 @@ mod tests {
                 list.sort_unstable_by_key(|p| (p.1, p.0));
                 list.dedup_by_key(|p| p.1);
                 list.sort_unstable();
+
                 for d in bits(list[draw() as usize % list.len()].1.into()) {
                     demand[d] += 1;
                 }
                 lists.push(list);
             }
+
             let mut minimum = i64::MAX;
+
             for a in &lists[0] {
                 for b in &lists[1] {
                     for c in &lists[2] {
                         for d in &lists[3] {
                             let mut sum = [0; WIDTH];
+
                             for day in [a, b, c, d].into_iter().flat_map(|p| bits(p.1.into())) {
                                 sum[day] += 1;
                             }
@@ -295,13 +337,17 @@ mod tests {
                     }
                 }
             }
+
             let Outcome::Found(plan) = solve(&lists, &demand, minimum, &|| false) else {
                 panic!("missed exact cover");
             };
+
             let mut cost = 0;
             let mut covered = [0; WIDTH];
+
             for (list, m) in lists.iter().zip(plan) {
                 cost += list.iter().find(|p| p.1 == m).unwrap().0;
+
                 for d in bits(m.into()) {
                     covered[d] += 1;
                 }
