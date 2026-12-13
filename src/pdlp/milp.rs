@@ -9,6 +9,7 @@ use core::fmt;
 mod dive;
 mod flow;
 mod integral;
+mod margins;
 mod packing;
 mod partition;
 mod roster;
@@ -48,7 +49,7 @@ pub struct Incumbent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MilpMethod {
-    /// Stopped during validation of integer domains, propagation or root cuts.
+    /// Validation, domain propagation, fixed-cost assignment or root cuts.
     Presolve,
     /// Exact bounded-state dynamic programming on disjoint flow paths.
     FixedChargeFlow(Device),
@@ -371,9 +372,15 @@ pub fn solve_milp(
         return Err(MilpError::UnsupportedDeviceModel);
     }
 
-    if let Some(point) = packing::solve(problem, integer_columns, expired) {
+    if let Some((method, point)) = packing::solve(problem, integer_columns, expired)
+        .map(|point| (MilpMethod::BinaryPacking, point))
+        .or_else(|| {
+            margins::solve(problem, integer_columns, expired)
+                .map(|point| (MilpMethod::Presolve, point))
+        })
+    {
         result.first_incumbent_time = Some(start.elapsed());
-        result.method = MilpMethod::BinaryPacking;
+        result.method = method;
         result.best_bound = Some(point.objective);
         result.gap = Some(0.);
         result.incumbent = Some(point);
