@@ -518,6 +518,29 @@ pub fn solve_milp(
         }
     }
 
+    // In a unit partition every column incident to a row is at most one.
+    // Keep the finite box for branching and certificates, but let dual
+    // simplex pivot without flipping unfixed columns to redundant upper bounds.
+    let implied_upper = partition
+        && problem.num_rows() > 128
+        && problem.num_rows() < problem.num_vars()
+        && problem.objective().iter().all(|&x| sign * x >= 0.)
+        && lo.iter().all(|&v| v == 0.)
+        && match &solver.backend {
+            super::Backend::Simplex(simplex) => {
+                (0..problem.num_vars()).all(|j| !simplex.column_rows(j).is_empty())
+            }
+            _ => false,
+        };
+    let mut retained_rows = None;
+    if implied_upper
+        && let super::Backend::Simplex(simplex) = &solver.backend
+        && let Some((small, kept)) = partition::reduce(problem, simplex, &mut hi, expired)
+    {
+        solver =
+            Solver::new_simplex(&small, solver.settings.clone()).map_err(MilpError::Relaxation)?;
+        retained_rows = Some(kept);
+    }
     // A feasible point on the cheapest box face may not be a vertex.
     // Cross it over before the root so children inherit a reusable basis.
     // Only attempt this on tall systems, and reserve time for the tree.
@@ -571,6 +594,19 @@ pub fn solve_milp(
             }
 
             let vars = Bounds::new(lo.clone(), hi.clone()).expect("nonempty branch");
+            let (vars, certificate_box) = if implied_upper {
+                let upper = hi
+                    .iter()
+                    .zip(&lo)
+                    .map(|(&u, &l)| if u > l { f64::INFINITY } else { u })
+                    .collect();
+                (
+                    Bounds::new(lo.clone(), upper).expect("relaxed upper bounds"),
+                    Some(vars),
+                )
+            } else {
+                (vars, None)
+            };
             solver
                 .set_var_bounds(vars)
                 .expect("same number of variables");
@@ -622,19 +658,22 @@ pub fn solve_milp(
                         }
                     }
 
-                    if let Some(b) = certificate::lower_bound(node, node.var_bounds(), &lp.y)
-                        .or_else(|| {
-                            // A tiny reduced cost can price an infinite endpoint.
-                            // Retry only with bounds implied by the node's rows.
-                            if let presolve::Reduction::Tightened(vars) =
-                                presolve::propagate(node, None, expired)
-                            {
-                                certificate::lower_bound(node, &vars, &lp.y)
-                            } else {
-                                None
-                            }
-                        })
-                    {
+                    if let Some(b) = certificate::lower_bound(
+                        node,
+                        certificate_box.as_ref().unwrap_or(node.var_bounds()),
+                        &lp.y,
+                    )
+                    .or_else(|| {
+                        // A tiny reduced cost can price an infinite endpoint.
+                        // Retry only with bounds implied by the node's rows.
+                        if let presolve::Reduction::Tightened(vars) =
+                            presolve::propagate(node, None, expired)
+                        {
+                            certificate::lower_bound(node, &vars, &lp.y)
+                        } else {
+                            None
+                        }
+                    }) {
                         bound = bound.max(b);
                     }
 
@@ -645,7 +684,7 @@ pub fn solve_milp(
                     if let Some(point) =
                         candidate(node, lp.x, integer_columns, solver.settings.tolerance).and_then(
                             |point| {
-                                if scaled.is_some() {
+                                if scaled.is_some() || implied_upper {
                                     candidate(
                                         original,
                                         point.x,
@@ -668,6 +707,15 @@ pub fn solve_milp(
                         result.incumbent = Some(point);
                     }
 
+                    if result.nodes == 1
+                        && let Some(rows) = &retained_rows
+                    {
+                        let mut y = vec![0.; problem.num_rows()];
+                        for (&i, &v) in rows.iter().zip(&lp.y) {
+                            y[i] = v;
+                        }
+                        lp.y = y;
+                    }
                     if result.nodes == 1
                         && split.is_some()
                         && !dominated(bound, best)

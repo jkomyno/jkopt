@@ -1025,3 +1025,38 @@ fn interval_partition_is_an_incumbent_even_when_the_lp_stops_early() {
     assert_eq!(result.status, MilpStatus::Optimal);
     assert_eq!(result.incumbent.unwrap().objective, 2.);
 }
+
+#[test]
+fn large_partition_drops_redundant_rows_and_retains_branch_bounds() {
+    // Repeat a fractional triangle, adding columns to supersets of
+    // its rows. Those additional columns must all be zero.
+    let m = 132;
+    let n = m + 6;
+    let mut entries = Vec::new();
+    for i in 0..m {
+        let k = i % 3;
+        entries.extend([(i, k, 1.), (i, (k + 1) % 3, 1.), (i, k + 3, 1.)]);
+        if i >= 3 {
+            entries.push((i, i + 3, 1.));
+        }
+    }
+    // Keep all columns incident while leaving cheap singleton alternatives.
+    for i in 0..m {
+        entries.push((i, n - 3 + i % 3, 1.));
+    }
+    let mut costs = vec![8.; n];
+    costs[..6].copy_from_slice(&[0., 0., 0., 4., 2., 3.]);
+    let p = Problem::minimize(
+        costs,
+        Csr::from_triplets(m, n, entries).unwrap(),
+        Bounds::equal_to(vec![1.; m]).unwrap(),
+        Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+    )
+    .unwrap();
+    let result = solve_milp(&p, &(0..n).collect::<Vec<_>>(), Settings::default(), 100).unwrap();
+    assert_eq!(result.status, MilpStatus::Optimal);
+    let point = result.incumbent.unwrap();
+    assert_eq!(point.objective, 2.);
+    assert!(point.x[6..].iter().all(|&x| x == 0.));
+    assert_eq!(result.best_bound, Some(2.));
+}

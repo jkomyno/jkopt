@@ -1,5 +1,8 @@
 //! Root pricing and exact cover for binary unit equalities.
 
+mod reduce;
+pub(super) use reduce::reduce;
+
 use super::super::simplex::Simplex;
 use super::{Incumbent, Problem, candidate};
 
