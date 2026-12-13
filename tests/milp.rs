@@ -469,3 +469,51 @@ fn excluding_the_zero_cost_face_only_raises_the_integer_bound() {
         assert_eq!(mixed.incumbent.unwrap().objective, 0.);
     }
 }
+
+#[test]
+fn crossover_seeds_a_fractional_root_without_fixing_its_children() {
+    // With z=0 the three equalities force all three coordinates to 1/2.
+    // A paid switch permits the zero vector on the other coordinates.
+    let p = Problem::minimize(
+        vec![0., 0., 0., 1.],
+        Csr::from_triplets(
+            6,
+            4,
+            [
+                (0, 0, 1.),
+                (0, 1, 1.),
+                (0, 3, 1.),
+                (1, 1, 1.),
+                (1, 2, 1.),
+                (1, 3, 1.),
+                (2, 2, 1.),
+                (2, 0, 1.),
+                (2, 3, 1.),
+                (3, 0, 1.),
+                (3, 1, 1.),
+                (3, 3, -1.),
+                (4, 1, 1.),
+                (4, 2, 1.),
+                (4, 3, -1.),
+                (5, 2, 1.),
+                (5, 0, 1.),
+                (5, 3, -1.),
+            ],
+        )
+        .unwrap(),
+        Bounds::new(
+            vec![1., 1., 1., -1., -1., -1.],
+            vec![3., 3., 3., 1., 1., 1.],
+        )
+        .unwrap(),
+        Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
+    )
+    .unwrap();
+    let solve = |limit| solve_milp(&p, &[0, 1, 2, 3], Settings::default(), limit).unwrap();
+    let root = solve(1);
+    assert_eq!(root.status, MilpStatus::NodeLimit);
+    assert_eq!(root.iterations, 0);
+    let full = solve(100);
+    assert_eq!(full.status, MilpStatus::Optimal);
+    assert_eq!(full.incumbent.unwrap().objective, 1.);
+}

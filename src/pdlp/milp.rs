@@ -384,6 +384,24 @@ pub fn solve_milp(
         .set_row_bounds(cuts.rows.clone())
         .expect("same number of rows");
     solver.settings.tolerance = settings.tolerance.min(1e-8);
+    // A feasible point on the cheapest box face may not be a vertex.
+    // Cross it over before the root so children inherit a reusable basis.
+    // Only attempt this on tall systems, and reserve time for the tree.
+    let stop = || {
+        settings
+            .time_limit
+            .is_some_and(|limit| start.elapsed() >= limit / 3)
+    };
+    if problem.num_rows() > problem.num_vars()
+        && let Some(point) = super::face::trial(&solver.problem, stop)
+        && !stop()
+        && super::kkt::evaluate(&solver.problem, &point.x, &point.y, &mut Default::default())
+            .worst()
+            <= solver.settings.tolerance
+        && let super::Backend::Simplex(simplex) = &mut solver.backend
+    {
+        simplex.crossover(&solver.problem, &point, stop);
+    }
     let mut path = Vec::<Branch>::new();
     let mut closed = f64::INFINITY;
     let mut best = f64::INFINITY;
