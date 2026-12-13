@@ -114,6 +114,104 @@ impl Network {
         })
     }
 
+    // Directed Steiner tree relaxation for a single source. Every feasible
+    // support contains a rooted tree reaching all positive demands. Drop
+    // capacities here, then check the reconstructed flow in the original LP.
+    fn tree(&self, stop: &impl Fn() -> bool) -> Option<(Vec<f64>, u64)> {
+        #[derive(Clone, Copy)]
+        enum Step {
+            Terminal,
+            Split(usize),
+            Arc(usize),
+        }
+        let mut sources = self.balance.iter().enumerate().filter(|&(_, v)| *v < 0);
+        let (root, _) = sources.next()?;
+        let sinks: Vec<_> = self
+            .balance
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &b)| (b > 0).then_some(i))
+            .collect();
+        if sources.next().is_some() || sinks.len() > 8 || stop() {
+            return None;
+        }
+        let n = self.balance.len();
+        let subsets = 1usize << sinks.len();
+        if n * subsets > 131_072 {
+            return None;
+        }
+        let mut cost = vec![u64::MAX; n * subsets];
+        let mut step = vec![Step::Terminal; n * subsets];
+        let mut demand = vec![0; subsets];
+        let mut heap = BinaryHeap::new();
+        for mask in 1..subsets {
+            if stop() {
+                return None;
+            }
+            let base = mask * n;
+            let t = sinks[mask.trailing_zeros() as usize];
+            demand[mask] = demand[mask & (mask - 1)] + self.balance[t];
+            if mask.is_power_of_two() {
+                cost[base + t] = 0;
+            }
+            // At the first branching vertex the two subtrees pay for
+            // disjoint edges. A terminal can itself be the branch point.
+            let mut left = (mask - 1) & mask;
+            while left > 0 {
+                let right = mask ^ left;
+                if left < right {
+                    for v in 0..n {
+                        let split = cost[left * n + v].saturating_add(cost[right * n + v]);
+                        if split < cost[base + v] {
+                            cost[base + v] = split;
+                            step[base + v] = Step::Split(left);
+                        }
+                    }
+                }
+                left = (left - 1) & mask;
+            }
+            // Reverse shortest paths pay for the shared trunk once.
+            for v in 0..n {
+                if cost[base + v] != u64::MAX {
+                    heap.push(Reverse((cost[base + v], v)));
+                }
+            }
+            while let Some(Reverse((d, v))) = heap.pop() {
+                if d != cost[base + v] {
+                    continue;
+                }
+                for &k in &self.incoming[v] {
+                    let a = &self.arcs[k];
+                    let u = base + a.from;
+                    if d + a.cost < cost[u] {
+                        cost[u] = d + a.cost;
+                        step[u] = Step::Arc(k);
+                        heap.push(Reverse((cost[u], a.from)));
+                    }
+                }
+            }
+        }
+        let best = cost[(subsets - 1) * n + root];
+        if best == u64::MAX {
+            return None;
+        }
+        let mut x = vec![0.; self.arcs.len() * 2];
+        let mut stack = vec![(subsets - 1, root)];
+        while let Some((mask, v)) = stack.pop() {
+            match step[mask * n + v] {
+                Step::Terminal => {}
+                Step::Split(left) => stack.extend([(left, v), (mask ^ left, v)]),
+                Step::Arc(k) => {
+                    let a = &self.arcs[k];
+                    x[a.flow] += demand[mask] as f64;
+                    x[a.switch] = 1.;
+                    stack.push((mask, a.to));
+                }
+            }
+        }
+        Some((x, best))
+    }
+
     // A positive net demand inside S forces at least one active arc
     // entering S. Grow S backwards along zero residual cost arcs, then
     // charge the cheapest incoming cost to every arc crossing that cut.
@@ -249,6 +347,11 @@ pub(super) fn trial(
     stop: impl Fn() -> bool,
 ) -> Option<(Incumbent, Option<f64>)> {
     let graph = Network::read(p, ids)?;
+    if let Some((x, lower)) = graph.tree(&stop)
+        && let Some(point) = candidate(p, x, ids, 0.)
+    {
+        return Some((point, Some(p.offset() + lower as f64)));
+    }
     let mut prices: Vec<_> = graph.arcs.iter().map(|a| a.cost).collect();
     let mut best = graph
         .route(&prices, &stop)
@@ -338,6 +441,15 @@ mod tests {
                 }
             }
             assert!(lower <= optimum);
+            if i % 2 == 0 {
+                let (x, bound) = g.tree(&|| false).unwrap();
+                assert_eq!(bound, optimum);
+                assert_eq!(
+                    candidate(&p, x, &ids, 0.).unwrap().objective,
+                    optimum as f64 - 7.
+                );
+            }
+
             let (point, bound) = trial(&p, &ids, || false).unwrap();
             assert!(point.objective >= optimum as f64 - 7.);
             assert!(bound.unwrap() <= optimum as f64 - 7.);
