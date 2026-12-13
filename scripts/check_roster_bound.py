@@ -1,0 +1,139 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["highspy==1.16.1", "numpy==2.5.5"]
+# ///
+"""Cross-check a saved roster price vector using independent HiGHS MILPs."""
+
+import math
+import re
+
+import highspy as hp
+import numpy as np
+from run_stress import cases
+
+# Numerators of day prices from the CPU benchmark. They need not be optimal.
+SCALE = 1024
+PRICES = [
+    8191,
+    -1802,
+    -1802,
+    1279,
+    668,
+    1278,
+    668,
+    -1,
+    972,
+    972,
+    987,
+    1162,
+    495,
+    651,
+    -974,
+    676,
+    676,
+    676,
+    1567,
+    1353,
+    530,
+    682,
+    2287,
+    2287,
+    693,
+    458,
+    272,
+    272,
+]
+
+
+def check(status):
+    if status != hp.HighsStatus.kOk:
+        raise RuntimeError(str(status))
+
+
+def main():
+    _, path = next(cases("stress", 3, ["nursesched-medium-hint03"], "milp"))
+    reader = hp.Highs()
+    reader.silent()
+    check(reader.readModel(str(path)))
+    check(reader.ensureRowwise())
+    lp = reader.getLp()
+    if lp.sense_ != hp.ObjSense.kMinimize or lp.offset_ != 0:
+        raise ValueError("expected minimization without offset")
+    # Use names from the independent MPS reader to split the matrix.
+    owner = np.array([int(re.search(r"\(N(\d+)", name)[1]) for name in lp.col_names_])
+    rows = {w: [] for w in sorted(set(owner))}
+    costs = np.array(lp.col_cost_) * SCALE
+    if not np.all(costs % SCALE == 0):
+        raise ValueError("expected integral original costs")
+    lo, hi = np.array(lp.col_lower_), np.array(lp.col_upper_)
+    rlo, rhi = np.array(lp.row_lower_), np.array(lp.row_upper_)
+    a = lp.a_matrix_
+    indices, data = np.array(a.index_), np.array(a.value_)
+    starts = a.start_
+    constant = 0
+    for i, name in enumerate(lp.row_names_):
+        sl = slice(starts[i], starts[i + 1])
+        js = indices[sl]
+        if match := re.fullmatch(r"shiftCover\((\d+),.\)", name):
+            if rlo[i] != rhi[i]:
+                raise ValueError(name)
+            price = PRICES[int(match[1]) - 1]
+            costs[js] -= price * data[sl]
+            constant += price * rlo[i]
+        else:
+            (w,) = set(owner[js])
+            rows[w].append(i)
+    if not np.all(costs == np.rint(costs)) or any(
+        kind != hp.HighsVarType.kInteger for kind in lp.integrality_
+    ):
+        raise ValueError("expected an integer-valued objective")
+    lower = constant
+    print("worker\tdual_scaled")
+    for worker, ids in rows.items():
+        solver = hp.Highs()
+        solver.silent()
+        for key, value in (("threads", 1), ("mip_rel_gap", 0.0), ("time_limit", 15.0)):
+            check(solver.setOptionValue(key, value))
+        cols = np.flatnonzero(owner == worker)
+        n = len(cols)
+        check(solver.addCols(n, costs[cols], lo[cols], hi[cols], 0, [], [], []))
+        check(
+            solver.changeColsIntegrality(
+                n, np.arange(n, dtype=np.int32), np.ones(n, dtype=np.uint8)
+            )
+        )
+        offsets = [0]
+        nz = []
+        for i in ids:
+            nz.extend(range(starts[i], starts[i + 1]))
+            offsets.append(len(nz))
+        check(
+            solver.addRows(
+                len(ids),
+                rlo[ids],
+                rhi[ids],
+                len(nz),
+                offsets,
+                np.searchsorted(cols, indices[nz]),
+                data[nz],
+            )
+        )
+        check(solver.run())
+        if solver.getModelStatus() != hp.HighsModelStatus.kOptimal:
+            raise ValueError(f"unresolved worker {worker}")
+        bound = solver.getInfo().mip_dual_bound
+        if (
+            abs(bound - round(bound)) > 1e-5
+            or abs(solver.getObjectiveValue() - bound) > 1e-5
+        ):
+            raise ValueError(f"uncertain scaled cost for worker {worker}")
+        lower += round(bound)
+        print(f"{worker}\t{round(bound)}", flush=True)
+    print(f"cover\t{constant:.0f}")
+    print(f"total\t{lower:.0f}")
+    if lower != 115941 or math.ceil(lower / SCALE) != 114:
+        raise ValueError(f"unexpected dual value {lower / SCALE}")
+
+
+if __name__ == "__main__":
+    main()
