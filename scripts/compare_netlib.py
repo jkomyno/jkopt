@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.12"
 # dependencies = ["highspy==1.16.1", "numpy==2.5.5", "ortools==10.0.0rc1"]
@@ -18,7 +17,6 @@ from typing import NamedTuple
 
 import highspy
 import numpy as np
-
 
 ROOT = Path(__file__).resolve().parents[1]
 

@@ -8,7 +8,14 @@ from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 
-from compare_netlib import highs_speedups, jointly_accurate, load, residual_medians, score, solve_highs
+from compare_netlib import (
+    highs_speedups,
+    jointly_accurate,
+    load,
+    residual_medians,
+    score,
+    solve_highs,
+)
 from generated_lps import generate
 from verify_rays import margin
 
