@@ -12,6 +12,7 @@ mod conflict;
 mod dive;
 mod flow;
 mod integral;
+mod links;
 mod margins;
 mod packing;
 mod partition;
@@ -582,7 +583,7 @@ pub fn solve_milp(
     // In a unit partition every column incident to a row is at most one.
     // Keep the finite box for branching and certificates, but let dual
     // simplex pivot without flipping unfixed columns to redundant upper bounds.
-    let wide = problem.num_rows() > 128
+    let wide = (problem.num_rows() > 128 || (partition && problem.num_vars() > 10000))
         && problem.num_rows() < problem.num_vars()
         && problem.objective().iter().all(|&x| sign * x >= 0.)
         && lo.iter().all(|&v| v == 0.);
@@ -648,13 +649,29 @@ pub fn solve_milp(
         implied_upper = true;
     }
 
+    let linked = links::aggregate(solver.problem(), integer_columns);
+    if let Some(ref p) = linked {
+        solver = Solver::new_simplex(p, solver.settings.clone()).map_err(MilpError::Relaxation)?;
+    }
     let mut graph = if wide && !implied_upper {
         conflict::Conflicts::probe(solver.problem(), integer_columns, &mut hi, expired)
     } else {
         None
     };
 
-    let unit_covered = graph.is_some();
+    let unit_covered = graph.is_some()
+        || linked.as_ref().is_some_and(|p| {
+            let mut covered = vec![false; p.num_vars()];
+            for i in 0..p.num_rows() {
+                let (js, vs) = p.constraints().row(i);
+                if p.row_bounds().upper()[i] == 1. && vs.iter().all(|&v| v == 1.) {
+                    for &j in js {
+                        covered[j as usize] = true;
+                    }
+                }
+            }
+            covered.iter().all(|&b| b)
+        });
     let original_rows = solver.problem().num_rows();
     let mut separating = implied_upper;
     let mut path = Vec::<Branch>::new();
@@ -870,22 +887,24 @@ pub fn solve_milp(
                         None
                     };
 
-                    if let Some(point) =
-                        candidate(node, lp.x, integer_columns, solver.settings.tolerance).and_then(
-                            |point| {
-                                if scaled.is_some() || implied_upper || unit_covered {
-                                    candidate(
-                                        original,
-                                        point.x,
-                                        integer_columns,
-                                        solver.settings.tolerance,
-                                    )
-                                } else {
-                                    Some(point)
-                                }
-                            },
-                        )
-                        && sign * point.objective < best
+                    if let Some(point) = candidate(
+                        node,
+                        lp.x,
+                        integer_columns,
+                        solver.settings.tolerance,
+                    )
+                    .and_then(|point| {
+                        if scaled.is_some() || implied_upper || unit_covered || linked.is_some() {
+                            candidate(
+                                original,
+                                point.x,
+                                integer_columns,
+                                solver.settings.tolerance,
+                            )
+                        } else {
+                            Some(point)
+                        }
+                    }) && sign * point.objective < best
                         && bound - sign * point.objective
                             <= solver.settings.tolerance * point.objective.abs().max(1.0)
                     {
