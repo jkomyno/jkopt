@@ -1,4 +1,4 @@
-# Milestones 5–11
+# Milestones 5–12
 
 ## Milestone 5. Portable solver sessions
 
@@ -81,3 +81,13 @@ use shared routes to construct points and separate combinatorial bounds
 to check them. The [comparison on 178 MIPLIB inputs](../benchmarks/milp-11.md)
 limits both builds to one iteration to isolate early progress, then
 compares the new build against HiGHS at 250 ms.
+
+## Milestone 12. Close gaps at the root and reuse branch probes
+
+Check the prices of interrupted relaxations and round eligible
+[objective bounds](architecture.md#early-row-prices) to the next
+multiple of the cost GCD. Use [verified probes](architecture.md#parallel-probes-and-packed-relaxations)
+to bound a split or force a child. For wide LPs, price sparse rows and
+restore parent bases when the search returns to a sibling. The
+[measurements](../benchmarks/milp-12.md) separate these changes from
+a direct proof for [precedence constraints with a quota](architecture.md#precedence-constraints-with-a-quota).

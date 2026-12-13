@@ -15,7 +15,7 @@ adds a CPU solver that reuses a sparse factorization for LPs and QPs.
 For LPs, the solver propagates bounds and checks numerical certificates for
 infeasibility and unboundedness. It runs on CPU, in a browser, or on one or
 more NVIDIA GPUs. See [the architecture](docs/architecture.md) and
-[milestones 5–11](docs/milestones.md) for implementation details and validation results.
+[milestones 5–12](docs/milestones.md) for implementation details and validation results.
 
 ## Table of contents
 
@@ -146,6 +146,9 @@ can find a feasible point before the first LP finishes.
 [Early bounds and fixed-charge networks](benchmarks/milp-11.md)
 compares the quality of those points and their bounds against the
 previous build and HiGHS.
+[Root cuts and branching](benchmarks/milp-12.md) measures the effect
+of recovering dual bounds from interrupted LPs, using verified child
+probes and solving some precedence models before the first pivot.
 
 In Rust, pass `&model.problem` and `&model.integer_columns` from
 `parse_mps` to `solve_milp`, followed by `Settings` and a node limit.
