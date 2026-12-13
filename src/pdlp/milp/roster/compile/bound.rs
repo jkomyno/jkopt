@@ -169,13 +169,91 @@ impl Calendar {
                 local.push((d, min));
             }
         }
+
         Self {
             days: cost.local.len() + 2,
             runs: cost.runs.clone(),
             count: cost.count,
-            groups: cost.groups.clone(),
+            // Flags with no run charges cannot affect calendar costs.
+            // Local penalties involving those flags are already in the windows.
+            groups: if cost.runs[2 * WIDTH * WIDTH..].iter().all(|&x| x == 0) {
+                vec![]
+            } else {
+                cost.groups.clone()
+            },
             local,
         }
+    }
+
+    // With no group-run charges, only the last two days and the count
+    // of worked days can affect the cost of extending a completed run.
+    // Merge prefixes with that state, retaining a cheapest witness.
+    fn counted(
+        &self,
+        prices: &Prices,
+        work: &mut usize,
+        stop: &impl Fn() -> bool,
+    ) -> Option<(i64, u32)> {
+        let n = self.days;
+        let mut windows = [[0u16; 8]; WIDTH];
+
+        for &(d, table) in &self.local {
+            windows[d + 2] = table;
+        }
+
+        // The high history bit is yesterday. Two fictitious histories
+        // allow either first run. No window closes before day three.
+        let mut dp = vec![[[(i64::MAX, 0u32); WIDTH]; 4]; n + 1];
+        dp[0][0][0] = (0, 0);
+        dp[0][3][0] = (0, 0);
+
+        for start in 0..n {
+            if stop() {
+                return None;
+            }
+
+            *work = work.checked_sub(4 * (start + 1))?;
+            let (prefix, rest) = dp.split_at_mut(start + 1);
+
+            for (history, states) in prefix[start].iter().enumerate() {
+                let k = history >> 1;
+                let active = 1 - k;
+                let mut prev = history;
+                let mut base = 0;
+                let mut mask = 0;
+
+                for (i, next) in rest.iter_mut().enumerate() {
+                    let day = start + i;
+                    let pattern = prev | (active << 2);
+                    prev = pattern >> 1;
+                    base += i64::from(windows[day][pattern]) * SCALE;
+
+                    if active != 0 {
+                        mask |= 1 << day;
+                        base -= prices[day];
+                    }
+
+                    let index = (k * WIDTH + start) * WIDTH + day + 1;
+                    let cost = base + i64::from(self.runs[index]) * SCALE;
+                    let offset = active * (i + 1);
+
+                    for (&(value, bits), dst) in
+                        states[..=start].iter().zip(&mut next[prev][offset..])
+                    {
+                        if value != i64::MAX {
+                            *dst = (*dst).min((value + cost, bits | mask));
+                        }
+                    }
+                }
+            }
+        }
+
+        dp[n]
+            .iter()
+            .flat_map(|states| states.iter().zip(&self.count))
+            .filter(|&(&(value, _), _)| value != i64::MAX)
+            .map(|(&(value, mask), &cost)| (value + i64::from(cost) * SCALE, mask))
+            .min()
     }
 
     fn extra(&self, mask: u32) -> i64 {
@@ -332,6 +410,10 @@ impl<'a> Pricing<'a> {
         work: &mut usize,
         stop: &'a impl Fn() -> bool,
     ) -> Option<(i64, u32)> {
+        if calendar.groups.is_empty() {
+            return calendar.counted(prices, work, stop);
+        }
+
         let mut dp = Self::prepare(calendar, prices, stop)?;
         dp.run(work)?;
         Some(dp.best)
@@ -450,7 +532,15 @@ impl Dual {
         let mut best_prices = prices;
         let mut work = 6_000_000;
 
-        'stage: for (batch, rounds, initial) in [(&grouped, 96, 6.), (&individual, 32, 0.5)] {
+        // Counted pricing has bounded polynomial work per worker, so it
+        // can use a longer cooling schedule under the same work cap.
+        let rounds = if self.families.iter().all(|(cal, _)| cal.groups.is_empty()) {
+            96
+        } else {
+            32
+        };
+
+        'stage: for (batch, rounds, initial) in [(&grouped, 96, 6.), (&individual, rounds, 0.5)] {
             prices = best_prices;
             let mut velocity = [0.; WIDTH];
 
@@ -598,6 +688,25 @@ mod tests {
     }
 
     #[test]
+    fn counted_pricing_handles_the_last_day_and_aborts_without_a_minimum() {
+        let mut cost = Cost::new(31);
+        cost.count.fill(100);
+        cost.count[2] = 0;
+        cost.runs[30 * WIDTH + 31] = 3;
+        cost.local[28].fill(5);
+        let calendar = Calendar::project(&cost);
+        let mut prices = [0; WIDTH];
+        prices[0] = 6 * SCALE;
+        prices[30] = 7 * SCALE;
+        let mut work = 10_000;
+        assert_eq!(calendar.counted(&prices, &mut work, &|| true), None);
+        assert_eq!(
+            calendar.counted(&prices, &mut work, &|| false),
+            Some((-5 * SCALE, 1 | (1 << 30)))
+        );
+    }
+
+    #[test]
     fn exact_prices_match_exhaustive_masks_and_discard_partial_searches() {
         let mut seed = 131u32;
         let mut draw = || {
@@ -609,7 +718,7 @@ mod tests {
             let mut cost = Cost::new(days);
             cost.groups = vec![3, 6, 1 << (days - 1)];
 
-            for _ in 0..12 {
+            for trial in 0..24 {
                 for c in cost
                     .runs
                     .iter_mut()
@@ -617,6 +726,10 @@ mod tests {
                     .chain(cost.local.iter_mut().flatten())
                 {
                     *c = (draw() % 23) as u16;
+                }
+
+                if trial % 2 == 0 {
+                    cost.runs[2 * WIDTH * WIDTH..].fill(0);
                 }
 
                 let prices: Prices = std::array::from_fn(|_| i64::from(draw()) - 32768);
