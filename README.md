@@ -132,7 +132,7 @@ measured from the start of the solve. See the
 [roster exchanges](benchmarks/roster.md) improve the schedule afterward.
 On supported models, [integer calendar cover](benchmarks/calendar-cover.md)
 can prove optimality before the first general LP solve. The
-[five-roster comparison](benchmarks/roster-transfer.md) reports
+[five-roster comparison](benchmarks/roster-proofs.md) reports
 solution costs, proof gaps and timings against HiGHS.
 
 In Rust, pass `&model.problem` and `&model.integer_columns` from

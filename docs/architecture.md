@@ -672,36 +672,42 @@ day. Floating-point updates choose day prices. Pricing, accumulation and
 rounding the final lower bound up to an integer all use integer arithmetic
 with a scale of 1,024.
 
-When group runs are free, a forward dynamic program prices one worker.
-A state records the end of a completed run, the last two work bits and
-the total days worked. The next run must alternate. Its cost depends on
-its endpoints, and each three-day penalty is known as soon as the third
-day is appended. At the same state every continuation therefore has the
-same incremental cost. Keeping the cheapest prefix and its 32-bit work
-mask suffices. The final state pays the count penalty once. For a horizon
-of $n$ days the recurrence uses $O(n^2)$ states and $O(n^3)$ transitions.
-The count dimension is contiguous. At 31 days the table occupies 64 KiB
-on the M1 Pro. Each worker can be priced independently at fixed day prices.
+The [suffix table](../src/pdlp/milp/roster/compile/bound/suffix.rs)
+records a minimum remaining cost and a 32-bit witness mask. A state
+consists of a run boundary, the preceding two work bits and the total
+days worked so far. The next run must alternate. Extending it by a day
+adds the day price adjustment and closes at most one three-day window.
+The transition also charges the completed run. At the horizon, the
+table charges the total workload penalty exactly once. The two initial
+histories permit either first run. Their fictitious bits disappear
+before the first three-day penalty.
 
-When group runs carry charges, a backward dynamic program bounds the
-remaining cost of alternating runs, omitting nonnegative group, count
-and local penalties. A depth-first search visits the most promising
-completions first and adds those penalties at complete masks. Enumeration
-also uses this search, since merging prefixes would lose tied masks.
+This recurrence omits nonnegative group charges. Without those charges,
+all prefixes reaching a state have the same continuation costs. With
+charges, the table gives a lower bound. The stored mask supplies an
+upper bound after adding the missing charges. If the bounds differ,
+a depth-first traversal visits only prefixes whose accrued cost plus
+table minimum could beat the best complete calendar. At a leaf it adds
+the actual group charges. An interrupted traversal returns no minimum.
 
-Only complete pricing rounds contribute a bound. Both stages share a
-six-million-prefix budget. The forward program counts one unit per
-history and count slot per run boundary, including unreachable slots.
-Each slot has at most 31 continuations. With free group runs the stages
-use 32 and 64 rounds. Otherwise they start with 96 and 32 rounds.
+For $n$ days the table uses $O(n^2)$ states and $O(n^3)$ transitions.
+The work counts occupy consecutive memory locations. At 31 days one
+table occupies 64 KiB on the M1 Pro. Each worker can be priced
+independently at fixed day prices.
 
-If a group search exceeds 65,536 prefix expansions, pricing switches
-to the forward program and drops nonnegative group charges for the
-remaining calls. Every returned minimum still bounds that worker's
-cost from below. The solver discards the interrupted search. If the
-switch happened during the first stage, the second gets 96 rounds.
-Calendar cover always recomputes exact minima before enumeration.
-See the [independent day-price checks](../benchmarks/roster-transfer.md).
+With free group runs the pricing stages use 32 and 64 rounds. When
+groups carry charges, the solver first tries a smaller table that
+bounds only the cost of alternating runs. Its search adds count, local
+and group penalties at complete masks. This path uses 96 and 32 rounds.
+
+If a single search exceeds 65,536 prefix expansions, the solver
+temporarily drops group charges and uses the larger suffix table.
+If that happens during the first stage, the second gets 96 rounds.
+A final stage of up to 96 rounds then restores the group charges and
+uses the table to prune partial calendars. The best completed bound
+survives every transition. All stages share six million units of work,
+counting one per expanded prefix or table state, including unreachable
+slots. See the [independent lower bound checks](../benchmarks/roster-proofs.md).
 
 ### Integer calendar cover
 
@@ -721,7 +727,13 @@ overflows, enumeration runs out of work or the deadline interrupts a
 search, the solver retains the earlier bound. It cannot exclude a
 schedule based on a partial list.
 
-Each branch re-prices the lists against daily demand. A calendar can
+A branch first counts how many workers must and how many can cover
+each day. A demand outside that interval rules out the branch. At an
+endpoint all undecided workers must take the same decision for that
+day. Removing incompatible masks can force more days, so propagation
+repeats until no domain changes.
+
+Each branch then re-prices the lists against daily demand. A calendar can
 be dropped when its reduced cost alone exceeds the remaining budget.
 The solver also checks the parity of daily demand. Starting with one
 reference mask per worker, every change to aggregate coverage modulo
@@ -733,6 +745,14 @@ worker covers a day. Both alternatives must fail to exclude that branch.
 An exhaustive failure proves a lower bound of $B+1$. To look for a
 matching schedule, the solver tries a separate list restricted to half
 a cost unit of individual excess. This attempt cannot raise the bound.
+
+If the full enumeration fails and group runs are free, a separate
+heuristic uses the suffix table to collect calendars within a quarter
+unit of each worker's minimum. It keeps up to 64 cheapest masks per
+worker, abandoning the attempt if more than 512 qualify for any worker.
+A cover of these lists can supply a candidate. Failure cannot change
+the lower bound because the lists may omit the optimum.
+
 When masks are available, the solver fills shift quotas and swaps shift
 labels without changing anyone's active days. Otherwise it uses the
 interval exchange search. With a positive lower bound and at most
@@ -746,7 +766,7 @@ verification of a candidate in original coordinates.
 
 The pricing and cover searches share half of the overall time limit.
 The cover search tries at most 1,024 nodes per attempt with depth at
-most 48. Exchanges stop at two thirds of the overall time budget.
+most 64. Exchanges stop at two thirds of the overall time budget.
 These are preprocessing operations. The public LP iteration and tree
 node counters count the subsequent general search only.
 

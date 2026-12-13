@@ -5,7 +5,7 @@ live in the untracked `.cache/` directory.
 
 ## Progressive stress suite
 
-Start with [five MIPLIB nurse rosters](roster-transfer.md),
+Start with [five MIPLIB nurse rosters](roster-proofs.md),
 [time to a proved optimum](calendar-cover.md),
 [calendar pricing](calendar-pricing.md), [roster exchanges](roster.md),
 [time to a feasible integer point](incumbents.md),

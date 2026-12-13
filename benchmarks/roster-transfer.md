@@ -5,6 +5,7 @@ and retained `nursesched-medium-hint03` as a regression case. The other
 three rosters were held out until commit `8939091`. Their first results
 and the subsequent tuning runs are reported separately. All inputs
 are [pinned MIPLIB 2017 models](stress.tsv).
+The follow-up [proved all five optima](roster-proofs.md) after further tuning.
 
 ## One-second results on the M1 Pro
 
