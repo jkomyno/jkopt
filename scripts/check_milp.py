@@ -14,7 +14,7 @@ import highspy
 from run_stress import ROOT, cases
 
 
-def verify(path, point, optimum):
+def verify(path, point, expected):
     solver = highspy.Highs()
     solver.silent()
     if solver.readModel(str(path)) == highspy.HighsStatus.kError:
@@ -49,8 +49,11 @@ def verify(path, point, optimum):
     objective = math.fsum(
         [lp.offset_, *(c * v for c, v in zip(lp.col_cost_, x, strict=True))]
     )
-    if violation > 1e-8 or not math.isclose(
-        objective, optimum, rel_tol=1e-10, abs_tol=1e-8
+    if (
+        not math.isfinite(violation)
+        or not math.isfinite(objective)
+        or violation > 1e-8
+        or not math.isclose(objective, expected, rel_tol=1e-10, abs_tol=1e-8)
     ):
         raise ValueError(f"{path.name} objective {objective} violation {violation}")
     print(f"{path.stem}\t{objective:.12g}\t{violation:.8g}")
@@ -59,12 +62,18 @@ def verify(path, point, optimum):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "target/release/jkopt")
+    parser.add_argument(
+        "--incumbent",
+        help="check feasibility and reported cost on a stress instance after one second",
+    )
     args = parser.parse_args()
     print("name\tobjective\tviolation")
     selections = {
         "stress": ["flugpl", "gr4x6", "enlight4", "enlight_hard", "markshare_4_0"],
         "lots": [f"lots-{n}" for n in (4, 8, 16, 32, 64, 128)],
     }
+    if args.incumbent:
+        selections = {"stress": [args.incumbent]}
     with tempfile.TemporaryDirectory() as tmp:
         for group, names in selections.items():
             for row, path in cases(group, 3, names, "milp"):
@@ -83,14 +92,32 @@ def main():
                         "--tolerance",
                         "1e-8",
                         "--time-limit",
-                        "10",
+                        "1" if args.incumbent else "10",
                     ],
                     capture_output=True,
                     text=True,
                     timeout=15,
                     check=False,
                 )
-                if row["mip_status"] == "inf":
+                if args.incumbent:
+                    # Limited solves return code 1 even with a verified point.
+                    report = dict(
+                        parts[:2]
+                        for line in result.stdout.splitlines()
+                        if len(parts := line.split()) >= 2
+                    )
+                    first = float(report.get("first_incumbent_s", "nan"))
+                    elapsed = float(report.get("time", "nan"))
+                    if (
+                        result.returncode not in (0, 1)
+                        or report.get("status")
+                        not in {"Optimal", "TimeLimit", "NodeLimit", "IterationLimit"}
+                        or not point.exists()
+                        or not 0 <= first <= elapsed < math.inf
+                    ):
+                        raise ValueError(result.stdout + result.stderr)
+                    verify(path, point, float(report["objective"]))
+                elif row["mip_status"] == "inf":
                     if (
                         result.returncode != 1
                         or "status      Infeasible" not in result.stdout
