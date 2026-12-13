@@ -63,6 +63,9 @@ among jkopt's feasible results was 90.1% on `neos-3046615-murg`,
 compared with 5.55% for HiGHS. All ten models informed development.
 The TSV's development flag comes from the earlier manifest split.
 
+The [single-machine follow-up](schedule.md) closes the gap on
+`neos-3046615-murg` and independently checks the optimum.
+
 ## Reproduction
 
 The [runner](../scripts/compare_miplib.py) alternated solver order,

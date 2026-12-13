@@ -139,6 +139,8 @@ root LP prices to search for a minimum-cost exact cover. Large partitions
 can also use three- and five-row cuts and branch on pairs of rows.
 The [capacity benchmark](benchmarks/activation.md) shows how repeated
 resource constraints can prove a mixed-integer optimum before simplex.
+For [single-machine scheduling](benchmarks/schedule.md), jkopt can
+bound partial job orders and verify an optimal schedule directly.
 
 In Rust, pass `&model.problem` and `&model.integer_columns` from
 `parse_mps` to `solve_milp`, followed by `Settings` and a node limit.

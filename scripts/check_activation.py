@@ -80,32 +80,31 @@ def reorder(lines, seed):
     )
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path)
-    args = parser.parse_args()
+def check_orders(binary, name, proof):
     with MANIFEST.open() as f:
-        row = next(
-            r for r in csv.DictReader(f, delimiter="\t") if r["name"] == "neos-1171448"
-        )
+        row = next(r for r in csv.DictReader(f, delimiter="\t") if r["name"] == name)
     out = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     out.writerow(["seed", "status", "objective", "bound", "gap", "solve_s", "wall_s"])
     with TemporaryDirectory() as tmp:
         source = Path(tmp) / "original.mps"
         if not unpack(row, source, 32 << 20):
             raise ValueError("model too large")
-        optimum = -upper_bound(source)
+        optimum = proof(source)
         lines = source.read_text().splitlines(keepends=True)
         for seed in range(33):
             path = source
             if seed:
                 path = Path(tmp) / f"order-{seed}.mps"
                 path.write_text(reorder(lines, seed))
-            result = jkopt(path, args.binary, 1)
+            result = jkopt(path, binary, 1)
             if result[:4] != ("Optimal", optimum, optimum, 0.0) or result[4] > 1:
                 raise ValueError((seed, result))
             out.writerow([seed, *result])
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    check_orders(
+        parser.parse_args().binary, "neos-1171448", lambda path: -upper_bound(path)
+    )

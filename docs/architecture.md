@@ -1179,6 +1179,38 @@ dual prices to disjoint unit rows and recomputes the LP box bound.
 Only a verified point that meets that bound can finish the solve here.
 See the [capacity proof and permutation checks](../benchmarks/activation.md).
 
+### Single-machine schedules
+
+The [schedule recognizer](../src/pdlp/milp/schedule.rs) looks for
+complementary binary variables enforcing one of two inequalities for
+each pair of jobs. Either job i finishes before j starts, or j finishes
+before i starts. The duration must be positive and consistent across
+successors. The cost is the sum of start times and positive delays past
+due dates, priced directly or through unit-cost totals.
+
+Dropping the inactive big-M inequalities gives a relaxation. Every
+feasible point induces a permutation because positive durations exclude
+cycles. For a fixed order, starting each job as soon as its release and
+the previous finish allow minimizes every start and delay. The search
+inserts jobs by increasing duration to get its first permutation, then
+checks the reconstructed columns against the original model.
+
+For a prefix ending at time t, let T be the later of t and the earliest
+remaining release. The kth remaining start is at least T plus the sum
+of the k−1 shortest remaining durations. To lower-bound the delay cost,
+pair these increasing start bounds with increasing due dates. For two
+dates d ≤ e, the extra penalty for using d instead of e,
+`max(0, s−d) − max(0, s−e)`, is nondecreasing in s. Swapping an
+inverted pair therefore never increases the sum.
+
+The CPU search prunes prefixes using that bound. It handles up to 24
+jobs and visits at most 65,536 prefixes. If interrupted, it retains the
+root bound and a verified schedule. Only a complete traversal can raise
+the bound to the best relaxed cost. A tighter original constraint can
+exclude that permutation, so the solver requires a matching verified
+point to claim optimality. Otherwise ordinary branch and bound can
+continue. See the [independent subset calculation](../benchmarks/schedule.md).
+
 ### Root cuts and primal heuristics
 
 The [MIR separator](../src/pdlp/milp/mir.rs) runs for at most two rounds
