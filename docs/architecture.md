@@ -731,6 +731,49 @@ bound and constraint with zero tolerance. If recognition or construction
 fails, the general search retains the original model. A failed repair
 gives no information about infeasibility.
 
+### Binary covers with balance constraints
+
+[Conflict probing](../src/pdlp/milp/conflict.rs) applies to wide binary
+models where every column belongs to a unit equality. It also requires
+a signed unit balance and a covering inequality. A packed bit in row
+$j$ at position $k$ means that choosing $k$ forces $j$ to zero. Every
+pair of distinct columns in a unit equality starts in conflict.
+
+Two rules propagate these implications for up to five passes.
+
+- For a balance $\sum_{j\in A}x_j = \sum_{j\in B}x_j$, a choice that
+  rules out every term on one side rules out every term on the other.
+- For a cover $\sum_{j\in R}x_j \ge d$ with $d$ equal to one or two,
+  assign each term to its first unit equality, even when it belongs
+  to several. Each group contributes at most one. If choosing $k$
+  leaves fewer than $d$ other groups available, this group must supply
+  one of its assigned terms. Every other choice in its unit equality
+  conflicts with $k$. If this group is also unavailable, $k$ is impossible.
+
+Intersections of bitsets test all hypothetical choices in parallel.
+Conflicts are symmetric, and self-conflicts fix variables to zero.
+The graph uses at most 18 MiB of bit storage for 12,288 variables.
+The solver also caps the number of rows at 1,024 and nonzeros at
+250,000. Interrupting the probe discards its tentative fixings.
+
+At a fractional root the solver grows pairwise conflicting sets in
+descending order of LP mass. For each set with mass above one, it
+tries to add more conflicting columns, including those with zero mass.
+At most one member of any such clique can be selected. The solver
+adds up to 32 violated clique inequalities per round for at most eight
+rounds, reusing the previous basis. The upper bound of one on unfixed
+columns follows from their unit equalities. Certificates still use
+the finite node box.
+
+The first dive branches near 0.51 to favor rounding up in close
+decisions. This parameter was tuned on `neos-820879`. Once a feasible
+point is available, the [queue](../src/pdlp/milp/partition/queue.rs)
+visits the smallest inherited lower bound first. Each sibling pair
+shares a basis snapshot with the nonbasic row sides, so a covering
+row can resume at its lower bound. The queue holds at most 1,024 open
+nodes with up to 64 column decisions per path. At either limit,
+depth-first search takes over within the current subtree.
+
 ### Set partitioning at the root
 
 Before solving the root LP, the solver looks for an inexpensive
@@ -798,9 +841,9 @@ The same bound simplification works with extra rows if every column
 belongs to at least one unit equality. The solver puts the unit rows
 first and uses only those rows to generate subset cuts and branch on
 pairs. Every relaxation retains the other equalities and upper
-inequalities. Ranged rows and lower inequalities stay on the general
-path because restoring the partition basis assumes nonbasic row
-activities are at their upper bounds. The mixed path skips the pure
+inequalities. Models with ranged rows and lower inequalities skip pair
+branching and may qualify for [conflict probing](#binary-covers-with-balance-constraints).
+The mixed path skips the pure
 cover reductions, pricing and neighborhood search. It can branch on
 pairs before finding a feasible point.
 
@@ -1054,7 +1097,9 @@ variable bounds in original units and recomputes the objective with
 compensated products and sums. After exhausting the domain gaps, the
 solver branches on the most fractional coordinate. A depth-first search
 visits the nearer half first. The [partition queue](#larger-partitions)
-can instead branch on pairs of rows. Each stack frame stores
+can instead branch on pairs of rows.
+[Binary covers with balances](#binary-covers-with-balance-constraints)
+can use the queue for single columns. Each stack frame stores
 the previous interval, the pending sibling and its inherited bound.
 A verified infeasibility certificate closes a node. An unbounded LP
 relaxation stops the search with `UnboundedRelaxation`.
