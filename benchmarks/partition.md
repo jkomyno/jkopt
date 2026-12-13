@@ -1,6 +1,6 @@
 # MIPLIB set partitioning on Apple M1 Pro
 
-The [manifest](stress.tsv) pins six MIPLIB 2017 binary models. The
+The [manifest](stress.tsv) includes six MIPLIB 2017 development models. The
 [solver](../docs/architecture.md#set-partitioning-at-the-root) uses
 the root LP's row prices and a packed representation of the rows
 covered by each column. It runs on one CPU thread. No reference costs,
@@ -8,6 +8,42 @@ model names or known solutions enter the search.
 
 The [airline follow-up](airline.md) revisits the two largest models,
 `air04` and `air05`, with row reductions and neighborhood search.
+
+## First run on ten additional binary models
+
+We [froze the inputs and selection rule](stress-sources.md#selection-and-references)
+in `7ffb6b0` before running either solver. The
+[matched run](results/partition-holdout-m1-pro.tsv) used jkopt `1a5bf27`
+and HiGHS 1.16.1 on one M1 Pro CPU thread, with a five-second solver
+limit, one trial, 1e-8 tolerances and alternating solver order.
+
+| Outcome | jkopt | HiGHS |
+|---|---:|---:|
+| Proved optimal | 2 | 5 |
+| Timed out with a feasible solution | 3 | 3 |
+| Timed out without a feasible solution | 5 | 2 |
+| Shifted geometric mean to proof | 3.230 s | 2.029 s |
+
+The mean uses a one-second shift and charges each timeout five seconds.
+Both solvers proved `supportcase14` and `supportcase16`. HiGHS also
+proved `mod010`, `disctom` and `neos-913984`. The independent MPS checker
+reported zero maximum violation on all five jkopt incumbents. Feasibility
+for HiGHS uses its own report. Neither solver proved an incorrect optimum
+against the pinned references.
+
+Only `eilC76-2` has all unit coefficients and every row constrained to
+equal one. On that case jkopt found a feasible cost of 3,630.856792
+against a reference of 762.514782, while HiGHS found no incumbent.
+The other nine models test broader MILP behavior. The different model
+structures and time limits prevent pooling these results with the six
+development cases below.
+
+```sh
+set -- supportcase16 supportcase14 mod010 neos-2328163-agri qap10 supportcase18 disctom neos-820879 neos-913984 eilC76-2
+python3 scripts/fetch_stress.py --names "$@"
+mise exec -- cargo build --release --locked --features direct,wgpu --bin jkopt
+uv run scripts/compare_roster.py target/release/jkopt --limit 5 --trials 1 --names "$@"
+```
 
 ## Pair branching and five-row cuts
 
