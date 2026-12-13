@@ -5,17 +5,22 @@ use crate::pdlp::{Backend, Solver, simplex::PartitionBasis};
 use std::rc::Rc;
 
 #[derive(Clone, Copy)]
-pub(in crate::pdlp::milp) struct Pair(usize, usize);
+pub(in crate::pdlp::milp) enum Decision {
+    Pair(usize, usize),
+    Column(usize),
+}
+
+use Decision::{Column, Pair};
 
 struct Child {
     bound: f64,
-    path: Vec<(Pair, bool)>,
+    path: Vec<(Decision, bool)>,
     parent: Rc<PartitionBasis>,
 }
 
 #[derive(Default)]
 pub(in crate::pdlp::milp) struct Queue {
-    current: Vec<(Pair, bool)>,
+    current: Vec<(Decision, bool)>,
     open: Vec<Child>,
     removed: Vec<usize>,
 }
@@ -30,7 +35,7 @@ impl Queue {
         m: usize,
         x: &[f64],
         stop: impl Fn() -> bool,
-    ) -> Option<Pair> {
+    ) -> Option<Decision> {
         if self.open.len() + 2 > (4 * m).min(1024) || self.current.len() >= 32 {
             return None;
         }
@@ -96,7 +101,7 @@ impl Queue {
         best
     }
 
-    pub(in crate::pdlp::milp) fn split(&mut self, pair: Pair, bound: f64, simplex: &Simplex) {
+    pub(in crate::pdlp::milp) fn split(&mut self, pair: Decision, bound: f64, simplex: &Simplex) {
         let parent = Rc::new(simplex.partition_basis());
 
         for together in [false, true] {
@@ -110,17 +115,57 @@ impl Queue {
         }
     }
 
+    // Follow the rounded child in place during the initial dive. Once
+    // there is an incumbent, compare both children with all open bounds.
+    pub(in crate::pdlp::milp) fn column(
+        &mut self,
+        j: usize,
+        up: bool,
+        dive: bool,
+        bound: f64,
+        simplex: &Simplex,
+    ) -> bool {
+        if self.open.len() + 2 > 1024 || self.current.len() >= 64 {
+            return false;
+        }
+        self.split(Column(j), bound, simplex);
+
+        if dive {
+            let k = self.open.len() - 2 + usize::from(up);
+            self.current = self.open.swap_remove(k).path;
+
+            if !up {
+                self.removed.push(j);
+            }
+        }
+        true
+    }
+
     // Together excludes the symmetric difference, apart excludes the
     // intersection. Undo only live columns removed by the previous path,
     // preserving zeros proved at the root even across overlapping pairs.
-    fn apply(&mut self, p: &Problem, hi: &mut [f64]) {
+    fn apply(&mut self, p: &Problem, lo: &mut [f64], hi: &mut [f64]) {
         for j in self.removed.drain(..) {
             hi[j] = 1.;
         }
 
         let a = p.constraints();
 
-        for &(Pair(i, j), together) in &self.current {
+        for &(choice, together) in &self.current {
+            let (i, j) = match choice {
+                Column(j) => {
+                    if together {
+                        lo[j] = 1.;
+                    } else {
+                        hi[j] = 0.;
+                        self.removed.push(j);
+                    }
+
+                    continue;
+                }
+                Pair(i, j) => (i, j),
+            };
+
             for (u, v) in [(i, j), (j, i)] {
                 let other = a.row(v).0;
 
@@ -142,6 +187,7 @@ impl Queue {
 
     pub(in crate::pdlp::milp) fn next(
         &mut self,
+        lo: &mut [f64],
         hi: &mut [f64],
         solver: &mut Solver,
     ) -> Option<f64> {
@@ -160,8 +206,13 @@ impl Queue {
             simplex.restore_partition(&solver.problem, &parent);
         }
 
+        for &(decision, _) in &self.current {
+            if let Column(j) = decision {
+                lo[j] = 0.;
+            }
+        }
         self.current = path;
-        self.apply(solver.problem(), hi);
+        self.apply(solver.problem(), lo, hi);
 
         Some(bound)
     }
@@ -202,7 +253,7 @@ mod tests {
         for a in [true, false] {
             for b in [true, false] {
                 queue.current = vec![(Pair(0, 1), a), (Pair(1, 2), b)];
-                queue.apply(&p, &mut hi);
+                queue.apply(&p, &mut [0.; 8], &mut hi);
                 assert_eq!(hi[7], 0.);
 
                 for (mask, count) in visits.iter_mut().enumerate() {

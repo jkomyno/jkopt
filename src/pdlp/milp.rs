@@ -906,11 +906,28 @@ pub fn solve_milp(
                         {
                             queue.split(pair, bound, simplex);
                             bound = queue
-                                .next(&mut hi, &mut solver)
+                                .next(&mut lo, &mut hi, &mut solver)
                                 .expect("two queued children");
                             continue;
                         }
 
+                        if unit_covered
+                            && path.is_empty()
+                            && let super::Backend::Simplex(simplex) = &solver.backend
+                            && queue.column(j, value >= 0.5, !best.is_finite(), bound, simplex)
+                        {
+                            if best.is_finite() {
+                                bound = queue
+                                    .next(&mut lo, &mut hi, &mut solver)
+                                    .expect("queued children");
+                            } else if value >= 0.5 {
+                                lo[j] = 1.;
+                            } else {
+                                hi[j] = 0.;
+                            }
+
+                            continue;
+                        }
                         let left = (lo[j], floor);
                         let right = (ceil, hi[j]);
                         let (first, second) = if value - floor < ceil - value {
@@ -946,7 +963,7 @@ pub fn solve_milp(
             path.pop();
         }
 
-        if let Some(next) = queue.next(&mut hi, &mut solver) {
+        if let Some(next) = queue.next(&mut lo, &mut hi, &mut solver) {
             bound = next;
             continue;
         }

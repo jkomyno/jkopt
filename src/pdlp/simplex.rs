@@ -95,12 +95,12 @@ fn intervals(problem: &Problem) -> impl Iterator<Item = Interval> {
         })
 }
 
-// Unit partitions need only the basic columns and their steepest-edge
-// weights. Each unfixed structural column has just a lower bound and
-// each row has a finite upper bound (an equality or a packing cut).
+// Unit equalities imply the upper bounds on free structural columns.
+// Store row sides explicitly because cover rows may have no upper bound.
 pub(super) struct PartitionBasis {
     basic: Vec<usize>,
     weights: Vec<f64>,
+    sides: Vec<BasisStatus>,
 }
 
 pub(super) struct Simplex {
@@ -295,6 +295,7 @@ impl Simplex {
         PartitionBasis {
             basic: self.basic.clone(),
             weights: self.weights.clone(),
+            sides: self.basis().1.to_vec(),
         }
     }
 
@@ -312,7 +313,7 @@ impl Simplex {
             self.weights[i] = 1.;
         }
         self.status[..n].fill(Lower);
-        self.status[n..].fill(Upper);
+        self.status[n..n + m].copy_from_slice(&parent.sides);
 
         for &j in &self.basic {
             self.status[j] = Basic;
@@ -330,7 +331,8 @@ impl Simplex {
         self.restore_partition(problem, &parent.partition_basis());
 
         if !self.cold {
-            self.status[..parent.status.len()].copy_from_slice(&parent.status);
+            let n = problem.num_vars();
+            self.status[..n].copy_from_slice(&parent.status[..n]);
         }
     }
 

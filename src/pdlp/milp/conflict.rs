@@ -437,4 +437,58 @@ mod tests {
         }
         assert!(kept > 0);
     }
+
+    #[test]
+    fn odd_cycles_keep_valid_bounds_through_cuts_and_sibling_restores() {
+        use crate::{MilpStatus, Settings, solve_milp};
+        // Choosing one endpoint of every edge costs two on a triangle,
+        // three on a pentagon. The clique cuts close the triangle alone.
+        let groups = 128;
+        let n = 2 * groups;
+        let mut entries: Vec<_> = (0..n).map(|j| (j / 2, j, 1.)).collect();
+
+        let mut lower = vec![1.; groups];
+        let mut upper = lower.clone();
+
+        for (start, size) in [(0, 3), (3, 5), (8, 5)] {
+            for i in 0..size {
+                let row = lower.len();
+                entries.push((row, 2 * (start + i), 1.));
+                entries.push((row, 2 * (start + (i + 1) % size), 1.));
+                lower.push(1.);
+                upper.push(f64::INFINITY);
+            }
+        }
+        let row = lower.len();
+        entries.extend([(row, 26, 1.), (row, 28, -1.)]);
+        lower.push(0.);
+        upper.push(0.);
+        let p = Problem::minimize(
+            [1., 0.].repeat(groups),
+            Csr::from_triplets(lower.len(), n, entries).unwrap(),
+            Bounds::new(lower, upper).unwrap(),
+            Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+        )
+        .unwrap();
+
+        let indices = (0..n).collect::<Vec<_>>();
+        let run = |limit| solve_milp(&p, &indices, Settings::default(), limit).unwrap();
+        let root = run(1);
+        assert_eq!(root.status, MilpStatus::NodeLimit);
+        assert!((root.best_bound.unwrap() - 6.5).abs() < 1e-7);
+        let solved = run(100);
+        assert_eq!(solved.status, MilpStatus::Optimal);
+        assert_eq!(solved.incumbent.unwrap().objective, 8.);
+        assert!(solved.nodes > 3);
+
+        for limit in 2..solved.nodes {
+            let partial = run(limit);
+            assert_eq!(partial.status, MilpStatus::NodeLimit);
+            assert!((7. - 1e-7..=8. + 1e-7).contains(&partial.best_bound.unwrap()));
+
+            if let Some(point) = partial.incumbent {
+                assert!(point.objective >= 8.);
+            }
+        }
+    }
 }
