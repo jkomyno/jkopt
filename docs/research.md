@@ -76,7 +76,7 @@ to train the network too. See [the predictor example](../examples/train_layer.py
 
 ## Compile a training objective
 
-With PyTorch 2.4 or newer, wrap the computation that maps a batch to its loss.
+On PyTorch 2.15.0, wrap the computation that maps a batch to its loss.
 Use the same `project`, `optimizer` and data from the preceding example.
 Keep the parameter update and logging outside the compiled function.
 
@@ -114,6 +114,41 @@ Cholesky factor. Eager execution can benefit from warm starts and cached
 factors. For frozen equality problems, create `project.fixed()` before
 compiling if the [fixed projection tradeoffs](#when-geometry-stays-fixed)
 suit your workload.
+
+## Learn from sensitivities
+
+Suppose a simulator tells you how a score changes when you add one unit of
+capacity, but never exposes the individual allocations. The
+[sensitivity example](../examples/sensitivity.py) learns the positive
+curvatures of a four-site allocation model from 64 such responses. It tests
+on 32 unseen score vectors.
+
+```sh
+.cache/pytorch/bin/python examples/sensitivity.py
+# On a CUDA installation
+python examples/sensitivity.py --device cuda
+```
+
+The key operation in eager mode is
+
+```python
+x = project(costs, totals)  # totals.requires_grad is True
+response, = torch.autograd.grad((weights * x).sum(), totals, create_graph=True)
+loss = (response - observations).square().mean()
+loss.backward()
+```
+
+The last call differentiates the marginal response with respect to the
+trainable coefficients. The example checks a mixed derivative by finite
+differences before Adam runs. For held-out evaluation it measures the
+change in allocations from two actual solves. Uniform curvature gave
+mean squared error 0.05305 and learned curvature gave 0.00000831 on
+both the M1 Pro and H100 in double precision.
+
+This requires a locally unique, well-conditioned solution. Inequality
+derivatives assume the binding rows stay fixed. A change of active set
+can make the derivative undefined. Use eager execution for this training
+loop. The compiled custom solve currently exposes a first-order adjoint.
 
 ## What to measure
 
@@ -211,3 +246,17 @@ and does no per-batch residual or finiteness checks. Validate on your own
 held-out inputs before switching. Changing the original layer leaves the
 snapshot untouched. Rebuild it if any coefficient changes. Inequality
 projections are piecewise linear and cannot use this shortcut.
+
+For wide systems with few rows, `project.fixed(compact=True)` uses two
+matrix products and a diagonal update. At 2,048 variables and one equality
+it stores 4,097 numbers. The full projection would require 4,196,352 and
+exceeds the workspace limit. The compact path requires a successful
+Cholesky factorization.
+
+For CUDA Graph replay, build the snapshot before capture, warm up on a
+side stream and keep the input and output storage alive. Copy new data
+into the same input tensors before replay. Batch shape, device and dtype
+stay fixed. [The replay test](../python/tests/test_graph.py) captures a
+forward pass and gradients for costs and targets, changes both inputs
+five times and checks each replay against an analytic solution. The
+iterative solver still performs host checks and cannot be captured this way.

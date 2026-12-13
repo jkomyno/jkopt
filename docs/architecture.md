@@ -1,8 +1,8 @@
 # Architecture
 
-jkopt solves linear, convex quadratic, and second-order cone programs. LP
-iteration runs on a CPU or GPU. Quadratic and conic iteration runs on one CPU
-thread, and an optional direct solver supports LPs and QPs. Every reported
+jkopt solves linear, convex quadratic, and second-order cone programs. PDHG
+runs on CPU or GPU. Quadratic objectives and cones use one CPU thread or
+one device. An optional direct CPU solver supports LPs and QPs. Every reported
 residual is measured in `f64` on the original problem.
 
 This guide says which module owns what, how a solve flows, and where to check a
@@ -55,7 +55,7 @@ interface.
 
 ## Automatic LP selection
 
-`Solver::new_auto` accepts the same inputs as revised simplex. Budgets
+For LPs, `Solver::new_auto` accepts the same inputs as revised simplex. Budgets
 below 128 iterations go straight to simplex. Otherwise, a [matching
 solver](../src/pdlp/auto/assignment.rs) checks for a unit assignment LP.
 It first contracts a fixed supply `s = 1` in a balance `sum x_j − s = 0`.
@@ -186,6 +186,15 @@ ordering and storage for that fallback are still prepared up front.
 The [CPU iteration](../src/pdlp/pcg.rs) also solves the reduced systems
 below. Automatic LP selection continues to run on CPU.
 
+On larger LPs with simple signed bound rows, the [sparse Schur
+solver](../src/pdlp/direct/interior/schur.rs) eliminates those rows and
+the primal direction. It forms the upper triangle of `A W Aᵀ + R` with
+diagonal weights and reuses the pattern. The trial considers it from
+200,000 augmented factor entries, caps outer-product work and requires
+at least 10% fewer factor entries. Both numeric factors together fit
+the trial budget. It checks the recovered row equations and retries
+the full augmented solve if the reduced solve fails.
+
 ## Differentiable quadratic layers
 
 The [layer](../src/pdlp/layer.rs) shares the sparse matrix A, positive
@@ -219,6 +228,14 @@ derivatives only for stored CSR entries. The adjoint differentiates the
 mathematical solution. Its accuracy depends on both solves and their
 conditioning. Only successful forward calls replace the per-slot warm
 starts. Saved outputs retain their own x and y and belong to one layer.
+
+In eager PyTorch, `create_graph=True` connects both saved outputs to a
+differentiable solve of the symmetric system `[-D, Aᵀ; A, R]`. Its backward
+accepts upstreams for both the primal and the dual. This permits a second
+derivative through the adjoint without recording the numerical iterations.
+The CPU extension and the device path share this derivative rule. Each
+uses its own linear solver. For inequalities the rule is local to the saved
+binding set. Compiled custom operators implement the first adjoint.
 
 ### Device iteration
 
@@ -260,6 +277,13 @@ independent of the original coefficients. The forward pass multiplies
 inputs by the map and ordinary autograd applies its transpose. This trades
 setup time and dense storage for throughput. Matmul precision and roundoff
 apply after setup. Use the regular layer for per-sample verification.
+
+For `fixed(compact=True)` write `L Lᵀ = A D⁻¹ Aᵀ + R`. Store the transpose
+of `L⁻¹ [A D⁻¹, I]` and the diagonal of `D⁻¹`. Multiplying the inputs by
+the stored map gives a transformed dual. Multiplying by the transpose of
+the first `n` rows and subtracting `D⁻¹c` gives the primal. The same
+matrix-entry and row limits apply to the smaller map. Both snapshots
+allow fixed-shape CUDA Graph replay with no host convergence checks.
 
 ### Differentiable inequalities
 
@@ -483,12 +507,31 @@ when the feasible set contains a line and has no vertex.
 A quadratic gradient limits the primal step and uses Halpern anchoring without
 full reflection. Cone blocks use a common row scale so equilibration preserves
 the cone. The dual step projects the full affine-cone multiplier before
-returning a correction to the center.
+returning a correction to the center. On a single GPU the scaled Hessian
+uses the same segmented CSR products as the constraints. A separate
+gradient launch reads the old iterate before the primal update. Each
+[cone head](../src/pdlp/gpu/cones.rs) owns the projection of its block
+and rescales the tail before summing squares. Different cones and scalar
+box rows can execute in parallel. A long single cone still has a serial
+projection. For `f32` cones with requested tolerance below `1e-6` and
+worst residual at most `1e-5`, a restart can switch to an `f64` CPU
+correction for the rest of this solve. The next solve starts on the
+requested device.
 
 `Solver::new_direct` builds a sparse quasi-definite system for ADMM. Its
 factorization depends on the matrix, the Hessian, and the penalties chosen
 at construction. Bounds and linear objective updates reuse the factorization.
-Both methods call the same original-unit optimality check.
+Quadratic equality rows can receive a higher capped penalty according to
+their Ruiz scale. These weights stay fixed across bound updates.
+
+For a box-constrained QP, `Solver::new_auto` with `direct` starts with
+the cached ADMM factor. After at least 128 iterations it can try a sparse
+predictor-corrector step sequence including the scaled Hessian. The trial
+uses the first half of the wall-time budget, including elapsed time, and
+debits the shared iteration count. It may retry with normalized curvature.
+Both attempts refine against the unshifted equations. If neither meets
+the original-unit tolerance, ADMM continues from its prior state.
+Every method calls the same original-unit optimality check.
 
 At LP restarts the session tests the change in the center as an estimate of
 the minimal displacement vector. A dual ray must separate the row box from
@@ -579,6 +622,12 @@ that the CPU engine does not need.
   over 128 nonzeros is cut into segments of the square root of that length.
   One kernel forms the segment products and the step kernels add them.
 
+The single-device engine pairs an epoch's initial movement measurement
+with up to eight following steps, bounded by the check interval and
+remaining budget. It retains the initial reduction roots on the device.
+One readback delivers both sets of scalars and the final candidate. The
+host reuses correction vectors and residual products across solves.
+
 Reductions on the GPU accumulate in the working precision. The session only
 uses them to decide restarts. Everything it reports is recomputed in `f64` on
 the host.
@@ -602,9 +651,9 @@ the host.
 - Certificates and presolve cover LPs only. A solver that cannot verify a
   witness can still reach a limit.
 - Multi-device execution is confined to CUDA on a single host.
-- The convergence check runs on the host: two `f64` matrix products per
-  check, on one thread, whatever the device.
-- Quadratic objectives and cones run on one CPU thread.
+- The final convergence check still computes `Ax`, `Aᵀy` and, for QPs,
+  `Qx` on a single host thread in `f64`.
+- CPU thread pools and GPU grids support linear PDHG only.
 
 ## Where to check a change
 
@@ -614,7 +663,7 @@ the host.
 | The iteration, restarts, scaling, or the primal weight | `cargo bench --bench netlib -- --tier 1` in both precisions and at `--tolerance 1e-8`. Solved counts and iteration counts are deterministic. Compare them before timing anything. |
 | The GPU engine | `cargo test --features wgpu`, which compares its steps with the CPU engine, then `cargo bench --bench netlib --features wgpu -- --tier 2 --device wgpu --precision f32 --time-limit 60`. Its solved set and most iteration counts should match the CPU in `f32`. |
 | Speed on a device | `cargo bench --bench assignment --features wgpu,threads -- --devices cpu,cpu:8,wgpu` |
-| The browser build | `scripts/build_web.sh`, then load `examples/web/` over HTTP with `afiro.mps` next to the page. |
+| The browser build | `scripts/build_web.sh`, then load `examples/web/bench.html` over HTTP. |
 | Simplex | `mise exec -- cargo test --locked --test simplex` and the [simplex comparison](../benchmarks/README.md#simplex). |
 | Warm starts or data updates | `cargo bench --bench mpc` |
 | The MPS reader | `cargo bench --bench netlib -- --tier 2`, which parses all 91 files and compares objectives with HiGHS references. |

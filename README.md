@@ -6,9 +6,9 @@ original problem.
 
 jkopt implements restarted, reflected Halpern PDHG (the method behind cuPDLPx)
 on a bounded-form model, `row_lower ≤ Ax ≤ row_upper` with variable bounds.
-One LP kernel source serves Metal, Vulkan, DirectX 12 and WebGPU through
-[CubeCL](https://github.com/tracel-ai/cubecl). Quadratic and conic PDHG runs on
-one CPU thread in `f32` or `f64`. For LPs, sparse revised simplex can reuse
+The [CubeCL](https://github.com/tracel-ai/cubecl) kernels serve Metal,
+Vulkan, DirectX 12, WebGPU and CUDA. Quadratic and conic PDHG runs on
+one CPU thread or a single GPU. Grids and CPU thread pools support LPs. For LPs, sparse revised simplex can reuse
 a basis after bounds or costs change. The optional `direct` feature
 adds a CPU solver that reuses a sparse factorization for LPs and QPs.
 
@@ -97,7 +97,9 @@ solves with PDHG. It also enables Phase I recovery of infeasibility certificates
 `Problem::with_cones` and `SecondOrderCone` for affine cone constraints on
 consecutive rows with free bounds. `Solver::new_direct` supports box-constrained
 LPs and QPs in `f64` on one CPU thread. Its factorization survives changes to
-the linear objective and row or variable bounds.
+the linear objective and row or variable bounds. For QPs with `direct`,
+`Solver::new_auto` starts with the same cached steps and can try a sparse
+interior solve within the remaining budget. For cones, use `Solver::new`.
 
 ## Differentiable quadratic layers
 
@@ -172,7 +174,7 @@ The layer sums their gradients over the batch. Keep curvature positive
 and compliance nonnegative. At zero compliance the derivative is one-sided.
 Each forward pass keeps its own solution for backward.
 
-With PyTorch 2.4 or newer, try `torch.compile(project, fullgraph=True)` or
+On PyTorch 2.15.0, the tested version, try `torch.compile(project, fullgraph=True)` or
 [compile the predictor, solve and loss together](docs/research.md#compile-a-training-objective).
 Run `.cache/pytorch/bin/python examples/train_layer.py --compile` after setup.
 Compiled solves rebuild their workspaces, so time both modes on your workload.
@@ -182,7 +184,9 @@ For repeated predictions with frozen coefficients, call
 snapshots a small equality or soft-row problem as one dense linear map.
 Only costs and targets receive gradients. It checks basis solutions at
 setup and skips per-batch numerical checks. Rebuild after changing the
-matrix or penalties. See [fixed projection timings](benchmarks/README.md#fixed-projections).
+matrix or penalties. For wide models, `project.fixed(compact=True)`
+reduces storage and supports [CUDA Graph replay](docs/research.md#when-geometry-stays-fixed).
+See [fixed projection timings](benchmarks/README.md#fixed-projections).
 
 For nonnegative allocations, upper limits and other linear inequalities,
 pass a Boolean `inequalities` vector to `QuadraticLayer`. Each marked row
@@ -194,7 +198,10 @@ and capacity. Run it after setup with `.cache/pytorch/bin/python examples/alloca
 Use strided tensors on one CPU or CUDA device, a common floating dtype
 (`float32` or `float64`) and sorted, unique CSR column indices per row
 (`int32` or `int64`). Both paths solve in double precision and support
-first-order autograd. The Rust CPU path reuses its workspace and warm
+first-order autograd. Eager mode also supports higher derivatives on a
+stable active set. See [learning from sensitivities](docs/research.md#learn-from-sensitivities)
+for an example that trains through the gradient of a solve. Compiled custom
+operators support first derivatives. The Rust CPU path reuses its workspace and warm
 starts while coefficients stay unchanged.
 
 With CUDA-enabled PyTorch, move the layer and inputs to the same GPU.
@@ -232,7 +239,8 @@ and the [comparison with qpth and CVXPYLayers](benchmarks/README.md#inequality-p
 the current point in `f64` and asks the engine only for a correction to it, so
 rounding error shrinks as the solve converges. On the Netlib set an `f32`
 iteration reaches a relative tolerance of `1e-8` on as many instances as an
-`f64` one.
+`f64` one. For tight cone tolerances, an `f32` solve can finish its
+correction on the CPU in `f64`.
 
 ## Devices
 
@@ -289,6 +297,11 @@ cannot block, so use `Solver::new_async` and `Solver::solve_async`.
 ```sh
 scripts/build_web.sh && python3 -m http.server --directory examples/web
 ```
+
+Open [the single solve](http://localhost:8000/) or [the repeated solves](http://localhost:8000/bench.html).
+Both pages include a small allocation QP. Use `?device=cpu` for WASM without
+WebGPU or `?model=example.qps` for another file served from the same directory.
+[Timings](benchmarks/README.md#repeated-solves) separate setup from updates.
 
 ## Benchmarks
 
