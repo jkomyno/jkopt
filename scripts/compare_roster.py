@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["highspy==1.16.1", "numpy==2.5.5"]
 # ///
-"""Compare verified roster solutions and time to proof on pinned MIPLIB inputs."""
+"""Compare verified MILP solutions and time to proof on pinned MIPLIB inputs."""
 
 import argparse
 import csv
@@ -127,8 +127,8 @@ def main():
         ),
     ]
     for row, path in cases("stress", 3, args.names, "milp"):
-        if not row["name"].startswith("nursesched-"):
-            parser.error(f"expected a nurse roster, got {row['name']}")
+        if row["mip_status"] != "opt":
+            parser.error(f"expected a known optimum for {row['name']}")
         optimum = float(row["mip_optimum"])
         for trial in range(1, args.trials + 1):
             for label, binary in order:
