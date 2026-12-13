@@ -21,6 +21,7 @@ mod conic;
 #[cfg(feature = "direct")]
 mod direct;
 mod engine;
+mod face;
 #[cfg(any(feature = "wgpu", feature = "cuda"))]
 mod gpu;
 mod kkt;

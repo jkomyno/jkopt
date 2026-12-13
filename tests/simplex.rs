@@ -724,3 +724,39 @@ fn wide_interior_solve_handles_nonzero_lower_bounds() {
     assert!((sol.objective - (14. - 3. / 8.) * m as f64).abs() < 1e-6);
     assert!(sol.x[m..].iter().all(|x| (x - 0.125).abs() < 1e-8));
 }
+
+#[test]
+fn unit_box_objective_face_is_checked_again_after_edits() {
+    let lp = Problem::minimize(
+        vec![1., 0., 0., 0., 0.],
+        Csr::from_triplets(
+            3,
+            5,
+            [
+                (0, 0, 1.),
+                (0, 1, 1.),
+                (1, 2, 1.),
+                (1, 3, 1.),
+                (1, 4, 1.),
+                (2, 2, 1.),
+            ],
+        )
+        .unwrap(),
+        Bounds::new(vec![1., 1., 0.25], vec![1., 1., 1.]).unwrap(),
+        Bounds::new(vec![0.; 5], vec![1.; 5]).unwrap(),
+    )
+    .unwrap();
+    let mut solver = Solver::new_auto(&lp, settings()).unwrap();
+    let r = solver.solve();
+    assert_eq!(r.status, Status::Optimal);
+    assert_eq!(r.x, [0., 1., 1. / 3., 1. / 3., 1. / 3.]);
+    assert_eq!(r.iterations, 0);
+    assert!(solver.basis().is_none());
+    solver
+        .set_row_bounds(Bounds::new(vec![1., 1., 0.75], vec![1., 1., 1.]).unwrap())
+        .unwrap();
+    let r = solver.solve();
+    assert_eq!(r.status, Status::Optimal);
+    assert!(r.x[2] >= 0.75);
+    assert!(solver.basis().is_some());
+}

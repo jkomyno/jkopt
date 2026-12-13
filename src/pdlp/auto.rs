@@ -140,7 +140,8 @@ impl Solver {
                 || packing::candidate(problem)
                 || try_interior(problem)
                 || can_reduce(problem)
-                || groups::candidate(problem))
+                || groups::candidate(problem)
+                || super::face::candidate(problem))
         {
             return Self::new_simplex(problem, settings);
         }
@@ -156,6 +157,16 @@ impl Solver {
         let start = Instant::now();
 
         if let Some(result) = self.accept(&self.center, 0, start) {
+            return result;
+        }
+
+        if let Some(point) = super::face::trial(&self.problem, || {
+            self.settings
+                .time_limit
+                .is_some_and(|limit| start.elapsed() >= limit / 2)
+        }) && let Some(result) = self.accept(&point, 0, start)
+        {
+            self.center = point;
             return result;
         }
 
