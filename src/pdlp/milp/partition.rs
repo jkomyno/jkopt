@@ -190,32 +190,12 @@ impl<const N: usize> Search<N> {
     }
 }
 
-fn binary(p: &Problem, integers: &[usize]) -> bool {
-    let m = p.num_rows();
-    let n = p.num_vars();
-    let vars = p.var_bounds();
-
-    if !(1..=1024).contains(&m)
-        || !(1..=131072).contains(&n)
-        || integers.len() != n
-        || vars.lower().iter().any(|&x| x != 0.)
-        || vars.upper().iter().any(|&x| x != 1.)
-    {
-        return false;
-    }
-
-    let mut seen = vec![false; n];
-
-    integers
-        .iter()
-        .all(|&j| !std::mem::replace(&mut seen[j], true))
-}
-
 pub(super) fn recognize(p: &Problem, integers: &[usize]) -> bool {
     let rows = p.row_bounds();
     rows.lower().iter().chain(rows.upper()).all(|&x| x == 1.)
         && p.constraints().values().iter().all(|&x| x == 1.)
-        && binary(p, integers)
+        && (1..=1024).contains(&p.num_rows())
+        && super::binary(p, integers)
 }
 
 // Put unit equalities first so cuts and pair branches only use their
@@ -228,7 +208,8 @@ pub(super) fn with_side_rows(p: &Problem, integers: &[usize]) -> Option<(Problem
 
     // Nonbasic row activities are restored at their upper endpoint.
     // Allow equalities and upper inequalities, leaving ranges to simplex.
-    if !binary(p, integers)
+    if m > 1024
+        || !super::binary(p, integers)
         || rows
             .lower()
             .iter()

@@ -6,6 +6,7 @@ use super::{
 };
 use core::fmt;
 
+mod bins;
 mod dive;
 mod flow;
 mod integral;
@@ -55,6 +56,8 @@ pub enum MilpMethod {
     FixedChargeFlow(Device),
     /// Exact meet-in-the-middle search over weighted unused capacity.
     BinaryPacking,
+    /// Packing into the minimum number of unit-cost bins by total load.
+    BinPacking,
     /// Branch and bound using reusable CPU simplex bases.
     BranchAndBound,
 }
@@ -122,6 +125,25 @@ struct Branch {
     original: (f64, f64),
     sibling: Option<(f64, f64)>,
     bound: f64,
+}
+
+fn binary(p: &Problem, integers: &[usize]) -> bool {
+    let n = p.num_vars();
+    let vars = p.var_bounds();
+
+    if !(1..=131072).contains(&n)
+        || integers.len() != n
+        || vars.lower().iter().any(|&x| x != 0.)
+        || vars.upper().iter().any(|&x| x != 1.)
+    {
+        return false;
+    }
+
+    let mut seen = vec![false; n];
+
+    integers
+        .iter()
+        .all(|&j| !std::mem::replace(&mut seen[j], true))
 }
 
 fn candidate(
@@ -374,6 +396,10 @@ pub fn solve_milp(
 
     if let Some((method, point)) = packing::solve(problem, integer_columns, expired)
         .map(|point| (MilpMethod::BinaryPacking, point))
+        .or_else(|| {
+            bins::solve(problem, integer_columns, expired)
+                .map(|point| (MilpMethod::BinPacking, point))
+        })
         .or_else(|| {
             margins::solve(problem, integer_columns, expired)
                 .map(|point| (MilpMethod::Presolve, point))
