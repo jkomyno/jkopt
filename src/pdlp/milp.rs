@@ -6,6 +6,8 @@ use super::{
 };
 use core::fmt;
 
+mod integral;
+
 /// Why a mixed-integer solve stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -237,9 +239,17 @@ pub fn solve_milp(
         return Ok(result);
     }
 
+    let Some(cuts) = integral::Cuts::derive(problem, integer_columns, &mut lo, &mut hi, expired)
+    else {
+        result.solve_time = start.elapsed();
+        return Ok(result);
+    };
     let sign = problem.sense().sign();
     let mut solver =
         Solver::new_simplex(problem, settings.clone()).map_err(MilpError::Relaxation)?;
+    solver
+        .set_row_bounds(cuts.rows.clone())
+        .expect("same number of rows");
     solver.settings.tolerance = settings.tolerance.min(1e-8);
     let mut path = Vec::<Branch>::new();
     let mut bound = f64::NEG_INFINITY;
@@ -306,14 +316,9 @@ pub fn solve_milp(
                         bound = bound.max(b);
                     }
 
-                    let split = integer_columns
-                        .iter()
-                        .copied()
-                        .filter(|&j| lo[j] < lp.x[j] && lp.x[j] < hi[j] && lp.x[j].fract() != 0.0)
-                        .map(|j| (j, lp.x[j]))
-                        .max_by(|(_, a), (_, b)| {
-                            (a - a.round()).abs().total_cmp(&(b - b.round()).abs())
-                        });
+                    let split = cuts
+                        .split(integer_columns, &lp.x, &lo, &hi)
+                        .map(|(j, l, r)| (j, l, r, lp.x[j]));
 
                     if let Some(point) =
                         candidate(node, lp.x, integer_columns, solver.settings.tolerance)
@@ -325,12 +330,12 @@ pub fn solve_milp(
                         result.incumbent = Some(point);
                     }
                     if !dominated(bound, best) {
-                        let Some((j, value)) = split else {
+                        let Some((j, floor, ceil, value)) = split else {
                             break NumericalError;
                         };
-                        let left = (lo[j], value.floor());
-                        let right = (value.ceil(), hi[j]);
-                        let (first, second) = if value.round() == value.floor() {
+                        let left = (lo[j], floor);
+                        let right = (ceil, hi[j]);
+                        let (first, second) = if value - floor < ceil - value {
                             (left, right)
                         } else {
                             (right, left)

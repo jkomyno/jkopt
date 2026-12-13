@@ -5,7 +5,7 @@ use std::process::Command;
 #[test]
 fn require_a_deliberate_relaxation() {
     let path = std::env::temp_dir().join(format!("jkopt-binary-{}.mps", std::process::id()));
-    std::fs::write(&path, "NAME binary\nROWS\n N cost\n L cap\nCOLUMNS\n x cost -1 cap 2\nRHS\n rhs cap 1\nBOUNDS\n BV b x\nENDATA\n").unwrap();
+    std::fs::write(&path, "NAME binary\nROWS\n N cost\n L cap\nCOLUMNS\n x cost -1 cap 2\n y cap 1\nRHS\n rhs cap 1\nBOUNDS\n BV b x\n UP b y 1\nENDATA\n").unwrap();
     let solve = |args: &[&str]| {
         let run = Command::new(env!("CARGO_BIN_EXE_jkopt"))
             .arg("solve")
