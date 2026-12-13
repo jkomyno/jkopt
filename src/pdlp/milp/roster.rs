@@ -2,6 +2,7 @@
 //! Read-only prices are shared across trials. Each trial owns its plans.
 
 use super::{Incumbent, Problem};
+
 mod compile;
 
 const WIDTH: usize = 32;
@@ -44,6 +45,7 @@ impl Prices {
         let mut score = self.count[work.count_ones() as usize] as i32;
         let mut edges = ((work ^ (work << 1)) & !1) | (1 << days);
         let mut start = 0;
+
         while edges != 0 {
             let end = edges.trailing_zeros() as usize;
             let rest = usize::from(work & (1 << start) == 0);
@@ -51,11 +53,13 @@ impl Prices {
             start = end;
             edges &= edges - 1;
         }
+
         let mut groups = self
             .groups
             .iter()
             .enumerate()
             .fold(0u32, |m, (g, &mask)| m | (u32::from(mask & work != 0) << g));
+
         while groups != 0 {
             let start = groups.trailing_zeros() as usize;
             let end = start + (groups >> start).trailing_ones() as usize;
@@ -68,6 +72,7 @@ impl Prices {
     // Price every complete three-day window in [start, end).
     fn local_cost(&self, blocks: &[Block], plan: &Plan, start: usize, end: usize) -> i32 {
         let mut score = 0;
+
         for (&id, s) in self.local[start..]
             .iter()
             .zip(plan.shifts[start..end].windows(3))
@@ -93,8 +98,10 @@ struct Roster {
 fn thresholds(epoch: usize) -> [u32; 68] {
     let temperature = 4. * 0.04f64.powf(epoch as f64 / EPOCHS as f64);
     let mut accept = [0u32; 68];
+
     for (delta, threshold) in accept.iter_mut().enumerate().skip(1) {
         *threshold = ((-(delta as f64) / temperature).exp() * 16777216.).ceil() as u32;
+
         if *threshold <= 1 {
             break;
         }
@@ -121,6 +128,7 @@ impl Roster {
         } else {
             prices.calendar(&self.blocks, self.days, plan.work)
         };
+
         // Only windows overlapping the exchange can change.
         let window = |p: &Plan| {
             prices.local_cost(
@@ -130,6 +138,7 @@ impl Roster {
                 (end + 2).min(self.days),
             )
         };
+
         Score {
             calendar,
             total: old.total - old.calendar + calendar + window(plan) - window(before),
@@ -142,6 +151,7 @@ impl Roster {
         // At most 128 workers, each with <= 31 daily runs, 8 group
         // runs, 29 local windows and a count term, all priced in u16.
         let mut total: i32 = scores.iter().map(|s| s.total).sum();
+
         if total as f64 != expected || total == 0 {
             return None;
         }
@@ -154,28 +164,37 @@ impl Roster {
             seed ^= seed << 5;
             ((seed as u64 * range as u64) >> 32) as usize
         };
+
         // Scale work down for small rosters. A proposal only touches two
         // workers and their cached totals. Keep the best across uphill moves.
         let batch = self.columns.len().min(2048);
+
         for epoch in 0..EPOCHS {
             if stop() || best == 0 {
                 break;
             }
+
             let accept = thresholds(epoch);
+
             for _ in 0..batch {
                 // A four-way tournament targets expensive assignments.
                 // The other worker remains uniform, even at zero cost.
                 let mut i = draw(n);
+
                 for _ in 0..3 {
                     let k = draw(n);
+
                     if scores[k].total > scores[i].total {
                         i = k;
                     }
                 }
+
                 let j = draw(n);
+
                 if i == j {
                     continue;
                 }
+
                 let start = draw(self.days);
                 let len = match draw(4) {
                     0 => 1,
@@ -183,8 +202,10 @@ impl Roster {
                     2 => 1 + draw(7),
                     _ => 1 + draw(self.days),
                 };
+
                 let end = (start + len).min(self.days);
                 let (mut a, mut b) = (self.plans[i], self.plans[j]);
+
                 if a.shifts[start..end] == b.shifts[start..end] {
                     continue;
                 }
@@ -195,16 +216,19 @@ impl Roster {
                 let sa = self.rescore(i, scores[i], &a, start, end);
                 let sb = self.rescore(j, scores[j], &b, start, end);
                 let delta = sa.total + sb.total - scores[i].total - scores[j].total;
+
                 if delta > 0
                     && draw(1 << 24) as u32 >= accept.get(delta as usize).copied().unwrap_or(0)
                 {
                     continue;
                 }
+
                 self.plans[i] = a;
                 self.plans[j] = b;
                 scores[i] = sa;
                 scores[j] = sb;
                 total += delta;
+
                 if total < best {
                     best = total;
                     saved.copy_from_slice(&self.plans);
@@ -225,6 +249,7 @@ pub(super) fn improve(
     let expected = p.objective().iter().zip(&point.x).map(|(c, x)| c * x).sum();
     let plans = roster.search(expected, &stop)?;
     let mut fixed = Vec::with_capacity(roster.columns.len());
+
     for (plan, cols) in plans
         .iter()
         .zip(roster.columns.chunks_exact(roster.kinds * roster.days))

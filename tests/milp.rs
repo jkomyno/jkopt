@@ -787,6 +787,7 @@ fn roster_exchanges_preserve_cover_and_recheck_private_constraints() {
         let mut entries = vec![];
         let mut lo = vec![2.; 3];
         let mut hi = lo.clone();
+
         for w in 0..3 {
             for d in 0..3 {
                 let j = 3 * w + d;
@@ -806,6 +807,7 @@ fn roster_exchanges_preserve_cover_and_recheck_private_constraints() {
             lo.push(f64::NEG_INFINITY);
             hi.push(0.);
         }
+
         let mut c = vec![0.; 9];
         c.extend([1.; 3]);
         let p = Problem::minimize(
@@ -817,6 +819,7 @@ fn roster_exchanges_preserve_cover_and_recheck_private_constraints() {
         .unwrap()
         .with_offset(7.)
         .unwrap();
+
         let result = solve_milp(
             &p,
             &(0..12).collect::<Vec<_>>(),
@@ -830,6 +833,7 @@ fn roster_exchanges_preserve_cover_and_recheck_private_constraints() {
         let point = result.incumbent.unwrap();
         assert_eq!(point.objective, if locked { 9. } else { 7. });
         assert_eq!(point.violation, 0.);
+
         for d in 0..3 {
             assert_eq!(point.x[d] + point.x[3 + d] + point.x[6 + d], 2.);
         }

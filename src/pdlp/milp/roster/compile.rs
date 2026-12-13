@@ -29,19 +29,23 @@ impl Cost {
             blocks.push(block);
             (blocks.len() - 1) as u16
         };
+
         let mut prices = Prices {
             count: self.count,
             ..Prices::default()
         };
         prices.groups[..self.groups.len()].copy_from_slice(&self.groups);
+
         for (id, row) in prices.local.iter_mut().zip(self.local) {
             let mut block = [0; 128];
             block[..125].copy_from_slice(&row);
             *id = intern(block);
         }
+
         for (id, block) in prices.runs.iter_mut().zip(self.runs.as_chunks::<128>().0) {
             *id = intern(*block);
         }
+
         prices
     }
 }
@@ -66,27 +70,33 @@ fn layout(p: &Problem, seed: &[f64], roles: &mut [Role]) -> Option<Builder> {
     let a = p.constraints();
     let r = p.row_bounds();
     let workers = a.row(0).0.len();
+
     if !(2..=128).contains(&workers) {
         return None;
     }
+
     let covers = (0..p.num_rows())
         .take_while(|&i| {
             let (js, v) = a.row(i);
             r.lower()[i] == r.upper()[i] && js.len() == workers && v.iter().all(|&x| x == 1.)
         })
         .count();
+
     if covers == 0 || covers == p.num_rows() {
         return None;
     }
     let kinds = a.row(covers).0.len();
+
     if !(1..=4).contains(&kinds) || !covers.is_multiple_of(kinds) {
         return None;
     }
     let days = covers / kinds;
+
     if !(3..WIDTH).contains(&days) || covers + workers * days > p.num_rows() {
         return None;
     }
     let mut cover = vec![usize::MAX; p.num_vars()];
+
     for i in 0..covers {
         for &j in a.row(i).0 {
             if p.var_bounds().upper()[j as usize] != 1.
@@ -96,18 +106,24 @@ fn layout(p: &Problem, seed: &[f64], roles: &mut [Role]) -> Option<Builder> {
             }
         }
     }
+
     let mut plans = vec![Plan::default(); workers];
+
     let mut columns = vec![u32::MAX; workers * covers];
+
     for (w, plan) in plans.iter_mut().enumerate() {
         for d in 0..days {
             let i = covers + w * days + d;
             let (js, v) = a.row(i);
+
             if js.len() != kinds || r.upper()[i] != 1. || v.iter().any(|&x| x != 1.) {
                 return None;
             }
+
             for &col in js {
                 let j = col as usize;
                 let t = cover[j];
+
                 if !matches!(roles[j], Role::Other)
                     || t / kinds != d
                     || std::mem::replace(&mut columns[w * covers + t], col) != u32::MAX
@@ -116,6 +132,7 @@ fn layout(p: &Problem, seed: &[f64], roles: &mut [Role]) -> Option<Builder> {
                 }
                 let k = t % kinds + 1;
                 roles[j] = Role::Shift(w, d, k);
+
                 if seed[j] == 1. {
                     plan.shifts[d] = k as u8;
                     plan.work |= 1 << d;
@@ -123,6 +140,7 @@ fn layout(p: &Problem, seed: &[f64], roles: &mut [Role]) -> Option<Builder> {
             }
         }
     }
+
     Some(Builder {
         days,
         kinds,
@@ -140,6 +158,7 @@ fn windows(
 ) -> Option<()> {
     let r = p.row_bounds();
     let a = p.constraints();
+
     // A day can activate a group of days. An equality partitions work
     // (or rest) into intervals. Collect the support of each interval.
     for i in 0..p.num_rows() {
@@ -148,9 +167,11 @@ fn windows(
         }
         let (js, v) = a.row(i);
         let eq = r.lower()[i] == r.upper()[i];
+
         if !eq && (js.len() != roster.kinds + 1 || r.lower()[i] != 0.) {
             continue;
         }
+
         let mut shifts = js
             .iter()
             .zip(v)
@@ -161,14 +182,18 @@ fn windows(
         let Some((w, d, x)) = shifts.next() else {
             continue;
         };
+
         if shifts.filter(|&s| s == (w, d, x)).count() + 1 != roster.kinds {
             continue;
         }
+
         for (&j, &y) in js.iter().zip(v) {
             let role = &mut roles[j as usize];
+
             if matches!(role, Role::Shift(..)) {
                 continue;
             }
+
             if eq && x == 1. && r.lower()[i] == (y + 1.) / 2. {
                 interval(role, w, usize::from(y > 0.), d)?;
             } else if !eq && x < 0. && y > 0. {
@@ -186,6 +211,7 @@ fn windows(
             }
         }
     }
+
     for i in 0..p.num_rows() {
         if i % 256 == 0 && stop() {
             return None;
@@ -204,6 +230,7 @@ fn windows(
         else {
             continue;
         };
+
         for (&j, &x) in js.iter().zip(v) {
             if x < 0. {
                 interval(&mut roles[j as usize], w, 2, g)?;
@@ -230,19 +257,23 @@ pub(super) fn compile(p: &Problem, seed: &[f64], stop: &impl Fn() -> bool) -> Op
     let mut roles = vec![Role::Other; p.num_vars()];
     let mut roster = layout(p, seed, &mut roles)?;
     windows(p, &mut roster, &mut roles, stop)?;
+
     for (j, &role) in roles.iter().enumerate() {
         if j % 1024 == 0 && stop() {
             return None;
         }
         let price = p.objective()[j];
+
         if !(0.0..=65535.).contains(&price) || price.fract() != 0. {
             return None;
         }
         let price = price as u16;
+
         match role {
             Role::Interval(w, k, mask) => {
                 let start = mask.trailing_zeros() as usize;
                 let end = 32 - mask.leading_zeros() as usize;
+
                 if mask.count_ones() as usize != end - start {
                     return None;
                 }
@@ -250,6 +281,7 @@ pub(super) fn compile(p: &Problem, seed: &[f64], stop: &impl Fn() -> bool) -> Op
             }
             Role::Shift(w, d, k) => {
                 let start = d.min(roster.days - 3);
+
                 for (code, value) in roster.costs[w].local[start].iter_mut().enumerate() {
                     if code / [1, 5, 25][d - start] % 5 == k {
                         *value = value.checked_add(price)?;
@@ -262,10 +294,12 @@ pub(super) fn compile(p: &Problem, seed: &[f64], stop: &impl Fn() -> bool) -> Op
     penalties(p, &mut roster, &roles, stop)?;
     let mut blocks = vec![];
     let mut prices = Vec::with_capacity(roster.costs.len());
+
     for cost in roster.costs {
         if stop() {
             return None;
         }
+
         prices.push(cost.pack(&mut blocks));
     }
     Some(Roster {
@@ -287,6 +321,7 @@ fn penalties(
     stop: &impl Fn() -> bool,
 ) -> Option<()> {
     let r = p.row_bounds();
+
     for i in 0..p.num_rows() {
         if i % 128 == 0 && stop() {
             return None;
@@ -299,6 +334,7 @@ fn penalties(
         let mut owner = None;
         let mut mask = 0u32;
         let mut count = true;
+
         for (&j, &x) in js.iter().zip(v) {
             let w = match roles[j as usize] {
                 Role::Other => {
@@ -320,47 +356,59 @@ fn penalties(
                 }
                 Role::Interval(..) => continue,
             };
+
             if owner.replace(w).is_some_and(|other| other != w) {
                 return None;
             }
         }
+
         let (Some(w), Some((price, sign))) = (owner, slack) else {
             continue;
         };
+
         let penalty = |activity: f64| {
             let amount = if sign > 0. {
                 r.lower()[i].ceil() - activity
             } else {
                 activity - r.upper()[i].floor()
             };
+
             let cost = amount.max(0.) * price;
             (cost <= 65535.).then_some(cost as u16)
         };
+
         let cost = &mut roster.costs[w];
+
         if count && js.len() == roster.days * roster.kinds + 1 {
             for (n, c) in cost.count.iter_mut().enumerate().take(roster.days + 1) {
                 *c = c.checked_add(penalty(n as f64)?)?;
             }
+
             continue;
         }
         let start = (mask.trailing_zeros() as usize).min(roster.days - 3);
+
         if mask >> (start + 3) != 0 {
             return None;
         }
+
         for (code, c) in cost.local[start].iter_mut().enumerate() {
             let shifts = [code % 5, code / 5 % 5, code / 25];
             let work = (0..3).fold(0u32, |m, k| m | u32::from(shifts[k] != 0) << (start + k));
             let mut activity = 0.;
+
             for (&j, &x) in js.iter().zip(v) {
                 let on = match roles[j as usize] {
                     Role::Shift(_, d, k) => shifts[d - start] == k,
                     Role::Group(_, g) => work & cost.groups[g] != 0,
                     _ => false,
                 };
+
                 if on {
                     activity += x;
                 }
             }
+
             *c = c.checked_add(penalty(activity)?)?;
         }
     }
@@ -375,14 +423,17 @@ mod tests {
     fn incremental_scores_match_unpacked_prices_for_every_interval() {
         let days = 31;
         let mut cost = Cost::new(days);
+
         for (i, price) in cost.runs.iter_mut().enumerate() {
             *price = i as u16;
         }
+
         for (d, table) in cost.local.iter_mut().enumerate() {
             for (code, price) in table.iter_mut().enumerate() {
                 *price = (d + code) as u16;
             }
         }
+
         cost.groups = (0..8).map(|g| 3 << (g * 4)).collect();
         let mut blocks = vec![];
         let prices = cost.pack(&mut blocks);
@@ -396,24 +447,29 @@ mod tests {
             blocks,
         };
         let base = roster.score(0);
+
         for start in 0..days {
             for end in start + 1..=days {
                 let mut plan = initial;
                 plan.work = (1 << end) - (1 << start);
+
                 for d in start..end {
                     plan.shifts[d] = (1 + d % 4) as u8;
                 }
                 let score = roster.rescore(0, base, &plan, start, end);
                 let mut expected = start * 32 + end;
+
                 if start > 0 {
                     expected += 1024 + start;
                 }
                 if end < days {
                     expected += 1024 + end * 32 + days;
                 }
+
                 let active: Vec<_> = (0..8)
                     .filter(|g| (3u32 << (4 * g)) & plan.work != 0)
                     .collect();
+
                 if let (Some(first), Some(last)) = (active.first(), active.last()) {
                     expected += 2048 + first * 32 + last + 1;
                 }

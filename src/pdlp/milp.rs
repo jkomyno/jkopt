@@ -467,6 +467,7 @@ pub fn solve_milp(
         {
             bound = b;
         }
+
         if bound - sign * point.objective
             <= solver.settings.tolerance * point.objective.abs().max(1.)
         {
@@ -476,7 +477,9 @@ pub fn solve_milp(
                     .time_limit
                     .is_some_and(|t| start.elapsed() >= t / 2)
             };
+
             let mut point = point;
+
             if bound < sign * point.objective
                 && let Some(fixed) = roster::improve(original, &point, improve_stop)
                 && let Some(x) = dive::trial(original, simplex, integer_columns, &fixed, expired)

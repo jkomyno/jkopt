@@ -153,9 +153,11 @@ pub(super) fn trial(
         queued: vec![true; m],
         work: a.nnz().saturating_add(m).saturating_mul(24),
     };
+
     for &(col, on) in fixed {
         let j = col as usize;
         let value = f64::from(on);
+
         if value < d.lo[j] || value > d.hi[j] {
             return None;
         }
