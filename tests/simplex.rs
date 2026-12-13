@@ -875,3 +875,40 @@ fn large_interior_uses_the_ordinary_basis() {
     assert_eq!(r.status, Status::Optimal);
     assert_eq!(r.objective, cold.solve().objective);
 }
+
+#[test]
+fn column_pushes_cross_a_large_fractional_face_and_obey_the_limit() {
+    let n = 320;
+    let p = Problem::minimize(
+        vec![0.; n],
+        Csr::from_triplets(n / 2, n, (0..n).map(|j| (j / 2, j, 1.))).unwrap(),
+        Bounds::equal_to(vec![1.; n / 2]).unwrap(),
+        Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+    )
+    .unwrap();
+    for limit in [10, 1000] {
+        let mut s = Solver::new_auto(&p, settings()).unwrap();
+        assert_eq!(s.solve().x, vec![0.5; n]);
+        let count = s
+            .crossover(Settings {
+                iteration_limit: limit,
+                ..settings()
+            })
+            .unwrap();
+        if limit < n as u64 {
+            assert_eq!(count, 0);
+            assert!(
+                s.basis()
+                    .unwrap()
+                    .1
+                    .iter()
+                    .all(|&b| b == BasisStatus::Basic)
+            );
+        } else {
+            assert_eq!(count, n as u64);
+            let r = s.solve();
+            assert_eq!((r.status, r.iterations), (Status::Optimal, 0));
+            assert!(r.x.chunks_exact(2).all(|v| v == [0., 1.] || v == [1., 0.]));
+        }
+    }
+}

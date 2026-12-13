@@ -400,7 +400,8 @@ pub fn solve_milp(
             <= solver.settings.tolerance
         && let super::Backend::Simplex(simplex) = &mut solver.backend
     {
-        simplex.crossover(&solver.problem, &point, stop);
+        result.iterations =
+            simplex.crossover(&solver.problem, &point, settings.iteration_limit / 3, stop);
     }
     let mut path = Vec::<Branch>::new();
     let mut closed = f64::INFINITY;

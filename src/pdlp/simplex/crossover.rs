@@ -2,7 +2,7 @@
 //! All omitted rows retain their identity columns. No pivot, bound or
 //! optimality conclusion is accepted from the incoming point.
 
-use super::{Basic, Interval, Simplex, intervals};
+use super::{Basic, Interval, Phase, Simplex, Step, intervals};
 use crate::pdlp::{Point, Problem};
 
 const MAX_ORDER: usize = 256;
@@ -17,8 +17,123 @@ impl Simplex {
         &mut self,
         p: &Problem,
         point: &Point,
+        limit: u64,
         expired: impl Fn() -> bool,
-    ) {
+    ) -> u64 {
+        let interior = point.x.iter().filter(|&&v| v > 0. && v < 1.).count();
+        if interior > MAX_ORDER
+            && p.num_vars() <= 2048
+            && p.num_rows() <= 4096
+            && interior as u64 <= limit
+            && crate::pdlp::face::candidate(p)
+            && !expired()
+            && point.x.iter().all(|v| (0.0..=1.0).contains(v))
+            && (0..p.num_rows()).all(|i| {
+                let v = p.constraints().row_dot(i, &point.x);
+                v.is_finite()
+                    && (v - v.clamp(p.row_bounds().lower()[i], p.row_bounds().upper()[i])).abs()
+                        <= 1e-7 * (1. + v.abs())
+            })
+        {
+            return self.push_columns(p, &point.x, expired);
+        }
+        self.small_basis(p, point, expired);
+        0
+    }
+
+    // For larger feasible unit boxes start with every row activity basic.
+    // An interior nonbasic stays at its supplied value until its turn.
+    // One ratio test puts it at a bound or trades it for a blocking basic.
+    fn push_columns(&mut self, p: &Problem, x: &[f64], expired: impl Fn() -> bool) -> u64 {
+        let n = p.num_vars();
+        self.warm_start(p, x);
+        let mut state = self.start(p, Phase::Optimize);
+        for (j, &v) in x.iter().enumerate() {
+            state.z[j] = v / self.scale[j];
+        }
+        for i in 0..p.num_rows() {
+            state.z[n + i] = p.constraints().row_dot(i, x) / self.scale[n + i];
+        }
+        let mut direction = vec![0.; p.num_rows()];
+        let mut count = 0;
+        for (j, &v) in x.iter().enumerate() {
+            if v == 0. || v == 1. {
+                continue;
+            }
+            if expired() {
+                self.reset(p);
+                self.cold = true;
+                return count;
+            }
+            direction.fill(0.);
+            let (ids, values) = self.columns.row(j);
+            for (&i, &a) in ids.iter().zip(values) {
+                direction[i as usize] = a;
+            }
+            self.factor.solve(&mut direction);
+            let cost = p.objective()[j] * p.sense().sign();
+            let sign = if cost > 0. || (cost == 0. && v <= 0.5) {
+                -1.
+            } else {
+                1.
+            };
+            if !direction.iter().all(|v| v.is_finite()) {
+                self.reset(p);
+                self.cold = true;
+                return count;
+            }
+            count += 1;
+            let (delta, pivot) = match self.primal_step(&state, &direction, j, sign, 1e-10) {
+                Step::Flip { to, .. } => {
+                    self.status[j] = to;
+                    (state.bounds[j].endpoint(to) - state.z[j], None)
+                }
+                Step::Pivot { row, to, .. } => {
+                    let leaving = self.basic[row];
+                    let d =
+                        (state.z[leaving] - state.bounds[leaving].endpoint(to)) / direction[row];
+                    (d, Some((row, to)))
+                }
+                _ => unreachable!("finite unit box"),
+            };
+            if !delta.is_finite() {
+                self.reset(p);
+                self.cold = true;
+                return count;
+            }
+            state.z[j] += delta;
+            for (i, &col) in self.basic.iter().enumerate() {
+                state.z[col] -= delta * direction[i];
+            }
+            if let Some((row, to)) = pivot {
+                let leaving = self.basic[row];
+                state.z[leaving] = state.bounds[leaving].endpoint(to);
+                self.status[leaving] = to;
+                self.status[j] = Basic;
+                self.basic[row] = j;
+                self.factor.update(row, &direction, &[]);
+                if self.factor.needs_rebuild(n)
+                    && !self
+                        .factor
+                        .rebuild(&self.columns, &mut self.basic, &mut self.weights)
+                {
+                    self.reset(p);
+                    self.cold = true;
+                    return count;
+                }
+            }
+        }
+        if !self
+            .factor
+            .rebuild(&self.columns, &mut self.basic, &mut self.weights)
+        {
+            self.reset(p);
+            self.cold = true;
+        }
+        count
+    }
+
+    fn small_basis(&mut self, p: &Problem, point: &Point, expired: impl Fn() -> bool) {
         let mut x = point.x.clone();
         let mut work = 0;
         for pass in 0..=8 {

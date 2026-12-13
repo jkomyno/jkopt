@@ -653,8 +653,10 @@ impl Solver {
     /// A simplex session keeps its existing basis. The supplied settings
     /// apply to subsequent solves, excluding this setup call.
     ///
-    /// The rank search handles up to 256 interior variables. Larger cases
-    /// start from the ordinary simplex basis.
+    /// The rank search handles up to 256 interior variables. Feasible unit
+    /// boxes with more interior variables can use sequential column pushes
+    /// up to 2,048 columns and 4,096 rows. The return value counts these
+    /// setup steps. Other large cases use the ordinary simplex basis.
     ///
     /// # Errors
     ///
@@ -671,15 +673,21 @@ impl Solver {
     /// assert!(s.basis().is_some());
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn crossover(&mut self, settings: Settings) -> Result<(), SettingsError> {
+    pub fn crossover(&mut self, settings: Settings) -> Result<u64, SettingsError> {
+        let mut steps = 0;
         auto::validate_lp(&self.problem, &settings)?;
         if !matches!(self.backend, Backend::Simplex(_)) {
             let mut simplex = simplex::Simplex::new(&self.problem)?;
-            simplex.crossover(&self.problem, &self.center, || false);
+            steps = simplex.crossover(
+                &self.problem,
+                &self.center,
+                settings.iteration_limit,
+                || false,
+            );
             self.backend = Backend::Simplex(simplex);
         }
         self.settings = settings;
-        Ok(())
+        Ok(steps)
     }
 
     /// Returns the current simplex basis in variable and row order.
