@@ -185,75 +185,13 @@ impl Calendar {
         }
     }
 
-    // With no group-run charges, only the last two days and the count
-    // of worked days can affect the cost of extending a completed run.
-    // Merge prefixes with that state, retaining a cheapest witness.
     fn counted(
         &self,
         prices: &Prices,
         work: &mut usize,
-        stop: &impl Fn() -> bool,
+        stop: &dyn Fn() -> bool,
     ) -> Option<(i64, u32)> {
-        let n = self.days;
-        let mut windows = [[0u16; 8]; WIDTH];
-
-        for &(d, table) in &self.local {
-            windows[d + 2] = table;
-        }
-
-        // The high history bit is yesterday. Two fictitious histories
-        // allow either first run. No window closes before day three.
-        let mut dp = vec![[[(i64::MAX, 0u32); WIDTH]; 4]; n + 1];
-        dp[0][0][0] = (0, 0);
-        dp[0][3][0] = (0, 0);
-
-        for start in 0..n {
-            if stop() {
-                return None;
-            }
-
-            *work = work.checked_sub(4 * (start + 1))?;
-            let (prefix, rest) = dp.split_at_mut(start + 1);
-
-            for (history, states) in prefix[start].iter().enumerate() {
-                let k = history >> 1;
-                let active = 1 - k;
-                let mut prev = history;
-                let mut base = 0;
-                let mut mask = 0;
-
-                for (i, next) in rest.iter_mut().enumerate() {
-                    let day = start + i;
-                    let pattern = prev | (active << 2);
-                    prev = pattern >> 1;
-                    base += i64::from(windows[day][pattern]) * SCALE;
-
-                    if active != 0 {
-                        mask |= 1 << day;
-                        base -= prices[day];
-                    }
-
-                    let index = (k * WIDTH + start) * WIDTH + day + 1;
-                    let cost = base + i64::from(self.runs[index]) * SCALE;
-                    let offset = active * (i + 1);
-
-                    for (&(value, bits), dst) in
-                        states[..=start].iter().zip(&mut next[prev][offset..])
-                    {
-                        if value != i64::MAX {
-                            *dst = (*dst).min((value + cost, bits | mask));
-                        }
-                    }
-                }
-            }
-        }
-
-        dp[n]
-            .iter()
-            .flat_map(|states| states.iter().zip(&self.count))
-            .filter(|&(&(value, _), _)| value != i64::MAX)
-            .map(|(&(value, mask), &cost)| (value + i64::from(cost) * SCALE, mask))
-            .min()
+        Some(Suffix::build(self, prices, work, stop)?.relaxed())
     }
 
     fn extra(&self, mask: u32) -> i64 {
@@ -263,6 +201,11 @@ impl Calendar {
             sum += i64::from(table[((mask >> d) & 7) as usize]);
         }
 
+        sum + self.group_cost(mask)
+    }
+
+    fn group_cost(&self, mask: u32) -> i64 {
+        let mut sum = 0;
         let mut flags = self
             .groups
             .iter()
@@ -287,6 +230,9 @@ const SCALE: i64 = 1024;
 type Prices = [i64; WIDTH];
 
 mod cover;
+mod suffix;
+
+use suffix::Suffix;
 
 struct Pricing<'a> {
     calendar: &'a Calendar,
@@ -539,8 +485,17 @@ impl Dual {
         let coarse = if free_groups { 32 } else { 96 };
         let fine = if free_groups { 64 } else { 32 };
 
-        'stage: for (batch, rounds, initial) in [(&grouped, coarse, 6.), (&individual, fine, 0.5)] {
-            let rounds = if relax { 96 } else { rounds };
+        // When group pricing was too expensive, first find useful prices
+        // with relaxed calendars, then tighten them with exact completions.
+        'stage: for stage in 0..3 {
+            let (batch, rounds, initial) = match stage {
+                0 => (&grouped, coarse, 6.),
+                1 if relax => (&individual, 96, 3.),
+                1 => (&individual, fine, 0.5),
+                _ if relax => (&individual, 96, 1.),
+                _ => break,
+            };
+
             prices = best_prices;
             let mut velocity = [0.; WIDTH];
 
@@ -555,10 +510,12 @@ impl Dual {
 
                     let adjusted = std::array::from_fn(|i| prices[i] - shift[i]);
                     // If a single pricing problem exhausts its allowance,
-                    // drop nonnegative group charges for the rest of this
-                    // search. Never use a relaxed minimum to enumerate
-                    // covers. combine() recomputes exact minima separately.
-                    let priced = if relax || cal.groups.is_empty() {
+                    // temporarily drop nonnegative group charges. The
+                    // final stage restores them with suffix bounds.
+                    let priced = if stage == 2 {
+                        Suffix::build(cal, &adjusted, &mut work, &stop)
+                            .and_then(|suffix| suffix.exact(&mut work, &stop))
+                    } else if relax || cal.groups.is_empty() {
                         cal.counted(&adjusted, &mut work, &stop)
                     } else {
                         let limit = work.min(65_536);
@@ -606,8 +563,46 @@ impl Dual {
         }
 
         let rounded = (best + SCALE - 1).div_euclid(SCALE);
-        self.combine(best_prices, &stop)
-            .unwrap_or((rounded as f64, None))
+
+        if let Some(result) = self.combine(best_prices, &stop) {
+            return result;
+        }
+        let plan = if free_groups {
+            self.propose(best_prices, rounded, &stop)
+        } else {
+            None
+        };
+        (rounded as f64, plan)
+    }
+
+    // A short list can supply a schedule. It cannot establish a bound.
+    fn propose(&self, prices: Prices, target: i64, stop: &impl Fn() -> bool) -> Option<Vec<u32>> {
+        let mut work = 500_000;
+        let mut base = prices
+            .iter()
+            .zip(self.demand)
+            .map(|(a, b)| a * b)
+            .sum::<i64>();
+
+        let mut lists = Vec::with_capacity(self.workers.len());
+
+        for (idx, shift) in &self.workers {
+            let adjusted = std::array::from_fn(|i| prices[i] - shift[i]);
+            let suffix = Suffix::build(&self.families[*idx].0, &adjusted, &mut work, stop)?;
+            base += suffix.relaxed().0;
+            lists.push(suffix.candidates(SCALE / 4, &mut work, stop)?);
+        }
+
+        let slack = target * SCALE - base;
+
+        if !(0..SCALE).contains(&slack) {
+            return None;
+        }
+
+        match cover::solve(&lists, &self.demand, slack, stop) {
+            cover::Outcome::Found(plan) => Some(plan),
+            _ => None,
+        }
     }
 
     fn combine(&self, prices: Prices, stop: &impl Fn() -> bool) -> Option<(f64, Option<Vec<u32>>)> {
@@ -704,6 +699,43 @@ mod tests {
     }
 
     #[test]
+    fn truncated_candidates_cannot_rule_out_a_tied_optimum() {
+        // Of 128 free masks the first 64 all miss day seven. A valid
+        // cover exists outside the proposal pool.
+        let calendar = Calendar::project(&Cost::new(7));
+        let prices = [0; WIDTH];
+        let mut work = 10_000;
+        let suffix = Suffix::build(&calendar, &prices, &mut work, &|| false).unwrap();
+        let pool = suffix.candidates(0, &mut work, &|| false).unwrap();
+        assert_eq!(pool.len(), 64);
+        assert!(pool.iter().all(|&(_, mask)| mask < 64));
+        let mut demand = [0; WIDTH];
+        demand[6] = 1;
+        let dual = Dual {
+            families: vec![(calendar, 2)],
+            workers: vec![(0, prices); 2],
+            demand,
+        };
+        assert_eq!(dual.lower(|| false), (0., None));
+    }
+
+    #[test]
+    fn group_repricing_discards_incomplete_searches() {
+        let mut cost = Cost::new(3);
+        cost.groups.push(1);
+        cost.runs[2 * WIDTH * WIDTH + 1] = 5;
+        let calendar = Calendar::project(&cost);
+        let mut prices = [0; WIDTH];
+        prices[0] = SCALE;
+        let mut work = 100;
+        let suffix = Suffix::build(&calendar, &prices, &mut work, &|| false).unwrap();
+        assert_eq!(suffix.relaxed().0, -SCALE);
+        assert!(suffix.exact(&mut 0, &|| false).is_none());
+        assert!(suffix.exact(&mut 1025, &|| true).is_none());
+        assert_eq!(suffix.exact(&mut work, &|| false).unwrap().0, 0);
+    }
+
+    #[test]
     fn counted_pricing_handles_the_last_day_and_aborts_without_a_minimum() {
         let mut cost = Cost::new(31);
         cost.count.fill(100);
@@ -794,7 +826,12 @@ mod tests {
                     sum
                 };
 
-                let (relaxed, _) = calendar.counted(&prices, &mut work, &|| false).unwrap();
+                let suffix = Suffix::build(&calendar, &prices, &mut work, &|| false).unwrap();
+                let (relaxed, _) = suffix.relaxed();
+                let (exact, plan) = suffix.exact(&mut work, &|| false).unwrap();
+                assert_eq!(exact, value);
+                assert_eq!(full(plan), exact);
+
                 assert!(relaxed <= value);
 
                 if trial % 2 == 0 {
