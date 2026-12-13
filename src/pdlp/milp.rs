@@ -481,7 +481,7 @@ pub fn solve_milp(
             let mut point = point;
 
             if bound < sign * point.objective
-                && let Some(fixed) = roster::improve(original, &point, improve_stop)
+                && let Some(fixed) = roster::improve(original, simplex, &point, improve_stop)
                 && let Some(x) = dive::trial(original, simplex, integer_columns, &fixed, expired)
                 && let Some(better) =
                     candidate(original, x, integer_columns, solver.settings.tolerance)

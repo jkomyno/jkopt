@@ -1,7 +1,7 @@
 //! Recognize cover equalities followed by per-worker, per-day cliques.
 //! The indexing convention only guides proposals. The full model checks them.
 
-use super::{Block, Plan, Prices, Problem, Roster, WIDTH};
+use super::{Block, Plan, Prices, Problem, Roster, Simplex, WIDTH};
 
 struct Cost {
     local: Vec<[u16; 125]>,
@@ -250,7 +250,12 @@ fn interval(role: &mut Role, w: usize, kind: usize, d: usize) -> Option<()> {
     Some(())
 }
 
-pub(super) fn compile(p: &Problem, seed: &[f64], stop: &impl Fn() -> bool) -> Option<Roster> {
+pub(super) fn compile(
+    p: &Problem,
+    simplex: &Simplex,
+    seed: &[f64],
+    stop: &impl Fn() -> bool,
+) -> Option<Roster> {
     if p.num_rows() == 0 || p.sense() != crate::Sense::Minimize || stop() {
         return None;
     }
@@ -291,7 +296,7 @@ pub(super) fn compile(p: &Problem, seed: &[f64], stop: &impl Fn() -> bool) -> Op
             _ => {}
         }
     }
-    penalties(p, &mut roster, &roles, stop)?;
+    penalties(p, &mut roster, &roles, simplex, stop)?;
     let mut blocks = vec![];
     let mut prices = Vec::with_capacity(roster.costs.len());
 
@@ -312,104 +317,99 @@ pub(super) fn compile(p: &Problem, seed: &[f64], stop: &impl Fn() -> bool) -> Op
     })
 }
 
-// Compile one-sided slack penalties into a count or three-day table.
-// Shared slacks can overestimate costs, so require agreement at the seed.
+// A paid slack can relax multiple rows. For each shift pattern, charge
+// only the largest required value of that column, once.
 fn penalties(
     p: &Problem,
     roster: &mut Builder,
     roles: &[Role],
+    simplex: &Simplex,
     stop: &impl Fn() -> bool,
 ) -> Option<()> {
     let r = p.row_bounds();
-
-    for i in 0..p.num_rows() {
-        if i % 128 == 0 && stop() {
+    for (j, role) in roles.iter().enumerate() {
+        if j % 128 == 0 && stop() {
             return None;
         }
-        if r.lower()[i] == r.upper()[i] {
+        let price = p.objective()[j];
+        if !matches!(role, Role::Other) || price == 0. {
             continue;
         }
-        let (js, v) = p.constraints().row(i);
-        let mut slack = None;
+        let rows = simplex.column_rows(j);
         let mut owner = None;
         let mut mask = 0u32;
         let mut count = true;
-
-        for (&j, &x) in js.iter().zip(v) {
-            let w = match roles[j as usize] {
-                Role::Other => {
-                    if slack.is_some() {
-                        return None;
+        for &i in rows {
+            let (js, v) = p.constraints().row(i as usize);
+            count &= js.len() == roster.days * roster.kinds + 1;
+            for (&col, &a) in js.iter().zip(v) {
+                let w = match roles[col as usize] {
+                    Role::Other if col as usize == j => continue,
+                    Role::Shift(w, d, _) => {
+                        mask |= 1 << d;
+                        count &= a > 0.;
+                        w
                     }
-                    slack = Some((p.objective()[j as usize], x));
-                    continue;
+                    Role::Group(w, g) => {
+                        mask |= roster.costs[w].groups[g];
+                        count = false;
+                        w
+                    }
+                    _ => return None,
+                };
+                if owner.replace(w).is_some_and(|other| other != w) {
+                    return None;
                 }
-                Role::Shift(w, d, _) => {
-                    mask |= 1 << d;
-                    count &= x > 0.;
-                    w
-                }
-                Role::Group(w, g) => {
-                    mask |= roster.costs[w].groups[g];
-                    count = false;
-                    w
-                }
-                Role::Interval(..) => continue,
-            };
-
-            if owner.replace(w).is_some_and(|other| other != w) {
-                return None;
             }
         }
-
-        let (Some(w), Some((price, sign))) = (owner, slack) else {
-            continue;
-        };
-
-        let penalty = |activity: f64| {
-            let amount = if sign > 0. {
-                r.lower()[i].ceil() - activity
-            } else {
-                activity - r.upper()[i].floor()
-            };
-
-            let cost = amount.max(0.) * price;
-            (cost <= 65535.).then_some(cost as u16)
-        };
-
+        let Some(w) = owner else { continue };
         let cost = &mut roster.costs[w];
-
-        if count && js.len() == roster.days * roster.kinds + 1 {
-            for (n, c) in cost.count.iter_mut().enumerate().take(roster.days + 1) {
-                *c = c.checked_add(penalty(n as f64)?)?;
-            }
-
-            continue;
-        }
         let start = (mask.trailing_zeros() as usize).min(roster.days - 3);
-
-        if mask >> (start + 3) != 0 {
+        if !count && mask >> (start + 3) != 0 {
             return None;
         }
-
-        for (code, c) in cost.local[start].iter_mut().enumerate() {
-            let shifts = [code % 5, code / 5 % 5, code / 25];
-            let work = (0..3).fold(0u32, |m, k| m | u32::from(shifts[k] != 0) << (start + k));
-            let mut activity = 0.;
-
-            for (&j, &x) in js.iter().zip(v) {
-                let on = match roles[j as usize] {
-                    Role::Shift(_, d, k) => shifts[d - start] == k,
-                    Role::Group(_, g) => work & cost.groups[g] != 0,
-                    _ => false,
-                };
-
-                if on {
-                    activity += x;
+        let table = if count {
+            &mut cost.count[..=roster.days]
+        } else {
+            &mut cost.local[start][..]
+        };
+        let mut required = [0u16; 125];
+        for &i in rows {
+            let i = i as usize;
+            let (js, v) = p.constraints().row(i);
+            let sign = v[js.iter().position(|&col| col as usize == j)?];
+            for (code, value) in required[..table.len()].iter_mut().enumerate() {
+                let mut activity = code as f64;
+                if !count {
+                    let shifts = [code % 5, code / 5 % 5, code / 25];
+                    let work =
+                        (0..3).fold(0u32, |m, k| m | u32::from(shifts[k] != 0) << (start + k));
+                    activity = 0.;
+                    for (&col, &x) in js.iter().zip(v) {
+                        let on = match roles[col as usize] {
+                            Role::Shift(_, d, k) => shifts[d - start] == k,
+                            Role::Group(_, g) => work & cost.groups[g] != 0,
+                            _ => false,
+                        };
+                        if on {
+                            activity += x;
+                        }
+                    }
                 }
+                let amount = if sign > 0. {
+                    r.lower()[i].ceil() - activity
+                } else {
+                    activity - r.upper()[i].floor()
+                };
+                let penalty = amount.max(0.) * price;
+                if penalty > 65535. {
+                    return None;
+                }
+                *value = (*value).max(penalty as u16);
             }
-
-            *c = c.checked_add(penalty(activity)?)?;
+        }
+        for (c, value) in table.iter_mut().zip(required) {
+            *c = c.checked_add(value)?;
         }
     }
     Some(())

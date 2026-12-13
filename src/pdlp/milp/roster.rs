@@ -1,6 +1,7 @@
 //! Exchange intervals between two workers without changing any cover sum.
 //! Read-only prices are shared across trials. Each trial owns its plans.
 
+use super::super::simplex::Simplex;
 use super::{Incumbent, Problem};
 
 mod compile;
@@ -241,10 +242,11 @@ impl Roster {
 
 pub(super) fn improve(
     p: &Problem,
+    simplex: &Simplex,
     point: &Incumbent,
     stop: impl Fn() -> bool,
 ) -> Option<Vec<(u32, bool)>> {
-    let mut roster = compile::compile(p, &point.x, &stop)?;
+    let mut roster = compile::compile(p, simplex, &point.x, &stop)?;
     // Avoid cancellation when the model has a large objective offset.
     let expected = p.objective().iter().zip(&point.x).map(|(c, x)| c * x).sum();
     let plans = roster.search(expected, &stop)?;

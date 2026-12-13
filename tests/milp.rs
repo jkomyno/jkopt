@@ -808,6 +808,12 @@ fn roster_exchanges_preserve_cover_and_recheck_private_constraints() {
             hi.push(0.);
         }
 
+        // A repeated row still requires only one overtime payment.
+        let i = lo.len();
+        entries.extend([(i, 0, 1.), (i, 1, 1.), (i, 2, 1.), (i, 9, -1.)]);
+        lo.push(f64::NEG_INFINITY);
+        hi.push(2.);
+
         let mut c = vec![0.; 9];
         c.extend([1.; 3]);
         let p = Problem::minimize(
