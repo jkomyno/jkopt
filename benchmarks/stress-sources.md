@@ -11,8 +11,8 @@ python3 scripts/fetch_stress.py --names bdry2 supportcase22
 | Tier | Models | Download | Expanded | Largest matrix |
 | --- | ---: | ---: | ---: | ---: |
 | 1 | 8 | 3.5 MiB | 30 MiB | 524,288 nonzeros |
-| 2 | 17 | 29 MiB | 504 MiB | 1,500,003 nonzeros |
-| 3 | 20 | 99 MiB | 1,683 MiB | 20,078,717 nonzeros |
+| 2 | 23 | 32 MiB | 542 MiB | 1,500,003 nonzeros |
+| 3 | 26 | 102 MiB | 1,721 MiB | 20,078,717 nonzeros |
 
 The fetcher checks both the archive and the expanded MPS against SHA-256
 hashes. It reuses verified files in `.cache/benchmarks/stress/`. Three
@@ -52,8 +52,8 @@ Rows, columns and matrix nonzeros count the MPS data loaded by HiGHS
 1.16.1 before presolve. These can differ from published counts that include
 objective entries or omit isolated network nodes.
 
-Seven MIPs come from the [MIPLIB 2017 benchmark](https://miplib.zib.de/tag_benchmark.html)
-and seven more from the [collection](https://miplib.zib.de/tag_collection.html).
+Eleven MIPs come from the [MIPLIB 2017 benchmark](https://miplib.zib.de/tag_benchmark.html)
+and nine more from the [collection](https://miplib.zib.de/tag_collection.html).
 The sample includes small integrality checks, hard scheduling and partitioning
 problems, and two open cases. Tier measures input size. The separate
 `difficulty` column records MIPLIB's labels on 2026-12-13.
