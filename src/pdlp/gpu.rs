@@ -96,6 +96,27 @@ fn row_products<F: Float>(
     }
 }
 
+/// Form c + Qx before the in-place primal update. Every product must
+/// observe the same x, even when Q has off-diagonal entries.
+#[cube(launch)]
+fn smooth_cost<F: Float>(
+    ptr: &[u32],
+    idx: &[u32],
+    values: &[F],
+    x: &[F],
+    cols: &[F],
+    adjusted: &mut [F],
+    #[comptime] summed: bool,
+) {
+    let col = ABSOLUTE_POS;
+    if col < x.len() {
+        let curvature = row_product::<F>(ptr, idx, values, x, col, summed);
+        adjusted[3 * col] = cols[3 * col] + curvature;
+        adjusted[3 * col + 1] = cols[3 * col + 1];
+        adjusted[3 * col + 2] = cols[3 * col + 2];
+    }
+}
+
 /// The primal proximal step for one variable. `cols` holds the objective,
 /// lower bound and upper bound of each variable, interleaved.
 #[cube]
@@ -154,6 +175,7 @@ fn primal_step<F: Float + LaunchArg>(
     reflected: &mut [F],
     tau: F,
     weight: F,
+    #[comptime] smooth: bool,
     #[comptime] summed: bool,
 ) {
     if ABSOLUTE_POS < reflected.len() {
@@ -162,7 +184,7 @@ fn primal_step<F: Float + LaunchArg>(
             primal_proximal::<F>(t_ptr, t_idx, t_val, y, cols, old, ABSOLUTE_POS, tau, summed);
         let mirrored = F::new(2.0_f32) * proximal - old;
         reflected[ABSOLUTE_POS] = mirrored;
-        x[ABSOLUTE_POS] = weight * mirrored;
+        x[ABSOLUTE_POS] = weight * if smooth { proximal } else { mirrored };
     }
 }
 
@@ -178,6 +200,7 @@ fn dual_step<F: Float + LaunchArg>(
     sigma: F,
     inv_sigma: F,
     weight: F,
+    #[comptime] smooth: bool,
     #[comptime] summed: bool,
 ) {
     if ABSOLUTE_POS < y.len() {
@@ -194,7 +217,12 @@ fn dual_step<F: Float + LaunchArg>(
             inv_sigma,
             summed,
         );
-        y[ABSOLUTE_POS] = weight * (F::new(2.0_f32) * proximal - old);
+        y[ABSOLUTE_POS] = weight
+            * if smooth {
+                proximal
+            } else {
+                F::new(2.0_f32) * proximal - old
+            };
     }
 }
 
@@ -235,6 +263,7 @@ fn primal_finish<F: Float + LaunchArg>(
     reflected: &mut [F],
     delta: &mut [F],
     weight: F,
+    #[comptime] smooth: bool,
 ) {
     if ABSOLUTE_POS < delta.len() {
         let old = x[ABSOLUTE_POS];
@@ -242,7 +271,7 @@ fn primal_finish<F: Float + LaunchArg>(
         let mirrored = F::new(2.0_f32) * proximal - old;
         delta[ABSOLUTE_POS] = proximal - old;
         reflected[ABSOLUTE_POS] = mirrored;
-        x[ABSOLUTE_POS] = weight * mirrored;
+        x[ABSOLUTE_POS] = weight * if smooth { proximal } else { mirrored };
     }
 }
 
@@ -288,6 +317,7 @@ fn dual_finish<F: Float + LaunchArg>(
     y: &mut [F],
     movement: &mut [F],
     weight: F,
+    #[comptime] smooth: bool,
     #[comptime] summed: bool,
 ) {
     if ABSOLUTE_POS < y.len() {
@@ -297,7 +327,12 @@ fn dual_finish<F: Float + LaunchArg>(
         movement[ABSOLUTE_POS * 2] = delta * delta;
         movement[ABSOLUTE_POS * 2 + 1] =
             delta * row_product::<F>(a_ptr, a_idx, a_val, delta_x, ABSOLUTE_POS, summed);
-        y[ABSOLUTE_POS] = weight * (F::new(2.0_f32) * proximal - old);
+        y[ABSOLUTE_POS] = weight
+            * if smooth {
+                proximal
+            } else {
+                F::new(2.0_f32) * proximal - old
+            };
     }
 }
 
@@ -610,6 +645,8 @@ pub(crate) struct GpuEngine<T> {
     cols: usize,
     matrix: DeviceCsr<T>,
     transpose: DeviceCsr<T>,
+    /// Scaled symmetric Hessian and the scratch objective with curvature.
+    quadratic: Option<(DeviceCsr<T>, Buffer<T>)>,
     /// Objective, lower bound and upper bound of each variable, interleaved.
     col_data: Buffer<T>,
     /// Lower bound, upper bound and dual center of each row, interleaved.
@@ -641,6 +678,7 @@ impl<T: GpuReal> GpuEngine<T> {
         let (rows, cols) = (scaled_matrix.nrows(), scaled_matrix.ncols());
         let matrix: Csr<T> = scaled_matrix.cast();
         Self {
+            quadratic: None,
             transpose: DeviceCsr::upload(&client, &matrix.transpose()),
             matrix: DeviceCsr::upload(&client, &matrix),
             col_data: Buffer::zeros(&client, 3 * cols),
@@ -686,6 +724,24 @@ impl<T: GpuReal> GpuEngine<T> {
     fn primal(&self, steps: Steps, weight: T, gradient: Product<'_, T>, record: bool) {
         let client = &self.client;
         let (count, dim) = grid(client, self.cols);
+        let cols = if let Some((matrix, adjusted)) = &self.quadratic {
+            let q = matrix.times(client, &self.x);
+            smooth_cost::launch::<T>(
+                client,
+                count.clone(),
+                dim,
+                q.ptr.arg(),
+                q.idx.arg(),
+                q.val.arg(),
+                q.vector.arg(),
+                self.col_data.arg(),
+                adjusted.arg(),
+                q.summed,
+            );
+            adjusted
+        } else {
+            &self.col_data
+        };
 
         if record {
             primal_candidate::launch::<T>(
@@ -696,7 +752,7 @@ impl<T: GpuReal> GpuEngine<T> {
                 gradient.idx.arg(),
                 gradient.val.arg(),
                 gradient.vector.arg(),
-                self.col_data.arg(),
+                cols.arg(),
                 self.x.arg(),
                 self.candidate_x.arg(),
                 T::from_f64(steps.primal),
@@ -711,6 +767,7 @@ impl<T: GpuReal> GpuEngine<T> {
                 self.reflected.arg(),
                 self.delta_x.arg(),
                 weight,
+                self.quadratic.is_some(),
             );
         } else {
             primal_step::launch::<T>(
@@ -721,11 +778,12 @@ impl<T: GpuReal> GpuEngine<T> {
                 gradient.idx.arg(),
                 gradient.val.arg(),
                 gradient.vector.arg(),
-                self.col_data.arg(),
+                cols.arg(),
                 self.x.arg(),
                 self.reflected.arg(),
                 T::from_f64(steps.primal),
                 weight,
+                self.quadratic.is_some(),
                 gradient.summed,
             );
         }
@@ -766,6 +824,7 @@ impl<T: GpuReal> GpuEngine<T> {
                 self.y.arg(),
                 self.row_movement.arg(),
                 weight,
+                self.quadratic.is_some(),
                 moved.summed,
             );
         } else {
@@ -782,6 +841,7 @@ impl<T: GpuReal> GpuEngine<T> {
                 T::from_f64(steps.dual),
                 T::from_f64(1.0 / steps.dual),
                 weight,
+                self.quadratic.is_some(),
                 activity.summed,
             );
         }
@@ -972,6 +1032,7 @@ async fn client(device: Device) -> Result<Client, SettingsError> {
 /// such device, or the device cannot compute in `precision`.
 pub(crate) async fn engine(
     scaled_matrix: &Csr<f64>,
+    quadratic: Option<&Csr<f64>>,
     device: Device,
     precision: Precision,
 ) -> Result<Box<dyn Engine>, SettingsError> {
@@ -980,10 +1041,18 @@ pub(crate) async fn engine(
     fn checked<T: GpuReal>(
         client: Client,
         scaled_matrix: &Csr<f64>,
+        quadratic: Option<&Csr<f64>>,
         device: Device,
     ) -> Result<Box<dyn Engine>, SettingsError> {
         if client.properties().supports_type(T::cube_type()) {
-            Ok(Box::new(GpuEngine::<T>::new(client, scaled_matrix)))
+            let mut engine = GpuEngine::<T>::new(client, scaled_matrix);
+            engine.quadratic = quadratic.map(|q| {
+                (
+                    DeviceCsr::upload(&engine.client, &q.cast()),
+                    Buffer::reserve(&engine.client, 3 * engine.cols),
+                )
+            });
+            Ok(Box::new(engine))
         } else {
             Err(SettingsError::PrecisionUnsupported {
                 device,
@@ -993,8 +1062,8 @@ pub(crate) async fn engine(
     }
 
     match precision {
-        Precision::F32 => checked::<f32>(client, scaled_matrix, device),
-        Precision::F64 => checked::<f64>(client, scaled_matrix, device),
+        Precision::F32 => checked::<f32>(client, scaled_matrix, quadratic, device),
+        Precision::F64 => checked::<f64>(client, scaled_matrix, quadratic, device),
     }
 }
 

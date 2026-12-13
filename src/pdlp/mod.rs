@@ -203,7 +203,7 @@ pub enum SettingsError {
         /// The precision it cannot compute in.
         precision: Precision,
     },
-    /// Quadratic and conic PDHG currently need a single CPU thread.
+    /// The requested quadratic or conic engine is unavailable on this grid or thread count.
     ConicDeviceUnsupported,
     /// Simplex needs a linear program on one CPU thread in double precision.
     UnsupportedSimplexProblem,
@@ -240,7 +240,7 @@ impl fmt::Display for SettingsError {
                 write!(f, "device `{device}` cannot compute in {precision}")
             }
             Self::ConicDeviceUnsupported => {
-                f.write_str("quadratic and conic PDHG currently need a single CPU thread")
+                f.write_str("unsupported quadratic or conic PDHG device or thread count")
             }
             Self::UnsupportedLayer => f.write_str("unsupported quadratic layer device, thread count or precision"),
             Self::UnsupportedSimplexProblem => f.write_str("simplex needs a linear program, one CPU thread and f64"),
@@ -478,7 +478,7 @@ impl Solver {
     /// available, or the device cannot compute in the requested precision.
     /// Grids require a single host thread and nonempty row and column blocks.
     /// See [`Device::CpuGrid`] for the simulator's memory limit.
-    /// Quadratic and conic models currently require one CPU thread.
+    /// Quadratic models support one CPU thread or one GPU. Cones require one CPU thread.
     ///
     /// # Panics
     ///
@@ -504,7 +504,14 @@ impl Solver {
 
         let general = problem.quadratic().is_some() || !problem.cones().is_empty();
 
-        if general && (settings.device != Device::Cpu || settings.threads != 1) {
+        if general
+            && (settings.threads != 1
+                || matches!(
+                    settings.device,
+                    Device::CpuGrid { .. } | Device::CudaGrid { .. }
+                )
+                || (!problem.cones().is_empty() && settings.device != Device::Cpu))
+        {
             return Err(SettingsError::ConicDeviceUnsupported);
         }
 
@@ -539,12 +546,12 @@ impl Solver {
         };
         let step = if norm > 0.0 { safety / norm } else { 1.0 };
         let engine: Box<dyn Engine> = match (general, settings.device, settings.precision) {
-            (true, _, Precision::F32) => Box::new(ConicEngine::<f32>::new(
+            (true, Device::Cpu, Precision::F32) => Box::new(ConicEngine::<f32>::new(
                 &matrix,
                 quadratic.as_ref(),
                 problem.cones(),
             )),
-            (true, _, Precision::F64) => Box::new(ConicEngine::<f64>::new(
+            (true, Device::Cpu, Precision::F64) => Box::new(ConicEngine::<f64>::new(
                 &matrix,
                 quadratic.as_ref(),
                 problem.cones(),
@@ -563,9 +570,11 @@ impl Solver {
                 partition::engine(&matrix, device, precision).await?
             }
             #[cfg(any(feature = "wgpu", feature = "cuda"))]
-            (false, device, precision) => gpu::engine(&matrix, device, precision).await?,
+            (_, device, precision) => {
+                gpu::engine(&matrix, quadratic.as_ref(), device, precision).await?
+            }
             #[cfg(not(any(feature = "wgpu", feature = "cuda")))]
-            (false, device, _) => return Err(SettingsError::DeviceUnavailable { device }),
+            (_, device, _) => return Err(SettingsError::DeviceUnavailable { device }),
         };
 
         let mut cone_offsets = Vec::new();

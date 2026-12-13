@@ -16,43 +16,61 @@ fn settings(precision: Precision) -> Settings {
 #[test]
 fn bounded_quadratic_agrees_across_precisions_and_objective_senses() {
     for precision in [Precision::F32, Precision::F64] {
-        for sign in [1.0, -1.0] {
-            let constructor = if sign > 0.0 {
-                Problem::minimize
-            } else {
-                Problem::maximize
-            };
+        check_quadratic(settings(precision));
+    }
+}
 
-            let problem = constructor(
-                vec![-5.0 * sign, -5.0 * sign],
-                Csr::from_triplets(1, 2, [(0, 0, 1.0), (0, 1, 1.0)]).unwrap(),
-                Bounds::at_most(vec![2.0]).unwrap(),
-                Bounds::nonnegative(2),
+#[cfg(feature = "wgpu")]
+#[test]
+fn smooth_steps_on_gpu_match_the_bounded_optimum() {
+    check_quadratic(Settings {
+        device: jkopt::Device::Wgpu,
+        ..settings(Precision::F32)
+    });
+}
+
+fn check_quadratic(options: Settings) {
+    for sign in [1.0, -1.0] {
+        let constructor = if sign > 0.0 {
+            Problem::minimize
+        } else {
+            Problem::maximize
+        };
+
+        let problem = constructor(
+            vec![-5.0 * sign, -5.0 * sign],
+            Csr::from_triplets(1, 2, [(0, 0, 1.0), (0, 1, 1.0)]).unwrap(),
+            Bounds::at_most(vec![2.0]).unwrap(),
+            Bounds::nonnegative(2),
+        )
+        .unwrap()
+        .with_quadratic(
+            Csr::from_triplets(
+                2,
+                2,
+                [
+                    (0, 0, 2.0 * sign),
+                    (0, 1, sign),
+                    (1, 0, sign),
+                    (1, 1, 2.0 * sign),
+                ],
             )
-            .unwrap()
-            .with_quadratic(
-                Csr::from_triplets(
-                    2,
-                    2,
-                    [
-                        (0, 0, 2.0 * sign),
-                        (0, 1, sign),
-                        (1, 0, sign),
-                        (1, 1, 2.0 * sign),
-                    ],
-                )
-                .unwrap(),
-            )
-            .unwrap();
-            let mut solver = Solver::new(&problem, settings(precision)).unwrap();
-            let answer = solver.solve();
-            assert_eq!(answer.status, Status::Optimal, "{answer:?}");
-            assert!(answer.x.iter().all(|x| (x - 1.0).abs() < 1e-6));
-            assert!((answer.y[0] + 2.0 * sign).abs() < 1e-6);
-            assert!((answer.objective + 7.0 * sign).abs() < 1e-6);
-            assert!((answer.objective - problem.objective_value(&answer.x)).abs() < 1e-12);
-            assert_eq!(solver.solve().iterations, 0);
-        }
+            .unwrap(),
+        )
+        .unwrap();
+        let mut solver = Solver::new(&problem, options.clone()).unwrap();
+        let answer = solver.solve();
+        assert_eq!(answer.status, Status::Optimal, "{answer:?}");
+        assert!(answer.x.iter().all(|x| (x - 1.0).abs() < 1e-6));
+        assert!((answer.y[0] + 2.0 * sign).abs() < 1e-6);
+        assert!((answer.objective + 7.0 * sign).abs() < 1e-6);
+        assert!((answer.objective - problem.objective_value(&answer.x)).abs() < 1e-12);
+        assert_eq!(solver.solve().iterations, 0);
+        solver.set_objective(vec![-2.0 * sign, -sign]).unwrap();
+        let updated = solver.solve();
+        assert_eq!(updated.status, Status::Optimal, "{updated:?}");
+        assert!((updated.x[0] - 1.0).abs() < 1e-6);
+        assert!(updated.x[1].abs() < 1e-6);
     }
 }
 
