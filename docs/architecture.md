@@ -741,23 +741,50 @@ columns also in $i$. Two row-sized arrays suffice for these sums.
 This bounded scan may miss violations. Skipping a cut leaves a valid
 relaxation.
 
-Each round considers up to 1,024 violated triples, ranked by activity,
-and adds at most 16 distinct inequalities. Across eight rounds, added
+If no triple adds a cut, the [five-row search](../src/pdlp/milp/partition/separate/five.rs)
+tries a larger odd set $S$. Let $t_j$ count the rows of $S$ containing
+column $j$. Adding the five equalities gives $\sum_j t_j x_j = 5$.
+Halving and rounding coefficients down gives a left side at most
+$5/2$. At an integer solution this left side is integral, so
+
+$$
+\sum_j \lfloor t_j / 2 \rfloor x_j \le 2.
+$$
+
+Columns meeting four or five rows have coefficient two. The solver
+preserves these coefficients and their row bounds across later rounds.
+At a feasible LP point a violation requires the total mass on columns
+with odd $t_j$ to be below one. The search starts with pairs sharing a
+fractional column and adds rows greedily to reduce this mass, with a
+small penalty for overlap on already paired columns.
+
+Each search collects up to 1,024 candidates and ranks them by activity.
+A round adds at most 16 distinct inequalities. Across eight rounds, added
 entries cannot exceed the number of entries in the reduced equalities.
 Each reoptimization counts toward the LP solve limit and shares the
 iteration and time budgets. Only the original root feeds the cover
 heuristics. New row activities enter the basis with zero dual price.
 
 Once an incumbent exists, the [node queue](../src/pdlp/milp/partition/queue.rs)
-selects the smallest inherited lower bound in minimization form.
-It stores at most 256 pending nodes with at most 32 binary fixings per
-node. At either limit the solver uses depth-first search for that
-subtree before resuming the queue. Every pending bound contributes
-to the global bound, including when a limit interrupts a relaxation.
+uses Ryan–Foster branching. Two rows must be covered either by one
+column or by two different columns. The first child excludes columns
+covering both rows. The second excludes columns covering just one.
+These alternatives partition the feasible covers. Switching paths
+undoes only the exclusions from the previous path.
+
+For shared mass $v$ and largest shared LP value $h$, the score
+$v(1-v)(1+v-h)$ favors balanced pairs with several alternatives.
+The score affects search order only. The queue visits the smallest
+inherited lower bound in minimization form. With $m$ retained equalities
+it stores at most $\min(4m,1024)$ pending nodes with at most 32 pair
+decisions each. At either limit or when the scan finds no suitable
+pair, the solver branches on a column and searches that subtree
+depth-first. Every pending bound contributes to the global bound,
+including when a limit interrupts a relaxation.
 
 Siblings share their parent's basic column indices and steepest-edge
 weights. Unfixed nonbasic variables sit at zero and nonbasic row
-activities at one. Restoring the parent avoids carrying a negative
+activities at their upper bounds. Restoring the parent avoids carrying a negative
 reduced cost from a fixed variable in an unrelated subtree into a
 node where the variable is free to increase. The solver refactors
 the basis and can start dual simplex with the child's new bounds.
@@ -923,7 +950,7 @@ variable bounds in original units and recomputes the objective with
 compensated products and sums. After exhausting the domain gaps, the
 solver branches on the most fractional coordinate. A depth-first search
 visits the nearer half first. The [partition queue](#larger-partitions)
-can change this order. Each stack frame stores
+can instead branch on pairs of rows. Each stack frame stores
 the previous interval, the pending sibling and its inherited bound.
 A verified infeasibility certificate closes a node. An unbounded LP
 relaxation stops the search with `UnboundedRelaxation`.
