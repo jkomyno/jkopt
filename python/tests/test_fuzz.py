@@ -44,14 +44,19 @@ def case(seed):
     return ptr, rows, cols.to(index), inputs, rand(n, batch).T - 0.5
 
 
-def dense_result(rows, cols, inputs, upstream):
+def dense_solution(rows, cols, inputs):
     # Independent double-precision KKT solve, including PyTorch's own adjoint.
-    c, b, values, d, r = [t.detach().double().requires_grad_() for t in inputs]
+    c, b, values, d, r = inputs
     a = c.new_zeros(r.numel(), d.numel())
     a[rows, cols.long()] = values
     matrix = torch.cat((torch.cat((d.diag(), -a.T), 1), torch.cat((a, r.diag()), 1)))
-    x = torch.linalg.solve(matrix, torch.cat((-c, b), 1).T).T[:, : d.numel()]
-    return x, *torch.autograd.grad(x, (c, b, values, d, r), upstream.double())
+    return torch.linalg.solve(matrix, torch.cat((-c, b), 1).T).T[:, : d.numel()]
+
+
+def dense_result(rows, cols, inputs, upstream):
+    variables = tuple(t.detach().double().requires_grad_() for t in inputs)
+    x = dense_solution(rows, cols, variables)
+    return x, *torch.autograd.grad(x, variables, upstream.double())
 
 
 class DifferentialFuzz(unittest.TestCase):
@@ -73,16 +78,15 @@ class DifferentialFuzz(unittest.TestCase):
 
                 factored = QuadraticLayer(ptr, cols, a, d, r, method="cholesky")
                 tol = 2e-6 if c.dtype == torch.float32 else 2e-8
-                frozen = QuadraticLayer(
-                    ptr, cols, a.detach(), d.detach(), r.detach()
-                ).fixed()
-                projection = frozen(c, b)
-                projected = (
-                    projection,
-                    *torch.autograd.grad(projection, (c, b), upstream),
-                )
-                for got, ref in zip(projected, expected[:3], strict=True):
-                    assert_close(got, ref.to(c.dtype), rtol=tol, atol=tol)
+                geometry = QuadraticLayer(ptr, cols, a.detach(), d.detach(), r.detach())
+                for compact in (False, True):
+                    projection = geometry.fixed(compact=compact)(c, b)
+                    projected = (
+                        projection,
+                        *torch.autograd.grad(projection, (c, b), upstream),
+                    )
+                    for got, ref in zip(projected, expected[:3], strict=True):
+                        assert_close(got, ref.to(c.dtype), rtol=tol, atol=tol)
                 for x in (model(c, b), device(), factored(c, b)):
                     actual = (x, *torch.autograd.grad(x, inputs, upstream))
                     for got, ref in zip(actual, expected, strict=True):

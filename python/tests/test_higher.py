@@ -1,10 +1,12 @@
 """Check implicit derivatives without differentiating a numerical iteration."""
 
+import os
 import unittest
 
 import torch
 from jkopt import QuadraticLayer
 from jkopt._device import DeviceSolve
+from test_fuzz import case, dense_solution
 from test_layer import dense, layer, problem
 from torch.testing import assert_close
 
@@ -82,6 +84,22 @@ class HigherTests(unittest.TestCase):
                         atol=3e-5 if dtype == torch.float32 else 1e-7,
                         rtol=1e-5,
                     )
+
+    def test_random_hessian_products(self):
+        start = int(os.getenv("JKOPT_FUZZ_SEED", "0"))
+        count = int(os.getenv("JKOPT_FUZZ_CASES", "48"))
+        self.assertGreater(count, 0)
+        for seed in range(start, start + count):
+            with self.subTest(seed=seed):
+                ptr, rows, cols, inputs, _ = case(seed)
+                variables = tuple(t.detach().double().requires_grad_() for t in inputs)
+                c, b, a, d, r = variables
+                reference = dense_solution(rows, cols, variables)
+                expected = hvp(reference.sin().sum(), variables)
+                for method in ("sparse", "cholesky"):
+                    model = QuadraticLayer(ptr, cols, a, d, r, method=method)
+                    actual = hvp(model(c, b).sin().sum(), variables)
+                    assert_close(actual, expected, atol=1e-6, rtol=1e-6)
 
     def test_individual_coefficients(self):
         for index in (0, 2, 4):
