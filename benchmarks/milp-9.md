@@ -110,6 +110,39 @@ the incumbent fell from 3,630.856792 to 852.783085. The relative gap fell
 from 79.70% to 12.75%. The lower bound on `neos-2328163-agri` increased
 from 26,069 to 27,254.625. Neither version found a feasible point there.
 
+## Packed node relaxations on Metal
+
+The [example](../examples/node_batch.rs) changes upper bounds for
+17 or 129 copies of a 16-variable LP with 16 rows and 32 nonzeros.
+Each copy consists of eight independent two-variable blocks. Their
+analytic solutions let the runner check every coordinate in every
+lane, even though the packed solver reports one aggregate status.
+
+All methods reuse one session. There is one untimed warm-up followed
+by five trials in rotating order. The timer includes changing bounds,
+packing the sparse matrix in the batched path and waiting for the
+result. It excludes constructing the initial session and checking the
+returned coordinates. All runs require an optimal status at tolerance
+1e-6 and maximum coordinate error below 1e-3. The CPU reference uses
+f64 simplex. Metal uses f32 PDHG with host-side residual evaluation.
+
+[With optional CPU refinement](results/milp-9-metal-direct-m1-pro.tsv),
+all 30 timed batches passed with maximum coordinate error below 7e-16.
+The table shows median milliseconds and the range over five runs.
+The speedup column compares two ways to run the Wgpu solver.
+
+| Nodes | CPU simplex | Serial Metal | Packed Metal | Serial / packed |
+|---|---:|---:|---:|---:|
+| 17 | 0.081 (0.078–0.084) | 19.42 (17.32–22.70) | 2.03 (1.91–2.22) | 9.56× |
+| 129 | 0.289 (0.283–0.304) | 140.58 (126.33–142.03) | 6.18 (5.88–7.77) | 22.73× |
+
+Warm CPU simplex still won on these tiny LPs. The packed result
+does not supply a bound for any individual node. A general MILP
+speedup would require validated lane bounds, a policy for choosing
+batches and a measured advantage over the CPU on representative
+nodes. These are end-to-end session measurements, including host
+work. No CUDA run was performed.
+
 ## Reproduction
 
 From the repository root, with Python 3.12 or newer and uv installed,
