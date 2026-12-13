@@ -3,11 +3,13 @@
 //! Parses linear MPS and quadratic QPS into a [`Problem`]. The reader tries
 //! whitespace-separated fields, then fixed columns for names containing spaces.
 //!
-//! Conventions that the format leaves implicit follow HiGHS: the first `N`
-//! row is the objective and later ones are dropped, a right-hand side on the
-//! objective row is the negated objective offset, an integer column without
-//! explicit bounds is binary, and a negative `UP` bound on a column whose
-//! lower bound is still the default zero makes the lower bound `-∞`.
+//! The first `N` row defines the objective. Later `N` rows are ignored.
+//! A right-hand side on the objective row is the negated objective offset.
+//! A negative `UP` bound changes the default lower bound from zero to `-∞`.
+//!
+//! Use paired `'INTORG'` and `'INTEND'` markers or `BV`, `LI`, and `UI` bounds
+//! to declare integer columns. An integer column without explicit bounds is
+//! binary. A `BV` declaration supplies both bounds and must stand alone.
 
 use core::fmt;
 use std::collections::HashMap;
@@ -51,6 +53,10 @@ pub enum MpsErrorKind {
     UnsupportedSection(String),
     /// A line has the wrong number of fields for its section.
     MalformedLine,
+    /// An integer marker is unknown, unpaired or nested.
+    InvalidIntegerMarker,
+    /// A binary declaration competes with another bound on the same column.
+    ConflictingBinaryBound(String),
     /// A field that should be a number is not one.
     InvalidNumber(String),
     /// A row type other than `N`, `E`, `L`, `G`.
@@ -85,6 +91,12 @@ impl fmt::Display for MpsError {
             MpsErrorKind::DataOutsideSection => f.write_str("data line before any section"),
             MpsErrorKind::UnsupportedSection(name) => write!(f, "unsupported section {name}"),
             MpsErrorKind::MalformedLine => f.write_str("wrong number of fields"),
+            MpsErrorKind::InvalidIntegerMarker => {
+                f.write_str("expected paired INTORG and INTEND markers")
+            }
+            MpsErrorKind::ConflictingBinaryBound(name) => {
+                write!(f, "binary column {name:?} has another bound")
+            }
             MpsErrorKind::InvalidNumber(text) => write!(f, "{text:?} is not a number"),
             MpsErrorKind::UnknownRowType(text) => write!(f, "unknown row type {text:?}"),
             MpsErrorKind::UnsupportedBoundType(text) => {
@@ -149,6 +161,13 @@ enum RowKind {
     AtLeast,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BoundKind {
+    Default,
+    Explicit,
+    Binary,
+}
+
 /// Where a declared row name points.
 #[derive(Clone, Copy)]
 enum RowRef {
@@ -175,13 +194,15 @@ struct Builder {
     lower: Vec<f64>,
     upper: Vec<f64>,
     integer: Vec<bool>,
-    bounded: Vec<bool>,
+    bound_kind: Vec<BoundKind>,
     entries: Vec<(usize, usize, f64)>,
     quadratic: Option<Vec<(usize, usize, f64)>>,
-    in_integer_block: bool,
+    integer_start: Option<usize>,
 }
 
-/// Parses MPS text into a model.
+/// Parses MPS text into a model. The continuous relaxation lives in
+/// [`MpsModel::problem`]. [`MpsModel::integer_columns`] lists the zero-based
+/// indices of all binary and general integer variables in column order.
 ///
 /// # Errors
 ///
@@ -275,6 +296,7 @@ fn parse_with<'a>(
             continue;
         }
         if !line.starts_with(char::is_whitespace) {
+            builder.check_integer_block_closed()?;
             let fields: Vec<&str> = line.split_whitespace().collect();
             let header = fields[0].to_ascii_uppercase();
             section = Some(match header.as_str() {
@@ -321,7 +343,7 @@ fn parse_with<'a>(
             Some(Section::Ignored) => {}
             Some(Section::ObjSense) => builder.set_sense(fields[0]).map_err(at)?,
             Some(Section::Rows) => builder.row(&fields).map_err(at)?,
-            Some(Section::Columns) => builder.column(&fields).map_err(at)?,
+            Some(Section::Columns) => builder.column(&fields, number + 1).map_err(at)?,
             Some(Section::Rhs) => builder.rhs_or_range(&fields, false).map_err(at)?,
             Some(Section::Ranges) => builder.rhs_or_range(&fields, true).map_err(at)?,
             Some(Section::Bounds) => builder.bound(&fields).map_err(at)?,
@@ -331,6 +353,7 @@ fn parse_with<'a>(
         }
     }
 
+    builder.check_integer_block_closed()?;
     builder.finish().map_err(|kind| MpsError { line: 0, kind })
 }
 
@@ -440,18 +463,40 @@ impl Builder {
             .ok_or_else(|| MpsErrorKind::UnknownRow(name.to_owned()))
     }
 
-    fn column(&mut self, fields: &[&str]) -> Result<(), MpsErrorKind> {
-        if fields.len() >= 3 && fields[1].eq_ignore_ascii_case("'MARKER'") {
-            self.in_integer_block = fields[2].eq_ignore_ascii_case("'INTORG'");
+    fn check_integer_block_closed(&self) -> Result<(), MpsError> {
+        if let Some(line) = self.integer_start {
+            return Err(MpsError {
+                line,
+                kind: MpsErrorKind::InvalidIntegerMarker,
+            });
+        }
+        Ok(())
+    }
+
+    fn column(&mut self, fields: &[&str], line: usize) -> Result<(), MpsErrorKind> {
+        if let [_, marker, rest @ ..] = fields
+            && marker.eq_ignore_ascii_case("'MARKER'")
+        {
+            self.integer_start = match (self.integer_start, rest) {
+                (None, [kind]) if kind.eq_ignore_ascii_case("'INTORG'") => Some(line),
+                (Some(_), [kind]) if kind.eq_ignore_ascii_case("'INTEND'") => None,
+                _ => return Err(MpsErrorKind::InvalidIntegerMarker),
+            };
             return Ok(());
         }
         if fields.len() != 3 && fields.len() != 5 {
             return Err(MpsErrorKind::MalformedLine);
         }
         let name = fields[0];
+        let integer = self.integer_start.is_some();
         // Entries of one column are contiguous, so only the latest column can match.
         let col = if self.column_names.last().is_some_and(|last| last == name) {
-            self.column_names.len() - 1
+            let col = self.column_names.len() - 1;
+
+            if self.integer[col] != integer {
+                return Err(MpsErrorKind::DuplicateName(name.to_owned()));
+            }
+            col
         } else {
             let col = self.column_names.len();
 
@@ -462,8 +507,8 @@ impl Builder {
             self.objective.push(0.0);
             self.lower.push(0.0);
             self.upper.push(f64::INFINITY);
-            self.integer.push(self.in_integer_block);
-            self.bounded.push(false);
+            self.integer.push(integer);
+            self.bound_kind.push(BoundKind::Default);
 
             col
         };
@@ -511,9 +556,14 @@ impl Builder {
             .get(name)
             .ok_or_else(|| MpsErrorKind::UnknownColumn(name.to_owned()))?;
 
+        let previous = self.bound_kind[col];
+
+        if previous == BoundKind::Binary || (kind == "BV" && previous != BoundKind::Default) {
+            return Err(MpsErrorKind::ConflictingBinaryBound(name.to_owned()));
+        }
         match kind.as_str() {
             "UP" | "UI" => {
-                if value < 0.0 && self.lower[col] == 0.0 && !self.bounded[col] {
+                if value < 0.0 && previous == BoundKind::Default {
                     self.lower[col] = f64::NEG_INFINITY;
                 }
                 self.upper[col] = value;
@@ -540,7 +590,11 @@ impl Builder {
             self.integer[col] = true;
         }
 
-        self.bounded[col] = true;
+        self.bound_kind[col] = if kind == "BV" {
+            BoundKind::Binary
+        } else {
+            BoundKind::Explicit
+        };
         Ok(())
     }
 
@@ -549,7 +603,7 @@ impl Builder {
             return Err(MpsErrorKind::MissingObjective);
         }
         for col in 0..self.column_names.len() {
-            if self.integer[col] && !self.bounded[col] {
+            if self.integer[col] && self.bound_kind[col] == BoundKind::Default {
                 self.upper[col] = 1.0;
             }
         }
@@ -679,6 +733,74 @@ ENDATA
             problem.constraints().row(1),
             (&[0_u32, 3][..], &[2.0, 1.0][..])
         );
+    }
+
+    #[test]
+    fn integer_markers_and_bounds_agree_in_both_readers() {
+        let text = "ROWS
+ N cost
+COLUMNS
+ m 'MARKER' 'INTORG'
+ x cost 1
+ y cost 1
+ m 'MARKER' 'INTEND'
+ z cost 1
+ m 'MARKER' 'INTORG'
+ w cost 1
+ m 'MARKER' 'INTEND'
+ b cost 1
+ i cost 1
+ j cost 1
+BOUNDS
+ LO bound y 2
+ UP bound w 5
+ BV bound b
+ LI bound i -3
+ UI bound i 6
+ UI bound j 4
+ENDATA
+";
+        let model = parse_mps(text).unwrap();
+        assert_eq!(model, parse_qps(text).unwrap());
+        assert_eq!(model.integer_columns, [0, 1, 3, 4, 5, 6]);
+        assert_eq!(
+            model.problem.var_bounds().lower(),
+            [0.0, 2.0, 0.0, 0.0, 0.0, -3.0, 0.0]
+        );
+        assert_eq!(
+            model.problem.var_bounds().upper(),
+            [1.0, INF, INF, 5.0, 1.0, 6.0, 4.0]
+        );
+    }
+
+    #[test]
+    fn rejects_ambiguous_or_unsupported_domains() {
+        let prefix = "ROWS\n N cost\nCOLUMNS\n x cost 1\n";
+        let unclosed = format!("{prefix} m 'MARKER' 'INTORG'\n y cost 1\n");
+        assert_eq!(
+            parse_mps(&unclosed).unwrap_err(),
+            MpsError {
+                line: 5,
+                kind: MpsErrorKind::InvalidIntegerMarker,
+            }
+        );
+
+        for suffix in [
+            " m 'MARKER' 'INTEND'\n",
+            " m 'MARKER' 'INTOR'\n",
+            " m 'MARKER' 'INTORG'\n y cost 1\n m 'MARKER' 'INTORG'\n m 'MARKER' 'INTEND'\n",
+            " m 'MARKER' 'INTORG'\n y cost 1\nRHS\n",
+            " m 'MARKER' 'INTORG'\n x cost 1\n m 'MARKER' 'INTEND'\n",
+            "BOUNDS\n BV b x\n UP b x 2\n",
+            "BOUNDS\n FX b x 1\n BV b x\n",
+            "BOUNDS\n SC b x 5\n",
+            "BOUNDS\n SI b x 5\n",
+            "SOS\n",
+        ] {
+            let input = format!("{prefix}{suffix}ENDATA\n");
+            assert!(parse_mps(&input).is_err(), "{suffix}");
+            assert!(parse_qps(&input).is_err(), "{suffix}");
+        }
     }
 
     #[test]
