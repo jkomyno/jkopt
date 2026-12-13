@@ -1,21 +1,63 @@
 //! Solves an MPS model in a browser, on WebGPU or on the CPU.
 //!
-//! `scripts/build_web.sh` builds this for `wasm32` and puts it next to the page
-//! in `examples/web/`. On other targets the example is empty.
+//! Build with `scripts/build_web.sh`. See `examples/web/index.html` for a
+//! one-shot solve and `examples/web/bench.html` for a persistent session.
 #![cfg(target_family = "wasm")]
 
 use jkopt::{Device, Precision, Settings, Solver};
 use wasm_bindgen::prelude::*;
 
-/// Solves the model in `mps` on `device`, which is `"wgpu"` or `"cpu"`, and
-/// returns a one-line report.
+/// A reusable model, its CPU or GPU workspace and the latest warm start.
+#[wasm_bindgen]
+pub struct Session {
+    solver: Solver,
+    name: String,
+    device: Device,
+    objective: Vec<f64>,
+}
+
+#[wasm_bindgen]
+impl Session {
+    /// The original objective, for constructing a sequence of updates.
+    pub fn objective(&self) -> Vec<f64> {
+        self.objective.clone()
+    }
+
+    /// Replaces the linear cost while retaining the matrix and warm start.
+    ///
+    /// # Errors
+    ///
+    /// Rejects nonfinite costs and incorrect lengths.
+    #[wasm_bindgen(js_name = setObjective)]
+    pub fn set_objective(&mut self, costs: Vec<f64>) -> Result<(), JsError> {
+        self.solver.set_objective(costs)?;
+        Ok(())
+    }
+
+    /// Solves the current model and returns a one-line report.
+    pub async fn run(&mut self) -> String {
+        let result = self.solver.solve_async().await;
+        let residuals = result.residuals;
+        format!(
+            "{} on {}: {:?}, objective {:.6e}, {} iterations, {:.6} s, worst residual {:.3e}",
+            self.name,
+            self.device,
+            result.status,
+            result.objective,
+            result.iterations,
+            result.solve_time.as_secs_f64(),
+            residuals.primal.max(residuals.dual).max(residuals.gap)
+        )
+    }
+}
+
+/// Parses MPS once and allocates the device workspace.
 ///
 /// # Errors
 ///
-/// Fails when the text is not a valid MPS model, the device name is not
-/// known, or the browser offers no such device.
+/// Fails on malformed models, unknown devices and unavailable backends.
 #[wasm_bindgen]
-pub async fn solve(mps: String, device: String) -> Result<String, JsError> {
+pub async fn prepare(mps: String, device: String) -> Result<Session, JsError> {
     let model = jkopt::parse_mps(&mps)?;
     let device = match device.as_str() {
         "cpu" => Device::Cpu,
@@ -27,14 +69,21 @@ pub async fn solve(mps: String, device: String) -> Result<String, JsError> {
         precision: Precision::F32,
         ..Settings::default()
     };
-    let mut solver = Solver::new_async(&model.problem, settings).await?;
-    let solution = solver.solve_async().await;
-    Ok(format!(
-        "{} on {device}: {:?}, objective {:.6e}, {} iterations, {:.3} s",
-        model.name,
-        solution.status,
-        solution.objective,
-        solution.iterations,
-        solution.solve_time.as_secs_f64(),
-    ))
+    let solver = Solver::new_async(&model.problem, settings).await?;
+    Ok(Session {
+        solver,
+        device,
+        objective: model.problem.objective().to_vec(),
+        name: model.name,
+    })
+}
+
+/// Solves the model in `mps` on `"wgpu"` or `"cpu"` without retaining a session.
+///
+/// # Errors
+///
+/// Returns any error from [`prepare`].
+#[wasm_bindgen]
+pub async fn solve(mps: String, device: String) -> Result<String, JsError> {
+    Ok(prepare(mps, device).await?.run().await)
 }
