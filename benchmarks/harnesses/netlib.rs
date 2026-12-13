@@ -7,6 +7,8 @@
 //! `cargo bench --bench netlib --features wgpu -- --device wgpu --precision f32`.
 
 mod point;
+
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -26,6 +28,7 @@ struct Options {
     tier: u32,
     only: Option<String>,
     points: Option<PathBuf>,
+    rays: Option<PathBuf>,
     generated_dir: Option<PathBuf>,
     time_limit: f64,
     settings: Settings,
@@ -38,6 +41,7 @@ fn options() -> Result<Options, String> {
         tier: 0,
         only: None,
         points: None,
+        rays: None,
         generated_dir: None,
         time_limit: 10.0,
         settings: Settings::default(),
@@ -66,6 +70,7 @@ fn options() -> Result<Options, String> {
             }
             "--tier" => options.tier = value.parse().map_err(|e| bad(&e))?,
             "--generated-dir" => options.generated_dir = Some(value.into()),
+            "--rays" => options.rays = Some(value.into()),
             "--points" => options.points = Some(value.into()),
             "--only" => options.only = Some(value),
             "--time-limit" => options.time_limit = value.parse().map_err(|e| bad(&e))?,
@@ -137,7 +142,19 @@ fn check_infeasible(root: &Path, options: &Options) -> Result<(), String> {
             .map_err(|error| format!("{name}: {error}"))?;
         let solution = solver.solve();
         let valid = match (solution.status, &solution.certificate) {
-            (Status::Infeasible, Some(cert @ Certificate::Infeasible { .. })) => {
+            (Status::Infeasible, Some(cert @ Certificate::Infeasible { y })) => {
+                if let Some(dir) = &options.rays {
+                    let path = dir.join(format!("{name}.tsv"));
+                    let file = std::fs::File::create_new(&path)
+                        .map_err(|e| format!("{}: {e}", path.display()))?;
+                    let mut out = BufWriter::new(file);
+
+                    for (row, value) in model.row_names.iter().zip(y) {
+                        writeln!(out, "{row}\t{value}").map_err(|e| e.to_string())?;
+                    }
+
+                    out.flush().map_err(|e| e.to_string())?;
+                }
                 cert.verify(problem)
             }
             _ => false,
@@ -182,6 +199,10 @@ fn main() -> Result<(), String> {
             return Err("--points and --generated-dir require the feasible suite".into());
         }
         return check_infeasible(root, &options);
+    }
+
+    if options.rays.is_some() {
+        return Err("--rays requires --suite infeasible".into());
     }
 
     let (inputs, manifest_path) = match &options.generated_dir {

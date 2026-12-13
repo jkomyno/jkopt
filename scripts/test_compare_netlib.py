@@ -4,11 +4,31 @@ import csv
 import math
 import tempfile
 import unittest
+from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 
 from compare_netlib import highs_speedups, jointly_accurate, load, residual_medians, score, solve_highs
 from generated_lps import generate
+from verify_rays import margin
+
+
+class RayTest(unittest.TestCase):
+    def test_unbounded_columns_need_an_implied_bound(self):
+        # x <= 1, x >= 2. The second row alone separates after x <= 1 is inferred.
+        lp = SimpleNamespace(
+            num_col_=1, num_row_=2,
+            row_lower_=[-math.inf, 2.0], row_upper_=[1.0, math.inf],
+            col_lower_=[0.0], col_upper_=[math.inf],
+            a_matrix_=SimpleNamespace(start_=[0, 1, 2], index_=[0, 0], value_=[1.0, 1.0]),
+        )
+        self.assertEqual(margin(lp, [Fraction(-1), Fraction(1)]), (1, 0))
+        self.assertEqual(margin(lp, [Fraction(0), Fraction(1)]), (1, 1))
+        with self.assertRaises(ValueError):
+            margin(lp, [Fraction(0), Fraction(0)])
+        lp.row_lower_[1] = 1.0
+        with self.assertRaises(ValueError):
+            margin(lp, [Fraction(-1), Fraction(1)])
 
 
 class ComparisonTest(unittest.TestCase):
