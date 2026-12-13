@@ -1,0 +1,59 @@
+# Public LP and MILP stress inputs
+
+Use Python 3.11 or later. Start with the first tier or select names from
+[stress.tsv](stress.tsv). Each tier includes the earlier tiers.
+
+```sh
+python3 scripts/fetch_stress.py --tier 1
+python3 scripts/fetch_stress.py --names bdry2 supportcase22
+```
+
+| Tier | Models | Download | Expanded | Largest matrix |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 7 | 3.5 MiB | 30 MiB | 524,288 nonzeros |
+| 2 | 12 | 24 MiB | 377 MiB | 1,500,003 nonzeros |
+| 3 | 15 | 94 MiB | 1,557 MiB | 20,078,717 nonzeros |
+
+The fetcher checks both the archive and the expanded MPS against SHA-256
+hashes. It reuses verified files in `.cache/benchmarks/stress/`. Three
+Mittelmann inputs use Netlib compression inside bzip2. For these, the
+fetcher compiles the pinned [Netlib decoder](https://netlib.org/lp/data/emps.c)
+with `cc`. If Python on macOS cannot find a trusted issuer, point
+`SSL_CERT_FILE` at a current CA bundle. On Apple Silicon with Homebrew
+this can be `/opt/homebrew/etc/ca-certificates/cert.pem`.
+
+## Compare the same input with and without integrality
+
+```sh
+mise exec -- cargo build --locked --release
+model=.cache/benchmarks/stress/enlight4.mps
+target/release/jkopt solve "$model" --relax --method simplex
+target/release/jkopt solve "$model" --method milp --node-limit 10000
+```
+
+The LP optimum is zero. The integer problem is infeasible, so the second
+command should print `Infeasible` and exit with status 1. Compare LP results
+only with other continuous relaxations. In particular, an integer optimum
+does not validate an LP result.
+
+## Selection and references
+
+Five large LPs come from the [Mittelmann LPfeas](https://plato.asu.edu/ftp/lpfeas.html)
+and [LPopt](https://plato.asu.edu/ftp/lpopt.html) lists. The sixth is
+`16_n14` from the [network set](https://plato.asu.edu/ftp/network.html).
+These tags identify inputs. Reproducing the published rankings would also
+require matching the stopping criteria, hardware and basis requirements.
+Rows, columns and matrix nonzeros count the MPS data loaded by HiGHS
+1.16.1 before presolve. These can differ from published counts that include
+objective entries or omit isolated network nodes.
+
+Six MIPs come from the [MIPLIB 2017 benchmark](https://miplib.zib.de/tag_benchmark.html)
+and three more from the [collection](https://miplib.zib.de/tag_collection.html).
+The sample includes small integrality checks, hard scheduling and partitioning
+problems, and two open cases. Tier measures input size. The separate
+`difficulty` column records MIPLIB's labels on 2026-12-13.
+
+The [version 38 solution file](https://miplib.zib.de/downloads/miplib2017-v38.solu)
+provides `mip_status`. Only `opt` rows populate `mip_optimum`. The other
+statuses record infeasibility (`inf`), an incumbent without proof (`best`),
+or unknown feasibility (`unkn`). LP rows use `-`.
