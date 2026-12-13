@@ -11,7 +11,7 @@ import torch
 from torch import Tensor
 
 from ._cpu import solve_pair
-from ._device import _Operator, gradients
+from ._device import _Operator, gradients, higher_gradients
 from ._inequality import _solve as solve_inequalities
 
 # The PyTorch 2.4 schema parser only recognizes typing.List at runtime.
@@ -147,6 +147,35 @@ def _backward(ctx, output_grads):
     saved = ctx.saved_tensors
     shared, upper, state = list(saved[:5]), saved[7], list(saved[8:])
     needed = list(ctx.needs_input_grad[2:7])
+    if torch.is_grad_enabled():
+        # Dynamo can capture the forward while autograd builds a differentiable
+        # backward. Reuse the exact face and coefficient snapshot of this call.
+        x, y, active, ambiguous, *snapshot = state
+        ptr, cols = snapshot[:2]
+        mask = snapshot[5] if upper is not None else None
+        if mask is not None and ambiguous.any():
+            raise RuntimeError(
+                "ambiguous inequality gradient at an active-set boundary"
+            )
+        rows = torch.repeat_interleave(ptr.long().diff(), output_size=cols.numel())
+        tolerance, factorize = ctx.tolerance, ctx.factorize
+
+        def solve_pair_on_face(c, b):
+            return _run(*snapshot[:5], c, b, mask, tolerance, factorize, active)[:2]
+
+        grads = higher_gradients(
+            solve_pair_on_face,
+            rows,
+            cols.long(),
+            saved[2:7],
+            x,
+            y,
+            upstream,
+            needed,
+            mask,
+        )
+        return None, None, *grads, None, None, None
+
     grads = iter(
         _adjoint(shared, state, upper, upstream, ctx.tolerance, ctx.factorize, needed)
     )

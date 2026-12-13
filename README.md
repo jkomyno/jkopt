@@ -259,8 +259,9 @@ Use strided tensors on one CPU or CUDA device, a common floating dtype
 (`int32` or `int64`). Both paths solve in double precision and support
 first-order autograd. Eager mode also supports higher derivatives on a
 stable active set. See [learning from sensitivities](docs/research.md#learn-from-sensitivities)
-for an example that trains through the gradient of a solve. Compiled custom
-operators support first derivatives. The Rust CPU path reuses its workspace and warm
+for an example that trains through the gradient of a solve. For higher derivatives with a captured forward, use
+`torch.compile(layer, backend="eager", fullgraph=True)`. AOTAutograd
+backends support first derivatives. The Rust CPU path reuses its workspace and warm
 starts while coefficients stay unchanged.
 
 With CUDA-enabled PyTorch, move the layer and inputs to the same GPU.

@@ -147,8 +147,12 @@ both the M1 Pro and H100 in double precision.
 
 This requires a locally unique, well-conditioned solution. Inequality
 derivatives assume the binding rows stay fixed. A change of active set
-can make the derivative undefined. Use eager execution for this training
-loop. The compiled custom solve currently exposes a first-order adjoint.
+can make the derivative undefined. Use eager execution or capture the forward
+with `torch.compile(layer, backend="eager", fullgraph=True)`. Call
+`torch.autograd.grad(..., create_graph=True)` outside the compiled
+function. This keeps the backward in eager autograd, which reuses the
+coefficient snapshot and active set from that forward. In PyTorch 2.15.0,
+the default Inductor backend and `aot_eager` reject double backward.
 
 ## What to measure
 

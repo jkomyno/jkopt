@@ -4,6 +4,7 @@ import unittest
 
 import torch
 from jkopt import QuadraticLayer
+from test_higher import hvp
 from test_layer import dense, layer, problem
 from torch.testing import assert_close
 
@@ -12,6 +13,11 @@ from torch.testing import assert_close
     hasattr(torch.library, "custom_op"), "requires torch.library.custom_op"
 )
 class CompileTests(unittest.TestCase):
+    def setUp(self):
+        # Dynamo counts all specializations of QuadraticLayer.forward across
+        # tests toward one limit. Preserve reuse within each experiment.
+        torch.compiler.reset()
+
     def test_equalities(self):
         for method, dtype in (
             ("auto", torch.float64),
@@ -74,6 +80,44 @@ class CompileTests(unittest.TestCase):
         ambiguous = compiled(c, b)
         with self.assertRaisesRegex(RuntimeError, "boundary"):
             ambiguous.sum().backward()
+
+    def test_compiled_forward_hessian_products(self):
+        for method, dtype in (("sparse", torch.float32), ("cholesky", torch.float64)):
+            with self.subTest(method=method):
+                c, b, a, d, r = problem(dtype)
+                c = c.T.contiguous().T
+                inputs = c, b, a, d, r
+                model = layer(a, d, r)
+                model.method = method
+                compiled = torch.compile(model, backend="eager", fullgraph=True)
+                first = compiled(c, b)
+                second = compiled(c.flip(0), b)
+                actual = hvp((first.sin() + second.cos()).sum(), inputs)
+                reference = dense(*inputs).sin() + dense(c.flip(0), b, a, d, r).cos()
+                assert_close(actual, hvp(reference.sum(), inputs), atol=3e-5, rtol=1e-5)
+
+    def test_compiled_forward_hessian_uses_saved_faces(self):
+        # First sample binds the upper bound, second stays interior.
+        c = torch.tensor([[-3.0], [1.0]], dtype=torch.double, requires_grad=True)
+        b = c.new_ones((2, 1), requires_grad=True)
+        a = c.new_ones(1, requires_grad=True)
+        d = c.new_ones(1, requires_grad=True)
+        model = QuadraticLayer(
+            torch.tensor([0, 1]),
+            torch.tensor([0]),
+            a,
+            d,
+            c.new_zeros(1),
+            inequalities=torch.tensor([True]),
+        )
+        compiled = torch.compile(model, backend="eager", fullgraph=True)
+        x = compiled(c, b)
+        inputs = c, b, a, d
+        reference = torch.cat((b[:1] / a, -c[1:] / d))
+        assert_close(hvp(x.sin().sum(), inputs), hvp(reference.sin().sum(), inputs))
+        ambiguous = compiled(-b, b)
+        with self.assertRaisesRegex(RuntimeError, "boundary"):
+            torch.autograd.grad(ambiguous.sum(), b, create_graph=True)
 
     def test_coefficient_snapshots(self):
         c, b, a, d, r = problem()

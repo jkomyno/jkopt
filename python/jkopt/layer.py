@@ -66,8 +66,9 @@ class QuadraticLayer(nn.Module):
     rows satisfy A_i @ x + R_i*y_i = targets_i. Use strided tensors on one
     CPU or CUDA device with a common float32 or float64 dtype. Both backends
     solve in float64.
-    Eager mode supports higher derivatives on a stable active set.
-    Compiled custom operators support first derivatives.
+    Higher derivatives on a stable active set work in eager mode or with
+    torch.compile(layer, backend="eager", fullgraph=True). AOTAutograd
+    backends support first derivatives.
 
     With torch.library.custom_op, torch.compile(layer, fullgraph=True)
     captures the solve and its implicit gradient as custom operators.

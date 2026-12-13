@@ -47,5 +47,6 @@ on the structured families. The target remains open on general LPs.
 a mixed derivative against finite differences and evaluates new inputs
 after training. [Device checks](../benchmarks/README.md#higher-derivatives-and-replay)
 cover eager higher derivatives, compiled first derivatives and CUDA Graph
-replay of a frozen projection. Full solver graph capture and higher-order
-derivatives through the compiled custom operator remain open.
+replay of a frozen projection. On CPU, compiled forwards
+with `backend="eager"` also support Hessian-vector products. Full solver
+graph capture and double backward under AOTAutograd remain open.
