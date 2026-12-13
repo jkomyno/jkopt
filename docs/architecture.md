@@ -637,6 +637,52 @@ the original deadline. Only a strictly cheaper point that passes the
 original checks can replace the incumbent. The first incumbent timestamp
 is unchanged. See [quality and cost of roster exchanges](../benchmarks/roster.md).
 
+### Set partitioning at the root
+
+After a fractional root LP, the [partition search](../src/pdlp/milp/partition.rs)
+can price an exact cover. Every variable must be binary and appear
+in at least one row. Every row must require exactly one selection
+with all coefficients equal to one. Recognition uses the original
+matrix, bounds and integer indices. The search supports up to 1,024
+rows and 131,072 columns.
+
+For minimization, set $r_j=c_j-\sum_{i\in S_j}y_i$ for the rows
+$S_j$ covered by column $j$. Every partition costs the objective
+offset plus $\sum_i y_i$ plus the selected reduced costs. The root
+LP supplies the starting prices. For identical nonempty row masks
+only the cheapest copy is needed. For each negative reduced cost,
+charge its deficit to the first row in its mask. Decrease each row
+price by the largest deficit assigned there. This makes every
+remaining reduced cost nonnegative and preserves the identity.
+Maximization negates costs and the offset first.
+
+The search uses signed 128-bit integers with 64 fractional bits.
+Costs and the offset must convert exactly. Prices may be rounded
+because the identity holds for arbitrary prices. Each input magnitude
+is at most $2^{32}$. In scaled units each initial reduced cost and
+each row correction has magnitude at most $(1024+1)2^{96}$.
+A disjoint selection uses each correction at most once. The solver
+rounds the resulting lower bound toward negative infinity.
+
+For a strict budget on the sum of reduced costs, remove columns at
+or above the budget. If only one column covers a row, select it.
+When masks fit one word and more than 32 columns remain, count the
+columns covering each row and branch on the row with fewest choices.
+Otherwise branch on a row with the highest minimum remaining price.
+Subtract the selected price, remove intersecting masks and reject
+branches with uncovered rows. A complete partition tightens the
+budget. The search tries up to eight budgets, quadrupling after an
+exhaustive failure. Only a completed pass can raise the lower bound.
+Even an interrupted pass may yield an incumbent after original-model
+verification.
+
+Masks occupy one 128-bit word through 128 rows and eight words
+above that. Child lists use contiguous scratch space. Depth, work,
+scratch and wall-clock limits can interrupt the search. Ordinary
+branch and bound retains any verified progress. These operations
+run inside the root and do not add LP nodes or simplex iterations.
+See the [MIPLIB comparison](../benchmarks/partition.md).
+
 ### Roster lower bound
 
 [Calendar pricing](../src/pdlp/milp/roster/compile/bound.rs) requires

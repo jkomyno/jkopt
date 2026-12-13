@@ -27,6 +27,68 @@ struct Search<const N: usize> {
 }
 
 impl<const N: usize> Search<N> {
+    fn pivot(columns: &[Column<N>], rows: [u128; N]) -> Option<(usize, u128)> {
+        // In wide lists many affordable masks can concentrate on just
+        // a few rows. Count incidences to branch on the scarcest row.
+        if N == 1 && columns.len() > 32 {
+            let mut counts = [0_u32; 128];
+
+            for column in columns {
+                let mut bits = column.mask[0];
+
+                while bits != 0 {
+                    counts[bits.trailing_zeros() as usize] += 1;
+                    bits &= bits - 1;
+                }
+            }
+
+            let mut bits = rows[0];
+            let mut min = u32::MAX;
+            let mut pivot = 0;
+
+            while bits != 0 {
+                let degree = counts[bits.trailing_zeros() as usize];
+
+                if degree < min {
+                    min = degree;
+                    pivot = bits.isolate_lowest_one();
+                }
+
+                bits &= bits - 1;
+            }
+            return (min > 0).then_some((0, pivot));
+        }
+
+        let mut unseen = rows;
+        let mut singles = rows;
+        let mut last = (0, 0);
+
+        for col in columns {
+            for i in 0..N {
+                singles[i] &= unseen[i] | !col.mask[i];
+                let new = unseen[i] & col.mask[i];
+
+                if new != 0 {
+                    last = (i, new);
+                    unseen[i] ^= new;
+                }
+            }
+        }
+        if unseen != [0; N] {
+            return None;
+        }
+
+        // A singleton is forced. Otherwise branch on a row whose
+        // cheapest possible completion is most expensive.
+        let (word, pivot) = singles
+            .into_iter()
+            .enumerate()
+            .find(|&(_, bits)| bits != 0)
+            .unwrap_or(last);
+
+        Some((word, pivot.isolate_lowest_one()))
+    }
+
     // The slice from start to end contains all disjoint columns still
     // affordable, sorted by price. Reuse its tail as a stack of child lists.
     fn visit(
@@ -49,38 +111,9 @@ impl<const N: usize> Search<N> {
             return None;
         }
 
-        let mut unseen = rows;
-        let mut singles = rows;
-        let mut last = (0, 0);
-
-        for col in &self.columns[start..end] {
-            if spent + col.price >= self.limit {
-                break;
-            }
-
-            for i in 0..N {
-                singles[i] &= unseen[i] | !col.mask[i];
-                let new = unseen[i] & col.mask[i];
-
-                if new != 0 {
-                    last = (i, new);
-                    unseen[i] ^= new;
-                }
-            }
-        }
-        if unseen != [0; N] {
+        let Some((word, bit)) = Self::pivot(&self.columns[start..end], rows) else {
             return Some(());
-        }
-
-        // A singleton is forced. Otherwise branch on a row whose
-        // cheapest possible completion is most expensive.
-        let (word, pivot) = singles
-            .into_iter()
-            .enumerate()
-            .find(|&(_, bits)| bits != 0)
-            .unwrap_or(last);
-
-        let bit = pivot.isolate_lowest_one();
+        };
 
         for k in start..end {
             let col = self.columns[k];
@@ -408,6 +441,33 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_wide_list_with_one_rare_row_needs_the_cheapest_complement() {
+        // All nonempty subsets of the first six rows, then two ways to
+        // cover the last row. One more column is necessary and sufficient.
+        let patterns = (1_u128..64).chain([64, 65]);
+        let mut search = Search {
+            columns: patterns
+                .enumerate()
+                .map(|(j, mask)| Column {
+                    mask: [mask],
+                    price: 1,
+                    index: j as u32,
+                })
+                .collect(),
+            path: Vec::new(),
+            best: Vec::new(),
+            limit: 3,
+            work: 10_000,
+        };
+        search.visit(0, [127], 0, &|| false).unwrap();
+        assert_eq!(search.limit, 2);
+        assert_eq!(search.best.len(), 2);
+        search.best.clear();
+        search.visit(0, [255], 0, &|| false).unwrap();
+        assert!(search.best.is_empty());
     }
 
     #[test]
