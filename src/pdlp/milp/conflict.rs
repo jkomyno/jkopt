@@ -543,7 +543,8 @@ mod tests {
         let run = |limit| solve_milp(&p, &indices, Settings::default(), limit).unwrap();
         let root = run(1);
         assert_eq!(root.status, MilpStatus::NodeLimit);
-        assert!((root.best_bound.unwrap() - 6.5).abs() < 1e-7);
+        // The LP costs 6.5. The objective cut rounds it up to seven.
+        assert_eq!(root.best_bound, Some(7.));
         let solved = run(100);
         assert_eq!(solved.status, MilpStatus::Optimal);
         assert_eq!(solved.incumbent.unwrap().objective, 8.);
