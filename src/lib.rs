@@ -1,4 +1,4 @@
-//! A solver for linear, convex quadratic, and second-order cone programs.
+//! A solver for mixed-integer linear, continuous linear, convex quadratic, and second-order cone programs.
 //!
 //! A [`Problem`] is a linear objective with two-sided bounds on rows and
 //! variables. A [`Solver`] is a session on one problem: it solves, keeps the
@@ -52,6 +52,7 @@ mod scalar;
 mod sparse;
 
 pub use mps::{MpsError, MpsErrorKind, MpsModel, parse_mps, parse_qps};
+pub use pdlp::milp::{Incumbent, MilpError, MilpSolution, MilpStatus, solve_milp};
 pub use pdlp::{
     BasisStatus, Certificate, Device, LayerError, LayerGradients, LayerOutput, QuadraticLayer,
     Residuals, Settings, SettingsError, Solution, Solver, Status,

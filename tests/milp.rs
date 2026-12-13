@@ -1,0 +1,139 @@
+//! Mixed-integer search and independent enumeration checks.n
+use jkopt::{Bounds, Csr, MilpError, MilpStatus, Problem, Settings, solve_milp};
+use std::time::Duration;
+
+fn one(capacity: f64) -> Problem {
+    Problem::maximize(
+        vec![1.],
+        Csr::from_triplets(1, 1, [(0, 0, 2.)]).unwrap(),
+        Bounds::at_most(vec![capacity]).unwrap(),
+        Bounds::new(vec![0.], vec![4.]).unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn limits_keep_the_parent_bound_and_only_feasible_incumbents() {
+    let p = one(4.5);
+    let solve = |settings, nodes| solve_milp(&p, &[0], settings, nodes).unwrap();
+    let root = solve(Settings::default(), 1);
+    assert_eq!(root.status, MilpStatus::NodeLimit);
+    assert_eq!(root.incumbent.unwrap().x, [2.]);
+    assert_eq!(root.best_bound, Some(2.25));
+    assert_eq!(root.gap, Some(0.125));
+    let other = solve_milp(&one(5.5), &[0], Settings::default(), 1).unwrap();
+    assert!(other.incumbent.is_none());
+    assert_eq!(other.best_bound, Some(2.75));
+    assert_eq!(other.gap, None);
+    let time = solve(
+        Settings {
+            time_limit: Some(Duration::ZERO),
+            ..Settings::default()
+        },
+        5,
+    );
+    assert_eq!(time.status, MilpStatus::TimeLimit);
+    assert_eq!(time.nodes, 0);
+    let stopped = solve(
+        Settings {
+            iteration_limit: 1,
+            ..Settings::default()
+        },
+        5,
+    );
+    assert_eq!(stopped.status, MilpStatus::IterationLimit);
+    assert_eq!(stopped.iterations, 1);
+}
+
+#[test]
+fn fractional_bounds_mixed_variables_and_offset() {
+    let mut p = Problem::minimize(
+        vec![3., 1.],
+        Csr::from_triplets(1, 2, [(0, 0, 2.), (0, 1, 1.)]).unwrap(),
+        Bounds::at_least(vec![2.5]).unwrap(),
+        Bounds::new(vec![-1.8, 0.], vec![2., 2.]).unwrap(),
+    )
+    .unwrap()
+    .with_offset(-12.)
+    .unwrap();
+    let solve = |p: &Problem| solve_milp(p, &[0], Settings::default(), 30).unwrap();
+    let answer = solve(&p);
+    assert_eq!(answer.status, MilpStatus::Optimal);
+    assert_eq!(answer.incumbent.unwrap().x, [1., 0.5]);
+    assert_eq!(answer.best_bound, Some(-8.5));
+    p.set_var_bounds(Bounds::new(vec![0.1, 0.], vec![0.9, 2.]).unwrap())
+        .unwrap();
+    assert_eq!(solve(&p).status, MilpStatus::Infeasible);
+}
+
+#[test]
+fn unbounded_relaxation_does_not_prove_milp_unbounded() {
+    let p = Problem::minimize(
+        vec![0., -1.],
+        Csr::from_triplets(1, 2, [(0, 0, 1.)]).unwrap(),
+        Bounds::equal_to(vec![0.5]).unwrap(),
+        Bounds::new(vec![0., 0.], vec![1., f64::INFINITY]).unwrap(),
+    )
+    .unwrap();
+    let r = solve_milp(&p, &[0], Settings::default(), 20).unwrap();
+    assert_eq!(r.status, MilpStatus::UnboundedRelaxation);
+    assert_eq!(
+        solve_milp(&p, &[1], Settings::default(), 20).unwrap_err(),
+        MilpError::InvalidDomain(1)
+    );
+    assert_eq!(
+        solve_milp(&p, &[2], Settings::default(), 20).unwrap_err(),
+        MilpError::InvalidColumn(2)
+    );
+}
+
+#[test]
+fn inferred_domain_and_integer_infeasibility() {
+    let mut p = one(5.);
+    p.set_var_bounds(Bounds::nonnegative(1)).unwrap();
+    let r = solve_milp(&p, &[0], Settings::default(), 10).unwrap();
+    assert_eq!(r.incumbent.unwrap().x, [2.]);
+    p.set_var_bounds(Bounds::new(vec![0.], vec![4.]).unwrap())
+        .unwrap();
+    p.set_row_bounds(Bounds::equal_to(vec![5.]).unwrap())
+        .unwrap();
+    let r = solve_milp(&p, &[0], Settings::default(), 10).unwrap();
+    assert_eq!(r.status, MilpStatus::Infeasible);
+    assert_eq!(r.nodes, 3);
+}
+
+#[test]
+fn seeded_binary_models_match_exhaustive_enumeration() {
+    let mut state = 32768u64;
+    let mut sample = || {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        ((state >> 32) % 11) as f64
+    };
+
+    for seed in 0..120 {
+        let costs = (0..7).map(|_| sample() - 3.).collect();
+        let weights = (0..21)
+            .map(|k| (k / 7, k % 7, sample()))
+            .collect::<Vec<_>>();
+        let a = Csr::from_triplets(3, 7, weights).unwrap();
+        let p = Problem::maximize(
+            costs,
+            a,
+            Bounds::at_most(vec![14., 17., 16.]).unwrap(),
+            Bounds::new(vec![0.; 7], vec![1.; 7]).unwrap(),
+        )
+        .unwrap();
+        let mut best = 0.0_f64;
+
+        for mask in 0..128 {
+            let x = (0..7).map(|j| ((mask >> j) & 1) as f64).collect::<Vec<_>>();
+            if (0..3).all(|i| p.constraints().row_dot(i, &x) <= p.row_bounds().upper()[i]) {
+                best = best.max(p.objective_value(&x));
+            }
+        }
+        let r = solve_milp(&p, &[0, 1, 2, 3, 4, 5, 6], Settings::default(), 300).unwrap();
+        assert_eq!(r.status, MilpStatus::Optimal, "case {seed} {r:?}");
+        assert_eq!(r.incumbent.unwrap().objective, best, "case {seed}");
+        assert!(r.gap.unwrap() < 1e-9);
+    }
+}

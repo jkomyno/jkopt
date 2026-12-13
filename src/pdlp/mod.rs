@@ -25,6 +25,7 @@ mod engine;
 mod gpu;
 mod kkt;
 mod layer;
+pub mod milp;
 
 pub use layer::{LayerError, LayerGradients, LayerOutput, QuadraticLayer};
 

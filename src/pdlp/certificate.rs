@@ -93,7 +93,7 @@ impl Dot {
     }
 }
 
-fn activity(problem: &Problem, row: usize, x: &[f64]) -> f64 {
+pub(super) fn activity(problem: &Problem, row: usize, x: &[f64]) -> f64 {
     let (indices, values) = problem.constraints().row(row);
     let mut dot = Dot::default();
 
@@ -107,8 +107,22 @@ fn separates(problem: &Problem, vars: &Bounds, y: &[f64]) -> bool {
     if y.len() != problem.num_rows() {
         return false;
     }
-    let mut aty = vec![Dot::default(); problem.num_vars()];
+    let (gap, magnitude) = box_minimum(problem, vars, y, None);
+    gap.is_finite() && gap > 1e-10 * magnitude
+}
+
+// Minimize cᵀx + offset + yᵀ(z - Ax) over the independent boxes for x and
+// row activities z. For a separating ray c and the offset are zero.
+fn box_minimum(problem: &Problem, vars: &Bounds, y: &[f64], cost: Option<f64>) -> (f64, f64) {
+    let mut reduced = vec![Dot::default(); problem.num_vars()];
     let mut gap = Dot::default();
+
+    if let Some(sign) = cost {
+        gap.add(sign, problem.offset());
+        for (r, &c) in reduced.iter_mut().zip(problem.objective()) {
+            r.add(sign, c);
+        }
+    }
     let mut magnitude = 0.0;
     let mut price = |bounds: &Bounds, i: usize, multiplier: f64| {
         if multiplier != 0.0 {
@@ -132,15 +146,19 @@ fn separates(problem: &Problem, vars: &Bounds, y: &[f64]) -> bool {
         let (indices, values) = problem.constraints().row(row);
 
         for (&col, &a) in indices.iter().zip(values) {
-            aty[col as usize].add(value, a);
+            reduced[col as usize].add(-value, a);
         }
     }
-    for (col, value) in aty.into_iter().enumerate() {
-        price(vars, col, -value.value());
+    for (col, value) in reduced.into_iter().enumerate() {
+        price(vars, col, value.value());
     }
 
-    let gap = gap.value();
-    gap.is_finite() && gap > 1e-10 * magnitude
+    (gap.value(), magnitude)
+}
+
+pub(super) fn lower_bound(problem: &Problem, y: &[f64]) -> Option<f64> {
+    let (bound, _) = box_minimum(problem, problem.var_bounds(), y, Some(problem.sense().sign()));
+    bound.is_finite().then_some(bound)
 }
 
 fn recedes(bounds: &Bounds, i: usize, d: f64) -> bool {

@@ -1,0 +1,331 @@
+//! Depth-first branch and bound with a single reusable simplex basis.
+
+use super::{
+    Bounds, Duration, Instant, Problem, Settings, SettingsError, Solver, Status, auto, certificate,
+    presolve,
+};
+use core::fmt;
+
+/// Why a mixed-integer solve stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MilpStatus {
+    /// The incumbent and the global bound agree to the requested tolerance.
+    Optimal,
+    /// Integer domains are empty or every leaf is infeasible.
+    Infeasible,
+    /// The search still has open nodes.
+    NodeLimit,
+    /// The shared simplex iteration budget was exhausted.
+    IterationLimit,
+    /// The search reached its wall-clock limit.
+    TimeLimit,
+    /// An LP was unbounded. Integer feasibility remains unresolved.
+    UnboundedRelaxation,
+    /// A relaxation, bound or integer candidate could not be verified.
+    NumericalError,
+}
+
+/// A feasible mixed-integer point in original coordinates.
+#[derive(Clone, Debug)]
+pub struct Incumbent {
+    /// One value per variable, with exactly integral discrete coordinates.
+    pub x: Vec<f64>,
+    /// Objective including the offset.
+    pub objective: f64,
+    /// Largest absolute violation of a row or variable bound.
+    pub violation: f64,
+}
+
+/// Search progress, including when a limit interrupts the solve.
+#[derive(Clone, Debug)]
+pub struct MilpSolution {
+    /// Reason the search ended.
+    pub status: MilpStatus,
+    /// Best feasible point found, if any.
+    pub incumbent: Option<Incumbent>,
+    /// Lower bound for minimization, upper for maximization, if finite.
+    pub best_bound: Option<f64>,
+    /// Absolute objective gap divided by max(1, |incumbent objective|).
+    pub gap: Option<f64>,
+    /// LP solves started, including the root.
+    pub nodes: u64,
+    /// Total simplex iterations.
+    pub iterations: u64,
+    /// Elapsed time including search setup.
+    pub solve_time: Duration,
+}
+
+/// Input rejected before branch and bound.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MilpError {
+    /// The relaxation cannot be solved with these settings.
+    Relaxation(SettingsError),
+    /// A zero-based integer column is missing.
+    InvalidColumn(usize),
+    /// Integer bounds must be finite and within ±2⁵³.
+    InvalidDomain(usize),
+    /// The relative gap tolerance must be finite and strictly between zero and one.
+    InvalidTolerance,
+}
+
+impl fmt::Display for MilpError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Relaxation(error) => error.fmt(f),
+            Self::InvalidColumn(j) => write!(f, "integer column {j} is out of range"),
+            Self::InvalidDomain(j) => {
+                write!(f, "integer column {j} needs finite bounds within ±2^53")
+            }
+            Self::InvalidTolerance => f.write_str("MILP tolerance must be between zero and one"),
+        }
+    }
+}
+
+impl std::error::Error for MilpError {}
+
+struct Branch {
+    col: usize,
+    original: (f64, f64),
+    sibling: Option<(f64, f64)>,
+    bound: f64,
+}
+
+fn candidate(
+    problem: &Problem,
+    mut x: Vec<f64>,
+    integers: &[usize],
+    tolerance: f64,
+) -> Option<Incumbent> {
+    for &j in integers {
+        x[j] = x[j].round();
+    }
+
+    let mut violation = 0.0_f64;
+    let mut check = |bounds: &Bounds, i: usize, value: f64| {
+        let distance = (value - value.clamp(bounds.lower()[i], bounds.upper()[i])).abs();
+        violation = violation.max(distance);
+        distance <= tolerance
+    };
+
+    if !x
+        .iter()
+        .enumerate()
+        .all(|(j, &v)| check(problem.var_bounds(), j, v))
+        || !(0..problem.num_rows()).all(|i| {
+            check(
+                problem.row_bounds(),
+                i,
+                certificate::activity(problem, i, &x),
+            )
+        })
+    {
+        return None;
+    }
+    let objective = problem.objective_value(&x);
+    objective.is_finite().then_some(Incumbent {
+        x,
+        objective,
+        violation,
+    })
+}
+
+/// Solves a linear program with discrete columns by depth-first branch and bound.
+///
+/// Pass the zero-based indices from [`crate::MpsModel::integer_columns`].
+/// The search shares the time and iteration limits across nodes. The relative
+/// gap target is `settings.tolerance`. LP tolerance and absolute feasibility
+/// tolerance are capped at 1e-8. Bounds and feasibility are numerical.
+///
+/// # Errors
+///
+/// Requires a single-threaded f64 CPU LP, tolerance in (0, 1), and finite
+/// integer domains within ±2⁵³ after bound propagation. Continuous variables can have infinite bounds.
+///
+/// # Examples
+///
+/// ```
+/// use jkopt::{Bounds, Csr, Problem, Settings, MilpStatus, solve_milp};
+/// let a = Csr::from_triplets(1, 1, [(0, 0, 2.)])?;
+/// let p = Problem::maximize(vec![1.], a, Bounds::at_most(vec![5.])?,
+///     Bounds::new(vec![0.], vec![4.])?)?;
+/// let result = solve_milp(&p, &[0], Settings::default(), 100)?;
+/// assert_eq!(result.status, MilpStatus::Optimal);
+/// assert_eq!(result.incumbent.unwrap().x, [2.]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn solve_milp(
+    problem: &Problem,
+    integer_columns: &[usize],
+    settings: Settings,
+    node_limit: u64,
+) -> Result<MilpSolution, MilpError> {
+    use MilpStatus::*;
+
+    let start = Instant::now();
+    auto::validate_lp(problem, &settings).map_err(MilpError::Relaxation)?;
+    if settings.tolerance >= 1.0 {
+        return Err(MilpError::InvalidTolerance);
+    }
+    let mut result = MilpSolution {
+        status: Infeasible,
+        incumbent: None,
+        best_bound: None,
+        gap: None,
+        nodes: 0,
+        iterations: 0,
+        solve_time: Duration::ZERO,
+    };
+    let mut vars = problem.var_bounds();
+    let tightened;
+    if integer_columns
+        .iter()
+        .any(|&j| j < vars.len() && (!vars.lower()[j].is_finite() || !vars.upper()[j].is_finite()))
+    {
+        tightened = presolve::propagate(problem, None, || {
+            settings.time_limit.is_some_and(|t| start.elapsed() >= t)
+        });
+        if let presolve::Reduction::Tightened(ref bounds) = tightened {
+            vars = bounds;
+        }
+    }
+    let mut lo = vars.lower().to_vec();
+    let mut hi = vars.upper().to_vec();
+
+    for &j in integer_columns {
+        if j >= lo.len() {
+            return Err(MilpError::InvalidColumn(j));
+        }
+        if lo[j].abs().max(hi[j].abs()) > (1_u64 << 53) as f64 {
+            return Err(MilpError::InvalidDomain(j));
+        }
+        lo[j] = lo[j].ceil();
+        hi[j] = hi[j].floor();
+    }
+    if integer_columns.iter().any(|&j| lo[j] > hi[j]) {
+        result.solve_time = start.elapsed();
+        return Ok(result);
+    }
+    let sign = problem.sense().sign();
+    let mut solver =
+        Solver::new_simplex(problem, settings.clone()).map_err(MilpError::Relaxation)?;
+    solver.settings.tolerance = settings.tolerance.min(1e-8);
+    let mut path = Vec::<Branch>::new();
+    let mut bound = f64::NEG_INFINITY;
+    let mut closed = f64::INFINITY;
+    let mut best = f64::INFINITY;
+    let dominated = |b: f64, cost: f64| {
+        cost.is_finite() && cost - b <= settings.tolerance * cost.abs().max(1.0)
+    };
+
+    result.status = 'search: loop {
+        if !dominated(bound, best) {
+            if result.nodes >= node_limit {
+                break NodeLimit;
+            }
+            solver.settings.time_limit = settings
+                .time_limit
+                .map(|t| t.saturating_sub(start.elapsed()));
+            if solver.settings.time_limit == Some(Duration::ZERO) {
+                break TimeLimit;
+            }
+            solver.settings.iteration_limit = settings.iteration_limit - result.iterations;
+            if solver.settings.iteration_limit == 0 {
+                break IterationLimit;
+            }
+            let vars = Bounds::new(lo.clone(), hi.clone()).expect("nonempty branch");
+            solver
+                .set_var_bounds(vars)
+                .expect("same number of variables");
+            result.nodes += 1;
+            let mut lp = solver.solve();
+            result.iterations += lp.iterations;
+            let node = solver.problem();
+
+            match lp.status {
+                Status::TimeLimit => break TimeLimit,
+                Status::IterationLimit => break IterationLimit,
+                Status::Unbounded => break UnboundedRelaxation,
+                Status::Infeasible if lp.certificate.is_some_and(|c| c.verify(node)) => {
+                    bound = f64::INFINITY;
+                }
+                Status::Optimal => {
+                    for y in &mut lp.y {
+                        *y *= sign;
+                    }
+                    if let Some(b) = certificate::lower_bound(node, &lp.y) {
+                        bound = bound.max(b);
+                    }
+                    let split = integer_columns
+                        .iter()
+                        .copied()
+                        .filter(|&j| lo[j] < lp.x[j] && lp.x[j] < hi[j] && lp.x[j].fract() != 0.0)
+                        .map(|j| (j, lp.x[j]))
+                        .max_by(|(_, a), (_, b)| {
+                            (a - a.round()).abs().total_cmp(&(b - b.round()).abs())
+                        });
+
+                    if let Some(point) =
+                        candidate(node, lp.x, integer_columns, solver.settings.tolerance)
+                        && sign * point.objective < best
+                    {
+                        best = sign * point.objective;
+                        result.incumbent = Some(point);
+                    }
+                    if !dominated(bound, best) {
+                        let Some((j, value)) = split else {
+                            break NumericalError;
+                        };
+                        let left = (lo[j], value.floor());
+                        let right = (value.ceil(), hi[j]);
+                        let (first, second) = if value.round() == value.floor() {
+                            (left, right)
+                        } else {
+                            (right, left)
+                        };
+                        path.push(Branch {
+                            col: j,
+                            original: (lo[j], hi[j]),
+                            sibling: Some(second),
+                            bound,
+                        });
+                        (lo[j], hi[j]) = first;
+                        continue;
+                    }
+                }
+                _ => break NumericalError,
+            }
+        }
+
+        closed = closed.min(bound);
+        while let Some(branch) = path.last_mut() {
+            let j = branch.col;
+            if let Some(sibling) = branch.sibling.take() {
+                (lo[j], hi[j]) = sibling;
+                bound = branch.bound;
+                continue 'search;
+            }
+            (lo[j], hi[j]) = branch.original;
+            path.pop();
+        }
+        break if result.incumbent.is_some() {
+            Optimal
+        } else {
+            Infeasible
+        };
+    };
+
+    let global = path
+        .iter()
+        .filter(|b| b.sibling.is_some())
+        .fold(bound.min(closed).min(best), |b, branch| b.min(branch.bound));
+    if global.is_finite() {
+        result.best_bound = Some(sign * global);
+        if best.is_finite() {
+            result.gap = Some((best - global) / best.abs().max(1.0));
+        }
+    }
+    result.solve_time = start.elapsed();
+    Ok(result)
+}
