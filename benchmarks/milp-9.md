@@ -73,6 +73,21 @@ the time limit on the second run. The budget can expire before the
 previous failure occurs. These observations do not prove convergence
 or a general stability factor.
 
+### Five seconds on a hash-selected sample
+
+Neither solver proved any of the ten [sampled problems](results/miplib-sample-m1-pro.tsv).
+HiGHS reported five feasible points. The two jkopt points both passed
+independent verification. On those two cases HiGHS obtained lower costs
+(`mad` 0.2366 vs 0.43 and `mas74` 12,015.09 vs 12,555.80).
+`neos-3046615-murg` has an unsupported integer domain in jkopt.
+All remaining runs reached their internal time limit. HiGHS took 11.09 s
+inside the solver on `neos-4647030-tutaki`, the largest overrun. Both
+shifted scores are 5 s because the metric caps unsuccessful runs.
+
+This identifies a concrete next test for primal heuristics. On
+`neos-1171448` the solvers reached almost identical lower bounds near
+−309. HiGHS found a feasible cost of −308 while jkopt found no point.
+
 ## Five seconds on the ten development models
 
 The [single paired trial](results/milp-9-highs-m1-pro.tsv) produced
