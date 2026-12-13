@@ -283,33 +283,41 @@ impl Simplex {
         let support = &mut pivot.support;
         prices.fill(0.);
         self.factor.unit_transpose(row, &mut prices[n..], support);
+
         if support.is_empty() {
             self.price(prices);
             return;
         }
         let count = support.len();
         let limit = Factor::index_limit(prices.len());
+
         for k in 0..count {
             let i = support[k];
             support[k] = n + i;
             let value = prices[n + i];
+
             if value == 0. {
                 continue;
             }
+
             let (indices, entries) = self.rows.row(i);
+
             if support.len() + indices.len() <= limit {
                 support.extend(indices.iter().map(|&j| j as usize));
             } else {
                 // Restart only the structural scatter with a dense scan.
                 prices[..n].fill(0.);
                 support.clear();
+
                 self.price(prices);
                 return;
             }
+
             for (&j, &a) in indices.iter().zip(entries) {
                 prices[j as usize] += value * a;
             }
         }
+
         support.sort_unstable();
         support.dedup();
     }
@@ -318,6 +326,7 @@ impl Simplex {
         let direction = &mut pivot.direction;
         let affected = &mut pivot.affected;
         affected.clear();
+
         let limit = Factor::index_limit(direction.len());
         let n = self.rows.ncols();
 
@@ -334,10 +343,12 @@ impl Simplex {
             }
         } else {
             direction[column - n] = 1.0;
+
             if limit > 0 {
                 affected.push(column - n);
             }
         }
+
         self.factor.forward(direction, affected);
     }
 
@@ -541,6 +552,7 @@ impl Simplex {
         } else {
             support.iter().map(|&j| prices[j].abs()).fold(1., f64::max)
         };
+
         let candidates = || {
             let dense = if support.is_empty() { prices.len() } else { 0 };
             prices[..dense]
@@ -716,10 +728,12 @@ impl Simplex {
     fn move_column(&self, state: &mut State, pivot: &Pivot, column: usize, delta: f64) {
         let direction = &pivot.direction;
         state.z[column] += delta;
+
         if !pivot.affected.is_empty() && delta.is_finite() {
             for &i in &pivot.affected {
                 state.z[self.basic[i]] -= delta * direction[i];
             }
+
             return;
         }
 
@@ -746,8 +760,8 @@ impl Simplex {
         self.move_column(state, pivot, column, (state.z[leaving] - bound) / d);
         state.z[leaving] = bound;
         let price = state.reduced[column] / d;
-
         let indexed = pivot.dual_feasible && !pivot.support.is_empty() && price.is_finite();
+
         if indexed {
             for &j in &pivot.support {
                 if self.status[j] != Basic {
@@ -804,6 +818,7 @@ impl Simplex {
             let t = a / d;
             *w = (*w + t * (t * norm - 2.0 * cross)).max(1e-12);
         };
+
         if pivot.affected.is_empty() {
             for ((w, &a), &cross) in self
                 .weights

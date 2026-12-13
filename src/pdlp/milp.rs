@@ -377,6 +377,7 @@ pub fn solve_milp(
     let sign = problem.sense().sign();
     let mut bound =
         super::face::binary_bound(original, integer_columns, expired).unwrap_or(f64::NEG_INFINITY);
+
     let mut solver =
         Solver::new_simplex(problem, settings.clone()).map_err(MilpError::Relaxation)?;
     solver

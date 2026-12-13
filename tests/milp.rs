@@ -433,6 +433,7 @@ fn excluding_the_zero_cost_face_only_raises_the_integer_bound() {
         } else {
             Problem::maximize
         };
+
         let p = build(
             vec![0., 0., sign * 0.25],
             Csr::from_triplets(

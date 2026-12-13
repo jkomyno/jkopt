@@ -51,9 +51,11 @@ impl Face {
             }
 
             mass += a.abs();
+
             if mass > (1_u64 << 52) as f64 || a.fract() != 0. {
                 return None;
             }
+
             if v == 1. {
                 low += a;
                 high += a;
@@ -69,9 +71,11 @@ impl Face {
     // leaves valid partial deductions. None means the trial ran out of time.
     fn propagate(&mut self, p: &Problem, binary: bool, expired: impl Fn() -> bool) -> Option<bool> {
         let bounds = p.row_bounds();
+
         for _ in 0..8 {
             let mut changed = false;
             let mut kept = 0;
+
             for k in 0..self.rows.len() {
                 if k % 256 == 0 && expired() {
                     return None;
@@ -80,19 +84,25 @@ impl Face {
                 let Some((min, max)) = self.range(p, i) else {
                     continue;
                 };
+
                 let (lo, hi) = (bounds.lower()[i], bounds.upper()[i]);
+
                 if min > hi || max < lo {
                     return Some(false);
                 }
                 if min >= lo && max <= hi {
                     continue;
                 }
+
                 self.rows[kept] = i;
                 kept += 1;
+
                 if binary || max == lo || min == hi {
                     let (cols, values) = p.constraints().row(i);
+
                     for (&j, &a) in cols.iter().zip(values) {
                         let v = &mut self.x[j as usize];
+
                         if *v != 0.5 || a == 0. {
                             continue;
                         }
@@ -100,9 +110,11 @@ impl Face {
                         // of activity. Compare exact attainable extrema.
                         let maximize = max == lo || (binary && max - a.abs() < lo);
                         let minimize = min == hi || (binary && min + a.abs() > hi);
+
                         if maximize && minimize {
                             return Some(false);
                         }
+
                         if maximize || minimize {
                             *v = if (a > 0.) == maximize { 1. } else { 0. };
                             changed = true;
@@ -111,6 +123,7 @@ impl Face {
                 }
             }
             self.rows.truncate(kept);
+
             if !changed {
                 break;
             }
@@ -122,18 +135,23 @@ impl Face {
     // coordinates. Overlapping rows are only a heuristic, checked by KKT.
     fn balance(&mut self, p: &Problem) {
         let b = p.row_bounds();
+
         for &i in &self.rows {
             if b.lower()[i] != b.upper()[i] {
                 continue;
             }
             let (cols, values) = p.constraints().row(i);
+
             if !values.iter().all(|&a| a == 1.) {
                 continue;
             }
+
             let mut rhs = b.lower()[i];
             let mut free = 0;
+
             for &j in cols {
                 let v = self.x[j as usize];
+
                 if v == 0.5 {
                     free += 1;
                 } else {
@@ -142,6 +160,7 @@ impl Face {
             }
             if free > 0 {
                 let share = (rhs / f64::from(free)).clamp(0., 1.);
+
                 for &j in cols {
                     if self.x[j as usize] == 0.5 {
                         self.x[j as usize] = share;
@@ -157,10 +176,12 @@ pub(super) fn trial(p: &Problem, expired: impl Fn() -> bool) -> Option<Point> {
         return None;
     }
     let mut face = Face::new(p);
+
     if !face.propagate(p, false, &expired)? || expired() {
         return None;
     }
     face.balance(p);
+
     Some(Point {
         x: face.x,
         y: vec![0.; p.num_rows()],
@@ -171,21 +192,26 @@ pub(super) fn trial(p: &Problem, expired: impl Fn() -> bool) -> Option<Point> {
 // or an inconclusive pass cannot certify the strictly higher bound.
 fn excluded(p: &Problem, expired: impl Fn() -> bool) -> Option<bool> {
     let mut face = Face::new(p);
+
     if !face.propagate(p, true, &expired)? {
         return Some(true);
     }
     let mut degree = vec![0usize; p.num_vars()];
+
     for &i in &face.rows {
         for &col in p.constraints().row(i).0 {
             degree[col as usize] += 1;
         }
     }
+
     let j = (0..degree.len())
         .filter(|&j| face.x[j] == 0.5 && degree[j] != 0)
         .max_by_key(|&j| degree[j])?;
+
     for value in [0., 1.] {
         let mut branch = face.clone();
         branch.x[j] = value;
+
         if branch.propagate(p, true, &expired)? {
             return Some(false);
         }
@@ -205,8 +231,10 @@ pub(super) fn binary_bound(
     }
     let sign = p.sense().sign();
     let mut step = f64::INFINITY;
+
     for &cost in p.objective() {
         let c = sign * cost;
+
         if c < 0. {
             return None;
         }
@@ -215,16 +243,20 @@ pub(super) fn binary_bound(
         }
     }
     let base = sign * p.offset();
+
     if !step.is_finite() {
         return Some(base);
     }
+
     let mut discrete = vec![false; p.num_vars()];
+
     for &j in integers {
         discrete[j] = true;
     }
     if discrete.contains(&false) || expired() || excluded(p, expired) != Some(true) {
         return Some(base);
     }
+
     if base == 0. {
         Some(step)
     } else {
@@ -244,11 +276,14 @@ mod tests {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
             ((seed >> 32) % 11) as f64 - 5.
         };
+
         let mut raised = 0;
+
         for instance in 0..512 {
             let entries = (0..24)
                 .map(|k| (k / 6, k % 6, sample()))
                 .collect::<Vec<_>>();
+
             let b = [(); 4].map(|_| sample());
             let p = Problem::minimize(
                 vec![0., 0., 0., 0., 1., 2.],
@@ -260,13 +295,16 @@ mod tests {
             .with_offset(-0.75)
             .unwrap();
             let bound = binary_bound(&p, &[0, 1, 2, 3, 4, 5], || false).unwrap();
+
             for mask in 0..64 {
                 let x = std::array::from_fn::<_, 6, _>(|j| ((mask >> j) & 1) as f64);
+
                 if (0..4).all(|i| {
                     let v = p.constraints().row_dot(i, &x);
                     (b[i] - 1.5..=b[i] + 2.).contains(&v)
                 }) {
                     assert!(bound <= p.objective_value(&x), "{instance} {mask}");
+
                     if bound > -0.75 {
                         raised += 1;
                     }

@@ -72,13 +72,17 @@ impl Factor {
     pub(super) fn unit_transpose(&self, row: usize, x: &mut [f64], touched: &mut Vec<usize>) {
         x[row] = 1.;
         touched.clear();
+
         if Self::index_limit(x.len()) == 0 {
             self.solve_transpose(x);
             return;
         }
+
         touched.push(row);
+
         for e in self.factors.iter().rev().take(self.updates) {
             e.solve_transpose(x);
+
             if x[e.row] != 0. {
                 touched.push(e.row);
             }
@@ -96,6 +100,7 @@ impl Factor {
 
     fn scatter(factors: &[Eta], x: &mut [f64], touched: &mut Vec<usize>) {
         let limit = Self::index_limit(x.len());
+
         for e in factors {
             if x[e.row] != 0. {
                 if touched.len() + e.entries.len() <= limit && !touched.is_empty() {
@@ -106,6 +111,7 @@ impl Factor {
                 e.solve(x);
             }
         }
+
         // Restore input row order for deterministic floating-point sums.
         touched.sort_unstable();
         touched.dedup();
@@ -120,6 +126,7 @@ impl Factor {
         } else {
             0
         };
+
         let entries: Vec<_> = direction[..dense]
             .iter()
             .copied()
@@ -524,6 +531,7 @@ mod tests {
     fn unit_support_matches_dense_transpose_after_exchanges_and_cancellation() {
         let mut factor = Factor::default();
         let n = 4096;
+
         // Two update pivots feed the same destination with opposite signs.
         for row in [3, 7] {
             let mut d = vec![0.; n];
@@ -531,6 +539,7 @@ mod tests {
             d[1] = 1.;
             factor.update(row, &d, &[]);
         }
+
         factor.transpose = vec![
             Eta {
                 row: 3,
@@ -548,7 +557,9 @@ mod tests {
                 entries: vec![(14, 0.5)],
             },
         ];
+
         let mut support = Vec::new();
+
         for row in [1, 3, 7, 11, 14, 4095] {
             let mut dense = vec![0.; n];
             dense[row] = 1.;
@@ -570,18 +581,22 @@ mod tests {
     fn forward_scatter_tracks_repeated_destinations_and_dense_fallback() {
         let mut f = Factor::default();
         let m = 4096;
+
         for i in [3, 9, 12] {
             let mut column = vec![0.; m];
             column[i] = 2.;
             column[i + 1] = -1.;
             column[30] = 1.;
+
             if i == 12 {
                 column[100..600].fill(1.);
             }
             f.update(i, &column, &[]);
         }
+
         for j in [9, 12] {
             let mut indices = vec![3, j];
+
             let mut x = vec![0.; m];
             x[3] = 1.;
             x[j] = -1.;
@@ -589,6 +604,7 @@ mod tests {
             f.solve(&mut dense);
             f.forward(&mut x, &mut indices);
             assert_eq!(x, dense);
+
             if j == 9 {
                 assert_eq!(indices, [3, 4, 9, 10, 30]);
             } else {
