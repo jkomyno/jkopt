@@ -335,6 +335,33 @@ seed and Python version when comparing runs.
 uv run scripts/compare_netlib.py --generated-seed 20261212 --tier 2 --rounds 5 --time-limit 15 --tolerance 5e-9 --solvers auto simplex highs-default highs highs-ipm highs-simplex > .cache/runs/generated.tsv
 ```
 
+### Three-round IPM comparison
+
+On the M1 Pro, `auto` passed 91/91 Netlib LPs in every round. HiGHS IPM
+1.16.1 passed 88/91. `grow15`, `grow22` and `greenbea` exceeded the
+independent primal tolerance. Among the 88 shared passes, jkopt won 74
+per-instance median times with a median speedup of 2.32×. No shared
+case reached 20× on the three-round medians. The shifted geometric mean
+on the shared set favored HiGHS at 65.72 ms versus 94.09 ms for jkopt.
+The worst of the three residuals was smaller for jkopt on 41, larger on
+44 and tied on three. [Netlib results](results/netlib-ipm-m1-pro.tsv).
+
+With [seed 771092](results/generated-771092-m1-pro.tsv), all 18
+generated LPs passed for both solvers. The median speedup was 51.44×,
+with all 18 exceeding 20×. These are three structured families, three
+sizes and their scaled copies. They exercise specialized dispatch.
+
+```sh
+export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+uv run --python 3.15 scripts/compare_netlib.py --solvers auto highs-ipm --tier 2 --time-limit 15 --rounds 3 --tolerance 5e-9
+uv run --python 3.15 scripts/compare_netlib.py --solvers auto highs-ipm --tier 2 --time-limit 15 --rounds 3 --tolerance 5e-9 --generated-seed 771092
+```
+
+In a separate [alternating comparison](results/schur-m1-pro.tsv) with
+three solves per method, the reduced Newton system lowered median
+solve time on `pilot87` from 1.748 to 1.465 s and on `pilot` from 0.754
+to 0.593 s. Both problems kept their original iteration counts.
+
 ### Check infeasibility certificates
 
 [`infeasible.tsv`](infeasible.tsv) lists all 29 LPs in the
@@ -777,6 +804,21 @@ check costs one synchronization, so fewer checks pay more than on the CPU.
 The default stays at 64, which is the best value on the CPU. Pass
 `--check-every 128` on a GPU.
 
+## Independent infeasibility checks
+
+```sh
+rays=$(mktemp -d)
+mise exec -- cargo bench --locked --features direct --bench netlib -- --method auto --suite infeasible --time-limit 10 --rays "$rays"
+uv run --python 3.15 scripts/verify_rays.py "$rays"
+```
+
+[All 29 rays](results/netlib-rays-m1-pro.tsv) gave strict separation.
+The checker hashes the input, uses HiGHS to parse it and computes
+`min yᵀb − max (Aᵀy)ᵀx` as a rational number on the parsed binary
+floating-point inputs. A positive margin proves separation. Six rays
+needed one to three passes of independent, outward-rounded bound
+propagation to obtain finite endpoints. Only display rounds the margin.
+
 ## One versus two CUDA devices
 
 The [Mittelmann LP collection](https://plato.asu.edu/ftp/lpfeas.html) includes
@@ -836,8 +878,9 @@ from a 2 MB vector, takes most of the GPU step.
 
 ## Browser
 
-[`examples/web.rs`](../examples/web.rs) is the solver behind one exported
-function, built for `wasm32`, with a page that feeds it an MPS model.
+[`examples/web.rs`](../examples/web.rs) exports `solve` and a persistent
+`prepare` session for MPS or QPS files. The default model is a two-variable
+allocation problem.
 
 ```sh
 scripts/build_web.sh
@@ -845,13 +888,59 @@ cp .cache/benchmarks/netlib/afiro.mps examples/web/
 python3 -m http.server --directory examples/web
 ```
 
-Then open `http://localhost:8000/?device=wgpu`, or `?device=cpu`.
+Then open `http://localhost:8000/?model=afiro.mps&device=wgpu` or select `device=cpu`.
 
 Recorded in headless Chrome 158 on the same machine, commit `57c6c75`:
 `afiro` solves on WebGPU in 175 iterations, the same count as natively, with
 the same objective. The first solve takes 2.4 to 3.5 s, mostly shader
 compilation. Repeated solves take 1.0 s, about 50 ms per readback. The same
 page solves it on the CPU in under a millisecond.
+
+## Repeated solves
+
+Run the native example on the same input as [the browser
+page](../examples/web/bench.html). Each session solves once, then updates
+linear costs six times with `c[j] * (1 + 0.01 sin(i (j+1)))` for `i = 1…6`.
+The examples use `f32` at tolerance `1e-4`. Timers include setting costs and
+returning results. Preparation includes parsing. Browser initialization
+measures WASM loading and instantiation after the input download. The first
+solve includes any deferred kernel compilation. Timings do not isolate
+the cost of shader compilation.
+
+```sh
+mise exec -- cargo run --locked --release --features wgpu --example updates -- cpu .cache/benchmarks/maros/aug2d.qps
+/usr/bin/time -l target/release/examples/updates wgpu .cache/benchmarks/maros/aug2d.qps
+scripts/build_web.sh
+# Alternative WASM build with SIMD
+CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS='-C target-feature=+simd128' scripts/build_web.sh
+```
+
+Serve the model next to `bench.html` and open
+`/bench.html?model=aug2d.qps&device=cpu&device=wgpu`. Run each build
+before replacing the generated package. For the measurements below each
+device had its own page. Each native process handled one model and device.
+
+Apple M1 Pro, headless Chromium 159. The entries are milliseconds for
+the first solve and the median of the next six. The WebGPU adapter
+reported vendor `google`. Treat that column as a browser compatibility
+measurement. Native wgpu used Metal. [All 105 results](results/updates-m1-pro.tsv)
+passed the residual threshold and matched iteration counts across devices
+for each update. The objectives matched within `1e-6` relative to the
+native CPU value.
+
+| Model | Variables | Native CPU | Metal | WASM | WASM SIMD | WebGPU |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| afiro | 32 | 0.13 / 0.04 | 196 / 7.94 | 5.6 / 2.60 | 5.5 / 2.50 | 3340 / 402 |
+| aug3d | 3,873 | 14.7 / 3.50 | 200 / 14.0 | 24.5 / 7.15 | 24.0 / 6.70 | 2886 / 631 |
+| aug2d | 20,200 | 1210 / 18.8 | 659 / 16.6 | 1531 / 25.3 | 1464 / 25.2 | 32129 / 652 |
+
+For `aug2d`, native peak RSS was 23.5 MiB on CPU and 56.2 MiB on Metal.
+The final WASM linear memory sizes were 15.25 MiB on CPU and 16.13 MiB
+with WebGPU. Browser and driver allocations are outside this measurement.
+The native executable was 45,055,792 bytes. The WASM files were 29,809,762
+bytes and 29,446,543 bytes with SIMD. Browser initialization took 35–58 ms
+in this sequence and may reflect caching. The small SIMD deltas do not
+establish a general speedup.
 
 ## When the GPU wins
 
