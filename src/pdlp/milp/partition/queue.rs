@@ -23,6 +23,7 @@ impl Queue {
         if self.open.len() >= 255 || self.current.len() >= 32 {
             return false;
         }
+
         let parent = Rc::new(simplex.partition_basis());
 
         for v in [0., 1.] {

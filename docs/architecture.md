@@ -720,12 +720,48 @@ Two deterministic starts allow 256 and 512 neighborhoods with at most
 400 visits per neighborhood and depth at most 128. These attempts
 can improve the incumbent. They cannot remove branches or prove a bound.
 
+The [cut separator](../src/pdlp/milp/partition/separate.rs) uses triples
+of retained equalities. Any two columns covering at least two rows of
+the same triple share a row. A binary partition can therefore select at
+most one of these columns. The cut includes every qualifying column,
+even when it has zero value in the current LP.
+
+Let $w(S)$ be the sum of LP values of columns covering every row in
+$S$. For a triple $i,j,k$ the cut activity is
+
+$$
+w(ij) + w(ik) + w(jk) - 2w(ijk).
+$$
+
+The subtraction counts a column covering all three rows once.
+For each row $i$, the separator collects neighboring rows on the
+fractional support. For each neighbor $j$, it accumulates the last
+two terms by scanning columns in $j$ with a negative sign for
+columns also in $i$. Two row-sized arrays suffice for these sums.
+This bounded scan may miss violations. Skipping a cut leaves a valid
+relaxation.
+
+Each round considers up to 1,024 violated triples, ranked by activity,
+and adds at most 16 distinct inequalities. Across eight rounds, added
+entries cannot exceed the number of entries in the reduced equalities.
+Each reoptimization counts toward the LP solve limit and shares the
+iteration and time budgets. Only the original root feeds the cover
+heuristics. New row activities enter the basis with zero dual price.
+
 Once an incumbent exists, the [node queue](../src/pdlp/milp/partition/queue.rs)
 selects the smallest inherited lower bound in minimization form.
-It stores at most 64 pending nodes with at most 32 binary fixings per
+It stores at most 256 pending nodes with at most 32 binary fixings per
 node. At either limit the solver uses depth-first search for that
 subtree before resuming the queue. Every pending bound contributes
 to the global bound, including when a limit interrupts a relaxation.
+
+Siblings share their parent's basic column indices and steepest-edge
+weights. Unfixed nonbasic variables sit at zero and nonbasic row
+activities at one. Restoring the parent avoids carrying a negative
+reduced cost from a fixed variable in an unrelated subtree into a
+node where the variable is free to increase. The solver refactors
+the basis and can start dual simplex with the child's new bounds.
+Failed factorization restores the identity basis.
 See the [airline comparison](../benchmarks/airline.md).
 
 ### Roster lower bound
@@ -881,7 +917,7 @@ node KKT conditions before acceptance. Each sweep costs one iteration,
 with one iteration reserved for simplex. A failed trial falls back to
 simplex without pruning the node. See the [MILP child measurements](../benchmarks/reoptimization.md).
 
-The solver keeps one revised simplex basis. At each fractional solution
+The solver updates a revised simplex basis. At each fractional solution
 it tries rounding the discrete coordinates, checks row activities and
 variable bounds in original units and recomputes the objective with
 compensated products and sums. After exhausting the domain gaps, the

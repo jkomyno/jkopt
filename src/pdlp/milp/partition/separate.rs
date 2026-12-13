@@ -19,7 +19,9 @@ fn triples(
     stop: &impl Fn() -> bool,
 ) -> Option<Vec<(f64, [usize; 3])>> {
     let mut candidates = Vec::new();
+
     let mut pair = vec![0.; m];
+
     let mut correction = vec![0.; m];
     let mut neighbors = Vec::new();
     let mut work = p.constraints().nnz().saturating_mul(64);
@@ -33,6 +35,7 @@ fn triples(
             if mass <= 1e-8 || mass >= 1. - 1e-8 {
                 continue;
             }
+
             let rows = simplex.column_rows(col as usize);
             work = work.checked_sub(rows.len())?;
             let delta = if subtract.is_some_and(|r| rows.contains(&(r as u32))) {
@@ -43,6 +46,7 @@ fn triples(
 
             for &r in rows {
                 let k = r as usize;
+
                 if k > row && k < m {
                     sums[k] += delta;
                 }
@@ -55,7 +59,9 @@ fn triples(
         if stop() {
             return None;
         }
+
         pair.fill(0.);
+
         if scatter(i, None, &mut pair).is_none() {
             break;
         }
@@ -65,19 +71,23 @@ fn triples(
 
         for (index, &j) in neighbors.iter().enumerate() {
             let rest = &neighbors[index + 1..];
+
             if rest.is_empty() {
                 break;
             }
 
             correction.fill(0.);
+
             if scatter(j, Some(i), &mut correction).is_none() {
                 break 'rows;
             }
 
             for &k in rest {
                 let activity = pair[j] + pair[k] + correction[k];
+
                 if activity > 1. + 1e-6 {
                     candidates.push((activity, [i, j, k]));
+
                     if candidates.len() == MAX_CANDIDATES {
                         break 'rows;
                     }
@@ -85,7 +95,9 @@ fn triples(
             }
         }
     }
+
     candidates.sort_by(|a, b| b.0.total_cmp(&a.0));
+
     Some(candidates)
 }
 
@@ -101,26 +113,33 @@ pub(in crate::pdlp::milp) fn strengthen(
     let Backend::Simplex(simplex) = &solver.backend else {
         return None;
     };
+
     let p = solver.problem();
     let candidates = triples(p, simplex, m, x, &stop)?;
+
     if candidates.is_empty() {
         return None;
     }
 
     let a = p.constraints();
     let mut cuts = Vec::new();
+
     let mut counts = vec![0_u8; p.num_vars()];
     // The added rows together may use at most the original number of entries.
     let original = a.row_ptr()[m] as usize;
     let mut space = original.checked_sub(a.nnz() - original)?;
+
     for (_, triple) in candidates {
         if stop() {
             return None;
         }
+
         let mut cut = Vec::new();
+
         for i in triple {
             for &col in a.row(i).0 {
                 counts[col as usize] += 1;
+
                 if counts[col as usize] == 2 {
                     cut.push(col);
                 }
@@ -131,31 +150,39 @@ pub(in crate::pdlp::milp) fn strengthen(
                 counts[col as usize] = 0;
             }
         }
+
         cut.sort_unstable();
+
         if cut.len() <= space
             && !cuts.contains(&cut)
             && !(m..p.num_rows()).any(|r| a.row(r).0 == cut)
         {
             space -= cut.len();
             cuts.push(cut);
+
             if cuts.len() == BATCH {
                 break;
             }
         }
     }
+
     if cuts.is_empty() {
         return None;
     }
+
     let mut ptr = a.row_ptr().to_vec();
     let mut indices = a.col_idx().to_vec();
+
     for cut in cuts {
         indices.extend(cut);
         ptr.push(u32::try_from(indices.len()).ok()?);
     }
 
     let height = ptr.len() - 1;
+
     let values = vec![1.; indices.len()];
     let matrix = Csr::from_raw_parts(height, p.num_vars(), ptr, indices, values).ok()?;
+
     let mut lower = vec![1.; m];
     lower.resize(height, f64::NEG_INFINITY);
     let rows = Bounds::new(lower, vec![1.; height]).ok()?;
@@ -168,6 +195,7 @@ pub(in crate::pdlp::milp) fn strengthen(
         .with_offset(p.offset())
         .ok()?;
     let mut next = Solver::new_simplex(&problem, solver.settings.clone()).ok()?;
+
     if let Backend::Simplex(new) = &mut next.backend {
         new.restore_partition(&problem, &simplex.partition_basis());
     }
@@ -203,6 +231,7 @@ mod tests {
 
         for mask in 0..128 {
             let x: Vec<_> = (0..7).map(|j| f64::from(mask & (1 << j) != 0)).collect();
+
             if (0..3).all(|i| a.row_dot(i, &x) == 1.) {
                 assert!(a.row_dot(3, &x) <= 1., "lost cover {mask}");
             }
