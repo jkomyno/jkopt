@@ -1,9 +1,11 @@
 //! Mixed-integer rounding on input rows and reconstructed tableau equations.
 //! Floating-point values guide separation, never the validity of a cut.
+
 use super::super::{Backend, Solver};
 use crate::Problem;
 
 type Cut = ((Vec<u32>, Vec<f64>), f64);
+
 const LIMIT: f64 = 1048576.;
 
 fn small(v: f64) -> bool {
@@ -23,11 +25,13 @@ fn round(
 ) -> Option<Cut> {
     let n = p.num_vars();
     let mut ends = Vec::new();
+
     for (j, c) in coefficients.iter_mut().enumerate() {
         if *c == 0 {
             ends.push((0, 1));
             continue;
         }
+
         let (bounds, k, v) = if j < n {
             (p.var_bounds(), j, x[j])
         } else {
@@ -41,19 +45,25 @@ fn round(
         } else {
             return None;
         };
+
         let b = b as i128;
         rhs -= *c * b;
+
         if l == u {
             *c = 0;
         }
+
         *c *= s;
         ends.push((b, s));
     }
+
     let r = rhs.rem_euclid(d);
+
     if r == 0 {
         return None;
     }
     rhs = rhs.div_euclid(d) * (d - r);
+
     for (j, (a, (b, s))) in coefficients.iter_mut().zip(ends).enumerate() {
         let value = if integer[j] {
             a.div_euclid(d) * (d - r) + (a.rem_euclid(d) - r).max(0)
@@ -68,20 +78,25 @@ fn round(
     // both scatter passes and the translations stay below 2^103.
     for i in 0..coefficients.len() - n {
         let c = coefficients[n + i];
+
         if c != 0 {
             let (js, vs) = p.constraints().row(i);
+
             for (&j, &v) in js.iter().zip(vs) {
                 coefficients[j as usize] += c * v as i128;
             }
         }
     }
+
     let mut js = Vec::new();
     let mut vs = Vec::new();
+
     if rhs.abs() > 1 << 50 {
         return None;
     }
     let mut violation = -(rhs as f64);
     let mut largest = 1f64;
+
     for (j, &c) in coefficients[..n].iter().enumerate() {
         if c == 0 {
             continue;
@@ -97,6 +112,7 @@ fn round(
     if js.is_empty() || violation <= 1e-6 * largest {
         return None;
     }
+
     Some(((js, vs), rhs as f64))
 }
 
@@ -109,45 +125,57 @@ pub(super) fn separate(
     let Backend::Simplex(simplex) = &solver.backend else {
         return None;
     };
+
     let p = solver.problem();
     let (n, m) = (p.num_vars(), p.num_rows());
     let a = p.constraints();
+
     if n > 20000 || m > 4096 || a.nnz() > 500_000 || !a.values().iter().copied().all(small) {
         return None;
     }
     let mut integer = vec![false; n + m];
+
     for &j in ids {
         integer[j] = true;
     }
+
     for i in 0..m {
         integer[n + i] = a.row(i).0.iter().all(|&j| integer[j as usize]);
     }
+
     let mut cuts = Vec::new();
     let mut add = |cut: Cut| {
-        if !cuts.contains(&cut) {
+        if cuts.len() < 8 && !cuts.contains(&cut) {
             cuts.push(cut);
         }
         cuts.len() >= 8
     };
+
     // Single-row MIR on non-unit coefficients. Try divisors near the
     // largest integer coefficient on each side of the row.
     let rows = p.row_bounds();
     let mut trials = 0;
+
     'rows: for i in 0..m {
         let (js, vs) = a.row(i);
         let d = vs.iter().map(|v| v.abs() as i128).max().unwrap_or(0);
+
         if d <= 1 {
             continue;
         }
+
         for (b, s) in [(rows.upper()[i], 1), (-rows.lower()[i], -1)] {
             if !small(b) {
                 continue;
             }
+
             if trials >= 64 || stop() {
                 break 'rows;
             }
             trials += 1;
+
             let mut c = vec![0; n];
+
             for (&j, &v) in js.iter().zip(vs) {
                 c[j as usize] = s * v as i128;
             }
@@ -158,6 +186,7 @@ pub(super) fn separate(
             }
         }
     }
+
     // A rounded row of B^-1 provides integer multipliers for an exact
     // identity sum_i q_i (A_i x - activity_i) = 0. Applying MIR to the
     // identity yields a Gomory mixed-integer cut for a fractional basic.
@@ -171,21 +200,27 @@ pub(super) fn separate(
             .abs()
             .total_cmp(&(x[k].fract() - 0.5).abs())
     });
+
     for j in fractional.into_iter().take(16) {
         if stop() {
             return None;
         }
+
         let Some(y) = simplex.tableau(j) else {
             continue;
         };
+
         let mut c = vec![0; n + m];
+
         for (i, v) in y.into_iter().enumerate() {
             let q = (v * 4096.).round().clamp(-LIMIT, LIMIT) as i128;
+
             if q == 0 {
                 continue;
             }
             c[n + i] = -q;
             let (js, vs) = a.row(i);
+
             for (&j, &v) in js.iter().zip(vs) {
                 c[j as usize] += q * v as i128;
             }
@@ -196,6 +231,7 @@ pub(super) fn separate(
             break;
         }
     }
+
     super::partition::append_many(solver, cuts)
 }
 
@@ -245,6 +281,7 @@ mod tests {
             4,
         )
         .unwrap();
+
         for i in -2..=4 {
             for j in -2..=4 {
                 for z in [(4 * i - 3 * j - 5).max(0), 8] {

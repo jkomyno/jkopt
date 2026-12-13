@@ -8,7 +8,9 @@ use core::fmt;
 
 mod assignment;
 mod batch;
+
 pub use batch::{BatchError, relaxation_batch};
+
 mod bins;
 mod branching;
 mod conflict;
@@ -360,12 +362,15 @@ pub fn solve_milp(
     }
 
     let threads = settings.threads;
+
     if device == Device::Cpu && threads > 1 {
         if !cfg!(feature = "threads") {
             return Err(MilpError::Relaxation(SettingsError::ThreadsUnavailable));
         }
+
         settings.threads = 1;
     }
+
     auto::validate_lp(problem, &settings).map_err(MilpError::Relaxation)?;
 
     if settings.tolerance >= 1.0 {
@@ -682,22 +687,27 @@ pub fn solve_milp(
     let unit_covered = graph.is_some()
         || linked.as_ref().is_some_and(|p| {
             let mut covered = vec![false; p.num_vars()];
+
             for i in 0..p.num_rows() {
                 let (js, vs) = p.constraints().row(i);
+
                 if p.row_bounds().upper()[i] == 1. && vs.iter().all(|&v| v == 1.) {
                     for &j in js {
                         covered[j as usize] = true;
                     }
                 }
             }
+
             covered.iter().all(|&b| b)
         });
+
     let original_rows = solver.problem().num_rows();
     let mut mir_rounds = if !partition && !implied_upper && !unit_covered {
         2
     } else {
         0
     };
+
     let mut separating = implied_upper;
     let learn = !partition
         && !implied_upper
@@ -706,11 +716,14 @@ pub fn solve_milp(
         && problem.num_vars() <= 20_000
         && problem.num_rows() <= 4096
         && problem.constraints().nnz() <= 500_000;
+
     let mut brancher =
         branching::Brancher::new(if learn { problem.num_vars() } else { 0 }, threads)?;
+
     let mut root_hint = None;
     let mut improved = false;
     let mut pumped = false;
+    let mut retried = false;
     let mut path = Vec::<Branch>::new();
     let mut queue = partition::Queue::default();
     let mut closed = f64::INFINITY;
@@ -778,6 +791,18 @@ pub fn solve_milp(
                 solver.solve()
             };
             result.iterations += lp.iterations;
+
+            // Degenerate warm bases can fail after many bound changes.
+            // Charge one cold restart to the same node and iteration limits.
+            if !retried
+                && lp.status == Status::NumericalError
+                && let Ok(simplex) = super::simplex::Simplex::new(solver.problem())
+            {
+                solver.backend = super::Backend::Simplex(simplex);
+                retried = true;
+                continue;
+            }
+            retried = false;
             let node = solver.problem();
 
             match lp.status {
@@ -803,22 +828,22 @@ pub fn solve_milp(
                         }
                     }
 
-                    if let Some(b) = certificate::lower_bound(
-                        node,
-                        certificate_box.as_ref().unwrap_or(node.var_bounds()),
-                        &lp.y,
-                    )
-                    .or_else(|| {
-                        // A tiny reduced cost can price an infinite endpoint.
-                        // Retry only with bounds implied by the node's rows.
-                        if let presolve::Reduction::Tightened(vars) =
-                            presolve::propagate(node, None, expired)
-                        {
-                            certificate::lower_bound(node, &vars, &lp.y)
-                        } else {
-                            None
-                        }
-                    }) {
+                    let domain = certificate_box.as_ref().unwrap_or(node.var_bounds());
+
+                    if let Some(b) = certificate::lower_bound(node, domain, &lp.y)
+                        .or_else(|| certificate::repair_prices(node, domain, &lp.y))
+                        .or_else(|| {
+                            // A tiny reduced cost can price an infinite endpoint.
+                            // Retry only with bounds implied by the node's rows.
+                            if let presolve::Reduction::Tightened(vars) =
+                                presolve::propagate(node, None, expired)
+                            {
+                                certificate::lower_bound(node, &vars, &lp.y)
+                            } else {
+                                None
+                            }
+                        })
+                    {
                         bound = bound.max(b);
                     }
 
@@ -890,6 +915,7 @@ pub fn solve_milp(
                         continue;
                     }
                     mir_rounds = 0;
+
                     if let Some(g) = graph.take()
                         && result.nodes <= 8
                         && result.iterations < settings.iteration_limit
@@ -944,6 +970,7 @@ pub fn solve_milp(
                             bound - parent.bound,
                         );
                     }
+
                     let split = if learn
                         && split.is_some_and(|(_, l, r, _)| r - l == 1.)
                         && !dominated(bound, best)
@@ -966,6 +993,7 @@ pub fn solve_milp(
                     } else {
                         split
                     };
+
                     let pair = if implied_upper
                         && split.is_some()
                         && path.is_empty()
@@ -1019,6 +1047,7 @@ pub fn solve_milp(
                         let deadline = settings
                             .time_limit
                             .map(|t| start.elapsed() + t.saturating_sub(start.elapsed()) / 10);
+
                         let mut calls = 0;
                         let mut ask = |lp: &mut Solver| {
                             if calls >= 32
@@ -1030,14 +1059,17 @@ pub fn solve_milp(
                             }
                             lp.settings.iteration_limit =
                                 (settings.iteration_limit - result.iterations).min(4096);
+
                             lp.settings.time_limit =
                                 deadline.map(|t| t.saturating_sub(start.elapsed()));
+
                             calls += 1;
                             result.nodes += 1;
                             let trial = lp.solve();
                             result.iterations += trial.iterations;
                             Some(trial)
                         };
+
                         if let Some(trial) = neighborhood::run(
                             original,
                             integer_columns,
@@ -1054,6 +1086,7 @@ pub fn solve_milp(
                             result.incumbent = Some(trial);
                         }
                     }
+
                     if !dominated(bound, best) {
                         let Some((j, floor, ceil, value)) = split else {
                             break NumericalError;

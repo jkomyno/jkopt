@@ -173,6 +173,29 @@ pub(super) fn lower_bound(problem: &Problem, vars: &Bounds, y: &[f64]) -> Option
     bound.is_finite().then_some(bound)
 }
 
+// A nearly tight dual inequality at an infinite endpoint can fail by a
+// few ulps. Try prices slightly closer to zero and dyadic prices to restore
+// cancellations. Every trial must pass the unchanged box minimum check.
+pub(super) fn repair_prices(problem: &Problem, vars: &Bounds, y: &[f64]) -> Option<f64> {
+    let mut trial = vec![0.; y.len()];
+    let grid = (1u64 << 36) as f64;
+
+    for (step, snap) in [(1e-12, false), (0., true), (1e-10, true)] {
+        for (a, &b) in trial.iter_mut().zip(y) {
+            let scaled = b * (1. - step);
+            *a = if snap {
+                (scaled * grid).round() / grid
+            } else {
+                scaled
+            };
+        }
+        if let Some(b) = lower_bound(problem, vars, &trial) {
+            return Some(b);
+        }
+    }
+    None
+}
+
 fn recedes(bounds: &Bounds, i: usize, d: f64) -> bool {
     d.is_finite()
         && (d >= 0.0 || bounds.lower()[i].is_infinite())
@@ -323,4 +346,29 @@ pub(super) fn detect(
         feasible,
         direction,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Csr;
+
+    #[test]
+    fn repair_small_dual_errors_without_discarding_an_unbounded_direction() {
+        // min x for x >= 2. Overpricing the row even by one ulp
+        // makes the original Lagrangian unbounded below.
+        let p = Problem::minimize(
+            vec![1.],
+            Csr::from_triplets(1, 1, [(0, 0, 1.)]).unwrap(),
+            Bounds::at_least(vec![2.]).unwrap(),
+            Bounds::nonnegative(1),
+        )
+        .unwrap();
+
+        let y = [1f64.next_up()];
+        assert_eq!(lower_bound(&p, p.var_bounds(), &y), None);
+        let bound = repair_prices(&p, p.var_bounds(), &y).unwrap();
+        assert!((2. - 1e-10..=2.).contains(&bound));
+        assert_eq!(repair_prices(&p, p.var_bounds(), &[1.1]), None);
+    }
 }
