@@ -398,6 +398,25 @@ three solves per method, the reduced Newton system lowered median
 solve time on `pilot87` from 1.748 to 1.465 s and on `pilot` from 0.754
 to 0.593 s. Both problems kept their original iteration counts.
 
+### Sparse factorization workspace experiment
+
+On the M1 Pro, [three alternating trials](results/netlib-workspace-m1-pro.tsv)
+compared `a41c74d` with a local variant that shared a single aligned
+buffer between numeric LDLᵀ factorization and triangular solves. The
+variant used the larger of the two scratch requirements when analyzing
+the pattern, then reused the buffer on every refactorization.
+
+All 30 runs passed with identical per-model iteration counts, objectives
+and printed residuals. Median solve times differed by less than 2% on
+each input, including the simplex case `greenbeb`. Median peak RSS rose
+on three inputs, including `pilot87` from 43.72 to 48.12 MiB. The solver
+keeps separate workspaces. The timing differences are too small to
+establish a performance benefit.
+
+```sh
+python3 scripts/run_stress.py netlib --names dfl001 greenbeb pilot87 pilot maros-r7 --method auto --tolerance 5e-9 --seconds 15 --binary target/release/jkopt
+```
+
 ### Check infeasibility certificates
 
 [`infeasible.tsv`](infeasible.tsv) lists all 29 LPs in the
