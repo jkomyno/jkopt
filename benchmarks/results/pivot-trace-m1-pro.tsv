@@ -1,0 +1,9 @@
+name	rule	pivots	dual	zero_price_dual	indexed_forward	indexed_pricing	primal
+supportcase30	default	1167	1167	1167	0	0	4.73161729e0
+supportcase30	short	1137	1137	1137	0	0	1.13008277e0
+nursesched-medium-hint03	default	1283	1283	1283	539	1087	1.57161283e0
+nursesched-medium-hint03	short	2206	2206	2204	876	1847	9.08463430e-1
+physiciansched3-3	default	144	144	143	144	144	3.74760200e1
+physiciansched3-3	short	166	166	165	157	166	1.93919644e0
+supportcase22	default	400	400	400	399	400	6.26301640e-4
+supportcase22	short	400	400	400	393	400	3.57246794e-4
