@@ -12,7 +12,6 @@ from pathlib import Path
 
 import highspy
 import numpy as np
-
 from compare_netlib import ROOT, measure, read_point
 
 

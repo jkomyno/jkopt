@@ -305,6 +305,16 @@ WebGPU or `?model=example.qps` for another file served from the same directory.
 
 ## Benchmarks
 
+On an M1 Pro, the automatic QP solver with `direct` passed independent
+residual checks on [138 of 138 Maros–Mészáros QPs](benchmarks/README.md#full-automatic-qp-sweep)
+at `1e-4` within 10 seconds per solve. The archive has one discrepant
+reference objective, bounded independently with rational arithmetic.
+
+Against HiGHS IPM, jkopt was faster on 74 of 88 jointly verified LPs in
+a [three-round comparison](benchmarks/README.md#three-round-ipm-comparison).
+The median speedup was 2.32×. HiGHS had the lower shifted geometric
+mean time on that set.
+
 With `--features direct`, PDHG and CPU refinement passed the independent
 residual and reference objective checks at `1e-4` on all 91 feasible
 Netlib LPs. All 29 infeasible LPs had verified certificates.
