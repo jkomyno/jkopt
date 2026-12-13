@@ -44,6 +44,12 @@ pub(super) struct Factor {
 }
 
 impl Factor {
+    // Keep short vectors contiguous. Above this size, abandon indexing once
+    // the scatter reaches more than one in sixteen entries.
+    pub(super) fn index_limit(n: usize) -> usize {
+        if n < 2048 { 0 } else { n / 16 }
+    }
+
     pub(super) fn solve(&self, x: &mut [f64]) {
         for eta in &self.factors {
             eta.solve(x);
@@ -66,8 +72,7 @@ impl Factor {
     pub(super) fn unit_transpose(&self, row: usize, x: &mut [f64], touched: &mut Vec<usize>) {
         x[row] = 1.;
         touched.clear();
-        let limit = x.len() / 16;
-        if limit < 128 {
+        if Self::index_limit(x.len()) == 0 {
             self.solve_transpose(x);
             return;
         }
@@ -78,7 +83,20 @@ impl Factor {
                 touched.push(e.row);
             }
         }
-        for e in &self.transpose {
+        Self::scatter(&self.transpose, x, touched);
+    }
+
+    pub(super) fn forward(&self, x: &mut [f64], touched: &mut Vec<usize>) {
+        if touched.is_empty() {
+            self.solve(x);
+        } else {
+            Self::scatter(&self.factors, x, touched);
+        }
+    }
+
+    fn scatter(factors: &[Eta], x: &mut [f64], touched: &mut Vec<usize>) {
+        let limit = Self::index_limit(x.len());
+        for e in factors {
             if x[e.row] != 0. {
                 if touched.len() + e.entries.len() <= limit && !touched.is_empty() {
                     touched.extend(e.entries.iter().map(|&(i, _)| i));
@@ -94,13 +112,19 @@ impl Factor {
     }
 
     // B' = B E where the replacement column of E is B⁻¹ a.
-    pub(super) fn update(&mut self, row: usize, direction: &[f64]) {
+    pub(super) fn update(&mut self, row: usize, direction: &[f64], touched: &[usize]) {
         // Discard roundoff in update columns only. Rebuilds always use
         // the original scaled coefficients, including tiny entries.
-        let entries: Vec<_> = direction
+        let dense = if touched.is_empty() {
+            direction.len()
+        } else {
+            0
+        };
+        let entries: Vec<_> = direction[..dense]
             .iter()
             .copied()
             .enumerate()
+            .chain(touched.iter().map(|&i| (i, direction[i])))
             .filter(|&(i, v)| i != row && v.abs() > 1e-13)
             .collect();
         self.update_nnz += entries.len();
@@ -489,7 +513,7 @@ mod tests {
 
         let mut direction = [0., 0., 1., 0.];
         factor.solve(&mut direction);
-        factor.update(1, &direction);
+        factor.update(1, &direction, &[]);
         basic[1] = 5;
         check(&factor, basic);
         assert!(factor.rebuild(&columns, &mut basic, &mut weights));
@@ -505,7 +529,7 @@ mod tests {
             let mut d = vec![0.; n];
             d[row] = 2.;
             d[1] = 1.;
-            factor.update(row, &d);
+            factor.update(row, &d, &[]);
         }
         factor.transpose = vec![
             Eta {
@@ -539,6 +563,37 @@ mod tests {
                     .enumerate()
                     .all(|(i, &v)| v == 0. || support.contains(&i))
             );
+        }
+    }
+
+    #[test]
+    fn forward_scatter_tracks_repeated_destinations_and_dense_fallback() {
+        let mut f = Factor::default();
+        let m = 4096;
+        for i in [3, 9, 12] {
+            let mut column = vec![0.; m];
+            column[i] = 2.;
+            column[i + 1] = -1.;
+            column[30] = 1.;
+            if i == 12 {
+                column[100..600].fill(1.);
+            }
+            f.update(i, &column, &[]);
+        }
+        for j in [9, 12] {
+            let mut indices = vec![3, j];
+            let mut x = vec![0.; m];
+            x[3] = 1.;
+            x[j] = -1.;
+            let mut dense = x.clone();
+            f.solve(&mut dense);
+            f.forward(&mut x, &mut indices);
+            assert_eq!(x, dense);
+            if j == 9 {
+                assert_eq!(indices, [3, 4, 9, 10, 30]);
+            } else {
+                assert!(indices.is_empty());
+            }
         }
     }
 

@@ -130,6 +130,7 @@ impl State {
 // Only the entering column and leaving row of B⁻¹ M are needed.
 struct Pivot {
     direction: Vec<f64>,
+    affected: Vec<usize>,
     prices: Vec<f64>,
     // Empty selects dense pricing. Otherwise sorted, unique, and includes every nonzero.
     support: Vec<usize>,
@@ -287,7 +288,7 @@ impl Simplex {
             return;
         }
         let count = support.len();
-        let limit = prices.len() / 16;
+        let limit = Factor::index_limit(prices.len());
         for k in 0..count {
             let i = support[k];
             support[k] = n + i;
@@ -313,7 +314,11 @@ impl Simplex {
         support.dedup();
     }
 
-    fn pivot_column(&self, column: usize, direction: &mut [f64]) {
+    fn pivot_column(&self, column: usize, pivot: &mut Pivot) {
+        let direction = &mut pivot.direction;
+        let affected = &mut pivot.affected;
+        affected.clear();
+        let limit = Factor::index_limit(direction.len());
         let n = self.rows.ncols();
 
         direction.fill(0.0);
@@ -321,13 +326,19 @@ impl Simplex {
         if column < n {
             let (indices, entries) = self.columns.row(column);
 
+            if indices.len() <= limit {
+                affected.extend(indices.iter().map(|&i| i as usize));
+            }
             for (&i, &a) in indices.iter().zip(entries) {
                 direction[i as usize] = a;
             }
         } else {
             direction[column - n] = 1.0;
+            if limit > 0 {
+                affected.push(column - n);
+            }
         }
-        self.factor.solve(direction);
+        self.factor.forward(direction, affected);
     }
 
     // Recompute both sides from the retained basis after data edits.
@@ -458,11 +469,11 @@ impl Simplex {
             let step = self.dual_step(state, pivot, row, sign, bland);
 
             if let Step::Pivot { column, .. } = step {
-                self.pivot_column(column, &mut pivot.direction);
+                self.pivot_column(column, pivot);
             }
             step
         } else if let Some(column) = entering {
-            self.pivot_column(column, &mut pivot.direction);
+            self.pivot_column(column, pivot);
             let step = self.primal_step(
                 state,
                 &pivot.direction,
@@ -480,7 +491,7 @@ impl Simplex {
             // face. Move to an endpoint if one exists. A line has none.
             for (j, &side) in self.status.iter().enumerate() {
                 if side == Free && reduced[j] == 0.0 {
-                    self.pivot_column(j, &mut pivot.direction);
+                    self.pivot_column(j, pivot);
 
                     for sign in [1.0, -1.0] {
                         if let step @ Step::Pivot { row, .. } =
@@ -702,8 +713,15 @@ impl Simplex {
         best
     }
 
-    fn move_column(&self, state: &mut State, direction: &[f64], column: usize, delta: f64) {
+    fn move_column(&self, state: &mut State, pivot: &Pivot, column: usize, delta: f64) {
+        let direction = &pivot.direction;
         state.z[column] += delta;
+        if !pivot.affected.is_empty() && delta.is_finite() {
+            for &i in &pivot.affected {
+                state.z[self.basic[i]] -= delta * direction[i];
+            }
+            return;
+        }
 
         for (i, &j) in self.basic.iter().enumerate() {
             state.z[j] -= delta * direction[i];
@@ -725,12 +743,7 @@ impl Simplex {
         if !d.is_finite() || d.abs() < PIVOT_TOLERANCE * 0.5 {
             return false;
         }
-        self.move_column(
-            state,
-            &pivot.direction,
-            column,
-            (state.z[leaving] - bound) / d,
-        );
+        self.move_column(state, pivot, column, (state.z[leaving] - bound) / d);
         state.z[leaving] = bound;
         let price = state.reduced[column] / d;
 
@@ -787,17 +800,26 @@ impl Simplex {
         pivot.cross.copy_from_slice(inverse_row);
         self.factor.solve(&mut pivot.cross);
 
-        for ((w, &a), &cross) in self
-            .weights
-            .iter_mut()
-            .zip(&pivot.direction)
-            .zip(&pivot.cross)
-        {
+        let update = |w: &mut f64, a: f64, cross: f64| {
             let t = a / d;
             *w = (*w + t * (t * norm - 2.0 * cross)).max(1e-12);
+        };
+        if pivot.affected.is_empty() {
+            for ((w, &a), &cross) in self
+                .weights
+                .iter_mut()
+                .zip(&pivot.direction)
+                .zip(&pivot.cross)
+            {
+                update(w, a, cross);
+            }
+        } else {
+            for &i in &pivot.affected {
+                update(&mut self.weights[i], pivot.direction[i], pivot.cross[i]);
+            }
         }
         self.weights[row] = norm / (d * d);
-        self.factor.update(row, &pivot.direction);
+        self.factor.update(row, &pivot.direction, &pivot.affected);
         self.basic[row] = column;
         self.status[leaving] = to;
         self.status[column] = Basic;
@@ -827,6 +849,7 @@ impl Simplex {
         let strict_dual_eps = settings.tolerance * cost_scale;
         let mut pivot = Pivot {
             direction: vec![0.0; self.basic.len()],
+            affected: Vec::new(),
             prices: vec![0.0; self.status.len()],
             support: Vec::new(),
             dual_feasible: false,
@@ -900,7 +923,7 @@ impl Simplex {
                 Step::Optimal => unreachable!(),
                 Step::Flip { column, to } => {
                     let target = state.bounds[column].endpoint(to);
-                    self.move_column(state, &pivot.direction, column, target - state.z[column]);
+                    self.move_column(state, &pivot, column, target - state.z[column]);
                     state.z[column] = target;
                     self.status[column] = to;
                     *iterations += 1;
