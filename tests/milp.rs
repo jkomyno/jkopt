@@ -675,7 +675,7 @@ fn a_dive_can_supply_an_incumbent_before_the_lp_finishes() {
     let limited = solve(1);
     assert_eq!(limited.status, MilpStatus::IterationLimit);
     assert_eq!(limited.iterations, 1);
-    assert_eq!(limited.best_bound, Some(0.));
+    assert_eq!(limited.best_bound, Some(2.));
     assert_eq!(limited.incumbent.unwrap().x, [1., 1., 0., 1., 1.]);
     assert!(limited.first_incumbent_time.unwrap() <= limited.solve_time);
     let full = solve(100);
@@ -1125,7 +1125,7 @@ fn partition_cuts_close_nine_triangles_in_one_reoptimization() {
     .unwrap();
     assert_eq!(interrupted.status, MilpStatus::IterationLimit);
     assert_eq!(interrupted.iterations, root.iterations + 1);
-    assert_eq!(interrupted.best_bound, root.best_bound);
+    assert_eq!(interrupted.best_bound, Some(1.));
 
     let result = solve(2);
     assert_eq!(result.nodes, 2);
@@ -1259,5 +1259,33 @@ fn partition_with_side_constraints_matches_enumerated_cycle_covers() {
                 assert_eq!(result.status, MilpStatus::Infeasible, "seed {seed}");
             }
         }
+    }
+}
+
+#[test]
+fn interrupted_root_certifies_only_the_rows_already_priced() {
+    for (sign, build) in [
+        (1., Problem::minimize as fn(_, _, _, _) -> _),
+        (-1., Problem::maximize),
+    ] {
+        let problem = build(
+            vec![sign; 3],
+            Csr::from_triplets(3, 3, (0..3).map(|j| (j, j, 0.5))).unwrap(),
+            Bounds::at_least(vec![0.25; 3]).unwrap(),
+            Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
+        )
+        .unwrap();
+        let stopped = solve_milp(
+            &problem,
+            &[0],
+            Settings {
+                iteration_limit: 1,
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+        assert_eq!(stopped.status, MilpStatus::IterationLimit);
+        assert_eq!(stopped.best_bound, Some(sign * 0.5));
     }
 }

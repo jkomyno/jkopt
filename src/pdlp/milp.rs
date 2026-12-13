@@ -898,31 +898,33 @@ pub fn solve_milp(
             retried = false;
             let node = solver.problem();
 
+            let domain = certificate_box.as_ref().unwrap_or(node.var_bounds());
+
+            if matches!(
+                lp.status,
+                Status::Optimal | Status::TimeLimit | Status::IterationLimit
+            ) {
+                prices::project(node, &mut lp.y);
+            }
+
             match lp.status {
-                Status::TimeLimit => break TimeLimit,
-                Status::IterationLimit => break IterationLimit,
+                Status::TimeLimit | Status::IterationLimit => {
+                    // An unfinished simplex iterate can still certify a dual
+                    // bound. Its primal point need not satisfy the rows.
+                    if let Some(b) = certificate::lower_bound(node, domain, &lp.y) {
+                        bound = bound.max(b);
+                    }
+                    break if lp.status == Status::TimeLimit {
+                        TimeLimit
+                    } else {
+                        IterationLimit
+                    };
+                }
                 Status::Unbounded => break UnboundedRelaxation,
                 Status::Infeasible if lp.certificate.as_ref().is_some_and(|c| c.verify(node)) => {
                     bound = f64::INFINITY;
                 }
                 Status::Optimal => {
-                    // A tiny wrong-sign row price on a one-sided inequality
-                    // makes its box minimum infinite. Project onto admissible
-                    // signs before recomputing all reduced costs.
-                    let rows = node.row_bounds();
-
-                    for (i, y) in lp.y.iter_mut().enumerate() {
-                        *y *= sign;
-
-                        if (*y > 0. && !rows.lower()[i].is_finite())
-                            || (*y < 0. && !rows.upper()[i].is_finite())
-                        {
-                            *y = 0.;
-                        }
-                    }
-
-                    let domain = certificate_box.as_ref().unwrap_or(node.var_bounds());
-
                     if let Some(b) = certificate::lower_bound(node, domain, &lp.y)
                         .or_else(|| certificate::repair_prices(node, domain, &lp.y))
                         .or_else(|| {

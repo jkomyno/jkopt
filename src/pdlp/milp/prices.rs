@@ -1,7 +1,21 @@
-//! A single coordinate ascent sweep for a bound before the first LP finishes.
+//! Row prices for finished and interrupted relaxations.
 //! Only the independent box minimum is used for pruning.
 
 use super::{Bounds, Problem, certificate};
+
+// Normalize to minimization. A wrong-sign price on a one-sided row
+// would give an infinite endpoint in the independent box minimum.
+pub(super) fn project(p: &Problem, prices: &mut [f64]) {
+    let rows = p.row_bounds();
+
+    for (i, y) in prices.iter_mut().enumerate() {
+        *y *= p.sense().sign();
+
+        if (*y > 0. && !rows.lower()[i].is_finite()) || (*y < 0. && !rows.upper()[i].is_finite()) {
+            *y = 0.;
+        }
+    }
+}
 
 pub(super) fn trial(p: &Problem, vars: &Bounds, stop: impl Fn() -> bool) -> Option<f64> {
     let a = p.constraints();
