@@ -82,3 +82,15 @@ class HigherTests(unittest.TestCase):
                         atol=3e-5 if dtype == torch.float32 else 1e-7,
                         rtol=1e-5,
                     )
+
+    def test_individual_coefficients(self):
+        for index in (0, 2, 4):
+            with self.subTest(index=index):
+                data = [t.detach() for t in problem()]
+                variable = data[index].requires_grad_()
+                c, b, a, d, r = data
+                x = layer(a, d, r)(c, b)
+                assert_close(
+                    hvp(x.square().sum(), (variable,)),
+                    hvp(dense(*data).square().sum(), (variable,)),
+                )
