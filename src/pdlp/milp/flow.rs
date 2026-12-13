@@ -33,6 +33,7 @@ impl Flow {
         let costs = problem.objective();
         let a = problem.constraints();
         let m = problem.num_vars();
+
         if !(1..=4096).contains(&n)
             || problem.num_rows() != 2 * n
             || !(2 * n..3 * n).contains(&m)
@@ -42,24 +43,30 @@ impl Flow {
             return None;
         }
         let mut binary = vec![false; m];
+
         for &j in integers {
             if binary[j] || vars.upper()[j] != 1. {
                 return None;
             }
             binary[j] = true;
         }
+
         let mut switches = vec![None; m];
+
         let mut used = vec![false; m];
+
         for i in 0..2 * n {
             if rows.lower()[i] == rows.upper()[i] {
                 continue;
             }
             let (col, val) = a.row(i);
+
             if rows.lower()[i] != f64::NEG_INFINITY || rows.upper()[i] != 0. || col.len() != 2 {
                 return None;
             }
             let b = usize::from(binary[col[1] as usize]);
             let (y, x) = (col[b] as usize, col[1 - b] as usize);
+
             if !binary[y] || binary[x] || used[y] || switches[x].is_some() || val[1 - b] != 1. {
                 return None;
             }
@@ -72,6 +79,7 @@ impl Flow {
         let mut roots = Vec::new();
         let mut width = 1;
         let mut maximum = 0_u64;
+
         for i in 0..2 * n {
             if rows.lower()[i] != rows.upper()[i] {
                 continue;
@@ -79,8 +87,10 @@ impl Flow {
             let demand = small(rows.lower()[i])?;
             let (col, val) = a.row(i);
             let (mut production, mut input, mut output) = (None, None, None);
+
             for (&j, &v) in col.iter().zip(val) {
                 let j = j as usize;
+
                 match v {
                     1. if switches[j].is_some() && production.is_none() && !used[j] => {
                         production = Some(j);
@@ -106,15 +116,18 @@ impl Flow {
             maximum += u64::from(fixed)
                 + u64::from(unit) * u64::from(cap)
                 + u64::from(hold) * u64::from(limit);
+
             if width > 128 || maximum >= u64::from(INF) {
                 return None;
             }
+
             let stage = Stage {
                 produce: x,
                 switch: y,
                 stock: output,
                 data: [demand, cap, fixed, unit, hold, limit],
             };
+
             if let Some(k) = input {
                 if next[k].replace(stage).is_some() {
                     return None;
@@ -126,10 +139,13 @@ impl Flow {
         if used.contains(&false) {
             return None;
         }
+
         let mut stages = Vec::with_capacity(n);
         let mut starts = Vec::new();
+
         for mut stage in roots {
             starts.push(stages.len());
+
             loop {
                 stages.push(stage);
                 let Some(j) = stage.stock else {
@@ -149,40 +165,51 @@ impl Flow {
     fn cpu(&self, expired: impl Fn() -> bool) -> Option<Vec<u32>> {
         let w = self.width;
         let mut table = vec![INF; self.stages.len() * w];
+
         let mut initial = vec![INF; w];
         initial[0] = 0;
+
         for pair in self.starts.windows(2) {
             for (idx, stage) in self.stages[pair[0]..pair[1]].iter().enumerate() {
                 let i = pair[0] + idx;
+
                 if expired() {
                     return None;
                 }
+
                 let (prefix, rest) = table.split_at_mut(i * w);
                 let before = if i == pair[0] {
                     &initial[..]
                 } else {
                     &prefix[prefix.len() - w..]
                 };
+
                 let [demand, cap, fixed, unit, hold, limit] = stage.data;
                 let after = &mut rest[..=limit as usize];
+
                 for (stock, &prior) in before.iter().enumerate() {
                     if prior == INF {
                         continue;
                     }
+
                     let stock = stock as u32;
+
                     if stock >= demand && stock - demand <= limit {
                         let s = stock - demand;
                         after[s as usize] = after[s as usize].min(prior + hold * s);
                     }
                     let first = (stock + 1).saturating_sub(demand);
+
                     if stock + cap < demand + first {
                         continue;
                     }
                     let last = limit.min(stock + cap - demand);
+
                     if first > last {
                         continue;
                     }
                     let base = prior + fixed + unit * (demand + first - stock) + hold * first;
+
                     // Consecutive ending stocks have the same marginal cost.
                     // This contiguous minimum loop can use packed integer SIMD.
                     for (k, v) in after[first as usize..=last as usize].iter_mut().enumerate() {
@@ -191,15 +218,18 @@ impl Flow {
                 }
             }
         }
+
         Some(table)
     }
 
     fn recover(&self, table: &[u32], x: &mut [f64]) -> Option<u32> {
         let mut total = 0;
         let w = self.width;
+
         for pair in self.starts.windows(2) {
             let mut end = 0;
             total += table[(pair[1] - 1) * w];
+
             for i in (pair[0]..pair[1]).rev() {
                 let stage = self.stages[i];
                 let [demand, cap, fixed, unit, hold, _] = stage.data;
@@ -215,6 +245,7 @@ impl Flow {
                         } else {
                             table[(i - 1) * w + s as usize]
                         };
+
                         let amount = required - s;
                         prev < INF
                             && prev
@@ -225,12 +256,15 @@ impl Flow {
                     })?;
                 x[stage.produce] = (required - start) as f64;
                 x[stage.switch] = f64::from(required != start);
+
                 if let Some(j) = stage.stock {
                     x[j] = end as f64;
                 }
+
                 end = start;
             }
         }
+
         Some(total)
     }
 
@@ -264,10 +298,12 @@ impl Flow {
                 ));
             }
         };
+
         let Some(table) = values.filter(|_| !expired()) else {
             result.status = MilpStatus::TimeLimit;
             return Ok(());
         };
+
         if self.starts[1..]
             .iter()
             .any(|&end| table[(end - 1) * self.width] == INF)
@@ -275,8 +311,10 @@ impl Flow {
             result.status = MilpStatus::Infeasible;
             return Ok(());
         }
+
         let mut x = vec![0.; problem.num_vars()];
         result.status = MilpStatus::NumericalError;
+
         if let Some(cost) = self.recover(&table, &mut x)
             && let Some(point) = candidate(problem, x, integers, 0.)
             && point.objective == f64::from(cost) + problem.offset()

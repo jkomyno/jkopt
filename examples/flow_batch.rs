@@ -12,6 +12,7 @@ fn main() -> Result<(), Error> {
         Some("wgpu") | None => Device::Wgpu,
         _ => return Err("expected wgpu or cuda".into()),
     };
+
     println!("horizon\tpaths\ttrial\tdevice\tobjective\tsolve_us");
     for (horizon, count) in [(128, 1), (128, 32), (8, 512)] {
         let path = format!(".cache/benchmarks/lots/lots-{horizon}.mps");
@@ -21,15 +22,19 @@ fn main() -> Result<(), Error> {
         let cols = p.num_vars();
         let mut entries = Vec::new();
         let mut integers = Vec::new();
+
         for copy in 0..count {
             for i in 0..rows {
                 let (indices, values) = p.constraints().row(i);
+
                 for (&j, &v) in indices.iter().zip(values) {
                     entries.push((copy * rows + i, copy * cols + j as usize, v));
                 }
             }
+
             integers.extend(model.integer_columns.iter().map(|j| copy * cols + j));
         }
+
         let repeat = |b: &Bounds| Bounds::new(b.lower().repeat(count), b.upper().repeat(count));
         let mut batch = Problem::minimize(
             p.objective().repeat(count),
@@ -37,17 +42,23 @@ fn main() -> Result<(), Error> {
             repeat(p.row_bounds())?,
             repeat(p.var_bounds())?,
         )?;
+
         for trial in 0..=6 {
             let mut costs = p.objective().repeat(count);
+
             for (j, c) in costs.iter_mut().enumerate() {
                 *c += ((trial * (j + 1) + j / cols) % 7) as f64;
             }
             batch.set_objective(costs)?;
+
             let mut order = [Device::Cpu, gpu];
+
             if trial % 2 == 1 {
                 order.reverse();
             }
+
             let mut reference = None;
+
             for device in order {
                 let settings = Settings {
                     device,

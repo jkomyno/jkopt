@@ -27,21 +27,25 @@ impl Equation {
 
 fn reduce(rows: &mut [Equation], lo: &mut [f64], hi: &mut [f64]) -> Option<()> {
     let mut rank = 0;
+
     for j in 0..lo.len() {
         let Some(k) = rows[rank..].iter().position(|row| row.contains(j)) else {
             continue;
         };
         rows.swap(rank, rank + k);
         let pivot = rows[rank];
+
         for (i, row) in rows.iter_mut().enumerate() {
             if i != rank && row.contains(j) {
                 row.add(&pivot);
             }
         }
+
         rank += 1;
     }
     for row in rows {
         let mut first = None;
+
         for (k, &bits) in row.bits.iter().enumerate() {
             if bits != 0 {
                 if first.is_some() || !bits.is_power_of_two() {
@@ -92,30 +96,37 @@ impl Cuts {
         expired: impl Fn() -> bool,
     ) -> Option<Self> {
         let mut discrete = vec![false; lo.len()];
+
         for &j in integers {
             discrete[j] = true;
         }
+
         let mut lower = problem.row_bounds().lower().to_vec();
         let mut upper = problem.row_bounds().upper().to_vec();
         let mut parity = Vec::new();
         let mut domains = Vec::new();
+
         for i in 0..problem.num_rows() {
             if i % 128 == 0 && expired() {
                 break;
             }
             let (cols, values) = problem.constraints().row(i);
+
             if cols.iter().any(|&j| !discrete[j as usize]) {
                 continue;
             }
+
             if values.iter().any(|a| a.fract() != 0.) {
                 // If only a_j is fractional and the RHS is integral, a_j*x_j
                 // must be integral. Keep even borderline rounded products.
                 if lower[i] == upper[i] && lower[i].fract() == 0. && domains.len() < 64 {
                     let mut fractional = cols.iter().zip(values).filter(|(_, a)| a.fract() != 0.);
+
                     if let Some((&col, &a)) = fractional.next()
                         && fractional.next().is_none()
                     {
                         let j = col as usize;
+
                         if hi[j] - lo[j] <= 128. && !domains.iter().any(|(k, _)| *k == j) {
                             let allowed: Vec<_> = (lo[j] as i64..=hi[j] as i64)
                                 .map(|x| x as f64)
@@ -130,13 +141,16 @@ impl Cuts {
                         }
                     }
                 }
+
                 continue;
             }
             const MAX: f64 = (1_u64 << 51) as f64;
             if values.iter().any(|a| a.abs() > MAX) {
                 continue;
             }
+
             let unit = values.iter().fold(0_i64, |d, a| gcd(d, a.abs() as i64));
+
             if unit == 0 {
                 continue;
             }
@@ -152,6 +166,7 @@ impl Cuts {
             if lower[i] > upper[i] {
                 return None;
             }
+
             if lo.len() <= WIDTH
                 && parity.len() < WIDTH
                 && lower[i] == upper[i]
@@ -161,8 +176,10 @@ impl Cuts {
                     rhs: (lower[i] as i64 / unit) & 1 != 0,
                     ..Equation::default()
                 };
+
                 for (&col, &a) in cols.iter().zip(values) {
                     let j = col as usize;
+
                     if (a as i64 / unit) & 1 != 0 {
                         if lo[j] == hi[j] {
                             eq.rhs ^= lo[j] as i64 & 1 != 0;
@@ -174,9 +191,11 @@ impl Cuts {
                 parity.push(eq);
             }
         }
+
         if !parity.is_empty() {
             reduce(&mut parity, lo, hi)?;
         }
+
         Some(Self {
             rows: Bounds::new(lower, upper).ok()?,
             domains,
@@ -195,6 +214,7 @@ impl Cuts {
         for (j, domain) in &self.domains {
             let v = x[*j];
             let k = domain.partition_point(|&z| z < v);
+
             if k > 0
                 && k < domain.len()
                 && v < domain[k]
@@ -204,6 +224,7 @@ impl Cuts {
                 return Some((*j, domain[k - 1], domain[k]));
             }
         }
+
         integers
             .iter()
             .copied()

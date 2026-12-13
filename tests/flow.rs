@@ -1,9 +1,11 @@
 //! Fixed-charge flow recognition, independent solutions and device agreement.
+
 use jkopt::{Bounds, Csr, Device, MilpMethod, MilpStatus, Problem, Settings, solve_milp};
 
 // Each path has two stages, in reverse row order and with switches first.
 fn paths(count: usize, limit: f64, demand: f64) -> Problem {
     let mut a = Vec::new();
+
     for i in 0..count {
         for (r, j, v) in [
             (0, 1, -6.),
@@ -18,6 +20,7 @@ fn paths(count: usize, limit: f64, demand: f64) -> Problem {
             a.push((4 * i + r, 5 * i + j, v));
         }
     }
+
     Problem::minimize(
         [4., 7., 1., 2., 8.].repeat(count),
         Csr::from_triplets(count * 4, count * 5, a).unwrap(),
@@ -38,6 +41,7 @@ fn check(device: Device, count: usize, limit: u32, demand: u32) {
     let cols = (0..count)
         .flat_map(|i| [i * 5, i * 5 + 1])
         .collect::<Vec<_>>();
+
     let result = solve_milp(
         &p,
         &cols,
@@ -48,12 +52,14 @@ fn check(device: Device, count: usize, limit: u32, demand: u32) {
         1,
     )
     .unwrap();
+
     let expected = (0..=6.min(limit).min(demand))
         .filter(|s| demand - s <= 6)
         .map(|s| 4 + 2 * (s + 1) + s + 8 * (demand - s) + 7 * u32::from(s < demand))
         .min();
     assert_eq!(result.method, MilpMethod::FixedChargeFlow(device));
     assert_eq!(result.nodes, 0);
+
     if let Some(value) = expected {
         assert_eq!(result.status, MilpStatus::Optimal);
         let point = result.incumbent.unwrap();

@@ -49,6 +49,7 @@ pub(crate) async fn solve(
         &client,
         &starts.iter().map(|&i| i as u32).collect::<Vec<_>>(),
     );
+
     let table = Buffer::<u32>::reserve(&client, data.len() * width);
     paths::launch(
         &client,
@@ -59,11 +60,13 @@ pub(crate) async fn solve(
         table.arg(),
         width,
     );
+
     let err = SettingsError::DeviceUnavailable { device };
     let bytes = client
         .read_async(vec![table.handle])
         .await
         .map_err(|_| err.clone())?;
     let values = u32::from_bytes(bytes.first().ok_or_else(|| err.clone())?);
+
     Ok(values.get(..table.len).ok_or(err)?.to_vec())
 }

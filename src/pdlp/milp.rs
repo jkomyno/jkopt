@@ -168,14 +168,17 @@ fn candidate(
 fn equilibrate(problem: &Problem) -> Option<Problem> {
     let mut factors = Vec::new();
     let rows = problem.row_bounds();
+
     for i in 0..problem.num_rows() {
         let values = problem.constraints().row(i).1;
         let peak = values.iter().fold(0.0_f64, |m, a| m.max(a.abs()));
+
         if peak == 0. || (2f64.powi(-20)..=2f64.powi(20)).contains(&peak) {
             continue;
         }
         let shift = (3 - peak.log2().floor() as i32).clamp(-1000, 1000);
         let factor = 2f64.powi(shift);
+
         if values
             .iter()
             .copied()
@@ -188,9 +191,11 @@ fn equilibrate(problem: &Problem) -> Option<Problem> {
             factors[i] = factor;
         }
     }
+
     if factors.is_empty() {
         return None;
     }
+
     let scale = |v: &[f64]| v.iter().zip(&factors).map(|(x, d)| x * d).collect();
     let rows = Bounds::new(scale(rows.lower()), scale(rows.upper())).ok()?;
     let mut a = problem.constraints().clone();
@@ -256,9 +261,11 @@ pub fn solve_milp(
 
     let device = settings.device;
     let mut settings = settings;
+
     if matches!(device, Device::Wgpu | Device::Cuda) {
         settings.device = Device::Cpu;
     }
+
     auto::validate_lp(problem, &settings).map_err(MilpError::Relaxation)?;
 
     if settings.tolerance >= 1.0 {
@@ -281,6 +288,7 @@ pub fn solve_milp(
     }
 
     let expired = || settings.time_limit.is_some_and(|t| start.elapsed() >= t);
+
     if expired() || node_limit == 0 || settings.iteration_limit == 0 {
         result.status = if expired() {
             TimeLimit
@@ -289,6 +297,7 @@ pub fn solve_milp(
         } else {
             IterationLimit
         };
+
         result.solve_time = start.elapsed();
         return Ok(result);
     }
@@ -298,9 +307,11 @@ pub fn solve_milp(
         result.solve_time = start.elapsed();
         return Ok(result);
     }
+
     if device != Device::Cpu {
         return Err(MilpError::UnsupportedDeviceModel);
     }
+
     if let Some(point) = packing::solve(problem, integer_columns, expired) {
         result.method = MilpMethod::BinaryPacking;
         result.best_bound = Some(point.objective);
@@ -362,6 +373,7 @@ pub fn solve_milp(
         result.solve_time = start.elapsed();
         return Ok(result);
     };
+
     let sign = problem.sense().sign();
     let mut solver =
         Solver::new_simplex(problem, settings.clone()).map_err(MilpError::Relaxation)?;
@@ -461,6 +473,7 @@ pub fn solve_milp(
                         best = sign * point.objective;
                         result.incumbent = Some(point);
                     }
+
                     if !dominated(bound, best) {
                         let Some((j, floor, ceil, value)) = split else {
                             break NumericalError;

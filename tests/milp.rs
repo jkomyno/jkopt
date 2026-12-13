@@ -226,6 +226,7 @@ fn parity_pivots_cross_machine_words_and_detect_conflicts() {
         Bounds::new(vec![0.; 133], vec![1.; 133]).unwrap(),
     )
     .unwrap();
+
     let ints = [0, 65, 129, 130, 131, 132];
     let r = solve_milp(&p, &ints, Settings::default(), 1).unwrap();
     assert_eq!(r.status, MilpStatus::Infeasible);
@@ -282,6 +283,7 @@ fn opposing_row_scales_keep_the_same_integer_optimum() {
 fn weighted_capacity_pairs_match_exhaustive_search() {
     for seed in 1..60 {
         let mut entries = vec![(0, 0, 1.), (1, 1, 1.)];
+
         for j in 0..9 {
             entries.push((0, j + 2, ((seed * j + 2 * j * j) % 17) as f64));
             entries.push((1, j + 2, ((seed * seed + j * j + 1) % 13) as f64));
@@ -299,21 +301,94 @@ fn weighted_capacity_pairs_match_exhaustive_search() {
             Bounds::new(vec![0.; 11], hi).unwrap(),
         )
         .unwrap();
+
         let mut best = f64::INFINITY;
+
         for mask in 0..512 {
             let mut x = [0.; 11];
+
             for j in 0..9 {
                 x[j + 2] = ((mask >> j) & 1) as f64;
             }
             x[0] = 29. - p.constraints().row_dot(0, &x);
             x[1] = 17. - p.constraints().row_dot(1, &x);
+
             if x[0] >= 0. && x[1] >= 0. {
                 best = best.min(p.objective_value(&x));
             }
         }
+
         let r = solve_milp(&p, &[2, 3, 4, 5, 6, 7, 8, 9, 10], Settings::default(), 1).unwrap();
         assert_eq!(r.nodes, 0);
         assert_eq!(r.status, MilpStatus::Optimal);
         assert_eq!(r.incumbent.unwrap().objective, best);
+    }
+}
+
+#[test]
+fn signed_integer_rows_preserve_the_enumerated_optimum_and_bound() {
+    let mut state = 501u64;
+    let mut sample = || {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        ((state >> 32) % 9) as f64 - 4.
+    };
+
+    for seed in 0..200 {
+        let cost = (0..4).map(|_| sample()).collect::<Vec<_>>();
+        let entries = (0..12)
+            .map(|k| (k / 4, k % 4, sample() * if k < 4 { 1. } else { 2. }))
+            .collect::<Vec<_>>();
+
+        let rhs = sample();
+        let rows = Bounds::new(
+            vec![rhs, sample() - 4.5, -5.5],
+            vec![rhs, sample() + 4.5, 5.5],
+        )
+        .unwrap();
+
+        let p = Problem::minimize(
+            cost,
+            Csr::from_triplets(3, 4, entries).unwrap(),
+            rows,
+            Bounds::new(vec![-1.; 4], vec![1.; 4]).unwrap(),
+        )
+        .unwrap();
+
+        let mut optimum = f64::INFINITY;
+
+        for mut choice in 0..81 {
+            let x = [(); 4].map(|()| {
+                let digit = choice % 3;
+                choice /= 3;
+                digit as f64 - 1.
+            });
+
+            if (0..3).all(|i| {
+                let v = p.constraints().row_dot(i, &x);
+                v >= p.row_bounds().lower()[i] && v <= p.row_bounds().upper()[i]
+            }) {
+                optimum = optimum.min(p.objective_value(&x));
+            }
+        }
+
+        for limit in [1, 200] {
+            let r = solve_milp(&p, &[0, 1, 2, 3], Settings::default(), limit).unwrap();
+            assert!(
+                r.best_bound.is_none_or(|b| b <= optimum + 1e-7),
+                "{seed}: {r:?}"
+            );
+            assert!(
+                r.incumbent
+                    .as_ref()
+                    .is_none_or(|pt| pt.objective >= optimum)
+            );
+
+            match r.status {
+                MilpStatus::Optimal => assert_eq!(r.incumbent.unwrap().objective, optimum),
+                MilpStatus::Infeasible => assert!(optimum.is_infinite()),
+                MilpStatus::NodeLimit if limit == 1 => {}
+                _ => panic!("case {seed}: {r:?}"),
+            }
+        }
     }
 }
