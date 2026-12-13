@@ -437,7 +437,16 @@ impl Point {
     }
 }
 
+/// Temporary vectors shared by repeated solves of the same matrix.
+#[derive(Default)]
+struct Workspace {
+    correction_x: Vec<f64>,
+    correction_y: Vec<f64>,
+    products: Products,
+}
+
 struct Pdhg {
+    workspace: Workspace,
     scaling: Scaling,
     engine: Box<dyn Engine>,
     /// The step size `η`; the primal and dual steps are `η/ω` and `ηω`.
@@ -573,6 +582,7 @@ impl Solver {
             problem: problem.clone(),
             settings,
             backend: Backend::Pdhg(Pdhg {
+                workspace: Workspace::default(),
                 scaling,
                 engine,
                 step,
@@ -894,8 +904,17 @@ impl Pdhg {
         // The candidate in original units, the engine's correction, and the
         // products `A x` and `Aᵀ y` at the candidate.
         let mut candidate = Point::zero(problem);
-        let (mut correction_x, mut correction_y) = (vec![0.0; cols], vec![0.0; rows]);
-        let mut products = Products::default();
+        // Take ownership across awaits. A cancelled future leaves an empty
+        // workspace, which the next solve can safely grow from scratch.
+        let Workspace {
+            mut correction_x,
+            mut correction_y,
+            mut products,
+        } = core::mem::take(&mut self.workspace);
+        correction_x.clear();
+        correction_y.clear();
+        correction_x.resize(cols, 0.0);
+        correction_y.resize(rows, 0.0);
         let mut iterations = 0_u64;
         let mut restarts = 0_u32;
         let mut epoch_iterations = 0_u64;
@@ -1137,6 +1156,11 @@ impl Pdhg {
             center.y.copy_from_slice(&candidate.y);
         }
 
+        self.workspace = Workspace {
+            correction_x,
+            correction_y,
+            products,
+        };
         let sign = problem.sense().sign();
         let Point { x, mut y } = candidate;
 
@@ -1217,23 +1241,15 @@ impl Pdhg {
             .enumerate()
             .map(|(col, (c, aty))| sign * c + products.qx.get(col).copied().unwrap_or(0.0) - aty);
 
-        let shift = |bounds: &[f64], by: &[f64]| -> Vec<f64> {
-            bounds
-                .iter()
-                .zip(by)
-                .map(|(bound, by)| bound - by)
-                .collect()
-        };
+        fn shift<'a>(bounds: &'a [f64], by: &'a [f64]) -> impl Iterator<Item = f64> + 'a {
+            bounds.iter().zip(by).map(|(bound, by)| bound - by)
+        }
         self.engine.recenter(&Centered {
             objective: &self.scaling.objective(reduced_cost),
-            row_lower: &self
-                .scaling
-                .rows(shift(rows.lower(), &products.activity).into_iter()),
-            row_upper: &self
-                .scaling
-                .rows(shift(rows.upper(), &products.activity).into_iter()),
-            var_lower: &self.scaling.vars(shift(vars.lower(), x).into_iter()),
-            var_upper: &self.scaling.vars(shift(vars.upper(), x).into_iter()),
+            row_lower: &self.scaling.rows(shift(rows.lower(), &products.activity)),
+            row_upper: &self.scaling.rows(shift(rows.upper(), &products.activity)),
+            var_lower: &self.scaling.vars(shift(vars.lower(), x)),
+            var_upper: &self.scaling.vars(shift(vars.upper(), x)),
             dual_center: &self.scaling.duals(y.iter().copied()),
             cone_shift: &self.scaling.rows(
                 self.cone_offsets
