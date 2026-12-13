@@ -124,34 +124,51 @@ fn seeded_binary_models_match_exhaustive_enumeration() {
         ((state >> 32) % 11) as f64
     };
 
-    for seed in 0..120 {
-        let costs = (0..7).map(|_| sample() - 3.).collect();
-        let weights = (0..21)
-            .map(|k| (k / 7, k % 7, sample()))
+    // Seven columns use ordinary branching. Nine enable strong probes.
+    for seed in 0..240 {
+        let n = if seed < 120 { 7 } else { 9 };
+        let ids = (0..n).collect::<Vec<_>>();
+        let costs = (0..n).map(|_| sample() - 3.).collect();
+        let weights = (0..3 * n)
+            .map(|k| (k / n, k % n, sample()))
             .collect::<Vec<_>>();
-        let a = Csr::from_triplets(3, 7, weights).unwrap();
+        let a = Csr::from_triplets(3, n, weights).unwrap();
         let p = Problem::maximize(
             costs,
             a,
             Bounds::at_most(vec![14., 17., 16.]).unwrap(),
-            Bounds::new(vec![0.; 7], vec![1.; 7]).unwrap(),
+            Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
         )
         .unwrap();
 
         let mut best = 0.0_f64;
 
-        for mask in 0..128 {
-            let x = (0..7).map(|j| ((mask >> j) & 1) as f64).collect::<Vec<_>>();
+        for mask in 0..(1 << n) {
+            let x = (0..n).map(|j| ((mask >> j) & 1) as f64).collect::<Vec<_>>();
 
             if (0..3).all(|i| p.constraints().row_dot(i, &x) <= p.row_bounds().upper()[i]) {
                 best = best.max(p.objective_value(&x));
             }
         }
 
-        let r = solve_milp(&p, &[0, 1, 2, 3, 4, 5, 6], Settings::default(), 300).unwrap();
+        let limited = solve_milp(&p, &ids, Settings::default(), 8).unwrap();
+        assert!(
+            limited.best_bound.is_none_or(|b| b >= best - 1e-8),
+            "case {seed}"
+        );
+        let r = solve_milp(
+            &p,
+            &ids,
+            Settings {
+                tolerance: 1e-10,
+                ..Default::default()
+            },
+            1200,
+        )
+        .unwrap();
         assert_eq!(r.status, MilpStatus::Optimal, "case {seed} {r:?}");
-        assert_eq!(r.incumbent.unwrap().objective, best, "case {seed}");
-        assert!(r.gap.unwrap() < 1e-9);
+        assert_eq!(r.incumbent.as_ref().unwrap().objective, best, "case {seed}");
+        assert!(r.gap.unwrap() < 1e-9, "case {seed} {r:?}");
     }
 }
 
