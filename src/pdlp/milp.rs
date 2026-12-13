@@ -145,6 +145,7 @@ struct Branch {
     value: f64,
     original: (f64, f64),
     sibling: Option<(f64, f64)>,
+    parent_objective: f64,
     bound: f64,
 }
 
@@ -1072,7 +1073,7 @@ pub fn solve_milp(
                             parent.col,
                             parent.value,
                             lo[parent.col] > parent.value,
-                            bound - parent.bound,
+                            sign * (lp.objective - parent.parent_objective),
                         );
                     }
 
@@ -1107,6 +1108,7 @@ pub fn solve_milp(
                                     value,
                                     original: (lo[j], hi[j]),
                                     sibling: None,
+                                    parent_objective: lp.objective,
                                     bound,
                                 });
 
@@ -1268,6 +1270,7 @@ pub fn solve_milp(
                             value,
                             original: (lo[j], hi[j]),
                             sibling: Some(second),
+                            parent_objective: lp.objective,
                             bound,
                         });
                         (lo[j], hi[j]) = first;
