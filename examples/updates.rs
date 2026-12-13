@@ -38,7 +38,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .enumerate()
             .map(|(j, c)| c * (1.0 + 0.01 * ((i * (j + 1)) as f64).sin()))
             .collect();
+
         let begin = Instant::now();
+
         if i > 0 {
             solver.set_objective(costs)?;
         }

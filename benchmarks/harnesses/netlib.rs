@@ -155,6 +155,7 @@ fn check_infeasible(root: &Path, options: &Options) -> Result<(), String> {
 
                     out.flush().map_err(|e| e.to_string())?;
                 }
+
                 cert.verify(problem)
             }
             _ => false,

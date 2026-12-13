@@ -280,9 +280,11 @@ pub(super) fn interior(
     // term. Retry from the original point with balanced objective units
     // and a wider initial margin. Both passes debit the same budget.
     let point = attempt(false);
+
     if problem.quadratic().is_some() && point.is_none() {
         return attempt(true);
     }
+
     point
 }
 
@@ -331,10 +333,13 @@ fn relax_face(
 
     if normalize && let Some(q) = &mut system.hessian {
         magnitude = q.values().iter().fold(1.0_f64, |z, v| z.max(v.abs()));
+
         if !magnitude.is_finite() {
             return None;
         }
+
         q.scale(&vec![magnitude.recip(); q.nrows()], &vec![1.0; q.ncols()]);
+
         for value in objective.iter_mut().chain(&mut prices) {
             *value /= magnitude;
         }
@@ -372,6 +377,7 @@ fn relax_face(
     } else {
         target
     };
+
     // Try once on the first acceptable face and again closer to the
     // solution, where slack and multiplier magnitudes separate more clearly.
     let mut thresholds = [target, target.min(1e-9)].into_iter().peekable();
@@ -405,11 +411,13 @@ fn relax_face(
             x: iterate.x.iter().map(|v| v * scale).collect(),
             y: system.multipliers(&iterate.y, problem.num_rows()),
         };
+
         if normalize {
             for y in &mut point.y {
                 *y *= magnitude;
             }
         }
+
         scaling.to_original(&mut point.x, &mut point.y);
 
         for (col, x) in point.x.iter_mut().enumerate() {
@@ -426,6 +434,7 @@ fn relax_face(
                 best = Some(point);
                 best_error = error;
             }
+
             continue;
         }
         // Keep the best acceptable point even if a later factorization fails.
@@ -496,12 +505,14 @@ mod tests {
                 } else {
                     Problem::maximize
                 };
+
                 let rows = if equality {
                     Bounds::equal_to(vec![3.0])
                 } else {
                     Bounds::new(vec![3.0], vec![f64::INFINITY])
                 }
                 .unwrap();
+
                 let problem = make(
                     vec![-3.0 * sign, -4.0 * sign],
                     Csr::from_triplets(1, 2, [(0, 0, 1.0), (0, 1, 1.0)]).unwrap(),

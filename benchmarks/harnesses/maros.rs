@@ -190,6 +190,7 @@ fn options() -> Result<Options, String> {
     {
         return Err("only PDHG supports GPU execution".into());
     }
+
     options.settings.time_limit = Some(
         Duration::try_from_secs_f64(options.time_limit)
             .map_err(|error| format!("--time-limit: {error}"))?,
@@ -311,6 +312,7 @@ fn main() -> Result<(), String> {
                 continue;
             }
         };
+
         let problem = &model.problem;
         instance.validate_shape(problem)?;
 
@@ -334,6 +336,7 @@ fn main() -> Result<(), String> {
         };
 
         let seconds = solution.solve_time.as_secs_f64();
+
         if let Some(dir) = &options.points {
             point::export_point(
                 &dir.join(format!("{name}.tsv")),
@@ -343,6 +346,7 @@ fn main() -> Result<(), String> {
             )
             .map_err(|e| format!("{name}: {e}"))?;
         }
+
         let objective_error =
             (solution.objective - instance.objective).abs() / instance.objective.abs().max(1.0);
 

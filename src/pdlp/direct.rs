@@ -395,6 +395,7 @@ impl Direct {
                         super::boost::interior(problem, center, &options, start, &mut iterations)
                 {
                     let checked = kkt::evaluate(problem, &point.x, &point.y, &mut self.products);
+
                     if checked.worst() <= settings.tolerance {
                         self.candidate_x = point.x;
                         self.candidate_y = point.y;
@@ -402,8 +403,10 @@ impl Direct {
                         break Status::Optimal;
                     }
                 }
+
                 continue;
             }
+
             let spacing = u64::from(settings.check_every);
             let batch = iterations
                 .max(1)
