@@ -453,8 +453,8 @@ mod tests {
                 let mut plan = initial;
                 plan.work = (1 << end) - (1 << start);
 
-                for d in start..end {
-                    plan.shifts[d] = (1 + d % 4) as u8;
+                for (d, shift) in plan.shifts.iter_mut().enumerate().take(end).skip(start) {
+                    *shift = (1 + d % 4) as u8;
                 }
                 let score = roster.rescore(0, base, &plan, start, end);
                 let mut expected = start * 32 + end;
