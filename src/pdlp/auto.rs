@@ -260,7 +260,12 @@ impl Solver {
         None
     }
 
-    fn accept(&self, point: &Point, iterations: u64, start: Instant) -> Option<Solution> {
+    pub(super) fn accept(
+        &self,
+        point: &Point,
+        iterations: u64,
+        start: Instant,
+    ) -> Option<Solution> {
         let check = kkt::evaluate(
             &self.problem,
             &point.x,

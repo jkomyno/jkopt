@@ -518,3 +518,119 @@ fn crossover_seeds_a_fractional_root_without_fixing_its_children() {
     assert_eq!(full.status, MilpStatus::Optimal);
     assert_eq!(full.incumbent.unwrap().objective, 1.);
 }
+
+#[test]
+fn feasibility_projection_charges_sweeps_and_keeps_branch_bounds() {
+    // The midpoint satisfies all rows. Fixing the last bit to one leaves
+    // 2/5 on the first five bits, violating x0 + x1 >= 1.
+    let p = Problem::minimize(
+        vec![0.; 6],
+        Csr::from_triplets(
+            7,
+            6,
+            (0..6).map(|j| (0, j, 1.)).chain([(1, 0, 1.), (1, 1, 1.)]),
+        )
+        .unwrap(),
+        Bounds::new(
+            vec![3., 1., 0., 0., 0., 0., 0.],
+            vec![3., 2., 0., 0., 0., 0., 0.],
+        )
+        .unwrap(),
+        Bounds::new(vec![0.; 6], vec![1.; 6]).unwrap(),
+    )
+    .unwrap()
+    .with_offset(-7.)
+    .unwrap();
+
+    let solve = |nodes, iteration_limit| {
+        solve_milp(
+            &p,
+            &[0, 1, 2, 3, 4, 5],
+            Settings {
+                iteration_limit,
+                ..Settings::default()
+            },
+            nodes,
+        )
+        .unwrap()
+    };
+    let root = solve(1, 100);
+    assert_eq!((root.status, root.iterations), (MilpStatus::NodeLimit, 0));
+    let child = solve(2, 100);
+    assert_eq!((child.status, child.nodes), (MilpStatus::Optimal, 2));
+    assert!(child.iterations > 1 && child.iterations <= 32);
+    assert_eq!(child.best_bound, Some(-7.));
+
+    for budget in 1..=5 {
+        let limited = solve(2, budget);
+        assert!(limited.iterations <= budget);
+        assert!(matches!(
+            limited.status,
+            MilpStatus::IterationLimit | MilpStatus::NodeLimit
+        ));
+    }
+
+    let point = child.incumbent.unwrap();
+    assert_eq!(point.x[5], 1.);
+    assert_eq!(point.objective, -7.);
+    assert_eq!(point.x.iter().sum::<f64>(), 3.);
+    assert!(point.x[0] + point.x[1] >= 1.);
+}
+
+#[test]
+fn constant_objective_search_matches_binary_enumeration() {
+    let mut seed = 143_u64;
+    let mut next = || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        ((seed >> 32) % 6) as usize
+    };
+
+    let mut feasible = 0;
+
+    for trial in 0..256 {
+        let mut rows = vec![];
+        let mut lower = vec![];
+        let mut upper = vec![];
+
+        for i in 0..8 {
+            let j = next();
+            let k = (j + 1 + next() % 5) % 6;
+            rows.extend([(i, j, 1.), (i, k, 1.)]);
+
+            let kind = next();
+            lower.push(if kind == 0 { 0. } else { 1. });
+            upper.push(if kind == 1 { 2. } else { 1. });
+        }
+
+        let p = Problem::maximize(
+            vec![0.; 6],
+            Csr::from_triplets(8, 6, rows).unwrap(),
+            Bounds::new(lower, upper).unwrap(),
+            Bounds::new(vec![0.; 6], vec![1.; 6]).unwrap(),
+        )
+        .unwrap();
+
+        let valid = |x: &[f64]| {
+            (0..8).all(|i| {
+                let v = p.constraints().row_dot(i, x);
+                (p.row_bounds().lower()[i]..=p.row_bounds().upper()[i]).contains(&v)
+            })
+        };
+
+        let possible =
+            (0..64).any(|m| valid(&std::array::from_fn::<_, 6, _>(|j| f64::from((m >> j) & 1))));
+
+        let r = solve_milp(&p, &[0, 1, 2, 3, 4, 5], Settings::default(), 200).unwrap();
+
+        if possible {
+            feasible += 1;
+            assert_eq!(r.status, MilpStatus::Optimal, "{trial}");
+            let x = r.incumbent.unwrap().x;
+            assert!(valid(&x) && x.iter().all(|&v| v == 0. || v == 1.));
+        } else {
+            assert_eq!(r.status, MilpStatus::Infeasible, "{trial}");
+            assert!(r.incumbent.is_none());
+        }
+    }
+    assert!((1..256).contains(&feasible));
+}

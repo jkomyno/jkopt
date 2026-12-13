@@ -175,8 +175,19 @@ pub(super) fn trial(p: &Problem, expired: impl Fn() -> bool) -> Option<Point> {
     if !candidate(p) || expired() {
         return None;
     }
-    let mut face = Face::new(p);
+    balanced(p, expired)
+}
 
+// Also used below a verified unit-box root. Branches can fix coordinates
+// at either endpoint. Rebuild the face for each node so a sibling never
+// inherits the other branch's deductions.
+pub(super) fn balanced(p: &Problem, expired: impl Fn() -> bool) -> Option<Point> {
+    let mut face = Face::new(p);
+    let b = p.var_bounds();
+
+    for (j, v) in face.x.iter_mut().enumerate() {
+        *v = v.clamp(b.lower()[j], b.upper()[j]);
+    }
     if !face.propagate(p, false, &expired)? || expired() {
         return None;
     }

@@ -1,9 +1,40 @@
-//! Bounded attempts to repair roundoff when basis solves alone miss a
+//! Cyclic projections for feasibility trials and basis repair before a
 //! terminal check. Only the original-model verifiers can accept a point.
 
 use super::{Basic, Certificate, Problem, Simplex, certificate};
 
 const SWEEPS: usize = 256;
+
+pub(in crate::pdlp) fn project_rows(problem: &Problem, trial: &mut [f64], inv: &[f64]) {
+    let matrix = problem.constraints();
+    let vars = problem.var_bounds();
+    let rows = problem.row_bounds();
+
+    for i in 0..problem.num_rows() {
+        let ax = matrix.row_dot(i, trial);
+        let diff = ax.clamp(rows.lower()[i], rows.upper()[i]) - ax;
+
+        if diff == 0.0 {
+            continue;
+        }
+
+        let (indices, values) = matrix.row(i);
+        let norm = indices
+            .iter()
+            .zip(values)
+            .map(|(&j, &a)| inv[j as usize] * a * a)
+            .sum::<f64>();
+
+        if norm > 0.0 {
+            let step = diff / norm;
+
+            for (&j, &a) in indices.iter().zip(values) {
+                let j = j as usize;
+                trial[j] = (trial[j] + step * inv[j] * a).clamp(vars.lower()[j], vars.upper()[j]);
+            }
+        }
+    }
+}
 
 impl Simplex {
     // Cyclic projections onto the row intervals with nonbasic variables
@@ -17,7 +48,6 @@ impl Simplex {
     ) {
         let matrix = problem.constraints();
         let vars = problem.var_bounds();
-        let rows = problem.row_bounds();
 
         let mut inv = vec![0.0; trial.len()];
 
@@ -48,31 +78,7 @@ impl Simplex {
                 trial.copy_from_slice(&initial);
             }
 
-            for i in 0..problem.num_rows() {
-                let ax = matrix.row_dot(i, trial);
-                let diff = ax.clamp(rows.lower()[i], rows.upper()[i]) - ax;
-
-                if diff == 0.0 {
-                    continue;
-                }
-
-                let (indices, values) = matrix.row(i);
-                let norm = indices
-                    .iter()
-                    .zip(values)
-                    .map(|(&j, &a)| inv[j as usize] * a * a)
-                    .sum::<f64>();
-
-                if norm > 0.0 {
-                    let step = diff / norm;
-
-                    for (&j, &a) in indices.iter().zip(values) {
-                        let j = j as usize;
-                        trial[j] =
-                            (trial[j] + step * inv[j] * a).clamp(vars.lower()[j], vars.upper()[j]);
-                    }
-                }
-            }
+            project_rows(problem, trial, &inv);
 
             if k < SWEEPS {
                 let beta = k as f64 / (k + 3) as f64;

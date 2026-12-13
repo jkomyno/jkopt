@@ -1035,9 +1035,11 @@ fn sparse_dual_pivots_match_dense_after_flips_and_refactors() {
         let mut entries = (0..n).map(|j| (j / 3, j, 1.)).collect::<Vec<_>>();
         entries.extend((groups..groups + 160).map(|i| (i, 211, 1.)));
         let mut b = vec![-1.; m];
+
         for (i, v) in b[..groups].iter_mut().enumerate() {
             *v = if i % 2 == 0 { 1.5 } else { 0.5 };
         }
+
         let p = Problem::minimize(
             [1., 2., 3.].repeat(groups),
             Csr::from_triplets(m, n, entries).unwrap(),
@@ -1049,6 +1051,7 @@ fn sparse_dual_pivots_match_dense_after_flips_and_refactors() {
         let r = s.solve();
         assert_eq!(r.status, Status::Optimal);
         assert_eq!(r.objective, 175.);
+
         (
             r.iterations,
             r.x,

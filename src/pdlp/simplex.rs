@@ -9,6 +9,8 @@ mod crossover;
 mod factor;
 mod projection;
 
+pub(super) use projection::project_rows;
+
 use super::{
     Certificate, Instant, Problem, Residuals, Settings, SettingsError, Solution, Status,
     certificate, kkt, presolve,
@@ -127,6 +129,7 @@ impl State {
 
     fn update_violation(&self, mask: &mut [u64], row: usize, j: usize, eps: f64) {
         let bit = 1 << (row % 64);
+
         if self.violated(j, eps) {
             mask[row / 64] |= bit;
         } else {
@@ -454,13 +457,16 @@ impl Simplex {
     // price. All other writes are covered by the two solve supports.
     fn check_state(&self, state: &State, pivot: &mut Pivot, eps: f64) -> bool {
         let mask = &mut pivot.violations;
+
         if mask.is_empty() {
             let finite = |xs: &[f64]| xs.iter().fold(true, |all, v| all & v.is_finite());
+
             if !finite(&state.z) || !finite(&state.reduced) {
                 return false;
             }
             if Factor::index_limit(self.basic.len()) > 0 {
                 mask.resize(self.basic.len().div_ceil(64), 0);
+
                 for (i, &j) in self.basic.iter().enumerate() {
                     if state.violated(j, eps) {
                         mask[i / 64] |= 1 << (i % 64);
@@ -470,11 +476,13 @@ impl Simplex {
         } else {
             for &i in &pivot.affected {
                 let j = self.basic[i];
+
                 if !state.z[j].is_finite() {
                     return false;
                 }
                 state.update_violation(mask, i, j, eps);
             }
+
             if pivot.support.iter().any(|&j| !state.reduced[j].is_finite()) {
                 return false;
             }
@@ -514,11 +522,13 @@ impl Simplex {
                 largest = score;
             }
         };
+
         if pivot.violations.is_empty() {
             (0..self.basic.len()).for_each(consider);
         } else {
             for (k, &word) in pivot.violations.iter().enumerate() {
                 let mut bits = word;
+
                 while bits != 0 {
                     consider(k * 64 + bits.trailing_zeros() as usize);
                     bits &= bits - 1;
@@ -726,22 +736,27 @@ impl Simplex {
             if j < n {
                 let (indices, values) = self.columns.row(j);
                 indexed &= touched.len() + indices.len() <= limit;
+
                 if indexed {
                     touched.extend(indices.iter().map(|&i| i as usize));
                 }
+
                 for (&i, &a) in indices.iter().zip(values) {
                     rhs[i as usize] -= delta * a;
                 }
             } else {
                 indexed &= touched.len() < limit;
+
                 if indexed {
                     touched.push(j - n);
                 }
+
                 rhs[j - n] -= delta;
             }
             state.z[j] = value;
             self.status[j] = to;
         }
+
         if !indexed {
             touched.clear();
         }
@@ -749,6 +764,7 @@ impl Simplex {
 
         if touched.is_empty() {
             pivot.violations.clear();
+
             for (i, &j) in self.basic.iter().enumerate() {
                 state.z[j] += rhs[i];
             }
@@ -758,6 +774,7 @@ impl Simplex {
             for &i in touched.iter() {
                 let j = self.basic[i];
                 state.z[j] += rhs[i];
+
                 if !state.z[j].is_finite() {
                     pivot.violations.clear();
                 }
@@ -866,6 +883,7 @@ impl Simplex {
         state.z[leaving] = bound;
         let price = state.reduced[column] / d;
         let indexed = pivot.dual_feasible && !pivot.support.is_empty() && price.is_finite();
+
         if !indexed || pivot.affected.is_empty() || !delta.is_finite() {
             pivot.violations.clear();
         }
@@ -929,6 +947,7 @@ impl Simplex {
             clear_work(&mut pivot.cross, touched);
             let first = pivot.support.partition_point(|&j| j < n);
             let mut norm = 0.;
+
             for &j in &pivot.support[first..] {
                 let v = pivot.prices[j];
                 norm += v * v;
@@ -936,6 +955,7 @@ impl Simplex {
                 touched.push(j - n);
             }
             self.factor.forward(&mut pivot.cross, touched);
+
             norm
         };
 
@@ -1062,6 +1082,7 @@ impl Simplex {
                 Step::Optimal => unreachable!(),
                 Step::Flip { column, to } => {
                     pivot.violations.clear();
+
                     let target = state.bounds[column].endpoint(to);
                     self.move_column(state, &pivot, column, target - state.z[column]);
                     state.z[column] = target;

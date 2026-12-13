@@ -20,7 +20,7 @@ pub enum MilpStatus {
     Infeasible,
     /// The search still has open nodes.
     NodeLimit,
-    /// The shared simplex iteration budget was exhausted.
+    /// The shared relaxation iteration budget was exhausted.
     IterationLimit,
     /// The search reached its wall-clock limit.
     TimeLimit,
@@ -70,7 +70,7 @@ pub struct MilpSolution {
     pub gap: Option<f64>,
     /// LP solves started, including the root.
     pub nodes: u64,
-    /// Total simplex iterations.
+    /// Total simplex iterations, sequential crossover pushes and projection sweeps.
     pub iterations: u64,
     /// Elapsed time including search setup.
     pub solve_time: Duration,
@@ -213,6 +213,56 @@ fn equilibrate(problem: &Problem) -> Option<Problem> {
     .ok()?
     .with_offset(problem.offset())
     .ok()
+}
+
+// A constant objective makes every feasible point optimal. Try the
+// balanced point on this node's box, then project onto the row intervals
+// without moving fixed variables. Failure says nothing about feasibility.
+// All sweeps, including unsuccessful attempts, consume the shared budget.
+fn feasible_node(
+    solver: &Solver,
+    iterations: &mut u64,
+    limit: u64,
+    stop: impl Fn() -> bool,
+) -> Option<super::Solution> {
+    let start = Instant::now();
+    let p = solver.problem();
+    let mut point = super::face::balanced(p, &stop)?;
+
+    if stop() {
+        return None;
+    }
+
+    if let Some(lp) = solver.accept(&point, 0, start) {
+        return Some(lp);
+    }
+
+    let b = p.var_bounds();
+    let inv = b
+        .lower()
+        .iter()
+        .zip(b.upper())
+        .map(|(l, h)| f64::from(l < h))
+        .collect::<Vec<_>>();
+
+    // Leave at least one iteration for simplex on fallback.
+    let sweeps = (limit - *iterations - 1).min(32);
+
+    for k in 1..=sweeps {
+        if stop() {
+            return None;
+        }
+
+        super::simplex::project_rows(p, &mut point.x, &inv);
+        *iterations += 1;
+
+        if (k % 4 == 0 || k == sweeps)
+            && let Some(lp) = solver.accept(&point, 0, start)
+        {
+            return Some(lp);
+        }
+    }
+    None
 }
 
 /// Solves a linear program with discrete columns.
@@ -393,7 +443,12 @@ pub fn solve_milp(
             .is_some_and(|limit| start.elapsed() >= limit / 3)
     };
 
-    if problem.num_rows() > problem.num_vars()
+    let tall = problem.num_rows() > problem.num_vars();
+    let feasibility =
+        tall && problem.objective().iter().all(|&c| c == 0.) && super::face::candidate(problem);
+
+    if tall
+        && !feasibility
         && let Some(point) = super::face::trial(&solver.problem, stop)
         && !stop()
         && super::kkt::evaluate(&solver.problem, &point.x, &point.y, &mut Default::default())
@@ -419,17 +474,11 @@ pub fn solve_milp(
                 break NodeLimit;
             }
 
-            solver.settings.time_limit = settings
-                .time_limit
-                .map(|t| t.saturating_sub(start.elapsed()));
-
-            if solver.settings.time_limit == Some(Duration::ZERO) {
+            if expired() {
                 break TimeLimit;
             }
 
-            solver.settings.iteration_limit = settings.iteration_limit - result.iterations;
-
-            if solver.settings.iteration_limit == 0 {
+            if result.iterations >= settings.iteration_limit {
                 break IterationLimit;
             }
 
@@ -438,7 +487,23 @@ pub fn solve_milp(
                 .set_var_bounds(vars)
                 .expect("same number of variables");
             result.nodes += 1;
-            let mut lp = solver.solve();
+            let mut lp = if feasibility
+                && !stop()
+                && let Some(lp) = feasible_node(
+                    &solver,
+                    &mut result.iterations,
+                    settings.iteration_limit,
+                    stop,
+                ) {
+                lp
+            } else {
+                solver.settings.time_limit = settings
+                    .time_limit
+                    .map(|t| t.saturating_sub(start.elapsed()));
+
+                solver.settings.iteration_limit = settings.iteration_limit - result.iterations;
+                solver.solve()
+            };
             result.iterations += lp.iterations;
             let node = solver.problem();
 
