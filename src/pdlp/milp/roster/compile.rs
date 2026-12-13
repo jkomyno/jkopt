@@ -291,6 +291,7 @@ pub(super) fn compile(
     // the cheapest shift separately, so include shift prices only after
     // the projection to avoid double charging.
     let dual = bound::prepare(p, simplex, &roster, &roles, stop);
+
     for (j, &role) in roles.iter().enumerate() {
         if let Role::Shift(w, d, k) = role {
             let price = p.objective()[j] as u16;
@@ -303,6 +304,7 @@ pub(super) fn compile(
             }
         }
     }
+
     let mut blocks = vec![];
     let mut prices = Vec::with_capacity(roster.costs.len());
 
@@ -336,21 +338,26 @@ fn penalties(
     stop: &impl Fn() -> bool,
 ) -> Option<()> {
     let r = p.row_bounds();
+
     for (j, role) in roles.iter().enumerate() {
         if j % 128 == 0 && stop() {
             return None;
         }
         let price = p.objective()[j];
+
         if !matches!(role, Role::Other) || price == 0. {
             continue;
         }
+
         let rows = simplex.column_rows(j);
         let mut owner = None;
         let mut mask = 0u32;
         let mut count = true;
+
         for &i in rows {
             let (js, v) = p.constraints().row(i as usize);
             count &= js.len() == roster.days * roster.kinds + 1;
+
             for (&col, &a) in js.iter().zip(v) {
                 let w = match roles[col as usize] {
                     Role::Other if col as usize == j => continue,
@@ -366,14 +373,17 @@ fn penalties(
                     }
                     _ => return None,
                 };
+
                 if owner.replace(w).is_some_and(|other| other != w) {
                     return None;
                 }
             }
         }
+
         let Some(w) = owner else { continue };
         let cost = &mut roster.costs[w];
         let start = (mask.trailing_zeros() as usize).min(roster.days - 3);
+
         if !count && mask >> (start + 3) != 0 {
             return None;
         }
@@ -382,41 +392,53 @@ fn penalties(
         } else {
             &mut cost.local[start][..]
         };
+
         let mut required = [0u16; 125];
+
         for &i in rows {
             let i = i as usize;
             let (js, v) = p.constraints().row(i);
             let sign = v[js.iter().position(|&col| col as usize == j)?];
+
             for (code, value) in required[..table.len()].iter_mut().enumerate() {
                 let mut activity = code as f64;
+
                 if !count {
                     let shifts = [code % 5, code / 5 % 5, code / 25];
                     let work =
                         (0..3).fold(0u32, |m, k| m | u32::from(shifts[k] != 0) << (start + k));
+
                     activity = 0.;
+
                     for (&col, &x) in js.iter().zip(v) {
                         let on = match roles[col as usize] {
                             Role::Shift(_, d, k) => shifts[d - start] == k,
                             Role::Group(_, g) => work & cost.groups[g] != 0,
                             _ => false,
                         };
+
                         if on {
                             activity += x;
                         }
                     }
                 }
+
                 let amount = if sign > 0. {
                     r.lower()[i].ceil() - activity
                 } else {
                     activity - r.upper()[i].floor()
                 };
+
                 let penalty = amount.max(0.) * price;
+
                 if penalty > 65535. {
                     return None;
                 }
+
                 *value = (*value).max(penalty as u16);
             }
         }
+
         for (c, value) in table.iter_mut().zip(required) {
             *c = c.checked_add(value)?;
         }

@@ -271,6 +271,8 @@ pub(super) fn improve(
         }
         fixed
     });
+
     let lower = dual.map(|dp| dp.lower(price_stop));
+
     Some(Trial { fixed, lower })
 }

@@ -485,6 +485,7 @@ pub fn solve_milp(
                     .time_limit
                     .is_some_and(|t| start.elapsed() >= t - t / 3)
             };
+
             if bound < sign * point.objective
                 && let Some(trial) =
                     roster::improve(original, simplex, &point, improve_stop, price_stop)

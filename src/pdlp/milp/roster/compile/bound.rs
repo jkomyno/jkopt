@@ -15,13 +15,17 @@ impl Rows<'_> {
             .iter()
             .min_by_key(|(j, _)| self.simplex.column_rows(*j as usize).len())?;
         terms.sort_unstable();
+
         let bounds = self.p.row_bounds();
+
         for &i in self.simplex.column_rows(anchor as usize) {
             let i = i as usize;
+
             if bounds.lower()[i] < lo || bounds.upper()[i] > hi {
                 continue;
             }
             let (js, a) = self.p.constraints().row(i);
+
             if js.len() == terms.len()
                 && js
                     .iter()
@@ -43,12 +47,15 @@ fn partition(rows: &Rows, active: &[&[u32]], runs: &[u32], rest: bool) -> Option
     let n = active.len();
     let rhs = f64::from(rest);
     let mut terms = Vec::new();
+
     for (d, cols) in active.iter().enumerate() {
         terms.clear();
         terms.extend(cols.iter().map(|&j| (j, 1)));
+
         for start in 0..=d {
             for end in d + 1..=n {
                 let j = runs[start * WIDTH + end];
+
                 if j == u32::MAX {
                     return None;
                 }
@@ -56,6 +63,7 @@ fn partition(rows: &Rows, active: &[&[u32]], runs: &[u32], rest: bool) -> Option
             }
         }
         rows.require(&mut terms, rhs, rhs)?;
+
         if d > 0 {
             terms.clear();
             terms.extend((0..d).map(|s| (runs[s * WIDTH + d], 1)));
@@ -68,7 +76,9 @@ fn partition(rows: &Rows, active: &[&[u32]], runs: &[u32], rest: bool) -> Option
 
 fn verify(rows: &Rows, roster: &Builder, roles: &[Role], stop: &impl Fn() -> bool) -> Option<()> {
     let mut runs = vec![u32::MAX; roster.costs.len() * 3 * WIDTH * WIDTH];
+
     let mut groups = vec![[u32::MAX; 8]; roster.costs.len()];
+
     for (j, role) in roles.iter().enumerate() {
         let slot = match *role {
             Role::Group(w, g) => &mut groups[w][g],
@@ -79,36 +89,46 @@ fn verify(rows: &Rows, roster: &Builder, roles: &[Role], stop: &impl Fn() -> boo
             }
             _ => continue,
         };
+
         if *slot != u32::MAX || rows.p.var_bounds().upper()[j] != 1. {
             return None;
         }
+
         *slot = j as u32;
     }
+
     let mut days = roster.columns.chunks_exact(roster.kinds);
+
     for (w, cost) in roster.costs.iter().enumerate() {
         if stop() {
             return None;
         }
+
         let shifts: Vec<_> = days.by_ref().take(roster.days).collect();
         let indices = |k: usize| &runs[(3 * w + k) * WIDTH * WIDTH..];
         partition(rows, &shifts, indices(0), false)?;
         partition(rows, &shifts, indices(1), true)?;
+
         // A group is active iff at least one of its days is worked.
         let flags = &groups[w][..cost.groups.len()];
+
         for (&flag, &mask) in flags.iter().zip(&cost.groups) {
             if flag == u32::MAX {
                 return None;
             }
             let mut all = vec![(flag, 1)];
+
             for (d, cols) in shifts.iter().enumerate() {
                 if mask & (1 << d) == 0 {
                     continue;
                 }
+
                 let mut terms = vec![(flag, 1)];
                 terms.extend(cols.iter().map(|&j| (j, -1)));
                 all.extend_from_slice(&terms[1..]);
                 rows.require(&mut terms, 0., f64::INFINITY)?;
             }
+
             rows.require(&mut all, f64::NEG_INFINITY, 0.)?;
         }
         partition(
@@ -135,8 +155,10 @@ impl Calendar {
         // Minimize each three-day window over shift types independently.
         // Allowing incompatible choices across windows only lowers cost.
         let mut local = Vec::new();
+
         for (d, table) in cost.local.iter().enumerate() {
             let mut min = [u16::MAX; 8];
+
             for (code, &value) in table.iter().enumerate() {
                 let bits = usize::from(code % 5 != 0)
                     + 2 * usize::from(code / 5 % 5 != 0)
@@ -158,14 +180,17 @@ impl Calendar {
 
     fn extra(&self, mask: u32) -> i64 {
         let mut sum = i64::from(self.count[mask.count_ones() as usize]);
+
         for &(d, ref table) in &self.local {
             sum += i64::from(table[((mask >> d) & 7) as usize]);
         }
+
         let mut flags = self
             .groups
             .iter()
             .enumerate()
             .fold(0u32, |m, (g, &days)| m | u32::from(mask & days != 0) << g);
+
         while flags != 0 {
             let start = flags.trailing_zeros() as usize;
             let end = start + (flags >> start).trailing_ones() as usize;
@@ -180,6 +205,7 @@ impl Calendar {
 // day prices of magnitude <= 2^20 plus a u16 shift cost scaled by
 // 1024. Even 128 such calendars and the demand term fit in i64.
 const SCALE: i64 = 1024;
+
 type Prices = [i64; WIDTH];
 
 struct Pricing<'a> {
@@ -194,6 +220,7 @@ struct Pricing<'a> {
 impl Pricing<'_> {
     fn arc(&self, k: usize, start: usize, end: usize) -> i64 {
         let cost = i64::from(self.calendar.runs[(k * WIDTH + start) * WIDTH + end]) * SCALE;
+
         if k == 0 {
             cost + self.prefix[start] - self.prefix[end]
         } else {
@@ -218,13 +245,16 @@ impl Pricing<'_> {
                 .min((cost + self.calendar.extra(mask) * SCALE, mask));
             return Some(());
         }
+
         *work = work.checked_sub(1)?;
+
         if work.is_multiple_of(4096) && (self.stop)() {
             return None;
         }
         for i in start + 1..=self.calendar.days {
             let end = self.order[k][start][i] as usize;
             let next = cost + self.arc(k, start, end);
+
             if next + self.suffix[1 - k][end] >= self.best.0 {
                 break;
             }
@@ -248,9 +278,11 @@ impl Pricing<'_> {
             best: (i64::MAX, 0),
             order: [[[0; WIDTH]; WIDTH]; 2],
         };
+
         for (d, &price) in prices.iter().take(calendar.days).enumerate() {
             dp.prefix[d + 1] = dp.prefix[d] + price;
         }
+
         // Ignore nonnegative count, group and local penalties until a
         // complete calendar is known. The cheapest suffix bounds every
         // completion even when some day prices are negative.
@@ -258,16 +290,19 @@ impl Pricing<'_> {
             for k in 0..2 {
                 let mut arcs = [(0i64, 0u8); WIDTH];
                 let arcs = &mut arcs[start + 1..=calendar.days];
+
                 for (arc, end) in arcs.iter_mut().zip(start + 1..=calendar.days) {
                     *arc = (dp.arc(k, start, end) + dp.suffix[1 - k][end], end as u8);
                 }
                 arcs.sort_unstable();
                 dp.suffix[k][start] = arcs[0].0;
+
                 for (i, &(_, end)) in (start + 1..).zip(arcs.iter()) {
                     dp.order[k][start][i] = end;
                 }
             }
         }
+
         for k in 0..2 {
             dp.visit(k, 0, 0, 0, work)?;
         }
@@ -292,45 +327,57 @@ pub(super) fn prepare(
         return None;
     }
     verify(&Rows { p, simplex }, roster, roles, stop)?;
+
     let mut families: Vec<(Calendar, i64)> = vec![];
     let mut classes = vec![];
+
     for cost in &roster.costs {
         let cal = Calendar::project(cost);
         let idx = families
             .iter()
             .position(|(other, _)| *other == cal)
             .unwrap_or(families.len());
+
         if idx == families.len() {
             families.push((cal, 0));
         }
         families[idx].1 += 1;
         classes.push(idx);
     }
+
     let mut demand = [0; WIDTH];
+
     for (d, need) in demand.iter_mut().enumerate().take(roster.days) {
         for k in 0..roster.kinds {
             let rhs = p.row_bounds().lower()[d * roster.kinds + k];
+
             if !(0.0..=128.).contains(&rhs) || rhs.fract() != 0. {
                 return None;
             }
+
             *need += rhs as i64;
         }
     }
+
     // Start with one pricing problem per distinct calendar. At the best
     // day prices, restore the cheapest shift cost on each worked day and
     // refine the prices with one independent problem per worker.
     let mut workers = vec![];
+
     for (w, cols) in roster
         .columns
         .chunks_exact(roster.days * roster.kinds)
         .enumerate()
     {
         let mut shift = [0; WIDTH];
+
         for (d, js) in cols.chunks_exact(roster.kinds).enumerate() {
             shift[d] = js.iter().map(|&j| p.objective()[j as usize] as i64).min()? * SCALE;
         }
+
         workers.push((classes[w], shift));
     }
+
     Some(Dual {
         families,
         workers,
@@ -350,54 +397,67 @@ impl Dual {
             .iter()
             .map(|(cal, n)| (cal, *n, [0; WIDTH]))
             .collect();
+
         let individual: Vec<_> = self
             .workers
             .iter()
             .map(|(idx, shift)| (&self.families[*idx].0, 1, *shift))
             .collect();
+
         let mut prices = [0i64; WIDTH];
         let mut best = 0;
         let mut best_prices = prices;
         let mut work = 6_000_000;
+
         'stage: for (batch, rounds, initial) in [(&grouped, 96, 6.), (&individual, 32, 0.5)] {
             prices = best_prices;
             let mut velocity = [0.; WIDTH];
+
             for round in 0..rounds {
                 let mut value = prices.iter().zip(demand).map(|(a, b)| a * b).sum::<i64>();
                 let mut grad = demand;
+
                 for (cal, n, shift) in batch {
                     if stop() {
                         break 'stage;
                     }
+
                     let adjusted = std::array::from_fn(|i| prices[i] - shift[i]);
                     let Some((cost, mask)) = Pricing::minimum(cal, &adjusted, &mut work, &stop)
                     else {
                         break 'stage;
                     };
                     value += n * cost;
+
                     for (d, g) in grad.iter_mut().enumerate() {
                         *g -= n * i64::from((mask >> d) & 1);
                     }
                 }
+
                 if value > best {
                     best = value;
                     best_prices = prices;
                 }
+
                 let mut norm = 0.;
+
                 for (v, g) in velocity.iter_mut().zip(grad) {
                     *v = 0.5 * *v + g as f64;
                     norm += *v * *v;
                 }
+
                 if norm == 0. {
                     break;
                 }
                 let step = initial * SCALE as f64 * 0.002f64.powf(round as f64 / rounds as f64)
                     / norm.sqrt();
+
                 for (p, v) in prices.iter_mut().zip(velocity) {
                     *p = (*p + (v * step).round() as i64).clamp(-(1 << 20), 1 << 20);
                 }
             }
         }
+
         // Original objective coefficients and all variables are integral.
         ((best + SCALE - 1) / SCALE) as f64
     }
@@ -414,9 +474,11 @@ mod tests {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             seed >> 16
         };
+
         for days in 3..=10 {
             let mut cost = Cost::new(days);
             cost.groups = vec![3, 6, 1 << (days - 1)];
+
             for _ in 0..12 {
                 for c in cost
                     .runs
@@ -426,6 +488,7 @@ mod tests {
                 {
                     *c = (draw() % 23) as u16;
                 }
+
                 let prices: Prices = std::array::from_fn(|_| i64::from(draw()) - 32768);
                 let calendar = Calendar::project(&cost);
                 let mut work = 0;
@@ -433,6 +496,7 @@ mod tests {
                 let mut work = 1_000_000;
                 let (value, witness) =
                     Pricing::minimum(&calendar, &prices, &mut work, &|| false).unwrap();
+
                 let mut blocks = vec![];
                 let prices_by_run = Cost {
                     local: cost.local.clone(),
@@ -441,13 +505,16 @@ mod tests {
                     groups: cost.groups.clone(),
                 }
                 .pack(&mut blocks);
+
                 let full = |mask: u32| {
                     let mut sum = i64::from(prices_by_run.calendar(&blocks, days, mask)) * SCALE;
+
                     for (d, &price) in prices.iter().enumerate().take(days) {
                         if mask & (1 << d) != 0 {
                             sum -= price;
                         }
                     }
+
                     for (d, table) in cost.local.iter().enumerate() {
                         let selected = (mask >> d) & 7;
                         let min = table
@@ -464,6 +531,7 @@ mod tests {
                             .unwrap();
                         sum += i64::from(min) * SCALE;
                     }
+
                     sum
                 };
                 assert_eq!(value, full(witness));
