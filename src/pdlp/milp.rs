@@ -6,6 +6,7 @@ use super::{
 };
 use core::fmt;
 
+mod assignment;
 mod bins;
 mod dive;
 mod flow;
@@ -58,6 +59,8 @@ pub enum MilpMethod {
     BinaryPacking,
     /// Packing into the minimum number of unit-cost bins by total load.
     BinPacking,
+    /// Enumerate permutations with lower bounds on pair costs.
+    QuadraticAssignment,
     /// Branch and bound using reusable CPU simplex bases.
     BranchAndBound,
 }
@@ -411,6 +414,26 @@ pub fn solve_milp(
         result.gap = Some(0.);
         result.incumbent = Some(point);
         result.status = MilpStatus::Optimal;
+        result.solve_time = start.elapsed();
+        return Ok(result);
+    }
+    let mut first = None;
+    if let Some((point, complete)) = assignment::solve(problem, integer_columns, expired, || {
+        first = Some(start.elapsed())
+    }) {
+        result.method = MilpMethod::QuadraticAssignment;
+        result.first_incumbent_time = first;
+        if complete {
+            result.status = Optimal;
+            result.best_bound = Some(point.objective);
+            result.gap = Some(0.);
+        } else {
+            // All accepted placement and interaction costs are nonnegative.
+            result.best_bound = Some(problem.offset());
+            result.gap = Some((point.objective - problem.offset()) / point.objective.abs().max(1.));
+            result.status = TimeLimit;
+        }
+        result.incumbent = Some(point);
         result.solve_time = start.elapsed();
         return Ok(result);
     }
