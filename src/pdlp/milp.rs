@@ -474,13 +474,17 @@ pub fn solve_milp(
     let mut bound = f64::NEG_INFINITY;
 
     if !expired()
-        && let Some((point, lower)) = activation::trial(problem, integer_columns, expired)
-            .or_else(|| schedule::trial(problem, integer_columns))
+        && let Some((point, lower)) =
+            activation::trial(problem, integer_columns, expired).or_else(|| {
+                schedule::trial(problem, integer_columns, expired, || {
+                    first = Some(start.elapsed())
+                })
+            })
     {
         bound = lower.unwrap_or(f64::NEG_INFINITY);
 
         if bound <= sign * point.objective {
-            result.first_incumbent_time = Some(start.elapsed());
+            result.first_incumbent_time = Some(first.unwrap_or_else(|| start.elapsed()));
             let optimal = sign * point.objective == bound;
             result.incumbent = Some(point);
 

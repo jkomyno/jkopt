@@ -280,11 +280,89 @@ impl Model {
     }
 }
 
-pub(super) fn trial(p: &Problem, ids: &[usize]) -> Option<(Incumbent, Option<f64>)> {
+struct Search<'a> {
+    model: &'a Model,
+    best: Vec<usize>,
+    cost: i64,
+    visits: usize,
+}
+
+impl Search<'_> {
+    // Every prefix is scheduled as early as possible. Delaying a job
+    // cannot improve its cost or permit any successor to start sooner.
+    fn visit(
+        &mut self,
+        order: &mut [usize],
+        k: usize,
+        time: i64,
+        cost: i64,
+        stop: &impl Fn() -> bool,
+    ) -> bool {
+        if self.visits == 65_536 || (self.visits.is_multiple_of(64) && stop()) {
+            return false;
+        }
+        self.visits += 1;
+
+        if cost >= self.cost {
+            return true;
+        }
+        if k == order.len() {
+            self.best.copy_from_slice(order);
+            self.cost = cost;
+            return true;
+        }
+        if cost + self.model.bound(time, &order[k..]) >= self.cost {
+            return true;
+        }
+        for i in k..order.len() {
+            order.swap(k, i);
+            let (finish, extra) = self.model.jobs[order[k]].place(time);
+            let done = self.visit(order, k + 1, finish, cost + extra, stop);
+            order.swap(k, i);
+
+            if !done {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+pub(super) fn trial(
+    p: &Problem,
+    ids: &[usize],
+    stop: impl Fn() -> bool,
+    found: impl FnOnce(),
+) -> Option<(Incumbent, Option<f64>)> {
     let model = Model::read(p, ids)?;
-    let order = model.seed();
-    let point = model.point(p, ids, &order)?;
-    Some((point, Some((model.offset + model.bound(0, &order)) as f64)))
+    let mut order = model.seed();
+    let seed = model.point(p, ids, &order)?;
+
+    found();
+
+    let mut search = Search {
+        model: &model,
+        best: order.clone(),
+        cost: model.cost(&order),
+        visits: 0,
+    };
+    let complete = search.visit(&mut order, 0, 0, 0, &stop);
+
+    // The relaxed optimum is a lower bound even if the inactive sides
+    // exclude its schedule. An interrupted search can only use the root
+    // bound, never the cost of the best permutation seen so far.
+    let lower = if complete {
+        search.cost
+    } else {
+        model.bound(0, &order)
+    };
+
+    let point = if search.best == order {
+        seed
+    } else {
+        model.point(p, ids, &search.best).unwrap_or(seed)
+    };
+    Some((point, Some((model.offset + lower) as f64)))
 }
 
 #[cfg(test)]
@@ -364,6 +442,63 @@ mod tests {
 
         // A too-small M can cut off the relaxed optimum.
         let (p, ids) = instance(&data, 2., false);
-        assert!(trial(&p, &ids).is_none());
+        assert!(trial(&p, &ids, || false, || {}).is_none());
+    }
+
+    fn enumerate(data: &[(i64, i64, i64)], order: &mut [usize], k: usize) -> i64 {
+        if k == order.len() {
+            let mut time = 0;
+            let mut value = -7;
+
+            for &j in order.iter() {
+                let (release, due, duration) = data[j];
+                time = time.max(release);
+                value += time + (time - due).max(0);
+                time += duration;
+            }
+            return value;
+        }
+
+        let mut best = i64::MAX;
+
+        for i in k..order.len() {
+            order.swap(k, i);
+            best = best.min(enumerate(data, order, k + 1));
+            order.swap(k, i);
+        }
+        best
+    }
+
+    #[test]
+    fn permutations_bound_interrupted_search_and_match_complete_search() {
+        let mut state = 85_u64;
+        let mut draw = |modulus| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (state >> 32) as i64 % modulus
+        };
+
+        let mut improved = 0;
+
+        for n in 2..=8 {
+            for _ in 0..12 {
+                let data: Vec<_> = (0..n)
+                    .map(|_| (draw(20), draw(40) - 5, draw(9) + 1))
+                    .collect();
+
+                let expected = enumerate(&data, &mut (0..n).collect::<Vec<_>>(), 0) as f64;
+                let (p, ids) = instance(&data, 1000., false);
+                let (seed, bound) = trial(&p, &ids, || true, || {}).unwrap();
+                assert!(bound.unwrap() <= expected && expected <= seed.objective);
+                improved += usize::from(seed.objective > expected);
+                let result = crate::solve_milp(&p, &ids, Default::default(), 1).unwrap();
+                assert_eq!(result.nodes, 0);
+                assert_eq!(result.status, crate::MilpStatus::Optimal);
+                assert_eq!(result.best_bound, Some(expected));
+                let point = result.incumbent.unwrap();
+                assert_eq!(point.violation, 0.);
+                assert_eq!(point.objective, expected);
+            }
+        }
+        assert!(improved > 0);
     }
 }
