@@ -4,7 +4,8 @@ The [previous experiment](root.md) found optimal continuous points for
 two models. Branch-and-bound still spent its full second solving the
 root relaxation. With [crossover](../docs/architecture.md#lp-crossover),
 both searches now finish the root and start the first child. All four
-integer searches still run out of time.
+integer searches still run out of time. See [child relaxations](reoptimization.md)
+for the follow-up on constant objectives and sparse updates.
 
 ## Matched MILP comparison
 
