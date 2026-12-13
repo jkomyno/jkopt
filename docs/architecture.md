@@ -1189,6 +1189,72 @@ The pass shares the initial dive deadline. It skips unit partitions,
 models with fewer than 16 integer columns, and models exceeding 100,000
 rows, 100,000 columns or 500,000 nonzeros. Separate work limits cap
 initial repair and exchanges even without a wall-clock limit.
+The cost-ordered pass can be followed by up to three deterministic
+shuffles. Each pass starts from the preceding assignment. The best
+verified point survives if a later pass fails or runs out of time.
+
+### Early row prices
+
+The [pricing pass](../src/pdlp/milp/prices.rs) starts at zero prices
+and visits each row once. Write one side as `vᵀx ≥ b`. Raising its
+price t changes column j's reduced cost from r to `r − t v_j`.
+The cheaper box endpoint switches at `t = r / v_j`. At a tie use the
+endpoint giving greater row activity. This gives the right derivative
+`b − vᵀx` of the dual objective along the chosen coordinate.
+
+If this derivative is positive, sort the positive breakpoints and
+subtract the available activity gain at each switch. Stop where the
+derivative becomes nonpositive. The sweep skips very long rows and
+directions with nonfinite initial deficit. It can supply a bound
+even when the root LP runs out of time. Only the independently
+recomputed [box minimum](../src/pdlp/certificate.rs) can raise the
+search bound. The zero-price bound remains available if repricing fails.
+
+### Fixed-charge networks
+
+The [network pass](../src/pdlp/milp/network.rs) recognizes nonnegative
+continuous arc flows with one binary switch per arc. Each flow has
+opposite unit coefficients in two balance equations and satisfies
+`x ≤ M z`. The minimization objective charges nonnegative integer costs
+to the switches. Balances, capacities on the links, charges and the
+objective offset must be integers of magnitude at most one million.
+The pass handles up to 2,048 nodes and 10,000 arcs on CPU.
+
+The routing heuristic sends flow along cheapest paths from remaining
+supplies to demands. It reuses open arcs for free. Reverse arcs let it
+cancel earlier shipments when several sources compete. It also tries
+routes discounted according to the residual costs from cut packing.
+Every proposed point must satisfy the original model, including capacity
+limits, before it can be used.
+
+Three lower bounds exploit different network structures.
+
+* **Directed cuts.** Summing conservation equations over a set with
+  positive net demand proves that some incoming arc must be active.
+  Grow such sets backwards over arcs with zero residual cost. Charge
+  each cut the smallest remaining incoming cost and debit every entering
+  arc by that amount. No arc pays more than its charge. The sum of cut
+  prices is valid even if interrupted.
+* **Directed Steiner trees.** With one source, every feasible support
+  contains a tree reaching the demand nodes. Relax capacities and compute
+  the minimum tree cost for each subset of up to eight destinations and
+  each possible root. Merge two disjoint subsets at a branching vertex,
+  then run reverse shortest paths to account for the shared path to it.
+  The table has at most 131,072 entries. Reconstruct the flow by sending
+  the total demand of each subset along its shared path.
+* **Series and parallel composition.** Without capacity limits, a
+  two-terminal component has a minimum inflow, a cost there, and a
+  constant surcharge for any greater inflow. A single arc has minimum
+  zero and surcharge equal to its charge. Parallel components add their
+  minima and base costs. All excess can use the cheaper surcharge. In
+  series, the second component receives the first inflow less the first
+  component's internal demand and the joining vertex's demand. Raise
+  the inflow just enough to meet both minima, paying each surcharge
+  triggered there. Any further increase triggers the remaining charges.
+  Reduction to one component gives a bound at the fixed source inflow.
+
+The solver can finish in presolve if a checked point meets its bound.
+Otherwise branch and bound can continue with the incumbent and bound.
 
 ### Switched quantities
 

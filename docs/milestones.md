@@ -1,4 +1,4 @@
-# Milestones 5–10
+# Milestones 5–11
 
 ## Milestone 5. Portable solver sessions
 
@@ -72,3 +72,12 @@ integer and continuous variables. Its move scores never certify a
 bound. The [MIPLIB evaluation](../benchmarks/milp-10.md) compares
 coverage, time to first point, final objectives and proofs separately
 under a 250 ms CPU solve budget.
+
+## Milestone 11. Stronger early bounds and better incumbents
+
+Price constraints before the root LP finishes and revisit local exchanges
+in different orders. For [fixed-charge networks](architecture.md#fixed-charge-networks),
+use shared routes to construct points and separate combinatorial bounds
+to check them. The [comparison on 178 MIPLIB inputs](../benchmarks/milp-11.md)
+limits both builds to one iteration to isolate early progress, then
+compares the new build against HiGHS at 250 ms.
