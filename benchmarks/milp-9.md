@@ -151,6 +151,17 @@ The speedup column compares two ways to run the Wgpu solver.
 | 17 | 0.081 (0.078–0.084) | 19.42 (17.32–22.70) | 2.03 (1.91–2.22) | 9.56× |
 | 129 | 0.289 (0.283–0.304) | 140.58 (126.33–142.03) | 6.18 (5.88–7.77) | 22.73× |
 
+[With only the wgpu feature](results/milp-9-metal-m1-pro.tsv), the
+solver runs without optional active-set refinement. All 30 timed
+batches passed with maximum coordinate error 0.000121. On 129 lanes
+the serial path slowed more than the packed path. This explains why
+the larger batching factor coincided with a longer packed solve.
+
+| Nodes | CPU simplex | Serial Metal | Packed Metal | Serial / packed |
+|---|---:|---:|---:|---:|
+| 17 | 0.086 (0.080–0.097) | 132.76 (131.66–134.78) | 8.91 (8.19–9.29) | 14.90× |
+| 129 | 0.281 (0.277–0.302) | 627.40 (595.87–705.93) | 10.33 (9.17–13.05) | 60.76× |
+
 Warm CPU simplex still won on these tiny LPs. The packed result
 does not supply a bound for any individual node. A general MILP
 speedup would require validated lane bounds, a policy for choosing
@@ -198,4 +209,5 @@ uv run scripts/compare_roster.py target/release/jkopt --limit 5 --trials 1 \
   --names supportcase16 supportcase14 mod010 neos-2328163-agri qap10 \
   supportcase18 disctom neos-820879 neos-913984 eilC76-2
 mise exec -- cargo run --locked --release --features threads,direct,wgpu --example node_batch
+mise exec -- cargo run --locked --release --features wgpu --example node_batch
 ```
