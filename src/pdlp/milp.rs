@@ -6,6 +6,7 @@ use super::{
 };
 use core::fmt;
 
+mod activation;
 mod assignment;
 mod batch;
 
@@ -464,6 +465,25 @@ pub fn solve_milp(
         result.solve_time = start.elapsed();
         return Ok(result);
     }
+    let sign = problem.sense().sign();
+    let mut bound = f64::NEG_INFINITY;
+    if !expired()
+        && let Some((point, lower)) = activation::trial(problem, integer_columns, expired)
+    {
+        bound = lower.unwrap_or(f64::NEG_INFINITY);
+        if bound <= sign * point.objective {
+            result.first_incumbent_time = Some(start.elapsed());
+            let optimal = sign * point.objective == bound;
+            result.incumbent = Some(point);
+            if optimal {
+                result.best_bound = Some(sign * bound);
+                result.gap = Some(0.);
+                result.status = Optimal;
+                result.solve_time = start.elapsed();
+                return Ok(result);
+            }
+        }
+    }
     let original = problem;
     let scaled = equilibrate(problem);
     let problem = scaled.as_ref().unwrap_or(original);
@@ -517,9 +537,9 @@ pub fn solve_milp(
         return Ok(result);
     };
 
-    let sign = problem.sense().sign();
-    let mut bound =
-        super::face::binary_bound(original, integer_columns, expired).unwrap_or(f64::NEG_INFINITY);
+    if let Some(b) = super::face::binary_bound(original, integer_columns, expired) {
+        bound = bound.max(b);
+    }
 
     let mut solver =
         Solver::new_simplex(problem, settings.clone()).map_err(MilpError::Relaxation)?;
@@ -536,7 +556,8 @@ pub fn solve_milp(
 
     let partition = partition::recognize(original, integer_columns);
 
-    if !dive_stop()
+    if result.incumbent.is_none()
+        && !dive_stop()
         && let super::Backend::Simplex(simplex) = &solver.backend
         && let Some(x) = (if partition {
             partition::intervals(original, simplex)
