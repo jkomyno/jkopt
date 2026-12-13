@@ -944,3 +944,36 @@ fn pricing_requires_proof_that_adjacent_intervals_cannot_split() {
         }
     }
 }
+
+#[test]
+fn partition_pricing_closes_a_fractional_triangle_at_the_root() {
+    // Three free pairs admit the fractional half solution. A partition
+    // must pay for at least one singleton.
+    let p = Problem::minimize(
+        vec![0., 0., 0., 2., 3., 1.],
+        Csr::from_triplets(
+            3,
+            6,
+            [
+                (0, 0, 1.),
+                (1, 0, 1.),
+                (0, 1, 1.),
+                (2, 1, 1.),
+                (1, 2, 1.),
+                (2, 2, 1.),
+                (0, 3, 1.),
+                (1, 4, 1.),
+                (2, 5, 1.),
+            ],
+        )
+        .unwrap(),
+        Bounds::equal_to(vec![1.; 3]).unwrap(),
+        Bounds::new(vec![0.; 6], vec![1.; 6]).unwrap(),
+    )
+    .unwrap();
+    let result = solve_milp(&p, &[0, 1, 2, 3, 4, 5], Settings::default(), 1).unwrap();
+    assert_eq!(result.status, MilpStatus::Optimal);
+    assert_eq!(result.nodes, 1);
+    assert_eq!(result.best_bound, Some(1.));
+    assert_eq!(result.incumbent.unwrap().objective, 1.);
+}

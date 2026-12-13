@@ -10,6 +10,7 @@ mod dive;
 mod flow;
 mod integral;
 mod packing;
+mod partition;
 mod roster;
 
 /// Why a mixed-integer solve stopped.
@@ -658,6 +659,25 @@ pub fn solve_milp(
                             .get_or_insert_with(|| start.elapsed());
                         best = sign * point.objective;
                         result.incumbent = Some(point);
+                    }
+
+                    if result.nodes == 1
+                        && split.is_some()
+                        && !dominated(bound, best)
+                        && let Some(trial) =
+                            partition::solve(original, integer_columns, &lp.y, expired)
+                    {
+                        bound = bound.max(trial.bound);
+
+                        if let Some(point) = trial.point
+                            && sign * point.objective < best
+                        {
+                            result
+                                .first_incumbent_time
+                                .get_or_insert_with(|| start.elapsed());
+                            best = sign * point.objective;
+                            result.incumbent = Some(point);
+                        }
                     }
 
                     if !dominated(bound, best) {
