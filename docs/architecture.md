@@ -1404,6 +1404,16 @@ capacity in a representative block. Saturation-degree coloring groups
 compatible quantities. Each placement checks the remaining resource
 capacities, including switch costs in shared rows.
 
+If full loads leave shared capacity unused, the [partial-load search](../src/pdlp/milp/activation/split.rs)
+can combine patterns within one block. It enumerates compatible groups
+that touch the local rows expected to be tight at full coverage. A
+bounded exact cover search selects disjoint patterns. The solver then
+tries to distribute unit copies of those patterns among the blocks.
+Pairwise compatibility only guides the search. Each placement consumes
+both quantity and switch capacity, and the final point must satisfy
+the original problem. The pass allows at most 64 groups, 128 patterns
+and 2,048 packing attempts.
+
 The conflict graph only proposes a schedule. A separate pass assigns
 dual prices to disjoint unit rows and recomputes the LP box bound.
 Only a verified point that meets that bound can finish the solve here.
@@ -1492,6 +1502,61 @@ plus the initial layer. Estimated transitions are capped at 16,384
 per input column and 12 million overall. If the pass cannot finish,
 ordinary search retains the original model and remaining time.
 A partial enumeration never supplies a bound.
+
+### Mixed-integer block pricing
+
+The [CPU pricing pass](../src/pdlp/milp/pricing.rs) removes shared
+resource rows and walks the remaining incidence graph. Each component
+must have one binary switch. An item has continuous fraction x in
+[0, 1], weight w and profit v. Its load w x counts identically
+toward one resource and its local block. Turning the switch off
+forces all loads to zero. Turning it on earns a bonus and requires
+at least M units in total. The recognizer also accepts a complementary
+switch z with a private slack s when the local equality is
+`load + W z + s = W`. Here W is the sum of weights, M is W less
+the slack upper bound and the off penalty becomes a constant plus
+an activation bonus.
+
+For a nonnegative price p per resource unit, subtract p w from
+each item's profit. Solve the active block by taking positive
+adjusted profits in full and filling any remaining minimum in
+decreasing order of adjusted profit per unit. Exchanging load from
+a lower density to a higher one cannot decrease this value. Take
+the larger of zero and the active value including the bonus.
+Sum over blocks, add the constant and add prices times shared
+capacities. The result bounds feasible profit from above since the
+added amount covers every feasible resource charge. This calculation
+keeps the binary choice inside each local problem.
+
+Prices are multiples of 2⁻²⁰ capped at 65,536. The pass rounds M
+down to a multiple of 2⁻¹⁶. For complementary switches it rounds
+the slack upper bound up before subtraction. Exact i128 cross
+products order the items. At most one negative item is fractional,
+and its loss rounds down in scaled units. The first pass at zero
+prices caps the best bound within exact f64 integer range. Later
+passes use excess resource demand to update prices. Only a full
+pass can improve the bound. Each counts as one iteration, up to
+160 passes, with a quarter of the solve deadline allocated to
+starting new passes.
+
+For primal recovery the solver tries blocks in decreasing order of
+adjusted profit per required unit. It enforces the original minimum,
+fills unused resources in order of profit per unit, then tries
+[exchanges](../src/pdlp/milp/pricing/exchange.rs) between active
+blocks. One exchange transfers equal amounts of two resources in
+opposite directions. A column for unused block capacity allows
+the load of one block to increase as another decreases. Every
+incumbent must pass the original model check. Branch and bound
+inherits the best point and bound when a gap remains.
+
+This path supports both objective senses with zero offset, zero
+variable lower bounds, 2–256 switches, up to 128 shared rows, 8,192
+columns, 1,024 rows and 32,768 nonzeros. Item weights and profits
+and switch bonuses must be integers up to 65,535. Resource limits
+and full block loads must be integers up to 2²⁴. Components can
+be priced independently with a reduction over resource usage. The
+current implementation runs on one CPU thread. See the
+[measurements and independent LP checks](../benchmarks/milp-19.md).
 
 ### Interchangeable knapsacks
 

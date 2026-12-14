@@ -1,4 +1,4 @@
-# Milestones 5–18
+# Milestones 5–19
 
 ## Milestone 5. Portable solver sessions
 
@@ -139,3 +139,12 @@ by removing up to three wide constraints. Combine feasible local plans
 by dynamic programming and check the reconstructed point in original
 units. The [benchmark report](../benchmarks/milp-18.md) separates
 the generated workloads from the MIPLIB regression comparison.
+
+## Milestone 19. Mixed-integer block pricing
+
+[Price shared resources](architecture.md#mixed-integer-block-pricing)
+across binary switches with continuous loads. Recover feasible points
+by allocating spare capacity and exchanging loads. For repeated
+[switched quantities](architecture.md#switched-quantities), mix partial
+patterns to reach a separately checked capacity bound. See the
+[MIPLIB results](../benchmarks/milp-19.md).
