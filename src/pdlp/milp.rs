@@ -34,6 +34,7 @@ mod mir;
 mod neighborhood;
 mod network;
 mod nodes;
+mod nogood;
 mod packing;
 mod partition;
 mod patterns;
@@ -1210,6 +1211,7 @@ fn search(
     let mut brancher =
         branching::Brancher::new(if learn { problem.num_vars() } else { 0 }, threads)?;
 
+    let mut conflicts = learn.then(|| nogood::Conflicts::new(&lo, &hi, integer_columns));
     let mut root_hint = None;
     let mut improved = false;
     let mut pumped = false;
@@ -1271,7 +1273,16 @@ fn search(
                 break IterationLimit;
             }
 
-            let vars = Bounds::new(lo.clone(), hi.clone()).expect("nonempty branch");
+            // Propagate only on the LP copy. A parked sibling must
+            // never inherit a fixing justified by this path.
+            let (mut lower, mut upper) = (lo.clone(), hi.clone());
+            if let Some(pool) = &conflicts
+                && !pool.propagate(&mut lower, &mut upper)
+            {
+                bound = f64::INFINITY;
+                continue;
+            }
+            let vars = Bounds::new(lower, upper).expect("nonempty branch");
 
             if result.nodes == 0
                 && let Some(b) = prices::trial(original, &vars, cuts.objective_step, expired)
@@ -1374,6 +1385,12 @@ fn search(
                 }
                 Status::Unbounded => break UnboundedRelaxation,
                 Status::Infeasible if lp.certificate.as_ref().is_some_and(|c| c.verify(node)) => {
+                    if let Some(pool) = &mut conflicts
+                        && let Some(super::Certificate::Infeasible { y }) = &lp.certificate
+                        && !path.is_empty()
+                    {
+                        pool.learn(node, y);
+                    }
                     bound = f64::INFINITY;
                 }
                 Status::Optimal => {
