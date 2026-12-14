@@ -85,7 +85,9 @@ regressions. Historical measurements below describe the builds that produced the
   until the bound stalls. The root bound rose on 5 of 12 development
   models and passed HiGHS's on `binkar10_1`. The 178-model regression at
   2 s kept 20 proofs with 0 check failures. [Lifted binary covers](benchmarks/refinement.md)
-  now run when MIR stalls. Flow covers and implied bound cuts remain open.
+  now run when other separators stall. [Flow covers and implied bounds](benchmarks/conflict-cuts.md)
+  are implemented. At 256 nodes four bounds improved and one worsened
+  across 48 matched pairs. The overall gap to HiGHS remains open.
 - [x] **No improvement heuristics on mixed models.** HiGHS's sub-MIP
   heuristics found 62 of its 95 improving incumbents on the development
   models. jkopt's run only on pure binary models. Fixed: RINS runs as a

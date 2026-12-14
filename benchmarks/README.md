@@ -3,6 +3,9 @@
 Rust benchmarks use the public interface of the crate. Downloaded inputs
 live in the untracked `.cache/` directory.
 
+The [conflict learning and root cut comparison](conflict-cuts.md)
+measures proof progress and incumbent quality at fixed LP budgets.
+
 The [MILP presolve comparison](milp-presolve.md) measures fixed-column
 elimination, coefficient tightening and reliability branching on capacity
 models and MIPLIB.
