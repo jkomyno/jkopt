@@ -80,6 +80,21 @@ improved 21 bounds and weakened 13. Of the 88 pairs with a gap, 15
 gaps narrowed and 10 widened. These short runs show a tradeoff
 between proof progress and finding good solutions early.
 
+At [10 seconds on the same 178 models](results/branch-10s.tsv), both
+builds proved the same 20 optima, exhausted the clock 157 times and
+stopped numerically on `traininstance6`. Every audit passed. The new
+build found a feasible point on all 98 baseline successes and added `timtab1`, `roll3000` and `cmflsp50-24-8-8`.
+The number of models with a point rose from 98 to 101. Median peak RSS
+rose from 32.6 to 34.7 MiB. Both builds had a one-second shifted
+geometric mean of 7.42 seconds, charging ten seconds for each unsolved
+case.
+
+| 10 s comparison | Better | Tied | Worse |
+| --- | ---: | ---: | ---: |
+| Objective on 98 shared points | 7 | 78 | 13 |
+| Dual bound on 178 pairs | 26 | 142 | 10 |
+| Gap on 98 pairs | 19 | 63 | 16 |
+
 The [sweep report](../scripts/report_miplib.py) counts objective, bound
 and relative gap wins on separate sets of pairs. Both values must be
 finite and pass the audit. It treats values within absolute or relative
@@ -106,6 +121,8 @@ uv run scripts/compare_miplib.py "$after" --baseline "$before" \
   --seconds 0.25 --wall 8 --names $(branch_models miplib)
 python3 scripts/report_miplib.py benchmarks/results/branch-miplib.tsv \
   --names $(branch_models miplib)
+uv run scripts/compare_miplib.py "$after" --baseline "$before" \
+  --seconds 10 --wall 40 --names $(branch_models miplib)
 python3 scripts/milp_stability.py "$after" --seeds 400
 python3 scripts/compare_capacity.py "$before" "$after" --restricted --rounds 1
 ```
