@@ -141,6 +141,15 @@ the 10-second deadline on those four, with matching bounds and two
 shared objectives. On `traininstance6`, the recovered point first
 appeared at 6.83 seconds. None of the five was solved to optimality.
 
+The [full 178-model replay](results/branch-retry-10s.tsv) at 10 seconds
+compares `03f96a3` directly with `368b368`. The retry removed the only
+numerical stop. Both proved the same 20 optima with zero audit failures.
+Checked point coverage went from 101 to 102, adding only `traininstance6`.
+On the 101 shared points, objectives improved twice and worsened four
+times. Dual bounds improved 14 times and weakened 10 times across all
+178 pairs. The shifted time stayed at 7.42 s. The retry only runs on
+failed relaxations, and wall-clock limits can also change the search.
+
 ## Reproduction
 
 Build each revision with
@@ -171,4 +180,6 @@ uv run scripts/compare_miplib_root.py "$after" "$recovered" --seconds 10 \
   --nodes 1000000000 --iterations 1000000 --repeat 4 --names traininstance6
 uv run scripts/compare_miplib.py "$recovered" --baseline "$after" --seconds 10 \
   --wall 40 --names supportcase40 traininstance2 traininstance6 leo1 leo2
+uv run scripts/compare_miplib.py "$recovered" --baseline "$after" --seconds 10 \
+  --wall 40 --names $(branch_models miplib)
 ```
