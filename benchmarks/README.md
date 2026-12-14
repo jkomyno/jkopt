@@ -3,6 +3,9 @@
 Rust benchmarks use the public interface of the crate. Downloaded inputs
 live in the untracked `.cache/` directory.
 
+The [solver review](solver-review.md) audits the 17 closed issues and
+records follow-up runs on Netlib, MIPLIB, Maros, LIPMWALK and Metal.
+
 ## Progressive stress suite
 
 Start with [the complete MIPLIB comparison](milp-9.md),

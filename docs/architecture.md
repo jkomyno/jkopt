@@ -524,7 +524,11 @@ small improving ray in the normalized dual residual. Acceptance always
 uses the requested tolerance on the original problem. If refinement and
 repair fail that check after a looser pass, simplex reconstructs the point
 from the retained basis and resumes pricing at the requested tolerance.
-The retry shares the iteration count and deadline with the first pass.
+Simplex also checks basic bound violations above scaled roundoff. If
+unscaling the violation or clamping a column would change an activity
+by more than the tolerance, simplex tries half the scaled violation as
+a tighter pricing threshold. Every retry reduces the threshold and
+shares the iteration count and deadline with the first pass.
 
 The solver refines the final basis solution against the original matrix.
 If primal feasibility still misses tolerance, it tries [cyclic projections](../src/pdlp/simplex/projection.rs).
@@ -598,12 +602,23 @@ search and factorization are setup work outside that count.
 and a set of integral column indices. `MilpSolution.method` records which
 algorithm ran. Several structures can finish without simplex.
 
-[`solve_milp_with_indicators`](../src/pdlp/milp/indicator.rs) adds rows
-that hold only while a binary column takes one value. Each finite side
-becomes a big-M row sized by the row's activity range over the variable
-bounds, which is exact for binaries. A side with unbounded activity is
-rejected as unsupported. The incumbent of the big-M search is accepted
-only after a check against the indicator rows themselves.
+[`MpsModel::solve_milp`](../src/mps.rs) passes integer columns and all
+indicators to [`solve_milp_with_indicators`](../src/pdlp/milp/indicator.rs).
+Fixed switches directly enforce or discard their conditional rows. With a
+variable switch, substitute the trigger and normalize each side to
+`w x ≤ rhs` while active. An upper enclosure of the other variables'
+activity gives a limit for the inactive state. The two states determine
+the coefficient on the switch. Rounding it down in the upper inequality
+keeps both states feasible at their respective limits. Unbounded sides
+that need a finite limit are rejected. Setup consumes search time and
+the solver checks any incumbent against the original active rows.
+
+At an integer leaf a small dual error can produce a weak lower bound over
+a wide box. The solver tries a common denominator for the row prices and
+recomputes the box minimum. It retains the strongest checked bound for
+that leaf in the global gap while searching siblings. If the tree empties
+with an unresolved gap the result is `NumericalError`. Only a closed gap
+or verified exclusion of every leaf establishes a proof.
 
 - [Fixed-charge flow](../src/pdlp/milp/flow.rs) recognizes disjoint
   paths by constraint incidence, independent of column names and row
@@ -1888,14 +1903,23 @@ full reflection. Cone blocks use a common row scale so equilibration preserves
 the cone. The dual step projects the full affine-cone multiplier before
 returning a correction to the center. On a single GPU the scaled Hessian
 uses the same segmented CSR products as the constraints. A separate
-gradient launch reads the old iterate before the primal update. Each
-[cone head](../src/pdlp/gpu/cones.rs) owns the projection of its block
-and rescales the tail before summing squares. Different cones and scalar
-box rows can execute in parallel. A long single cone still has a serial
-projection. For `f32` cones with requested tolerance below `1e-6` and
-worst residual at most `1e-5`, a restart can switch to an `f64` CPU
-correction for the rest of this solve. The next solve starts on the
-requested device.
+gradient launch reads the old iterate before the primal update.
+[Short cones and box rows](../src/pdlp/gpu/cones.rs) share one launch.
+Each cone with at least 1,024 tail coordinates gets a 128-lane workgroup
+up to the portable dispatch limit of 65,535 groups. Extra cones stay on
+the scalar path. Each lane gathers a strided subset of the tail. A maximum
+reduction provides the scale for a second reduction of squared ratios.
+All lanes reach every barrier, including those in partial tiles. The
+projection adds no host readback.
+
+A Lorentz boost can mix compatible free variables to balance a cone.
+PDHG skips the boost search entirely for LPs and QPs without cones.
+If a transformed coefficient or offset overflows during setup, it uses
+the original coordinates. For `f32` cones with tolerance below `1e-6`,
+a restart can switch to an `f64` CPU correction when the worst residual
+is at most `1e-5`. With a boost, a primal residual at most `1e-5` also
+allows the switch since the inverse map can amplify dual roundoff.
+The next solve starts on the requested device.
 
 `Solver::new_direct` builds a sparse quasi-definite system for ADMM. Its
 factorization depends on the matrix, the Hessian, and the penalties chosen
@@ -2023,8 +2047,13 @@ the host.
 
 - A `Solution` always carries residuals computed in `f64` by
   [`kkt::evaluate`](../src/pdlp/kkt.rs), whatever engine produced the point.
-  Rows count at `x` and at `x` clamped to its variable bounds. A tiny bound
-  violation times a large coefficient can otherwise satisfy a row.
+  Each row contributes the larger of its violations at `x` and at `x`
+  clamped to the variable bounds. LPs also require each row and variable
+  bound to pass on its own scale, `1 + |bound| + Σⱼ |aᵢⱼ xⱼ|`. This keeps
+  an unrelated large right-hand side from hiding an infeasible row.
+  For a QP, the gap numerator sums absolute complementarity terms.
+  A multiplier on an absent bound contributes its absolute product with
+  the priced activity.
 - Multipliers follow the Lagrangian `cᵀx − yᵀAx`. Reduced costs are `c − Aᵀy`.
   For a minimization problem a positive multiplier marks a row at its lower
   bound. Maximization problems are solved as the negated minimization and the

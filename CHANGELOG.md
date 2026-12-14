@@ -12,11 +12,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - cancel solves and read their progress through `Control`
 - differentiate LP and QP solutions in forward and reverse mode with `Sensitivity`
 - add a C interface
-- read MPS `INDICATORS` sections and solve them as big-M rows with `solve_milp_with_indicators`
+- solve parsed models with `MpsModel::solve_milp`, including MPS `INDICATORS`
+- run the CBLIB harness on CPU, WGPU or CUDA
+- project long Lorentz cones across GPU workgroups
 - separate complemented MIR cuts on aggregated rows at the MILP root while the bound rises
 
 ### Fixed
 
+- reprice simplex bases when scaling or clamping amplifies a small violation
+- enforce individual LP row tolerances and check projected points in the independent scorer
+- prevent inward rounding of conditional constraints from excluding feasible integer solutions
+- retain unresolved leaf bounds while searching sibling nodes
+- restore standalone MIPLIB proof checks without a SCIP dependency
 - accept an integral MILP node whose rounding drifts a big-M row, instead of stopping with a numerical error
 - scale adjoint solves of quadratic layers, so that small upstream gradients stay accurate
 - reject an infinite tolerance

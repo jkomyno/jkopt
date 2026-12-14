@@ -1,5 +1,7 @@
 # Continuous convex stress cases
 
+For the new LIPMWALK direct solver timings see the [follow-up review](solver-review.md).
+
 The [manifest](convex.tsv) picks 22 public QPs. Each tier includes all smaller
 tiers. Use `--suite mpc`, `--suite maros` or `--suite qplib` to fetch one source.
 

@@ -4,29 +4,32 @@ Weaknesses found in a review on 2026-12-14. Each entry cites the report
 that shows it. Check an entry off only when a measurement or a test shows
 it is fixed, and link that evidence.
 
+The [December 15 review](benchmarks/solver-review.md) revisits the 17
+items previously marked complete. Historical measurements below describe
+the builds that produced them.
+
 ## 0. Correctness
 
-- [x] **An LP can be accepted as optimal with a wrong objective.** On a
+- [ ] **An LP can be accepted as optimal with a wrong objective.** On a
   random LP, simplex reports Optimal at 2.0 where HiGHS reports 42. The
   relative acceptance test does not bound the objective error. 16 of
   3,000 random LPs disagree with HiGHS. Cause: a bound violation of 1e-9
   times a coefficient of 7e9 satisfied a row that misses by 8 at the
-  bound. Fixed in the shared KKT measure, which now also checks rows at
+  bound. The shared KKT measure now also checks rows at
   the point clamped to its bounds. Against an exact rational oracle,
-  wrong optimal answers fell from 17 to 4. Netlib (91 of 91) and Maros
-  (138 of 138) are unchanged.
-- [x] **Row residuals share one norm.** The primal residual divides by
-  the norm of all row bounds, so a row with right-hand side 0 inherits
-  tolerance from rows near 1e4 or 1e6. Two random LPs are still accepted
-  with wrong objectives this way. The MILP incumbent check has the
-  same bound-violation pattern in separate code. Fixed: simplex keeps
-  repricing while any row misses on its own scale. The global measure
-  still decides acceptance, so PDHG tolerances keep their meaning. Both
-  LPs now solve correctly. Netlib and Maros status and iteration counts
-  are identical. The MILP check now tests rows at the clamped point too.
-  Two random LPs remain wrong. One misses a row by 3.3e-15, below any
-  tolerance. The other needs a hard per-row test, which would cost four
-  correct answers.
+  wrong optimal answers fell from 17 to 4 and later to 2. The original
+  random corpus and oracle were absent from the handoff. We have
+  regression tests for the known mechanisms. The two remaining reports
+  still need independently replayable inputs. A [new exact check](scripts/check_small_lp.py)
+  found 148 objective misses on 6,000 scaled polygons at the handoff.
+  Repricing amplified violations leaves one miss (seed 2860) and three
+  numerical stops ([exceptions](benchmarks/results/review-oracle.tsv)).
+- [x] **Row residuals share one norm.** An LP with `x ≥ 1` and
+  `y ≤ 1e12` accepted the origin with zero gap. LP acceptance now includes
+  individual row and variable violations on their own scales, before
+  and after clamping. The [public regression](tests/solver.rs) recovers
+  the optimum and [all 91 Netlib LPs](benchmarks/solver-review.md)
+  still verify at `1e-8`.
 
 ## 1. Evaluation
 
@@ -67,7 +70,8 @@ it is fixed, and link that evidence.
   a 2-bit parent basis under a 64 MiB budget. `mas76` drops to 7.78
   iterations per node and proves in about 36 s, with RSS at 64 MiB. The
   178-model regression at 10 s kept 21 proofs with 0 check failures.
-  `neos-3754480-nidda` now reaches an existing numerical stop sooner.
+  A [follow-up](benchmarks/solver-review.md) keeps unresolved leaves
+  in the global gap so `neos-3754480-nidda` can keep searching.
   `neos-5107597-kakapo` keeps its bound at 0, where it reached 81 before.
 - [ ] **Weak root bound.** MIR runs only on rows with small integer
   coefficients, at most 8 cuts and 2 rounds, and only at the root. No
@@ -107,7 +111,8 @@ it is fixed, and link that evidence.
   `leo2` remain.
 - [x] **Indicator constraints are not read.** 6 of 60 held-out models
   use MPS `INDICATORS` sections. SCIP solves them. Fixed: the parser
-  reads them and the search uses exact big-M rows. `check_milp.py`
+  reads them. Fixed switches now bypass big-M. Variable switches use
+  [outward rounding](src/pdlp/milp/indicator.rs). `check_milp.py`
   checks active indicator rows. Evidence on 14 non-held-out indicator
   models: no bound above a reference, and MIPLIB's reference points pass
   the checker. Search quality on them stays weak (one optimum in 10 s).
@@ -148,30 +153,32 @@ it is fixed, and link that evidence.
 
 - [x] **Warm starts are slower than cold solves** on LIPMWALK, 45.30 ms
   against 37.65 ms for six updates ([convex](benchmarks/convex.md)).
-  Fixed: the direct ADMM penalty now adapts as in OSQP and the session
-  keeps it. Six warm updates take 448 iterations against 1,216 cold,
-  down from 51,648 and 42,880. Timings will be re-recorded on an idle
-  machine.
-- [x] **Adaptive penalty slows seven Maros models on the direct method.**
+  The direct ADMM session retains the adapted penalty. Across six
+  alternating trials the six updates took a median 0.470 ms warm and
+  1.528 ms cold, with 512 and 1,344 iterations respectively
+  ([trial log](benchmarks/results/review-lipmwalk.tsv)).
+- [ ] **Adaptive penalty slows seven Maros models on the direct method.**
   `primalc2` needs 89,408 iterations, up from 6,912, because only its
   gap stays open. `gouldqp2`, `primalc1`, `primalc5`, `qbrandy`,
   `qscsd8` and `qsctap1` need over 1.5 times as many. The default
-  automatic route is unaffected and still solves 138 of 138. Fixed: the
+  automatic route solved 138 of 138 at `1e-4`. The
   penalty balance uses the stopping test's divisors and each side's share
   of the gap. The direct method solves 108 of 116 at 10 s, up from 103,
   with 3.9 times fewer iterations on common models. `primalc2` takes
   17,216 iterations, still above the fixed-penalty 6,912.
-- [x] **QP acceptance let objective errors through.** With the penalty fix,
+- [ ] **QP acceptance let objective errors through.** With the penalty fix,
   `qforplan` passed at `1e-4` with an 11% objective error. Price terms
   of opposite sign cancelled in the signed gap. QPs now measure the gap
   as the sum of term magnitudes, which can only reject. On the auto
   route at `1e-4`, errors above 1e-3 fell to one (`liswet8`, a wrong
   reference). On the direct route they fell from 13 to 6. LPs are
-  unchanged. `scripts/verify_maros.py` still uses the signed gap.
+  unchanged. Both independent Maros runners now sum absolute price
+  terms. The direct route still needs an objective-error audit.
 - [x] **Maros solved only at `1e-4`.** No run at `1e-6` or `1e-8`
   ([benchmarks](benchmarks/README.md#full-automatic-qp-sweep)). Fixed:
-  jkopt verifies 137 of 138 at `1e-6` and 135 at `1e-8`
-  ([comparison](benchmarks/maros-comparison.md)).
+  the [earlier comparison](benchmarks/maros-comparison.md) used a
+  signed gap. The [review](benchmarks/solver-review.md) repeats both
+  tolerances with the updated checker.
 - [ ] **Slower than PIQP on QPs both solve.** On models both verify at
   `1e-6`, PIQP's SGM10 is 0.087 s against jkopt's 0.128 s. jkopt leads
   only on solve count. `qpilotno` stalls at `1e-6`, and `qscfxm3` and

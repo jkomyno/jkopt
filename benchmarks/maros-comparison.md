@@ -1,5 +1,7 @@
 # Maros–Mészáros at tight tolerances
 
+These runs used the earlier signed gap. The [follow-up review](solver-review.md) uses absolute price terms and checks projected points.
+
 This page compares jkopt's `auto` method with four open-source QP solvers on all 138
 Maros–Mészáros problems at `1e-6` and `1e-8`. Before this run, jkopt had only been
 measured at `1e-4` and against no other QP solver (see "Maros–Mészáros quadratic

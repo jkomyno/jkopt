@@ -1,5 +1,7 @@
 # CBLIB second-order cone programs
 
+This CPU snapshot predates the boost and workgroup changes. See the [follow-up review](solver-review.md) for the Metal checks.
+
 This page compares jkopt with Clarabel, SCS and ECOS on 41 public continuous
 second-order cone programs from [CBLIB](https://cblib.zib.de). Before this run,
 jkopt's cone support had been measured on one synthetic SOCP only (see "Control QP
