@@ -17,6 +17,45 @@ fn one(capacity: f64) -> Problem {
 }
 
 #[test]
+fn a_finite_leaf_needs_a_certified_bound_even_after_the_tree_is_empty() {
+    // Minimize x - y + z + w with a(x - y) ≥ 1, 2z + w ≥ 1 and
+    // binary z. Either integer choice costs at least 1 + 1/a. A price
+    // rounded on either side of 1/a loses accuracy on the wide box.
+    for a in [5., 3.12123456789] {
+        let p = Problem::minimize(
+            vec![1., -1., 1., 1.],
+            Csr::from_triplets(2, 4, [(0, 0, a), (0, 1, -a), (1, 2, 2.), (1, 3, 1.)]).unwrap(),
+            Bounds::new(vec![1.; 2], vec![f64::INFINITY; 2]).unwrap(),
+            Bounds::new(vec![0.; 4], vec![1e13, 1e13, 1., 1.]).unwrap(),
+        )
+        .unwrap();
+
+        let solution = solve_milp(
+            &p,
+            &[2],
+            Settings {
+                tolerance: 1e-8,
+                ..Settings::default()
+            },
+            100,
+        )
+        .unwrap();
+
+        let optimum = 1. + 1. / a;
+        assert!((solution.incumbent.unwrap().objective - optimum).abs() < 1e-8);
+        assert!(solution.best_bound.unwrap() <= optimum + 1e-12);
+
+        if a == 5. {
+            assert_eq!(solution.status, MilpStatus::Optimal);
+            assert!(solution.gap.unwrap() <= 1e-8);
+        } else {
+            assert_eq!(solution.status, MilpStatus::NumericalError);
+            assert!(solution.gap.unwrap() > 1e-8);
+        }
+    }
+}
+
+#[test]
 fn fixed_indicators_preserve_small_bounds_even_with_no_finite_big_m() {
     for (z, cap, optimum) in [(1., 1e16, 1.), (1., f64::INFINITY, 1.), (0., 5., 5.)] {
         let problem = Problem::maximize(

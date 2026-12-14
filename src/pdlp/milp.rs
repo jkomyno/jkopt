@@ -1352,6 +1352,7 @@ fn search(
                     }
 
                     if result.nodes == 1
+                        && split.is_some()
                         && let Some(rows) = &retained_rows
                     {
                         let mut y = vec![0.; problem.num_rows()];
@@ -1632,11 +1633,20 @@ fn search(
                         }
                     }
 
-                    if !dominated(bound, best) {
-                        let Some((j, floor, ceil, value)) = split else {
-                            break NumericalError;
-                        };
+                    // A finite box can amplify a one-ulp reduced cost as
+                    // severely as a free column. Try a common denominator
+                    // before retaining a weak bound on an integral leaf.
+                    if split.is_none()
+                        && !dominated(bound, best)
+                        && !expired()
+                        && let Some(repaired) = certificate::rational_bound(node, domain, &lp.y)
+                    {
+                        bound = bound.max(repaired);
+                    }
 
+                    if !dominated(bound, best)
+                        && let Some((j, floor, ceil, value)) = split
+                    {
                         if let Some(pair) = pair
                             && let super::Backend::Simplex(simplex) = &solver.backend
                         {
@@ -1736,21 +1746,20 @@ fn search(
                 Status::NumericalError if best.is_finite() => {
                     // The LP failed to produce a certified solution. The
                     // Lagrangian box minimum is valid for *any* row prices.
-                    // Close this node only if that independent check suffices.
+                    // Retain the inherited bound if the price check fails.
                     if let Some(b) = prices::bound(node, domain, &lp.y, step)
                         .or_else(|| certificate::repair_prices(node, domain, &lp.y))
                     {
                         bound = bound.max(b);
-                    }
-
-                    if !dominated(bound, best) {
-                        break NumericalError;
                     }
                 }
                 _ => break NumericalError,
             }
         }
 
+        // An integral LP point can have a weak certified bound. Keep the
+        // entire leaf in the global gap while exploring its siblings. A
+        // better incumbent can close it later without another LP solve.
         closed = closed.min(bound);
 
         // Without this, depth-first backtracking leaves the root's other
@@ -1802,10 +1811,12 @@ fn search(
             continue;
         }
 
-        break if result.incumbent.is_some() {
+        break if dominated(closed, best) {
             Optimal
-        } else {
+        } else if closed == f64::INFINITY && result.incumbent.is_none() {
             Infeasible
+        } else {
+            NumericalError
         };
     };
 

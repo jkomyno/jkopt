@@ -207,7 +207,7 @@ pub(super) fn repair_prices(problem: &Problem, vars: &Bounds, y: &[f64]) -> Opti
 // free column still prices an infinite endpoint. Scale the prices and
 // costs by a common denominator up to 2^20 to make integer data cancel.
 // Then divide the scaled box minimum by it, rounding down.
-fn rational_bound(problem: &Problem, vars: &Bounds, y: &[f64]) -> Option<f64> {
+pub(super) fn rational_bound(problem: &Problem, vars: &Bounds, y: &[f64]) -> Option<f64> {
     let tolerance = 1e-9 * y.iter().fold(0., |m: f64, v| m.max(v.abs()));
     let mut q = 1.;
 
