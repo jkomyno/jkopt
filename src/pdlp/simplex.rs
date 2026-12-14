@@ -1624,7 +1624,18 @@ impl Simplex {
             .iter()
             .zip(units)
             .zip(activity)
-            .map(|((&ax, &scale), &value)| ax / scale - value)
+            .enumerate()
+            .map(|(i, ((&ax, &scale), &value))| {
+                // Subtract the active endpoint before rounding the dot product.
+                // Near-parallel rows can amplify a lost low bit by millions.
+                if self.status[n + i] != Basic {
+                    let diff = certificate::activity_minus(problem, i, x, value * scale);
+                    if diff.is_finite() {
+                        return diff / scale;
+                    }
+                }
+                ax / scale - value
+            })
             .collect();
         self.factor.solve(&mut residual);
         let mut price = vec![0.0; self.basic.len()];
@@ -1710,7 +1721,15 @@ impl Simplex {
             self.correct(problem, &activity, &products, &mut trial_x, &mut trial_y);
             let refined = kkt::evaluate(problem, &trial_x, &trial_y, &mut products);
 
-            if refined.worst() < kkt.worst() {
+            // Cancellation in the dual objective can make a slightly
+            // infeasible point appear closer to that estimate. Prefer
+            // exact feasibility if prices are no worse and all tests pass.
+            if refined.worst() < kkt.worst()
+                || (kkt.primal > 0.
+                    && refined.primal == 0.
+                    && refined.dual <= kkt.dual
+                    && refined.worst() <= settings.tolerance)
+            {
                 (x, y, kkt) = (trial_x, trial_y, refined);
             }
         }

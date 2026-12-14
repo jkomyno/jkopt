@@ -1435,6 +1435,14 @@ ENDATA
 #[test]
 fn reprices_when_scaling_or_clamping_hides_an_active_constraint() {
     for (cost, matrix, upper, optimum) in [
+        // Two nearly parallel rows meet at (3, 8). Cancellation in the
+        // dual objective must not bias the accepted primal point.
+        (
+            [3., -1.],
+            [-64., -402653184., -96., 1610612736.],
+            [-3221225664., 12884901600.],
+            1.,
+        ),
         // The only dual repair is smaller than the normal pivot cutoff.
         (
             [-6., -3.],

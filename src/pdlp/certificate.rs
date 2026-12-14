@@ -104,11 +104,18 @@ pub(super) fn linear_objective(problem: &Problem, x: &[f64]) -> f64 {
 }
 
 pub(super) fn activity(problem: &Problem, row: usize, x: &[f64]) -> f64 {
+    activity_minus(problem, row, x, 0.)
+}
+
+pub(super) fn activity_minus(problem: &Problem, row: usize, x: &[f64], rhs: f64) -> f64 {
     let (indices, values) = problem.constraints().row(row);
     let mut dot = Dot::default();
 
     for (&col, &a) in indices.iter().zip(values) {
         dot.add(a, x[col as usize]);
+    }
+    if rhs != 0. {
+        dot.add(-1., rhs);
     }
     dot.value()
 }
