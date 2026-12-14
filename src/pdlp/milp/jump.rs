@@ -58,9 +58,9 @@ impl Walk<'_> {
         }
     }
 
-    fn repair(&mut self, pinned: Option<usize>, stop: &impl Fn() -> bool) -> Option<()> {
+    fn repair(&mut self, pinned: &[usize], stop: &impl Fn() -> bool) -> Option<()> {
         let mut state = 1u32;
-        let limit = if pinned.is_some() { 48 } else { 20_000 };
+        let limit = if pinned.is_empty() { 20_000 } else { 48 };
 
         for _ in 0..limit {
             self.step += 1;
@@ -85,7 +85,7 @@ impl Walk<'_> {
                 let j = j as usize;
                 self.budget = self.budget.checked_sub(1)?;
 
-                if pinned == Some(j) {
+                if pinned.contains(&j) {
                     continue;
                 }
 
@@ -131,7 +131,7 @@ impl Walk<'_> {
                 }
             }
             if let Some((j, value)) = chosen {
-                if pinned.is_some() {
+                if !pinned.is_empty() {
                     self.history.push((j, self.x[j], value - self.x[j]));
                 }
                 self.change(j, value);
@@ -141,13 +141,16 @@ impl Walk<'_> {
         None
     }
 
-    // Try a profitable discrete change with that column pinned. Other
-    // moves may temporarily break feasibility. Undo in reverse order,
-    // including repeated edits to a column, if repair or pricing fails.
-    fn exchange(&mut self, j: usize, value: f64, stop: &impl Fn() -> bool) {
-        self.history.push((j, self.x[j], value - self.x[j]));
-        self.change(j, value);
-        let feasible = self.repair(Some(j), stop).is_some();
+    // A pair of changes can pay for a shared setup that neither can
+    // afford alone. Pin both during repair and undo the whole transaction
+    // in reverse order if it fails, including repeated edits to a column.
+    fn exchange(&mut self, pinned: &[usize], stop: &impl Fn() -> bool) -> bool {
+        for &j in pinned {
+            let value = self.target(j);
+            self.history.push((j, self.x[j], value - self.x[j]));
+            self.change(j, value);
+        }
+        let feasible = self.repair(pinned, stop).is_some();
         let change: f64 = self
             .history
             .iter()
@@ -156,10 +159,12 @@ impl Walk<'_> {
 
         if feasible && self.p.sense().sign() * change < 0. {
             self.history.clear();
+            true
         } else {
             while let Some((col, old, _)) = self.history.pop() {
                 self.change(col, old);
             }
+            false
         }
     }
 
@@ -203,27 +208,35 @@ impl Walk<'_> {
         order
     }
 
-    fn polish(&mut self, order: &[usize], stop: &impl Fn() -> bool) {
-        let (lo, hi) = (self.lo, self.hi);
-        let cost = self.p.objective();
+    fn target(&self, j: usize) -> f64 {
+        if self.p.sense().sign() * self.p.objective()[j] > 0. {
+            self.lo[j]
+        } else {
+            self.hi[j]
+        }
+    }
+
+    fn polish(&mut self, order: &[usize], pairs: bool, stop: &impl Fn() -> bool) -> bool {
+        let mut changed = false;
         self.budget = 500_000;
+        let mut pending = None;
 
         for &j in order {
             if self.budget == 0 || stop() {
                 break;
             }
-            if self.integer[j] {
-                let value = if self.p.sense().sign() * cost[j] > 0. {
-                    lo[j]
-                } else {
-                    hi[j]
-                };
-
-                if value != self.x[j] {
-                    self.exchange(j, value, stop);
-                }
+            if !self.integer[j] || self.target(j) == self.x[j] {
+                continue;
+            }
+            if !pairs {
+                changed |= self.exchange(&[j], stop);
+            } else if let Some(k) = pending.take() {
+                changed |= self.exchange(&[k, j], stop);
+            } else {
+                pending = Some(j);
             }
         }
+        changed
     }
 }
 
@@ -274,7 +287,7 @@ pub(super) fn trial(
     for i in 0..m {
         walk.refresh(i);
     }
-    walk.repair(None, &stop)?;
+    walk.repair(&[], &stop)?;
     let mut seed = candidate(p, walk.x.clone(), ids, 0.)?;
 
     found();
@@ -294,7 +307,8 @@ pub(super) fn trial(
     // elsewhere. Revisit the columns in deterministic shuffled orders.
     let mut state = 71u32;
 
-    for pass in 0..4 {
+    const PASSES: usize = 4;
+    for pass in 0..2 * PASSES {
         if stop() {
             break;
         }
@@ -305,9 +319,8 @@ pub(super) fn trial(
                 order.swap(k, state as usize % (k + 1));
             }
         }
-        walk.polish(&order, &stop);
-
-        if let Some(point) = candidate(p, walk.x.clone(), ids, 0.)
+        if walk.polish(&order, pass >= PASSES, &stop)
+            && let Some(point) = candidate(p, walk.x.clone(), ids, 0.)
             && p.sense().sign() * (point.objective - seed.objective) < 0.
         {
             seed = point;
@@ -320,6 +333,20 @@ pub(super) fn trial(
 mod tests {
     use super::*;
     use crate::Bounds;
+
+    #[test]
+    fn two_switches_can_pay_for_one_shared_setup() {
+        let p = Problem::maximize(
+            vec![4., 4., -6.],
+            Csr::from_triplets(2, 3, [(0, 0, 1.), (0, 2, -1.), (1, 1, 1.), (1, 2, -1.)]).unwrap(),
+            Bounds::at_most(vec![0.; 2]).unwrap(),
+            Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
+        )
+        .unwrap();
+        let point = trial(&p, &[0, 1, 2], &[0.; 3], &[1.; 3], || false, || {}).unwrap();
+        assert_eq!(point.x, [1.; 3]);
+        assert_eq!(point.objective, 2.);
+    }
 
     #[test]
     fn signed_jumps_repair_integer_and_continuous_rows() {
