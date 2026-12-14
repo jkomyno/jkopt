@@ -43,7 +43,7 @@ in all runs. Medians below are solve times in milliseconds.
 
 The largest change was an 11% reduction on `30n20b8`. All other
 changes were within 2%. This experiment measures cost per fixed
-amount of work. Eight relaxations hit the 2,048 iteration cap.
+amount of work. Seven relaxations hit the 2,048 iteration cap.
 It does not establish a general reduction in time to optimality.
 
 ## Reproduction
