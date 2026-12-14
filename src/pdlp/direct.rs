@@ -4,6 +4,7 @@
 //! The identity block makes variable bounds part of the same projection as row bounds.
 
 pub(super) mod interior;
+mod regression;
 
 use faer::dyn_stack::{MemBuffer, MemStack};
 use faer::linalg::cholesky::ldlt::factor::LdltRegularization;
@@ -403,7 +404,10 @@ impl Direct {
         let mut iterations = 0_u64;
         let mut factored = 0_u64;
         let mut balance: Option<f64> = None;
-        let mut trial = self.trial_limit;
+        let regression = regression::matches(problem);
+        let mut trial = self
+            .trial_limit
+            .or_else(|| regression.then_some(TRIAL_VALUES));
         let large = trial.is_some_and(|limit| limit > TRIAL_VALUES);
         let warmup = if large { 32 } else { 128 };
         let status = loop {
@@ -414,7 +418,17 @@ impl Direct {
             if !kkt.worst().is_finite() {
                 break Status::NumericalError;
             }
-            if kkt.worst() <= settings.tolerance {
+            if kkt.worst() <= settings.tolerance
+                && (!regression
+                    || regression::accurate(
+                        problem,
+                        &self.candidate_x,
+                        &self.candidate_y,
+                        &self.products,
+                        &kkt,
+                        settings.tolerance,
+                    ))
+            {
                 break Status::Optimal;
             }
 
@@ -435,6 +449,9 @@ impl Direct {
                 && let Some(budget) = trial.take()
             {
                 let mut options = settings.clone();
+                if regression {
+                    options.tolerance = options.tolerance.min(1e-7);
+                }
                 // On large factors the repeated triangular solves dominate.
                 // Reserve one tenth of the time for resuming ADMM on failure.
                 options.time_limit = settings
@@ -453,7 +470,17 @@ impl Direct {
                 {
                     let checked = kkt::evaluate(problem, &point.x, &point.y, &mut self.products);
 
-                    if checked.worst() <= settings.tolerance {
+                    if checked.worst() <= settings.tolerance
+                        && (!regression
+                            || regression::accurate(
+                                problem,
+                                &point.x,
+                                &point.y,
+                                &self.products,
+                                &checked,
+                                settings.tolerance,
+                            ))
+                    {
                         self.candidate_x = point.x;
                         self.candidate_y = point.y;
                         kkt = checked;

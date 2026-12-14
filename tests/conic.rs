@@ -451,3 +451,41 @@ fn check_long_cones(device: jkopt::Device, precision: Precision) {
         }
     }
 }
+
+#[cfg(feature = "direct")]
+#[test]
+fn small_second_differences_do_not_certify_a_concave_fit() {
+    // The unconstrained fit has perfect stationarity and gap. Its 2047
+    // violations together have norm below 1e-4. The nearest convex fit
+    // to a symmetric concave parabola is its constant mean.
+    let n = 2049;
+    let target: Vec<_> = (0..n)
+        .map(|i| 1. - (i as f64 / 1024. - 1.).powi(2))
+        .collect();
+    let expected = target.iter().sum::<f64>() / n as f64;
+    let rows = (0..n - 2).flat_map(|i| [(i, i, 1.), (i, i + 1, -2.), (i, i + 2, 1.)]);
+    let p = Problem::minimize(
+        target.iter().map(|v| -v).collect(),
+        Csr::from_triplets(n - 2, n, rows).unwrap(),
+        Bounds::at_least(vec![0.; n - 2]).unwrap(),
+        Bounds::free(n),
+    )
+    .unwrap()
+    .with_quadratic(Csr::from_triplets(n, n, (0..n).map(|i| (i, i, 1.))).unwrap())
+    .unwrap();
+    let mut solver = Solver::new_direct(
+        &p,
+        Settings {
+            tolerance: 1e-4,
+            iteration_limit: 512,
+            ..Settings::default()
+        },
+    )
+    .unwrap();
+    solver.warm_start(&target, &vec![0.; n - 2]).unwrap();
+    let fit = solver.solve();
+    assert_eq!(fit.status, Status::Optimal);
+    assert!(fit.iterations > 0);
+    assert!(fit.x.iter().all(|&x| (x - expected).abs() < 1e-3));
+    assert_eq!(solver.solve().iterations, 0);
+}
