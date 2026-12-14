@@ -15,6 +15,7 @@ pub use batch::{BatchError, relaxation_batch};
 mod bins;
 mod blocks;
 mod branching;
+mod capacity;
 mod conflict;
 mod disjunction;
 mod dive;
@@ -650,6 +651,10 @@ fn search(
 
     if let Some((method, point)) = packing::solve(problem, integer_columns, expired)
         .map(|point| (MilpMethod::BinaryPacking, point))
+        .or_else(|| {
+            capacity::solve(problem, integer_columns, expired)
+                .map(|point| (MilpMethod::Presolve, point))
+        })
         .or_else(|| {
             bins::solve(problem, integer_columns, expired)
                 .map(|point| (MilpMethod::BinPacking, point))
