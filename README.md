@@ -21,6 +21,7 @@ more NVIDIA GPUs. See [the architecture](docs/architecture.md) and
 
 - [Use it](#use-it)
   - [Mixed-integer linear programs](#mixed-integer-linear-programs)
+  - [Cancel a solve and follow its progress](#cancel-a-solve-and-follow-its-progress)
 - [Differentiable quadratic layers](#differentiable-quadratic-layers)
   - [PyTorch](#pytorch)
 - [Precision](#precision)
@@ -176,6 +177,25 @@ mise exec -- cargo run --locked --release --features wgpu -- solve \
 
 See [algorithm details](docs/architecture.md#mixed-integer-search) and
 [CPU, GPU and stability measurements](benchmarks/milp.md).
+
+### Cancel a solve and follow its progress
+
+Put a `Control` in `Settings::control` and keep a clone. Any thread can call
+`cancel` or poll `progress`, which reports iterations and, for a mixed-integer
+search, nodes, the incumbent and the global bound.
+
+```rust
+let control = Control::new();
+let settings = Settings { control: Some(control.clone()), ..Settings::default() };
+let search = std::thread::spawn(move || solve_milp(&problem, &integers, settings, u64::MAX));
+
+println!("{:?}", control.progress());
+control.cancel();
+let best = search.join().unwrap()?; // MilpStatus::Interrupted, with the best point so far
+```
+
+A cancelled solve stops where an expired time limit would. The search checks
+between simplex pivots and inside its heuristics.
 
 ## Differentiable quadratic layers
 

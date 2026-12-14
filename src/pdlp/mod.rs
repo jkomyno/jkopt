@@ -18,6 +18,7 @@ mod auto;
 mod boost;
 mod certificate;
 mod conic;
+mod control;
 #[cfg(feature = "direct")]
 mod direct;
 mod engine;
@@ -45,6 +46,7 @@ use std::time::Instant;
 
 pub use certificate::Certificate;
 use conic::ConicEngine;
+pub use control::{Control, Progress};
 use engine::{Centered, CpuEngine, Engine, Movement, Steps, block_on};
 use kkt::{Kkt, Products};
 use scaling::Scaling;
@@ -162,6 +164,9 @@ pub struct Settings {
     /// Threads the CPU device iterates on. Defaults to one; more need the
     /// `threads` feature. Other devices ignore it.
     pub threads: usize,
+    /// Handle to cancel the solve and read its progress from another thread.
+    /// Defaults to none.
+    pub control: Option<Control>,
 }
 
 impl Default for Settings {
@@ -174,6 +179,7 @@ impl Default for Settings {
             time_limit: None,
             check_every: 64,
             threads: 1,
+            control: None,
         }
     }
 }
@@ -273,6 +279,8 @@ pub enum Status {
     IterationLimit,
     /// The time limit was reached first.
     TimeLimit,
+    /// The caller cancelled the solve through [`Settings::control`].
+    Interrupted,
     /// The iteration produced a non-finite value or simplex could not verify
     /// the final basis or certificate. The solver state was reset.
     NumericalError,
@@ -688,7 +696,7 @@ impl Solver {
                 &self.problem,
                 &self.center,
                 settings.iteration_limit,
-                || settings.time_limit.is_some_and(|t| start.elapsed() >= t),
+                || settings.expired(start),
             );
             self.backend = Backend::Simplex(simplex);
         }
@@ -906,6 +914,17 @@ impl Solver {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub async fn solve_async(&mut self) -> Solution {
+        let mut solution = self.run().await;
+
+        // Methods treat a cancellation as an expired time limit.
+        if solution.status == Status::TimeLimit && self.settings.interrupted() {
+            solution.status = Status::Interrupted;
+        }
+        self.settings.report(solution.iterations);
+        solution
+    }
+
+    async fn run(&mut self) -> Solution {
         match &mut self.backend {
             Backend::Auto => self.solve_auto(),
             Backend::Simplex(simplex) => simplex.solve(&self.problem, &self.settings),
@@ -1040,14 +1059,13 @@ impl Pdhg {
                 }
             }
 
+            settings.report(iterations);
+
             if iterations >= stop {
                 break Status::IterationLimit;
             }
 
-            if settings
-                .time_limit
-                .is_some_and(|limit| start.elapsed() >= limit)
-            {
+            if settings.expired(start) {
                 break Status::TimeLimit;
             }
 

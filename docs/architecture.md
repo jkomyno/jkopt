@@ -41,6 +41,7 @@ offset. The model is always `f64`.
 | [`pdlp::auto`](../src/pdlp/auto.rs) | CPU LP method selection, reversible equality pivots and original-unit recovery. |
 | [`pdlp::simplex`](../src/pdlp/simplex.rs) | Bounded-variable primal and dual revised simplex with a reusable sparse factorization. |
 | [`pdlp::direct`](../src/pdlp/direct.rs) | Sparse LDLᵀ factorization and ADMM with cached factors. |
+| [`pdlp::control`](../src/pdlp/control.rs) | Cancellation, progress and the one deadline check that every method calls. |
 | [`pdlp::presolve`](../src/pdlp/presolve.rs) | Bound propagation and reconstruction of LP contradictions. |
 | [`pdlp::certificate`](../src/pdlp/certificate.rs) | Displacement rays and original-unit verification. |
 | [`pdlp::boost`](../src/pdlp/boost.rs) and [`pdlp::phase1`](../src/pdlp/phase1.rs) | Optional LP refinement and certificate recovery using the direct solver’s factorization code. |

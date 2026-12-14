@@ -320,7 +320,7 @@ pub(super) fn solve(
     start: Instant,
     iterations: &mut u64,
 ) -> Option<Point> {
-    let expired = || opts.time_limit.is_some_and(|t| start.elapsed() >= t);
+    let expired = || opts.expired(start);
     let reduction = Reduction::new(p, expired)?;
 
     if expired() {

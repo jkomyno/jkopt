@@ -394,14 +394,13 @@ impl Direct {
                 break Status::Optimal;
             }
 
+            settings.report(iterations);
+
             if iterations >= settings.iteration_limit {
                 break Status::IterationLimit;
             }
 
-            if settings
-                .time_limit
-                .is_some_and(|limit| start.elapsed() >= limit)
-            {
+            if settings.expired(start) {
                 break Status::TimeLimit;
             }
 
@@ -418,7 +417,7 @@ impl Direct {
                     .time_limit
                     .map(|t| if large { t - t / 10 } else { t / 2 });
 
-                if options.time_limit.is_none_or(|t| start.elapsed() < t)
+                if !options.expired(start)
                     && let Some(point) = super::boost::interior(
                         problem,
                         center,
@@ -451,10 +450,7 @@ impl Direct {
                 self.step();
                 iterations += 1;
 
-                if settings
-                    .time_limit
-                    .is_some_and(|limit| start.elapsed() >= limit)
-                {
+                if settings.expired(start) {
                     break;
                 }
             }

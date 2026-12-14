@@ -22,6 +22,8 @@ pub enum LayerError {
     IterationLimit,
     /// The batch exhausted its wall-clock budget.
     TimeLimit,
+    /// The caller cancelled the solve through [`Settings::control`].
+    Interrupted,
     /// The iteration broke down or stopped improving before verification.
     Numerical,
     /// The device could not return a result.
@@ -38,6 +40,7 @@ impl fmt::Display for LayerError {
             Self::ForeignOutput => "forward result belongs to another layer",
             Self::IterationLimit => "quadratic layer iteration limit reached",
             Self::TimeLimit => "quadratic layer time limit reached",
+            Self::Interrupted => "quadratic layer solve interrupted",
             Self::Numerical => "quadratic layer failed numerical verification",
             Self::Device => "quadratic layer device failure",
         })
@@ -508,12 +511,12 @@ impl QuadraticLayer {
                 return Err(LayerError::IterationLimit);
             }
 
-            if self
-                .settings
-                .time_limit
-                .is_some_and(|limit| start.elapsed() >= limit)
-            {
-                return Err(LayerError::TimeLimit);
+            if self.settings.expired(start) {
+                return Err(if self.settings.interrupted() {
+                    LayerError::Interrupted
+                } else {
+                    LayerError::TimeLimit
+                });
             }
 
             if worst < best * 0.99 {

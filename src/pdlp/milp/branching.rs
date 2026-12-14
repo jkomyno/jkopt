@@ -238,7 +238,7 @@ fn evaluate(
     settings: &Settings,
     start: Instant,
 ) -> Option<Trial> {
-    if settings.time_limit.is_some_and(|t| start.elapsed() >= t) {
+    if settings.expired(start) {
         return None;
     }
 

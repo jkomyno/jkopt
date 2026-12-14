@@ -161,9 +161,11 @@ impl Solver {
         }
 
         if let Some(point) = super::face::trial(&self.problem, || {
-            self.settings
-                .time_limit
-                .is_some_and(|limit| start.elapsed() >= limit / 2)
+            self.settings.cancelled()
+                || self
+                    .settings
+                    .time_limit
+                    .is_some_and(|limit| start.elapsed() >= limit / 2)
         }) && let Some(result) = self.accept(&point, 0, start)
         {
             self.center = point;
@@ -202,7 +204,7 @@ impl Solver {
             .max(f64::MIN_POSITIVE)
             .min(self.settings.tolerance);
 
-        let expired = || opts.time_limit.is_some_and(|t| start.elapsed() >= t);
+        let expired = || opts.expired(start);
 
         if let Some(point) =
             assignment::solve(&self.problem, iterations, opts.iteration_limit, expired)

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- cancel solves and read their progress through `Control`
+
 ### Fixed
 
 - scale adjoint solves of quadratic layers, so that small upstream gradients stay accurate

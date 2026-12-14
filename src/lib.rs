@@ -57,8 +57,8 @@ pub use pdlp::milp::{
     solve_milp,
 };
 pub use pdlp::{
-    BasisStatus, Certificate, Device, LayerError, LayerGradients, LayerOutput, QuadraticLayer,
-    Residuals, Settings, SettingsError, Solution, Solver, Status,
+    BasisStatus, Certificate, Control, Device, LayerError, LayerGradients, LayerOutput, Progress,
+    QuadraticLayer, Residuals, Settings, SettingsError, Solution, Solver, Status,
 };
 pub use problem::{Bounds, Problem, ProblemError, SecondOrderCone, Sense};
 pub use scalar::{Precision, Real};

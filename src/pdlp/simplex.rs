@@ -1164,11 +1164,13 @@ impl Simplex {
                 return (Status::Optimal, None);
             }
 
+            settings.report(*iterations);
+
             if *iterations >= settings.iteration_limit {
                 return (Status::IterationLimit, None);
             }
 
-            if settings.time_limit.is_some_and(|t| start.elapsed() >= t) {
+            if settings.expired(start) {
                 return (Status::TimeLimit, None);
             }
 
@@ -1288,7 +1290,7 @@ impl Simplex {
             return Some(proof);
         }
 
-        let expired = || settings.time_limit.is_some_and(|t| start.elapsed() >= t);
+        let expired = || settings.expired(start);
         let reduction = presolve::propagate(problem, None, expired);
         let bounds = match &reduction {
             presolve::Reduction::Conflict(ray) => {
@@ -1432,10 +1434,7 @@ impl Simplex {
         let mut products = kkt::Products::default();
         let mut kkt = kkt::evaluate(problem, &x, &y, &mut products);
 
-        if status == Status::Optimal
-            && kkt.worst() > 1e-13
-            && settings.time_limit.is_none_or(|t| start.elapsed() < t)
-        {
+        if status == Status::Optimal && kkt.worst() > 1e-13 && !settings.expired(start) {
             let (mut trial_x, mut trial_y) = (x.clone(), y.clone());
             self.correct(problem, &activity, &products, &mut trial_x, &mut trial_y);
             let refined = kkt::evaluate(problem, &trial_x, &trial_y, &mut products);
@@ -1448,9 +1447,9 @@ impl Simplex {
         if status == Status::Optimal
             && kkt.primal > settings.tolerance
             && kkt.dual <= settings.tolerance
-            && settings.time_limit.is_none_or(|t| start.elapsed() < t)
+            && !settings.expired(start)
         {
-            let expired = || settings.time_limit.is_some_and(|t| start.elapsed() >= t);
+            let expired = || settings.expired(start);
             let mut trial = x.clone();
             self.project_basic(problem, &mut trial, |point| {
                 let refined = kkt::evaluate(problem, point, &y, &mut products);
@@ -1476,7 +1475,7 @@ impl Simplex {
 
         if std::mem::take(&mut self.cold)
             && settings.iteration_limit > 0
-            && settings.time_limit.is_none_or(|t| start.elapsed() < t)
+            && !settings.expired(start)
             && self
                 .basic
                 .iter()
