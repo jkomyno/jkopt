@@ -110,6 +110,42 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(report_miplib.paired_costs(rows), expected)
         self.assertEqual(report_miplib.paired_costs(reversed(rows)), expected)
 
+    def test_bounds_without_incumbents_and_gaps_use_distinct_pairs(self):
+        rows = []
+        for name, sense, bound, gap in [
+            ("a", "min", "2", ""),
+            ("b", "max", "0", "0.3"),
+            ("c", "max", "2", "0.1"),
+            ("d", "min", "-inf", ""),
+            ("e", "min", "", ""),
+            ("f", "min", "4", "0.5"),
+        ]:
+            row = {
+                "name": name,
+                "solver": "jkopt",
+                "sense": sense,
+                "bound": bound,
+                "gap": gap,
+                "check": "",
+            }
+            rows.extend([row, dict(row, solver=HIGHS, bound="1", gap="0.2")])
+        rows[-2]["check"] = "invalid"
+        pair = f"jkopt vs {HIGHS}"
+        self.assertEqual(
+            report_miplib.paired_wins(rows, "bound"), {pair: {"jkopt": 2, HIGHS: 1}}
+        )
+        self.assertEqual(
+            report_miplib.paired_wins(rows, "gap"), {pair: {"jkopt": 1, HIGHS: 1}}
+        )
+        stats = report_miplib.summarize(
+            [dict(r, accepted="0", limit_s="1", peak_mib="") for r in rows[::2]]
+        )
+        self.assertEqual(stats["bounds"], 3)
+        self.assertEqual(stats["gap_samples"], 2)
+        self.assertAlmostEqual(stats["median_gap"], 0.2)
+        with self.assertRaisesRegex(ValueError, "sense"):
+            report_miplib.paired_wins([rows[0], dict(rows[1], sense="max")], "bound")
+
     def test_requires_one_pair_and_penalizes_missing_proofs(self):
         manifest = [
             {"name": "a", "development": "1", "status": "best", "objective": "3"}

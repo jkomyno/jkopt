@@ -15,6 +15,10 @@ def read(path):
         return list(csv.DictReader(source, delimiter="\t"))
 
 
+def usable(row, field):
+    return not row["check"] and bool(row.get(field)) and math.isfinite(float(row[field]))
+
+
 def validate(rows, manifest):
     by_name = {r["name"]: r for r in manifest}
     solvers = sorted({r["solver"] for r in rows})
@@ -56,6 +60,7 @@ def summarize(rows):
     ]
     shifted = math.expm1(fmean(map(math.log1p, charged)))
     peaks = [float(r["peak_mib"]) for r in rows if r["peak_mib"]]
+    gaps = [float(r["gap"]) for r in rows if usable(r, "gap")]
     first = [
         float(r["first_incumbent_s"])
         for r in rows
@@ -64,7 +69,10 @@ def summarize(rows):
     return {
         "models": len(rows),
         "accepted": sum(int(r["accepted"]) for r in rows),
-        "points": sum(bool(r["objective"]) and not r["check"] for r in rows),
+        "points": sum(usable(r, "objective") for r in rows),
+        "bounds": sum(usable(r, "bound") for r in rows),
+        "gap_samples": len(gaps),
+        "median_gap": median(gaps) if gaps else "-",
         "timed_points": len(first),
         "median_first_s": median(first) if first else "-",
         "checks_failed": sum(bool(r["check"]) for r in rows),
@@ -75,11 +83,13 @@ def summarize(rows):
     }
 
 
-def paired_costs(rows):
-    """Compare jkopt with each other solver where both returned a checked point."""
+def paired_wins(rows, field):
+    """Compare finite, unflagged results on the common support of each pair."""
+    if field not in ("objective", "bound", "gap"):
+        raise ValueError(f"unsupported comparison field {field}")
     by_name = {}
     for r in rows:
-        if r["objective"] and not r["check"] and r.get("sense"):
+        if usable(r, field) and r.get("sense"):
             by_name.setdefault(r["name"], {})[r["solver"]] = r
     wins = {}
     for name, runs in by_name.items():
@@ -89,15 +99,25 @@ def paired_costs(rows):
                 continue
             if ours["sense"] != other["sense"] or ours["sense"] not in ("min", "max"):
                 raise ValueError(f"invalid objective sense for {name}")
-            a, b = float(ours["objective"]), float(other["objective"])
+            a, b = float(ours[field]), float(other[field])
+            # A maximization problem has an upper bound. Gaps are already
+            # normalized to the same orientation in compare_miplib.py.
+            smaller = field == "gap" or (
+                ours["sense"] == ("max" if field == "bound" else "min")
+            )
             tally = wins.setdefault(f"jkopt vs {solver}", Counter())
             if math.isclose(a, b, rel_tol=1e-8, abs_tol=1e-8):
                 tally["tie"] += 1
-            elif (a < b) == (ours["sense"] == "min"):
+            elif (a < b) == smaller:
                 tally["jkopt"] += 1
             else:
                 tally[solver] += 1
     return {k: dict(v) for k, v in wins.items()}
+
+
+def paired_costs(rows):
+    """Compare jkopt with each other solver where both returned a checked point."""
+    return paired_wins(rows, "objective")
 
 
 def main():
@@ -122,8 +142,9 @@ def main():
             runs = [r for r in cohort if r["solver"] == s]
             print(label, s, *(f"{k}={v}" for k, v in summarize(runs).items()))
             print(" ", dict(sorted(Counter(r["status"] for r in runs).items())))
-        if wins := paired_costs(cohort):
-            print(label, "paired objective wins", dict(wins))
+        for field in ("objective", "bound", "gap"):
+            if wins := paired_wins(cohort, field):
+                print(label, f"paired {field} wins", wins)
     failures = [r for r in rows if r["check"]]
     for r in failures:
         print(r["name"], r["solver"], r["check"])

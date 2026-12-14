@@ -75,8 +75,16 @@ At [250 ms on 178 models](results/branch-miplib.tsv), both builds proved
 20 optima and had no audit failures. Checked feasible points went from
 88 to 89. On 88 shared points, the new solver improved two objectives,
 worsened seven and tied 79. Median process peak RSS rose from 19.28
-to 20.12 MiB. These results show a tradeoff between proof progress
-and finding good solutions early.
+to 20.12 MiB. All 178 pairs had finite dual bounds. The new solver
+improved 21 bounds and weakened 13. Of the 88 pairs with a gap, 15
+gaps narrowed and 10 widened. These short runs show a tradeoff
+between proof progress and finding good solutions early.
+
+The [sweep report](../scripts/report_miplib.py) counts objective, bound
+and relative gap wins on separate sets of pairs. Both values must be
+finite and pass the audit. It treats values within absolute or relative
+tolerance `1e-8` as tied. A stronger bound is higher for minimization
+and lower for maximization. A smaller gap is always better.
 
 ## Reproduction
 
@@ -96,6 +104,8 @@ uv run scripts/compare_miplib_root.py "$before" "$after" --nodes 256 \
   --iterations 1000000 --seconds 2 --names $(branch_models tree)
 uv run scripts/compare_miplib.py "$after" --baseline "$before" \
   --seconds 0.25 --wall 8 --names $(branch_models miplib)
+python3 scripts/report_miplib.py benchmarks/results/branch-miplib.tsv \
+  --names $(branch_models miplib)
 python3 scripts/milp_stability.py "$after" --seeds 400
 python3 scripts/compare_capacity.py "$before" "$after" --restricted --rounds 1
 ```
