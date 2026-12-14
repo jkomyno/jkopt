@@ -1333,6 +1333,9 @@ impl Simplex {
         }
 
         let expired = || settings.expired(start);
+        if let Some(proof) = certificate::recover_ratio(problem, &y, expired) {
+            return Some(proof);
+        }
         let reduction = presolve::propagate(problem, None, expired);
         let bounds = match &reduction {
             presolve::Reduction::Conflict(ray) => {

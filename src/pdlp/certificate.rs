@@ -180,7 +180,13 @@ pub(super) fn repair_prices(problem: &Problem, vars: &Bounds, y: &[f64]) -> Opti
     let mut trial = vec![0.; y.len()];
     let grid = (1u64 << 36) as f64;
 
-    for (step, snap) in [(1e-12, false), (0., true), (1e-10, true)] {
+    for (step, snap) in [
+        (1e-12, false),
+        (0., true),
+        (1e-10, true),
+        (1e-9, false),
+        (5e-9, false),
+    ] {
         for (a, &b) in trial.iter_mut().zip(y) {
             let scaled = b * (1. - step);
             *a = if snap {
@@ -291,6 +297,43 @@ fn checked_ray(mut ray: Vec<f64>, valid: impl Fn(&[f64]) -> bool) -> Option<Vec<
     None
 }
 
+// A basis row for integer data can be a multiple of a short integer
+// vector. Normalizing by the largest entry obscures ratios such as 3:5:7.
+// Try the smallest significant entry as a unit, allowing small denominators.
+// Only the original separation test decides whether the result is a proof.
+pub(super) fn recover_ratio(
+    problem: &Problem,
+    y: &[f64],
+    expired: impl Fn() -> bool,
+) -> Option<Certificate> {
+    if y.len() > 4096 || problem.num_vars() > 16384 || problem.constraints().nnz() > 65536 {
+        return None;
+    }
+    let norm = y.iter().map(|v| v.abs()).fold(0., f64::max);
+    let unit = y
+        .iter()
+        .map(|v| v.abs())
+        .filter(|&v| v > norm * 1e-8)
+        .fold(f64::INFINITY, f64::min);
+    if !unit.is_finite() {
+        return None;
+    }
+
+    let mut trial = vec![0.; y.len()];
+    for k in 1..=64 {
+        if expired() {
+            return None;
+        }
+        for (v, &a) in trial.iter_mut().zip(y) {
+            *v = (a / unit * f64::from(k)).round();
+        }
+        if separates(problem, problem.var_bounds(), &trial) {
+            return Some(Certificate::Infeasible { y: trial });
+        }
+    }
+    None
+}
+
 pub(super) fn farkas(problem: &Problem, vars: &Bounds, ray: Vec<f64>) -> Option<Certificate> {
     checked_ray(ray, |y| separates(problem, vars, y)).map(|y| Certificate::Infeasible { y })
 }
@@ -354,6 +397,28 @@ mod tests {
     use crate::Csr;
 
     #[test]
+    fn recover_a_short_ratio_only_if_it_separates() {
+        // A free variable requires exact cancellation, 7*3 - 3*7 = 0.
+        let model = |rhs| {
+            Problem::minimize(
+                vec![0.],
+                Csr::from_triplets(2, 1, [(0, 0, 7.), (1, 0, -3.)]).unwrap(),
+                Bounds::at_least(vec![rhs, 0.]).unwrap(),
+                Bounds::free(1),
+            )
+            .unwrap()
+        };
+        let p = model(1.);
+        let noisy = [0.3, 0.7_f64.next_up()];
+        assert!(farkas(&p, p.var_bounds(), noisy.to_vec()).is_none());
+        assert!(recover_ratio(&p, &noisy, || true).is_none());
+        let proof = recover_ratio(&p, &noisy, || false).unwrap();
+        assert!(proof.verify(&p));
+        assert!(!proof.verify(&model(-1.)));
+        assert!(recover_ratio(&model(-1.), &noisy, || false).is_none());
+    }
+
+    #[test]
     fn repair_small_dual_errors_without_discarding_an_unbounded_direction() {
         // min x for x >= 2. Overpricing the row even by one ulp
         // makes the original Lagrangian unbounded below.
@@ -369,6 +434,8 @@ mod tests {
         assert_eq!(lower_bound(&p, p.var_bounds(), &y), None);
         let bound = repair_prices(&p, p.var_bounds(), &y).unwrap();
         assert!((2. - 1e-10..=2.).contains(&bound));
+        let larger = repair_prices(&p, p.var_bounds(), &[1. + 3e-9]).unwrap();
+        assert!((2. - 1e-8..=2.).contains(&larger));
         assert_eq!(repair_prices(&p, p.var_bounds(), &[1.1]), None);
     }
 }
