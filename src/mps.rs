@@ -18,7 +18,8 @@
 use core::fmt;
 use std::collections::HashMap;
 
-use crate::pdlp::milp::Indicator;
+use crate::Settings;
+use crate::pdlp::milp::{Indicator, MilpError, MilpSolution, solve_milp_with_indicators};
 use crate::problem::{Bounds, Problem, ProblemError};
 use crate::sparse::{Csr, SparseError};
 
@@ -42,6 +43,52 @@ pub struct MpsModel {
     /// `INDICATORS` order. Each such row is free in [`problem`](Self::problem),
     /// so a solve that ignores them sees a relaxation.
     pub indicators: Vec<Indicator>,
+}
+
+impl MpsModel {
+    /// Solves the linear model with all declared integer columns and indicators.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`solve_milp_with_indicators`], including
+    /// unsupported quadratic models and unbounded conditional rows.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use jkopt::{Settings, parse_mps};
+    /// let model = parse_mps("NAME gate
+    /// ROWS
+    ///  N obj
+    ///  L cap
+    /// COLUMNS
+    ///  x obj -1 cap 1
+    ///  z obj 4
+    /// RHS
+    ///  r cap 1
+    /// BOUNDS
+    ///  UP b x 3
+    ///  BV b z
+    /// INDICATORS
+    ///  IF cap z 0
+    /// ENDATA")?;
+    /// let answer = model.solve_milp(Settings::default(), 100)?;
+    /// assert_eq!(answer.incumbent.unwrap().x, [1., 0.]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn solve_milp(
+        &self,
+        settings: Settings,
+        node_limit: u64,
+    ) -> Result<MilpSolution, MilpError> {
+        solve_milp_with_indicators(
+            &self.problem,
+            &self.integer_columns,
+            &self.indicators,
+            settings,
+            node_limit,
+        )
+    }
 }
 
 /// Why MPS text could not be parsed.

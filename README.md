@@ -169,11 +169,11 @@ and feasible solutions for binary switches with continuous loads.
 [Conditional pricing bounds](benchmarks/milp-20.md) shows how jkopt
 proves optimality on two MIPLIB models with one LP solve each.
 
-In Rust, pass `&model.problem` and `&model.integer_columns` from
-`parse_mps` to `solve_milp`, followed by `Settings` and a node limit.
-For an MPS `INDICATORS` section, also pass `&model.indicators` to
-`solve_milp_with_indicators`, as the CLI does. It rewrites each indicator
-row as big-M rows from the variable bounds.
+In Rust, call `model.solve_milp(settings, node_limit)` on the result of
+`parse_mps` to include all integer columns and conditional rows. The CLI
+uses the same entry point. Fixed switches enforce or drop their rows
+directly. Variable switches use outward-rounded big-M bounds and the
+solver rechecks the original indicators before returning an incumbent.
 `Solver` consumes the continuous problem alone. `MilpSolution.method`
 identifies the algorithm. General search uses f64 CPU simplex. Integer
 columns can be free or one-sided, but finite integer bounds must lie within

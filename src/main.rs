@@ -134,20 +134,15 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
             return Err("--relax conflicts with --method milp".into());
         }
 
-        let result = jkopt::solve_milp_with_indicators(
-            problem,
-            &model.integer_columns,
-            &model.indicators,
-            settings,
-            node_limit.unwrap_or(10000),
-        )
-        .map_err(|error| match error {
-            MilpError::UnboundedIndicator(row) => format!(
-                "unsupported indicator row {:?}: its activity is unbounded",
-                model.row_names[row]
-            ),
-            error => error.to_string(),
-        })?;
+        let result = model
+            .solve_milp(settings, node_limit.unwrap_or(10000))
+            .map_err(|error| match error {
+                MilpError::UnboundedIndicator(row) => format!(
+                    "unsupported indicator row {:?}: its activity is unbounded",
+                    model.row_names[row]
+                ),
+                error => error.to_string(),
+            })?;
 
         println!("status      {:?}", result.status);
         println!("method      {:?}", result.method);

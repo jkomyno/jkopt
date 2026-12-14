@@ -1,7 +1,7 @@
 //! Rows that hold only while a binary column takes one value.
 
 use super::rounding::{product, sum};
-use super::{Incumbent, MilpError, SettingsError, candidate};
+use super::{Incumbent, MilpError, SettingsError, candidate_on_rows};
 use crate::{Bounds, Csr, Problem, Sense};
 
 /// A row that must hold only while a binary column takes one value.
@@ -55,11 +55,13 @@ pub(super) fn reformulate(
     let mut push = |row: usize, switch: Option<(usize, f64)>, low: f64, high: f64| {
         let (cols, values) = a.row(row);
         let new = lower.len();
+
         for (&j, &v) in cols.iter().zip(values) {
             if !switch.is_some_and(|(z, _)| z == j as usize) {
                 entries.push((new, j as usize, v));
             }
         }
+
         entries.extend(switch.map(|(z, v)| (new, z, v)));
         lower.push(low);
         upper.push(high);
@@ -88,7 +90,9 @@ pub(super) fn reformulate(
         {
             return Err(MilpError::InvalidIndicator(k));
         }
+
         let on = f64::from(value);
+
         if on < vars.lower()[z] || on > vars.upper()[z] {
             continue;
         }
@@ -98,15 +102,18 @@ pub(super) fn reformulate(
         }
 
         let (cols, values) = a.row(row);
+
         for (sign, side) in [(1., high), (-1., -low)] {
             if !side.is_finite() {
                 continue;
             }
             // Normalize to w x ≤ rhs when active, w x ≤ limit otherwise.
             let (mut rhs, mut limit) = (side, 0.);
+
             for (&j, &v) in cols.iter().zip(values) {
                 let j = j as usize;
                 let coef = sign * v;
+
                 if j == z {
                     rhs = sum(rhs, -on * coef).1;
                 } else if coef != 0. {
@@ -129,9 +136,11 @@ pub(super) fn reformulate(
             // z=0 active: rhs - coefficient must be at least limit.
             let (bound, other) = if value { (limit, rhs) } else { (rhs, limit) };
             let coef = sum(bound, -other).0;
+
             if !coef.is_finite() {
                 return Err(MilpError::UnboundedIndicator(row));
             }
+
             if sign > 0. {
                 push(row, Some((z, coef)), f64::NEG_INFINITY, bound);
             } else {
@@ -179,11 +188,13 @@ pub(super) fn verify(
         upper[indicator.row] = upper[indicator.row].min(indicator.upper);
     }
 
-    let mut enforced = problem.clone();
-    enforced
-        .set_row_bounds(Bounds::new(lower, upper).ok()?)
-        .ok()?;
-    candidate(&enforced, x, integer_columns, tolerance)
+    candidate_on_rows(
+        problem,
+        &Bounds::new(lower, upper).ok()?,
+        x,
+        integer_columns,
+        tolerance,
+    )
 }
 
 #[cfg(test)]
@@ -204,6 +215,7 @@ mod tests {
                     Bounds::new(vec![0., 0.], vec![1e16, 1.]).unwrap(),
                 )
                 .unwrap();
+
                 let rhs = 1. + 3. * f64::from(value);
                 let gate = Indicator {
                     row: 0,
@@ -221,6 +233,7 @@ mod tests {
                 } else {
                     -result.row_bounds().lower()[0]
                 };
+
                 let limit = |z: bool| bound as i128 - (sign * coeff[1]) as i128 * i128::from(z);
                 assert!((1..=2).contains(&limit(value)));
                 assert!(limit(!value) >= 10_000_000_000_000_000);

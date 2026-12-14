@@ -216,6 +216,16 @@ fn binary(p: &Problem, integers: &[usize]) -> bool {
 
 fn candidate(
     problem: &Problem,
+    x: Vec<f64>,
+    integers: &[usize],
+    tolerance: f64,
+) -> Option<Incumbent> {
+    candidate_on_rows(problem, problem.row_bounds(), x, integers, tolerance)
+}
+
+fn candidate_on_rows(
+    problem: &Problem,
+    rows: &Bounds,
     mut x: Vec<f64>,
     integers: &[usize],
     tolerance: f64,
@@ -253,7 +263,7 @@ fn candidate(
             .all(|point| {
                 (0..problem.num_rows()).all(|i| {
                     check(
-                        problem.row_bounds(),
+                        rows,
                         i,
                         certificate::activity(problem, i, point),
                         problem
@@ -485,15 +495,19 @@ pub fn solve_milp_with_indicators(
     problem: &Problem,
     integer_columns: &[usize],
     indicators: &[Indicator],
-    settings: Settings,
+    mut settings: Settings,
     node_limit: u64,
 ) -> Result<MilpSolution, MilpError> {
     if indicators.is_empty() {
         return solve_milp(problem, integer_columns, settings, node_limit);
     }
 
+    let start = Instant::now();
+    let control = settings.control.clone();
     let tolerance = settings.tolerance.min(1e-8);
     let reformulated = indicator::reformulate(problem, integer_columns, indicators)?;
+    let setup = start.elapsed();
+    settings.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
     let mut result = solve_milp(&reformulated, integer_columns, settings, node_limit)?;
 
     if let Some(point) = result.incumbent.take() {
@@ -505,6 +519,13 @@ pub fn solve_milp_with_indicators(
             result.first_incumbent_time = None;
             result.gap = None;
         }
+    }
+
+    result.first_incumbent_time = result.first_incumbent_time.map(|t| setup + t);
+    result.solve_time = start.elapsed();
+
+    if let Some(control) = control {
+        control.report(result.progress());
     }
 
     Ok(result)
