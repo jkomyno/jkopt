@@ -1,0 +1,92 @@
+"""Audit simplex on seeded two-variable LPs by exact rational vertex enumeration."""
+
+import argparse
+import csv
+import itertools
+import math
+import random
+import subprocess
+import sys
+import tempfile
+from fractions import Fraction
+from pathlib import Path
+
+
+def instance(seed):
+    """Generate a nonempty bounded polygon. All MPS data are exactly representable."""
+    rng = random.Random(seed)
+    c, d = (rng.randint(-9, 9) for _ in range(2))
+    x, y = (rng.randrange(11) for _ in range(2))
+    rows = []
+    for i in range(5):
+        a, b = (rng.choice((-3, -2, -1, 1, 2, 3)) << rng.randrange(31) for _ in range(2))
+        rhs = a * x + b * y + (0 if i < 2 else rng.randrange(11))
+        rows.append((a, b, rhs))
+    return (c, d), rows
+
+
+def minimum(cost, rows):
+    """Every optimum is attained at an intersection of two nonparallel edges."""
+    c, d = cost
+    edges = [*rows, (-1, 0, 0), (0, -1, 0), (1, 0, 10), (0, 1, 10)]
+    values = []
+    for (a, b, h), (p, q, k) in itertools.combinations(edges, 2):
+        det = a * q - p * b
+        if not det:
+            continue
+        x, y = h * q - k * b, a * k - p * h
+        if det < 0:
+            x, y, det = -x, -y, -det
+        if all(u * x + v * y <= w * det for u, v, w in edges):
+            values.append(Fraction(c * x + d * y, det))
+    return min(values)
+
+
+def mps(cost, rows):
+    lines = ["NAME polygon", "ROWS", " N obj", *(f" L r{i}" for i in range(len(rows))), "COLUMNS"]
+    for j, col in enumerate(("x", "y")):
+        lines.append(f"    {col} obj {cost[j]}")
+        lines.extend(f"    {col} r{i} {row[j]}" for i, row in enumerate(rows))
+    lines.append("RHS")
+    lines.extend(f"    rhs r{i} {row[2]}" for i, row in enumerate(rows))
+    return "\n".join([*lines, "BOUNDS", " UP b x 10", " UP b y 10", "ENDATA", ""])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--start", type=int, default=0)
+    parser.add_argument("--seeds", type=int, default=500)
+    options = parser.parse_args()
+    if options.seeds < 1:
+        parser.error("expected a positive seed count")
+    output = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
+    output.writerow(["seed", "optimum", "status", "objective", "error", "outcome"])
+    failed = False
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "case.mps"
+        for seed in range(options.start, options.start + options.seeds):
+            cost, rows = instance(seed)
+            optimum = minimum(cost, rows)
+            path.write_text(mps(cost, rows))
+            args = [options.binary.resolve(), "solve", path, "--method", "simplex",
+                    "--tolerance", "1e-8", "--iteration-limit", "4096"]
+            run = subprocess.run(args, capture_output=True, text=True, timeout=5, check=False)
+            if run.returncode not in (0, 1):
+                raise RuntimeError(f"seed {seed} failed: {run.stderr}")
+            fields = dict(line.split(maxsplit=1) for line in run.stdout.splitlines())
+            status = fields["status"]
+            objective = float(fields.get("objective", "nan"))
+            error = (abs(Fraction(objective) - optimum) / max(1, abs(optimum))
+                     if math.isfinite(objective) else math.inf)
+            if status == "Optimal":
+                outcome = "verified" if error <= Fraction(1, 10**8) else "wrong"
+            else:
+                outcome = "wrong" if status in ("Infeasible", "Unbounded") else "unresolved"
+            failed |= outcome == "wrong"
+            output.writerow([seed, optimum, status, objective, float(error), outcome])
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
