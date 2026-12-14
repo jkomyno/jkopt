@@ -82,7 +82,13 @@ def main():
         default=0,
         help="change packing data and both column permutations",
     )
+    parser.add_argument(
+        "--retry",
+        action="store_true",
+        help="rerun the two 32-cycle timeouts with five seconds per solve",
+    )
     args = parser.parse_args()
+    seconds = 5.0 if args.retry else 0.25
     if args.trials < 1:
         parser.error("expected positive trial count")
     out = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
@@ -113,6 +119,8 @@ def main():
             for links in range(1, 4)
             for count in [8, 16, 20, 24, 32]
         )
+        if args.retry:
+            cases = [("cycles", links, 32) for links in (1, 2)]
         for family, links, count in cases:
             (cycles if family == "cycles" else generate)(
                 path, count, links, args.seed_offset
@@ -123,7 +131,7 @@ def main():
                 results = []
                 for label, binary in builds:
                     if binary is None:
-                        run = solve(worker("highs", path, "0.25"), path, 10.0)
+                        run = solve(worker("highs", path, str(seconds)), path, 10.0)
                         if run["status"] != "Optimal":
                             raise ValueError((family, count, links, run))
                         result = (
@@ -138,7 +146,7 @@ def main():
                         if optimum is None:
                             optimum = result[1]
                     else:
-                        result = jkopt(path, binary.resolve(), 0.25)
+                        result = jkopt(path, binary.resolve(), seconds)
                     results.append((label, result))
                 for label, result in results:
                     if (
