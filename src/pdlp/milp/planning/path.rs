@@ -16,7 +16,7 @@ pub(super) struct Path {
     pub stages: Vec<Stage>,
     budget: Option<usize>,
     // Row k gives the cost of serving up to each endpoint from k.
-    // The diagonal contains the setup and production for k itself.
+    // Right endpoints include the setup and production for k itself.
     cost: Vec<i64>,
 }
 
@@ -52,7 +52,7 @@ impl Path {
             }
 
             price = unit;
-            total = 0;
+            total = row[k];
 
             for i in k + 1..n {
                 price += c[stages[i - 1].link.expect("interior link").0] as i64;
@@ -70,9 +70,16 @@ impl Path {
     pub fn plan(&self, prices: &[i64], stop: &impl Fn() -> bool) -> Option<Plan> {
         let n = self.stages.len();
         let width = self.budget.unwrap_or(0) + 1;
-        let mut dp = vec![i64::MAX / 2; (n + 1) * width];
-        dp[..width].fill(0);
-        let mut previous = vec![(0, 0); dp.len()];
+        let stride = n + 1;
+        let mut dp = vec![i64::MAX / 2; stride * width];
+
+        for layer in dp.chunks_exact_mut(stride) {
+            layer[0] = 0;
+        }
+
+        let mut prefix = vec![0; n * width];
+
+        let mut starts = vec![0u8; n * width];
 
         // A run [i,j] produced at k costs left(i,k) + fixed(k) +
         // right(k,j). Minimize over i once for every possible j.
@@ -82,10 +89,10 @@ impl Path {
             }
 
             let row = &self.cost[k * n..][..n];
-            let setup = row[k] * SCALE + prices[stage.slot];
+            let price = prices[stage.slot];
 
             for b in 0..width {
-                let mut base = dp[k * width + b];
+                let mut base = dp[b * stride + k];
                 let mut start = k;
                 let first = if self.budget.is_some() {
                     k.saturating_sub(b)
@@ -95,34 +102,39 @@ impl Path {
 
                 for i in first..k {
                     let spent = if self.budget.is_some() { k - i } else { 0 };
-                    let value = dp[i * width + b - spent] + row[i] * SCALE;
+                    let value = dp[(b - spent) * stride + i] + row[i] * SCALE;
 
                     if value < base {
                         base = value;
                         start = i;
                     }
                 }
-                base += setup;
+                base += price;
+                prefix[b * n + k] = base;
+                starts[b * n + k] = start as u8;
 
-                for (end, &right) in row.iter().enumerate().skip(k) {
-                    let value = if end == k { base } else { base + right * SCALE };
-                    let index = (end + 1) * width + b;
+                // All right endpoints share this prefix. Store only
+                // costs in the contiguous minimum loop.
+                let layer = &mut dp[b * stride..][..stride];
 
-                    if value < dp[index] {
-                        dp[index] = value;
-                        previous[index] = (start, k);
-                    }
+                for (next, &right) in layer[k + 1..].iter_mut().zip(&row[k..]) {
+                    *next = (*next).min(base + right * SCALE);
                 }
             }
         }
 
         let mut end = n;
         let mut b = width - 1;
-        let cost = dp[end * width + b];
+        let cost = dp[b * stride + end];
         let mut runs = Vec::new();
 
         while end != 0 {
-            let (start, source) = previous[end * width + b];
+            // Replay the first minimizing source to preserve tie order.
+            let source = (0..end).find(|&k| {
+                prefix[b * n + k] + self.cost[k * n + end - 1] * SCALE == dp[b * stride + end]
+            })?;
+
+            let start = starts[b * n + source] as usize;
             runs.push(Run { start, source, end });
 
             if self.budget.is_some() {
@@ -131,6 +143,7 @@ impl Path {
 
             end = start;
         }
+
         Some(Plan { cost, runs })
     }
 
