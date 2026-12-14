@@ -296,6 +296,7 @@ fn cuda_quadratics_and_mixed_cone_batches() {
             ..settings(precision)
         });
         check_cones(jkopt::Device::Cuda, precision);
+        check_long_cones(jkopt::Device::Cuda, precision);
     }
 }
 
@@ -385,5 +386,63 @@ fn stiff_quadratic_tracks_changed_equalities() {
         assert_eq!(result.status, Status::Optimal);
         assert!((result.x[0] - 2.0 * total / 3.0).abs() < 1e-6);
         assert!((result.x[1] - total / 3.0).abs() < 1e-6);
+    }
+}
+
+#[cfg(feature = "wgpu")]
+#[test]
+fn gpu_long_cones_mix_with_scalar_rows_and_partial_groups() {
+    check_long_cones(jkopt::Device::Wgpu, Precision::F32);
+}
+
+#[cfg(any(feature = "wgpu", feature = "cuda"))]
+fn check_long_cones(device: jkopt::Device, precision: Precision) {
+    // The optimum for each head is the norm of its constant tail. Include
+    // a partial last workgroup, an all-zero tail and a short cone.
+    let mut cones = Vec::new();
+    let mut entries = vec![(0, 0, 1.)];
+    let mut expected = Vec::new();
+    let mut row = 1;
+    for (col, len) in [1031, 3, 2048, 4099].into_iter().enumerate() {
+        let mut offset = vec![0.; len + 1];
+        if col != 2 {
+            for (i, value) in offset[1..].iter_mut().enumerate() {
+                *value = if i % 5 == 0 { -0.125 } else { 0.25 };
+            }
+        }
+        expected.push(offset.iter().map(|x| x * x).sum::<f64>().sqrt());
+        cones.push(SecondOrderCone::new(row, offset).unwrap());
+        entries.push((row, col, 1.));
+        row += len + 1;
+    }
+    let mut upper = vec![f64::INFINITY; row];
+    upper[0] = 20.;
+    let p = Problem::minimize(
+        vec![1.; 4],
+        Csr::from_triplets(row, 4, entries).unwrap(),
+        Bounds::at_most(upper).unwrap(),
+        Bounds::free(4),
+    )
+    .unwrap()
+    .with_cones(cones)
+    .unwrap();
+    let mut solver = Solver::new(
+        &p,
+        Settings {
+            device,
+            precision,
+            tolerance: 1e-5,
+            iteration_limit: 2048,
+            ..Settings::default()
+        },
+    )
+    .unwrap();
+    for price in [1., 0.25] {
+        solver.set_objective(vec![price; 4]).unwrap();
+        let answer = solver.solve();
+        assert_eq!(answer.status, Status::Optimal, "{:?}", answer.residuals);
+        for (&x, &target) in answer.x.iter().zip(&expected) {
+            assert!((x - target).abs() <= 1e-3, "{x} vs {target}");
+        }
     }
 }
