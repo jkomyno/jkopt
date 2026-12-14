@@ -50,6 +50,7 @@ pub(super) struct Model<'a> {
     ids: &'a [usize],
     blocks: Vec<Block>,
     capacities: Vec<i64>,
+    best_prices: Vec<i64>,
     base: i64,
 }
 
@@ -240,6 +241,7 @@ impl<'a> Model<'a> {
             problem: p,
             ids,
             blocks,
+            best_prices: vec![0; capacities.len()],
             capacities,
             base,
         })
@@ -429,6 +431,7 @@ impl Model<'_> {
                 // at most 8192 profits <= 65535, scaled exactly by 2^20.
                 best = upper;
                 cut = Some(GateCut::capture(upper, &self.blocks));
+                self.best_prices.copy_from_slice(&prices);
                 let bound = -(best as f64) / SCALE as f64;
                 result.best_bound = Some(sign * bound);
 
