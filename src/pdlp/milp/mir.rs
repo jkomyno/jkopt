@@ -407,8 +407,10 @@ pub(super) fn separate(
 
     let mut candidates = aggregate::candidates(p, &integer[..n], x, rows, &stop);
 
-    if !stop() {
-        candidates.extend(cover::candidates(p, &integer[..n], x, rows, &stop));
+    // Extra parallel rows can displace effective MIR cuts and change the
+    // tree. Try lifting only when neither MIR separator finds a cut.
+    if cuts.is_empty() && candidates.is_empty() && !stop() {
+        candidates = cover::candidates(p, &integer[..n], x, rows, &stop);
     }
 
     super::partition::append_many(solver, select(x, cuts, candidates))
