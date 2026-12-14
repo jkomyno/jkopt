@@ -1114,6 +1114,7 @@ pub unsafe extern "C" fn jkopt_sensitivity_jvp(
         // SAFETY: guaranteed by the caller.
         let (sensitivity, raw) =
             unsafe { (write(sensitivity, "sensitivity")?, read(change, "change")?) };
+
         let change = &mut sensitivity.problem;
 
         for (values, pointer) in [
@@ -1176,6 +1177,7 @@ pub unsafe extern "C" fn jkopt_sensitivity_vjp(
                 read(gradient, "gradient")?,
             )
         };
+
         let upstream = &mut sensitivity.solution;
         upstream.objective = objective;
 

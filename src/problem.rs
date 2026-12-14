@@ -719,10 +719,13 @@ mod tests {
             Bounds::free(1),
         )
         .unwrap();
+
         let cone = |i| SecondOrderCone::new(i, vec![1., 0.]).unwrap();
+
         for i in [6, 0, 2] {
             p.add_cone(cone(i)).unwrap();
         }
+
         for i in [0, 1, 3, 5, 7] {
             assert!(p.add_cone(cone(i)).is_err());
         }
