@@ -537,6 +537,11 @@ to their bounds. If 256 such sweeps fail, it retries up to 256 plain sweeps
 from the original point. Both attempts share the solve deadline. Only
 improvements to the worst original-unit KKT residual are retained.
 
+Tests of this repair drew on the discussion of metrics and composite
+maps in Ansari and Sahu, *Fixed Point Theory and Variational Principles
+in Metric Spaces*, Chapters 1 and 2. The momentum schedule is an
+experimental choice. The solver assumes no contraction rate.
+
 For an infeasibility witness, infinite endpoints impose sign constraints
 on row prices and on `-Aᵀy`. A second projection loop can repair a small
 sign error after cancellation. Both loops are bounded applications of
@@ -1308,11 +1313,15 @@ a fresh original-model check after snapping near-integer coordinates.
 
 When every nonzero cost is integral and belongs to an integer column,
 the objective excluding its offset is a multiple of the cost GCD.
-At the root, jkopt recomputes a conservative dual minimum without
-the offset. Each fused multiply-add rounds outward by one representable
-step. For a reduced-cost interval, the lower endpoint prices positive
-variable values and the upper endpoint prices negative ones. Taking
-the smaller value at the two box endpoints gives a lower bound.
+At the root and in branch probes, jkopt recomputes a conservative
+dual minimum without the offset. It repeats this check after forced
+decisions while all siblings are closed, and when the LP objective
+is within one step of pruning the node. The LP objective itself
+only selects when to spend the extra work. Each fused multiply-add
+rounds outward by one representable step. For a reduced-cost interval,
+the lower endpoint prices positive variable values and the upper
+endpoint prices negative ones. Taking the smaller value at the two
+box endpoints gives a lower bound.
 The solver rounds this bound up to a multiple using integer division,
 then restores the offset. Nonfinite or oversized intermediates skip
 the cut.
@@ -1429,6 +1438,38 @@ exclude that permutation, so the solver requires a matching verified
 point to claim optimality. Otherwise ordinary branch and bound can
 continue. See the [independent subset calculation](../benchmarks/schedule.md).
 
+### Matching lower bounds
+
+For a binary minimization with zero offset and unit switch costs,
+[the matching pass](../src/pdlp/milp/matching.rs) tries to prove that a
+verified incumbent costing `k` needs all `k` units of cost. It runs
+before the first LP for costs between 2 and 16. Each assignment row
+requires exactly one choice. A capacity row of the form
+`sum(choices) <= switch` forces any selected choice to pay for
+the switch and prevents two distinct choices from sharing the slot.
+
+One switch proposes a graph. Capacity rows are vertices and an
+assignment using two of those rows is an edge. An iterative depth-first
+search splits this graph at bridges. On a block with at most 32 vertices
+and 32 edges, a bit mask records the conflicts of each edge. Try to
+color the edges with `k - 1` colors, taking the edge with the fewest
+available colors first. Unused colors are interchangeable in this
+relaxation. The pass shares a budget of 100,000 search steps across
+blocks. Exhausting the budget gives no proof.
+
+If a block cannot be colored, recheck every proposed conflict against
+**all** pairs of alternatives in the original rows. They must be
+distinct columns, and alternatives using the same switch must share
+a capacity row. Thus any solution using fewer than `k` switches would
+color this block by assigning the switch of each chosen alternative
+to its edge. No assumption about identical switch layouts is needed.
+
+The matching interpretation follows the edge-coloring discussion in
+Desrosiers et al., *Branch-and-Price*, Example 2.3 and p. 518.
+The local conflict check is specific to jkopt. A [separate enumeration](../scripts/check_matching_proof.py)
+replays one [public benchmark proof](../benchmarks/milp-16.md)
+from the input constraints without calling the solver.
+
 ### Root cuts and primal heuristics
 
 The [MIR separator](../src/pdlp/milp/mir.rs) runs for at most two rounds
@@ -1479,7 +1520,8 @@ three candidates. It spends at most 48 iterations per probe and 24 probes
 per search. Each probe has a private simplex state initialized from the
 parent basis. Results enter the pseudocosts in candidate order, and all
 work counts toward the shared search limits. Pseudocosts use changes
-in LP objectives and guide the choice of variable.
+in LP objectives and guide the choice of variable. See also the strong
+branching discussion in Desrosiers et al., *Branch-and-Price*, p. 500.
 
 For each split the smaller of the two independently checked child
 bounds also bounds the parent. An unchecked side contributes negative
@@ -1487,6 +1529,13 @@ infinity. A verified infeasibility ray contributes positive infinity
 and forces the other side. The search applies all such implications
 together, saving the previous intervals for backtracking. If both
 sides of a split are infeasible, the parent closes immediately.
+
+For the chosen split, keep the individual probe bounds as well.
+The first child inherits the larger of the parent bound and its own
+checked bound. Its sibling stores the corresponding maximum for the
+opposite direction. An incumbent found below the first child may then
+close the sibling before its LP starts. Unprobed directions inherit
+the parent bound alone.
 
 On eligible models with at least 2,048 columns and at least eight
 times as many columns as rows, the search can save the parent basis
