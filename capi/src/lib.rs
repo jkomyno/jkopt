@@ -588,8 +588,7 @@ pub unsafe extern "C" fn jkopt_problem_set_quadratic(
             let n = problem.num_vars();
             // SAFETY: guaranteed by the caller.
             let q = unsafe { matrix(n, n, row_ptr, col_idx, values) }?;
-            *problem = problem.clone().with_quadratic(q).map_err(Fault::invalid)?;
-            Ok(())
+            problem.set_quadratic(q).map_err(Fault::invalid)
         })
     })
 }
@@ -606,13 +605,9 @@ pub unsafe extern "C" fn jkopt_problem_set_offset(
     guard(|| {
         // SAFETY: guaranteed by the caller.
         let problem = unsafe { write(problem, "problem") }?;
-        problem.0.change(|problem| {
-            *problem = problem
-                .clone()
-                .with_offset(offset)
-                .map_err(Fault::invalid)?;
-            Ok(())
-        })
+        problem
+            .0
+            .change(|problem| problem.set_offset(offset).map_err(Fault::invalid))
     })
 }
 
@@ -637,10 +632,8 @@ pub unsafe extern "C" fn jkopt_problem_add_cone(
         let (problem, offset) =
             unsafe { (write(problem, "problem")?, slice(offset, size, "offset")?) };
         problem.0.change(|problem| {
-            let mut cones = problem.cones().to_vec();
-            cones.push(SecondOrderCone::new(first_row, offset.to_vec()).map_err(Fault::invalid)?);
-            *problem = problem.clone().with_cones(cones).map_err(Fault::invalid)?;
-            Ok(())
+            let cone = SecondOrderCone::new(first_row, offset.to_vec()).map_err(Fault::invalid)?;
+            problem.add_cone(cone).map_err(Fault::invalid)
         })
     })
 }
