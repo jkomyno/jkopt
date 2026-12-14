@@ -17,15 +17,31 @@ fn fill(items: &[Item], capacity: usize, x: &mut [f64], expired: &impl Fn() -> b
     let mut best = vec![0_i64; width];
 
     let mut chosen = vec![0_u64; (width * items.len()).div_ceil(64)];
+    let total = items
+        .iter()
+        .try_fold(0usize, |sum, item| sum.checked_add(item.weight))?;
+
+    let mut suffix = total;
+    let mut prefix = 0usize;
 
     for (i, item) in items.iter().enumerate() {
         if expired() {
             return None;
         }
 
+        // A state at capacity k can contribute to the final answer only
+        // if the remaining items could consume capacity - k. Above the
+        // prefix weight, every processed item already fits.
+        suffix -= item.weight;
+        let lo = capacity.saturating_sub(suffix).max(item.weight);
+        let hi = (prefix + item.weight).min(capacity);
+        let full = best[prefix];
+        best[prefix + 1..hi + 1].fill(full);
+        prefix = hi;
+
         // Descending capacity makes the right-hand side the previous
         // item's value, so no solution can use this item twice.
-        for k in (item.weight..=capacity).rev() {
+        for k in (lo..=hi).rev() {
             let value = best[k - item.weight] + item.gain;
 
             if value > best[k] {
@@ -37,8 +53,13 @@ fn fill(items: &[Item], capacity: usize, x: &mut [f64], expired: &impl Fn() -> b
     }
 
     let mut remaining = capacity;
+    let mut prefix = total;
 
     for (i, item) in items.iter().enumerate().rev() {
+        // All gains are positive. Once the budget covers the whole
+        // prefix, no decision bits above its total weight are needed.
+        remaining = remaining.min(prefix);
+        prefix -= item.weight;
         let bit = i * width + remaining;
 
         if chosen[bit / 64] & (1 << (bit % 64)) != 0 {
@@ -162,6 +183,44 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    #[test]
+    fn reachable_interval_reconstructs_the_optimum_at_every_capacity() {
+        // In particular, skipping a heavy last item can leave a budget
+        // larger than the total weight of the preceding items.
+        let items: Vec<_> = [(3, 7), (8, 2), (1, 3), (4, 5), (7, 11), (32, 1)]
+            .into_iter()
+            .enumerate()
+            .map(|(column, (weight, gain))| Item {
+                column,
+                weight,
+                gain,
+            })
+            .collect();
+
+        for capacity in 0..=55 {
+            let mut point = vec![0.; items.len()];
+            fill(&items, capacity, &mut point, &|| false).unwrap();
+            let score = |mask: usize| {
+                let mut weight = 0;
+                let mut value = 0;
+
+                for item in &items {
+                    if mask & (1 << item.column) != 0 {
+                        weight += item.weight;
+                        value += item.gain;
+                    }
+                }
+                (weight <= capacity).then_some(value)
+            };
+            let best = (0..1 << items.len()).filter_map(score).max();
+            let selected = point
+                .iter()
+                .enumerate()
+                .fold(0, |mask, (j, &x)| mask | ((x as usize) << j));
+            assert_eq!(score(selected), best);
+        }
+    }
 
     #[test]
     fn recovers_signed_disjoint_choices_and_a_free_item() {
