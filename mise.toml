@@ -15,6 +15,7 @@ run = [
     { task = "lint" },
     "cargo test --locked",
     "cargo test --locked --features threads",
+    "cargo test --locked --features direct,threads",
     "cargo doc --locked --no-deps",
 ]
 

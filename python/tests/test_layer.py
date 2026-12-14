@@ -114,6 +114,28 @@ class LayerTests(unittest.TestCase):
             for g, ref in zip(grads, reference, strict=True):
                 assert_close(g, ref)
 
+    def test_gradients_scale_with_the_upstream(self):
+        for method in ("sparse", "cholesky"):
+            for create_graph in (False, True):
+                inputs = problem()
+                model = layer(*inputs[2:])
+                model.method, model.tolerance = method, 1e-4
+                x = model(*inputs[:2])
+                upstream = torch.tensor([[1.0, 2, -1], [0.2, -0.4, 3]]).double()
+
+                def grad(scale, x=x, inputs=inputs, upstream=upstream):
+                    return torch.autograd.grad(
+                        x,
+                        inputs,
+                        upstream * scale,
+                        retain_graph=True,
+                        create_graph=create_graph,
+                    )
+
+                for scale in (2.0**-60, 2.0**40):
+                    for g, ref in zip(grad(scale), grad(1.0), strict=True):
+                        assert_close(g / scale, ref, rtol=1e-12, atol=0)
+
     def test_gradcheck(self):
         def solve(c, b, a, d, r):
             return layer(a, d, r)(c, b)

@@ -203,6 +203,19 @@ def gradients(rows, cols, x, y, w, v, needed, dtype, upper=None):
     return outputs
 
 
+def solve_adjoint(solve, costs, targets):
+    """Solve near unit size so the stopping test is relative to the upstream.
+
+    The test has an absolute part, which a small upstream would pass with no
+    iterations. Powers of two scale exactly.
+    """
+    c, b = costs.double(), targets.double()
+    size = torch.maximum(c.abs().amax(1), b.abs().amax(1))[:, None]
+    scale = torch.ldexp(torch.ones_like(size), torch.frexp(size).exponent - 1)
+    x, y, *state = solve(c / scale, b / scale)
+    return x * scale, y * scale, *state
+
+
 class _Pair(torch.autograd.Function):
     """Differentiate both outputs of a solve on a fixed active set.
 
@@ -213,7 +226,7 @@ class _Pair(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, solve, rows, cols, upper, a, d, r, c, b, known):
-        x, y = solve(c, b) if known is None else known
+        x, y = solve_adjoint(solve, c, b) if known is None else known
         ctx.solve = solve
         ctx.save_for_backward(rows, cols, upper, a, d, r, x, y)
         return x, y
@@ -272,7 +285,9 @@ class DeviceSolve(torch.autograd.Function):
             )
             return None, None, None, *grads, None
 
-        w, v = op.solve(upstream, torch.zeros_like(y), ctx.tolerance)
+        w, v = solve_adjoint(
+            lambda c, b: op.solve(c, b, ctx.tolerance), upstream, torch.zeros_like(y)
+        )
         grads = gradients(
             op.rows, op.cols, x, y, w, v, ctx.needs_input_grad[3:8], upstream.dtype
         )

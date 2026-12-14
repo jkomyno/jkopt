@@ -5,7 +5,7 @@ import subprocess
 
 import torch
 
-from ._device import _Operator, gradients, higher_gradients
+from ._device import _Operator, gradients, higher_gradients, solve_adjoint
 
 
 def _restricted(normal, rhs, active):
@@ -274,8 +274,10 @@ class InequalitySolve(torch.autograd.Function):
             )
             return None, None, da, dd, dr, None, dc, db, None
 
-        w, v, _, _ = _solve(
-            op, upper, upstream.double(), torch.zeros_like(y), ctx.tolerance, active
+        w, v, _, _ = solve_adjoint(
+            lambda c, b: _solve(op, upper, c, b, ctx.tolerance, active),
+            upstream,
+            torch.zeros_like(y),
         )
         da, dd, dr, dc, db = gradients(
             op.rows, op.cols, x, y, w, v, needed, upstream.dtype, upper

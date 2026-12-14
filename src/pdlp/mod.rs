@@ -182,7 +182,8 @@ impl Default for Settings {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SettingsError {
-    /// A setting that must be positive is zero, negative or NaN.
+    /// A setting that must be positive and finite is zero, negative,
+    /// infinite or NaN.
     NotPositive {
         /// Name of the offending [`Settings`] field.
         setting: &'static str,
@@ -224,7 +225,7 @@ pub enum SettingsError {
 impl fmt::Display for SettingsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotPositive { setting } => write!(f, "setting `{setting}` must be positive"),
+            Self::NotPositive { setting } => write!(f, "setting `{setting}` must be positive and finite"),
             Self::DeviceUnavailable { device: Device::CudaGrid { .. } } => f.write_str(
                 "a CUDA grid needs the `cuda` feature, enough NVIDIA devices and NCCL for multiple devices"
             ),
@@ -936,10 +937,8 @@ impl Solver {
 }
 
 fn validate_settings(settings: &Settings) -> Result<(), SettingsError> {
-    // The negated comparison also rejects NaN.
-    let positive = settings.tolerance > 0.0;
-
-    if !positive {
+    // An infinite tolerance would report any finite point as optimal.
+    if !(settings.tolerance.is_finite() && settings.tolerance > 0.0) {
         return Err(SettingsError::NotPositive {
             setting: "tolerance",
         });

@@ -35,6 +35,7 @@ cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo statement-spacing check --all-features  # through `mise run lint`
 cargo test --locked
 cargo test --locked --features threads
+cargo test --locked --features direct,threads
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 ```
 

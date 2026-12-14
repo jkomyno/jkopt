@@ -317,7 +317,47 @@ impl QuadraticLayer {
         primal: &[f64],
         dual: &[f64],
     ) -> Result<LayerOutput, LayerError> {
-        self.solve(primal, dual, vec![0.; dual.len()])
+        // The stopping test has an absolute part, which a small upstream would
+        // pass with no iterations. Solve each sample near unit size instead.
+        // Powers of two scale exactly.
+        let (m, n) = (self.a.nrows(), self.a.ncols());
+        let scales: Vec<_> = primal
+            .chunks(n)
+            .zip(dual.chunks(m))
+            .map(|(g, h)| {
+                let size = g.iter().chain(h).fold(0f64, |size, v| size.max(v.abs()));
+
+                if size > 0. {
+                    size.log2().floor().exp2()
+                } else {
+                    1.
+                }
+            })
+            .collect();
+
+        let scaled = |values: &[f64], width| -> Vec<f64> {
+            values
+                .iter()
+                .enumerate()
+                .map(|(i, v)| v / scales.get(i / width).copied().unwrap_or(1.))
+                .collect()
+        };
+        let (primal, dual) = (scaled(primal, n), scaled(dual, m));
+        let mut output = self.solve(&primal, &dual, vec![0.; dual.len()])?;
+
+        for (values, width) in [(&mut output.x, n), (&mut output.y, m)] {
+            for (values, scale) in values.chunks_exact_mut(width).zip(&scales) {
+                for v in values {
+                    *v *= scale;
+
+                    if !v.is_finite() {
+                        return Err(LayerError::Numerical);
+                    }
+                }
+            }
+        }
+
+        Ok(output)
     }
 
     /// Backpropagate a scalar loss through a saved forward pass. Supply

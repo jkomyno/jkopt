@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- scale adjoint solves of quadratic layers, so that small upstream gradients stay accurate
+- reject an infinite tolerance
+- allow a `Solver` to move between threads
+
 ## [0.1.0](https://github.com/jkomyno/rust-template/releases/tag/v0.1.0) - 2026-11-13
 
 ### Added

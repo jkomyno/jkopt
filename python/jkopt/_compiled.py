@@ -11,7 +11,7 @@ import torch
 from torch import Tensor
 
 from ._cpu import solve_pair
-from ._device import _Operator, gradients, higher_gradients
+from ._device import _Operator, gradients, higher_gradients, solve_adjoint
 from ._inequality import _solve as solve_inequalities
 
 # The PyTorch 2.4 schema parser only recognizes typing.List at runtime.
@@ -104,14 +104,12 @@ def _adjoint(
         upper = snapshot[5]
     if upper is not None and ambiguous.any():
         raise RuntimeError("ambiguous inequality gradient at an active-set boundary")
-    w, v, _, _ = _run(
-        *snapshot[:5],
+    w, v, _, _ = solve_adjoint(
+        lambda c, b: _run(
+            *snapshot[:5], c, b, upper, tolerance, factorize, active
+        ),
         upstream,
         torch.zeros_like(y),
-        upper,
-        tolerance,
-        factorize,
-        active,
     )
     rows = (
         torch.repeat_interleave(ptr.long().diff(), output_size=cols.numel())
