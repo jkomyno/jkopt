@@ -304,6 +304,9 @@ pub struct Residuals {
     /// Constraint and bound violation, relative to `1 + ‖bounds‖`. Rows are
     /// measured at `x` and at `x` clamped to its variable bounds, so a bound
     /// violation cannot satisfy a row through a large coefficient.
+    /// Each row counts once at its larger violation. For LPs the result
+    /// also includes the maximum individual violation divided by
+    /// `1 + |bound| + Σⱼ |aᵢⱼ xⱼ|`, including variable bounds as unit rows.
     pub primal: f64,
     /// Dual infeasibility relative to `1 + ‖c‖` for linear objectives, or
     /// `1 + max(‖c‖, ‖Qx‖, ‖Aᵀy‖)` for quadratic objectives.

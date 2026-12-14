@@ -12,6 +12,7 @@ from compare_netlib import (
     highs_speedups,
     jointly_accurate,
     load,
+    measure,
     residual_medians,
     score,
     solve_highs,
@@ -49,6 +50,26 @@ class ComparisonTest(unittest.TestCase):
 
     def check_point(self, x, y, seconds=1.0, status="Optimal"):
         return score(self.lp, {"objective": "1"}, (status, seconds, [x], [y]), self.options)
+
+    def test_small_row_and_projection_survive_large_unrelated_bound(self):
+        lp = SimpleNamespace(
+            num_col_=2, num_row_=2, offset_=0.0, col_cost_=[0.0, 1.0],
+            row_lower_=[1.0, -math.inf], row_upper_=[1.0, 1e12],
+            col_lower_=[0.0, 0.0], col_upper_=[math.inf, math.inf],
+            a_matrix_=SimpleNamespace(start_=[0, 2, 3], index_=[0, 1, 1],
+                                      value_=[-1e9, 1.0, 1.0]),
+        )
+        for x in ([0.0, 0.0], [-1e-9, 0.0]):
+            self.assertEqual(measure(lp, x, [0.0, 0.0])[0], 0.5)
+
+    def test_quadratic_gap_counts_opposing_price_terms(self):
+        lp = SimpleNamespace(
+            num_col_=2, num_row_=1, offset_=0.0, col_cost_=[-1.0, 0.0],
+            row_lower_=[-math.inf], row_upper_=[0.0],
+            col_lower_=[0.0, 0.0], col_upper_=[math.inf, math.inf],
+            a_matrix_=SimpleNamespace(start_=[0, 2], index_=[0, 1], value_=[1.0, -1.0]),
+        )
+        self.assertEqual(measure(lp, [0.25, 0.5], [-0.5], [0.0, 0.5])[2], 0.2)
 
     def test_recomputes_objective_with_offset_and_signed_duals(self):
         result = self.check_point(2, -1)

@@ -56,11 +56,30 @@ def measure(lp, x, y, qx=None):
     lower = np.r_[lp.row_lower_, lp.col_lower_]
     upper = np.r_[lp.row_upper_, lp.col_upper_]
     activities = np.r_[ax, x]
-    violation = activities - np.clip(activities, lower, upper)
+    ends = np.clip(activities, lower, upper)
+    violation = np.abs(activities - ends)
     row_lo, row_hi = lower[:len(y)], upper[:len(y)]
+    inside = np.clip(x, lower[len(y):], upper[len(y):])
+
+    def rowwise(point, miss, bounds):
+        size = np.bincount(row, np.abs(values * point[col]), minlength=len(y))
+        return np.max(miss / (1 + np.abs(bounds) + size), initial=0.0)
+
+    local = 0.0
+    if qx is None:
+        local = max(rowwise(x, violation[:len(y)], ends[:len(y)]),
+                    np.max(violation[len(y):] / (1 + np.abs(inside) + np.abs(x)), initial=0.0))
+    if not np.array_equal(inside, x):
+        projected = np.bincount(row, values * inside[col], minlength=len(y))
+        clipped = np.clip(projected, row_lo, row_hi)
+        miss = np.abs(projected - clipped)
+        if qx is None:
+            local = max(local, rowwise(inside, miss, clipped))
+        violation[:len(y)] = np.maximum(violation[:len(y)], miss)
     rhs = np.r_[row_lo[row_lo != row_hi], row_hi]
     norm = np.linalg.norm
-    primal = norm(violation) / (1 + norm(rhs[np.isfinite(rhs)]))
+    scale = norm(rhs[np.isfinite(rhs)])
+    primal = max(norm(violation) / (1 + scale), local) if math.isfinite(scale) else math.inf
 
     curvature = 0.0 if qx is None else 0.5 * (x @ qx)
     gradient = cost if qx is None else cost + qx
@@ -71,7 +90,12 @@ def measure(lp, x, y, qx=None):
     dual = norm(prices[~finite]) / (1 + dual_scale)
     objective = cost @ x + lp.offset_ + curvature
     bound = ends[finite] @ prices[finite] + lp.offset_ - curvature
-    gap = abs(objective - bound) / (1 + abs(objective) + abs(bound))
+    numerator = abs(objective - bound)
+    if qx is not None:
+        # Price terms at absent bounds count against zero. They can cancel
+        # finite complementarity errors in the signed objective difference.
+        numerator = np.sum(np.abs(prices * (activities - np.where(finite, ends, 0.0))))
+    gap = numerator / (1 + abs(objective) + abs(bound))
     return primal, dual, gap, objective
 
 

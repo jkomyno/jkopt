@@ -1749,7 +1749,7 @@ impl Simplex {
 
             if status != Status::Optimal
                 || eps <= settings.tolerance / 1e3
-                || (kkt.worst() <= settings.tolerance && kkt.rowwise <= settings.tolerance)
+                || kkt.worst() <= settings.tolerance
             {
                 break (status, certificate, x, y, kkt);
             }

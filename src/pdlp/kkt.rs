@@ -17,7 +17,8 @@ pub(crate) struct Kkt {
     /// The dual bound certified by `y`, in minimization form.
     pub(crate) dual_objective: f64,
     /// Bound violation and constraint violation over `1 + ‖b‖`. Rows count
-    /// at the point and at its projection onto the variable bounds.
+    /// once at the worse of the point and its projection. LPs also
+    /// enforce the largest violation relative to the individual row.
     pub(crate) primal: f64,
     /// Relative dual infeasibility, scaled by the stationarity terms for QP.
     pub(crate) dual: f64,
@@ -30,11 +31,6 @@ pub(crate) struct Kkt {
     /// The divisor of `dual`.
     #[cfg(feature = "direct")]
     pub(crate) dual_scale: f64,
-    /// The largest row violation over `1 + |bound| + Σⱼ |aᵢⱼ xⱼ|`, the
-    /// row's own scale, at the point and at its projection. `primal`
-    /// divides every row by `1 + ‖b‖`, so it lets a row with a small bound
-    /// miss by far more than the tolerance when other bounds are large.
-    pub(crate) rowwise: f64,
 }
 
 impl Kkt {
@@ -46,6 +42,15 @@ impl Kkt {
             return f64::NAN;
         }
         self.primal.max(self.dual).max(self.gap)
+    }
+}
+
+// f64::max silently discards a single NaN. An undefined residual must fail.
+fn worse(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.max(b)
     }
 }
 
@@ -81,6 +86,7 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
     let mut cone = cones.next();
     let mut offset_norm = 0.0_f64;
     let (mut cone_primal, mut cone_dual) = (0.0_f64, 0.0_f64);
+    let linear = problem.quadratic().is_none() && problem.cones().is_empty();
     let mut rowwise = 0.0_f64;
     // The gap's terms in magnitude: one per priced row and column, one per cone.
     let mut terms = 0.0_f64;
@@ -103,11 +109,9 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
     for (row, &multiplier) in y.iter().enumerate() {
         let (indices, values) = a.row(row);
         let mut row_activity = 0.0;
-        let mut row_size = 0.0_f64;
 
         for (&col, value) in indices.iter().zip(values) {
             row_activity += value * x[col as usize];
-            row_size += (value * x[col as usize]).abs();
             aty[col as usize] += value * multiplier;
         }
         activity.push(row_activity);
@@ -120,11 +124,11 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
                 let distance = |values: &[f64]| {
                     cone_distance(values.iter().zip(block.offset()).map(|(a, b)| a + b))
                 };
-                cone_primal = cone_primal.hypot(distance(&activity[block.rows()]));
-
+                let mut miss = distance(&activity[block.rows()]);
                 if let Some(projected) = &projected {
-                    cone_primal = cone_primal.hypot(distance(&projected[block.rows()]));
+                    miss = worse(miss, distance(&projected[block.rows()]));
                 }
+                cone_primal = cone_primal.hypot(miss);
 
                 cone_dual = cone_dual.hypot(cone_distance(multipliers.iter().copied()));
 
@@ -145,17 +149,34 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
             }
         } else {
             let (lower, upper) = (rows.lower()[row], rows.upper()[row]);
-            let mut judge = |activity: f64| {
-                let violation = activity - activity.clamp(lower, upper);
-                let bound = if violation < 0.0 { lower } else { upper };
-                primal_sq += violation.powi(2);
-                rowwise = rowwise.max(violation.abs() / (1.0 + bound.abs() + row_size));
+            let mut judge = |value: f64, clamped: bool| {
+                let bound = value.clamp(lower, upper);
+                let miss = (value - bound).abs();
+                // Most rows are satisfied. Pay for the extra reduction only
+                // on violations that could increase the rowwise maximum.
+                if linear && miss > rowwise * (1. + bound.abs()) {
+                    let size: f64 = indices
+                        .iter()
+                        .zip(values)
+                        .map(|(&j, a)| {
+                            let j = j as usize;
+                            let v = if clamped {
+                                x[j].clamp(vars.lower()[j], vars.upper()[j])
+                            } else {
+                                x[j]
+                            };
+                            (a * v).abs()
+                        })
+                        .sum();
+                    rowwise = rowwise.max(miss / (1. + bound.abs() + size));
+                }
+                miss
             };
-            judge(row_activity);
-
+            let mut miss = judge(row_activity, false);
             if let Some(projected) = &projected {
-                judge(projected[row]);
+                miss = worse(miss, judge(projected[row], true));
             }
+            primal_sq += miss * miss;
 
             price(
                 multiplier,
@@ -183,7 +204,12 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
         let cost = sign * problem.objective()[col];
         let (lower, upper) = (vars.lower()[col], vars.upper()[col]);
         primal_objective += cost * x[col];
-        primal_sq += (x[col] - x[col].clamp(lower, upper)).powi(2);
+        let bound = x[col].clamp(lower, upper);
+        let miss = (x[col] - bound).abs();
+        primal_sq += miss * miss;
+        if linear && miss > 0. {
+            rowwise = rowwise.max(miss / (1. + bound.abs() + x[col].abs()));
+        }
         price(
             cost + qx.get(col).copied().unwrap_or(0.0) - aty[col],
             x[col],
@@ -198,7 +224,6 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
     let b_norm = bound_norm(rows.lower(), rows.upper()).hypot(offset_norm);
     let mut dual_scale = norm(problem.objective());
     let quadratic = problem.quadratic().is_some();
-    let general = quadratic || !problem.cones().is_empty();
 
     if quadratic {
         // A quadratic or constraint term may dominate a small linear cost.
@@ -217,18 +242,20 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
     Kkt {
         primal_objective,
         dual_objective,
-        primal: if !general || (b_norm.is_finite() && cone_primal.is_finite()) {
-            primal_sq.sqrt().hypot(cone_primal) / (1.0 + b_norm)
+        primal: if b_norm.is_finite() && cone_primal.is_finite() {
+            worse(
+                primal_sq.sqrt().hypot(cone_primal) / (1.0 + b_norm),
+                rowwise,
+            )
         } else {
             f64::NAN
         },
-        dual: if !general || (dual_scale.is_finite() && cone_dual.is_finite()) {
+        dual: if dual_scale.is_finite() && cone_dual.is_finite() {
             dual_sq.sqrt().hypot(cone_dual) / (1.0 + dual_scale)
         } else {
             f64::NAN
         },
         gap: gap / (1.0 + primal_objective.abs() + dual_objective.abs()),
-        rowwise,
         #[cfg(feature = "direct")]
         primal_scale: 1.0 + b_norm,
         #[cfg(feature = "direct")]
@@ -339,8 +366,7 @@ mod tests {
             &[0.0, 0.0],
             &mut Products::default(),
         );
-        assert!(kkt.primal < 1e-10, "{kkt:?}");
-        assert!(kkt.rowwise > 1e-6, "{kkt:?}");
+        assert!(kkt.primal > 1e-6, "{kkt:?}");
     }
 
     #[test]
@@ -375,7 +401,6 @@ mod tests {
             primal: 0.0,
             dual: f64::NAN,
             gap: 0.0,
-            rowwise: 0.0,
             #[cfg(feature = "direct")]
             primal_scale: 1.0,
             #[cfg(feature = "direct")]

@@ -78,7 +78,22 @@ impl Scaling {
                 .map(|(row, offset)| row * offset)
         });
         let offset_norm = offsets.fold(0.0_f64, f64::hypot);
-        scaling.bound = 1.0 / (1.0 + bound_norm(&lower, &upper).hypot(offset_norm));
+        let mut magnitude = bound_norm(&lower, &upper).hypot(offset_norm);
+        // A remote, inactive side can suppress all dual updates for the
+        // rows violated at the origin. In the extreme case normalize by
+        // the distance from zero to the box of row activities instead.
+        if cones.is_empty() && magnitude > 1e6 {
+            let distance = lower
+                .iter()
+                .zip(&upper)
+                .map(|(&l, &u)| 0_f64.clamp(l, u).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            if distance > 0. && magnitude > 1e6 * distance {
+                magnitude = distance;
+            }
+        }
+        scaling.bound = 1.0 / (1.0 + magnitude);
         let c_norm = scaling.objective(objective.iter().copied());
         scaling.objective = 1.0 / (1.0 + norm(&c_norm));
         (scaling, scaled)

@@ -110,6 +110,28 @@ fn settings(precision: Precision, tolerance: f64) -> Settings {
 }
 
 #[test]
+fn unrelated_large_rhs_cannot_make_the_origin_optimal() {
+    let p = Problem::minimize(
+        vec![1., 0.],
+        Csr::from_triplets(2, 2, [(0, 0, 1.), (1, 1, 1.)]).unwrap(),
+        Bounds::new(vec![1., f64::NEG_INFINITY], vec![f64::INFINITY, 1e12]).unwrap(),
+        Bounds::nonnegative(2),
+    )
+    .unwrap();
+    let solution = Solver::new(
+        &p,
+        Settings {
+            iteration_limit: 4096,
+            ..settings(Precision::F64, 1e-8)
+        },
+    )
+    .unwrap()
+    .solve();
+    assert_eq!(solution.status, Status::Optimal, "{solution:?}");
+    assert!((solution.objective - 1.).abs() < 1e-7, "{solution:?}");
+}
+
+#[test]
 fn planted_optimum_is_recovered_in_both_precisions() {
     for seed in 1..=6 {
         let (problem, optimum) = planted(seed, 20, 30);
