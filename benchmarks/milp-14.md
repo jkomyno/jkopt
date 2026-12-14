@@ -40,6 +40,41 @@ Repairing the rounded LP solution found one new feasible point on
 was 19.2818674, far above the optimum of 1.810748. Neither build
 found a point on the other 34 models within this limit.
 
+## Full 250 ms solve budget
+
+The [paired comparison](results/milp-14-paired-m1-pro.tsv) uses
+one fresh run of each solver per input. The first column comes from
+the [previous recorded sweep](milp-12.md). All claims passed the
+runner's checks. jkopt's feasible points were independently verified
+against the original MPS. For HiGHS the runner uses its reported
+feasibility status.
+
+| Metric | Milestone 12 | Milestone 14 | HiGHS 1.16.1 |
+| --- | ---: | ---: | ---: |
+| Feasible points | 86 | 88 | 70 |
+| Accepted proofs | 13 | 13 | 2 |
+| Median peak RSS | 24.15 MiB | 23.96 MiB | 75.09 MiB |
+| Shifted solve time | 232.14 ms | 231.97 ms | 247.86 ms |
+
+The shifted geometric mean uses a one-second shift and charges the
+full budget for each missing proof. jkopt proved the same 13 optima
+as in milestone 12. HiGHS proved one optimum and one infeasibility.
+jkopt stopped with a numerical error on `glass4` at node 93 in both
+sweeps. The other 164 jkopt runs reached the time limit.
+
+On the 86 common jkopt points the median relative gap fell from
+41.08% to 34.38%. Nineteen gaps narrowed, 65 matched and two widened
+using an absolute difference of 1e-8. Costs improved on 16 inputs
+and matched on the remaining 70. Both builds returned 174 finite bounds, with
+21 stronger and two weaker in the new run. Cost and bound comparisons
+use a relative or absolute tolerance of 1e-8.
+
+On the 54 shared points with HiGHS, jkopt won 26 objective comparisons
+and HiGHS won 23, with five ties. Excluding the ten development
+instances leaves 23 wins each and five ties. This cohort has informed
+development and excludes the 62 largest archives. These results cannot
+establish general dominance or accelerator performance.
+
 ## Repeated runs
 
 [Five alternating trials](results/milp-14-repeat-m1-pro.tsv) at 250 ms
@@ -60,6 +95,26 @@ sparse repair eligibility criteria.
   trials. The median fell from 111.55 to 90.07 as the median iteration
   count fell from 17,924 to 17,191.
 
+The other wider gap in the final sweep was `neos8`. In [five more
+trials](results/milp-14-neos8-m1-pro.tsv) with the same limits, the
+two builds had matching median costs of −2,622 and median bounds
+of −7,740. The bound varied between −8,050 and −4,741.
+
+### Fixed work on fiball
+
+All three comparisons below used five alternating pairs with one
+node and 17,000 iterations. Every run returned cost 266 and bound
+86.43610785. The medians in each row come from a separate experiment.
+
+| Builds | Earlier | Later | Change |
+| --- | ---: | ---: | ---: |
+| [Original main to embedding](results/milp-14-fibembed-m1-pro.tsv) | 239.35 ms | 240.65 ms | +0.5% |
+| [Embedding to milestone 14](results/milp-14-fibisolate-m1-pro.tsv) | 243.99 ms | 254.74 ms | +4.4% |
+| [Original main to milestone 14](results/milp-14-fiball-m1-pro.tsv) | 229.79 ms | 243.06 ms | +5.8% |
+
+The slower fixed-work solve relative to the embedding build leaves
+less time for pivots under a 250 ms limit. The cause remains open.
+
 ## Reproduction
 
 Use the [milestone 12 setup](milp-12.md#reproduction) on Apple M1 Pro
@@ -77,3 +132,10 @@ uv run scripts/compare_miplib_root.py .cache/main .cache/after \
   --iterations 100000000 --nodes 1000000000 --seconds 0.25 --repeat 5 \
   --names binkar10_1 cost266-UUE exp-1-500-5-5 fiball timtab1 neos-2657525-crna
 ```
+
+For the full sweep use the paired and report commands from milestone
+12 with `ace3fbe`. For the `neos8` repeats use only `--names neos8`
+in the last command. For the three `fiball` comparisons substitute
+`--iterations 17000 --nodes 1 --seconds 2 --repeat 5 --names fiball`
+with `cd18588` as original main, `4694fdb` as embedding and `ace3fbe`
+as milestone 14.
