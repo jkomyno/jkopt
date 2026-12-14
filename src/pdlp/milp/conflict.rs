@@ -527,10 +527,15 @@ mod tests {
                 upper.push(f64::INFINITY);
             }
         }
-        let row = lower.len();
-        entries.extend([(row, 26, 1.), (row, 28, -1.)]);
-        lower.push(0.);
-        upper.push(0.);
+        // Link enough of the remaining pairs to exceed the exact
+        // enumerator's local table limit without changing the optimum.
+        for first in 13..20 {
+            let row = lower.len();
+            entries.extend([(row, 2 * first, 1.), (row, 2 * first + 2, -1.)]);
+            lower.push(0.);
+            upper.push(0.);
+        }
+
         let p = Problem::minimize(
             [1., 0.].repeat(groups),
             Csr::from_triplets(lower.len(), n, entries).unwrap(),

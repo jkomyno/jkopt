@@ -522,6 +522,10 @@ fn search(
             margins::solve(problem, integer_columns, expired)
                 .map(|point| (MilpMethod::Presolve, point))
         })
+        .or_else(|| {
+            blocks::solve(problem, integer_columns, expired)
+                .map(|point| (MilpMethod::Presolve, point))
+        })
     {
         result.first_incumbent_time = Some(start.elapsed());
         result.method = method;
