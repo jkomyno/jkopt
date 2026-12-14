@@ -1,4 +1,4 @@
-# Milestones 5–13
+# Milestones 5–14
 
 ## Milestone 5. Portable solver sessions
 
@@ -98,3 +98,10 @@ a direct proof for [precedence constraints with a quota](architecture.md#precede
 a dual direction and check the resulting bound. Track touched columns
 with reusable bits on wide LPs. The [measurements](../benchmarks/milp-13.md)
 separate early MILP bounds from fixed-work simplex time.
+
+## Milestone 14. Improve integer solutions at the root
+
+[Repair paired moves](architecture.md#sparse-repair) that can share
+a setup cost. If early construction fails, try the rounded root LP
+once. The [comparison](../benchmarks/milp-14.md) measures costs
+and coverage before and after the first relaxation.

@@ -1219,8 +1219,20 @@ models with fewer than 16 integer columns, and models exceeding 100,000
 rows, 100,000 columns or 500,000 nonzeros. Separate work limits cap
 initial repair and exchanges even without a wall-clock limit.
 The cost-ordered pass can be followed by up to three deterministic
-shuffles. Each pass starts from the preceding assignment. The best
-verified point survives if a later pass fails or runs out of time.
+shuffles for single moves. Up to four further shuffles try pairs of
+distinct integer columns that both have room to improve. A pair
+can pay a shared setup cost even when neither move pays for it alone.
+Both variables stay pinned during repair. Each pass starts from the
+preceding assignment. Only a pass accepting a change needs a new
+full check. The best verified point survives a failed attempt or timeout.
+
+When the first root LP is optimal but fractional and there is still
+no incumbent, the search tries one more repair. It rounds only
+integer variables, clips the LP point to the tightened box and
+repairs violated rows. This retry uses the same matrix size limits,
+a quarter of the initial repair work budget and a deadline of 2%
+of the remaining solve time when a time limit is set. A point has to
+pass the original model checks and agree with the lower bound.
 
 ### Early row prices
 
