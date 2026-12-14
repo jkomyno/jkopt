@@ -23,7 +23,7 @@ def check(status):
         raise ValueError(status)
 
 
-def relaxation(path, complement):
+def strengthened(path, complement):
     """Scale every private upper bound by the block's activation fraction."""
     solver = hp.Highs()
     solver.silent()
@@ -47,7 +47,11 @@ def relaxation(path, complement):
         for j in row - gates:
             if gated.setdefault(j, gate) != gate:
                 raise ValueError("multiple switches on one column")
-    if len(switches) != 100 or len(gated) != p.num_col_ - 100:
+    if (
+        len(switches) != 100
+        or set(gated.values()) != switches
+        or len(gated) != p.num_col_ - 100
+    ):
         raise ValueError("unexpected block structure")
     for j, gate in gated.items():
         u = p.col_upper_[j]
@@ -63,7 +67,7 @@ def relaxation(path, complement):
     check(solver.run())
     if solver.getModelStatus() != hp.HighsModelStatus.kOptimal:
         raise ValueError("could not solve the strengthened relaxation")
-    return solver.getObjectiveValue()
+    return solver, p, gated
 
 
 def shuffled(lines, seed):
@@ -107,7 +111,11 @@ def main():
             path = Path(tmp) / f"{name}.mps"
             if not unpack(rows[name], path, 32 << 20):
                 raise ValueError("model too large")
-            lp = None if args.proof else relaxation(path, name == "pg")
+            lp = (
+                None
+                if args.proof
+                else strengthened(path, name == "pg")[0].getObjectiveValue()
+            )
             lines = path.read_text().splitlines(keepends=True)
             for seed in range(33):
                 if seed:
