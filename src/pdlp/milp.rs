@@ -1489,6 +1489,12 @@ fn search(
                         }
                         // Only the chosen split inherits its directional bounds.
                         // Backtracking must restore the sibling's own bound.
+                        if let Some(cut) = &gate_cut {
+                            let priced = cut.children(&lo, &hi, j);
+                            for (child, price) in children.iter_mut().zip(priced) {
+                                *child = child.max(price);
+                            }
+                        }
                         let left = ((lo[j], floor), bound.max(children[0]));
                         let right = ((ceil, hi[j]), bound.max(children[1]));
                         let (first, second) = if value - floor < ceil - value {

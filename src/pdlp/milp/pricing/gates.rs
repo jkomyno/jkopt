@@ -31,6 +31,22 @@ impl GateCut {
         lower.min(1 << 53) as f64 / SCALE as f64
     }
 
+    // Recompute from the current domain. A sibling can undo many
+    // switches fixed by probing. Each disagreement is charged once.
+    pub(in crate::pdlp::milp) fn children(&self, lo: &[f64], hi: &[f64], split: usize) -> [f64; 2] {
+        let mut lower = self.lower;
+        let mut delta = [0; 2];
+        for &(j, cost) in &self.costs {
+            let preferred = usize::from(cost < 0);
+            if j == split {
+                delta[1 - preferred] = i128::from(cost.abs());
+            } else if lo[j] > preferred as f64 || hi[j] < preferred as f64 {
+                lower += i128::from(cost.abs());
+            }
+        }
+        delta.map(|loss| Self::unscale(lower + loss))
+    }
+
     pub(in crate::pdlp::milp) fn fix(
         &self,
         lo: &mut [f64],
@@ -52,6 +68,24 @@ impl GateCut {
 mod tests {
     use super::*;
     use crate::pdlp::milp::pricing::Model;
+
+    #[test]
+    fn branch_losses_follow_the_domain_across_siblings() {
+        let cut = GateCut {
+            lower: -100 * SCALE as i128,
+            costs: vec![(0, -9 * SCALE), (2, 4 * SCALE), (3, -5 * SCALE)],
+        };
+        let mut lo = [0.; 4];
+        let mut hi = [1.; 4];
+        assert_eq!(cut.children(&lo, &hi, 0), [-91., -100.]);
+        hi[0] = 0.;
+        lo[2] = 1.;
+        assert_eq!(cut.children(&lo, &hi, 3), [-82., -87.]);
+        hi[0] = 1.;
+        lo[0] = 1.;
+        lo[2] = 0.;
+        assert_eq!(cut.children(&lo, &hi, 3), [-95., -100.]);
+    }
 
     #[test]
     fn fixing_respects_complemented_gates_ties_and_the_incumbent() {
