@@ -41,6 +41,7 @@ mod planning;
 mod precedence;
 mod prices;
 mod pricing;
+mod reduce;
 mod repair;
 mod rins;
 mod roster;
@@ -447,7 +448,14 @@ pub fn solve_milp(
     };
     report(Progress::default());
 
-    let mut result = search(problem, integer_columns, settings, node_limit, report, None)?;
+    let mut result = search(
+        problem,
+        integer_columns,
+        settings,
+        node_limit,
+        report,
+        Origin::Original,
+    )?;
     report(result.progress());
 
     // The search treats a cancellation as an expired time limit.
@@ -533,6 +541,27 @@ pub fn solve_milp_with_indicators(
 }
 
 impl MilpSolution {
+    fn postsolve(
+        mut self,
+        start: Instant,
+        setup: Duration,
+        expand: impl FnOnce(Incumbent) -> Option<Incumbent>,
+    ) -> Self {
+        if let Some(point) = self.incumbent.take() {
+            self.incumbent = expand(point);
+
+            if self.incumbent.is_none() {
+                self.status = MilpStatus::NumericalError;
+                self.first_incumbent_time = None;
+                self.gap = None;
+            } else if let Some(time) = &mut self.first_incumbent_time {
+                *time += setup;
+            }
+        }
+        self.solve_time = start.elapsed();
+        self
+    }
+
     fn progress(&self) -> Progress {
         Progress {
             iterations: self.iterations,
@@ -543,6 +572,12 @@ impl MilpSolution {
     }
 }
 
+enum Origin {
+    Original,
+    Reduced,
+    Neighborhood(Incumbent),
+}
+
 // Given an incumbent, this is a neighborhood search: it starts from that
 // point and runs no improvement searches of its own.
 fn search(
@@ -551,7 +586,7 @@ fn search(
     settings: Settings,
     node_limit: u64,
     report: impl Fn(Progress),
-    incumbent: Option<Incumbent>,
+    origin: Origin,
 ) -> Result<MilpSolution, MilpError> {
     use MilpStatus::*;
 
@@ -579,6 +614,12 @@ fn search(
     if settings.tolerance >= 1.0 {
         return Err(MilpError::InvalidTolerance);
     }
+
+    let original_search = matches!(origin, Origin::Original);
+    let incumbent = match origin {
+        Origin::Neighborhood(point) => Some(point),
+        _ => None,
+    };
 
     let nested = incumbent.is_some();
     let mut result = MilpSolution {
@@ -631,22 +672,18 @@ fn search(
         settings.threads = threads;
         let setup = start.elapsed();
         settings.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
-        let mut answer = search(&master.problem, &ids, settings, node_limit, report, None)?;
+        let answer = search(
+            &master.problem,
+            &ids,
+            settings,
+            node_limit,
+            report,
+            Origin::Reduced,
+        )?;
 
-        if let Some(point) = answer.incumbent.take() {
-            answer.incumbent = master.expand(problem, integer_columns, point);
-
-            if answer.incumbent.is_none() {
-                answer.status = NumericalError;
-                answer.first_incumbent_time = None;
-                answer.gap = None;
-            } else if let Some(time) = &mut answer.first_incumbent_time {
-                *time += setup;
-            }
-        }
-
-        answer.solve_time = start.elapsed();
-        return Ok(answer);
+        return Ok(answer.postsolve(start, setup, |point| {
+            master.expand(problem, integer_columns, point)
+        }));
     }
 
     if let Some((method, point)) = packing::solve(problem, integer_columns, expired)
@@ -783,6 +820,59 @@ fn search(
                 return Ok(result);
             }
         }
+    }
+
+    // Preserve specialized bounds and incumbent searches. Re-enter once
+    // so that the smaller matrix can expose a specialized solver too.
+    if original_search
+        && !priced
+        && result.incumbent.is_none()
+        && !integer_columns.is_empty()
+        && !expired()
+        && let Some(smaller) = reduce::compress(problem, integer_columns, expired)
+    {
+        let tolerance = settings.tolerance.min(1e-8);
+        let setup = start.elapsed();
+
+        if smaller.problem.num_vars() == 0 {
+            result.incumbent = candidate(
+                problem,
+                smaller.expand(Vec::new()),
+                integer_columns,
+                tolerance,
+            );
+
+            if let Some(point) = &result.incumbent {
+                result.status = Optimal;
+                result.first_incumbent_time = Some(start.elapsed());
+                result.best_bound = Some(point.objective);
+                result.gap = Some(0.);
+            } else {
+                result.status = NumericalError;
+            }
+            result.solve_time = start.elapsed();
+            return Ok(result);
+        }
+
+        settings.threads = threads;
+        settings.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
+        let answer = search(
+            &smaller.problem,
+            &smaller.integers,
+            settings,
+            node_limit,
+            report,
+            Origin::Reduced,
+        )
+        .map_err(|error| match error {
+            MilpError::InvalidDomain(j) => MilpError::InvalidDomain(smaller.original(j)),
+            other => other,
+        })?;
+
+        return Ok(answer.postsolve(start, setup, |point| {
+            candidate(problem, smaller.expand(point.x), integer_columns, tolerance)
+                .filter(|p| p.objective == point.objective)
+        }));
     }
 
     let original = problem;

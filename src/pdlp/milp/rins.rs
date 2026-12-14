@@ -92,7 +92,7 @@ impl Rins {
             limits,
             nodes,
             |_| {},
-            Some(start),
+            super::Origin::Neighborhood(start),
         ) {
             Ok(answer) => {
                 result.nodes += answer.nodes;
