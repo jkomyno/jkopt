@@ -723,9 +723,10 @@ fn search(
     }
 
     // Let structure-specific dives run first on bounded models.
+    let sparse_dive = !partition && integer_columns.len() >= 16;
+
     if result.incumbent.is_none()
-        && !partition
-        && integer_columns.len() >= 16
+        && sparse_dive
         && let Some(point) =
             repair::trial(original, integer_columns, &lo, &hi, dive_stop).or_else(|| {
                 jump::trial(original, integer_columns, &lo, &hi, dive_stop, || {
@@ -1035,7 +1036,9 @@ fn search(
                         split
                     };
 
+                    // Only retry models eligible for the initial sparse dive.
                     if result.nodes == 1
+                        && sparse_dive
                         && result.incumbent.is_none()
                         && split.is_some()
                         && !expired()
