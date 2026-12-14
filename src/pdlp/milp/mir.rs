@@ -406,6 +406,7 @@ pub(super) fn separate(
     }
 
     let mut candidates = aggregate::candidates(p, &integer[..n], x, rows, &stop);
+
     if !stop() {
         candidates.extend(cover::candidates(p, &integer[..n], x, rows, &stop));
     }

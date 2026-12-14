@@ -15,15 +15,19 @@ struct Item {
 fn fill(items: &[Item], capacity: usize, x: &mut [f64], expired: &impl Fn() -> bool) -> Option<()> {
     let width = capacity + 1;
     let mut best = vec![0_i64; width];
+
     let mut chosen = vec![0_u64; (width * items.len()).div_ceil(64)];
+
     for (i, item) in items.iter().enumerate() {
         if expired() {
             return None;
         }
+
         // Descending capacity makes the right-hand side the previous
         // item's value, so no solution can use this item twice.
         for k in (item.weight..=capacity).rev() {
             let value = best[k - item.weight] + item.gain;
+
             if value > best[k] {
                 best[k] = value;
                 let bit = i * width + k;
@@ -31,9 +35,12 @@ fn fill(items: &[Item], capacity: usize, x: &mut [f64], expired: &impl Fn() -> b
             }
         }
     }
+
     let mut remaining = capacity;
+
     for (i, item) in items.iter().enumerate().rev() {
         let bit = i * width + remaining;
+
         if chosen[bit / 64] & (1 << (bit % 64)) != 0 {
             x[item.column] = 1. - x[item.column];
             remaining -= item.weight;
@@ -47,6 +54,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
     // binary() limits the column count to 2^17. Coefficients through
     // 2^32 keep every activity and profit sum exactly representable.
     let small = |v: f64| v.fract() == 0. && v.abs() <= 4294967296.;
+
     if p.num_rows() == 0
         || a.nnz() > p.num_vars()
         || !binary(p, ids)
@@ -61,32 +69,40 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
         .iter()
         .map(|c| f64::from(sign * c < 0.))
         .collect();
+
     let mut seen = vec![false; x.len()];
     let mut budget = CELLS;
     let mut items = Vec::new();
+
     for i in 0..p.num_rows() {
         if expired() {
             return None;
         }
+
         let bounds = p.row_bounds();
         let (side, limit) = match (bounds.lower()[i], bounds.upper()[i]) {
             (f64::NEG_INFINITY, hi) => (1., hi),
             (lo, f64::INFINITY) => (-1., -lo),
             _ => return None,
         };
+
         if limit.abs() > (1_u64 << 50) as f64 {
             return None;
         }
         let mut capacity = limit.floor() as i64;
         let (js, vs) = a.row(i);
         let mut gcd = 0usize;
+
         items.clear();
+
         for (&j, &v) in js.iter().zip(vs) {
             let j = j as usize;
+
             if std::mem::replace(&mut seen[j], true) || !small(v) {
                 return None;
             }
             let weight = (side * v) as i64;
+
             if weight == 0 {
                 continue;
             }
@@ -94,14 +110,18 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
             x[j] = f64::from(weight < 0);
             capacity -= weight.min(0);
             let gain = (sign * p.objective()[j] * (2. * x[j] - 1.)) as i64;
+
             if gain <= 0 {
                 continue;
             }
+
             let weight = usize::try_from(weight.unsigned_abs()).ok()?;
             let mut b = weight;
+
             while b != 0 {
                 (gcd, b) = (b, gcd % b);
             }
+
             items.push(Item {
                 column: j,
                 weight,
@@ -111,17 +131,21 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
         if capacity < 0 {
             return None;
         }
+
         if items.is_empty() {
             continue;
         }
         for item in &mut items {
             item.weight /= gcd;
         }
+
         let capacity = usize::try_from(capacity / (gcd as i64)).ok()?;
+
         if items.iter().map(|item| item.weight as u64).sum::<u64>() <= capacity as u64 {
             for item in &items {
                 x[item.column] = 1. - x[item.column];
             }
+
             continue;
         }
         if capacity > MAX_CAPACITY {
@@ -130,6 +154,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
         budget = budget.checked_sub((capacity + 1).checked_mul(items.len())?)?;
         fill(&items, capacity, &mut x, &expired)?;
     }
+
     candidate(p, x, ids, 0.)
 }
 
@@ -155,15 +180,18 @@ mod tests {
             ],
         )
         .unwrap();
+
         let bounds = Bounds::new(vec![f64::NEG_INFINITY, -3.5], vec![12.5, f64::INFINITY]).unwrap();
         let costs = [7., 5., 5., 6., -3., 4., 2.];
         let ids = [6, 2, 3, 1, 0, 4, 5];
+
         for sign in [-1., 1.] {
             let build = if sign < 0. {
                 Problem::minimize
             } else {
                 Problem::maximize
             };
+
             let p = build(
                 costs.iter().map(|v| sign * v).collect(),
                 rows.clone(),

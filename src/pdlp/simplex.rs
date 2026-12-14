@@ -1098,6 +1098,7 @@ impl Simplex {
             let limit = ((state.bounds[j].endpoint(side) - state.z[j]) / rate).max(0.0);
             limit.is_finite().then_some((i, j, side, limit, rate.abs()))
         });
+
         let max_step = candidates
             .clone()
             .fold(distance, |max, (_, j, side, limit, pivot)| {
@@ -1109,6 +1110,7 @@ impl Simplex {
                 {
                     return 0.;
                 }
+
                 max.min(limit + margin / pivot)
             });
 
@@ -1630,10 +1632,12 @@ impl Simplex {
                 // Near-parallel rows can amplify a lost low bit by millions.
                 if self.status[n + i] != Basic {
                     let diff = certificate::activity_minus(problem, i, x, value * scale);
+
                     if diff.is_finite() {
                         return diff / scale;
                     }
                 }
+
                 ax / scale - value
             })
             .collect();

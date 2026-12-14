@@ -410,6 +410,7 @@ impl Direct {
                 && (!regression
                     || regression::accurate(problem, x, y, products, kkt, settings.tolerance))
         };
+
         // A changed penalty can leave a small QP stalled for thousands
         // of triangular solves. Bound the extra factor storage and allow
         // one Newton trial after the cached factor has had a long run.
@@ -417,6 +418,7 @@ impl Direct {
             && !regression
             && self.trial_limit.is_none()
             && self.factorization.values.len() <= TRIAL_VALUES;
+
         let mut trial = self
             .trial_limit
             .or_else(|| (regression || rescue).then_some(TRIAL_VALUES));
@@ -428,6 +430,7 @@ impl Direct {
         } else {
             128
         };
+
         let status = loop {
             if let Some(proof) = &certificate {
                 break proof.status();
@@ -459,13 +462,16 @@ impl Direct {
                 && let Some(budget) = trial.take()
             {
                 let mut options = settings.clone();
+
                 if regression {
                     options.tolerance = options.tolerance.min(1e-7);
                 }
+
                 // Reserve time for resuming ADMM when the trial fails.
                 options.time_limit = settings
                     .time_limit
                     .map(|t| if large { t - t / 10 } else { t / 2 });
+
                 if options.expired(start) {
                     None
                 } else {
@@ -483,6 +489,7 @@ impl Direct {
             };
             if let Some(point) = attempt {
                 let checked = kkt::evaluate(problem, &point.x, &point.y, &mut self.products);
+
                 if acceptable(&point.x, &point.y, &self.products, &checked) {
                     self.candidate_x = point.x;
                     self.candidate_y = point.y;
@@ -490,6 +497,7 @@ impl Direct {
                     break Status::Optimal;
                 }
             }
+
             if iterations >= settings.iteration_limit {
                 break Status::IterationLimit;
             }

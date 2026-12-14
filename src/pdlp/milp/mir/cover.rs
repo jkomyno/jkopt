@@ -22,11 +22,13 @@ pub(super) fn candidates(
     let mut result = Vec::new();
     let bounds = p.row_bounds();
     let mut items = Vec::new();
+
     for i in 0..rows {
         if i % 32 == 0 && stop() {
             break;
         }
         let (js, vs) = p.constraints().row(i);
+
         // Bound the quadratic lifting work and skip integral projections.
         if !(2..=256).contains(&js.len())
             || !js.iter().any(|&j| {
@@ -40,7 +42,9 @@ pub(super) fn candidates(
             if !capacity.is_finite() {
                 continue;
             }
+
             items.clear();
+
             for (&j, &v) in js.iter().zip(vs) {
                 let k = j as usize;
                 let (lo, hi) = (p.var_bounds().lower()[k], p.var_bounds().upper()[k]);
@@ -49,6 +53,7 @@ pub(super) fn candidates(
                 // rewrite negative binary terms as |a| (1-x) - |a|.
                 let minimum = product(a, if a < 0. { hi } else { lo }).0;
                 capacity = sum(capacity, -minimum).1;
+
                 if integer[k] && lo == 0. && hi == 1. && a != 0. {
                     items.push(Item {
                         column: j,
@@ -65,12 +70,14 @@ pub(super) fn candidates(
                 && let Some(cut) = lift(&mut items, capacity)
             {
                 result.push(cut);
+
                 if result.len() >= super::ROUND || stop() {
                     return result;
                 }
             }
         }
     }
+
     result
 }
 
@@ -88,17 +95,20 @@ fn lift(items: &mut [Item], capacity: f64) -> Option<Cut> {
         weight = sum(weight, i.weight).0;
         weight > capacity
     })? + 1;
+
     if !weight.is_finite() {
         return None;
     }
     for i in items[..end].iter_mut().rev() {
         let reduced = sum(weight, -i.weight).0;
+
         if reduced > capacity {
             weight = reduced;
         } else {
             i.coefficient = 1;
         }
     }
+
     let mut cover: Vec<_> = items
         .iter()
         .filter(|i| i.coefficient == 1)
@@ -110,9 +120,11 @@ fn lift(items: &mut [Item], capacity: f64) -> Option<Cut> {
     // literal can add at most rhs minus the highest score that could
     // still fit beside it. Update backwards to use it at most once.
     let mut minimum = vec![0.; rhs + 1];
+
     for k in 1..=rhs {
         minimum[k] = sum(minimum[k - 1], cover[k - 1]).0;
     }
+
     for item in items.iter_mut().filter(|i| i.coefficient == 0) {
         let Some(top) = (0..=rhs)
             .rev()
@@ -121,15 +133,19 @@ fn lift(items: &mut [Item], capacity: f64) -> Option<Cut> {
             continue;
         };
         let lift = rhs - top;
+
         if lift == 0 {
             continue;
         }
         item.coefficient = lift;
+
         for k in (0..=top).rev() {
             minimum[k + lift] = minimum[k + lift].min(sum(minimum[k], item.weight).0);
         }
     }
+
     let activity: f64 = items.iter().map(|i| i.value * i.coefficient as f64).sum();
+
     if activity <= rhs as f64 + 1e-5 {
         return None;
     }
@@ -140,12 +156,14 @@ fn lift(items: &mut [Item], capacity: f64) -> Option<Cut> {
         .filter(|i| i.coefficient > 0)
         .map(|i| {
             let c = i.coefficient as f64;
+
             if i.complemented {
                 bound -= c;
             }
             (i.column, if i.complemented { -c } else { c })
         })
         .unzip();
+
     Some((row, bound))
 }
 
@@ -172,6 +190,7 @@ mod tests {
             Bounds::new(vec![0.; 5], vec![1.; 5]).unwrap(),
         )
         .unwrap();
+
         let cuts = candidates(
             &p,
             &[true, true, true, true, false],
@@ -189,7 +208,9 @@ mod tests {
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
             (state >> 32) as usize
         };
+
         let mut count = 0;
+
         for _ in 0..512 {
             let weights: Vec<_> = (0..9).map(|_| 1 + draw() % 40).collect();
             let cap = 10 + draw() % 100;
@@ -208,7 +229,9 @@ mod tests {
             let Some(((js, vs), rhs)) = lift(&mut items, cap as f64) else {
                 continue;
             };
+
             count += 1;
+
             for mask in 0u32..512 {
                 let selected = |j: u32| mask & (1 << j) != 0;
                 let weight: usize = items
@@ -216,6 +239,7 @@ mod tests {
                     .filter(|i| selected(i.column) != i.complemented)
                     .map(|i| weights[i.column as usize])
                     .sum();
+
                 if weight <= cap {
                     let value: f64 = js
                         .iter()

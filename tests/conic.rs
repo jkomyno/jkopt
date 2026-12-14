@@ -462,6 +462,7 @@ fn small_second_differences_do_not_certify_a_concave_fit() {
     let target: Vec<_> = (0..n)
         .map(|i| 1. - (i as f64 / 1024. - 1.).powi(2))
         .collect();
+
     let expected = target.iter().sum::<f64>() / n as f64;
     let rows = (0..n - 2).flat_map(|i| [(i, i, 1.), (i, i + 1, -2.), (i, i + 2, 1.)]);
     let p = Problem::minimize(
@@ -473,6 +474,7 @@ fn small_second_differences_do_not_certify_a_concave_fit() {
     .unwrap()
     .with_quadratic(Csr::from_triplets(n, n, (0..n).map(|i| (i, i, 1.))).unwrap())
     .unwrap();
+
     let mut solver = Solver::new_direct(
         &p,
         Settings {
@@ -498,8 +500,10 @@ fn weighted_convex_regression_recovers_multiple_linear_segments() {
     let x: Vec<_> = (0..n)
         .map(|i| (i as f64 - 8.).abs() + 0.5 * (i as f64 - 20.).abs())
         .collect();
+
     let weights: Vec<_> = (0..n).map(|i| 1. + (i % 4) as f64).collect();
     let mut cost: Vec<_> = weights.iter().zip(&x).map(|(q, v)| -q * v).collect();
+
     for i in 1..n - 1 {
         if i != 8 && i != 20 {
             cost[i - 1] += 1.;
@@ -507,6 +511,7 @@ fn weighted_convex_regression_recovers_multiple_linear_segments() {
             cost[i + 1] += 1.;
         }
     }
+
     let rows = (0..n - 2).flat_map(|i| [(i, i, 1.), (i, i + 1, -2.), (i, i + 2, 1.)]);
     let p = Problem::minimize(
         cost.clone(),
@@ -517,6 +522,7 @@ fn weighted_convex_regression_recovers_multiple_linear_segments() {
     .unwrap()
     .with_quadratic(Csr::from_triplets(n, n, (0..n).map(|i| (i, i, weights[i]))).unwrap())
     .unwrap();
+
     let mut solver = Solver::new_direct(
         &p,
         Settings {
@@ -526,6 +532,7 @@ fn weighted_convex_regression_recovers_multiple_linear_segments() {
         },
     )
     .unwrap();
+
     for scale in [1., 2.] {
         solver
             .set_objective(cost.iter().map(|c| c * scale).collect())
