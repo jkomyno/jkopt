@@ -39,12 +39,21 @@ impl Scaling {
         objective: &[f64],
         cones: &[SecondOrderCone],
     ) -> (Self, Csr<f64>) {
-        let mut scaled = matrix.clone();
+        Self::from_owned(matrix.clone(), rows, objective, cones)
+    }
 
-        let mut row = vec![1.0; matrix.nrows()];
+    /// Reuse the transformed sparse storage when a cone boost already
+    /// produced a private matrix.
+    pub(super) fn from_owned(
+        mut scaled: Csr<f64>,
+        rows: &Bounds,
+        objective: &[f64],
+        cones: &[SecondOrderCone],
+    ) -> (Self, Csr<f64>) {
+        let mut row = vec![1.0; scaled.nrows()];
 
-        let mut col = vec![1.0; matrix.ncols()];
-        let (unit_rows, unit_cols) = (vec![1.0; matrix.nrows()], vec![1.0; matrix.ncols()]);
+        let mut col = vec![1.0; scaled.ncols()];
+        let (unit_rows, unit_cols) = (vec![1.0; scaled.nrows()], vec![1.0; scaled.ncols()]);
 
         for _ in 0..GEOMETRIC_ITERATIONS {
             let (mut row_range, _) = abs_range(&scaled);
@@ -100,8 +109,7 @@ impl Scaling {
     }
 
     /// Rebuilds the scaled operator only if an f64 correction is needed.
-    pub(super) fn constraints(&self, matrix: &Csr<f64>) -> Csr<f64> {
-        let mut scaled = matrix.clone();
+    pub(super) fn constraints(&self, mut scaled: Csr<f64>) -> Csr<f64> {
         scaled.scale(&self.row, &self.col);
         scaled
     }

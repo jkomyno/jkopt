@@ -916,18 +916,19 @@ impl Pdhg {
     async fn new(
         problem: &Problem,
         settings: &Settings,
-        boosts: Vec<LorentzBoost>,
+        mut boosts: Vec<LorentzBoost>,
     ) -> Result<Self, SettingsError> {
         let start = Instant::now();
         let general = problem.quadratic().is_some() || !problem.cones().is_empty();
-        let mut objective = problem.objective().to_vec();
-        LorentzBoost::columns(&boosts, &mut objective, true);
-        let (scaling, matrix) = Scaling::new(
-            &LorentzBoost::matrix(&boosts, problem.constraints()),
-            problem.row_bounds(),
-            &objective,
-            &LorentzBoost::cones(&boosts, problem.cones()),
-        );
+        let (scaling, matrix) = LorentzBoost::scaled(&boosts, problem).unwrap_or_else(|| {
+            boosts.clear();
+            Scaling::new(
+                problem.constraints(),
+                problem.row_bounds(),
+                problem.objective(),
+                problem.cones(),
+            )
+        });
 
         let quadratic = problem
             .quadratic()
@@ -1147,12 +1148,17 @@ impl Pdhg {
                 if !problem.cones().is_empty()
                     && settings.precision == Precision::F32
                     && settings.tolerance < 1e-6
-                    && kkt.worst() <= 1e-5
+                    // A boost can magnify a small dual correction back
+                    // into a large original-unit residual. Once primal
+                    // feasible, let double precision recover those prices.
+                    && (kkt.worst() <= 1e-5 || (!self.boosts.is_empty() && kkt.primal <= 1e-5))
                     && refinement.is_none()
                 {
-                    let matrix = self
-                        .scaling
-                        .constraints(&LorentzBoost::matrix(&self.boosts, problem.constraints()));
+                    let Some(matrix) = LorentzBoost::matrix(&self.boosts, problem.constraints())
+                    else {
+                        break Status::NumericalError;
+                    };
+                    let matrix = self.scaling.constraints(matrix);
 
                     let q = problem
                         .quadratic()
@@ -1327,7 +1333,8 @@ impl Pdhg {
                 // A boost costs a new setup. Consider one only after an epoch
                 // that missed the sufficient decay, once the iteration count
                 // has doubled and the time since the last setup covers its cost.
-                if error > SUFFICIENT_DECAY * at_start
+                if !problem.cones().is_empty()
+                    && error > SUFFICIENT_DECAY * at_start
                     && kkt.worst() > settings.tolerance
                     && iterations >= rebalanced.saturating_mul(2)
                     && since_rebalance.elapsed() >= self.setup

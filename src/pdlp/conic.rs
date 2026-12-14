@@ -2,6 +2,7 @@
 
 use core::ops::Range;
 
+use super::Scaling;
 use super::engine::{
     Centered, DeviceFailure, Engine, Movement, Pending, Steps, cast, halpern_weight,
 };
@@ -258,6 +259,9 @@ impl LorentzBoost {
         let (cosh, sinh) = (rapidity.cosh(), rapidity.sinh());
         let unboost = [[cosh, -sinh], [-sinh, cosh]];
         let determinant = block[0][0] * block[1][1] - block[0][1] * block[1][0];
+        if !determinant.is_finite() || determinant == 0. {
+            return None;
+        }
         let inverse = [
             [block[1][1] / determinant, -block[0][1] / determinant],
             [-block[1][0] / determinant, block[0][0] / determinant],
@@ -342,10 +346,31 @@ impl LorentzBoost {
         }
     }
 
-    /// The constraint matrix `B A T` in the boosted variables.
-    pub(super) fn matrix(boosts: &[Self], matrix: &Csr<f64>) -> Csr<f64> {
+    /// Optional preconditioning must leave the original solver usable
+    /// when a finite input would overflow in the new coordinates.
+    pub(super) fn scaled(boosts: &[Self], problem: &Problem) -> Option<(Scaling, Csr<f64>)> {
         if boosts.is_empty() {
-            return matrix.clone();
+            return None;
+        }
+        let mut objective = problem.objective().to_vec();
+        Self::columns(boosts, &mut objective, true);
+        if !objective.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let cones = Self::cones(boosts, problem.cones())?;
+        let matrix = Self::matrix(boosts, problem.constraints())?;
+        Some(Scaling::from_owned(
+            matrix,
+            problem.row_bounds(),
+            &objective,
+            &cones,
+        ))
+    }
+
+    /// The constraint matrix `B A T` in the boosted variables.
+    pub(super) fn matrix(boosts: &[Self], matrix: &Csr<f64>) -> Option<Csr<f64>> {
+        if boosts.is_empty() {
+            return Some(matrix.clone());
         }
 
         // Each column of a pair maps to its new value in both columns.
@@ -378,12 +403,16 @@ impl LorentzBoost {
             })
         });
 
-        Csr::from_triplets(matrix.nrows(), matrix.ncols(), entries)
-            .expect("mixing two columns of a valid matrix keeps it valid")
+        let result = Csr::from_triplets(matrix.nrows(), matrix.ncols(), entries).ok()?;
+        result
+            .values()
+            .iter()
+            .all(|v| v.is_finite())
+            .then_some(result)
     }
 
     /// The cones with their offsets `B b`.
-    pub(super) fn cones(boosts: &[Self], cones: &[SecondOrderCone]) -> Vec<SecondOrderCone> {
+    fn cones(boosts: &[Self], cones: &[SecondOrderCone]) -> Option<Vec<SecondOrderCone>> {
         let end = cones.last().map_or(0, |cone| cone.rows().end);
         let mut offsets = vec![0.0; end];
 
@@ -394,10 +423,7 @@ impl LorentzBoost {
 
         cones
             .iter()
-            .map(|cone| {
-                SecondOrderCone::new(cone.rows().start, offsets[cone.rows()].to_vec())
-                    .expect("a boost keeps offsets finite")
-            })
+            .map(|cone| SecondOrderCone::new(cone.rows().start, offsets[cone.rows()].to_vec()).ok())
             .collect()
     }
 }
@@ -550,6 +576,21 @@ fn project_cone<T: Real>(values: &mut [T]) {
 mod tests {
     use super::super::engine::testing::Random;
     use super::*;
+
+    #[test]
+    fn reject_overflow_in_optional_cone_transforms() {
+        let boosts = [LorentzBoost {
+            head: 0,
+            partner: 1,
+            columns: [0, 1],
+            rapidity: 2.,
+            transform: [[2., 1.], [1., 2.]],
+        }];
+        let cone = SecondOrderCone::new(0, vec![f64::MAX, 0.]).unwrap();
+        assert!(LorentzBoost::cones(&boosts, &[cone]).is_none());
+        let matrix = Csr::from_triplets(3, 2, [(2, 0, f64::MAX)]).unwrap();
+        assert!(LorentzBoost::matrix(&boosts, &matrix).is_none());
+    }
 
     #[test]
     fn lorentz_projection_is_firmly_nonexpansive() {

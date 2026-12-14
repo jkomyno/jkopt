@@ -109,6 +109,19 @@ fn affine_cone_checks_primal_and_dual_in_original_units() {
 
 #[test]
 fn cone_far_from_balance_converges_and_follows_new_bounds() {
+    check_rebalance(settings(Precision::F64));
+}
+
+#[cfg(feature = "wgpu")]
+#[test]
+fn gpu_cone_rebalances_and_follows_new_bounds() {
+    check_rebalance(Settings {
+        device: jkopt::Device::Wgpu,
+        ..settings(Precision::F32)
+    });
+}
+
+fn check_rebalance(options: Settings) {
     // t ≥ ‖(s, w)‖ with rows that fix t − s = 2e-3 and w = 1, so
     // (t − s)(t + s) ≥ 1 and the least t + s is 500. At the optimum t + s and
     // t − s differ by a factor of 2.5e5, as in the CBLIB sched models.
@@ -143,7 +156,7 @@ fn cone_far_from_balance_converges_and_follows_new_bounds() {
 
     let options = Settings {
         iteration_limit: 20_000,
-        ..settings(Precision::F64)
+        ..options
     };
     let mut solver = Solver::new(&problem(vec![-inf; 3]), options).unwrap();
     let answer = solver.solve();
