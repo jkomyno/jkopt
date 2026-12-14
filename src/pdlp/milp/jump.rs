@@ -240,14 +240,14 @@ impl Walk<'_> {
     }
 }
 
-pub(super) fn trial(
-    p: &Problem,
+fn start<'a>(
+    p: &'a Problem,
     ids: &[usize],
-    lo: &[f64],
-    hi: &[f64],
-    stop: impl Fn() -> bool,
-    found: impl FnOnce(),
-) -> Option<Incumbent> {
+    lo: &'a [f64],
+    hi: &'a [f64],
+    hint: Option<&[f64]>,
+    stop: &impl Fn() -> bool,
+) -> Option<Walk<'a>> {
     let n = p.num_vars();
     let m = p.num_rows();
     let a = p.constraints();
@@ -261,7 +261,17 @@ pub(super) fn trial(
         integer[j] = true;
     }
 
-    let x: Vec<_> = lo.iter().zip(hi).map(|(&l, &h)| 0f64.clamp(l, h)).collect();
+    let mut x = Vec::with_capacity(n);
+
+    for j in 0..n {
+        let v = hint.map_or(0., |values| values[j]);
+
+        if !v.is_finite() {
+            return None;
+        }
+        let v = if integer[j] { v.round() } else { v };
+        x.push(v.clamp(lo[j], hi[j]));
+    }
 
     let mut activity = vec![0.; m];
     a.mul_vec(&x, &mut activity);
@@ -271,7 +281,7 @@ pub(super) fn trial(
         hi,
         tabu: vec![0; n],
         step: 0,
-        budget: 1_000_000,
+        budget: if hint.is_some() { 250_000 } else { 1_000_000 },
         history: vec![],
         columns: a.transpose(),
         x,
@@ -287,7 +297,33 @@ pub(super) fn trial(
     for i in 0..m {
         walk.refresh(i);
     }
-    walk.repair(&[], &stop)?;
+    walk.repair(&[], stop)?;
+    Some(walk)
+}
+
+// Retry a failed construction once, using the fractional root as a
+// guide. Continuous variables keep their LP values during rounding.
+pub(super) fn from_root(
+    p: &Problem,
+    ids: &[usize],
+    lo: &[f64],
+    hi: &[f64],
+    root: &[f64],
+    stop: impl Fn() -> bool,
+) -> Option<Incumbent> {
+    let walk = start(p, ids, lo, hi, Some(root), &stop)?;
+    candidate(p, walk.x, ids, 0.)
+}
+
+pub(super) fn trial(
+    p: &Problem,
+    ids: &[usize],
+    lo: &[f64],
+    hi: &[f64],
+    stop: impl Fn() -> bool,
+    found: impl FnOnce(),
+) -> Option<Incumbent> {
+    let mut walk = start(p, ids, lo, hi, None, &stop)?;
     let mut seed = candidate(p, walk.x.clone(), ids, 0.)?;
 
     found();
@@ -333,6 +369,25 @@ pub(super) fn trial(
 mod tests {
     use super::*;
     use crate::Bounds;
+
+    #[test]
+    fn root_retry_repairs_rounding_and_preserves_continuous_values() {
+        // Rounding x up violates the row. Reduce y, leaving z untouched.
+        let p = Problem::minimize(
+            vec![-1., 0., 0.],
+            Csr::from_triplets(1, 3, [(0, 0, 1.), (0, 1, 1.)]).unwrap(),
+            Bounds::equal_to(vec![1.25]).unwrap(),
+            Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
+        )
+        .unwrap();
+
+        let retry = |x, stop| from_root(&p, &[0], &[0.; 3], &[1.; 3], &[x, 0.5, 0.75], || stop);
+        assert!(retry(0.75, true).is_none());
+        assert!(retry(f64::NAN, false).is_none());
+        let point = retry(0.75, false).unwrap();
+        assert_eq!(point.x, [1., 0.25, 0.75]);
+        assert_eq!(point.violation, 0.);
+    }
 
     #[test]
     fn two_switches_can_pay_for_one_shared_setup() {

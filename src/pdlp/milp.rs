@@ -1036,6 +1036,30 @@ fn search(
                     };
 
                     if result.nodes == 1
+                        && result.incumbent.is_none()
+                        && split.is_some()
+                        && !expired()
+                    {
+                        let now = start.elapsed();
+                        let deadline = settings
+                            .time_limit
+                            .map(|t| now + t.saturating_sub(now) / 50);
+
+                        let stop = || {
+                            settings.cancelled() || deadline.is_some_and(|t| start.elapsed() >= t)
+                        };
+
+                        if let Some(point) =
+                            jump::from_root(original, integer_columns, &lo, &hi, &lp.x, stop)
+                            && sign * point.objective >= bound
+                        {
+                            result.first_incumbent_time = Some(start.elapsed());
+                            best = sign * point.objective;
+                            result.incumbent = Some(point);
+                        }
+                    }
+
+                    if result.nodes == 1
                         && partition
                         && implied_upper
                         && split.is_some()
