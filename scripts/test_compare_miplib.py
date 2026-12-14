@@ -210,6 +210,17 @@ class RunTest(unittest.TestCase):
         self.assertIn("solution check failed", runs["jkopt"]["check"])
         self.assertEqual(runs[HIGHS]["accepted"], 1)
 
+    def test_baseline_cannot_reuse_the_other_build_export(self):
+        report = "echo 'status Optimal'\necho 'objective -2'\necho 'best bound -2'\necho 'time 0.1 s'"
+        baseline = self.stub(report).rename(self.tmp / "baseline")
+        binary = self.stub('for last; do :; done\nprintf "x\\t2\\n" > "$last"\n' + report)
+        for index in (0, 1):
+            rows = list(compare(self.row, index, binary, 5, 30, 1 << 20, baseline=baseline))
+            self.assertEqual(rows[index]["solver"], "jkopt")
+            self.assertEqual(rows[index]["accepted"], 1)
+            self.assertEqual(rows[1 - index]["solver"], "baseline")
+            self.assertEqual(rows[1 - index]["check"], "solution file is missing")
+
     def test_failures_stay_as_rows(self):
         stub = self.stub("echo 'jkopt: unsupported section SOS' >&2\nexit 2")
         _, runs = self.run_pair(stub)

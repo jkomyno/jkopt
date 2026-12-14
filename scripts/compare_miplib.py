@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["highspy==1.16.1", "numpy==2.5.5"]
 # ///
-"""Compare the jkopt CLI with HiGHS on cached MIPLIB inputs, one thread each."""
+"""Compare the jkopt CLI with HiGHS or another build on cached MIPLIB inputs, one thread each."""
 
 import argparse
 import csv
@@ -212,13 +212,13 @@ def solve(command, path, wall):
     return run
 
 
-def compare(row, index, binary, seconds, wall, cap):
+def compare(row, index, binary, seconds, wall, cap, *, baseline=None):
     """Yield one result per solver. The manifest index decides who runs first."""
-    order = ["jkopt", HIGHS]
+    order = ["jkopt", HIGHS if baseline is None else "baseline"]
     if index % 2:
         order.reverse()
     with TemporaryDirectory() as tmp:
-        path, point = Path(tmp) / f"{row['name']}.mps", Path(tmp) / "point.tsv"
+        path = Path(tmp) / f"{row['name']}.mps"
         failure, sign = None, 1
         try:
             if unpack(row, path, cap):
@@ -228,32 +228,32 @@ def compare(row, index, binary, seconds, wall, cap):
         except (OSError, EOFError, ValueError, zlib.error) as error:
             detail = str(error).replace(f"{ROOT}/", "")
             failure = {"status": "InputError", "detail": detail}
-        commands = {
-            "jkopt": [
-                binary,
-                "solve",
-                path,
-                "--method",
-                "milp",
-                "--threads",
-                "1",
-                "--tolerance",
-                str(TOL),
-                "--time-limit",
-                str(seconds),
-                # Time is the only intended limit for either solver.
-                "--node-limit",
-                "1000000000",
-                "--solution",
-                point,
-            ],
-            HIGHS: worker("highs", path, str(seconds)),
-        }
         for position, label in enumerate(order, 1):
-            run = dict(failure) if failure else solve(commands[label], path, wall)
+            point = Path(tmp) / f"{label}.tsv"
+            if label == HIGHS:
+                command = worker("highs", path, str(seconds))
+            else:
+                command = [
+                    binary if label == "jkopt" else baseline,
+                    "solve",
+                    path,
+                    "--method",
+                    "milp",
+                    "--threads",
+                    "1",
+                    "--tolerance",
+                    str(TOL),
+                    "--time-limit",
+                    str(seconds),
+                    "--node-limit",
+                    "1000000000",
+                    "--solution",
+                    point,
+                ]
+            run = dict(failure) if failure else solve(command, path, wall)
             if not failure:
                 run["check"] = audit(row, run, sign)
-                if label == "jkopt" and "objective" in run and not run["check"]:
+                if label != HIGHS and "objective" in run and not run["check"]:
                     run["check"] = check_point(path, point, run["objective"], wall)
             if "objective" in run and "bound" in run:
                 cost, bound = float(run["objective"]), float(run["bound"])
@@ -283,6 +283,9 @@ def compare(row, index, binary, seconds, wall, cap):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
+    parser.add_argument(
+        "--baseline", type=Path, help="compare against this jkopt build instead of HiGHS"
+    )
     parser.add_argument("--names", nargs="+")
     parser.add_argument("--seconds", type=float, default=5.0, help="solver time limit")
     parser.add_argument(
@@ -308,6 +311,8 @@ def main():
         parser.error("expected max-mib >= 1")
     if not args.binary.is_file():
         parser.error(f"build the release binary first ({args.binary})")
+    if args.baseline is not None and not args.baseline.is_file():
+        parser.error(f"missing baseline binary ({args.baseline})")
     with MANIFEST.open(newline="") as source:
         rows = list(enumerate(csv.DictReader(source, delimiter="\t")))
     if args.names:
@@ -321,7 +326,8 @@ def main():
     sys.stdout.flush()
     for index, row in rows[args.offset : end]:
         for result in compare(
-            row, index, args.binary.resolve(), args.seconds, wall, args.max_mib << 20
+            row, index, args.binary.resolve(), args.seconds, wall, args.max_mib << 20,
+            baseline=args.baseline.resolve() if args.baseline else None,
         ):
             writer.writerow(result)
             sys.stdout.flush()
