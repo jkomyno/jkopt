@@ -100,6 +100,123 @@ pub(super) fn bound(p: &Problem, vars: &Bounds, y: &[f64], step: Option<i64>) ->
     Some(b)
 }
 
+// For a row v*x >= rhs the box minimum switches endpoints at
+// reduced[j]/v. At ties use the endpoint maximizing row activity.
+// The first breakpoint with nonpositive right slope maximizes the
+// piecewise linear dual along this direction.
+fn line_search(
+    vars: &Bounds,
+    reduced: &[f64],
+    row: impl Iterator<Item = (usize, f64)>,
+    rhs: f64,
+    breaks: &mut Vec<(f64, f64)>,
+) -> Option<f64> {
+    let mut deficit = rhs;
+
+    breaks.clear();
+
+    for (j, v) in row {
+        if v == 0. {
+            continue;
+        }
+
+        let (lo, hi) = (vars.lower()[j], vars.upper()[j]);
+        let price = reduced[j] / v;
+
+        if price > 0. && lo < hi {
+            breaks.push((price, v.abs() * (hi - lo)));
+        }
+        let x = if (price > 0.) == (v > 0.) { lo } else { hi };
+        deficit -= v * x;
+    }
+    if deficit <= 0. || !deficit.is_finite() {
+        return None;
+    }
+
+    breaks.sort_unstable_by(|x, y| x.0.total_cmp(&y.0));
+
+    for &(price, gain) in breaks.iter() {
+        deficit -= gain;
+
+        if deficit <= 0. {
+            return price.is_finite().then_some(price);
+        }
+    }
+    None
+}
+
+// Individual prices can stall when many rows share tight variables.
+// Combine violated rows at a box minimizer, scaling each residual by
+// the squared row norm so rescaling a constraint leaves its vote intact.
+fn collective(
+    p: &Problem,
+    vars: &Bounds,
+    costs: &[f64],
+    prices: &mut [f64],
+    stop: &impl Fn() -> bool,
+) -> Option<()> {
+    let b = p.row_bounds();
+
+    let mut direction = vec![0.; costs.len()];
+    let mut rhs = 0.;
+    let mut count = 0;
+
+    for (i, y) in prices.iter_mut().enumerate() {
+        if i % 128 == 0 && stop() {
+            return None;
+        }
+        let (js, vs) = p.constraints().row(i);
+        let mut value = 0.;
+        let mut norm = 0.;
+
+        for (&j, &v) in js.iter().zip(vs) {
+            let j = j as usize;
+            let x = if costs[j] < 0. {
+                vars.upper()[j]
+            } else {
+                vars.lower()[j]
+            };
+            value += v * x;
+            norm += v * v;
+        }
+
+        let endpoint = value.clamp(b.lower()[i], b.upper()[i]);
+
+        if !value.is_finite() || endpoint == value || norm == 0. {
+            continue;
+        }
+
+        *y = (endpoint - value) / norm;
+        rhs += *y * endpoint;
+        count += 1;
+
+        for (&j, &v) in js.iter().zip(vs) {
+            direction[j as usize] += *y * v;
+        }
+    }
+
+    if count < 2 || stop() {
+        return None;
+    }
+
+    let scale = line_search(
+        vars,
+        costs,
+        direction.into_iter().enumerate(),
+        rhs,
+        &mut Vec::new(),
+    )?;
+
+    for y in prices {
+        *y *= scale;
+
+        if !y.is_finite() {
+            return None;
+        }
+    }
+    Some(())
+}
+
 pub(super) fn trial(
     p: &Problem,
     vars: &Bounds,
@@ -137,66 +254,86 @@ pub(super) fn trial(
             if !rhs.is_finite() {
                 continue;
             }
-            // Orient the row as v*x >= rhs. As its price grows, each
-            // variable switches endpoints at reduced[j]/v. At a tie use
-            // the endpoint maximizing activity (right derivative).
-            let mut deficit = rhs;
 
-            breaks.clear();
+            let row = js.iter().zip(vs).map(|(&j, &a)| (j as usize, sign * a));
 
-            for (&j, &coef) in js.iter().zip(vs) {
-                let j = j as usize;
-                let (lo, hi) = (vars.lower()[j], vars.upper()[j]);
-                let v = sign * coef;
-                let price = reduced[j] / v;
+            if let Some(price) = line_search(vars, &reduced, row, rhs, &mut breaks) {
+                *y = sign * price;
 
-                if price > 0. && lo < hi {
-                    breaks.push((price, v.abs() * (hi - lo)));
+                for (&j, &coef) in js.iter().zip(vs) {
+                    reduced[j as usize] -= *y * coef;
                 }
-                let x = if (price > 0.) == (v > 0.) { lo } else { hi };
-                deficit -= v * x;
+
+                changed = true;
+                break;
             }
-            if deficit <= 0. || !deficit.is_finite() {
-                continue;
-            }
-
-            breaks.sort_unstable_by(|x, y| x.0.total_cmp(&y.0));
-
-            for &(price, gain) in &breaks {
-                deficit -= gain;
-
-                if deficit <= 0. && price.is_finite() {
-                    *y = sign * price;
-
-                    for (&j, &coef) in js.iter().zip(vs) {
-                        reduced[j as usize] -= *y * coef;
-                    }
-
-                    changed = true;
-                    break;
-                }
-            }
-
-            break;
         }
     }
 
-    if !changed || stop() {
-        return initial;
+    let coordinate = if changed && !stop() {
+        bound(p, vars, &prices, step)
+    } else {
+        None
+    };
+
+    let best = initial.into_iter().chain(coordinate).reduce(f64::max);
+
+    if stop() {
+        return best;
     }
 
-    let improved = bound(p, vars, &prices, step);
+    prices.fill(0.);
 
-    match (initial, improved) {
-        (Some(b), Some(c)) => Some(b.max(c)),
-        _ => initial.or(improved),
+    for (r, &c) in reduced.iter_mut().zip(p.objective()) {
+        *r = p.sense().sign() * c;
     }
+
+    let joint = collective(p, vars, &reduced, &mut prices, &stop)
+        .filter(|_| !stop())
+        .and_then(|_| bound(p, vars, &prices, step));
+
+    best.into_iter().chain(joint).reduce(f64::max)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Csr;
+
+    #[test]
+    fn shared_prices_recover_the_fractional_triangle_bound() {
+        // A single greedy edge price blocks the two overlapping edges.
+        // Half a unit per edge gives 3/2, rounded down to 1 for integers.
+        let a = Csr::from_triplets(
+            3,
+            128,
+            [
+                (0, 0, 2.),
+                (0, 1, 2.),
+                (1, 1, 1.),
+                (1, 2, 1.),
+                (2, 2, -4.),
+                (2, 0, -4.),
+            ],
+        )
+        .unwrap();
+
+        let mut c = vec![0.; 128];
+        c[..3].fill(1.);
+        let p = Problem::maximize(
+            c,
+            a,
+            Bounds::new(
+                vec![f64::NEG_INFINITY, f64::NEG_INFINITY, -4.],
+                vec![2., 1., f64::INFINITY],
+            )
+            .unwrap(),
+            Bounds::new(vec![0.; 128], vec![1.; 128]).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(trial(&p, p.var_bounds(), None, || false), Some(-1.5));
+        assert_eq!(trial(&p, p.var_bounds(), Some(1), || false), Some(-1.));
+    }
 
     #[test]
     fn priced_rows_bound_both_objective_senses_with_signed_boxes() {
