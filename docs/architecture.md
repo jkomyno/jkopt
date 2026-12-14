@@ -625,7 +625,8 @@ algorithm ran. Several structures can finish without simplex.
 - [Fixed-cost groups](#fixed-cost-binary-groups) can close a constant
   objective by constructing a feasible binary point.
 
-The CPU can compress [interchangeable knapsacks](#interchangeable-knapsacks)
+The CPU can solve [linked integer blocks](#linked-integer-blocks),
+compress [interchangeable knapsacks](#interchangeable-knapsacks),
 and separate schedule inequalities for [coupled paths](#coupled-production-paths).
 Other CPU models use branch and bound. The solver rescales extreme
 rows by powers of two only when the coefficients and endpoints round-trip
@@ -1439,6 +1440,58 @@ the bound to the best relaxed cost. A tighter original constraint can
 exclude that permutation, so the solver requires a matching verified
 point to claim optimality. Otherwise ordinary branch and bound can
 continue. See the [independent subset calculation](../benchmarks/schedule.md).
+
+### Linked integer blocks
+
+The [CPU implementation](../src/pdlp/milp/blocks.rs) traverses the
+sparse matrix in both directions to find connected components. It
+first tries the whole graph, then omits the widest row, the widest
+two rows, and finally the widest three. Width counts nonzeros. This
+heuristic can miss a separator made of narrower rows. Each remaining
+row belongs to one block, except for empty rows, which are checked on
+the final point. The [activation heuristic](#switched-quantities)
+uses the same traversal with its own choice of shared rows.
+
+For each block, enumerate integer assignments within the variable
+bounds and check the local constraints. A plan records the signed
+cost, a mixed-radix code for the assignment, and its contribution
+to each shared row. Among plans with equal contributions, keep the
+cheapest. A global solution selects one plan per block. Replacing
+a plan by a cheaper one with the same contributions preserves
+every shared constraint.
+
+Subtract each block's minimum contribution on each axis and shift
+both row limits by the sum of these minima. All increments are now
+nonnegative. Divide by their greatest common divisor, rounding the
+lower limit up and the upper limit down. If every lower limit is
+redundant, a plan can also be discarded when another plan costs
+no more and uses no more of any resource. This extra comparison
+is limited to lists of at most 64 plans.
+
+For each possible vector of cumulative contributions, a table
+stores the least cost of reaching it. Start at zero. For each
+plan in the next block, shift the preceding table by the plan's
+contribution, add its cost, and take the minimum at each destination.
+Clip each axis to its upper limit and to the reachable extent.
+Nonnegative increments make the clipping exact. The last layer
+gives the minimum over the required ranges. Replay the minimizing
+transitions backwards and check the reconstructed point against
+the original constraints and objective. This runs during presolve
+with zero LP nodes. Each local enumeration is independent, and the
+inner loop updates contiguous cost slices. Execution is single-threaded.
+
+The pass accepts 12–4,096 integer variables with integral endpoints
+in ±256, up to 8,192 rows and 32,768 nonzeros. Coefficients and
+costs must be integers in ±2²⁰, with an integer offset in ±2⁵⁰.
+These limits keep all integer dot products exact in f64. Shared
+totals and table costs use i64. The solver limits enumeration to
+512 blocks and 4,096 assignments per block, with a combined work
+limit of two million column and local nonzero visits. It allows
+65,536 states and one million table entries across the blocks,
+plus the initial layer. Estimated transitions are capped at 16,384
+per input column and 12 million overall. If the pass cannot finish,
+ordinary search retains the original model and remaining time.
+A partial enumeration never supplies a bound.
 
 ### Interchangeable knapsacks
 

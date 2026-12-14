@@ -1,4 +1,4 @@
-# Milestones 5–17
+# Milestones 5–18
 
 ## Milestone 5. Portable solver sessions
 
@@ -131,3 +131,11 @@ For [coupled paths](architecture.md#coupled-production-paths), price
 each path independently and add schedule inequalities to a shared LP.
 The [comparison](../benchmarks/milp-17.md) measures proof times and
 includes an [independent bound replay](../scripts/check_decomposition.py).
+
+## Milestone 18. Linked integer blocks
+
+Discover [independent blocks](architecture.md#linked-integer-blocks)
+by removing up to three wide constraints. Combine feasible local plans
+by dynamic programming and check the reconstructed point in original
+units. The [benchmark report](../benchmarks/milp-18.md) separates
+the generated workloads from the MIPLIB regression comparison.

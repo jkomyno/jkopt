@@ -15,7 +15,7 @@ adds a CPU solver that reuses a sparse factorization for LPs and QPs.
 For LPs, the solver propagates bounds and checks numerical certificates for
 infeasibility and unboundedness. It runs on CPU, in a browser, or on one or
 more NVIDIA GPUs. See [the architecture](docs/architecture.md) and
-[milestones 5–17](docs/milestones.md) for implementation details and validation results.
+[milestones 5–18](docs/milestones.md) for implementation details and validation results.
 
 ## Table of contents
 
@@ -162,6 +162,8 @@ compares time at fixed work with time to a verified proof.
 assignments can prove the optimum of a 36,864-variable MILP.
 [Automatic decomposition](benchmarks/milp-17.md) covers repeated bins
 and production paths that share setup limits.
+[Linked integer blocks](benchmarks/milp-18.md) measures exact
+decomposition on packing problems and odd cycles with shared budgets.
 
 In Rust, pass `&model.problem` and `&model.integer_columns` from
 `parse_mps` to `solve_milp`, followed by `Settings` and a node limit.

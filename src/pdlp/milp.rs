@@ -75,7 +75,7 @@ pub struct Incumbent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MilpMethod {
-    /// Validation, domain propagation, fixed-cost assignment or root cuts.
+    /// Validation, propagation, exact block decomposition, assignment or root cuts.
     Presolve,
     /// Exact bounded-state dynamic programming on disjoint flow paths.
     FixedChargeFlow(Device),
@@ -331,9 +331,11 @@ fn feasible_node(
 
 /// Solves a linear program with discrete columns.
 ///
-/// The CPU recognizes small fixed-charge flow paths before
-/// branch and bound. Native Wgpu and CUDA devices support only those
-/// paths, using exact u32 dynamic programming and a host feasibility check.
+/// The CPU recognizes small fixed-charge flow paths and can solve
+/// bounded integer blocks linked by up to three shared constraints
+/// by enumerating local plans before branch and bound. Native Wgpu and
+/// CUDA devices support only fixed-charge paths, using exact u32
+/// dynamic programming and a host feasibility check.
 /// Each path links balanced periods by inventory with at most 128 levels.
 /// Production requires a binary switch. Bounds, demands and costs must
 /// be small nonnegative integers. See the production planning example
