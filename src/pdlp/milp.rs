@@ -572,6 +572,7 @@ fn search(
         true
     } else if let Some(mut model) = pricing::Model::read(problem, integer_columns, expired) {
         gate_cut = model.strengthen(start, &settings, &mut result, &report);
+
         if let Some(cut) = &gate_cut {
             model.ranked(cut, start, &settings, node_limit, &mut result, &report);
         }
@@ -899,8 +900,8 @@ fn search(
             <= solver.settings.tolerance
         && let super::Backend::Simplex(simplex) = &mut solver.backend
     {
-        result.iterations =
-            simplex.crossover(&solver.problem, &point, settings.iteration_limit / 3, stop);
+        let remaining = settings.iteration_limit - result.iterations;
+        result.iterations += simplex.crossover(&solver.problem, &point, remaining / 3, stop);
     }
 
     let mut partition_rows = solver.problem().num_rows();
@@ -1493,14 +1494,17 @@ fn search(
 
                             continue;
                         }
+
                         // Only the chosen split inherits its directional bounds.
                         // Backtracking must restore the sibling's own bound.
                         if let Some(cut) = &gate_cut {
                             let priced = cut.children(&lo, &hi, j);
+
                             for (child, price) in children.iter_mut().zip(priced) {
                                 *child = child.max(price);
                             }
                         }
+
                         let left = ((lo[j], floor), bound.max(children[0]));
                         let right = ((ceil, hi[j]), bound.max(children[1]));
                         let (first, second) = if value - floor < ceil - value {
