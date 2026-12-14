@@ -239,6 +239,11 @@ class Worker:
         rel = options.tolerance if options.relative else 0.0
         try:
             self.connection.send((case, options.tolerance, rel, options.time_limit))
+            # Imports, model conversion and adapter setup precede the timer.
+            # A failed worker must not block the remaining cases indefinitely.
+            if not self.connection.poll(3 * options.time_limit + 30):
+                self.stop()
+                return "SetupTimeout", False, math.inf, None, None
             message = self.connection.recv()
             if message != "ready":
                 return message

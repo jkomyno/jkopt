@@ -15,6 +15,7 @@ violations of y and c - A'y, and the relative gap between c'x and -b'y.
 import argparse
 import csv
 import gzip
+import hashlib
 import math
 import multiprocessing
 import os
@@ -65,9 +66,14 @@ def model(raw):
     return Model(sign, sign * c, sign * raw.c0, a, b, raw.var_cones, raw.con_cones)
 
 
-def load(name):
-    with gzip.open(CACHE / f"{name}.cbf.gz", "rt") as handle:
-        return model(cbf.read(handle.read()))
+def load(case):
+    path = CACHE / f"{case['name']}.cbf.gz"
+    with path.open("rb") as source:
+        if hashlib.file_digest(source, "sha256").hexdigest() != case["sha256"]:
+            raise ValueError(f"{path.name} differs from the pinned CBLIB archive")
+        source.seek(0)
+        with gzip.open(source, "rt") as handle:
+            return model(cbf.read(handle.read()))
 
 
 def blocks(cones):
@@ -290,6 +296,11 @@ class Worker:
             self.start()
         try:
             self.connection.send((case, options.tolerance, options.time_limit))
+            # Imports, model conversion and adapter setup precede the timer.
+            # A failed worker must not block the remaining cases indefinitely.
+            if not self.connection.poll(3 * options.time_limit + 30):
+                self.stop()
+                return "SetupTimeout", False, math.inf, None, None
             message = self.connection.recv()
             if message != "ready":
                 return message
@@ -458,11 +469,11 @@ def main():
         binary = bench_binary.build(directory, "cblib", features) if "jkopt" in options.solvers else None
         for trial in range(options.rounds):
             for index, case in enumerate(cases):
-                m = load(case["name"])
+                m = load(case)
                 shift = (trial + index) % len(options.solvers)
                 for name in options.solvers[shift:] + options.solvers[:shift]:
                     result = (run_jkopt(binary, m, options, directory) if name == "jkopt"
-                              else workers[name].solve(case["name"], options))
+                              else workers[name].solve(case, options))
                     row = score(m, case, result, options)
                     samples[name][case["name"]].append(row)
                     writer.writerow([trial + 1, label.get(name, name), case["name"],
