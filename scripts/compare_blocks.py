@@ -11,7 +11,8 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from compare_roster import highs, jkopt
+from compare_miplib import HIGHS, solve, worker
+from compare_roster import jkopt
 
 
 def generate(path, count, links):
@@ -27,6 +28,28 @@ def generate(path, count, links):
             rows.update((f"R{i}", rng.randint(1, 4)) for i in range(links))
             rows["OBJ"] = -rng.randint(1, 99)
             columns.append((f"X{k}_{j}", rows))
+    write_model(path, rng, columns, limits)
+
+
+def cycles(path, count, links):
+    """Pack nonadjacent vertices on odd cycles under shared bonus budgets."""
+    rng = random.Random(2000 * links + count)
+    limits = {f"R{i}": count // (links + 1) for i in range(links)}
+    columns = []
+    for k in range(count):
+        length = 5 + 2 * (k % 2)
+        for j in range(length):
+            edge = f"E{k}_{j}"
+            limits[edge] = 1
+            rows = {edge: 1, f"E{k}_{(j + 1) % length}": 1, "OBJ": -10}
+            if j < links:
+                rows[f"R{j}"] = 1
+                rows["OBJ"] -= 1
+            columns.append((f"X{k}_{j}", rows))
+    write_model(path, rng, columns, limits)
+
+
+def write_model(path, rng, columns, limits):
     rng.shuffle(columns)
     lines = ["NAME BLOCKS", "ROWS", " N OBJ", *(f" L {r}" for r in limits), "COLUMNS"]
     for name, rows in columns:
@@ -42,11 +65,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
-    parser.add_argument("--trials", type=int, default=3)
+    parser.add_argument("--trials", type=int, default=6)
     args = parser.parse_args()
+    if args.trials < 1:
+        parser.error("expected positive trial count")
     out = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     out.writerow(
         [
+            "family",
             "blocks",
             "links",
             "trial",
@@ -61,24 +87,50 @@ def main():
     )
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "blocks.mps"
-        for links, sizes in enumerate([[8, 32, 64], [8, 16, 32], [4, 8, 12]], 1):
-            for count in sizes:
-                generate(path, count, links)
-                status, opt, *_ = highs(path, 5)
-                if status != "Optimal":
-                    raise ValueError((count, links, status))
-                builds = [("before", args.before), ("after", args.after)]
-                for trial in range(args.trials):
-                    for label, binary in builds:
+        cases = [
+            ("packing", links, count)
+            for links, sizes in enumerate([[8, 32, 64], [8, 16, 32], [4, 8, 12]], 1)
+            for count in sizes
+        ]
+        cases.extend(
+            ("cycles", links, count)
+            for links in range(1, 4)
+            for count in [8, 16, 20, 24, 32]
+        )
+        for family, links, count in cases:
+            (cycles if family == "cycles" else generate)(path, count, links)
+            builds = [("before", args.before), ("after", args.after), (HIGHS, None)]
+            optimum = None
+            for trial in range(args.trials):
+                results = []
+                for label, binary in builds:
+                    if binary is None:
+                        run = solve(worker("highs", path, "0.25"), path, 10.0)
+                        if run["status"] != "Optimal":
+                            raise ValueError((family, count, links, run))
+                        result = (
+                            run["status"],
+                            float(run["objective"]),
+                            float(run["bound"]),
+                            (float(run["objective"]) - float(run["bound"]))
+                            / max(1.0, abs(float(run["objective"]))),
+                            run["solve_s"],
+                            run["wall_s"],
+                        )
+                        if optimum is None:
+                            optimum = result[1]
+                    else:
                         result = jkopt(path, binary.resolve(), 0.25)
-                        if (
-                            (result[0] == "Optimal" and abs(result[1] - opt) > 1e-7)
-                            or result[2] > opt + 1e-7
-                            or result[1] < opt - 1e-7
-                        ):
-                            raise ValueError((count, links, label, opt, result))
-                        out.writerow([count, links, trial + 1, label, *result])
-                    builds.reverse()
+                    results.append((label, result))
+                for label, result in results:
+                    if (
+                        (result[0] == "Optimal" and abs(result[1] - optimum) > 1e-7)
+                        or result[2] > optimum + 1e-7
+                        or result[1] < optimum - 1e-7
+                    ):
+                        raise ValueError((count, links, label, optimum, result))
+                    out.writerow([family, count, links, trial + 1, label, *result])
+                builds.append(builds.pop(0))
 
 
 if __name__ == "__main__":
