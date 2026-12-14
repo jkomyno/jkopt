@@ -32,6 +32,7 @@ def instance(size, seed):
 
 def minimum(clauses, costs):
     """Enumerate assignments by simplifying clauses, independently of MPS and LPs."""
+
     def branch(active, bound):
         # Once satisfied, all remaining bits can stay zero at no cost.
         if not active:
@@ -95,18 +96,29 @@ def main():
                 name = f"logic-{size}-{seed}"
                 data = gzip.compress(mps(clauses, costs), mtime=0)
                 (Path(tmp) / f"{name}.mps.gz").write_bytes(data)
-                row = dict(
-                    name=name, sha256=hashlib.sha256(data).hexdigest(),
-                    development=int(seed < 12), status="opt",
-                    objective=str(minimum(clauses, costs)),
-                )
+                row = {
+                    "name": name,
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                    "development": int(seed < 12),
+                    "status": "opt",
+                    "objective": str(minimum(clauses, costs)),
+                }
                 for run in compare(
-                    row, seed, args.after.resolve(), args.seconds, args.seconds + 8,
-                    1 << 20, Path(tmp), others=["baseline", HIGHS],
+                    row,
+                    seed,
+                    args.after.resolve(),
+                    args.seconds,
+                    args.seconds + 8,
+                    1 << 20,
+                    Path(tmp),
+                    others=["baseline", HIGHS],
                     baseline=args.before.resolve(),
                 ):
                     out.writerow(run)
-                    failed |= bool(run["check"]) or run["status"] not in ("Optimal", "TimeLimit")
+                    failed |= bool(run["check"]) or run["status"] not in (
+                        "Optimal",
+                        "TimeLimit",
+                    )
                 sys.stdout.flush()
     return int(failed)
 
