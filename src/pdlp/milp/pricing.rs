@@ -2,6 +2,8 @@
 //! Each switch either disables its entire block or requires a minimum load.
 //! Only pricing uses the relaxed minimum. Primal recovery uses the original one.
 
+mod exchange;
+
 use super::{Instant, MilpSolution, Problem, Progress, Settings, blocks, candidate};
 
 const SCALE: i64 = 1 << 20;
@@ -14,6 +16,16 @@ struct Item {
     profit: i64,
     gain: i64,
     take: i64,
+}
+
+// Pricing reorders the items within each block. Keep stable column
+// indices for the independent refill order.
+struct Refill {
+    block: usize,
+    col: usize,
+    resource: usize,
+    weight: f64,
+    value: f64,
 }
 
 struct Block {
@@ -119,7 +131,9 @@ impl<'a> Model<'a> {
 
             for &j in &part.cols {
                 if binary[j] {
-                    gate.replace(j).is_none().then_some(())?;
+                    if gate.replace(j).is_some() {
+                        return None;
+                    }
                 } else if let Some((resource, weight)) = loads[j] {
                     full += weight;
                     items.push(Item {
@@ -229,6 +243,10 @@ impl<'a> Model<'a> {
 }
 
 impl Block {
+    fn active(&self, x: &[f64]) -> bool {
+        (x[self.gate] == 1.) != self.slack.is_some()
+    }
+
     // For an enabled block take every positive gain, then fill its
     // remaining minimum in order of least loss per unit. At most one
     // negative item is fractional. Round that loss toward zero.
@@ -274,7 +292,7 @@ impl Block {
 }
 
 impl Model<'_> {
-    fn recover(&self) -> Vec<f64> {
+    fn recover(&self, priority: &[Refill]) -> Vec<f64> {
         let mut remaining = self
             .capacities
             .iter()
@@ -320,6 +338,27 @@ impl Model<'_> {
             }
         }
 
+        // Once switches are decided, spare resources can only help.
+        for &Refill {
+            block: k,
+            col: j,
+            resource: r,
+            weight: w,
+            ..
+        } in priority
+        {
+            let block = &self.blocks[k];
+
+            if remaining[r] > 0. && x[j] < 1. && block.active(&x) {
+                let extra = remaining[r].min((1. - x[j]) * w);
+                x[j] += extra / w;
+                remaining[r] -= extra;
+
+                if let Some(col) = block.slack {
+                    x[col] = (x[col] - extra).max(0.);
+                }
+            }
+        }
         x
     }
 
@@ -332,6 +371,21 @@ impl Model<'_> {
     ) {
         let sign = self.problem.sense().sign();
 
+        let mut priority = self
+            .blocks
+            .iter()
+            .enumerate()
+            .flat_map(|(k, b)| {
+                b.items.iter().map(move |item| Refill {
+                    block: k,
+                    col: item.col,
+                    resource: item.resource,
+                    weight: item.weight as f64,
+                    value: item.profit as f64 / item.weight as f64,
+                })
+            })
+            .collect::<Vec<_>>();
+        priority.sort_unstable_by(|a, b| b.value.total_cmp(&a.value));
         let mut prices = vec![0; self.capacities.len()];
         let mut excess = prices.clone();
         let mut best = i128::MAX;
@@ -374,7 +428,7 @@ impl Model<'_> {
 
                 if let Some(pt) = candidate(
                     self.problem,
-                    self.recover(),
+                    self.recover(&priority),
                     self.ids,
                     settings.tolerance.min(1e-8),
                 ) && sign * pt.objective >= bound
@@ -413,6 +467,20 @@ impl Model<'_> {
 
             for (p, &g) in prices.iter_mut().zip(&excess) {
                 *p = (*p + (g as f64 * rate).round() as i64).clamp(0, 65536 * SCALE);
+            }
+        }
+
+        if !settings.expired(start)
+            && let Some(old) = &result.incumbent
+        {
+            let mut x = old.x.clone();
+            self.exchange(&mut x, || settings.expired(start));
+
+            if let Some(pt) = candidate(self.problem, x, self.ids, settings.tolerance.min(1e-8))
+                && sign * pt.objective < sign * old.objective
+                && sign * pt.objective >= -(best as f64) / SCALE as f64
+            {
+                result.incumbent = Some(pt);
             }
         }
     }
@@ -530,6 +598,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn transferring_excess_respects_the_first_minimum_and_private_slack() {
+        let p = instance([1., 3., 3., 10.], 6., true, 3.);
+        let model = Model::read(&p, &[0, 2], || false).unwrap();
+        let mut x = vec![1., 1., 0., 0.6, 2.];
+        model.exchange(&mut x, || false);
+        let pt = candidate(&p, x, &[0, 2], 1e-12).unwrap();
+        assert!((pt.objective - 11.8).abs() < 1e-12);
+        assert!((pt.x[4] - 0.2).abs() < 1e-12);
     }
 
     #[test]
