@@ -19,8 +19,10 @@ impl Alternative {
             let (cols, values) = p.constraints().row(i);
             let mut a = 0.;
             let mut gap = p.row_bounds().lower()[i];
+
             for (&k, &v) in cols.iter().zip(values) {
                 let k = k as usize;
+
                 if k == j {
                     a = v;
                 }
@@ -44,8 +46,10 @@ fn choices(p: &Problem, ids: &[usize]) -> Option<Vec<Group>> {
     let b = p.row_bounds();
     let a = p.constraints();
     let vars = p.var_bounds();
+
     let mut owner = vec![None; p.num_vars()];
     let mut groups = Vec::new();
+
     let mut binary = vec![false; p.num_vars()];
 
     for &j in ids {
@@ -54,17 +58,22 @@ fn choices(p: &Problem, ids: &[usize]) -> Option<Vec<Group>> {
         }
         binary[j] = true;
     }
+
     for i in 0..p.num_rows() {
         if b.upper()[i].is_infinite() {
             continue;
         }
         let (cols, values) = a.row(i);
+
         if b.lower()[i] != 1. || b.upper()[i] != 1. || values.iter().any(|&v| v != 1.) {
             return None;
         }
+
         let mut group = Vec::new();
+
         for &j in cols {
             let j = j as usize;
+
             if !binary[j] || owner[j].is_some() {
                 return None;
             }
@@ -74,17 +83,21 @@ fn choices(p: &Problem, ids: &[usize]) -> Option<Vec<Group>> {
                 rows: vec![],
             });
         }
+
         groups.push(group);
     }
+
     if ids.iter().any(|&j| owner[j].is_none()) {
         return None;
     }
+
     for i in 0..p.num_rows() {
         if b.upper()[i].is_finite() {
             continue;
         }
         let (cols, values) = a.row(i);
         let mut active = None;
+
         for (&j, &v) in cols.iter().zip(values) {
             if let Some(pair) = owner[j as usize] {
                 if active.is_some() || v >= 0. {
@@ -93,6 +106,7 @@ fn choices(p: &Problem, ids: &[usize]) -> Option<Vec<Group>> {
                 active = Some(pair);
             }
         }
+
         if let Some((g, k)) = active {
             groups[g][k].rows.push(i);
         } else {
@@ -102,6 +116,7 @@ fn choices(p: &Problem, ids: &[usize]) -> Option<Vec<Group>> {
             }]);
         }
     }
+
     Some(groups)
 }
 
@@ -113,10 +128,12 @@ fn place(
     stop: &impl Fn() -> bool,
 ) -> Option<Vec<f64>> {
     let mut rank = vec![0; p.num_vars()];
+
     for (i, &j) in order.iter().enumerate() {
         rank[j] = i;
     }
     let mut due = vec![vec![]; order.len()];
+
     for group in groups {
         let last = group
             .iter()
@@ -127,22 +144,26 @@ fn place(
             .unwrap_or(0);
         due[last].push(group);
     }
+
     for (&j, active) in order.iter().zip(due) {
         // Jump to the nearest admissible interval and recheck earlier
         // choices. Each jump crosses at least one interval endpoint.
         let mut remaining = active.iter().map(|g| g.len()).sum::<usize>().min(64) + 1;
+
         loop {
             if stop() || remaining == 0 {
                 return None;
             }
             remaining -= 1;
             let mut step = 0f64;
+
             for group in &active {
                 let (alt, d) = group
                     .iter()
                     .filter_map(|a| Some((a, a.advance(p, &x, j)?)))
                     .min_by(|a, b| a.1.total_cmp(&b.1))?;
                 step = step.max(d);
+
                 if let Some(k) = alt.switch {
                     for a in group.iter() {
                         if let Some(col) = a.switch {
@@ -151,12 +172,14 @@ fn place(
                     }
                 }
             }
+
             if step == 0. {
                 break;
             }
             x[j] += step;
         }
     }
+
     Some(x)
 }
 
@@ -178,18 +201,23 @@ pub(super) fn trial(
     let mut order: Vec<_> = (0..p.num_vars())
         .filter(|&j| vars.upper()[j].is_infinite())
         .collect();
+
     if !(2..=64).contains(&order.len()) || vars.lower().iter().any(|v| !v.is_finite()) {
         return None;
     }
+
     let groups = choices(p, ids)?;
     let sign = p.sense().sign();
     order.sort_by(|&i, &j| (sign * p.objective()[i]).total_cmp(&(sign * p.objective()[j])));
     let mut best: Option<Incumbent> = None;
     let mut state = 1u32;
+
     let mut continuous = vec![true; p.num_vars()];
+
     for &j in ids {
         continuous[j] = false;
     }
+
     // Keep the most expensive variable last, cycling the others.
     // After the first cycle, sample bounded endpoints deterministically.
     let passes = if (0..p.num_vars())
@@ -199,21 +227,26 @@ pub(super) fn trial(
     } else {
         order.len() - 1
     };
+
     for pass in 0..passes {
         if stop() {
             break;
         }
+
         let mut initial = vars.lower().to_vec();
+
         if pass >= order.len() - 1 {
             for (j, v) in initial.iter_mut().enumerate() {
                 if continuous[j] && vars.upper()[j].is_finite() {
                     state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+
                     if state >> 31 != 0 {
                         *v = vars.upper()[j];
                     }
                 }
             }
         }
+
         if let Some(x) = place(p, &groups, &order, initial, &stop)
             && let Some(point) = candidate(p, x, ids, 0.)
             && best
@@ -228,6 +261,7 @@ pub(super) fn trial(
         let n = order.len();
         order[..n - 1].rotate_left(1);
     }
+
     best
 }
 

@@ -1257,6 +1257,7 @@ fn search(
                     // Rounding integers can expose a few ulps of drift in
                     // continuous values on a tightly scaled active row.
                     let retry = (split.is_none() && scaled.is_some()).then(|| lp.x.clone());
+
                     if let Some(point) =
                         candidate(node, lp.x, integer_columns, solver.settings.tolerance)
                             .and_then(|point| {
@@ -1277,6 +1278,7 @@ fn search(
                             })
                             .or_else(|| {
                                 let mut x = retry?;
+
                                 for v in &mut x {
                                     if (*v - v.round()).abs() <= 1e-6 {
                                         *v = v.round();
@@ -1437,6 +1439,7 @@ fn search(
                     {
                         bound = bound.max(b);
                     }
+
                     if !dominated(bound, best) {
                         break NumericalError;
                     }

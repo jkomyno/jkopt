@@ -309,21 +309,25 @@ pub(super) fn recover_ratio(
     if y.len() > 4096 || problem.num_vars() > 16384 || problem.constraints().nnz() > 65536 {
         return None;
     }
+
     let norm = y.iter().map(|v| v.abs()).fold(0., f64::max);
     let unit = y
         .iter()
         .map(|v| v.abs())
         .filter(|&v| v > norm * 1e-8)
         .fold(f64::INFINITY, f64::min);
+
     if !unit.is_finite() {
         return None;
     }
 
     let mut trial = vec![0.; y.len()];
+
     for k in 1..=64 {
         if expired() {
             return None;
         }
+
         for (v, &a) in trial.iter_mut().zip(y) {
             *v = (a / unit * f64::from(k)).round();
         }
