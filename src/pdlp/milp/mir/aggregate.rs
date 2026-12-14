@@ -3,6 +3,7 @@
 //! the bound substitutions and the divisor. The chosen cut is then derived
 //! again with directed rounding, so it holds for the exact input data.
 
+use super::super::rounding::{product, quotient, sum};
 use super::Cut;
 use crate::{Csr, Problem};
 
@@ -14,60 +15,12 @@ const DIVISORS: usize = 8;
 const FRACTION: (f64, f64) = (0.05, 0.999);
 const DYNAMISM: f64 = 1e6;
 const EFFICACY: f64 = 1e-4;
-// Error-free transformations are exact only well above the subnormal range.
-const TINY: f64 = 1e-250;
 
 /// Bounds on an exact real number.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Real {
     lo: f64,
     hi: f64,
-}
-
-// A rounded result r with the sign of its rounding error encloses the
-// exact value in at most one ulp. A NaN error yields a NaN enclosure.
-fn enclose(r: f64, error: f64) -> (f64, f64) {
-    if error == 0. {
-        (r, r)
-    } else if error > 0. {
-        (r, r.next_up())
-    } else if error < 0. {
-        (r.next_down(), r)
-    } else {
-        (f64::NAN, f64::NAN)
-    }
-}
-
-fn sum(a: f64, b: f64) -> (f64, f64) {
-    let s = a + b;
-    let v = s - a;
-    enclose(s, (a - (s - v)) + (b - v))
-}
-
-fn product(a: f64, b: f64) -> (f64, f64) {
-    if a == 0. || b == 0. {
-        return (0., 0.);
-    }
-    let p = a * b;
-
-    if p.abs() < TINY {
-        return (p.next_down(), p.next_up());
-    }
-    enclose(p, a.mul_add(b, -p))
-}
-
-// The remainder a - q b of a rounded quotient is exact and has the sign
-// of the error times the sign of b.
-fn quotient(a: f64, b: f64) -> (f64, f64) {
-    if a == 0. {
-        return (0., 0.);
-    }
-    let q = a / b;
-
-    if q.abs() < TINY || a.abs() < TINY {
-        return (q.next_down(), q.next_up());
-    }
-    enclose(q, (-q).mul_add(b, a) * b.signum())
 }
 
 impl Real {

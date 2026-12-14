@@ -43,6 +43,7 @@ mod pricing;
 mod repair;
 mod rins;
 mod roster;
+mod rounding;
 mod schedule;
 
 /// Why a mixed-integer solve stopped.
@@ -449,9 +450,9 @@ pub fn solve_milp(
 /// Solves a mixed-integer program whose indicator rows hold only while a
 /// binary column takes one value.
 ///
-/// Each finite side of an [`Indicator`] becomes one big-M row, sized by the
-/// row's activity range over the variable bounds, so the rows are exact for
-/// binary columns. Free rows are left out, and the search runs as in
+/// Fixed switches enforce or drop the row directly. For a variable switch,
+/// each finite side becomes a big-M inequality rounded outwards using the
+/// other variables' bounds. Free rows are left out, and the search runs as in
 /// [`solve_milp`]. The incumbent is then checked against the indicator rows
 /// themselves, and its objective and violation refer to `problem`. If only
 /// the big-M rows accept it, the solve ends with

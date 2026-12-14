@@ -1,5 +1,6 @@
 //! Rows that hold only while a binary column takes one value.
 
+use super::rounding::{product, sum};
 use super::{Incumbent, MilpError, SettingsError, candidate};
 use crate::{Bounds, Csr, Problem, Sense};
 
@@ -24,14 +25,9 @@ pub struct Indicator {
     pub upper: f64,
 }
 
-/// Replaces the indicators by big-M rows, which are exact for binary columns.
-///
-/// Let z be the column and `[min, max]` the row's activity range over the
-/// variable bounds. Enforced at z = 1, the upper side becomes
-/// `aᵀx + (max − upper)·z ≤ max`: `aᵀx ≤ upper` at z = 1 and `aᵀx ≤ max`,
-/// which always holds, at z = 0. The lower side and z = 0 are symmetric.
-/// Free rows, such as the indicator rows of a parsed model, constrain
-/// nothing and are left out.
+/// Sizes each inequality over the box with the switch substituted.
+/// Outward rounding may relax a row, so recheck the original before
+/// accepting a point. Inward rounding could silently lose the optimum.
 pub(super) fn reformulate(
     problem: &Problem,
     integer_columns: &[usize],
@@ -59,7 +55,11 @@ pub(super) fn reformulate(
     let mut push = |row: usize, switch: Option<(usize, f64)>, low: f64, high: f64| {
         let (cols, values) = a.row(row);
         let new = lower.len();
-        entries.extend(cols.iter().zip(values).map(|(&j, &v)| (new, j as usize, v)));
+        for (&j, &v) in cols.iter().zip(values) {
+            if !switch.is_some_and(|(z, _)| z == j as usize) {
+                entries.push((new, j as usize, v));
+            }
+        }
         entries.extend(switch.map(|(z, v)| (new, z, v)));
         lower.push(low);
         upper.push(high);
@@ -88,43 +88,54 @@ pub(super) fn reformulate(
         {
             return Err(MilpError::InvalidIndicator(k));
         }
-        let (cols, values) = a.row(row);
-        // A stored zero times an infinite bound would make the range NaN.
-        let (min, max) = cols.iter().zip(values).filter(|&(_, &v)| v != 0.).fold(
-            (0., 0.),
-            |(min, max), (&j, &v)| {
-                let ends = (v * vars.lower()[j as usize], v * vars.upper()[j as usize]);
-                (min + ends.0.min(ends.1), max + ends.0.max(ends.1))
-            },
-        );
-
-        let unbounded = || MilpError::UnboundedIndicator(row);
-
-        if high < max {
-            let big = max - high;
-
-            if !big.is_finite() {
-                return Err(unbounded());
-            }
-
-            if value {
-                push(row, Some((z, big)), f64::NEG_INFINITY, max);
-            } else {
-                push(row, Some((z, -big)), f64::NEG_INFINITY, high);
-            }
+        let on = f64::from(value);
+        if on < vars.lower()[z] || on > vars.upper()[z] {
+            continue;
+        }
+        if vars.lower()[z] > 0. || vars.upper()[z] < 1. {
+            push(row, None, low, high);
+            continue;
         }
 
-        if low > min {
-            let big = low - min;
-
-            if !big.is_finite() {
-                return Err(unbounded());
+        let (cols, values) = a.row(row);
+        for (sign, side) in [(1., high), (-1., -low)] {
+            if !side.is_finite() {
+                continue;
+            }
+            // Normalize to w x ≤ rhs when active, w x ≤ limit otherwise.
+            let (mut rhs, mut limit) = (side, 0.);
+            for (&j, &v) in cols.iter().zip(values) {
+                let j = j as usize;
+                let coef = sign * v;
+                if j == z {
+                    rhs = sum(rhs, -on * coef).1;
+                } else if coef != 0. {
+                    let bound = if coef > 0. {
+                        vars.upper()[j]
+                    } else {
+                        vars.lower()[j]
+                    };
+                    limit = sum(limit, product(coef, bound).1).1;
+                }
+            }
+            if !limit.is_finite() || !rhs.is_finite() {
+                return Err(MilpError::UnboundedIndicator(row));
+            }
+            if limit <= rhs {
+                continue;
             }
 
-            if value {
-                push(row, Some((z, -big)), min, f64::INFINITY);
+            // z=1 active: limit - coefficient must be at least rhs.
+            // z=0 active: rhs - coefficient must be at least limit.
+            let (bound, other) = if value { (limit, rhs) } else { (rhs, limit) };
+            let coef = sum(bound, -other).0;
+            if !coef.is_finite() {
+                return Err(MilpError::UnboundedIndicator(row));
+            }
+            if sign > 0. {
+                push(row, Some((z, coef)), f64::NEG_INFINITY, bound);
             } else {
-                push(row, Some((z, big)), low, f64::INFINITY);
+                push(row, Some((z, -coef)), -bound, f64::INFINITY);
             }
         }
     }
@@ -173,4 +184,47 @@ pub(super) fn verify(
         .set_row_bounds(Bounds::new(lower, upper).ok()?)
         .ok()?;
     candidate(&enforced, x, integer_columns, tolerance)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conditional_rows_enclose_both_switch_states() {
+        // At z=1 a nearest-rounded 1e16 - 1 would exclude x=1. At z=0
+        // the entire box must remain feasible. Check the exact integer
+        // inequality so rounding in the test cannot hide the lost unit.
+        for sign in [1., -1.] {
+            for value in [true, false] {
+                let p = Problem::maximize(
+                    vec![1., 0.],
+                    Csr::from_triplets(1, 2, [(0, 0, sign), (0, 1, 3. * sign)]).unwrap(),
+                    Bounds::free(1),
+                    Bounds::new(vec![0., 0.], vec![1e16, 1.]).unwrap(),
+                )
+                .unwrap();
+                let rhs = 1. + 3. * f64::from(value);
+                let gate = Indicator {
+                    row: 0,
+                    column: 1,
+                    value,
+                    lower: if sign < 0. { -rhs } else { f64::NEG_INFINITY },
+                    upper: if sign > 0. { rhs } else { f64::INFINITY },
+                };
+                let result = reformulate(&p, &[1], &[gate]).unwrap();
+                let (cols, coeff) = result.constraints().row(0);
+                assert_eq!(cols, [0, 1]);
+                assert_eq!(coeff[0], sign);
+                let bound = if sign > 0. {
+                    result.row_bounds().upper()[0]
+                } else {
+                    -result.row_bounds().lower()[0]
+                };
+                let limit = |z: bool| bound as i128 - (sign * coeff[1]) as i128 * i128::from(z);
+                assert!((1..=2).contains(&limit(value)));
+                assert!(limit(!value) >= 10_000_000_000_000_000);
+            }
+        }
+    }
 }

@@ -17,6 +17,30 @@ fn one(capacity: f64) -> Problem {
 }
 
 #[test]
+fn fixed_indicators_preserve_small_bounds_even_with_no_finite_big_m() {
+    for (z, cap, optimum) in [(1., 1e16, 1.), (1., f64::INFINITY, 1.), (0., 5., 5.)] {
+        let problem = Problem::maximize(
+            vec![1., 0.],
+            Csr::from_triplets(1, 2, [(0, 0, 1.)]).unwrap(),
+            Bounds::free(1),
+            Bounds::new(vec![0., z], vec![cap, z]).unwrap(),
+        )
+        .unwrap();
+        let gate = Indicator {
+            row: 0,
+            column: 1,
+            value: true,
+            lower: f64::NEG_INFINITY,
+            upper: 1.,
+        };
+        let result =
+            solve_milp_with_indicators(&problem, &[1], &[gate], Settings::default(), 100).unwrap();
+        assert_eq!(result.status, MilpStatus::Optimal);
+        assert_eq!(result.incumbent.unwrap().x, [optimum, z]);
+    }
+}
+
+#[test]
 fn indicator_rows_hold_only_while_their_binary_takes_its_value() {
     // Maximize 2x + 3y − v − 3z. x ≤ 2 holds while z = 0, y − x = −1 and
     // v − x = 0 while w = 1, and y ≤ 3 + 7w always. The optimum turns both
