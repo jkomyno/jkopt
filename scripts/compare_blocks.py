@@ -15,9 +15,9 @@ from compare_miplib import HIGHS, solve, worker
 from compare_roster import jkopt
 
 
-def generate(path, count, links):
+def generate(path, count, links, offset):
     """Each block can select up to two items, with a local weight limit."""
-    rng = random.Random(1000 * links + count)
+    rng = random.Random(offset + 1000 * links + count)
     limits = {f"R{i}": count * 2 for i in range(links)}
     columns = []
     for k in range(count):
@@ -31,9 +31,9 @@ def generate(path, count, links):
     write_model(path, rng, columns, limits)
 
 
-def cycles(path, count, links):
+def cycles(path, count, links, offset):
     """Pack nonadjacent vertices on odd cycles under shared bonus budgets."""
-    rng = random.Random(2000 * links + count)
+    rng = random.Random(offset + 2000 * links + count)
     limits = {f"R{i}": count // (links + 1) for i in range(links)}
     columns = []
     for k in range(count):
@@ -47,6 +47,16 @@ def cycles(path, count, links):
                 rows["OBJ"] -= 1
             columns.append((f"X{k}_{j}", rows))
     write_model(path, rng, columns, limits)
+
+
+def cycle_optimum(count, links):
+    """Exact negative reward for an even number of alternating 5- and 7-cycles."""
+    bonus = links * (count // (links + 1))
+    # Every maximum independent set meets the first three vertices.
+    # Without a bonus vertex a cycle loses exactly one selection when
+    # all three positions are budgeted. Use one bonus per distinct cycle.
+    lost = count - bonus if links == 3 else 0
+    return -(10 * (5 * (count // 2) - lost) + bonus)
 
 
 def write_model(path, rng, columns, limits):
@@ -66,6 +76,12 @@ def main():
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
     parser.add_argument("--trials", type=int, default=6)
+    parser.add_argument(
+        "--seed-offset",
+        type=int,
+        default=0,
+        help="change packing data and both column permutations",
+    )
     args = parser.parse_args()
     if args.trials < 1:
         parser.error("expected positive trial count")
@@ -98,9 +114,11 @@ def main():
             for count in [8, 16, 20, 24, 32]
         )
         for family, links, count in cases:
-            (cycles if family == "cycles" else generate)(path, count, links)
+            (cycles if family == "cycles" else generate)(
+                path, count, links, args.seed_offset
+            )
             builds = [("before", args.before), ("after", args.after), (HIGHS, None)]
-            optimum = None
+            optimum = cycle_optimum(count, links) if family == "cycles" else None
             for trial in range(args.trials):
                 results = []
                 for label, binary in builds:
