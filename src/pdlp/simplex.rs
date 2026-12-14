@@ -160,6 +160,8 @@ struct Pivot {
     prices: Vec<f64>,
     // Empty selects dense pricing. Otherwise sorted, unique, and includes every nonzero.
     support: Vec<usize>,
+    // Scratch bits for wide matrices. Clear all bits before returning.
+    priced: Vec<u64>,
     cross: Vec<f64>,
     cross_support: Vec<usize>,
     // Basic row positions outside their bounds, in original scan order.
@@ -404,23 +406,52 @@ impl Simplex {
 
         let limit = Factor::index_limit(prices.len());
 
-        // A short basis can still price a very wide matrix. Collect its
-        // nonzero rows when their entire scatter fits the sparse budget.
-        if support.is_empty() && n >= 8 * self.basic.len() && limit > 0 {
+        // Wide rows often overlap. Mark columns once and visit set bits
+        // in increasing order, avoiding a sort of repeated indices.
+        if !pivot.priced.is_empty() {
+            let words = &mut pivot.priced;
+            support.clear();
+
             let mut size = 0;
 
-            for (i, &v) in prices[n..].iter().enumerate() {
-                if v != 0. {
-                    size += 1 + self.rows.row(i).0.len();
+            for (i, &value) in prices[n..].iter().enumerate() {
+                if value != 0. {
+                    size += self.rows.row(i).0.len() + 1;
 
-                    if size > limit {
-                        support.clear();
-                        break;
+                    if size > 2 * limit {
+                        self.price(prices);
+                        return;
                     }
-                    support.push(i);
                 }
             }
+            for i in 0..self.basic.len() {
+                let value = prices[n + i];
+
+                if value == 0. {
+                    continue;
+                }
+
+                let (indices, entries) = self.rows.row(i);
+
+                for (&j, &a) in indices.iter().zip(entries) {
+                    let j = j as usize;
+                    prices[j] += value * a;
+                    words[j / 64] |= 1 << (j % 64);
+                }
+            }
+
+            for (k, word) in words.iter_mut().enumerate() {
+                while *word != 0 {
+                    support.push(k * 64 + word.trailing_zeros() as usize);
+                    *word &= *word - 1;
+                }
+            }
+
+            support.extend((n..prices.len()).filter(|&j| prices[j] != 0.));
+
+            return;
         }
+
         if support.is_empty() {
             self.price(prices);
             return;
@@ -484,6 +515,12 @@ impl Simplex {
         }
 
         self.factor.forward(direction, affected);
+
+        // On a wide matrix retaining a short direction's support avoids
+        // checking the entire primal and dual vectors after each pivot.
+        if limit == 0 && !pivot.support.is_empty() && pivot.dual_feasible {
+            affected.extend((0..direction.len()).filter(|&i| direction[i] != 0.));
+        }
     }
 
     // Recompute both sides from the retained basis after data edits.
@@ -566,7 +603,7 @@ impl Simplex {
             if !finite(&state.z) || !finite(&state.reduced) {
                 return false;
             }
-            if Factor::index_limit(self.basic.len()) > 0 {
+            if Factor::index_limit(self.basic.len()) > 0 || !pivot.priced.is_empty() {
                 mask.resize(self.basic.len().div_ceil(64), 0);
 
                 for (i, &j) in self.basic.iter().enumerate() {
@@ -1114,6 +1151,11 @@ impl Simplex {
             affected: Vec::new(),
             prices: vec![0.0; self.status.len()],
             support: Vec::new(),
+            priced: if n >= 8 * self.basic.len() && Factor::index_limit(self.status.len()) > 0 {
+                vec![0; n.div_ceil(64)]
+            } else {
+                Vec::new()
+            },
             dual_feasible: false,
             flips: Vec::new(),
             remaining: 0,

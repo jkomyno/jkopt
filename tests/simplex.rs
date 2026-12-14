@@ -1034,6 +1034,11 @@ fn sparse_dual_pivots_match_dense_after_flips_and_refactors() {
         let active = 3 * groups;
         let n = active + padding;
         let mut entries = (0..active).map(|j| (j / 3, j, 1.)).collect::<Vec<_>>();
+        // A broad row forces dense pricing between sparse pivots.
+        // Fix the padding at zero so every model has the same solution.
+        entries.extend((active..n).map(|j| (25, j, 1.)));
+        let mut upper = vec![1.; active];
+        upper.resize(n, 0.);
         entries.extend((groups..groups + 160).map(|i| (i, 211, 1.)));
         let mut b = vec![-1.; m];
 
@@ -1047,7 +1052,7 @@ fn sparse_dual_pivots_match_dense_after_flips_and_refactors() {
             costs,
             Csr::from_triplets(m, n, entries).unwrap(),
             Bounds::at_least(b).unwrap(),
-            Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+            Bounds::new(vec![0.; n], upper).unwrap(),
         )
         .unwrap();
         let mut s = Solver::new_simplex(&p, settings()).unwrap();
@@ -1065,5 +1070,5 @@ fn sparse_dual_pivots_match_dense_after_flips_and_refactors() {
     let dense = solve(512, 0);
     assert_eq!(solve(2048, 0), dense);
     // Extra columns trigger indexed pricing with a short dense basis.
-    assert_eq!(solve(512, 4096), dense);
+    assert_eq!(solve(512, 4097), dense);
 }
