@@ -997,11 +997,14 @@ fn search(
             retried = false;
             let node = solver.problem();
 
-            let step = if result.nodes == 1 {
-                cuts.objective_step
-            } else {
-                None
-            };
+            // The extra outward-rounded pass pays for itself at the root
+            // or when the next objective multiple could close a child.
+            // The LP estimate only selects the check, never the bound.
+            let step = cuts.objective_step.filter(|&step| {
+                result.nodes == 1
+                    || (learn && path.iter().all(|branch| branch.sibling.is_none()))
+                    || (best.is_finite() && best - sign * lp.objective <= step as f64)
+            });
 
             let domain = certificate_box.as_ref().unwrap_or(node.var_bounds());
 
@@ -1202,6 +1205,7 @@ fn search(
                         );
                     }
 
+                    let mut children = [f64::NEG_INFINITY; 2];
                     let split = if learn
                         && split.is_some_and(|(_, l, r, _)| r - l == 1.)
                         && !dominated(bound, best)
@@ -1212,6 +1216,7 @@ fn search(
                             &lp,
                             integer_columns,
                             branching::Limits {
+                                objective_step: cuts.objective_step,
                                 start,
                                 settings: &settings,
                                 nodes: node_limit,
@@ -1248,6 +1253,7 @@ fn search(
                             continue;
                         }
 
+                        children = decision.children;
                         let j = decision.column;
                         Some((j, lp.x[j].floor(), lp.x[j].ceil(), lp.x[j]))
                     } else {
@@ -1401,8 +1407,10 @@ fn search(
 
                             continue;
                         }
-                        let left = (lo[j], floor);
-                        let right = (ceil, hi[j]);
+                        // Only the chosen split inherits its directional bounds.
+                        // Backtracking must restore the sibling's own bound.
+                        let left = ((lo[j], floor), bound.max(children[0]));
+                        let right = ((ceil, hi[j]), bound.max(children[1]));
                         let (first, second) = if value - floor < ceil - value {
                             (left, right)
                         } else {
@@ -1434,11 +1442,11 @@ fn search(
                             col: j,
                             value,
                             original: (lo[j], hi[j]),
-                            sibling: Some(second),
+                            sibling: Some(second.0),
                             parent_objective: lp.objective,
-                            bound,
+                            bound: second.1,
                         });
-                        (lo[j], hi[j]) = first;
+                        ((lo[j], hi[j]), bound) = first;
                         continue;
                     }
                 }

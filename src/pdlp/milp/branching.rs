@@ -46,6 +46,8 @@ struct Trial {
 pub(super) struct Decision {
     pub column: usize,
     pub lower: f64,
+    // Indexed by the selected variable's down and up branches.
+    pub children: [f64; 2],
     // Each entry retains the side opposite a verified infeasible child.
     pub forced: Vec<(usize, bool)>,
 }
@@ -60,6 +62,7 @@ pub(super) struct Brancher {
 
 pub(super) struct Limits<'a> {
     pub start: Instant,
+    pub objective_step: Option<i64>,
     pub settings: &'a Settings,
     pub nodes: u64,
     pub result: &'a mut MilpSolution,
@@ -159,6 +162,7 @@ impl Brancher {
 
         let mut lower = f64::NEG_INFINITY;
         let mut forced = Vec::new();
+        let mut sides = [[f64::NEG_INFINITY; 2]; 3];
 
         let spare = budget.nodes.saturating_sub(budget.result.nodes + 1);
         let mut probes = vec![];
@@ -180,7 +184,8 @@ impl Brancher {
             let mut settings = budget.settings.clone();
             settings.iteration_limit = iters.min(48);
             let start = budget.start;
-            let probe = |v: &Probe| evaluate(p, parent, *v, &settings, start);
+            let probe =
+                |v: &Probe| evaluate(p, parent, *v, &settings, start, budget.objective_step);
             #[cfg(feature = "threads")]
             let trials: Vec<_> = if let Some(pool) = &self.pool {
                 use rayon::prelude::*;
@@ -191,8 +196,6 @@ impl Brancher {
             #[cfg(not(feature = "threads"))]
             let trials: Vec<_> = probes.iter().map(probe).collect();
             self.remaining -= probes.len();
-
-            let mut sides = [[f64::NEG_INFINITY; 2]; 3];
 
             for (v, answer) in probes.into_iter().zip(trials) {
                 if let Some(trial) = answer {
@@ -219,12 +222,14 @@ impl Brancher {
             }
         }
 
-        let j = candidates
+        let (index, j) = candidates
             .into_iter()
-            .max_by(|&j, &k| self.score(j, x[j]).total_cmp(&self.score(k, x[k])))?;
+            .enumerate()
+            .max_by(|&(_, j), &(_, k)| self.score(j, x[j]).total_cmp(&self.score(k, x[k])))?;
 
         Some(Decision {
             column: j,
+            children: sides[index],
             lower,
             forced,
         })
@@ -237,6 +242,7 @@ fn evaluate(
     v: Probe,
     settings: &Settings,
     start: Instant,
+    objective_step: Option<i64>,
 ) -> Option<Trial> {
     if settings.expired(start) {
         return None;
@@ -270,7 +276,7 @@ fn evaluate(
         }
         Status::Optimal | Status::IterationLimit | Status::TimeLimit => {
             super::prices::project(&child, &mut lp.y);
-            super::certificate::lower_bound(&child, child.var_bounds(), &lp.y)
+            super::prices::bound(&child, child.var_bounds(), &lp.y, objective_step)
                 .unwrap_or(f64::NEG_INFINITY)
         }
         _ => f64::NEG_INFINITY,
@@ -287,6 +293,53 @@ fn evaluate(
 mod tests {
     use super::*;
     use crate::{Csr, MilpStatus, solve_milp};
+
+    #[test]
+    fn the_more_expensive_sibling_keeps_its_own_probe_bound() {
+        // Minimize |x - 1/4| + |z - 1/4|. The LP costs zero, the
+        // down-child costs 1/4 and the pending up-child costs 3/4.
+        // Finding the optimum of 1/2 on the left closes the right.
+        let mut costs = vec![0.; 10];
+        costs[8..].fill(1.);
+        let mut hi = vec![0.; 10];
+        hi[..2].fill(1.);
+        hi[8..].fill(1.);
+        let p = Problem::minimize(
+            costs,
+            Csr::from_triplets(
+                4,
+                10,
+                (0..2).flat_map(|j| {
+                    [
+                        (2 * j, j, 0.5),
+                        (2 * j, 8 + j, -0.5),
+                        (2 * j + 1, j, -0.5),
+                        (2 * j + 1, 8 + j, -0.5),
+                    ]
+                }),
+            )
+            .unwrap(),
+            Bounds::at_most(vec![0.125, -0.125, 0.125, -0.125]).unwrap(),
+            Bounds::new(vec![0.; 10], hi).unwrap(),
+        )
+        .unwrap();
+
+        for threads in [1, if cfg!(feature = "threads") { 3 } else { 1 }] {
+            let answer = solve_milp(
+                &p,
+                &(0..8).collect::<Vec<_>>(),
+                Settings {
+                    threads,
+                    ..Default::default()
+                },
+                8,
+            )
+            .unwrap();
+            assert_eq!(answer.best_bound, Some(0.5), "{answer:?}");
+            assert_eq!(answer.status, MilpStatus::Optimal);
+            assert_eq!(answer.incumbent.unwrap().objective, 0.5);
+        }
+    }
 
     #[test]
     fn probe_batches_respect_both_limits_and_match_the_integer_minimum() {
@@ -320,7 +373,9 @@ mod tests {
         // Three batches each fix up to three variables. No infeasible
         // side needs a second solve, even with a tight node budget.
         assert_eq!(full.nodes, 20);
-        assert_eq!(solve(1, 10000, 8).best_bound, Some(5.5));
+        // The implied root fixes three variables. The remaining LP
+        // costs 5.5, while any integer solution costs at least six.
+        assert_eq!(solve(1, 10000, 8).best_bound, Some(6.));
 
         for threads in [1, if cfg!(feature = "threads") { 3 } else { 1 }] {
             for limit in [1, 10, 24, 150] {
