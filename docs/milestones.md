@@ -1,4 +1,4 @@
-# Milestones 5–12
+# Milestones 5–13
 
 ## Milestone 5. Portable solver sessions
 
@@ -91,3 +91,10 @@ to bound a split or force a child. For wide LPs, price sparse rows and
 restore parent bases when the search returns to a sibling. The
 [measurements](../benchmarks/milp-12.md) separate these changes from
 a direct proof for [precedence constraints with a quota](architecture.md#precedence-constraints-with-a-quota).
+
+## Milestone 13. Improve root bounds and wide simplex pricing
+
+[Combine overlapping rows](architecture.md#early-row-prices) into
+a dual direction and check the resulting bound. Track touched columns
+with reusable bits on wide LPs. The [measurements](../benchmarks/milp-13.md)
+separate early MILP bounds from fixed-work simplex time.

@@ -1238,6 +1238,15 @@ directions with nonfinite initial deficit. It can supply a bound
 even when the root LP runs out of time. Only the independently
 recomputed [box minimum](../src/pdlp/certificate.rs) can raise the
 search bound. The zero-price bound remains available if repricing fails.
+
+A second trial starts from the original costs. For each row violated
+at a minimizing box corner, take the signed distance to its nearest
+endpoint divided by the squared norm of the row. These multipliers
+combine overlapping rows into one direction. A single breakpoint
+search along it can move several prices when individual updates would
+stall. Keep the strongest independently checked bound across the two
+trials and the zero prices.
+
 A simplex solve stopped by its time or iteration limit also provides
 row prices. The search checks their box minimum against the current
 node, even when the primal iterate violates constraints.
@@ -1431,8 +1440,12 @@ and column statuses. Restoring them requires refactorization. Limiting
 snapshot depth keeps the saved data within 4 MiB. Deeper branches use
 the current basis. On wide matrices, simplex can collect the
 nonzero entries of an inverse row even when the basis solve is dense.
-It uses sparse pricing only when the row indices and all their matrix
-entries fit the existing sparse work limit.
+For at least eight columns per row and 2,048 total entries in the
+price vector, reusable bits mark each affected column. Traversing
+the bits in order avoids sorting duplicate indices. If row indices
+and their matrix entries exceed twice the usual sparse limit, simplex
+switches to dense pricing. A short forward solve can also retain its
+nonzero indices to limit the next feasibility check.
 
 The separate [relaxation_batch API](../src/pdlp/milp/batch.rs) builds a
 sparse direct sum for the continuous solver. For k boxes the index of
