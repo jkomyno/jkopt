@@ -5,6 +5,7 @@ use super::super::{Backend, BasisStatus, Solver};
 use crate::{Bounds, Csr, Problem, Sense};
 
 mod aggregate;
+mod cover;
 
 type Cut = ((Vec<u32>, Vec<f64>), f64);
 
@@ -404,7 +405,10 @@ pub(super) fn separate(
         }
     }
 
-    let candidates = aggregate::candidates(p, &integer[..n], x, rows, &stop);
+    let mut candidates = aggregate::candidates(p, &integer[..n], x, rows, &stop);
+    if !stop() {
+        candidates.extend(cover::candidates(p, &integer[..n], x, rows, &stop));
+    }
 
     super::partition::append_many(solver, select(x, cuts, candidates))
 }
