@@ -1,4 +1,4 @@
-# Milestones 5–19
+# Milestones 5–20
 
 ## Milestone 5. Portable solver sessions
 
@@ -148,3 +148,10 @@ by allocating spare capacity and exchanging loads. For repeated
 [switched quantities](architecture.md#switched-quantities), mix partial
 patterns to reach a separately checked capacity bound. See the
 [MIPLIB results](../benchmarks/milp-19.md).
+
+## Milestone 20. Conditional pricing bounds
+
+[Use the cost of each switch setting](architecture.md#conditional-bounds-for-binary-switches)
+to fix variables, rank complete assignments and bound both children
+in branch and bound. Reprice promising assignments before starting
+an LP. See the [proof checks and MIPLIB comparison](../benchmarks/milp-20.md).

@@ -15,7 +15,7 @@ adds a CPU solver that reuses a sparse factorization for LPs and QPs.
 For LPs, the solver propagates bounds and checks numerical certificates for
 infeasibility and unboundedness. It runs on CPU, in a browser, or on one or
 more NVIDIA GPUs. See [the architecture](docs/architecture.md) and
-[milestones 5–19](docs/milestones.md) for implementation details and validation results.
+[milestones 5–20](docs/milestones.md) for implementation details and validation results.
 
 ## Table of contents
 
@@ -166,6 +166,8 @@ and production paths that share setup limits.
 decomposition on packing problems and odd cycles with shared budgets.
 [Mixed-integer block pricing](benchmarks/milp-19.md) measures bounds
 and feasible solutions for binary switches with continuous loads.
+[Conditional pricing bounds](benchmarks/milp-20.md) shows how jkopt
+proves optimality on two MIPLIB models with one LP solve each.
 
 In Rust, pass `&model.problem` and `&model.integer_columns` from
 `parse_mps` to `solve_milp`, followed by `Settings` and a node limit.

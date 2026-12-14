@@ -1558,6 +1558,53 @@ be priced independently with a reduction over resource usage. The
 current implementation runs on one CPU thread. See the
 [measurements and independent LP checks](../benchmarks/milp-19.md).
 
+### Conditional bounds for binary switches
+
+The [gate cut](../src/pdlp/milp/pricing/gates.rs) saves the best
+completed pricing pass. With the objective normalized to minimization,
+let B be its lower bound and d be the change in priced cost when a
+switch moves from zero to one. Every solution with that switch
+set against the sign of d costs at least `B + |d|`. The penalties
+add across blocks at the same price vector. For complementary
+switches the sign reverses. A switch can be fixed to its preferred
+value if the opposite choice costs strictly more than the incumbent
+and the incumbent agrees with the fixing.
+
+For up to 128 switches the [ranked search](../src/pdlp/milp/pricing/ranked.rs)
+represents each complete assignment as a bit mask. It sorts switches
+by penalty and enumerates subsets of flips with decreasing indices.
+Adding a flip can only increase the first bound. A second pass
+subtracts half the mean price from each price and clips at zero.
+This helps when a choice of switches leaves many resources partly
+unused. The solver updates both bounds and the sum of required
+loads incrementally. A second price vector can prefer a different
+switch setting. Its bound and the capacity test apply to the current
+assignment alone because a descendant can reverse their conclusions.
+
+A heap retains the 64 most promising assignments. Each eviction
+contributes a lower bound for the omitted assignments. At two
+million visits or cancellation, the first bound on each unvisited
+subtree also enters that minimum. This lets the solver stop early
+without treating partial enumeration as exhaustive.
+
+The solver then takes the assignment with the lowest bound. When
+there are competing assignments, it can spend up to 11 pricing
+passes on this one, starting from the shifted prices. An enabled
+block must now accept even a negative adjusted profit. Reinsert the
+assignment with its strengthened bound. When it leads again, solve
+its continuous LP with all switches fixed and disabled loads zeroed.
+Each LP counts as a node. Every complete price pass and simplex
+iteration counts against the shared iteration limit.
+
+The global bound accounts for omitted assignments, pending LPs,
+processed LP bounds and the incumbent. Only verified infeasibility
+can discard a failed LP. If a gap remains, ordinary branch and bound
+inherits the resulting point and bound. Each binary split sums the
+first price vector's penalties for the current domain and each child.
+It takes the maximum of that bound and the existing LP or probe
+bound. This avoids counting a penalty twice across branch levels.
+See the [proof checks and timings](../benchmarks/milp-20.md).
+
 ### Interchangeable knapsacks
 
 The [pattern master](../src/pdlp/milp/patterns.rs) detects integral
