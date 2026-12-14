@@ -405,6 +405,11 @@ impl Direct {
         let mut factored = 0_u64;
         let mut balance: Option<f64> = None;
         let regression = regression::matches(problem);
+        let acceptable = |x: &[f64], y: &[f64], products: &Products, kkt: &Kkt| {
+            kkt.worst() <= settings.tolerance
+                && (!regression
+                    || regression::accurate(problem, x, y, products, kkt, settings.tolerance))
+        };
         let mut trial = self
             .trial_limit
             .or_else(|| regression.then_some(TRIAL_VALUES));
@@ -418,17 +423,7 @@ impl Direct {
             if !kkt.worst().is_finite() {
                 break Status::NumericalError;
             }
-            if kkt.worst() <= settings.tolerance
-                && (!regression
-                    || regression::accurate(
-                        problem,
-                        &self.candidate_x,
-                        &self.candidate_y,
-                        &self.products,
-                        &kkt,
-                        settings.tolerance,
-                    ))
-            {
+            if acceptable(&self.candidate_x, &self.candidate_y, &self.products, &kkt) {
                 break Status::Optimal;
             }
 
@@ -442,24 +437,25 @@ impl Direct {
                 break Status::TimeLimit;
             }
 
-            // Let fast warm updates finish on the cached factor first. Limit
-            // the extra factorization to one attempt per solve. Failure leaves
-            // the ADMM state intact and consumes the same iteration budget.
-            if iterations >= warmup
+            // Try the structured fit once. If it fails, fall back to the
+            // regular budgeted interior trial and cached ADMM factor.
+            let attempt = if regression && iterations == 0 {
+                regression::fit(problem, settings, start, &mut iterations)
+            } else if iterations >= warmup
                 && let Some(budget) = trial.take()
             {
                 let mut options = settings.clone();
                 if regression {
                     options.tolerance = options.tolerance.min(1e-7);
                 }
-                // On large factors the repeated triangular solves dominate.
-                // Reserve one tenth of the time for resuming ADMM on failure.
+                // Reserve time for resuming ADMM when the trial fails.
                 options.time_limit = settings
                     .time_limit
                     .map(|t| if large { t - t / 10 } else { t / 2 });
-
-                if !options.expired(start)
-                    && let Some(point) = super::boost::interior(
+                if options.expired(start) {
+                    None
+                } else {
+                    super::boost::interior(
                         problem,
                         center,
                         &options,
@@ -467,28 +463,24 @@ impl Direct {
                         &mut iterations,
                         budget,
                     )
-                {
-                    let checked = kkt::evaluate(problem, &point.x, &point.y, &mut self.products);
-
-                    if checked.worst() <= settings.tolerance
-                        && (!regression
-                            || regression::accurate(
-                                problem,
-                                &point.x,
-                                &point.y,
-                                &self.products,
-                                &checked,
-                                settings.tolerance,
-                            ))
-                    {
-                        self.candidate_x = point.x;
-                        self.candidate_y = point.y;
-                        kkt = checked;
-                        break Status::Optimal;
-                    }
                 }
-
-                continue;
+            } else {
+                None
+            };
+            if let Some(point) = attempt {
+                let checked = kkt::evaluate(problem, &point.x, &point.y, &mut self.products);
+                if acceptable(&point.x, &point.y, &self.products, &checked) {
+                    self.candidate_x = point.x;
+                    self.candidate_y = point.y;
+                    kkt = checked;
+                    break Status::Optimal;
+                }
+            }
+            if iterations >= settings.iteration_limit {
+                break Status::IterationLimit;
+            }
+            if settings.expired(start) {
+                break Status::TimeLimit;
             }
 
             if let Some(balance) = balance.take() {

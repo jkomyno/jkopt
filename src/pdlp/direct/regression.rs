@@ -1,6 +1,7 @@
 //! A small error in every second difference can bend a long convex
 //! regression fit by O(n²) times that error. Check the whole curve.
 
+use super::super::Point;
 use super::{Kkt, Problem, Products};
 
 pub(super) fn matches(p: &Problem) -> bool {
@@ -70,4 +71,112 @@ pub(super) fn accurate(
     }
     let budget = tol * (1. + kkt.primal_objective.abs());
     upper.abs() <= budget && lower.abs() <= budget
+}
+
+// On a fixed set of knots a feasible curve interpolates adjacent ordinates.
+// The two linear basis functions per sample make the normal matrix tridiagonal.
+fn interpolate(knots: &[usize], weights: &[f64], costs: &[f64], x: &mut [f64]) -> Option<()> {
+    let mut diag = vec![0.; knots.len()];
+    let mut cross = vec![0.; knots.len() - 1];
+    let mut rhs = vec![0.; knots.len()];
+    for (k, ends) in knots.windows(2).enumerate() {
+        let (a, b) = (ends[0], ends[1]);
+        for i in a..b {
+            let right = (i - a) as f64 / (b - a) as f64;
+            let left = 1. - right;
+            diag[k] += left * left * weights[i];
+            diag[k + 1] += right * right * weights[i];
+            cross[k] += left * right * weights[i];
+            rhs[k] -= left * costs[i];
+            rhs[k + 1] -= right * costs[i];
+        }
+    }
+    let last = knots.len() - 1;
+    diag[last] += weights[knots[last]];
+    rhs[last] -= costs[knots[last]];
+    for k in 0..last {
+        if diag[k] <= 0. {
+            return None;
+        }
+        let m = cross[k] / diag[k];
+        diag[k + 1] -= m * cross[k];
+        rhs[k + 1] -= m * rhs[k];
+    }
+    if diag[last] <= 0. {
+        return None;
+    }
+    x[knots[last]] = rhs[last] / diag[last];
+    for k in (0..last).rev() {
+        let (a, b) = (knots[k], knots[k + 1]);
+        x[a] = (rhs[k] - cross[k] * x[b]) / diag[k];
+        let slope = (x[b] - x[a]) / (b - a) as f64;
+        for i in a + 1..b {
+            x[i] = x[a] + slope * (i - a) as f64;
+        }
+    }
+    x.iter().all(|v| v.is_finite()).then_some(())
+}
+
+// Try simultaneous active-set changes, with a bounded fallback to the
+// regular solver if they cycle. Every trial still needs the original KKT
+// checks and the objective bounds above.
+pub(super) fn fit(
+    p: &Problem,
+    settings: &super::Settings,
+    start: super::Instant,
+    iterations: &mut u64,
+) -> Option<Point> {
+    let n = p.num_vars();
+    let q = p.quadratic()?;
+    let sign = p.sense().sign();
+    let weights: Vec<_> = (0..n).map(|i| sign * q.row(i).1[0]).collect();
+    let costs: Vec<_> = p.objective().iter().map(|v| sign * v).collect();
+    let mut knots = vec![0, n - 1];
+    let mut x = vec![0.; n];
+    let mut y = vec![0.; n - 2];
+    for _ in 0..48 {
+        if *iterations >= settings.iteration_limit || settings.expired(start) {
+            return None;
+        }
+        *iterations += 1;
+        settings.report(*iterations);
+        interpolate(&knots, &weights, &costs, &mut x)?;
+        y.fill(0.);
+        let mut next = vec![0];
+        for ends in knots.windows(2) {
+            let (a, b) = (ends[0], ends[1]);
+            // The second difference of the price equals the gradient.
+            // Integrate twice, then subtract the straight line joining
+            // the endpoint prices so that both knots have zero price.
+            let mut delta = 0.;
+            let mut value = 0.;
+            for i in a + 1..b {
+                y[i - 1] = value;
+                delta += weights[i] * x[i] + costs[i];
+                value += delta;
+            }
+            let slope = value / (b - a) as f64;
+            let mut split = None;
+            let mut lowest = 0.;
+            for i in a + 1..b {
+                let price = y[i - 1] - slope * (i - a) as f64;
+                if price < lowest {
+                    lowest = price;
+                    split = Some(i);
+                }
+                y[i - 1] = price.max(0.);
+            }
+            if let Some(i) = split {
+                next.push(i);
+            }
+            if b == n - 1 || x[b + 1] - x[b] >= x[b] - x[b - 1] {
+                next.push(b);
+            }
+        }
+        if knots == next {
+            return Some(Point { x, y });
+        }
+        knots = next;
+    }
+    None
 }

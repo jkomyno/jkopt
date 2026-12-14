@@ -489,3 +489,54 @@ fn small_second_differences_do_not_certify_a_concave_fit() {
     assert!(fit.x.iter().all(|&x| (x - expected).abs() < 1e-3));
     assert_eq!(solver.solve().iterations, 0);
 }
+
+#[cfg(feature = "direct")]
+#[test]
+fn weighted_convex_regression_recovers_multiple_linear_segments() {
+    // Construct weighted least squares from a known primal-dual pair.
+    let n = 33;
+    let x: Vec<_> = (0..n)
+        .map(|i| (i as f64 - 8.).abs() + 0.5 * (i as f64 - 20.).abs())
+        .collect();
+    let weights: Vec<_> = (0..n).map(|i| 1. + (i % 4) as f64).collect();
+    let mut cost: Vec<_> = weights.iter().zip(&x).map(|(q, v)| -q * v).collect();
+    for i in 1..n - 1 {
+        if i != 8 && i != 20 {
+            cost[i - 1] += 1.;
+            cost[i] -= 2.;
+            cost[i + 1] += 1.;
+        }
+    }
+    let rows = (0..n - 2).flat_map(|i| [(i, i, 1.), (i, i + 1, -2.), (i, i + 2, 1.)]);
+    let p = Problem::minimize(
+        cost.clone(),
+        Csr::from_triplets(n - 2, n, rows).unwrap(),
+        Bounds::at_least(vec![0.; n - 2]).unwrap(),
+        Bounds::free(n),
+    )
+    .unwrap()
+    .with_quadratic(Csr::from_triplets(n, n, (0..n).map(|i| (i, i, weights[i]))).unwrap())
+    .unwrap();
+    let mut solver = Solver::new_direct(
+        &p,
+        Settings {
+            tolerance: 1e-9,
+            iteration_limit: 32,
+            ..Settings::default()
+        },
+    )
+    .unwrap();
+    for scale in [1., 2.] {
+        solver
+            .set_objective(cost.iter().map(|c| c * scale).collect())
+            .unwrap();
+        let fit = solver.solve();
+        assert_eq!(fit.status, Status::Optimal);
+        assert!(
+            fit.x
+                .iter()
+                .zip(&x)
+                .all(|(v, w)| (v - scale * w).abs() < 1e-8)
+        );
+    }
+}
