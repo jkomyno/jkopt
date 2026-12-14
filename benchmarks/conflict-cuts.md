@@ -15,6 +15,41 @@ both find nothing. In a preliminary 32-node run on `timtab1`, adding
 implied bounds in every round lowered the minimization bound by about
 20%. That motivated the more selective order.
 
+## Weighted logic models
+
+The [generator](../scripts/compare_logic.py) draws positive costs from
+1 through 11 and creates five signed clauses per variable. Each clause
+has three distinct variables and permits a hidden random assignment.
+The goal is to minimize the cost of true variables. This family exercises
+the packed search directly. Each size used seeds 24 through 35, with a
+five-second limit and rotating solver order.
+
+All [180 runs](results/branch-logic.tsv) proved the optimum found by a
+separate Python enumeration that simplifies clauses after each decision.
+The checker also read both jkopt builds' exported assignments through
+HiGHS. All 60 new-build proofs completed before the first LP solve.
+
+| Binary variables | Baseline median ms | New median ms | HiGHS 1.16.1 median ms | Median paired speedup over HiGHS |
+| ---: | ---: | ---: | ---: | ---: |
+| 18 | 3.35 | 0.080 | 0.73 | 9.6× |
+| 30 | 10.93 | 0.137 | 28.27 | 215× |
+| 50 | 47.49 | 0.395 | 223.68 | 579× |
+| 70 | 241.76 | 1.176 | 608.55 | 565× |
+| 90 | 759.00 | 2.193 | 1,208.91 | 549× |
+
+The times are solver-reported. Across all 60 pairs, the median speedup
+was 92× over the baseline and 364× over HiGHS. The new build exceeded
+100× on 46 of 60 against HiGHS. The 10 ms shifted geometric means were
+61.03 ms for the baseline, 0.85 ms for jkopt and 137.79 ms for HiGHS.
+Including process startup and parsing, the median paired speedup over
+HiGHS was 40.8× and 11 pairs exceeded 100×. Those wall times include a
+Python worker for HiGHS and a native CLI for jkopt. These speedups apply
+only to this planted logic family.
+
+The separate regression checks verified all 2,000 scaled binary problems
+and all 80 restricted capacity models. Both builds proved all capacity
+optima.
+
 ## General MIPLIB regression
 
 The [256-node comparison](results/branch-tree.tsv) uses the same 51
@@ -53,6 +88,7 @@ repository root.
 
 ```sh
 export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+uv run scripts/compare_logic.py "$before" "$after" --offset 24 --seeds 12 --seconds 5
 branch_models() {
     tail -n +2 "benchmarks/results/branch-$1.tsv" | cut -f1 | sort -u
 }
