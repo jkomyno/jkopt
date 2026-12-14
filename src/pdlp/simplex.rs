@@ -1722,6 +1722,36 @@ impl Simplex {
         (x, y, kkt)
     }
 
+    // A basic miss can be tiny relative to a large row, or get amplified
+    // by a large coefficient when a variable is clamped. Look for these
+    // in original units without repricing on scaled roundoff.
+    fn refinement_tolerance(&self, state: &State, tolerance: f64) -> Option<f64> {
+        let n = self.columns.nrows();
+        self.basic
+            .iter()
+            .filter_map(|&j| {
+                let v = state.z[j];
+                let edge = v.clamp(state.bounds[j].lo, state.bounds[j].hi);
+                let miss = (v - edge).abs();
+
+                if miss <= 8. * f64::EPSILON * v.abs().max(edge.abs()).max(1.) {
+                    return None;
+                }
+
+                let amplified = miss * self.scale[j] > tolerance
+                    || (j < n && {
+                        let (indices, entries) = self.columns.row(j);
+                        indices
+                            .iter()
+                            .zip(entries)
+                            .any(|(&i, a)| miss * a.abs() * self.scale[n + i as usize] > tolerance)
+                    });
+
+                amplified.then_some(miss * 0.5)
+            })
+            .reduce(f64::min)
+    }
+
     pub(super) fn solve(&mut self, problem: &Problem, settings: &Settings) -> Solution {
         let start = Instant::now();
         let mut iterations = 0;
@@ -1742,23 +1772,30 @@ impl Simplex {
             self.dual_phase_one(problem, settings, start, &mut iterations, &state, eps);
             state = self.start(problem, Phase::Optimize);
         }
+
         let (mut status, certificate, x, mut y, kkt) = loop {
             let (status, certificate) =
                 self.run(problem, settings, start, &mut state, &mut iterations, eps);
+            let retry = if status == Status::Optimal {
+                self.refinement_tolerance(&state, settings.tolerance)
+                    .filter(|&target| target <= eps * 0.5)
+            } else {
+                None
+            };
+
             let (x, y, kkt) = self.candidate(problem, settings, start, state, status);
 
-            if status != Status::Optimal
-                || eps <= settings.tolerance / 1e3
-                || kkt.worst() <= settings.tolerance
-            {
+            if status != Status::Optimal {
                 break (status, certificate, x, y, kkt);
             }
-            // A loose stopping test can miss a profitable pivot or a ray.
-            // A large row scale can also hide a basic violation that is
-            // large in original units, and the norm of all bounds one that
-            // is large for its row. Reprice from the retained basis with a
-            // tighter test, sharing both budgets.
-            eps = settings.tolerance.min(eps / 10.);
+            if let Some(target) = retry {
+                eps = target.min(settings.tolerance);
+            } else if kkt.worst() > settings.tolerance && eps > settings.tolerance / 1e3 {
+                eps = settings.tolerance.min(eps / 10.);
+            } else {
+                break (status, certificate, x, y, kkt);
+            }
+
             state = self.start(problem, Phase::Optimize);
         };
 

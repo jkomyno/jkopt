@@ -1431,3 +1431,52 @@ ENDATA
     assert_eq!(result.status, Status::Infeasible, "{result:?}");
     assert!(result.certificate.unwrap().verify(&lp));
 }
+
+#[test]
+fn reprices_when_scaling_or_clamping_hides_an_active_constraint() {
+    // First row forces x >= 3 at y = 10. In the second problem
+    // x + 768 y <= 7 forces x <= 7 even when y is near zero.
+    for (cost, matrix, upper, optimum) in [
+        (
+            [9., -3.],
+            [-4., -32768., -1073741824., 33554432.],
+            [-327692., -2885681143.],
+            -3.,
+        ),
+        (
+            [-5., -5.],
+            [2097152., 1610612736., 67108864., -196608.],
+            [14680064., 469762055.],
+            -35.,
+        ),
+    ] {
+        let coefficients = matrix
+            .into_iter()
+            .enumerate()
+            .map(|(i, a)| (i / 2, i % 2, a));
+
+        let problem = Problem::minimize(
+            cost.to_vec(),
+            Csr::from_triplets(2, 2, coefficients).unwrap(),
+            Bounds::at_most(upper.to_vec()).unwrap(),
+            Bounds::new(vec![0.; 2], vec![10.; 2]).unwrap(),
+        )
+        .unwrap();
+
+        let mut solver = Solver::new_simplex(
+            &problem,
+            Settings {
+                tolerance: 1e-8,
+                ..settings()
+            },
+        )
+        .unwrap();
+        let result = solver.solve();
+        assert_eq!(result.status, Status::Optimal);
+        assert!((result.objective - optimum).abs() < 1e-10);
+        let warm = solver.solve();
+        assert_eq!(warm.status, Status::Optimal);
+        assert_eq!(warm.iterations, 0);
+        assert!((warm.objective - optimum).abs() < 1e-10);
+    }
+}
