@@ -16,6 +16,7 @@ mod bins;
 mod blocks;
 mod branching;
 mod capacity;
+mod cardinality;
 mod conflict;
 mod disjunction;
 mod dive;
@@ -1212,6 +1213,7 @@ fn search(
         branching::Brancher::new(if learn { problem.num_vars() } else { 0 }, threads)?;
 
     let mut conflicts = learn.then(|| nogood::Conflicts::new(&lo, &hi, integer_columns));
+    let rules = learn.then(|| cardinality::Rules::read(problem, integer_columns, &lo, &hi));
     let mut root_hint = None;
     let mut improved = false;
     let mut pumped = false;
@@ -1276,8 +1278,13 @@ fn search(
             // Propagate only on the LP copy. A parked sibling must
             // never inherit a fixing justified by this path.
             let (mut lower, mut upper) = (lo.clone(), hi.clone());
-            if let Some(pool) = &conflicts
-                && !pool.propagate(&mut lower, &mut upper)
+            if !path.is_empty()
+                && (conflicts
+                    .as_ref()
+                    .is_some_and(|pool| !pool.propagate(&mut lower, &mut upper))
+                    || rules
+                        .as_ref()
+                        .is_some_and(|rules| !rules.propagate(problem, &mut lower, &mut upper)))
             {
                 bound = f64::INFINITY;
                 continue;

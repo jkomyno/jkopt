@@ -53,11 +53,16 @@ impl Clause {
         }
 
         match last {
-            None => return false,
-            Some(Literal::AtLeast(j, l)) => hi[j] = l - 1.,
-            Some(Literal::AtMost(j, u)) => lo[j] = u + 1.,
+            None => false,
+            Some(Literal::AtLeast(j, l)) => {
+                hi[j] = l - 1.;
+                lo[j] <= hi[j]
+            }
+            Some(Literal::AtMost(j, u)) => {
+                lo[j] = u + 1.;
+                lo[j] <= hi[j]
+            }
         }
-        true
     }
 }
 
