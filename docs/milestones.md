@@ -1,4 +1,4 @@
-# Milestones 5–15
+# Milestones 5–16
 
 ## Milestone 5. Portable solver sessions
 
@@ -114,3 +114,12 @@ can supply an incumbent before simplex. Check noisy infeasibility
 rays and recovered node bounds against the original acceptance tests.
 The [comparison](../benchmarks/milp-15.md) covers fixed root work,
 standalone relaxations and time to a verified proof on 178 models.
+
+## Milestone 16. Prove bounds with less search
+
+[Matching lower bounds](architecture.md#matching-lower-bounds)
+can close a binary assignment model before the first LP. The general
+search reuses direction-specific bounds from [branch probes](architecture.md#parallel-probes-and-packed-relaxations)
+and checks whether the next attainable objective value closes a node.
+See the [benchmark comparison](../benchmarks/milp-16.md) and
+[independent proof replay](../scripts/check_matching_proof.py).

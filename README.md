@@ -15,7 +15,7 @@ adds a CPU solver that reuses a sparse factorization for LPs and QPs.
 For LPs, the solver propagates bounds and checks numerical certificates for
 infeasibility and unboundedness. It runs on CPU, in a browser, or on one or
 more NVIDIA GPUs. See [the architecture](docs/architecture.md) and
-[milestones 5–15](docs/milestones.md) for implementation details and validation results.
+[milestones 5–16](docs/milestones.md) for implementation details and validation results.
 
 ## Table of contents
 
@@ -158,6 +158,8 @@ the cost of simplex iterations on wide LPs.
 of a feasible point before the first relaxation finishes.
 [Wide root LPs and numerical recovery](benchmarks/milp-15.md)
 compares time at fixed work with time to a verified proof.
+[Matching and branch bounds](benchmarks/milp-16.md) shows how 17
+assignments can prove the optimum of a 36,864-variable MILP.
 
 In Rust, pass `&model.problem` and `&model.integer_columns` from
 `parse_mps` to `solve_milp`, followed by `Settings` and a node limit.
