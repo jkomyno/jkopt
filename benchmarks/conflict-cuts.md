@@ -119,13 +119,35 @@ finite and pass the audit. It treats values within absolute or relative
 tolerance `1e-8` as tied. A stronger bound is higher for minimization
 and lower for maximization. A smaller gap is always better.
 
+## Recovering a failed child relaxation
+
+The 10-second sweep exposed a repeatable numerical stop on
+`traininstance6`. At depth 859 the relaxation failed the original-unit
+check. A cold restart repeated the same failure. In the follow-up build
+`368b368`, row propagation and integer rounding on the first retry fixed
+3,726 variables. Where available, the retry refactors the packed parent
+basis. The [retry design](../docs/architecture.md#early-row-prices)
+leaves siblings unchanged.
+
+In [four alternating trials](results/branch-retry.tsv), `03f96a3`
+stopped after 1,255 LP solves with no point every time. The new solver
+reached 3,532–3,582 solves and returned a checked objective of 38,920
+in all four runs. The published optimum is 28,290 and the lower bound
+remained zero. The remaining gap is 100%.
+
+A [separate replay](results/branch-recovery.tsv) included the four
+historical numerical stops listed in `PROBLEMS.md`. Both builds reached
+the 10-second deadline on those four, with matching bounds and two
+shared objectives. On `traininstance6`, the recovered point first
+appeared at 6.83 seconds. None of the five was solved to optimality.
+
 ## Reproduction
 
 Build each revision with
 `mise exec -- cargo build --release --locked --features direct --bin jkopt`.
 Save the executables separately and set `before` and `after` to their
 paths. With the cached MIPLIB inputs, run the following from the
-repository root.
+repository root. Set `recovered` to the executable at `368b368`.
 
 ```sh
 export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1
@@ -145,4 +167,8 @@ python3 scripts/milp_stability.py "$after" --seeds 400
 python3 scripts/compare_capacity.py "$before" "$after" --restricted --rounds 1
 python3 scripts/check_flow.py "$before" --seeds 512
 python3 scripts/check_flow.py "$after" --seeds 512
+uv run scripts/compare_miplib_root.py "$after" "$recovered" --seconds 10 \
+  --nodes 1000000000 --iterations 1000000 --repeat 4 --names traininstance6
+uv run scripts/compare_miplib.py "$recovered" --baseline "$after" --seconds 10 \
+  --wall 40 --names supportcase40 traininstance2 traininstance6 leo1 leo2
 ```

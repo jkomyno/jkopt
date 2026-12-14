@@ -119,7 +119,10 @@ regressions. Historical measurements below describe the builds that produced the
   a large tableau entry hides the repairing column. Stops on the 240
   MIPLIB models at 10 s fell from 7 to 4. `supportcase40` (roundoff
   reduced costs on unbounded columns), `traininstance2`, `leo1` and
-  `leo2` remain.
+  `leo2` remained in that sweep. Both builds reached 10 s on those four
+  in a [later replay](benchmarks/conflict-cuts.md#recovering-a-failed-child-relaxation).
+  On `traininstance6`, retrying with implied bounds recovered a checked
+  point in four of four trials. Its gap remained 100%.
 - [x] **Indicator constraints are not read.** 6 of 60 held-out models
   use MPS `INDICATORS` sections. SCIP solves them. Fixed: the parser
   reads them. Fixed switches now bypass big-M. Variable switches use
