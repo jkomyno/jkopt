@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.12"
 # dependencies = ["certifi==2026.11.20"]
@@ -137,10 +136,12 @@ def rows():
                                    delimiter="\t"))
 
 
-def fetch():
+def fetch(only=None):
     CACHE.mkdir(parents=True, exist_ok=True)
     failures = 0
     for row in rows():
+        if only and row["name"] not in only:
+            continue
         path = CACHE / f"{row['name']}.cbf.gz"
         if not path.exists() or sha256(path.read_bytes()) != row["sha256"]:
             data = get(f"{SOURCE}{row['name']}.cbf.gz")
@@ -158,11 +159,18 @@ def main():
     parser.add_argument("--select", action="store_true", help="rescan CBLIB and rewrite the manifest")
     parser.add_argument("--max-bytes", type=int, default=2**24, help="compressed size cap for --select")
     parser.add_argument("--jobs", type=int, default=4, help="parallel downloads for --select")
+    parser.add_argument("--only", nargs="+", help="fetch only these pinned instances")
     options = parser.parse_args()
+    if options.only:
+        if options.select:
+            parser.error("--only cannot be used with --select")
+        missing = set(options.only) - {row["name"] for row in rows()}
+        if missing:
+            parser.error(f"unknown instances {sorted(missing)}")
     if options.select:
         select(options.max_bytes, options.jobs)
         return 0
-    return 1 if fetch() else 0
+    return 1 if fetch(options.only) else 0
 
 
 if __name__ == "__main__":

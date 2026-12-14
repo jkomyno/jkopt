@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.14,<3.15"
 # dependencies = [
@@ -10,11 +9,9 @@
 
 import argparse
 import csv
-import json
 import math
 import multiprocessing
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,6 +21,7 @@ from statistics import median
 from time import perf_counter
 from typing import NamedTuple
 
+import bench_binary
 import numpy as np
 from compare_netlib import ROOT, Score, measure, read_point
 from scipy import sparse
@@ -253,18 +251,6 @@ class Worker:
             return "Crashed", False, math.inf, None, None
 
 
-def build_jkopt(directory):
-    """Build the Maros harness once and keep a private copy of the executable."""
-    command = ["mise", "exec", "--", "cargo", "bench", "--locked", "--bench", "maros",
-               "--features", "direct", "--no-run", "--message-format=json"]
-    result = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)
-    for line in result.stdout.splitlines():
-        message = json.loads(line)
-        if message.get("target", {}).get("name") == "maros" and message.get("executable"):
-            return Path(shutil.copy2(message["executable"], directory / "maros"))
-    raise RuntimeError("cargo did not report the maros executable")
-
-
 def run_jkopt(binary, case, lp, options):
     with tempfile.TemporaryDirectory() as tmp:
         command = [binary, "--method", "auto", "--only", case["name"], "--max-nnz", str(10**12),
@@ -272,7 +258,7 @@ def run_jkopt(binary, case, lp, options):
                    "--points", tmp]
         try:  # The harness enforces the limit; this only guards against a hang.
             result = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE,
-                                    stderr=subprocess.DEVNULL, text=True,
+                                    stderr=subprocess.DEVNULL, text=True, check=False,
                                     timeout=3 * options.time_limit + 30)
         except subprocess.TimeoutExpired:
             return "Killed", False, math.inf, None, None
@@ -357,7 +343,7 @@ def main():
     workers = {name: Worker(name) for name in options.solvers if name != "jkopt"}
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
-        binary = build_jkopt(directory) if "jkopt" in options.solvers else None
+        binary = bench_binary.build(directory, "maros", ["direct"]) if "jkopt" in options.solvers else None
         for trial in range(options.rounds):
             for index, case in enumerate(cases):
                 solver, lp = read(case, directory / "case.mps")

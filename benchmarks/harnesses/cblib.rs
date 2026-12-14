@@ -13,7 +13,7 @@ use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use jkopt::{Bounds, Csr, Precision, Problem, SecondOrderCone, Settings, Solver};
+use jkopt::{Bounds, Csr, Device, Precision, Problem, SecondOrderCone, Settings, Solver};
 
 struct Options {
     input: PathBuf,
@@ -43,6 +43,14 @@ fn options() -> Result<Options, String> {
                 let seconds: f64 = value.parse().map_err(|error| bad(&error))?;
                 settings.time_limit =
                     Some(Duration::try_from_secs_f64(seconds).map_err(|error| bad(&error))?);
+            }
+            "--device" => {
+                settings.device = match value.as_str() {
+                    "cpu" => Device::Cpu,
+                    "wgpu" => Device::Wgpu,
+                    "cuda" => Device::Cuda,
+                    _ => return Err(bad(&"expected cpu, wgpu or cuda")),
+                };
             }
             "--precision" => {
                 settings.precision = match value.as_str() {

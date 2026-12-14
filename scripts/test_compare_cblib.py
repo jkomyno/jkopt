@@ -5,8 +5,9 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+import bench_binary
 import cbf
-from compare_cblib import ADAPTERS, build_jkopt, model, run_jkopt, score, solve
+from compare_cblib import ADAPTERS, model, run_jkopt, score, solve
 
 # max x0 + x1 - x2 - x5 with x0 free, x1 >= 0, (x2, x3, x4) in Q and (x5, x6, x7) in QR,
 # x3 = 1, x7 = 2, x4 >= 0.5, x6 <= 1, (3 - x0, x1, x0) in Q, (x0 + 1, 1, x1) in QR and a
@@ -66,7 +67,7 @@ BCOORD
 7 1.0
 8 1.0
 """
-OPTIONS = SimpleNamespace(tolerance=1e-6, time_limit=10.0, precision="f64")
+OPTIONS = SimpleNamespace(tolerance=1e-6, time_limit=10.0, precision="f64", device="cpu")
 CASE = {"objective": ""}
 
 
@@ -97,7 +98,7 @@ class CblibTest(unittest.TestCase):
     def test_jkopt_point_passes_the_shared_check(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
-            result = run_jkopt(build_jkopt(directory), self.model, OPTIONS, directory)
+            result = run_jkopt(bench_binary.build(directory, "cblib"), self.model, OPTIONS, directory)
         self.assertTrue(score(self.model, CASE, result, OPTIONS).verified, result[:3])
 
     def test_flipped_duals_fail_the_shared_check(self):

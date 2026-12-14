@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.14,<3.15"
 # dependencies = [
@@ -16,11 +15,9 @@ violations of y and c - A'y, and the relative gap between c'x and -b'y.
 import argparse
 import csv
 import gzip
-import json
 import math
 import multiprocessing
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,10 +27,10 @@ from statistics import median
 from time import perf_counter
 from typing import NamedTuple
 
+import bench_binary
+import cbf
 import numpy as np
 from scipy import sparse
-
-import cbf
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / ".cache/benchmarks/cblib"
@@ -369,27 +366,16 @@ def jkopt_input(m):
     return "\n".join(lines) + "\n", lambda y: turn @ np.asarray(y[:size], dtype=float)
 
 
-def build_jkopt(directory):
-    """Build the CBLIB harness once and keep a private copy of the executable."""
-    command = ["mise", "exec", "--", "cargo", "bench", "--locked", "--bench", "cblib",
-               "--no-run", "--message-format=json"]
-    result = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)
-    for line in result.stdout.splitlines():
-        message = json.loads(line)
-        if message.get("target", {}).get("name") == "cblib" and message.get("executable"):
-            return Path(shutil.copy2(message["executable"], directory / "cblib"))
-    raise RuntimeError("cargo did not report the cblib executable")
-
-
 def run_jkopt(binary, m, options, directory):
     text, multipliers = jkopt_input(m)
     problem, point = directory / "problem.txt", directory / "point.txt"
     problem.write_text(text)
     point.unlink(missing_ok=True)
     command = [binary, problem, "--tolerance", str(options.tolerance), "--time-limit",
-               str(options.time_limit), "--precision", options.precision, "--point", point]
+               str(options.time_limit), "--precision", options.precision,
+               "--device", options.device, "--point", point]
     try:  # The harness enforces the limit; this only guards against a hang.
-        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        result = subprocess.run(command, capture_output=True, text=True, check=False,
                                 timeout=3 * options.time_limit + 30)
     except subprocess.TimeoutExpired:
         return "Killed", False, math.inf, None, None
@@ -437,6 +423,8 @@ def main():
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--time-limit", type=float, default=10.0)
     parser.add_argument("--tolerance", type=float, default=1e-6)
+    parser.add_argument("--device", choices=("cpu", "wgpu", "cuda"), default="cpu",
+                        help="jkopt only, use --precision f32 on Metal")
     parser.add_argument("--precision", choices=("f64", "f32"), default="f64", help="jkopt only")
     parser.add_argument("--solvers", nargs="+", choices=SOLVERS, default=list(SOLVERS))
     options = parser.parse_args()
@@ -449,8 +437,10 @@ def main():
         lines = (line for line in handle if not line.startswith("#"))
         cases = [case for case in csv.DictReader(lines, delimiter="\t")
                  if options.only is None or case["name"] in options.only]
-    if not cases:
-        parser.error("no matching instance")
+    if options.only:
+        missing = set(options.only) - {case["name"] for case in cases}
+        if missing:
+            parser.error(f"unknown instances {sorted(missing)}")
     for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS",
                      "RAYON_NUM_THREADS"):
         os.environ[variable] = "1"  # Inherited by every solver process.
@@ -460,10 +450,12 @@ def main():
     writer.writerow(["round", "solver", "name", "tolerance", "limit", *Score._fields])
     samples = {name: {case["name"]: [] for case in cases} for name in options.solvers}
     workers = {name: Worker(name) for name in options.solvers if name != "jkopt"}
-    label = {"jkopt": f"jkopt-{options.precision}" if options.precision != "f64" else "jkopt"}
+    features = [] if options.device == "cpu" else [options.device]
+    label = {"jkopt": "-".join(["jkopt", *features, options.precision]) if features
+             else "jkopt-f32" if options.precision == "f32" else "jkopt"}
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
-        binary = build_jkopt(directory) if "jkopt" in options.solvers else None
+        binary = bench_binary.build(directory, "cblib", features) if "jkopt" in options.solvers else None
         for trial in range(options.rounds):
             for index, case in enumerate(cases):
                 m = load(case["name"])

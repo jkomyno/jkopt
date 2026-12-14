@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Summarize compare_cblib.py result files as Markdown tables."""
 
 import argparse
