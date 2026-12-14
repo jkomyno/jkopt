@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - run the CBLIB harness on CPU, WGPU or CUDA
 - project long Lorentz cones across GPU workgroups
 - separate complemented MIR cuts on aggregated rows at the MILP root while the bound rises
+- refresh reliability probes during long MILP searches with a feasible incumbent
+- remove fixed columns and redundant rows and tighten one-sided MILP coefficients before search
 - solve independent binary capacity rows in presolve and lift covers when MIR finds no cut
 - fit weighted convex sequences through tridiagonal systems with a checked fallback
 

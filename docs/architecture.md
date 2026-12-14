@@ -1762,6 +1762,33 @@ The local conflict check is specific to jkopt. A [separate enumeration](../scrip
 replays one [public benchmark proof](../benchmarks/milp-16.md)
 from the input constraints without calling the solver.
 
+### Structural MILP presolve
+
+Before the general CPU tree, [presolve](../src/pdlp/milp/reduce.rs)
+scans the sparse rows up to eight times. On an upper side, the minimum
+box activity bounds the available slack. An integer variable can move
+at most `floor(slack / |a|)` steps from its minimizing endpoint.
+The lower side works in reverse. Directed arithmetic rounds slack and
+step counts outward. A row drops out when the entire box satisfies it.
+Conflicting boxes go back to the original proof path.
+
+For a one-sided row `ax ≤ u`, let `A` be its maximum box activity.
+In distances from the maximizing corner the row requires
+`sum |a_j| d_j ≥ A − u`. Each integer distance is zero or at least
+one. Capping its coefficient at an upper bound on `A − u` preserves
+every feasible integer point while tightening the LP. Continuous
+coefficients stay unchanged. Lower sides use the same argument after
+negation.
+
+The solver builds at most one compressed CSR model. It requires exact
+shifts of row bounds and the objective offset. It remaps integer columns,
+charges setup time to the solve, and checks the expanded incumbent and
+objective on the original model. The reduced problem can expose an
+independent capacity solver. Tiny problems and some nonnegative-cost
+integer models keep their original supports for specialized searches.
+Neighborhood searches and searches with prior pricing work or an
+incumbent skip compression.
+
 ### Root cuts and primal heuristics
 
 The [MIR separator](../src/pdlp/milp/mir.rs) runs at the root of eligible
@@ -1856,8 +1883,12 @@ incumbents only. Failure to find a point never closes a node.
 [Reliability branching](../src/pdlp/milp/branching.rs) learns the objective
 change per unit branch distance for each direction. For directions with
 fewer than two observations, the solver can try both children of up to
-three candidates. It spends at most 48 iterations per probe and 24 probes
-per search. Each probe has a private simplex state initialized from the
+three candidates. Each trial gets at most 48 iterations. After the
+initial 24 probes, the solver permits two more for every 32 decisions
+with multiple candidates and an incumbent while the allowance is empty.
+This reserves work for finding a first point and prevents cut rounds,
+probes or sub-MIP nodes from replenishing the parent allowance.
+Each probe has a private simplex state initialized from the
 parent basis. Results enter the pseudocosts in candidate order, and all
 work counts toward the shared search limits. Pseudocosts use changes
 in LP objectives and guide the choice of variable. See also the strong

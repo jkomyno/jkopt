@@ -92,8 +92,14 @@ regressions. Historical measurements below describe the builds that produced the
   sub-MIP on every model with an incumbent. On the 178-model regression
   at 10 s, incumbents improved on 21 models and worsened on 7, and
   `decomp2` gained a proof. `mas76` no longer proves within 60 s.
-- [ ] **Reliability branching stops after 24 probes** for the whole search.
-- [ ] **Presolve only propagates bounds.** It removes no rows or columns.
+- [x] **Reliability branching stops after 24 probes** for the whole search.
+  After 24 probes, the solver allows two more for every 32 eligible
+  decisions with an incumbent. [Matched tests](benchmarks/milp-presolve.md)
+  show both improvements and regressions at 256 nodes.
+- [x] **Presolve only propagates bounds.** The general CPU search can
+  now remove fixed columns and box-redundant rows and tighten oversized
+  coefficients. [Restricted capacity proofs](benchmarks/milp-presolve.md)
+  fell from 570 to 33 ms in total. The 178-model proof count stayed at 20.
 
 ## 3. MILP coverage and robustness
 
