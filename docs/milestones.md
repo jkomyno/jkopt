@@ -1,4 +1,4 @@
-# Milestones 5–14
+# Milestones 5–15
 
 ## Milestone 5. Portable solver sessions
 
@@ -105,3 +105,12 @@ separate early MILP bounds from fixed-work simplex time.
 a setup cost. If early construction fails, try the rounded root LP
 once. The [comparison](../benchmarks/milp-14.md) measures costs
 and coverage before and after the first relaxation.
+
+## Milestone 15. Reduce root LP cost and recover from numerical stops
+
+Reuse sparse row indices and order dual breakpoints only as needed.
+[Exactly-one alternatives](architecture.md#exactly-one-alternatives)
+can supply an incumbent before simplex. Check noisy infeasibility
+rays and recovered node bounds against the original acceptance tests.
+The [comparison](../benchmarks/milp-15.md) covers fixed root work,
+standalone relaxations and time to a verified proof on 178 models.
