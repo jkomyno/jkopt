@@ -13,6 +13,7 @@ mod batch;
 pub use batch::{BatchError, relaxation_batch};
 
 mod bins;
+mod blocks;
 mod branching;
 mod conflict;
 mod disjunction;

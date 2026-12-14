@@ -156,13 +156,13 @@ impl<'a> Packing<'a> {
     // Remove the widest disjoint resource rows and find independent
     // components in the remaining incidence graph. Each component must
     // contain exactly one quantity from each removed row.
-    fn groups(&self) -> Option<(Vec<Vec<usize>>, f64, f64)> {
+    fn groups(&self, stop: &impl Fn() -> bool) -> Option<(Vec<Vec<usize>>, f64, f64)> {
         let p = self.p;
         let a = p.constraints();
         let rhs = p.row_bounds().upper();
         let width = self.units.iter().map(|&i| a.row(i).0.len()).max()?;
 
-        let mut budget = vec![false; p.num_rows()];
+        let mut budget = Vec::new();
 
         let mut owner = vec![usize::MAX; p.num_vars()];
         let mut count = 0;
@@ -177,7 +177,7 @@ impl<'a> Packing<'a> {
                     return None;
                 }
                 total = rhs[i];
-                budget[i] = true;
+                budget.push(i);
 
                 for &j in js {
                     let j = j as usize;
@@ -199,20 +199,13 @@ impl<'a> Packing<'a> {
         {
             return None;
         }
-        let mut seen = vec![false; p.num_vars()];
-        let mut lanes = vec![];
+        let blocks = super::blocks::split(p, &self.columns, &budget, width, stop)?;
+        let mut lanes = Vec::with_capacity(blocks.len());
 
-        for j in 0..p.num_vars() {
-            if seen[j] {
-                continue;
-            }
-
+        for block in blocks {
             let mut lane = vec![usize::MAX; count];
 
-            let mut stack = vec![j];
-            seen[j] = true;
-
-            while let Some(col) = stack.pop() {
+            for col in block.cols {
                 if owner[col] != usize::MAX {
                     let slot = &mut lane[owner[col]];
 
@@ -221,15 +214,6 @@ impl<'a> Packing<'a> {
                     }
 
                     *slot = col;
-                }
-                for &i in self.columns.row(col).0 {
-                    if !std::mem::replace(&mut budget[i as usize], true) {
-                        for &k in a.row(i as usize).0 {
-                            if !std::mem::replace(&mut seen[k as usize], true) {
-                                stack.push(k as usize);
-                            }
-                        }
-                    }
                 }
             }
 
@@ -288,7 +272,7 @@ impl<'a> Packing<'a> {
     }
 
     fn schedule(&self, stop: &impl Fn() -> bool) -> Option<Vec<f64>> {
-        let (lanes, total, cap) = self.groups()?;
+        let (lanes, total, cap) = self.groups(stop)?;
         let first = lanes.first()?;
         let mut graph = vec![0u128; first.len()];
 
