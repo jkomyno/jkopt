@@ -673,6 +673,12 @@ impl Solver {
     /// residuals, and the session keeps it for the next solve. The session
     /// has the same solve and warm-start methods as [`Solver::new`].
     ///
+    /// Weighted convex regression with free variables and consecutive
+    /// second differences first tries a piecewise-linear fit. On other
+    /// QPs, after a penalty change and 1,024 iterations, the solver may
+    /// try one sparse interior-point refinement within the solve budgets.
+    /// Both paths check the result on the original problem.
+    ///
     /// # Examples
     /// ```
     /// # #[cfg(feature = "direct")]

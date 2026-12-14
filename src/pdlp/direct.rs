@@ -410,11 +410,24 @@ impl Direct {
                 && (!regression
                     || regression::accurate(problem, x, y, products, kkt, settings.tolerance))
         };
+        // A changed penalty can leave a small QP stalled for thousands
+        // of triangular solves. Bound the extra factor storage and allow
+        // one Newton trial after the cached factor has had a long run.
+        let rescue = !linear
+            && !regression
+            && self.trial_limit.is_none()
+            && self.factorization.values.len() <= TRIAL_VALUES;
         let mut trial = self
             .trial_limit
-            .or_else(|| regression.then_some(TRIAL_VALUES));
+            .or_else(|| (regression || rescue).then_some(TRIAL_VALUES));
         let large = trial.is_some_and(|limit| limit > TRIAL_VALUES);
-        let warmup = if large { 32 } else { 128 };
+        let warmup = if rescue {
+            1024
+        } else if large {
+            32
+        } else {
+            128
+        };
         let status = loop {
             if let Some(proof) = &certificate {
                 break proof.status();
@@ -442,6 +455,7 @@ impl Direct {
             let attempt = if regression && iterations == 0 {
                 regression::fit(problem, settings, start, &mut iterations)
             } else if iterations >= warmup
+                && (!rescue || factored > 0)
                 && let Some(budget) = trial.take()
             {
                 let mut options = settings.clone();
