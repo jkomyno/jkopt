@@ -492,7 +492,13 @@ after a cost edit takes the primal path with Devex weights.
 For a dual step, each candidate reaches zero reduced cost at a price
 breakpoint. If moving a boxed variable across its entire interval cannot
 repair the violated row, the solver flips it to the opposite bound and
-continues to the next breakpoint. It combines the flips into one right-hand
+continues to the next breakpoint. For more than 64 candidates the
+ratio test selects and sorts the first 32. If needed, it takes twice
+as many from the remaining candidates until the remaining list is
+small enough to sort in full. The comparison uses ratio, decreasing
+absolute coefficient and column index, giving every candidate a
+unique position. The selected prefix therefore agrees with a full sort.
+The solver combines the flips into one right-hand
 side and solves once before exchanging columns. Each flip and the final
 pivot count against the iteration limit. Repeating a saved basis and its
 nonbasic bound choices triggers least-index pivoting with batching disabled.
@@ -1235,6 +1241,30 @@ a quarter of the initial repair work budget and a deadline of 2%
 of the remaining solve time when a time limit is set. A point has to
 pass the original model checks and agree with the lower bound.
 
+### Exactly-one alternatives
+
+The [disjunction dive](../src/pdlp/milp/disjunction.rs) recognizes
+disjoint groups of binary switches whose sum is one. Each remaining
+row has a lower bound and at most one switch, with negative coefficient.
+Turning on a switch tightens all its associated inequalities.
+
+For an initial choice of bounded continuous endpoints, the dive
+orders the variables with no upper bound by increasing signed cost.
+It processes each group at the last such variable appearing in the
+group. Each alternative now permits an interval on that variable.
+Starting at the lower endpoint, jump to the largest of the minimum
+increments needed by the groups. Revisit all groups after a jump,
+since a previously valid interval may have ended. The dive cycles
+the order except for the most expensive variable and tries up to
+64 deterministic placements within the shared dive deadline.
+
+Only feasible points checked against the original model can become
+incumbents. On equilibrated models with nonnegative variables and
+nonnegative minimization costs, the incumbent also limits the cost
+of each variable in any better point. Sum its variable costs with
+outward rounding, excluding the offset, and divide by each positive
+cost to cap previously infinite upper endpoints.
+
 ### Early row prices
 
 The [pricing pass](../src/pdlp/milp/prices.rs) starts at zero prices
@@ -1263,6 +1293,18 @@ trials and the zero prices.
 A simplex solve stopped by its time or iteration limit also provides
 row prices. The search checks their box minimum against the current
 node, even when the primal iterate violates constraints.
+
+If simplex blocks on an unverified infeasibility ray, it can try
+recovering small integer ratios. Divide by the smallest significant
+multiplier, try denominators 1 through 64 and round. Only a positive
+separation margin on the original LP accepts a trial. This pass is
+limited to 4,096 rows, 16,384 variables and 65,536 nonzeros.
+
+After a failed cold retry, the independent box minimum can still
+close the node if it certifies that the incumbent cannot be improved
+within tolerance. Otherwise the numerical error remains visible.
+For a scaled leaf with no split, a failed point check can also trigger
+a fresh original-model check after snapping near-integer coordinates.
 
 When every nonzero cost is integral and belongs to an integer column,
 the objective excluding its offset is a multiple of the cost GCD.
@@ -1453,6 +1495,7 @@ and column statuses. Restoring them requires refactorization. Limiting
 snapshot depth keeps the saved data within 4 MiB. Deeper branches use
 the current basis. On wide matrices, simplex can collect the
 nonzero entries of an inverse row even when the basis solve is dense.
+A sparse transpose solve supplies its sorted row indices directly.
 For at least eight columns per row and 2,048 total entries in the
 price vector, reusable bits mark each affected column. Traversing
 the bits in order avoids sorting duplicate indices. If row indices
