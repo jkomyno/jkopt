@@ -424,7 +424,7 @@ mod tests {
                 let mut used = [0.; 2];
                 let mut score = 0.;
 
-                for c in costs.chunks_exact(3) {
+                for c in costs.as_chunks::<3>().0 {
                     let (a, b) = [(0., 0.), (1., 2.), (2., 1.), (2., 2.)][code % 4];
                     code /= 4;
                     used[0] += a;
