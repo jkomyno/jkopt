@@ -1434,9 +1434,28 @@ ENDATA
 
 #[test]
 fn reprices_when_scaling_or_clamping_hides_an_active_constraint() {
-    // First row forces x >= 3 at y = 10. In the second problem
-    // x + 768 y <= 7 forces x <= 7 even when y is near zero.
     for (cost, matrix, upper, optimum) in [
+        // The only dual repair is smaller than the normal pivot cutoff.
+        (
+            [-6., -3.],
+            [536870912., 3221225472., -1610612736., -6.],
+            [18253611008., -16106127381.],
+            -72.,
+        ),
+        // The first row forces both variables to stay at zero.
+        (
+            [-6., -9.],
+            [2., 50331648., 2147483648., 8192.],
+            [0., 4.],
+            0.,
+        ),
+        // A sub-epsilon negative x changes the second row after clamping.
+        (
+            [4., 5.],
+            [201326592., -6., -536870912., -134217728.],
+            [-12., -268435449.],
+            10.,
+        ),
         (
             [9., -3.],
             [-4., -32768., -1073741824., 33554432.],

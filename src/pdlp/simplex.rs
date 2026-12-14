@@ -19,6 +19,8 @@ use crate::Csr;
 use factor::Factor;
 
 const PIVOT_TOLERANCE: f64 = 1e-8;
+// Last resort when the ordinary ratio test finds no way to repair a row.
+const REPAIR_PIVOT: f64 = 1e-12;
 
 /// Position of a variable or row activity in a simplex basis.
 /// See [`Solver::basis`](super::Solver::basis) for an example.
@@ -920,9 +922,9 @@ impl Simplex {
         let mut gap = (state.z[leaving] - state.bounds[leaving].endpoint(to)).abs();
         let capacity = |j: usize| prices[j].abs() * (state.bounds[j].hi - state.bounds[j].lo);
         // A relaxed retry follows a row that did not certify infeasibility.
-        // It accepts any entry above the absolute tolerance.
+        // Lower the relative threshold while preserving the absolute fallback.
         let limit = if relaxed {
-            PIVOT_TOLERANCE
+            (REPAIR_PIVOT * max).min(PIVOT_TOLERANCE)
         } else {
             PIVOT_TOLERANCE * max
         };
@@ -1098,7 +1100,15 @@ impl Simplex {
         });
         let max_step = candidates
             .clone()
-            .fold(distance, |max, (_, _, _, limit, pivot)| {
+            .fold(distance, |max, (_, j, side, limit, pivot)| {
+                // Crossing a variable at zero can buy an apparent
+                // objective improvement on a nearly parallel row.
+                if j < self.columns.nrows()
+                    && state.z[j] == 0.
+                    && state.bounds[j].endpoint(side) == 0.
+                {
+                    return 0.;
+                }
                 max.min(limit + margin / pivot)
             });
 
@@ -1164,7 +1174,11 @@ impl Simplex {
         let bound = state.bounds[leaving].endpoint(to);
         let d = pivot.direction[row];
 
-        if !d.is_finite() || d.abs() < PIVOT_TOLERANCE * 0.5 {
+        // Tiny repairs must agree in both independently solved directions.
+        if !d.is_finite()
+            || d.abs() < REPAIR_PIVOT
+            || (d.abs() < PIVOT_TOLERANCE && (d - pivot.prices[column]).abs() > 1e-6 * d.abs())
+        {
             return false;
         }
         let delta = (state.z[leaving] - bound) / d;
@@ -1376,7 +1390,7 @@ impl Simplex {
 
             // One large entry can push every column that could repair the
             // row below the relative pivot tolerance. If the row does not
-            // certify infeasibility, retry with the absolute tolerance.
+            // certify infeasibility, retry with the repair threshold.
             if let Step::Infeasible { row, sign } = step {
                 let inverse = &pivot.prices[n..];
 
@@ -1734,7 +1748,7 @@ impl Simplex {
                 let edge = v.clamp(state.bounds[j].lo, state.bounds[j].hi);
                 let miss = (v - edge).abs();
 
-                if miss <= 8. * f64::EPSILON * v.abs().max(edge.abs()).max(1.) {
+                if miss <= 8. * f64::EPSILON * v.abs().max(edge.abs()) {
                     return None;
                 }
 
