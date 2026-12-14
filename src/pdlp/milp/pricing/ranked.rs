@@ -1,67 +1,117 @@
-//! Search complete switch assignments in increasing order of certified
-//! loss. The smallest pending loss bounds every unexplored descendant.
+//! Rank switch assignments using two complete pricing passes. Keep a
+//! bounded list of LPs and a lower bound on every omitted assignment.
 
 use super::super::{Bounds, MilpMethod, Solver, Status, prices};
 use super::{GateCut, Instant, MilpSolution, Model, Progress, SCALE, Settings, UNIT, candidate};
-use std::{cmp::Reverse, collections::BinaryHeap};
+use std::collections::BinaryHeap;
+
+const KEEP: usize = 64;
+const VISITS: usize = 2_000_000;
+
+#[derive(Clone, Copy)]
+struct Pattern {
+    mask: u128,
+    primary: i128,
+    shifted: i128,
+    load: i64,
+}
 
 struct Frontier {
-    flips: Vec<(i128, u128)>,
-    ready: BinaryHeap<Reverse<(i128, u128)>>,
-    pending: BinaryHeap<Reverse<(i128, usize, u128)>>,
+    ready: BinaryHeap<(i128, u128)>,
+    omitted: i128,
+    visits: usize,
 }
 
 impl Frontier {
-    fn new(cut: &GateCut) -> Self {
-        let mut preferred = 0;
-        let mut flips = Vec::new();
-        for (i, &(_, cost)) in cut.costs.iter().enumerate() {
-            let bit = 1u128 << i;
-            if cost < 0 {
-                preferred |= bit;
-            }
-            flips.push((i128::from(cost.abs()), bit));
-        }
-        flips.sort_unstable();
+    fn new(best: f64) -> Self {
         Self {
-            flips,
-            ready: BinaryHeap::new(),
-            pending: BinaryHeap::from([Reverse((cut.lower, 0, preferred))]),
+            ready: BinaryHeap::with_capacity(KEEP + 1),
+            omitted: (best * SCALE as f64).ceil() as i128,
+            visits: 0,
         }
     }
 
-    fn next_loss(&self) -> i128 {
-        self.pending
-            .peek()
-            .map_or(i128::MAX, |Reverse((b, _, _))| *b)
-    }
-
-    fn next_leaf(&self) -> i128 {
-        self.ready.peek().map_or(i128::MAX, |Reverse((b, _))| *b)
-    }
-
-    fn bound(&self) -> f64 {
-        GateCut::unscale(self.next_loss().min(self.next_leaf()))
-    }
-
-    fn pop(&mut self) -> Option<u128> {
-        let Reverse((lower, k, mask)) = self.pending.pop()?;
-        // Append the next flip, or replace the highest flip by it.
-        // Every nonempty subset has exactly one such predecessor.
-        if let Some(&(cost, bit)) = self.flips.get(k) {
-            self.pending
-                .push(Reverse((lower + cost, k + 1, mask ^ bit)));
-            if k > 0 {
-                let (old, last) = self.flips[k - 1];
-                self.pending
-                    .push(Reverse((lower + cost - old, k + 1, mask ^ bit ^ last)));
+    // Enumerate subsets of flips in descending index order. Children
+    // can only increase the primary loss. The shifted loss and minimum
+    // load may decrease, so those tests apply only to this assignment.
+    fn visit(&mut self, current: Pattern, flips: &[Pattern], stop: &impl Fn() -> bool) {
+        if current.primary >= self.omitted {
+            return;
+        }
+        if self.visits >= VISITS || (self.visits.is_multiple_of(1024) && stop()) {
+            self.omitted = current.primary;
+            return;
+        }
+        self.visits += 1;
+        let lower = current.primary.max(current.shifted);
+        if current.load <= 0 && lower < self.omitted {
+            self.ready.push((lower, current.mask));
+            if self.ready.len() > KEEP {
+                self.omitted = self.ready.pop().expect("overflowing queue").0;
             }
         }
-        Some(mask)
+        for (i, f) in flips.iter().enumerate() {
+            let primary = current.primary + f.primary;
+            if primary >= self.omitted {
+                break;
+            }
+            self.visit(
+                Pattern {
+                    mask: current.mask ^ f.mask,
+                    primary,
+                    shifted: current.shifted + f.shifted,
+                    load: current.load + f.load,
+                },
+                &flips[..i],
+                stop,
+            );
+        }
     }
 }
 
 impl Model<'_> {
+    fn patterns(
+        &self,
+        cut: &GateCut,
+        shifted: &GateCut,
+        best: f64,
+        stop: impl Fn() -> bool,
+    ) -> Frontier {
+        let mut preferred = Pattern {
+            mask: 0,
+            primary: cut.lower,
+            shifted: shifted.lower,
+            load: -self.capacities.iter().sum::<i64>() * UNIT,
+        };
+        let mut flips = Vec::with_capacity(self.blocks.len());
+        for (i, block) in self.blocks.iter().enumerate() {
+            let bit = 1u128 << i;
+            let cost = cut.costs[i].1;
+            let other = shifted.costs[i].1;
+            let on = cost < 0;
+            if on {
+                preferred.mask |= bit;
+            }
+            let active = on != block.slack.is_some();
+            if active {
+                preferred.load += block.ticks;
+            }
+            if on != (other < 0) {
+                preferred.shifted += other.abs() as i128;
+            }
+            flips.push(Pattern {
+                mask: bit,
+                primary: cost.abs() as i128,
+                shifted: if on { -other as i128 } else { other as i128 },
+                load: if active { -block.ticks } else { block.ticks },
+            });
+        }
+        flips.sort_unstable_by_key(|f| f.primary);
+        let mut frontier = Frontier::new(best);
+        frontier.visit(preferred, &flips, &stop);
+        frontier
+    }
+
     // When fixed switches leave more spare capacity than the relaxed
     // solution, prices can be too high. A common downward shift keeps
     // relative item densities intact until a price hits zero.
@@ -81,21 +131,6 @@ impl Model<'_> {
             upper += block.price(&prices, &mut excess) as i128;
         }
         GateCut::capture(upper, &self.blocks)
-    }
-
-    fn screen(&self, mask: u128, cap: i64, cut: &GateCut) -> Option<i128> {
-        let mut required = 0;
-        let mut lower = cut.lower;
-        for (k, (block, &(_, cost))) in self.blocks.iter().zip(&cut.costs).enumerate() {
-            let on = mask & (1 << k) != 0;
-            if on != block.slack.is_some() {
-                required += block.ticks;
-            }
-            if on != (cost < 0) {
-                lower += cost.abs() as i128;
-            }
-        }
-        (required <= cap).then_some(lower)
     }
 
     fn domain(&self, mask: u128) -> Bounds {
@@ -141,35 +176,20 @@ impl Model<'_> {
             return;
         };
         solver.settings.tolerance = settings.tolerance.min(1e-8);
-        let cap = self.capacities.iter().sum::<i64>() * UNIT;
-        let mut frontier = Frontier::new(cut);
         let shifted = self.shifted();
         result.iterations += 1;
-        let mut closed = f64::INFINITY;
-        for _ in 0..262144 {
-            let bound = frontier.bound();
+        let frontier = self.patterns(cut, &shifted, best, || settings.expired(start));
+        let mut closed = GateCut::unscale(frontier.omitted);
+        for (lower, mask) in frontier.ready.into_sorted_vec() {
+            let bound = GateCut::unscale(lower);
             if bound >= best
                 || settings.expired(start)
-                || result.nodes >= nodes.min(4096)
+                || result.nodes >= nodes
                 || result.iterations >= settings.iteration_limit
             {
+                closed = closed.min(bound);
                 break;
             }
-            // The shifted bound holds for this assignment alone. Its
-            // successors remain ordered by the original additive losses.
-            if frontier.next_loss() < frontier.next_leaf() {
-                let loss = frontier.next_loss();
-                let Some(mask) = frontier.pop() else { break };
-                if let Some(lower) = self.screen(mask, cap, &shifted)
-                    && GateCut::unscale(lower.max(loss)) < best
-                {
-                    frontier.ready.push(Reverse((lower.max(loss), mask)));
-                }
-                continue;
-            }
-            let Some(Reverse((_, mask))) = frontier.ready.pop() else {
-                break;
-            };
             solver
                 .set_var_bounds(self.domain(mask))
                 .expect("original columns");
@@ -198,15 +218,16 @@ impl Model<'_> {
                 best = sign * pt.objective;
                 result.incumbent = Some(pt);
             }
-            result.best_bound = Some(sign * closed.min(frontier.bound()).min(best));
+            result.best_bound = Some(sign * closed.min(bound).min(best));
             if settings.control.is_some() {
                 report(result.progress());
             }
             if lp.status != Status::Optimal {
+                closed = closed.min(bound);
                 break;
             }
         }
-        result.best_bound = Some(sign * closed.min(frontier.bound()).min(best));
+        result.best_bound = Some(sign * closed.min(best));
     }
 }
 
@@ -216,30 +237,55 @@ mod tests {
     use crate::{MilpStatus, solve_milp};
 
     #[test]
-    fn sorted_losses_visit_every_assignment_once_including_ties() {
-        let cut = GateCut {
-            lower: -12,
-            costs: vec![(2, 0), (4, -5), (1, 5), (7, 3), (8, -1)],
+    fn retained_and_omitted_costs_cover_every_assignment_including_ties() {
+        let initial = Pattern {
+            mask: 0,
+            primary: 0,
+            shifted: 11,
+            load: 0,
         };
-        let mut queue = Frontier::new(&cut);
-        let mut seen = [false; 32];
-        let mut last = f64::NEG_INFINITY;
-        loop {
-            let bound = queue.bound();
-            assert!(bound >= last);
-            let Some(mask) = queue.pop() else { break };
-            let loss = cut
-                .costs
-                .iter()
-                .enumerate()
-                .filter(|(i, (_, cost))| (mask & (1 << i) != 0) != (*cost < 0))
-                .map(|(_, (_, cost))| cost.abs())
-                .sum::<i64>();
-            assert_eq!(bound, (loss - 12) as f64 / SCALE as f64);
-            assert!(!std::mem::replace(&mut seen[mask as usize], true));
-            last = bound;
+        let flips = (0..10)
+            .map(|i| Pattern {
+                mask: 1 << i,
+                primary: i / 2,
+                shifted: i - 6,
+                load: 0,
+            })
+            .collect::<Vec<_>>();
+        for width in [5, 10] {
+            let mut queue = Frontier::new(1.);
+            queue.visit(initial, &flips[..width], &|| false);
+            let mut expected = Vec::new();
+            for mask in 0..1 << width {
+                let mut a = initial.primary;
+                let mut b = initial.shifted;
+                for f in &flips {
+                    if f.mask & mask != 0 {
+                        a += f.primary;
+                        b += f.shifted;
+                    }
+                }
+                expected.push(a.max(b));
+            }
+            expected.sort_unstable();
+            assert_eq!(
+                queue.omitted,
+                expected.get(KEEP).copied().unwrap_or(SCALE as i128)
+            );
+            expected.truncate(KEEP);
+            assert_eq!(
+                queue
+                    .ready
+                    .into_sorted_vec()
+                    .into_iter()
+                    .map(|v| v.0)
+                    .collect::<Vec<_>>(),
+                expected
+            );
         }
-        assert!(seen.into_iter().all(|b| b));
+        let mut interrupted = Frontier::new(1.);
+        interrupted.visit(initial, &flips, &|| true);
+        assert_eq!(interrupted.omitted, 0);
     }
 
     #[test]
