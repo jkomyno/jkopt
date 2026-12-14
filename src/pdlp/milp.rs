@@ -566,11 +566,12 @@ fn search(
     let sign = problem.sense().sign();
     let mut bound = f64::NEG_INFINITY;
 
+    let mut gate_cut = None;
     let priced = if let Some(model) = planning::Model::read(problem, integer_columns, expired) {
         model.strengthen(start, &settings, node_limit, &mut result, &report);
         true
     } else if let Some(mut model) = pricing::Model::read(problem, integer_columns, expired) {
-        model.strengthen(start, &settings, &mut result, &report);
+        gate_cut = model.strengthen(start, &settings, &mut result, &report);
         true
     } else {
         false
@@ -668,6 +669,10 @@ fn search(
     }
     let mut lo = vars.lower().to_vec();
     let mut hi = vars.upper().to_vec();
+
+    if let (Some(cut), Some(point)) = (&gate_cut, &result.incumbent) {
+        cut.fix(&mut lo, &mut hi, sign * point.objective, &point.x);
+    }
 
     if integer_columns
         .iter()

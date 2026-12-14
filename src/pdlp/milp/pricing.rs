@@ -3,6 +3,9 @@
 //! Only pricing uses the relaxed minimum. Primal recovery uses the original one.
 
 mod exchange;
+mod gates;
+
+use gates::GateCut;
 
 use super::{Instant, MilpSolution, Problem, Progress, Settings, blocks, candidate};
 
@@ -368,7 +371,8 @@ impl Model<'_> {
         settings: &Settings,
         result: &mut MilpSolution,
         report: &impl Fn(Progress),
-    ) {
+    ) -> Option<GateCut> {
+        let mut cut = None;
         let sign = self.problem.sense().sign();
 
         let mut priority = self
@@ -411,7 +415,7 @@ impl Model<'_> {
             }
             for block in &mut self.blocks {
                 if settings.expired(start) {
-                    return;
+                    return cut;
                 }
 
                 upper += block.price(&prices, &mut excess) as i128;
@@ -423,6 +427,7 @@ impl Model<'_> {
                 // Zero prices in the first pass bound best by the sum of
                 // at most 8192 profits <= 65535, scaled exactly by 2^20.
                 best = upper;
+                cut = Some(GateCut::capture(upper, &self.blocks));
                 let bound = -(best as f64) / SCALE as f64;
                 result.best_bound = Some(sign * bound);
 
@@ -483,6 +488,7 @@ impl Model<'_> {
                 result.incumbent = Some(pt);
             }
         }
+        cut
     }
 }
 
@@ -493,7 +499,7 @@ mod tests {
 
     // Two blocks with opposite switch conventions. The second can use
     // 2.5 to 5 units when on. The first can use 1.2 to 3 units.
-    fn instance(profits: [f64; 4], cap: f64, maximize: bool, weight: f64) -> Problem {
+    pub(super) fn instance(profits: [f64; 4], cap: f64, maximize: bool, weight: f64) -> Problem {
         let a = Csr::from_triplets(
             4,
             5,
