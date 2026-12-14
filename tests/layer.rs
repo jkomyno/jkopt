@@ -73,6 +73,37 @@ fn every_vjp_entry_matches_central_differences_on_a_batch() {
 }
 
 #[test]
+fn gradients_scale_with_the_upstream_at_a_loose_tolerance() {
+    let mut layer = model(
+        &DATA,
+        Settings {
+            tolerance: 1e-4,
+            ..settings()
+        },
+    );
+    let out = layer.forward(&DATA[10..16], &DATA[16..]).unwrap();
+    let unit = layer.backward(&out, &UP).unwrap();
+
+    for scale in [2f64.powi(-60), 2f64.powi(-20), 2f64.powi(40)] {
+        // Samples scale independently within a batch.
+        let mut up = UP;
+        up[..3].iter_mut().for_each(|g| *g *= scale);
+        let grad = layer.backward(&out, &up).unwrap();
+
+        for (j, (a, b)) in grad.costs.iter().zip(&unit.costs).enumerate() {
+            assert_eq!(*a, if j < 3 { b * scale } else { *b });
+        }
+
+        for (i, (a, b)) in grad.targets.iter().zip(&unit.targets).enumerate() {
+            assert_eq!(*a, if i < 2 { b * scale } else { *b });
+        }
+    }
+
+    let zero = layer.backward(&out, &[0.; 6]).unwrap();
+    assert!(zero.costs.iter().chain(&zero.values).all(|&g| g == 0.));
+}
+
+#[test]
 fn hard_and_soft_rows_reuse_slots_and_reject_invalid_batches() {
     let mut data = DATA;
     data[8] = 0.;

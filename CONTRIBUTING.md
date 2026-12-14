@@ -48,6 +48,9 @@ The first run installs Dylint and a pinned nightly compiler. When updating, chan
 the revision in both `mise.toml` and `Cargo.toml`, and match the nightly to the
 lint's `rust-toolchain.toml`.
 
+For a change to the C interface in `capi/`, regenerate its header with
+`mise run c-header`, then run `mise run check-c`.
+
 ### Fuzz testing
 
 `mise run check-python` includes 48 reproducible sparse batches in CI. It

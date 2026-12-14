@@ -43,9 +43,7 @@ impl Boost {
     ) -> Option<Point> {
         if self.attempts >= MAX_ATTEMPTS
             || problem.constraints().nnz() > 1_000_000
-            || settings
-                .time_limit
-                .is_some_and(|limit| start.elapsed() >= limit)
+            || settings.expired(start)
         {
             return None;
         }
@@ -129,11 +127,7 @@ fn refine(
             .filter(|&&side| side != Side::Free)
             .count();
 
-    if size > MAX_ORDER
-        || settings
-            .time_limit
-            .is_some_and(|limit| start.elapsed() >= limit)
-    {
+    if size > MAX_ORDER || settings.expired(start) {
         return None;
     }
 
@@ -207,9 +201,7 @@ fn refine(
         if step == MAX_CORRECTIONS
             || step - improved_at >= 8
             || error == 0.0
-            || settings
-                .time_limit
-                .is_some_and(|limit| start.elapsed() >= limit)
+            || settings.expired(start)
         {
             break;
         }
@@ -261,9 +253,7 @@ pub(super) fn interior(
     let mut products = Products::default();
     kkt::evaluate(problem, &center.x, &center.y, &mut products);
     let mut attempt = |normalize| {
-        if *steps >= settings.iteration_limit
-            || settings.time_limit.is_some_and(|t| start.elapsed() >= t)
-        {
+        if *steps >= settings.iteration_limit || settings.expired(start) {
             return None;
         }
         relax_face(
@@ -397,10 +387,7 @@ fn relax_face(
             break;
         }
 
-        if settings
-            .time_limit
-            .is_some_and(|limit| start.elapsed() >= limit)
-        {
+        if settings.expired(start) {
             break;
         }
 

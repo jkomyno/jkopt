@@ -1,8 +1,8 @@
 //! Branch and bound with reusable simplex bases.
 
 use super::{
-    Bounds, Device, Duration, Instant, Problem, Settings, SettingsError, Solver, Status, auto,
-    certificate, presolve,
+    Bounds, Control, Device, Duration, Instant, Problem, Progress, Settings, SettingsError, Solver,
+    Status, auto, certificate, presolve,
 };
 use core::fmt;
 
@@ -47,6 +47,8 @@ pub enum MilpStatus {
     IterationLimit,
     /// The search reached its wall-clock limit.
     TimeLimit,
+    /// The caller cancelled the search through [`Settings::control`].
+    Interrupted,
     /// An LP was unbounded. Integer feasibility remains unresolved.
     UnboundedRelaxation,
     /// A relaxation, bound or integer candidate could not be verified.
@@ -364,8 +366,47 @@ fn feasible_node(
 pub fn solve_milp(
     problem: &Problem,
     integer_columns: &[usize],
+    mut settings: Settings,
+    node_limit: u64,
+) -> Result<MilpSolution, MilpError> {
+    let control = settings.control.take();
+    settings.control = control.as_ref().map(Control::nested);
+
+    let report = |progress| {
+        if let Some(control) = &control {
+            control.report(progress);
+        }
+    };
+    report(Progress::default());
+
+    let mut result = search(problem, integer_columns, settings, node_limit, report)?;
+    report(result.progress());
+
+    // The search treats a cancellation as an expired time limit.
+    if result.status == MilpStatus::TimeLimit && control.is_some_and(|c| c.is_cancelled()) {
+        result.status = MilpStatus::Interrupted;
+    }
+
+    Ok(result)
+}
+
+impl MilpSolution {
+    fn progress(&self) -> Progress {
+        Progress {
+            iterations: self.iterations,
+            nodes: self.nodes,
+            incumbent: self.incumbent.as_ref().map(|p| p.objective),
+            best_bound: self.best_bound,
+        }
+    }
+}
+
+fn search(
+    problem: &Problem,
+    integer_columns: &[usize],
     settings: Settings,
     node_limit: u64,
+    report: impl Fn(Progress),
 ) -> Result<MilpSolution, MilpError> {
     use MilpStatus::*;
 
@@ -410,7 +451,7 @@ pub fn solve_milp(
         return Err(MilpError::InvalidColumn(j));
     }
 
-    let expired = || settings.time_limit.is_some_and(|t| start.elapsed() >= t);
+    let expired = || settings.expired(start);
 
     if expired() || node_limit == 0 || settings.iteration_limit == 0 {
         result.status = if expired() {
@@ -605,9 +646,10 @@ pub fn solve_milp(
     solver.settings.tolerance = settings.tolerance.min(1e-8);
     let dive_start = start.elapsed();
     let dive_stop = || {
-        settings
-            .time_limit
-            .is_some_and(|t| start.elapsed() >= dive_start + t.saturating_sub(dive_start) / 10)
+        settings.cancelled()
+            || settings
+                .time_limit
+                .is_some_and(|t| start.elapsed() >= dive_start + t.saturating_sub(dive_start) / 10)
     };
 
     let partition = partition::recognize(original, integer_columns);
@@ -640,17 +682,19 @@ pub fn solve_milp(
         {
             result.first_incumbent_time = Some(start.elapsed());
             let pricing_stop = || {
-                settings
-                    .time_limit
-                    .is_some_and(|t| start.elapsed() >= t / 2)
+                settings.cancelled()
+                    || settings
+                        .time_limit
+                        .is_some_and(|t| start.elapsed() >= t / 2)
             };
 
             let mut point = point;
 
             let exchange_stop = || {
-                settings
-                    .time_limit
-                    .is_some_and(|t| start.elapsed() >= t - t / 3)
+                settings.cancelled()
+                    || settings
+                        .time_limit
+                        .is_some_and(|t| start.elapsed() >= t - t / 3)
             };
 
             if !partition
@@ -727,9 +771,10 @@ pub fn solve_milp(
     // Cross it over before the root so children inherit a reusable basis.
     // Only attempt this on tall systems, and reserve time for the tree.
     let stop = || {
-        settings
-            .time_limit
-            .is_some_and(|limit| start.elapsed() >= limit / 3)
+        settings.cancelled()
+            || settings
+                .time_limit
+                .is_some_and(|limit| start.elapsed() >= limit / 3)
     };
 
     let tall = problem.num_rows() > problem.num_vars();
@@ -829,8 +874,27 @@ pub fn solve_milp(
         cost.is_finite() && cost - b <= settings.tolerance * cost.abs().max(1.0)
     };
 
+    // The weakest bound among the current node and every open one.
+    let lowest = |bound: f64, closed: f64, best: f64, path: &[Branch], queue: &partition::Queue| {
+        let open = path
+            .iter()
+            .filter(|b| b.sibling.is_some())
+            .fold(bound.min(closed).min(best), |b, branch| b.min(branch.bound));
+
+        Some(queue.lower(open)).filter(|b| b.is_finite())
+    };
+
+    let watched = settings.control.is_some();
+
     result.method = MilpMethod::BranchAndBound;
     result.status = 'search: loop {
+        if watched {
+            report(Progress {
+                best_bound: lowest(bound, closed, best, &path, &queue).map(|b| sign * b),
+                ..result.progress()
+            });
+        }
+
         if bound != f64::INFINITY && !dominated(bound, best) {
             if result.nodes >= node_limit {
                 break NodeLimit;
@@ -1197,6 +1261,7 @@ pub fn solve_milp(
                             if calls >= 32
                                 || result.nodes >= node_limit
                                 || result.iterations >= settings.iteration_limit
+                                || settings.cancelled()
                                 || deadline.is_some_and(|t| start.elapsed() >= t)
                             {
                                 return None;
@@ -1347,14 +1412,7 @@ pub fn solve_milp(
         };
     };
 
-    let global = path
-        .iter()
-        .filter(|b| b.sibling.is_some())
-        .fold(bound.min(closed).min(best), |b, branch| b.min(branch.bound));
-
-    let global = queue.lower(global);
-
-    if global.is_finite() {
+    if let Some(global) = lowest(bound, closed, best, &path, &queue) {
         result.best_bound = Some(sign * global);
 
         if best.is_finite() {

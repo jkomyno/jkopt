@@ -18,6 +18,7 @@ mod auto;
 mod boost;
 mod certificate;
 mod conic;
+mod control;
 #[cfg(feature = "direct")]
 mod direct;
 mod engine;
@@ -36,6 +37,8 @@ mod pcg;
 mod phase1;
 mod presolve;
 mod scaling;
+#[cfg(feature = "direct")]
+mod sensitivity;
 mod simplex;
 
 use core::fmt;
@@ -45,9 +48,12 @@ use std::time::Instant;
 
 pub use certificate::Certificate;
 use conic::ConicEngine;
+pub use control::{Control, Progress};
 use engine::{Centered, CpuEngine, Engine, Movement, Steps, block_on};
 use kkt::{Kkt, Products};
 use scaling::Scaling;
+#[cfg(feature = "direct")]
+pub use sensitivity::{ProblemTangent, Sensitivity, SensitivityError, SolutionTangent};
 pub use simplex::BasisStatus;
 #[cfg(target_family = "wasm")]
 use web_time::Instant;
@@ -162,6 +168,9 @@ pub struct Settings {
     /// Threads the CPU device iterates on. Defaults to one; more need the
     /// `threads` feature. Other devices ignore it.
     pub threads: usize,
+    /// Handle to cancel the solve and read its progress from another thread.
+    /// Defaults to none.
+    pub control: Option<Control>,
 }
 
 impl Default for Settings {
@@ -174,6 +183,7 @@ impl Default for Settings {
             time_limit: None,
             check_every: 64,
             threads: 1,
+            control: None,
         }
     }
 }
@@ -182,7 +192,8 @@ impl Default for Settings {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SettingsError {
-    /// A setting that must be positive is zero, negative or NaN.
+    /// A setting that must be positive and finite is zero, negative,
+    /// infinite or NaN.
     NotPositive {
         /// Name of the offending [`Settings`] field.
         setting: &'static str,
@@ -224,7 +235,7 @@ pub enum SettingsError {
 impl fmt::Display for SettingsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotPositive { setting } => write!(f, "setting `{setting}` must be positive"),
+            Self::NotPositive { setting } => write!(f, "setting `{setting}` must be positive and finite"),
             Self::DeviceUnavailable { device: Device::CudaGrid { .. } } => f.write_str(
                 "a CUDA grid needs the `cuda` feature, enough NVIDIA devices and NCCL for multiple devices"
             ),
@@ -272,6 +283,8 @@ pub enum Status {
     IterationLimit,
     /// The time limit was reached first.
     TimeLimit,
+    /// The caller cancelled the solve through [`Settings::control`].
+    Interrupted,
     /// The iteration produced a non-finite value or simplex could not verify
     /// the final basis or certificate. The solver state was reset.
     NumericalError,
@@ -687,7 +700,7 @@ impl Solver {
                 &self.problem,
                 &self.center,
                 settings.iteration_limit,
-                || settings.time_limit.is_some_and(|t| start.elapsed() >= t),
+                || settings.expired(start),
             );
             self.backend = Backend::Simplex(simplex);
         }
@@ -905,6 +918,17 @@ impl Solver {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub async fn solve_async(&mut self) -> Solution {
+        let mut solution = self.run().await;
+
+        // Methods treat a cancellation as an expired time limit.
+        if solution.status == Status::TimeLimit && self.settings.interrupted() {
+            solution.status = Status::Interrupted;
+        }
+        self.settings.report(solution.iterations);
+        solution
+    }
+
+    async fn run(&mut self) -> Solution {
         match &mut self.backend {
             Backend::Auto => self.solve_auto(),
             Backend::Simplex(simplex) => simplex.solve(&self.problem, &self.settings),
@@ -936,10 +960,8 @@ impl Solver {
 }
 
 fn validate_settings(settings: &Settings) -> Result<(), SettingsError> {
-    // The negated comparison also rejects NaN.
-    let positive = settings.tolerance > 0.0;
-
-    if !positive {
+    // An infinite tolerance would report any finite point as optimal.
+    if !(settings.tolerance.is_finite() && settings.tolerance > 0.0) {
         return Err(SettingsError::NotPositive {
             setting: "tolerance",
         });
@@ -1041,14 +1063,13 @@ impl Pdhg {
                 }
             }
 
+            settings.report(iterations);
+
             if iterations >= stop {
                 break Status::IterationLimit;
             }
 
-            if settings
-                .time_limit
-                .is_some_and(|limit| start.elapsed() >= limit)
-            {
+            if settings.expired(start) {
                 break Status::TimeLimit;
             }
 

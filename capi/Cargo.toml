@@ -1,0 +1,31 @@
+[package]
+name = "jkopt-capi"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "C interface to the jkopt solver."
+repository = "https://github.com/jkomyno/jkopt"
+license = "MIT"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[lib]
+# The solver itself already builds a library called jkopt.
+name = "jkopt_c"
+crate-type = ["cdylib", "staticlib"]
+# Examples are C, in the header and README.
+doctest = false
+
+[dependencies]
+jkopt = { path = "..", features = ["direct", "threads"] }
+
+# Unsafe code is confined to this package. The solver forbids it.
+[lints.rust]
+missing_docs = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"

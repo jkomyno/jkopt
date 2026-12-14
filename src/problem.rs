@@ -416,6 +416,17 @@ impl Problem {
     /// Returns [`ProblemError::DimensionMismatch`] for an incompatible shape
     /// or [`ProblemError::InvalidQuadratic`] if a checked invariant fails.
     pub fn with_quadratic(mut self, hessian: Csr<f64>) -> Result<Self, ProblemError> {
+        self.set_quadratic(hessian)?;
+        Ok(self)
+    }
+
+    /// Replaces the Hessian in place. See [`Self::with_quadratic`] for
+    /// the convexity requirements.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::with_quadratic`], leaving the
+    /// previous Hessian unchanged.
+    pub fn set_quadratic(&mut self, hessian: Csr<f64>) -> Result<(), ProblemError> {
         for (what, found) in [
             ("Hessian rows", hessian.nrows()),
             ("Hessian columns", hessian.ncols()),
@@ -449,7 +460,7 @@ impl Problem {
             }
         }
         self.quadratic = (hessian.nnz() > 0).then_some(hessian);
-        Ok(self)
+        Ok(())
     }
 
     /// Replaces the affine cone constraints, ordering them by first row.
@@ -462,6 +473,42 @@ impl Problem {
         check_cone_bounds(&cones, &self.rows)?;
         self.cones = cones;
         Ok(self)
+    }
+
+    /// Inserts a cone in row order, checking only the new rows and neighbors.
+    ///
+    /// # Examples
+    /// ```
+    /// use jkopt::{Bounds, Csr, Problem, SecondOrderCone};
+    /// let a = Csr::from_triplets(2, 1, [(1, 0, 1.)])?;
+    /// let mut p = Problem::minimize(vec![1.], a, Bounds::free(2), Bounds::free(1))?;
+    /// p.add_cone(SecondOrderCone::new(0, vec![1., 0.])?)?;
+    /// p.set_offset(3.)?;
+    /// p.set_quadratic(Csr::from_triplets(1, 1, [(0, 0, 2.)])?)?;
+    /// assert_eq!(p.objective_value(&[1.]), 5.);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Returns [`ProblemError::InvalidCone`] without modifying the problem
+    /// if the block overlaps an existing cone or extends outside free rows.
+    pub fn add_cone(&mut self, cone: SecondOrderCone) -> Result<(), ProblemError> {
+        check_cone_bounds(std::slice::from_ref(&cone), &self.rows)?;
+        let i = self
+            .cones
+            .partition_point(|c| c.rows().end <= cone.first_row);
+
+        if self
+            .cones
+            .get(i)
+            .is_some_and(|c| c.first_row < cone.rows().end)
+        {
+            return Err(ProblemError::InvalidCone {
+                first_row: cone.first_row,
+            });
+        }
+        self.cones.insert(i, cone);
+        Ok(())
     }
 
     /// The full symmetric Hessian in the objective's original sense, if any.
@@ -483,11 +530,21 @@ impl Problem {
     /// Returns [`ProblemError::NonFiniteObjective`] when `offset` is NaN or
     /// infinite.
     pub fn with_offset(mut self, offset: f64) -> Result<Self, ProblemError> {
+        self.set_offset(offset)?;
+        Ok(self)
+    }
+
+    /// Replaces the objective constant in place.
+    ///
+    /// # Errors
+    /// Returns [`ProblemError::NonFiniteObjective`] for a nonfinite value
+    /// and leaves the previous offset unchanged.
+    pub fn set_offset(&mut self, offset: f64) -> Result<(), ProblemError> {
         if !offset.is_finite() {
             return Err(ProblemError::NonFiniteObjective { index: None });
         }
         self.offset = offset;
-        Ok(self)
+        Ok(())
     }
 
     /// Number of variables (columns).
@@ -652,6 +709,25 @@ fn check_cone_bounds(cones: &[SecondOrderCone], bounds: &Bounds) -> Result<(), P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cone_insertion_preserves_order_and_rejects_overlaps_transactionally() {
+        let mut p = Problem::minimize(
+            vec![1.],
+            Csr::from_triplets(8, 1, []).unwrap(),
+            Bounds::free(8),
+            Bounds::free(1),
+        )
+        .unwrap();
+        let cone = |i| SecondOrderCone::new(i, vec![1., 0.]).unwrap();
+        for i in [6, 0, 2] {
+            p.add_cone(cone(i)).unwrap();
+        }
+        for i in [0, 1, 3, 5, 7] {
+            assert!(p.add_cone(cone(i)).is_err());
+        }
+        assert_eq!(p.cones(), &[cone(0), cone(2), cone(6)]);
+    }
 
     fn matrix() -> Csr<f64> {
         Csr::from_triplets(1, 2, [(0, 0, 1.0), (0, 1, 1.0)]).unwrap()

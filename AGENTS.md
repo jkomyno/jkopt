@@ -2,8 +2,10 @@
 
 ## Layout and scope
 
-- One Cargo package: reusable behavior in `src/lib.rs`, process I/O in `src/main.rs`.
-- Add binaries under `src/bin/`. Introduce a workspace only when separate packages need it.
+- The root Cargo package holds reusable behavior in `src/lib.rs` and process I/O in
+  `src/main.rs`. `capi/` holds the C interface and all unsafe code, so the solver can
+  forbid it.
+- Add binaries under `src/bin/`. Add a package only when it cannot live in the root one.
 - Keep dependencies and abstractions tied to current requirements. Prefer safe Rust,
   borrowed inputs, explicit ownership, and typed errors for fallible library APIs.
 - Keep public APIs documented, including executable examples and relevant failure modes.
@@ -35,6 +37,7 @@ cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo statement-spacing check --all-features  # through `mise run lint`
 cargo test --locked
 cargo test --locked --features threads
+cargo test --locked --features direct,threads
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 ```
 
@@ -43,6 +46,10 @@ Use it instead of calling Clippy alone. Fix spacing with `mise run fix-spacing`.
 
 Contributor setup, prerequisites, tool updates, and pull request guidance live in
 `CONTRIBUTING.md`.
+
+After changing `capi/` or a public API it uses, run `mise run c-header` and
+`mise run check-c`, which lints the package, compares the header and runs a C and a C++
+program against the library.
 
 Run individual Cargo commands through `mise exec -- cargo ...` so Rust and Mr Boxington
 come from `mise.toml`, including in non-interactive agent sessions. An activated mise

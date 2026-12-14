@@ -274,6 +274,7 @@ fn invalid_settings_are_rejected() {
     for (tolerance, check_every, setting) in [
         (0.0, 64, "tolerance"),
         (f64::NAN, 64, "tolerance"),
+        (f64::INFINITY, 64, "tolerance"),
         (1e-4, 0, "check_every"),
     ] {
         let settings = Settings {
@@ -286,6 +287,14 @@ fn invalid_settings_are_rejected() {
             SettingsError::NotPositive { setting }
         );
     }
+}
+
+#[test]
+fn sessions_can_move_between_threads() {
+    let (problem, _) = planted(1, 5, 8);
+    let mut solver = Solver::new(&problem, Settings::default()).unwrap();
+    let solution = std::thread::spawn(move || solver.solve()).join().unwrap();
+    assert_eq!(solution.status, Status::Optimal);
 }
 
 #[test]

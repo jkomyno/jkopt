@@ -111,12 +111,23 @@ pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
     }
 }
 
+/// `Send`, except in a browser, where GPU handles belong to one thread.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) trait MaybeSend: Send {}
+
+#[cfg(not(target_family = "wasm"))]
+impl<T: Send> MaybeSend for T {}
+#[cfg(target_family = "wasm")]
+pub(crate) trait MaybeSend {}
+#[cfg(target_family = "wasm")]
+impl<T> MaybeSend for T {}
+
 /// Restarted reflected Halpern PDHG on one device or a grid.
 ///
 /// The engine keeps a current correction `z`, anchored at the origin, and
 /// the candidate `T(z)` produced by the most recent call to
 /// [`advance`](Engine::advance).
-pub(crate) trait Engine {
+pub(crate) trait Engine: MaybeSend {
     /// Replaces the problem vectors and restarts the correction at zero.
     fn recenter(&mut self, problem: &Centered<'_>);
 
@@ -149,7 +160,7 @@ pub(crate) trait Engine {
 
 /// A row can span several devices. Its partial products must be added
 /// before the nonlinear projection in either pass.
-pub(super) trait RowProduct<T>: Sync {
+pub(super) trait RowProduct<T>: Sync + MaybeSend {
     fn row_dot(&self, row: usize, vector: &[T]) -> T;
 }
 

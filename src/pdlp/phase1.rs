@@ -15,11 +15,7 @@ pub(super) fn recover(
     settings: &Settings,
     start: Instant,
 ) -> Option<Certificate> {
-    let expired = || {
-        settings
-            .time_limit
-            .is_some_and(|limit| start.elapsed() >= limit)
-    };
+    let expired = || settings.expired(start);
 
     if expired()
         || problem.num_vars().checked_add(problem.num_rows())? > MAX_ORDER

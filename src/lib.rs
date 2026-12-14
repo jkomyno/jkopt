@@ -20,6 +20,7 @@
 //! - `cuda`: enable [`Device::Cuda`] and [`Device::CudaGrid`].
 //! - `direct`: enable [`Solver::new_direct`] for bounded LPs and QPs, plus
 //!   active-set refinement and additional LP certificate recovery in PDHG.
+//!   Also enables `Sensitivity`, the derivatives of LP and QP solutions.
 //!
 //! # Examples
 //!
@@ -57,9 +58,11 @@ pub use pdlp::milp::{
     solve_milp,
 };
 pub use pdlp::{
-    BasisStatus, Certificate, Device, LayerError, LayerGradients, LayerOutput, QuadraticLayer,
-    Residuals, Settings, SettingsError, Solution, Solver, Status,
+    BasisStatus, Certificate, Control, Device, LayerError, LayerGradients, LayerOutput, Progress,
+    QuadraticLayer, Residuals, Settings, SettingsError, Solution, Solver, Status,
 };
+#[cfg(feature = "direct")]
+pub use pdlp::{ProblemTangent, Sensitivity, SensitivityError, SolutionTangent};
 pub use problem::{Bounds, Problem, ProblemError, SecondOrderCone, Sense};
 pub use scalar::{Precision, Real};
 pub use sparse::{Csr, SparseError};

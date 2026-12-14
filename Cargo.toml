@@ -46,6 +46,10 @@ web-time = "1.1"
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4"
 
+# Commands act on the solver alone unless they select the C interface.
+[workspace]
+members = ["capi"]
+
 # Blank-line lints, run by `mise run lint`. Keep the revision aligned with mise.toml.
 [workspace.metadata.dylint]
 libraries = [
@@ -69,6 +73,10 @@ inherits = "release"
 name = "web"
 crate-type = ["cdylib"]
 required-features = ["wgpu"]
+
+[[example]]
+name = "portfolio"
+required-features = ["direct"]
 
 [[bench]]
 name = "netlib"

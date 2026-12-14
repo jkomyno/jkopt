@@ -56,11 +56,7 @@ pub(super) fn inspect(
     settings: &Settings,
     start: Instant,
 ) -> Option<Certificate> {
-    let expired = || {
-        settings
-            .time_limit
-            .is_some_and(|limit| start.elapsed() >= limit)
-    };
+    let expired = || settings.expired(start);
 
     if let Reduction::Conflict(y) = propagate(problem, Some(center), expired) {
         let proof = Certificate::Infeasible { y };
