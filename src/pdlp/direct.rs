@@ -159,25 +159,26 @@ impl Factorization {
         for (index, &penalty) in penalties.iter().enumerate() {
             entries.push(Triplet::new(cols + index, cols + index, -penalty.recip()));
         }
-        Self::with_fill_limit(size, &entries, usize::MAX)
+        Self::with_fill_limit(size, &entries, None, usize::MAX)
     }
 
     pub(super) fn factor(
         size: usize,
         entries: &[Triplet<usize, usize, f64>],
     ) -> Result<Self, SettingsError> {
-        Self::with_fill_limit(size, entries, MAX_POLISH_VALUES)
+        Self::with_fill_limit(size, entries, None, MAX_POLISH_VALUES)
     }
 
-    fn with_fill_limit(
+    pub(super) fn with_fill_limit(
         size: usize,
         entries: &[Triplet<usize, usize, f64>],
+        signs: Option<&[i8]>,
         max_values: usize,
     ) -> Result<Self, SettingsError> {
         let matrix = SparseColMat::try_new_from_triplets(size, size, entries)
             .map_err(|_| SettingsError::DirectFactorization)?;
         let mut factor = Self::analyze(&matrix, max_values)?;
-        factor.refactor(&matrix, None)?;
+        factor.refactor(&matrix, signs)?;
         Ok(factor)
     }
 

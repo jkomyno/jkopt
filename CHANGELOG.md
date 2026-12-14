@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - cancel solves and read their progress through `Control`
+- differentiate LP and QP solutions in forward and reverse mode with `Sensitivity`
 
 ### Fixed
 

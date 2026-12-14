@@ -266,7 +266,10 @@ impl<T: Real> Csr<T> {
     /// # Panics
     ///
     /// Panics if `row >= self.nrows()` or `x` is shorter than `self.ncols()`.
-    #[inline]
+    // Plain `inline` left a call in the layer's inner loop in some builds,
+    // which cost 19% of the solve.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     #[must_use]
     pub fn row_dot(&self, row: usize, x: &[T]) -> T {
         let range = self.row_range(row);

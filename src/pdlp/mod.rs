@@ -37,6 +37,8 @@ mod pcg;
 mod phase1;
 mod presolve;
 mod scaling;
+#[cfg(feature = "direct")]
+mod sensitivity;
 mod simplex;
 
 use core::fmt;
@@ -50,6 +52,8 @@ pub use control::{Control, Progress};
 use engine::{Centered, CpuEngine, Engine, Movement, Steps, block_on};
 use kkt::{Kkt, Products};
 use scaling::Scaling;
+#[cfg(feature = "direct")]
+pub use sensitivity::{ProblemTangent, Sensitivity, SensitivityError, SolutionTangent};
 pub use simplex::BasisStatus;
 #[cfg(target_family = "wasm")]
 use web_time::Instant;

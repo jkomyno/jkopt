@@ -22,6 +22,7 @@ more NVIDIA GPUs. See [the architecture](docs/architecture.md) and
 - [Use it](#use-it)
   - [Mixed-integer linear programs](#mixed-integer-linear-programs)
   - [Cancel a solve and follow its progress](#cancel-a-solve-and-follow-its-progress)
+  - [Sensitivities](#sensitivities)
 - [Differentiable quadratic layers](#differentiable-quadratic-layers)
   - [PyTorch](#pytorch)
 - [Precision](#precision)
@@ -196,6 +197,33 @@ let best = search.join().unwrap()?; // MilpStatus::Interrupted, with the best po
 
 A cancelled solve stops where an expired time limit would. The search checks
 between simplex pivots and inside its heuristics.
+
+### Sensitivities
+
+With the `direct` feature, `Sensitivity` differentiates the solution of an LP
+or convex QP from any method, with respect to every cost, bound and matrix
+coefficient.
+
+```rust
+let solution = solver.solve();
+let mut sensitivity = Sensitivity::new(solver.problem(), &solution)?;
+
+// Forward: how does the solution move when the data changes?
+let moved = sensitivity.jvp(&change)?;
+// Reverse: how does one number depend on all of the data?
+let gradient = sensitivity.vjp(&upstream)?;
+```
+
+The [portfolio example](examples/portfolio.rs) computes both. One factorization
+serves every product. It first refines the solution on its active bounds, so a
+loose solver tolerance does not limit the derivatives.
+
+Derivatives exist only where the solution is unique and no bound is active with
+a zero multiplier. Other cases return an error instead of an arbitrary number.
+This is common for LPs: 5 of 87 Netlib models have a derivative as published,
+and 80 have one after a small random change to their costs and bounds. A small
+quadratic term makes the primal solution unique. Conic and mixed-integer
+solutions are not supported.
 
 ## Differentiable quadratic layers
 

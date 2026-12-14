@@ -41,6 +41,7 @@ offset. The model is always `f64`.
 | [`pdlp::auto`](../src/pdlp/auto.rs) | CPU LP method selection, reversible equality pivots and original-unit recovery. |
 | [`pdlp::simplex`](../src/pdlp/simplex.rs) | Bounded-variable primal and dual revised simplex with a reusable sparse factorization. |
 | [`pdlp::direct`](../src/pdlp/direct.rs) | Sparse LDLᵀ factorization and ADMM with cached factors. |
+| [`pdlp::sensitivity`](../src/pdlp/sensitivity.rs) | Forward and reverse derivatives of LP and QP solutions. |
 | [`pdlp::control`](../src/pdlp/control.rs) | Cancellation, progress and the one deadline check that every method calls. |
 | [`pdlp::presolve`](../src/pdlp/presolve.rs) | Bound propagation and reconstruction of LP contradictions. |
 | [`pdlp::certificate`](../src/pdlp/certificate.rs) | Displacement rays and original-unit verification. |
@@ -406,6 +407,30 @@ solutions and all five gradients against a CPU dense solve. A dispatch
 guard rejects operations that return CPU tensors during the device solve
 or its adjoint. Separate checks cover mixed devices, in-place mutation
 and a projection spanning two gather tiles. The tests skip without CUDA.
+
+## Sensitivities of LPs and QPs
+
+`Sensitivity` works from a problem and a solution, whatever method found it.
+It reads the active bounds off the point by comparing each scaled slack with
+its scaled multiplier. Over the free variables $F$ and active rows $W$, the
+solution solves
+
+$$
+\begin{bmatrix} Q_{FF} & A_{WF}^T \\ A_{WF} & 0 \end{bmatrix}
+\begin{bmatrix} dx_F \\ -dy_W \end{bmatrix} =
+\begin{bmatrix} r \\ s \end{bmatrix}
+$$
+
+where $r$ and $s$ collect the changes of the data. The matrix is symmetric, so
+the same factorization serves forward and reverse mode. A shift of $\pm 10^{-7}$
+on the diagonal of the equilibrated matrix makes it quasi-definite. Refinement
+against the unshifted matrix removes the shift.
+
+The point is first refined on its active bounds. Its slacks and multipliers then
+confirm the guess, or name the bounds to exchange for up to ten more attempts.
+Refinement cannot recover a component in the null space, so a random vector that
+does not survive a round trip through the system reveals a solution that is not
+unique. The cached ADMM factor belongs to another matrix and is never reused.
 
 ## Simplex for repeated LPs
 
@@ -1593,6 +1618,7 @@ the host.
 
 ## What is not here yet
 
+- Derivatives cover LPs, QPs and quadratic layers. Conic solutions have none.
 - Certificates and presolve cover LPs only. A solver that cannot verify a
   witness can still reach a limit.
 - Multi-device execution is confined to CUDA on a single host.
@@ -1610,6 +1636,7 @@ the host.
 | Speed on a device | `cargo bench --bench assignment --features wgpu,threads -- --devices cpu,cpu:8,wgpu` |
 | The browser build | `scripts/build_web.sh`, then load `examples/web/bench.html` over HTTP. |
 | Simplex | `mise exec -- cargo test --locked --test simplex` and the [simplex comparison](../benchmarks/README.md#simplex). |
+| Derivatives | `mise exec -- cargo test --locked --features direct --test sensitivity`, which compares both modes with finite differences. |
 | Warm starts or data updates | `cargo bench --bench mpc` |
 | The MPS reader | `cargo bench --bench netlib -- --tier 2`, which parses all 91 files and compares objectives with HiGHS references. |
 
