@@ -1365,7 +1365,15 @@ multiplier, try denominators 1 through 64 and round. Only a positive
 separation margin on the original LP accepts a trial. This pass is
 limited to 4,096 rows, 16,384 variables and 65,536 nonzeros.
 
-After a failed cold retry, the independent box minimum can still
+When a general child LP fails numerically, its one retry first tries
+outward-rounded row propagation on the failed LP. Taking the integer
+hull of the tightened intervals can fix variables or show that a
+fractional interval contains no integer. These changes stay local to
+the retry. If propagation tightens the box and a packed parent basis
+is available, simplex refactors that basis. The default is a cold
+restart. Both attempts count against the solve limits.
+
+After a failed retry, the independent box minimum can still
 close the node if it certifies that the incumbent cannot be improved
 within tolerance. Otherwise the numerical error remains visible.
 For a scaled leaf with no split, a failed point check can also trigger

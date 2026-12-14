@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- recover failed MILP child relaxations using implied bounds and saved parent bases
 - check global convex regression objective estimates and refine long adaptive QP solves
 - recover tiny simplex pivots and retain active row precision under cancellation
 - reprice simplex bases when scaling or clamping amplifies a small violation

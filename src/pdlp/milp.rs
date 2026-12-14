@@ -1303,6 +1303,31 @@ fn search(
                 continue;
             }
 
+            // On the retry the solver still holds this child's failed LP.
+            // Its row implications apply to this copy alone. Leave the
+            // special unbounded-column relaxations on their cold restart.
+            if retried
+                && !path.is_empty()
+                && !implied_upper
+                && !unit_covered
+                && let presolve::Reduction::Tightened(vars) =
+                    presolve::propagate(solver.problem(), None, expired)
+            {
+                if !domains::apply_implied(&vars, integer_columns, &mut lower, &mut upper) {
+                    retried = false;
+                    bound = f64::INFINITY;
+                    continue;
+                }
+
+                // Rebuild from the parent instead of repeating the failed
+                // pivot sequence. A singular refactor resets the basis.
+                if let Some(parent) = path.last().and_then(|b| b.packed.as_ref())
+                    && let super::Backend::Simplex(simplex) = &mut solver.backend
+                {
+                    simplex.restore_packed(&solver.problem, parent);
+                }
+            }
+
             let vars = Bounds::new(lower, upper).expect("nonempty branch");
 
             if result.nodes == 0
@@ -1357,7 +1382,7 @@ fn search(
             result.iterations += lp.iterations;
 
             // Degenerate warm bases can fail after many bound changes.
-            // Charge one cold restart to the same node and iteration limits.
+            // Charge one restart to the same node and iteration limits.
             if !retried
                 && lp.status == Status::NumericalError
                 && let Ok(simplex) = super::simplex::Simplex::new(solver.problem())

@@ -1,8 +1,25 @@
-//! Finite representatives for one-sided integer domains.
+//! Integer domain tightening and finite representatives for one-sided domains.
 
-use super::Problem;
+use super::{Bounds, Problem};
 
 const EXACT: f64 = (1u64 << 53) as f64;
+
+// Propagation rounds continuous intervals outward. Their integer hulls
+// can still force a fixing or prove that this child has no completion.
+pub(super) fn apply_implied(vars: &Bounds, ids: &[usize], lo: &mut [f64], hi: &mut [f64]) -> bool {
+    lo.copy_from_slice(vars.lower());
+    hi.copy_from_slice(vars.upper());
+
+    for &j in ids {
+        lo[j] = lo[j].ceil();
+        hi[j] = hi[j].floor();
+
+        if lo[j] > hi[j] {
+            return false;
+        }
+    }
+    true
+}
 
 // Orient each missing side as t -> +infinity. A smaller t must never
 // worsen the objective. Keep all other variables fixed. Rows in which
@@ -406,8 +423,40 @@ pub(super) fn bound_cost(p: &Problem, lo: &[f64], hi: &mut [f64], point: &super:
 
 #[cfg(test)]
 mod tests {
+    use super::super::presolve;
     use super::*;
     use crate::{Bounds, Csr, MilpStatus, Settings, solve_milp};
+
+    #[test]
+    fn a_retry_can_fix_a_negative_integer_without_rounding_a_continuous_column() {
+        // 2x + y = -3, with y fixed by the branch. At y=1, x=-2.
+        // At y=0 the LP is feasible but there is no integer x.
+        for y in [0., 1., 0.5] {
+            let p = Problem::minimize(
+                vec![1., 0., 1.],
+                Csr::from_triplets(2, 3, [(0, 0, 2.), (0, 1, 1.), (1, 2, 4.)]).unwrap(),
+                Bounds::equal_to(vec![-3., 1.]).unwrap(),
+                Bounds::new(vec![-4., y, 0.], vec![0., y, 1.]).unwrap(),
+            )
+            .unwrap();
+
+            let presolve::Reduction::Tightened(vars) = presolve::propagate(&p, None, || false)
+            else {
+                panic!("expected row implications");
+            };
+
+            let (mut lo, mut hi) = ([0.; 3], [0.; 3]);
+            let valid = apply_implied(&vars, &[0], &mut lo, &mut hi);
+            assert_eq!(valid, y == 1.);
+
+            if valid {
+                assert_eq!((lo[0], hi[0]), (-2., -2.));
+                assert!(lo[2] <= 0.25 && hi[2] >= 0.25 && hi[2] < 0.26);
+            }
+
+            assert_eq!(p.var_bounds().lower()[0], -4.);
+        }
+    }
 
     #[test]
     fn totals_follow_reduced_inputs_but_cannot_justify_another_reduction() {
