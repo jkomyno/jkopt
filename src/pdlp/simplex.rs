@@ -410,33 +410,31 @@ impl Simplex {
         // in increasing order, avoiding a sort of repeated indices.
         if !pivot.priced.is_empty() {
             let words = &mut pivot.priced;
-            support.clear();
-
-            let mut size = 0;
-
-            for (i, &value) in prices[n..].iter().enumerate() {
-                if value != 0. {
-                    size += self.rows.row(i).0.len() + 1;
-
-                    if size > 2 * limit {
-                        self.price(prices);
-                        return;
-                    }
+            // A sparse transpose solve already identified the active
+            // rows in order. Reuse them directly.
+            if support.is_empty() {
+                support.extend((0..self.basic.len()).filter(|&i| prices[n + i] != 0.));
+            }
+            let mut size = support.len();
+            for &i in support.iter() {
+                size += self.rows.row(i).0.len();
+                if size > 2 * limit {
+                    support.clear();
+                    self.price(prices);
+                    return;
                 }
             }
-            for i in 0..self.basic.len() {
-                let value = prices[n + i];
-
-                if value == 0. {
-                    continue;
-                }
-
-                let (indices, entries) = self.rows.row(i);
-
-                for (&j, &a) in indices.iter().zip(entries) {
-                    let j = j as usize;
-                    prices[j] += value * a;
-                    words[j / 64] |= 1 << (j % 64);
+            let count = support.len();
+            for i in support.iter_mut() {
+                let (indices, entries) = self.rows.row(*i);
+                *i += n;
+                let value = prices[*i];
+                if value != 0. {
+                    for (&j, &a) in indices.iter().zip(entries) {
+                        let j = j as usize;
+                        prices[j] += value * a;
+                        words[j / 64] |= 1 << (j % 64);
+                    }
                 }
             }
 
@@ -447,7 +445,7 @@ impl Simplex {
                 }
             }
 
-            support.extend((n..prices.len()).filter(|&j| prices[j] != 0.));
+            support.rotate_left(count);
 
             return;
         }
