@@ -6,6 +6,7 @@ use crate::{Bounds, Csr, Problem, Sense};
 
 mod aggregate;
 mod cover;
+mod flow;
 
 type Cut = ((Vec<u32>, Vec<f64>), f64);
 
@@ -406,6 +407,10 @@ pub(super) fn separate(
     }
 
     let mut candidates = aggregate::candidates(p, &integer[..n], x, rows, &stop);
+
+    if !stop() {
+        candidates.extend(flow::candidates(p, &integer[..n], x, rows, &stop));
+    }
 
     // Extra parallel rows can displace effective MIR cuts and change the
     // tree. Try lifting only when neither MIR separator finds a cut.
