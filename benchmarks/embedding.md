@@ -74,3 +74,23 @@ the two reviewed commits. Use three seconds for the 19-model sample.
 For `rail507` and `fast0507`, pass `--iterations 10000 --nodes 1
 --seconds 5 --repeat 3` to the root runner. All CPU runs used f64 and
 one thread. No accelerator timings are inferred from them.
+
+## Cost of progress reporting
+
+The [warm-start driver](control.c) solves 128 independent equalities
+over 512 columns. It changes the cheapest variable in every group
+at each update. After one warmup it times 100 objective edits, solves
+and solution reads. With a control handle it also reads progress
+after each solve and checks the reported iteration count. Both paths
+check the optimal objective and primal and dual residuals.
+
+In [seven alternating pairs](results/embedding-control-m1-pro.tsv)
+using `1669142`, every timed batch used 12,800 simplex iterations.
+Median CPU time was 41.563 ms without a handle and 41.404 ms with
+one. The difference is within the observed variation. Concurrent
+polling and cancellation latency were outside this test.
+
+Compile as for the other C driver, replacing `benchmarks/embedding.c`
+with `benchmarks/control.c` and linking with `-lm`. Run once with
+the reviewed library on the loader path. The program alternates
+order internally.
