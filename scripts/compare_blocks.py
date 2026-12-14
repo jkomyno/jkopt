@@ -89,6 +89,7 @@ def main():
     )
     args = parser.parse_args()
     seconds = 5.0 if args.retry else 0.25
+    nodes = 1_000_000_000 if args.retry else 100_000
     if args.trials < 1:
         parser.error("expected positive trial count")
     out = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
@@ -146,7 +147,7 @@ def main():
                         if optimum is None:
                             optimum = result[1]
                     else:
-                        result = jkopt(path, binary.resolve(), seconds)
+                        result = jkopt(path, binary.resolve(), seconds, nodes=nodes)
                     results.append((label, result))
                 for label, result in results:
                     if (

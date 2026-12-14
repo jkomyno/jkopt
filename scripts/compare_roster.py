@@ -51,7 +51,7 @@ def highs(path, limit):
     )
 
 
-def jkopt(path, binary, limit):
+def jkopt(path, binary, limit, *, nodes=100000):
     with TemporaryDirectory() as tmp:
         point = Path(tmp) / "point.tsv"
         fields = measure(
@@ -66,7 +66,7 @@ def jkopt(path, binary, limit):
                 "--tolerance",
                 str(TOL),
                 "--node-limit",
-                "100000",
+                str(nodes),
                 "--solution",
                 point,
             ],
