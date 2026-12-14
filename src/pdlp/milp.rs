@@ -30,6 +30,7 @@ mod network;
 mod packing;
 mod partition;
 mod patterns;
+mod planning;
 mod precedence;
 mod prices;
 mod repair;
@@ -557,7 +558,37 @@ fn search(
     let sign = problem.sense().sign();
     let mut bound = f64::NEG_INFINITY;
 
-    if !expired()
+    if let Some(model) = planning::Model::read(problem, integer_columns, expired) {
+        model.strengthen(start, &settings, node_limit, &mut result, &report);
+        bound = result.best_bound.unwrap_or(f64::NEG_INFINITY);
+        let done = result
+            .incumbent
+            .as_ref()
+            .is_some_and(|point| point.objective == bound);
+
+        if done
+            || expired()
+            || result.nodes >= node_limit
+            || result.iterations >= settings.iteration_limit
+        {
+            result.status = if done {
+                Optimal
+            } else if expired() {
+                TimeLimit
+            } else if result.nodes >= node_limit {
+                NodeLimit
+            } else {
+                IterationLimit
+            };
+
+            if let Some(point) = &result.incumbent {
+                result.gap = Some((point.objective - bound) / point.objective.abs().max(1.));
+            }
+
+            result.solve_time = start.elapsed();
+            return Ok(result);
+        }
+    } else if !expired()
         && let Some((point, lower)) = activation::trial(problem, integer_columns, expired)
             .or_else(|| {
                 network::trial(problem, integer_columns, expired, || {
