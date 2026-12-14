@@ -128,6 +128,7 @@ pub(super) fn compress(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> O
     }
 
     let mut redundant = vec![false; m];
+    let mut caps = vec![f64::INFINITY; m];
 
     for _ in 0..8 {
         let mut changed = false;
@@ -154,6 +155,18 @@ pub(super) fn compress(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> O
                 return None;
             }
 
+            // For ax <= u, measure distance from the maximizing corner:
+            // sum |a_j| d_j >= max(ax) - u. An integer distance is zero
+            // or at least one. Capping its weight at an upper enclosure
+            // of this deficit preserves every integer solution and cuts
+            // fractional movement. Reverse the row for a lower side.
+            let cap = if l.is_infinite() {
+                sum(max, -u).1
+            } else if u.is_infinite() {
+                sum(l, -min).1
+            } else {
+                f64::INFINITY
+            };
             let upper = sum(u, -min).1;
             let lower = sum(max, -l).1;
 
@@ -161,6 +174,9 @@ pub(super) fn compress(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> O
                 let j = j as usize;
 
                 if integer[j] && lo[j] < hi[j] {
+                    if cap > 0. && v.abs() > cap {
+                        caps[i] = cap;
+                    }
                     changed |= tighten(&mut lo[j], &mut hi[j], v, upper);
                     changed |= tighten(&mut lo[j], &mut hi[j], -v, lower);
                 }
@@ -174,7 +190,9 @@ pub(super) fn compress(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> O
 
     let columns: Vec<_> = (0..n).filter(|&j| lo[j] != hi[j]).collect();
 
-    if (columns.len() == n && redundant.iter().filter(|&&r| r).count() <= m / 20)
+    if (columns.len() == n
+        && caps.iter().all(|c| c.is_infinite())
+        && redundant.iter().filter(|&&r| r).count() <= m / 20)
         || (columns.is_empty() && redundant.contains(&false))
     {
         return None;
@@ -215,7 +233,23 @@ pub(super) fn compress(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> O
                 fixed = exact(sum(fixed, exact(product(v, lo[j]))?))?;
             } else {
                 indices.push(index[j]);
-                values.push(v);
+                let mut value = v;
+                if integer[j] && v.abs() > caps[i] {
+                    let corner = if (v > 0.) == rows.upper()[i].is_finite() {
+                        hi[j]
+                    } else {
+                        lo[j]
+                    };
+                    let smaller = caps[i].copysign(v);
+                    if let Some(delta) = exact(sum(v, -smaller))
+                        .and_then(|d| exact(product(d, corner)))
+                        .and_then(|d| exact(sum(fixed, d)))
+                    {
+                        fixed = delta;
+                        value = smaller;
+                    }
+                }
+                values.push(value);
             }
         }
         ptr.push(indices.len() as u32);
@@ -355,5 +389,72 @@ mod tests {
             result.incumbent.unwrap().x,
             [1., 1., 1., 1., 0., 0., 0., 0.]
         );
+    }
+
+    #[test]
+    fn saturated_switches_close_the_gap_in_one_relaxation() {
+        // x <= 20, x + 100 z <= 103, z binary. The original relaxation
+        // earns 28.3 at (20, .83). The two integral alternatives earn
+        // at most 20 and 13 respectively.
+        let p = Problem::maximize(
+            [1., 10.].repeat(16),
+            Csr::from_triplets(
+                16,
+                32,
+                (0..16).flat_map(|i| [(i, 2 * i, 1.), (i, 2 * i + 1, 100.)]),
+            )
+            .unwrap(),
+            Bounds::at_most(vec![103.; 16]).unwrap(),
+            Bounds::new(vec![0.; 32], [20., 1.].repeat(16)).unwrap(),
+        )
+        .unwrap();
+        let integers = (1..32).step_by(2).collect::<Vec<_>>();
+        let answer = solve_milp(&p, &integers, Settings::default(), 1).unwrap();
+        assert_eq!(answer.status, MilpStatus::Optimal);
+        assert_eq!(answer.best_bound, Some(320.));
+        assert_eq!(answer.incumbent.unwrap().x, [20., 0.].repeat(16));
+    }
+
+    #[test]
+    fn both_row_orientations_preserve_every_integer_slice() {
+        // Two large signed integer terms, both anchored away from zero,
+        // and a continuous term. Compare the exact feasible intervals.
+        for sign in [-1., 1.] {
+            for power in [-60, 0, 60] {
+                let s = sign * 2_f64.powi(power);
+                let p = Problem::minimize(
+                    vec![1.; 8],
+                    Csr::from_triplets(1, 8, [(0, 0, 16. * s), (0, 1, -10. * s), (0, 2, s)])
+                        .unwrap(),
+                    if s > 0. {
+                        Bounds::at_most(vec![65. * s])
+                    } else {
+                        Bounds::at_least(vec![65. * s])
+                    }
+                    .unwrap(),
+                    Bounds::new(
+                        vec![1., -2., 0., 0., 0., 0., 0., 0.],
+                        vec![3., 1., 4., 1., 1., 1., 1., 1.],
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+                let r = compress(&p, &[0, 1], || false).unwrap();
+                let q = r.problem;
+                assert_eq!(q.constraints().values(), [7. * s, -7. * s, s]);
+                let limit = if s > 0. {
+                    q.row_bounds().upper()[0]
+                } else {
+                    q.row_bounds().lower()[0]
+                };
+                for x in 1..=3 {
+                    for y in -2..=1 {
+                        let rhs = 65 - 16 * x + 10 * y;
+                        let reduced = limit / s - 7. * f64::from(x - y);
+                        assert_eq!(rhs.min(4) as f64, reduced.min(4.));
+                    }
+                }
+            }
+        }
     }
 }
