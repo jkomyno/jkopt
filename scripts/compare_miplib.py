@@ -20,14 +20,13 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 
 import highspy
-import pyscipopt
 from check_milp import verify
 from run_stress import ROOT, measure
 
 TOL = 1e-8
 MANIFEST = ROOT / "benchmarks" / "miplib.tsv"
 HIGHS = f"HiGHS-{highspy.Highs().version()}"
-SCIP = f"SCIP-{pyscipopt.Model().version()}"
+CACHE = ROOT / ".cache/benchmarks/miplib"
 FIELDS = [
     "name",
     "development",
@@ -95,6 +94,8 @@ def highs_worker(path, seconds):
 
 def scip_worker(path, seconds):
     """Solve with SCIP in this process and print the fields that `measure` reads."""
+    import pyscipopt
+
     model = pyscipopt.Model()
     model.hideOutput()
     model.readProblem(path)
@@ -116,7 +117,7 @@ def scip_worker(path, seconds):
         "infeasible": "Infeasible",
         "timelimit": "TimeLimit",
         "unbounded": "Unbounded",
-        "inforunbd": "Infeasible",
+        "inforunbd": "InfeasibleOrUnbounded",
     }.get(model.getStatus(), model.getStatus())
     print(f"status {status}")
     if model.getNSols() > 0:
@@ -134,8 +135,10 @@ def worker(task, *args):
     return [sys.executable, Path(__file__).resolve(), f"--worker-{task}", *args]
 
 
-def unpack(row, target, cap, cache):
+def unpack(row, target, cap, cache=None):
     """Check and expand one archive. Return False if it exceeds `cap` bytes."""
+    if cache is None:
+        cache = CACHE
     with (cache / f"{row['name']}.mps.gz").open("rb") as packed:
         if hashlib.file_digest(packed, "sha256").hexdigest() != row["sha256"]:
             raise ValueError("archive does not match manifest")
@@ -250,8 +253,10 @@ def solve(command, path, wall):
     return run
 
 
-def compare(row, index, binary, seconds, wall, cap, cache, *, others, baseline=None):
+def compare(row, index, binary, seconds, wall, cap, cache=None, *, others=None, baseline=None):
     """Yield one result per solver. The manifest index rotates the order."""
+    if others is None:
+        others = ["baseline"] if baseline else [HIGHS]
     order = ["jkopt", *others]
     shift = index % len(order)
     order = order[shift:] + order[:shift]
@@ -270,7 +275,7 @@ def compare(row, index, binary, seconds, wall, cap, cache, *, others, baseline=N
             point = Path(tmp) / f"{label}.tsv"
             if label == HIGHS:
                 command = worker("highs", path, str(seconds))
-            elif label == SCIP:
+            elif label.startswith("SCIP-"):
                 command = worker("scip", path, str(seconds))
             else:
                 command = [
@@ -293,7 +298,7 @@ def compare(row, index, binary, seconds, wall, cap, cache, *, others, baseline=N
             run = dict(failure) if failure else solve(command, path, wall)
             if not failure:
                 run["check"] = audit(row, run, sign)
-                if label not in (HIGHS, SCIP) and "objective" in run and not run["check"]:
+                if label in ("jkopt", "baseline") and "objective" in run and not run["check"]:
                     run["check"] = check_point(path, point, run["objective"], wall)
             if "objective" in run and "bound" in run:
                 cost, bound = float(run["objective"]), float(run["bound"])
@@ -371,7 +376,12 @@ def main():
     if args.baseline is not None:
         others = ["baseline"]
     else:
-        others = [{"highs": HIGHS, "scip": SCIP}[s] for s in dict.fromkeys(args.solvers)]
+        labels = {"highs": HIGHS}
+        if "scip" in args.solvers:
+            import pyscipopt
+
+            labels["scip"] = f"SCIP-{pyscipopt.Model().version()}"
+        others = [labels[s] for s in dict.fromkeys(args.solvers)]
     with args.manifest.open(newline="") as source:
         rows = list(enumerate(csv.DictReader(source, delimiter="\t")))
     if args.names:

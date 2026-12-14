@@ -102,7 +102,11 @@ class ReportTest(unittest.TestCase):
             }
             rows.extend([row, dict(row, objective=str(value), solver="jkopt")])
         rows[-1]["check"] = "invalid"
-        expected = {"jkopt": 1, HIGHS: 1, "tie": 1}
+        rows.append(dict(rows[0], solver="SCIP", objective="2"))
+        expected = {
+            f"jkopt vs {HIGHS}": {"jkopt": 1, HIGHS: 1, "tie": 1},
+            "jkopt vs SCIP": {"tie": 1},
+        }
         self.assertEqual(report_miplib.paired_costs(rows), expected)
         self.assertEqual(report_miplib.paired_costs(reversed(rows)), expected)
 
