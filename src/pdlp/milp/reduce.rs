@@ -128,6 +128,7 @@ pub(super) fn compress(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> O
     }
 
     let mut redundant = vec![false; m];
+
     let mut caps = vec![f64::INFINITY; m];
 
     for _ in 0..8 {
@@ -167,6 +168,7 @@ pub(super) fn compress(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> O
             } else {
                 f64::INFINITY
             };
+
             let upper = sum(u, -min).1;
             let lower = sum(max, -l).1;
 
@@ -233,14 +235,18 @@ pub(super) fn compress(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> O
                 fixed = exact(sum(fixed, exact(product(v, lo[j]))?))?;
             } else {
                 indices.push(index[j]);
+
                 let mut value = v;
+
                 if integer[j] && v.abs() > caps[i] {
                     let corner = if (v > 0.) == rows.upper()[i].is_finite() {
                         hi[j]
                     } else {
                         lo[j]
                     };
+
                     let smaller = caps[i].copysign(v);
+
                     if let Some(delta) = exact(sum(v, -smaller))
                         .and_then(|d| exact(product(d, corner)))
                         .and_then(|d| exact(sum(fixed, d)))
@@ -249,9 +255,11 @@ pub(super) fn compress(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> O
                         value = smaller;
                     }
                 }
+
                 values.push(value);
             }
         }
+
         ptr.push(indices.len() as u32);
         lower.push(shift(rows.lower()[i], fixed)?);
         upper.push(shift(rows.upper()[i], fixed)?);
@@ -408,6 +416,7 @@ mod tests {
             Bounds::new(vec![0.; 32], [20., 1.].repeat(16)).unwrap(),
         )
         .unwrap();
+
         let integers = (1..32).step_by(2).collect::<Vec<_>>();
         let answer = solve_milp(&p, &integers, Settings::default(), 1).unwrap();
         assert_eq!(answer.status, MilpStatus::Optimal);
@@ -447,6 +456,7 @@ mod tests {
                 } else {
                     q.row_bounds().lower()[0]
                 };
+
                 for x in 1..=3 {
                     for y in -2..=1 {
                         let rhs = 65 - 16 * x + 10 * y;

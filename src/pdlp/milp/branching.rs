@@ -7,7 +7,8 @@ use super::{
 };
 
 const RELIABLE: u32 = 2;
-const MAX_PROBES: usize = 24;
+const INITIAL_PROBES: usize = 24;
+const REFRESH_INTERVAL: usize = 32;
 
 #[derive(Default, Clone, Copy)]
 struct Cost {
@@ -56,6 +57,7 @@ pub(super) struct Brancher {
     prices: Vec<[Cost; 2]>,
     average: [Cost; 2],
     remaining: usize,
+    decisions: usize,
     #[cfg(feature = "threads")]
     pool: Option<rayon::ThreadPool>,
 }
@@ -88,7 +90,8 @@ impl Brancher {
         Ok(Self {
             prices: vec![[Cost::default(); 2]; n],
             average: [Cost::default(); 2],
-            remaining: MAX_PROBES,
+            remaining: INITIAL_PROBES,
+            decisions: 0,
             #[cfg(feature = "threads")]
             pool,
         })
@@ -150,6 +153,18 @@ impl Brancher {
 
         if candidates.len() < 2 {
             return None;
+        }
+
+        // Reserve early work for finding an incumbent. Once we have
+        // one, count only multi-candidate decisions in this tree.
+        // Probes, cuts and sub-MIP nodes cannot fund more probes.
+        if self.remaining == 0 && budget.result.incumbent.is_some() {
+            self.decisions += 1;
+
+            if self.decisions == REFRESH_INTERVAL {
+                self.remaining = 2;
+                self.decisions = 0;
+            }
         }
 
         let rank = |&j: &usize, &k: &usize| self.score(k, x[k]).total_cmp(&self.score(j, x[j]));
@@ -341,13 +356,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn probe_batches_respect_both_limits_and_match_the_integer_minimum() {
+    fn triangles() -> Problem {
         // Three disjoint triangles must cover each edge. The LP optimum sets
         // every x_i = 0.5 for 4.5, while each triangle needs two ones. Every
         // scaled right side of a single row stays integral, so rounding rows
         // cannot remove the half points and the gap is left to the brancher.
-        let p = Problem::minimize(
+        Problem::minimize(
             vec![1.; 9],
             Csr::from_triplets(
                 9,
@@ -358,8 +372,61 @@ mod tests {
             Bounds::new(vec![0.5; 9], vec![f64::INFINITY; 9]).unwrap(),
             Bounds::new(vec![0.; 9], vec![1.; 9]).unwrap(),
         )
-        .unwrap();
+        .unwrap()
+    }
 
+    #[test]
+    fn refreshed_probes_wait_for_an_incumbent_and_reserve_a_child_node() {
+        let p = triangles();
+        let ids = (0..9).collect::<Vec<_>>();
+        let settings = Settings::default();
+        let mut parent = Simplex::new(&p).unwrap();
+        let lp = parent.solve(&p, &settings);
+        let mut result = solve_milp(&p, &ids, settings.clone(), 512).unwrap();
+        let point = result.incumbent.take().unwrap();
+        let used = result.nodes;
+        let mut brancher = Brancher::new(9, 1).unwrap();
+        brancher.remaining = 0;
+
+        let mut decide = |result: &mut MilpSolution, nodes| {
+            brancher
+                .choose(
+                    &p,
+                    &parent,
+                    &lp,
+                    &ids,
+                    Limits {
+                        start: Instant::now(),
+                        objective_step: Some(1),
+                        settings: &settings,
+                        nodes,
+                        result,
+                    },
+                )
+                .unwrap()
+        };
+
+        for _ in 0..REFRESH_INTERVAL {
+            decide(&mut result, used + 10);
+        }
+        assert_eq!(result.nodes, used);
+        result.incumbent = Some(point);
+
+        for _ in 1..REFRESH_INTERVAL {
+            decide(&mut result, used + 10);
+        }
+        assert_eq!(result.nodes, used);
+        decide(&mut result, used + 2);
+        assert_eq!(result.nodes, used + 1);
+        decide(&mut result, used + 10);
+        assert_eq!(result.nodes, used + 2);
+        decide(&mut result, used + 10);
+        assert_eq!(result.nodes, used + 2);
+    }
+
+    #[test]
+    fn probe_batches_respect_both_limits_and_match_the_integer_minimum() {
+        let p = triangles();
         let ids = (0..9).collect::<Vec<_>>();
         let solve = |threads, limit, nodes| {
             solve_milp(
