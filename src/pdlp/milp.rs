@@ -985,7 +985,10 @@ fn search(
 
             if matches!(
                 lp.status,
-                Status::Optimal | Status::TimeLimit | Status::IterationLimit
+                Status::Optimal
+                    | Status::TimeLimit
+                    | Status::IterationLimit
+                    | Status::NumericalError
             ) {
                 prices::project(node, &mut lp.y);
             }
@@ -1241,24 +1244,37 @@ fn search(
                         None
                     };
 
-                    if let Some(point) = candidate(
-                        node,
-                        lp.x,
-                        integer_columns,
-                        solver.settings.tolerance,
-                    )
-                    .and_then(|point| {
-                        if scaled.is_some() || implied_upper || unit_covered || linked.is_some() {
-                            candidate(
-                                original,
-                                point.x,
-                                integer_columns,
-                                solver.settings.tolerance,
-                            )
-                        } else {
-                            Some(point)
-                        }
-                    }) && sign * point.objective < best
+                    // Rounding integers can expose a few ulps of drift in
+                    // continuous values on a tightly scaled active row.
+                    let retry = (split.is_none() && scaled.is_some()).then(|| lp.x.clone());
+                    if let Some(point) =
+                        candidate(node, lp.x, integer_columns, solver.settings.tolerance)
+                            .and_then(|point| {
+                                if scaled.is_some()
+                                    || implied_upper
+                                    || unit_covered
+                                    || linked.is_some()
+                                {
+                                    candidate(
+                                        original,
+                                        point.x,
+                                        integer_columns,
+                                        solver.settings.tolerance,
+                                    )
+                                } else {
+                                    Some(point)
+                                }
+                            })
+                            .or_else(|| {
+                                let mut x = retry?;
+                                for v in &mut x {
+                                    if (*v - v.round()).abs() <= 1e-6 {
+                                        *v = v.round();
+                                    }
+                                }
+                                candidate(original, x, integer_columns, solver.settings.tolerance)
+                            })
+                        && sign * point.objective < best
                         && bound - sign * point.objective
                             <= solver.settings.tolerance * point.objective.abs().max(1.0)
                     {
@@ -1400,6 +1416,19 @@ fn search(
                         });
                         (lo[j], hi[j]) = first;
                         continue;
+                    }
+                }
+                Status::NumericalError if best.is_finite() => {
+                    // The LP failed to produce a certified solution. The
+                    // Lagrangian box minimum is valid for *any* row prices.
+                    // Close this node only if that independent check suffices.
+                    if let Some(b) = prices::bound(node, domain, &lp.y, step)
+                        .or_else(|| certificate::repair_prices(node, domain, &lp.y))
+                    {
+                        bound = bound.max(b);
+                    }
+                    if !dominated(bound, best) {
+                        break NumericalError;
                     }
                 }
                 _ => break NumericalError,
