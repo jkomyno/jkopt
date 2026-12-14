@@ -256,7 +256,7 @@ impl Block {
     // For an enabled block take every positive gain, then fill its
     // remaining minimum in order of least loss per unit. At most one
     // negative item is fractional. Round that loss toward zero.
-    fn price(&mut self, prices: &[i64], excess: &mut [i64]) -> i64 {
+    fn price(&mut self, prices: &[i64], excess: &mut [i64], forced: bool) -> i64 {
         for item in &mut self.items {
             item.gain = item.profit * SCALE - prices[item.resource] * item.weight;
         }
@@ -287,17 +287,67 @@ impl Block {
         }
         self.score = score;
 
-        if score > 0 {
+        if forced || score > 0 {
             for item in &self.items {
                 excess[item.resource] += item.take;
             }
         }
 
-        score.max(0)
+        if forced { score } else { score.max(0) }
     }
 }
 
 impl Model<'_> {
+    // A fixed switch retains its entire signed score, including any loss
+    // from having to meet its minimum. The relaxed pass may switch it off.
+    fn pass(
+        &mut self,
+        prices: &[i64],
+        excess: &mut [i64],
+        fixed: Option<u128>,
+        stop: impl Fn() -> bool,
+    ) -> Option<i128> {
+        let mut upper = self.base as i128 * SCALE as i128;
+
+        for (r, &cap) in self.capacities.iter().enumerate() {
+            upper += prices[r] as i128 * cap as i128;
+            excess[r] = -cap * UNIT;
+        }
+
+        for (k, block) in self.blocks.iter_mut().enumerate() {
+            if fixed.is_some_and(|mask| (mask & (1 << k) != 0) == block.slack.is_some()) {
+                continue;
+            }
+
+            if stop() {
+                return None;
+            }
+
+            upper += block.price(prices, excess, fixed.is_some()) as i128;
+        }
+
+        Some(upper)
+    }
+
+    // Floating point guides the next trial only.
+    fn update(prices: &mut [i64], excess: &[i64], step: f64) -> bool {
+        let norm = excess
+            .iter()
+            .map(|&v| (v as f64).powi(2))
+            .sum::<f64>()
+            .sqrt();
+
+        if norm == 0. {
+            return false;
+        }
+        let rate = step * SCALE as f64 / norm;
+
+        for (p, &g) in prices.iter_mut().zip(excess) {
+            *p = (*p + (g as f64 * rate).round() as i64).clamp(0, 65536 * SCALE);
+        }
+        true
+    }
+
     fn recover(&self, priority: &[Refill]) -> Vec<f64> {
         let mut remaining = self
             .capacities
@@ -410,19 +460,10 @@ impl Model<'_> {
             // All nonnegative prices certify an upper bound on profit.
             // Capped prices and at most 2^24 units per block keep each
             // local score below 2^61 in magnitude. Sum globally in i128.
-            let mut upper = self.base as i128 * SCALE as i128;
-
-            for (r, &cap) in self.capacities.iter().enumerate() {
-                upper += prices[r] as i128 * cap as i128;
-                excess[r] = -cap * UNIT;
-            }
-            for block in &mut self.blocks {
-                if settings.expired(start) {
-                    return cut;
-                }
-
-                upper += block.price(&prices, &mut excess) as i128;
-            }
+            let Some(upper) = self.pass(&prices, &mut excess, None, || settings.expired(start))
+            else {
+                return cut;
+            };
 
             result.iterations += 1;
 
@@ -432,6 +473,7 @@ impl Model<'_> {
                 best = upper;
                 cut = Some(GateCut::capture(upper, &self.blocks));
                 self.best_prices.copy_from_slice(&prices);
+
                 let bound = -(best as f64) / SCALE as f64;
                 result.best_bound = Some(sign * bound);
 
@@ -457,25 +499,17 @@ impl Model<'_> {
                 report(result.progress());
             }
 
-            let norm = excess
-                .iter()
-                .map(|&v| (v as f64).powi(2))
-                .sum::<f64>()
-                .sqrt();
-
-            if norm == 0.
-                || result
-                    .incumbent
-                    .as_ref()
-                    .is_some_and(|pt| Some(pt.objective) == result.best_bound)
+            if result
+                .incumbent
+                .as_ref()
+                .is_some_and(|pt| Some(pt.objective) == result.best_bound)
+                || !Self::update(
+                    &mut prices,
+                    &excess,
+                    0.25 / (1. + step as f64 / 12.).powf(1.3),
+                )
             {
                 break;
-            }
-            // Floating point guides the next trial only.
-            let rate = 0.25 * SCALE as f64 / norm / (1. + step as f64 / 12.).powf(1.3);
-
-            for (p, &g) in prices.iter_mut().zip(&excess) {
-                *p = (*p + (g as f64 * rate).round() as i64).clamp(0, 65536 * SCALE);
             }
         }
 
@@ -492,6 +526,7 @@ impl Model<'_> {
                 result.incumbent = Some(pt);
             }
         }
+
         cut
     }
 }
@@ -583,7 +618,7 @@ mod tests {
                 let mut trial = Model::read(&p, &ids, || false).unwrap();
 
                 for block in &mut trial.blocks {
-                    total += block.price(&[price], &mut [0]);
+                    total += block.price(&[price], &mut [0], false);
                 }
                 assert!(total as f64 / SCALE as f64 + 1e-10 >= target);
             }

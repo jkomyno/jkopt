@@ -3,7 +3,7 @@
 
 use super::super::{Bounds, MilpMethod, Solver, Status, prices};
 use super::{GateCut, Instant, MilpSolution, Model, Progress, SCALE, Settings, UNIT, candidate};
-use std::collections::BinaryHeap;
+use std::{cmp::Reverse, collections::BinaryHeap};
 
 const KEEP: usize = 64;
 const VISITS: usize = 2_000_000;
@@ -44,14 +44,19 @@ impl Frontier {
         }
         self.visits += 1;
         let lower = current.primary.max(current.shifted);
+
         if current.load <= 0 && lower < self.omitted {
             self.ready.push((lower, current.mask));
+
             if self.ready.len() > KEEP {
-                self.omitted = self.ready.pop().expect("overflowing queue").0;
+                self.omitted = self
+                    .omitted
+                    .min(self.ready.pop().expect("overflowing queue").0);
             }
         }
         for (i, f) in flips.iter().enumerate() {
             let primary = current.primary + f.primary;
+
             if primary >= self.omitted {
                 break;
             }
@@ -83,19 +88,24 @@ impl Model<'_> {
             shifted: shifted.lower,
             load: -self.capacities.iter().sum::<i64>() * UNIT,
         };
+
         let mut flips = Vec::with_capacity(self.blocks.len());
+
         for (i, block) in self.blocks.iter().enumerate() {
             let bit = 1u128 << i;
             let cost = cut.costs[i].1;
             let other = shifted.costs[i].1;
             let on = cost < 0;
+
             if on {
                 preferred.mask |= bit;
             }
             let active = on != block.slack.is_some();
+
             if active {
                 preferred.load += block.ticks;
             }
+
             if on != (other < 0) {
                 preferred.shifted += other.abs() as i128;
             }
@@ -106,6 +116,7 @@ impl Model<'_> {
                 load: if active { -block.ticks } else { block.ticks },
             });
         }
+
         flips.sort_unstable_by_key(|f| f.primary);
         let mut frontier = Frontier::new(best);
         frontier.visit(preferred, &flips, &stop);
@@ -115,30 +126,57 @@ impl Model<'_> {
     // When fixed switches leave more spare capacity than the relaxed
     // solution, prices can be too high. A common downward shift keeps
     // relative item densities intact until a price hits zero.
-    fn shifted(&mut self) -> GateCut {
+    fn shifted(&self) -> Vec<i64> {
         let shift = self.best_prices.iter().sum::<i64>() / (2 * self.best_prices.len() as i64);
-        let prices = self
-            .best_prices
+        self.best_prices
             .iter()
             .map(|&p| (p - shift).max(0))
-            .collect::<Vec<_>>();
+            .collect()
+    }
+
+    // Adjust resource prices for this assignment only. Reordering by
+    // the resulting bound never changes the bound for omitted patterns.
+    fn refine(
+        &mut self,
+        shifted: &[i64],
+        mask: u128,
+        mut lower: i128,
+        best: f64,
+        stop: impl Fn() -> bool,
+        remaining: u64,
+    ) -> (i128, u64) {
+        let mut used = 0;
+        let mut prices = shifted.to_vec();
         let mut excess = vec![0; prices.len()];
-        let mut upper = self.base as i128 * SCALE as i128;
-        for (&p, &cap) in prices.iter().zip(&self.capacities) {
-            upper += p as i128 * cap as i128;
+
+        for step in 0..11.min(remaining) {
+            if stop() {
+                break;
+            }
+            let Some(upper) = self.pass(&prices, &mut excess, Some(mask), &stop) else {
+                break;
+            };
+
+            used += 1;
+            lower = lower.max(-upper);
+
+            if GateCut::unscale(lower) >= best
+                || !Self::update(&mut prices, &excess, 0.018 / (1. + 0.3 * step as f64))
+            {
+                break;
+            }
         }
-        for block in &mut self.blocks {
-            upper += block.price(&prices, &mut excess) as i128;
-        }
-        GateCut::capture(upper, &self.blocks)
+        (lower, used)
     }
 
     fn domain(&self, mask: u128) -> Bounds {
         let mut lo = self.problem.var_bounds().lower().to_vec();
         let mut hi = self.problem.var_bounds().upper().to_vec();
+
         for (k, b) in self.blocks.iter().enumerate() {
             lo[b.gate] = f64::from(mask & (1 << k) != 0);
             hi[b.gate] = lo[b.gate];
+
             if !b.active(&lo) {
                 for item in &b.items {
                     hi[item.col] = 0.;
@@ -165,6 +203,7 @@ impl Model<'_> {
             return;
         };
         let mut best = sign * point.objective;
+
         if self.blocks.len() > 128
             || settings.expired(start)
             || result.iterations >= settings.iteration_limit
@@ -177,11 +216,29 @@ impl Model<'_> {
         };
         solver.settings.tolerance = settings.tolerance.min(1e-8);
         let shifted = self.shifted();
+        let Some(upper) = self.pass(&shifted, &mut vec![0; shifted.len()], None, || {
+            settings.expired(start)
+        }) else {
+            return;
+        };
+        let extra = GateCut::capture(upper, &self.blocks);
         result.iterations += 1;
-        let frontier = self.patterns(cut, &shifted, best, || settings.expired(start));
+
+        if result.iterations == settings.iteration_limit || settings.expired(start) {
+            return;
+        }
+
+        let frontier = self.patterns(cut, &extra, best, || settings.expired(start));
         let mut closed = GateCut::unscale(frontier.omitted);
-        for (lower, mask) in frontier.ready.into_sorted_vec() {
+        let mut queue = frontier
+            .ready
+            .into_iter()
+            .map(|(lower, mask)| Reverse((lower, false, mask)))
+            .collect::<BinaryHeap<_>>();
+
+        while let Some(Reverse((lower, refined, mask))) = queue.pop() {
             let bound = GateCut::unscale(lower);
+
             if bound >= best
                 || settings.expired(start)
                 || result.nodes >= nodes
@@ -190,6 +247,24 @@ impl Model<'_> {
                 closed = closed.min(bound);
                 break;
             }
+
+            // Reinsert with a stronger conditional bound. The LP is
+            // needed only if this assignment still leads the queue.
+            if !refined && !queue.is_empty() {
+                let remaining = settings.iteration_limit - result.iterations;
+                let (next, used) = self.refine(
+                    &shifted,
+                    mask,
+                    lower,
+                    best,
+                    || settings.expired(start),
+                    remaining,
+                );
+                result.iterations += used;
+                queue.push(Reverse((next, true, mask)));
+                continue;
+            }
+
             solver
                 .set_var_bounds(self.domain(mask))
                 .expect("original columns");
@@ -197,20 +272,32 @@ impl Model<'_> {
             solver.settings.time_limit = settings
                 .time_limit
                 .map(|t| t.saturating_sub(start.elapsed()));
+
             result.method = MilpMethod::BranchAndBound;
             result.nodes += 1;
             let mut lp = solver.solve();
             result.iterations += lp.iterations;
             let node = solver.problem();
+
             if lp.status == Status::Infeasible
                 && lp.certificate.as_ref().is_some_and(|c| c.verify(node))
             {
                 continue;
             }
+
+            if !matches!(
+                lp.status,
+                Status::Optimal | Status::TimeLimit | Status::IterationLimit
+            ) {
+                closed = closed.min(bound);
+                break;
+            }
+
             prices::project(node, &mut lp.y);
             let lower =
                 prices::bound(node, node.var_bounds(), &lp.y, None).map_or(bound, |b| b.max(bound));
             closed = closed.min(lower);
+
             if lp.status == Status::Optimal
                 && let Some(pt) = candidate(self.problem, lp.x, self.ids, solver.settings.tolerance)
                 && sign * pt.objective < best
@@ -219,14 +306,17 @@ impl Model<'_> {
                 result.incumbent = Some(pt);
             }
             result.best_bound = Some(sign * closed.min(bound).min(best));
+
             if settings.control.is_some() {
                 report(result.progress());
             }
+
             if lp.status != Status::Optimal {
                 closed = closed.min(bound);
                 break;
             }
         }
+
         result.best_bound = Some(sign * closed.min(best));
     }
 }
@@ -244,6 +334,7 @@ mod tests {
             shifted: 11,
             load: 0,
         };
+
         let flips = (0..10)
             .map(|i| Pattern {
                 mask: 1 << i,
@@ -252,13 +343,16 @@ mod tests {
                 load: 0,
             })
             .collect::<Vec<_>>();
+
         for width in [5, 10] {
             let mut queue = Frontier::new(1.);
             queue.visit(initial, &flips[..width], &|| false);
             let mut expected = Vec::new();
+
             for mask in 0..1 << width {
                 let mut a = initial.primary;
                 let mut b = initial.shifted;
+
                 for f in &flips {
                     if f.mask & mask != 0 {
                         a += f.primary;
@@ -283,6 +377,7 @@ mod tests {
                 expected
             );
         }
+
         let mut interrupted = Frontier::new(1.);
         interrupted.visit(initial, &flips, &|| true);
         assert_eq!(interrupted.omitted, 0);
@@ -296,6 +391,7 @@ mod tests {
         // capacities, so these four choices include an optimal vertex.
         let mut seed = 17u32;
         let mut reached_limit = false;
+
         for trial in 0..40 {
             let mut entries = Vec::new();
             let mut lo = vec![f64::NEG_INFINITY; 12];
@@ -308,26 +404,32 @@ mod tests {
                     ((seed >> 16) % 13) as f64
                 })
                 .collect::<Vec<_>>();
+
             for i in 0..5 {
                 let row = 2 + i * 2;
                 let col = 3 * i;
                 lo[row] = 0.;
                 hi[row] = f64::INFINITY;
                 entries.extend([(row, col, -3.), (row + 1, col, -4.)]);
+
                 for r in 0..2 {
                     let j = col + 1 + r;
                     entries.extend([(r, j, 2.), (row, j, 2.), (row + 1, j, 2.)]);
                 }
             }
+
             let mut best = 0.0_f64;
+
             for mut code in 0..1024 {
                 let mut used = [0.; 2];
                 let mut score = 0.;
+
                 for c in costs.chunks_exact(3) {
                     let (a, b) = [(0., 0.), (1., 2.), (2., 1.), (2., 2.)][code % 4];
                     code /= 4;
                     used[0] += a;
                     used[1] += b;
+
                     if a > 0. {
                         score += c[0] + (c[1] * a + c[2] * b) / 2.;
                     }
@@ -336,6 +438,7 @@ mod tests {
                     best = best.max(score);
                 }
             }
+
             let p = Problem::maximize(
                 costs,
                 Csr::from_triplets(12, 15, entries).unwrap(),
@@ -343,6 +446,7 @@ mod tests {
                 Bounds::new(vec![0.; 15], vec![1.; 15]).unwrap(),
             )
             .unwrap();
+
             for (limit, iterations) in [(1, 10000), (100, 162), (100, 10000)] {
                 let settings = Settings {
                     iteration_limit: iterations,
@@ -356,6 +460,7 @@ mod tests {
                 );
                 assert!(result.incumbent.as_ref().unwrap().objective <= best + 1e-9);
                 reached_limit |= result.status == MilpStatus::NodeLimit;
+
                 if limit == 100 && iterations == 10000 {
                     assert_eq!(result.status, MilpStatus::Optimal, "{result:?}");
                     assert!((result.incumbent.unwrap().objective - best).abs() < 1e-9);

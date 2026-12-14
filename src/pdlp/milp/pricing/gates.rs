@@ -36,14 +36,17 @@ impl GateCut {
     pub(in crate::pdlp::milp) fn children(&self, lo: &[f64], hi: &[f64], split: usize) -> [f64; 2] {
         let mut lower = self.lower;
         let mut delta = [0; 2];
+
         for &(j, cost) in &self.costs {
             let preferred = usize::from(cost < 0);
+
             if j == split {
                 delta[1 - preferred] = i128::from(cost.abs());
             } else if lo[j] > preferred as f64 || hi[j] < preferred as f64 {
                 lower += i128::from(cost.abs());
             }
         }
+
         delta.map(|loss| Self::unscale(lower + loss))
     }
 
@@ -56,6 +59,7 @@ impl GateCut {
     ) {
         for &(j, cost) in &self.costs {
             let preferred = f64::from(cost < 0);
+
             if point[j] == preferred && Self::unscale(self.lower + i128::from(cost.abs())) > best {
                 lo[j] = preferred;
                 hi[j] = preferred;
@@ -75,6 +79,7 @@ mod tests {
             lower: -100 * SCALE as i128,
             costs: vec![(0, -9 * SCALE), (2, 4 * SCALE), (3, -5 * SCALE)],
         };
+
         let mut lo = [0.; 4];
         let mut hi = [1.; 4];
         assert_eq!(cut.children(&lo, &hi, 0), [-91., -100.]);
@@ -92,8 +97,9 @@ mod tests {
         let p = super::super::tests::instance([10., 1., 4., 2.], 8., true, 3.);
         let mut model = Model::read(&p, &[0, 2], || false).unwrap();
         let mut upper = model.base * SCALE;
+
         for block in &mut model.blocks {
-            upper += block.price(&[0], &mut [0]);
+            upper += block.price(&[0], &mut [0], false);
         }
         let cut = GateCut::capture(upper.into(), &model.blocks);
         let mut lo = [0.; 5];
