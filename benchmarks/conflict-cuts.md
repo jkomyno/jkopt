@@ -50,6 +50,24 @@ The separate regression checks verified all 2,000 scaled binary problems
 and all 80 restricted capacity models. Both builds proved all capacity
 optima.
 
+## Switched continuous flows
+
+The [flow oracle](../scripts/check_flow.py) enumerates eight binary
+switches for each of 512 seeds. A switch can control several groups
+with different polarities. Each unit of flow consumes a weighted amount
+of resource from its group and a shared budget. With switches fixed,
+assigning resource units in order of decreasing reward gives the exact
+optimum. Any unit assigned to a lower reward can move to an available
+higher reward without increasing total use. Resource budgets and costs
+are integral even when flows are fractional.
+
+Each model ran twice with equivalent upper and negated lower inequalities.
+Both builds verified all 1,024 optima, exported assignments and bounds
+within the one-second budget. [LP solve counts](results/branch-flow.tsv)
+fell from 2,660 to 2,578 in total. The new build needed fewer solves in
+36 cases, more in 26 and the same number in 962. Both had a median of
+two. The comparison includes all search changes between the two builds.
+
 ## General MIPLIB regression
 
 The [256-node comparison](results/branch-tree.tsv) uses the same 51
@@ -125,4 +143,6 @@ uv run scripts/compare_miplib.py "$after" --baseline "$before" \
   --seconds 10 --wall 40 --names $(branch_models miplib)
 python3 scripts/milp_stability.py "$after" --seeds 400
 python3 scripts/compare_capacity.py "$before" "$after" --restricted --rounds 1
+python3 scripts/check_flow.py "$before" --seeds 512
+python3 scripts/check_flow.py "$after" --seeds 512
 ```
