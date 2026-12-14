@@ -1,6 +1,8 @@
 //! Primal packing for nonnegative production variables with binary activation.
 //! Resource prices supply an independent bound, even if the packing fails.
 
+mod split;
+
 use super::{Problem, certificate};
 use crate::Csr;
 
@@ -303,7 +305,7 @@ impl<'a> Packing<'a> {
         slack.copy_from_slice(self.p.row_bounds().upper());
         let mut remaining = vec![total; colors.len()];
 
-        for lane in lanes {
+        for lane in &lanes {
             if stop() {
                 return None;
             }
@@ -341,6 +343,12 @@ impl<'a> Packing<'a> {
                     }
                 }
             }
+        }
+
+        if remaining.iter().any(|&v| v > 0.)
+            && let Some(point) = self.combine(&lanes, &graph, total, cap, stop)
+        {
+            return Some(point);
         }
 
         Some(x)
@@ -410,6 +418,43 @@ pub(super) fn trial(
 mod tests {
     use super::*;
     use crate::{Bounds, MilpStatus, Settings, solve_milp};
+
+    #[test]
+    fn split_budgets_reserve_compatible_partners() {
+        // Four budgets of three must fill six blocks of capacity two.
+        // The last two switches cannot share a block even at half load.
+        let mut entries = Vec::new();
+        let mut rhs = vec![3.; 4];
+
+        for k in 0..6 {
+            let row = rhs.len();
+            rhs.extend([2., 1.]);
+
+            for g in 0..4 {
+                let j = 6 * g + k;
+                entries.extend([(g, j, 1.), (row, j, 1.)]);
+
+                if g >= 2 {
+                    entries.push((row + 1, j + 24, 1.));
+                }
+
+                entries.extend([(rhs.len(), j, 1.), (rhs.len(), j + 24, -2.)]);
+                rhs.push(0.);
+            }
+        }
+
+        let p = Problem::maximize(
+            [vec![1.; 24], vec![0.; 24]].concat(),
+            Csr::from_triplets(rhs.len(), 48, entries).unwrap(),
+            Bounds::at_most(rhs).unwrap(),
+            Bounds::new(vec![0.; 48], [vec![2.; 24], vec![1.; 24]].concat()).unwrap(),
+        )
+        .unwrap();
+        let result = solve_milp(&p, &(24..48).collect::<Vec<_>>(), Settings::default(), 1).unwrap();
+        assert_eq!(result.status, MilpStatus::Optimal);
+        assert_eq!(result.nodes, 0);
+        assert_eq!(result.incumbent.unwrap().objective, 12.);
+    }
 
     #[test]
     fn tied_resource_rows_give_a_consistent_cover_in_every_block() {

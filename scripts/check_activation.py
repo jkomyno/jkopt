@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["highspy==1.16.1", "numpy==2.5.5"]
 # ///
-"""Independently verify the capacity proof and shuffled neos-1171448 models."""
+"""Independently verify capacity proofs on shuffled mixed-integer models."""
 
 import argparse
 import csv
@@ -17,7 +17,7 @@ from compare_miplib import MANIFEST, unpack
 from compare_roster import jkopt
 
 
-def upper_bound(path):
+def upper_bound(path, sizes):
     """Check a disjoint unit-row cover with exact integer arithmetic."""
     model = highspy.Highs()
     model.silent()
@@ -33,12 +33,10 @@ def upper_bound(path):
         raise ValueError("unexpected objective")
     a = p.a_matrix_
     starts, idx, values = a.start_, a.index_, a.value_
-    # The original file has 63 local capacities on the same 24
-    # product groups, and a separate budget on each remaining group.
     needed = {j for j, cost in enumerate(p.col_cost_) if cost == -1}
     total = 0
     bounds = p.row_upper_
-    for width, capacity in [(24, 3), (63, 8)]:
+    for width, capacity in sizes:
         for i, (start, end) in enumerate(pairwise(starts)):
             if end - start != width or bounds[i] != capacity:
                 continue
@@ -105,6 +103,9 @@ def check_orders(binary, name, proof):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
+    covers = {"neos-1171448": [(24, 3), (63, 8)], "neos-1171737": [(30, 5)]}
+    parser.add_argument("--name", choices=covers, default="neos-1171448")
+    args = parser.parse_args()
     check_orders(
-        parser.parse_args().binary, "neos-1171448", lambda path: -upper_bound(path)
+        args.binary, args.name, lambda path: -upper_bound(path, covers[args.name])
     )
