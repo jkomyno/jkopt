@@ -1,8 +1,8 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["highspy==1.16.1", "numpy==2.5.5"]
+# dependencies = ["highspy==1.16.1", "numpy==2.5.5", "pyscipopt==6.3.0"]
 # ///
-"""Compare the jkopt CLI with HiGHS or another build on cached MIPLIB inputs, one thread each."""
+"""Compare the jkopt CLI with HiGHS, SCIP or another build on cached MIPLIB inputs, one thread each."""
 
 import argparse
 import csv
@@ -20,13 +20,14 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 
 import highspy
+import pyscipopt
 from check_milp import verify
 from run_stress import ROOT, measure
 
 TOL = 1e-8
 MANIFEST = ROOT / "benchmarks" / "miplib.tsv"
-CACHE = ROOT / ".cache" / "benchmarks" / "miplib"
 HIGHS = f"HiGHS-{highspy.Highs().version()}"
+SCIP = f"SCIP-{pyscipopt.Model().version()}"
 FIELDS = [
     "name",
     "development",
@@ -92,13 +93,50 @@ def highs_worker(path, seconds):
     return 0 if status == "Optimal" else 1
 
 
+def scip_worker(path, seconds):
+    """Solve with SCIP in this process and print the fields that `measure` reads."""
+    model = pyscipopt.Model()
+    model.hideOutput()
+    model.readProblem(path)
+    # SCIP's default feasibility tolerance is 1e-6. Match the other solvers.
+    for key, value in (
+        ("limits/gap", TOL),
+        ("limits/absgap", TOL),
+        ("numerics/feastol", TOL),
+        ("parallel/maxnthreads", 1),
+        ("lp/threads", 1),
+        ("limits/time", float(seconds)),
+    ):
+        model.setParam(key, value)
+    start = perf_counter()
+    model.optimize()
+    elapsed = perf_counter() - start
+    status = {
+        "optimal": "Optimal",
+        "infeasible": "Infeasible",
+        "timelimit": "TimeLimit",
+        "unbounded": "Unbounded",
+        "inforunbd": "Infeasible",
+    }.get(model.getStatus(), model.getStatus())
+    print(f"status {status}")
+    if model.getNSols() > 0:
+        print(f"objective {model.getObjVal()!r}")
+    # SCIP reports an infinite bound as ±1e20. Omit it like HiGHS does.
+    bound = model.getDualbound()
+    if status in ("Optimal", "TimeLimit") and abs(bound) < model.infinity():
+        print(f"best bound {bound!r}")
+    print(f"nodes {model.getNNodes()}")
+    print(f"time {elapsed:.9f}")
+    return 0 if status == "Optimal" else 1
+
+
 def worker(task, *args):
     return [sys.executable, Path(__file__).resolve(), f"--worker-{task}", *args]
 
 
-def unpack(row, target, cap):
+def unpack(row, target, cap, cache):
     """Check and expand one archive. Return False if it exceeds `cap` bytes."""
-    with (CACHE / f"{row['name']}.mps.gz").open("rb") as packed:
+    with (cache / f"{row['name']}.mps.gz").open("rb") as packed:
         if hashlib.file_digest(packed, "sha256").hexdigest() != row["sha256"]:
             raise ValueError("archive does not match manifest")
         packed.seek(0)
@@ -212,16 +250,16 @@ def solve(command, path, wall):
     return run
 
 
-def compare(row, index, binary, seconds, wall, cap, *, baseline=None):
-    """Yield one result per solver. The manifest index decides who runs first."""
-    order = ["jkopt", HIGHS if baseline is None else "baseline"]
-    if index % 2:
-        order.reverse()
+def compare(row, index, binary, seconds, wall, cap, cache, *, others, baseline=None):
+    """Yield one result per solver. The manifest index rotates the order."""
+    order = ["jkopt", *others]
+    shift = index % len(order)
+    order = order[shift:] + order[:shift]
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / f"{row['name']}.mps"
         failure, sign = None, 1
         try:
-            if unpack(row, path, cap):
+            if unpack(row, path, cap, cache):
                 sign = -1 if maximizes(path) else 1
             else:
                 failure = {"status": "TooLarge", "detail": f"expands past {cap} bytes"}
@@ -232,6 +270,8 @@ def compare(row, index, binary, seconds, wall, cap, *, baseline=None):
             point = Path(tmp) / f"{label}.tsv"
             if label == HIGHS:
                 command = worker("highs", path, str(seconds))
+            elif label == SCIP:
+                command = worker("scip", path, str(seconds))
             else:
                 command = [
                     binary if label == "jkopt" else baseline,
@@ -253,7 +293,7 @@ def compare(row, index, binary, seconds, wall, cap, *, baseline=None):
             run = dict(failure) if failure else solve(command, path, wall)
             if not failure:
                 run["check"] = audit(row, run, sign)
-                if label != HIGHS and "objective" in run and not run["check"]:
+                if label not in (HIGHS, SCIP) and "objective" in run and not run["check"]:
                     run["check"] = check_point(path, point, run["objective"], wall)
             if "objective" in run and "bound" in run:
                 cost, bound = float(run["objective"]), float(run["bound"])
@@ -287,6 +327,19 @@ def main():
         "--baseline", type=Path, help="compare against this jkopt build instead of HiGHS"
     )
     parser.add_argument("--names", nargs="+")
+    parser.add_argument(
+        "--manifest",
+        type=Path,
+        default=MANIFEST,
+        help="model list; archives live in .cache/benchmarks/<stem> (default miplib.tsv)",
+    )
+    parser.add_argument(
+        "--solvers",
+        nargs="+",
+        choices=["highs", "scip"],
+        default=["highs"],
+        help="reference solvers to run beside jkopt (ignored with --baseline)",
+    )
     parser.add_argument("--seconds", type=float, default=5.0, help="solver time limit")
     parser.add_argument(
         "--wall",
@@ -313,7 +366,13 @@ def main():
         parser.error(f"build the release binary first ({args.binary})")
     if args.baseline is not None and not args.baseline.is_file():
         parser.error(f"missing baseline binary ({args.baseline})")
-    with MANIFEST.open(newline="") as source:
+    stem = args.manifest.stem
+    cache = ROOT / ".cache" / "benchmarks" / stem
+    if args.baseline is not None:
+        others = ["baseline"]
+    else:
+        others = [{"highs": HIGHS, "scip": SCIP}[s] for s in dict.fromkeys(args.solvers)]
+    with args.manifest.open(newline="") as source:
         rows = list(enumerate(csv.DictReader(source, delimiter="\t")))
     if args.names:
         missing = set(args.names) - {row["name"] for _, row in rows}
@@ -327,6 +386,7 @@ def main():
     for index, row in rows[args.offset : end]:
         for result in compare(
             row, index, args.binary.resolve(), args.seconds, wall, args.max_mib << 20,
+            cache, others=others,
             baseline=args.baseline.resolve() if args.baseline else None,
         ):
             writer.writerow(result)
@@ -337,6 +397,8 @@ if __name__ == "__main__":
     match sys.argv[1:]:
         case ["--worker-highs", model_path, limit]:
             sys.exit(highs_worker(model_path, limit))
+        case ["--worker-scip", model_path, limit]:
+            sys.exit(scip_worker(model_path, limit))
         case ["--worker-verify", model_path, point_path, value]:
             verify(Path(model_path), Path(point_path), float(value))
         case _:

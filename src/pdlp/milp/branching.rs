@@ -343,17 +343,24 @@ mod tests {
 
     #[test]
     fn probe_batches_respect_both_limits_and_match_the_integer_minimum() {
-        // Fractional LP optimum x_i = 0.5, integer optimum 1 per variable.
-        // Half coefficients deliberately leave this to the brancher.
+        // Three disjoint triangles must cover each edge. The LP optimum sets
+        // every x_i = 0.5 for 4.5, while each triangle needs two ones. Every
+        // scaled right side of a single row stays integral, so rounding rows
+        // cannot remove the half points and the gap is left to the brancher.
         let p = Problem::minimize(
-            vec![1.; 8],
-            Csr::from_triplets(8, 8, (0..8).map(|i| (i, i, 0.5))).unwrap(),
-            Bounds::new(vec![0.25; 8], vec![f64::INFINITY; 8]).unwrap(),
-            Bounds::new(vec![0.; 8], vec![1.; 8]).unwrap(),
+            vec![1.; 9],
+            Csr::from_triplets(
+                9,
+                9,
+                (0..9).flat_map(|i| [(i, i, 0.5), (i, i / 3 * 3 + (i + 1) % 3, 0.5)]),
+            )
+            .unwrap(),
+            Bounds::new(vec![0.5; 9], vec![f64::INFINITY; 9]).unwrap(),
+            Bounds::new(vec![0.; 9], vec![1.; 9]).unwrap(),
         )
         .unwrap();
 
-        let ids = (0..8).collect::<Vec<_>>();
+        let ids = (0..9).collect::<Vec<_>>();
         let solve = |threads, limit, nodes| {
             solve_milp(
                 &p,
@@ -369,19 +376,18 @@ mod tests {
         };
         let full = solve(1, 10000, 512);
         assert_eq!(full.status, MilpStatus::Optimal);
-        assert_eq!(full.incumbent.as_ref().unwrap().objective, 8.);
-        // Three batches each fix up to three variables. No infeasible
-        // side needs a second solve, even with a tight node budget.
-        assert_eq!(full.nodes, 20);
-        // The implied root fixes three variables. The remaining LP
-        // costs 5.5, while any integer solution costs at least six.
-        assert_eq!(solve(1, 10000, 8).best_bound, Some(6.));
+        assert_eq!(full.incumbent.as_ref().unwrap().objective, 6.);
+        // Probes and node order are deterministic.
+        assert_eq!(full.nodes, 28);
+        // Integer solutions cost whole numbers, so eight nodes certify the
+        // rounded LP value 5 but not the optimum 6.
+        assert_eq!(solve(1, 10000, 8).best_bound, Some(5.));
 
         for threads in [1, if cfg!(feature = "threads") { 3 } else { 1 }] {
             for limit in [1, 10, 24, 150] {
                 let stopped = solve(threads, limit, 8);
                 assert!(stopped.nodes <= 8 && stopped.iterations <= limit);
-                assert!(stopped.best_bound.is_none_or(|b| b <= 8.));
+                assert!(stopped.best_bound.is_none_or(|b| b <= 6.));
             }
 
             let again = solve(threads, 10000, 512);
@@ -389,7 +395,7 @@ mod tests {
                 (again.nodes, again.iterations),
                 (full.nodes, full.iterations)
             );
-            assert_eq!(again.incumbent.unwrap().objective, 8.);
+            assert_eq!(again.incumbent.unwrap().objective, 6.);
         }
     }
 }

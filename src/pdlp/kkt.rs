@@ -16,12 +16,25 @@ pub(crate) struct Kkt {
     pub(crate) primal_objective: f64,
     /// The dual bound certified by `y`, in minimization form.
     pub(crate) dual_objective: f64,
-    /// Constraint and bound violation over `1 + ‖b‖`.
+    /// Bound violation and constraint violation over `1 + ‖b‖`. Rows count
+    /// at the point and at its projection onto the variable bounds.
     pub(crate) primal: f64,
     /// Relative dual infeasibility, scaled by the stationarity terms for QP.
     pub(crate) dual: f64,
-    /// Objective gap over `1 + |primal| + |dual|`.
+    /// Objective gap over `1 + |primal| + |dual|`. For quadratic objectives
+    /// the gap's terms count at their size, so none can offset another.
     pub(crate) gap: f64,
+    /// The divisor of `primal`, `1 + ‖b‖`.
+    #[cfg(feature = "direct")]
+    pub(crate) primal_scale: f64,
+    /// The divisor of `dual`.
+    #[cfg(feature = "direct")]
+    pub(crate) dual_scale: f64,
+    /// The largest row violation over `1 + |bound| + Σⱼ |aᵢⱼ xⱼ|`, the
+    /// row's own scale, at the point and at its projection. `primal`
+    /// divides every row by `1 + ‖b‖`, so it lets a row with a small bound
+    /// miss by far more than the tolerance when other bounds are large.
+    pub(crate) rowwise: f64,
 }
 
 impl Kkt {
@@ -68,13 +81,33 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
     let mut cone = cones.next();
     let mut offset_norm = 0.0_f64;
     let (mut cone_primal, mut cone_dual) = (0.0_f64, 0.0_f64);
+    let mut rowwise = 0.0_f64;
+    // The gap's terms in magnitude: one per priced row and column, one per cone.
+    let mut terms = 0.0_f64;
+    // Outside its bounds a column can satisfy a row only through the
+    // violation, which a large coefficient multiplies. Judge the rows at the
+    // projection too, where that violation becomes a row error.
+    let projected: Option<Vec<f64>> = x
+        .iter()
+        .zip(vars.lower().iter().zip(vars.upper()))
+        .any(|(v, (l, u))| v < l || v > u)
+        .then(|| {
+            let inside: Vec<f64> = x
+                .iter()
+                .zip(vars.lower().iter().zip(vars.upper()))
+                .map(|(v, (&l, &u))| v.clamp(l, u))
+                .collect();
+            (0..a.nrows()).map(|row| a.row_dot(row, &inside)).collect()
+        });
 
     for (row, &multiplier) in y.iter().enumerate() {
         let (indices, values) = a.row(row);
         let mut row_activity = 0.0;
+        let mut row_size = 0.0_f64;
 
         for (&col, value) in indices.iter().zip(values) {
             row_activity += value * x[col as usize];
+            row_size += (value * x[col as usize]).abs();
             aty[col as usize] += value * multiplier;
         }
         activity.push(row_activity);
@@ -83,10 +116,16 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
             && block.rows().contains(&row)
         {
             if row + 1 == block.rows().end {
-                let values = &activity[block.rows()];
                 let multipliers = &y[block.rows()];
-                let affine = values.iter().zip(block.offset()).map(|(a, b)| a + b);
-                cone_primal = cone_primal.hypot(cone_distance(affine));
+                let distance = |values: &[f64]| {
+                    cone_distance(values.iter().zip(block.offset()).map(|(a, b)| a + b))
+                };
+                cone_primal = cone_primal.hypot(distance(&activity[block.rows()]));
+
+                if let Some(projected) = &projected {
+                    cone_primal = cone_primal.hypot(distance(&projected[block.rows()]));
+                }
+
                 cone_dual = cone_dual.hypot(cone_distance(multipliers.iter().copied()));
 
                 for (&y, &offset) in multipliers.iter().zip(block.offset()) {
@@ -94,12 +133,39 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
                     offset_norm = offset_norm.hypot(offset);
                 }
 
+                let term: f64 = multipliers
+                    .iter()
+                    .zip(&activity[block.rows()])
+                    .zip(block.offset())
+                    .map(|((y, activity), offset)| y * (activity + offset))
+                    .sum();
+                terms += term.abs();
+
                 cone = cones.next();
             }
         } else {
             let (lower, upper) = (rows.lower()[row], rows.upper()[row]);
-            primal_sq += (row_activity - row_activity.clamp(lower, upper)).powi(2);
-            price(multiplier, lower, upper, &mut dual_objective, &mut dual_sq);
+            let mut judge = |activity: f64| {
+                let violation = activity - activity.clamp(lower, upper);
+                let bound = if violation < 0.0 { lower } else { upper };
+                primal_sq += violation.powi(2);
+                rowwise = rowwise.max(violation.abs() / (1.0 + bound.abs() + row_size));
+            };
+            judge(row_activity);
+
+            if let Some(projected) = &projected {
+                judge(projected[row]);
+            }
+
+            price(
+                multiplier,
+                row_activity,
+                lower,
+                upper,
+                &mut dual_objective,
+                &mut dual_sq,
+                &mut terms,
+            );
         }
     }
 
@@ -120,10 +186,12 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
         primal_sq += (x[col] - x[col].clamp(lower, upper)).powi(2);
         price(
             cost + qx.get(col).copied().unwrap_or(0.0) - aty[col],
+            x[col],
             lower,
             upper,
             &mut dual_objective,
             &mut dual_sq,
+            &mut terms,
         );
     }
 
@@ -136,6 +204,16 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
         // A quadratic or constraint term may dominate a small linear cost.
         dual_scale = dual_scale.max(norm(qx)).max(norm(aty));
     }
+    // The signed gap sums one term per price. A violated bound or a price on
+    // an infinite bound makes a negative term, and on a QP that term can
+    // cancel the others far from the optimum while every residual is within
+    // the tolerance of its scale. Linear programs keep the signed gap, which
+    // PDHG's tolerance is defined by.
+    let gap = if quadratic {
+        terms
+    } else {
+        (primal_objective - dual_objective).abs()
+    };
     Kkt {
         primal_objective,
         dual_objective,
@@ -149,22 +227,38 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
         } else {
             f64::NAN
         },
-        gap: (primal_objective - dual_objective).abs()
-            / (1.0 + primal_objective.abs() + dual_objective.abs()),
+        gap: gap / (1.0 + primal_objective.abs() + dual_objective.abs()),
+        rowwise,
+        #[cfg(feature = "direct")]
+        primal_scale: 1.0 + b_norm,
+        #[cfg(feature = "direct")]
+        dual_scale: 1.0 + dual_scale,
     }
 }
 
-/// Accounts for one multiplier: it contributes to the dual objective through
-/// the finite bound it prices, or to the dual residual when that bound is
-/// absent.
-fn price(multiplier: f64, lower: f64, upper: f64, objective: &mut f64, residual_sq: &mut f64) {
+/// Accounts for one multiplier on `value`, the row activity or column value
+/// it prices: it contributes to the dual objective through the finite bound
+/// it prices, or to the dual residual when that bound is absent. Its gap term
+/// `multiplier × (value − bound)`, with an absent bound as zero, adds to
+/// `terms` in magnitude.
+fn price(
+    multiplier: f64,
+    value: f64,
+    lower: f64,
+    upper: f64,
+    objective: &mut f64,
+    residual_sq: &mut f64,
+    terms: &mut f64,
+) {
     let bound = if multiplier > 0.0 { lower } else { upper };
 
     if multiplier == 0.0 {
     } else if bound.is_finite() {
         *objective += bound * multiplier;
+        *terms += (multiplier * (value - bound)).abs();
     } else {
         *residual_sq += multiplier * multiplier;
+        *terms += (multiplier * value).abs();
     }
 }
 
@@ -206,6 +300,74 @@ mod tests {
     }
 
     #[test]
+    fn a_bound_violation_counts_with_the_row_error_it_hides() {
+        // minimize x1 subject to x1 - 1e9 x0 = 1 and x >= 0, so the optimum
+        // is 1. At x0 = -1e-9 the row holds with x1 = 0 and zero prices give
+        // a zero gap, but at the bound x0 = 0 the row misses by 1.
+        let a = Csr::from_triplets(1, 2, [(0, 0, -1e9), (0, 1, 1.0)]).unwrap();
+        let problem = Problem::minimize(
+            vec![0.0, 1.0],
+            a,
+            Bounds::equal_to(vec![1.0]).unwrap(),
+            Bounds::nonnegative(2),
+        )
+        .unwrap();
+        let kkt = evaluate(&problem, &[-1e-9, 0.0], &[0.0], &mut Products::default());
+        assert_eq!((kkt.primal_objective, kkt.dual, kkt.gap), (0.0, 0.0, 0.0));
+        // A miss of 1 over 1 + ‖b‖ with ‖b‖ at most √2.
+        assert!(kkt.primal > 0.4, "{kkt:?}");
+    }
+
+    #[test]
+    fn a_row_with_a_small_bound_is_judged_on_its_own_scale() {
+        // x0 - x1 >= 0 misses by 1e-5 next to x0 + x1 <= 1e6. Over
+        // 1 + ‖b‖ the miss looks like 1e-11, but the row sums terms near 1.
+        let a = Csr::from_triplets(2, 2, [(0, 0, 1.0), (0, 1, -1.0), (1, 0, 1.0), (1, 1, 1.0)])
+            .unwrap();
+
+        let problem = Problem::minimize(
+            vec![0.0, 1.0],
+            a,
+            Bounds::new(vec![0.0, f64::NEG_INFINITY], vec![f64::INFINITY, 1e6]).unwrap(),
+            Bounds::nonnegative(2),
+        )
+        .unwrap();
+
+        let kkt = evaluate(
+            &problem,
+            &[1.0, 1.0 + 1e-5],
+            &[0.0, 0.0],
+            &mut Products::default(),
+        );
+        assert!(kkt.primal < 1e-10, "{kkt:?}");
+        assert!(kkt.rowwise > 1e-6, "{kkt:?}");
+    }
+
+    #[test]
+    fn a_price_on_an_infinite_bound_cannot_close_a_quadratic_gap() {
+        // minimize ½ w² − t subject to t − w <= 0 and t, w >= 0, with optimum
+        // -0.5 at t = w = 1. At t = 0.25, w = 0.5 and y = -0.5 the objectives
+        // agree: the row's gap term 0.125 cancels -0.125, the reduced cost
+        // -0.5 of t, which points at its infinite upper bound, times t.
+        let a = Csr::from_triplets(1, 2, [(0, 0, 1.0), (0, 1, -1.0)]).unwrap();
+
+        let problem = Problem::minimize(
+            vec![-1.0, 0.0],
+            a,
+            Bounds::at_most(vec![0.0]).unwrap(),
+            Bounds::nonnegative(2),
+        )
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(2, 2, [(1, 1, 1.0)]).unwrap())
+        .unwrap();
+
+        let kkt = evaluate(&problem, &[0.25, 0.5], &[-0.5], &mut Products::default());
+        assert_eq!((kkt.primal_objective, kkt.dual_objective), (-0.125, -0.125));
+        // Both terms at their size, 0.25, over 1 + 0.125 + 0.125.
+        assert_eq!(kkt.gap, 0.2);
+    }
+
+    #[test]
     fn an_undefined_measure_makes_the_worst_undefined() {
         let kkt = Kkt {
             primal_objective: 0.0,
@@ -213,6 +375,11 @@ mod tests {
             primal: 0.0,
             dual: f64::NAN,
             gap: 0.0,
+            rowwise: 0.0,
+            #[cfg(feature = "direct")]
+            primal_scale: 1.0,
+            #[cfg(feature = "direct")]
+            dual_scale: 1.0,
         };
         assert!(kkt.worst().is_nan());
     }

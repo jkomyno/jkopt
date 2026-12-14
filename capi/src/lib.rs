@@ -120,7 +120,9 @@ pub struct JkoptSolutionInfo {
     pub objective: f64,
     /// Dual objective estimate, or the global bound of a mixed-integer search.
     pub bound: f64,
-    /// Relative distance between the objective and the bound.
+    /// Relative distance between the objective and the bound. For a quadratic
+    /// objective each price's share of it counts at its size, so it can be
+    /// larger.
     pub gap: f64,
     /// Relative violation of the constraints, or the largest absolute
     /// violation for a mixed-integer point.

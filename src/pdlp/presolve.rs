@@ -23,7 +23,7 @@ fn explain(problem: &Problem, row: usize, sign: f64, changes: &[Tightening]) -> 
     let mut y = vec![0.0; problem.num_rows()];
 
     let mut aty = vec![0.0; problem.num_vars()];
-    let mut add = |row: usize, weight: f64, prices: &mut [f64]| {
+    let add = |y: &mut [f64], prices: &mut [f64], row: usize, weight: f64| {
         y[row] += weight;
         let (indices, values) = problem.constraints().row(row);
 
@@ -31,7 +31,7 @@ fn explain(problem: &Problem, row: usize, sign: f64, changes: &[Tightening]) -> 
             prices[col as usize] += weight * a;
         }
     };
-    add(row, sign, &mut aty);
+    add(&mut y, &mut aty, row, sign);
 
     for change in changes.iter().rev() {
         let price = aty[change.col];
@@ -42,7 +42,24 @@ fn explain(problem: &Problem, row: usize, sign: f64, changes: &[Tightening]) -> 
                 return Reduction::Unchanged;
             };
             work = remaining;
-            add(change.row, -price / change.coefficient, &mut aty);
+            let a = change.coefficient;
+            let mut weight = -price / a;
+
+            // A rounded quotient such as 2/3 leaves a remainder that voids
+            // the certificate on an unbounded column. Scaling the whole
+            // combination by |a| instead keeps integer multipliers exact.
+            if weight.mul_add(a, price) != 0.0
+                && let Some(remaining) = work.checked_sub(y.len() + aty.len())
+            {
+                work = remaining;
+
+                for v in y.iter_mut().chain(&mut aty) {
+                    *v *= a.abs();
+                }
+
+                weight = -price * a.signum();
+            }
+            add(&mut y, &mut aty, change.row, weight);
             aty[change.col] = 0.0;
         }
     }
@@ -107,12 +124,13 @@ pub(super) fn propagate(
                 for (j, a) in entries() {
                     isolated[j] = false;
                     let a = sign * a;
-                    let term = a * if a > 0.0 { upper[j] } else { lower[j] };
+                    let end = if a > 0.0 { upper[j] } else { lower[j] };
+                    let term = a * end;
 
-                    if term.is_finite() {
-                        sum = (sum + term.next_up()).next_up();
-                    } else {
+                    if !term.is_finite() {
                         infinite += 1;
+                    } else if end != 0.0 {
+                        sum = (sum + term.next_up()).next_up();
                     }
                 }
                 if infinite == 0 && sum < bound {
@@ -124,21 +142,27 @@ pub(super) fn propagate(
 
                 for (col, coefficient) in entries() {
                     let a = sign * coefficient;
-                    let term = a * if a > 0.0 { upper[col] } else { lower[col] };
-                    let others = if infinite == 0 {
+                    let end = if a > 0.0 { upper[col] } else { lower[col] };
+                    let term = a * end;
+                    let others = if infinite == 0 && end != 0.0 {
                         (sum - term.next_down()).next_up()
-                    } else if term.is_infinite() {
+                    } else if infinite == 0 || term.is_infinite() {
                         sum
                     } else {
                         continue;
                     };
 
-                    // Round outward so replay of a certificate may safely use this box.
-                    let implied = (bound - others).next_down() / a;
-                    let implied = if a > 0.0 {
-                        implied.next_down()
+                    // Round outward so replay of a certificate may safely use
+                    // this box. Zero endpoints and a zero slack are exact. A
+                    // step away from them is a subnormal bound, and the exact
+                    // dot products that check points and prices reject it.
+                    let slack = bound - others;
+                    let implied = if slack == 0.0 {
+                        0.0
+                    } else if a > 0.0 {
+                        (slack.next_down() / a).next_down()
                     } else {
-                        implied.next_up()
+                        (slack.next_down() / a).next_up()
                     };
                     let current = if a > 0.0 {
                         &mut lower[col]

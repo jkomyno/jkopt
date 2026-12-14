@@ -1102,3 +1102,332 @@ fn boxed_dual_flips_cross_multiple_pricing_blocks_in_order() {
         }
     }
 }
+
+#[test]
+fn rounded_vertices_and_rays_still_certify_unbounded_lps() {
+    // min x + y with 3x + 2y <= -1 and -x + 4y <= 2 recedes along (-4, -1).
+    // The simplex stops at x = -2 with one ulp of roundoff, which leaves
+    // the second row violated in exact arithmetic.
+    let roundoff = Problem::minimize(
+        vec![1., 1.],
+        Csr::from_triplets(2, 2, [(0, 0, 3.), (0, 1, 2.), (1, 0, -1.), (1, 1, 4.)]).unwrap(),
+        Bounds::at_most(vec![-1., 2.]).unwrap(),
+        Bounds::free(2),
+    )
+    .unwrap();
+
+    // max 1.5z - 3x with -x + 3y - z <= -7 and 3x - y + 2z <= 5 recedes
+    // along (-5, 1, 8), tangent to both rows. The vertex (0, -9/5, 8/5)
+    // and the unit ray (-1, 0.2, 1.6) have no exact f64 values.
+    let rational = Problem::maximize(
+        vec![-3., 0., 1.5],
+        Csr::from_triplets(
+            2,
+            3,
+            [
+                (0, 0, -1.),
+                (0, 1, 3.),
+                (0, 2, -1.),
+                (1, 0, 3.),
+                (1, 1, -1.),
+                (1, 2, 2.),
+            ],
+        )
+        .unwrap(),
+        Bounds::at_most(vec![-7., 5.]).unwrap(),
+        Bounds::new(
+            vec![f64::NEG_INFINITY, f64::NEG_INFINITY, -3.],
+            vec![f64::INFINITY; 3],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+
+    for lp in [roundoff, rational] {
+        let result = Solver::new_simplex(&lp, settings()).unwrap().solve();
+        assert_eq!(result.status, Status::Unbounded);
+        assert!(result.certificate.is_some_and(|ray| ray.verify(&lp)));
+    }
+}
+
+#[test]
+fn a_large_row_scale_cannot_hide_a_big_m_violation() {
+    // x <= 1e9 y with x + z <= 7. Scaling the first row by 2^-30 shrinks
+    // the violation of x = 7, y = 0 below the scaled stopping test.
+    // The optimum keeps the row: x = 7 needs y = 7e-9.
+    let lp = Problem::minimize(
+        vec![-1., 1., 0.],
+        Csr::from_triplets(2, 3, [(0, 0, -1.), (0, 1, 1e9), (1, 0, 1.), (1, 2, 1.)]).unwrap(),
+        Bounds::new(vec![0., f64::NEG_INFINITY], vec![f64::INFINITY, 7.]).unwrap(),
+        Bounds::new(vec![0.; 3], vec![f64::INFINITY, 1., 1.]).unwrap(),
+    )
+    .unwrap();
+
+    let mut opts = settings();
+    opts.tolerance = 1e-8;
+    let result = Solver::new_simplex(&lp, opts).unwrap().solve();
+    assert_eq!(result.status, Status::Optimal);
+    assert_eq!(result.x[0], 7.);
+    assert!((1e9 * result.x[1] - result.x[0]).abs() <= 1e-7);
+}
+
+#[test]
+fn a_stalled_tighter_reprice_is_judged_in_original_units() {
+    // Fixing w = 1 in y + w <= 1 forces y = 0 and x = 0 exactly. Within
+    // the tolerance, y = 7e-9 still admits x = 7. The tighter reprice
+    // cannot pivot that violation out, nor certify infeasibility.
+    let lp = Problem::minimize(
+        vec![-1., 1., 0., 0.],
+        Csr::from_triplets(
+            3,
+            4,
+            [
+                (0, 0, -1.),
+                (0, 1, 1e9),
+                (1, 0, 1.),
+                (1, 2, 1.),
+                (2, 1, 1.),
+                (2, 3, 1.),
+            ],
+        )
+        .unwrap(),
+        Bounds::new(
+            vec![0., f64::NEG_INFINITY, f64::NEG_INFINITY],
+            vec![f64::INFINITY, 7., 1.],
+        )
+        .unwrap(),
+        Bounds::new(vec![0., 0., 0., 1.], vec![f64::INFINITY, 1., 1., 1.]).unwrap(),
+    )
+    .unwrap();
+
+    let mut opts = settings();
+    opts.tolerance = 1e-8;
+    let result = Solver::new_simplex(&lp, opts).unwrap().solve();
+    assert_eq!(result.status, Status::Optimal);
+    assert!(result.residuals.primal <= 1e-8);
+    let x = &result.x;
+    assert!(1e9 * x[1] - x[0] >= -1e-7 && x[1] + x[3] <= 1. + 1e-7);
+    // The exact optimum is zero. A tolerance point cannot raise the bound.
+    assert!(result.dual_objective <= 0.);
+}
+
+#[test]
+fn a_violation_below_the_tolerance_is_judged_without_a_certificate() {
+    // x + y >= 1000 and x + y <= 1000 - 3e-8. The Farkas ray (1, -1) shows
+    // a gap of 3e-8, too small next to its magnitude of 2000 to certify.
+    // Relative to the bounds, x = (1000, 0) is within the tolerance.
+    let lp = |upper: f64| {
+        Problem::minimize(
+            vec![1., 2.],
+            Csr::from_triplets(2, 2, [(0, 0, 1.), (0, 1, 1.), (1, 0, 1.), (1, 1, 1.)]).unwrap(),
+            Bounds::new(vec![1000., f64::NEG_INFINITY], vec![f64::INFINITY, upper]).unwrap(),
+            Bounds::nonnegative(2),
+        )
+        .unwrap()
+    };
+
+    let mut opts = settings();
+    opts.tolerance = 1e-8;
+    let result = Solver::new_simplex(&lp(999.999_999_97), opts.clone())
+        .unwrap()
+        .solve();
+    assert_eq!(result.status, Status::Optimal);
+    assert!(result.residuals.primal <= 1e-8);
+    assert!((result.objective - 1000.).abs() <= 1e-6);
+
+    let infeasible = lp(999.);
+    let result = Solver::new_simplex(&infeasible, opts).unwrap().solve();
+    assert_eq!(result.status, Status::Infeasible);
+    assert!(result.certificate.unwrap().verify(&infeasible));
+}
+
+#[test]
+fn a_large_tableau_entry_cannot_hide_the_column_that_repairs_a_row() {
+    // min w with 1e10 x - 2w <= -1, 1e6 y - z + 3w = 0 and 1e6 z >= 0,
+    // so w = 0.5 is optimal. After scaling and one pivot, the only column
+    // that can repair the violated row has an entry far below 1e-8 times
+    // the row's largest one. It is unbounded, so the row proves nothing.
+    let lp = Problem::minimize(
+        vec![0., 0., 0., 1.],
+        Csr::from_triplets(
+            3,
+            4,
+            [
+                (0, 0, 1e10),
+                (0, 3, -2.),
+                (1, 1, 1e6),
+                (1, 2, -1.),
+                (1, 3, 3.),
+                (2, 2, 1e6),
+            ],
+        )
+        .unwrap(),
+        Bounds::new(
+            vec![f64::NEG_INFINITY, 0., 0.],
+            vec![-1., 0., f64::INFINITY],
+        )
+        .unwrap(),
+        Bounds::nonnegative(4),
+    )
+    .unwrap();
+
+    let mut opts = settings();
+    opts.tolerance = 1e-8;
+    let result = Solver::new_simplex(&lp, opts).unwrap().solve();
+    assert_eq!(result.status, Status::Optimal);
+    assert!(result.residuals.primal <= 1e-8);
+    assert!((result.objective - 0.5).abs() <= 1e-9);
+}
+
+#[test]
+fn a_bound_violation_cannot_stand_in_for_a_row() {
+    // Reduced from a random LP. The optimum is 2 at x = (0, 1, 1). Keeping
+    // x2 at zero needs x0 = -1 / 7e9, a bound violation near 1e-10 that
+    // satisfies the first row and gives objective 1. At x0 = 0 that row
+    // misses by 1.
+    let lp = Problem::minimize(
+        vec![0., 1., 1.],
+        Csr::from_triplets(2, 3, [(0, 0, -7e9), (1, 0, 1.), (1, 1, 1.), (0, 2, 1.)]).unwrap(),
+        Bounds::equal_to(vec![1., 1.]).unwrap(),
+        Bounds::nonnegative(3),
+    )
+    .unwrap();
+
+    let mut opts = settings();
+    opts.tolerance = 1e-8;
+    let result = Solver::new_simplex(&lp, opts).unwrap().solve();
+    assert_eq!(result.status, Status::Optimal, "{result:?}");
+    assert!((result.objective - 2.).abs() <= 3e-8, "{result:?}");
+}
+
+#[test]
+fn a_row_with_a_zero_bound_cannot_borrow_tolerance_from_large_bounds() {
+    // A random LP. Row r3 missed its zero bound by 1.4e-5, about the size of
+    // its own terms but 1e-9 next to the bound 1e4 of r1, and the reported
+    // objective was 56.0521. The exact optimum prices r3 at 890.6 and is
+    // 2197795596829559 / 39201169559000.
+    let lp = jkopt::parse_mps(
+        r"NAME L863
+ROWS
+ N obj
+ L r0
+ L r1
+ L r2
+ G r3
+ G r4
+COLUMNS
+ x0 obj 5.0
+ x0 r0 -700.0
+ x0 r1 -15.0
+ x0 r2 3.0
+ x0 r3 -1.5e-06
+ x1 obj 5.0
+ x1 r0 15000.0
+ x1 r1 0.1
+ x1 r4 2.0
+ x2 obj 2.0
+ x2 r0 3.0
+ x2 r3 -100000.0
+ x3 obj 1000.0
+ x3 r1 1000.0
+ x3 r2 -15000000.0
+ x3 r3 1.0
+ x3 r4 -0.0007
+ x4 obj 0.5
+ x4 r1 -2.0
+ x4 r2 3.0
+ x4 r4 -300.0
+ x5 obj 0.5
+ x5 r0 2.0
+ x5 r1 100.0
+ x5 r3 3.0
+ x5 r4 -100000.0
+ x6 obj 5.0
+ x6 r2 7000000.0
+ x6 r4 1.0
+RHS
+ rhs r0 3.0
+ rhs r1 10000.0
+ rhs r2 0.0
+ rhs r3 0.0
+ rhs r4 1.0
+BOUNDS
+ UP bnd x1 10000.0
+ UP bnd x3 10000.0
+ UP bnd x4 10.0
+ UP bnd x5 10000.0
+ENDATA
+",
+    )
+    .unwrap()
+    .problem;
+
+    let mut opts = settings();
+    opts.tolerance = 1e-8;
+    let result = Solver::new_simplex(&lp, opts).unwrap().solve();
+    assert_eq!(result.status, Status::Optimal, "{result:?}");
+    let exact = 2_197_795_596_829_559. / 39_201_169_559_000.;
+    assert!(
+        (result.objective - exact).abs() <= 1e-8 * exact,
+        "{result:?}"
+    );
+}
+
+#[test]
+fn rows_with_zero_bounds_cannot_hide_infeasibility_behind_a_large_bound() {
+    // A random LP with no feasible point. The equality r0 and the row r1
+    // missed their zero bounds by 3.3e-4 and 6.7e-4, which looked like
+    // 7e-10 next to the bound 1e6 of r2, and the point was reported optimal.
+    let lp = jkopt::parse_mps(
+        r"NAME L1886
+ROWS
+ N obj
+ E r0
+ G r1
+ E r2
+ E r3
+COLUMNS
+ x0 obj 0.5
+ x0 r2 300000000.0
+ x0 r3 -300000.0
+ x1 obj 1.0
+ x1 r0 0.003
+ x1 r1 -700000.0
+ x1 r3 2.0
+ x2 obj 1000.0
+ x2 r1 2.0
+ x2 r3 7.000000000000001e-05
+ x3 obj 1000.0
+ x3 r0 300000.0
+ x3 r1 0.30000000000000004
+ x3 r2 3.0
+ x4 obj 1.0
+ x4 r0 1.0
+ x4 r1 -2.0
+ x4 r2 3000000000.0
+ x4 r3 1.0
+ x5 obj 0.5
+ x5 r1 1.5
+RHS
+ rhs r0 0.0
+ rhs r1 0.0
+ rhs r2 1000000.0
+ rhs r3 -1.0
+BOUNDS
+ UP bnd x0 10000.0
+ UP bnd x1 10000.0
+ UP bnd x2 570000.0
+ UP bnd x4 10000.0
+ UP bnd x5 10.0
+ENDATA
+",
+    )
+    .unwrap()
+    .problem;
+
+    let mut opts = settings();
+    opts.tolerance = 1e-8;
+    let result = Solver::new_simplex(&lp, opts).unwrap().solve();
+    assert_eq!(result.status, Status::Infeasible, "{result:?}");
+    assert!(result.certificate.unwrap().verify(&lp));
+}

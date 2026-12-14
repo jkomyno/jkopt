@@ -1,0 +1,967 @@
+//! Complemented mixed-integer rounding on aggregated rows, after
+//! Marchand and Wolsey (2001). Floating-point estimates choose the rows,
+//! the bound substitutions and the divisor. The chosen cut is then derived
+//! again with directed rounding, so it holds for the exact input data.
+
+use super::Cut;
+use crate::{Csr, Problem};
+
+// Work limits for one separation round.
+const STARTS: usize = 2000;
+const AGGREGATIONS: usize = 5;
+const DIVISORS: usize = 8;
+// Fractional parts of the scaled right side that give useful cuts.
+const FRACTION: (f64, f64) = (0.05, 0.999);
+const DYNAMISM: f64 = 1e6;
+const EFFICACY: f64 = 1e-4;
+// Error-free transformations are exact only well above the subnormal range.
+const TINY: f64 = 1e-250;
+
+/// Bounds on an exact real number.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Real {
+    lo: f64,
+    hi: f64,
+}
+
+// A rounded result r with the sign of its rounding error encloses the
+// exact value in at most one ulp. A NaN error yields a NaN enclosure.
+fn enclose(r: f64, error: f64) -> (f64, f64) {
+    if error == 0. {
+        (r, r)
+    } else if error > 0. {
+        (r, r.next_up())
+    } else if error < 0. {
+        (r.next_down(), r)
+    } else {
+        (f64::NAN, f64::NAN)
+    }
+}
+
+fn sum(a: f64, b: f64) -> (f64, f64) {
+    let s = a + b;
+    let v = s - a;
+    enclose(s, (a - (s - v)) + (b - v))
+}
+
+fn product(a: f64, b: f64) -> (f64, f64) {
+    if a == 0. || b == 0. {
+        return (0., 0.);
+    }
+    let p = a * b;
+
+    if p.abs() < TINY {
+        return (p.next_down(), p.next_up());
+    }
+    enclose(p, a.mul_add(b, -p))
+}
+
+// The remainder a - q b of a rounded quotient is exact and has the sign
+// of the error times the sign of b.
+fn quotient(a: f64, b: f64) -> (f64, f64) {
+    if a == 0. {
+        return (0., 0.);
+    }
+    let q = a / b;
+
+    if q.abs() < TINY || a.abs() < TINY {
+        return (q.next_down(), q.next_up());
+    }
+    enclose(q, (-q).mul_add(b, a) * b.signum())
+}
+
+impl Real {
+    const ZERO: Self = Self::exact(0.);
+
+    const fn exact(v: f64) -> Self {
+        Self { lo: v, hi: v }
+    }
+
+    fn plus(self, other: Self) -> Self {
+        Self {
+            lo: sum(self.lo, other.lo).0,
+            hi: sum(self.hi, other.hi).1,
+        }
+    }
+
+    fn times(self, s: f64) -> Self {
+        let (a, b) = if s < 0. {
+            (self.hi, self.lo)
+        } else {
+            (self.lo, self.hi)
+        };
+
+        Self {
+            lo: product(a, s).0,
+            hi: product(b, s).1,
+        }
+    }
+
+    fn over(self, s: f64) -> Self {
+        let (a, b) = if s < 0. {
+            (self.hi, self.lo)
+        } else {
+            (self.lo, self.hi)
+        };
+
+        Self {
+            lo: quotient(a, s).0,
+            hi: quotient(b, s).1,
+        }
+    }
+
+    fn neg(self) -> Self {
+        Self {
+            lo: -self.hi,
+            hi: -self.lo,
+        }
+    }
+
+    fn mid(self) -> f64 {
+        0.5 * self.lo + 0.5 * self.hi
+    }
+}
+
+/// A row with one continuous column x and one integer column y, read as
+/// slack = side (rhs - ax x - ay y) >= 0 with side +1 on the upper row bound.
+#[derive(Clone, Copy, Debug)]
+struct Link {
+    side: f64,
+    rhs: f64,
+    ax: f64,
+    y: usize,
+    ay: f64,
+}
+
+impl Link {
+    fn slack(&self, x: f64, y: f64) -> f64 {
+        self.side * (self.rhs - self.ax * x - self.ay * y)
+    }
+
+    // x = (rhs - ay y - side slack) / ax bounds x from above when side / ax > 0.
+    fn upper(&self) -> bool {
+        self.side * self.ax > 0.
+    }
+}
+
+/// How a continuous column becomes a nonnegative variable.
+#[derive(Clone, Copy, Debug)]
+enum Substitute {
+    Lower,
+    Upper,
+    Link(Link),
+}
+
+struct Int {
+    col: usize,
+    coef: Real,
+    lower: f64,
+    upper: f64,
+}
+
+struct Cont {
+    col: usize,
+    how: Substitute,
+    coef: Real,
+    value: f64,
+}
+
+/// The aggregated row after substituting every continuous column. Each
+/// integer column is complemented later, so its coefficient is untransformed.
+struct Base {
+    rhs: Real,
+    ints: Vec<Int>,
+    conts: Vec<Cont>,
+}
+
+struct Separator<'a> {
+    p: &'a Problem,
+    integer: &'a [bool],
+    x: &'a [f64],
+    rows: usize,
+    columns: Csr<f64>,
+    activity: Vec<f64>,
+    links: Vec<Vec<Link>>,
+    // The aggregated row sum coef[j] x[j] <= rhs.
+    coef: Vec<Real>,
+    member: Vec<bool>,
+    support: Vec<usize>,
+    rhs: Real,
+    used: Vec<usize>,
+}
+
+impl Separator<'_> {
+    fn lower(&self, j: usize) -> f64 {
+        self.p.var_bounds().lower()[j]
+    }
+
+    fn upper(&self, j: usize) -> f64 {
+        self.p.var_bounds().upper()[j]
+    }
+
+    fn clear(&mut self) {
+        for &j in &self.support {
+            self.coef[j] = Real::ZERO;
+            self.member[j] = false;
+        }
+        self.support.clear();
+        self.used.clear();
+        self.rhs = Real::ZERO;
+    }
+
+    // Add weight times row i, on its upper side for a positive weight.
+    fn add(&mut self, i: usize, weight: f64) {
+        let bounds = self.p.row_bounds();
+        let side = if weight > 0. {
+            bounds.upper()[i]
+        } else {
+            bounds.lower()[i]
+        };
+        self.rhs = self.rhs.plus(Real::exact(side).times(weight));
+        let (js, vs) = self.p.constraints().row(i);
+
+        for (&j, &v) in js.iter().zip(vs) {
+            let j = j as usize;
+
+            if !self.member[j] {
+                self.member[j] = true;
+                self.support.push(j);
+            }
+            self.coef[j] = self.coef[j].plus(Real::exact(v).times(weight));
+        }
+        self.used.push(i);
+    }
+
+    // The nearest simple or variable bound, and its distance from x.
+    fn substitute(&self, j: usize) -> Option<(Substitute, f64)> {
+        let (l, u, v) = (self.lower(j), self.upper(j), self.x[j]);
+        let mut low = l.is_finite().then(|| (Substitute::Lower, (v - l).max(0.)));
+        let mut high = u.is_finite().then(|| (Substitute::Upper, (u - v).max(0.)));
+
+        for link in &self.links[j] {
+            let distance = link.slack(v, self.x[link.y]).max(0.) / link.ax.abs();
+            let slot = if link.upper() { &mut high } else { &mut low };
+
+            if slot.is_none_or(|(_, d)| distance <= d) {
+                *slot = Some((Substitute::Link(*link), distance));
+            }
+        }
+
+        // At equal distances a variable bound brings its integer into the cut.
+        let simple = |s: &(Substitute, f64)| !matches!(s.0, Substitute::Link(_));
+
+        match (low, high) {
+            (Some(a), Some(b)) => Some(if (a.1, simple(&a)) <= (b.1, simple(&b)) {
+                a
+            } else {
+                b
+            }),
+            (a, b) => a.or(b),
+        }
+    }
+
+    fn base(&self) -> Option<Base> {
+        let mut rhs = self.rhs;
+        let mut ints = Vec::new();
+        let mut conts = Vec::new();
+
+        for &j in &self.support {
+            let c = self.coef[j];
+
+            if c == Real::ZERO {
+                continue;
+            }
+
+            if self.integer[j] {
+                ints.push((j, c));
+                continue;
+            }
+            let (how, _) = self.substitute(j)?;
+            let (coef, value) = match how {
+                Substitute::Lower => {
+                    rhs = rhs.plus(c.times(self.lower(j)).neg());
+                    (c, self.x[j] - self.lower(j))
+                }
+                Substitute::Upper => {
+                    rhs = rhs.plus(c.times(self.upper(j)).neg());
+                    (c.neg(), self.upper(j) - self.x[j])
+                }
+                Substitute::Link(link) => {
+                    let t = c.over(link.ax);
+                    rhs = rhs.plus(t.times(link.rhs).neg());
+                    ints.push((link.y, t.times(link.ay).neg()));
+                    (t.times(-link.side), link.slack(self.x[j], self.x[link.y]))
+                }
+            };
+            conts.push(Cont {
+                col: j,
+                how,
+                coef,
+                value: value.max(0.),
+            });
+        }
+
+        ints.sort_by_key(|t| t.0);
+        let mut merged: Vec<Int> = Vec::with_capacity(ints.len());
+
+        for (col, coef) in ints {
+            match merged.last_mut() {
+                Some(t) if t.col == col => t.coef = t.coef.plus(coef),
+                _ => {
+                    // Complementing keeps integrality only at an integral endpoint.
+                    let integral = |v: f64| v.is_finite() && v.fract() == 0.;
+                    let (lower, upper) = (self.lower(col), self.upper(col));
+                    merged.push(Int {
+                        col,
+                        coef,
+                        lower: if integral(lower) {
+                            lower
+                        } else {
+                            f64::NEG_INFINITY
+                        },
+                        upper: if integral(upper) {
+                            upper
+                        } else {
+                            f64::INFINITY
+                        },
+                    });
+                }
+            }
+        }
+
+        if merged
+            .iter()
+            .any(|t| !t.lower.is_finite() && !t.upper.is_finite())
+        {
+            return None;
+        }
+
+        Some(Base {
+            rhs,
+            ints: merged,
+            conts,
+        })
+    }
+
+    // Distance of an integer from the endpoint it is complemented to.
+    fn offset(&self, t: &Int, up: bool) -> f64 {
+        if up {
+            t.upper - self.x[t.col]
+        } else {
+            self.x[t.col] - t.lower
+        }
+    }
+
+    // Estimated efficacy of the cut for a divisor, in transformed space.
+    fn estimate(&self, base: &Base, flips: &[bool], delta: f64) -> Option<f64> {
+        let mut beta = base.rhs.mid();
+
+        for (t, &up) in base.ints.iter().zip(flips) {
+            beta -= t.coef.mid() * if up { t.upper } else { t.lower };
+        }
+        let b = beta / delta;
+        let f0 = b - b.floor();
+
+        if !(FRACTION.0..=FRACTION.1).contains(&f0) {
+            return None;
+        }
+
+        let mut violation = -b.floor();
+        let mut norm = 0.;
+
+        for (t, &up) in base.ints.iter().zip(flips) {
+            let a = if up { -t.coef.mid() } else { t.coef.mid() } / delta;
+            let g = a.floor() + (a - a.floor() - f0).max(0.) / (1. - f0);
+            violation += g * self.offset(t, up).max(0.);
+            norm += g * g;
+        }
+
+        for c in &base.conts {
+            let a = c.coef.mid() / delta;
+
+            if a < 0. {
+                let g = a / (1. - f0);
+                violation += g * c.value;
+                norm += g * g;
+            }
+        }
+
+        (norm > 0.).then(|| violation / norm.sqrt())
+    }
+
+    // Choose a divisor and complementation, then derive the cut.
+    fn cut(&self) -> Option<Cut> {
+        let base = self.base()?;
+        let mut flips: Vec<bool> = base
+            .ints
+            .iter()
+            .map(|t| {
+                !t.lower.is_finite()
+                    || (t.upper.is_finite() && self.offset(t, true) < self.offset(t, false))
+            })
+            .collect();
+
+        // Integers strictly inside their domains propose divisors.
+        let mut inner: Vec<(f64, usize)> = base
+            .ints
+            .iter()
+            .zip(&flips)
+            .enumerate()
+            .filter_map(|(k, (t, &up))| {
+                let v = self.offset(t, up);
+                let a = t.coef.mid().abs();
+
+                (v > 1e-6 && v < t.upper - t.lower - 1e-6 && a > 1e-6 && a.is_finite())
+                    .then_some((v, k))
+            })
+            .collect();
+        inner.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut deltas: Vec<f64> = Vec::new();
+
+        for &(_, k) in &inner {
+            let d = base.ints[k].coef.mid().abs();
+
+            if deltas.len() < DIVISORS && !deltas.iter().any(|&e| (e - d).abs() <= 1e-9 * e) {
+                deltas.push(d);
+            }
+        }
+
+        let (mut score, first) = deltas
+            .iter()
+            .filter_map(|&d| Some((self.estimate(&base, &flips, d)?, d)))
+            .max_by(|a, b| a.0.total_cmp(&b.0))?;
+
+        let mut delta = first;
+
+        for k in [2., 4., 8.] {
+            if let Some(e) = self.estimate(&base, &flips, first / k)
+                && e > score
+            {
+                (score, delta) = (e, first / k);
+            }
+        }
+
+        for &(_, k) in &inner {
+            let t = &base.ints[k];
+
+            if !t.lower.is_finite() || !t.upper.is_finite() {
+                continue;
+            }
+
+            flips[k] = !flips[k];
+
+            match self.estimate(&base, &flips, delta) {
+                Some(e) if e > score => score = e,
+                _ => flips[k] = !flips[k],
+            }
+        }
+
+        if score < EFFICACY {
+            return None;
+        }
+
+        self.derive(&base, &flips, delta)
+    }
+
+    // Each step relaxes an inequality that holds for the exact data:
+    // coefficients of nonnegative variables round down, right sides round up.
+    fn derive(&self, base: &Base, flips: &[bool], delta: f64) -> Option<Cut> {
+        let mut beta = base.rhs;
+
+        for (t, &up) in base.ints.iter().zip(flips) {
+            beta = beta.plus(t.coef.times(if up { t.upper } else { t.lower }).neg());
+        }
+        let b = quotient(beta.hi, delta).1;
+        let floor = b.floor();
+        let f0 = Real::exact(b).plus(Real::exact(-floor));
+
+        if !b.is_finite() || f0.lo < FRACTION.0 || f0.hi > FRACTION.1 {
+            return None;
+        }
+        // Bounds on 1 - f0.
+        let (low, high) = (sum(1., -f0.hi).0, sum(1., -f0.lo).1);
+        let mut terms: Vec<(usize, Real)> = Vec::new();
+        let mut rhs = Real::exact(floor);
+
+        for (t, &up) in base.ints.iter().zip(flips) {
+            let a = if up { -t.coef.hi } else { t.coef.lo };
+            let q = quotient(a, delta).0;
+            let f = sum(q, -q.floor()).0;
+            let gap = sum(f, -f0.hi).0;
+            let lift = if gap > 0. { quotient(gap, high).0 } else { 0. };
+            let g = sum(q.floor(), lift).0;
+
+            if g == 0. {
+                continue;
+            }
+
+            // g (x - lower) or g (upper - x).
+            if up {
+                terms.push((t.col, Real::exact(-g)));
+                rhs = rhs.plus(Real::exact(g).times(t.upper).neg());
+            } else {
+                terms.push((t.col, Real::exact(g)));
+                rhs = rhs.plus(Real::exact(g).times(t.lower));
+            }
+        }
+
+        for c in &base.conts {
+            let q = quotient(c.coef.lo, delta).0;
+
+            if q >= 0. {
+                continue;
+            }
+            let g = quotient(q, low).0;
+            let j = c.col;
+
+            match c.how {
+                Substitute::Lower => {
+                    terms.push((j, Real::exact(g)));
+                    rhs = rhs.plus(Real::exact(g).times(self.lower(j)));
+                }
+                Substitute::Upper => {
+                    terms.push((j, Real::exact(-g)));
+                    rhs = rhs.plus(Real::exact(g).times(self.upper(j)).neg());
+                }
+                Substitute::Link(link) => {
+                    // g side (rhs - ax x - ay y), with an exact sign change.
+                    let s = -g * link.side;
+                    terms.push((j, Real::exact(s).times(link.ax)));
+                    terms.push((link.y, Real::exact(s).times(link.ay)));
+                    rhs = rhs.plus(Real::exact(s).times(link.rhs));
+                }
+            }
+        }
+
+        terms.sort_by_key(|t| t.0);
+        let mut cols = Vec::new();
+        let mut vals = Vec::new();
+        let mut d = rhs.hi;
+        let mut k = 0;
+
+        while k < terms.len() {
+            let j = terms[k].0;
+            let mut c = Real::ZERO;
+
+            while k < terms.len() && terms[k].0 == j {
+                c = c.plus(terms[k].1);
+                k += 1;
+            }
+
+            // Pick an endpoint of the enclosure and pay for the difference
+            // with the bound that limits it.
+            let v = if c.lo == c.hi {
+                c.lo
+            } else {
+                let w = sum(c.hi, -c.lo).1;
+                let (l, u) = (self.lower(j), self.upper(j));
+                let below = l.is_finite().then(|| product(w, (-l).max(0.)).1);
+                let above = u.is_finite().then(|| product(w, u.max(0.)).1);
+                let (v, penalty) = match (below, above) {
+                    (Some(a), Some(b)) if b < a => (c.hi, b),
+                    (Some(a), _) => (c.lo, a),
+                    (None, Some(b)) => (c.hi, b),
+                    (None, None) => return None,
+                };
+                d = sum(d, penalty).1;
+
+                v
+            };
+
+            if v != 0. {
+                cols.push(j);
+                vals.push(v);
+            }
+        }
+
+        let largest = vals.iter().fold(0_f64, |m, v| m.max(v.abs()));
+
+        if !largest.is_finite() || largest == 0. {
+            return None;
+        }
+
+        // Drop tiny coefficients by their bounds to cap the dynamism.
+        let mut kept = 0;
+
+        for k in 0..cols.len() {
+            let (j, v) = (cols[k], vals[k]);
+
+            if v.abs() * DYNAMISM < largest {
+                let bound = if v > 0. { self.lower(j) } else { self.upper(j) };
+
+                if !bound.is_finite() {
+                    return None;
+                }
+                d = sum(d, product(-v, bound).1).1;
+            } else {
+                cols[kept] = j;
+                vals[kept] = v;
+                kept += 1;
+            }
+        }
+        cols.truncate(kept);
+        vals.truncate(kept);
+        let norm = vals.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let activity: f64 = cols.iter().zip(&vals).map(|(&j, v)| v * self.x[j]).sum();
+
+        if !d.is_finite() || (activity - d) / norm < EFFICACY {
+            return None;
+        }
+
+        // A power of two scales exactly.
+        let scale = 2_f64.powi(-(largest.log2().floor() as i32));
+
+        if !(d * scale).is_finite() {
+            return None;
+        }
+
+        Some((
+            (
+                cols.into_iter().map(|j| j as u32).collect(),
+                vals.into_iter().map(|v| v * scale).collect(),
+            ),
+            d * scale,
+        ))
+    }
+
+    // Cancel the continuous column farthest from its bounds with the
+    // tightest unused row, so that the next base can round it away.
+    fn eliminate(&mut self) -> bool {
+        let bounds = self.p.row_bounds();
+        let mut best: Option<(f64, usize, f64)> = None;
+
+        for &j in &self.support {
+            let c = self.coef[j];
+
+            if self.integer[j] || (c.lo <= 0. && c.hi >= 0.) {
+                continue;
+            }
+
+            let distance = self.substitute(j).map_or(f64::INFINITY, |s| s.1);
+
+            if distance <= 1e-9 || best.is_some_and(|b| b.0 >= distance) {
+                continue;
+            }
+
+            let (rows, values) = self.columns.row(j);
+            let mut pick: Option<(f64, usize, f64)> = None;
+
+            for (&r, &v) in rows.iter().zip(values) {
+                let r = r as usize;
+
+                if r >= self.rows {
+                    break;
+                }
+
+                if self.used.contains(&r) {
+                    continue;
+                }
+
+                let weight = -c.mid() / v;
+                let slack = if weight > 0. {
+                    bounds.upper()[r] - self.activity[r]
+                } else {
+                    bounds.lower()[r] - self.activity[r]
+                } * weight;
+
+                if slack.is_finite() && pick.is_none_or(|p| slack < p.0) {
+                    pick = Some((slack.max(0.), r, weight));
+                }
+            }
+
+            if let Some((_, r, weight)) = pick {
+                best = Some((distance, r, weight));
+            }
+        }
+
+        let Some((_, r, weight)) = best else {
+            return false;
+        };
+        self.add(r, weight);
+        true
+    }
+}
+
+/// Cuts from tight rows of the first rows rows, each aggregated with up to
+/// five more rows to remove continuous columns between their bounds.
+pub(super) fn candidates(
+    p: &Problem,
+    integer: &[bool],
+    x: &[f64],
+    rows: usize,
+    stop: &dyn Fn() -> bool,
+) -> Vec<Cut> {
+    let n = p.num_vars();
+    let a = p.constraints();
+    let bounds = p.row_bounds();
+    let vars = p.var_bounds();
+
+    let mut links = vec![Vec::new(); n];
+
+    for i in 0..rows {
+        let (&[j, k], &[u, v]) = a.row(i) else {
+            continue;
+        };
+        let (j, k) = (j as usize, k as usize);
+        let (c, ax, y, ay) = match (integer[j], integer[k]) {
+            (false, true) => (j, u, k, v),
+            (true, false) => (k, v, j, u),
+            _ => continue,
+        };
+
+        if ax == 0. || ay == 0. || !vars.lower()[y].is_finite() || !vars.upper()[y].is_finite() {
+            continue;
+        }
+
+        for (side, rhs) in [(1., bounds.upper()[i]), (-1., bounds.lower()[i])] {
+            if rhs.is_finite() {
+                links[c].push(Link {
+                    side,
+                    rhs,
+                    ax,
+                    y,
+                    ay,
+                });
+            }
+        }
+    }
+
+    let activity: Vec<f64> = (0..rows).map(|i| a.row_dot(i, x)).collect();
+    let mut starts = Vec::new();
+
+    for (i, &level) in activity.iter().enumerate() {
+        let (js, vs) = a.row(i);
+        let scale = vs.iter().fold(0_f64, |m, v| m.max(v.abs()));
+
+        if scale == 0.
+            || !js
+                .iter()
+                .any(|&j| integer[j as usize] || !links[j as usize].is_empty())
+        {
+            continue;
+        }
+
+        for (weight, slack) in [
+            (1., bounds.upper()[i] - level),
+            (-1., level - bounds.lower()[i]),
+        ] {
+            if slack.is_finite() {
+                starts.push((slack.max(0.) / scale, i, weight));
+            }
+        }
+    }
+
+    starts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    starts.truncate(STARTS);
+
+    let mut separator = Separator {
+        p,
+        integer,
+        x,
+        rows,
+        columns: a.transpose(),
+        activity,
+        links,
+        coef: vec![Real::ZERO; n],
+        member: vec![false; n],
+        support: Vec::new(),
+        rhs: Real::ZERO,
+        used: Vec::new(),
+    };
+
+    let mut cuts = Vec::new();
+
+    for (_, i, weight) in starts {
+        if stop() {
+            break;
+        }
+
+        separator.clear();
+        separator.add(i, weight);
+
+        for k in 0..=AGGREGATIONS {
+            if let Some(cut) = separator.cut() {
+                cuts.push(cut);
+                break;
+            }
+
+            if k == AGGREGATIONS || !separator.eliminate() {
+                break;
+            }
+        }
+    }
+    cuts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Bounds, Settings, Solver, Status};
+
+    // Vertices of {(u, v) in box : lo_i <= a_i u + b_i v <= hi_i}. A linear
+    // function attains its maximum over the bounded slice at one of them.
+    fn vertices(rows: &[(f64, f64, f64, f64)], bounds: [(f64, f64); 2]) -> Vec<[f64; 2]> {
+        let mut lines: Vec<(f64, f64, f64)> = Vec::new();
+
+        for &(a, b, lo, hi) in rows {
+            for side in [lo, hi] {
+                if side.is_finite() && (a != 0. || b != 0.) {
+                    lines.push((a, b, side));
+                }
+            }
+        }
+        lines.extend([
+            (1., 0., bounds[0].0),
+            (1., 0., bounds[0].1),
+            (0., 1., bounds[1].0),
+            (0., 1., bounds[1].1),
+        ]);
+        let feasible = |u: f64, v: f64| {
+            let tol = 1e-9;
+            (bounds[0].0 - tol..=bounds[0].1 + tol).contains(&u)
+                && (bounds[1].0 - tol..=bounds[1].1 + tol).contains(&v)
+                && rows.iter().all(|&(a, b, lo, hi)| {
+                    let s = a * u + b * v;
+                    s >= lo - tol * (1. + lo.abs()) && s <= hi + tol * (1. + hi.abs())
+                })
+        };
+
+        let mut points = Vec::new();
+
+        for (k, &(a, b, c)) in lines.iter().enumerate() {
+            for &(d, e, f) in &lines[k + 1..] {
+                let det = a * e - b * d;
+
+                if det.abs() < 1e-12 {
+                    continue;
+                }
+                let (u, v) = ((c * e - b * f) / det, (a * f - c * d) / det);
+
+                if feasible(u, v) {
+                    points.push([u, v]);
+                }
+            }
+        }
+        points
+    }
+
+    #[test]
+    fn cuts_hold_at_every_integer_point_of_seeded_mixed_models() {
+        // Two binaries, two integers in [-1, 2] and two continuous columns,
+        // with fractional coefficients and variable bound rows linking each
+        // continuous column to a binary.
+        let mut seed = 7919_u32;
+        let mut draw = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            f64::from((seed >> 16) % 41) / 8. - 2.5
+        };
+
+        let (lower, upper) = ([0., 0., -1., -1., 0., -2.25], [1., 1., 2., 2., 6.5, 4.]);
+        let mut cuts = 0;
+        let mut checked = 0;
+
+        for _ in 0..200 {
+            let mut entries = Vec::new();
+            let mut rows = Vec::new();
+
+            for i in 0..3 {
+                for j in 0..6 {
+                    let v = draw();
+
+                    if v != 0. && (j < 4 || draw() > -1.) {
+                        entries.push((i, j, v));
+                    }
+                }
+
+                let high = 2. + draw().abs() * 1.7;
+                let low = if draw() > 1. {
+                    high - 1.25
+                } else {
+                    f64::NEG_INFINITY
+                };
+                rows.push((low, high));
+            }
+            // u <= 6.5 y0, v <= 3.75 y1 + 0.25 and v >= 1.5 y1 - 2.25.
+            entries.extend([(3, 4, 1.), (3, 0, -6.5), (4, 5, 1.), (4, 1, -3.75)]);
+            entries.extend([(5, 5, -1.), (5, 1, 1.5)]);
+            rows.extend([
+                (f64::NEG_INFINITY, 0.),
+                (f64::NEG_INFINITY, 0.25),
+                (f64::NEG_INFINITY, 2.25),
+            ]);
+            let p = Problem::maximize(
+                (0..6).map(|_| draw()).collect(),
+                Csr::from_triplets(6, 6, entries).unwrap(),
+                Bounds::new(
+                    rows.iter().map(|r| r.0).collect(),
+                    rows.iter().map(|r| r.1).collect(),
+                )
+                .unwrap(),
+                Bounds::new(lower.to_vec(), upper.to_vec()).unwrap(),
+            )
+            .unwrap();
+            let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
+            let lp = solver.solve();
+
+            if lp.status != Status::Optimal {
+                continue;
+            }
+
+            let integer = [true, true, true, true, false, false];
+            let found = candidates(&p, &integer, &lp.x, p.num_rows(), &|| false);
+            cuts += found.len();
+
+            for ((js, vs), rhs) in &found {
+                let at = |x: &[f64; 6]| {
+                    js.iter()
+                        .zip(vs)
+                        .map(|(&j, v)| v * x[j as usize])
+                        .sum::<f64>()
+                };
+
+                let mut x = lp.x.clone().try_into().unwrap();
+                assert!(at(&x) > *rhs, "the cut separates the relaxation");
+
+                for mask in 0..64 {
+                    x[0] = f64::from(mask & 1);
+                    x[1] = f64::from(mask >> 1 & 1);
+                    x[2] = f64::from(mask >> 2 & 3) - 1.;
+                    x[3] = f64::from(mask >> 4 & 3) - 1.;
+                    let slice: Vec<_> = (0..p.num_rows())
+                        .map(|i| {
+                            let (cols, values) = p.constraints().row(i);
+                            let mut row =
+                                (0., 0., p.row_bounds().lower()[i], p.row_bounds().upper()[i]);
+
+                            for (&j, &a) in cols.iter().zip(values) {
+                                match j {
+                                    4 => row.0 = a,
+                                    5 => row.1 = a,
+                                    _ => {
+                                        row.2 -= a * x[j as usize];
+                                        row.3 -= a * x[j as usize];
+                                    }
+                                }
+                            }
+                            row
+                        })
+                        .collect();
+
+                    for [u, v] in vertices(&slice, [(lower[4], upper[4]), (lower[5], upper[5])]) {
+                        x[4] = u;
+                        x[5] = v;
+                        assert!(
+                            at(&x) <= rhs + 1e-9 * (1. + rhs.abs()),
+                            "cut {js:?} {vs:?} <= {rhs} at {x:?}"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            cuts >= 50 && checked >= 10_000,
+            "{cuts} cuts, {checked} checks"
+        );
+    }
+}

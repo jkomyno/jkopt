@@ -103,6 +103,19 @@ pub(super) struct PartitionBasis {
     sides: Vec<BasisStatus>,
 }
 
+/// Every column and row status at two bits each, without the factor order
+/// or pricing weights. Parked search nodes keep their parent's basis this way.
+pub(super) struct PackedBasis(Box<[u64]>);
+
+impl PackedBasis {
+    const PER_WORD: usize = 32;
+
+    /// Heap bytes held by the statuses.
+    pub(super) fn bytes(&self) -> usize {
+        size_of_val(&*self.0)
+    }
+}
+
 pub(super) struct Simplex {
     rows: Csr<f64>,
     columns: Csr<f64>,
@@ -343,8 +356,106 @@ impl Simplex {
         }
     }
 
+    /// Heap bytes of [`Self::pack_basis`] for this LP.
+    pub(super) fn packed_bytes(&self) -> usize {
+        self.status.len().div_ceil(PackedBasis::PER_WORD) * size_of::<u64>()
+    }
+
+    pub(super) fn pack_basis(&self) -> PackedBasis {
+        let mut words = vec![0_u64; self.status.len().div_ceil(PackedBasis::PER_WORD)];
+
+        for (k, side) in self.status.iter().enumerate() {
+            let code = match side {
+                Basic => 0,
+                Lower => 1,
+                Upper => 2,
+                Free => 3,
+            };
+            words[k / PackedBasis::PER_WORD] |= code << (2 * (k % PackedBasis::PER_WORD));
+        }
+
+        PackedBasis(words.into_boxed_slice())
+    }
+
+    // The statuses fix the basic set but not its order or edge weights.
+    // Refactor from the set and restart the weights at one. A basis packed
+    // for other dimensions leaves the current one in place.
+    pub(super) fn restore_packed(&mut self, problem: &Problem, packed: &PackedBasis) {
+        let width = self.status.len();
+
+        if packed.0.len() != width.div_ceil(PackedBasis::PER_WORD) {
+            return;
+        }
+
+        let status: Vec<_> = (0..width)
+            .map(|k| {
+                match (packed.0[k / PackedBasis::PER_WORD] >> (2 * (k % PackedBasis::PER_WORD))) & 3
+                {
+                    0 => Basic,
+                    1 => Lower,
+                    2 => Upper,
+                    _ => Free,
+                }
+            })
+            .collect();
+
+        if status.iter().filter(|&&s| s == Basic).count() != self.basic.len() {
+            return;
+        }
+
+        for (slot, k) in self
+            .basic
+            .iter_mut()
+            .zip((0..width).filter(|&k| status[k] == Basic))
+        {
+            *slot = k;
+        }
+        self.status = status;
+        self.weights.fill(1.);
+        self.cold = !self
+            .factor
+            .rebuild(&self.columns, &mut self.basic, &mut self.weights);
+
+        if self.cold {
+            self.reset(problem);
+        }
+    }
+
     pub(super) fn extend_basis(&mut self, problem: &Problem, parent: &Self) {
         self.restore_branch(problem, &parent.partition_basis(), parent.basis().0);
+    }
+
+    // Removing rows whose activities are basic keeps the remaining basis
+    // square, primal feasible and dual feasible, since those rows have zero
+    // prices. The caller keeps every row with a nonbasic activity.
+    pub(super) fn drop_basic_rows(&mut self, problem: &Problem, parent: &Self, keep: &[bool]) {
+        let n = problem.num_vars();
+        let mut index = Vec::with_capacity(keep.len());
+        let mut next = n;
+
+        for &k in keep {
+            index.push(next);
+            next += usize::from(k);
+        }
+
+        let (columns, rows) = parent.basis();
+        let mut basis = PartitionBasis {
+            basic: Vec::with_capacity(next - n),
+            weights: Vec::with_capacity(next - n),
+            sides: Vec::with_capacity(next - n),
+        };
+
+        for (&j, &w) in parent.basic.iter().zip(&parent.weights) {
+            if j < n || keep[j - n] {
+                basis.basic.push(if j < n { j } else { index[j - n] });
+                basis.weights.push(w);
+            }
+        }
+
+        basis
+            .sides
+            .extend(rows.iter().zip(keep).filter(|(_, k)| **k).map(|(s, _)| *s));
+        self.restore_branch(problem, &basis, columns);
     }
 
     // Approximate multipliers only propose an aggregation. The separator
@@ -705,7 +816,7 @@ impl Simplex {
             // zero objective finds a feasible point. Continue tracking the
             // real reduced costs for phase II.
             self.pivot_row(row, pivot);
-            let step = self.dual_step(state, pivot, row, sign, bland);
+            let step = self.dual_step(state, pivot, row, sign, bland, false);
 
             if let Step::Pivot { column, .. } = step {
                 self.pivot_column(column, pivot);
@@ -753,6 +864,7 @@ impl Simplex {
         row: usize,
         sign: f64,
         bland: bool,
+        relaxed: bool,
     ) -> Step {
         // Moving column j by d moves the violated basic variable by -T_ij d.
         // Limit the price change to keep all reduced costs dual feasible.
@@ -781,16 +893,15 @@ impl Simplex {
             support.iter().map(|&j| prices[j].abs()).fold(1., f64::max)
         };
 
-        let candidates = || {
+        let candidates = |limit: f64| {
             let dense = if support.is_empty() { prices.len() } else { 0 };
             prices[..dense]
                 .iter()
                 .copied()
                 .enumerate()
                 .chain(support.iter().map(|&j| (j, prices[j])))
-                .filter(|&(j, a)| {
-                    a.abs() > PIVOT_TOLERANCE * max
-                        && state.bounds[j].allows(self.status[j], -sign * a)
+                .filter(move |&(j, a)| {
+                    a.abs() > limit && state.bounds[j].allows(self.status[j], -sign * a)
                 })
                 .map(|(j, a)| {
                     (
@@ -804,7 +915,19 @@ impl Simplex {
                 })
         };
 
-        for (j, step) in candidates() {
+        let to = if sign > 0.0 { Lower } else { Upper };
+        let leaving = self.basic[row];
+        let mut gap = (state.z[leaving] - state.bounds[leaving].endpoint(to)).abs();
+        let capacity = |j: usize| prices[j].abs() * (state.bounds[j].hi - state.bounds[j].lo);
+        // A relaxed retry follows a row that did not certify infeasibility.
+        // It accepts any entry above the absolute tolerance.
+        let limit = if relaxed {
+            PIVOT_TOLERANCE
+        } else {
+            PIVOT_TOLERANCE * max
+        };
+
+        for (j, step) in candidates(limit) {
             let a = prices[j];
 
             if step < ratio
@@ -817,21 +940,22 @@ impl Simplex {
             }
         }
 
+        // Columns that cannot absorb the violation together leave the row
+        // blocked. Pivoting on their small entries would only amplify error.
+        if relaxed && candidates(limit).map(|(j, _)| capacity(j)).sum::<f64>() < gap {
+            best = None;
+        }
+
         let Some(mut column) = best else {
             return Step::Infeasible { row, sign };
         };
 
-        let to = if sign > 0.0 { Lower } else { Upper };
         // A boxed nonbasic can cross its entire interval at a breakpoint
         // and still leave the basic variable infeasible. Its opposite end
         // is dual feasible beyond that price. Stop at the first breakpoint
         // that can absorb the remaining violation, reserving one pivot.
-        let leaving = self.basic[row];
-        let mut gap = (state.z[leaving] - state.bounds[leaving].endpoint(to)).abs();
-        let capacity = |j: usize| prices[j].abs() * (state.bounds[j].hi - state.bounds[j].lo);
-
         if pivot.dual_feasible && !bland && pivot.remaining > 1 && capacity(column) < gap {
-            pivot.flips.extend(candidates());
+            pivot.flips.extend(candidates(limit));
             let rank = |&(j, r): &(usize, f64), &(k, t): &(usize, f64)| {
                 r.total_cmp(&t)
                     .then_with(|| prices[k].abs().total_cmp(&prices[j].abs()))
@@ -1250,6 +1374,24 @@ impl Simplex {
                 return (Status::NumericalError, None);
             }
 
+            // One large entry can push every column that could repair the
+            // row below the relative pivot tolerance. If the row does not
+            // certify infeasibility, retry with the absolute tolerance.
+            if let Step::Infeasible { row, sign } = step {
+                let inverse = &pivot.prices[n..];
+
+                if let Some(proof) =
+                    self.separate(problem, settings, start, state, inverse, (row, sign))
+                {
+                    return (proof.status(), Some(proof));
+                }
+                step = self.dual_step(state, &mut pivot, row, sign, bland, true);
+
+                if let Step::Pivot { column, .. } = step {
+                    self.pivot_column(column, &mut pivot);
+                }
+            }
+
             let proof = match step {
                 Step::Optimal => unreachable!(),
                 Step::Flip { column, to } => {
@@ -1289,14 +1431,11 @@ impl Simplex {
 
                     continue;
                 }
-                Step::Infeasible { row, sign } => self.separate(
-                    problem,
-                    settings,
-                    start,
-                    state,
-                    &pivot.prices[n..],
-                    (row, sign),
-                ),
+                // A row with no usable column and no certificate can be
+                // infeasible by less than the tolerance in original units.
+                // Let the original-unit check in `solve` judge this basis.
+                // It tightens eps if the basis fails.
+                Step::Infeasible { .. } => return (Status::Optimal, None),
                 Step::Unbounded { column, sign } => {
                     let mut direction = vec![0.0; self.status.len()];
                     direction[column] = sign;
@@ -1310,18 +1449,24 @@ impl Simplex {
                         *a *= d;
                     }
 
-                    let proof = Certificate::Unbounded {
-                        feasible: state.z[..n]
-                            .iter()
-                            .zip(&self.scale)
-                            .map(|(v, d)| v * d)
-                            .collect(),
-                        direction,
-                    };
+                    let vertex = state.z[..n]
+                        .iter()
+                        .zip(&self.scale)
+                        .map(|(v, d)| v * d)
+                        .collect();
+                    let points = std::iter::once(vertex)
+                        .chain(std::iter::once_with(|| self.interior(state)));
 
-                    proof.verify(problem).then_some(proof)
+                    certificate::unbounded(problem, points, direction, || settings.expired(start))
                 }
             };
+
+            // Below the caller's tolerance, a stop without a certificate
+            // means the tighter test stalled, not that the LP failed. Let
+            // the original-unit check in `solve` judge this basis.
+            if proof.is_none() && eps < settings.tolerance {
+                return (Status::Optimal, None);
+            }
 
             return (
                 proof
@@ -1407,6 +1552,46 @@ impl Simplex {
         let proof = proof.or_else(|| super::phase1::recover(problem, settings, start));
 
         proof
+    }
+
+    // A vertex lies on its tight bounds, where roundoff or a rational
+    // endpoint such as 9/5 can leave it just outside in exact arithmetic.
+    // Move each nonbasic variable slightly inside its interval and solve
+    // for the basic ones, which absorb the shift if strictly feasible.
+    fn interior(&self, state: &State) -> Vec<f64> {
+        let n = self.rows.ncols();
+        let mut z = state.z.clone();
+
+        for &j in &self.basic {
+            z[j] = 0.0;
+        }
+
+        for (j, &side) in self.status.iter().enumerate() {
+            let b = state.bounds[j];
+            let step = (1e-9 * z[j].abs().max(1.0)).min((b.hi - b.lo) / 2.0);
+
+            match side {
+                Lower => z[j] += step,
+                Upper => z[j] -= step,
+                Basic | Free => {}
+            }
+        }
+
+        let mut rhs: Vec<_> = (0..self.basic.len())
+            .map(|i| -z[n + i] - self.rows.row_dot(i, &z))
+            .collect();
+        self.factor.solve(&mut rhs);
+
+        for (i, &j) in self.basic.iter().enumerate() {
+            z[j] = rhs[i];
+        }
+        z.truncate(n);
+
+        for (v, d) in z.iter_mut().zip(&self.scale) {
+            *v *= d;
+        }
+
+        z
     }
 
     // Refine primal and dual values against the original sparse matrix.
@@ -1563,14 +1748,17 @@ impl Simplex {
             let (x, y, kkt) = self.candidate(problem, settings, start, state, status);
 
             if status != Status::Optimal
-                || eps <= settings.tolerance
-                || kkt.worst() <= settings.tolerance
+                || eps <= settings.tolerance / 1e3
+                || (kkt.worst() <= settings.tolerance && kkt.rowwise <= settings.tolerance)
             {
                 break (status, certificate, x, y, kkt);
             }
             // A loose stopping test can miss a profitable pivot or a ray.
-            // Reprice once from the retained basis, sharing both budgets.
-            eps = settings.tolerance;
+            // A large row scale can also hide a basic violation that is
+            // large in original units, and the norm of all bounds one that
+            // is large for its row. Reprice from the retained basis with a
+            // tighter test, sharing both budgets.
+            eps = settings.tolerance.min(eps / 10.);
             state = self.start(problem, Phase::Optimize);
         };
 
@@ -1607,5 +1795,93 @@ impl Simplex {
             restarts: 0,
             solve_time: start.elapsed(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Backend, Solver};
+    use super::*;
+    use crate::Bounds;
+
+    #[test]
+    fn a_packed_parent_basis_reoptimizes_a_branch_in_fewer_iterations() {
+        // A three-row knapsack relaxation over 20 columns in [0, 1].
+        let n = 20;
+        let costs = (0..n).map(|j| 10. + (7 * j % 13) as f64).collect();
+        let weights: Vec<_> = (0..3 * n)
+            .map(|k| {
+                let (i, j) = (k / n, k % n);
+                (i, j, 5. + ((3 * i + 11 * j) % 17) as f64)
+            })
+            .collect();
+
+        let capacity = (0..3)
+            .map(|i| {
+                let total: f64 = weights.iter().filter(|w| w.0 == i).map(|w| w.2).sum();
+                (total / 2.).floor()
+            })
+            .collect();
+
+        let p = Problem::maximize(
+            costs,
+            Csr::from_triplets(3, n, weights).unwrap(),
+            Bounds::at_most(capacity).unwrap(),
+            Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+        )
+        .unwrap();
+
+        let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
+        let root = solver.solve();
+        assert_eq!(root.status, Status::Optimal);
+        let j = (0..n)
+            .find(|&j| root.x[j].fract() != 0.)
+            .expect("a fractional column");
+
+        let Backend::Simplex(simplex) = &solver.backend else {
+            unreachable!("constructed with simplex")
+        };
+        let parent = simplex.pack_basis();
+        assert_eq!(parent.bytes(), simplex.packed_bytes());
+
+        // The down branch on j, and a node that drops every item the root takes.
+        let boxed = |fixed: &dyn Fn(usize) -> bool| {
+            let hi = (0..n).map(|k| if fixed(k) { 0. } else { 1. }).collect();
+            Bounds::new(vec![0.; n], hi).unwrap()
+        };
+        let child = boxed(&|k| k == j);
+        let distant = boxed(&|k| k != j && root.x[k] > 0.5);
+
+        let mut fresh = Solver::new_simplex(&p, Settings::default()).unwrap();
+        fresh.set_var_bounds(child.clone()).unwrap();
+        let cold = fresh.solve();
+
+        solver.set_var_bounds(distant.clone()).unwrap();
+        assert_eq!(solver.solve().status, Status::Optimal);
+        solver.set_var_bounds(child.clone()).unwrap();
+        let far = solver.solve();
+
+        solver.set_var_bounds(distant).unwrap();
+        assert_eq!(solver.solve().status, Status::Optimal);
+        let Backend::Simplex(simplex) = &mut solver.backend else {
+            unreachable!("constructed with simplex")
+        };
+        simplex.restore_packed(&solver.problem, &parent);
+        solver.set_var_bounds(child).unwrap();
+        let near = solver.solve();
+
+        assert_eq!(near.status, Status::Optimal);
+
+        for other in [&cold, &far] {
+            assert_eq!(other.status, Status::Optimal);
+            assert!((near.objective - other.objective).abs() <= 1e-9 * near.objective.abs());
+        }
+        assert!(
+            near.iterations < cold.iterations.min(far.iterations),
+            "restored {}, cold {}, distant {}",
+            near.iterations,
+            cold.iterations,
+            far.iterations
+        );
     }
 }

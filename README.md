@@ -171,9 +171,13 @@ proves optimality on two MIPLIB models with one LP solve each.
 
 In Rust, pass `&model.problem` and `&model.integer_columns` from
 `parse_mps` to `solve_milp`, followed by `Settings` and a node limit.
+For an MPS `INDICATORS` section, also pass `&model.indicators` to
+`solve_milp_with_indicators`, as the CLI does. It rewrites each indicator
+row as big-M rows from the variable bounds.
 `Solver` consumes the continuous problem alone. `MilpSolution.method`
-identifies the algorithm. General search uses f64 CPU simplex. It
-requires finite integer bounds within ±2⁵³ after [domain reductions](docs/architecture.md#finite-integer-domains). The CLI
+identifies the algorithm. General search uses f64 CPU simplex. Integer
+columns can be free or one-sided, but finite integer bounds must lie within
+±2⁵³ after [domain reductions](docs/architecture.md#finite-integer-domains). The CLI
 defaults to 10,000 LP nodes. `--tolerance` controls the relative gap.
 Time and pivot budgets span the search. With the `threads` feature,
 `--threads 4` lets [strong branching probes](docs/architecture.md#parallel-probes-and-packed-relaxations)

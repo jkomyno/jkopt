@@ -13,7 +13,7 @@ use faer::sparse::linalg::cholesky::{
 use faer::sparse::{SparseColMat, Triplet};
 use faer::{Conj, MatMut, Par, Side};
 
-use super::kkt::{self, Products};
+use super::kkt::{self, Kkt, Products};
 use super::{Instant, Residuals, Settings, SettingsError, Solution, Status};
 use crate::problem::Problem;
 
@@ -22,6 +22,16 @@ const PENALTY: f64 = 1.0;
 /// Stronger penalty for the rows whose projection always lands on their fixed value.
 const EQUALITY_PENALTY: f64 = 100.0;
 const RELAXATION: f64 = 1.6;
+/// Bounds on the factor that scales every setup penalty, as in OSQP.
+const MIN_PENALTY_SCALE: f64 = 1e-6;
+const MAX_PENALTY_SCALE: f64 = 1e6;
+/// Refactor when the residual balance asks for a larger change than this
+/// factor. OSQP uses 5, which left warm receding-horizon updates at a
+/// penalty several times too large.
+const PENALTY_TOLERANCE: f64 = 3.0;
+/// Iterations before the first penalty change. Later changes wait until the
+/// count doubles, so each factor serves as many iterations as preceded it.
+const PENALTY_INTERVAL: u64 = 64;
 const EQUILIBRATION_PASSES: usize = 10;
 const MIN_SCALE: f64 = 1e-8;
 const MAX_SCALE: f64 = 1e8;
@@ -111,7 +121,7 @@ impl Factorization {
         problem: &Problem,
         equilibration: &Equilibration,
         penalties: &[f64],
-    ) -> Result<Self, SettingsError> {
+    ) -> Result<(Self, SparseColMat<usize, f64>), SettingsError> {
         let cols = problem.num_vars();
         let rows = problem.num_rows();
         let size = cols
@@ -159,7 +169,12 @@ impl Factorization {
         for (index, &penalty) in penalties.iter().enumerate() {
             entries.push(Triplet::new(cols + index, cols + index, -penalty.recip()));
         }
-        Self::with_fill_limit(size, &entries, None, usize::MAX)
+
+        let matrix = SparseColMat::try_new_from_triplets(size, size, &entries)
+            .map_err(|_| SettingsError::DirectFactorization)?;
+        let mut factor = Self::analyze(&matrix, usize::MAX)?;
+        factor.refactor(&matrix, None)?;
+        Ok((factor, matrix))
     }
 
     pub(super) fn factor(
@@ -257,6 +272,10 @@ struct BoxSplit {
 pub(super) struct Direct {
     trial_limit: Option<usize>,
     factorization: Factorization,
+    /// The factored system, kept to refactor it when the penalties change.
+    matrix: SparseColMat<usize, f64>,
+    /// The factor applied to every setup penalty, kept between solves.
+    penalty_scale: f64,
     var_scale: Vec<f64>,
     objective: Vec<f64>,
     x: Vec<f64>,
@@ -289,12 +308,14 @@ impl Direct {
                 }
             })
             .collect();
-        let factorization = Factorization::new(problem, &equilibration, &penalties)?;
+        let (factorization, matrix) = Factorization::new(problem, &equilibration, &penalties)?;
         let size = factorization.symbolic.nrows();
 
         Ok(Self {
             trial_limit: None,
             factorization,
+            matrix,
+            penalty_scale: 1.0,
             var_scale: equilibration.vars,
             objective: vec![0.0; cols],
             x: vec![0.0; cols],
@@ -380,6 +401,8 @@ impl Direct {
         }
 
         let mut iterations = 0_u64;
+        let mut factored = 0_u64;
+        let mut balance: Option<f64> = None;
         let mut trial = self.trial_limit;
         let large = trial.is_some_and(|limit| limit > TRIAL_VALUES);
         let warmup = if large { 32 } else { 128 };
@@ -441,6 +464,21 @@ impl Direct {
                 continue;
             }
 
+            if let Some(balance) = balance.take() {
+                let scale =
+                    (self.penalty_scale * balance).clamp(MIN_PENALTY_SCALE, MAX_PENALTY_SCALE);
+
+                let factor = scale / self.penalty_scale;
+
+                if !(PENALTY_TOLERANCE.recip()..=PENALTY_TOLERANCE).contains(&factor) {
+                    if self.rescale(factor).is_err() {
+                        break Status::NumericalError;
+                    }
+
+                    factored = iterations;
+                }
+            }
+
             let spacing = u64::from(settings.check_every);
             let batch = iterations
                 .max(1)
@@ -485,6 +523,10 @@ impl Direct {
                 &self.candidate_y,
                 &mut self.products,
             );
+
+            if iterations >= PENALTY_INTERVAL.max(factored.saturating_mul(2)) {
+                balance = Some(self.balance(rows, &kkt));
+            }
         };
 
         Solution {
@@ -503,6 +545,65 @@ impl Direct {
             restarts: 0,
             solve_time: start.elapsed(),
         }
+    }
+
+    /// OSQP's penalty update, measured as the stopping test measures: the
+    /// square root of the ratio between the primal and dual sides. Each side
+    /// is its ADMM residual over the scale of the matching stopping measure,
+    /// or its share of the duality gap when that is larger. With ADMM
+    /// multipliers the gap is `xᵀ r_d − λᵀ r_p`, so a residual that is small
+    /// next to its own terms can still hold the gap open. Reads the products
+    /// of the latest evaluation of the current iterate.
+    fn balance(&self, rows: usize, kkt: &Kkt) -> f64 {
+        let (mut primal, mut primal_gap) = (0.0_f64, 0.0_f64);
+
+        for (index, split) in self.split.iter().enumerate() {
+            let value = if index < rows {
+                self.products.activity[index]
+            } else {
+                self.candidate_x[index - rows]
+            };
+
+            let residual = value - split.z / split.scale;
+            primal += residual * residual;
+            primal_gap += split.lambda * split.scale * residual;
+        }
+
+        let (mut dual, mut dual_gap) = (0.0_f64, 0.0_f64);
+
+        for (col, (&scale, &cost)) in self.var_scale.iter().zip(&self.objective).enumerate() {
+            let bound = &self.split[rows + col];
+            let curvature = self.products.qx.get(col).copied().unwrap_or(0.0);
+            let residual =
+                curvature + cost / scale + bound.lambda * bound.scale - self.products.aty[col];
+            dual += residual * residual;
+            dual_gap += self.candidate_x[col] * residual;
+        }
+
+        let objective = 1.0 + kkt.primal_objective.abs() + kkt.dual_objective.abs();
+        let primal = (primal.sqrt() / kkt.primal_scale).max(primal_gap.abs() / objective);
+        let dual = (dual.sqrt() / kkt.dual_scale).max(dual_gap.abs() / objective);
+
+        (primal / dual.max(f64::MIN_POSITIVE)).sqrt()
+    }
+
+    /// Multiplies every penalty by `factor` and refactors the cached system.
+    fn rescale(&mut self, factor: f64) -> Result<(), SettingsError> {
+        let cols = self.x.len();
+
+        for (index, split) in self.split.iter().enumerate() {
+            let col = cols + index;
+            let diagonal = self.matrix.row_idx_of_col(col).position(|row| row == col);
+            let diagonal = diagonal.expect("every penalty has a diagonal entry");
+            self.matrix.val_of_col_mut(col)[diagonal] = -(split.penalty * factor).recip();
+        }
+        self.factorization.refactor(&self.matrix, None)?;
+        self.penalty_scale *= factor;
+
+        for split in &mut self.split {
+            split.penalty *= factor;
+        }
+        Ok(())
     }
 
     fn step(&mut self) {

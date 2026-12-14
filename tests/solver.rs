@@ -433,6 +433,229 @@ fn a_short_gap_refinement_keeps_the_verified_point_at_the_limit() {
     assert_eq!(limited.residuals, first.residuals);
 }
 
+/// One step of a receding-horizon walk like the LIPMWALK models. Jerks over a
+/// 16-step horizon keep a linear inverted pendulum's zero-moment point within
+/// 3 cm of the stance foot, which moves 20 cm every eight steps.
+#[cfg(feature = "direct")]
+fn walking_step(step: usize) -> Problem {
+    const HORIZON: usize = 16;
+    const DT: f64 = 0.1;
+    const HEIGHT_OVER_GRAVITY: f64 = 0.085;
+    let advance = |s: [f64; 3], jerk: f64| {
+        [
+            s[0] + DT * s[1] + DT * DT / 2. * s[2] + DT.powi(3) / 6. * jerk,
+            s[1] + DT * s[2] + DT * DT / 2. * jerk,
+            s[2] + DT * jerk,
+        ]
+    };
+
+    let zmp = |s: [f64; 3]| s[0] - HEIGHT_OVER_GRAVITY * s[2];
+    let foot = |time: usize| 0.2 * (time / 8) as f64;
+    // The zero-moment point without input and after one unit of jerk.
+    let (mut free, mut impulse) = (vec![], vec![]);
+    let (mut state, mut pulse) = ([0.025 * step as f64, 0.25, 0.], advance([0.; 3], 1.));
+
+    for _ in 0..HORIZON {
+        state = advance(state, 0.);
+        free.push(zmp(state));
+        impulse.push(zmp(pulse));
+        pulse = advance(pulse, 0.);
+    }
+
+    let (mut hessian, mut entries, mut cost) = (vec![], vec![], vec![0.; HORIZON]);
+    let (mut lower, mut upper) = (vec![], vec![]);
+
+    for i in 0..HORIZON {
+        let time = step + i + 1;
+        // The weight moves to the next foot on every eighth step.
+        let margin = if time % 8 == 7 { 100. } else { 0.03 };
+        lower.push(foot(time) - margin - free[i]);
+        upper.push(foot(time) + margin - free[i]);
+
+        for j in 0..HORIZON {
+            let overlap: f64 = (i.max(j)..HORIZON)
+                .map(|k| impulse[k - i] * impulse[k - j])
+                .sum();
+            hessian.push((i, j, overlap + if i == j { 1e-3 } else { 0. }));
+
+            if j <= i {
+                entries.push((i, j, impulse[i - j]));
+            }
+
+            if j >= i {
+                cost[i] += impulse[j - i] * (free[j] - foot(step + j + 1));
+            }
+        }
+    }
+
+    Problem::minimize(
+        cost,
+        Csr::from_triplets(HORIZON, HORIZON, entries).unwrap(),
+        Bounds::new(lower, upper).unwrap(),
+        Bounds::free(HORIZON),
+    )
+    .unwrap()
+    .with_quadratic(Csr::from_triplets(HORIZON, HORIZON, hessian).unwrap())
+    .unwrap()
+}
+
+#[cfg(feature = "direct")]
+#[test]
+fn a_direct_session_follows_a_receding_horizon_no_slower_than_fresh_solves() {
+    let settings = Settings {
+        iteration_limit: 100_000,
+        ..Settings::default()
+    };
+    let mut session = Solver::new_direct(&walking_step(0), settings.clone()).unwrap();
+    assert_eq!(session.solve().status, Status::Optimal);
+    let (mut warm, mut cold) = (0, 0);
+
+    for step in 1..=8 {
+        let problem = walking_step(step);
+        session.set_objective(problem.objective().to_vec()).unwrap();
+        session
+            .set_row_bounds(problem.row_bounds().clone())
+            .unwrap();
+        let updated = session.solve();
+        let fresh = Solver::new_direct(&problem, settings.clone())
+            .unwrap()
+            .solve();
+        assert_eq!(updated.status, Status::Optimal, "step {step}");
+        assert_eq!(fresh.status, Status::Optimal, "step {step}");
+        let difference = (updated.objective - fresh.objective).abs();
+        assert!(
+            difference <= 1e-3 * (1. + fresh.objective.abs()),
+            "step {step}"
+        );
+        warm += updated.iterations;
+        cold += fresh.iterations;
+    }
+    // With a fixed penalty, the unshifted previous plan was a worse start.
+    assert!(warm <= cold, "warm {warm} iterations, cold {cold}");
+}
+
+/// GOULDQP2 from the Maros–Mészáros set: `points` values, each in its own
+/// interval of a geometric grid, the widths `w` between neighbors, and the
+/// objective `½ Σ (wᵢ₊₁ − wᵢ)²`. Its optimum is near 1.8e-4.
+#[cfg(feature = "direct")]
+fn gould_qp2(points: usize) -> Problem {
+    let grid = |i: usize| 1. + 1.01_f64.powi(i as i32);
+    let widths = points - 1;
+    let cols = points + widths;
+    let mut lower: Vec<_> = (0..points).map(grid).collect();
+    let mut upper: Vec<_> = (1..=points).map(grid).collect();
+    let (mut entries, mut hessian) = (vec![], vec![]);
+
+    for i in 0..widths {
+        let width = grid(i + 1) - grid(i);
+        let end = i == 0 || i + 1 == widths;
+
+        lower.push(0.804 * width);
+        upper.push(1.206 * width);
+        entries.extend([(i, i, 1.), (i, i + 1, -1.), (i, points + i, 1.)]);
+        hessian.push((points + i, points + i, if end { 1. } else { 2. }));
+
+        if i + 1 < widths {
+            hessian.extend([
+                (points + i, points + i + 1, -1.),
+                (points + i + 1, points + i, -1.),
+            ]);
+        }
+    }
+
+    Problem::minimize(
+        vec![0.; cols],
+        Csr::from_triplets(widths, cols, entries).unwrap(),
+        Bounds::equal_to(vec![0.; widths]).unwrap(),
+        Bounds::new(lower, upper).unwrap(),
+    )
+    .unwrap()
+    .with_quadratic(Csr::from_triplets(cols, cols, hessian).unwrap())
+    .unwrap()
+}
+
+/// A QP shaped like PRIMALC1 and PRIMALC5 from the Maros–Mészáros set:
+/// maximize a margin `t` less `½‖w‖²` subject to dense rows
+/// `t + aᵢᵀw <= bᵢ` with coefficients up to 800 and bounds up to 3.2e6.
+/// The margin and six in seven weights are nonnegative, the rest free.
+#[cfg(feature = "direct")]
+fn margin_qp(seed: u64) -> Problem {
+    let (rows, cols, scale) = (9, 61, 800.0);
+    let mut random = Random(seed);
+    let (mut entries, mut upper) = (vec![], vec![]);
+
+    for row in 0..rows {
+        entries.push((row, 0, 1.0));
+
+        for col in 1..cols {
+            entries.push((row, col, (random.range(-0.3, 1.0) * scale).round()));
+        }
+        upper.push(random.unit().powi(4) * scale * scale * 5.0);
+    }
+
+    let lower = (0..cols)
+        .map(|col| {
+            if col > 0 && col % 7 == 0 {
+                f64::NEG_INFINITY
+            } else {
+                0.0
+            }
+        })
+        .collect();
+
+    let mut objective = vec![0.0; cols];
+    objective[0] = -1.0;
+
+    Problem::minimize(
+        objective,
+        Csr::from_triplets(rows, cols, entries).unwrap(),
+        Bounds::at_most(upper).unwrap(),
+        Bounds::new(lower, vec![f64::INFINITY; cols]).unwrap(),
+    )
+    .unwrap()
+    .with_quadratic(Csr::from_triplets(cols, cols, (1..cols).map(|col| (col, col, 1.0))).unwrap())
+    .unwrap()
+}
+
+#[cfg(feature = "direct")]
+#[test]
+fn a_direct_qp_solve_stops_near_its_optimum() {
+    // With the signed gap the solve stopped 4.6e-3 from the optimum at the
+    // default tolerance: the margin's reduced cost, which points at its
+    // infinite upper bound, times the margin cancelled the gap terms of the
+    // weights' bounds. The optimum is Clarabel's at a 1e-10 gap.
+    let optimum = -316_200.425_028;
+    let solution = Solver::new_direct(&margin_qp(1), Settings::default())
+        .unwrap()
+        .solve();
+    assert_eq!(solution.status, Status::Optimal);
+    let error = (solution.objective - optimum).abs() / optimum.abs();
+    assert!(error <= 1e-3, "relative objective error {error:e}");
+}
+
+#[cfg(feature = "direct")]
+#[test]
+fn a_direct_solve_with_only_its_gap_open_keeps_a_useful_penalty() {
+    // After 64 iterations the primal and dual residuals pass and only the gap
+    // is open. Next to its tiny terms the dual residual looked large, so the
+    // OSQP rule cut the penalty 33,000-fold and broke the primal side. A
+    // fixed setup penalty takes 320 iterations here. Allow half as many again.
+    let settings = Settings {
+        iteration_limit: 480,
+        ..Settings::default()
+    };
+    let solution = Solver::new_direct(&gould_qp2(350), settings)
+        .unwrap()
+        .solve();
+    let (iterations, residuals) = (solution.iterations, solution.residuals);
+    assert_eq!(
+        solution.status,
+        Status::Optimal,
+        "{residuals:?} after {iterations} iterations"
+    );
+    assert!((solution.objective - 1.8427e-4).abs() <= 1e-4);
+}
+
 #[test]
 fn simplex_recovers_planted_optima_and_matching_row_prices() {
     for seed in 1..=32 {

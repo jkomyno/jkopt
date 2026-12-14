@@ -34,7 +34,7 @@ offset. The model is always `f64`.
 | [`scalar`](../src/scalar.rs) | `Real`, the sealed trait for `f32` and `f64`, and `Precision`, the run-time choice between them. |
 | [`sparse`](../src/sparse.rs) | `Csr`, the one sparse format, with `u32` indices and validated invariants. |
 | [`problem`](../src/problem.rs) | `Problem` and `Bounds`, with validation at construction and at every update. |
-| [`mps`](../src/mps.rs) | `parse_mps` and `parse_qps`, from text to a `Problem` plus names. |
+| [`mps`](../src/mps.rs) | `parse_mps` and `parse_qps`, from text to a `Problem` plus names, integer columns and indicator rows. |
 | [`pdlp`](../src/pdlp/mod.rs) | `Solver`, the session. It owns the solve loop: restarts, the primal weight, termination, and the `f64` center. |
 | [`pdlp::engine`](../src/pdlp/engine.rs) | The `Engine` trait and `CpuEngine`. An engine owns the scaled matrix and the iterates in its working precision. |
 | [`pdlp::conic`](../src/pdlp/conic.rs) | CPU Condat–Vũ steps and second-order cone projections. |
@@ -598,6 +598,13 @@ search and factorization are setup work outside that count.
 and a set of integral column indices. `MilpSolution.method` records which
 algorithm ran. Several structures can finish without simplex.
 
+[`solve_milp_with_indicators`](../src/pdlp/milp/indicator.rs) adds rows
+that hold only while a binary column takes one value. Each finite side
+becomes a big-M row sized by the row's activity range over the variable
+bounds, which is exact for binaries. A side with unbounded activity is
+rejected as unsupported. The incumbent of the big-M search is accepted
+only after a check against the indicator rows themselves.
+
 - [Fixed-charge flow](../src/pdlp/milp/flow.rs) recognizes disjoint
   paths by constraint incidence, independent of column names and row
   order. Fixing the production switches leaves an integral network
@@ -633,8 +640,9 @@ rows by powers of two only when the coefficients and endpoints round-trip
 exactly. It checks incumbents in original units. At the root it uses row propagation
 and [domain reductions](#finite-integer-domains) before rounding integer
 endpoints inward. An empty discrete interval proves infeasibility.
-Unresolved infinite integer bounds and integer endpoints beyond ±2⁵³
-are rejected. Continuous variables can remain unbounded.
+Finite integer endpoints beyond ±2⁵³ are rejected. Integer and
+continuous variables can remain unbounded. Branching on an unbounded
+integer splits at the floor and ceiling of its LP value.
 
 For binary unit boxes with nonnegative minimization costs, the solver can
 [probe the zero-cost face](../src/pdlp/face.rs). An endpoint is impossible
@@ -1142,12 +1150,26 @@ it tries rounding the discrete coordinates, checks row activities and
 variable bounds in original units and recomputes the objective with
 compensated products and sums. After exhausting the domain gaps, the
 solver tries reliability branching on eligible models and falls back to
-the most fractional coordinate. A depth-first search
-visits the nearer half first. The [partition queue](#larger-partitions)
-can instead branch on pairs of rows.
+the most fractional coordinate. A plunge visits the nearer half first.
+Each stack frame stores the previous interval, the pending sibling and
+its inherited bound. When a node closes, the search backtracks to the
+deepest pending sibling while that sibling's bound lies within a quarter
+of the gap above the weakest open bound, the quotient SCIP uses by default.
+Otherwise it parks every pending sibling with its chain of branching
+decisions and resumes at the open node with the weakest bound. The global
+bound then rises as the search runs, instead of waiting until the first
+subtree of the root is exhausted. Without an incumbent the gap is infinite,
+so the search stays depth-first. It parks at most 2²⁰ nodes, about
+170 bytes each. At that limit it backtracks depth-first until parked
+nodes close. A parked node also keeps its parent's basis at two bits per
+column and row, so dual simplex resumes it one bound change away from an
+optimal basis. The refactorization restarts the pricing weights at one.
+These bases, with those held on the current path, share a 64 MiB budget.
+A node parked beyond it resumes from the basis of the last node solved.
+The [partition queue](#larger-partitions) can instead branch on pairs of rows.
 [Binary covers with balances](#binary-covers-with-balance-constraints)
-can use the queue for single columns. Each stack frame stores
-the previous interval, the pending sibling and its inherited bound.
+can use the queue for single columns. Models that use the queue keep its
+frontier and do not park nodes.
 A verified infeasibility certificate closes a node. An unbounded LP
 relaxation stops the search with `UnboundedRelaxation`.
 
@@ -1158,7 +1180,7 @@ admissible signs before recomputing reduced costs. A nonzero reduced
 cost pointing at an infinite variable endpoint triggers a retry with
 nearby prices, followed by a search for implied finite bounds. Each
 trial repeats the full bound check. If all fail, the inherited bound
-still applies. The global bound accounts for open siblings
+still applies. The global bound accounts for open siblings, parked nodes
 and nodes pruned within the gap tolerance. Maximization reverses the
 sign on output. The reported gap divides the absolute difference by
 `max(1, |incumbent|)`. These checks use floating-point arithmetic.
@@ -1707,10 +1729,18 @@ from the input constraints without calling the solver.
 
 ### Root cuts and primal heuristics
 
-The [MIR separator](../src/pdlp/milp/mir.rs) runs for at most two rounds
-on eligible general models. Each round appends at most eight violated rows.
-It requires an integral matrix and uses small integral endpoints. It can
-skip an unsupported row or model without affecting feasibility.
+The [MIR separator](../src/pdlp/milp/mir.rs) runs at the root of eligible
+general models while the LP objective rises. A round stalls when it adds
+less than a thousandth of the gain since the first round. Separation stops
+after three stalled rounds, 50 rounds or a fifth of the time limit. Each
+round keeps every exact MIR cut and adds up to 100 complemented MIR cuts in
+order of efficacy, skipping any whose cosine with a cut taken exceeds 0.9.
+When separation ends, cuts whose activities are basic leave the LP. Their
+prices are zero, so the root basis and objective stay the same.
+
+The exact pass uses rows with small integral coefficients and small
+integral endpoints. It can skip an unsupported row without affecting
+feasibility.
 
 For a row with nonnegative variables after translation or complementation,
 write the right side as `d q + r` with `0 < r < d`. The transformed right
@@ -1728,6 +1758,25 @@ It uses bounded i128 arithmetic and only emits exactly representable
 coefficients. The seeded tests enumerate the endpoints of each feasible
 continuous interval for every binary assignment.
 
+[Complemented MIR](../src/pdlp/milp/mir/aggregate.rs) follows Marchand and
+Wolsey. It starts from the tightest rows and adds up to five more rows to
+cancel continuous columns strictly between their bounds. Each continuous
+column is replaced by its nearest simple bound or by the slack of a
+two-column row that bounds it through an integer column. Divisors come from
+the coefficients of integers strictly inside their domains, then halved up
+to three times. Complementing such an integer is kept when it raises the
+estimated efficacy. Floating-point values only make these choices.
+
+The chosen cut is derived again with enclosures of the exact values.
+Error-free transformations detect exact sums, products and quotients, and
+an inexact result widens by one ulp. Coefficients of the nonnegative
+transformed variables round down and right sides round up. An inexact
+coefficient of an original column takes one end of its enclosure, and the
+width times the column's bound moves into the right side. Coefficients
+below a millionth of the largest leave the cut through their bounds. A
+seeded test checks every cut at each vertex of the continuous slice for
+every integer assignment.
+
 The [implication aggregator](../src/pdlp/milp/links.rs) uses the fact that
 a binary trigger requiring all members of a group also implies each member
 individually. If several triggers imply the same variable and a packing
@@ -1741,6 +1790,18 @@ alternates rounding and minimizing distance to a binary target. With an
 incumbent, RINS fixes decisions shared with the LP relaxation. Local
 branching limits the Hamming distance from the incumbent. A pass can
 request up to 32 auxiliary LPs within a tenth of the remaining time.
+On every model with an incumbent, [RINS as a sub-MIP](../src/pdlp/milp/rins.rs)
+fixes the integer columns whose node LP value matches the incumbent
+within 1e-6. With at least 30% fixed and one integer column free, it
+drops the fixed columns, moves their activity into the row bounds and
+runs this search on the rest, starting from the incumbent. The sub-MIP
+gets a twentieth of the remaining time and nodes, at most 500 nodes and
+at least 50 or it does not run. It runs no improvement searches of its
+own. The first runs at the first fractional node with an incumbent,
+normally the root after cuts.
+The next waits 500 nodes, and each failure doubles the wait. Its nodes
+and iterations count toward the search limits, and its point must pass
+the candidate check on the full problem.
 On wide exact covers of at most 128 rows, a [beam search](../src/pdlp/milp/partition/beam.rs)
 retains up to 256 partial partitions ranked by reduced cost and an estimate
 of the cost of covering the remaining rows. These searches supply checked
@@ -1962,6 +2023,8 @@ the host.
 
 - A `Solution` always carries residuals computed in `f64` by
   [`kkt::evaluate`](../src/pdlp/kkt.rs), whatever engine produced the point.
+  Rows count at `x` and at `x` clamped to its variable bounds. A tiny bound
+  violation times a large coefficient can otherwise satisfy a row.
 - Multipliers follow the Lagrangian `cᵀx − yᵀAx`. Reduced costs are `c − Aᵀy`.
   For a minimization problem a positive multiplier marks a row at its lower
   bound. Maximization problems are solved as the negated minimization and the

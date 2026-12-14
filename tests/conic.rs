@@ -108,6 +108,62 @@ fn affine_cone_checks_primal_and_dual_in_original_units() {
 }
 
 #[test]
+fn cone_far_from_balance_converges_and_follows_new_bounds() {
+    // t ≥ ‖(s, w)‖ with rows that fix t − s = 2e-3 and w = 1, so
+    // (t − s)(t + s) ≥ 1 and the least t + s is 500. At the optimum t + s and
+    // t − s differ by a factor of 2.5e5, as in the CBLIB sched models.
+    let inf = f64::INFINITY;
+    let problem = |lower: Vec<f64>| {
+        Problem::minimize(
+            vec![1.0, 1.0, 0.0],
+            Csr::from_triplets(
+                5,
+                3,
+                [
+                    (0, 0, 1.0),
+                    (0, 1, -1.0),
+                    (1, 0, 1.0),
+                    (2, 1, 1.0),
+                    (3, 2, 1.0),
+                    (4, 2, 1.0),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![2e-3, -inf, -inf, -inf, 1.0],
+                vec![2e-3, inf, inf, inf, 1.0],
+            )
+            .unwrap(),
+            Bounds::new(lower, vec![inf; 3]).unwrap(),
+        )
+        .unwrap()
+        .with_cones(vec![SecondOrderCone::new(1, vec![0.0; 3]).unwrap()])
+        .unwrap()
+    };
+
+    let options = Settings {
+        iteration_limit: 20_000,
+        ..settings(Precision::F64)
+    };
+    let mut solver = Solver::new(&problem(vec![-inf; 3]), options).unwrap();
+    let answer = solver.solve();
+    assert_eq!(answer.status, Status::Optimal, "{answer:?}");
+    assert!((answer.x[0] - 250.001).abs() < 1e-4, "{answer:?}");
+    assert!((answer.x[1] - 249.999).abs() < 1e-4, "{answer:?}");
+    assert!((answer.objective - answer.dual_objective).abs() < 1e-6);
+
+    // Bounding s below by 300 leaves the cone slack. The resumed session must
+    // stop treating s as free.
+    solver
+        .set_var_bounds(Bounds::new(vec![-inf, 300.0, -inf], vec![inf; 3]).unwrap())
+        .unwrap();
+    let bounded = solver.solve();
+    assert_eq!(bounded.status, Status::Optimal, "{bounded:?}");
+    assert!((bounded.x[0] - 300.002).abs() < 1e-4, "{bounded:?}");
+    assert!((bounded.x[1] - 300.0).abs() < 1e-4, "{bounded:?}");
+}
+
+#[test]
 fn overlapping_and_out_of_range_cones_are_rejected() {
     let problem = Problem::minimize(
         vec![1.0],

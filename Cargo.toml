@@ -99,6 +99,11 @@ path = "benchmarks/harnesses/conic.rs"
 harness = false
 
 [[bench]]
+name = "cblib"
+path = "benchmarks/harnesses/cblib.rs"
+harness = false
+
+[[bench]]
 name = "maros"
 path = "benchmarks/harnesses/maros.rs"
 harness = false

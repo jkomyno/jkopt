@@ -47,7 +47,7 @@ use core::time::Duration;
 use std::time::Instant;
 
 pub use certificate::Certificate;
-use conic::ConicEngine;
+use conic::{ConicEngine, LorentzBoost};
 pub use control::{Control, Progress};
 use engine::{Centered, CpuEngine, Engine, Movement, Steps, block_on};
 use kkt::{Kkt, Products};
@@ -71,6 +71,11 @@ const SUFFICIENT_DECAY: f64 = 0.2;
 const NECESSARY_DECAY: f64 = 0.5;
 /// Restart once an epoch is this fraction of all iterations so far.
 const ARTIFICIAL_RESTART: f64 = 0.36;
+/// Rapidity change of any cone that rebuilds the boosted problem. A cone
+/// whose balancing boost is below half of this stays unboosted.
+const REBALANCE: f64 = 1.0;
+/// The first change of boosts waits for twice this many iterations.
+const REBALANCE_START: u64 = 32;
 /// Iterations before the first convergence check of an epoch.
 const FIRST_CHECK: u64 = 8;
 /// Relative residuals at or below this are `f64` rounding, not signal.
@@ -296,13 +301,17 @@ pub enum Status {
 /// Relative optimality measures, computed in `f64` on the original problem.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Residuals {
-    /// Constraint and bound violation, relative to `1 + ‖bounds‖`.
+    /// Constraint and bound violation, relative to `1 + ‖bounds‖`. Rows are
+    /// measured at `x` and at `x` clamped to its variable bounds, so a bound
+    /// violation cannot satisfy a row through a large coefficient.
     pub primal: f64,
     /// Dual infeasibility relative to `1 + ‖c‖` for linear objectives, or
     /// `1 + max(‖c‖, ‖Qx‖, ‖Aᵀy‖)` for quadratic objectives.
     pub dual: f64,
     /// Gap between primal and dual objective, relative to
-    /// `1 + |primal| + |dual|`.
+    /// `1 + |primal| + |dual|`. For quadratic objectives each price's share
+    /// of the gap counts at its size, so a violated bound or a price on an
+    /// infinite bound cannot offset the rest.
     pub gap: f64,
 }
 
@@ -468,6 +477,10 @@ struct Pdhg {
     step: f64,
     quadratic_norm: f64,
     cone_offsets: Vec<f64>,
+    /// Boosts of the cones the engine iterates on.
+    boosts: Vec<LorentzBoost>,
+    /// How long scaling and loading the engine took.
+    setup: Duration,
     weight: PrimalWeight,
     /// Whether an earlier solve has already restarted away from its start.
     restarted: bool,
@@ -529,98 +542,13 @@ impl Solver {
             return Err(SettingsError::ConicDeviceUnsupported);
         }
 
-        let (scaling, matrix) = Scaling::new(
-            problem.constraints(),
-            problem.row_bounds(),
-            problem.objective(),
-            problem.cones(),
-        );
+        let backend = Backend::Pdhg(Pdhg::new(problem, &settings, Vec::new()).await?);
 
-        let quadratic = problem
-            .quadratic()
-            .map(|q| scaling.quadratic(q, problem.sense().sign()));
-
-        let norm = if quadratic.is_some() {
-            scaling::spectral_bound(&matrix)
-        } else {
-            scaling::scaled_norm(&matrix)
-        };
-
-        let quadratic_norm = quadratic.as_ref().map_or(0.0, |q| {
-            // The maximum absolute row sum bounds the norm of a symmetric Q.
-            (0..q.nrows())
-                .map(|row| q.row(row).1.iter().map(|value| value.abs()).sum::<f64>())
-                .fold(0.0, f64::max)
-        });
-
-        let safety = if quadratic.is_some() {
-            QUADRATIC_STEP_SAFETY
-        } else {
-            STEP_SAFETY
-        };
-        let step = if norm > 0.0 { safety / norm } else { 1.0 };
-        let engine: Box<dyn Engine> = match (general, settings.device, settings.precision) {
-            (true, Device::Cpu, Precision::F32) => Box::new(ConicEngine::<f32>::new(
-                &matrix,
-                quadratic.as_ref(),
-                problem.cones(),
-            )),
-            (true, Device::Cpu, Precision::F64) => Box::new(ConicEngine::<f64>::new(
-                &matrix,
-                quadratic.as_ref(),
-                problem.cones(),
-            )),
-            (false, Device::Cpu, Precision::F32) => {
-                Box::new(CpuEngine::<f32>::new(&matrix, settings.threads)?)
-            }
-            (false, Device::Cpu, Precision::F64) => {
-                Box::new(CpuEngine::<f64>::new(&matrix, settings.threads)?)
-            }
-            (false, device @ (Device::CpuGrid { .. } | Device::CudaGrid { .. }), precision) => {
-                if settings.threads != 1 {
-                    return Err(SettingsError::InvalidGrid);
-                }
-
-                partition::engine(&matrix, device, precision).await?
-            }
-            #[cfg(any(feature = "wgpu", feature = "cuda"))]
-            (_, device, precision) => {
-                gpu::engine(
-                    &matrix,
-                    quadratic.as_ref(),
-                    problem.cones(),
-                    device,
-                    precision,
-                )
-                .await?
-            }
-            #[cfg(not(any(feature = "wgpu", feature = "cuda")))]
-            (_, device, _) => return Err(SettingsError::DeviceUnavailable { device }),
-        };
-
-        let mut cone_offsets = Vec::new();
-
-        if !problem.cones().is_empty() {
-            cone_offsets.resize(problem.num_rows(), 0.0);
-
-            for block in problem.cones() {
-                cone_offsets[block.rows()].copy_from_slice(block.offset());
-            }
-        }
         Ok(Self {
             center: Point::zero(problem),
             problem: problem.clone(),
             settings,
-            backend: Backend::Pdhg(Pdhg {
-                workspace: Workspace::default(),
-                scaling,
-                engine,
-                step,
-                quadratic_norm,
-                cone_offsets,
-                weight: PrimalWeight::INITIAL,
-                restarted: false,
-            }),
+            backend,
         })
     }
 
@@ -738,8 +666,9 @@ impl Solver {
     /// Prepares a cached sparse direct solver for a bounded LP or convex QP.
     ///
     /// The same factorization is reused across linear objective and bound
-    /// updates. The session has the same solve and warm-start methods as
-    /// [`Solver::new`].
+    /// updates. The ADMM penalty adapts to the balance of primal and dual
+    /// residuals, and the session keeps it for the next solve. The session
+    /// has the same solve and warm-start methods as [`Solver::new`].
     ///
     /// # Examples
     /// ```
@@ -980,6 +909,126 @@ fn validate_settings(settings: &Settings) -> Result<(), SettingsError> {
 }
 
 impl Pdhg {
+    /// Scales `problem` after applying `boosts`, and loads the engine.
+    async fn new(
+        problem: &Problem,
+        settings: &Settings,
+        boosts: Vec<LorentzBoost>,
+    ) -> Result<Self, SettingsError> {
+        let start = Instant::now();
+        let general = problem.quadratic().is_some() || !problem.cones().is_empty();
+        let mut objective = problem.objective().to_vec();
+        LorentzBoost::columns(&boosts, &mut objective, true);
+        let (scaling, matrix) = Scaling::new(
+            &LorentzBoost::matrix(&boosts, problem.constraints()),
+            problem.row_bounds(),
+            &objective,
+            &LorentzBoost::cones(&boosts, problem.cones()),
+        );
+
+        let quadratic = problem
+            .quadratic()
+            .map(|q| scaling.quadratic(q, problem.sense().sign()));
+
+        let norm = if quadratic.is_some() {
+            scaling::spectral_bound(&matrix)
+        } else {
+            scaling::scaled_norm(&matrix)
+        };
+
+        let quadratic_norm = quadratic.as_ref().map_or(0.0, |q| {
+            // The maximum absolute row sum bounds the norm of a symmetric Q.
+            (0..q.nrows())
+                .map(|row| q.row(row).1.iter().map(|value| value.abs()).sum::<f64>())
+                .fold(0.0, f64::max)
+        });
+
+        let safety = if quadratic.is_some() {
+            QUADRATIC_STEP_SAFETY
+        } else {
+            STEP_SAFETY
+        };
+        let step = if norm > 0.0 { safety / norm } else { 1.0 };
+        let engine: Box<dyn Engine> = match (general, settings.device, settings.precision) {
+            (true, Device::Cpu, Precision::F32) => Box::new(ConicEngine::<f32>::new(
+                &matrix,
+                quadratic.as_ref(),
+                problem.cones(),
+            )),
+            (true, Device::Cpu, Precision::F64) => Box::new(ConicEngine::<f64>::new(
+                &matrix,
+                quadratic.as_ref(),
+                problem.cones(),
+            )),
+            (false, Device::Cpu, Precision::F32) => {
+                Box::new(CpuEngine::<f32>::new(&matrix, settings.threads)?)
+            }
+            (false, Device::Cpu, Precision::F64) => {
+                Box::new(CpuEngine::<f64>::new(&matrix, settings.threads)?)
+            }
+            (false, device @ (Device::CpuGrid { .. } | Device::CudaGrid { .. }), precision) => {
+                if settings.threads != 1 {
+                    return Err(SettingsError::InvalidGrid);
+                }
+
+                partition::engine(&matrix, device, precision).await?
+            }
+            #[cfg(any(feature = "wgpu", feature = "cuda"))]
+            (_, device, precision) => {
+                gpu::engine(
+                    &matrix,
+                    quadratic.as_ref(),
+                    problem.cones(),
+                    device,
+                    precision,
+                )
+                .await?
+            }
+            #[cfg(not(any(feature = "wgpu", feature = "cuda")))]
+            (_, device, _) => return Err(SettingsError::DeviceUnavailable { device }),
+        };
+
+        let mut cone_offsets = Vec::new();
+
+        if !problem.cones().is_empty() {
+            cone_offsets.resize(problem.num_rows(), 0.0);
+
+            for block in problem.cones() {
+                cone_offsets[block.rows()].copy_from_slice(block.offset());
+            }
+        }
+        Ok(Self {
+            workspace: Workspace::default(),
+            scaling,
+            engine,
+            step,
+            quadratic_norm,
+            cone_offsets,
+            boosts,
+            setup: start.elapsed(),
+            weight: PrimalWeight::INITIAL,
+            restarted: false,
+        })
+    }
+
+    /// Scales and loads `problem` again with `boosts`, keeping the primal
+    /// weight.
+    async fn rebuild(
+        &mut self,
+        problem: &Problem,
+        settings: &Settings,
+        boosts: Vec<LorentzBoost>,
+    ) -> Result<(), SettingsError> {
+        let fresh = Self::new(problem, settings, boosts).await?;
+
+        *self = Self {
+            weight: self.weight,
+            restarted: self.restarted,
+            ..fresh
+        };
+        Ok(())
+    }
+
     async fn solve(
         &mut self,
         problem: &Problem,
@@ -1010,6 +1059,10 @@ impl Pdhg {
         // check; `None` until the first step of an epoch has measured it.
         let mut epoch_error: Option<(f64, f64)> = None;
         let mut refinement: Option<Box<dyn Engine>> = None;
+        // Iterations at the last change of boosts; each change waits until
+        // the iteration count has doubled.
+        let mut rebalanced = REBALANCE_START;
+        let mut since_rebalance = start;
         let linear = problem.quadratic().is_none() && problem.cones().is_empty();
         #[cfg(feature = "direct")]
         let mut boost = boost::Boost::default();
@@ -1025,6 +1078,11 @@ impl Pdhg {
             None
         };
 
+        // A boost mixes free variables only, and the bounds may have changed
+        // since an earlier solve chose it.
+        let lost = !self.boosts.iter().all(|boost| boost.applies(problem))
+            && self.rebuild(problem, settings, Vec::new()).await.is_err();
+
         let mut kkt = self.evaluate_candidate(
             problem,
             center,
@@ -1039,6 +1097,10 @@ impl Pdhg {
         let mut fallback = None;
         let mut stop = settings.iteration_limit;
         let status = loop {
+            if lost {
+                break Status::DeviceError;
+            }
+
             if let Some(proof) = &certificate {
                 break proof.status();
             }
@@ -1085,7 +1147,10 @@ impl Pdhg {
                     && kkt.worst() <= 1e-5
                     && refinement.is_none()
                 {
-                    let matrix = self.scaling.constraints(problem.constraints());
+                    let matrix = self
+                        .scaling
+                        .constraints(&LorentzBoost::matrix(&self.boosts, problem.constraints()));
+
                     let q = problem
                         .quadratic()
                         .map(|q| self.scaling.quadratic(q, problem.sense().sign()));
@@ -1255,6 +1320,24 @@ impl Pdhg {
                 self.restarted = true;
                 restarts += 1;
                 epoch_iterations = 0;
+
+                // A boost costs a new setup. Consider one only after an epoch
+                // that missed the sufficient decay, once the iteration count
+                // has doubled and the time since the last setup covers its cost.
+                if error > SUFFICIENT_DECAY * at_start
+                    && kkt.worst() > settings.tolerance
+                    && iterations >= rebalanced.saturating_mul(2)
+                    && since_rebalance.elapsed() >= self.setup
+                    && let Some(boosts) = self.rebalance(problem, &candidate, &products)
+                {
+                    rebalanced = iterations;
+                    since_rebalance = Instant::now();
+                    refinement = None;
+
+                    if self.rebuild(problem, settings, boosts).await.is_err() {
+                        break Status::DeviceError;
+                    }
+                }
             } else {
                 epoch_error = Some((at_start, error));
             }
@@ -1324,6 +1407,8 @@ impl Pdhg {
         x.copy_from_slice(correction_x);
         y.copy_from_slice(correction_y);
         self.scaling.to_original(x, y);
+        LorentzBoost::columns(&self.boosts, x, false);
+        LorentzBoost::rows(&self.boosts, y, false);
 
         let vars = problem.var_bounds();
 
@@ -1370,20 +1455,64 @@ impl Pdhg {
             bounds.iter().zip(by).map(|(bound, by)| bound - by)
         }
 
+        let mut reduced_cost: Vec<f64> = reduced_cost.collect();
+        LorentzBoost::columns(&self.boosts, &mut reduced_cost, true);
+
+        let mut dual_center = y.clone();
+        LorentzBoost::rows(&self.boosts, &mut dual_center, true);
+        let mut cone_shift: Vec<f64> = self
+            .cone_offsets
+            .iter()
+            .zip(&products.activity)
+            .map(|(b, ax)| b + ax)
+            .collect();
+        LorentzBoost::rows(&self.boosts, &mut cone_shift, false);
+
         refinement.unwrap_or(&mut self.engine).recenter(&Centered {
-            objective: &self.scaling.objective(reduced_cost),
+            objective: &self.scaling.objective(reduced_cost.into_iter()),
             row_lower: &self.scaling.rows(shift(rows.lower(), &products.activity)),
             row_upper: &self.scaling.rows(shift(rows.upper(), &products.activity)),
             var_lower: &self.scaling.vars(shift(vars.lower(), x)),
             var_upper: &self.scaling.vars(shift(vars.upper(), x)),
-            dual_center: &self.scaling.duals(y.iter().copied()),
-            cone_shift: &self.scaling.rows(
-                self.cone_offsets
-                    .iter()
-                    .zip(&products.activity)
-                    .map(|(b, ax)| b + ax),
-            ),
+            dual_center: &self.scaling.duals(dual_center.into_iter()),
+            cone_shift: &self.scaling.rows(cone_shift.into_iter()),
         });
+    }
+
+    /// Boosts that balance every cone at `candidate`, or `None` when none
+    /// moved by at least `REBALANCE` in rapidity from the current ones.
+    fn rebalance(
+        &self,
+        problem: &Problem,
+        candidate: &Point,
+        products: &Products,
+    ) -> Option<Vec<LorentzBoost>> {
+        let mut moved = false;
+        let mut boosts = Vec::new();
+
+        let mut mixed = vec![false; problem.num_vars()];
+        // Both lists follow the cones in row order.
+        let mut current = self.boosts.iter().peekable();
+        let readers = problem.constraints().transpose();
+
+        for cone in problem.cones() {
+            let current = current.next_if(|b| b.head() == cone.rows().start);
+            let estimate =
+                LorentzBoost::balancing(problem, &readers, cone, &products.activity, &candidate.y);
+
+            match estimate {
+                Some(estimate) => {
+                    moved |= LorentzBoost::distance(current, Some(&estimate)) >= REBALANCE;
+
+                    if estimate.rapidity().abs() >= REBALANCE / 2.0 && estimate.claim(&mut mixed) {
+                        boosts.push(estimate);
+                    }
+                }
+                None => boosts.extend(current.filter(|b| b.claim(&mut mixed))),
+            }
+        }
+
+        moved.then_some(boosts)
     }
 
     fn steps(&self) -> Steps {

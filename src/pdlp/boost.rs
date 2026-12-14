@@ -438,9 +438,11 @@ fn relax_face(
 
             continue;
         }
-        // Keep the best acceptable point even if a later factorization fails.
-        // Give loose points more time for the active set to settle.
-        let extra = if trial.is_some() && error <= 1e-10 {
+        // A trial's caller checks only the tolerance, so stop after this
+        // step's face correction. Polishing keeps the best acceptable point
+        // even if a later factorization fails, and gives loose points more
+        // time for the active set to settle.
+        let extra = if trial.is_some() {
             1
         } else if error <= 1e-8 {
             6
@@ -560,6 +562,66 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_trial_stops_at_its_first_point_within_tolerance() {
+        // Each column ends at the bound its cost favors and the row stays
+        // slack. With no free column the face correction cannot end the
+        // trial early. The optimum takes the four negative costs.
+        let cols = 8;
+        let costs = (0..cols)
+            .map(|j| {
+                if j % 2 == 0 {
+                    1.0 + j as f64
+                } else {
+                    -1.0 - j as f64
+                }
+            })
+            .collect();
+
+        let entries = (0..cols).map(|j| (0, j, 1.0 + 0.5 * j as f64));
+        let problem = Problem::minimize(
+            costs,
+            Csr::from_triplets(1, cols, entries).unwrap(),
+            Bounds::at_most(vec![1e3]).unwrap(),
+            Bounds::new(vec![0.0; cols], vec![1.0; cols]).unwrap(),
+        )
+        .unwrap();
+        let center = Point::zero(&problem);
+        let tolerance = 1e-6;
+
+        let run = |limit| {
+            let settings = Settings {
+                tolerance,
+                iteration_limit: limit,
+                ..Settings::default()
+            };
+
+            let mut steps = 0;
+            let point = interior(
+                &problem,
+                &center,
+                &settings,
+                Instant::now(),
+                &mut steps,
+                crate::pdlp::direct::TRIAL_VALUES,
+            );
+            (point, steps)
+        };
+
+        // The caller checks only the tolerance, so any later step is wasted.
+        let fewest = (1..=MAX_RELAX_STEPS as u64)
+            .find(|&limit| run(limit).0.is_some())
+            .expect("the trial converges");
+
+        let (point, steps) = run(u64::MAX);
+        assert_eq!(steps, fewest);
+
+        let point = point.expect("an unlimited trial converges");
+        let check = kkt::evaluate(&problem, &point.x, &point.y, &mut Products::default());
+        assert!(check.worst() <= tolerance);
+        assert!((check.primal_objective + 20.0).abs() <= 1e-4);
     }
 
     #[test]

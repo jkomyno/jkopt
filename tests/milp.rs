@@ -1,6 +1,9 @@
 //! Mixed-integer search and independent enumeration checks.
 
-use jkopt::{Bounds, Csr, MilpError, MilpStatus, Problem, Settings, solve_milp};
+use jkopt::{
+    Bounds, Csr, Indicator, MilpError, MilpStatus, Problem, Settings, parse_mps, solve_milp,
+    solve_milp_with_indicators,
+};
 use std::time::Duration;
 
 fn one(capacity: f64) -> Problem {
@@ -11,6 +14,96 @@ fn one(capacity: f64) -> Problem {
         Bounds::new(vec![0.], vec![4.]).unwrap(),
     )
     .unwrap()
+}
+
+#[test]
+fn indicator_rows_hold_only_while_their_binary_takes_its_value() {
+    // Maximize 2x + 3y − v − 3z. x ≤ 2 holds while z = 0, y − x = −1 and
+    // v − x = 0 while w = 1, and y ≤ 3 + 7w always. The optimum turns both
+    // switches on: x = 10, y = 9, v = 10, value 34. Ignoring the indicators
+    // gives 50, enforcing them always gives 5, and dropping the binding
+    // side of either equation gives 37 or 44.
+    let text = |x_bound: &str| {
+        format!(
+            "NAME switches
+OBJSENSE
+    MAX
+ROWS
+ N obj
+ L capx
+ E tie
+ E copy
+ L room
+COLUMNS
+    x obj 2 capx 1
+    x tie -1 copy -1
+    y obj 3 tie 1
+    y room 1
+    v obj -1 copy 1
+    m 'MARKER' 'INTORG'
+    z obj -3
+    w room -7
+    m 'MARKER' 'INTEND'
+RHS
+    rhs capx 2 tie -1
+    rhs room 3
+BOUNDS
+{x_bound}
+ UP bnd y 10
+ UP bnd v 10
+INDICATORS
+ IF capx z 0
+ IF tie w 1
+ IF copy w 1
+ENDATA
+"
+        )
+    };
+    let model = parse_mps(&text(" UP bnd x 10")).unwrap();
+    let solve = |indicators: &[Indicator]| {
+        solve_milp_with_indicators(
+            &model.problem,
+            &model.integer_columns,
+            indicators,
+            Settings::default(),
+            1000,
+        )
+    };
+    let result = solve(&model.indicators).unwrap();
+    assert_eq!(result.status, MilpStatus::Optimal);
+    let point = result.incumbent.unwrap();
+    let expected = [10., 9., 10., 1., 1.];
+    assert!(
+        point
+            .x
+            .iter()
+            .zip(expected)
+            .all(|(x, e)| (x - e).abs() < 1e-9)
+    );
+    assert!((point.objective - 34.).abs() < 1e-9);
+    assert!(point.violation < 1e-9);
+
+    let continuous = Indicator {
+        column: 0,
+        ..model.indicators[0]
+    };
+    assert_eq!(
+        solve(&[continuous]).unwrap_err(),
+        MilpError::InvalidIndicator(0)
+    );
+
+    let unbounded = parse_mps(&text("")).unwrap();
+    assert_eq!(
+        solve_milp_with_indicators(
+            &unbounded.problem,
+            &unbounded.integer_columns,
+            &unbounded.indicators,
+            Settings::default(),
+            1000,
+        )
+        .unwrap_err(),
+        MilpError::UnboundedIndicator(0)
+    );
 }
 
 #[test]
@@ -82,23 +175,119 @@ fn fractional_bounds_mixed_variables_and_offset() {
 
 #[test]
 fn unbounded_relaxation_does_not_prove_milp_unbounded() {
-    let p = Problem::minimize(
+    let mut p = Problem::minimize(
         vec![0., -1.],
         Csr::from_triplets(1, 2, [(0, 0, 1.)]).unwrap(),
         Bounds::at_least(vec![0.5]).unwrap(),
         Bounds::new(vec![0., 0.], vec![1., f64::INFINITY]).unwrap(),
     )
     .unwrap();
-    let r = solve_milp(&p, &[0], Settings::default(), 20).unwrap();
-    assert_eq!(r.status, MilpStatus::UnboundedRelaxation);
-    assert_eq!(
-        solve_milp(&p, &[1], Settings::default(), 20).unwrap_err(),
-        MilpError::InvalidDomain(1)
-    );
+
+    // Propagation rounds the lower bound of x outward, below the row.
+    for ids in [&[0][..], &[1]] {
+        let r = solve_milp(&p, ids, Settings::default(), 20).unwrap();
+        assert_eq!(r.status, MilpStatus::UnboundedRelaxation);
+    }
+
     assert_eq!(
         solve_milp(&p, &[2], Settings::default(), 20).unwrap_err(),
         MilpError::InvalidColumn(2)
     );
+    let huge = (1_u64 << 60) as f64;
+    p.set_var_bounds(Bounds::new(vec![0., 0.], vec![1., huge]).unwrap())
+        .unwrap();
+    assert_eq!(
+        solve_milp(&p, &[1], Settings::default(), 20).unwrap_err(),
+        MilpError::InvalidDomain(1)
+    );
+}
+
+#[test]
+fn free_integers_branch_to_the_enumerated_optimum() {
+    // The triangle 3x+2y <= -1, -x+4y <= 2, -2x-5y <= 9 holds six integer
+    // points. Each row has two free columns, so propagation finds no bound.
+    // Both LP minima are fractional: x+y at (-46/13, -5/13) and y-x at
+    // (13/11, -25/11). Enumeration gives unique integer minimizers.
+    let a = Csr::from_triplets(
+        3,
+        2,
+        [
+            (0, 0, 3.),
+            (0, 1, 2.),
+            (1, 0, -1.),
+            (1, 1, 4.),
+            (2, 0, -2.),
+            (2, 1, -5.),
+        ],
+    )
+    .unwrap();
+
+    for (cost, x) in [([1., 1.], [-2., -1.]), ([-1., 1.], [1., -2.])] {
+        let p = Problem::minimize(
+            cost.to_vec(),
+            a.clone(),
+            Bounds::at_most(vec![-1., 2., 9.]).unwrap(),
+            Bounds::free(2),
+        )
+        .unwrap();
+        let r = solve_milp(&p, &[0, 1], Settings::default(), 100).unwrap();
+        assert_eq!(r.status, MilpStatus::Optimal);
+        assert!(r.best_bound.unwrap() <= -3.);
+        let point = r.incumbent.unwrap();
+        assert_eq!(point.x, x);
+        assert_eq!(point.objective, -3.);
+    }
+
+    // The row x-y <= 0.5 holds along the integer ray (1, 1).
+    let open = Problem::minimize(
+        vec![-1., -1.],
+        Csr::from_triplets(1, 2, [(0, 0, 1.), (0, 1, -1.)]).unwrap(),
+        Bounds::at_most(vec![0.5]).unwrap(),
+        Bounds::free(2),
+    )
+    .unwrap();
+    let r = solve_milp(&open, &[0, 1], Settings::default(), 100).unwrap();
+    assert_eq!(r.status, MilpStatus::UnboundedRelaxation);
+}
+
+#[test]
+fn prices_with_a_small_denominator_bound_free_columns() {
+    // max 5y with x + y <= 6 and 2x - y >= -0.5 over free x and y. The
+    // optimal row prices 10/3 and -5/3 have no f64 values that cancel
+    // the costs of the free columns exactly.
+    let p = Problem::maximize(
+        vec![0., 5.],
+        Csr::from_triplets(2, 2, [(0, 0, 1.), (0, 1, 1.), (1, 0, 2.), (1, 1, -1.)]).unwrap(),
+        Bounds::new(vec![f64::NEG_INFINITY, -0.5], vec![6., f64::INFINITY]).unwrap(),
+        Bounds::free(2),
+    )
+    .unwrap();
+
+    // The relaxation peaks at (11/6, 25/6), the integers at (2, 4).
+    let lp = solve_milp(&p, &[], Settings::default(), 10).unwrap();
+    assert_eq!(lp.status, MilpStatus::Optimal);
+    let bound = lp.best_bound.unwrap();
+    assert!((125. / 6. ..=125. / 6. + 1e-12).contains(&bound));
+    let r = solve_milp(&p, &[0, 1], Settings::default(), 10).unwrap();
+    assert_eq!(r.status, MilpStatus::Optimal);
+    assert_eq!(r.incumbent.unwrap().x, [2., 4.]);
+    assert_eq!(r.best_bound, Some(20.));
+}
+
+#[test]
+fn propagation_proves_infeasibility_through_a_rounded_multiplier() {
+    // 3x - y >= 1 with y in [0, 1] forces x >= 1/3, but 2x + y <= 0 forces
+    // x <= 0. The proof weighs the first row by 2/3 and x is free.
+    let p = Problem::minimize(
+        vec![1., 1.],
+        Csr::from_triplets(2, 2, [(0, 0, 3.), (0, 1, -1.), (1, 0, 2.), (1, 1, 1.)]).unwrap(),
+        Bounds::new(vec![1., f64::NEG_INFINITY], vec![f64::INFINITY, 0.]).unwrap(),
+        Bounds::new(vec![f64::NEG_INFINITY, 0.], vec![f64::INFINITY, 1.]).unwrap(),
+    )
+    .unwrap();
+
+    let r = solve_milp(&p, &[0], Settings::default(), 10).unwrap();
+    assert_eq!(r.status, MilpStatus::Infeasible);
 }
 
 #[test]
@@ -177,6 +366,71 @@ fn seeded_binary_models_match_exhaustive_enumeration() {
 }
 
 #[test]
+fn a_larger_node_budget_tightens_the_bound_of_an_unfinished_search() {
+    // Depth-first backtracking kept the root's second child open until the
+    // first subtree was exhausted, so quadrupling the node budget from 40 to
+    // 160 left the bound unchanged on 4 of these 32 knapsacks. Probe solves
+    // count as nodes and bounds round to whole numbers, so after root cuts
+    // one model spends nodes 30 to 120 clearing open nodes tied at its bound.
+    let mut state = 7u64;
+    let mut sample = |m: u64| {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((state >> 33) % m) as f64
+    };
+
+    let n = 20;
+    let ids = (0..n).collect::<Vec<_>>();
+
+    for seed in 0..32 {
+        let costs = (0..n).map(|_| 10. + sample(30)).collect::<Vec<_>>();
+        let weights = (0..3 * n)
+            .map(|k| (k / n, k % n, 5. + sample(25)))
+            .collect::<Vec<_>>();
+
+        let capacity = (0..3)
+            .map(|i| {
+                let total: f64 = weights.iter().filter(|w| w.0 == i).map(|w| w.2).sum();
+                (total / 2.).floor()
+            })
+            .collect();
+
+        let p = Problem::maximize(
+            costs,
+            Csr::from_triplets(3, n, weights).unwrap(),
+            Bounds::at_most(capacity).unwrap(),
+            Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+        )
+        .unwrap();
+
+        // Visit every subset in Gray code order, flipping one item per step.
+        let mut x = vec![0.; n];
+        let mut best = 0.0_f64;
+
+        for step in 1..1_u32 << n {
+            let j = step.trailing_zeros() as usize;
+            x[j] = 1. - x[j];
+
+            if (0..3).all(|i| p.constraints().row_dot(i, &x) <= p.row_bounds().upper()[i]) {
+                best = best.max(p.objective_value(&x));
+            }
+        }
+
+        let early = solve_milp(&p, &ids, Settings::default(), 40).unwrap();
+        let later = solve_milp(&p, &ids, Settings::default(), 160).unwrap();
+        let (early_bound, later_bound) = (early.best_bound.unwrap(), later.best_bound.unwrap());
+        assert!(early_bound >= best && later_bound >= best, "seed {seed}");
+
+        if later.status == MilpStatus::Optimal {
+            assert_eq!(later.incumbent.unwrap().objective, best, "seed {seed}");
+        } else {
+            assert!(later_bound < early_bound, "seed {seed}: {later:?}");
+        }
+    }
+}
+
+#[test]
 fn propagation_distinguishes_timeout_from_conflict() {
     let mut p = one(-1.);
     p.set_var_bounds(Bounds::nonnegative(1)).unwrap();
@@ -207,6 +461,25 @@ fn tiny_rows_cannot_authorize_infeasible_rounding() {
     let result = solve_milp(&p, &[0], Settings::default(), 10).unwrap();
     assert_eq!(result.status, MilpStatus::Optimal);
     assert_eq!(result.incumbent.unwrap().x, [0.]);
+}
+
+#[test]
+fn an_implied_zero_bound_stays_exact() {
+    // Minimize x − z for a free x with the row x ≥ 0 and a binary z.
+    // Propagation implies x ≥ 0. Stepping that exact zero outward gave
+    // the subnormal bound −1e-323, whose products the feasibility check
+    // cannot evaluate, so the search stopped without a point.
+    let p = Problem::minimize(
+        vec![1., -1.],
+        Csr::from_triplets(1, 2, [(0, 0, 1.)]).unwrap(),
+        Bounds::at_least(vec![0.]).unwrap(),
+        Bounds::new(vec![f64::NEG_INFINITY, 0.], vec![f64::INFINITY, 1.]).unwrap(),
+    )
+    .unwrap();
+    let result = solve_milp(&p, &[1], Settings::default(), 10).unwrap();
+    assert_eq!(result.status, MilpStatus::Optimal);
+    assert_eq!(result.incumbent.unwrap().x, [0., 1.]);
+    assert_eq!(result.best_bound, Some(-1.));
 }
 
 #[test]
@@ -1329,4 +1602,40 @@ fn objective_cut_uses_cost_gcd_and_excludes_the_offset() {
     assert_eq!(result.status, MilpStatus::Optimal);
     assert_eq!(result.best_bound, Some(-5.));
     assert_eq!(result.incumbent.unwrap().objective, -5.);
+}
+
+#[test]
+fn root_cuts_prove_a_fixed_charge_node_with_fractional_capacities() {
+    // Three arcs with capacity 10.5 meet a demand of 7.25 and cost 10, 11
+    // and 12 to open. The relaxation opens the cheapest arc 0.69 for 6.9.
+    // Rounding the demand row with each capacity substituted gives
+    // y1 + y2 + y3 >= 1, which proves the optimum 10 without branching.
+    let p = Problem::minimize(
+        vec![0., 0., 0., 10., 11., 12.],
+        Csr::from_triplets(
+            4,
+            6,
+            (0..3).flat_map(|k| [(0, k, 1.), (k + 1, k, 1.), (k + 1, k + 3, -10.5)]),
+        )
+        .unwrap(),
+        Bounds::new(
+            vec![
+                7.25,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ],
+            vec![7.25, 0., 0., 0.],
+        )
+        .unwrap(),
+        Bounds::new(
+            vec![0.; 6],
+            vec![f64::INFINITY, f64::INFINITY, f64::INFINITY, 1., 1., 1.],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let result = solve_milp(&p, &[3, 4, 5], Settings::default(), 4).unwrap();
+    assert_eq!(result.status, MilpStatus::Optimal);
+    assert!((result.incumbent.unwrap().objective - 10.).abs() < 1e-9);
 }

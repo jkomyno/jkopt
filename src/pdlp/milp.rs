@@ -20,6 +20,10 @@ mod disjunction;
 mod dive;
 mod domains;
 mod flow;
+mod indicator;
+
+pub use indicator::Indicator;
+
 mod integral;
 mod jump;
 mod links;
@@ -28,6 +32,7 @@ mod matching;
 mod mir;
 mod neighborhood;
 mod network;
+mod nodes;
 mod packing;
 mod partition;
 mod patterns;
@@ -36,6 +41,7 @@ mod precedence;
 mod prices;
 mod pricing;
 mod repair;
+mod rins;
 mod roster;
 mod schedule;
 
@@ -124,10 +130,16 @@ pub enum MilpError {
     UnsupportedDeviceModel,
     /// A zero-based integer column is missing.
     InvalidColumn(usize),
-    /// Search requires finite integer domains within ±2⁵³ after reductions.
+    /// A finite integer bound lies beyond ±2⁵³ after reductions.
     InvalidDomain(usize),
     /// The relative gap tolerance must be finite and strictly between zero and one.
     InvalidTolerance,
+    /// The zero-based indicator names a missing row, a column that is not an
+    /// integer column within `[0, 1]`, or invalid bounds.
+    InvalidIndicator(usize),
+    /// An enforced side of the zero-based row has an unbounded activity over
+    /// the variable bounds, so no finite big-M row can express it.
+    UnboundedIndicator(usize),
 }
 
 impl fmt::Display for MilpError {
@@ -139,14 +151,31 @@ impl fmt::Display for MilpError {
             }
             Self::InvalidColumn(j) => write!(f, "integer column {j} is out of range"),
             Self::InvalidDomain(j) => {
-                write!(f, "integer column {j} needs finite bounds within ±2^53")
+                write!(f, "integer column {j} has a finite bound beyond ±2^53")
             }
             Self::InvalidTolerance => f.write_str("MILP tolerance must be between zero and one"),
+            Self::InvalidIndicator(k) => {
+                write!(
+                    f,
+                    "indicator {k} needs a row, a binary integer column and valid bounds"
+                )
+            }
+            Self::UnboundedIndicator(row) => {
+                write!(
+                    f,
+                    "unsupported indicator row {row}: its activity is unbounded"
+                )
+            }
         }
     }
 }
 
 impl std::error::Error for MilpError {}
+
+/// A plunge continues into the deepest open sibling while its bound lies
+/// within this fraction of the gap above the weakest open bound. SCIP's
+/// default `nodeselection/maxplungequot` uses the same quotient.
+const PLUNGE: f64 = 0.25;
 
 struct SavedBasis {
     rows: super::simplex::PartitionBasis,
@@ -159,6 +188,8 @@ struct Branch {
     original: (f64, f64),
     sibling: Option<(f64, f64)>,
     saved: Option<Box<SavedBasis>>,
+    // The parent's basis, in case the sibling is parked.
+    packed: Option<super::simplex::PackedBasis>,
     parent_objective: f64,
     bound: f64,
 }
@@ -192,6 +223,21 @@ fn candidate(
         x[j] = x[j].round();
     }
 
+    let vars = problem.var_bounds();
+    // Outside its bounds a column can satisfy a row only through the
+    // violation, which a large coefficient multiplies. As in the KKT
+    // measure, check the rows at the projection onto the bounds too.
+    let projected: Option<Vec<f64>> = x
+        .iter()
+        .zip(vars.lower().iter().zip(vars.upper()))
+        .any(|(v, (l, u))| v < l || v > u)
+        .then(|| {
+            x.iter()
+                .zip(vars.lower().iter().zip(vars.upper()))
+                .map(|(v, (&l, &u))| v.clamp(l, u))
+                .collect()
+        });
+
     let mut violation = 0.0_f64;
     let mut check = |bounds: &Bounds, i: usize, value: f64, scale: f64| {
         let distance = (value - value.clamp(bounds.lower()[i], bounds.upper()[i])).abs();
@@ -199,24 +245,26 @@ fn candidate(
         distance <= tolerance * scale
     };
 
-    if !x
-        .iter()
-        .enumerate()
-        .all(|(j, &v)| check(problem.var_bounds(), j, v, 1.0))
-        || !(0..problem.num_rows()).all(|i| {
-            check(
-                problem.row_bounds(),
-                i,
-                certificate::activity(problem, i, &x),
-                problem
-                    .constraints()
-                    .row(i)
-                    .1
-                    .iter()
-                    .fold(0.0_f64, |m, a| m.max(a.abs()))
-                    .min(1.0),
-            )
-        })
+    if !x.iter().enumerate().all(|(j, &v)| check(vars, j, v, 1.0))
+        || ![Some(&x), projected.as_ref()]
+            .into_iter()
+            .flatten()
+            .all(|point| {
+                (0..problem.num_rows()).all(|i| {
+                    check(
+                        problem.row_bounds(),
+                        i,
+                        certificate::activity(problem, i, point),
+                        problem
+                            .constraints()
+                            .row(i)
+                            .1
+                            .iter()
+                            .fold(0.0_f64, |m, a| m.max(a.abs()))
+                            .min(1.0),
+                    )
+                })
+            })
     {
         return None;
     }
@@ -352,12 +400,12 @@ fn feasible_node(
 ///
 /// # Errors
 ///
-/// Requires f64 settings, tolerance in (0, 1), and finite
-/// integer domains within ±2⁵³ after propagation and finite-domain
-/// reductions. One-sided domains can be restricted if every solution
-/// has a representative at least as good in the finite box. Continuous
-/// variables can have infinite bounds. Unsupported GPU models return
-/// [`MilpError::UnsupportedDeviceModel`].
+/// Requires f64 settings, tolerance in (0, 1), and finite integer
+/// bounds within ±2⁵³ after propagation and finite-domain reductions,
+/// otherwise [`MilpError::InvalidDomain`]. Integer and continuous bounds
+/// can be infinite. One-sided domains can be restricted if every solution
+/// has a representative at least as good in the finite box. Unsupported
+/// GPU models return [`MilpError::UnsupportedDeviceModel`].
 ///
 /// # Examples
 ///
@@ -387,12 +435,75 @@ pub fn solve_milp(
     };
     report(Progress::default());
 
-    let mut result = search(problem, integer_columns, settings, node_limit, report)?;
+    let mut result = search(problem, integer_columns, settings, node_limit, report, None)?;
     report(result.progress());
 
     // The search treats a cancellation as an expired time limit.
     if result.status == MilpStatus::TimeLimit && control.is_some_and(|c| c.is_cancelled()) {
         result.status = MilpStatus::Interrupted;
+    }
+
+    Ok(result)
+}
+
+/// Solves a mixed-integer program whose indicator rows hold only while a
+/// binary column takes one value.
+///
+/// Each finite side of an [`Indicator`] becomes one big-M row, sized by the
+/// row's activity range over the variable bounds, so the rows are exact for
+/// binary columns. Free rows are left out, and the search runs as in
+/// [`solve_milp`]. The incumbent is then checked against the indicator rows
+/// themselves, and its objective and violation refer to `problem`. If only
+/// the big-M rows accept it, the solve ends with
+/// [`MilpStatus::NumericalError`] and no incumbent. Without indicators this
+/// is [`solve_milp`].
+///
+/// # Errors
+///
+/// Returns the errors of [`solve_milp`], [`MilpError::InvalidIndicator`]
+/// for an indicator with a missing row, a column that is not an integer
+/// column within `[0, 1]`, or invalid bounds, and
+/// [`MilpError::UnboundedIndicator`] when an enforced side has no finite
+/// activity bound.
+///
+/// # Examples
+///
+/// ```
+/// use jkopt::{Bounds, Csr, Indicator, MilpStatus, Problem, Settings, solve_milp_with_indicators};
+/// // Maximize x − z for x in [0, 4] and binary z, where x ≤ 1 holds while z = 0.
+/// let a = Csr::from_triplets(1, 2, [(0, 0, 1.)])?;
+/// let vars = Bounds::new(vec![0., 0.], vec![4., 1.])?;
+/// let p = Problem::maximize(vec![1., -1.], a, Bounds::free(1), vars)?;
+/// let cap = Indicator { row: 0, column: 1, value: false, lower: f64::NEG_INFINITY, upper: 1. };
+/// let result = solve_milp_with_indicators(&p, &[1], &[cap], Settings::default(), 100)?;
+/// assert_eq!(result.status, MilpStatus::Optimal);
+/// assert_eq!(result.incumbent.unwrap().x, [4., 1.]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn solve_milp_with_indicators(
+    problem: &Problem,
+    integer_columns: &[usize],
+    indicators: &[Indicator],
+    settings: Settings,
+    node_limit: u64,
+) -> Result<MilpSolution, MilpError> {
+    if indicators.is_empty() {
+        return solve_milp(problem, integer_columns, settings, node_limit);
+    }
+
+    let tolerance = settings.tolerance.min(1e-8);
+    let reformulated = indicator::reformulate(problem, integer_columns, indicators)?;
+    let mut result = solve_milp(&reformulated, integer_columns, settings, node_limit)?;
+
+    if let Some(point) = result.incumbent.take() {
+        result.incumbent =
+            indicator::verify(problem, integer_columns, indicators, point.x, tolerance);
+
+        if result.incumbent.is_none() {
+            result.status = MilpStatus::NumericalError;
+            result.first_incumbent_time = None;
+            result.gap = None;
+        }
     }
 
     Ok(result)
@@ -409,12 +520,15 @@ impl MilpSolution {
     }
 }
 
+// Given an incumbent, this is a neighborhood search: it starts from that
+// point and runs no improvement searches of its own.
 fn search(
     problem: &Problem,
     integer_columns: &[usize],
     settings: Settings,
     node_limit: u64,
     report: impl Fn(Progress),
+    incumbent: Option<Incumbent>,
 ) -> Result<MilpSolution, MilpError> {
     use MilpStatus::*;
 
@@ -443,10 +557,11 @@ fn search(
         return Err(MilpError::InvalidTolerance);
     }
 
+    let nested = incumbent.is_some();
     let mut result = MilpSolution {
         method: MilpMethod::Presolve,
         status: Infeasible,
-        incumbent: None,
+        incumbent,
         first_incumbent_time: None,
         best_bound: None,
         gap: None,
@@ -493,7 +608,7 @@ fn search(
         settings.threads = threads;
         let setup = start.elapsed();
         settings.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
-        let mut answer = search(&master.problem, &ids, settings, node_limit, report)?;
+        let mut answer = search(&master.problem, &ids, settings, node_limit, report, None)?;
 
         if let Some(point) = answer.incumbent.take() {
             answer.incumbent = master.expand(problem, integer_columns, point);
@@ -704,8 +819,15 @@ fn search(
         result.first_incumbent_time = Some(start.elapsed());
         result.incumbent = Some(point);
     }
+
+    // Rounding a finite endpoint inward and the domain arithmetic in root
+    // cuts need exact integers. Branching on an infinite side only rounds
+    // LP values, so free and one-sided integers stay in the search.
     for &j in integer_columns {
-        if lo[j].abs().max(hi[j].abs()) > (1_u64 << 53) as f64 {
+        if [lo[j], hi[j]]
+            .iter()
+            .any(|v| v.is_finite() && v.abs() > (1_u64 << 53) as f64)
+        {
             return Err(MilpError::InvalidDomain(j));
         }
         lo[j] = lo[j].ceil();
@@ -950,10 +1072,13 @@ fn search(
         });
 
     let original_rows = solver.problem().num_rows();
-    let mut mir_rounds = if !partition && !implied_upper && !unit_covered {
-        2
-    } else {
-        0
+    let mut rounds = mir::Rounds::new(!partition && !implied_upper && !unit_covered);
+    // Root cuts may use a fifth of the time limit.
+    let cut_stop = || {
+        settings.cancelled()
+            || settings
+                .time_limit
+                .is_some_and(|t| start.elapsed() >= t / 5)
     };
 
     let mut separating = implied_upper;
@@ -974,6 +1099,8 @@ fn search(
     let mut retried = false;
     let mut path = Vec::<Branch>::new();
     let mut queue = partition::Queue::default();
+    // The partition queue keeps its own frontier.
+    let mut pool = (!implied_upper && !unit_covered).then(nodes::Pool::default);
     let mut closed = f64::INFINITY;
     let mut best = result
         .incumbent
@@ -985,22 +1112,31 @@ fn search(
     };
 
     // The weakest bound among the current node and every open one.
-    let lowest = |bound: f64, closed: f64, best: f64, path: &[Branch], queue: &partition::Queue| {
+    let lowest = |bound: f64,
+                  closed: f64,
+                  best: f64,
+                  path: &[Branch],
+                  queue: &partition::Queue,
+                  pool: &Option<nodes::Pool>| {
+        let parked = pool.as_ref().map_or(f64::INFINITY, nodes::Pool::lower);
         let open = path
             .iter()
             .filter(|b| b.sibling.is_some())
-            .fold(bound.min(closed).min(best), |b, branch| b.min(branch.bound));
+            .fold(bound.min(closed).min(best).min(parked), |b, branch| {
+                b.min(branch.bound)
+            });
 
         Some(queue.lower(open)).filter(|b| b.is_finite())
     };
 
     let watched = settings.control.is_some();
+    let mut rins = (!nested).then(|| rins::Rins::new(&lo, &hi, start, node_limit));
 
     result.method = MilpMethod::BranchAndBound;
     result.status = 'search: loop {
         if watched {
             report(Progress {
-                best_bound: lowest(bound, closed, best, &path, &queue).map(|b| sign * b),
+                best_bound: lowest(bound, closed, best, &path, &queue, &pool).map(|b| sign * b),
                 ..result.progress()
             });
         }
@@ -1223,18 +1359,24 @@ fn search(
                         }
                     }
 
-                    if mir_rounds > 0
-                        && split.is_some()
+                    if split.is_some()
+                        && rounds.proceed(sign * lp.objective)
                         && result.nodes < node_limit
                         && result.iterations < settings.iteration_limit
                         && !dominated(bound, best)
-                        && let Some(next) = mir::separate(&solver, integer_columns, &lp.x, expired)
+                        && let Some(next) =
+                            mir::separate(&solver, integer_columns, &lp.x, original_rows, cut_stop)
                     {
-                        mir_rounds -= 1;
                         solver = next;
                         continue;
                     }
-                    mir_rounds = 0;
+
+                    if rounds.stop()
+                        && let Some(next) = mir::prune(&solver, original_rows)
+                    {
+                        solver = next;
+                        continue;
+                    }
 
                     if let Some(g) = graph.take()
                         && result.nodes <= 8
@@ -1271,6 +1413,7 @@ fn search(
                     separating = false;
 
                     if root_hint.is_none()
+                        && !nested
                         && !partition
                         && !implied_upper
                         && !wide
@@ -1326,6 +1469,7 @@ fn search(
                                     original: (lo[j], hi[j]),
                                     sibling: None,
                                     saved: None,
+                                    packed: None,
                                     parent_objective: lp.objective,
                                     bound,
                                 });
@@ -1359,9 +1503,19 @@ fn search(
                         None
                     };
 
+                    if split.is_some()
+                        && let Some(rins) = &mut rins
+                        && rins.due(result.nodes)
+                        && !dominated(bound, best)
+                        && !expired()
+                        && rins.improve(original, integer_columns, &lp.x, &settings, &mut result)
+                    {
+                        best = sign * result.incumbent.as_ref().expect("improved").objective;
+                    }
+
                     // Rounding integers can expose a few ulps of drift in
-                    // continuous values on a tightly scaled active row.
-                    let retry = (split.is_none() && scaled.is_some()).then(|| lp.x.clone());
+                    // continuous values on a tightly scaled or big-M active row.
+                    let retry = split.is_none().then(|| lp.x.clone());
 
                     if let Some(point) =
                         candidate(node, lp.x, integer_columns, solver.settings.tolerance)
@@ -1533,8 +1687,19 @@ fn search(
                             None
                         };
 
+                        // Count the bases still held on the path against the budget.
+                        let packed = if let Some(pool) = &pool
+                            && let super::Backend::Simplex(simplex) = &solver.backend
+                            && pool.keeps((path.len() + 1) * simplex.packed_bytes())
+                        {
+                            Some(simplex.pack_basis())
+                        } else {
+                            None
+                        };
+
                         path.push(Branch {
                             saved,
+                            packed,
                             col: j,
                             value,
                             original: (lo[j], hi[j]),
@@ -1565,6 +1730,31 @@ fn search(
         }
 
         closed = closed.min(bound);
+
+        // Without this, depth-first backtracking leaves the root's other
+        // child open until the first subtree is exhausted, so the global
+        // bound cannot rise. Plunge while the deepest sibling is close to
+        // the weakest open bound, otherwise park the path and resume there.
+        if let Some(pool) = &mut pool {
+            let open = path.iter().filter(|b| b.sibling.is_some()).map(|b| b.bound);
+            let deepest = open.clone().next_back();
+            let lower = open.fold(pool.lower(), f64::min);
+
+            if deepest.is_none_or(|b| !pool.full() && b - lower > PLUNGE * (best - lower)) {
+                pool.park(&mut path, &mut lo, &mut hi);
+
+                if let Some((next, basis)) = pool.resume(&mut path, &mut lo, &mut hi) {
+                    if let Some(basis) = basis
+                        && let super::Backend::Simplex(simplex) = &mut solver.backend
+                    {
+                        simplex.restore_packed(&solver.problem, &basis);
+                    }
+
+                    bound = next;
+                    continue;
+                }
+            }
+        }
 
         while let Some(branch) = path.last_mut() {
             let j = branch.col;
@@ -1597,7 +1787,7 @@ fn search(
         };
     };
 
-    if let Some(global) = lowest(bound, closed, best, &path, &queue) {
+    if let Some(global) = lowest(bound, closed, best, &path, &queue, &pool) {
         result.best_bound = Some(sign * global);
 
         if best.is_finite() {
@@ -1607,4 +1797,28 @@ fn search(
 
     result.solve_time = start.elapsed();
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sparse::Csr;
+
+    #[test]
+    fn a_bound_violation_cannot_stand_in_for_a_big_m_row() {
+        // y + 1e9 s >= 1 with y binary and the slack s fixed at 0, so min y
+        // is 1. Rounding y to 0 leaves s = 1e-9, within the tolerance of its
+        // bound, to satisfy the row. At s = 0 the row misses by 1.
+        let problem = Problem::minimize(
+            vec![1.0, 0.0],
+            Csr::from_triplets(1, 2, [(0, 0, 1.0), (0, 1, 1e9)]).unwrap(),
+            Bounds::at_least(vec![1.0]).unwrap(),
+            Bounds::new(vec![0.0, 0.0], vec![1.0, 0.0]).unwrap(),
+        )
+        .unwrap();
+        assert!(candidate(&problem, vec![2e-10, 1e-9], &[0], 1e-8).is_none());
+
+        let point = candidate(&problem, vec![1.0 - 2e-10, 0.0], &[0], 1e-8).unwrap();
+        assert_eq!((point.x, point.objective), (vec![1.0, 0.0], 1.0));
+    }
 }

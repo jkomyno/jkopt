@@ -1,8 +1,10 @@
 //! Mixed-integer rounding on input rows and reconstructed tableau equations.
 //! Floating-point values guide separation, never the validity of a cut.
 
-use super::super::{Backend, Solver};
-use crate::Problem;
+use super::super::{Backend, BasisStatus, Solver};
+use crate::{Bounds, Csr, Problem, Sense};
+
+mod aggregate;
 
 type Cut = ((Vec<u32>, Vec<f64>), f64);
 
@@ -116,10 +118,174 @@ fn round(
     Some(((js, vs), rhs as f64))
 }
 
+/// Root separation rounds continue while the LP objective still rises.
+pub(super) struct Rounds {
+    left: usize,
+    first: f64,
+    last: f64,
+    stalls: usize,
+    done: bool,
+}
+
+impl Rounds {
+    const LIMIT: usize = 50;
+    // A round stalls when it adds less than this share of the total gain.
+    const SHARE: f64 = 1e-3;
+    const STALLS: usize = 3;
+
+    pub(super) fn new(enabled: bool) -> Self {
+        Self {
+            left: if enabled { Self::LIMIT } else { 0 },
+            first: f64::NEG_INFINITY,
+            last: f64::NEG_INFINITY,
+            stalls: 0,
+            done: false,
+        }
+    }
+
+    /// Records the root objective, minimized, and reports whether to separate again.
+    pub(super) fn proceed(&mut self, objective: f64) -> bool {
+        if self.left == 0 {
+            return false;
+        }
+        self.left -= 1;
+
+        if self.first == f64::NEG_INFINITY {
+            self.first = objective;
+        }
+        let total = (objective - self.first).max(1e-9 * objective.abs().max(1.));
+
+        if objective - self.last > Self::SHARE * total {
+            self.stalls = 0;
+        } else {
+            self.stalls += 1;
+        }
+        self.last = objective;
+        self.stalls < Self::STALLS
+    }
+
+    /// Ends separation, and reports whether it ran and has just ended.
+    pub(super) fn stop(&mut self) -> bool {
+        self.left = 0;
+        self.first > f64::NEG_INFINITY && !std::mem::replace(&mut self.done, true)
+    }
+}
+
+/// Removes cuts past the first rows rows whose activities are basic. They
+/// have zero prices, so the LP optimum and its basis stay the same.
+pub(super) fn prune(solver: &Solver, rows: usize) -> Option<Solver> {
+    let Backend::Simplex(simplex) = &solver.backend else {
+        return None;
+    };
+
+    let p = solver.problem();
+    let sides = simplex.basis().1;
+    let keep: Vec<bool> = (0..p.num_rows())
+        .map(|i| i < rows || sides[i] != BasisStatus::Basic)
+        .collect();
+
+    if keep.iter().all(|&k| k) {
+        return None;
+    }
+
+    let a = p.constraints();
+    let mut ptr = vec![0];
+    let mut indices = Vec::new();
+    let mut values = Vec::new();
+    let mut lower = Vec::new();
+    let mut upper = Vec::new();
+
+    for i in (0..p.num_rows()).filter(|&i| keep[i]) {
+        let (js, vs) = a.row(i);
+        indices.extend_from_slice(js);
+        values.extend_from_slice(vs);
+        ptr.push(u32::try_from(indices.len()).ok()?);
+        lower.push(p.row_bounds().lower()[i]);
+        upper.push(p.row_bounds().upper()[i]);
+    }
+    let matrix = Csr::from_raw_parts(ptr.len() - 1, p.num_vars(), ptr, indices, values).ok()?;
+    let build = match p.sense() {
+        Sense::Minimize => Problem::minimize,
+        Sense::Maximize => Problem::maximize,
+    };
+
+    let problem = build(
+        p.objective().to_vec(),
+        matrix,
+        Bounds::new(lower, upper).ok()?,
+        p.var_bounds().clone(),
+    )
+    .ok()?
+    .with_offset(p.offset())
+    .ok()?;
+    let mut next = Solver::new_simplex(&problem, solver.settings.clone()).ok()?;
+
+    if let Backend::Simplex(reduced) = &mut next.backend {
+        reduced.drop_basic_rows(&problem, simplex, &keep);
+    }
+    Some(next)
+}
+
+// Cuts per round, and the largest cosine between two of them.
+const ROUND: usize = 100;
+const PARALLEL: f64 = 0.9;
+
+// Keep every exact cut, then add the most efficacious candidates that are
+// not nearly parallel to a cut taken. Each separator checks violation.
+fn select(x: &[f64], mut chosen: Vec<Cut>, candidates: Vec<Cut>) -> Vec<Cut> {
+    let norm = |vs: &[f64]| vs.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let mut scored: Vec<_> = candidates
+        .into_iter()
+        .map(|cut| {
+            let ((js, vs), b) = &cut;
+            let activity: f64 = js.iter().zip(vs).map(|(&j, v)| v * x[j as usize]).sum();
+
+            ((activity - b) / norm(vs), cut)
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut dense = vec![0.; x.len()];
+
+    for (_, cut) in scored {
+        if chosen.len() == ROUND {
+            break;
+        }
+
+        let ((js, vs), _) = &cut;
+        let size = norm(vs);
+
+        for (&j, &v) in js.iter().zip(vs) {
+            dense[j as usize] = v / size;
+        }
+
+        let parallel = chosen.iter().any(|((ks, ws), _)| {
+            ks.iter()
+                .zip(ws)
+                .map(|(&k, w)| w * dense[k as usize])
+                .sum::<f64>()
+                / norm(ws)
+                > PARALLEL
+        });
+
+        for &j in js {
+            dense[j as usize] = 0.;
+        }
+
+        if !parallel {
+            chosen.push(cut);
+        }
+    }
+
+    chosen
+}
+
+/// Adds cuts violated by x. Exact MIR uses rows with small integer
+/// coefficients. Complemented MIR aggregates the first rows rows.
 pub(super) fn separate(
     solver: &Solver,
     ids: &[usize],
     x: &[f64],
+    rows: usize,
     stop: impl Fn() -> bool,
 ) -> Option<Solver> {
     let Backend::Simplex(simplex) = &solver.backend else {
@@ -130,9 +296,14 @@ pub(super) fn separate(
     let (n, m) = (p.num_vars(), p.num_rows());
     let a = p.constraints();
 
-    if n > 20000 || m > 4096 || a.nnz() > 500_000 || !a.values().iter().copied().all(small) {
+    if n > 20000 || m > 4096 || a.nnz() > 500_000 || stop() {
         return None;
     }
+
+    let exact: Vec<bool> = (0..m)
+        .map(|i| a.row(i).1.iter().copied().all(small))
+        .collect();
+
     let mut integer = vec![false; n + m];
 
     for &j in ids {
@@ -140,7 +311,7 @@ pub(super) fn separate(
     }
 
     for i in 0..m {
-        integer[n + i] = a.row(i).0.iter().all(|&j| integer[j as usize]);
+        integer[n + i] = exact[i] && a.row(i).0.iter().all(|&j| integer[j as usize]);
     }
 
     let mut cuts = Vec::new();
@@ -153,10 +324,10 @@ pub(super) fn separate(
 
     // Single-row MIR on non-unit coefficients. Try divisors near the
     // largest integer coefficient on each side of the row.
-    let rows = p.row_bounds();
+    let bounds = p.row_bounds();
     let mut trials = 0;
 
-    'rows: for i in 0..m {
+    'rows: for i in (0..m).filter(|&i| exact[i]) {
         let (js, vs) = a.row(i);
         let d = vs.iter().map(|v| v.abs() as i128).max().unwrap_or(0);
 
@@ -164,7 +335,7 @@ pub(super) fn separate(
             continue;
         }
 
-        for (b, s) in [(rows.upper()[i], 1), (-rows.lower()[i], -1)] {
+        for (b, s) in [(bounds.upper()[i], 1), (-bounds.lower()[i], -1)] {
             if !small(b) {
                 continue;
             }
@@ -188,8 +359,9 @@ pub(super) fn separate(
     }
 
     // A rounded row of B^-1 provides integer multipliers for an exact
-    // identity sum_i q_i (A_i x - activity_i) = 0. Applying MIR to the
-    // identity yields a Gomory mixed-integer cut for a fractional basic.
+    // identity sum_i q_i (A_i x - activity_i) = 0 over rows with small
+    // integer coefficients. Applying MIR to the identity yields a Gomory
+    // mixed-integer cut for a fractional basic.
     let mut fractional: Vec<_> = ids
         .iter()
         .copied()
@@ -215,7 +387,7 @@ pub(super) fn separate(
         for (i, v) in y.into_iter().enumerate() {
             let q = (v * 4096.).round().clamp(-LIMIT, LIMIT) as i128;
 
-            if q == 0 {
+            if q == 0 || !exact[i] {
                 continue;
             }
             c[n + i] = -q;
@@ -232,7 +404,9 @@ pub(super) fn separate(
         }
     }
 
-    super::partition::append_many(solver, cuts)
+    let candidates = aggregate::candidates(p, &integer[..n], x, rows, &stop);
+
+    super::partition::append_many(solver, select(x, cuts, candidates))
 }
 
 #[cfg(test)]
@@ -257,7 +431,7 @@ mod tests {
         let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
         let root = solver.solve();
         assert_eq!(root.objective, 1.5);
-        let mut next = separate(&solver, &[0, 1, 2], &root.x, || false).unwrap();
+        let mut next = separate(&solver, &[0, 1, 2], &root.x, 3, || false).unwrap();
         let lp = next.solve();
         assert_eq!(lp.status, Status::Optimal);
         assert_eq!(lp.objective, 1.);
@@ -324,11 +498,11 @@ mod tests {
             let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
             let root = solver.solve();
             assert_eq!(root.status, Status::Optimal);
-            let Some(next) = separate(&solver, &[0, 1, 2, 3, 4], &root.x, || false) else {
+            let Some(next) = separate(&solver, &[0, 1, 2, 3, 4], &root.x, 5, || false) else {
                 continue;
             };
             let q = next.problem();
-            assert!(q.num_rows() <= p.num_rows() + 8);
+            assert!(q.num_rows() <= p.num_rows() + ROUND);
 
             for mask in 0..32_u32 {
                 let mut x = [0.; 6];

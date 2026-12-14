@@ -225,7 +225,10 @@ impl Walk<'_> {
             if self.budget == 0 || stop() {
                 break;
             }
-            if !self.integer[j] || self.target(j) == self.x[j] {
+            let target = self.target(j);
+
+            // An unbounded side has no endpoint to exchange toward.
+            if !self.integer[j] || target == self.x[j] || !target.is_finite() {
                 continue;
             }
             if !pairs {
@@ -400,6 +403,24 @@ mod tests {
         .unwrap();
         let point = trial(&p, &[0, 1, 2], &[0.; 3], &[1.; 3], || false, || {}).unwrap();
         assert_eq!(point.x, [1.; 3]);
+        assert_eq!(point.objective, 2.);
+    }
+
+    #[test]
+    fn exchanges_skip_an_unbounded_improving_side() {
+        // Column 3 can grow without limit. Moving it to its infinite endpoint
+        // must not stop the shared setup exchange of the other columns.
+        let p = Problem::maximize(
+            vec![4., 4., -6., 10.],
+            Csr::from_triplets(2, 4, [(0, 0, 1.), (0, 2, -1.), (1, 1, 1.), (1, 2, -1.)]).unwrap(),
+            Bounds::at_most(vec![0.; 2]).unwrap(),
+            Bounds::new(vec![0.; 4], vec![1., 1., 1., f64::INFINITY]).unwrap(),
+        )
+        .unwrap();
+
+        let hi = [1., 1., 1., f64::INFINITY];
+        let point = trial(&p, &[0, 1, 2, 3], &[0.; 4], &hi, || false, || {}).unwrap();
+        assert_eq!(point.x[..3], [1.; 3]);
         assert_eq!(point.objective, 2.);
     }
 

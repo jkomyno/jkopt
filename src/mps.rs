@@ -10,10 +10,15 @@
 //! Use paired `'INTORG'` and `'INTEND'` markers or `BV`, `LI`, and `UI` bounds
 //! to declare integer columns. An integer column without explicit bounds is
 //! binary. A `BV` declaration supplies both bounds and must stand alone.
+//!
+//! An `INDICATORS` line `IF row column value` makes a constraint row hold
+//! only while a binary column equals `value`, 0 or 1. The row is free in the
+//! parsed problem, and its bounds move to [`MpsModel::indicators`].
 
 use core::fmt;
 use std::collections::HashMap;
 
+use crate::pdlp::milp::Indicator;
 use crate::problem::{Bounds, Problem, ProblemError};
 use crate::sparse::{Csr, SparseError};
 
@@ -22,8 +27,9 @@ use crate::sparse::{Csr, SparseError};
 pub struct MpsModel {
     /// The `NAME` of the model; empty when absent.
     pub name: String,
-    /// The continuous problem. Integrality is recorded separately; see
-    /// [`integer_columns`](Self::integer_columns).
+    /// The continuous problem. Integrality and indicator conditions are
+    /// recorded separately; see [`integer_columns`](Self::integer_columns)
+    /// and [`indicators`](Self::indicators).
     pub problem: Problem,
     /// Name of every constraint row, in row order.
     pub row_names: Vec<String>,
@@ -32,6 +38,10 @@ pub struct MpsModel {
     /// Columns declared integer. A continuous solve treats the model as its
     /// continuous relaxation.
     pub integer_columns: Vec<usize>,
+    /// Rows that hold only while a binary column takes one value, in
+    /// `INDICATORS` order. Each such row is free in [`problem`](Self::problem),
+    /// so a solve that ignores them sees a relaxation.
+    pub indicators: Vec<Indicator>,
 }
 
 /// Why MPS text could not be parsed.
@@ -57,6 +67,10 @@ pub enum MpsErrorKind {
     InvalidIntegerMarker,
     /// A binary declaration competes with another bound on the same column.
     ConflictingBinaryBound(String),
+    /// An `INDICATORS` line is not `IF` with a constraint row, a column and 0 or 1.
+    InvalidIndicator,
+    /// An indicator column is not an integer column with bounds within `[0, 1]`.
+    NonBinaryIndicator(String),
     /// A field that should be a number is not one.
     InvalidNumber(String),
     /// A row type other than `N`, `E`, `L`, `G`.
@@ -96,6 +110,12 @@ impl fmt::Display for MpsError {
             }
             MpsErrorKind::ConflictingBinaryBound(name) => {
                 write!(f, "binary column {name:?} has another bound")
+            }
+            MpsErrorKind::InvalidIndicator => {
+                f.write_str("expected IF <constraint row> <column> <0|1>")
+            }
+            MpsErrorKind::NonBinaryIndicator(name) => {
+                write!(f, "indicator column {name:?} is not binary")
             }
             MpsErrorKind::InvalidNumber(text) => write!(f, "{text:?} is not a number"),
             MpsErrorKind::UnknownRowType(text) => write!(f, "unknown row type {text:?}"),
@@ -138,6 +158,7 @@ enum Section {
     Ranges,
     Bounds,
     Quadratic(QuadraticStorage),
+    Indicators,
     /// `OBJSENSE` written inside `ROWS` by some writers; tolerated and skipped.
     Ignored,
 }
@@ -198,6 +219,8 @@ struct Builder {
     entries: Vec<(usize, usize, f64)>,
     quadratic: Option<Vec<(usize, usize, f64)>>,
     integer_start: Option<usize>,
+    /// Constraint row, column and value of each `INDICATORS` line.
+    indicators: Vec<(usize, usize, bool)>,
 }
 
 /// Parses MPS text into a model. The continuous relaxation lives in
@@ -316,6 +339,7 @@ fn parse_with<'a>(
                 "RHS" => Section::Rhs,
                 "RANGES" => Section::Ranges,
                 "BOUNDS" => Section::Bounds,
+                "INDICATORS" => Section::Indicators,
                 "QUADOBJ" if format == ModelFormat::Qps => {
                     builder.start_quadratic().map_err(at)?;
                     Section::Quadratic(QuadraticStorage::LowerTriangle)
@@ -348,6 +372,7 @@ fn parse_with<'a>(
             Some(Section::Rhs) => builder.rhs_or_range(&fields, false).map_err(at)?,
             Some(Section::Ranges) => builder.rhs_or_range(&fields, true).map_err(at)?,
             Some(Section::Bounds) => builder.bound(&fields).map_err(at)?,
+            Some(Section::Indicators) => builder.indicator(&fields).map_err(at)?,
             Some(Section::Quadratic(storage)) => {
                 builder.quadratic_entry(&fields, storage).map_err(at)?;
             }
@@ -600,6 +625,29 @@ impl Builder {
         Ok(())
     }
 
+    fn indicator(&mut self, fields: &[&str]) -> Result<(), MpsErrorKind> {
+        let &[kind, row, column, value] = fields else {
+            return Err(MpsErrorKind::MalformedLine);
+        };
+        let row = self.row_ref(row)?;
+        let &col = self
+            .columns
+            .get(column)
+            .ok_or_else(|| MpsErrorKind::UnknownColumn(column.to_owned()))?;
+
+        let value = number(value)?;
+
+        let RowRef::Constraint(row) = row else {
+            return Err(MpsErrorKind::InvalidIndicator);
+        };
+
+        if !kind.eq_ignore_ascii_case("IF") || (value != 0.0 && value != 1.0) {
+            return Err(MpsErrorKind::InvalidIndicator);
+        }
+        self.indicators.push((row, col, value == 1.0));
+        Ok(())
+    }
+
     fn finish(mut self) -> Result<MpsModel, MpsErrorKind> {
         if !self.has_objective {
             return Err(MpsErrorKind::MissingObjective);
@@ -629,6 +677,30 @@ impl Builder {
             Csr::from_triplets(self.row_names.len(), self.column_names.len(), self.entries)
                 .map_err(MpsErrorKind::Matrix)?;
 
+        // Validate every row, then move the bounds of indicator rows to their indicators.
+        let rows = Bounds::new(row_lower, row_upper).map_err(MpsErrorKind::Problem)?;
+        let mut indicators = Vec::with_capacity(self.indicators.len());
+
+        for (row, column, value) in self.indicators {
+            if !self.integer[column] || self.lower[column] < 0.0 || self.upper[column] > 1.0 {
+                let name = self.column_names[column].clone();
+                return Err(MpsErrorKind::NonBinaryIndicator(name));
+            }
+
+            indicators.push(Indicator {
+                row,
+                column,
+                value,
+                lower: rows.lower()[row],
+                upper: rows.upper()[row],
+            });
+        }
+        let (mut row_lower, mut row_upper) = (rows.lower().to_vec(), rows.upper().to_vec());
+
+        for indicator in &indicators {
+            row_lower[indicator.row] = f64::NEG_INFINITY;
+            row_upper[indicator.row] = f64::INFINITY;
+        }
         let rows = Bounds::new(row_lower, row_upper).map_err(MpsErrorKind::Problem)?;
         let vars = Bounds::new(self.lower, self.upper).map_err(MpsErrorKind::Problem)?;
         let build = if self.maximize {
@@ -660,6 +732,7 @@ impl Builder {
             row_names: self.row_names,
             column_names: self.column_names,
             integer_columns,
+            indicators,
         })
     }
 }
@@ -803,6 +876,83 @@ ENDATA
             assert!(parse_mps(&input).is_err(), "{suffix}");
             assert!(parse_qps(&input).is_err(), "{suffix}");
         }
+    }
+
+    #[test]
+    fn indicator_rows_leave_their_bounds_to_the_indicators() {
+        let text = "ROWS
+ N cost
+ L cap
+ E pin
+ G floor
+COLUMNS
+ x cost 1 cap 1
+ x pin 1 floor 1
+ m 'MARKER' 'INTORG'
+ z cost 1
+ m 'MARKER' 'INTEND'
+RHS
+ rhs cap 4 pin 2
+ rhs floor 1
+RANGES
+ rng pin 3
+INDICATORS
+ IF cap z 0
+ IF pin z 1
+ENDATA
+";
+        let model = parse_mps(text).unwrap();
+        assert_eq!(model, parse_qps(text).unwrap());
+        assert_eq!(
+            model.indicators,
+            [
+                Indicator {
+                    row: 0,
+                    column: 1,
+                    value: false,
+                    lower: -INF,
+                    upper: 4.0,
+                },
+                Indicator {
+                    row: 1,
+                    column: 1,
+                    value: true,
+                    lower: 2.0,
+                    upper: 5.0,
+                },
+            ]
+        );
+        assert_eq!(model.problem.row_bounds().lower(), [-INF, -INF, 1.0]);
+        assert_eq!(model.problem.row_bounds().upper(), [INF, INF, INF]);
+        assert_eq!(model.problem.constraints().nnz(), 3);
+    }
+
+    #[test]
+    fn indicators_need_a_constraint_row_and_a_binary_column() {
+        let prefix = "ROWS\n N cost\n L cap\nCOLUMNS\n x cost 1 cap 1\n m 'MARKER' 'INTORG'\n z cost 1\n i cost 1\n m 'MARKER' 'INTEND'\nBOUNDS\n UP b i 2\nINDICATORS\n";
+        let kind = |line: &str| {
+            parse_mps(&format!("{prefix}{line}\nENDATA\n"))
+                .unwrap_err()
+                .kind
+        };
+        assert_eq!(
+            kind(" IF cap x 1"),
+            MpsErrorKind::NonBinaryIndicator("x".to_owned())
+        );
+        assert_eq!(
+            kind(" IF cap i 1"),
+            MpsErrorKind::NonBinaryIndicator("i".to_owned())
+        );
+
+        for line in [" IF cost z 1", " IF cap z 2", " ON cap z 1"] {
+            assert_eq!(kind(line), MpsErrorKind::InvalidIndicator, "{line}");
+        }
+
+        assert_eq!(
+            kind(" IF nope z 1"),
+            MpsErrorKind::UnknownRow("nope".to_owned())
+        );
+        assert_eq!(kind(" IF cap z"), MpsErrorKind::MalformedLine);
     }
 
     #[test]

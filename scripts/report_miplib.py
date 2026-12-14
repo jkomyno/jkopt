@@ -18,8 +18,8 @@ def read(path):
 def validate(rows, manifest):
     by_name = {r["name"]: r for r in manifest}
     solvers = sorted({r["solver"] for r in rows})
-    if len(solvers) != 2 or "jkopt" not in solvers:
-        raise ValueError("expected jkopt and a single comparison solver")
+    if len(solvers) < 2 or "jkopt" not in solvers:
+        raise ValueError("expected jkopt and at least one comparison solver")
     if len({(r["limit_s"], r["wall_limit_s"]) for r in rows}) != 1:
         raise ValueError("inconsistent time limits")
     counts = Counter((r["name"], r["solver"]) for r in rows)
@@ -76,36 +76,38 @@ def summarize(rows):
 
 
 def paired_costs(rows):
-    """Count objective wins only when both solvers returned a checked point."""
-    costs = {}
-    wins = Counter()
+    """Compare jkopt with each other solver where both returned a checked point."""
+    by_name = {}
     for r in rows:
-        if not r["objective"] or r["check"] or not r.get("sense"):
-            continue
-        name = r["name"]
-        if name not in costs:
-            costs[name] = r
-            continue
-        other = costs[name]
-        if r["sense"] != other["sense"] or r["sense"] not in ("min", "max"):
-            raise ValueError(f"invalid objective sense for {name}")
-        a, b = float(r["objective"]), float(other["objective"])
-        if math.isclose(a, b, rel_tol=1e-8, abs_tol=1e-8):
-            wins["tie"] += 1
-        elif (a < b) == (r["sense"] == "min"):
-            wins[r["solver"]] += 1
-        else:
-            wins[other["solver"]] += 1
-    return wins
+        if r["objective"] and not r["check"] and r.get("sense"):
+            by_name.setdefault(r["name"], {})[r["solver"]] = r
+    wins = {}
+    for name, runs in by_name.items():
+        ours = runs.get("jkopt")
+        for solver, other in runs.items():
+            if ours is None or solver == "jkopt":
+                continue
+            if ours["sense"] != other["sense"] or ours["sense"] not in ("min", "max"):
+                raise ValueError(f"invalid objective sense for {name}")
+            a, b = float(ours["objective"]), float(other["objective"])
+            tally = wins.setdefault(f"jkopt vs {solver}", Counter())
+            if math.isclose(a, b, rel_tol=1e-8, abs_tol=1e-8):
+                tally["tie"] += 1
+            elif (a < b) == (ours["sense"] == "min"):
+                tally["jkopt"] += 1
+            else:
+                tally[solver] += 1
+    return {k: dict(v) for k, v in wins.items()}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sweep", type=Path)
     parser.add_argument("--names", nargs="+", help="require exactly these models")
+    parser.add_argument("--manifest", type=Path, default=MANIFEST)
     args = parser.parse_args()
     rows = read(args.sweep)
-    manifest = read(MANIFEST)
+    manifest = read(args.manifest)
     if args.names:
         names = set(args.names)
         manifest = [r for r in manifest if r["name"] in names]

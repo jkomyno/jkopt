@@ -5,7 +5,14 @@ use core::ops::Range;
 use super::engine::{
     Centered, DeviceFailure, Engine, Movement, Pending, Steps, cast, halpern_weight,
 };
-use crate::{Csr, Real, SecondOrderCone};
+use crate::{Csr, Problem, Real, SecondOrderCone};
+
+/// A slack or multiplier whose `h ± p` falls below this fraction of its norm
+/// is too close to the boundary to estimate a boost from.
+const BALANCE_FLOOR: f64 = 1e-8;
+/// Relative cross product below which a row reads a boost's variables along
+/// one of its eigenvectors.
+const ALIGNED: f64 = 1e-12;
 
 pub(super) struct ConicEngine<T> {
     matrix: Csr<T>,
@@ -183,6 +190,318 @@ impl<T: Real> Engine for ConicEngine<T> {
             *out = value.to_f64();
         }
     }
+}
+
+/// A hyperbolic rotation, or boost, of one Lorentz cone block in the plane
+/// of its head `h` and one tail coordinate `p`, carried into the two
+/// variables that rows `h` and `p` read.
+///
+/// The boost `B` maps `(h + p, h − p)` to `(eᶿ(h + p), e⁻ᶿ(h − p))` and
+/// keeps the other coordinates, so it maps the cone onto itself. The solver
+/// iterates on `x = T x'` with `T = M⁻¹B⁻¹M`, where `M` is the 2 × 2 block
+/// of rows `h, p` on those variables. Rows `h` and `p` then still read
+/// `M x'`, their offsets become `B b`, every other row reads `A T x'`, and
+/// the cone multipliers are `y' = B⁻¹y`.
+///
+/// When `h ± p` differ by orders of magnitude at the solution, as for a
+/// rotated cone `2uv ≥ ‖w‖²` with `u` fixed and `v` large, PDHG must resolve
+/// two directions whose scales differ by that ratio. Scaling sees only the
+/// matrix, where the two look alike, and gives a cone's rows one factor. A
+/// boost by the rapidity of the solution evens out the two directions.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct LorentzBoost {
+    head: usize,
+    partner: usize,
+    columns: [usize; 2],
+    rapidity: f64,
+    /// `T`, row-major.
+    transform: [[f64; 2]; 2],
+}
+
+impl LorentzBoost {
+    /// The boost that balances `h + p` against `h − p` for both the slack
+    /// `s = A x + b` and the multiplier `y` of `cone`, given over all rows,
+    /// pairing the head with the largest tail coordinate of `s`. `readers`
+    /// is `Aᵀ`.
+    ///
+    /// At a complementary pair on the boundary both balances agree. This
+    /// takes the mean of their two rapidities. Returns `None` when either
+    /// point is too close to the boundary of the half planes `h ± p ≥ 0` to
+    /// tell, or when the boost would not only rescale, as `pair_block` checks.
+    pub(super) fn balancing(
+        problem: &Problem,
+        readers: &Csr<f64>,
+        cone: &SecondOrderCone,
+        activity: &[f64],
+        y: &[f64],
+    ) -> Option<Self> {
+        let rows = cone.rows();
+        let slack: Vec<f64> = activity[rows.clone()]
+            .iter()
+            .zip(cone.offset())
+            .map(|(a, b)| a + b)
+            .collect();
+        let partner =
+            (1..slack.len()).max_by(|&i, &j| slack[i].abs().total_cmp(&slack[j].abs()))?;
+
+        let plane = |values: &[f64]| {
+            let norm = values.iter().fold(0.0_f64, |a, v| a.hypot(*v));
+            let (h, p) = (values[0], values[partner]);
+            let floor = BALANCE_FLOOR * norm;
+            (h + p > floor && h - p > floor).then_some((h + p) / (h - p))
+        };
+        let ratio = plane(&y[rows.clone()])? / plane(&slack)?;
+        let (head, partner) = (rows.start, rows.start + partner);
+        let (columns, block) = pair_block(problem, readers, head, partner)?;
+        let rapidity = 0.25 * ratio.ln();
+        // B⁻¹ in the original coordinates of the plane.
+        let (cosh, sinh) = (rapidity.cosh(), rapidity.sinh());
+        let unboost = [[cosh, -sinh], [-sinh, cosh]];
+        let determinant = block[0][0] * block[1][1] - block[0][1] * block[1][0];
+        let inverse = [
+            [block[1][1] / determinant, -block[0][1] / determinant],
+            [-block[1][0] / determinant, block[0][0] / determinant],
+        ];
+        let transform = product(inverse, product(unboost, block));
+
+        transform
+            .iter()
+            .flatten()
+            .all(|v| v.is_finite())
+            .then_some(Self {
+                head,
+                partner,
+                columns,
+                rapidity,
+                transform,
+            })
+    }
+
+    /// Whether both variables this boost mixes are still free in `problem`.
+    pub(super) fn applies(&self, problem: &Problem) -> bool {
+        self.columns.iter().all(|&col| mixable(problem, col))
+    }
+
+    /// The first row of the cone this boost acts on.
+    pub(super) fn head(&self) -> usize {
+        self.head
+    }
+
+    /// The hyperbolic angle θ.
+    pub(super) fn rapidity(&self) -> f64 {
+        self.rapidity
+    }
+
+    /// Marks this boost's variables in `mixed` unless another boost
+    /// already mixes one of them, and returns whether it did.
+    pub(super) fn claim(&self, mixed: &mut [bool]) -> bool {
+        let free = self.columns.iter().all(|&col| !mixed[col]);
+
+        if free {
+            self.columns.iter().for_each(|&col| mixed[col] = true);
+        }
+        free
+    }
+
+    /// How far apart two boosts of one cone are, in rapidity.
+    pub(super) fn distance(a: Option<&Self>, b: Option<&Self>) -> f64 {
+        let rapidity = |boost: Option<&Self>| boost.map_or(0.0, |b| b.rapidity);
+
+        match (a, b) {
+            (Some(a), Some(b)) if a.partner == b.partner => (a.rapidity - b.rapidity).abs(),
+            _ => rapidity(a).abs() + rapidity(b).abs(),
+        }
+    }
+
+    /// Applies `B`, or `B⁻¹`, to a vector over all rows.
+    pub(super) fn rows(boosts: &[Self], values: &mut [f64], inverse: bool) {
+        for boost in boosts {
+            let rapidity = if inverse {
+                -boost.rapidity
+            } else {
+                boost.rapidity
+            };
+
+            let (h, p) = (values[boost.head], values[boost.partner]);
+            let sum = rapidity.exp() * (h + p);
+            let difference = (-rapidity).exp() * (h - p);
+            values[boost.head] = 0.5 * (sum + difference);
+            values[boost.partner] = 0.5 * (sum - difference);
+        }
+    }
+
+    /// Applies `T`, or `Tᵀ`, to a vector over all variables.
+    pub(super) fn columns(boosts: &[Self], values: &mut [f64], transpose: bool) {
+        for boost in boosts {
+            let [[a, b], [c, d]] = boost.transform;
+            let (b, c) = if transpose { (c, b) } else { (b, c) };
+            let [i, j] = boost.columns;
+            let (u, v) = (values[i], values[j]);
+            values[i] = a * u + b * v;
+            values[j] = c * u + d * v;
+        }
+    }
+
+    /// The constraint matrix `B A T` in the boosted variables.
+    pub(super) fn matrix(boosts: &[Self], matrix: &Csr<f64>) -> Csr<f64> {
+        if boosts.is_empty() {
+            return matrix.clone();
+        }
+
+        // Each column of a pair maps to its new value in both columns.
+        let mut mixed = vec![None; matrix.ncols()];
+
+        let mut kept = vec![false; matrix.nrows()];
+
+        for boost in boosts {
+            let [[a, b], [c, d]] = boost.transform;
+            let [i, j] = boost.columns;
+            mixed[i] = Some([(i, a), (j, b)]);
+            mixed[j] = Some([(i, c), (j, d)]);
+            kept[boost.head] = true;
+            kept[boost.partner] = true;
+        }
+
+        let entries = (0..matrix.nrows()).flat_map(|row| {
+            let (indices, values) = matrix.row(row);
+            let (mixed, keep) = (&mixed, kept[row]);
+            indices.iter().zip(values).flat_map(move |(&col, &value)| {
+                let col = col as usize;
+                let targets = match mixed[col] {
+                    Some(targets) if !keep => targets,
+                    _ => [(col, 1.0), (col, 0.0)],
+                };
+                targets
+                    .into_iter()
+                    .filter(|&(_, weight)| weight != 0.0)
+                    .map(move |(target, weight)| (row, target, weight * value))
+            })
+        });
+
+        Csr::from_triplets(matrix.nrows(), matrix.ncols(), entries)
+            .expect("mixing two columns of a valid matrix keeps it valid")
+    }
+
+    /// The cones with their offsets `B b`.
+    pub(super) fn cones(boosts: &[Self], cones: &[SecondOrderCone]) -> Vec<SecondOrderCone> {
+        let end = cones.last().map_or(0, |cone| cone.rows().end);
+        let mut offsets = vec![0.0; end];
+
+        for cone in cones {
+            offsets[cone.rows()].copy_from_slice(cone.offset());
+        }
+        Self::rows(boosts, &mut offsets, false);
+
+        cones
+            .iter()
+            .map(|cone| {
+                SecondOrderCone::new(cone.rows().start, offsets[cone.rows()].to_vec())
+                    .expect("a boost keeps offsets finite")
+            })
+            .collect()
+    }
+}
+
+/// The two variables that rows `head` and `partner` read and the 2 × 2
+/// block `M` of those rows on them, when the boost only rescales the rest
+/// of the problem.
+///
+/// Both variables must be free and without quadratic terms, and every other
+/// row and the objective must read them through `h + p` or `h − p` alone,
+/// which the boost multiplies by `e∓ᶿ`. A row that reads both would have
+/// them `e²ᶿ` apart in scale after the boost, which a diagonal scaling
+/// cannot undo. `readers` is `Aᵀ`.
+fn pair_block(
+    problem: &Problem,
+    readers: &Csr<f64>,
+    head: usize,
+    partner: usize,
+) -> Option<([usize; 2], [[f64; 2]; 2])> {
+    let a = problem.constraints();
+    let mut columns: Vec<usize> = a
+        .row(head)
+        .0
+        .iter()
+        .chain(a.row(partner).0)
+        .map(|&col| col as usize)
+        .collect();
+    columns.sort_unstable();
+    columns.dedup();
+    let &[i, j] = columns.as_slice() else {
+        return None;
+    };
+
+    if !mixable(problem, i) || !mixable(problem, j) {
+        return None;
+    }
+
+    let entry = |row: usize, col: usize| {
+        let (indices, values) = a.row(row);
+        indices
+            .iter()
+            .zip(values)
+            .filter(|&(&c, _)| c as usize == col)
+            .map(|(_, v)| v)
+            .sum::<f64>()
+    };
+    let block = [
+        [entry(head, i), entry(head, j)],
+        [entry(partner, i), entry(partner, j)],
+    ];
+
+    // How a row reads the pair when it reads `h + p` or `h − p` alone.
+    let along = [1.0, -1.0].map(|sign| {
+        [
+            block[0][0] + sign * block[1][0],
+            block[0][1] + sign * block[1][1],
+        ]
+    });
+
+    let aligned = |read: [f64; 2]| {
+        along.iter().any(|v| {
+            let cross = read[0] * v[1] - read[1] * v[0];
+            cross.abs() <= ALIGNED * read[0].hypot(read[1]) * v[0].hypot(v[1])
+        })
+    };
+
+    let mut reads: Vec<(u32, [f64; 2])> = [i, j]
+        .into_iter()
+        .enumerate()
+        .flat_map(|(side, col)| {
+            let (rows, values) = readers.row(col);
+            rows.iter().zip(values).map(move |(&row, &value)| {
+                let mut read = [0.0; 2];
+                read[side] = value;
+                (row, read)
+            })
+        })
+        .collect();
+    reads.sort_unstable_by_key(|&(row, _)| row);
+    let objective = problem.objective();
+    let rows_aligned = reads
+        .chunk_by(|a, b| a.0 == b.0)
+        .filter(|chunk| ![head, partner].contains(&(chunk[0].0 as usize)))
+        .all(|chunk| {
+            aligned([
+                chunk.iter().map(|r| r.1[0]).sum(),
+                chunk.iter().map(|r| r.1[1]).sum(),
+            ])
+        });
+
+    (rows_aligned && aligned([objective[i], objective[j]])).then_some(([i, j], block))
+}
+
+/// Whether variable `col` is free and has no quadratic terms, so a boost
+/// can mix it with another.
+fn mixable(problem: &Problem, col: usize) -> bool {
+    let vars = problem.var_bounds();
+    let free = vars.lower()[col] == f64::NEG_INFINITY && vars.upper()[col] == f64::INFINITY;
+
+    free && problem.quadratic().is_none_or(|q| q.row(col).0.is_empty())
+}
+
+fn product(a: [[f64; 2]; 2], b: [[f64; 2]; 2]) -> [[f64; 2]; 2] {
+    core::array::from_fn(|i| core::array::from_fn(|j| a[i][0] * b[0][j] + a[i][1] * b[1][j]))
 }
 
 pub(super) fn cone_distance(mut values: impl Iterator<Item = f64>) -> f64 {

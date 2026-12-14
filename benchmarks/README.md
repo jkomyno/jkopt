@@ -1191,6 +1191,9 @@ uv run --python 3.15 scripts/verify_maros.py "$points" --max-nnz 2300000
 python3 scripts/bound_liswet.py .cache/benchmarks/maros/liswet8.qps "$points/liswet8.tsv"
 ```
 
+[Maros–Mészáros at tight tolerances](maros-comparison.md) repeats this sweep at `1e-6`
+and `1e-8` and compares it with Clarabel, PIQP, ProxQP and OSQP under the same check.
+
 ## Control QP and clearance SOCP
 
 The [conic harness](harnesses/conic.rs) replays a fixed 200-variable hover
@@ -1211,6 +1214,9 @@ ran natively on the same host with two CPUs and 2 GiB of memory.
 | Hover QP, macOS | 5 rounds of 200 warm solves | 1,000 / 1,000 optimal, 0.45 ms p99 |
 | Hover QP, Linux ARM64 | 5 rounds of 200 warm solves | 1,000 / 1,000 optimal, 0.51 ms p99 |
 | Clearance SOCP, macOS | 1 solve | Optimal in 68 steps, `6.74e-5` relative objective error, zero measured clearance violation |
+
+[CBLIB second-order cone programs](conic.md) compares jkopt with Clarabel, SCS and
+ECOS on 41 public instances under one independent check.
 
 The direct engine uses cached sparse LDLᵀ with ADMM. On the same exported
 control trace, tuned OSQP and Clarabel's interior-point method both solved

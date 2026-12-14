@@ -54,8 +54,8 @@ mod sparse;
 
 pub use mps::{MpsError, MpsErrorKind, MpsModel, parse_mps, parse_qps};
 pub use pdlp::milp::{
-    BatchError, Incumbent, MilpError, MilpMethod, MilpSolution, MilpStatus, relaxation_batch,
-    solve_milp,
+    BatchError, Incumbent, Indicator, MilpError, MilpMethod, MilpSolution, MilpStatus,
+    relaxation_batch, solve_milp, solve_milp_with_indicators,
 };
 pub use pdlp::{
     BasisStatus, Certificate, Control, Device, LayerError, LayerGradients, LayerOutput, Progress,

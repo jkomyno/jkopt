@@ -199,7 +199,96 @@ pub(super) fn repair_prices(problem: &Problem, vars: &Bounds, y: &[f64]) -> Opti
             return Some(b);
         }
     }
-    None
+
+    rational_bound(problem, vars, y)
+}
+
+// Three times the f64 nearest 10/3 is not 10, so with such a price a
+// free column still prices an infinite endpoint. Scale the prices and
+// costs by a common denominator up to 2^20 to make integer data cancel.
+// Then divide the scaled box minimum by it, rounding down.
+fn rational_bound(problem: &Problem, vars: &Bounds, y: &[f64]) -> Option<f64> {
+    let tolerance = 1e-9 * y.iter().fold(0., |m: f64, v| m.max(v.abs()));
+    let mut q = 1.;
+
+    for &v in y {
+        q *= denominator(v * q, tolerance * q, (1 << 20) as f64 / q)?;
+    }
+
+    let scaled: Vec<_> = y.iter().map(|v| (v * q).round()).collect();
+    let (scaled_bound, _) = box_minimum(problem, vars, &scaled, Some(q * problem.sense().sign()));
+    let bound = scaled_bound / q;
+    let bound = if bound.mul_add(q, -scaled_bound) > 0. {
+        bound.next_down()
+    } else {
+        bound
+    };
+
+    bound.is_finite().then_some(bound)
+}
+
+// The denominator of the first continued fraction convergent of v within
+// the tolerance, if it is at most the limit.
+fn denominator(v: f64, tolerance: f64, limit: f64) -> Option<f64> {
+    if !v.is_finite() {
+        return None;
+    }
+
+    let (mut x, mut h, mut k, mut h0, mut k0) = (v.abs(), 1., 0., 0., 1.);
+
+    loop {
+        let a = x.floor();
+        (h, h0) = (a.mul_add(h, h0), h);
+        (k, k0) = (a.mul_add(k, k0), k);
+
+        if k > limit {
+            return None;
+        }
+        if (v.abs() - h / k).abs() <= tolerance {
+            return Some(k);
+        }
+
+        x = (x - a).recip();
+    }
+}
+
+/// Certifies a simplex ray from the first candidate point that is
+/// feasible in exact arithmetic, possibly after a step along the ray,
+/// which adds slack to every row the ray leaves. A ray such as
+/// (-1, 0.2, 1.6) cannot be tangent to an integer row exactly in f64,
+/// but its multiple (-5, 1, 8) can.
+pub(super) fn unbounded(
+    problem: &Problem,
+    points: impl IntoIterator<Item = Vec<f64>>,
+    direction: Vec<f64>,
+    expired: impl Fn() -> bool,
+) -> Option<Certificate> {
+    let direction = if improves(problem, &direction) {
+        direction
+    } else {
+        short_ratio(problem, &direction, |d| improves(problem, d), expired)?
+    };
+
+    let length = direction.iter().fold(0., |m: f64, v| m.max(v.abs()));
+    let feasible = points
+        .into_iter()
+        .flat_map(|x| {
+            let step = x.iter().fold(1., |m: f64, v| m.max(v.abs())) / length;
+            let moved = x
+                .iter()
+                .zip(&direction)
+                .map(|(v, d)| step.mul_add(*d, *v))
+                .collect();
+            [x, moved]
+        })
+        .find(|x| is_feasible(problem, x))?;
+
+    let proof = Certificate::Unbounded {
+        feasible,
+        direction,
+    };
+
+    proof.verify(problem).then_some(proof)
 }
 
 fn recedes(bounds: &Bounds, i: usize, d: f64) -> bool {
@@ -306,12 +395,30 @@ pub(super) fn recover_ratio(
     y: &[f64],
     expired: impl Fn() -> bool,
 ) -> Option<Certificate> {
-    if y.len() > 4096 || problem.num_vars() > 16384 || problem.constraints().nnz() > 65536 {
+    short_ratio(
+        problem,
+        y,
+        |trial| separates(problem, problem.var_bounds(), trial),
+        expired,
+    )
+    .map(|y| Certificate::Infeasible { y })
+}
+
+fn short_ratio(
+    problem: &Problem,
+    ray: &[f64],
+    valid: impl Fn(&[f64]) -> bool,
+    expired: impl Fn() -> bool,
+) -> Option<Vec<f64>> {
+    if problem.num_rows() > 4096
+        || problem.num_vars() > 16384
+        || problem.constraints().nnz() > 65536
+    {
         return None;
     }
 
-    let norm = y.iter().map(|v| v.abs()).fold(0., f64::max);
-    let unit = y
+    let norm = ray.iter().map(|v| v.abs()).fold(0., f64::max);
+    let unit = ray
         .iter()
         .map(|v| v.abs())
         .filter(|&v| v > norm * 1e-8)
@@ -321,18 +428,18 @@ pub(super) fn recover_ratio(
         return None;
     }
 
-    let mut trial = vec![0.; y.len()];
+    let mut trial = vec![0.; ray.len()];
 
     for k in 1..=64 {
         if expired() {
             return None;
         }
 
-        for (v, &a) in trial.iter_mut().zip(y) {
+        for (v, &a) in trial.iter_mut().zip(ray) {
             *v = (a / unit * f64::from(k)).round();
         }
-        if separates(problem, problem.var_bounds(), &trial) {
-            return Some(Certificate::Infeasible { y: trial });
+        if valid(&trial) {
+            return Some(trial);
         }
     }
     None

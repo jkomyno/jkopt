@@ -42,11 +42,42 @@ def disambiguate_rhs(data):
     return b"".join(lines)
 
 
-def check(case, points, path):
-    name = case["name"]
-    data = (ROOT / ".cache/benchmarks/maros" / f"{name}.qps").read_bytes()
-    if hashlib.sha256(data).hexdigest() != case["sha256"]:
-        raise ValueError("unexpected QPS digest")
+def restore_small_entries(data, lp, threshold):
+    """Put back constraint entries that HiGHS drops below `small_matrix_value`."""
+    rows = {name: i for i, name in enumerate(lp.row_names_)}
+    cols = {name: j for j, name in enumerate(lp.col_names_)}
+    n_rows, section, entries = set(), None, {}
+    for line in data.decode().splitlines():
+        if not line.strip() or line.startswith("*"):
+            continue
+        fields = line.split()
+        if not line[:1].isspace():
+            section = fields[0]
+        elif section == "ROWS" and fields[0] == "N":
+            n_rows.add(fields[1])
+        elif section == "COLUMNS" and "'MARKER'" not in fields:
+            for row, value in zip(fields[1::2], fields[2::2], strict=True):
+                if row in n_rows:
+                    continue
+                key = rows[row], cols[fields[0]]
+                if key in entries:
+                    raise ValueError(f"duplicate entry {row} {fields[0]}")
+                entries[key] = float(value)
+    a = lp.a_matrix_
+    starts, index, values = a.start_, a.index_, a.value_
+    row = np.repeat(np.arange(lp.num_row_), np.diff(starts))
+    if any(entries.get(key) != v for key, v in zip(zip(row.tolist(), index), values)):
+        raise ValueError("HiGHS entry differs from COLUMNS")
+    if len(entries) - len(values) != sum(abs(v) <= threshold for v in entries.values()):
+        raise ValueError("HiGHS dropped entries above its threshold")
+    keys = sorted(entries)
+    a.start_ = np.searchsorted([i for i, _ in keys], np.arange(lp.num_row_ + 1)).tolist()
+    a.index_ = [j for _, j in keys]
+    a.value_ = [entries[key] for key in keys]
+
+
+def load(data, path, shape):
+    """Read QPS bytes with HiGHS and check the (rows, cols, nnz_a) shape."""
     path.write_bytes(disambiguate_rhs(data))  # HiGHS chooses the parser by extension.
     solver = highspy.Highs()
     solver.silent()
@@ -56,8 +87,25 @@ def check(case, points, path):
     lp = solver.getLp()
     if lp.sense_ != highspy.ObjSense.kMinimize or lp.integrality_:
         raise ValueError("expected a continuous minimization")
-    if (lp.num_row_, lp.num_col_) != (int(case["rows"]), int(case["cols"])):
+    if len(lp.a_matrix_.value_) != shape[2]:
+        _, threshold = solver.getOptionValue("small_matrix_value")
+        restore_small_entries(data, lp, threshold)
+    if (lp.num_row_, lp.num_col_, len(lp.a_matrix_.value_)) != shape:
         raise ValueError("wrong QPS dimensions")
+    return solver, lp
+
+
+def read(case, path):
+    """Load a manifest case after checking its digest."""
+    data = (ROOT / ".cache/benchmarks/maros" / f"{case['name']}.qps").read_bytes()
+    if hashlib.sha256(data).hexdigest() != case["sha256"]:
+        raise ValueError("unexpected QPS digest")
+    return load(data, path, tuple(int(case[key]) for key in ("rows", "cols", "nnz_a")))
+
+
+def check(case, points, path):
+    name = case["name"]
+    solver, lp = read(case, path)
     _, x, y = read_point(points / f"{name}.tsv", lp)
     qx = product(solver.getModel().hessian_, np.asarray(x))
     primal, dual, gap, objective = measure(lp, x, y, qx)
