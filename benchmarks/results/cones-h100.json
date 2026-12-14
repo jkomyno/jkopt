@@ -1,0 +1,14 @@
+{
+  "gpu": "NVIDIA H100 80GB HBM3",
+  "checksums": {
+    "conic": "d48e88908c8c554f3067de3a2e152a61261319e554a4c834d364c7b2f3c78202",
+    "cblib": "ed4bbde804071331640917b5e3cb90fb0eb010ab2378a1eb69e60b25455270ba",
+    "serial": "eba1ee776c25cd89c6d03cfe119ec2913889ee1abdf9aa7fa035a22538ccbfff",
+    "compare.py": "67afa8dc8dc9104f6451395fd2eb7e49776d2202c8a158d36dbd613b8b9be20c"
+  },
+  "output": "\nrunning 1 test\ntest cuda_quadratics_and_mixed_cone_batches ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 2.06s\n\n",
+  "rc": 0,
+  "brc": 0,
+  "seconds": 21.425182338000003,
+  "errors": ""
+}

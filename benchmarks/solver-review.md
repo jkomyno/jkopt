@@ -146,3 +146,33 @@ uv run scripts/fetch_cblib.py --only "$@"
 uv run scripts/compare_cblib.py --jkopt-pair "$serial" "$parallel" --only chainsing-1000-3 --rounds 3 --device wgpu --precision f32 --tolerance 1e-4 --time-limit 3
 uv run scripts/compare_cblib.py --only "$@" --solvers jkopt --device wgpu --precision f32 --tolerance 1e-4 --time-limit 3
 ```
+
+## NVIDIA follow-up on December 15
+
+One NVIDIA H100 80GB HBM3 ran the [CUDA conic test](../tests/conic.rs)
+on revision `d7fe823` in release mode. Both precisions passed, including
+short and long cones together, partial groups, a zero tail and changed
+objectives. The [execution record](results/cones-h100.json) includes
+executable hashes. CPU compilation was separate.
+
+The [same analytic comparison](results/cones-h100.tsv) used five
+alternating rounds in new processes, `f32`, tolerance `1e-4`, and five
+seconds per solve. All 20 solves passed in 45 iterations each. Both
+executables used the same revision. The serial control changed only
+`LONG_TAIL` in [cones.rs](../src/pdlp/gpu/cones.rs) to `usize::MAX`.
+
+| Tail | Timed work | Serial median | Parallel median | Ratio |
+| ---: | --- | ---: | ---: | ---: |
+| 100,000 | solve | 1,063.3 ms | 204.6 ms | 5.20× |
+| 100,000 | setup and solve | 1,354.4 ms | 439.6 ms | 3.08× |
+| 1,000 | solve | 128.58 ms | 128.63 ms | 1.00× |
+
+The measured scope is a single long cone on a fresh CUDA solver. Neither
+steady-state throughput nor a GPU advantage over the CPU follows from
+this test. The GPU job used synthetic inputs only.
+
+```sh
+mise exec -- cargo test --locked --release --features cuda --test conic -- --ignored --exact cuda_quadratics_and_mixed_cone_batches
+mise exec -- cargo build --locked --release --features cuda --bench cblib --message-format=json
+python3 scripts/compare_cone_projection.py "$serial" "$parallel" --device cuda --seconds 5
+```
