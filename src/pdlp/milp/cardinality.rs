@@ -2,6 +2,9 @@
 
 use super::{Problem, rounding::quotient};
 
+mod packed;
+pub(super) use packed::solve;
+
 struct Row {
     index: usize,
     min: usize,

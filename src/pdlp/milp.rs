@@ -806,6 +806,18 @@ fn search(
                     first = Some(start.elapsed())
                 })
             })
+            .or_else(|| {
+                cardinality::solve(problem, integer_columns, || {
+                    settings.cancelled()
+                        || settings
+                            .time_limit
+                            .is_some_and(|t| start.elapsed() >= t / 5)
+                })
+                .map(|point| {
+                    let bound = sign * point.objective;
+                    (point, Some(bound))
+                })
+            })
     {
         bound = lower.unwrap_or(f64::NEG_INFINITY);
 
