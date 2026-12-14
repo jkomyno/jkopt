@@ -31,6 +31,7 @@ impl<T: GpuReal> Cones<T> {
             let range = block.rows();
             end[range.clone()].fill(1);
             let stop = u32::try_from(range.end).expect("validated CSR row count");
+
             // Keep the launch within WebGPU's portable per-axis limit.
             if range.len() > LONG_TAIL && long.len() / 2 < 65_535 {
                 long.extend([
@@ -42,6 +43,7 @@ impl<T: GpuReal> Cones<T> {
                 end[range.start] = stop;
             }
         }
+
         Some(Self {
             long: (!long.is_empty()).then(|| Buffer::upload(client, &long)),
             scalar: scalar_rows != 0,
@@ -68,6 +70,7 @@ impl<T: GpuReal> Cones<T> {
             engine.candidate_y.arg(),
             activity.summed,
         );
+
         if let Some(long) = &self.long {
             project_long::launch::<T>(
                 client,

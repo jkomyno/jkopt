@@ -118,6 +118,7 @@ fn unrelated_large_rhs_cannot_make_the_origin_optimal() {
         Bounds::nonnegative(2),
     )
     .unwrap();
+
     let solution = Solver::new(
         &p,
         Settings {

@@ -259,6 +259,7 @@ impl LorentzBoost {
         let (cosh, sinh) = (rapidity.cosh(), rapidity.sinh());
         let unboost = [[cosh, -sinh], [-sinh, cosh]];
         let determinant = block[0][0] * block[1][1] - block[0][1] * block[1][0];
+
         if !determinant.is_finite() || determinant == 0. {
             return None;
         }
@@ -352,11 +353,14 @@ impl LorentzBoost {
         if boosts.is_empty() {
             return None;
         }
+
         let mut objective = problem.objective().to_vec();
         Self::columns(boosts, &mut objective, true);
+
         if !objective.iter().all(|v| v.is_finite()) {
             return None;
         }
+
         let cones = Self::cones(boosts, problem.cones())?;
         let matrix = Self::matrix(boosts, problem.constraints())?;
         Some(Scaling::from_owned(
@@ -404,6 +408,7 @@ impl LorentzBoost {
         });
 
         let result = Csr::from_triplets(matrix.nrows(), matrix.ncols(), entries).ok()?;
+
         result
             .values()
             .iter()
@@ -586,6 +591,7 @@ mod tests {
             rapidity: 2.,
             transform: [[2., 1.], [1., 2.]],
         }];
+
         let cone = SecondOrderCone::new(0, vec![f64::MAX, 0.]).unwrap();
         assert!(LorentzBoost::cones(&boosts, &[cone]).is_none());
         let matrix = Csr::from_triplets(3, 2, [(2, 0, f64::MAX)]).unwrap();

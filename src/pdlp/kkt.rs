@@ -125,6 +125,7 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
                     cone_distance(values.iter().zip(block.offset()).map(|(a, b)| a + b))
                 };
                 let mut miss = distance(&activity[block.rows()]);
+
                 if let Some(projected) = &projected {
                     miss = worse(miss, distance(&projected[block.rows()]));
                 }
@@ -152,6 +153,7 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
             let mut judge = |value: f64, clamped: bool| {
                 let bound = value.clamp(lower, upper);
                 let miss = (value - bound).abs();
+
                 // Most rows are satisfied. Pay for the extra reduction only
                 // on violations that could increase the rowwise maximum.
                 if linear && miss > rowwise * (1. + bound.abs()) {
@@ -173,6 +175,7 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
                 miss
             };
             let mut miss = judge(row_activity, false);
+
             if let Some(projected) = &projected {
                 miss = worse(miss, judge(projected[row], true));
             }
@@ -207,9 +210,11 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
         let bound = x[col].clamp(lower, upper);
         let miss = (x[col] - bound).abs();
         primal_sq += miss * miss;
+
         if linear && miss > 0. {
             rowwise = rowwise.max(miss / (1. + bound.abs() + x[col].abs()));
         }
+
         price(
             cost + qx.get(col).copied().unwrap_or(0.0) - aty[col],
             x[col],

@@ -88,6 +88,7 @@ impl Scaling {
         });
         let offset_norm = offsets.fold(0.0_f64, f64::hypot);
         let mut magnitude = bound_norm(&lower, &upper).hypot(offset_norm);
+
         // A remote, inactive side can suppress all dual updates for the
         // rows violated at the origin. In the extreme case normalize by
         // the distance from zero to the box of row activities instead.
@@ -98,6 +99,7 @@ impl Scaling {
                 .map(|(&l, &u)| 0_f64.clamp(l, u).powi(2))
                 .sum::<f64>()
                 .sqrt();
+
             if distance > 0. && magnitude > 1e6 * distance {
                 magnitude = distance;
             }

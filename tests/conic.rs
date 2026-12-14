@@ -403,13 +403,16 @@ fn check_long_cones(device: jkopt::Device, precision: Precision) {
     let mut entries = vec![(0, 0, 1.)];
     let mut expected = Vec::new();
     let mut row = 1;
+
     for (col, len) in [1031, 3, 2048, 4099].into_iter().enumerate() {
         let mut offset = vec![0.; len + 1];
+
         if col != 2 {
             for (i, value) in offset[1..].iter_mut().enumerate() {
                 *value = if i % 5 == 0 { -0.125 } else { 0.25 };
             }
         }
+
         expected.push(offset.iter().map(|x| x * x).sum::<f64>().sqrt());
         cones.push(SecondOrderCone::new(row, offset).unwrap());
         entries.push((row, col, 1.));
@@ -426,6 +429,7 @@ fn check_long_cones(device: jkopt::Device, precision: Precision) {
     .unwrap()
     .with_cones(cones)
     .unwrap();
+
     let mut solver = Solver::new(
         &p,
         Settings {
@@ -437,6 +441,7 @@ fn check_long_cones(device: jkopt::Device, precision: Precision) {
         },
     )
     .unwrap();
+
     for price in [1., 0.25] {
         solver.set_objective(vec![price; 4]).unwrap();
         let answer = solver.solve();

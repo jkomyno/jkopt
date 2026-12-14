@@ -26,6 +26,7 @@ fn fixed_indicators_preserve_small_bounds_even_with_no_finite_big_m() {
             Bounds::new(vec![0., z], vec![cap, z]).unwrap(),
         )
         .unwrap();
+
         let gate = Indicator {
             row: 0,
             column: 1,
