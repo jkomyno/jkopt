@@ -29,6 +29,7 @@ mod neighborhood;
 mod network;
 mod packing;
 mod partition;
+mod patterns;
 mod precedence;
 mod prices;
 mod repair;
@@ -478,6 +479,31 @@ fn search(
 
     if device != Device::Cpu {
         return Err(MilpError::UnsupportedDeviceModel);
+    }
+
+    // A master has only unit costs, so it cannot itself contain the
+    // zero-cost item columns needed to trigger this reformulation.
+    if let Some(master) = patterns::Master::build(problem, integer_columns, expired) {
+        let ids = (0..master.problem.num_vars()).collect::<Vec<_>>();
+        settings.threads = threads;
+        let setup = start.elapsed();
+        settings.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
+        let mut answer = search(&master.problem, &ids, settings, node_limit, report)?;
+
+        if let Some(point) = answer.incumbent.take() {
+            answer.incumbent = master.expand(problem, integer_columns, point);
+
+            if answer.incumbent.is_none() {
+                answer.status = NumericalError;
+                answer.first_incumbent_time = None;
+                answer.gap = None;
+            } else if let Some(time) = &mut answer.first_incumbent_time {
+                *time += setup;
+            }
+        }
+
+        answer.solve_time = start.elapsed();
+        return Ok(answer);
     }
 
     if let Some((method, point)) = packing::solve(problem, integer_columns, expired)
