@@ -572,6 +572,9 @@ fn search(
         true
     } else if let Some(mut model) = pricing::Model::read(problem, integer_columns, expired) {
         gate_cut = model.strengthen(start, &settings, &mut result, &report);
+        if let Some(cut) = &gate_cut {
+            model.ranked(cut, start, &settings, node_limit, &mut result, &report);
+        }
         true
     } else {
         false
@@ -579,10 +582,13 @@ fn search(
 
     if priced {
         bound = result.best_bound.map_or(f64::NEG_INFINITY, |v| sign * v);
-        let done = result
-            .incumbent
-            .as_ref()
-            .is_some_and(|point| sign * point.objective == bound);
+        let done = result.incumbent.as_ref().is_some_and(|point| {
+            let cost = sign * point.objective;
+            cost == bound
+                || (gate_cut.is_some()
+                    && cost >= bound
+                    && cost - bound <= settings.tolerance * cost.abs().max(1.))
+        });
 
         if done
             || expired()

@@ -5,8 +5,8 @@
 use super::{Block, SCALE};
 
 pub(in crate::pdlp::milp) struct GateCut {
-    lower: i128,
-    costs: Vec<(usize, i64)>,
+    pub(super) lower: i128,
+    pub(super) costs: Vec<(usize, i64)>,
 }
 
 impl GateCut {
@@ -27,7 +27,7 @@ impl GateCut {
     // The zero-price pass bounds the magnitude of any feasible
     // objective by 8192 * 65535. Cap larger positive lower bounds
     // before conversion so the scaled integer is represented exactly.
-    fn unscale(lower: i128) -> f64 {
+    pub(super) fn unscale(lower: i128) -> f64 {
         lower.min(1 << 53) as f64 / SCALE as f64
     }
 

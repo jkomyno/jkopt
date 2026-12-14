@@ -4,6 +4,7 @@
 
 mod exchange;
 mod gates;
+mod ranked;
 
 use gates::GateCut;
 
