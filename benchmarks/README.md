@@ -3,6 +3,10 @@
 Rust benchmarks use the public interface of the crate. Downloaded inputs
 live in the untracked `.cache/` directory.
 
+The [accuracy and proof follow-up](refinement.md) covers 12,000 exact LP
+checks, direct QP recovery and binary capacity proofs. The
+[H100 replay](solver-review.md#nvidia-follow-up-on-december-15) measures CUDA cone projection.
+
 The [solver review](solver-review.md) audits the 17 closed issues and
 records follow-up runs on Netlib, MIPLIB, Maros, LIPMWALK and Metal.
 

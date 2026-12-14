@@ -2,8 +2,9 @@
 
 The handoff is preserved at `b8a9279`. The first comparison uses
 `64a2e3d`. The final simplex and MILP checks use `f68047e`.
-The [tracker](../PROBLEMS.md) keeps 14 of 17 items closed. Three need
-more work. A KKT tolerance alone cannot certify objective accuracy on
+This review initially kept 14 of 17 items closed. The
+[follow-up](refinement.md) closes the two QP issues and updates the
+[tracker](../PROBLEMS.md). A KKT tolerance alone cannot certify objective accuracy on
 ill-conditioned LPs or QPs, and adapting the direct penalty still costs
 iterations on some models.
 
@@ -132,7 +133,7 @@ In a separate [five-model sample](results/review-cones.tsv) the CPU
 verified four and WGPU verified three. The CPU was faster on all three
 common successes. Both missed `sched_50_50_orig` and WGPU also missed
 `sched_50_50_scaled`. These local timings varied with concurrent work.
-The CUDA feature compiled. NVIDIA hardware remains untested.
+The CUDA feature compiled. The NVIDIA follow-up below adds a hardware run.
 
 To repeat the synthetic comparison, build the harness at each revision
 and save the two executable paths from Cargo's output. For the public

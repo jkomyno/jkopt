@@ -530,6 +530,16 @@ by more than the tolerance, simplex tries half the scaled violation as
 a tighter pricing threshold. Every retry reduces the threshold and
 shares the iteration count and deadline with the first pass.
 
+A variable exactly blocked at zero limits the primal step even during
+the relaxed ratio test. If a dual row fails the ordinary pivot test and
+cannot certify infeasibility, simplex can try a smaller pivot. It checks
+the available movement and requires agreement between the forward and
+transpose solves for tiny pivots. At refinement, active row residuals
+include the endpoint subtraction in the compensated dot product. When
+dual objective cancellation favors an infeasible iterate, an exactly
+feasible refinement with no worse dual residual wins if it passes all
+the original tolerances.
+
 The solver refines the final basis solution against the original matrix.
 If primal feasibility still misses tolerance, it tries [cyclic projections](../src/pdlp/simplex/projection.rs).
 A feasible point is a common fixed point of the row and box projections.
@@ -620,6 +630,16 @@ that leaf in the global gap while searching siblings. If the tree empties
 with an unresolved gap the result is `NumericalError`. Only a closed gap
 or verified exclusion of every leaf establishes a proof.
 
+- [Independent binary capacities](../src/pdlp/milp/capacity.rs) require
+  one-sided rows, disjoint columns, and bounded integral costs, offset
+  and coefficients. Negative items are complemented, and each capacity
+  is scaled by the greatest common divisor of its weights. The solver
+  retains a single score array plus one decision bit per item and capacity.
+  It skips states that cannot reach the final capacity with the remaining
+  items. The limits of 65,535 capacity units and 8,388,608 cells bound
+  score and decision storage to 1.5 MiB, plus bookkeeping. Models
+  outside these limits fall through to ordinary search. A verified
+  solution reports `MilpMethod::Presolve`.
 - [Fixed-charge flow](../src/pdlp/milp/flow.rs) recognizes disjoint
   paths by constraint incidence, independent of column names and row
   order. Fixing the production switches leaves an integral network
@@ -1753,6 +1773,15 @@ order of efficacy, skipping any whose cosine with a cut taken exceeds 0.9.
 When separation ends, cuts whose activities are basic leave the LP. Their
 prices are zero, so the root basis and objective stay the same.
 
+When neither MIR pass finds a cut, [lifted covers](../src/pdlp/milp/mir/cover.rs)
+can separate a signed capacity inequality. Substituting the least possible
+contribution of each nonbinary term and complementing negative literals
+leaves nonnegative weights. A set of literals heavier than the capacity
+cannot all be selected. The separator uses fractional values to choose
+a cover, then lifts additional literals using the minimum weight for
+each attainable score. Lower weight estimates and an upper capacity
+estimate make rounding conservative. Input rows are limited to 256 terms.
+
 The exact pass uses rows with small integral coefficients and small
 integral endpoints. It can skip an unsupported row without affecting
 feasibility.
@@ -1927,7 +1956,27 @@ at construction. Bounds and linear objective updates reuse the factorization.
 Quadratic equality rows can receive a higher capped penalty according to
 their Ruiz scale. These weights stay fixed across bound updates.
 
-For a box-constrained QP, `Solver::new_auto` with `direct` starts with
+For [weighted convex regression](../src/pdlp/direct/regression.rs),
+a positive diagonal Hessian, free variables and nonnegative consecutive
+second differences allow a structured solve. Between knots, the solution
+is a straight line. Only adjacent knots share samples, so the normal
+equations for their heights are tridiagonal. Double integration of the
+gradient recovers multipliers with zero endpoints on each segment.
+Negative prices suggest split points. Decreasing slopes cause knot
+removals. This trial has at most 48 passes. Every candidate, including a
+warm start or fallback, must pass KKT checks and agree with the objective
+on the lower convex hull and the dual Lagrangian estimate. These are
+floating-point checks. The benchmark also uses an independent rational
+verifier for the identity-Hessian cases.
+
+For other QPs, `Solver::new_direct` can try one interior refinement after
+a penalty change and 1,024 iterations if the cached factor contains at
+most 3,145,728 numeric values. The trial shares the solve budgets and
+can consume up to half the time limit including elapsed time. Convex
+regression can attempt refinement at 128 iterations even without a
+penalty change.
+
+For a general box-constrained QP, `Solver::new_auto` with `direct` starts with
 the cached ADMM factor. It can try a sparse predictor-corrector solve
 including the scaled Hessian, with one retry using normalized curvature.
 Ordinarily it waits at least 128 iterations, limits numeric Newton factor

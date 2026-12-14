@@ -5,8 +5,8 @@ that shows it. Check an entry off only when a measurement or a test shows
 it is fixed, and link that evidence.
 
 The [December 15 review](benchmarks/solver-review.md) revisits the 17
-items previously marked complete. Historical measurements below describe
-the builds that produced them.
+items previously marked complete. The [follow-up](benchmarks/refinement.md) closes the two QP
+regressions. Historical measurements below describe the builds that produced them.
 
 ## 0. Correctness
 
@@ -24,6 +24,9 @@ the builds that produced them.
   found 148 objective misses on 6,000 scaled polygons at the handoff.
   Repricing amplified violations leaves one miss (seed 2860) and three
   numerical stops ([exceptions](benchmarks/results/review-oracle.tsv)).
+  The [follow-up](benchmarks/refinement.md) verified all 12,000 cases
+  after correcting zero-bound steps, tiny pivots and cancellation in
+  active rows. The original missing corpus keeps this issue open.
 - [x] **Row residuals share one norm.** An LP with `x ≥ 1` and
   `y ≤ 1e12` accepted the origin with zero gap. LP acceptance now includes
   individual row and variable violations on their own scales, before
@@ -81,8 +84,8 @@ the builds that produced them.
   columns, fractional coefficients and variable bounds, and runs rounds
   until the bound stalls. The root bound rose on 5 of 12 development
   models and passed HiGHS's on `binkar10_1`. The 178-model regression at
-  2 s kept 20 proofs with 0 check failures. Cover, flow cover and
-  implied bound cuts are still missing.
+  2 s kept 20 proofs with 0 check failures. [Lifted binary covers](benchmarks/refinement.md)
+  now run when MIR stalls. Flow covers and implied bound cuts remain open.
 - [x] **No improvement heuristics on mixed models.** HiGHS's sub-MIP
   heuristics found 62 of its 95 improving incumbents on the development
   models. jkopt's run only on pure binary models. Fixed: RINS runs as a
@@ -157,23 +160,18 @@ the builds that produced them.
   alternating trials the six updates took a median 0.470 ms warm and
   1.528 ms cold, with 512 and 1,344 iterations respectively
   ([trial log](benchmarks/results/review-lipmwalk.tsv)).
-- [ ] **Adaptive penalty slows seven Maros models on the direct method.**
-  `primalc2` needs 89,408 iterations, up from 6,912, because only its
-  gap stays open. `gouldqp2`, `primalc1`, `primalc5`, `qbrandy`,
-  `qscsd8` and `qsctap1` need over 1.5 times as many. The default
-  automatic route solved 138 of 138 at `1e-4`. The
-  penalty balance uses the stopping test's divisors and each side's share
-  of the gap. The direct method solves 108 of 116 at 10 s, up from 103,
-  with 3.9 times fewer iterations on common models. `primalc2` takes
-  17,216 iterations, still above the fixed-penalty 6,912.
-- [ ] **QP acceptance let objective errors through.** With the penalty fix,
-  `qforplan` passed at `1e-4` with an 11% objective error. Price terms
-  of opposite sign cancelled in the signed gap. QPs now measure the gap
-  as the sum of term magnitudes, which can only reject. On the auto
-  route at `1e-4`, errors above 1e-3 fell to one (`liswet8`, a wrong
-  reference). On the direct route they fell from 13 to 6. LPs are
-  unchanged. Both independent Maros runners now sum absolute price
-  terms. The direct route still needs an objective-error audit.
+- [x] **Adaptive penalty slows seven Maros models on the direct method.**
+  A bounded Newton trial after prolonged ADMM iteration reduces
+  `primalc2` from 17,216 iterations to 1,046, below the fixed control's
+  6,912. All seven took fewer iterations than the fixed control.
+  [Details and solve times](benchmarks/refinement.md) separate the
+  Newton fallback from the unchanged adaptive penalty update.
+- [x] **QP acceptance let objective errors through.** Summing absolute
+  price terms fixed cancellation but left six large errors on convex
+  regression. The direct solver now checks the whole curve and the dual
+  objective. All 116 small direct cases passed independent KKT checks.
+  [Rational bounds](benchmarks/results/refine-liswet.tsv) confirm the
+  six recovered objectives and the tenfold error in the `liswet8` reference.
 - [x] **Maros solved only at `1e-4`.** No run at `1e-6` or `1e-8`
   ([benchmarks](benchmarks/README.md#full-automatic-qp-sweep)). Fixed:
   the [earlier comparison](benchmarks/maros-comparison.md) used a
