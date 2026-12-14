@@ -437,8 +437,17 @@ def main():
     parser.add_argument("--device", choices=("cpu", "wgpu", "cuda"), default="cpu",
                         help="jkopt only, use --precision f32 on Metal")
     parser.add_argument("--precision", choices=("f64", "f32"), default="f64", help="jkopt only")
-    parser.add_argument("--solvers", nargs="+", choices=SOLVERS, default=list(SOLVERS))
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--solvers", nargs="+", choices=SOLVERS)
+    group.add_argument("--jkopt-pair", nargs=2, type=Path, metavar=("BEFORE", "AFTER"),
+                       help="alternate two prebuilt cblib harnesses on the same instances")
     options = parser.parse_args()
+    binaries = {}
+    if options.jkopt_pair:
+        binaries = dict(zip(("before", "after"), (p.resolve() for p in options.jkopt_pair)))
+        options.solvers = list(binaries)
+    elif options.solvers is None:
+        options.solvers = list(SOLVERS)
     if options.rounds < 1 or not all(math.isfinite(v) and v > 0
                                      for v in (options.time_limit, options.tolerance)):
         parser.error("rounds, time limit and tolerance must be positive and finite")
@@ -455,24 +464,25 @@ def main():
     for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS",
                      "RAYON_NUM_THREADS"):
         os.environ[variable] = "1"  # Inherited by every solver process.
-    versions = {name: version(name) for name in options.solvers if name != "jkopt"}
+    versions = {name: version(name) for name in options.solvers if name in ADAPTERS}
     print(f"python {sys.version.split()[0]}, {versions}", file=sys.stderr)
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     writer.writerow(["round", "solver", "name", "tolerance", "limit", *Score._fields])
     samples = {name: {case["name"]: [] for case in cases} for name in options.solvers}
-    workers = {name: Worker(name) for name in options.solvers if name != "jkopt"}
+    workers = {name: Worker(name) for name in versions}
     features = [] if options.device == "cpu" else [options.device]
     label = {"jkopt": "-".join(["jkopt", *features, options.precision]) if features
              else "jkopt-f32" if options.precision == "f32" else "jkopt"}
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
-        binary = bench_binary.build(directory, "cblib", features) if "jkopt" in options.solvers else None
+        if "jkopt" in options.solvers:
+            binaries["jkopt"] = bench_binary.build(directory, "cblib", features)
         for trial in range(options.rounds):
             for index, case in enumerate(cases):
                 m = load(case)
                 shift = (trial + index) % len(options.solvers)
                 for name in options.solvers[shift:] + options.solvers[:shift]:
-                    result = (run_jkopt(binary, m, options, directory) if name == "jkopt"
+                    result = (run_jkopt(binaries[name], m, options, directory) if name in binaries
                               else workers[name].solve(case, options))
                     row = score(m, case, result, options)
                     samples[name][case["name"]].append(row)
