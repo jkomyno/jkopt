@@ -91,19 +91,23 @@ def shuffled(lines, seed):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
+    parser.add_argument(
+        "--proof",
+        action="store_true",
+        help="require a complete MILP proof on every permutation",
+    )
     args = parser.parse_args()
     with MANIFEST.open() as f:
         rows = {r["name"]: r for r in csv.DictReader(f, delimiter="\t")}
     out = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
-    out.writerow(
-        ["name", "seed", "objective", "bound", "strengthened_lp", "gap", "solve_s"]
-    )
+    columns = ["nodes", "iterations"] if args.proof else ["strengthened_lp"]
+    out.writerow(["name", "seed", "objective", "bound", *columns, "gap", "solve_s"])
     with TemporaryDirectory() as tmp:
         for name in ["pg", "pg5_34"]:
             path = Path(tmp) / f"{name}.mps"
             if not unpack(rows[name], path, 32 << 20):
                 raise ValueError("model too large")
-            lp = relaxation(path, name == "pg")
+            lp = None if args.proof else relaxation(path, name == "pg")
             lines = path.read_text().splitlines(keepends=True)
             for seed in range(33):
                 if seed:
@@ -121,7 +125,7 @@ def main():
                         "--tolerance",
                         str(TOL),
                         "--iteration-limit",
-                        "160",
+                        "100000000" if args.proof else "160",
                         "--time-limit",
                         "2",
                         "--solution",
@@ -130,13 +134,16 @@ def main():
                     path,
                     7,
                 )
-                if (
-                    audit(rows[name], run)
-                    or run["status"] != "IterationLimit"
-                    or int(run["iterations"]) != 160
-                    or int(run["nodes"]) != 0
-                    or float(run["bound"]) > lp + TOL * abs(lp)
-                ):
+                if lp is None:
+                    valid = run["status"] == "Optimal" and float(run["solve_s"]) <= 2
+                else:
+                    valid = (
+                        run["status"] == "IterationLimit"
+                        and int(run["iterations"]) == 160
+                        and int(run["nodes"]) == 0
+                        and float(run["bound"]) <= lp + TOL * abs(lp)
+                    )
+                if not valid or audit(rows[name], run):
                     raise ValueError((name, seed, lp, run))
                 with redirect_stdout(sys.stderr):
                     verify(path, point, float(run["objective"]))
@@ -146,7 +153,7 @@ def main():
                         seed,
                         run["objective"],
                         run["bound"],
-                        lp,
+                        *([run["nodes"], run["iterations"]] if args.proof else [lp]),
                         run["gap"],
                         run["solve_s"],
                     ]
