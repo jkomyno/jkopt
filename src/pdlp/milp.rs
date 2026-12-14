@@ -1290,6 +1290,7 @@ fn search(
             // Propagate only on the LP copy. A parked sibling must
             // never inherit a fixing justified by this path.
             let (mut lower, mut upper) = (lo.clone(), hi.clone());
+
             if !path.is_empty()
                 && (conflicts
                     .as_ref()
@@ -1301,6 +1302,7 @@ fn search(
                 bound = f64::INFINITY;
                 continue;
             }
+
             let vars = Bounds::new(lower, upper).expect("nonempty branch");
 
             if result.nodes == 0
@@ -1410,6 +1412,7 @@ fn search(
                     {
                         pool.learn(node, y);
                     }
+
                     bound = f64::INFINITY;
                 }
                 Status::Optimal => {

@@ -14,6 +14,7 @@ struct Link {
 impl Link {
     fn on(self, x: &[f64]) -> f64 {
         let value = x[self.switch as usize];
+
         if self.complemented { 1. - value } else { value }
     }
 }
@@ -39,7 +40,9 @@ fn links(p: &Problem, integer: &[bool], rows: usize) -> Vec<Option<Link>> {
         } else {
             (k as usize, j, b, a)
         };
+
         let z = switch as usize;
+
         if integer[flow]
             || !integer[z]
             || vars.lower()[flow] < 0.
@@ -54,11 +57,13 @@ fn links(p: &Problem, integer: &[bool], rows: usize) -> Vec<Option<Link>> {
             (-1., -p.row_bounds().lower()[i]),
         ] {
             let (a, b) = (sign * weight, sign * trigger);
+
             // a*f <= |b| z or a*f <= b (1-z).
             if a <= 0. || !((b < 0. && side == 0.) || (b > 0. && side == b)) {
                 continue;
             }
             let limit = quotient(b.abs(), a).1.min(vars.upper()[flow]);
+
             if limit > 0. && limit.is_finite() && links[flow].is_none_or(|old| old.limit > limit) {
                 links[flow] = Some(Link {
                     switch,
@@ -68,6 +73,7 @@ fn links(p: &Problem, integer: &[bool], rows: usize) -> Vec<Option<Link>> {
             }
         }
     }
+
     links
 }
 
@@ -79,24 +85,29 @@ pub(super) fn candidates(
     stop: &dyn Fn() -> bool,
 ) -> Vec<Cut> {
     let mut cuts = Vec::new();
+
     if integer.iter().all(|&v| v) {
         return cuts;
     }
 
     let links = links(p, integer, rows);
+
     if !links.iter().flatten().any(|link| {
         let z = link.on(x);
         z > 1e-6 && z < 1. - 1e-6
     }) {
         return cuts;
     }
+
     let vars = p.var_bounds();
     let mut flows = Vec::new();
+
     for i in 0..rows {
         if i % 32 == 0 && stop() {
             break;
         }
         let (cols, a) = p.constraints().row(i);
+
         if !(2..=128).contains(&cols.len()) {
             continue;
         }
@@ -107,16 +118,19 @@ pub(super) fn candidates(
             if !rhs.is_finite() {
                 continue;
             }
+
             flows.clear();
 
             for (&column, &v) in cols.iter().zip(a) {
                 let j = column as usize;
                 let coefficient = v * sign;
+
                 if coefficient > 0.
                     && x[j] > 0.
                     && let Some(link) = links[j]
                 {
                     let capacity = product(coefficient, link.limit).1;
+
                     if capacity.is_finite() && capacity > 0. {
                         flows.push(Flow {
                             column,
@@ -141,6 +155,7 @@ pub(super) fn candidates(
                 && let Some(cut) = separate(&mut flows, rhs, x)
             {
                 cuts.push(cut);
+
                 if cuts.len() == super::ROUND || stop() {
                     return cuts;
                 }
@@ -158,6 +173,7 @@ fn separate(flows: &mut [Flow], rhs: f64, x: &[f64]) -> Option<Cut> {
     let mut activity = 0.;
     let mut best = None;
     let mut violation = 1e-6 * rhs.max(1.);
+
     for (i, flow) in flows.iter().enumerate() {
         total = sum(total, flow.capacity).1;
         activity += flow.value;
@@ -166,10 +182,12 @@ fn separate(flows: &mut [Flow], rhs: f64, x: &[f64]) -> Option<Cut> {
         if !excess.is_finite() || excess <= 0. {
             continue;
         }
+
         let gain: f64 = flows[..=i]
             .iter()
             .map(|f| (f.capacity - excess).max(0.) * (1. - f.link.on(x)))
             .sum();
+
         if gain > 0. && activity + gain - rhs > violation {
             violation = activity + gain - rhs;
             best = Some((i, excess));
@@ -182,9 +200,11 @@ fn separate(flows: &mut [Flow], rhs: f64, x: &[f64]) -> Option<Cut> {
     let (last, excess) = best?;
     let mut terms = Vec::new();
     let mut bound = rhs;
+
     for f in &flows[..=last] {
         terms.push((f.column, f.coefficient));
         let refund = sum(f.capacity, -excess).0;
+
         if refund > 0. {
             if f.link.complemented {
                 terms.push((f.link.switch, refund));
@@ -198,6 +218,7 @@ fn separate(flows: &mut [Flow], rhs: f64, x: &[f64]) -> Option<Cut> {
     terms.sort_unstable_by_key(|&(j, _)| j);
     let mut js = Vec::new();
     let mut vs = Vec::new();
+
     for (j, a) in terms {
         if js.last() == Some(&j) {
             // Switches are nonnegative. Round a shared coefficient down.
@@ -208,7 +229,9 @@ fn separate(flows: &mut [Flow], rhs: f64, x: &[f64]) -> Option<Cut> {
             vs.push(a);
         }
     }
+
     let value: f64 = js.iter().zip(&vs).map(|(&j, &v)| x[j as usize] * v).sum();
+
     (bound.is_finite() && value.is_finite() && value > bound + 1e-6 * rhs.max(1.))
         .then_some(((js, vs), bound))
 }
@@ -275,6 +298,7 @@ mod tests {
             for (k, &capacity) in capacities.iter().enumerate() {
                 let switch = 4 + k.saturating_sub(1);
                 let complemented = k == 3;
+
                 if complemented {
                     x[switch] = (total - rhs) / capacity;
                 }
@@ -297,17 +321,21 @@ mod tests {
             let Some(((cols, values), bound)) = separate(&mut flows, rhs, &x) else {
                 continue;
             };
+
             separated += 1;
             assert!(cols.is_sorted() && cols.windows(2).all(|p| p[0] != p[1]));
+
             for mask in 0..8 {
                 for j in 0..3 {
                     x[4 + j] = f64::from(mask >> j & 1);
                 }
+
                 let enabled: f64 = flows
                     .iter()
                     .filter(|f| cols.contains(&f.column))
                     .map(|f| f.capacity * f.link.on(&x))
                     .sum();
+
                 let switches: f64 = cols
                     .iter()
                     .zip(&values)

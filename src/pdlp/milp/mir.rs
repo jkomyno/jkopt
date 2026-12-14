@@ -7,6 +7,7 @@ use crate::{Bounds, Csr, Problem, Sense};
 mod aggregate;
 mod cover;
 mod flow;
+mod implied;
 
 type Cut = ((Vec<u32>, Vec<f64>), f64);
 
@@ -412,8 +413,11 @@ pub(super) fn separate(
         candidates.extend(flow::candidates(p, &integer[..n], x, rows, &stop));
     }
 
-    // Extra parallel rows can displace effective MIR cuts and change the
-    // tree. Try lifting only when neither MIR separator finds a cut.
+    // Many similar two-column cuts can crowd out useful MIR cuts.
+    // Try implied bounds, then lifted covers, when separation stalls.
+    if cuts.is_empty() && candidates.is_empty() && !stop() {
+        candidates = implied::candidates(p, &integer[..n], x, rows, &stop);
+    }
     if cuts.is_empty() && candidates.is_empty() && !stop() {
         candidates = cover::candidates(p, &integer[..n], x, rows, &stop);
     }

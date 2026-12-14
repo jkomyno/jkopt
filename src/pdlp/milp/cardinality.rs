@@ -3,6 +3,7 @@
 use super::{Problem, rounding::quotient};
 
 mod packed;
+
 pub(super) use packed::solve;
 
 struct Row {
@@ -19,13 +20,16 @@ pub(super) struct Rules {
 impl Rules {
     pub fn read(p: &Problem, ids: &[usize], lo: &[f64], hi: &[f64]) -> Self {
         let mut binary = vec![false; lo.len()];
+
         for &j in ids {
             binary[j] = (lo[j] == 0. || lo[j] == 1.) && (hi[j] == 0. || hi[j] == 1.);
         }
 
         let mut rows = Vec::new();
+
         for i in 0..p.num_rows() {
             let (cols, a) = p.constraints().row(i);
+
             if !(2..=64).contains(&cols.len())
                 || a[0] == 0.
                 || !cols.iter().all(|&j| binary[j as usize])
@@ -44,11 +48,13 @@ impl Rules {
             } else {
                 0.
             };
+
             let max = if u.is_finite() {
                 quotient(u, unit).1.floor() + neg
             } else {
                 cols.len() as f64
             };
+
             if min <= max
                 && min <= cols.len() as f64
                 && max >= 0.
@@ -61,18 +67,22 @@ impl Rules {
                 });
             }
         }
+
         Self { rows }
     }
 
     pub fn propagate(&self, p: &Problem, lo: &mut [f64], hi: &mut [f64]) -> bool {
         for _ in 0..4 {
             let mut changed = false;
+
             for row in &self.rows {
                 let (cols, a) = p.constraints().row(row.index);
                 let mut ones = 0;
                 let mut free = 0_u64;
+
                 for (k, (&j, &v)) in cols.iter().zip(a).enumerate() {
                     let j = j as usize;
+
                     if lo[j] != hi[j] {
                         free |= 1 << k;
                     } else {
@@ -80,9 +90,11 @@ impl Rules {
                     }
                 }
                 let possible = ones + free.count_ones() as usize;
+
                 if ones > row.max || possible < row.min {
                     return false;
                 }
+
                 if ones == row.max || possible == row.min {
                     while free != 0 {
                         let k = free.trailing_zeros() as usize;
@@ -140,6 +152,7 @@ mod tests {
 
         for mut mask in 0..3_usize.pow(6) {
             let (mut l, mut u) = (lo, hi);
+
             for j in 0..6 {
                 match mask % 3 {
                     1 => l[j] = 1.,
@@ -152,8 +165,10 @@ mod tests {
             let possible = rules.propagate(&p, &mut l, &mut u);
             rejected += usize::from(!possible);
             tightened += usize::from(possible && (l, u) != before);
+
             for bits in 0..64 {
                 let x = std::array::from_fn::<_, 6, _>(|j| f64::from((bits >> j) & 1));
+
                 if (0..6).all(|j| (before.0[j]..=before.1[j]).contains(&x[j]))
                     && (0..3).all(|i| {
                         (p.row_bounds().lower()[i]..=p.row_bounds().upper()[i])

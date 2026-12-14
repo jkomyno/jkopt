@@ -32,6 +32,7 @@ impl Clause {
     // all others hold. More than one undecided leaves the box unchanged.
     fn propagate(&self, lo: &mut [f64], hi: &mut [f64]) -> bool {
         let mut last = None;
+
         for &term in &self.terms {
             let undecided = match term {
                 Literal::AtLeast(j, l) => {
@@ -47,6 +48,7 @@ impl Clause {
                     hi[j] > u
                 }
             };
+
             if undecided && last.replace(term).is_some() {
                 return true;
             }
@@ -76,6 +78,7 @@ pub(super) struct Conflicts {
 impl Conflicts {
     pub fn new(lo: &[f64], hi: &[f64], ids: &[usize]) -> Self {
         let mut integer = vec![false; lo.len()];
+
         for &j in ids {
             integer[j] = true;
         }
@@ -95,6 +98,7 @@ impl Conflicts {
         let Some(clause) = self.derive(p, y) else {
             return;
         };
+
         if self.clauses.iter().any(|c| c.terms == clause.terms) {
             return;
         }
@@ -113,6 +117,7 @@ impl Conflicts {
         let mut reduced = vec![(0., 0.); p.num_vars()];
         let rows = p.row_bounds();
         let mut gap = 0.;
+
         for (i, &price) in y.iter().enumerate() {
             if price == 0. {
                 continue;
@@ -124,6 +129,7 @@ impl Conflicts {
             };
             gap = sum(gap, product(price, side).0).0;
             let (js, vs) = p.constraints().row(i);
+
             for (&j, &v) in js.iter().zip(vs) {
                 let (l, u) = &mut reduced[j as usize];
                 let (a, b) = product(-price, v);
@@ -142,14 +148,17 @@ impl Conflicts {
             if a == 0. && b == 0. {
                 continue;
             }
+
             let (l, u) = self.root[j];
             let at = |x| product(if x < 0. { b } else { a }, x).0;
             let (left, right) = (at(l), at(u));
+
             if !left.is_finite() || !right.is_finite() {
                 return None;
             }
             let base = left.min(right);
             gap = sum(gap, base).0;
+
             if !self.integer[j] {
                 continue;
             }
@@ -167,6 +176,7 @@ impl Conflicts {
             };
 
             let gain = sum(value, -base).0;
+
             if gain > 0. && gain.is_finite() {
                 gains.push((gain, term));
             }
@@ -178,6 +188,7 @@ impl Conflicts {
         for (gain, term) in gains.into_iter().take(WIDTH) {
             clause.terms.push(term);
             gap = sum(gap, gain).0;
+
             if gap > 0. && gap.is_finite() {
                 clause.terms.sort_unstable_by_key(|term| term.column());
                 return Some(clause);
@@ -203,7 +214,9 @@ mod tests {
             Bounds::new(vec![1., -1., 0., -10.], vec![3., 0., 0., 10.]).unwrap(),
         )
         .unwrap();
+
         let mut pool = Conflicts::new(&[-2., -1., 0., -10.], &[3., 3., 1., 10.], &[0, 1, 2]);
+
         for scale in [2_f64.powi(-60), 1., 2_f64.powi(60)] {
             pool.learn(&p, &[-scale, -scale]);
         }
@@ -219,6 +232,7 @@ mod tests {
                 let mut u = [3., f64::from(y), 1., 10.];
                 let possible = pool.propagate(&mut l, &mut u);
                 assert_eq!(possible, x < 1 || y > 0);
+
                 if possible {
                     assert_eq!(l[1], if x >= 1 { 1. } else { -1. });
                     assert_eq!(u[0], if y <= 0 { 0. } else { 3. });
@@ -245,8 +259,10 @@ mod tests {
             Bounds::equal_to(vec![1.; 2]).unwrap(),
         )
         .unwrap();
+
         let mut pool = Conflicts::new(&[0.; 2], &[1.; 2], &[0, 1]);
         pool.learn(&p, &[-1.]);
+
         let mut hi = [1., 1.];
         assert!(pool.propagate(&mut [1., 0.], &mut hi));
         assert_eq!(hi, [1., 0.]);
