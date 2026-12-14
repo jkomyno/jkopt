@@ -268,6 +268,7 @@ fn dimensions(
     for (r, &i) in model.shared.iter().enumerate() {
         let mut shift = 0;
         let mut span = 0;
+        let mut step = 0;
 
         for list in plans.iter_mut() {
             let start = list.iter().map(|p| p.usage[r]).min()?;
@@ -277,6 +278,10 @@ fn dimensions(
             for p in list {
                 p.usage[r] -= start;
                 width = width.max(p.usage[r]);
+
+                if step != 1 {
+                    step = super::integral::gcd(step, p.usage[r]);
+                }
             }
             span += width;
         }
@@ -284,9 +289,26 @@ fn dimensions(
         let lo = (rows.lower()[i].ceil() - shift as f64).max(0.);
         let hi = (rows.upper()[i].floor() - shift as f64).min(span as f64);
 
-        if hi < lo || hi >= STATES as f64 {
+        if hi < lo {
             return None;
         }
+
+        // Every shifted total is a multiple of this step. Divide after
+        // clipping to the attainable span to keep all rounding integral.
+        let step = step.max(1);
+        let lo = (lo as i64 + step - 1) / step;
+        let hi = hi as i64 / step;
+
+        if hi < lo || hi >= STATES as i64 {
+            return None;
+        }
+
+        if step > 1 {
+            for plan in plans.iter_mut().flatten() {
+                plan.usage[r] /= step;
+            }
+        }
+
         lower[r] = lo as usize;
         shape[r] = hi as usize + 1;
     }
@@ -312,27 +334,61 @@ pub(super) fn solve(
         .map(|b| model.plans(b, &mut x, &stop))
         .collect::<Option<Vec<_>>>()?;
     let (shape, lower) = dimensions(&model, &mut plans)?;
+
+    // With only upper limits, a cheaper plan using no more of any
+    // resource can replace its competitor in every feasible combination.
+    if lower == [0; LINKS] {
+        for list in &mut plans {
+            if list.len() > 64 {
+                continue;
+            }
+
+            list.sort_unstable_by_key(|p| (p.cost, p.usage));
+            let mut count = 0;
+
+            for i in 0..list.len() {
+                let usage = list[i].usage;
+
+                if !list[..count]
+                    .iter()
+                    .any(|plan| plan.usage.iter().zip(usage).all(|(&a, b)| a <= b))
+                {
+                    list[count] = list[i];
+                    count += 1;
+                }
+            }
+            list.truncate(count);
+        }
+    }
+
     let [width, height, depth] = shape;
     let size = width.checked_mul(height)?.checked_mul(depth)?;
 
+    // Limit work relative to the original model too. A wide table
+    // can cost more than solving a small root relaxation directly.
+    let budget = (16384 * p.num_vars()).min(12_000_000);
+
     if size > STATES
         || size * plans.len() > 1_000_000
-        || size as u64 * plans.iter().map(|list| list.len() as u64).sum::<u64>() > 12_000_000
+        || plans.iter().map(Vec::len).sum::<usize>() > budget / size
     {
         return None;
     }
 
-    let mut cost = vec![INF; size];
-    cost[0] = 0;
+    // Retain the cost layers and recover a minimizing plan on replay.
+    // Unreachable states start at INF. Adding any partial cost (at
+    // most 2^40 in magnitude) keeps them above INF/2 without branching.
+    let mut layers = vec![INF; size * (plans.len() + 1)];
+    layers[0] = 0;
+    let mut reachable = [1; LINKS];
 
-    let mut next = vec![INF; size];
+    for (k, list) in plans.iter().enumerate() {
+        let (past, rest) = layers.split_at_mut((k + 1) * size);
+        let cost = &past[k * size..];
+        let next = &mut rest[..size];
+        let mut extent = reachable;
 
-    let mut trace = vec![0u16; size * plans.len()];
-
-    for (list, choice) in plans.iter().zip(trace.chunks_mut(size)) {
-        next.fill(INF);
-
-        for (id, plan) in list.iter().enumerate() {
+        for plan in list {
             if stop() {
                 return None;
             }
@@ -344,52 +400,60 @@ pub(super) fn solve(
             let delta = plan.usage.map(|v| v as usize);
             let offset = index(delta, shape);
 
-            for z in 0..depth - delta[2] {
-                for y in 0..height - delta[1] {
+            for r in 0..LINKS {
+                extent[r] = extent[r].max((reachable[r] + delta[r]).min(shape[r]));
+            }
+
+            let len = reachable[0].min(width - delta[0]);
+
+            for z in 0..reachable[2].min(depth - delta[2]) {
+                for y in 0..reachable[1].min(height - delta[1]) {
                     let begin = index([0, y, z], shape);
-                    // Each run reads and writes contiguous costs. Clipping
-                    // the axes separately prevents carries between rows.
-                    let stripe = &cost[begin..begin + width - delta[0]];
+                    let input = &cost[begin..begin + len];
+                    let out = &mut next[begin + offset..begin + offset + len];
 
-                    for (i, &old) in stripe.iter().enumerate() {
-                        let value = old + plan.cost;
-                        let out = begin + i + offset;
-
-                        if old != INF && value < next[out] {
-                            next[out] = value;
-                            choice[out] = id as u16;
-                        }
+                    for (to, &from) in out.iter_mut().zip(input) {
+                        *to = (*to).min(from + plan.cost);
                     }
                 }
             }
         }
 
-        std::mem::swap(&mut cost, &mut next);
+        reachable = extent;
     }
-
-    let mut best = INF;
-    let mut state = 0;
+    let cost = &layers[size * plans.len()..];
+    let mut best = INF / 2;
+    let mut state = [0; LINKS];
 
     for z in lower[2]..depth {
         for y in lower[1]..height {
             for a in lower[0]..width {
-                let i = index([a, y, z], shape);
+                let here = [a, y, z];
+                let value = cost[index(here, shape)];
 
-                if cost[i] < best {
-                    best = cost[i];
-                    state = i;
+                if value < best {
+                    best = value;
+                    state = here;
                 }
             }
         }
     }
-    if best == INF || stop() {
+    if best == INF / 2 || stop() {
         return None;
     }
 
     for k in (0..plans.len()).rev() {
-        let plan = plans[k][trace[k * size + state] as usize];
+        let target = layers[(k + 1) * size + index(state, shape)];
+        let (plan, prev) = plans[k].iter().find_map(|plan| {
+            if plan.usage.iter().zip(state).any(|(&v, s)| v > s as i64) {
+                return None;
+            }
+
+            let prev = std::array::from_fn(|r| state[r] - plan.usage[r] as usize);
+            (layers[k * size + index(prev, shape)] + plan.cost == target).then_some((plan, prev))
+        })?;
         model.blocks[k].decode(p, &model.widths, plan.code, &mut x);
-        state -= index(plan.usage.map(|v| v as usize), shape);
+        state = prev;
     }
 
     let point = super::candidate(p, x, ids, 0.)?;
@@ -477,6 +541,25 @@ mod tests {
                 assert_eq!(result.best_bound, Some(sign * best));
             }
         }
+    }
+
+    #[test]
+    fn coarse_usage_lattice_rounds_both_sides_inward() {
+        let ids = (0..12).collect::<Vec<_>>();
+        let vars = Bounds::new(vec![0.; 12], vec![1.; 12]).unwrap();
+        let entries = (0..12).flat_map(|j| [(j % 4, j, 1.), (4, j, 100000.)]);
+        let a = Csr::from_triplets(5, 12, entries).unwrap();
+        let make = |lo| {
+            Problem::minimize(
+                vec![1.; 12],
+                a.clone(),
+                Bounds::new(vec![0., 0., 0., 0., lo], vec![1., 1., 1., 1., 299999.]).unwrap(),
+                vars.clone(),
+            )
+            .unwrap()
+        };
+        assert_eq!(solve(&make(100001.), &ids, || false).unwrap().objective, 2.);
+        assert!(solve(&make(200001.), &ids, || false).is_none());
     }
 
     #[test]
