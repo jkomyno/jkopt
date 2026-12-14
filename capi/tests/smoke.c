@@ -117,6 +117,13 @@ static void differentiate(void) {
     CHECK(near(costs[0], -0.25) && near(costs[1], 0.25));
     CHECK(near(lower[0] + upper[0], 0.5));
 
+    /* Omitted directions must clear inputs left by the previous calls. */
+    memset(&change, 0, sizeof change);
+    OK(jkopt_sensitivity_jvp(sensitivity, &change, dx, NULL, &value));
+    CHECK(near(dx[0], 0) && near(dx[1], 0) && near(value, 0));
+    OK(jkopt_sensitivity_vjp(sensitivity, NULL, NULL, 0, &gradient));
+    CHECK(near(costs[0], 0) && near(costs[1], 0));
+
     jkopt_sensitivity_free(sensitivity);
     jkopt_solution_free(solution);
     jkopt_solver_free(solver);

@@ -1114,7 +1114,7 @@ pub unsafe extern "C" fn jkopt_sensitivity_jvp(
         // SAFETY: guaranteed by the caller.
         let (sensitivity, raw) =
             unsafe { (write(sensitivity, "sensitivity")?, read(change, "change")?) };
-        let mut change = sensitivity.problem.clone();
+        let change = &mut sensitivity.problem;
 
         for (values, pointer) in [
             (&mut change.objective, raw.objective),
@@ -1125,13 +1125,16 @@ pub unsafe extern "C" fn jkopt_sensitivity_jvp(
             (&mut change.constraints, raw.constraints),
             (&mut change.quadratic, raw.quadratic),
         ] {
-            if !pointer.is_null() {
+            if pointer.is_null() {
+                values.fill(0.);
+            } else {
                 // SAFETY: guaranteed by the caller.
-                *values = unsafe { slice(pointer, values.len(), "change") }?.to_vec();
+                let input = unsafe { slice(pointer, values.len(), "change") }?;
+                values.copy_from_slice(input);
             }
         }
 
-        let result = sensitivity.slot.change(|s| Ok(s.jvp(&change)?))?;
+        let result = sensitivity.slot.change(|s| Ok(s.jvp(change)?))?;
 
         for (values, pointer) in [
             (result.x.as_slice(), x),
@@ -1173,17 +1176,20 @@ pub unsafe extern "C" fn jkopt_sensitivity_vjp(
                 read(gradient, "gradient")?,
             )
         };
-        let mut upstream = sensitivity.solution.clone();
+        let upstream = &mut sensitivity.solution;
         upstream.objective = objective;
 
         for (values, pointer) in [(&mut upstream.x, x), (&mut upstream.y, y)] {
-            if !pointer.is_null() {
+            if pointer.is_null() {
+                values.fill(0.);
+            } else {
                 // SAFETY: guaranteed by the caller.
-                *values = unsafe { slice(pointer, values.len(), "upstream") }?.to_vec();
+                let input = unsafe { slice(pointer, values.len(), "upstream") }?;
+                values.copy_from_slice(input);
             }
         }
 
-        let result = sensitivity.slot.change(|s| Ok(s.vjp(&upstream)?))?;
+        let result = sensitivity.slot.change(|s| Ok(s.vjp(upstream)?))?;
 
         for (values, pointer) in [
             (&result.objective, out.objective),
