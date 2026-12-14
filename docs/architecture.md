@@ -1226,8 +1226,9 @@ Both variables stay pinned during repair. Each pass starts from the
 preceding assignment. Only a pass accepting a change needs a new
 full check. The best verified point survives a failed attempt or timeout.
 
-When the first root LP is optimal but fractional and there is still
-no incumbent, the search tries one more repair. It rounds only
+For models eligible for the initial sparse dive, the search tries
+one more repair if the first LP is optimal but fractional and there
+is still no incumbent. It rounds only
 integer variables, clips the LP point to the tightened box and
 repairs violated rows. This retry uses the same matrix size limits,
 a quarter of the initial repair work budget and a deadline of 2%
