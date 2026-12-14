@@ -1789,18 +1789,67 @@ integer models keep their original supports for specialized searches.
 Neighborhood searches and searches with prior pricing work or an
 incumbent skip compression.
 
+### Cardinality rows and infeasible subtrees
+
+The [cardinality pass](../src/pdlp/milp/cardinality.rs) recognizes rows of
+2 to 64 binary variables with equal absolute weights. Rewriting each
+`−x` as `(1−x)−1` gives an integer interval for the number of true
+literals. When the fixed literals already reach the upper limit, every
+free literal must be false. When the lower limit requires all remaining
+literals, every one must be true. Up to four sweeps tighten a copy of
+the child bounds before reoptimization. A parked sibling retains its
+own bounds.
+
+When all rows qualify, a [packed search](../src/pdlp/milp/cardinality/packed.rs)
+can prove a solution before the first LP. It accepts 16 to 128 binary
+columns, more rows than columns, at most 4,096 rows and integral costs
+of magnitude at most `2^40`. Each node stores two bit masks for fixed
+columns and ones. The cost of fixed deviations from the cheapest box
+corner bounds all completions. If every completion satisfies every row,
+the cheapest remaining bits attain the bound. A proof requires a complete
+search and a solution checked on the input. After `2^23` row visits or
+a fifth of the time limit the solver falls back to the usual search.
+
+On eligible general trees the [conflict pool](../src/pdlp/milp/nogood.rs)
+uses a verified infeasibility ray to find a small set of incompatible
+integer bounds. Every feasible pair of variables and row activities
+satisfies `yᵀ(z − Ax) = 0`. Start with a lower enclosure of the left
+side over the root box. Restore individual integer bounds in decreasing
+order of their guaranteed gain. Only a strictly positive lower bound
+within eight such changes justifies a conflict. The pool retains at
+most 64 conflicts. If all but one term hold, the last one must be
+false. If all hold, the child needs no LP solve.
+
 ### Root cuts and primal heuristics
 
 The [MIR separator](../src/pdlp/milp/mir.rs) runs at the root of eligible
 general models while the LP objective rises. A round stalls when it adds
 less than a thousandth of the gain since the first round. Separation stops
 after three stalled rounds, 50 rounds or a fifth of the time limit. Each
-round keeps every exact MIR cut and adds up to 100 complemented MIR cuts in
+round keeps every exact MIR cut and adds up to 100 other cuts in
 order of efficacy, skipping any whose cosine with a cut taken exceeds 0.9.
 When separation ends, cuts whose activities are basic leave the LP. Their
 prices are zero, so the root basis and objective stay the same.
 
-When neither MIR pass finds a cut, [lifted covers](../src/pdlp/milp/mir/cover.rs)
+Alongside complemented MIR, [flow covers](../src/pdlp/milp/mir/flow.rs)
+use nonnegative flows with bounds `fᵢ ≤ uᵢ zᵢ`, where a switch can
+be a binary variable or its complement. For a subset with capacity
+`sum fᵢ ≤ b` and excess `λ = sum uᵢ − b > 0`, add
+`sum max(0, uᵢ − λ) (1 − zᵢ)` to the left side. If any positive
+term applies, the corresponding missing flow covers at least the
+excess plus that term. Every other term is at most its missing capacity.
+Otherwise the original inequality suffices. This argument also permits
+shared switches. The separator rounds capacities and excess up and
+the added weights down.
+
+When MIR and flow covers find nothing, [implied bounds](../src/pdlp/milp/mir/implied.rs)
+fix a binary switch at each endpoint in turn. The slack above the
+minimum row activity bounds a second variable at each setting. Given
+upper bounds `U₀` and `U₁` on that variable or its negative `w`,
+`w + (U₀ − U₁) z ≤ U₀` holds at both settings. The slope rounds down
+because the switch is nonnegative.
+
+When these passes find no cut, [lifted covers](../src/pdlp/milp/mir/cover.rs)
 can separate a signed capacity inequality. Substituting the least possible
 contribution of each nonbinary term and complementing negative literals
 leaves nonnegative weights. A set of literals heavier than the capacity

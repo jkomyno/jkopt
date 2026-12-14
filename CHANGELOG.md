@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - refresh reliability probes during long MILP searches with a feasible incumbent
 - remove fixed columns and redundant rows and tighten one-sided MILP coefficients before search
 - solve independent binary capacity rows in presolve and lift covers when MIR finds no cut
+- propagate signed cardinality rows and learn short conflicts from verified infeasibility rays
+- solve small binary cardinality models with a bounded bit-mask search
+- separate flow covers and implied bounds in the general MILP root relaxation
 - fit weighted convex sequences through tridiagonal systems with a checked fallback
 
 ### Fixed
