@@ -375,6 +375,31 @@ pub(super) fn cutoff(
     Some(())
 }
 
+// On an equilibrated model, finite upper endpoints can keep roundoff
+// on a continuous column from invalidating a dual bound. If all terms
+// are nonnegative, each is at most the incumbent's total variable cost
+// at any improving solution. Accumulate outwards, excluding the offset.
+pub(super) fn bound_cost(p: &Problem, lo: &[f64], hi: &mut [f64], point: &super::Incumbent) {
+    let sign = p.sense().sign();
+    if point.violation != 0.
+        || lo.iter().any(|&v| v < 0.)
+        || p.objective().iter().any(|&v| sign * v < 0.)
+    {
+        return;
+    }
+
+    let mut total = 0.;
+    for (&v, &cost) in point.x.iter().zip(p.objective()) {
+        total = (sign * cost).mul_add(v, total).next_up();
+    }
+    for (j, h) in hi.iter_mut().enumerate() {
+        let c = sign * p.objective()[j];
+        if h.is_infinite() && c > 0. {
+            *h = (total / c).next_up().max(lo[j]);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

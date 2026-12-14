@@ -15,6 +15,7 @@ pub use batch::{BatchError, relaxation_batch};
 mod bins;
 mod branching;
 mod conflict;
+mod disjunction;
 mod dive;
 mod domains;
 mod flow;
@@ -727,16 +728,25 @@ fn search(
 
     if result.incumbent.is_none()
         && sparse_dive
-        && let Some(point) =
-            repair::trial(original, integer_columns, &lo, &hi, dive_stop).or_else(|| {
-                jump::trial(original, integer_columns, &lo, &hi, dive_stop, || {
-                    first = Some(start.elapsed())
-                })
+        && let Some(point) = disjunction::trial(original, integer_columns, dive_stop, || {
+            first = Some(start.elapsed())
+        })
+        .or_else(|| repair::trial(original, integer_columns, &lo, &hi, dive_stop))
+        .or_else(|| {
+            jump::trial(original, integer_columns, &lo, &hi, dive_stop, || {
+                first = Some(start.elapsed())
             })
+        })
         && sign * point.objective >= bound
     {
         result.first_incumbent_time = Some(first.unwrap_or_else(|| start.elapsed()));
         result.incumbent = Some(point);
+    }
+
+    if scaled.is_some()
+        && let Some(point) = &result.incumbent
+    {
+        domains::bound_cost(original, &lo, &mut hi, point);
     }
 
     // In a unit partition every column incident to a row is at most one.
