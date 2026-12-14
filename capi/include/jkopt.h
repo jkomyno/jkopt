@@ -13,7 +13,9 @@
  * number of threads can share. Different handles can be used in parallel.
  *
  * Array arguments without a length have the size stated in their description.
- * They must be valid for that many elements.
+ * They must be valid for that many elements. Output storage can be
+ * uninitialized. It must be writable and must not overlap other arguments.
+ * Keep handles live until all calls using them have returned.
  */
 
 #ifndef JKOPT_H

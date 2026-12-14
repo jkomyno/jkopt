@@ -7,6 +7,7 @@
 use std::any::Any;
 use std::cell::RefCell;
 use std::ffi::{CString, c_char};
+use std::mem::MaybeUninit;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Duration;
 
@@ -319,10 +320,20 @@ unsafe fn read<'a, T>(pointer: *const T, what: &str) -> Result<&'a T, Fault> {
 }
 
 /// # Safety
-/// A nonnull `pointer` must be valid and unaliased during `'a`.
+/// A nonnull `pointer` must be initialized, valid and unaliased during `'a`.
 unsafe fn write<'a, T>(pointer: *mut T, what: &str) -> Result<&'a mut T, Fault> {
     // SAFETY: guaranteed by the caller.
     unsafe { pointer.as_mut() }.ok_or_else(|| null(what))
+}
+
+// C callers may supply uninitialized storage, even for a struct with
+// an enum field. Form a reference only to the uninitialized wrapper.
+///
+/// # Safety
+/// A nonnull pointer must be writable and exclusive during `'a`.
+unsafe fn output<'a, T>(pointer: *mut T, what: &str) -> Result<&'a mut MaybeUninit<T>, Fault> {
+    // SAFETY: MaybeUninit has the same layout and accepts any initial bytes.
+    unsafe { write(pointer.cast(), what) }
 }
 
 fn fits<T>(len: usize, what: &str) -> Result<(), Fault> {
@@ -374,9 +385,9 @@ unsafe fn copy(values: &[f64], pointer: *mut f64, what: &str) -> Result<(), Faul
 unsafe fn create<T>(out: *mut *mut T, f: impl FnOnce() -> Result<T, Fault>) -> JkoptCode {
     guard(|| {
         // SAFETY: guaranteed by the caller.
-        let out = unsafe { write(out, "output handle") }?;
-        *out = std::ptr::null_mut();
-        *out = Box::into_raw(Box::new(f()?));
+        let out = unsafe { output(out, "output handle") }?;
+        out.write(std::ptr::null_mut());
+        out.write(Box::into_raw(Box::new(f()?)));
         Ok(())
     })
 }
@@ -695,12 +706,12 @@ pub unsafe extern "C" fn jkopt_control_progress(
         // SAFETY: guaranteed by the caller.
         let progress = unsafe { read(control, "control") }?.0.progress();
         // SAFETY: guaranteed by the caller.
-        *unsafe { write(out, "progress") }? = JkoptProgress {
+        unsafe { output(out, "progress") }?.write(JkoptProgress {
             iterations: progress.iterations,
             nodes: progress.nodes,
             incumbent: progress.incumbent.unwrap_or(f64::NAN),
             best_bound: progress.best_bound.unwrap_or(f64::NAN),
-        };
+        });
         Ok(())
     })
 }
@@ -986,7 +997,7 @@ pub unsafe extern "C" fn jkopt_solution_info(
         // SAFETY: guaranteed by the caller.
         let info = unsafe { read(solution, "solution") }?.0.info();
         // SAFETY: guaranteed by the caller.
-        *unsafe { write(out, "solution info") }? = info;
+        unsafe { output(out, "solution info") }?.write(info);
         Ok(())
     })
 }
