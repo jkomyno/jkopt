@@ -62,7 +62,7 @@ is a separate build product.
   one million iterations and three seconds available, all incumbents
   matched. On `rail507` the bound fell from 167.945 to 167.655 with
   fewer iterations. At [10,000 iterations](results/embedding-rail-m1-pro.tsv)
-  both builds returned 150 with an incumbent of 220 in all three trials.
+  both builds returned 153.396875 with an incumbent of 220 in all three trials. The bound was 150 on `fast0507`.
 * In [five alternating LP trials](results/embedding-relax-m1-pro.tsv)
   every status, iteration count and printed primal and dual objective
   matched. The median across ten ratios of median solve times was
