@@ -1,0 +1,29 @@
+language = "C"
+header = """/*
+ * C interface to the jkopt solver.
+ *
+ * Generated from capi/src/lib.rs by `mise run c-header`. Do not edit.
+ *
+ * Functions return JKOPT_CODE_OK or an error code, and jkopt_last_error()
+ * then describes the error. A function with an output handle creates it, or
+ * sets it to null on error. The caller releases it with the jkopt_*_free
+ * function of its type. Handles copy the data they are given and can be
+ * released in any order.
+ *
+ * Use a handle from one thread at a time, except JkoptControl, which any
+ * number of threads can share. Different handles can be used in parallel.
+ *
+ * Array arguments without a length have the size stated in their description.
+ * They must be valid for that many elements.
+ */"""
+include_guard = "JKOPT_H"
+cpp_compat = true
+documentation_style = "c99"
+usize_is_size_t = true
+style = "both"
+
+[enum]
+rename_variants = "QualifiedScreamingSnakeCase"
+
+[export]
+include = ["JkoptSense", "JkoptMethod"]

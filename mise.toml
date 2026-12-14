@@ -19,6 +19,26 @@ run = [
     "cargo doc --locked --no-deps",
 ]
 
+[tasks.c-header]
+description = "Regenerate the C header"
+tools = { "cargo:cbindgen" = "0.29.4" }
+run = "cbindgen capi --config capi/cbindgen.toml --output capi/include/jkopt.h"
+
+[tasks.check-c]
+description = "Lint and test the C interface from C and C++"
+tools = { "cargo:cbindgen" = "0.29.4" }
+run = """
+cargo clippy --locked -p jkopt-capi --all-targets -- -D warnings
+cargo test --locked -p jkopt-capi
+cbindgen capi --config capi/cbindgen.toml --output capi/include/jkopt.h --verify
+cargo build --locked -p jkopt-capi
+flags="-Wall -Wextra -Werror -Ltarget/debug -Wl,-rpath,$PWD/target/debug"
+cc -std=c99 $flags capi/tests/smoke.c -o target/debug/smoke-c -ljkopt_c -lm
+c++ -x c++ -std=c++11 $flags capi/tests/smoke.c -o target/debug/smoke-cpp -ljkopt_c -lm
+target/debug/smoke-c
+target/debug/smoke-cpp
+"""
+
 [tasks.lint]
 description = "Run Clippy, then check blank lines between statements"
 tools = { "cargo:cargo-dylint" = "6.3.1", "cargo:dylint-link" = "6.3.1", "cargo:https://github.com/zigai/rust-statement-spacing" = { version = "rev:343087646dd7140c4e6736dfdad8d181b5a76add", crate = "cargo-statement-spacing" } }

@@ -28,6 +28,7 @@ jobs:
           mise exec -- rustc --version
           mise exec -- mbx --version
       - run: mise run check
+      - run: mise run check-c
       - run: mise run check-python
       - run: mise run check-release
 

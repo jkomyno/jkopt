@@ -23,6 +23,7 @@ more NVIDIA GPUs. See [the architecture](docs/architecture.md) and
   - [Mixed-integer linear programs](#mixed-integer-linear-programs)
   - [Cancel a solve and follow its progress](#cancel-a-solve-and-follow-its-progress)
   - [Sensitivities](#sensitivities)
+  - [C and C++](#c-and-c)
 - [Differentiable quadratic layers](#differentiable-quadratic-layers)
   - [PyTorch](#pytorch)
 - [Precision](#precision)
@@ -224,6 +225,11 @@ This is common for LPs: 5 of 87 Netlib models have a derivative as published,
 and 80 have one after a small random change to their costs and bounds. A small
 quadratic term makes the primal solution unique. Conic and mixed-integer
 solutions are not supported.
+
+### C and C++
+
+The [C interface](capi/README.md) covers problems, solver sessions,
+mixed-integer search, cancellation and sensitivities.
 
 ## Differentiable quadratic layers
 

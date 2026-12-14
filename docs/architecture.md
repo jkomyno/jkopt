@@ -51,6 +51,9 @@ offset. The model is always `f64`.
 | [`pdlp::scaling`](../src/pdlp/scaling.rs) | Diagonal preconditioning and the maps between original and scaled units. |
 | [`pdlp::kkt`](../src/pdlp/kkt.rs) | Residuals and objective values in `f64` on the original problem. |
 
+The [`capi`](../capi/src/lib.rs) package wraps the public interface for C. It holds
+all unsafe code of the project, and the solver forbids it.
+
 Process I/O lives in [`src/main.rs`](../src/main.rs). Benchmark programs live
 in [`benchmarks/harnesses/`](../benchmarks/harnesses) and use only the public
 interface.
@@ -1637,6 +1640,7 @@ the host.
 | The browser build | `scripts/build_web.sh`, then load `examples/web/bench.html` over HTTP. |
 | Simplex | `mise exec -- cargo test --locked --test simplex` and the [simplex comparison](../benchmarks/README.md#simplex). |
 | Derivatives | `mise exec -- cargo test --locked --features direct --test sensitivity`, which compares both modes with finite differences. |
+| The C interface | `mise run check-c` |
 | Warm starts or data updates | `cargo bench --bench mpc` |
 | The MPS reader | `cargo bench --bench netlib -- --tier 2`, which parses all 91 files and compares objectives with HiGHS references. |
 

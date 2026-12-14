@@ -5,3 +5,8 @@ git_release_enable = false
 git_tag_name = "v{{ version }}"
 # Binary releases use Conventional Commits rather than library API comparison.
 semver_check = false
+
+# Built from source with the solver. It has no release of its own yet.
+[[package]]
+name = "jkopt-capi"
+release = false
