@@ -1,4 +1,4 @@
-# Milestones 5–16
+# Milestones 5–17
 
 ## Milestone 5. Portable solver sessions
 
@@ -123,3 +123,11 @@ search reuses direction-specific bounds from [branch probes](architecture.md#par
 and checks whether the next attainable objective value closes a node.
 See the [benchmark comparison](../benchmarks/milp-16.md) and
 [independent proof replay](../scripts/check_matching_proof.py).
+
+## Milestone 17. Automatic decomposition and schedule cuts
+
+Count maximal patterns for [interchangeable bins](architecture.md#interchangeable-knapsacks).
+For [coupled paths](architecture.md#coupled-production-paths), price
+each path independently and add schedule inequalities to a shared LP.
+The [comparison](../benchmarks/milp-17.md) measures proof times and
+includes an [independent bound replay](../scripts/check_decomposition.py).

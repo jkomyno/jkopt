@@ -625,6 +625,8 @@ algorithm ran. Several structures can finish without simplex.
 - [Fixed-cost groups](#fixed-cost-binary-groups) can close a constant
   objective by constructing a feasible binary point.
 
+The CPU can compress [interchangeable knapsacks](#interchangeable-knapsacks)
+and separate schedule inequalities for [coupled paths](#coupled-production-paths).
 Other CPU models use branch and bound. The solver rescales extreme
 rows by powers of two only when the coefficients and endpoints round-trip
 exactly. It checks incumbents in original units. At the root it uses row propagation
@@ -1437,6 +1439,74 @@ the bound to the best relaxed cost. A tighter original constraint can
 exclude that permutation, so the solver requires a matching verified
 point to claim optimality. Otherwise ordinary branch and bound can
 continue. See the [independent subset calculation](../benchmarks/schedule.md).
+
+### Interchangeable knapsacks
+
+The [pattern master](../src/pdlp/milp/patterns.rs) detects integral
+demand equalities linked through repeated capacity rows. Each count
+column must appear in exactly one demand and one bin. A private binary
+switch pays one unit to enable a bin. After grouping by item type, all
+bins must have identical weights, count limits and capacity.
+
+Enumerate maximal feasible count vectors for one bin. A master variable
+counts bins using each vector. Minimize their sum subject to covering
+every demand and using at most the available bins. Any original solution
+can extend each used bin to a maximal pattern. In the other direction,
+expand the counts into distinct bins and discard surplus items. The
+capacity constraints are downward closed, so this gives the same
+minimum cost. Check the expanded point against every original row.
+
+The solver accepts up to 12 item types, 32,768 feasible count vectors
+and 512 maximal patterns. It must finish enumeration and reduce the
+column count to switch formulations. Otherwise it keeps the original
+model. The compressed model shares the search limits and offset. The
+formulation follows Desrosiers et al., *Branch-and-Price*, Example 2.1.
+
+### Coupled production paths
+
+The [path recognizer](../src/pdlp/milp/planning.rs) traces supply and
+transport columns through balance equalities. Each stage has positive
+demand and a production switch. Neighbors can ship in either direction.
+Each production switch uses one shared slot, at most once per path.
+One direction of transport can also require switches subject to a
+single local quota per path. A production or transport capacity must
+allow the entire path demand. Costs are nonnegative integers.
+
+Fix the switches and discard redundant upper bounds on enabled arcs.
+Removing directed cycles never increases cost. A basic flow can use
+a forest, including the supply arcs from a common source. Two producers
+in the same connected interval would create a cycle through the source.
+Each interval therefore has one producer. Unneeded switches can be
+turned off, which preserves the shared limits and local quotas.
+
+The [dynamic program](../src/pdlp/milp/planning/path.rs) tries each
+producer k and each available local budget. The cost to serve an
+interval from k splits into a left and right part. For each k minimize
+over left endpoints once, charging one quota unit per gated link.
+Update all possible right endpoints with a contiguous minimum loop.
+Replay the minimizing sources to reconstruct the plan. With T stages
+and B quota units this takes O(T²(B+1)) work per path. There are at
+most 16 paths of 128 stages and 256 shared slots.
+
+For nonnegative slot prices p, each path chooses a plan minimizing
+its own cost plus the prices of its occupied slots. The sum of these
+minima minus the sum of all slot prices bounds the original minimum
+from below. This follows because each slot can be occupied at most
+once. See *Branch-and-Price*, Proposition 3.3.
+
+A CPU simplex model maximizes the sum of path values minus total slot
+prices. Each discovered plan with cost c and slots S adds the inequality
+`value ≤ c + sum(p[j] for j in S)`. The model retains its basis as
+these cuts arrive. An incomplete list can overestimate the bound.
+Only the independent path minima at prices rounded to multiples of
+1/1024 certify a bound. Integer arithmetic allows upward rounding to
+the next whole cost. The largest row multiplier in magnitude suggests
+a plan per path. An incumbent must pass the original feasibility check.
+
+The pass shares the node, iteration, time and cancellation limits.
+After at most 96 rounds, any open gap returns to general search with
+the verified bound and incumbent. Both CPU decompositions have
+[public examples and independent checks](../benchmarks/milp-17.md).
 
 ### Matching lower bounds
 
