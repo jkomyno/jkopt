@@ -1072,3 +1072,33 @@ fn sparse_dual_pivots_match_dense_after_flips_and_refactors() {
     // Extra columns trigger indexed pricing with a short dense basis.
     assert_eq!(solve(512, 4097), dense);
 }
+
+#[test]
+fn boxed_dual_flips_cross_multiple_pricing_blocks_in_order() {
+    let n = 257;
+    // A single violated row needs more than the first two pricing blocks.
+    // Reverse cost order to separate scan order from breakpoint order.
+    let p = Problem::minimize(
+        (1..=n).rev().map(|v| v as f64).collect(),
+        Csr::from_triplets(1, n, (0..n).map(|j| (0, j, 1.))).unwrap(),
+        Bounds::at_least(vec![130.5]).unwrap(),
+        Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+    )
+    .unwrap();
+
+    for budget in [32, 33, 96, 97, 130, 131] {
+        let mut opts = settings();
+        opts.iteration_limit = budget;
+        let mut solver = Solver::new_simplex(&p, opts).unwrap();
+        let result = solver.solve();
+        assert_eq!(result.iterations, budget);
+
+        if budget == 131 {
+            assert_eq!(result.status, Status::Optimal);
+            assert_eq!(result.x[n - 131], 0.5);
+            assert!(result.x[n - 130..].iter().all(|&v| v == 1.));
+        } else {
+            assert_eq!(result.status, Status::IterationLimit);
+        }
+    }
+}

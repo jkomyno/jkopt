@@ -410,25 +410,31 @@ impl Simplex {
         // in increasing order, avoiding a sort of repeated indices.
         if !pivot.priced.is_empty() {
             let words = &mut pivot.priced;
+
             // A sparse transpose solve already identified the active
             // rows in order. Reuse them directly.
             if support.is_empty() {
                 support.extend((0..self.basic.len()).filter(|&i| prices[n + i] != 0.));
             }
             let mut size = support.len();
+
             for &i in support.iter() {
                 size += self.rows.row(i).0.len();
+
                 if size > 2 * limit {
                     support.clear();
+
                     self.price(prices);
                     return;
                 }
             }
             let count = support.len();
+
             for i in support.iter_mut() {
                 let (indices, entries) = self.rows.row(*i);
                 *i += n;
                 let value = prices[*i];
+
                 if value != 0. {
                     for (&j, &a) in indices.iter().zip(entries) {
                         let j = j as usize;
@@ -826,21 +832,43 @@ impl Simplex {
 
         if pivot.dual_feasible && !bland && pivot.remaining > 1 && capacity(column) < gap {
             pivot.flips.extend(candidates());
-            pivot.flips.sort_unstable_by(|&(j, r), &(k, t)| {
+            let rank = |&(j, r): &(usize, f64), &(k, t): &(usize, f64)| {
                 r.total_cmp(&t)
                     .then_with(|| prices[k].abs().total_cmp(&prices[j].abs()))
                     .then(j.cmp(&k))
-            });
+            };
+
+            // Many ratio tests consume only the first few breakpoints.
+            // Partition off a prefix and expand geometrically as needed.
+            // Column indices resolve all ties, preserving exact flip order.
             let mut count = 0;
+            let mut block = 32;
 
-            while count + 1 < pivot.flips.len() && count as u64 + 1 < pivot.remaining {
-                let width = capacity(pivot.flips[count].0);
+            'blocks: loop {
+                let tail = &mut pivot.flips[count..];
+                let size = if tail.len() > 2 * block {
+                    tail.select_nth_unstable_by(block, rank);
+                    block
+                } else {
+                    tail.len()
+                };
+                tail[..size].sort_unstable_by(rank);
+                let end = count + size;
 
-                if width >= gap {
-                    break;
+                while count < end {
+                    if count + 1 == pivot.flips.len() || count as u64 + 1 == pivot.remaining {
+                        break 'blocks;
+                    }
+                    let width = capacity(pivot.flips[count].0);
+
+                    if width >= gap {
+                        break 'blocks;
+                    }
+                    gap -= width;
+                    count += 1;
                 }
-                gap -= width;
-                count += 1;
+
+                block *= 2;
             }
             column = pivot.flips[count].0;
             pivot.flips.truncate(count);
@@ -1331,6 +1359,7 @@ impl Simplex {
         }
 
         let expired = || settings.expired(start);
+
         if let Some(proof) = certificate::recover_ratio(problem, &y, expired) {
             return Some(proof);
         }
