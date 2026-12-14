@@ -23,6 +23,7 @@ mod integral;
 mod jump;
 mod links;
 mod margins;
+mod matching;
 mod mir;
 mod neighborhood;
 mod network;
@@ -741,6 +742,17 @@ fn search(
     {
         result.first_incumbent_time = Some(first.unwrap_or_else(|| start.elapsed()));
         result.incumbent = Some(point);
+    }
+
+    if let Some(point) = &result.incumbent
+        && point.violation == 0.
+        && matching::proves(original, integer_columns, point.objective, expired)
+    {
+        result.best_bound = Some(point.objective);
+        result.gap = Some(0.);
+        result.status = Optimal;
+        result.solve_time = start.elapsed();
+        return Ok(result);
     }
 
     if scaled.is_some()
