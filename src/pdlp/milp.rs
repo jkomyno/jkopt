@@ -34,6 +34,7 @@ mod patterns;
 mod planning;
 mod precedence;
 mod prices;
+mod pricing;
 mod repair;
 mod roster;
 mod schedule;
@@ -107,7 +108,7 @@ pub struct MilpSolution {
     pub gap: Option<f64>,
     /// LP solves started, including the root and each round of cuts.
     pub nodes: u64,
-    /// Total simplex iterations, sequential crossover pushes and projection sweeps.
+    /// Total simplex iterations, sequential crossover pushes, pricing passes and projection sweeps.
     pub iterations: u64,
     /// Elapsed time including search setup.
     pub solve_time: Duration,
@@ -565,13 +566,22 @@ fn search(
     let sign = problem.sense().sign();
     let mut bound = f64::NEG_INFINITY;
 
-    if let Some(model) = planning::Model::read(problem, integer_columns, expired) {
+    let priced = if let Some(model) = planning::Model::read(problem, integer_columns, expired) {
         model.strengthen(start, &settings, node_limit, &mut result, &report);
-        bound = result.best_bound.unwrap_or(f64::NEG_INFINITY);
+        true
+    } else if let Some(mut model) = pricing::Model::read(problem, integer_columns, expired) {
+        model.strengthen(start, &settings, &mut result, &report);
+        true
+    } else {
+        false
+    };
+
+    if priced {
+        bound = result.best_bound.map_or(f64::NEG_INFINITY, |v| sign * v);
         let done = result
             .incumbent
             .as_ref()
-            .is_some_and(|point| point.objective == bound);
+            .is_some_and(|point| sign * point.objective == bound);
 
         if done
             || expired()
@@ -589,7 +599,7 @@ fn search(
             };
 
             if let Some(point) = &result.incumbent {
-                result.gap = Some((point.objective - bound) / point.objective.abs().max(1.));
+                result.gap = Some((sign * point.objective - bound) / point.objective.abs().max(1.));
             }
 
             result.solve_time = start.elapsed();
@@ -624,6 +634,7 @@ fn search(
             }
         }
     }
+
     let original = problem;
     let scaled = equilibrate(problem);
     let problem = scaled.as_ref().unwrap_or(original);
