@@ -609,3 +609,34 @@ and a threshold missed by one binary64 step.
 uv run scripts/compare_miplib.py "$after" --baseline "$before" \
   --manifest benchmarks/holdout.tsv --seconds 1 --names prod1
 ```
+
+## Milestone 40. Replace continuous penalties with integer assignments
+
+The [local search](../src/pdlp/milp/jump.rs) now tries moving each
+priced continuous variable that appears in one row to its favorable
+finite bound. While the variable stays pinned, the search repairs
+the row and any new violations by changing other assignments. This
+pass follows the single and paired integer moves so it can keep
+the best verified point from either stage.
+
+At [one node and one iteration](../benchmarks/results/penalty-root.tsv)
+on 177 models, `8541458` improved two objectives over `fa5ba75` with
+all other objectives, statuses and bounds unchanged. At [one second](../benchmarks/results/penalty-1s.tsv)
+`neos-933966` went from 482,002 to 7,481 and `uct-subprob` from
+496 to 453 in three comparisons each. The objective on `binkar10_1`
+tied in each pair. One comparison on `neos-935769`, which motivated
+the change, improved from 4,890 to 4,165. All four remain unsolved
+at this budget.
+
+Before this change, the [one-second sweep](../benchmarks/results/threshold-1s.tsv)
+at `fa5ba75` matched the [earlier run](../benchmarks/results/league-1s.tsv)
+on 22 accepted proofs, 176 finite bounds and zero audit failures.
+Verified points fell from 94 to 93. In [three two-second replays](../benchmarks/results/threshold-rechecks.tsv)
+both builds found points on `neos-3083819-nubu` and `neos-3627168-kasai`
+and neither found one on `icir97_tension`. As before, these 177
+models exclude `supportcase26` because of the unresolved audit discrepancy.
+
+```sh
+uv run scripts/compare_miplib_root.py "$before" "$after" --seconds 5 \
+  --names $(awk '$2 == "before" {print $1}' benchmarks/results/penalty-root.tsv)
+```
