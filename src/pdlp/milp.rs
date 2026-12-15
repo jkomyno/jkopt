@@ -1182,10 +1182,8 @@ fn search(
         result.incumbent = Some(point);
     }
 
-    if !nested
-        && !priced
-        && !expired()
-        && let Some(lower) = cover::demand(original, integer_columns, &mut || {
+    if !nested && !priced && !expired() {
+        let mut advance = || {
             if result.iterations >= settings.iteration_limit / 10
                 || settings.cancelled()
                 || settings
@@ -1196,9 +1194,13 @@ fn search(
             }
             result.iterations += 1;
             true
-        })
-    {
-        bound = bound.max(lower);
+        };
+
+        if let Some(lower) = prices::multicover::trial(original, cuts.objective_step, &mut advance)
+            .or_else(|| cover::demand(original, integer_columns, &mut advance))
+        {
+            bound = bound.max(lower);
+        }
     }
 
     if let Some(point) = &result.incumbent

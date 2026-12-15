@@ -3,6 +3,8 @@
 
 use super::{Bounds, Problem, certificate};
 
+pub(super) mod multicover;
+
 // Normalize to minimization. A wrong-sign price on a one-sided row
 // would give an infinite endpoint in the independent box minimum.
 pub(super) fn project(p: &Problem, prices: &mut [f64]) {
