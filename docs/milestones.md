@@ -971,3 +971,21 @@ Both models guided development. The [48 other matched roots](../benchmarks/resul
 retained their statuses, objectives and bounds. Tests compare computed
 and arbitrary prices with all subsets of seven sets on 128 generated
 instances. A fractional triangle checks the integrality requirement.
+
+## Milestone 55. Repair with near-tight sets
+
+The [exchange search](../src/pdlp/milp/set_cover.rs) now tries sets
+whose cost exceeds their rows' total price by at most one thousandth
+of the cheapest set cost. A row keeps all its options if none qualify.
+This restriction affects only the heuristic. The price certificate
+and LP retain every set. Generated tests check both coverage and the
+certificate after filtering.
+
+In [three one-second comparisons](../benchmarks/results/cover-repair-1s.tsv)
+on the same development models, `core2536-691` improved from 704 to
+693 each time. `rail507` improved from 185 to 176 twice and 177 once.
+At [ten seconds](../benchmarks/results/cover-repair-10s.tsv) jkopt
+reached 693 and 177, compared with 733 and 176 for HiGHS. Both solvers
+returned bounds of 689 and 173. A longer pricing pass can change which
+sets the heuristic considers. [All 48 other root pairs](../benchmarks/results/cover-repair-root.tsv)
+retained their statuses, objectives and bounds.
