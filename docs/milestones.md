@@ -763,3 +763,28 @@ HiGHS 1.16.1 found 10 with bound four. This case guided development.
 uv run scripts/compare_miplib.py "$after" --baseline "$before" \
   --manifest benchmarks/holdout.tsv --seconds 1 --names pw-myciel4
 ```
+
+## Milestone 46. Balanced leagues with repeated games
+
+For 10, 18 and 26 teams, the [schedule](../src/pdlp/milp/league/balanced.rs)
+rotates two starting rounds. Every team plays once per round, faces
+every other team and plays twice in each period. Repeated games use
+different periods. Tests check all three sizes.
+
+The lower bound follows from counting appearances. Each slot contributes
+at most two team appearances. The team equations require twice as many
+appearances as slots, so a choice with fewer than two contributes zero
+to every feasible solution. Some demand rows then have only one way
+to pay their penalty. The solver checks that the schedule pays only
+those mandatory penalties and satisfies the original rows.
+
+On the development case `neos-503737`, build `15acd76` proved 50 in
+0.23–0.26 ms (11–12 ms including process overhead) in
+[three trials](../benchmarks/results/balanced-league-1s.tsv).
+The previous solver returned 91 with bound zero. HiGHS 1.16.1 reached
+53 with bound 50 in [ten seconds](../benchmarks/results/balanced-league-10s.tsv).
+
+```sh
+uv run scripts/compare_miplib.py "$after" --baseline "$before" \
+  --manifest benchmarks/holdout.tsv --seconds 1 --names neos-503737
+```
