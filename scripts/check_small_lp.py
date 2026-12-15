@@ -52,39 +52,58 @@ def mps(cost, rows):
     return "\n".join([*lines, "BOUNDS", " UP b x 10", " UP b y 10", "ENDATA", ""])
 
 
+def candidates(binary, seeds, batch):
+    """Keep the CLI as a reference for the faster streaming example."""
+    if batch:
+        for start in range(seeds.start, seeds.stop, 512):
+            chunk = range(start, min(start + 512, seeds.stop))
+            cases = [instance(seed) for seed in chunk]
+            models = "".join(mps(*case) for case in cases)
+            run = subprocess.run([binary], input=models, capture_output=True, text=True,
+                                 timeout=15, check=True)
+            for seed, case, line in zip(chunk, cases, run.stdout.splitlines(), strict=True):
+                status, objective = line.split("\t")
+                yield seed, minimum(*case), status, float(objective)
+        return
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "case.mps"
+        for seed in seeds:
+            case = instance(seed)
+            path.write_text(mps(*case))
+            args = [binary, "solve", path, "--method", "simplex",
+                    "--tolerance", "1e-8", "--iteration-limit", "4096"]
+            run = subprocess.run(args, capture_output=True, text=True, timeout=5, check=False)
+            if run.returncode not in (0, 1):
+                raise RuntimeError(f"seed {seed} failed: {run.stderr}")
+            fields = dict(line.split(maxsplit=1) for line in run.stdout.splitlines())
+            yield seed, minimum(*case), fields["status"], float(fields.get("objective", "nan"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--seeds", type=int, default=500)
+    parser.add_argument("--batch", action="store_true",
+                        help="pass the audit_simplex example as binary to reuse each process")
     options = parser.parse_args()
     if options.seeds < 1:
         parser.error("expected a positive seed count")
     output = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     output.writerow(["seed", "optimum", "status", "objective", "error", "outcome"])
     failed = False
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "case.mps"
-        for seed in range(options.start, options.start + options.seeds):
-            cost, rows = instance(seed)
-            optimum = minimum(cost, rows)
-            path.write_text(mps(cost, rows))
-            args = [options.binary.resolve(), "solve", path, "--method", "simplex",
-                    "--tolerance", "1e-8", "--iteration-limit", "4096"]
-            run = subprocess.run(args, capture_output=True, text=True, timeout=5, check=False)
-            if run.returncode not in (0, 1):
-                raise RuntimeError(f"seed {seed} failed: {run.stderr}")
-            fields = dict(line.split(maxsplit=1) for line in run.stdout.splitlines())
-            status = fields["status"]
-            objective = float(fields.get("objective", "nan"))
-            error = (abs(Fraction(objective) - optimum) / max(1, abs(optimum))
-                     if math.isfinite(objective) else math.inf)
-            if status == "Optimal":
-                outcome = "verified" if error <= Fraction(1, 10**8) else "wrong"
-            else:
-                outcome = "wrong" if status in ("Infeasible", "Unbounded") else "unresolved"
-            failed |= outcome == "wrong"
-            output.writerow([seed, optimum, status, objective, float(error), outcome])
+    seeds = range(options.start, options.start + options.seeds)
+    results = candidates(options.binary.resolve(), seeds, options.batch)
+    for seed, optimum, status, objective in results:
+        error = (abs(Fraction(objective) - optimum) / max(1, abs(optimum))
+                 if math.isfinite(objective) else math.inf)
+        if status == "Optimal":
+            outcome = "verified" if error <= Fraction(1, 10**8) else "wrong"
+        else:
+            outcome = "wrong" if status in ("Infeasible", "Unbounded") else "unresolved"
+        failed |= outcome == "wrong"
+        output.writerow([seed, optimum, status, objective, float(error), outcome])
     return int(failed)
 
 
