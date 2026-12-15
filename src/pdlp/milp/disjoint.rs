@@ -1,0 +1,270 @@
+//! Select at most k disjoint sets. Each used resource can earn a
+//! reward through a binary column equal to its total usage.
+
+use super::{Incumbent, Problem, binary, candidate};
+
+struct Set {
+    column: usize,
+    resources: Vec<usize>,
+    profit: i64,
+}
+
+struct Packing {
+    sets: Vec<Set>,
+    limit: usize,
+}
+
+impl Packing {
+    fn read(p: &Problem, ids: &[usize]) -> Option<Self> {
+        let a = p.constraints();
+        let b = p.row_bounds();
+        let costs = p.objective();
+
+        if p.num_vars() > 32768
+            || a.nnz() > 500_000
+            || !binary(p, ids)
+            || p.offset() != 0.
+            || costs
+                .iter()
+                .any(|v| v.fract() != 0. || v.abs() > 1_000_000.)
+        {
+            return None;
+        }
+
+        let budget = b.upper().iter().position(|&u| u > 1. && u.is_finite())?;
+        let (cols, weights) = a.row(budget);
+        let limit = b.upper()[budget].floor() as usize;
+
+        if b.lower()[budget] > 0. || limit >= cols.len() || weights.iter().any(|&a| a != 1.) {
+            return None;
+        }
+
+        let profit = |j: usize| (-p.sense().sign() * costs[j]) as i64;
+
+        let mut assigned = vec![false; p.num_vars()];
+
+        let mut index = vec![usize::MAX; p.num_vars()];
+        let mut sets = Vec::new();
+
+        for &j in cols {
+            let j = j as usize;
+            assigned[j] = true;
+            index[j] = sets.len();
+            sets.push(Set {
+                column: j,
+                resources: Vec::new(),
+                profit: profit(j),
+            });
+        }
+
+        for i in 0..p.num_rows() {
+            if i == budget {
+                continue;
+            }
+            if b.lower()[i] != 0. || b.upper()[i] != 0. {
+                return None;
+            }
+            let (cols, weights) = a.row(i);
+            let k = weights.iter().position(|&v| v == -1.)?;
+            let resource = cols[k] as usize;
+
+            if std::mem::replace(&mut assigned[resource], true) {
+                return None;
+            }
+
+            for (&j, &v) in cols.iter().zip(weights) {
+                if j as usize == resource {
+                    continue;
+                }
+
+                if v != 1. {
+                    return None;
+                }
+
+                let set = sets.get_mut(index[j as usize])?;
+                set.resources.push(resource);
+                set.profit += profit(resource);
+            }
+        }
+
+        assigned.iter().all(|&v| v).then_some(Self { sets, limit })
+    }
+}
+
+pub(super) fn trial(
+    p: &Problem,
+    ids: &[usize],
+    stop: impl Fn() -> bool,
+) -> Option<(Incumbent, Option<f64>)> {
+    let Packing { sets, limit } = Packing::read(p, ids)?;
+    let n = p.num_vars();
+    let mut prices = vec![0i64; n];
+
+    let mut usage = vec![0i64; n];
+    let mut order = Vec::with_capacity(sets.len());
+    let mut upper = i64::MAX;
+    let mut best = 0;
+
+    let mut x = vec![0.; n];
+
+    let mut trial = vec![0.; n];
+
+    // Every disjoint selection pays at most the sum of all prices.
+    // Its remaining profit is bounded by the k largest positive
+    // surpluses, ignoring conflicts. Keep prices in units of 1/256.
+    const SCALE: i64 = 256;
+    for round in 0..256 {
+        if stop() {
+            break;
+        }
+
+        order.clear();
+
+        for (j, set) in sets.iter().enumerate() {
+            let cost: i64 = set.resources.iter().map(|&r| prices[r]).sum();
+            order.push((set.profit * SCALE - cost, j));
+        }
+
+        order.sort_unstable_by(|a, b| b.cmp(a));
+        let mut bound: i64 = prices.iter().sum();
+
+        usage.fill(0);
+
+        for &(surplus, j) in order.iter().take(limit) {
+            if surplus <= 0 {
+                break;
+            }
+            bound += surplus;
+
+            for &r in &sets[j].resources {
+                usage[r] += 1;
+            }
+        }
+        upper = upper.min(bound / SCALE);
+
+        trial.fill(0.);
+
+        let mut value = 0;
+        let mut count = 0;
+
+        for &(_, j) in &order {
+            let set = &sets[j];
+
+            if set.profit <= 0 || set.resources.iter().any(|&r| trial[r] != 0.) {
+                continue;
+            }
+
+            trial[set.column] = 1.;
+
+            for &r in &set.resources {
+                trial[r] = 1.;
+            }
+
+            value += set.profit;
+            count += 1;
+
+            if count == limit {
+                break;
+            }
+        }
+
+        if value > best {
+            best = value;
+            std::mem::swap(&mut trial, &mut x);
+        }
+        if best == upper {
+            break;
+        }
+
+        let norm: i64 = usage
+            .iter()
+            .zip(&prices)
+            .filter(|&(u, v)| *u > 0 || *v > 0)
+            .map(|(&u, _)| (u - 1).pow(2))
+            .sum();
+
+        if norm == 0 {
+            break;
+        }
+        let step = ((bound - best * SCALE) / norm / (1 + round / 32)).max(1);
+
+        for (price, &u) in prices.iter_mut().zip(&usage) {
+            *price = (*price + step * (u - 1)).clamp(0, 1_000_000 * SCALE);
+        }
+    }
+
+    if upper == i64::MAX {
+        return None;
+    }
+
+    Some((candidate(p, x, ids, 0.)?, Some(-(upper as f64))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Bounds, Csr};
+
+    #[test]
+    fn priced_bounds_bracket_every_four_set_three_resource_pattern() {
+        for mask in 0..4096u32 {
+            let mut entries: Vec<_> = (0..4).map(|j| (0, j, 1.)).collect();
+            let costs = [4., -3., 2., 1., 7., -5., 8.];
+
+            for r in 0..3 {
+                entries.push((r + 1, 4 + r, -1.));
+
+                for j in 0..4 {
+                    if mask & (1 << (3 * j + r)) != 0 {
+                        entries.push((r + 1, j, 1.));
+                    }
+                }
+            }
+
+            let p = Problem::maximize(
+                costs.to_vec(),
+                Csr::from_triplets(4, 7, entries).unwrap(),
+                Bounds::new(vec![0.; 4], vec![2., 0., 0., 0.]).unwrap(),
+                Bounds::new(vec![0.; 7], vec![1.; 7]).unwrap(),
+            )
+            .unwrap();
+
+            let ids = [0, 1, 2, 3, 4, 5, 6];
+            let (point, bound) = trial(&p, &ids, || false).unwrap();
+
+            let mut best = 0f64;
+
+            'choice: for choice in 0..16u32 {
+                if choice.count_ones() > 2 {
+                    continue;
+                }
+
+                let mut used = 0;
+                let mut value = 0.;
+
+                for (j, c) in costs[..4].iter().enumerate() {
+                    if choice & (1 << j) == 0 {
+                        continue;
+                    }
+                    let resources = (mask >> (3 * j)) & 7;
+
+                    if resources & used != 0 {
+                        continue 'choice;
+                    }
+                    used |= resources;
+                    value += c;
+                }
+                for (r, c) in costs[4..].iter().enumerate() {
+                    if used & (1 << r) != 0 {
+                        value += c;
+                    }
+                }
+                best = best.max(value);
+            }
+            assert!(
+                point.objective <= best && best <= -bound.unwrap(),
+                "mask {mask}"
+            );
+        }
+    }
+}
