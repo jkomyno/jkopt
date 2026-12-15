@@ -1,7 +1,7 @@
 //! Sparse local search for a first integer point when no basis is available.
 //! Only checked points leave the search. Scores never enter the proof.
 
-use super::{Incumbent, Problem, candidate};
+use super::{Incumbent, Problem, candidate, certificate::row_residual};
 
 pub(super) fn trial(
     p: &Problem,
@@ -108,6 +108,69 @@ pub(super) fn trial(
         tabu[j] = step + 5;
     }
     best
+}
+
+// A scaled LP can return the nearest float to a tight continuous
+// endpoint on the wrong side. Move toward feasibility in original
+// units. Only a full candidate check can accept the adjusted point.
+pub(super) fn continuous(
+    p: &Problem,
+    ids: &[usize],
+    mut x: Vec<f64>,
+    tolerance: f64,
+) -> Option<Incumbent> {
+    let mut integer = vec![false; p.num_vars()];
+
+    for &j in ids {
+        integer[j] = true;
+        x[j] = x[j].round();
+    }
+
+    let vars = p.var_bounds();
+    let rows = p.row_bounds();
+
+    for i in 0..p.num_rows() {
+        let residual = row_residual(p, rows, i, &x);
+
+        if residual == 0. {
+            continue;
+        }
+
+        let (cols, values) = p.constraints().row(i);
+        let (&j, &a) = cols
+            .iter()
+            .zip(values)
+            .filter(|&(&j, &a)| {
+                let j = j as usize;
+                !integer[j]
+                    && a != 0.
+                    && if (a > 0.) == (residual > 0.) {
+                        x[j] > vars.lower()[j]
+                    } else {
+                        x[j] < vars.upper()[j]
+                    }
+            })
+            .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))?;
+
+        let j = j as usize;
+        let delta = -residual / a;
+
+        if !delta.is_finite() || delta.abs() > tolerance * x[j].abs().max(1.) {
+            return None;
+        }
+        x[j] += delta;
+
+        if row_residual(p, rows, i, &x) * residual.signum() > 0. {
+            x[j] = if delta.is_sign_positive() {
+                x[j].next_up()
+            } else {
+                x[j].next_down()
+            };
+        }
+        x[j] = x[j].clamp(vars.lower()[j], vars.upper()[j]);
+    }
+
+    candidate(p, x, ids, tolerance)
 }
 
 #[cfg(test)]

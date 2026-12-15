@@ -127,7 +127,7 @@ pub(super) fn activity_minus(problem: &Problem, row: usize, x: &[f64], rhs: f64)
 // At a large row side, rounding Ax before the subtraction can hide a
 // violation smaller than one ulp. Use the rounded value only to choose
 // the side, then subtract it from the original compensated accumulator.
-pub(super) fn row_violation(problem: &Problem, rows: &Bounds, i: usize, x: &[f64]) -> f64 {
+pub(super) fn row_residual(problem: &Problem, rows: &Bounds, i: usize, x: &[f64]) -> f64 {
     let dot = row_dot(problem, i, x);
     let value = dot.value();
     let (lo, hi) = (rows.lower()[i], rows.upper()[i]);
@@ -146,7 +146,11 @@ pub(super) fn row_violation(problem: &Problem, rows: &Bounds, i: usize, x: &[f64
         return 0.;
     }
 
-    residual.abs()
+    residual
+}
+
+pub(super) fn row_violation(problem: &Problem, rows: &Bounds, i: usize, x: &[f64]) -> f64 {
+    row_residual(problem, rows, i, x).abs()
 }
 
 fn separates(problem: &Problem, vars: &Bounds, y: &[f64]) -> bool {

@@ -1744,6 +1744,18 @@ fn search(
                             .or_else(|| {
                                 let mut x = retry?;
 
+                                if scaled.is_some()
+                                    && integer_columns.len() < original.num_vars()
+                                    && let Some(point) = repair::continuous(
+                                        original,
+                                        integer_columns,
+                                        x.clone(),
+                                        solver.settings.tolerance,
+                                    )
+                                {
+                                    return Some(point);
+                                }
+
                                 for v in &mut x {
                                     if (*v - v.round()).abs() <= 1e-6 {
                                         *v = v.round();

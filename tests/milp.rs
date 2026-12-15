@@ -1840,3 +1840,41 @@ fn disjoint_complemented_cliques_close_at_the_root() {
         assert_eq!(result.incumbent.unwrap().objective, (n - 3) as f64);
     }
 }
+
+#[test]
+fn scaled_continuous_endpoint_must_pass_the_original_row() {
+    let scale = 2_f64.powi(50);
+    let problem = |lower| {
+        Problem::minimize(
+            vec![-2., -1.],
+            Csr::from_triplets(1, 2, [(0, 0, scale), (0, 1, 3. * scale)]).unwrap(),
+            Bounds::new(vec![lower], vec![3. * scale]).unwrap(),
+            Bounds::new(vec![0., 0.], vec![1., 2.]).unwrap(),
+        )
+        .unwrap()
+    };
+
+    let solve = |lower| {
+        solve_milp(
+            &problem(lower),
+            &[0],
+            Settings {
+                tolerance: 1e-8,
+                ..Settings::default()
+            },
+            100,
+        )
+        .unwrap()
+    };
+    let result = solve(f64::NEG_INFINITY);
+    assert_eq!(result.status, MilpStatus::Optimal);
+    let point = result.incumbent.unwrap();
+    assert_eq!(point.x, [1., 2. / 3.]);
+
+    // No binary64 y exactly satisfies 3y = 2. The adjacent float
+    // satisfying the upper bound fails the lower bound by 0.125.
+    let equality = solve(3. * scale);
+    assert_ne!(equality.status, MilpStatus::Optimal);
+    assert_ne!(equality.status, MilpStatus::Infeasible);
+    assert!(equality.incumbent.is_none_or(|point| point.x == [0., 1.]));
+}
