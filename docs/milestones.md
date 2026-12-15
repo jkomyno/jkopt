@@ -829,3 +829,23 @@ returned 29 with bound 12. HiGHS 1.16.1 returned 45 with bound
 −5,910. Neither proved optimality. The model guided the move penalties
 and acceptance rate. The one-second comparison used the command from
 milestone 47 with builds `4c22275` and `b30b7f1`.
+
+## Milestone 49. Exchange individual assignments and discounted pairs
+
+The [assignment search](../src/pdlp/milp/discount.rs) replaces one
+or two choices for a demand, preserving its count. It can exchange
+a discounted pair for two individual assignments or the reverse.
+Each action consumes capacity for all its columns, including repeated
+uses of one resource. A test checks the same pair with a hard limit
+and with paid overflow. Repeated violations raise a resource's
+penalty, which decays after the conflict clears. Only schedules that
+pass the original model check can become incumbents.
+
+In [three one-second comparisons](../benchmarks/results/assignment-exchanges-1s.tsv),
+`neos-933966` improved from 444 to 342 with bound 316. On
+`neos-935769`, cost fell from 3,632 to 3,081–3,087 with bound 3,010.
+Both models guided the search and penalty schedule. In
+[48 matched root runs](../benchmarks/results/assignment-exchanges-root.tsv)
+with the limits from milestone 43, `neos-933966` reached 341. All
+other statuses, objectives and bounds agreed.
+The comparison used `b30b7f1` and `f957ac6`.
