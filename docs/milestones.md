@@ -1,4 +1,4 @@
-# Milestones 5–32
+# Milestones 5–33
 
 ## Milestone 5. Portable solver sessions
 
@@ -418,4 +418,39 @@ uv run scripts/compare_miplib.py "$after" --baseline "$before" \
   --manifest benchmarks/holdout.tsv --seconds 3 --names neos-1445743
 uv run scripts/compare_miplib.py "$after" --manifest benchmarks/holdout.tsv \
   --seconds 10 --names neos-1445743
+```
+
+## Milestone 33. Prove the disjoint packing optimum
+
+[Three 10 s replays](../benchmarks/results/disjoint-proof.tsv) on
+`neos-1445743` proved −17,905 in 5.28–5.63 s at `8e3b089`.
+The solver counts pricing passes as iterations. The node count is
+zero because this path starts no LP solves. This was a development
+case after the first sweep exposed the poor incumbent.
+
+[The proof search](../src/pdlp/milp/disjoint/proof.rs) groups sets that
+intersect pairwise. Each group can supply at most one selection, so it
+admits a nonnegative price like an original resource. Frequencies in
+recent relaxations guide the choice of groups. Every price bound uses
+integer arithmetic.
+
+To exclude a profit one unit above the incumbent, branch on including
+or excluding one set. In the inclusion branch, drop conflicting sets
+and decrease the remaining cardinality and profit target. Forcing a set
+below the top k surpluses costs at least the difference between the
+positive part of surplus k+1 and that set's surplus. If this loss makes
+the target unreachable, the set can be discarded. Both branches must
+finish before the solver closes the gap. An interruption preserves the
+root bound. At iteration limits 1, 256 and 8,448 the observed bounds
+were −24,866, −19,066 and −18,181, respectively.
+
+The exhaustive test challenges the exclusion rule at the true optimum
+and one unit above it on 4,096 incidence patterns. A five-cycle tests
+interruption and an insufficient incumbent. The independent MPS audit
+checks the reconstructed point and compares the result to the reference.
+It does not replay the branch tree.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --jkopt-only \
+  --manifest benchmarks/holdout.tsv --seconds 10 --names neos-1445743
 ```
