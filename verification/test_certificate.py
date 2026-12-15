@@ -1,0 +1,73 @@
+"""Negative controls must be rejected by the real proof path, including the audit."""
+
+import unittest
+from fractions import Fraction
+from unittest.mock import patch
+
+from certificate import Problem, Witness, Word, check, verify
+
+LP = Problem((1,), (((-1,), -1),))
+GOOD = Witness((1,), 1, 0, ((0, 1),))
+
+
+class Controls(unittest.TestCase):
+    def test_feasibility(self):
+        # The objective alone looks better than optimal.
+        with self.assertRaisesRegex(RuntimeError, "error:"):
+            verify(LP, Witness((0,), 1, 0, GOOD.prices))
+
+    def test_wrong_sign(self):
+        # The polynomial identity holds but -x is unbounded below here.
+        with self.assertRaisesRegex(RuntimeError, "error:"):
+            verify(Problem((-1,), LP.rows), Witness((1,), -1, 0, ((0, -1),)))
+
+    def test_gap(self):
+        with self.assertRaisesRegex(RuntimeError, "error:"):
+            verify(LP, Witness((2,), 1, Fraction(1, 2), GOOD.prices))
+
+    def test_missing_cross_term(self):
+        # The supplied square expands to x²+2xy+y². The model omits 2xy.
+        with self.assertRaisesRegex(RuntimeError, "error:"):
+            verify(
+                Problem((0, 0), (), ((0, 0, 1), (1, 1, 1))),
+                Witness((0, 0), 0, 0, (), ((1, (1, 1), 0),)),
+            )
+
+    def test_forged_objective(self):
+        with self.assertRaisesRegex(RuntimeError, "error:"):
+            verify(LP, GOOD, 0)
+
+    def test_report_cannot_spend_the_gap_twice(self):
+        with self.assertRaisesRegex(RuntimeError, "error:"):
+            verify(LP, Witness((2,), 1, 1, GOOD.prices), 3)
+
+    def test_mutated_decoder(self):
+        # Scratch mutation of the actual emitter. Preserve the word for 2.0
+        # but lie about its rational value. The LP would accept 1.0.
+        with (
+            patch("certificate.struct.unpack", return_value=(1.0,)),
+            self.assertRaisesRegex(RuntimeError, "decide"),
+        ):
+            verify(LP, Witness((Word.double(2),), 1, 0, GOOD.prices))
+
+    def test_untrusted_axiom(self):
+        with self.assertRaisesRegex(ValueError, "untrusted axiom"):
+            check(
+                "import Jkopt\naxiom bogus : False\ntheorem fake : False := bogus\n",
+                ["fake"],
+            )
+
+    def test_malformed(self):
+        for word in (
+            Word("f16", 65536),
+            Word("f32", 0x7F800000),
+            Word.double(float("nan")),
+        ):
+            with self.assertRaises((OverflowError, ValueError)):
+                verify(LP, Witness((word,), 1, 0, GOOD.prices))
+        with self.assertRaises(ValueError):
+            verify(LP, Witness((1,), 1, 0, ((-1, 1),)))
+
+
+if __name__ == "__main__":
+    unittest.main()
