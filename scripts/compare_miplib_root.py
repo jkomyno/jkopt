@@ -13,13 +13,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from check_milp import verify
-from compare_miplib import MANIFEST, TOL, audit, maximizes, solve, unpack
+from compare_miplib import MANIFEST, ROOT, TOL, audit, maximizes, solve, unpack
 
 
-def compare(row, before, after, *, nodes=1, iterations=1, seconds=0.25, repeat=1):
+def compare(
+    row, before, after, *, nodes=1, iterations=1, seconds=0.25, repeat=1, cache=None
+):
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / f"{row['name']}.mps"
-        if not unpack(row, path, 128 << 20):
+        if not unpack(row, path, 128 << 20, cache):
             raise ValueError(f"input too large: {path.name}")
         sign = -1 if maximizes(path) else 1
         builds = [("before", before), ("after", after)]
@@ -79,6 +81,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
+    parser.add_argument("--manifest", type=Path, default=MANIFEST)
     parser.add_argument("--names", nargs="+", required=True)
     parser.add_argument("--seconds", type=float, default=0.25)
     parser.add_argument("--nodes", type=int, default=1)
@@ -90,7 +93,7 @@ def main():
         or min(args.nodes, args.iterations, args.repeat, args.seconds) <= 0
     ):
         parser.error("expected positive finite limits and repeat count")
-    with MANIFEST.open() as src:
+    with args.manifest.open(newline="") as src:
         rows = {r["name"]: r for r in csv.DictReader(src, delimiter="\t")}
     selected = set(args.names)
     if selected - rows.keys():
@@ -121,6 +124,7 @@ def main():
                     iterations=args.iterations,
                     seconds=args.seconds,
                     repeat=args.repeat,
+                    cache=ROOT / ".cache" / "benchmarks" / args.manifest.stem,
                 )
             )
             sys.stdout.flush()
