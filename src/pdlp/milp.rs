@@ -48,6 +48,7 @@ mod odd_cycle;
 mod packing;
 mod partition;
 mod patterns;
+mod periodic;
 mod planning;
 mod precedence;
 mod prices;
@@ -1162,6 +1163,7 @@ fn search(
         && let Some(point) = disjunction::trial(original, integer_columns, dive_stop, || {
             first = Some(start.elapsed())
         })
+        .or_else(|| periodic::trial(original, integer_columns, dive_stop))
         .or_else(|| repair::trial(original, integer_columns, &lo, &hi, dive_stop))
         .or_else(|| {
             jump::trial(original, integer_columns, &lo, &hi, dive_stop, || {
