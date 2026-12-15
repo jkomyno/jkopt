@@ -696,3 +696,29 @@ uv run scripts/compare_miplib.py "$after" --baseline "$before" \
   --seconds 1 --names icir97_tension
 uv run scripts/compare_miplib.py "$after" --seconds 5 --names icir97_tension
 ```
+
+## Milestone 43. Price competing discounts
+
+For a row requiring at least `k` assignments, subtract a nonnegative
+price times the surplus from the minimization objective. This gives a
+lower bound. Choosing the marginal cost as the price leaves discounts
+on cheap assignments. [Weighted cover pricing](../src/pdlp/milp/cover.rs)
+bounds the total discount on binary variables subject to shared
+capacities. It rounds every price to a nonnegative integer multiple of
+2⁻²⁴ and pays uncovered discounts in full. Only the final integer sum,
+rounded down to a multiple of the reward GCD, enters the proof.
+
+In [three one-second pairs](../benchmarks/results/discount-1s.tsv)
+the lower bound on `neos-933966` rose from 265 to 316 and on
+`neos-935769` from 2,387 to 2,786. Both guided development.
+The incumbent costs stayed at 444 and 3,632. In a [48-model
+comparison](../benchmarks/results/discount-root.tsv) at one node,
+one million iterations and five seconds, only the bound on
+`neos-933966` changed. Both builds hit the deadline on this instance.
+These runs compare `ecf803d` against `d3586d5`. The tests include
+128 generated systems with early stops and exhaustive subset checks.
+
+```sh
+uv run scripts/compare_miplib_root.py "$before" "$after" --seconds 5 \
+  --iterations 1000000 --names $(awk '$2 == "before" {print $1}' benchmarks/results/discount-root.tsv)
+```
