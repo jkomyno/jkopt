@@ -1022,3 +1022,27 @@ first LP. The previous build timed out without a point in all three.
 [HiGHS](../benchmarks/results/indicator-paths-10s.tsv) rejected the
 input. Tests cover copied labels, switches active at zero and an
 impossible crossing.
+
+## Milestone 57. Distinct distances in indicator models
+
+The [ruler solver](../src/pdlp/milp/indicator/ruler.rs) checks that
+each pair of distances must differ. If their difference is zero,
+two conditional inequalities would force both switches on. A third
+variable would then have to be at least one despite a strict upper
+bound below one. The solver requires this contradiction for every
+pair before using the ruler relaxation.
+
+The search tries spans in increasing order and reserves the smallest
+unused distances for the remaining consecutive gaps. Reflection lets
+it keep the orientation with the shorter first gap. Interrupted
+searches discard the attempt. A proposed optimum must also satisfy
+the full original model. Tests compare 60 small cases with subset
+enumeration. Removing a switch or loosening a cap changes a test
+optimum from three to two and disables the proof.
+
+On `ghoulomb4-9-10i`, [three comparisons](../benchmarks/results/ruler-1s.tsv)
+replaced a timeout at bound nine with a proof of 44 in 17.6–18.5 ms
+(89–110 ms wall time). [HiGHS](../benchmarks/results/ruler-10s.tsv)
+rejected the input. Across the [six indicator models](../benchmarks/results/indicator-six-1s.tsv)
+at one second, the last two milestones added two proofs. Four models
+still timed out without points. Both solved models guided development.
