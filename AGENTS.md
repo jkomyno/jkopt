@@ -45,6 +45,10 @@ RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 `mise run lint` runs Clippy and the blank-line check configured in `dylint.toml`.
 Use it instead of calling Clippy alone. Fix spacing with `mise run fix-spacing`.
 
+For changes to precision, solver stopping tests, certificate logic or
+answer exports, run `mise run check-lean` as well. It replays the CPU
+examples and negative controls described in [verification/README.md](verification/README.md).
+
 Contributor setup, prerequisites, tool updates, and pull request guidance live in
 `CONTRIBUTING.md`.
 
