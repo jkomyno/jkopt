@@ -1,4 +1,4 @@
-# Milestones 5–30
+# Milestones 5–31
 
 ## Milestone 5. Portable solver sessions
 
@@ -354,3 +354,35 @@ against enumeration over 4,428 combinations of bounds and coefficients.
 
 The [paired replay](../benchmarks/holdout.md#bounded-remainders)
 recovered an infeasibility proof on `neos-2626858-aoos` at 60 seconds.
+
+## Milestone 31. Scaled continuous endpoints
+
+The [mixed interval audit](../scripts/check_mixed_intervals.py) enumerates
+60 integer assignments per seed and solves the remaining continuous
+interval with rational arithmetic. It checks the exported floats, rows
+in both scaled and unscaled units, objective and bound. Each planted
+feasible model runs with alternating row factors 2^k and 2^−k.
+
+| Power | Seeds | Verified at 4b47895 | Verified at 8f06a2c |
+| ---: | ---: | ---: | ---: |
+| 0 | 5,000 | 5,000 | 5,000 |
+| 15 | 5,000 | 5,000 | 5,000 |
+| 50 | 5,000 | 4,606 | 4,999 |
+
+All other solves stopped with a numerical error. A scaled LP can return
+a continuous coordinate a few ulps outside a tight row. The
+[repair](../src/pdlp/milp/repair.rs) uses compensated residuals to
+adjust continuous columns, then reruns the full original feasibility
+check. The [regression](../tests/milp.rs) includes an equality that
+rejects either adjacent float.
+
+Seed 1640 at power 50 still stops. The optimal integer assignment
+(−1, 4, 0) forces the continuous coordinate to 4/5. Even after widening
+the rows and objective by the audit tolerance, no integer slice admits
+a binary64 value. The audit checks this by comparing each upper endpoint
+with the least binary64 value at or above its lower endpoint.
+
+```sh
+python3 scripts/check_mixed_intervals.py "$after" --seeds 5000 > mixed.tsv
+cut -f2,4,5 mixed.tsv | sort | uniq -c
+```
