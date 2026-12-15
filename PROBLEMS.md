@@ -28,11 +28,12 @@ regressions. Historical measurements below describe the builds that produced the
   after correcting zero-bound steps, tiny pivots and cancellation in
   active rows.
   The [extended oracle](benchmarks/conflict-cuts.md#open-lp-accuracy-failures)
-  now has three reproducible false optima on seeds 16037, 20985 and
-  21254, plus a numerical stop on 26752. Both the starting and final
-  simplex builds reproduce all four.
-  The [Lean replay](verification/README.md) proves all three exact optima
-  and refutes the archived claims. Use `--strict` to fail on their recurrence.
+  exposed false optima on 16037, 20985 and 21254 and a numerical stop
+  on 26752. All four now have exact [Lean proofs](verification/README.md).
+  The [million-case audit](benchmarks/lean-certificates.md) found and
+  resolved 18 further objective misses and 19 numerical stops. All
+  1,000,000 simplex objectives passed at `1e-8`. This item stays open
+  for the two original reports without replayable inputs.
 - [x] **Row residuals share one norm.** An LP with `x ≥ 1` and
   `y ≤ 1e12` accepted the origin with zero gap. LP acceptance now includes
   individual row and variable violations on their own scales, before

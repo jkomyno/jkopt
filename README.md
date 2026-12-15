@@ -393,11 +393,11 @@ iteration reaches a relative tolerance of `1e-8` on as many instances as an
 `f64` one. For tight cone tolerances, an `f32` solve can finish its
 correction on the CPU in `f64`.
 
-For small LPs and convex QPs, `mise run check-lean` independently checks
-exported CPU answers against exact feasibility and objective bounds.
-The [Lean verification guide](verification/README.md) shows how to supply
-a witness and explains the three open simplex failures. This optional
-check runs outside the solver.
+Run `mise run check-lean` for independent checks of small CPU LP, convex QP,
+SOCP and MILP answers. The [Lean guide](verification/README.md) shows how to
+recover a witness, prove feasibility and bound the objective error. Separate
+checks measure distance to exact optima for rounded vertices. Verification
+runs outside the solver.
 
 ## Devices
 

@@ -1,14 +1,14 @@
-# Lean certificates for small LPs and convex QPs
+# Lean certificates for small LPs, convex QPs, SOCPs and MILPs
 
 Run `mise run check-lean` from the repository root. The first run needs
 network access to install Lean 4.36.0, Lake packages and the relevant mathlib
 cache. Subsequent proof checks can use the installed tools and local artifacts.
-The task builds the release CLI, exercises rejection controls and checks one
+The task builds the release CLI and cone example, exercises controls and checks one
 batch of proofs. This adds no dependency or work to a normal Rust solve.
 
 ## What a pass means
 
-For the supplied minimization problem, Lean checks that the exported point
+For a direct certificate, Lean checks that the exported point
 satisfies every represented constraint **exactly**. It proves a lower bound
 `L` for every feasible real point and an attained upper bound `U = f(point)`
 with `U − L ≤ ε`. If supplied, the reported objective must also be between
@@ -23,7 +23,21 @@ f(x) − L = Σ priceᵢ (bᵢ − aᵢᵀx) + Σ weightⱼ (rⱼᵀx + dⱼ)²
 
 with nonnegative prices and weights. Linear objectives need no squares.
 Squares permit cross terms and singular Hessians. Include bounds as rows and
-equalities as two rows. Missing evidence, failed identities, timeouts and
+equalities as two rows.
+
+For affine second-order cone blocks, the identity also includes each block's
+inner product with its dual vector. Lean checks nonnegative heads and squared
+norm bounds on both sides. `coneNonneg` proves the inner product is nonnegative
+by Cauchy–Schwarz for any finite tail dimension.
+
+For a linear mixed-integer problem, the point must meet all integrality
+constraints exactly. Each split covers **both** sides of an integer threshold
+and requires an integer column. A leaf supplies either a lower bound from
+priced slacks plus a nonnegative margin, or a contradiction equating a sum
+of nonnegative terms to −1. Branch slacks follow model slacks in path order.
+The resulting tree can differ from the one used during the solve.
+
+Missing evidence, failed identities, timeouts and
 unexpected axioms leave the claim unverified. Rejecting a witness alone
 does not establish that the solver was wrong.
 
@@ -43,45 +57,55 @@ Lean checks the concrete result in each case. The per-batch subprocess has
 a 90-second deadline and uses a single Lean worker with a 2048 MB Lean memory
 limit. The input is trusted local code. This is not a sandbox for arbitrary Lean.
 
-* The live examples run one LP and two QPs (including a cross term) through
-  the CPU CLI with both `f32` and `f64` iteration. Exported points use `f64`.
-  Each certificate requires a gap at most 1e-8.
-* For [seeds 16037, 20985 and 21254](../benchmarks/conflict-cuts.md#open-lp-accuracy-failures),
-  Lean proves exact optima −98, −24 and 92. It separately proves the
-  archived points are infeasible and each reported objective plus
-  `1e-8 × max(1, |optimum|)` is below every feasible objective.
-  Normal CI accepts a bit-identical reproduction as a **known failure**
-  and prints it. A changed answer must earn a certificate. Strict mode
-  exits nonzero for any surviving known failure.
-* A separate rank-one QP exercises mixed scalar storage. The
-  [controls](test_certificate.py) include a broken Python decoder, an
-  omitted cross term, a negative multiplier and an untrusted axiom.
+The standard replay runs 58 CPU solves. It distinguishes two guarantees.
 
-On the local Apple Silicon machine with cached builds, one run at
-`995797c` took 0.053 s for nine CLI processes and their proof generation,
-then 5.127 s for the combined replay and axiom audit including the format
-and mixed-storage checks. This is an offline check. These timings exclude the
-build and the separate negative tests. The solver has no in-process Lean path.
+| Live outputs | Check |
+| --- | --- |
+| 6 LP and convex QP examples | Exact feasibility and absolute gap at most 1e-8 in both iteration precisions. One QP has a cross term. |
+| 11 runs of four scaled LPs | Exact feasibility and zero gap with `--strict`, which CI uses. Simplex and automatic selection cover all four. PDHG covers the three archived false optima. |
+| 29 further scaled LPs | Exact feasibility, objective and zero gap on the exported binary64 words. |
+| 9 rounded LP vertices | A separate rational optimum, each coordinate of the exported point, its cost and the reported objective are checked. Each difference from the exact optimum must be within 1e-12. **No feasibility claim for the rounded point.** |
+| 2 [affine cone solves](../examples/lean_cone.rs) | Minimize t with (t + 2, 3, 4) in the Lorentz cone. Both precisions pass at 1e-8 with the supplied dual (1, −3/5, −4/5). |
+| 1 MILP | A two-split proof gives −3/2 for two binaries and a continuous variable. The root relaxation is −2. |
 
-## Supply a witness
+Lean also refutes the three [archived simplex answers](../benchmarks/conflict-cuts.md#open-lp-accuracy-failures)
+and proves the four exact optima. It checks all 18 further historical
+objective misses against the proven cost of an optimizer. A synthetic rank-one QP exercises mixed
+storage. [Controls](test_certificate.py) include a broken decoder, a missing
+cross term, negative prices, infeasible cone and integer points, invalid
+splits, wrong coordinates and reports, exhausted search and an untrusted axiom.
 
-In `verification/`, after `mise run check-lean`, this proves that 1/2 minimizes
-`2x² − 2x` on `x ≥ 0`. Run the example with Python 3.11 or later.
+See the [LP audit](../benchmarks/lean-certificates.md) for the broader numerical
+comparison. The repeated numerical checks do not run Lean on each case.
+
+## Recover or supply a witness
+
+After `mise run check-lean`, run this in `verification/` with Python 3.11 or
+later. It proves that 1/2 minimizes `2x² − 2x` on `x ≥ 0`.
 
 ```python
 from fractions import Fraction as F
-from certificate import Problem, Witness, Word, verify
+from certificate import Problem, Word, verify
+from recover import recover
 
 problem = Problem(linear=(-2,), rows=(((-1,), 0),), quadratic=((0, 0, 2),))
-witness = Witness(
-    point=(Word.double(0.5),),
-    lower=F(-1, 2),
-    epsilon=0,
-    squares=((2, (1,), F(-1, 2)),),
-)
+point = (Word.double(0.5),)
+witness = recover(problem, point)
 proof = verify(problem, witness, reported=F(-1, 2))
 print(proof)
 ```
+
+[Recovery](recover.py) proposes rational witnesses by solving active sets,
+factoring the convex quadratic into squares and branching on fractional
+integer columns. Its default limit is 4,096 systems across all nodes, with
+at most 8 columns, 32 original rows, 64 quadratic terms and 16 splits per
+path. A failed search leaves the claim open. It cannot recover cone duals
+or handle integer quadratics. Supply a `Witness` directly for cone proofs.
+
+`recover` preserves every input word. For a rounded LP or QP, `reconstruct`
+instead returns a proposed exact optimizer. Use `emit_nearby` and audit both
+`result` and `nearby` as in [replay.py](replay.py) to check proximity.
+The Python proposals alone provide no certification.
 
 `quadratic` stores polynomial terms `(i, j, coefficient)` once per monomial.
 For a symmetric QPS Hessian in ½xᵀQx, use Qᵢᵢ/2 on the diagonal and Qᵢⱼ once
@@ -112,8 +136,9 @@ fixtures, CLI text round-trip and correspondence of the emitted statement
 to the intended problem. Inspect the generated statement when changing
 any of them. The proofs cover the represented model. They do not verify
 Rust implementations, device casts, intermediate floating-point arithmetic,
-convergence, SOCP or MILP. Witnesses are supplied by the caller. Large sparse
-proof generation and automatic witness extraction remain future work.
+convergence or internal search decisions. The cone example exports model
+and answer bits from Rust. The other examples state their original models
+separately from the CLI input. Large sparse proof generation remains open.
 
 For arithmetic inside kernels, [FloatSpec](https://github.com/Beneficial-AI-Foundation/FloatSpec/blob/158263e983ec3925e02b10f5b312498bf414e0f1/README.md)
 is a candidate for modeling rounding and operation errors. The current

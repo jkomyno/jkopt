@@ -191,7 +191,9 @@ gave the same simplex answer. The points on seeds 20985 and 21254
 are already inside their variable boxes. Rational evaluation of the
 exported binary64 values gives maximum row violations of `5.36e-7`
 and `1.25e-6` respectively. Clamping alone cannot catch these cases.
-The extended check below reproduces the nonzero exit.
+The extended check below reproduces the nonzero exit on the historical
+builds. The [follow-up](lean-certificates.md) fixes all four and requires
+exact Lean replay on the current answers.
 
 ### Repeating the logic comparison
 
