@@ -10,6 +10,7 @@ from fractions import Fraction as F
 from pathlib import Path
 
 from certificate import HERE, Problem, Witness, Word, check, emit, emit_nearby, number
+from rays import infeasible, unbounded
 from recover import reconstruct, recover
 
 sys.path.insert(0, str(HERE.parent / "scripts"))
@@ -150,6 +151,32 @@ def cone_answers(binary):
         yield "Cone" + precision, emit(problem, witness, report)
 
 
+def ray_answers(binary):
+    run = subprocess.run(
+        [binary.parent / "examples" / "lean_rays"],
+        text=True,
+        capture_output=True,
+        timeout=10,
+        check=True,
+    )
+    for label, line in zip(
+        ("Infeasible", "Unbounded"), run.stdout.splitlines(), strict=True
+    ):
+        status, *words = line.split()
+        if status != label or len(words) != (6 if label == "Infeasible" else 9):
+            raise ValueError("unexpected simplex certificate")
+        c, d, a, b, rhs, *witness = (Word("f64", int(w, 16)) for w in words)
+        problem = Problem((c, d), (((a, b), rhs), ((-1, 0), 0), ((0, -1), 0)))
+        if label == "Infeasible":
+            # Supply the implied prices of both nonnegativity bounds.
+            # Lean must still verify the signs and full cancellation.
+            (y,) = witness
+            prices = (y, y.exact() * a.exact(), y.exact() * b.exact())
+            yield label, infeasible(problem, prices)
+        else:
+            yield label, unbounded(problem, witness[:2], witness[2:])
+
+
 def mixed_integer_answer(binary):
     point, report = solve(binary, MILP, "f64", ["x", "y", "z"], "milp")
     rows = (
@@ -199,6 +226,7 @@ def replay(binary, save, strict):
         "Jkopt.coneNonneg",
         "Jkopt.splitBound",
         "Jkopt.impossible",
+        "Jkopt.unboundedRay",
         "Jkopt.widenHalf",
         "Jkopt.widenToDouble",
         "Jkopt.widenSingle",
@@ -300,6 +328,9 @@ theorem missed : max 1 |cost point| / 10^8 < |{number(old_report)} - cost point|
 
     for name, proof in cone_answers(binary):
         add(name, proof, "report")
+        certified.append(name)
+    for name, proof in ray_answers(binary):
+        add(name, proof)
         certified.append(name)
     add("MixedInteger", mixed_integer_answer(binary), "report")
     certified.append("MixedInteger")

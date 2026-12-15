@@ -3,12 +3,12 @@
 Run `mise run check-lean` from the repository root. The first run needs
 network access to install Lean 4.36.0, Lake packages and the relevant mathlib
 cache. Subsequent proof checks can use the installed tools and local artifacts.
-The task builds the release CLI and cone example, exercises controls and checks one
+The task builds the release CLI and two examples, exercises controls and checks one
 batch of proofs. This adds no dependency or work to a normal Rust solve.
 
 ## What a pass means
 
-For a direct certificate, Lean checks that the exported point
+For a direct optimality certificate, Lean checks that the exported point
 satisfies every represented constraint **exactly**. It proves a lower bound
 `L` for every feasible real point and an attained upper bound `U = f(point)`
 with `U − L ≤ ε`. If supplied, the reported objective must also be between
@@ -57,7 +57,7 @@ Lean checks the concrete result in each case. The per-batch subprocess has
 a 90-second deadline and uses a single Lean worker with a 2048 MB Lean memory
 limit. The input is trusted local code. This is not a sandbox for arbitrary Lean.
 
-The standard replay runs 58 CPU solves. It distinguishes two guarantees.
+The standard replay runs 60 CPU solves. The claims depend on the returned status and point.
 
 | Live outputs | Check |
 | --- | --- |
@@ -66,7 +66,16 @@ The standard replay runs 58 CPU solves. It distinguishes two guarantees.
 | 29 further scaled LPs | Exact feasibility, objective and zero gap on the exported binary64 words. |
 | 9 rounded LP vertices | A separate rational optimum, each coordinate of the exported point, its cost and the reported objective are checked. Each difference from the exact optimum must be within 1e-12. **No feasibility claim for the rounded point.** |
 | 2 [affine cone solves](../examples/lean_cone.rs) | Minimize t with (t + 2, 3, 4) in the Lorentz cone. Both precisions pass at 1e-8 with the supplied dual (1, −3/5, −4/5). |
+| 2 [simplex witnesses](../examples/lean_rays.rs) | A signed Farkas certificate proves infeasibility. A feasible base point and a direction with negative slope prove unboundedness below. |
 | 1 MILP | A two-split proof gives −3/2 for two binaries and a continuous variable. The root relaxation is −2. |
+
+The [ray checks](rays.py) take linear upper inequalities, including bounds as
+rows. For infeasibility, jkopt returns nonpositive upper-row prices. Lean
+negates them and checks that the weighted sum of slacks is a negative
+constant. For unboundedness it verifies that every point at nonnegative
+distance along the ray satisfies every row and proves a point exists below
+each real cost threshold. Both examples use the actual simplex witnesses.
+A numerical certificate with a small violation may fail this exact test.
 
 Lean also refutes the three [archived simplex answers](../benchmarks/conflict-cuts.md#open-lp-accuracy-failures)
 and proves the four exact optima. It checks all 18 further historical
@@ -154,8 +163,9 @@ fixtures, CLI text round-trip and correspondence of the emitted statement
 to the intended problem. Inspect the generated statement when changing
 any of them. The proofs cover the represented model. They do not verify
 Rust implementations, device casts, intermediate floating-point arithmetic,
-convergence or internal search decisions. The cone example exports model
-and answer bits from Rust. The other examples state their original models
+convergence or internal search decisions. The cone and ray examples export
+coefficients and answer bits from Rust. Their shapes and variable bounds
+are part of the fixtures. The other examples state their original models
 separately from the CLI input. Large sparse proof generation remains open.
 
 For arithmetic inside kernels, [FloatSpec](https://github.com/Beneficial-AI-Foundation/FloatSpec/blob/158263e983ec3925e02b10f5b312498bf414e0f1/README.md)

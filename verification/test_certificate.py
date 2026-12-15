@@ -5,6 +5,7 @@ from fractions import Fraction
 from unittest.mock import patch
 
 from certificate import Leaf, Problem, Split, Witness, Word, check, emit_nearby, verify
+from rays import infeasible, unbounded
 from recover import reconstruct, recover
 
 LP = Problem((1,), (((-1,), -1),))
@@ -69,6 +70,26 @@ class Controls(unittest.TestCase):
         # The objective alone looks better than optimal.
         with self.assertRaisesRegex(RuntimeError, "error:"):
             verify(LP, Witness((0,), 1, 0, GOOD.prices))
+
+    def test_farkas_price_sign(self):
+        # Both constraints are feasible. The wrong sign would make a
+        # negative weighted sum possible even at x = 0.
+        p = Problem((0,), (((1,), 1), ((2,), 0)))
+        code = infeasible(p, (2, -1))
+        with self.assertRaisesRegex(RuntimeError, "error:"):
+            check("import Jkopt\nopen Jkopt\n" + code, ["result"])
+
+    def test_unbounded_requires_a_feasible_improving_ray(self):
+        p = Problem((-2, 1), (((1, -1), -1), ((-1, 0), 0), ((0, -1), 0)))
+        for base, direction in [
+            ((0, 0), (1, 1)),  # infeasible start
+            ((0, 1), (1, 0)),  # exits first row
+            ((0, 1), (1, 2)),  # feasible but cost is constant
+        ]:
+            with self.subTest(base=base, direction=direction):
+                code = unbounded(p, base, direction)
+                with self.assertRaisesRegex(RuntimeError, "error:"):
+                    check("import Jkopt\nopen Jkopt\n" + code, ["result"])
 
     def test_wrong_sign(self):
         # The polynomial identity holds but -x is unbounded below here.

@@ -30,6 +30,23 @@ theorem impossible {s : ℝ} (identity : (-1:ℝ) = s) (positive : 0 ≤ s) : Fa
   norm_num at positive
 
 
+/-- A feasible ray with negative slope beats every proposed lower bound. -/
+theorem unboundedRay {X : Type} {feasible : X → Prop} {cost : X → ℝ}
+    (path : ℝ → X) (slope : ℝ)
+    (valid : ∀ t, 0 ≤ t → feasible (path t))
+    (linear : ∀ t, cost (path t) = cost (path 0) + t * slope)
+    (improves : slope < 0) :
+    ∀ bound : ℝ, ∃ x, feasible x ∧ cost x < bound := by
+  intro bound
+  let offset := cost (path 0) - bound
+  let step := max 0 offset + 1
+  have larger : offset < step := lt_of_le_of_lt (le_max_right _ _) (lt_add_one _)
+  have positive : 0 < step := add_pos_of_nonneg_of_pos (le_max_left _ _) zero_lt_one
+  have down := neg_pos.mpr improves
+  refine ⟨_, valid (step / -slope) (div_pos positive down).le, ?_⟩
+  rw [linear, ← neg_neg slope, mul_neg, neg_neg (-slope), div_mul_cancel₀ _ down.ne', ← sub_eq_add_neg]
+  exact sub_lt_comm.mp larger
+
 /-- Lorentz membership without a floating-point norm or square root. -/
 def Lorentz (n : ℕ) (t : ℝ) (v : ℕ → ℝ) : Prop :=
   0 ≤ t ∧ ∑ i ∈ Finset.range n, (v i)^2 ≤ t^2
