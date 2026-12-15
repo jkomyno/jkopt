@@ -1606,12 +1606,14 @@ fn search(
                         && !nested
                         && !partition
                         && !implied_upper
-                        && !wide
                         && (16..=20_000).contains(&original.num_vars())
                         && original.num_rows() <= 4096
                         && split.is_some()
                         && !dominated(bound, best)
-                        && binary(original, integer_columns)
+                        && ((!wide && binary(original, integer_columns))
+                            || (path.is_empty()
+                                && result.incumbent.is_none()
+                                && neighborhood::mixed_binary(original, integer_columns)))
                     {
                         root_hint = Some(lp.x.clone());
                     }
@@ -1754,7 +1756,7 @@ fn search(
                         && !expired()
                     {
                         let had = result.incumbent.is_some();
-                        improved = had;
+                        improved = had || integer_columns.len() < original.num_vars();
                         pumped = true;
                         let deadline = settings
                             .time_limit

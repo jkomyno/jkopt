@@ -1,4 +1,5 @@
-//! Primal heuristics for binary models. A feasibility pump looks for a first
+//! Fix rounded switches and reoptimize the continuous variables.
+//! On pure binary models a feasibility pump looks for a first
 //! point, then RINS and local branching search boxes and balls around the best
 //! one. Nothing here prunes the tree: callers only receive verified points.
 
@@ -14,6 +15,15 @@ const RADIUS: usize = 10;
 const INTEGRAL: f64 = 1e-6;
 
 type Oracle<'a> = dyn FnMut(&mut Solver) -> Option<Solution> + 'a;
+
+pub(super) fn mixed_binary(p: &Problem, ids: &[usize]) -> bool {
+    let vars = p.var_bounds();
+    !ids.is_empty()
+        && ids.len() < p.num_vars()
+        && ids
+            .iter()
+            .all(|&j| vars.lower()[j] == 0. && vars.upper()[j] == 1.)
+}
 
 pub(super) fn run(
     p: &Problem,
@@ -32,7 +42,7 @@ pub(super) fn run(
         || p.constraints().nnz() > 1_000_000
         || root.len() != n
         || root.iter().any(|v| !v.is_finite())
-        || !super::binary(p, integers)
+        || !(super::binary(p, integers) || (incumbent.is_none() && mixed_binary(p, integers)))
     {
         return None;
     }
@@ -53,6 +63,10 @@ pub(super) fn run(
         spent: false,
         solve,
     };
+
+    if integers.len() < n {
+        return s.fix_switches(&mut base, root);
+    }
 
     let mut found = None;
     let (mut x, mut cost) = if let Some(point) = incumbent {
@@ -113,6 +127,45 @@ impl Search<'_, '_> {
         let lp = (self.solve)(solver);
         self.spent |= lp.is_none();
         lp
+    }
+
+    // A fractional switch can carry essential flow even when its value
+    // is far below one half. Try the LP support before nearest rounding.
+    fn fix_switches(&mut self, solver: &mut Solver, root: &[f64]) -> Option<Incumbent> {
+        let vars = self.p.var_bounds();
+        let mut tried = BTreeSet::new();
+
+        for threshold in [INTEGRAL, 0.5, 1. - INTEGRAL, f64::NEG_INFINITY] {
+            // Thresholds give nested sets. Equal counts imply identical fixings.
+            let switches = self
+                .integers
+                .iter()
+                .filter(|&&j| root[j] > threshold)
+                .count();
+
+            if !tried.insert(switches) {
+                continue;
+            }
+
+            let mut lo = vars.lower().to_vec();
+            let mut hi = vars.upper().to_vec();
+
+            for &j in self.integers {
+                lo[j] = f64::from(root[j] > threshold);
+                hi[j] = lo[j];
+            }
+
+            solver.set_var_bounds(Bounds::new(lo, hi).ok()?).ok()?;
+            let lp = self.ask(solver)?;
+
+            if lp.status == Status::Optimal
+                && let Some(point) =
+                    candidate(self.p, lp.x, self.integers, solver.settings.tolerance)
+            {
+                return Some(point);
+            }
+        }
+        None
     }
 
     // Alternate between rounding and the LP point closest to the rounding.
@@ -384,6 +437,50 @@ mod tests {
             unit(n),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn small_switch_values_can_supply_essential_continuous_flow() {
+        // The relaxed point opens each plant at 10%. Opening both
+        // plants consumes capacity, so the two shipments must change.
+        let p = Problem::minimize(
+            vec![1., 1., 0., 1.],
+            Csr::from_triplets(
+                4,
+                4,
+                [
+                    (0, 0, 1.),
+                    (0, 1, -10.),
+                    (1, 2, 1.),
+                    (1, 3, -10.),
+                    (2, 0, 1.),
+                    (2, 2, 1.),
+                    (3, 0, 1.),
+                    (3, 1, 1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![f64::NEG_INFINITY, f64::NEG_INFINITY, 2., f64::NEG_INFINITY],
+                vec![0., 0., 2., 1.5],
+            )
+            .unwrap(),
+            Bounds::new(vec![0.; 4], vec![10., 1., 10., 1.]).unwrap(),
+        )
+        .unwrap();
+
+        let settings = Settings::default();
+        let root = [1., 0.1, 1., 0.1];
+        let mut calls = 0;
+        let point = run(&p, &[1, 3], &root, None, &settings, &mut |s| {
+            calls += 1;
+            Some(s.solve())
+        })
+        .unwrap();
+        assert_eq!(calls, 1);
+        assert_eq!(point.x, [0., 1., 2., 1.]);
+        assert_eq!(point.violation, 0.);
+        assert!(run(&p, &[1, 3], &root, None, &settings, &mut |_| None).is_none());
     }
 
     #[test]
