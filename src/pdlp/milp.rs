@@ -1756,7 +1756,7 @@ fn search(
                         && !expired()
                     {
                         let had = result.incumbent.is_some();
-                        improved = had || integer_columns.len() < original.num_vars();
+                        improved = had;
                         pumped = true;
                         let deadline = settings
                             .time_limit

@@ -42,7 +42,7 @@ pub(super) fn run(
         || p.constraints().nnz() > 1_000_000
         || root.len() != n
         || root.iter().any(|v| !v.is_finite())
-        || !(super::binary(p, integers) || (incumbent.is_none() && mixed_binary(p, integers)))
+        || !(super::binary(p, integers) || mixed_binary(p, integers))
     {
         return None;
     }
@@ -65,6 +65,9 @@ pub(super) fn run(
     };
 
     if integers.len() < n {
+        if let Some(point) = incumbent {
+            return s.reweight(&mut base, root, point);
+        }
         return s.fix_switches(&mut base, root);
     }
 
@@ -129,10 +132,81 @@ impl Search<'_, '_> {
         lp
     }
 
+    // Charge each open switch its full fixed cost at the previous
+    // usage. Cap the multiplier to let closed switches reopen. The
+    // second LP always uses the original objective and fixed switches.
+    fn reweight(
+        &mut self,
+        solver: &mut Solver,
+        root: &[f64],
+        point: &Incumbent,
+    ) -> Option<Incumbent> {
+        let p = self.p;
+        let sign = p.sense().sign();
+
+        if self.integers.iter().any(|&j| sign * p.objective()[j] <= 0.) {
+            return None;
+        }
+
+        let mut x = root.to_vec();
+        let mut best = sign * point.objective;
+        let mut found = None;
+        let mut fixed = Solver::new_simplex(p, solver.settings.clone()).ok()?;
+
+        for _ in 0..8 {
+            let mut cost = p.objective().to_vec();
+
+            for &j in self.integers {
+                cost[j] /= x[j].max(1. / 256.);
+            }
+            if solver.set_objective(cost).is_err() {
+                break;
+            }
+            let Some(lp) = self.ask(solver) else { break };
+
+            if lp.status != Status::Optimal {
+                break;
+            }
+
+            let stable = self.integers.iter().all(|&j| x[j] == lp.x[j]);
+            x = lp.x;
+
+            if let Some(point) = self.fixed_lp(&mut fixed, &x, INTEGRAL)
+                && sign * point.objective < best
+            {
+                best = sign * point.objective;
+                found = Some(point);
+            }
+            if stable || self.spent {
+                break;
+            }
+        }
+
+        found
+    }
+
+    fn fixed_lp(&mut self, solver: &mut Solver, x: &[f64], threshold: f64) -> Option<Incumbent> {
+        let vars = self.p.var_bounds();
+        let mut lo = vars.lower().to_vec();
+        let mut hi = vars.upper().to_vec();
+
+        for &j in self.integers {
+            lo[j] = f64::from(x[j] > threshold);
+            hi[j] = lo[j];
+        }
+        solver.set_var_bounds(Bounds::new(lo, hi).ok()?).ok()?;
+        let lp = self.ask(solver)?;
+
+        if lp.status != Status::Optimal {
+            return None;
+        }
+
+        candidate(self.p, lp.x, self.integers, solver.settings.tolerance)
+    }
+
     // A fractional switch can carry essential flow even when its value
     // is far below one half. Try the LP support before nearest rounding.
     fn fix_switches(&mut self, solver: &mut Solver, root: &[f64]) -> Option<Incumbent> {
-        let vars = self.p.var_bounds();
         let mut tried = BTreeSet::new();
 
         for threshold in [INTEGRAL, 0.5, 1. - INTEGRAL, f64::NEG_INFINITY] {
@@ -147,22 +221,11 @@ impl Search<'_, '_> {
                 continue;
             }
 
-            let mut lo = vars.lower().to_vec();
-            let mut hi = vars.upper().to_vec();
-
-            for &j in self.integers {
-                lo[j] = f64::from(root[j] > threshold);
-                hi[j] = lo[j];
-            }
-
-            solver.set_var_bounds(Bounds::new(lo, hi).ok()?).ok()?;
-            let lp = self.ask(solver)?;
-
-            if lp.status == Status::Optimal
-                && let Some(point) =
-                    candidate(self.p, lp.x, self.integers, solver.settings.tolerance)
-            {
+            if let Some(point) = self.fixed_lp(solver, root, threshold) {
                 return Some(point);
+            }
+            if self.spent {
+                break;
             }
         }
         None
@@ -481,6 +544,20 @@ mod tests {
         assert_eq!(point.x, [0., 1., 2., 1.]);
         assert_eq!(point.violation, 0.);
         assert!(run(&p, &[1, 3], &root, None, &settings, &mut |_| None).is_none());
+
+        let mut remaining = 2;
+        let better = run(&p, &[1, 3], &root, Some(&point), &settings, &mut |solver| {
+            if remaining == 0 {
+                return None;
+            }
+            remaining -= 1;
+            Some(solver.solve())
+        })
+        .unwrap();
+
+        assert_eq!(better.objective, 1.);
+        assert_eq!(better.x, [0., 0., 2., 1.]);
+        assert_eq!(better.violation, 0.);
     }
 
     #[test]
