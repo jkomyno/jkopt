@@ -152,13 +152,36 @@ times. Dual bounds improved 14 times and weakened 10 times across all
 178 pairs. The shifted time stayed at 7.42 s. The retry only runs on
 failed relaxations, and wall-clock limits can also change the search.
 
+## Final numerical checks
+
+Revision `c4b496b` retains the row side in the compensated dot product
+when checking MILP points and the feasible start of an LP ray. A
+two-variable test for `2^30 z + x = 2^30` with `z = 1` failed before the
+change. Both signs of `x = 2e-8` were indistinguishable from zero after
+rounding the activity. The check now rejects both at tolerance `1e-8`
+and measures a residual of `5e-9` for the smaller test points.
+
+All 3,000 additional [rational LP checks](../scripts/check_small_lp.py)
+on seeds 12,000–14,999 passed, with a maximum normalized objective
+error below `5.59e-9`. All 2,000 scaled binary models passed again,
+as did 1,024 additional flow cases on seeds 512–1,023.
+
+On a [fresh logic sample](results/branch-final-logic.tsv) with seeds
+36–47, all three solvers again proved all 60 optima. The independent
+checker used extended-precision products and sums. Median paired solver
+speedup was 114.5× over `afc4907` and 397.5× over HiGHS 1.16.1.
+The new solver cleared 100× against HiGHS in 46 of 60 cases. Including
+worker startup and parsing, the median speedup was 39.95× and 12 cases
+cleared 100×. These are planted instances with three literals per row.
+
 ## Reproduction
 
 Build each revision with
 `mise exec -- cargo build --release --locked --features direct --bin jkopt`.
 Save the executables separately and set `before` and `after` to their
 paths. With the cached MIPLIB inputs, run the following from the
-repository root. Set `recovered` to the executable at `368b368`.
+repository root. Set `recovered` to the executable at `368b368` and
+`final` to the executable at `c4b496b`.
 
 ```sh
 export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1
@@ -184,4 +207,16 @@ uv run scripts/compare_miplib.py "$recovered" --baseline "$after" --seconds 10 \
   --wall 40 --names supportcase40 traininstance2 traininstance6 leo1 leo2
 uv run scripts/compare_miplib.py "$recovered" --baseline "$after" --seconds 10 \
   --wall 40 --names $(branch_models miplib)
+python3 scripts/check_small_lp.py "$final" --start 12000 --seeds 3000
+python3 scripts/milp_stability.py "$final" --seeds 400
+python3 scripts/check_flow.py "$final" --start 512 --seeds 512
+uv run scripts/compare_logic.py "$before" "$final" --offset 36 --seeds 12 --seconds 5
+PYTHONPATH=scripts python3 - <<'PY'
+from pathlib import Path
+from report_miplib import paired_speedups, read
+
+rows = read(Path("benchmarks/results/branch-final-logic.tsv"))
+for field in ("solve_s", "wall_s"):
+    print(field, paired_speedups(rows, field))
+PY
 ```
