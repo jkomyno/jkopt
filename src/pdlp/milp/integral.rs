@@ -189,6 +189,59 @@ fn residues(
     Some(())
 }
 
+// The other terms sum to a multiple of d. Subtract the most favorable
+// contribution of a bounded variable, round the remainder to that
+// multiple, then restore its least favorable contribution.
+fn tighten_remainder(
+    cols: &[u32],
+    a: &[f64],
+    lo: &[f64],
+    hi: &[f64],
+    lower: &mut f64,
+    upper: &mut f64,
+) {
+    let Some(k) = (0..a.len()).min_by_key(|&i| a[i].abs() as i64) else {
+        return;
+    };
+    let j = cols[k] as usize;
+
+    if !lo[j].is_finite() || !hi[j].is_finite() {
+        return;
+    }
+
+    let d = a[..k]
+        .iter()
+        .chain(&a[k + 1..])
+        .fold(0, |g, v| gcd(g, v.abs() as i64));
+
+    let (l, h) = (lo[j] as i128, hi[j] as i128);
+    let v = a[k] as i128;
+    let d = i128::from(d);
+
+    if d == 0 || v.abs() * (h - l) >= d {
+        return;
+    }
+
+    let round = |u: f64, v: i128| {
+        if u.abs() > (1_u64 << 51) as f64 {
+            return u;
+        }
+        let rhs = u.floor() as i128;
+        let (min, max) = if v > 0 {
+            (v * l, v * h)
+        } else {
+            (v * h, v * l)
+        };
+
+        // The intermediates fit in 106 bits. Since max - min < d,
+        // the final value is within d of rhs and fits exactly in f64.
+        let bound = (rhs - min).div_euclid(d) * d + max;
+        u.min(bound as f64)
+    };
+    *lower = -round(-*lower, -v);
+    *upper = round(*upper, v);
+}
+
 pub(super) struct Cuts {
     pub rows: Bounds,
     pub objective_step: Option<i64>,
@@ -288,6 +341,11 @@ impl Cuts {
             if upper[i].abs() <= MAX {
                 upper[i] = ((upper[i].floor() as i64).div_euclid(unit) * unit) as f64;
             }
+
+            if values.len() >= 2 && values.iter().any(|a| a.abs() > unit as f64) {
+                tighten_remainder(cols, values, lo, hi, &mut lower[i], &mut upper[i]);
+            }
+
             if lower[i] > upper[i] {
                 return None;
             }
@@ -383,6 +441,49 @@ impl Cuts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_remainders_preserve_signed_integer_slices() {
+        for v in [-3., -1., 1., 3.] {
+            for left in -3..=2 {
+                for right in left..=3 {
+                    for side in -20..=20 {
+                        let mut l = side as f64;
+                        let mut h = l + 5.;
+                        let a = [-14., v, 21.];
+                        let lo = [-2., left as f64, -2.];
+                        let hi = [2., right as f64, 2.];
+                        tighten_remainder(&[0, 1, 2], &a, &lo, &hi, &mut l, &mut h);
+                        assert!(l >= side as f64 && h <= side as f64 + 5.);
+
+                        for k in -5..=5 {
+                            for x in left..=right {
+                                let value = (7 * k) as f64 + v * x as f64;
+                                assert_eq!(
+                                    (side as f64..=side as f64 + 5.).contains(&value),
+                                    (l..=h).contains(&value)
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn small_switch_cannot_bridge_the_next_multiple() {
+        let (mut l, mut h) = (4200., 8500.);
+        tighten_remainder(
+            &[0, 1, 2],
+            &[4000., 4000., 1.],
+            &[0.; 3],
+            &[4., 4., 1.],
+            &mut l,
+            &mut h,
+        );
+        assert_eq!((l, h), (8000., 8001.));
+    }
 
     #[test]
     fn signed_residues_match_direct_divisibility() {
