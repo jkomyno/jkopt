@@ -69,13 +69,13 @@ impl Certificate {
 // At an infinite endpoint the sign of a dot product matters even after
 // cancellation. Retain both the multiplication and addition remainders.
 #[derive(Clone, Copy, Default)]
-struct Dot {
+pub(super) struct Dot {
     sum: f64,
     error: f64,
 }
 
 impl Dot {
-    fn add(&mut self, a: f64, b: f64) {
+    pub(super) fn add(&mut self, a: f64, b: f64) {
         let product = a * b;
 
         if a != 0.0 && b != 0.0 && !product.is_normal() {
@@ -88,7 +88,7 @@ impl Dot {
         self.sum = next;
     }
 
-    fn value(self) -> f64 {
+    pub(super) fn value(self) -> f64 {
         self.sum + self.error
     }
 
@@ -153,13 +153,19 @@ fn separates(problem: &Problem, vars: &Bounds, y: &[f64]) -> bool {
     if y.len() != problem.num_rows() {
         return false;
     }
-    let (gap, magnitude) = box_minimum(problem, vars, y, None);
+    let (gap, magnitude) = box_minimum(problem, vars, y, &[], None);
     gap.is_finite() && gap > 1e-10 * magnitude
 }
 
 // Minimize cᵀx + offset + yᵀ(z - Ax) over the independent boxes for x and
 // row activities z. For a separating ray c and the offset are zero.
-fn box_minimum(problem: &Problem, vars: &Bounds, y: &[f64], cost: Option<f64>) -> (f64, f64) {
+fn box_minimum(
+    problem: &Problem,
+    vars: &Bounds,
+    y: &[f64],
+    tail: &[f64],
+    cost: Option<f64>,
+) -> (f64, f64) {
     let mut reduced = vec![Dot::default(); problem.num_vars()];
     let mut gap = Dot::default();
 
@@ -172,7 +178,9 @@ fn box_minimum(problem: &Problem, vars: &Bounds, y: &[f64], cost: Option<f64>) -
     }
 
     let mut magnitude = 0.0;
-    let mut price = |bounds: &Bounds, i: usize, multiplier: f64| {
+    let mut price = |bounds: &Bounds, i: usize, hi: f64, lo: f64| {
+        let multiplier = hi + lo;
+
         if multiplier != 0.0 {
             let endpoint = if multiplier > 0.0 {
                 bounds.lower()[i]
@@ -181,31 +189,53 @@ fn box_minimum(problem: &Problem, vars: &Bounds, y: &[f64], cost: Option<f64>) -
             };
 
             let term = multiplier * endpoint;
-            gap.add(multiplier, endpoint);
+            // Keep the low part through the multiplication. A large
+            // endpoint can magnify the rounding of a reduced cost.
+            gap.add(hi, endpoint);
+
+            if lo != 0. {
+                gap.add(lo, endpoint);
+            }
+
             magnitude += term.abs();
         }
     };
 
     for (row, &value) in y.iter().enumerate() {
-        if value == 0.0 {
+        let low = tail.get(row).copied().unwrap_or(0.);
+
+        if value == 0.0 && low == 0. {
             continue;
         }
-        price(problem.row_bounds(), row, value);
+        price(problem.row_bounds(), row, value, low);
         let (indices, values) = problem.constraints().row(row);
 
         for (&col, &a) in indices.iter().zip(values) {
             reduced[col as usize].add(-value, a);
+
+            if low != 0. {
+                reduced[col as usize].add(-low, a);
+            }
         }
     }
     for (col, value) in reduced.into_iter().enumerate() {
-        price(vars, col, value.value());
+        price(vars, col, value.sum, value.error);
     }
 
     (gap.value(), magnitude)
 }
 
 pub(super) fn lower_bound(problem: &Problem, vars: &Bounds, y: &[f64]) -> Option<f64> {
-    let (bound, _) = box_minimum(problem, vars, y, Some(problem.sense().sign()));
+    refined_bound(problem, vars, y, &[])
+}
+
+pub(super) fn refined_bound(
+    problem: &Problem,
+    vars: &Bounds,
+    y: &[f64],
+    tail: &[f64],
+) -> Option<f64> {
+    let (bound, _) = box_minimum(problem, vars, y, tail, Some(problem.sense().sign()));
     bound.is_finite().then_some(bound)
 }
 
@@ -252,7 +282,14 @@ pub(super) fn rational_bound(problem: &Problem, vars: &Bounds, y: &[f64]) -> Opt
     }
 
     let scaled: Vec<_> = y.iter().map(|v| (v * q).round()).collect();
-    let (scaled_bound, _) = box_minimum(problem, vars, &scaled, Some(q * problem.sense().sign()));
+    let (scaled_bound, _) = box_minimum(
+        problem,
+        vars,
+        &scaled,
+        &[],
+        Some(q * problem.sense().sign()),
+    );
+
     let bound = scaled_bound / q;
     let bound = if bound.mul_add(q, -scaled_bound) > 0. {
         bound.next_down()

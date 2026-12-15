@@ -143,6 +143,10 @@ impl Factor {
         self.updates += 1;
     }
 
+    pub(super) fn has_updates(&self) -> bool {
+        self.updates != 0
+    }
+
     // Limit both accumulated roundoff and the cost of applying a long
     // update chain. Narrow models have at most n structural basic columns.
     pub(super) fn needs_rebuild(&self, n: usize) -> bool {

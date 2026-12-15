@@ -336,8 +336,9 @@ pub struct Solution {
     pub y: Vec<f64>,
     /// Objective value at `x`.
     pub objective: f64,
-    /// Dual objective estimate at the returned point. A certified bound
-    /// requires dual feasibility and, for a quadratic objective, exact
+    /// Dual objective estimate at the returned point. Simplex can retain
+    /// low bits from refining the prices that are rounded away in `y`.
+    /// A certified bound requires dual feasibility and, for a quadratic objective, exact
     /// stationarity at `x`.
     pub dual_objective: f64,
     /// How close the point is to optimal.

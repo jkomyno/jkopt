@@ -1509,8 +1509,40 @@ fn reprices_when_scaling_or_clamping_hides_an_active_constraint() {
 }
 
 #[test]
+fn retains_reduced_cost_roundoff_through_endpoint_pricing() {
+    // Reduced from seed 447374. The row price -7/3 and the optimal y
+    // coordinate 2/3 both round, while the two dual terms exceed 7e10.
+    let p = Problem::minimize(
+        vec![4., 7.],
+        Csr::from_triplets(1, 2, [(0, 0, -3_221_225_472.), (0, 1, -3.)]).unwrap(),
+        Bounds::at_most(vec![-32_212_254_722.]).unwrap(),
+        Bounds::new(vec![0.; 2], vec![10.; 2]).unwrap(),
+    )
+    .unwrap();
+
+    let solution = Solver::new_simplex(&p, settings()).unwrap().solve();
+    assert_eq!(solution.status, Status::Optimal, "{solution:?}");
+    assert!((solution.objective - 134. / 3.).abs() < 1e-13);
+    assert!((solution.dual_objective - 134. / 3.).abs() < 1e-13);
+}
+
+#[test]
 fn recovers_scaled_vertices_and_bounds_after_cancellation() {
     for (seed, cost, rows, point) in [
+        // A better point used to be rejected because its dual value
+        // rounded away from the exact zero objective.
+        (
+            76570,
+            [4., -3.],
+            [
+                (536_870_912., -8., 3_221_225_408.),
+                (-50_331_648., 16., -301_989_760.),
+                (67_108_864., -100_663_296., -402_653_178.),
+                (-1_073_741_824., -25_165_824., -6_643_777_534.),
+                (-1_610_612_736., 2., -9_663_676_397.),
+            ],
+            [6., 8.],
+        ),
         // Oracle seed 16037
         (
             16037,
@@ -1600,7 +1632,7 @@ fn recovers_scaled_vertices_and_bounds_after_cancellation() {
 
         // A small relative KKT residual on the same rows can fool PDHG
         // independently of the simplex pricing decision.
-        if seed != 26752 {
+        if matches!(seed, 16037 | 20985 | 21254) {
             let mut first_order = Solver::new(
                 &p,
                 Settings {

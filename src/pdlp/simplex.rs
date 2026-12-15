@@ -1313,6 +1313,12 @@ impl Simplex {
             .map(|(z, d)| z * d)
             .collect();
 
+        // Tighten only when a unit displacement can move the cost by
+        // more than the scale of the current objective.
+        let cost = certificate::linear_objective(problem, &x).abs().max(1.);
+        let largest = problem.objective().iter().fold(cost, |m, c| m.max(c.abs()));
+        let tol = tol * (cost / largest);
+
         let mut delta: Vec<_> = state.z[n..]
             .iter()
             .zip(&self.scale[n..])
@@ -1389,6 +1395,7 @@ impl Simplex {
         // of how many bounds a single pivot crosses. Switch to least
         // index pivots only on repetition, keeping long runs productive.
         let mut checkpoint = Vec::new();
+        let mut refreshed = false;
         let mut bland = false;
         let mut interval = 1u64;
         let mut remaining = 0;
@@ -1398,7 +1405,9 @@ impl Simplex {
                 return (Status::NumericalError, None);
             }
 
-            if self.status == checkpoint {
+            // Rechecking the same basis once after a rebuild does not
+            // count as cycling. Keep the checkpoint across that check.
+            if !std::mem::take(&mut refreshed) && self.status == checkpoint {
                 if bland {
                     return (Status::NumericalError, None);
                 }
@@ -1433,6 +1442,23 @@ impl Simplex {
                 else {
                     return (Status::Optimal, None);
                 };
+
+                // Recheck on a fresh factor first. An update can lose the
+                // sign of a tiny pivot or create a spurious basic miss.
+                if self.factor.has_updates() {
+                    if !self
+                        .factor
+                        .rebuild(&self.columns, &mut self.basic, &mut self.weights)
+                    {
+                        return (Status::NumericalError, None);
+                    }
+
+                    *state = self.start(problem, state.phase);
+                    pivot.violations.clear();
+                    pivot.dual_feasible = false;
+                    refreshed = true;
+                    continue;
+                }
 
                 // The rounded step length may be zero. Exchange the basis
                 // without flips, then solve it afresh in original row order.
@@ -1692,7 +1718,7 @@ impl Simplex {
         products: &kkt::Products,
         x: &mut [f64],
         y: &mut [f64],
-    ) {
+    ) -> Vec<f64> {
         let n = x.len();
         let units = &self.scale[n..];
         let mut residual: Vec<_> = products
@@ -1721,15 +1747,45 @@ impl Simplex {
         for (i, &j) in self.basic.iter().enumerate() {
             if j < n {
                 x[j] += self.scale[j] * residual[i];
-                price[i] = (problem.sense().sign() * problem.objective()[j] - products.aty[j])
-                    * self.scale[j];
+                // B contains -A with power-of-two scaling. Subtract the
+                // transpose product before rounding, as for the primal
+                // residual above. One ulp here can move the dual bound.
+                let cost = problem.sense().sign() * problem.objective()[j];
+                let mut reduced = certificate::Dot::default();
+                reduced.add(cost, self.scale[j]);
+                let (indices, entries) = self.columns.row(j);
+
+                for (&row, &a) in indices.iter().zip(entries) {
+                    let r = row as usize;
+                    reduced.add(a, y[r] * units[r]);
+                }
+                price[i] = reduced.value();
+
+                if !price[i].is_finite() {
+                    price[i] = (cost - products.aty[j]) * self.scale[j];
+                }
             }
         }
         self.factor.solve_transpose(&mut price);
 
-        for ((v, a), &scale) in y.iter_mut().zip(price).zip(units) {
-            *v -= a / scale;
+        for (i, ((v, a), &scale)) in y.iter_mut().zip(&mut price).zip(units).enumerate() {
+            // A basic activity has zero price. Even a tiny wrong sign
+            // can select an infinite endpoint in the box minimum.
+            if self.status[n + i] == Basic {
+                *v = 0.;
+                *a = 0.;
+            } else {
+                // TwoSum preserves the part of the correction too small
+                // to store in the exported price.
+                let change = -*a / scale;
+                let sum = *v + change;
+                let rounded = sum - *v;
+                *a = (*v - (sum - rounded)) + (change - rounded);
+                *v = sum;
+            }
         }
+
+        price
     }
 
     // When neither side is feasible and a cost points to infinity,
@@ -1798,8 +1854,16 @@ impl Simplex {
 
         if status == Status::Optimal && kkt.worst() > 1e-13 && !settings.expired(start) {
             let (mut trial_x, mut trial_y) = (x.clone(), y.clone());
-            self.correct(problem, &activity, &products, &mut trial_x, &mut trial_y);
-            let refined = kkt::evaluate(problem, &trial_x, &trial_y, &mut products);
+            let tail = self.correct(problem, &activity, &products, &mut trial_x, &mut trial_y);
+            let mut refined = kkt::evaluate(problem, &trial_x, &trial_y, &mut products);
+
+            // Compare both points with compensated dual objectives before
+            // deciding whether to discard a correction. Large opposing
+            // prices can reverse the ordering of the two rounded gaps.
+            if kkt.gap.max(refined.gap) > 1e-13 {
+                Self::reprice(problem, &y, &[], &mut kkt);
+                Self::reprice(problem, &trial_y, &tail, &mut refined);
+            }
 
             // Cancellation in the dual objective can make a slightly
             // infeasible point appear closer to that estimate. Prefer
@@ -1832,18 +1896,15 @@ impl Simplex {
             });
         }
 
-        // Cancellation between large priced endpoints can swamp the gap.
-        // Recompute the entire box minimum, including reduced costs.
-        if status == Status::Optimal
-            && kkt.gap > settings.tolerance
-            && let Some(bound) = certificate::lower_bound(problem, problem.var_bounds(), &y)
-        {
+        (x, y, kkt)
+    }
+
+    fn reprice(problem: &Problem, y: &[f64], tail: &[f64], kkt: &mut kkt::Kkt) {
+        if let Some(bound) = certificate::refined_bound(problem, problem.var_bounds(), y, tail) {
             kkt.dual_objective = bound;
             kkt.gap = (kkt.primal_objective - bound).abs()
                 / (1. + kkt.primal_objective.abs() + bound.abs());
         }
-
-        (x, y, kkt)
     }
 
     // A basic miss can be tiny relative to a large row, or get amplified
