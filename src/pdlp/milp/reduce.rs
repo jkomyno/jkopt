@@ -118,6 +118,7 @@ fn collapse_copies(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
     for (k, &j) in columns.iter().enumerate() {
         index[j] = k;
     }
+
     let mut copies = Vec::new();
     let mut keep = Vec::new();
     let rows = p.row_bounds();
@@ -141,8 +142,10 @@ fn collapse_copies(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
             })
         {
             let source = cols[k] as usize;
+
             for &j in cols {
                 let j = j as usize;
+
                 if j != source {
                     index[j] = index[source];
                     copies.push((j, source));
@@ -156,6 +159,7 @@ fn collapse_copies(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
     if index.contains(&usize::MAX) || stop() {
         return None;
     }
+
     let entries = keep.iter().enumerate().flat_map(|(i, &r)| {
         let (cols, values) = a.row(r);
         let index = &index;
@@ -163,10 +167,12 @@ fn collapse_copies(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
             .zip(values)
             .map(move |(&j, &v)| (i, index[j as usize], v))
     });
+
     let build = match p.sense() {
         Sense::Minimize => Problem::minimize,
         Sense::Maximize => Problem::maximize,
     };
+
     let pick = |v: &[f64]| keep.iter().map(|&i| v[i]).collect();
     let problem = build(
         columns.iter().map(|&j| p.objective()[j]).collect(),
@@ -177,6 +183,7 @@ fn collapse_copies(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
     .ok()?
     .with_offset(p.offset())
     .ok()?;
+
     Some(Reduced {
         problem,
         integers: (0..columns.len()).collect(),
@@ -418,6 +425,7 @@ mod tests {
             (3, 4, 1.),
             (3, 6, 1.),
         ];
+
         let make = |upper| {
             Problem::maximize(
                 vec![5., 0., 0., 0., 0., 3., 0., 0.],
