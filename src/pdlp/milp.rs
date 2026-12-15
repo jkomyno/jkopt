@@ -20,6 +20,7 @@ mod capacity;
 mod cardinality;
 mod chains;
 mod conflict;
+mod cover;
 mod cuboids;
 mod disjoint;
 mod disjunction;
@@ -1174,6 +1175,25 @@ fn search(
     {
         result.first_incumbent_time = Some(first.unwrap_or_else(|| start.elapsed()));
         result.incumbent = Some(point);
+    }
+
+    if !nested
+        && !priced
+        && !expired()
+        && let Some(lower) = cover::demand(original, integer_columns, &mut || {
+            if result.iterations >= settings.iteration_limit / 10
+                || settings.cancelled()
+                || settings
+                    .time_limit
+                    .is_some_and(|t| start.elapsed() >= t / 5)
+            {
+                return false;
+            }
+            result.iterations += 1;
+            true
+        })
+    {
+        bound = bound.max(lower);
     }
 
     if let Some(point) = &result.incumbent

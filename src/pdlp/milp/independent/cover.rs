@@ -88,24 +88,6 @@ fn maximal(g: &[Vec<usize>]) -> Vec<Vec<usize>> {
     rows
 }
 
-fn certify(rows: &[Vec<usize>], prices: &[f64], n: usize) -> usize {
-    const UNIT: i64 = 1 << 24;
-    let mut deficit = vec![UNIT; n];
-    let mut cost = 0;
-
-    for (row, &v) in rows.iter().zip(prices) {
-        let weight = (v.clamp(0., 1.) * UNIT as f64).round() as i64;
-        cost += weight;
-
-        for &j in row {
-            deficit[j] -= weight;
-        }
-    }
-
-    cost += deficit.iter().map(|&d| d.max(0)).sum::<i64>();
-    (cost / UNIT) as usize
-}
-
 pub(super) fn bound(g: &[Vec<usize>], lower: usize, step: &mut impl FnMut() -> bool) -> usize {
     let n = g.len();
 
@@ -115,66 +97,8 @@ pub(super) fn bound(g: &[Vec<usize>], lower: usize, step: &mut impl FnMut() -> b
 
     let rows = maximal(g);
 
-    let mut count = vec![0; n];
-
-    for row in &rows {
-        for &j in row {
-            count[j] += 1;
-        }
-    }
-
-    let Some(lips) = rows
-        .iter()
-        .map(|r| r.iter().map(|&j| count[j]).sum::<i32>())
-        .max()
-    else {
-        return n;
-    };
-
-    let mut y = vec![0.; rows.len()];
-    let mut prices = y.clone();
-
-    let mut slack = vec![0.; n];
-    let mut best = n;
-
-    // Accelerated projected gradient on the sum of clique prices
-    // plus smoothed positive parts of the singleton deficits.
-    for t in 0..2000 {
-        if !step() {
-            break;
-        }
-
-        let mu = 0.4 / (1. + (t / 100) as f64).powi(2);
-
-        slack.fill(1.);
-
-        for (r, &v) in rows.iter().zip(&y) {
-            for &j in r {
-                slack[j] -= v;
-            }
-        }
-
-        for v in &mut slack {
-            *v = (*v / mu).clamp(0., 1.);
-        }
-
-        for ((r, v), q) in rows.iter().zip(&mut y).zip(&mut prices) {
-            let b = (*v + mu / f64::from(lips) * (r.iter().map(|&i| slack[i]).sum::<f64>() - 1.))
-                .max(0.);
-            *v = b + (b - *q) * (t as f64 / (t + 3) as f64);
-            *q = b;
-        }
-
-        if t % 50 == 49 {
-            best = best.min(certify(&rows, &prices, n));
-
-            if best <= lower {
-                break;
-            }
-        }
-    }
-
-    best
+    super::super::cover::upper(&rows, &vec![1; rows.len()], &vec![1; n], lower as i64, step)
+        as usize
 }
 
 #[cfg(test)]
@@ -229,13 +153,5 @@ mod tests {
             assert!(independent(mask));
             assert_eq!(mask.count_ones() as usize, optimum);
         }
-    }
-
-    #[test]
-    fn singleton_residuals_complete_partial_and_rounded_covers() {
-        let rows = vec![vec![0, 1], vec![1, 2], vec![0, 2]];
-        assert_eq!(certify(&rows, &[0.5; 3], 3), 1);
-        assert_eq!(certify(&rows, &[f64::NAN, -1., 0.], 3), 3);
-        assert_eq!(certify(&rows, &[1., 0., 0.], 4), 3);
     }
 }
