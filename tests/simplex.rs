@@ -1529,6 +1529,45 @@ fn retains_reduced_cost_roundoff_through_endpoint_pricing() {
 #[test]
 fn recovers_scaled_vertices_and_bounds_after_cancellation() {
     for (seed, cost, rows, point) in [
+        // A fresh solve of the near-parallel basis must not undo the last exchange.
+        (
+            788437,
+            [7., -2.],
+            [
+                (-805_306_368., -2., -4_026_531_854.),
+                (67_108_864., 3., 335_544_341.),
+                (-1_610_612_736., 3_072., -8_053_042_170.),
+                (-12., 1_073_741_824., 7_516_192_718.),
+                (96., 4., 517.),
+            ],
+            [5., 7.],
+        ),
+        // Rounding the gap above capacity used to block the last pivot.
+        (
+            832906,
+            [4., -7.],
+            [
+                (-16., -3_221_225_472., -32_212_254_880.),
+                (805_306_368., -1_536., 8_053_048_320.),
+                (1_024., -64., 9_604.),
+                (4_194_304., 768., 41_950_728.),
+                (201_326_592., -50_331_648., 1_509_949_447.),
+            ],
+            [10., 10.],
+        ),
+        // The active row has a small right-hand side but a large coefficient.
+        (
+            795810,
+            [7., -7.],
+            [
+                (-3_072., -64., 0.),
+                (524_288., 4., 0.),
+                (2_048., 402_653_184., 4.),
+                (12., 1_073_741_824., 2.),
+                (32., -49_152., 8.),
+            ],
+            [0., 0.],
+        ),
         // A better point used to be rejected because its dual value
         // rounded away from the exact zero objective.
         (
@@ -1626,7 +1665,7 @@ fn recovers_scaled_vertices_and_bounds_after_cancellation() {
             assert_eq!(result.objective, cost[0] * point[0] + cost[1] * point[1]);
 
             if pass == 1 {
-                assert_eq!(result.iterations, 0);
+                assert_eq!(result.iterations, 0, "seed {seed}");
             }
         }
 

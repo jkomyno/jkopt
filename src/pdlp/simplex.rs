@@ -944,8 +944,15 @@ impl Simplex {
 
         // Columns that cannot absorb the violation together leave the row
         // blocked. Pivoting on their small entries would only amplify error.
-        if relaxed && candidates(limit).map(|(j, _)| capacity(j)).sum::<f64>() < gap {
-            best = None;
+        if relaxed {
+            // The basic value can round across an endpoint even when
+            // exhausting the entering column reaches it exactly.
+            let available = candidates(limit).map(|(j, _)| capacity(j)).sum::<f64>();
+            let rounding = 8. * f64::EPSILON * state.z[leaving].abs();
+
+            if gap - available > rounding {
+                best = None;
+            }
         }
 
         let Some(mut column) = best else {
@@ -1291,6 +1298,39 @@ impl Simplex {
         true
     }
 
+    fn large_rows(&self, tolerance: f64) -> bool {
+        self.scale[self.columns.nrows()..]
+            .iter()
+            .any(|&d| d * (8. * f64::EPSILON) > tolerance)
+    }
+
+    fn basis_correction(&self, problem: &Problem, state: &State) -> (Vec<f64>, Vec<f64>) {
+        let n = problem.num_vars();
+        let x: Vec<_> = state.z[..n]
+            .iter()
+            .zip(&self.scale)
+            .map(|(z, d)| z * d)
+            .collect();
+
+        let mut delta: Vec<_> = state.z[n..]
+            .iter()
+            .zip(&self.scale[n..])
+            .enumerate()
+            .map(|(i, (&z, &d))| certificate::activity_minus(problem, i, &x, z * d) / d)
+            .collect();
+        self.factor.solve(&mut delta);
+
+        (x, delta)
+    }
+
+    fn correct_basis(&self, problem: &Problem, state: &mut State) {
+        let (_, delta) = self.basis_correction(problem, state);
+
+        for (&j, correction) in self.basic.iter().zip(delta) {
+            state.z[j] += correction;
+        }
+    }
+
     // In a scaled basis, z_B may round to the endpoint even though the
     // true difference matters in original units. Solve B δ = -M z,
     // then compare (bound - z_B) - δ without rounding z_B + δ first.
@@ -1302,30 +1342,17 @@ impl Simplex {
         if !state.z[n..]
             .iter()
             .zip(&self.scale[n..])
-            .any(|(&z, &d)| z.abs() * d > threshold)
+            .any(|(&z, &d)| z.abs().max(1.) * d > threshold)
         {
             return None;
         }
 
-        let x: Vec<_> = state.z[..n]
-            .iter()
-            .zip(&self.scale)
-            .map(|(z, d)| z * d)
-            .collect();
-
+        let (x, delta) = self.basis_correction(problem, state);
         // Tighten only when a unit displacement can move the cost by
         // more than the scale of the current objective.
         let cost = certificate::linear_objective(problem, &x).abs().max(1.);
         let largest = problem.objective().iter().fold(cost, |m, c| m.max(c.abs()));
         let tol = tol * (cost / largest);
-
-        let mut delta: Vec<_> = state.z[n..]
-            .iter()
-            .zip(&self.scale[n..])
-            .enumerate()
-            .map(|(i, (&z, &d))| certificate::activity_minus(problem, i, &x, z * d) / d)
-            .collect();
-        self.factor.solve(&mut delta);
 
         for (i, &j) in self.basic.iter().enumerate() {
             let b = state.bounds[j];
@@ -1371,8 +1398,16 @@ impl Simplex {
             .fold(0.0, f64::max)
             .min(1.0);
 
+        // Price more tightly when scaled units can conceal a material
+        // displacement in the original coordinates.
+        let target = if self.large_rows(settings.tolerance) {
+            settings.tolerance / 32.
+        } else {
+            settings.tolerance
+        };
+
         let dual_eps = eps * cost_scale;
-        let strict_dual_eps = settings.tolerance * cost_scale;
+        let strict_dual_eps = target * cost_scale;
         let mut pivot = Pivot {
             direction: vec![0.0; self.basic.len()],
             affected: Vec::new(),
@@ -1438,8 +1473,7 @@ impl Simplex {
                 if state.phase != Phase::Optimize {
                     return (Status::Optimal, None);
                 }
-                let Some((row, sign)) = self.hidden_violation(problem, state, settings.tolerance)
-                else {
+                let Some((row, sign)) = self.hidden_violation(problem, state, target) else {
                     return (Status::Optimal, None);
                 };
 
@@ -1466,10 +1500,10 @@ impl Simplex {
                 self.pivot_row(row, &mut pivot);
                 step = self.dual_step(state, &mut pivot, row, sign, true, true);
 
-                let Step::Pivot { column, .. } = step else {
-                    return (Status::NumericalError, None);
-                };
-                self.pivot_column(column, &mut pivot);
+                // A blocked row still needs the usual Farkas check below.
+                if let Step::Pivot { column, .. } = step {
+                    self.pivot_column(column, &mut pivot);
+                }
             }
 
             settings.report(*iterations);
@@ -1532,7 +1566,9 @@ impl Simplex {
 
                     *iterations += 1;
 
-                    if repair || self.factor.needs_rebuild(n) {
+                    let delicate = repair || pivot.direction[row].abs() < PIVOT_TOLERANCE;
+
+                    if delicate || self.factor.needs_rebuild(n) {
                         if !self
                             .factor
                             .rebuild(&self.columns, &mut self.basic, &mut self.weights)
@@ -1541,6 +1577,13 @@ impl Simplex {
                         }
 
                         *state = self.start(problem, state.phase);
+
+                        // A tiny pivot can amplify one rounding error enough
+                        // to make the next ratio test undo this exchange.
+                        if delicate && state.phase == Phase::Optimize {
+                            self.correct_basis(problem, state);
+                        }
+
                         pivot.violations.clear();
                         pivot.dual_feasible = false;
                     }
@@ -1852,7 +1895,12 @@ impl Simplex {
         let mut products = kkt::Products::default();
         let mut kkt = kkt::evaluate(problem, &x, &y, &mut products);
 
-        if status == Status::Optimal && kkt.worst() > 1e-13 && !settings.expired(start) {
+        // A tiny relative residual can still mean a full ulp outside
+        // a large active bound. Refine before rounding the final point.
+        if status == Status::Optimal
+            && (kkt.worst() > 1e-13 || (kkt.primal > 0. && self.large_rows(settings.tolerance)))
+            && !settings.expired(start)
+        {
             let (mut trial_x, mut trial_y) = (x.clone(), y.clone());
             let tail = self.correct(problem, &activity, &products, &mut trial_x, &mut trial_y);
             let mut refined = kkt::evaluate(problem, &trial_x, &trial_y, &mut products);
@@ -1942,6 +1990,12 @@ impl Simplex {
         // current basis already passes all original-unit checks.
         let mut eps = settings.tolerance.clamp(1e-8, 1e-7);
         let mut state = self.start(problem, Phase::Optimize);
+
+        // A retained basis can require the same correction as the last
+        // tiny pivot, even when the model has not changed.
+        if !self.cold && self.large_rows(settings.tolerance) && !settings.expired(start) {
+            self.correct_basis(problem, &mut state);
+        }
 
         if std::mem::take(&mut self.cold)
             && settings.iteration_limit > 0
