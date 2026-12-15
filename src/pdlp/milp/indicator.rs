@@ -1,6 +1,7 @@
 //! Rows that hold only while a binary column takes one value.
 
 mod paths;
+pub(super) mod project;
 mod ruler;
 
 use super::rounding::{product, sum};
