@@ -640,3 +640,27 @@ models exclude `supportcase26` because of the unresolved audit discrepancy.
 uv run scripts/compare_miplib_root.py "$before" "$after" --seconds 5 \
   --names $(awk '$2 == "before" {print $1}' benchmarks/results/penalty-root.tsv)
 ```
+
+## Milestone 41. Repair a chain of assignments
+
+While replacing a penalty, [repair](../src/pdlp/milp/jump.rs) skips
+moves that increase a continuous penalty of equal or higher unit price
+in another row. A repair can now try up to 512 moves within the same
+pass budget. A final integer pass can collect discounts unlocked by
+those assignments. This ranking affects incumbents only.
+
+At [one node and one iteration](../benchmarks/results/penalty-chain-root.tsv),
+`baceec0` improved two objectives over `8541458` on the same 177 models.
+All other objectives, bounds and statuses agreed. In [three one-second
+pairs](../benchmarks/results/penalty-chain-1s.tsv) each, `neos-933966`
+improved from 7,481 to 444, `neos-935769` from 4,165 to 3,632 and
+`uct-subprob` from 453 to 441. All three guided development.
+On `neos-933966` the checker verified the point of cost 444 with zero
+violation. The reference optimum is 318.
+
+On `binkar10_1` the new build tied once and lost twice at one second.
+It reached 1,338 and 1,284 nodes in the losses while the baseline
+reached 1,605 and 1,635. At [1,750 nodes](../benchmarks/results/penalty-chain-binkar.tsv)
+both builds agreed on the cost, bound and 23,101 iterations in all
+three pairs. The one-iteration run took 27 ms versus 12 ms. Extra
+repair work costs time, and shared host load varied across trials.
