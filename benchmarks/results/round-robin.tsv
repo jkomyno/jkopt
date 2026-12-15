@@ -1,0 +1,11 @@
+name	development	reference_status	reference	solver	position	limit_s	wall_limit_s	status	accepted	check	objective	bound	gap	nodes	solve_s	wall_s	peak_mib	sense	first_incumbent_s	detail
+acc-tight2	0	opt	0	baseline	1	0.25	30.25	TimeLimit	0			0.0000000000000000e0		1	0.250194958	0.264405	13.0	min		-
+acc-tight2	0	opt	0	jkopt	2	0.25	30.25	Optimal	1		0.0000000000000000e0	0.0000000000000000e0	0.0	0	0.000251625	0.010441	5.28	min	0.000251583	-
+acc-tight2	0	opt	0	baseline	1	0.25	30.25	TimeLimit	0			0.0000000000000000e0		1	0.250240416	0.261308	13.08	min		-
+acc-tight2	0	opt	0	jkopt	2	0.25	30.25	Optimal	1		0.0000000000000000e0	0.0000000000000000e0	0.0	0	0.000271000	0.010684	5.28	min	0.000271000	-
+acc-tight2	0	opt	0	baseline	1	0.25	30.25	TimeLimit	0			0.0000000000000000e0		1	0.250310917	0.263438	12.92	min		-
+acc-tight2	0	opt	0	jkopt	2	0.25	30.25	Optimal	1		0.0000000000000000e0	0.0000000000000000e0	0.0	0	0.000245000	0.010792	5.28	min	0.000244875	-
+acc-tight2	0	opt	0	HiGHS-1.16.1	1	1.0	31.0	Optimal	1		0.0	0.0	0.0	1	0.063193708	0.155507	45.28	min		-
+acc-tight2	0	opt	0	jkopt	2	1.0	31.0	Optimal	1		0.0000000000000000e0	0.0000000000000000e0	0.0	0	0.000249667	0.036308	5.25	min	0.000249625	-
+neos-5125849-lopori	0	opt	0	HiGHS-1.16.1	1	1.0	31.0	TimeLimit	0			0.0		0	1.002921791	1.100982	88.39	min		-
+neos-5125849-lopori	0	opt	0	jkopt	2	1.0	31.0	Optimal	1		0.0000000000000000e0	0.0000000000000000e0	0.0	0	0.017454000	0.031428	6.78	min	0.017453959	-

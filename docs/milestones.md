@@ -1,4 +1,4 @@
-# Milestones 5–35
+# Milestones 5–36
 
 ## Milestone 5. Portable solver sessions
 
@@ -503,4 +503,27 @@ invalidates the labeling.
 ```sh
 uv run scripts/compare_miplib.py "$after" --baseline "$before" \
   --manifest benchmarks/holdout.tsv --seconds .25 --names neos-5125849-lopori
+```
+
+## Milestone 36. Cyclic double round robins
+
+On `acc-tight2`, [three paired runs](../benchmarks/results/round-robin.tsv)
+gave an optimal zero-cost schedule in 0.245–0.271 ms at `5fd2c51`.
+The previous release build timed out in all three at 250 ms. At a
+one-second limit HiGHS 1.16.1 also proved optimality in 63 ms. These
+are solver times. Process startup and file I/O dominate jkopt's wall
+time on this development case.
+
+[The constructor](../src/pdlp/milp/league.rs) reads bye, home and visit
+columns from the constraints. Rotating one directed matchup through
+all teams covers every pair with that modular difference. Two rounds
+with complementary sets of differences therefore generate a double
+round robin. The solver tries different rotations to satisfy side
+constraints. Only a point passing every original row at zero tolerance
+with every priced column zero can close the problem. Tests cover odd
+league sizes from three through eleven and a conflicting bye rule.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --baseline "$before" \
+  --seconds .25 --manifest benchmarks/holdout.tsv --names acc-tight2
 ```
