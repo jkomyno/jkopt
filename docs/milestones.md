@@ -894,3 +894,29 @@ without finding a feasible point in ten seconds. On [48 other
 models](../benchmarks/results/quota-root.tsv) the root limits of
 milestone 43 gave identical statuses, objectives and bounds.
 Enumeration covers 162 generated cases with tight and loose totals.
+
+## Milestone 52. Balanced pair assignments
+
+The [assignment search](../src/pdlp/milp/quota/design.rs) gives one
+quota every pair of groups. It fills the other quota with a regular
+graph so that each group receives the same number of assignments.
+It distributes single assignments evenly and exchanges items between
+slots to satisfy capacity and ordering constraints. Column order
+suggests the pair labels. The solver checks every original row and
+requires the objective to match the quota bound before declaring
+optimality.
+
+On `neos-738098`, the nine groups share 36 distinct pairs and
+27 extra pairs. Of the remaining 84 items, 63 serve one group and
+21 sit out. In [three trials](../benchmarks/results/quota-design-1s.tsv)
+the solver proved −1,099 in 21–24 ms (55–59 ms wall time) without
+solving an LP. The previous build timed out with the same bound and
+no point each time. [HiGHS](../benchmarks/results/quota-design-10s.tsv)
+also reached that bound without a point in ten seconds. This model
+guided development. Tests check regular graphs for 3–16 groups and
+a seven-item instance with and without an incompatible extra row.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --baseline "$before" \
+  --manifest benchmarks/holdout.tsv --seconds 1 --names neos-738098
+```

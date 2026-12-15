@@ -170,6 +170,8 @@ regressions. Historical measurements below describe the builds that produced the
   then closed the gap on `prod1`. These cases guided development.
   In the [balanced league replay](benchmarks/holdout.md#balanced-league-replay)
   jkopt won seven of 29 paired objectives, HiGHS won nine and 13 tied.
+  The [quota replay](benchmarks/holdout.md#quota-replay) recorded eight
+  wins each and 13 ties. HiGHS still won 20 bound comparisons to nine.
   The broader incumbent gap remains open.
 
 - [x] **Unbounded or free integer domains are rejected.** Nine MIPLIB

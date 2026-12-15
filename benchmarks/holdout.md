@@ -386,3 +386,36 @@ uv run scripts/compare_miplib_root.py "$before" "$after" \
   --manifest benchmarks/holdout.tsv --seconds 35 --nodes 9000 \
   --iterations 10000000 --names neos-480878
 ```
+
+## Quota replay
+
+The [ten-second replay](results/quota-design-holdout-10s.tsv) ran
+one comparison at a time on a shared host. These 60 models now
+measure regressions because several guided development. This run
+compares two solvers at one budget. All jkopt audits passed, with
+15 optima, three infeasibility proofs and 42 time limits. HiGHS had
+seven input errors and a bound that excluded the reference on
+`australia-abs-cta`. The report excludes that result from comparisons.
+
+| Measure | jkopt | HiGHS 1.16.1 |
+| --- | ---: | ---: |
+| Accepted proofs | 18 | 10 |
+| Checked points | 37 | 36 |
+| Finite bounds on audited results | 57 | 47 |
+| Better objective among 29 pairs | 8 | 8 |
+| Stronger bound among 47 pairs | 9 | 20 |
+| Smaller gap among 29 pairs | 13 | 8 |
+
+Compared with the balanced league replay, jkopt gained optimality
+proofs on `pigeon-08` and `neos-738098`. It also finished the
+infeasibility proof on `neos-2626858-aoos` in 23,157 nodes (6.58 s),
+which replaced a finite bound at timeout. Three of 36 shared
+objectives improved, 31 tied and two worsened (`ab69-40-100` and
+`neos-480878`). Nine of 57 shared bounds improved, 47 tied and one
+worsened (`umts`). Time limits allow different amounts of search.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --manifest benchmarks/holdout.tsv \
+  --seconds 10 > replay.tsv
+python3 scripts/report_miplib.py replay.tsv --manifest benchmarks/holdout.tsv
+```
