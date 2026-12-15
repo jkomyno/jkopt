@@ -1806,3 +1806,37 @@ fn composite_moduli_exclude_integer_boxes_before_the_first_lp() {
         }
     }
 }
+
+#[test]
+fn disjoint_complemented_cliques_close_at_the_root() {
+    // Every pair in each group satisfies 2x_i + 2x_j + t >= 3.
+    // Since t <= 1, at most one binary per group can be zero.
+    for size in [4, 5, 6, 8, 10, 12, 16, 20] {
+        let n = 3 * size;
+        let mut entries = Vec::new();
+        let mut rows = 0;
+
+        for i in 0..n {
+            for j in i / size * size..i {
+                entries.extend([(rows, i, 0.5), (rows, j, 0.5), (rows, n, 0.25)]);
+                rows += 1;
+            }
+        }
+        let mut costs = vec![1.; n + 1];
+        costs[n] = 0.;
+        let p = Problem::minimize(
+            costs,
+            Csr::from_triplets(rows, n + 1, entries).unwrap(),
+            Bounds::at_least(vec![0.75; rows]).unwrap(),
+            Bounds::new(vec![0.; n + 1], vec![1.; n + 1]).unwrap(),
+        )
+        .unwrap();
+
+        let ids = (0..n).collect::<Vec<_>>();
+        let result = solve_milp(&p, &ids, Settings::default(), 2).unwrap();
+
+        assert_eq!(result.status, MilpStatus::Optimal, "size {size}");
+        assert_eq!(result.best_bound, Some((n - 3) as f64));
+        assert_eq!(result.incumbent.unwrap().objective, (n - 3) as f64);
+    }
+}

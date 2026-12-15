@@ -1079,7 +1079,10 @@ fn search(
     }
 
     // Let structure-specific dives run first on bounded models.
-    let sparse_dive = !partition && integer_columns.len() >= 16;
+    let sparse_dive = !partition
+        && (integer_columns.len() >= 16
+            || (integer_columns.len() >= 8
+                && neighborhood::mixed_binary(original, integer_columns)));
 
     if result.incumbent.is_none()
         && sparse_dive
