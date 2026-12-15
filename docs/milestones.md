@@ -947,3 +947,27 @@ uv run scripts/compare_miplib.py "$after" --baseline "$before" \
 uv run scripts/compare_miplib.py "$after" --baseline "$before" \
   --seconds 1 --names rail507
 ```
+
+## Milestone 54. Prices for overlapping unit demands
+
+Each demand needs one set. Clipping purchases to one preserves
+these demands and can only lower nonnegative cost. Give each row a
+nonnegative price. The sum of prices is a lower bound after subtracting,
+for every set, the excess of its rows' prices over its cost, whenever
+that excess is positive. The [pricing pass](../src/pdlp/milp/set_cover/price.rs)
+searches with smoothed discounts and backtracking. It rounds prices
+to multiples of 2⁻²⁴ and recomputes every discount in integer arithmetic.
+Only integral purchases with whole costs justify rounding the resulting
+cover bound up. Unrelated columns may have fractional costs because
+their nonnegative contributions were dropped.
+
+In [three paired runs](../benchmarks/results/cover-prices-1s.tsv)
+at one second, bounds rose from 613–623 to 684–685 on `core2536-691`
+and from 161–162 to 166–167 on `rail507`. Objectives stayed at 704
+and 185. At [ten seconds](../benchmarks/results/cover-prices-10s.tsv)
+both solvers reached bounds of 689 and 173. jkopt had objectives
+704 and 182, HiGHS had 733 and 176. Neither solver closed either gap.
+Both models guided development. The [48 other matched roots](../benchmarks/results/cover-prices-root.tsv)
+retained their statuses, objectives and bounds. Tests compare computed
+and arbitrary prices with all subsets of seven sets on 128 generated
+instances. A fractional triangle checks the integrality requirement.

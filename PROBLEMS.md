@@ -103,7 +103,9 @@ regressions. Historical measurements below describe the builds that produced the
   of 318. [Linked discounts](benchmarks/results/linked-discount-1s.tsv)
   reached the reference bound of 3,010 on `neos-935769`. Both guided
   development. [Multicover pricing](benchmarks/results/multicover-1s.tsv)
-  reached the reference bound of 12 on `30_70_45_095_98`. The overall
+  reached the reference bound of 12 on `30_70_45_095_98`.
+  [Unit demand pricing](benchmarks/results/cover-prices-10s.tsv) matched
+  HiGHS on `core2536-691` and `rail507` at ten seconds. The overall
   gap to HiGHS remains open.
 - [x] **No improvement heuristics on mixed models.** HiGHS's sub-MIP
   heuristics found 62 of its 95 improving incumbents on the development
