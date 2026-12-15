@@ -118,9 +118,8 @@ theorem result : Certified feasible cost point {lo} {eps} := by
   apply certify (fun x => {surplus})
   · norm_num [feasible, point, scalar]
   · intro x
-    unfold cost
-    try norm_num [scalar]
-    all_goals ring
+    dsimp only [cost, scalar]
+    ring1
   · intro x h
     exact {positive}
   · norm_num [cost, point, scalar]

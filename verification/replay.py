@@ -188,13 +188,15 @@ def replay(binary, save, strict):
 
     # A rank-one QP with a cross term, an active constraint and mixed storage.
     # (x+y)^2 - 3(x+y) = -2 + (1-x-y) + (x+y-1)^2.
-    one = Word("f32", 0x3F800000)
-    mixed = Problem((-3, -3), (((one, 1), 1),), ((0, 0, 1), (0, 1, 2), (1, 1, 1)))
+    half = Word("f32", 0x3F000000)
+    mixed = Problem(
+        (-3, -3), (((half, half), half),), ((0, 0, 1), (0, 1, 2), (1, 1, 1))
+    )
     witness = Witness(
         (Word("f16", 0x3800), Word("bf16", 0x3F00)),
         -2,
         0,
-        ((0, 1),),
+        ((0, 2),),
         ((1, (1, 1), -1),),
     )
     add("Mixed", emit(mixed, witness))
