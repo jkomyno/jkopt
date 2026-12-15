@@ -56,6 +56,7 @@ mod planning;
 mod precedence;
 mod prices;
 mod pricing;
+mod quota;
 mod reduce;
 mod repair;
 mod rins;
@@ -1069,6 +1070,10 @@ fn search(
     };
 
     if let Some(b) = super::face::binary_bound(original, integer_columns, expired) {
+        bound = bound.max(b);
+    }
+
+    if let Some(b) = quota::bound(original, integer_columns, expired) {
         bound = bound.max(b);
     }
 
