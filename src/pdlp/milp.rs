@@ -23,6 +23,7 @@ mod disjunction;
 mod dive;
 mod domains;
 mod flow;
+mod grid;
 mod indicator;
 
 pub use indicator::Indicator;
@@ -890,6 +891,11 @@ fn search(
             candidate(problem, smaller.expand(point.x), integer_columns, tolerance)
                 .filter(|p| p.objective == point.objective)
         }));
+    }
+
+    if result.incumbent.is_none() && grid::conflict(problem, integer_columns, expired) {
+        result.solve_time = start.elapsed();
+        return Ok(result);
     }
 
     let original = problem;
