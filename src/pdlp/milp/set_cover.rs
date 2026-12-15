@@ -1,6 +1,8 @@
 //! Exchange sets under a decreasing cost ceiling. Repeatedly missed
 //! demands gain weight, so later repairs favor hard-to-cover rows.
 
+mod price;
+
 use super::{Incumbent, Problem, candidate};
 
 struct Walk<'a> {
@@ -175,12 +177,30 @@ impl<'a> Walk<'a> {
     }
 }
 
-pub(super) fn trial(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Incumbent> {
+pub(super) fn trial(
+    p: &Problem,
+    ids: &[usize],
+    advance: &mut impl FnMut() -> bool,
+    stop: impl Fn() -> bool,
+) -> Option<(Option<f64>, Option<Incumbent>)> {
     if stop() {
         return None;
     }
 
-    let mut walk = Walk::read(p)?;
+    let walk = Walk::read(p)?;
+    let lower = walk.price(p, ids, advance);
+    let target = lower.map(|b| b - p.sense().sign() * p.offset());
+    let point = exchange(walk, p, ids, target, stop);
+    Some((lower, point))
+}
+
+fn exchange(
+    mut walk: Walk<'_>,
+    p: &Problem,
+    ids: &[usize],
+    target: Option<f64>,
+    stop: impl Fn() -> bool,
+) -> Option<Incumbent> {
     let mut state = 17_u64;
     let mut best = i64::MAX;
     let mut point = Vec::new();
@@ -191,6 +211,11 @@ pub(super) fn trial(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         if walk.missing.is_empty() && walk.total < best {
             best = walk.total;
             point.clone_from(&walk.selected);
+
+            if target == Some(best as f64) {
+                break;
+            }
+
             stale = 0;
         }
         if work == 0 || (t % 32 == 0 && stop()) || stale > 100 * walk.rows.len() {
@@ -262,8 +287,8 @@ mod tests {
                 Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
             )
             .unwrap();
-            assert!(trial(&p, &ids, || true).is_none());
-            let point = trial(&p, &ids, || false);
+            assert!(trial(&p, &ids, &mut || true, || true).is_none());
+            let point = trial(&p, &ids, &mut || false, || false).unwrap().1;
 
             if cap == 1. {
                 let point = point.unwrap();

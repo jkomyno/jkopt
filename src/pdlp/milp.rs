@@ -1266,22 +1266,30 @@ fn search(
             .incumbent
             .as_ref()
             .is_none_or(|v| sign * v.objective > bound)
-            && let Some(point) = set_cover::trial(original, integer_columns, || {
-                settings.cancelled()
-                    || settings
-                        .time_limit
-                        .is_some_and(|t| start.elapsed() >= t / 3)
-            })
-            && sign * point.objective >= bound
-            && result
-                .incumbent
-                .as_ref()
-                .is_none_or(|v| sign * v.objective > sign * point.objective)
+            && let Some((lower, point)) =
+                set_cover::trial(original, integer_columns, &mut advance, || {
+                    settings.cancelled()
+                        || settings
+                            .time_limit
+                            .is_some_and(|t| start.elapsed() >= t / 2)
+                })
         {
-            result
-                .first_incumbent_time
-                .get_or_insert_with(|| start.elapsed());
-            result.incumbent = Some(point);
+            if let Some(lower) = lower {
+                bound = bound.max(lower);
+            }
+
+            if let Some(point) = point
+                && sign * point.objective >= bound
+                && result
+                    .incumbent
+                    .as_ref()
+                    .is_none_or(|v| sign * v.objective > sign * point.objective)
+            {
+                result
+                    .first_incumbent_time
+                    .get_or_insert_with(|| start.elapsed());
+                result.incumbent = Some(point);
+            }
         }
     }
 
