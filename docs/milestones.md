@@ -664,3 +664,35 @@ reached 1,605 and 1,635. At [1,750 nodes](../benchmarks/results/penalty-chain-bi
 both builds agreed on the cost, bound and 23,101 iterations in all
 three pairs. The one-iteration run took 27 ms versus 12 ms. Extra
 repair work costs time, and shared host load varied across trials.
+
+## Milestone 42. Project private integer periods
+
+In an equality with a private integer count and a private continuous
+slack, the remaining activity lies in a union of translated intervals.
+[Coordinate descent](../src/pdlp/milp/periodic.rs) evaluates a move
+by rounding to the closest interval center and clipping the period
+count to its bounds. It increases the penalty on rows that remain
+violated. The search samples shared variables at integer values and
+reconstructs the private variables before checking every original row.
+Failure leaves the continuous domains and the proof unchanged.
+
+On `icir97_tension` the preceding solver found no point in [three
+one-second runs](../benchmarks/results/periodic-1s.tsv). The new
+search found 6,389 in 44–57 ms each time with zero measured violation.
+The reference optimum is 6,375. In a [five-second comparison](../benchmarks/results/periodic-5s.tsv)
+HiGHS 1.16.1 reached the stronger bound of 6,357 versus 6,340 and
+returned no point. A [separate run](../benchmarks/results/periodic-baseline.tsv)
+did return 6,415. Neither solver proved optimality. The instance
+guided development, including the choice of initial penalty weight.
+
+Across [177 models](../benchmarks/results/periodic-root.tsv) at one
+node and one iteration, `icir97_tension` was the only changed
+incumbent. All statuses and bounds agreed. The tests compare the
+projected distance with enumeration over bounded period counts,
+including overlapping intervals, and check both coefficient signs.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --baseline "$before" \
+  --seconds 1 --names icir97_tension
+uv run scripts/compare_miplib.py "$after" --seconds 5 --names icir97_tension
+```

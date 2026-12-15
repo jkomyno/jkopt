@@ -1,0 +1,7 @@
+name	development	reference_status	reference	solver	position	limit_s	wall_limit_s	status	accepted	check	objective	bound	gap	nodes	solve_s	wall_s	peak_mib	sense	first_incumbent_s	detail
+icir97_tension	0	opt	6375	jkopt	1	1.0	31.0	TimeLimit	0		6.3890000000000000e3	6.3378661907332280e3	0.008003413564997966	545	1.000344500	1.026242	15.34	min	0.056900542	-
+icir97_tension	0	opt	6375	baseline	2	1.0	31.0	TimeLimit	0			6.3367548206334113e3		1566	1.000284916	1.02214	16.25	min		-
+icir97_tension	0	opt	6375	jkopt	1	1.0	31.0	TimeLimit	0		6.3890000000000000e3	6.3378661907332280e3	0.008003413564997966	627	1.000703542	1.01919	17.53	min	0.048372626	-
+icir97_tension	0	opt	6375	baseline	2	1.0	31.0	TimeLimit	0			6.3367548206334113e3		1520	1.000222167	1.013677	15.8	min		-
+icir97_tension	0	opt	6375	jkopt	1	1.0	31.0	TimeLimit	0		6.3890000000000000e3	6.3378661907332280e3	0.008003413564997966	749	1.000335208	1.015198	16.3	min	0.044371749	-
+icir97_tension	0	opt	6375	baseline	2	1.0	31.0	TimeLimit	0			6.3397548206334113e3		1334	1.000253916	1.014538	16.81	min		-
