@@ -327,3 +327,20 @@ uv run scripts/compare_miplib.py "$after" --manifest benchmarks/holdout.tsv \
   --seconds 10 > sweep.tsv
 python3 scripts/report_miplib.py sweep.tsv --manifest benchmarks/holdout.tsv
 ```
+
+## Periodic search replay
+
+At `ecf803d` the [10 s replay](results/periodic-holdout-10s.tsv)
+produced 11 optima, three infeasibility proofs and 46 time limits.
+All 60 audits passed. Against the [bundle cover replay](results/bundle-holdout-10s.tsv),
+the two additional proofs were `prod1` in 23 ms and
+`neos-2626858-aoos` in 6.82 s. Both guided development. The latter
+proof replaced a finite bound at timeout, accounting for the change
+from 58 to 57 finite bounds.
+
+Both builds found points on the same 36 models. Five objectives
+improved, 30 tied and one worsened (`australia-abs-cta`).
+On the 57 shared bounds five improved, 48 tied and four worsened.
+The comparison uses the same one-part-per-million tolerance as the
+disjoint packing replay. Two single-threaded processes split the
+manifest at row 30, sharing the machine with builds and tests.
