@@ -116,7 +116,7 @@ regressions. Historical measurements below describe the builds that produced the
 
 ## 3. MILP coverage and robustness
 
-- [ ] **Frequent numerical stops.** 7 of 60 held-out models end in
+- [x] **Frequent numerical stops.** 7 of 60 held-out models end in
   `NumericalError` at 10 s. HiGHS and SCIP have none
   ([holdout](benchmarks/holdout.md)). Partly fixed. Simplex now tightens
   its stopping test when a large row scale hides a big-M violation,
@@ -139,7 +139,11 @@ regressions. Historical measurements below describe the builds that produced the
   change. A [targeted replay](benchmarks/holdout.md#failed-root-replay)
   now gets past the root on `neos-5075914-elvire`. Neither that model
   nor `neos-3699377-maori` returned an incumbent. The [full replay](benchmarks/holdout.md#root-retry-on-all-60-models)
-  had no numerical stops at 10 s. The 60 s set remains open.
+  had no numerical stops at 10 s. The [60 s replay](benchmarks/holdout.md#root-recovery-at-60-seconds)
+  also had none, with all 60 audits passing.
+- [ ] **Lost infeasibility proof on `neos-2626858-aoos`.** The
+  [60 s replay](benchmarks/holdout.md#root-recovery-at-60-seconds)
+  timed out after 193,641 nodes. The earlier proof took 79,143 nodes.
 - [x] **Indicator constraints are not read.** 6 of 60 held-out models
   use MPS `INDICATORS` sections. SCIP solves them. Fixed: the parser
   reads them. Fixed switches now bypass big-M. Variable switches use

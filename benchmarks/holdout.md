@@ -234,3 +234,29 @@ following command repeats the checks sequentially.
 uv run scripts/compare_miplib.py "$after" --jkopt-only \
   --manifest benchmarks/holdout.tsv --seconds 10
 ```
+
+## Root recovery at 60 seconds
+
+The [60-second replay](results/root-retry-holdout-60s.tsv) used
+`ea0fa1a`, before milestones 23–29. All 60 models passed the audit.
+There were no numerical stops. Eight optima and two infeasibilities
+closed, and 50 solves reached the deadline. The search returned 37
+checked points and 58 finite bounds. The earlier [December 15 comparison](results/branch-holdout-60s.tsv)
+had two numerical stops, 11 accepted proofs, 35 points and 57 bounds.
+
+The two new points were on `neos-585192` and `neos-3699377-maori`.
+On the latter the first point arrived at 59.45 s, with 42.2% remaining
+gap. On `neos-5075914-elvire` the bound reached 281.617 without a
+point. The earlier proof on `neos-2626858-aoos` took 79,143 nodes.
+Here it was still searching after 193,641 nodes.
+
+Two processes split the manifest at row 30. Each used one thread,
+a 90 s process limit and a release CPU build with `direct`. Other
+tests and builds shared the host. The evidence concerns solver
+statuses and exported results under these limits. The runs cannot
+isolate the impact of any single change on speed.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --jkopt-only \
+  --manifest benchmarks/holdout.tsv --seconds 60
+```
