@@ -1510,9 +1510,10 @@ fn reprices_when_scaling_or_clamping_hides_an_active_constraint() {
 
 #[test]
 fn recovers_scaled_vertices_and_bounds_after_cancellation() {
-    for (cost, rows, point) in [
+    for (seed, cost, rows, point) in [
         // Oracle seed 16037
         (
+            16037,
             [-9.0, -8.0],
             [
                 (-1_610_612_736., 2., -16_106_127_358.),
@@ -1525,6 +1526,7 @@ fn recovers_scaled_vertices_and_bounds_after_cancellation() {
         ),
         // Oracle seed 20985
         (
+            20985,
             [-8.0, 8.0],
             [
                 (-50_331_648., -12., -402_653_244.),
@@ -1537,6 +1539,7 @@ fn recovers_scaled_vertices_and_bounds_after_cancellation() {
         ),
         // Oracle seed 21254
         (
+            21254,
             [6.0, 8.0],
             [
                 (8., 2_147_483_648., 8_589_934_672.),
@@ -1550,6 +1553,7 @@ fn recovers_scaled_vertices_and_bounds_after_cancellation() {
         // Oracle seed 26752. The two large dual terms lose the low bits
         // of the bound even with the exact primal and dual vertices.
         (
+            26752,
             [-7., 9.],
             [
                 (-8., 805_306_368., 5_637_144_496.),
@@ -1592,6 +1596,68 @@ fn recovers_scaled_vertices_and_bounds_after_cancellation() {
             if pass == 1 {
                 assert_eq!(result.iterations, 0);
             }
+        }
+
+        // A small relative KKT residual on the same rows can fool PDHG
+        // independently of the simplex pricing decision.
+        if seed != 26752 {
+            let mut first_order = Solver::new(
+                &p,
+                Settings {
+                    tolerance: 1e-8,
+                    iteration_limit: 100_000,
+                    ..settings()
+                },
+            )
+            .unwrap();
+            let result = first_order.solve();
+            assert_eq!(result.status, Status::Optimal, "{result:?}");
+            assert_eq!(result.x, point, "{result:?}");
+            assert_eq!(first_order.solve().iterations, 0);
+        }
+    }
+}
+
+#[test]
+fn scaled_lp_check_respects_limits_and_keeps_the_maximization_center() {
+    let lp = Problem::maximize(
+        vec![1.],
+        Csr::from_triplets(1, 1, [(0, 0, 1e9)]).unwrap(),
+        Bounds::at_most(vec![1e9]).unwrap(),
+        Bounds::nonnegative(1),
+    )
+    .unwrap();
+
+    for (limit, time, expected) in [
+        (0, None, Status::IterationLimit),
+        (10, Some(Duration::ZERO), Status::TimeLimit),
+        (10, None, Status::Optimal),
+    ] {
+        let mut solver = Solver::new(
+            &lp,
+            Settings {
+                iteration_limit: limit,
+                time_limit: time,
+                tolerance: 1e-8,
+                ..settings()
+            },
+        )
+        .unwrap();
+
+        let x = [1. + 1e-9];
+        solver.warm_start(&x, &[1e-9]).unwrap();
+        let answer = solver.solve();
+        assert_eq!(answer.status, expected, "{answer:?}");
+        assert!(answer.iterations <= limit);
+
+        if expected == Status::Optimal {
+            assert_eq!(answer.x, [1.]);
+            assert!(answer.iterations > 0);
+            let warm = solver.solve();
+            assert_eq!(warm.status, Status::Optimal);
+            assert_eq!(warm.iterations, 0);
+        } else {
+            assert_eq!(answer.x, x);
         }
     }
 }

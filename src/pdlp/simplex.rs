@@ -1755,7 +1755,9 @@ impl Simplex {
         let mut opts = settings.clone();
         // Bound the cost of finding a starting basis. Both phases share
         // the caller's iteration counter and absolute start time.
-        opts.iteration_limit = opts.iteration_limit.min(10 * self.basic.len() as u64);
+        opts.iteration_limit = opts
+            .iteration_limit
+            .min(iterations.saturating_add(10 * self.basic.len() as u64));
         let (status, _) = self.run(problem, &opts, start, &mut aux, iterations, eps);
 
         if status == Status::NumericalError {
@@ -1865,8 +1867,16 @@ impl Simplex {
     }
 
     pub(super) fn solve(&mut self, problem: &Problem, settings: &Settings) -> Solution {
-        let start = Instant::now();
-        let mut iterations = 0;
+        self.solve_after(problem, settings, Instant::now(), 0)
+    }
+
+    pub(super) fn solve_after(
+        &mut self,
+        problem: &Problem,
+        settings: &Settings,
+        start: Instant,
+        mut iterations: u64,
+    ) -> Solution {
         // Avoid chasing tiny violations in scaled coordinates when the
         // current basis already passes all original-unit checks.
         let mut eps = settings.tolerance.clamp(1e-8, 1e-7);

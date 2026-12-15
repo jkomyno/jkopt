@@ -809,6 +809,10 @@ impl Solver {
     /// Stops at optimality to the requested tolerance, a verified LP certificate,
     /// a limit or an error. See [`Status`] for the possible outcomes.
     ///
+    /// For LPs with at most 256 rows and columns, a large endpoint can hide
+    /// an absolute violation in the relative residual. In this case a CPU
+    /// simplex check shares the remaining time and iteration budget.
+    ///
     /// The session keeps the returned point and the adapted primal weight, so
     /// calling `solve` again resumes, and calling it after a data update warm
     /// starts. Simplex retains its basis instead. A starting point or basis
@@ -856,14 +860,85 @@ impl Solver {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub async fn solve_async(&mut self) -> Solution {
+        let start = Instant::now();
         let mut solution = self.run().await;
+        self.check_scaled_lp(&mut solution, start);
 
         // Methods treat a cancellation as an expired time limit.
         if solution.status == Status::TimeLimit && self.settings.interrupted() {
             solution.status = Status::Interrupted;
         }
         self.settings.report(solution.iterations);
+
         solution
+    }
+
+    // A small relative residual can hide a material row violation when
+    // rounding the activity alone costs more than the requested tolerance.
+    // Limit extra host factor storage to small LPs, leaving the session's
+    // chosen backend available for subsequent edits.
+    fn check_scaled_lp(&mut self, solution: &mut Solution, start: Instant) {
+        let p = &self.problem;
+        let tol = self.settings.tolerance;
+
+        if solution.status != Status::Optimal
+            || matches!(self.backend, Backend::Simplex(_))
+            || p.num_vars() > 256
+            || p.num_rows() > 256
+            || p.quadratic().is_some()
+            || !p.cones().is_empty()
+        {
+            return;
+        }
+        let rows = p.row_bounds();
+        let threshold = tol / (8. * f64::EPSILON);
+        let suspect = (0..p.num_rows()).any(|i| {
+            [rows.lower()[i], rows.upper()[i]]
+                .into_iter()
+                .any(|b| b.is_finite() && b.abs() > threshold)
+                && certificate::row_violation(p, rows, i, &solution.x) > tol
+        });
+
+        if !suspect {
+            return;
+        }
+
+        if solution.iterations >= self.settings.iteration_limit {
+            solution.status = Status::IterationLimit;
+        } else if self.settings.expired(start) {
+            solution.status = Status::TimeLimit;
+        } else {
+            let mut basis = simplex::Simplex::new(p).expect("bounded dimension");
+            let mut polished = basis.solve_after(p, &self.settings, start, solution.iterations);
+
+            if matches!(polished.status, Status::TimeLimit | Status::IterationLimit) {
+                // Retain the original candidate and its measured residuals.
+                solution.status = polished.status;
+                solution.iterations = polished.iterations;
+            } else {
+                polished.restarts = solution.restarts;
+                *solution = polished;
+                self.keep_point(solution);
+            }
+        }
+
+        solution.solve_time = start.elapsed();
+    }
+
+    fn keep_point(&mut self, solution: &Solution) {
+        if matches!(
+            solution.status,
+            Status::NumericalError | Status::DeviceError
+        ) {
+            self.center.clear();
+        } else {
+            self.center.x.copy_from_slice(&solution.x);
+            let sign = self.problem.sense().sign();
+
+            for (center, y) in self.center.y.iter_mut().zip(&solution.y) {
+                *center = sign * y;
+            }
+        }
     }
 
     async fn run(&mut self) -> Solution {
@@ -878,19 +953,7 @@ impl Solver {
             Backend::Direct(direct) => {
                 let solution = direct.solve(&self.problem, &self.settings, &mut self.center);
 
-                if matches!(
-                    solution.status,
-                    Status::NumericalError | Status::DeviceError
-                ) {
-                    self.center.clear();
-                } else {
-                    self.center.x.copy_from_slice(&solution.x);
-                    let sign = self.problem.sense().sign();
-
-                    for (center, y) in self.center.y.iter_mut().zip(&solution.y) {
-                        *center = sign * y;
-                    }
-                }
+                self.keep_point(&solution);
                 solution
             }
         }
