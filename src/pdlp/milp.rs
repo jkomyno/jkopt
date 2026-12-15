@@ -254,22 +254,22 @@ fn candidate_on_rows(
         });
 
     let mut violation = 0.0_f64;
-    let mut check = |bounds: &Bounds, i: usize, value: f64, scale: f64| {
-        let distance = (value - value.clamp(bounds.lower()[i], bounds.upper()[i])).abs();
+    let mut check = |distance: f64, scale: f64| {
         violation = violation.max(distance);
         distance <= tolerance * scale
     };
 
-    if !x.iter().enumerate().all(|(j, &v)| check(vars, j, v, 1.0))
+    if !x
+        .iter()
+        .enumerate()
+        .all(|(j, &v)| check((v - v.clamp(vars.lower()[j], vars.upper()[j])).abs(), 1.0))
         || ![Some(&x), projected.as_ref()]
             .into_iter()
             .flatten()
             .all(|point| {
                 (0..problem.num_rows()).all(|i| {
                     check(
-                        rows,
-                        i,
-                        certificate::activity(problem, i, point),
+                        certificate::row_violation(problem, rows, i, point),
                         problem
                             .constraints()
                             .row(i)
@@ -1995,6 +1995,26 @@ fn search(
 mod tests {
     use super::*;
     use crate::sparse::Csr;
+
+    #[test]
+    fn a_large_row_side_does_not_hide_a_small_violation() {
+        // The activity rounds to exactly 2^30 even when x misses the
+        // equality by twice the requested tolerance.
+        let side = (1_u64 << 30) as f64;
+        let p = Problem::minimize(
+            vec![0., 1.],
+            Csr::from_triplets(1, 2, [(0, 0, side), (0, 1, 1.)]).unwrap(),
+            Bounds::equal_to(vec![side]).unwrap(),
+            Bounds::new(vec![0., -1.], vec![1., 1.]).unwrap(),
+        )
+        .unwrap();
+
+        for sign in [-1., 1.] {
+            assert!(candidate(&p, vec![1., sign * 2e-8], &[0], 1e-8).is_none());
+            let point = candidate(&p, vec![1., sign * 5e-9], &[0], 1e-8).unwrap();
+            assert_eq!(point.violation, 5e-9);
+        }
+    }
 
     #[test]
     fn a_bound_violation_cannot_stand_in_for_a_big_m_row() {

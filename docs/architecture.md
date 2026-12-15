@@ -623,6 +623,16 @@ keeps both states feasible at their respective limits. Unbounded sides
 that need a finite limit are rejected. Setup consumes search time and
 the solver checks any incumbent against the original active rows.
 
+The incumbent check evaluates rows after integer rounding and again
+after projecting any out-of-bound columns onto their box. A row
+activity can round to a large endpoint even when the residual exceeds
+the absolute tolerance. The [compensated dot product](../src/pdlp/certificate.rs)
+retains multiplication and addition errors through subtraction of
+the relevant side. For example, with `z = 1` the check of
+`2^30 z + x ≤ 2^30` still sees a violation of `2e-8` at `x = 2e-8`.
+The feasible start of an unbounded ray uses the same residual check
+at zero tolerance.
+
 At an integer leaf a small dual error can produce a weak lower bound over
 a wide box. The solver tries a common denominator for the row prices and
 recomputes the box minimum. It retains the strongest checked bound for

@@ -91,6 +91,13 @@ impl Dot {
     fn value(self) -> f64 {
         self.sum + self.error
     }
+
+    fn minus(mut self, rhs: f64) -> f64 {
+        if rhs != 0. {
+            self.add(-1., rhs);
+        }
+        self.value()
+    }
 }
 
 pub(super) fn linear_objective(problem: &Problem, x: &[f64]) -> f64 {
@@ -103,21 +110,43 @@ pub(super) fn linear_objective(problem: &Problem, x: &[f64]) -> f64 {
     dot.value()
 }
 
-pub(super) fn activity(problem: &Problem, row: usize, x: &[f64]) -> f64 {
-    activity_minus(problem, row, x, 0.)
-}
-
-pub(super) fn activity_minus(problem: &Problem, row: usize, x: &[f64], rhs: f64) -> f64 {
+fn row_dot(problem: &Problem, row: usize, x: &[f64]) -> Dot {
     let (indices, values) = problem.constraints().row(row);
     let mut dot = Dot::default();
 
     for (&col, &a) in indices.iter().zip(values) {
         dot.add(a, x[col as usize]);
     }
-    if rhs != 0. {
-        dot.add(-1., rhs);
+    dot
+}
+
+pub(super) fn activity_minus(problem: &Problem, row: usize, x: &[f64], rhs: f64) -> f64 {
+    row_dot(problem, row, x).minus(rhs)
+}
+
+// At a large row side, rounding Ax before the subtraction can hide a
+// violation smaller than one ulp. Use the rounded value only to choose
+// the side, then subtract it from the original compensated accumulator.
+pub(super) fn row_violation(problem: &Problem, rows: &Bounds, i: usize, x: &[f64]) -> f64 {
+    let dot = row_dot(problem, i, x);
+    let value = dot.value();
+    let (lo, hi) = (rows.lower()[i], rows.upper()[i]);
+
+    if !value.is_finite() {
+        return f64::INFINITY;
     }
-    dot.value()
+    if lo < value && value < hi {
+        return 0.;
+    }
+
+    let side = if value <= lo { lo } else { hi };
+    let residual = dot.minus(side);
+
+    if lo != hi && ((side == lo && residual > 0.) || (side == hi && residual < 0.)) {
+        return 0.;
+    }
+
+    residual.abs()
 }
 
 fn separates(problem: &Problem, vars: &Bounds, y: &[f64]) -> bool {
@@ -323,8 +352,13 @@ fn improves(problem: &Problem, direction: &[f64]) -> bool {
 
     slope.is_finite()
         && problem.sense().sign() * slope < -1e-10 * magnitude
-        && (0..problem.num_rows())
-            .all(|row| recedes(problem.row_bounds(), row, activity(problem, row, direction)))
+        && (0..problem.num_rows()).all(|row| {
+            recedes(
+                problem.row_bounds(),
+                row,
+                row_dot(problem, row, direction).value(),
+            )
+        })
 }
 
 fn is_feasible(problem: &Problem, x: &[f64]) -> bool {
@@ -335,7 +369,7 @@ fn is_feasible(problem: &Problem, x: &[f64]) -> bool {
         && x.iter()
             .enumerate()
             .all(|(i, &v)| inside(problem.var_bounds(), i, v))
-        && (0..problem.num_rows()).all(|i| inside(problem.row_bounds(), i, activity(problem, i, x)))
+        && (0..problem.num_rows()).all(|i| row_violation(problem, problem.row_bounds(), i, x) == 0.)
 }
 
 fn displacement(before: &[f64], after: &[f64], bounds: &Bounds) -> Vec<f64> {
@@ -513,6 +547,34 @@ pub(super) fn detect(
 mod tests {
     use super::*;
     use crate::Csr;
+
+    #[test]
+    fn an_unbounded_ray_needs_a_feasible_start_even_below_one_ulp() {
+        let side = 1e12;
+
+        for sign in [-1., 1.] {
+            let rows = if sign > 0. {
+                Bounds::at_most(vec![side])
+            } else {
+                Bounds::at_least(vec![side])
+            };
+
+            let p = Problem::minimize(
+                vec![0., 0., -1.],
+                Csr::from_triplets(1, 3, [(0, 0, side), (0, 1, 1.)]).unwrap(),
+                rows.unwrap(),
+                Bounds::free(3),
+            )
+            .unwrap();
+
+            let ray = |delta| Certificate::Unbounded {
+                feasible: vec![1., delta, 0.],
+                direction: vec![0., 0., 1.],
+            };
+            assert!(ray(-sign * 1e-6).verify(&p));
+            assert!(!ray(sign * 1e-6).verify(&p));
+        }
+    }
 
     #[test]
     fn recover_a_short_ratio_only_if_it_separates() {
