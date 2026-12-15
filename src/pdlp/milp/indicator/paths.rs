@@ -2,7 +2,7 @@
 //! Try disjoint paths between fixed labels in row-major order.
 //! Geometry only suggests a point. Every original row must accept it.
 
-use super::{Incumbent, Indicator, Problem, verify};
+use super::{Incumbent, Indicator, Problem, complete, verify};
 
 struct Grid {
     neighbors: Vec<Vec<usize>>,
@@ -118,34 +118,12 @@ fn root(parent: &mut [usize], mut j: usize) -> usize {
     j
 }
 
-pub(in crate::pdlp::milp) fn trial(
+pub(super) fn trial(
     p: &Problem,
     ids: &[usize],
     gates: &[Indicator],
     stop: impl Fn() -> bool,
 ) -> Option<Incumbent> {
-    if p.num_vars() > 100_000
-        || p.num_rows() > 100_000
-        || p.constraints().nnz() > 500_000
-        || p.objective().iter().any(|&c| c != 0.)
-        || stop()
-    {
-        return None;
-    }
-
-    // Keep every integer activity within exact binary64 range.
-    if p.var_bounds()
-        .lower()
-        .iter()
-        .chain(p.var_bounds().upper())
-        .any(|v| v.abs() > 1e4 || v.fract() != 0.)
-        || p.constraints()
-            .values()
-            .iter()
-            .any(|v| v.abs() > 1e5 || v.fract() != 0.)
-    {
-        return None;
-    }
     let n = p.num_vars();
     let rows = p.row_bounds();
     let mut parent: Vec<_> = (0..n).collect();
@@ -299,90 +277,6 @@ pub(in crate::pdlp::milp) fn trial(
 
     complete(p, gates, &mut lo, &mut hi, stop)?;
     verify(p, ids, gates, lo, 0.)
-}
-
-// Try integer values even for auxiliary continuous columns. Rounding
-// here affects only the proposed point, never a node's actual box.
-fn complete(
-    p: &Problem,
-    gates: &[Indicator],
-    lo: &mut [f64],
-    hi: &mut [f64],
-    stop: impl Fn() -> bool,
-) -> Option<()> {
-    let rows = p.row_bounds();
-
-    for _ in 0..64 {
-        let mut changed = false;
-        let plain = (0..p.num_rows()).map(|i| (i, rows.lower()[i], rows.upper()[i], None));
-        let conditional = gates.iter().map(|g| {
-            (
-                g.row,
-                g.lower,
-                g.upper,
-                Some((g.column, f64::from(g.value))),
-            )
-        });
-
-        for (i, l, u, gate) in plain.chain(conditional) {
-            if i % 256 == 0 && stop() {
-                return None;
-            }
-            let (cols, v) = p.constraints().row(i);
-
-            for (sign, b) in [(1., u), (-1., -l)] {
-                if !b.is_finite() {
-                    continue;
-                }
-                let mut slack = b;
-
-                for (&j, &a) in cols.iter().zip(v) {
-                    let j = j as usize;
-                    let c = sign * a;
-                    slack -= c * if c > 0. { lo[j] } else { hi[j] };
-                }
-                if let Some((z, on)) = gate {
-                    if lo[z] != hi[z] {
-                        if slack < 0. {
-                            lo[z] = 1. - on;
-                            hi[z] = 1. - on;
-                            changed = true;
-                        }
-
-                        continue;
-                    }
-                    if lo[z] != on {
-                        continue;
-                    }
-                }
-
-                if slack < 0. {
-                    return None;
-                }
-
-                for (&j, &a) in cols.iter().zip(v) {
-                    let j = j as usize;
-                    let c = sign * a;
-                    let width = (slack / c.abs()).floor();
-
-                    if hi[j] - lo[j] > width {
-                        if c > 0. {
-                            hi[j] = lo[j] + width;
-                        } else {
-                            lo[j] = hi[j] - width;
-                        }
-
-                        changed = true;
-                    }
-                }
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-
-    lo.iter().all(|v| v.is_finite()).then_some(())
 }
 
 #[cfg(test)]

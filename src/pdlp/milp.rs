@@ -725,7 +725,7 @@ fn search(
     }
 
     if let Some((p, gates)) = indicators
-        && let Some(point) = indicator::paths::trial(p, integer_columns, gates, expired)
+        && let Some(point) = indicator::trial(p, integer_columns, gates, expired)
         && point.violation == 0.
     {
         result.status = Optimal;
