@@ -62,6 +62,7 @@ mod rins;
 mod roster;
 mod rounding;
 mod schedule;
+mod spacing;
 mod threshold;
 mod width;
 
@@ -1245,7 +1246,8 @@ fn search(
 
     if let Some(point) = &result.incumbent
         && point.violation == 0.
-        && matching::proves(original, integer_columns, point.objective, expired)
+        && (matching::proves(original, integer_columns, point.objective, expired)
+            || spacing::proves(original, integer_columns, point.objective, expired))
     {
         result.best_bound = Some(point.objective);
         result.gap = Some(0.);
