@@ -1,0 +1,5 @@
+name	development	reference_status	reference	solver	position	limit_s	wall_limit_s	status	accepted	check	objective	bound	gap	nodes	solve_s	wall_s	peak_mib	sense	first_incumbent_s	detail
+neos-5075914-elvire	0	opt	323.8387873868924	jkopt	1	10.0	40.0	TimeLimit	0			2.7740597361803327e2		250	10.005305291	10.025108	33.64	min		-
+neos-5075914-elvire	0	opt	323.8387873868924	baseline	2	10.0	40.0	NumericalError	0			0.0000000000000000e0		2	6.425683667	6.444627	28.59	min		-
+neos-3699377-maori	0	opt	135877.224265	jkopt	1	60.0	90.0	TimeLimit	0			1.3587722426508003e5		10227	60.002785167	60.041917	155.83	min		-
+neos-3699377-maori	0	opt	135877.224265	baseline	2	60.0	90.0	TimeLimit	0			1.3587722426508003e5		9663	60.003826000	60.076095	177.3	min		-

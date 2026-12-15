@@ -1375,6 +1375,12 @@ multiplier, try denominators 1 through 64 and round. Only a positive
 separation margin on the original LP accepts a trial. This pass is
 limited to 4,096 rows, 16,384 variables and 65,536 nonzeros.
 
+When the first root LP fails numerically, repeating a cold start can
+repeat the same pivots. The solver retries once without simplex row
+and column scaling. Earlier MILP row transformations still apply.
+Both attempts share the node, iteration and time budgets. The retry
+uses the same feasibility, price and gap checks.
+
 When a general child LP fails numerically, its one retry first tries
 outward-rounded row propagation on the failed LP. Taking the integer
 hull of the tightened intervals can fix variables or show that a

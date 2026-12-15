@@ -183,3 +183,33 @@ for s in 10 60; do
       --solvers highs scip --seconds "$s" --wall "$((s+30))" > ".cache/held-$s.tsv"
 done
 ```
+
+## Failed root replay
+
+The [targeted replay](results/failed-root.tsv) compares the release CLI
+at `5d252d1` and `ced27f0`, both built with `direct`. The two cases
+came from the numerical stops above. They now serve as regressions.
+Each build ran once with one solver thread at tolerance `1e-8`.
+Other builds ran on the machine during the comparison, so node counts
+at the deadline do not measure a speedup.
+
+On `neos-5075914-elvire` the baseline stopped with a numerical error
+after two nodes at bound zero. Retrying without simplex scaling reached
+the 10-second limit with a lower bound of 277.406 after 250 nodes.
+The reference optimum is 323.839. On `neos-3699377-maori` both builds
+reached the 60-second limit with a lower bound of 135,877.224265.
+Neither model yielded a feasible integer point in these runs.
+
+The [four-variable regression](../tests/milp.rs) has a unique feasible
+point. The retry proves its objective of one and respects both the node
+and iteration limits. The [scale sweep](../scripts/milp_stability.py)
+checked 400 binary models at five scales against enumeration. All 2,000
+objectives and returned points passed.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --baseline "$before" \
+  --manifest benchmarks/holdout.tsv --seconds 10 --names neos-5075914-elvire
+uv run scripts/compare_miplib.py "$after" --baseline "$before" \
+  --manifest benchmarks/holdout.tsv --seconds 60 --names neos-3699377-maori
+python3 scripts/milp_stability.py "$after" --seeds 400
+```
