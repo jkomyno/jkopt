@@ -21,11 +21,10 @@ pub(super) fn separate(x: &[f64], edges: &[(usize, usize)], stop: &dyn Fn() -> b
         neighbors[b].push(a);
     }
 
-    let cliques = cliques(x, &mut neighbors, stop);
+    let mut work = 1usize << 18;
 
-    if !cliques.is_empty() {
-        return cliques;
-    }
+    // One bit per emitted clique. Skip triangles already contained in one.
+    let mut membership = vec![0u32; neighbors.len()];
 
     let mut depth = vec![usize::MAX; neighbors.len()];
 
@@ -73,11 +72,30 @@ pub(super) fn separate(x: &[f64], edges: &[(usize, usize)], stop: &dyn Fn() -> b
                     }
                     cycle.push(a);
 
+                    if cycle.len() == 3 && membership[u] & membership[v] & membership[a] != 0 {
+                        continue;
+                    }
                     let limit = (cycle.len() / 2) as f64;
 
-                    if let Some(cut) = inequality(&mut cycle, x, limit)
-                        && !cuts.contains(&cut)
-                    {
+                    let Some(mut cut) = inequality(&mut cycle, x, limit) else {
+                        continue;
+                    };
+
+                    if cycle.len() == 3 && work > 0 {
+                        extend(&mut cycle, &neighbors, x.len(), &mut work);
+
+                        if cycle.len() > 3
+                            && let Some(stronger) = inequality(&mut cycle, x, limit)
+                        {
+                            cut = stronger;
+                        }
+                    }
+                    if !cuts.contains(&cut) {
+                        if limit == 1. && cycle.len() > 3 {
+                            for &j in &cycle {
+                                membership[j] |= 1 << cuts.len();
+                            }
+                        }
                         cuts.push(cut);
 
                         if cuts.len() == 32 {
@@ -92,66 +110,27 @@ pub(super) fn separate(x: &[f64], edges: &[(usize, usize)], stop: &dyn Fn() -> b
     cuts
 }
 
-// A set of mutually conflicting literals contributes at most one.
-// Try high-valued literals first and leave triangles to the cycle walk.
-fn cliques(x: &[f64], neighbors: &mut [Vec<usize>], stop: &dyn Fn() -> bool) -> Vec<Cut> {
-    let n = x.len();
-    let value = |j: usize| if j < n { x[j] } else { 1. - x[j - n] };
-    let mut roots = Vec::new();
+// A violated triangle can include any additional literal conflicting
+// with every member. Grow only under a bounded adjacency scan.
+fn extend(clique: &mut Vec<usize>, neighbors: &[Vec<usize>], n: usize, work: &mut usize) {
+    let root = *clique.iter().min_by_key(|&&i| neighbors[i].len()).unwrap();
 
-    for (j, row) in neighbors.iter_mut().enumerate() {
-        row.sort_unstable();
-        row.dedup();
-
-        if row.len() >= 3 {
-            roots.push(j);
-        }
-    }
-
-    let priority = |a: &usize, b: &usize| value(*b).total_cmp(&value(*a));
-    roots.sort_unstable_by(priority);
-
-    let mut cuts = Vec::new();
-    let mut work = 1usize << 18;
-    let mut clique = Vec::new();
-
-    for j in roots {
-        if stop() {
-            break;
-        }
-
-        let mut candidates = neighbors[j].clone();
-        candidates.sort_unstable_by(priority);
-        clique.clear();
-        clique.push(j);
-
-        for k in candidates {
-            if work < clique.len() {
-                return cuts;
+    for &k in &neighbors[root] {
+        for &j in clique.iter() {
+            if *work < neighbors[j].len() {
+                return;
             }
-            work -= clique.len();
 
-            if clique
-                .iter()
-                .all(|&i| i % n != k % n && neighbors[i].binary_search(&k).is_ok())
-            {
-                clique.push(k);
-            }
+            *work -= neighbors[j].len();
         }
 
-        if clique.len() > 3
-            && let Some(cut) = inequality(&mut clique, x, 1.)
-            && !cuts.contains(&cut)
+        if clique
+            .iter()
+            .all(|&j| j % n != k % n && neighbors[j].contains(&k))
         {
-            cuts.push(cut);
-
-            if cuts.len() == 32 {
-                break;
-            }
+            clique.push(k);
         }
     }
-
-    cuts
 }
 
 fn inequality(cycle: &mut [usize], x: &[f64], mut rhs: f64) -> Option<Cut> {
