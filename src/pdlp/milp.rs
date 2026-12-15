@@ -415,6 +415,7 @@ fn feasible_node(
 /// in the benchmark suite for the complete form.
 ///
 /// Pass the zero-based indices from [`crate::MpsModel::integer_columns`].
+/// Repeated indices count once, in order of first occurrence.
 /// The search shares the time and iteration limits across nodes. The relative
 /// gap target is `settings.tolerance`. LP tolerance and absolute feasibility
 /// tolerance are capped at 1e-8. Bounds and feasibility are numerical.
@@ -648,6 +649,19 @@ fn search(
     if let Some(&j) = integer_columns.iter().find(|&&j| j >= problem.num_vars()) {
         return Err(MilpError::InvalidColumn(j));
     }
+
+    let unique;
+    let integer_columns = if integer_columns.windows(2).all(|pair| pair[0] < pair[1]) {
+        integer_columns
+    } else {
+        let mut seen = vec![false; problem.num_vars()];
+        unique = integer_columns
+            .iter()
+            .copied()
+            .filter(|&j| !std::mem::replace(&mut seen[j], true))
+            .collect::<Vec<_>>();
+        &unique
+    };
 
     let expired = || settings.expired(start);
 
