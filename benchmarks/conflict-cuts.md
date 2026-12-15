@@ -187,8 +187,11 @@ point has `x = 10.000000000000002` and `y = 1.000000715255723`.
 After clamping `x` to 10, the first row misses by about `1.43e-6`.
 Relative to a side of magnitude `1.61e10`, the residual is small enough
 to pass the LP test. Reducing the requested tolerance to `1e-12` still
-gave the same simplex answer. Run the extended check below to reproduce
-the nonzero exit.
+gave the same simplex answer. The points on seeds 20985 and 21254
+are already inside their variable boxes. Rational evaluation of the
+exported binary64 values gives maximum row violations of `5.36e-7`
+and `1.25e-6` respectively. Clamping alone cannot catch these cases.
+The extended check below reproduces the nonzero exit.
 
 ### Repeating the logic comparison
 
