@@ -1291,6 +1291,61 @@ impl Simplex {
         true
     }
 
+    // In a scaled basis, z_B may round to the endpoint even though the
+    // true difference matters in original units. Solve B δ = -M z,
+    // then compare (bound - z_B) - δ without rounding z_B + δ first.
+    fn hidden_violation(&self, problem: &Problem, state: &State, tol: f64) -> Option<(usize, f64)> {
+        let n = problem.num_vars();
+        // Skip the extra solve when even eight ulps of activity are cheap.
+        let threshold = tol / (8. * f64::EPSILON);
+
+        if !state.z[n..]
+            .iter()
+            .zip(&self.scale[n..])
+            .any(|(&z, &d)| z.abs() * d > threshold)
+        {
+            return None;
+        }
+
+        let x: Vec<_> = state.z[..n]
+            .iter()
+            .zip(&self.scale)
+            .map(|(z, d)| z * d)
+            .collect();
+
+        let mut delta: Vec<_> = state.z[n..]
+            .iter()
+            .zip(&self.scale[n..])
+            .enumerate()
+            .map(|(i, (&z, &d))| certificate::activity_minus(problem, i, &x, z * d) / d)
+            .collect();
+        self.factor.solve(&mut delta);
+
+        for (i, &j) in self.basic.iter().enumerate() {
+            let b = state.bounds[j];
+            let lower = (b.lo - state.z[j]) - delta[i];
+            let upper = (state.z[j] - b.hi) + delta[i];
+            let miss = lower.max(upper);
+
+            if miss.is_finite() && miss > 0. && self.amplified(j, miss, tol) {
+                return Some((i, if lower > 0. { 1. } else { -1. }));
+            }
+        }
+        None
+    }
+
+    fn amplified(&self, j: usize, miss: f64, tolerance: f64) -> bool {
+        let n = self.columns.nrows();
+        miss * self.scale[j] > tolerance
+            || (j < n && {
+                let (indices, entries) = self.columns.row(j);
+                indices
+                    .iter()
+                    .zip(entries)
+                    .any(|(&i, a)| miss * a.abs() * self.scale[n + i as usize] > tolerance)
+            })
+    }
+
     fn run(
         &mut self,
         problem: &Problem,
@@ -1368,8 +1423,27 @@ impl Simplex {
                 step = self.next(state, &mut pivot, eps, strict_dual_eps, bland);
             }
 
-            if matches!(step, Step::Optimal) {
-                return (Status::Optimal, None);
+            let repair = matches!(step, Step::Optimal);
+
+            if repair {
+                if state.phase != Phase::Optimize {
+                    return (Status::Optimal, None);
+                }
+                let Some((row, sign)) = self.hidden_violation(problem, state, settings.tolerance)
+                else {
+                    return (Status::Optimal, None);
+                };
+
+                // The rounded step length may be zero. Exchange the basis
+                // without flips, then solve it afresh in original row order.
+                pivot.dual_feasible = true;
+                self.pivot_row(row, &mut pivot);
+                step = self.dual_step(state, &mut pivot, row, sign, true, true);
+
+                let Step::Pivot { column, .. } = step else {
+                    return (Status::NumericalError, None);
+                };
+                self.pivot_column(column, &mut pivot);
             }
 
             settings.report(*iterations);
@@ -1432,7 +1506,7 @@ impl Simplex {
 
                     *iterations += 1;
 
-                    if self.factor.needs_rebuild(n) {
+                    if repair || self.factor.needs_rebuild(n) {
                         if !self
                             .factor
                             .rebuild(&self.columns, &mut self.basic, &mut self.weights)
@@ -1756,6 +1830,17 @@ impl Simplex {
             });
         }
 
+        // Cancellation between large priced endpoints can swamp the gap.
+        // Recompute the entire box minimum, including reduced costs.
+        if status == Status::Optimal
+            && kkt.gap > settings.tolerance
+            && let Some(bound) = certificate::lower_bound(problem, problem.var_bounds(), &y)
+        {
+            kkt.dual_objective = bound;
+            kkt.gap = (kkt.primal_objective - bound).abs()
+                / (1. + kkt.primal_objective.abs() + bound.abs());
+        }
+
         (x, y, kkt)
     }
 
@@ -1763,7 +1848,6 @@ impl Simplex {
     // by a large coefficient when a variable is clamped. Look for these
     // in original units without repricing on scaled roundoff.
     fn refinement_tolerance(&self, state: &State, tolerance: f64) -> Option<f64> {
-        let n = self.columns.nrows();
         self.basic
             .iter()
             .filter_map(|&j| {
@@ -1775,16 +1859,7 @@ impl Simplex {
                     return None;
                 }
 
-                let amplified = miss * self.scale[j] > tolerance
-                    || (j < n && {
-                        let (indices, entries) = self.columns.row(j);
-                        indices
-                            .iter()
-                            .zip(entries)
-                            .any(|(&i, a)| miss * a.abs() * self.scale[n + i as usize] > tolerance)
-                    });
-
-                amplified.then_some(miss * 0.5)
+                self.amplified(j, miss, tolerance).then_some(miss * 0.5)
             })
             .reduce(f64::min)
     }

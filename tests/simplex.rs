@@ -1507,3 +1507,91 @@ fn reprices_when_scaling_or_clamping_hides_an_active_constraint() {
         assert!((warm.objective - optimum).abs() < 1e-10);
     }
 }
+
+#[test]
+fn recovers_scaled_vertices_and_bounds_after_cancellation() {
+    for (cost, rows, point) in [
+        // Oracle seed 16037
+        (
+            [-9.0, -8.0],
+            [
+                (-1_610_612_736., 2., -16_106_127_358.),
+                (12_582_912., -98_304., 125_730_816.),
+                (100_663_296., 8_388_608., 1_015_021_574.),
+                (67_108_864., 16_384., 671_105_026.),
+                (-1_048_576., 524_288., -9_961_469.),
+            ],
+            [10.0, 1.0],
+        ),
+        // Oracle seed 20985
+        (
+            [-8.0, 8.0],
+            [
+                (-50_331_648., -12., -402_653_244.),
+                (-3_221_225_472., 256., -25_769_802_496.),
+                (-1_073_741_824., -134_217_728., -9_261_023_226.),
+                (4_194_304., -24., 33_554_318.),
+                (3_221_225_472., -2., 25_769_803_766.),
+            ],
+            [8.0, 5.0],
+        ),
+        // Oracle seed 21254
+        (
+            [6.0, 8.0],
+            [
+                (8., 2_147_483_648., 8_589_934_672.),
+                (-6., -393_216., -1_572_924.),
+                (24., -262_144., -1_048_327.),
+                (-33_554_432., -3_072., -335_556_601.),
+                (-1_536., 268_435_456., 1_073_726_472.),
+            ],
+            [10.0, 4.0],
+        ),
+        // Oracle seed 26752. The two large dual terms lose the low bits
+        // of the bound even with the exact primal and dual vertices.
+        (
+            [-7., 9.],
+            [
+                (-8., 805_306_368., 5_637_144_496.),
+                (8_388_608., -1., 83_886_073.),
+                (-8_192., 32., -81_687.),
+                (8., 134_217_728., 939_524_179.),
+                (-2_147_483_648., 128., -21_474_835_575.),
+            ],
+            [10_737_418_231. / 1_073_741_824., 887. / 128.],
+        ),
+    ] {
+        let entries = rows
+            .iter()
+            .enumerate()
+            .flat_map(|(i, &(a, b, _))| [(i, 0, a), (i, 1, b)]);
+
+        let p = Problem::minimize(
+            cost.to_vec(),
+            Csr::from_triplets(rows.len(), 2, entries).unwrap(),
+            Bounds::at_most(rows.map(|(_, _, rhs)| rhs).to_vec()).unwrap(),
+            Bounds::new(vec![0.; 2], vec![10.; 2]).unwrap(),
+        )
+        .unwrap();
+
+        let mut solver = Solver::new_simplex(
+            &p,
+            Settings {
+                tolerance: 1e-8,
+                ..settings()
+            },
+        )
+        .unwrap();
+
+        for pass in 0..2 {
+            let result = solver.solve();
+            assert_eq!(result.status, Status::Optimal, "{result:?}");
+            assert_eq!(result.x, point, "{result:?}");
+            assert_eq!(result.objective, cost[0] * point[0] + cost[1] * point[1]);
+
+            if pass == 1 {
+                assert_eq!(result.iterations, 0);
+            }
+        }
+    }
+}
