@@ -4,6 +4,13 @@
 use super::{Incumbent, Problem, candidate};
 use crate::Csr;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Exchange {
+    Single,
+    Pair,
+    Penalty,
+}
+
 struct Walk<'a> {
     p: &'a Problem,
     columns: Csr<f64>,
@@ -216,7 +223,7 @@ impl Walk<'_> {
         }
     }
 
-    fn polish(&mut self, order: &[usize], pairs: bool, stop: &impl Fn() -> bool) -> bool {
+    fn polish(&mut self, order: &[usize], kind: Exchange, stop: &impl Fn() -> bool) -> bool {
         let mut changed = false;
         self.budget = 500_000;
         let mut pending = None;
@@ -225,13 +232,17 @@ impl Walk<'_> {
             if self.budget == 0 || stop() {
                 break;
             }
+            if kind != Exchange::Penalty && !self.integer[j] {
+                continue;
+            }
             let target = self.target(j);
 
             // An unbounded side has no endpoint to exchange toward.
-            if !self.integer[j] || target == self.x[j] || !target.is_finite() {
+            if target == self.x[j] || !target.is_finite() {
                 continue;
             }
-            if !pairs {
+
+            if kind != Exchange::Pair {
                 changed |= self.exchange(&[j], stop);
             } else if let Some(k) = pending.take() {
                 changed |= self.exchange(&[k, j], stop);
@@ -347,24 +358,46 @@ pub(super) fn trial(
     let mut state = 71u32;
 
     const PASSES: usize = 4;
-    for pass in 0..2 * PASSES {
+    for pass in 0..3 * PASSES {
         if stop() {
             break;
         }
 
+        // After the integer exchanges, try replacing a continuous
+        // shortfall or excess with the assignments in its only row.
+        if pass == 2 * PASSES {
+            order.retain(|&j| !walk.integer[j] && walk.columns.row(j).0.len() == 1);
+
+            if order.is_empty() {
+                break;
+            }
+        }
         if pass != 0 {
             for k in (1..order.len()).rev() {
                 state = state.wrapping_mul(1664525).wrapping_add(1013904223);
                 order.swap(k, state as usize % (k + 1));
             }
         }
-        if walk.polish(&order, pass >= PASSES, &stop)
+        let kind = match pass / PASSES {
+            0 => Exchange::Single,
+            1 => Exchange::Pair,
+            _ => Exchange::Penalty,
+        };
+
+        let changed = walk.polish(&order, kind, &stop);
+
+        if !changed && kind == Exchange::Penalty {
+            break;
+        }
+
+        if changed
             && let Some(point) = candidate(p, walk.x.clone(), ids, 0.)
             && p.sense().sign() * (point.objective - seed.objective) < 0.
         {
             seed = point;
         }
     }
+
     Some(seed)
 }
 
@@ -390,6 +423,29 @@ mod tests {
         let point = retry(0.75, false).unwrap();
         assert_eq!(point.x, [1., 0.25, 0.75]);
         assert_eq!(point.violation, 0.);
+    }
+
+    #[test]
+    fn exchange_a_continuous_shortfall_for_two_binary_assignments() {
+        let p = Problem::minimize(
+            vec![2., 3., 10.],
+            Csr::from_triplets(1, 3, [(0, 0, 1.), (0, 1, 1.), (0, 2, 1.)]).unwrap(),
+            Bounds::equal_to(vec![2.]).unwrap(),
+            Bounds::new(vec![0.; 3], vec![1., 1., f64::INFINITY]).unwrap(),
+        )
+        .unwrap();
+
+        let point = trial(
+            &p,
+            &[0, 1],
+            &[0.; 3],
+            &[1., 1., f64::INFINITY],
+            || false,
+            || {},
+        )
+        .unwrap();
+        assert_eq!(point.x, [1., 1., 0.]);
+        assert_eq!(point.objective, 5.);
     }
 
     #[test]
