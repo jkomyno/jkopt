@@ -85,6 +85,31 @@ class AuditTest(unittest.TestCase):
 
 
 class ReportTest(unittest.TestCase):
+    def test_speedups_require_joint_proofs_and_positive_times(self):
+        rows = []
+        for name, seconds, accepted in [
+            ("slow", "2", "1"),
+            ("fast", "0.01", "1"),
+            ("unproved", "0.001", "0"),
+            ("zero", "0", "1"),
+        ]:
+            common = {"name": name, "check": "", "sense": "min", "wall_s": "3"}
+            rows.extend(
+                [
+                    dict(common, solver="jkopt", solve_s=seconds, accepted=accepted),
+                    dict(common, solver=HIGHS, solve_s="1", accepted="1"),
+                ]
+            )
+        self.assertEqual(
+            report_miplib.paired_speedups(reversed(rows)),
+            {HIGHS: {"pairs": 2, "faster": 1, "at_least_100x": 1, "median": 50.25}},
+        )
+        self.assertEqual(
+            report_miplib.paired_speedups(rows, "wall_s")[HIGHS]["pairs"], 3
+        )
+        rows[1]["accepted"] = "0"
+        self.assertEqual(report_miplib.paired_speedups(rows)[HIGHS]["pairs"], 1)
+
     def test_paired_costs_require_two_valid_points_and_respect_sense(self):
         rows = []
         for name, sense, value in [
@@ -278,9 +303,13 @@ class RunTest(unittest.TestCase):
     def test_baseline_cannot_reuse_the_other_build_export(self):
         report = "echo 'status Optimal'\necho 'objective -2'\necho 'best bound -2'\necho 'time 0.1 s'"
         baseline = self.stub(report).rename(self.tmp / "baseline")
-        binary = self.stub('for last; do :; done\nprintf "x\\t2\\n" > "$last"\n' + report)
+        binary = self.stub(
+            'for last; do :; done\nprintf "x\\t2\\n" > "$last"\n' + report
+        )
         for index in (0, 1):
-            rows = list(compare(self.row, index, binary, 5, 30, 1 << 20, baseline=baseline))
+            rows = list(
+                compare(self.row, index, binary, 5, 30, 1 << 20, baseline=baseline)
+            )
             self.assertEqual(rows[index]["solver"], "jkopt")
             self.assertEqual(rows[index]["accepted"], 1)
             self.assertEqual(rows[1 - index]["solver"], "baseline")

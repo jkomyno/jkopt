@@ -16,7 +16,9 @@ def read(path):
 
 
 def usable(row, field):
-    return not row["check"] and bool(row.get(field)) and math.isfinite(float(row[field]))
+    return (
+        not row["check"] and bool(row.get(field)) and math.isfinite(float(row[field]))
+    )
 
 
 def validate(rows, manifest):
@@ -83,15 +85,12 @@ def summarize(rows):
     }
 
 
-def paired_wins(rows, field):
-    """Compare finite, unflagged results on the common support of each pair."""
-    if field not in ("objective", "bound", "gap"):
-        raise ValueError(f"unsupported comparison field {field}")
+def pairs(rows, field):
+    """Yield a pair only if both results are finite and unflagged."""
     by_name = {}
     for r in rows:
         if usable(r, field) and r.get("sense"):
             by_name.setdefault(r["name"], {})[r["solver"]] = r
-    wins = {}
     for name, runs in by_name.items():
         ours = runs.get("jkopt")
         for solver, other in runs.items():
@@ -99,19 +98,51 @@ def paired_wins(rows, field):
                 continue
             if ours["sense"] != other["sense"] or ours["sense"] not in ("min", "max"):
                 raise ValueError(f"invalid objective sense for {name}")
-            a, b = float(ours[field]), float(other[field])
-            # A maximization problem has an upper bound. Gaps are already
-            # normalized to the same orientation in compare_miplib.py.
-            smaller = field == "gap" or (
-                ours["sense"] == ("max" if field == "bound" else "min")
-            )
-            tally = wins.setdefault(f"jkopt vs {solver}", Counter())
-            if math.isclose(a, b, rel_tol=1e-8, abs_tol=1e-8):
-                tally["tie"] += 1
-            elif (a < b) == smaller:
-                tally["jkopt"] += 1
-            else:
-                tally[solver] += 1
+            yield ours, other
+
+
+def paired_speedups(rows, field="solve_s"):
+    """Reference time divided by jkopt time on jointly accepted proofs."""
+    if field not in ("solve_s", "wall_s"):
+        raise ValueError(f"unsupported time field {field}")
+    samples = {}
+    for ours, other in pairs(rows, field):
+        if ours["accepted"] != "1" or other["accepted"] != "1":
+            continue
+        a, b = float(ours[field]), float(other[field])
+        if a > 0 and b > 0:
+            samples.setdefault(other["solver"], []).append(b / a)
+    return {
+        solver: {
+            "pairs": len(ratios),
+            "faster": sum(r > 1 for r in ratios),
+            "at_least_100x": sum(r >= 100 for r in ratios),
+            "median": median(ratios),
+        }
+        for solver, ratios in samples.items()
+    }
+
+
+def paired_wins(rows, field):
+    """Compare finite, unflagged results on the common support of each pair."""
+    if field not in ("objective", "bound", "gap"):
+        raise ValueError(f"unsupported comparison field {field}")
+    wins = {}
+    for ours, other in pairs(rows, field):
+        solver = other["solver"]
+        a, b = float(ours[field]), float(other[field])
+        # A maximization problem has an upper bound. Gaps are already
+        # normalized to the same orientation in compare_miplib.py.
+        smaller = field == "gap" or (
+            ours["sense"] == ("max" if field == "bound" else "min")
+        )
+        tally = wins.setdefault(f"jkopt vs {solver}", Counter())
+        if math.isclose(a, b, rel_tol=1e-8, abs_tol=1e-8):
+            tally["tie"] += 1
+        elif (a < b) == smaller:
+            tally["jkopt"] += 1
+        else:
+            tally[solver] += 1
     return {k: dict(v) for k, v in wins.items()}
 
 
@@ -145,6 +176,9 @@ def main():
         for field in ("objective", "bound", "gap"):
             if wins := paired_wins(cohort, field):
                 print(label, f"paired {field} wins", wins)
+        for field in ("solve_s", "wall_s"):
+            if speedups := paired_speedups(cohort, field):
+                print(label, f"paired proof speedups ({field})", speedups)
     failures = [r for r in rows if r["check"]]
     for r in failures:
         print(r["name"], r["solver"], r["check"])

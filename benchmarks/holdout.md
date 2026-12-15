@@ -126,6 +126,14 @@ numerical stops for jkopt were `neos-3699377-maori` and
 `neos-5075914-elvire`. The broad benchmark still favors the other
 solvers on proof count and feasible point coverage.
 
+Among the much smaller sets where both solvers proved the answer,
+the median of reference solve time divided by jkopt solve time
+favored jkopt. At 10 s it was 6.44× against HiGHS (7 pairs) and
+5.88× against SCIP (7 pairs). At 60 s it was 1.51× against HiGHS
+(11 pairs) and 3.85× against SCIP (9 pairs). None of the shared
+proofs reached 100× against HiGHS at either budget. These ratios
+exclude every case where only one solver finished.
+
 At 10 s, jkopt had the better objective on 1 of 26 shared points
 against HiGHS and 7 of 26 against SCIP. HiGHS won 15 and SCIP 11.
 The only jkopt numerical stop was `neos-5075914-elvire`.
