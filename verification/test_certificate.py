@@ -37,6 +37,33 @@ class Recovery(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "error:"):
                 check("import Jkopt\nopen Jkopt\n" + code, ["result", "nearby"])
 
+    def test_irrational_cone_norm(self):
+        # min t with (t, 1, 1) in the cone. The nearest binary64 sqrt(2)
+        # is feasible. Its predecessor is just outside.
+        p = Problem((1,), (), cones=((((1,), 0), ((0,), 1), ((0,), 1)),))
+        point = (Word("f64", 0x3FF6A09E667F3BCD),)
+        w = recover(p, point, Fraction(1, 10**15))
+        self.assertLess(w.lower**2, 2)
+        verify(p, w, point[0])
+        with self.assertRaisesRegex(ValueError, "infeasible cone"):
+            recover(p, (Word("f64", point[0].bits - 1),))
+        with self.assertRaisesRegex(ValueError, "gap"):
+            recover(p, point)
+
+    def test_two_cone_supports_and_priced_row(self):
+        # min t+u+z subject to (t,z) and (u,2z) in the cone, z >= 1.
+        p = Problem(
+            (1, 1, 1),
+            (((0, 0, -1), -1),),
+            cones=(
+                (((1, 0, 0), 0), ((0, 0, 1), 0)),
+                (((0, 1, 0), 0), ((0, 0, 2), 0)),
+            ),
+        )
+        w = recover(p, (1, 2, 1))
+        self.assertEqual(w.prices, ((0, 4),))
+        verify(p, w, 4)
+
     def test_negative_split_and_shared_budget(self):
         p = Problem((-1,), (((1,), Fraction(-1, 2)),), integers=(0,))
         with self.assertRaisesRegex(ValueError, "budget exhausted"):
@@ -56,7 +83,11 @@ class Recovery(unittest.TestCase):
             (Problem((-1,), ()), (0,), "supporting prices"),
             (LP, (0,), "infeasible"),
             (Problem((0,) * 9, ()), (0,) * 9, "dimensions"),
-            (Problem((0,), (), cones=((((1,), 0), ((0,), 1)),)), (1,), "supports"),
+            (
+                Problem((0,), (), cones=((((1,), 0), ((0,), 1)),), integers=(0,)),
+                (1,),
+                "integer",
+            ),
         ]:
             with (
                 self.subTest(reason=reason),

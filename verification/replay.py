@@ -145,9 +145,7 @@ def cone_answers(binary):
         c, offset, x, report, *block = (Word("f64", int(w, 16)) for w in words)
         cone = tuple(((a,), b) for a, b in zip(block[::2], block[1::2], strict=True))
         problem = Problem((c,), (), offset=offset, cones=(cone,))
-        # This independent rational dual vector cancels the two tail offsets.
-        dual = (1, F(-3, 5), F(-4, 5))
-        witness = Witness((x,), 3, EPS, dual_cones=(dual,))
+        witness = recover(problem, (x,), EPS)
         yield "Cone" + precision, emit(problem, witness, report)
 
 

@@ -2,7 +2,7 @@
 
 from fractions import Fraction as F
 from itertools import combinations
-from math import floor
+from math import floor, isqrt
 
 from certificate import Leaf, Split, Witness, Word, index
 
@@ -61,6 +61,33 @@ def factors(hessian):
             ]
 
 
+def cone_support(block, x):
+    """Return a valid supporting halfspace and the Lorentz vector giving it."""
+    if len(block) < 2:
+        raise ValueError("invalid Lorentz dimension")
+    entries = tuple((tuple(map(exact, a)), exact(b)) for a, b in block)
+    t, *v = (dot(a, x) + b for a, b in entries)
+    square = dot(v, v)
+    if t < 0 or t * t < square:
+        raise ValueError("infeasible cone point")
+
+    # For irrational norms round the dual head outward. An inward
+    # approximation could invalidate the lower bound. Keep rational
+    # roots exact, including fractions with non-dyadic denominators.
+    numerator, denominator = square.as_integer_ratio()
+    scaled = numerator * denominator
+    root = isqrt(scaled)
+    if root * root == scaled:
+        head = F(root, denominator)
+    else:
+        head = F(isqrt(scaled << 160) + 1, denominator << 80)
+    dual = (head or F(1), *(-z for z in v))
+    columns = zip(*(a for a, _ in entries), strict=True)
+    row = tuple(-dot(dual, col) for col in columns)
+    bound = dot(dual, (b for _, b in entries))
+    return (row, bound), dual
+
+
 def recover(problem, point, epsilon=0, *, budget=4096):
     """Search active sets and integer splits under one shared linear system budget.
 
@@ -76,8 +103,8 @@ def reconstruct(problem, hint, *, budget=4096):
     Use emit_nearby to check both the new optimum and its distance from the
     original output. This never establishes feasibility of the hint.
     """
-    if problem.integers:
-        raise ValueError("reconstruction requires a continuous model")
+    if problem.integers or problem.cones:
+        raise ValueError("reconstruction requires an LP or convex QP")
     return _search(problem, hint, 0, budget, reconstruct=True)
 
 
@@ -86,13 +113,14 @@ def _search(problem, point, epsilon, budget, *, reconstruct):
     if (
         not 1 <= n <= 8
         or len(point) != n
-        or len(problem.rows) > 32
+        or len(problem.rows) + len(problem.cones) > 32
+        or sum(map(len, problem.cones)) > 64
         or len(problem.quadratic) > 64
         or len(problem.integers) > n
     ):
         raise ValueError("unsupported search dimensions")
-    if problem.cones or (problem.integers and problem.quadratic):
-        raise ValueError("search supports LP, convex QP and MILP")
+    if problem.integers and (problem.cones or problem.quadratic):
+        raise ValueError("integer witness search requires linear rows and costs")
     if type(budget) is not int or not 1 <= budget <= 4096:
         raise ValueError("invalid search budget")
     c = tuple(map(exact, problem.linear))
@@ -173,7 +201,8 @@ def _search(problem, point, epsilon, budget, *, reconstruct):
 
     if problem.integers:
         return Witness(point, lower, epsilon, tree=branch(rows))
-    result = relaxation(rows)
+    supports = [cone_support(block, x) for block in problem.cones]
+    result = relaxation(rows + tuple(row for row, _ in supports))
     if result is None:
         raise ValueError("no supporting prices found")
     y, prices = result
@@ -182,4 +211,10 @@ def _search(problem, point, epsilon, budget, *, reconstruct):
     elif cost(y) < lower:
         raise ValueError("gap exceeds tolerance")
     squares = tuple((w, r, -dot(r, y)) for w, r in decomposition)
-    return Witness(point, cost(y), epsilon, prices, squares)
+    multipliers = dict(prices)
+    duals = tuple(
+        tuple(multipliers.get(i, 0) * z for z in vector)
+        for i, (_, vector) in enumerate(supports, start=len(rows))
+    )
+    linear_prices = tuple((i, price) for i, price in prices if i < len(rows))
+    return Witness(point, cost(y), epsilon, linear_prices, squares, duals)

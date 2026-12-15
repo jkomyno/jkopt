@@ -65,7 +65,7 @@ The standard replay runs 60 CPU solves. The claims depend on the returned status
 | 11 runs of four scaled LPs | Exact feasibility and zero gap with `--strict`, which CI uses. Simplex and automatic selection cover all four. PDHG covers the three archived false optima. |
 | 29 further scaled LPs | Exact feasibility, objective and zero gap on the exported binary64 words. |
 | 9 rounded LP vertices | A separate rational optimum, each coordinate of the exported point, its cost and the reported objective are checked. Each difference from the exact optimum must be within 1e-12. **No feasibility claim for the rounded point.** |
-| 2 [affine cone solves](../examples/lean_cone.rs) | Minimize t with (t + 2, 3, 4) in the Lorentz cone. Both precisions pass at 1e-8 with the supplied dual (1, −3/5, −4/5). |
+| 2 [affine cone solves](../examples/lean_cone.rs) | Minimize t with (t + 2, 3, 4) in the Lorentz cone. Both precisions pass at 1e-8 with the recovered dual (1, −3/5, −4/5). |
 | 2 [simplex witnesses](../examples/lean_rays.rs) | A signed Farkas certificate proves infeasibility. A feasible base point and a direction with negative slope prove unboundedness below. |
 | 1 MILP | A two-split proof gives −3/2 for two binaries and a continuous variable. The root relaxation is −2. |
 
@@ -107,9 +107,17 @@ print(proof)
 [Recovery](recover.py) proposes rational witnesses by solving active sets,
 factoring the convex quadratic into squares and branching on fractional
 integer columns. Its default limit is 4,096 systems across all nodes, with
-at most 8 columns, 32 original rows, 64 quadratic terms and 16 splits per
-path. A failed search leaves the claim open. It cannot recover cone duals
-or handle integer quadratics. Supply a `Witness` directly for cone proofs.
+at most 8 columns, 32 rows including cone blocks, 64 cone coordinates,
+64 quadratic terms and 16 splits per path. A failed search leaves the claim
+open. Integer search requires linear constraints and costs.
+
+For a cone block with tail v at the exported point, recovery uses a dual
+vector (s, −v) with s at least the norm of v. Rational norms are exact.
+For an irrational norm the search rounds s **up** using integer square
+roots, then prices the resulting linear inequality. At zero it tries the
+unit head. Lean checks the final dual vector and the original cone. A
+single supporting inequality may give too weak a bound. Callers can
+supply a `Witness` directly when a different dual is available.
 
 `recover` preserves every input word. For a rounded LP or QP, `reconstruct`
 instead returns a proposed exact optimizer. Use `emit_nearby` and audit both
