@@ -67,7 +67,18 @@ impl Walk<'_> {
 
     fn repair(&mut self, pinned: &[usize], stop: &impl Fn() -> bool) -> Option<()> {
         let mut state = 1u32;
-        let limit = if pinned.is_empty() { 20_000 } else { 48 };
+        let penalty = pinned
+            .first()
+            .filter(|&&j| !self.integer[j])
+            .map(|&j| self.p.objective()[j].abs());
+
+        let limit = if pinned.is_empty() {
+            20_000
+        } else if penalty.is_some() {
+            512
+        } else {
+            48
+        };
 
         for _ in 0..limit {
             self.step += 1;
@@ -114,6 +125,17 @@ impl Walk<'_> {
 
                 let (rows, weights) = self.columns.row(j);
 
+                // A cheaper assignment can require several other moves.
+                // Keep repair from immediately moving the shortfall to
+                // another row with an equally expensive penalty.
+                if rows.len() == 1
+                    && !self.integer[j]
+                    && penalty.is_some_and(|price| self.p.objective()[j].abs() >= price)
+                    && self.p.sense().sign() * self.p.objective()[j] * d > 0.
+                {
+                    continue;
+                }
+
                 if self.budget < rows.len() {
                     self.budget = 0;
                     return None;
@@ -137,6 +159,7 @@ impl Walk<'_> {
                     best = key;
                 }
             }
+
             if let Some((j, value)) = chosen {
                 if !pinned.is_empty() {
                     self.history.push((j, self.x[j], value - self.x[j]));
@@ -357,6 +380,7 @@ pub(super) fn trial(
     // elsewhere. Revisit the columns in deterministic shuffled orders.
     let mut state = 71u32;
 
+    let mut repaired = false;
     const PASSES: usize = 4;
     for pass in 0..3 * PASSES {
         if stop() {
@@ -386,8 +410,12 @@ pub(super) fn trial(
 
         let changed = walk.polish(&order, kind, &stop);
 
-        if !changed && kind == Exchange::Penalty {
-            break;
+        if kind == Exchange::Penalty {
+            repaired |= changed;
+
+            if !repaired {
+                break;
+            }
         }
 
         if changed
@@ -395,6 +423,17 @@ pub(super) fn trial(
             && p.sense().sign() * (point.objective - seed.objective) < 0.
         {
             seed = point;
+        }
+    }
+
+    if repaired && !stop() {
+        let order = walk.improve(&stop);
+        walk.polish(&order, Exchange::Single, &stop);
+
+        if let Some(point) = candidate(p, walk.x, ids, 0.)
+            && p.sense().sign() * (point.objective - seed.objective) < 0.
+        {
+            return Some(point);
         }
     }
 
@@ -445,6 +484,46 @@ mod tests {
         )
         .unwrap();
         assert_eq!(point.x, [1., 1., 0.]);
+        assert_eq!(point.objective, 5.);
+    }
+
+    #[test]
+    fn repair_displaces_two_assignments_instead_of_transferring_the_penalty() {
+        // Start with y and w assigned. Filling the first shortfall
+        // requires x, displacing y. Move y to z and w to v.
+        let lo = [0.; 7];
+        let hi = [1.; 7];
+        let p = Problem::minimize(
+            vec![1., 1., 2., 1., 2., 10., 10.],
+            Csr::from_triplets(
+                5,
+                7,
+                [
+                    (0, 0, 1.),
+                    (0, 5, 1.),
+                    (1, 1, 1.),
+                    (1, 2, 1.),
+                    (1, 6, 1.),
+                    (2, 3, 1.),
+                    (2, 4, 1.),
+                    (3, 0, 1.),
+                    (3, 1, 1.),
+                    (4, 2, 1.),
+                    (4, 3, 1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(vec![1., 1., 1., 0., 0.], vec![1.; 5]).unwrap(),
+            Bounds::new(lo.to_vec(), hi.to_vec()).unwrap(),
+        )
+        .unwrap();
+
+        let ids = [0, 1, 2, 3, 4];
+        let seed = [0., 1., 0., 1., 0., 1., 0.];
+        let mut walk = start(&p, &ids, &lo, &hi, Some(&seed), &|| false).unwrap();
+        assert!(walk.exchange(&[5], &|| false));
+        let point = candidate(&p, walk.x, &ids, 0.).unwrap();
+        assert_eq!(point.x, [1., 0., 1., 0., 1., 0., 0.]);
         assert_eq!(point.objective, 5.);
     }
 
