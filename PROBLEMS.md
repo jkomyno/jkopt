@@ -31,6 +31,8 @@ regressions. Historical measurements below describe the builds that produced the
   now has three reproducible false optima on seeds 16037, 20985 and
   21254, plus a numerical stop on 26752. Both the starting and final
   simplex builds reproduce all four.
+  The [Lean replay](verification/README.md) proves all three exact optima
+  and refutes the archived claims. Use `--strict` to fail on their recurrence.
 - [x] **Row residuals share one norm.** An LP with `x ≥ 1` and
   `y ≤ 1e12` accepted the origin with zero gap. LP acceptance now includes
   individual row and variable violations on their own scales, before
