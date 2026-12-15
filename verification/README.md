@@ -134,6 +134,21 @@ compression changes an optimality gap from zero to one. `transfer` requires
 a relaxation containing all original feasible points, original feasibility
 of the candidate and explicit one-sided objective error bounds.
 
+For a sparse sum of terms `cᵢ φᵢ(x)`, `weightedError` proves an absolute bound
+`D = Σ |cᵢ − storedᵢ| Rᵢ` given `|φᵢ(x)| ≤ Rᵢ`. For a linear term use a bound
+on the coordinate. For a quadratic term use a bound on the product.
+`relaxRow` shows that adding D to the right side of a compressed upper
+inequality retains every original feasible point within those bounds.
+`transferWeighted` deducts D from the certified lower bound and accounts
+for the actual signed cost change at the candidate. The original point
+must still pass the original constraints.
+
+The checked example loses a binary32 coefficient of −2⁻²⁶ when stored as
+binary16 negative zero. On the unit interval the resulting objective loss
+is exactly 2⁻²⁶. Used as a constraint, the same conversion rejects a feasible
+point unless the right side is relaxed. The example checks both words and
+the resulting error. It assumes no particular device rounding behavior.
+
 The trusted input boundary includes the Python model translation, QPS
 fixtures, CLI text round-trip and correspondence of the emitted statement
 to the intended problem. Inspect the generated statement when changing

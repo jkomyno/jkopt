@@ -117,6 +117,58 @@ theorem transfer {X : Type} {original relaxed : X → Prop} {cost approx : X →
       _ = approx point - lower + up + down := by ring
       _ ≤ _ := add_le_add_left (add_le_add_left h.2.2 up) down
 
+/-- Features can be coordinates, constants or products such as xᵢ xⱼ.
+    The finite index set may list only the nonzero terms of a sparse model. -/
+noncomputable def weighted {ι X : Type} (terms : Finset ι)
+    (c : ι → ℝ) (feature : X → ι → ℝ) (x : X) : ℝ :=
+  ∑ i ∈ terms, c i * feature x i
+
+noncomputable def compressionError {ι : Type} (terms : Finset ι)
+    (original compressed radius : ι → ℝ) : ℝ :=
+  ∑ i ∈ terms, |original i - compressed i| * radius i
+
+theorem weightedError {ι X : Type} {terms : Finset ι}
+    (a b : ι → ℝ) {radius : ι → ℝ} {feature : X → ι → ℝ} {x : X}
+    (bounds : ∀ i ∈ terms, |feature x i| ≤ radius i) :
+    |weighted terms a feature x - weighted terms b feature x| ≤
+      compressionError terms a b radius := by
+  unfold weighted compressionError
+  rw [← Finset.sum_sub_distrib]
+  apply (Finset.abs_sum_le_sum_abs _ _).trans
+  apply Finset.sum_le_sum
+  intro i hi
+  rw [← sub_mul, abs_mul]
+  exact mul_le_mul_of_nonneg_left (bounds i hi) (abs_nonneg _)
+
+/-- An outward shift by the weighted coefficient errors preserves every
+    original feasible point of a less-than-or-equal row. -/
+theorem relaxRow {ι X : Type} {terms : Finset ι}
+    {a : ι → ℝ} (b : ι → ℝ) {radius : ι → ℝ} {feature : X → ι → ℝ}
+    {x : X} {rhs : ℝ}
+    (bounds : ∀ i ∈ terms, |feature x i| ≤ radius i)
+    (row : weighted terms a feature x ≤ rhs) :
+    weighted terms b feature x ≤ rhs + compressionError terms a b radius := by
+  have h := (abs_sub_le_iff.mp (weightedError a b bounds)).2
+  exact (sub_le_iff_le_add'.mp h).trans (add_le_add_left row _)
+
+/-- Bound coefficient changes on all feasible points, but charge only
+    the actual signed cost difference at the candidate. -/
+theorem transferWeighted {ι X : Type} {terms : Finset ι} {original relaxed : X → Prop}
+    (a : ι → ℝ) {b radius : ι → ℝ} {feature : X → ι → ℝ}
+    {point : X} {lower ε : ℝ}
+    (h : Certified relaxed (weighted terms b feature) point lower ε)
+    (primal : original point)
+    (contains : ∀ x, original x → relaxed x)
+    (bounds : ∀ x, original x → ∀ i ∈ terms, |feature x i| ≤ radius i) :
+    Certified original (weighted terms a feature) point
+      (lower - compressionError terms a b radius)
+      (ε + (weighted terms a feature point - weighted terms b feature point)
+        + compressionError terms a b radius) := by
+  apply transfer h primal contains
+  · intro x hx
+    exact sub_le_comm.mp (abs_sub_le_iff.mp (weightedError a b (bounds x hx))).2
+  · rw [add_sub_cancel]
+
 private def signed (s : ℕ) (v : ℚ) := if s = 0 then v else -v
 
 /-- Normalize a nonzero significand by shifting it left. At most k shifts

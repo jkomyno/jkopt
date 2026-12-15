@@ -60,3 +60,43 @@ theorem compressionGap :
   · intro wrong
     have := wrong.2.2
     norm_num [original, scalar] at this
+
+-- The least binary16 subnormal is 2^-24. This smaller binary32 coefficient
+-- can be lost entirely. The compressed LP picks zero on the unit interval.
+theorem smallCoefficient :
+    decode .f32 0xb2800000 = some (-1/2^26) ∧ decode .f16 0x8000 = some 0 := by
+  decide +kernel
+
+private noncomputable def sourceWeight (_ : ℕ) : ℝ :=
+  scalar .f32 0xb2800000 (-1/2^26) smallCoefficient.1
+
+private noncomputable def storedWeight (_ : ℕ) : ℝ :=
+  scalar .f16 0x8000 0 smallCoefficient.2
+
+private def coordinate (x : ℝ) (_ : ℕ) := x
+
+theorem smallCoefficientGap :
+    Certified box (weighted {0} sourceWeight coordinate) 0 (-1/2^26) (1/2^26) ∧
+    weighted {0} sourceWeight coordinate 1 = -1/2^26 := by
+  have h : Certified box (weighted {0} storedWeight coordinate) 0 0 0 := by
+    norm_num [Certified, box, weighted, storedWeight, scalar]
+  have bounds (x : ℝ) (hx : box x) : |x| ≤ 1 := by
+    rw [abs_of_nonneg hx.1]
+    exact hx.2
+  have h' := transferWeighted (original := box) (radius := fun _ => 1)
+    sourceWeight h h.1 (fun _ hx => hx) (fun x hx _ _ => bounds x hx)
+  constructor
+  · norm_num [weighted, compressionError, sourceWeight, storedWeight, scalar, coordinate] at h' ⊢
+    exact h'
+  · norm_num [weighted, sourceWeight, scalar, coordinate]
+
+-- Keeping the original right side would reject a feasible point.
+theorem compressedRowLoss :
+    ¬ weighted {0} storedWeight coordinate 1 ≤ -1/2^26 ∧
+    weighted {0} storedWeight coordinate 1 ≤ -1/2^26 +
+      compressionError {0} sourceWeight storedWeight (fun _ => 1) := by
+  constructor
+  · norm_num [weighted, storedWeight, scalar]
+  · apply relaxRow
+    · norm_num [coordinate]
+    · exact le_of_eq smallCoefficientGap.2
