@@ -811,8 +811,10 @@ impl Solver {
     /// a limit or an error. See [`Status`] for the possible outcomes.
     ///
     /// For LPs with at most 256 rows and columns, a large coefficient or
-    /// endpoint can obscure violations in other rows. In this case a CPU
-    /// simplex check shares the remaining time and iteration budget.
+    /// endpoint can obscure violations in other rows. A CPU simplex check
+    /// shares the remaining time and iteration budget in this case. PDHG
+    /// may also use the check on a bounded box when the gap, including
+    /// priced row violations, exceeds tolerance on a single objective scale.
     ///
     /// The session keeps the returned point and the adapted primal weight, so
     /// calling `solve` again resumes, and calling it after a data update warm
@@ -903,28 +905,42 @@ impl Solver {
             .chain(p.constraints().values())
             .any(|v| v.is_finite() && v.abs() > threshold);
 
-        if !scaled {
-            return;
-        }
-
         let target = tol / simplex::SCALED_MARGIN;
-        let suspect =
-            (0..p.num_rows()).any(|i| certificate::row_violation(p, rows, i, &solution.x) > target);
+        let suspect = scaled
+            && (0..p.num_rows())
+                .any(|i| certificate::row_violation(p, rows, i, &solution.x) > target);
 
-        if !suspect {
+        if !suspect
+            && (!matches!(self.backend, Backend::Pdhg(_))
+                || solution.iterations == 0
+                || !self.needs_objective_polish(solution))
+        {
             return;
         }
 
         if solution.iterations >= self.settings.iteration_limit {
-            solution.status = Status::IterationLimit;
+            if suspect {
+                solution.status = Status::IterationLimit;
+            }
         } else if self.settings.expired(start) {
-            solution.status = Status::TimeLimit;
+            if suspect {
+                solution.status = Status::TimeLimit;
+            }
         } else {
             let mut basis = simplex::Simplex::new(p).expect("bounded dimension");
             let mut polished = basis.solve_after(p, &self.settings, start, solution.iterations);
 
-            if matches!(polished.status, Status::TimeLimit | Status::IterationLimit) {
-                // Retain the original candidate and its measured residuals.
+            if !suspect
+                && matches!(
+                    polished.status,
+                    Status::TimeLimit | Status::IterationLimit | Status::NumericalError
+                )
+            {
+                // Optional polishing keeps the first point that met the
+                // documented KKT test. Count all work against the budget.
+                solution.iterations = polished.iterations;
+            } else if matches!(polished.status, Status::TimeLimit | Status::IterationLimit) {
+                // A suspect row still needs a successful recheck.
                 solution.status = polished.status;
                 solution.iterations = polished.iterations;
             } else {
@@ -935,6 +951,36 @@ impl Solver {
         }
 
         solution.solve_time = start.elapsed();
+    }
+
+    // A feasible point can meet the symmetric gap test yet miss the
+    // same tolerance relative to the optimum alone. Price each row
+    // violation separately to guard against cancellation in the gap.
+    fn needs_objective_polish(&self, solution: &Solution) -> bool {
+        let p = &self.problem;
+        let vars = p.var_bounds();
+
+        if !vars
+            .lower()
+            .iter()
+            .chain(vars.upper())
+            .all(|v| v.is_finite())
+        {
+            return false;
+        }
+
+        let (a, b) = (solution.objective, solution.dual_objective);
+        let allowed = self.settings.tolerance * a.abs().min(b.abs()).max(1.);
+        let mut error = (a - b).abs();
+
+        if solution.residuals.primal > 0. && error <= allowed {
+            for (i, price) in solution.y.iter().enumerate() {
+                error +=
+                    price.abs() * certificate::row_violation(p, p.row_bounds(), i, &solution.x);
+            }
+        }
+
+        error > allowed
     }
 
     fn keep_point(&mut self, solution: &Solution) {

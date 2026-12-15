@@ -1529,6 +1529,20 @@ fn retains_reduced_cost_roundoff_through_endpoint_pricing() {
 #[test]
 fn recovers_scaled_vertices_and_bounds_after_cancellation() {
     for (seed, cost, rows, point) in [
+        // The symmetric gap alone accepted a feasible but suboptimal
+        // PDHG point. The box check can resolve the remaining gap.
+        (
+            157,
+            [6., -2.],
+            [
+                (-6_144., -128., -12_288.),
+                (-67_108_864., -8., -134_217_728.),
+                (-256., 24., -512.),
+                (-1_610_612_736., 25_165_824., -3_221_225_466.),
+                (4_096., -4_194_304., 8_202.),
+            ],
+            [2.9375, 10.],
+        ),
         // The violated row has a much smaller endpoint than the largest row.
         (
             103985,
@@ -1684,25 +1698,44 @@ fn recovers_scaled_vertices_and_bounds_after_cancellation() {
 
         // A small relative KKT residual on the same rows can fool PDHG
         // independently of the simplex pricing decision.
-        if !matches!(seed, 16037 | 20985 | 21254 | 103985 | 795810) {
+        if !matches!(seed, 157 | 16037 | 20985 | 21254 | 103985 | 795810) {
             continue;
         }
 
-        for precision in [jkopt::Precision::F32, jkopt::Precision::F64] {
-            let mut first_order = Solver::new(
-                &p,
-                Settings {
-                    tolerance: 1e-8,
-                    iteration_limit: 100_000,
-                    precision,
-                    ..settings()
-                },
-            )
-            .unwrap();
+        for precision in [Precision::F32, Precision::F64] {
+            let session = |iteration_limit| {
+                Solver::new(
+                    &p,
+                    Settings {
+                        tolerance: 1e-8,
+                        iteration_limit,
+                        precision,
+                        ..settings()
+                    },
+                )
+                .unwrap()
+            };
+            let mut first_order = session(100_000);
             let result = first_order.solve();
             assert_eq!(result.status, Status::Optimal, "{result:?}");
             assert_eq!(result.x, point, "{result:?}");
             assert_eq!(first_order.solve().iterations, 0);
+
+            // A partial optional simplex run must still return the first
+            // accepted PDHG point and charge the attempted pivots.
+            // The direct feature finishes before reaching this boundary.
+            #[cfg(not(feature = "direct"))]
+            if seed == 157 {
+                let before = session(730).solve();
+                let after = session(731).solve();
+                assert_eq!(before.status, Status::Optimal);
+                assert_eq!(after.status, Status::Optimal);
+                assert_eq!(before.iterations, 730);
+                assert_eq!(after.iterations, 731);
+                assert_eq!(after.x, before.x);
+                assert_eq!(after.y, before.y);
+                assert_eq!(after.residuals, before.residuals);
+            }
         }
     }
 }
