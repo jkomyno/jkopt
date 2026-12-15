@@ -30,9 +30,11 @@ regressions. Historical measurements below describe the builds that produced the
   The [extended oracle](benchmarks/conflict-cuts.md#open-lp-accuracy-failures)
   exposed false optima on 16037, 20985 and 21254 and a numerical stop
   on 26752. All four now have exact [Lean proofs](verification/README.md).
-  The [million-case audit](benchmarks/lean-certificates.md) found and
+  The [first million cases](benchmarks/lean-certificates.md) found and
   resolved 18 further objective misses and 19 numerical stops. All
-  1,000,000 simplex objectives passed at `1e-8`. This item stays open
+  1,000,000 simplex objectives passed at `1e-8`. A [second million](benchmarks/lean-certificates.md#checking-the-exported-point)
+  exposed two more misses and six stops in the earlier build. All two
+  million now pass scaled row and cost tests at `1e-8`. This item stays open
   for the two original reports without replayable inputs.
 - [x] **Row residuals share one norm.** An LP with `x ≥ 1` and
   `y ≤ 1e12` accepted the origin with zero gap. LP acceptance now includes

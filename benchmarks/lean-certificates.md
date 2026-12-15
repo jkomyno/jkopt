@@ -1,6 +1,13 @@
 # Scaled LP accuracy and Lean replay
 
-On December 15, 2026, the release CPU simplex solver at `bfdc04e` returned
+On December 15, 2026, release CPU simplex at `1ca2c48` passed the
+[scaled point and objective tests](#checking-the-exported-point)
+on two million seeded polygons. Of those, 1,408,403 were feasible
+in exact arithmetic. The rest passed the relative tolerance.
+
+## Initial objective audit
+
+An earlier build at `bfdc04e` returned
 `Optimal` within the objective tolerance on all 1,000,000 seeded polygons.
 The [oracle](../scripts/check_small_lp.py) enumerates pairs of edges, tests
 feasibility by integer cross multiplication and minimizes the objective
@@ -24,23 +31,32 @@ and objective.
 
 ## Checking the exported point
 
-At `fb00dd3` the same one million simplex runs also passed the
-`--point` check. It converts both binary64 coordinates to integers on a
-common dyadic grid. It then checks the objective of the point against the
-rational optimum and each of the five inequalities and four variable
-bounds against the original coefficients. The scaled row error is the
-positive part of (a·x − b) / (1 + |b| + Σ |aᵢ xᵢ|).
+The [paired audits](results/lean-lp-points.tsv) compare solver code at
+`fb00dd3` and `1ca2c48` using the `--point` runner from `fd9e990`.
+It converts both binary64 coordinates to integers on a common dyadic
+grid. It checks the reported objective and the cost of the point
+against the rational optimum. It checks the five inequalities and four
+variable bounds against the original coefficients. The scaled row error
+is the positive part of (a·x − b) / (1 + |b| + Σ |aᵢ xᵢ|).
 
-| Measure | Worst value | Seed |
-| --- | ---: | ---: |
-| Scaled cost error of the point | 5.545e-9 | 777889 |
-| Scaled row error | 7.408e-10 | 801767 |
-| Absolute row error | 0.362255 | 329673 |
+Each row below covers a million seeds. All three scaled errors must be
+at most 1e-8. The maxima include all optimal claims, even incorrect ones.
+The second sample was separate from the seeds used to develop the repair.
+Its [eight baseline exceptions](results/lean-lp-holdout.tsv) and two
+other cases now run in the proof suite.
 
-Of these points, 684,228 were exactly feasible. The other 315,772 had at
-least one positive violation. On 96,226 the largest absolute violation
-exceeded 1e-8. The scaled error exceeded 2⁻⁵³ on 541. Only the scaled
-errors and costs determine the 1e-8 pass criterion.
+| First seed | Solver | Pass | Wrong | Numerical stops | Worst scaled point cost error | Worst scaled row error | Worst absolute violation |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | `fb00dd3` | 1,000,000 | 0 | 0 | 5.545e-9 | 7.407e-10 | 0.3623 |
+| 0 | `1ca2c48` | 1,000,000 | 0 | 0 | 2.770e-13 | 9.218e-14 | 3.815e-6 |
+| 1,000,000 | `fb00dd3` | 999,992 | 2 | 6 | 1.397e-8 | 1.672e-9 | 107.7143 |
+| 1,000,000 | `1ca2c48` | 1,000,000 | 0 | 0 | 5.100e-11 | 2.904e-11 | 3.815e-6 |
+
+On the second sample the maximum scaled cost error fell by about 274×.
+Seed 1643613 still reached 5.100e-11. Across both samples 190,633 current
+points have an absolute violation over 1e-8. For example, on seed 1011010,
+the absolute violation dropped from 107.7143 to 2.859e-6. Both points pass
+the scaled row test. These are accuracy measurements for one generator.
 
 ## Development samples
 
@@ -57,8 +73,14 @@ A basis can round a basic value to an endpoint even when the residual
 implies a material violation. Simplex now solves for a correction using
 compensated dot products, compares it to the remaining distance to the
 bound and rechecks suspect bases after refactoring. On large rows it
-tightens the internal pricing test by a factor of 32. Tiny pivots get a
-fresh solve before the next ratio test. The original acceptance tolerance
+checks even bounded columns at the smaller of tolerance / 32 and
+64 times binary64 epsilon, before cost scaling. A tiny reduced cost can
+still matter across a wide box. Tiny pivots get a fresh solve before
+the next ratio test. An updated basis that seems blocked gets a fresh
+factor if the solver finds no infeasibility witness. Simplex retains
+finite basis corrections even when they expose no further violation.
+On seed 329673 this avoids a retry that moved away from the exact
+optimizer (9, 5). The original acceptance tolerance
 stays unchanged.
 
 On the dual side, a price correction may be smaller than the last bit
@@ -117,7 +139,7 @@ done
 
 ## What Lean checks
 
-The [37 exceptions](results/lean-lp-exceptions.tsv) all reproduced through
+The first [37 exceptions](results/lean-lp-exceptions.tsv) all reproduced through
 the standalone CLI in both builds. The [replay](../verification/replay.py)
 proves that all 18 archived optimal claims miss the objective tolerance.
 It also checks the new answers. In 28 cases Lean proves exact feasibility
@@ -126,7 +148,9 @@ proves a rational optimizer and bounds each coordinate error, the objective
 error of the point and the reported objective error by 1e-12. That second
 check includes an exact classification of the exported point. Eight
 violate at least one row and one is feasible. Lean proves that the worst
-scaled violation of each is at most 2⁻⁵³. The [guide](../verification/README.md)
+scaled violation of each is at most 2⁻⁵³. For the second sample it refutes two more
+archived costs, checks six new exact answers and proves proximity and row errors on two rounded
+vertices. The [guide](../verification/README.md)
 explains the trust boundary and the additional LP, QP, cone and integer cases.
 
 ## Reproduce locally
@@ -138,6 +162,7 @@ awk 'NR > 1 {n[$6]++} END {for (key in n) print key, n[key]}' /tmp/jkopt-audit.t
 mise run check-lean
 ```
 
+Repeat the batch command with `--start 1000000` for the second sample.
 The script exits nonzero on a wrong claim. Count unresolved rows separately.
 To check a range with a fresh CLI process per case, use
 `python3 -B scripts/check_small_lp.py target/release/jkopt --start 96590 --seeds 1`.
@@ -164,3 +189,9 @@ exactly, with 109,638 pivots per build. Solver time summed to 3.028 s
 before and 3.034 s after on the common solves. With a one-second shift,
 geometric means were 32.16 and 32.19 ms. This single run provides no
 evidence of a solver speedup.
+
+The [next comparison](results/lean-lp-refinement-netlib.tsv) repeats the
+same protocol for `fb00dd3` and `1ca2c48`. Both solved the same 85 of 91
+with identical pivot counts. Only forplan changed objective, by about
+4.55e-13. Shifted geometric means were 33.35 and 33.22 ms. The measurements
+include concurrent local checks.
