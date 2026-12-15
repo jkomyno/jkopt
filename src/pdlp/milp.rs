@@ -58,6 +58,7 @@ mod rins;
 mod roster;
 mod rounding;
 mod schedule;
+mod threshold;
 
 /// Why a mixed-integer solve stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -744,6 +745,10 @@ fn search(
         })
         .or_else(|| {
             margins::solve(problem, integer_columns, expired)
+                .map(|point| (MilpMethod::Presolve, point))
+        })
+        .or_else(|| {
+            threshold::solve(problem, integer_columns, expired)
                 .map(|point| (MilpMethod::Presolve, point))
         })
         .or_else(|| {

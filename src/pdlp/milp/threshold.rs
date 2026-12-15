@@ -1,0 +1,308 @@
+//! Bound a sum of unit rewards by counting attainable thresholds.
+//! For a binary z, a t + b z <= b with a,b positive forces t <= 0
+//! when z = 1. A second row gives a necessary condition for z = 0.
+//! Ignore all other restrictions until checking the maximizing point.
+
+use super::{Incumbent, Problem, candidate};
+
+// Round each contribution to the threshold slack upward. Multiplying
+// by a power of two is exact in this range. At most 24 groups and one
+// constant contribute, so every partial sum fits in i64.
+fn upper(value: f64) -> Option<i64> {
+    let scaled = value * (1_u64 << 44) as f64;
+    (scaled.abs() <= (1_u64 << 57) as f64).then(|| scaled.ceil() as i64)
+}
+
+struct Search<'a> {
+    groups: Vec<&'a [u32]>,
+    weights: Vec<Vec<i64>>,
+    best: usize,
+    selected: Vec<usize>,
+    achieved: Vec<bool>,
+}
+
+impl Search<'_> {
+    fn visit(
+        &mut self,
+        path: &mut Vec<usize>,
+        slack: &mut [i64],
+        stop: &impl Fn() -> bool,
+    ) -> Option<()> {
+        let depth = path.len();
+
+        if stop() {
+            return None;
+        }
+
+        for &j in self.groups[depth] {
+            let j = j as usize;
+            path.push(j);
+
+            if depth + 1 == self.groups.len() {
+                let scores = || slack.iter().zip(&self.weights[j]).map(|(v, w)| v + w >= 0);
+                let count = scores().map(usize::from).sum();
+
+                if count > self.best {
+                    self.best = count;
+                    self.selected.clone_from(path);
+                    self.achieved = scores().collect();
+                }
+            } else {
+                for (v, w) in slack.iter_mut().zip(&self.weights[j]) {
+                    *v += w;
+                }
+                self.visit(path, slack, stop)?;
+
+                for (v, w) in slack.iter_mut().zip(&self.weights[j]) {
+                    *v -= w;
+                }
+            }
+
+            path.pop();
+        }
+        Some(())
+    }
+}
+
+pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Incumbent> {
+    let n = p.num_vars();
+
+    if ids.is_empty() || ids.len() == n || n > 8192 || p.constraints().nnz() > 500_000 || stop() {
+        return None;
+    }
+
+    let mut costs = p.objective().iter().enumerate().filter(|(_, c)| **c != 0.);
+    let (total, cost) = costs.next()?;
+
+    if costs.next().is_some() || cost * p.sense().sign() != -1. {
+        return None;
+    }
+
+    let mut binary = vec![false; n];
+    let vars = p.var_bounds();
+
+    for &j in ids {
+        binary[j] = vars.lower()[j] == 0. && vars.upper()[j] == 1.;
+    }
+
+    let rows = p.row_bounds();
+    let a = p.constraints();
+
+    let mut choices = vec![false; n];
+    let mut groups = Vec::new();
+    let mut rewards = Vec::new();
+    let mut combinations = 1usize;
+
+    for i in 0..p.num_rows() {
+        if i % 128 == 0 && stop() {
+            return None;
+        }
+        let (cols, values) = a.row(i);
+
+        if rows.lower()[i] == 0.
+            && rows.upper()[i] == 0.
+            && let Ok(k) = cols.binary_search(&(total as u32))
+            && values[k] == 1.
+            && rewards.is_empty()
+        {
+            for (&j, &v) in cols.iter().zip(values) {
+                let j = j as usize;
+
+                if j != total {
+                    if v != -1. || vars.upper()[j] != 1. {
+                        return None;
+                    }
+                    rewards.push(j);
+                }
+            }
+        } else if rows.lower()[i] == 1.
+            && rows.upper()[i] == 1.
+            && cols.len() >= 2
+            && values.iter().all(|&v| v == 1.)
+            && cols
+                .iter()
+                .all(|&j| binary[j as usize] && !choices[j as usize])
+        {
+            for &j in cols {
+                choices[j as usize] = true;
+            }
+            combinations = combinations.checked_mul(cols.len())?;
+            groups.push(cols);
+        }
+    }
+
+    let m = rewards.len();
+
+    if m == 0
+        || groups.is_empty()
+        || groups.len() > 24
+        || combinations.checked_mul(m)? > 128_000_000
+        || n * m > 2_000_000
+    {
+        return None;
+    }
+
+    let columns = a.transpose();
+    let mut gates = Vec::new();
+    let mut slack = Vec::new();
+
+    let mut weights = vec![vec![0; m]; n];
+
+    for (k, &reward) in rewards.iter().enumerate() {
+        if stop() {
+            return None;
+        }
+
+        let gate = columns.row(reward).0.iter().find_map(|&i| {
+            let (cols, v) = a.row(i as usize);
+
+            if cols.len() != 2 || v[0] <= 0. || v[1] <= 0. {
+                return None;
+            }
+            let other = usize::from(cols[0] as usize == reward);
+            let j = cols[other] as usize;
+            (binary[j] && v[other] == rows.upper()[i as usize]).then_some(j)
+        })?;
+        gates.push(gate);
+
+        // With this gate off, the row upper bound minus the selected
+        // coefficients must be nonnegative to collect the reward.
+        let i = columns.row(gate).0.iter().copied().find(|&i| {
+            let (cols, v) = a.row(i as usize);
+            rows.upper()[i as usize].is_finite()
+                && cols.iter().zip(v).all(|(&j, &b)| {
+                    if j as usize == gate {
+                        b < 0.
+                    } else {
+                        choices[j as usize]
+                    }
+                })
+        })? as usize;
+        slack.push(upper(rows.upper()[i])?);
+        let (cols, values) = a.row(i);
+
+        for (&j, &v) in cols.iter().zip(values) {
+            if j as usize != gate {
+                weights[j as usize][k] = upper(-v)?;
+            }
+        }
+    }
+
+    let mut search = Search {
+        groups,
+        weights,
+        best: 0,
+        selected: Vec::new(),
+        achieved: Vec::new(),
+    };
+    search.visit(&mut Vec::new(), &mut slack, &stop)?;
+
+    if search.selected.is_empty() || stop() {
+        return None;
+    }
+
+    let mut x = vec![0.; n];
+
+    for j in search.selected {
+        x[j] = 1.;
+    }
+    for ((reward, gate), hit) in rewards.into_iter().zip(gates).zip(search.achieved) {
+        x[reward] = f64::from(hit);
+        x[gate] = f64::from(!hit);
+    }
+    x[total] = search.best as f64;
+    candidate(p, x, ids, 0.)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Bounds, Csr};
+
+    // Two choices out of three alternatives each, with one switch
+    // and one continuous reward for each threshold.
+    fn instance(weights: &[[f64; 6]], target: f64) -> Problem {
+        let m = weights.len();
+        let total = 6 + 2 * m;
+        let n = total + 1;
+
+        let mut entries = vec![(0, total, 1.)];
+
+        for j in 0..6 {
+            entries.push((1 + j / 3, j, 1.));
+        }
+
+        let mut lo = vec![0., 1., 1.];
+        let mut hi = lo.clone();
+
+        for (i, row) in weights.iter().enumerate() {
+            let gate = 6 + i;
+            let reward = gate + m;
+            let r = lo.len();
+            entries.extend([
+                (0, reward, -1.),
+                (r, reward, 1.),
+                (r, gate, 8.),
+                (r + 1, gate, -8.),
+            ]);
+
+            for (j, &a) in row.iter().enumerate() {
+                entries.push((r + 1, j, -a));
+            }
+
+            lo.extend([f64::NEG_INFINITY; 2]);
+            hi.extend([8., -target]);
+        }
+
+        let mut objective = vec![0.; n];
+        objective[total] = 1.;
+
+        let mut bounds = vec![1.; n];
+        bounds[total] = m as f64;
+
+        Problem::maximize(
+            objective,
+            Csr::from_triplets(lo.len(), n, entries).unwrap(),
+            Bounds::new(lo, hi).unwrap(),
+            Bounds::new(vec![0.; n], bounds).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn reward_bound_matches_direct_enumeration() {
+        let ids: Vec<_> = (0..11).collect();
+        let mut seed = 13u32;
+
+        for _ in 0..256 {
+            let weights: [[f64; 6]; 5] = std::array::from_fn(|_| {
+                std::array::from_fn(|_| {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    f64::from(seed >> 29) - 3.
+                })
+            });
+            let p = instance(&weights, 1.);
+            let best = (0..3)
+                .flat_map(|i| (3..6).map(move |j| (i, j)))
+                .map(|(i, j)| weights.iter().filter(|w| w[i] + w[j] >= 1.).count())
+                .max()
+                .unwrap();
+
+            let point = solve(&p, &ids, || false).unwrap();
+            assert_eq!(point.objective, best as f64);
+            assert_eq!(point.violation, 0.);
+        }
+    }
+
+    #[test]
+    fn an_optimistic_count_requires_a_matching_witness() {
+        let weights = [[0.5; 6]];
+        let p = instance(&weights, 1.);
+        let ids = [0, 1, 2, 3, 4, 5, 6];
+        assert_eq!(solve(&p, &ids, || false).unwrap().objective, 1.);
+        assert!(solve(&p, &ids[..6], || false).is_none());
+        assert!(solve(&p, &ids, || true).is_none());
+        let p = instance(&weights, 1.0_f64.next_up());
+        assert!(solve(&p, &ids, || false).is_none());
+    }
+}
