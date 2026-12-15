@@ -12,12 +12,16 @@ pub(super) struct Reduced {
     pub integers: Vec<usize>,
     columns: Vec<usize>,
     values: Vec<f64>,
+    copies: Vec<(usize, usize)>,
 }
 
 impl Reduced {
     pub fn expand(mut self, free: Vec<f64>) -> Vec<f64> {
         for (j, x) in self.columns.into_iter().zip(free) {
             self.values[j] = x;
+        }
+        for (j, source) in self.copies {
+            self.values[j] = self.values[source];
         }
         self.values
     }
@@ -91,6 +95,97 @@ fn tighten(l: &mut f64, u: &mut f64, a: f64, slack: f64) -> bool {
     false
 }
 
+// With 0 <= x <= 1 and binary z, sum(x) = k*z forces all k
+// terms to equal z. Keep any overlapping equalities as ordinary rows.
+fn collapse_copies(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Reduced> {
+    let n = p.num_vars();
+    let vars = p.var_bounds();
+    let a = p.constraints();
+
+    if ids.is_empty() || ids.len() == n
+        || vars.lower().iter().any(|&v| v != 0.)
+        || vars.upper().iter().any(|&v| v != 1.)
+        // Even if every entry in a u32-sized row merges into one
+        // column, all partial sums in from_triplets are exact.
+        || a.values().iter().any(|v| v.fract() != 0. || v.abs() > 1_048_576.)
+    {
+        return None;
+    }
+    let mut columns = ids.to_vec();
+    columns.sort_unstable();
+    let mut index = vec![usize::MAX; n];
+
+    for (k, &j) in columns.iter().enumerate() {
+        index[j] = k;
+    }
+    let mut copies = Vec::new();
+    let mut keep = Vec::new();
+    let rows = p.row_bounds();
+
+    for i in 0..p.num_rows() {
+        if i % 128 == 0 && stop() {
+            return None;
+        }
+        let (cols, values) = a.row(i);
+
+        if rows.lower()[i] == 0.
+            && rows.upper()[i] == 0.
+            && cols.len() >= 2
+            && let Some(k) = cols.iter().position(|&j| index[j as usize] != usize::MAX)
+            && values[k].abs() == (cols.len() - 1) as f64
+            && cols.iter().zip(values).enumerate().all(|(l, (&j, &v))| {
+                l == k
+                    || (v == -values[k].signum()
+                        && index[j as usize] == usize::MAX
+                        && p.objective()[j as usize] == 0.)
+            })
+        {
+            let source = cols[k] as usize;
+            for &j in cols {
+                let j = j as usize;
+                if j != source {
+                    index[j] = index[source];
+                    copies.push((j, source));
+                }
+            }
+        } else {
+            keep.push(i);
+        }
+    }
+
+    if index.contains(&usize::MAX) || stop() {
+        return None;
+    }
+    let entries = keep.iter().enumerate().flat_map(|(i, &r)| {
+        let (cols, values) = a.row(r);
+        let index = &index;
+        cols.iter()
+            .zip(values)
+            .map(move |(&j, &v)| (i, index[j as usize], v))
+    });
+    let build = match p.sense() {
+        Sense::Minimize => Problem::minimize,
+        Sense::Maximize => Problem::maximize,
+    };
+    let pick = |v: &[f64]| keep.iter().map(|&i| v[i]).collect();
+    let problem = build(
+        columns.iter().map(|&j| p.objective()[j]).collect(),
+        Csr::from_triplets(keep.len(), columns.len(), entries).ok()?,
+        Bounds::new(pick(rows.lower()), pick(rows.upper())).ok()?,
+        Bounds::new(vec![0.; columns.len()], vec![1.; columns.len()]).ok()?,
+    )
+    .ok()?
+    .with_offset(p.offset())
+    .ok()?;
+    Some(Reduced {
+        problem,
+        integers: (0..columns.len()).collect(),
+        columns,
+        values: vec![0.; n],
+        copies,
+    })
+}
+
 pub(super) fn compress(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Reduced> {
     let (m, n) = (p.num_rows(), p.num_vars());
 
@@ -103,6 +198,10 @@ pub(super) fn compress(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> O
             && (m < n || p.constraints().values().iter().all(|a| a.abs() == 1.)))
     {
         return None;
+    }
+
+    if let Some(reduced) = collapse_copies(p, ids, &stop) {
+        return Some(reduced);
     }
 
     let rows = p.row_bounds();
@@ -292,6 +391,7 @@ pub(super) fn compress(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> O
         integers,
         columns,
         values: lo,
+        copies: Vec::new(),
     })
 }
 
@@ -299,6 +399,53 @@ pub(super) fn compress(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> O
 mod tests {
     use super::*;
     use crate::{MilpStatus, Settings, solve_milp};
+
+    #[test]
+    fn saturated_averages_expand_chains_and_sum_duplicate_entries() {
+        // 2a = x + y, 2y = u + v, 2b = w + t, x + u + v + w <= 3.
+        let entries = [
+            (0, 0, -2.),
+            (0, 1, 1.),
+            (0, 2, 1.),
+            (1, 2, 2.),
+            (1, 3, -1.),
+            (1, 4, -1.),
+            (2, 5, 2.),
+            (2, 6, -1.),
+            (2, 7, -1.),
+            (3, 1, 1.),
+            (3, 3, 1.),
+            (3, 4, 1.),
+            (3, 6, 1.),
+        ];
+        let make = |upper| {
+            Problem::maximize(
+                vec![5., 0., 0., 0., 0., 3., 0., 0.],
+                Csr::from_triplets(4, 8, entries).unwrap(),
+                Bounds::new(vec![0.; 4], vec![0., 0., 0., 3.]).unwrap(),
+                Bounds::new(vec![0.; 8], upper).unwrap(),
+            )
+            .unwrap()
+            .with_offset(2.)
+            .unwrap()
+        };
+        let p = make(vec![1.; 8]);
+        let ids = [5, 0];
+        let reduced = compress(&p, &ids, || false).unwrap();
+        assert_eq!(reduced.problem.num_vars(), 2);
+        assert_eq!(reduced.problem.constraints().row(0).1, &[3., 1.]);
+        assert!(collapse_copies(&p, &ids, || true).is_none());
+
+        let answer = solve_milp(&p, &ids, Settings::default(), 100).unwrap();
+        assert_eq!(answer.status, MilpStatus::Optimal);
+        let point = answer.incumbent.unwrap();
+        assert_eq!(point.objective, 7.);
+        assert_eq!(point.x, [1., 1., 1., 1., 1., 0., 0., 0.]);
+
+        let mut upper = vec![1.; 8];
+        upper[1] = 2.;
+        assert!(collapse_copies(&make(upper), &ids, || false).is_none());
+    }
 
     #[test]
     fn linked_fixings_preserve_signed_rows_offsets_and_column_order() {
