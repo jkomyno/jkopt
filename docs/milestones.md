@@ -788,3 +788,25 @@ The previous solver returned 91 with bound zero. HiGHS 1.16.1 reached
 uv run scripts/compare_miplib.py "$after" --baseline "$before" \
   --manifest benchmarks/holdout.tsv --seconds 1 --names neos-503737
 ```
+
+## Milestone 47. Price overlapping demands and prerequisites
+
+The [multicover bound](../src/pdlp/milp/prices/multicover.rs) starts
+with a common price per unit of demand. For each unfixed column, the
+sum of these prices cannot exceed its cost. A projected gradient
+iteration adjusts the prices of demands and implications together.
+Smoothing guides the updates. The existing box minimum and objective
+rounding checks evaluate the original costs without smoothing.
+
+On `30_70_45_095_98`, [three one-second runs](../benchmarks/results/multicover-1s.tsv)
+raised the bound from 4 to 12, matching the reference. The incumbent
+remained 178. This model guided the smoothing schedule. With the same
+limits as milestone 43, [48 other root comparisons](../benchmarks/results/multicover-root.tsv)
+gave identical statuses, objectives and bounds. The builds were
+`15acd76` and `4c22275`. Tests compare the bound with every feasible
+assignment on 128 generated binary models.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --baseline "$before" \
+  --manifest benchmarks/holdout.tsv --seconds 1 --names 30_70_45_095_98
+```
