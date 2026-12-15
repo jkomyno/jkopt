@@ -116,11 +116,11 @@ set -eu
     cd verification
     lean --version | grep -F 'version 4.36.0,'
     if [ ! -f .lake/packages/mathlib/.lake/build/lib/lean/Mathlib/Tactic/Ring.olean ]; then
-        MATHLIB_CACHE_PARALLEL_MAX=4 lake exe cache get Mathlib.Basic.Real.Basic Mathlib.Tactic.NormNum Mathlib.Tactic.Ring
+        MATHLIB_CACHE_PARALLEL_MAX=4 lake exe cache get Mathlib.Algebra.Order.BigOperators.Ring.Finset Mathlib.Basic.Real.Basic Mathlib.Tactic.NormNum Mathlib.Tactic.Ring
     fi
     lake build Jkopt
 )
-cargo build --locked --release --bin jkopt
+cargo build --locked --release --bin jkopt --example lean_cone
 python3 -B verification/test_certificate.py
 python3 -B verification/replay.py target/release/jkopt --strict
 """

@@ -1,12 +1,32 @@
 module
 
 public import Mathlib.Basic.Real.Basic
+public import Mathlib.Algebra.Order.BigOperators.Ring.Finset
 public import Mathlib.Tactic.NormNum
 public import Mathlib.Tactic.Ring
 
 @[expose] public section
 
 namespace Jkopt
+
+/-- Lorentz membership without a floating-point norm or square root. -/
+def Lorentz (n : ℕ) (t : ℝ) (v : ℕ → ℝ) : Prop :=
+  0 ≤ t ∧ ∑ i ∈ Finset.range n, (v i)^2 ≤ t^2
+
+def pairing (n : ℕ) (t : ℝ) (v : ℕ → ℝ) (s : ℝ) (w : ℕ → ℝ) : ℝ :=
+  t*s + ∑ i ∈ Finset.range n, v i * w i
+
+/-- A primal affine cone block paired with a dual Lorentz vector contributes
+    a nonnegative term to the lower-bound identity in any dimension. -/
+theorem coneNonneg {n : ℕ} {t s : ℝ} {v w : ℕ → ℝ}
+    (h : Lorentz n t v) (g : Lorentz n s w) : 0 ≤ pairing n t v s w := by
+  have cs := Finset.sum_mul_sq_le_sq_mul_sq (Finset.range n) v w
+  have le := cs.trans (mul_le_mul h.2 g.2
+    (Finset.sum_nonneg fun i _ => sq_nonneg (w i)) (sq_nonneg t))
+  rw [← mul_pow] at le
+  unfold pairing
+  rw [add_comm, ← neg_le_iff_add_nonneg]
+  exact (abs_le_of_sq_le_sq' le (mul_nonneg h.1 g.1)).1
 
 /-- Interchange layouts with an implicit leading bit and reserved all-ones exponent. -/
 inductive Format where

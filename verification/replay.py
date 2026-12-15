@@ -110,12 +110,35 @@ def solve(binary, text, precision, columns, method="pdhg"):
         )
 
 
+def cone_answers(binary):
+    """Load the one-column affine cone example directly from the Rust API."""
+    run = subprocess.run(
+        [binary.parent / "examples" / "lean_cone"],
+        text=True,
+        capture_output=True,
+        timeout=10,
+        check=True,
+    )
+    for precision, line in zip(("f32", "f64"), run.stdout.splitlines(), strict=True):
+        label, *words = line.split()
+        if label != precision or len(words) != 10:
+            raise ValueError("unexpected affine cone result")
+        c, offset, x, report, *block = (Word("f64", int(w, 16)) for w in words)
+        cone = tuple(((a,), b) for a, b in zip(block[::2], block[1::2], strict=True))
+        problem = Problem((c,), (), offset=offset, cones=(cone,))
+        # This independent rational dual vector cancels the two tail offsets.
+        dual = (1, F(-3, 5), F(-4, 5))
+        witness = Witness((x,), 3, EPS, dual_cones=(dual,))
+        yield "Cone" + precision, emit(problem, witness, report)
+
+
 def replay(binary, save, strict):
     source = (HERE / "Formats.lean").read_text()
     names = [
         "Jkopt.certify",
         "Jkopt.errorBound",
         "Jkopt.transfer",
+        "Jkopt.coneNonneg",
         "Jkopt.widenSingle",
         "Jkopt.widenBfloat",
         "compressionGap",
@@ -197,6 +220,9 @@ def replay(binary, save, strict):
                 add(name, emit(p, w, report), "report")
                 seen.add((point, report))
             certified.append(name)
+    for name, proof in cone_answers(binary):
+        add(name, proof, "report")
+        certified.append(name)
     solve_end = time.perf_counter()
 
     # A rank-one QP with a cross term, an active constraint and mixed storage.
@@ -223,7 +249,7 @@ def replay(binary, save, strict):
         "Certified mixed-storage QP and four LP optima. Refuted all three archived claims."
     )
     print(
-        f"CLI solves and emission {solve_end - start:.3f}s, Lean replay and audit {end - solve_end:.3f}s"
+        f"Solver runs and emission {solve_end - start:.3f}s, Lean replay and audit {end - solve_end:.3f}s"
     )
     return 0
 

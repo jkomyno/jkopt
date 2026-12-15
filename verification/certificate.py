@@ -54,6 +54,8 @@ class Problem:
     rows: tuple
     quadratic: tuple = ()
     offset: object = 0
+    # Each Lorentz block is an ordered tuple of (a, b) for a'x + b, head first.
+    cones: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,8 @@ class Witness:
     prices: tuple = ()
     # (weight, coefficients, constant) for weight * (a'x + constant)^2.
     squares: tuple = ()
+    # One dual Lorentz vector per block, including its head.
+    dual_cones: tuple = ()
 
 
 def emit(problem, witness, reported=None, *, refute=None):
@@ -87,7 +91,7 @@ def emit(problem, witness, reported=None, *, refute=None):
     for i, j, weight in problem.quadratic:
         cost += f" + {number(weight)} * x {index(i, n)} * x {index(j, n)}"
     slack = [f"({number(b)} - {dot(a)})" for a, b in problem.rows]
-    constraints = " ∧ ".join([*(f"0 ≤ {term}" for term in slack), "True"])
+    conditions = [f"0 ≤ {term}" for term in slack]
     terms = []
     for i, price in witness.prices:
         term = slack[index(i, len(slack))]
@@ -100,6 +104,28 @@ def emit(problem, witness, reported=None, *, refute=None):
         positive = (
             f"add_nonneg (mul_nonneg (by norm_num [scalar]) {proof}) ({positive})"
         )
+
+    def tail(entries):
+        body = "".join(f"if i = {i} then {e} else " for i, e in enumerate(entries))
+        return f"(fun i => {body}0)"
+
+    for block, dual in zip(problem.cones, witness.dual_cones, strict=True):
+        if len(block) < 2 or len(dual) != len(block):
+            raise ValueError("invalid Lorentz dimension")
+        t, *v = (f"({dot(a)} + {number(b)})" for a, b in block)
+        s, *w = map(number, dual)
+        primal = f"{len(v)} {t} {tail(v)}"
+        proof = "h" + ".2" * len(conditions) + ".1"
+        conditions.append(f"Lorentz {primal}")
+        surplus = f"(pairing {primal} {s} {tail(w)} + {surplus})"
+        dual_proof = "(by norm_num [Lorentz, scalar, Finset.sum_range_succ])"
+        positive = f"add_nonneg (coneNonneg {proof} {dual_proof}) ({positive})"
+    constraints = " ∧ ".join([*conditions, "True"])
+    identity = (
+        "norm_num [cost, pairing, scalar, Finset.sum_range_succ]\n    all_goals ring1"
+        if problem.cones
+        else "dsimp only [cost, scalar]\n    ring1"
+    )
 
     def point(values):
         if len(values) != n:
@@ -116,10 +142,9 @@ def cost (x : ℕ → ℝ) : ℝ := {cost}
 def point (i : ℕ) : ℝ := {point(witness.point)}
 theorem result : Certified feasible cost point {lo} {eps} := by
   apply certify (fun x => {surplus})
-  · norm_num [feasible, point, scalar]
+  · norm_num [feasible, point, scalar, Lorentz, Finset.sum_range_succ]
   · intro x
-    dsimp only [cost, scalar]
-    ring1
+    {identity}
   · intro x h
     exact {positive}
   · norm_num [cost, point, scalar]
@@ -137,7 +162,7 @@ def badPoint (i : ℕ) : ℝ := {point(values)}
 theorem rejected : ¬ feasible badPoint ∧
     ∀ x, feasible x → {number(objective)} + {number(tolerance)} < cost x := by
   constructor
-  · norm_num [feasible, badPoint, scalar]
+  · norm_num [feasible, badPoint, scalar, Lorentz, Finset.sum_range_succ]
   · intro x hx
     exact lt_of_lt_of_le (by norm_num [scalar]) (result.2.1 x hx)
 """
@@ -173,5 +198,7 @@ def verify(problem, witness, reported=None):
     names = ["Jkopt.certify", "Jkopt.errorBound", "result"]
     if reported is not None:
         names.append("report")
+    if problem.cones:
+        names.append("Jkopt.coneNonneg")
     check(source, names)
     return source

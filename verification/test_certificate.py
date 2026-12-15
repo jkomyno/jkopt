@@ -33,6 +33,24 @@ class Controls(unittest.TestCase):
                 Witness((0, 0), 0, 0, (), ((1, (1, 1), 0),)),
             )
 
+    def test_cone_outside_by_one_ulp(self):
+        block = (((1,), 0), ((0,), 3), ((0,), 4))
+        p = Problem((1,), (), cones=(block,))
+        dual = (1, Fraction(-3, 5), Fraction(-4, 5))
+        w = Witness((Word("f64", 0x4013FFFFFFFFFFFF),), 5, 0, dual_cones=(dual,))
+        with self.assertRaisesRegex(RuntimeError, "error:"):
+            verify(p, w)
+
+    def test_cone_negative_dual_head(self):
+        # The squared norm and polynomial identity both pass for -1.
+        cones = ((((1,), 0), ((0,), 0)),)
+        verify(
+            Problem((1,), (), cones=cones), Witness((0,), 0, 0, dual_cones=((1, 0),))
+        )
+        w = Witness((0,), 0, 0, dual_cones=((-1, 0),))
+        with self.assertRaisesRegex(RuntimeError, "unsolved goals"):
+            verify(Problem((-1,), (), cones=cones), w)
+
     def test_forged_objective(self):
         with self.assertRaisesRegex(RuntimeError, "error:"):
             verify(LP, GOOD, 0)
