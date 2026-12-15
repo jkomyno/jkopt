@@ -192,3 +192,16 @@ Run the comparison with two release binaries built with `direct`.
 ```sh
 python3 scripts/check_parity.py "$before" "$after"
 ```
+
+The [early return audit](../benchmarks/results/parity-miplib.tsv) ran
+`ea0fa1a` with `direct` on all 240 cached MIPLIB models at 100 ms per
+solve. It verified 85 points, checked 227 finite bounds against the
+manifest and accepted 18 optimality claims. The other 222 runs reached
+the time limit. No audit failed. This short run checks early claims
+only. Three large inputs reached the time limit before the first LP.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --jkopt-only --seconds 0.1 --wall 12
+uv run scripts/compare_miplib.py "$after" --jkopt-only --seconds 0.1 --wall 35 \
+  --max-mib 1500 --names neos-3402454-bohle square41 square47
+```
