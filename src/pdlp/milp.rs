@@ -15,6 +15,7 @@ pub use batch::{BatchError, relaxation_batch};
 mod bins;
 mod blocks;
 mod branching;
+mod bundles;
 mod capacity;
 mod cardinality;
 mod chains;
@@ -839,6 +840,14 @@ fn search(
     } else if !expired()
         && let Some((point, lower)) = activation::trial(problem, integer_columns, expired)
             .or_else(|| chains::trial(problem, integer_columns, expired))
+            .or_else(|| {
+                bundles::trial(
+                    problem,
+                    integer_columns,
+                    settings.tolerance.min(1e-8),
+                    expired,
+                )
+            })
             .or_else(|| {
                 network::trial(problem, integer_columns, expired, || {
                     first = Some(start.elapsed())
