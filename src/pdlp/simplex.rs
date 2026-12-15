@@ -1338,7 +1338,12 @@ impl Simplex {
     // In a scaled basis, z_B may round to the endpoint even though the
     // true difference matters in original units. Solve B δ = -M z,
     // then compare (bound - z_B) - δ without rounding z_B + δ first.
-    fn hidden_violation(&self, problem: &Problem, state: &State, tol: f64) -> Option<(usize, f64)> {
+    fn hidden_violation(
+        &self,
+        problem: &Problem,
+        state: &mut State,
+        tol: f64,
+    ) -> Option<(usize, f64)> {
         let n = problem.num_vars();
         // Skip the extra solve when even eight ulps of activity are cheap.
         let threshold = tol / (8. * f64::EPSILON);
@@ -1368,6 +1373,21 @@ impl Simplex {
                 return Some((i, if lower > 0. { 1. } else { -1. }));
             }
         }
+
+        // Keep the correction even if every corrected value is in bounds.
+        // Otherwise a later retry can pivot on a stale activity, or a
+        // rounded dot product can hide a large error in a basic variable.
+        if self
+            .basic
+            .iter()
+            .zip(&delta)
+            .all(|(&j, d)| (state.z[j] + d).is_finite())
+        {
+            for (&j, correction) in self.basic.iter().zip(delta) {
+                state.z[j] += correction;
+            }
+        }
+
         None
     }
 
@@ -1381,6 +1401,34 @@ impl Simplex {
                     .zip(entries)
                     .any(|(&i, a)| miss * a.abs() * self.scale[n + i as usize] > tolerance)
             })
+    }
+
+    // A fresh factor invalidates the incremental violation mask and
+    // the dual-feasibility shortcut. Tiny pivots also need refinement
+    // before the next ratio test can safely use the new activities.
+    fn refactor(
+        &mut self,
+        problem: &Problem,
+        state: &mut State,
+        pivot: &mut Pivot,
+        refine: bool,
+    ) -> bool {
+        if !self
+            .factor
+            .rebuild(&self.columns, &mut self.basic, &mut self.weights)
+        {
+            return false;
+        }
+
+        *state = self.start(problem, state.phase);
+
+        if refine && state.phase == Phase::Optimize {
+            self.correct_basis(problem, state);
+        }
+
+        pivot.violations.clear();
+        pivot.dual_feasible = false;
+        true
     }
 
     fn run(
@@ -1403,9 +1451,11 @@ impl Simplex {
             .min(1.0);
 
         // Price more tightly when scaled units can conceal a material
-        // displacement in the original coordinates.
-        let target = if self.large_rows(settings.tolerance) {
-            settings.tolerance / SCALED_MARGIN
+        // displacement in the original coordinates. On those rows check
+        // prices near machine precision, allowing 64 epsilons for noise.
+        let scaled = self.large_rows(settings.tolerance);
+        let target = if scaled {
+            (settings.tolerance / SCALED_MARGIN).min(64. * f64::EPSILON)
         } else {
             settings.tolerance
         };
@@ -1463,10 +1513,11 @@ impl Simplex {
             let mut step = self.next(state, &mut pivot, eps, dual_eps, bland);
 
             // A large unrelated cost can hide an improving half-line in
-            // the normalized dual residual. Check open ends before stopping.
+            // the normalized dual residual. With large row scales even a
+            // finite box can turn a tiny reduced cost into a material gap.
             if matches!(step, Step::Optimal)
                 && dual_eps > strict_dual_eps
-                && state.has_open_price(strict_dual_eps)
+                && (scaled || state.has_open_price(strict_dual_eps))
             {
                 step = self.next(state, &mut pivot, eps, strict_dual_eps, bland);
             }
@@ -1484,16 +1535,10 @@ impl Simplex {
                 // Recheck on a fresh factor first. An update can lose the
                 // sign of a tiny pivot or create a spurious basic miss.
                 if self.factor.has_updates() {
-                    if !self
-                        .factor
-                        .rebuild(&self.columns, &mut self.basic, &mut self.weights)
-                    {
+                    if !self.refactor(problem, state, &mut pivot, false) {
                         return (Status::NumericalError, None);
                     }
 
-                    *state = self.start(problem, state.phase);
-                    pivot.violations.clear();
-                    pivot.dual_feasible = false;
                     refreshed = true;
                     continue;
                 }
@@ -1539,6 +1584,16 @@ impl Simplex {
                 {
                     return (proof.status(), Some(proof));
                 }
+                // A rounded update can block a row even though a fresh
+                // factor exposes an admissible column or a feasible basis.
+                if scaled && self.factor.has_updates() {
+                    if !self.refactor(problem, state, &mut pivot, true) {
+                        return (Status::NumericalError, None);
+                    }
+
+                    refreshed = true;
+                    continue;
+                }
                 step = self.dual_step(state, &mut pivot, row, sign, bland, true);
 
                 if let Step::Pivot { column, .. } = step {
@@ -1572,24 +1627,10 @@ impl Simplex {
 
                     let delicate = repair || pivot.direction[row].abs() < PIVOT_TOLERANCE;
 
-                    if delicate || self.factor.needs_rebuild(n) {
-                        if !self
-                            .factor
-                            .rebuild(&self.columns, &mut self.basic, &mut self.weights)
-                        {
-                            return (Status::NumericalError, None);
-                        }
-
-                        *state = self.start(problem, state.phase);
-
-                        // A tiny pivot can amplify one rounding error enough
-                        // to make the next ratio test undo this exchange.
-                        if delicate && state.phase == Phase::Optimize {
-                            self.correct_basis(problem, state);
-                        }
-
-                        pivot.violations.clear();
-                        pivot.dual_feasible = false;
+                    if (delicate || self.factor.needs_rebuild(n))
+                        && !self.refactor(problem, state, &mut pivot, delicate)
+                    {
+                        return (Status::NumericalError, None);
                     }
 
                     continue;

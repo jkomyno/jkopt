@@ -1529,6 +1529,58 @@ fn retains_reduced_cost_roundoff_through_endpoint_pricing() {
 #[test]
 fn recovers_scaled_vertices_and_bounds_after_cancellation() {
     for (seed, cost, rows, point) in [
+        // A stale basic activity caused a retry to leave an exact solution.
+        (
+            329673,
+            [0., 1.],
+            [
+                (262_144., -1_536., 2_351_616.),
+                (-2., -4_194_304., -20_971_538.),
+                (32., -3_221_225_472., -16_106_127_072.),
+                (-3_221_225_472., 1_024., -28_991_024_126.),
+                (-384., 2_048., 6_784.),
+            ],
+            [9., 5.],
+        ),
+        // A rounded update blocked the row until the basis was rebuilt.
+        (
+            801767,
+            [0., 8.],
+            [
+                (-536_870_912., 2., -5_368_709_110.),
+                (-3_072., -1_048_576., -5_273_600.),
+                (4_194_304., -32., 41_942_883.),
+                (-12_288., 24., -122_751.),
+                (-32., -1_073_741_824., -5_368_709_432.),
+            ],
+            [10., 5.],
+        ),
+        // The ordinary row product rounded to its bound with zero gap.
+        (
+            777889,
+            [8., -4.],
+            [
+                (786_432., 4_096., 7_118_848.),
+                (65_536., 3_145_728., 32_047_104.),
+                (1_048_576., 25_165_824., 261_095_425.),
+                (-12., -402_653_184., -4_026_531_943.),
+                (64., 8_192., 82_496.),
+            ],
+            [103. / 12., 10.],
+        ),
+        // A small reduced cost still matters on a bounded column.
+        (
+            813828,
+            [-1., 0.],
+            [
+                (524_288., 1., 2_621_444.),
+                (805_306_368., -3., 4_026_531_828.),
+                (-3., 8., 22.),
+                (-32., 805_306_368., 3_221_225_322.),
+                (536_870_912., 512., 2_684_356_617.),
+            ],
+            [5., 4.],
+        ),
         // The symmetric gap alone accepted a feasible but suboptimal
         // PDHG point. The box check can resolve the remaining gap.
         (
