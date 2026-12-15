@@ -298,6 +298,28 @@ theorem nearby : {bounds} := by
     )
 
 
+def emit_row_error(problem, maximum, tolerance):
+    """Prove the worst upper-row violation and every scaled test for observed."""
+    if problem.cones or problem.integers:
+        raise ValueError("expected only linear inequalities")
+    worst = "0"
+    inequalities = []
+    for a, b in problem.rows:
+        if len(a) != len(problem.linear):
+            raise ValueError("invalid row dimension")
+        terms = [f"({number(v)} * observed {i})" for i, v in enumerate(a)]
+        miss = f"({' + '.join(terms)} - {number(b)})"
+        worst = f"max {miss} ({worst})"
+        scale = " + ".join(["1", f"|{number(b)}|", *(f"|{t}|" for t in terms)])
+        inequalities.append(f"{miss} ≤ {number(tolerance)} * ({scale})")
+    claim = "feasible observed" if maximum == 0 else "¬ feasible observed"
+    checks = " ∧ ".join([f"{worst} = {number(maximum)}", claim, *inequalities])
+    return f"""
+theorem rowError : {checks} := by
+  norm_num [feasible, observed, scalar, abs_eq_max_neg, max_def]
+"""
+
+
 def check(source, names, timeout=90):
     """Require a clean kernel run and one axiom audit for every requested theorem."""
     source += "\n" + "\n".join(f"#print axioms {name}" for name in names)

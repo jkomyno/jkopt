@@ -65,10 +65,18 @@ The standard replay runs 67 CPU solves. The claims depend on the returned status
 | 11 runs of four scaled LPs | Exact feasibility and zero gap with `--strict`, which CI uses. Simplex and automatic selection cover all four. PDHG covers the three archived false optima. |
 | 30 further simplex solves | Exact feasibility, objective and zero gap on the exported binary64 words. |
 | 6 PDHG solves | Seeds 157, 103985 and 795810 in f32 and f64. Exact feasibility and zero gap on the exported words. Identical answers on the same model share a proof. |
-| 9 rounded LP vertices | A separate rational optimum, each coordinate of the exported point, its cost and the reported objective are checked. Each difference from the exact optimum must be within 1e-12. **No feasibility claim for the rounded point.** |
+| 9 rounded LP vertices | A separate rational optimum, each coordinate of the exported point, its cost and the reported objective are checked. Each difference from the exact optimum must be within 1e-12. Lean also checks the maximum violation and whether the exported point is feasible. |
 | 2 [affine cone solves](../examples/lean_cone.rs) | Minimize t with (t + 2, 3, 4) in the Lorentz cone. Both precisions pass at 1e-8 with the recovered dual (1, −3/5, −4/5). |
 | 2 [simplex witnesses](../examples/lean_rays.rs) | A signed Farkas certificate proves infeasibility. A feasible base point and a direction with negative slope prove unboundedness below. |
 | 1 MILP | A two-split proof gives −3/2 for two binaries and a continuous variable. The root relaxation is −2. |
+
+For each rounded vertex, `rowError` proves the largest positive excess
+over all five upper rows and four box bounds. It checks each inequality
+`a·x − b ≤ 2⁻⁵³ (1 + |b| + Σ |aᵢ xᵢ|)` using the actual exported words.
+Only seed 447790 is exactly feasible among the nine. The other eight
+violate at least one row. The largest excess is 10850443695 / 9007199254740992
+on seed 281699, about 1.205e-6 in original units. A relative tolerance
+does not guarantee a given absolute error.
 
 The [ray checks](rays.py) take linear upper inequalities, including bounds as
 rows. For infeasibility, jkopt returns nonpositive upper-row prices. Lean

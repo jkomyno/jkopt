@@ -9,7 +9,17 @@ import time
 from fractions import Fraction as F
 from pathlib import Path
 
-from certificate import HERE, Problem, Witness, Word, check, emit, emit_nearby, number
+from certificate import (
+    HERE,
+    Problem,
+    Witness,
+    Word,
+    check,
+    emit,
+    emit_nearby,
+    emit_row_error,
+    number,
+)
 from rays import infeasible, unbounded
 from recover import reconstruct, recover
 
@@ -311,6 +321,13 @@ def replay(binary, save, strict):
         if seed in rounded:
             optimum = reconstruct(p, point)
             code = emit_nearby(p, optimum, point, report, F(1, 10**12))
+            # Include the four box bounds in both residuals. Python proposes
+            # the maximum, Lean checks it and every scaled inequality.
+            x, y = (v.exact() for v in point)
+            miss = max(0, max(a * x + b * y - rhs for a, b, rhs in rows))
+            code += emit_row_error(p, miss, F(1, 2**53))
+            names.append(name + ".rowError")
+            print(f"Seed {seed} maximum row violation {miss} ({float(miss):.6g})")
             extra = "nearby"
         else:
             code = emit(p, recover(p, point), report)

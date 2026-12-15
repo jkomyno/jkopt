@@ -4,7 +4,17 @@ import unittest
 from fractions import Fraction
 from unittest.mock import patch
 
-from certificate import Leaf, Problem, Split, Witness, Word, check, emit_nearby, verify
+from certificate import (
+    Leaf,
+    Problem,
+    Split,
+    Witness,
+    Word,
+    check,
+    emit_nearby,
+    emit_row_error,
+    verify,
+)
 from rays import infeasible, unbounded
 from recover import reconstruct, recover
 
@@ -36,6 +46,19 @@ class Recovery(unittest.TestCase):
             code = emit_nearby(p, w, point, report, tolerance)
             with self.assertRaisesRegex(RuntimeError, "error:"):
                 check("import Jkopt\nopen Jkopt\n" + code, ["result", "nearby"])
+
+    def test_rounded_residual_rejects_wrong_maximum_and_scale(self):
+        p = Problem((1,), (((-1,), -1),))
+        observed = (Word("f64", 0x3FEFFFFFFFFFFFFF),)
+        code = emit_nearby(p, GOOD, observed, 1, Fraction(1, 10**12))
+        unit = Fraction(1, 2**53)
+        for maximum, tolerance in [(0, unit), (2 * unit, unit), (unit, 0)]:
+            proof = code + emit_row_error(p, maximum, tolerance)
+            with self.assertRaisesRegex(RuntimeError, "error:"):
+                check(
+                    "import Jkopt\nopen Jkopt\n" + proof,
+                    ["result", "nearby", "rowError"],
+                )
 
     def test_irrational_cone_norm(self):
         # min t with (t, 1, 1) in the cone. The nearest binary64 sqrt(2)
