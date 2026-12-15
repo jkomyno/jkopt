@@ -1066,3 +1066,23 @@ were 18 and 20, down from 21 on the second model. The
 gave the same results. HiGHS rejected both inputs. The
 [six-model comparison](../benchmarks/results/project-indicators.tsv)
 retained both existing proofs.
+
+## Milestone 59. Staffing load certificates
+
+The [deadline check](../src/pdlp/milp/indicator/project/load.rs)
+bounds integer start times from the proposed finish and precedence
+arcs. For each possible start it follows the implications of the
+original switches into capacity rows. Each term in a summed row
+contributes to at most one task. A requirement for several workers
+costs at least the sum of that many cheapest contributions. Taking
+the largest such bound per task avoids counting overlapping
+requirements twice.
+
+On `mspsphard01i` a 34-period deadline leaves capacity for 68
+worker-periods. Even the cheapest starts need 69. The schedule of
+length 35 therefore closes the gap. [Three paired runs](../benchmarks/results/staffing-load-1s.tsv)
+proved 35 in 28–32 ms with no LP nodes. The previous build returned
+35 at bound 18. [HiGHS](../benchmarks/results/staffing-load-10s.tsv)
+rejected this development input. The [six-model replay](../benchmarks/results/staffing-indicators.tsv)
+retained both earlier proofs. Tests vary the worker capacity, deadline,
+integrality of the finish time and number of active implications.
