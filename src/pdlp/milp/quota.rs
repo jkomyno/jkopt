@@ -1,8 +1,16 @@
 //! Price a fixed number of selections across independent value rows.
 //! Saturated assignment links can split that count into two quotas.
 
-use super::Problem;
+mod design;
+
+use super::{Incumbent, Problem};
 use std::collections::BTreeSet;
+
+struct Partition {
+    charge: i64,
+    quota: usize,
+    inside: Vec<bool>,
+}
 
 fn cheapest(mut losses: Vec<i64>, need: usize) -> Option<i64> {
     losses.sort_unstable();
@@ -18,7 +26,7 @@ fn split(
     links: &[Vec<usize>],
     counts: &[(&[u32], usize)],
     loss: &[i64],
-) -> Option<i64> {
+) -> Option<Partition> {
     let mut active = vec![false; loss.len()];
     let mut size = 0;
 
@@ -81,10 +89,18 @@ fn split(
         }
     }
 
-    Some(cheapest(inside, quota)? + cheapest(outside, need.checked_sub(quota)?)?)
+    Some(Partition {
+        charge: cheapest(inside, quota)? + cheapest(outside, need.checked_sub(quota)?)?,
+        quota,
+        inside: used,
+    })
 }
 
-pub(super) fn bound(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<f64> {
+pub(super) fn evaluate(
+    p: &Problem,
+    ids: &[usize],
+    stop: impl Fn() -> bool,
+) -> Option<(f64, Option<Incumbent>)> {
     let n = p.num_vars();
     let c = p.objective();
     let rows = p.row_bounds();
@@ -139,17 +155,20 @@ pub(super) fn bound(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
             if u == 1. {
                 units.insert(cols);
             }
-        } else if u == 0. && l == 0. && v.iter().all(|x| x.fract() == 0. && x.abs() <= 1e6) {
-            if let Some(k) = cols.iter().position(|&j| c[j as usize] != 0.)
-                && v[k].abs() == 1.
-                && cols
-                    .iter()
-                    .enumerate()
-                    .all(|(t, &j)| t == k || binary[j as usize])
-            {
-                definitions[cols[k] as usize] = Some((i, k));
-            }
         } else if u == 0.
+            && l == 0.
+            && v.iter().all(|x| x.fract() == 0. && x.abs() <= 1e6)
+            && let Some(k) = cols.iter().position(|&j| c[j as usize] != 0.)
+            && v[k].abs() == 1.
+            && cols
+                .iter()
+                .enumerate()
+                .all(|(t, &j)| t == k || binary[j as usize])
+        {
+            definitions[cols[k] as usize] = Some((i, k));
+        }
+
+        if u == 0.
             && cols.iter().all(|&j| binary[j as usize])
             && let Some(k) = v.iter().position(|&x| x == -1.)
             && v.iter().enumerate().all(|(t, &x)| t == k || x == 1.)
@@ -221,18 +240,33 @@ pub(super) fn bound(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
             candidate = Some((cols, k));
         }
     }
+
+    let mut point = None;
+
     if let Some((cols, k)) = candidate
-        && let Some(extra) = split(cols, k, &links, &counts, &loss)
+        && let Some(partition) = split(cols, k, &links, &counts, &loss)
     {
-        best = best.max(extra);
+        best = best.max(partition.charge);
+        let data = design::Data {
+            selected: cols,
+            need: k,
+            links: &links,
+            definitions: &definitions,
+            partition,
+        };
+        point = design::trial(p, ids, data, &stop);
     }
-    Some((base + best) as f64)
+    Some(((base + best) as f64, point))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    fn bound(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<f64> {
+        evaluate(p, ids, stop).map(|r| r.0)
+    }
 
     fn selection(total: f64, loss: [i32; 4]) -> Problem {
         let mut entries = Vec::new();

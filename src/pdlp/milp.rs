@@ -1073,8 +1073,23 @@ fn search(
         bound = bound.max(b);
     }
 
-    if let Some(b) = quota::bound(original, integer_columns, expired) {
+    if let Some((b, point)) = quota::evaluate(original, integer_columns, expired) {
         bound = bound.max(b);
+
+        if let Some(point) = point
+            && point.violation == 0.
+            && sign * point.objective == bound
+        {
+            result.incumbent = Some(point);
+            result
+                .first_incumbent_time
+                .get_or_insert_with(|| start.elapsed());
+            result.best_bound = Some(sign * bound);
+            result.gap = Some(0.);
+            result.status = Optimal;
+            result.solve_time = start.elapsed();
+            return Ok(result);
+        }
     }
 
     let projected = cuts.matrix.take().map(|a| {
