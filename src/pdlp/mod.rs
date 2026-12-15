@@ -1457,14 +1457,14 @@ impl Pdhg {
                 restarts += 1;
                 epoch_iterations = 0;
 
-                // A boost costs a new setup. Consider one only after an epoch
-                // that missed the sufficient decay, once the iteration count
-                // has doubled and the time since the last setup covers its cost.
+                // The doubling interval limits rebuilds. Only timed solves
+                // also wait to amortize setup. Otherwise scheduler delays
+                // during setup can change the entire sequence of boosts.
                 if !problem.cones().is_empty()
                     && error > SUFFICIENT_DECAY * at_start
                     && kkt.worst() > settings.tolerance
                     && iterations >= rebalanced.saturating_mul(2)
-                    && since_rebalance.elapsed() >= self.setup
+                    && (settings.time_limit.is_none() || since_rebalance.elapsed() >= self.setup)
                     && let Some(boosts) = self.rebalance(problem, &candidate, &products)
                 {
                     rebalanced = iterations;
@@ -1714,6 +1714,48 @@ mod tests {
             Bounds::new(vec![0.0; 2], vec![f64::INFINITY; 2]).expect("valid bounds"),
         )
         .expect("a valid problem")
+    }
+
+    #[test]
+    fn untimed_cone_balancing_survives_slow_setup() {
+        // t - s = 0.002 and t² >= s² + 1 imply t + s >= 500.
+        let p = Problem::minimize(
+            vec![1., 1.],
+            Csr::from_triplets(4, 2, [(0, 0, 1.), (0, 1, -1.), (1, 0, 1.), (2, 1, 1.)]).unwrap(),
+            Bounds::new(
+                vec![
+                    0.002,
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                ],
+                vec![0.002, f64::INFINITY, f64::INFINITY, f64::INFINITY],
+            )
+            .unwrap(),
+            Bounds::free(2),
+        )
+        .unwrap()
+        .with_cones(vec![
+            crate::SecondOrderCone::new(1, vec![0., 0., 1.]).unwrap(),
+        ])
+        .unwrap();
+
+        let mut solver = Solver::new(
+            &p,
+            Settings {
+                iteration_limit: 20_000,
+                tolerance: 1e-8,
+                ..Settings::default()
+            },
+        )
+        .unwrap();
+        let Backend::Pdhg(pdhg) = &mut solver.backend else {
+            unreachable!("constructed with PDHG");
+        };
+        pdhg.setup = Duration::MAX;
+        let answer = solver.solve();
+        assert_eq!(answer.status, Status::Optimal, "{answer:?}");
+        assert!((answer.objective - 500.).abs() < 1e-5);
     }
 
     #[test]

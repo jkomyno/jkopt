@@ -2066,6 +2066,9 @@ All lanes reach every barrier, including those in partial tiles. The
 projection adds no host readback.
 
 A Lorentz boost can mix compatible free variables to balance a cone.
+Rebalancing waits for the iteration count to double. Solves with a
+time limit also wait until elapsed work covers the setup cost. Without
+a deadline, slow setup cannot postpone a boost.
 PDHG skips the boost search entirely for LPs and QPs without cones.
 If a transformed coefficient or offset overflows during setup, it uses
 the original coordinates. For `f32` cones with tolerance below `1e-6`,
