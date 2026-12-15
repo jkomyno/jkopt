@@ -1,4 +1,4 @@
-# Milestones 5–36
+# Milestones 5–37
 
 ## Milestone 5. Portable solver sessions
 
@@ -536,3 +536,26 @@ and lost `neos-3627168-kasai` and `supportcase40`. In
 both builds found points on all three every time. On `supportcase40`
 the first points arrived after 0.90–0.94 s. The one-second comparison
 is sensitive to host load.
+
+## Milestone 37. Overlapping activation bundles
+
+On `neos-555424`, the LP bound reached 1,286,800 before the solver
+could find any integer assignment. The [new incumbent search](../src/pdlp/milp/bundles.rs)
+matches that bound. [Three paired runs](../benchmarks/results/bundle-cover.tsv)
+took 32.7–34.6 ms and one LP solve each. In ten seconds HiGHS 1.16.1
+returned 1,331,800 with the same bound up to rounding. All exported
+points passed the independent audit. This instance guided development.
+
+Selecting a bundle forces all its members on. A separate equality
+sets the number of active members to the sum of selected widths.
+When bundles overlap, the equality leaves room to activate additional
+members. The solver first tries staffing at the lower bound and splits
+the remaining demands into groups sharing a plan. It exchanges one
+assignment at a time within each demand to repair the bundle counts.
+A full feasibility check in original units decides whether to keep
+the assignment. Pricing and LP bounds remain independent of this search.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --baseline "$before" \
+  --manifest benchmarks/holdout.tsv --seconds .25 --names neos-555424
+```
