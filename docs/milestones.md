@@ -527,3 +527,12 @@ league sizes from three through eleven and a conflicting bye rule.
 uv run scripts/compare_miplib.py "$after" --baseline "$before" \
   --seconds .25 --manifest benchmarks/holdout.tsv --names acc-tight2
 ```
+
+The [one-second development sweep](../benchmarks/results/league-1s.tsv)
+kept the same 22 proofs on 177 models as milestone 28. No audits failed.
+The solver returned 94 points, down from 95. It gained `neos-911970`
+and lost `neos-3627168-kasai` and `supportcase40`. In
+[three paired rechecks](../benchmarks/results/league-rechecks.tsv)
+both builds found points on all three every time. On `supportcase40`
+the first points arrived after 0.90–0.94 s. The one-second comparison
+is sensitive to host load.
