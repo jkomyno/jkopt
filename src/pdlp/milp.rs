@@ -34,6 +34,7 @@ pub use indicator::Indicator;
 
 mod integral;
 mod jump;
+mod league;
 mod links;
 mod margins;
 mod matching;
@@ -707,6 +708,10 @@ fn search(
         })
         .or_else(|| {
             cuboids::solve(problem, integer_columns, expired)
+                .map(|point| (MilpMethod::Presolve, point))
+        })
+        .or_else(|| {
+            league::solve(problem, integer_columns, expired)
                 .map(|point| (MilpMethod::Presolve, point))
         })
         .or_else(|| {
