@@ -9,6 +9,7 @@ import time
 from fractions import Fraction as F
 from pathlib import Path
 
+from arithmetic import row_answers
 from certificate import (
     HERE,
     Problem,
@@ -247,6 +248,9 @@ def replay(binary, save, strict):
         "Jkopt.certify",
         "Jkopt.errorBound",
         "Jkopt.transfer",
+        "Jkopt.productError",
+        "Jkopt.reductionError",
+        "Jkopt.rowDecision",
         "Jkopt.weightedError",
         "Jkopt.relaxRow",
         "Jkopt.transferWeighted",
@@ -399,6 +403,8 @@ theorem missed : max 1 |cost point| / 10^8 < |{number(old_report)} - cost point|
         certified.append(name)
     add("MixedInteger", mixed_integer_answer(binary), "report")
     certified.append("MixedInteger")
+    for name, proof in row_answers(binary):
+        add(name, proof, "values")
     solve_end = time.perf_counter()
 
     # A rank-one QP with a cross term, an active constraint and mixed storage.
@@ -414,6 +420,7 @@ theorem missed : max 1 |cost point| / 10^8 < |{number(old_report)} - cost point|
             file.write(source)
     check(source, names)
     end = time.perf_counter()
+    print("Checked ten CPU row traces in binary32 and binary64.")
     print(f"Proved proximity to exact optima on rounded vertices {rounded}")
     print(f"Certified live solves: {', '.join(certified)}")
     print(

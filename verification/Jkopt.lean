@@ -186,6 +186,35 @@ theorem transferWeighted {ι X : Type} {terms : Finset ι} {original relaxed : X
     exact sub_le_comm.mp (abs_sub_le_iff.mp (weightedError a b (bounds x hx))).2
   · rw [add_sub_cancel]
 
+/-- Separate input compression from product rounding. The obligations can
+    use observed words and absolute error, including underflow to zero. -/
+theorem productError {a x b y p castError mulError : ℝ}
+    (cast : |a * x - b * y| ≤ castError)
+    (mul : |b * y - p| ≤ mulError) :
+    |a * x - p| ≤ castError + mulError :=
+  (abs_sub_le _ _ _).trans (add_le_add cast mul)
+
+/-- Combine two independently bounded subtrees with a checked addition.
+    The shape and order of the reduction are unrestricted. -/
+theorem reductionError {a b l r out el er localError : ℝ}
+    (left : |a - l| ≤ el) (right : |b - r| ≤ er)
+    (step : |l + r - out| ≤ localError) :
+    |a + b - out| ≤ el + er + localError := by
+  apply (abs_sub_le _ (l + r) _).trans
+  apply add_le_add _ step
+  rw [show a + b - (l + r) = (a - l) + (b - r) by ring]
+  exact (abs_add_le _ _).trans (add_le_add left right)
+
+/-- Safe decisions for an upper inequality. If neither premise holds,
+    the numerical estimate alone leaves feasibility undecided. -/
+theorem rowDecision {ideal observed radius : ℝ}
+    (bound : |ideal - observed| ≤ radius) (rhs : ℝ) :
+    (observed + radius ≤ rhs → ideal ≤ rhs) ∧
+    (rhs < observed - radius → rhs < ideal) := by
+  have h := abs_sub_le_iff.mp bound
+  exact ⟨fun ok => (sub_le_iff_le_add'.mp h.1).trans ok,
+    fun bad => bad.trans_le (sub_le_comm.mp h.2)⟩
+
 private def signed (s : ℕ) (v : ℚ) := if s = 0 then v else -v
 
 /-- Normalize a nonzero significand by shifting it left. At most k shifts

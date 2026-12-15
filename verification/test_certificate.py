@@ -4,6 +4,7 @@ import unittest
 from fractions import Fraction
 from unittest.mock import patch
 
+from arithmetic import row_proof
 from certificate import (
     Leaf,
     Problem,
@@ -23,6 +24,20 @@ GOOD = Witness((1,), 1, 0, ((0, 1),))
 
 
 class Recovery(unittest.TestCase):
+    def test_local_row_error_cannot_hide_behind_a_correct_sum(self):
+        # 1 + 1 still reports 2. Alter only the first stored coefficient,
+        # isolated product or prefix. Each zero local budget must fail.
+        one, two = Word.double(1), Word.double(2)
+        for index in (2, 4, 5):
+            first = [one] * 6
+            first[index] = two
+            proof = row_proof([first, [one] * 5 + [two]], 2, None)
+            with (
+                self.subTest(index=index),
+                self.assertRaisesRegex(RuntimeError, "error:"),
+            ):
+                check("import Jkopt\nopen Jkopt\n" + proof, ["result", "values"])
+
     def test_original_point_and_offset(self):
         # Minimum 1/2 at x = 1/3. Preserve the actual rounded binary64 answer.
         p = Problem((-3,), (), ((0, 0, Fraction(9, 2)),), offset=1)

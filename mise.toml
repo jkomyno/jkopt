@@ -120,7 +120,7 @@ set -eu
     fi
     lake build Jkopt
 )
-cargo build --locked --release --bin jkopt --example lean_cone --example lean_rays
+cargo build --locked --release --bin jkopt --example lean_cone --example lean_rays --example lean_rows
 python3 -B verification/test_certificate.py
 python3 -B verification/replay.py target/release/jkopt --strict
 """
