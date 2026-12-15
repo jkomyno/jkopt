@@ -4,7 +4,9 @@
 # ///
 """Check MIPLIB result audits and the paired runs on a tiny model."""
 
+import csv
 import gzip
+import io
 import hashlib
 import itertools
 import tempfile
@@ -347,6 +349,30 @@ class RunTest(unittest.TestCase):
         self.assertEqual(runs["jkopt"]["accepted"], 0)
         self.assertIn("solution check failed", runs["jkopt"]["check"])
         self.assertEqual(runs[HIGHS]["accepted"], 1)
+
+    def test_jkopt_only_still_checks_the_export(self):
+        binary = self.stub(
+            "echo 'status Optimal'\necho 'objective -2'\necho 'best bound -2'\necho 'time 0.1 s'"
+        )
+        cache = self.tmp / ".cache" / "benchmarks" / "tiny"
+        cache.mkdir(parents=True)
+        (self.tmp / "tiny.mps.gz").rename(cache / "tiny.mps.gz")
+        manifest = self.tmp / "tiny.tsv"
+        with manifest.open("w") as out:
+            writer = csv.DictWriter(out, self.row, delimiter="\t")
+            writer.writeheader()
+            writer.writerow(self.row)
+        args = ["compare_miplib", str(binary), "--manifest", str(manifest), "--jkopt-only"]
+        with (
+            patch("sys.argv", args),
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+            patch.object(compare_miplib, "ROOT", self.tmp),
+        ):
+            compare_miplib.main()
+        rows = list(csv.DictReader(io.StringIO(output.getvalue()), delimiter="\t"))
+        self.assertEqual([row["solver"] for row in rows], ["jkopt"])
+        self.assertEqual(rows[0]["check"], "solution file is missing")
+        self.assertEqual(rows[0]["accepted"], "0")
 
     def test_baseline_cannot_reuse_the_other_build_export(self):
         report = "echo 'status Optimal'\necho 'objective -2'\necho 'best bound -2'\necho 'time 0.1 s'"

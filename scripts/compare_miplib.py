@@ -331,6 +331,10 @@ def main():
     parser.add_argument(
         "--baseline", type=Path, help="compare against this jkopt build instead of HiGHS"
     )
+    parser.add_argument(
+        "--jkopt-only", action="store_true",
+        help="audit jkopt against the manifest and check exported points without a second solve",
+    )
     parser.add_argument("--names", nargs="+")
     parser.add_argument(
         "--manifest",
@@ -342,8 +346,7 @@ def main():
         "--solvers",
         nargs="+",
         choices=["highs", "scip"],
-        default=["highs"],
-        help="reference solvers to run beside jkopt (ignored with --baseline)",
+        help="reference solvers to run beside jkopt (default highs, ignored with --baseline)",
     )
     parser.add_argument("--seconds", type=float, default=5.0, help="solver time limit")
     parser.add_argument(
@@ -373,15 +376,20 @@ def main():
         parser.error(f"missing baseline binary ({args.baseline})")
     stem = args.manifest.stem
     cache = ROOT / ".cache" / "benchmarks" / stem
-    if args.baseline is not None:
+    if args.jkopt_only:
+        if args.baseline is not None or args.solvers:
+            parser.error("--jkopt-only cannot be combined with --baseline or --solvers")
+        others = []
+    elif args.baseline is not None:
         others = ["baseline"]
     else:
+        solvers = args.solvers or ["highs"]
         labels = {"highs": HIGHS}
-        if "scip" in args.solvers:
+        if "scip" in solvers:
             import pyscipopt
 
             labels["scip"] = f"SCIP-{pyscipopt.Model().version()}"
-        others = [labels[s] for s in dict.fromkeys(args.solvers)]
+        others = [labels[s] for s in dict.fromkeys(solvers)]
     with args.manifest.open(newline="") as source:
         rows = list(enumerate(csv.DictReader(source, delimiter="\t")))
     if args.names:
