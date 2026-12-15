@@ -63,6 +63,7 @@ mod rins;
 mod roster;
 mod rounding;
 mod schedule;
+mod set_cover;
 mod spacing;
 mod threshold;
 mod width;
@@ -1261,6 +1262,26 @@ fn search(
                     .get_or_insert_with(|| start.elapsed());
                 result.incumbent = Some(point);
             }
+        } else if result
+            .incumbent
+            .as_ref()
+            .is_none_or(|v| sign * v.objective > bound)
+            && let Some(point) = set_cover::trial(original, integer_columns, || {
+                settings.cancelled()
+                    || settings
+                        .time_limit
+                        .is_some_and(|t| start.elapsed() >= t / 3)
+            })
+            && sign * point.objective >= bound
+            && result
+                .incumbent
+                .as_ref()
+                .is_none_or(|v| sign * v.objective > sign * point.objective)
+        {
+            result
+                .first_incumbent_time
+                .get_or_insert_with(|| start.elapsed());
+            result.incumbent = Some(point);
         }
     }
 
