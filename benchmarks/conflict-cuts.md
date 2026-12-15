@@ -166,6 +166,14 @@ on seeds 12,000–14,999 passed, with a maximum normalized objective
 error below `5.59e-9`. All 2,000 scaled binary models passed again,
 as did 1,024 additional flow cases on seeds 512–1,023.
 
+The [two-second comparison](results/branch-residual-2s.tsv) against
+`368b368` on all 178 development models used the new point checker
+for both builds. Both proved the same 20 optima and found feasible
+points on the same 95 models, with no failed audits. The shifted
+time rounded to 1.657 s for both. Of the common incumbents, two
+improved and one worsened. On all 178 pairs, 12 dual bounds improved
+and seven weakened. Small timing changes can affect these comparisons.
+
 On a [fresh logic sample](results/branch-final-logic.tsv) with seeds
 36–47, all three solvers again proved all 60 optima. The independent
 checker used extended-precision products and sums. Median paired solver
@@ -210,6 +218,8 @@ uv run scripts/compare_miplib.py "$recovered" --baseline "$after" --seconds 10 \
 python3 scripts/check_small_lp.py "$final" --start 12000 --seeds 3000
 python3 scripts/milp_stability.py "$final" --seeds 400
 python3 scripts/check_flow.py "$final" --start 512 --seeds 512
+uv run scripts/compare_miplib.py "$final" --baseline "$recovered" --seconds 2 \
+  --wall 18 --names $(branch_models miplib)
 uv run scripts/compare_logic.py "$before" "$final" --offset 36 --seeds 12 --seconds 5
 PYTHONPATH=scripts python3 - <<'PY'
 from pathlib import Path

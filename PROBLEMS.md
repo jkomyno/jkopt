@@ -76,9 +76,9 @@ regressions. Historical measurements below describe the builds that produced the
   A [follow-up](benchmarks/solver-review.md) keeps unresolved leaves
   in the global gap so `neos-3754480-nidda` can keep searching.
   `neos-5107597-kakapo` keeps its bound at 0, where it reached 81 before.
-- [ ] **Weak root bound.** MIR runs only on rows with small integer
-  coefficients, at most 8 cuts and 2 rounds, and only at the root. No
-  cover, flow cover or implied bound cuts exist. HiGHS's root cuts close
+- [ ] **Weak root bound.** The original MIR pass ran only on rows with
+  small integer coefficients, at most 8 cuts and 2 rounds, and only at
+  the root. It lacked cover and implied bound cuts. HiGHS's root cuts close
   over half of jkopt's remaining gap on 5 of 12 development models.
   Partly fixed. Complemented MIR now aggregates rows with continuous
   columns, fractional coefficients and variable bounds, and runs rounds
@@ -133,8 +133,9 @@ regressions. Historical measurements below describe the builds that produced the
   checks active indicator rows. Evidence on 14 non-held-out indicator
   models: no bound above a reference, and MIPLIB's reference points pass
   the checker. Search quality on them stays weak (one optimum in 10 s).
-- [ ] **Worse incumbents.** Where both returned a point on the held-out
-  set, HiGHS had the better objective 17 times and jkopt never.
+- [ ] **Worse incumbents.** In the [December 15 held-out sweep](benchmarks/holdout.md#december-15-follow-up),
+  HiGHS had the better objective 15 times and jkopt once among 26
+  shared points at 10 s. At 60 s HiGHS won 19 and the other 10 tied.
 
 - [x] **Unbounded or free integer domains are rejected.** Nine MIPLIB
   models fail before solving ([milp-9](benchmarks/milp-9.md),
