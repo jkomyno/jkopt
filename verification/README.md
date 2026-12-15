@@ -57,13 +57,14 @@ Lean checks the concrete result in each case. The per-batch subprocess has
 a 90-second deadline and uses a single Lean worker with a 2048 MB Lean memory
 limit. The input is trusted local code. This is not a sandbox for arbitrary Lean.
 
-The standard replay runs 60 CPU solves. The claims depend on the returned status and point.
+The standard replay runs 67 CPU solves. The claims depend on the returned status and point.
 
 | Live outputs | Check |
 | --- | --- |
 | 6 LP and convex QP examples | Exact feasibility and absolute gap at most 1e-8 in both iteration precisions. One QP has a cross term. |
 | 11 runs of four scaled LPs | Exact feasibility and zero gap with `--strict`, which CI uses. Simplex and automatic selection cover all four. PDHG covers the three archived false optima. |
-| 29 further scaled LPs | Exact feasibility, objective and zero gap on the exported binary64 words. |
+| 30 further simplex solves | Exact feasibility, objective and zero gap on the exported binary64 words. |
+| 6 PDHG solves | Seeds 157, 103985 and 795810 in f32 and f64. Exact feasibility and zero gap on the exported words. Identical answers on the same model share a proof. |
 | 9 rounded LP vertices | A separate rational optimum, each coordinate of the exported point, its cost and the reported objective are checked. Each difference from the exact optimum must be within 1e-12. **No feasibility claim for the rounded point.** |
 | 2 [affine cone solves](../examples/lean_cone.rs) | Minimize t with (t + 2, 3, 4) in the Lorentz cone. Both precisions pass at 1e-8 with the recovered dual (1, −3/5, −4/5). |
 | 2 [simplex witnesses](../examples/lean_rays.rs) | A signed Farkas certificate proves infeasibility. A feasible base point and a direction with negative slope prove unboundedness below. |

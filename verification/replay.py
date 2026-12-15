@@ -206,6 +206,7 @@ def audit_cases():
             else None
         )
         yield int(r["seed"]), report
+    yield 157, None  # The symmetric PDHG gap hid an objective miss.
     yield 76570, None  # The previously rounded zero objective was within tolerance.
 
 
@@ -302,7 +303,8 @@ def replay(binary, save, strict):
     rounded = (96590, 281699, 299942, 362334, 447374, 447790, 700847, 754204, 854045)
     for seed, old_report in audit_cases():
         cost, rows = instance(seed)
-        point, report = solve(binary, mps(cost, rows), "f64", ["x", "y"], "simplex")
+        model = mps(cost, rows)
+        point, report = solve(binary, model, "f64", ["x", "y"], "simplex")
         rows += [(-1, 0, 0), (0, -1, 0), (1, 0, 10), (0, 1, 10)]
         p = Problem(cost, tuple(((a, b), rhs) for a, b, rhs in rows))
         name = f"Audit{seed}"
@@ -323,6 +325,16 @@ theorem missed : max 1 |cost point| / 10^8 < |{number(old_report)} - cost point|
 """
             names.append(name + ".missed")
         add(name, code, extra)
+        if seed in (157, 103985, 795810):
+            seen = {(point, report)}
+            for precision in ("f32", "f64"):
+                answer = solve(binary, model, precision, ["x", "y"])
+                label = f"Audit{seed}pdhg{precision}"
+                if answer not in seen:
+                    candidate, cost_word = answer
+                    add(label, emit(p, recover(p, candidate), cost_word), "report")
+                    seen.add(answer)
+                certified.append(label)
 
     for name, proof in cone_answers(binary):
         add(name, proof, "report")
