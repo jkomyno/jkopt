@@ -1,4 +1,4 @@
-# Milestones 5–34
+# Milestones 5–35
 
 ## Milestone 5. Portable solver sessions
 
@@ -481,4 +481,26 @@ on five vertices and a disconnected model with both row orientations.
 ```sh
 uv run scripts/compare_miplib.py "$after" --baseline "$before" \
   --manifest benchmarks/holdout.tsv --seconds 1 --names sorrell8
+```
+
+## Milestone 35. Recover signed differences from vertex labels
+
+In the [previous 60 s comparison](../benchmarks/results/branch-holdout-60s.tsv),
+jkopt, HiGHS and SCIP all timed out on `neos-5125849-lopori` without
+a point. The [paired development runs](../benchmarks/results/graceful.tsv)
+now close the problem in 16.6–17.0 ms. The independent audit accepted
+all 8,130 columns in each of four runs. The objective is constant.
+
+The [heuristic](../src/pdlp/milp/graceful.rs) permutes vertex labels
+to make every absolute edge difference distinct. It favors larger
+differences because fewer pairs realize them. A short tabu list
+discourages reversing a swap. The solver reconstructs signed differences,
+opposite orientations and binary encodings before checking every row
+and bound at zero tolerance. A failed search gives no infeasibility
+information. Tests include paths, a pinned star and an extra row that
+invalidates the labeling.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --baseline "$before" \
+  --manifest benchmarks/holdout.tsv --seconds .25 --names neos-5125849-lopori
 ```
