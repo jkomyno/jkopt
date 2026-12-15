@@ -1,6 +1,7 @@
 //! Lift binary covers of a knapsack relaxation. Prices guide the order
 //! only. Round capacity up and all weight lower bounds down.
 
+use super::super::odd_cycle;
 use super::super::rounding::{product, sum};
 use super::{Cut, Problem};
 
@@ -20,6 +21,7 @@ pub(super) fn candidates(
     stop: &dyn Fn() -> bool,
 ) -> Vec<Cut> {
     let mut result = Vec::new();
+    let mut edges = Vec::new();
     let bounds = p.row_bounds();
     let mut items = Vec::new();
 
@@ -64,21 +66,46 @@ pub(super) fn candidates(
                     });
                 }
             }
-            if capacity.is_finite()
-                && capacity >= 0.
-                && items.len() >= 2
-                && let Some(cut) = lift(&mut items, capacity)
-            {
+            if !capacity.is_finite() || capacity < 0. || items.len() < 2 {
+                continue;
+            }
+
+            if let Some(cut) = lift(&mut items, capacity) {
                 result.push(cut);
 
                 if result.len() >= super::ROUND || stop() {
                     return result;
                 }
+            } else if result.is_empty() && edges.len() < odd_cycle::MAX_EDGES {
+                conflicts(&mut items, capacity, x.len(), &mut edges);
             }
         }
     }
 
+    if result.is_empty() {
+        return odd_cycle::separate(x, &edges, stop);
+    }
+
     result
+}
+
+fn conflicts(items: &mut Vec<Item>, capacity: f64, n: usize, edges: &mut Vec<(usize, usize)>) {
+    items.retain(|i| i.value > 1e-6 && i.value < 1. - 1e-6);
+    items.sort_unstable_by(|a, b| b.weight.total_cmp(&a.weight));
+    let vertex = |i: &Item| i.column as usize + usize::from(i.complemented) * n;
+
+    for (k, a) in items.iter().enumerate() {
+        for b in items[..k]
+            .iter()
+            .take_while(|b| sum(a.weight, b.weight).0 > capacity)
+        {
+            edges.push((vertex(a), vertex(b)));
+
+            if edges.len() == odd_cycle::MAX_EDGES {
+                return;
+            }
+        }
+    }
 }
 
 fn lift(items: &mut [Item], capacity: f64) -> Option<Cut> {
@@ -199,6 +226,57 @@ mod tests {
             &|| false,
         );
         assert_eq!(cuts, vec![((vec![0, 1, 2, 3], vec![1., 1., -1., 2.]), 1.)]);
+    }
+
+    #[test]
+    fn signed_cycles_preserve_every_feasible_assignment() {
+        for n in 3..=7 {
+            for signs in 0..1usize << n {
+                let negative = |j: usize| (signs >> j) & 1 == 1;
+                let mut entries = Vec::new();
+
+                let mut upper = vec![1.; n];
+
+                for (i, rhs) in upper.iter_mut().enumerate() {
+                    for j in [i, (i + 1) % n] {
+                        if negative(j) {
+                            *rhs -= 1.;
+                        }
+                        entries.push((i, j, if negative(j) { -1. } else { 1. }));
+                    }
+                }
+
+                let p = Problem::maximize(
+                    vec![1.; n],
+                    Csr::from_triplets(n, n, entries).unwrap(),
+                    Bounds::at_most(upper).unwrap(),
+                    Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+                )
+                .unwrap();
+                let cuts = candidates(&p, &vec![true; n], &vec![0.5; n], n, &|| false);
+                assert_eq!(cuts.len(), n % 2);
+
+                for ((js, vs), rhs) in cuts {
+                    assert!(vs.iter().sum::<f64>() * 0.5 > rhs);
+
+                    for mask in 0..1usize << n {
+                        let chosen = mask ^ signs;
+
+                        if (0..n).any(|j| chosen >> j & chosen >> ((j + 1) % n) & 1 != 0) {
+                            continue;
+                        }
+
+                        let activity: f64 = js
+                            .iter()
+                            .zip(&vs)
+                            .filter(|(j, _)| mask >> **j & 1 != 0)
+                            .map(|(_, a)| a)
+                            .sum();
+                        assert!(activity <= rhs, "n={n}, signs={signs}, mask={mask}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

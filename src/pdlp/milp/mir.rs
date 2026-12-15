@@ -9,7 +9,7 @@ mod cover;
 mod flow;
 mod implied;
 
-type Cut = ((Vec<u32>, Vec<f64>), f64);
+pub(super) type Cut = ((Vec<u32>, Vec<f64>), f64);
 
 const LIMIT: f64 = 1048576.;
 
@@ -451,6 +451,41 @@ mod tests {
         let lp = next.solve();
         assert_eq!(lp.status, Status::Optimal);
         assert_eq!(lp.objective, 1.);
+    }
+
+    #[test]
+    fn scaled_pentagon_with_continuous_slack_closes_at_the_root() {
+        // With t = 1 each row limits two adjacent choices to one.
+        // Choice 0 is 1 - x[0]. The five choices can total at most two.
+        let mut entries = Vec::new();
+        let mut upper = vec![0.25; 5];
+
+        for (i, bound) in upper.iter_mut().enumerate() {
+            for j in [i, (i + 1) % 5] {
+                if j == 0 {
+                    *bound -= 0.5;
+                }
+                entries.push((i, j, if j == 0 { -0.5 } else { 0.5 }));
+            }
+            entries.push((i, 5, -0.25));
+        }
+
+        let p = Problem::maximize(
+            vec![-1., 1., 1., 1., 1., 0.],
+            Csr::from_triplets(5, 6, entries).unwrap(),
+            Bounds::at_most(upper).unwrap(),
+            Bounds::new(vec![0.; 6], vec![1.; 6]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(1.)
+        .unwrap();
+        let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
+        let root = solver.solve();
+        assert_eq!(root.objective, 2.5);
+        let mut next = separate(&solver, &[0, 1, 2, 3, 4], &root.x, 5, || false).unwrap();
+        let lp = next.solve();
+        assert_eq!(lp.status, Status::Optimal);
+        assert_eq!(lp.objective, 2.);
     }
 
     #[test]

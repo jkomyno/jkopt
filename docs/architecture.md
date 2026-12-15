@@ -1876,6 +1876,20 @@ a cover, then lifts additional literals using the minimum weight for
 each attainable score. Lower weight estimates and an upper capacity
 estimate make rounding conservative. Input rows are limited to 256 terms.
 
+If lifting finds no violated cover, the solver looks for
+[odd cycles](../src/pdlp/milp/odd_cycle.rs) among fractional choices.
+A choice can mean either `x` or `1 − x`. Two choices conflict when
+the lower bound on their combined weight exceeds the upper bound on
+capacity. Multiple-choice models use the same search on conflicts
+from probing once clique cuts stall.
+
+A breadth-first search joins equal-depth neighbors through their first
+common ancestor. On a cycle of length `2k + 1`, summing the edge
+inequalities counts each choice twice. At most `k` choices can hold.
+The solver skips cycles that repeat a column and adds only violated
+inequalities. Each pass considers up to 65,536 edges, limits cycles to
+31 vertices and returns at most 32 cuts. It can miss violated cycles.
+
 The exact pass uses rows with small integral coefficients and small
 integral endpoints. It can skip an unsupported row without affecting
 feasibility.

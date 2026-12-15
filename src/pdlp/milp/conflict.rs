@@ -2,7 +2,7 @@
 //! Bit k in row j means that choosing k rules out j. Every pass propagates
 //! many hypothetical choices together, without touching the LP basis.
 
-use super::Problem;
+use super::{Problem, odd_cycle};
 use crate::pdlp::Solver;
 
 struct Group {
@@ -330,6 +330,38 @@ impl Conflicts {
             }
         }
 
+        if cuts.is_empty() {
+            let mut edges = Vec::new();
+
+            support.retain(|&j| x[j] < 1. - 1e-7);
+            live.fill(0);
+
+            for &j in &support {
+                live[j / 64] |= 1 << (j % 64);
+            }
+
+            'vertices: for &j in &support {
+                if stop() {
+                    return None;
+                }
+
+                for (w, &word) in self.rows[j].iter().enumerate() {
+                    for bit in bits(word & live[w]) {
+                        let k = 64 * w + bit;
+
+                        if j < k {
+                            edges.push((j, k));
+
+                            if edges.len() == odd_cycle::MAX_EDGES {
+                                break 'vertices;
+                            }
+                        }
+                    }
+                }
+            }
+            return super::partition::append_many(solver, odd_cycle::separate(x, &edges, &stop));
+        }
+
         cuts.sort_unstable_by(|a, b| a.1.cmp(&b.1));
         cuts.dedup_by(|a, b| a.1 == b.1);
         cuts.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -506,9 +538,7 @@ mod tests {
         assert!(kept > 0);
     }
 
-    #[test]
-    fn odd_cycles_keep_valid_bounds_through_cuts_and_sibling_restores() {
-        use crate::{MilpStatus, Settings, solve_milp};
+    fn cycles(scale: f64) -> Problem {
         // Choosing one endpoint of every edge costs two on a triangle,
         // three on a pentagon. The clique cuts close the triangle alone.
         let groups = 128;
@@ -521,9 +551,10 @@ mod tests {
         for (start, size) in [(0, 3), (3, 5), (8, 5)] {
             for i in 0..size {
                 let row = lower.len();
-                entries.push((row, 2 * (start + i), 1.));
-                entries.push((row, 2 * (start + (i + 1) % size), 1.));
-                lower.push(1.);
+                let weight = if size == 3 { 1. } else { scale };
+                entries.push((row, 2 * (start + i), weight));
+                entries.push((row, 2 * (start + (i + 1) % size), weight));
+                lower.push(weight);
                 upper.push(f64::INFINITY);
             }
         }
@@ -536,15 +567,31 @@ mod tests {
             upper.push(0.);
         }
 
-        let p = Problem::minimize(
+        Problem::minimize(
             [1., 0.].repeat(groups),
             Csr::from_triplets(lower.len(), n, entries).unwrap(),
             Bounds::new(lower, upper).unwrap(),
             Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
         )
-        .unwrap();
+        .unwrap()
+    }
 
-        let indices = (0..n).collect::<Vec<_>>();
+    #[test]
+    fn probing_closes_both_pentagons_after_the_triangle() {
+        use crate::{MilpStatus, Settings, solve_milp};
+        let p = cycles(1.);
+        let indices = (0..p.num_vars()).collect::<Vec<_>>();
+        let result = solve_milp(&p, &indices, Settings::default(), 3).unwrap();
+        assert_eq!(result.status, MilpStatus::Optimal);
+        assert_eq!(result.incumbent.unwrap().objective, 8.);
+    }
+
+    #[test]
+    fn odd_cycles_keep_valid_bounds_through_cuts_and_sibling_restores() {
+        use crate::{MilpStatus, Settings, solve_milp};
+        // Scaling the pentagons keeps their edges outside unit probing.
+        let p = cycles(0.5);
+        let indices = (0..p.num_vars()).collect::<Vec<_>>();
         let run = |limit| solve_milp(&p, &indices, Settings::default(), limit).unwrap();
         let root = run(1);
         assert_eq!(root.status, MilpStatus::NodeLimit);

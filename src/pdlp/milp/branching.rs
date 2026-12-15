@@ -356,11 +356,10 @@ mod tests {
         }
     }
 
-    fn triangles() -> Problem {
+    fn triangles(upper: f64) -> Problem {
         // Three disjoint triangles must cover each edge. The LP optimum sets
-        // every x_i = 0.5 for 4.5, while each triangle needs two ones. Every
-        // scaled right side of a single row stays integral, so rounding rows
-        // cannot remove the half points and the gap is left to the brancher.
+        // every x_i = 0.5 for 4.5, while each triangle needs two ones. Use
+        // an upper bound of two to exercise branching on general integers.
         Problem::minimize(
             vec![1.; 9],
             Csr::from_triplets(
@@ -370,14 +369,14 @@ mod tests {
             )
             .unwrap(),
             Bounds::new(vec![0.5; 9], vec![f64::INFINITY; 9]).unwrap(),
-            Bounds::new(vec![0.; 9], vec![1.; 9]).unwrap(),
+            Bounds::new(vec![0.; 9], vec![upper; 9]).unwrap(),
         )
         .unwrap()
     }
 
     #[test]
     fn refreshed_probes_wait_for_an_incumbent_and_reserve_a_child_node() {
-        let p = triangles();
+        let p = triangles(2.);
         let ids = (0..9).collect::<Vec<_>>();
         let settings = Settings::default();
         let mut parent = Simplex::new(&p).unwrap();
@@ -425,8 +424,17 @@ mod tests {
     }
 
     #[test]
+    fn binary_triangles_close_in_one_root_reoptimization() {
+        let p = triangles(1.);
+        let ids = (0..9).collect::<Vec<_>>();
+        let result = solve_milp(&p, &ids, Settings::default(), 2).unwrap();
+        assert_eq!(result.status, MilpStatus::Optimal);
+        assert_eq!(result.incumbent.unwrap().objective, 6.);
+    }
+
+    #[test]
     fn probe_batches_respect_both_limits_and_match_the_integer_minimum() {
-        let p = triangles();
+        let p = triangles(2.);
         let ids = (0..9).collect::<Vec<_>>();
         let solve = |threads, limit, nodes| {
             solve_milp(

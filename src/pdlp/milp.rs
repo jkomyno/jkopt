@@ -36,6 +36,7 @@ mod neighborhood;
 mod network;
 mod nodes;
 mod nogood;
+mod odd_cycle;
 mod packing;
 mod partition;
 mod patterns;

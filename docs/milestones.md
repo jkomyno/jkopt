@@ -1,4 +1,4 @@
-# Milestones 5–20
+# Milestones 5–21
 
 ## Milestone 5. Portable solver sessions
 
@@ -155,3 +155,13 @@ patterns to reach a separately checked capacity bound. See the
 to fix variables, rank complete assignments and bound both children
 in branch and bound. Reprice promising assignments before starting
 an LP. See the [proof checks and MIPLIB comparison](../benchmarks/milp-20.md).
+
+## Milestone 21. Odd-cycle cuts
+
+[Use pairwise conflicts](architecture.md#root-cuts-and-primal-heuristics)
+to bound the number of binary choices on an odd cycle. The same search
+handles complemented variables in mixed models and conflicts learned
+by probing. The [signed-cycle tests](../src/pdlp/milp/mir/cover.rs)
+enumerate all sign patterns and feasible assignments for cycles of
+lengths three through seven. See the [comparison](../benchmarks/milp-21.md)
+for the effect on search and the limits of the MIPLIB evidence.

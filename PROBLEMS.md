@@ -96,7 +96,9 @@ regressions. Historical measurements below describe the builds that produced the
   2 s kept 20 proofs with 0 check failures. [Lifted binary covers](benchmarks/refinement.md)
   now run when other separators stall. [Flow covers and implied bounds](benchmarks/conflict-cuts.md)
   are implemented. At 256 nodes four bounds improved and one worsened
-  across 48 matched pairs. The overall gap to HiGHS remains open.
+  across 48 matched pairs. [Odd-cycle cuts](benchmarks/milp-21.md)
+  closed four generated models at the root. The MIPLIB follow-up found
+  no repeatable improvement. The overall gap to HiGHS remains open.
 - [x] **No improvement heuristics on mixed models.** HiGHS's sub-MIP
   heuristics found 62 of its 95 improving incumbents on the development
   models. jkopt's run only on pure binary models. Fixed: RINS runs as a
