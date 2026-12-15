@@ -26,6 +26,7 @@ mod dive;
 mod domains;
 mod flow;
 mod grid;
+mod independent;
 mod indicator;
 
 pub use indicator::Indicator;
@@ -760,7 +761,19 @@ fn search(
     let priced = if let Some(model) = planning::Model::read(problem, integer_columns, expired) {
         model.strengthen(start, &settings, node_limit, &mut result, &report);
         true
-    } else if let Some(model) = disjoint::Packing::read(problem, integer_columns) {
+    } else if !nested
+        && let Some(graph) = independent::Graph::read(problem, integer_columns, expired)
+    {
+        graph.strengthen(
+            problem,
+            integer_columns,
+            start,
+            &settings,
+            &mut result,
+            &report,
+        );
+        true
+    } else if !nested && let Some(model) = disjoint::Packing::read(problem, integer_columns) {
         model.strengthen(
             problem,
             integer_columns,
