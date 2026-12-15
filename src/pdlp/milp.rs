@@ -760,6 +760,16 @@ fn search(
     let priced = if let Some(model) = planning::Model::read(problem, integer_columns, expired) {
         model.strengthen(start, &settings, node_limit, &mut result, &report);
         true
+    } else if let Some(model) = disjoint::Packing::read(problem, integer_columns) {
+        model.strengthen(
+            problem,
+            integer_columns,
+            start,
+            &settings,
+            &mut result,
+            &report,
+        );
+        true
     } else if let Some(mut model) = pricing::Model::read(problem, integer_columns, expired) {
         gate_cut = model.strengthen(start, &settings, &mut result, &report);
 
@@ -806,7 +816,6 @@ fn search(
     } else if !expired()
         && let Some((point, lower)) = activation::trial(problem, integer_columns, expired)
             .or_else(|| chains::trial(problem, integer_columns, expired))
-            .or_else(|| disjoint::trial(problem, integer_columns, expired))
             .or_else(|| {
                 network::trial(problem, integer_columns, expired, || {
                     first = Some(start.elapsed())

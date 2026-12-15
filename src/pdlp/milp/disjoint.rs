@@ -1,7 +1,11 @@
 //! Select at most k disjoint sets. Each used resource can earn a
 //! reward through a binary column equal to its total usage.
 
-use super::{Incumbent, Problem, binary, candidate};
+use super::{Incumbent, Instant, MilpSolution, Problem, Progress, Settings, binary, candidate};
+
+mod proof;
+
+const SCALE: i64 = 256;
 
 struct Set {
     column: usize,
@@ -9,13 +13,13 @@ struct Set {
     profit: i64,
 }
 
-struct Packing {
+pub(super) struct Packing {
     sets: Vec<Set>,
     limit: usize,
 }
 
 impl Packing {
-    fn read(p: &Problem, ids: &[usize]) -> Option<Self> {
+    pub(super) fn read(p: &Problem, ids: &[usize]) -> Option<Self> {
         let a = p.constraints();
         let b = p.row_bounds();
         let costs = p.objective();
@@ -236,116 +240,156 @@ fn improve(sets: &[Set], limit: usize, x: &mut [f64], stop: &impl Fn() -> bool) 
     }
 }
 
-pub(super) fn trial(
-    p: &Problem,
-    ids: &[usize],
-    stop: impl Fn() -> bool,
-) -> Option<(Incumbent, Option<f64>)> {
-    let Packing { sets, limit } = Packing::read(p, ids)?;
-    let n = p.num_vars();
-    let mut prices = vec![0i64; n];
+impl Packing {
+    pub(super) fn strengthen(
+        self,
+        p: &Problem,
+        ids: &[usize],
+        start: Instant,
+        settings: &Settings,
+        result: &mut MilpSolution,
+        report: &impl Fn(Progress),
+    ) {
+        let iterations = std::cell::Cell::new(0);
+        let mut step = || {
+            if iterations.get() == settings.iteration_limit || settings.expired(start) {
+                return false;
+            }
+            iterations.set(iterations.get() + 1);
+            true
+        };
 
-    let mut usage = vec![0i64; n];
-    let mut order = Vec::with_capacity(sets.len());
-    let mut upper = i64::MAX;
-    let mut best = 0;
+        if let Some((point, mut upper)) = self.trial(p, ids, &mut step, || settings.expired(start))
+        {
+            let sign = p.sense().sign();
+            let best = (-sign * point.objective) as i64;
+            result.incumbent = Some(point);
+            result.first_incumbent_time = Some(start.elapsed());
+            result.best_bound = Some(-sign * upper as f64);
+            result.iterations = iterations.get();
+            report(result.progress());
 
-    let mut x = vec![0.; n];
-
-    let mut trial = vec![0.; n];
-
-    // Every disjoint selection pays at most the sum of all prices.
-    // Its remaining profit is bounded by the k largest positive
-    // surpluses, ignoring conflicts. Keep prices in units of 1/256.
-    const SCALE: i64 = 256;
-    for round in 0..256 {
-        if stop() {
-            break;
+            proof::strengthen(self, p.num_vars(), best, &mut upper, &mut step);
+            result.best_bound = Some(-sign * upper as f64);
         }
 
-        order.clear();
+        result.iterations = iterations.get();
+    }
 
-        for (j, set) in sets.iter().enumerate() {
-            let cost: i64 = set.resources.iter().map(|&r| prices[r]).sum();
-            order.push((set.profit * SCALE - cost, j));
-        }
+    fn trial(
+        &self,
+        p: &Problem,
+        ids: &[usize],
+        step: &mut impl FnMut() -> bool,
+        stop: impl Fn() -> bool,
+    ) -> Option<(Incumbent, i64)> {
+        let sets = &self.sets;
+        let limit = self.limit;
+        let n = p.num_vars();
+        let mut prices = vec![0i64; n];
 
-        order.sort_unstable_by(|a, b| b.cmp(a));
-        let mut bound: i64 = prices.iter().sum();
+        let mut usage = vec![0i64; n];
+        let mut order = Vec::with_capacity(sets.len());
+        let mut upper = i64::MAX;
+        let mut best = 0;
 
-        usage.fill(0);
+        let mut x = vec![0.; n];
 
-        for &(surplus, j) in order.iter().take(limit) {
-            if surplus <= 0 {
+        let mut trial = vec![0.; n];
+
+        // Every disjoint selection pays at most the sum of all prices.
+        // Its remaining profit is bounded by the k largest positive
+        // surpluses, ignoring conflicts. Keep prices in units of 1/256.
+
+        for round in 0..256 {
+            if !step() {
                 break;
             }
-            bound += surplus;
 
-            for &r in &sets[j].resources {
-                usage[r] += 1;
-            }
-        }
-        upper = upper.min(bound / SCALE);
+            order.clear();
 
-        trial.fill(0.);
-
-        let mut value = 0;
-        let mut count = 0;
-
-        for &(_, j) in &order {
-            let set = &sets[j];
-
-            if set.profit <= 0 || set.resources.iter().any(|&r| trial[r] != 0.) {
-                continue;
+            for (j, set) in sets.iter().enumerate() {
+                let cost: i64 = set.resources.iter().map(|&r| prices[r]).sum();
+                order.push((set.profit * SCALE - cost, j));
             }
 
-            trial[set.column] = 1.;
+            order.sort_unstable_by(|a, b| b.cmp(a));
+            let mut bound: i64 = prices.iter().sum();
 
-            for &r in &set.resources {
-                trial[r] = 1.;
+            usage.fill(0);
+
+            for &(surplus, j) in order.iter().take(limit) {
+                if surplus <= 0 {
+                    break;
+                }
+                bound += surplus;
+
+                for &r in &sets[j].resources {
+                    usage[r] += 1;
+                }
+            }
+            upper = upper.min(bound / SCALE);
+
+            trial.fill(0.);
+
+            let mut value = 0;
+            let mut count = 0;
+
+            for &(_, j) in &order {
+                let set = &sets[j];
+
+                if set.profit <= 0 || set.resources.iter().any(|&r| trial[r] != 0.) {
+                    continue;
+                }
+
+                trial[set.column] = 1.;
+
+                for &r in &set.resources {
+                    trial[r] = 1.;
+                }
+
+                value += set.profit;
+                count += 1;
+
+                if count == limit {
+                    break;
+                }
             }
 
-            value += set.profit;
-            count += 1;
-
-            if count == limit {
+            if value > best {
+                best = value;
+                std::mem::swap(&mut trial, &mut x);
+            }
+            if best == upper {
                 break;
             }
+
+            let norm: i64 = usage
+                .iter()
+                .zip(&prices)
+                .filter(|&(u, v)| *u > 0 || *v > 0)
+                .map(|(&u, _)| (u - 1).pow(2))
+                .sum();
+
+            if norm == 0 {
+                break;
+            }
+            let step = ((bound - best * SCALE) / norm / (1 + round / 32)).max(1);
+
+            for (price, &u) in prices.iter_mut().zip(&usage) {
+                *price = (*price + step * (u - 1)).clamp(0, 1_000_000 * SCALE);
+            }
         }
 
-        if value > best {
-            best = value;
-            std::mem::swap(&mut trial, &mut x);
-        }
-        if best == upper {
-            break;
+        if upper == i64::MAX {
+            return None;
         }
 
-        let norm: i64 = usage
-            .iter()
-            .zip(&prices)
-            .filter(|&(u, v)| *u > 0 || *v > 0)
-            .map(|(&u, _)| (u - 1).pow(2))
-            .sum();
-
-        if norm == 0 {
-            break;
+        if best < upper {
+            improve(sets, limit, &mut x, &stop);
         }
-        let step = ((bound - best * SCALE) / norm / (1 + round / 32)).max(1);
-
-        for (price, &u) in prices.iter_mut().zip(&usage) {
-            *price = (*price + step * (u - 1)).clamp(0, 1_000_000 * SCALE);
-        }
+        Some((candidate(p, x, ids, 0.)?, upper))
     }
-
-    if upper == i64::MAX {
-        return None;
-    }
-
-    if best < upper {
-        improve(&sets, limit, &mut x, &stop);
-    }
-    Some((candidate(p, x, ids, 0.)?, Some(-(upper as f64))))
 }
 
 #[cfg(test)]
@@ -405,7 +449,10 @@ mod tests {
             .unwrap();
 
             let ids = [0, 1, 2, 3, 4, 5, 6];
-            let (point, bound) = trial(&p, &ids, || false).unwrap();
+            let (point, bound) = Packing::read(&p, &ids)
+                .unwrap()
+                .trial(&p, &ids, &mut || true, || false)
+                .unwrap();
 
             let mut best = 0f64;
 
@@ -436,8 +483,27 @@ mod tests {
                 }
                 best = best.max(value);
             }
+
+            let model = Packing::read(&p, &ids).unwrap();
+
+            for goal in [best as i64, best as i64 + 1] {
+                let proved = proof::exclude(
+                    &model.sets,
+                    (0..4).collect(),
+                    2,
+                    goal,
+                    vec![31; 7],
+                    0,
+                    &mut || true,
+                );
+                assert_eq!(
+                    proved.is_some(),
+                    goal > best as i64,
+                    "mask {mask} goal {goal}"
+                );
+            }
             assert!(
-                point.objective <= best && best <= -bound.unwrap(),
+                point.objective <= best && best <= bound as f64,
                 "mask {mask}"
             );
         }
