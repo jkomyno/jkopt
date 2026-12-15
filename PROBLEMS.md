@@ -156,6 +156,9 @@ regressions. Historical measurements below describe the builds that produced the
 - [ ] **Worse incumbents.** In the [December 15 held-out sweep](benchmarks/holdout.md#december-15-follow-up),
   HiGHS had the better objective 15 times and jkopt once among 26
   shared points at 10 s. At 60 s HiGHS won 19 and the other 10 tied.
+  [Disjoint set pricing and exchanges](benchmarks/results/disjoint-sets.tsv)
+  now reach the reference on `neos-1445743` in three 250 ms runs.
+  This model guided development. The broader incumbent gap remains open.
 
 - [x] **Unbounded or free integer domains are rejected.** Nine MIPLIB
   models fail before solving ([milp-9](benchmarks/milp-9.md),

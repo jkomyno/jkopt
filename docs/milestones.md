@@ -1,4 +1,4 @@
-# Milestones 5–31
+# Milestones 5–32
 
 ## Milestone 5. Portable solver sessions
 
@@ -385,4 +385,37 @@ with the least binary64 value at or above its lower endpoint.
 ```sh
 python3 scripts/check_mixed_intervals.py "$after" --seeds 5000 > mixed.tsv
 cut -f2,4,5 mixed.tsv | sort | uniq -c
+```
+
+## Milestone 32. Disjoint sets with a cardinality limit
+
+On `neos-1445743`, [presolve](../src/pdlp/milp/reduce.rs)
+eliminates 18,194 continuous columns. Each is one of k terms bounded
+between zero and one that sum to k times a binary switch. They must
+all equal the switch. The original solution is reconstructed and
+checked after search.
+
+The smaller problem selects at most 20 mutually disjoint sets. Each
+resource has a binary indicator equal to the number of selected sets
+using it. [Pricing](../src/pdlp/milp/disjoint.rs) assigns nonnegative
+prices to resources. Subtract those prices from each set's profit,
+sum the 20 largest positive surpluses and add every resource price
+once. This bounds profit from above because a feasible selection uses
+each resource at most once. Prices are multiples of 1/256. The bound
+uses integer arithmetic and rounds down to whole profit units.
+Tests enumerate all 4,096 incidence patterns on four sets and three
+resources. A separate test requires exchanging three sets at once.
+
+In the [paired replay](../benchmarks/results/disjoint-sets.tsv) with
+three seconds, the incumbent improved from −1,108 to the reference
+−17,905 and the bound from −24,579 to −19,066. Three 250 ms replays
+also matched the reference. At ten seconds HiGHS 1.16.1 returned
+−14,318 with a stronger bound of −18,634. Both solvers timed out.
+The remaining jkopt gap was 6.48%. This instance guided development.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --baseline "$before" \
+  --manifest benchmarks/holdout.tsv --seconds 3 --names neos-1445743
+uv run scripts/compare_miplib.py "$after" --manifest benchmarks/holdout.tsv \
+  --seconds 10 --names neos-1445743
 ```
