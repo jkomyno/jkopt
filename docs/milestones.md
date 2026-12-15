@@ -873,3 +873,24 @@ cover two to ten coordinates, including exact fits and missing pairs.
 uv run scripts/compare_miplib.py "$after" --baseline "$before" \
   --manifest benchmarks/holdout.tsv --seconds 1 --names pigeon-08
 ```
+
+## Milestone 51. Saturated assignment quotas
+
+The [quota bound](../src/pdlp/milp/quota.rs) substitutes the value of
+each exactly-one choice into the objective. Each selection now pays
+a loss relative to its best option. A required selection count costs
+at least the sum of that many smallest losses. When disjoint assignment
+blocks and their binary switches must have equal totals, every link
+is tight. An assignment quota on a union of whole blocks then applies
+to their switches too.
+
+On the development case `neos-738098`, the unconstrained reward is
+1,212. The 63 required selections cost at least 110. Splitting them
+into quotas of 36 and 27 raises that loss to 113. In
+[three one-second comparisons](../benchmarks/results/quota-1s.tsv)
+the minimization bound rose from between −3,126 and −3,096 to −1,099.
+[Both solvers](../benchmarks/results/quota-10s.tsv) reached −1,099
+without finding a feasible point in ten seconds. On [48 other
+models](../benchmarks/results/quota-root.tsv) the root limits of
+milestone 43 gave identical statuses, objectives and bounds.
+Enumeration covers 162 generated cases with tight and loose totals.

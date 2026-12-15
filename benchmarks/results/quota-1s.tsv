@@ -1,0 +1,7 @@
+name	development	reference_status	reference	solver	position	limit_s	wall_limit_s	status	accepted	check	objective	bound	gap	nodes	solve_s	wall_s	peak_mib	sense	first_incumbent_s	detail
+neos-738098	0	opt	-1099	jkopt	1	1.0	31.0	TimeLimit	0			-1.0990000000000000e3		1	1.002966875	1.057177	37.19	min		-
+neos-738098	0	opt	-1099	baseline	2	1.0	31.0	TimeLimit	0			-3.1260000000000023e3		1	1.002683167	1.053525	36.0	min		-
+neos-738098	0	opt	-1099	jkopt	1	1.0	31.0	TimeLimit	0			-1.0990000000000000e3		1	1.001253625	1.048673	41.28	min		-
+neos-738098	0	opt	-1099	baseline	2	1.0	31.0	TimeLimit	0			-3.0960000000000014e3		1	1.007114083	1.059071	36.23	min		-
+neos-738098	0	opt	-1099	jkopt	1	1.0	31.0	TimeLimit	0			-1.0990000000000000e3		1	1.000816041	1.058701	37.2	min		-
+neos-738098	0	opt	-1099	baseline	2	1.0	31.0	TimeLimit	0			-3.1260000000000023e3		1	1.001351958	1.074908	38.03	min		-
