@@ -17,6 +17,7 @@ mod blocks;
 mod branching;
 mod capacity;
 mod cardinality;
+mod chains;
 mod conflict;
 mod disjunction;
 mod dive;
@@ -797,6 +798,7 @@ fn search(
         }
     } else if !expired()
         && let Some((point, lower)) = activation::trial(problem, integer_columns, expired)
+            .or_else(|| chains::trial(problem, integer_columns, expired))
             .or_else(|| {
                 network::trial(problem, integer_columns, expired, || {
                     first = Some(start.elapsed())

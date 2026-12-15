@@ -1,0 +1,378 @@
+//! Merge two precedence chains with a binary ordering decision for each
+//! cross-chain pair. Dropping inactive big-M rows gives a lower bound.
+//! Only the reconstructed point has to satisfy those rows.
+
+use super::{Incumbent, Problem, candidate};
+
+#[derive(Clone, Copy)]
+struct Arc {
+    from: usize,
+    to: usize,
+    lag: f64,
+}
+
+struct Merge {
+    chains: [Vec<usize>; 2],
+    release: Vec<f64>,
+    lag: Vec<f64>,
+    // For each switch the first arc is required at zero, the second at one.
+    pairs: Vec<[Arc; 2]>,
+}
+
+impl Merge {
+    fn read(p: &Problem, ids: &[usize]) -> Option<Self> {
+        let n = p.num_vars();
+        let jobs = n.checked_sub(ids.len())?;
+
+        if !(2..=64).contains(&jobs)
+            || ids.len() < jobs - 1
+            || ids.len() > jobs * jobs / 4
+            || p.num_rows() > 4 * n
+        {
+            return None;
+        }
+
+        let vars = p.var_bounds();
+
+        let mut index = vec![None; n];
+
+        for (k, &j) in ids.iter().enumerate() {
+            if index[j].replace(k).is_some()
+                || vars.lower()[j] != 0.
+                || vars.upper()[j] != 1.
+                || p.objective()[j] != 0.
+            {
+                return None;
+            }
+        }
+
+        let mut release = vars.lower().to_vec();
+
+        let mut lag = vec![0.; n];
+
+        let mut next = vec![None; n];
+
+        let mut switches = vec![[None; 2]; ids.len()];
+
+        for (i, &rhs) in p.row_bounds().lower().iter().enumerate() {
+            let (cols, values) = p.constraints().row(i);
+
+            if let ([j], [1.]) = (cols, values) {
+                let j = *j as usize;
+                release[j] = release[j].max(rhs);
+                continue;
+            }
+            if !(2..=3).contains(&cols.len()) || !rhs.is_finite() {
+                return None;
+            }
+
+            let (mut from, mut to, mut switch) = (None, None, None);
+
+            for (&j, &a) in cols.iter().zip(values) {
+                let j = j as usize;
+
+                if let Some(k) = index[j] {
+                    switch = Some((k, a));
+                } else if a == -1. {
+                    from = Some(j);
+                } else if a == 1. {
+                    to = Some(j);
+                }
+            }
+
+            let (from, to) = (from?, to?);
+
+            if let Some((k, a)) = switch {
+                let bit = usize::from(a < 0.);
+                let delay = rhs - a.min(0.);
+
+                if delay.next_down() <= 0.
+                    || !delay.is_finite()
+                    || switches[k][bit]
+                        .replace(Arc {
+                            from,
+                            to,
+                            lag: delay,
+                        })
+                        .is_some()
+                {
+                    return None;
+                }
+            } else {
+                if cols.len() != 2 || rhs <= 0. || lag[to] != 0. || next[from].replace(to).is_some()
+                {
+                    return None;
+                }
+                lag[to] = rhs;
+            }
+        }
+
+        let mut chains = [Vec::new(), Vec::new()];
+
+        let mut side = vec![None; n];
+        let mut roots = (0..n).filter(|&j| index[j].is_none() && lag[j] == 0.);
+
+        for (s, chain) in chains.iter_mut().enumerate() {
+            let mut job = Some(roots.next()?);
+            while let Some(j) = job {
+                if side[j].replace(s).is_some()
+                    || !release[j].is_finite()
+                    || p.sense().sign() * p.objective()[j] < 0.
+                {
+                    return None;
+                }
+                chain.push(j);
+                job = next[j];
+            }
+        }
+
+        if chains[0].len() + chains[1].len() != jobs
+            || chains[0].len() * chains[1].len() != ids.len()
+        {
+            return None;
+        }
+
+        let mut pairs = Vec::with_capacity(ids.len());
+        let mut seen = std::collections::BTreeSet::new();
+
+        for [a, b] in switches {
+            let (a, b) = (a?, b?);
+
+            if a.from != b.to
+                || a.to != b.from
+                || side[a.from] == side[a.to]
+                || !seen.insert((a.from.min(a.to), a.from.max(a.to)))
+            {
+                return None;
+            }
+            pairs.push([a, b]);
+        }
+        Some(Self {
+            chains,
+            release,
+            lag,
+            pairs,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Label {
+    last: [f64; 2],
+    cost: f64,
+    order: u64,
+}
+
+impl Label {
+    fn dominates(&self, other: &Self) -> bool {
+        self.cost <= other.cost && self.last[0] <= other.last[0] && self.last[1] <= other.last[1]
+    }
+}
+
+pub(super) fn trial(
+    p: &Problem,
+    ids: &[usize],
+    stop: impl Fn() -> bool,
+) -> Option<(Incumbent, Option<f64>)> {
+    let model = Merge::read(p, ids)?;
+    let [a, b] = &model.chains;
+    let sign = p.sense().sign();
+
+    let mut separation = vec![f64::INFINITY; p.num_vars()];
+
+    // At a fixed pair of prefix lengths only the last job on each side
+    // is needed if we relax each incoming cross lag to its minimum.
+    for arc in model.pairs.iter().flatten() {
+        separation[arc.to] = separation[arc.to].min(arc.lag.next_down());
+    }
+
+    let mut layer = vec![Vec::new(); a.len() + 1];
+    layer[0].push(Label {
+        last: [f64::NEG_INFINITY; 2],
+        cost: sign * p.offset(),
+        order: 0,
+    });
+
+    let mut work = 1_000_000usize;
+
+    for depth in 0..a.len() + b.len() {
+        let mut next = vec![Vec::<Label>::new(); a.len() + 1];
+
+        for (i, labels) in layer.into_iter().enumerate() {
+            for label in labels {
+                if stop() {
+                    return None;
+                }
+
+                for s in 0..2 {
+                    let Some(&j) = model.chains[s].get([i, depth - i][s]) else {
+                        continue;
+                    };
+                    let t = model.release[j]
+                        .max((label.last[s] + model.lag[j]).next_down())
+                        .max((label.last[1 - s] + separation[j]).next_down());
+
+                    let mut value = label;
+                    value.last[s] = t;
+                    value.order |= (s as u64) << depth;
+                    value.cost =
+                        (label.cost + (sign * p.objective()[j] * t).next_down()).next_down();
+
+                    if !t.is_finite() || !value.cost.is_finite() {
+                        return None;
+                    }
+
+                    let bucket = &mut next[i + usize::from(s == 0)];
+                    work = work.checked_sub(bucket.len() + 1)?;
+
+                    if !bucket.iter().any(|old| old.dominates(&value)) {
+                        bucket.retain(|old| !value.dominates(old));
+                        bucket.push(value);
+                    }
+                }
+            }
+        }
+        layer = next;
+    }
+
+    let best = layer[a.len()]
+        .iter()
+        .min_by(|u, v| u.cost.total_cmp(&v.cost))?;
+
+    let mut x = model.release.clone();
+
+    let mut placed = vec![false; p.num_vars()];
+    let mut count = [0; 2];
+
+    for depth in 0..a.len() + b.len() {
+        let s = ((best.order >> depth) & 1) as usize;
+        let chain = &model.chains[s];
+        let j = chain[count[s]];
+
+        if count[s] != 0 {
+            x[j] = x[j].max((x[chain[count[s] - 1]] + model.lag[j]).next_up());
+        }
+        for (&k, pair) in ids.iter().zip(&model.pairs) {
+            for (bit, arc) in pair.iter().enumerate() {
+                if arc.to == j && placed[arc.from] {
+                    x[k] = bit as f64;
+                    x[j] = x[j].max((x[arc.from] + arc.lag.next_up()).next_up());
+                }
+            }
+        }
+
+        count[s] += 1;
+        placed[j] = true;
+    }
+    Some((candidate(p, x, ids, 0.)?, Some(best.cost)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Bounds, Csr, MilpStatus, Settings, solve_milp};
+
+    const IDS: [usize; 4] = [4, 5, 6, 7];
+
+    fn instance(seed: usize, extra: bool, duplicate: bool) -> Problem {
+        let mut entries = vec![(0, 0, -1.), (0, 1, 1.), (1, 2, -1.), (1, 3, 1.)];
+        let mut rhs = vec![2., 3.];
+
+        if extra {
+            entries.push((0, 2, 10.));
+        }
+        for (k, &z) in IDS.iter().enumerate() {
+            let i = if duplicate { 0 } else { k / 2 };
+            let j = 2 + k % 2;
+            let r = rhs.len();
+            entries.extend([
+                (r, i, -1.),
+                (r, j, 1.),
+                (r, z, -100.),
+                (r + 1, i, 1.),
+                (r + 1, j, -1.),
+                (r + 1, z, 100.),
+            ]);
+            rhs.extend([4.25 - 100., 5.5]);
+        }
+
+        let mut lo = vec![0.; 8];
+
+        for (i, t) in lo[..4].iter_mut().enumerate() {
+            *t = ((seed >> (2 * i)) & 3) as f64 * 3.;
+        }
+
+        Problem::minimize(
+            vec![2., 1., 1., 3., 0., 0., 0., 0.],
+            Csr::from_triplets(rhs.len(), 8, entries).unwrap(),
+            Bounds::new(rhs, vec![f64::INFINITY; 10]).unwrap(),
+            Bounds::new(
+                lo,
+                vec![
+                    f64::INFINITY,
+                    f64::INFINITY,
+                    f64::INFINITY,
+                    f64::INFINITY,
+                    1.,
+                    1.,
+                    1.,
+                    1.,
+                ],
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn merge_matches_every_binary_orientation_for_varied_releases() {
+        for seed in 0..256 {
+            let p = instance(seed, false, false);
+            let mut optimum = f64::INFINITY;
+
+            // Fix all four switches and relax the difference constraints.
+            // A positive cycle still changes a time on the fourth pass.
+            for mask in 0..16 {
+                let mut x = p.var_bounds().lower().to_vec();
+
+                for _ in 0..4 {
+                    let before = x.clone();
+                    x[1] = x[1].max(x[0] + 2.);
+                    x[3] = x[3].max(x[2] + 3.);
+
+                    for k in 0..4 {
+                        let (i, j) = (k / 2, 2 + k % 2);
+
+                        if mask & (1 << k) != 0 {
+                            x[j] = x[j].max(x[i] + 4.25);
+                        } else {
+                            x[i] = x[i].max(x[j] + 5.5);
+                        }
+                    }
+                    if before == x {
+                        optimum = optimum.min(2. * x[0] + x[1] + x[2] + 3. * x[3]);
+                        break;
+                    }
+                }
+            }
+
+            let answer = solve_milp(&p, &IDS, Settings::default(), 1).unwrap();
+            let point = answer.incumbent.unwrap();
+            let lower = answer.best_bound.unwrap();
+            assert_eq!(answer.status, MilpStatus::Optimal);
+            assert_eq!(answer.nodes, 0);
+            assert_eq!(point.violation, 0.);
+            assert!(lower <= optimum && optimum <= point.objective);
+            assert!(point.objective - lower < 1e-10);
+        }
+    }
+
+    #[test]
+    fn incomplete_order_or_non_difference_row_cannot_prove_a_bound() {
+        for p in [instance(0, true, false), instance(0, false, true)] {
+            assert!(trial(&p, &IDS, || false).is_none());
+        }
+
+        assert!(trial(&instance(0, false, false), &IDS, || true).is_none());
+    }
+}
