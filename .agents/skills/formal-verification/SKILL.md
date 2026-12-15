@@ -37,9 +37,9 @@ translation before classifying a failure as a solver bug.
 
 ## Coverage and drift
 
-Last checked against `995797c5efc94c61ec29a2035fb5e655c8136ebf`.
+Last checked against `458207ff872167b5f297911ddc55a284d3130a8f`.
 From that commit, inspect changes with
-`git diff 995797c -- src/main.rs src/mps.rs src/scalar.rs src/pdlp scripts/check_small_lp.py verification`.
+`git diff 458207f -- src/main.rs src/mps.rs src/scalar.rs src/pdlp scripts/check_small_lp.py verification`.
 
 | Code or model | Evidence and limits |
 | --- | --- |
