@@ -38,3 +38,25 @@ theorem doubleBoundary :
 theorem narrowingLoss :
     decode .f64 0x4170000010000000 = some 16777217 ∧
     decode .f32 0x4b800000 = some 16777216 := by decide +kernel
+
+-- A rounded coefficient cancels another one. At x = 1 the compressed
+-- objective attains its minimum, yet the original objective misses by one.
+private def box (x : ℝ) := 0 ≤ x ∧ x ≤ 1
+private def original (x : ℝ) :=
+  (scalar .f64 0x4170000010000000 16777217 narrowingLoss.1 - 16777216) * x
+private def rounded (x : ℝ) :=
+  (scalar .f32 0x4b800000 16777216 narrowingLoss.2 - 16777216) * x
+
+theorem compressionGap :
+    Certified box original 1 0 1 ∧ ¬ Certified box original 1 0 0 := by
+  have h : Certified box rounded 1 0 0 := by
+    norm_num [Certified, box, rounded, scalar]
+  have bounds := transfer (original := box) (cost := original) (down := 0) (up := 1)
+    h h.1 (fun _ hx => hx)
+    (fun x hx => by norm_num [rounded, original, scalar]; exact hx.1)
+    (by norm_num [rounded, original, scalar])
+  constructor
+  · simpa using bounds
+  · intro wrong
+    have := wrong.2.2
+    norm_num [original, scalar] at this
