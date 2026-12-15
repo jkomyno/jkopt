@@ -1,4 +1,4 @@
-# Milestones 5–22
+# Milestones 5–23
 
 ## Milestone 5. Portable solver sessions
 
@@ -205,3 +205,11 @@ uv run scripts/compare_miplib.py "$after" --jkopt-only --seconds 0.1 --wall 12
 uv run scripts/compare_miplib.py "$after" --jkopt-only --seconds 0.1 --wall 35 \
   --max-mib 1500 --names neos-3402454-bohle square41 square47
 ```
+
+## Milestone 23. Two-chain schedules
+
+[Merge two ordered job sequences](../src/pdlp/milp/chains.rs) with
+binary decisions for every cross-chain pair. On `supportcase26` the
+bound and schedule agree within 1e-11 before the first LP. An
+[independent rational calculation](../benchmarks/milp-23.md)
+confirms the result and exposes a conflict with the MIPLIB reference.

@@ -161,8 +161,13 @@ regressions. Historical measurements below describe the builds that produced the
 - [x] **Numerical stop on `glass4`** ([milp-12](benchmarks/milp-12.md)).
   Already fixed in [milestone 15](benchmarks/milp-15.md#recovery-on-glass4).
   It has reached the time limit in every sweep since then.
-- [ ] **Open time-budget regressions** on `binkar10_1` and
-  `supportcase26` ([milp-11](benchmarks/milp-11.md)).
+- [x] **Time-budget regressions** on `binkar10_1` and
+  `supportcase26` ([milp-11](benchmarks/milp-11.md)). In [five replays](benchmarks/milp-23.md)
+  at 250 ms both beat their pre-regression costs every time.
+- [ ] **MIPLIB audit discrepancy on `supportcase26`.** The published cost
+  1745.123813 is below the independent [exact optimum](scripts/check_chain_schedule.py)
+  of about 1745.124182346033. The [official audit](benchmarks/results/chain-replay.tsv)
+  still fails. The source of the discrepancy remains unknown.
 
 ## 4. Linear programs
 
