@@ -138,8 +138,8 @@ regressions. Historical measurements below describe the builds that produced the
   recorded one numerical stop at 10 s and two at 60 s before that retry
   change. A [targeted replay](benchmarks/holdout.md#failed-root-replay)
   now gets past the root on `neos-5075914-elvire`. Neither that model
-  nor `neos-3699377-maori` returned an incumbent. The full set still
-  needs a fresh run.
+  nor `neos-3699377-maori` returned an incumbent. The [full replay](benchmarks/holdout.md#root-retry-on-all-60-models)
+  had no numerical stops at 10 s. The 60 s set remains open.
 - [x] **Indicator constraints are not read.** 6 of 60 held-out models
   use MPS `INDICATORS` sections. SCIP solves them. Fixed: the parser
   reads them. Fixed switches now bypass big-M. Variable switches use

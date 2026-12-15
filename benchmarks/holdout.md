@@ -213,3 +213,24 @@ uv run scripts/compare_miplib.py "$after" --baseline "$before" \
   --manifest benchmarks/holdout.tsv --seconds 60 --names neos-3699377-maori
 python3 scripts/milp_stability.py "$after" --seeds 400
 ```
+
+## Root retry on all 60 models
+
+The [10-second replay](results/root-retry-holdout-10s.tsv) of the CPU
+release build with `direct` at `ced27f0` had no numerical stops and no
+audit failures. It proved six optima and two infeasibilities. The
+remaining 52 models reached the time limit. Across all 60 models, 33
+had checked feasible points and 58 had finite bounds. The earlier
+December 15 run had eight proofs, 31 points and 56 finite bounds.
+Several changes separate those builds, including the child retry.
+The runs do not isolate the effect of the root retry.
+
+Each solver used one thread and a 40-second process limit. Two models
+ran concurrently while Rust and Lean checks shared the host. The
+replay called `compare` with an empty reference solver list. The
+following command repeats the checks sequentially.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --jkopt-only \
+  --manifest benchmarks/holdout.tsv --seconds 10
+```
