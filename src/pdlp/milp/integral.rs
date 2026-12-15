@@ -1,6 +1,7 @@
 //! Root cuts and disjunctions valid on integer columns.
 
 use super::{Bounds, Problem};
+use crate::Csr;
 use std::collections::{BTreeMap, BTreeSet};
 
 // A bounded dense elimination keeps the inner loop contiguous. Each XOR
@@ -191,7 +192,9 @@ fn residues(
 
 // The other terms sum to a multiple of d. Subtract the most favorable
 // contribution of a bounded variable, round the remainder to that
-// multiple, then restore its least favorable contribution.
+// multiple, then restore its least favorable contribution. Return the
+// position to omit and the bounds on the remaining sum if both sides
+// are independent of the variable throughout its domain.
 fn tighten_remainder(
     cols: &[u32],
     a: &[f64],
@@ -199,14 +202,12 @@ fn tighten_remainder(
     hi: &[f64],
     lower: &mut f64,
     upper: &mut f64,
-) {
-    let Some(k) = (0..a.len()).min_by_key(|&i| a[i].abs() as i64) else {
-        return;
-    };
+) -> Option<(usize, f64, f64)> {
+    let k = (0..a.len()).min_by_key(|&i| a[i].abs() as i64)?;
     let j = cols[k] as usize;
 
     if !lo[j].is_finite() || !hi[j].is_finite() {
-        return;
+        return None;
     }
 
     let d = a[..k]
@@ -219,12 +220,12 @@ fn tighten_remainder(
     let d = i128::from(d);
 
     if d == 0 || v.abs() * (h - l) >= d {
-        return;
+        return None;
     }
 
     let round = |u: f64, v: i128| {
         if u.abs() > (1_u64 << 51) as f64 {
-            return u;
+            return (u, u.is_infinite().then_some(u));
         }
         let rhs = u.floor() as i128;
         let (min, max) = if v > 0 {
@@ -235,15 +236,24 @@ fn tighten_remainder(
 
         // The intermediates fit in 106 bits. Since max - min < d,
         // the final value is within d of rhs and fits exactly in f64.
-        let bound = (rhs - min).div_euclid(d) * d + max;
-        u.min(bound as f64)
+        let rest = (rhs - min).div_euclid(d) * d;
+        let bound = rest + max;
+        // If even the least favorable contribution fits, every value
+        // of this variable admits exactly the same multiples of d.
+        let projected = (bound <= rhs && rest.abs() <= 1_i128 << 53).then_some(rest as f64);
+        (u.min(bound as f64), projected)
     };
-    *lower = -round(-*lower, -v);
-    *upper = round(*upper, v);
+    let (neg, low) = round(-*lower, -v);
+    let (pos, high) = round(*upper, v);
+    *lower = -neg;
+    *upper = pos;
+
+    Some((k, -low?, high?))
 }
 
 pub(super) struct Cuts {
     pub rows: Bounds,
+    pub matrix: Option<Csr<f64>>,
     pub objective_step: Option<i64>,
     // A short, sorted list only for columns whose interior has holes.
     domains: Vec<(usize, Vec<f64>)>,
@@ -283,6 +293,7 @@ impl Cuts {
         let mut parity = Vec::new();
         let mut sparse = SparseParity::default();
         let mut domains = Vec::new();
+        let mut omissions = Vec::new();
 
         for i in 0..problem.num_rows() {
             if i % 128 == 0 && expired() {
@@ -342,8 +353,12 @@ impl Cuts {
                 upper[i] = ((upper[i].floor() as i64).div_euclid(unit) * unit) as f64;
             }
 
-            if values.len() >= 2 && values.iter().any(|a| a.abs() > unit as f64) {
-                tighten_remainder(cols, values, lo, hi, &mut lower[i], &mut upper[i]);
+            if values.len() >= 2
+                && values.iter().any(|a| a.abs() > unit as f64)
+                && let Some((k, l, h)) =
+                    tighten_remainder(cols, values, lo, hi, &mut lower[i], &mut upper[i])
+            {
+                omissions.push((i, k, l, h));
             }
 
             if lower[i] > upper[i] {
@@ -395,7 +410,43 @@ impl Cuts {
             reduce(&mut parity, lo, hi)?;
         }
 
+        // Parity and residue tests above use the original coefficients.
+        let matrix = if omissions.is_empty() || expired() {
+            None
+        } else {
+            let a = problem.constraints();
+            let size = a.nnz() - omissions.len();
+            let mut columns = Vec::with_capacity(size);
+            let mut values = Vec::with_capacity(size);
+            let mut ptr = vec![0];
+            let mut edits = omissions.into_iter().peekable();
+
+            for i in 0..a.nrows() {
+                let (cols, row) = a.row(i);
+
+                if let Some((_, k, l, h)) = edits.next_if(|&(r, ..)| r == i) {
+                    lower[i] = l;
+                    upper[i] = h;
+                    columns.extend_from_slice(&cols[..k]);
+                    columns.extend_from_slice(&cols[k + 1..]);
+                    values.extend_from_slice(&row[..k]);
+                    values.extend_from_slice(&row[k + 1..]);
+                } else {
+                    columns.extend_from_slice(cols);
+                    values.extend_from_slice(row);
+                }
+
+                ptr.push(columns.len() as u32);
+            }
+
+            Some(
+                Csr::from_raw_parts(a.nrows(), a.ncols(), ptr, columns, values)
+                    .expect("subset of a valid constraint matrix"),
+            )
+        };
+
         Some(Self {
+            matrix,
             rows: Bounds::new(lower, upper).ok()?,
             domains,
             objective_step,
@@ -453,12 +504,21 @@ mod tests {
                         let a = [-14., v, 21.];
                         let lo = [-2., left as f64, -2.];
                         let hi = [2., right as f64, 2.];
-                        tighten_remainder(&[0, 1, 2], &a, &lo, &hi, &mut l, &mut h);
+                        let projected = tighten_remainder(&[0, 1, 2], &a, &lo, &hi, &mut l, &mut h);
                         assert!(l >= side as f64 && h <= side as f64 + 5.);
 
                         for k in -5..=5 {
                             for x in left..=right {
                                 let value = (7 * k) as f64 + v * x as f64;
+
+                                if let Some((j, low, high)) = projected {
+                                    assert_eq!(j, 1);
+                                    assert_eq!(
+                                        (side as f64..=side as f64 + 5.).contains(&value),
+                                        (low..=high).contains(&((7 * k) as f64))
+                                    );
+                                }
+
                                 assert_eq!(
                                     (side as f64..=side as f64 + 5.).contains(&value),
                                     (l..=h).contains(&value)
@@ -474,7 +534,7 @@ mod tests {
     #[test]
     fn small_switch_cannot_bridge_the_next_multiple() {
         let (mut l, mut h) = (4200., 8500.);
-        tighten_remainder(
+        let projected = tighten_remainder(
             &[0, 1, 2],
             &[4000., 4000., 1.],
             &[0.; 3],
@@ -483,6 +543,44 @@ mod tests {
             &mut h,
         );
         assert_eq!((l, h), (8000., 8001.));
+        assert_eq!(projected, Some((2, 8000., 8000.)));
+    }
+
+    #[test]
+    fn only_project_discrete_rows_when_both_sides_allow_the_entire_domain() {
+        let a = Csr::from_triplets(
+            4,
+            3,
+            [
+                (0, 0, 1.),
+                (0, 1, 8.),
+                (1, 0, 1.),
+                (1, 1, 8.),
+                (2, 0, 1.),
+                (2, 2, 8.),
+                (3, 0, -8.),
+                (3, 1, -1.),
+            ],
+        )
+        .unwrap();
+
+        let mut lo = [0.; 3];
+        let mut hi = [2.; 3];
+        let p = Problem::minimize(
+            vec![1.; 3],
+            a,
+            Bounds::new(vec![4., 4., 4., -12.], vec![12., 9., 12., f64::INFINITY]).unwrap(),
+            Bounds::new(lo.to_vec(), hi.to_vec()).unwrap(),
+        )
+        .unwrap();
+        let cuts = Cuts::derive(&p, &[0, 1], &mut lo, &mut hi, || false).unwrap();
+        let matrix = cuts.matrix.unwrap();
+        assert_eq!(matrix.row(0), (&[1][..], &[8.][..]));
+        assert_eq!(matrix.row(1), p.constraints().row(1));
+        assert_eq!(matrix.row(2), p.constraints().row(2));
+        assert_eq!(matrix.row(3), (&[0][..], &[-8.][..]));
+        assert_eq!(cuts.rows.lower(), [8., 8., 4., -8.]);
+        assert_eq!(cuts.rows.upper(), [8., 9., 12., f64::INFINITY]);
     }
 
     #[test]

@@ -337,6 +337,11 @@ fn equilibrate(problem: &Problem) -> Option<Problem> {
     let rows = Bounds::new(scale(rows.lower()), scale(rows.upper())).ok()?;
     let mut a = problem.constraints().clone();
     a.scale(&factors, &vec![1.; problem.num_vars()]);
+
+    with_rows(problem, a, rows)
+}
+
+fn with_rows(problem: &Problem, a: crate::Csr<f64>, rows: Bounds) -> Option<Problem> {
     let build = match problem.sense() {
         crate::Sense::Minimize => Problem::minimize,
         crate::Sense::Maximize => Problem::maximize,
@@ -1041,7 +1046,8 @@ fn search(
         return Ok(result);
     }
 
-    let Some(cuts) = integral::Cuts::derive(problem, integer_columns, &mut lo, &mut hi, expired)
+    let Some(mut cuts) =
+        integral::Cuts::derive(problem, integer_columns, &mut lo, &mut hi, expired)
     else {
         result.solve_time = start.elapsed();
         return Ok(result);
@@ -1051,6 +1057,11 @@ fn search(
         bound = bound.max(b);
     }
 
+    let projected = cuts.matrix.take().map(|a| {
+        with_rows(problem, a, cuts.rows.clone()).expect("same dimensions and finite coefficients")
+    });
+
+    let problem = projected.as_ref().unwrap_or(problem);
     let mut solver =
         Solver::new_simplex(problem, settings.clone()).map_err(MilpError::Relaxation)?;
     solver
