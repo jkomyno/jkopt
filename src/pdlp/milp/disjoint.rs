@@ -91,6 +91,151 @@ impl Packing {
     }
 }
 
+struct Exchange<'a> {
+    selected: Vec<&'a Set>,
+    choices: Vec<(&'a Set, u64)>,
+    occupied: Vec<bool>,
+    gain: i64,
+    remove: u64,
+    insert: Vec<&'a Set>,
+    work: usize,
+}
+
+impl<'a> Exchange<'a> {
+    // Enumerate at most three mutually disjoint insertions. For each,
+    // remove its conflicts and fill any remaining deficit by dropping
+    // the cheapest selected sets. The mask is in increasing profit order.
+    fn visit(
+        &mut self,
+        start: usize,
+        depth: u32,
+        conflicts: u64,
+        profit: i64,
+        added: &mut Vec<&'a Set>,
+        stop: &impl Fn() -> bool,
+    ) -> Option<()> {
+        for i in start..self.choices.len() {
+            self.work = self.work.checked_sub(1)?;
+
+            if self.work.is_multiple_of(4096) && stop() {
+                return None;
+            }
+            let (set, mask) = self.choices[i];
+            let lost = mask | conflicts;
+
+            if lost.count_ones() > depth || set.resources.iter().any(|&r| self.occupied[r]) {
+                continue;
+            }
+            added.push(set);
+            let value = profit + set.profit;
+
+            if lost.count_ones() as usize <= added.len() {
+                let mut remove = lost;
+
+                while (remove.count_ones() as usize) < added.len() {
+                    remove |= remove + 1;
+                }
+                let mut bits = remove;
+                let mut gain = value;
+
+                while bits != 0 {
+                    gain -= self.selected[bits.trailing_zeros() as usize].profit;
+                    bits &= bits - 1;
+                }
+                if gain > self.gain {
+                    self.gain = gain;
+                    self.remove = remove;
+                    self.insert.clone_from(added);
+                }
+            }
+            if added.len() < depth as usize {
+                for &r in &set.resources {
+                    self.occupied[r] = true;
+                }
+                self.visit(i + 1, depth, lost, value, added, stop)?;
+
+                for &r in &set.resources {
+                    self.occupied[r] = false;
+                }
+            }
+            added.pop();
+        }
+        Some(())
+    }
+}
+
+fn improve(sets: &[Set], limit: usize, x: &mut [f64], stop: &impl Fn() -> bool) {
+    if limit > 64 {
+        return;
+    }
+
+    let mut work = 8_000_000;
+    let mut depth = 1;
+
+    while depth <= 3.min(limit as u32) && !stop() {
+        let mut selected: Vec<_> = sets.iter().filter(|s| x[s.column] != 0.).collect();
+
+        if selected.len() != limit {
+            return;
+        }
+
+        selected.sort_by_key(|s| s.profit);
+        let mut owner = vec![0u64; x.len()];
+
+        for (k, set) in selected.iter().enumerate() {
+            for &r in &set.resources {
+                owner[r] = 1 << k;
+            }
+        }
+
+        let mut choices: Vec<_> = sets
+            .iter()
+            .filter(|s| x[s.column] == 0. && s.profit > 0)
+            .filter_map(|s| {
+                let mask = s.resources.iter().fold(0, |m, &r| m | owner[r]);
+                (mask.count_ones() <= depth).then_some((s, mask))
+            })
+            .collect();
+        choices.sort_by_key(|(s, _)| -s.profit);
+        let mut exchange = Exchange {
+            selected,
+            choices,
+            occupied: vec![false; x.len()],
+            gain: 0,
+            remove: 0,
+            insert: Vec::new(),
+            work,
+        };
+        let complete = exchange.visit(0, depth, 0, 0, &mut Vec::with_capacity(3), stop);
+        work = exchange.work;
+
+        if exchange.gain == 0 {
+            depth += 1;
+        } else {
+            for (i, s) in exchange.selected.iter().enumerate() {
+                if exchange.remove & (1 << i) != 0 {
+                    x[s.column] = 0.;
+
+                    for &r in &s.resources {
+                        x[r] = 0.;
+                    }
+                }
+            }
+            for s in exchange.insert {
+                x[s.column] = 1.;
+
+                for &r in &s.resources {
+                    x[r] = 1.;
+                }
+            }
+        }
+
+        if complete.is_none() {
+            break;
+        }
+    }
+}
+
 pub(super) fn trial(
     p: &Problem,
     ids: &[usize],
@@ -197,6 +342,9 @@ pub(super) fn trial(
         return None;
     }
 
+    if best < upper {
+        improve(&sets, limit, &mut x, &stop);
+    }
     Some((candidate(p, x, ids, 0.)?, Some(-(upper as f64))))
 }
 
@@ -204,6 +352,33 @@ pub(super) fn trial(
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    #[test]
+    fn only_a_three_way_swap_can_replace_rows_by_columns() {
+        let sets: Vec<_> = (0..6)
+            .map(|column| Set {
+                column,
+                profit: if column < 3 { 2 } else { 3 },
+                resources: (0..3)
+                    .map(|k| {
+                        if column < 3 {
+                            6 + 3 * column + k
+                        } else {
+                            6 + 3 * k + column - 3
+                        }
+                    })
+                    .collect(),
+            })
+            .collect();
+
+        let mut x = [1.; 15];
+        x[3..6].fill(0.);
+        improve(&sets, 3, &mut x, &|| true);
+        assert_eq!(&x[..6], &[1., 1., 1., 0., 0., 0.]);
+        improve(&sets, 3, &mut x, &|| false);
+        assert_eq!(&x[..3], &[0.; 3]);
+        assert_eq!(&x[3..], &[1.; 12]);
+    }
 
     #[test]
     fn priced_bounds_bracket_every_four_set_three_resource_pattern() {
