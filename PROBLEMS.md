@@ -123,6 +123,9 @@ regressions. Historical measurements below describe the builds that produced the
   in a [later replay](benchmarks/conflict-cuts.md#recovering-a-failed-child-relaxation).
   On `traininstance6`, retrying with implied bounds recovered a checked
   point in four of four trials. Its gap remained 100%.
+  The [new held-out sweep](benchmarks/holdout.md#december-15-follow-up)
+  recorded one numerical stop at 10 s and two at 60 s before that retry
+  change. We have no corresponding held-out results for the retry yet.
 - [x] **Indicator constraints are not read.** 6 of 60 held-out models
   use MPS `INDICATORS` sections. SCIP solves them. Fixed: the parser
   reads them. Fixed switches now bypass big-M. Variable switches use

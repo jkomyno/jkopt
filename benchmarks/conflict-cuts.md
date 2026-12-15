@@ -5,6 +5,8 @@ on December 15, 2026. The baseline is `afc4907` and the new solver is
 `03f96a3`. Both use one solver thread and tolerance `1e-8`. A second
 single-threaded benchmark shared the host for most runs. Small differences
 in timing or in outcomes near deadlines are inconclusive.
+The [held-out comparison](holdout.md#december-15-follow-up) reports
+the same new solver against HiGHS and SCIP on 60 other models.
 
 The [search changes](../docs/architecture.md#cardinality-rows-and-infeasible-subtrees)
 include learning from infeasible LP relaxations, propagating signed

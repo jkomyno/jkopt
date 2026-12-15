@@ -91,3 +91,87 @@ Three audit flags at 10 s concern the references or the checker:
 - The point checker reads models through HiGHS. It cannot read
   `neos-3734794-moppy`, so the jkopt point there is unchecked. That
   run ended in a numerical stop and was not accepted anyway.
+
+## December 15 follow-up
+
+We froze jkopt at `03f96a3` for the [10 s](results/branch-holdout-10s.tsv)
+and [60 s](results/branch-holdout-60s.tsv) comparisons. Both runs used
+the `direct` release build on the M1 Pro, HiGHS 1.16.1 and SCIP 10.0
+via PySCIPOpt 6.3.0. The solve limits exclude reading the input. The
+process limits were 40 s and 90 s. Other local builds, tests and
+single-threaded comparisons shared the machine. These measurements
+predate the [child retry](conflict-cuts.md#recovering-a-failed-child-relaxation)
+and subsequent changes to numerical checks.
+
+| Budget | Solver | Accepted proofs | Points passing audit | Finite bounds passing audit | Shifted time | Median peak RSS |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 10 s | jkopt | 8 | 31 | 56 | 7.38 s | 26.5 MiB |
+| 10 s | HiGHS | 10 | 36 | 47 | 6.88 s | 135.9 MiB |
+| 10 s | SCIP | 12 | 34 | 46 | 6.84 s | 179.4 MiB |
+| 60 s | jkopt | 11 | 33 | 55 | 33.94 s | 32.7 MiB |
+| 60 s | HiGHS | 23 | 41 | 48 | 25.00 s | 176.5 MiB |
+| 60 s | SCIP | 17 | 41 | 51 | 27.94 s | 229.9 MiB |
+
+Unaccepted proofs pay the full budget with a one-second shift. The
+harness checks all reported objectives and bounds against the references.
+It independently reads and checks jkopt's exported points. HiGHS and
+SCIP provide reported primal costs. SCIP hit the outer 90 s limit once,
+so its 60 s memory median covers 59 processes.
+
+At 60 s, HiGHS returned a better objective on 19 of 29 shared points
+and tied on 10. It had a stronger bound on 29 of 47 shared bounds.
+jkopt had one stronger bound and 17 ties. On 29 shared points with
+SCIP, jkopt won twice, SCIP won 17 times and 10 tied. The two
+numerical stops for jkopt were `neos-3699377-maori` and
+`neos-5075914-elvire`. The broad benchmark still favors the other
+solvers on proof count and feasible point coverage.
+
+At 10 s, jkopt had the better objective on 1 of 26 shared points
+against HiGHS and 7 of 26 against SCIP. HiGHS won 15 and SCIP 11.
+The only jkopt numerical stop was `neos-5075914-elvire`.
+
+### Audit details
+
+Both sweeps excluded results on `australia-abs-cta` for HiGHS and
+SCIP and on `noswot` for SCIP. At 60 s the audit also excluded
+HiGHS on `noswot` and SCIP on `neos-3083784-nive`. In each case the
+reported bound excluded the published reference.
+
+Two jkopt points were excluded at both budgets. For diagnosis we
+reran the frozen executable for 60 s, saving its exports. Each replay
+matched the reported objective and reproduced the original failure.
+The [revised checker](../scripts/check_milp.py) at `d3219c7` independently
+verified the replayed points using rational products and sums of the
+parsed binary64 values. These rechecks leave the scores above unchanged.
+
+- On `neos-3734794-moppy` the reader rejected 352 coefficients of
+  magnitude `1e18`. Allowing large finite entries in the checker yielded
+  objective 9,278,197,000 and zero violation.
+- On `neos-3703351-marne` the old checker rounded individual products
+  before summing. It reported a violation of `1.269e-8` at objective
+  672,648.7598425129. The rational maximum was
+  `19206115 / 2251799813685248 ≈ 8.529e-9` on row `R2018`, within
+  the original tolerance.
+
+For a saved export, the following command checks feasibility, integrality
+and the expected objective. Omit `--objective` to compute the cost alone
+alongside feasibility and integrality. The optional check concerns the
+point. A time-limited point still needs a separate bound to prove optimality.
+
+```sh
+uv run scripts/check_milp.py --point model.mps solution.tsv --objective=123.5
+```
+
+To reproduce the frozen run, use the solver and comparison scripts at
+`03f96a3` with the earlier manifest and the current reporting script. Set `after` to
+the frozen executable.
+The report exits nonzero when it lists flagged results. Only temporary
+directory prefixes in checker messages were removed from the tables.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+for s in 10 60; do
+    uv run scripts/compare_miplib.py "$after" --manifest benchmarks/holdout.tsv \
+      --solvers highs scip --seconds "$s" --wall "$((s+30))" > ".cache/held-$s.tsv"
+done
+```
