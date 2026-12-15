@@ -158,7 +158,11 @@ regressions. Historical measurements below describe the builds that produced the
   shared points at 10 s. At 60 s HiGHS won 19 and the other 10 tied.
   [Disjoint set pricing and exchanges](benchmarks/results/disjoint-sets.tsv)
   now reach the reference on `neos-1445743` in three 250 ms runs.
-  This model guided development. The broader incumbent gap remains open.
+  In the [bundle cover replay](benchmarks/holdout.md#bundle-cover-replay)
+  HiGHS won 14 of 29 shared points, jkopt won four and 11 tied.
+  [Counting attainable rewards](benchmarks/results/threshold-rewards.tsv)
+  then closed the gap on `prod1`. These cases guided development.
+  The broader incumbent gap remains open.
 
 - [x] **Unbounded or free integer domains are rejected.** Nine MIPLIB
   models fail before solving ([milp-9](benchmarks/milp-9.md),

@@ -297,3 +297,33 @@ Of the 58 shared bounds, four improved, four worsened and 50 tied.
 The comparison treats differences below one part per million of
 the larger absolute value or one, whichever is greater, as ties.
 The two processes again split the manifest at row 30 on a shared host.
+
+## Bundle cover replay
+
+At `bce5994`, the [10 s comparison](results/bundle-holdout-10s.tsv)
+gave jkopt 12 accepted proofs, 36 checked points and 58 finite bounds.
+All 60 jkopt audits passed. Compared with the [disjoint packing
+run](results/disjoint-holdout-10s.tsv), the three additional points
+were all optimal. The models were `acc-tight2`, `neos-5125849-lopori`
+and `neos-555424`. All three guided development. The manifest retains
+the original development flags for reproducibility. This set now
+measures regressions.
+
+HiGHS 1.16.1 produced 10 accepted proofs, 36 usable points and 47
+usable bounds. It could not read seven inputs and again returned a
+bound excluding the reference on `australia-abs-cta`. The report
+excludes that result. Of 29 comparable objectives HiGHS won 14,
+jkopt won four and 11 tied. Of 47 comparable bounds HiGHS won 23,
+jkopt won eight and 16 tied. The checker independently verifies
+exported jkopt points. For HiGHS it checks the reported cost and
+bound against the reference.
+
+Two single-threaded processes split the manifest at row 30 while
+builds and tests ran on the same host. Each process alternated solver
+order. The report exits nonzero for the flagged HiGHS result.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --manifest benchmarks/holdout.tsv \
+  --seconds 10 > sweep.tsv
+python3 scripts/report_miplib.py sweep.tsv --manifest benchmarks/holdout.tsv
+```

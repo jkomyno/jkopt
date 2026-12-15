@@ -587,3 +587,25 @@ uv run scripts/compare_miplib_root.py "$before" "$after" \
   --seconds 10 --nodes 256 --iterations 10000000 \
   --names $(awk '$2 == "before" {print $1}' benchmarks/results/remainder-projection-256.tsv)
 ```
+
+## Milestone 39. Count attainable rewards
+
+A unit reward can be positive only if a binary switch is off. A second
+row then imposes a threshold on the selected alternatives. For disjoint
+groups requiring one selection each, [enumerate the choices](../src/pdlp/milp/threshold.rs)
+and count the thresholds each selection can meet. Rounding each slack
+contribution up on a binary grid gives an upper bound. A point must
+attain this count and pass every original row with zero measured
+violation. Otherwise the ordinary search continues.
+
+On `prod1`, seven groups of seven alternatives give 823,543 selections
+and 100 thresholds. In [three one-second comparisons](../benchmarks/results/threshold-rewards.tsv)
+the previous build (`ea58533`) timed out at −51 each time. The new
+build (`fa5ba75`) proved −56 in 20.8–21.8 ms each time with no LP solve.
+This model motivated the change. Tests cover 256 generated instances
+and a threshold missed by one binary64 step.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --baseline "$before" \
+  --manifest benchmarks/holdout.tsv --seconds 1 --names prod1
+```
