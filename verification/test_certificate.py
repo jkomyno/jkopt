@@ -5,9 +5,50 @@ from fractions import Fraction
 from unittest.mock import patch
 
 from certificate import Leaf, Problem, Split, Witness, Word, check, verify
+from recover import recover
 
 LP = Problem((1,), (((-1,), -1),))
 GOOD = Witness((1,), 1, 0, ((0, 1),))
+
+
+class Recovery(unittest.TestCase):
+    def test_original_point_and_offset(self):
+        # Minimum 1/2 at x = 1/3. Preserve the actual rounded binary64 answer.
+        p = Problem((-3,), (), ((0, 0, Fraction(9, 2)),), offset=1)
+        point = (Word.double(1 / 3),)
+        witness = recover(p, point, Fraction(1, 10**30))
+        self.assertEqual(witness.lower, Fraction(1, 2))
+        self.assertEqual(witness.point, point)
+        verify(p, witness, Word.double(0.5))
+        with self.assertRaisesRegex(ValueError, "gap"):
+            recover(p, point)
+
+    def test_negative_split_and_shared_budget(self):
+        p = Problem((-1,), (((1,), Fraction(-1, 2)),), integers=(0,))
+        with self.assertRaisesRegex(ValueError, "budget exhausted"):
+            recover(p, (-1,), budget=3)
+        w = recover(p, (-1,))
+        self.assertEqual(w.tree.k, -1)
+        self.assertTrue(w.tree.right.contradiction)
+        verify(p, w)
+        with self.assertRaisesRegex(ValueError, "cheaper"):
+            recover(p, (-2,))
+        with self.assertRaisesRegex(ValueError, "fractional"):
+            recover(p, (Fraction(-1, 2),))
+
+    def test_unsupported_or_false_claim(self):
+        for p, point, reason in [
+            (Problem((0, 0), (), ((0, 1, 1),)), (0, 0), "indefinite"),
+            (Problem((-1,), ()), (0,), "supporting prices"),
+            (LP, (0,), "infeasible"),
+            (Problem((0,) * 9, ()), (0,) * 9, "dimensions"),
+            (Problem((0,), (), cones=((((1,), 0), ((0,), 1)),)), (1,), "supports"),
+        ]:
+            with (
+                self.subTest(reason=reason),
+                self.assertRaisesRegex(ValueError, reason),
+            ):
+                recover(p, point)
 
 
 class Controls(unittest.TestCase):

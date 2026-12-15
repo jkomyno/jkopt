@@ -8,7 +8,8 @@ import time
 from fractions import Fraction as F
 from pathlib import Path
 
-from certificate import HERE, Leaf, Problem, Split, Witness, Word, check, emit
+from certificate import HERE, Problem, Witness, Word, check, emit
+from recover import recover
 
 sys.path.insert(0, str(HERE.parent / "scripts"))
 from check_small_lp import instance, mps
@@ -160,21 +161,7 @@ def mixed_integer_answer(binary):
         ((0, 0, -1), 0),
     )
     problem = Problem((-1, -1, -1), rows, integers=(0, 1))
-    # This independent tree uses the original rows and two path slacks.
-    # The two bounds use x ≤ 0 or y ≤ 0. If both are ≥ 1 the capacity
-    # slack plus twice each branch slack equals -1.
-    tree = Split(
-        0,
-        0,
-        Leaf(((7, 1), (2, 1), (3, 1))),
-        Split(
-            1,
-            0,
-            Leaf(((8, 1), (1, 1), (3, 1))),
-            Leaf(((0, 1), (7, 2), (8, 2)), contradiction=True),
-        ),
-    )
-    return emit(problem, Witness(point, F(-3, 2), 0, tree=tree), report)
+    return emit(problem, recover(problem, point), report)
 
 
 def replay(binary, save, strict):
@@ -206,38 +193,24 @@ def replay(binary, save, strict):
 
     start = time.perf_counter()
     for precision in ("f32", "f64"):
-        for label, text, p, lower, prices, squares in [
-            ("LP", LP, Problem((1,), (((-1,), -1),)), 1, ((0, 1),), ()),
+        for label, text, p, columns in [
+            ("LP", LP, Problem((1,), (((-1,), -1),)), ["x"]),
+            ("QP", QP, Problem((-2,), (((-1,), 0),), ((0, 0, 2),)), ["x"]),
             (
-                "QP",
-                QP,
-                Problem((-2,), (((-1,), 0),), ((0, 0, 2),)),
-                F(-1, 2),
-                (),
-                ((2, (1,), F(-1, 2)),),
+                "Coupled",
+                COUPLED,
+                Problem(
+                    (-4, -6),
+                    (((-1, 0), 0), ((0, -1), 0)),
+                    ((0, 0, 2), (0, 1, 2), (1, 1, 2)),
+                ),
+                ["x", "y"],
             ),
         ]:
-            point, report = solve(binary, text, precision, ["x"])
+            point, report = solve(binary, text, precision, columns)
             name = label + precision
-            add(
-                name,
-                emit(p, Witness(point, lower, EPS, prices, squares), report),
-                "report",
-            )
+            add(name, emit(p, recover(p, point, EPS), report), "report")
             certified.append(name)
-
-        point, report = solve(binary, COUPLED, precision, ["x", "y"])
-        coupled = Problem(
-            (-4, -6), (((-1, 0), 0), ((0, -1), 0)), ((0, 0, 2), (0, 1, 2), (1, 1, 2))
-        )
-        squares = ((1, (1, 1), F(-5, 3)), (1, (1, 0), F(-1, 3)), (1, (0, 1), F(-4, 3)))
-        name = "Coupled" + precision
-        add(
-            name,
-            emit(coupled, Witness(point, F(-14, 3), EPS, (), squares), report),
-            "report",
-        )
-        certified.append(name)
 
     for seed, (opt, prices, bad, objective) in EXCEPTIONS.items():
         cost, rows = instance(seed)
@@ -263,7 +236,9 @@ def replay(binary, save, strict):
             point, report = solve(binary, model, "f64", ["x", "y"], method)
             name = f"Live{seed}{method}"
             if (point, report) not in seen:
-                w = Witness(point, lower, 0 if strict else tol, prices)
+                w = recover(p, point, 0 if strict else tol)
+                if w.lower != lower:
+                    raise ValueError("unexpected scaled LP optimum")
                 add(name, emit(p, w, report), "report")
                 seen.add((point, report))
             certified.append(name)
@@ -280,13 +255,7 @@ def replay(binary, save, strict):
     mixed = Problem(
         (-3, -3), (((half, half), half),), ((0, 0, 1), (0, 1, 2), (1, 1, 1))
     )
-    witness = Witness(
-        (Word("f16", 0x3800), Word("bf16", 0x3F00)),
-        -2,
-        0,
-        ((0, 2),),
-        ((1, (1, 1), -1),),
-    )
+    witness = recover(mixed, (Word("f16", 0x3800), Word("bf16", 0x3F00)))
     add("Mixed", emit(mixed, witness))
     if save:
         with save.open("x") as file:

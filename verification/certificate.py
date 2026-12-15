@@ -238,9 +238,9 @@ def emit(problem, witness, reported=None, *, refute=None):
 
     lo, eps = number(witness.lower), number(witness.epsilon)
     code = f"""
-def feasible (x : ℕ → ℝ) : Prop := {constraints}
-def cost (x : ℕ → ℝ) : ℝ := {cost}
-def point (i : ℕ) : ℝ := {point(witness.point)}
+def feasible ({"x" if conditions else "_x"} : ℕ → ℝ) : Prop := {constraints}
+noncomputable def cost (x : ℕ → ℝ) : ℝ := {cost}
+noncomputable def point (i : ℕ) : ℝ := {point(witness.point)}
 theorem result : Certified feasible cost point {lo} {eps} := by
 """
     if problem.integers:
@@ -263,7 +263,7 @@ theorem report : cost point - {eps} ≤ {value} ∧ {value} ≤ {lo} + {eps} := 
     if refute is not None:
         values, objective, tolerance = refute
         code += f"""
-def badPoint (i : ℕ) : ℝ := {point(values)}
+noncomputable def badPoint (i : ℕ) : ℝ := {point(values)}
 theorem rejected : ¬ feasible badPoint ∧
     ∀ x, feasible x → {number(objective)} + {number(tolerance)} < cost x := by
   constructor
