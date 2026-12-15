@@ -41,6 +41,7 @@ mod links;
 mod margins;
 mod matching;
 mod mir;
+mod multicover;
 mod neighborhood;
 mod network;
 mod nodes;
@@ -1196,9 +1197,25 @@ fn search(
             true
         };
 
-        if let Some(lower) = prices::multicover::trial(original, cuts.objective_step, &mut advance)
-            .or_else(|| cover::demand(original, integer_columns, &mut advance))
+        if let Some((lower, unit)) = multicover::trial(original, cuts.objective_step, &mut advance)
         {
+            bound = bound.max(lower);
+
+            if let Some(seed) = &result.incumbent
+                && sign * seed.objective > bound
+                && let Some(point) =
+                    multicover::improve(original, integer_columns, seed, unit, bound, || {
+                        settings.cancelled()
+                            || settings
+                                .time_limit
+                                .is_some_and(|t| start.elapsed() >= t / 3)
+                    })
+                && sign * point.objective >= bound
+                && sign * point.objective < sign * seed.objective
+            {
+                result.incumbent = Some(point);
+            }
+        } else if let Some(lower) = cover::demand(original, integer_columns, &mut advance) {
             bound = bound.max(lower);
         }
     }

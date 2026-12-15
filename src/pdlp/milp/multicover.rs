@@ -1,12 +1,15 @@
 //! Simultaneous prices for overlapping demands and their implications.
 
-use super::{Problem, bound};
+mod exchange;
 
-pub(in crate::pdlp::milp) fn trial(
+use super::{Problem, prices::bound};
+pub(super) use exchange::improve;
+
+pub(super) fn trial(
     p: &Problem,
     step: Option<i64>,
     advance: &mut impl FnMut() -> bool,
-) -> Option<f64> {
+) -> Option<(f64, f64)> {
     let a = p.constraints();
     let vars = p.var_bounds();
     let rows = p.row_bounds();
@@ -126,7 +129,7 @@ pub(in crate::pdlp::milp) fn trial(
         }
     }
 
-    Some(best)
+    Some((best, unit))
 }
 
 #[cfg(test)]
@@ -159,13 +162,21 @@ mod tests {
             Bounds::new(vec![0., 0., 0., 0., 1.], vec![1.; 5]).unwrap(),
         )
         .unwrap();
+
+        let ids = [0, 1, 2, 3, 4];
+        let seed = super::super::candidate(&p, vec![1., 1., 0., 1., 1.], &ids, 0.).unwrap();
+        assert!(improve(&p, &ids, &seed, 1., 2., || true).is_none());
+        let improved = improve(&p, &ids, &seed, 1., 2., || false).unwrap();
+        assert_eq!(improved.x, [0., 0., 1., 0., 1.]);
+        assert_eq!(improved.objective, 2.);
+        assert_eq!(improved.violation, 0.);
         assert!(trial(&p, Some(1), &mut || false).is_none());
         let mut first = true;
         assert_eq!(
             trial(&p, Some(1), &mut || std::mem::take(&mut first)),
-            Some(1.)
+            Some((1., 1.))
         );
-        assert_eq!(trial(&p, Some(1), &mut || true), Some(2.));
+        assert_eq!(trial(&p, Some(1), &mut || true), Some((2., 1.)));
     }
 
     #[test]
@@ -202,7 +213,7 @@ mod tests {
                 Bounds::new(vec![0.; 6], vec![1.; 6]).unwrap(),
             )
             .unwrap();
-            let lower = trial(&p, Some(1), &mut || true).unwrap();
+            let (lower, _) = trial(&p, Some(1), &mut || true).unwrap();
 
             for mask in 0..64 {
                 let x = std::array::from_fn::<_, 6, _>(|j| ((mask >> j) & 1) as f64);

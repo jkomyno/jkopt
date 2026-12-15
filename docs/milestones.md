@@ -791,7 +791,7 @@ uv run scripts/compare_miplib.py "$after" --baseline "$before" \
 
 ## Milestone 47. Price overlapping demands and prerequisites
 
-The [multicover bound](../src/pdlp/milp/prices/multicover.rs) starts
+The [multicover bound](../src/pdlp/milp/multicover.rs) starts
 with a common price per unit of demand. For each unfixed column, the
 sum of these prices cannot exceed its cost. A projected gradient
 iteration adjusts the prices of demands and implications together.
