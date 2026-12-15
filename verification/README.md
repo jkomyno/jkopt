@@ -123,9 +123,12 @@ Signed zeros have the same real value. Binary16 and bfloat16 are supported
 by the proof input format only. The [Rust iteration types](../src/scalar.rs)
 remain binary32 and binary64.
 
-`widenSingle` proves exact representability in binary64 for every finite
-binary32 word, including subnormals. `widenBfloat` proves that appending
-16 zero bits to bfloat16 preserves its decoding in binary32. The
+`widenHalf` and `widenSingle` prove exact representability from binary16
+to binary32 and binary32 to binary64, including subnormals. `widenBfloat`
+proves that appending 16 zero bits to bfloat16 preserves its decoding in
+binary32. `widenToDouble` combines these results for every finite supported
+word. This says an equal real value exists in binary64. It does not test
+hardware handling of subnormals or the sign of zero. The
 [format checks](Formats.lean) include a rounding counterexample where
 compression changes an optimality gap from zero to one. `transfer` requires
 a relaxation containing all original feasible points, original feasibility

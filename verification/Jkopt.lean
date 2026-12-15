@@ -121,29 +121,68 @@ private def signed (s : ℕ) (v : ℚ) := if s = 0 then v else -v
 
 /-- Normalize a nonzero significand by shifting it left. At most k shifts
     remain and the exponent has enough headroom to stay normal throughout. -/
-private theorem normalize (s : ℕ) (hs : s ≤ 1) (k e m : ℕ)
-    (he : k < e) (he' : e < 2047) (hm : 2^52 ≤ m * 2^k) (hm' : m < 2^53) :
-    ∃ w, decode .f64 w = some (signed s (m * (2:ℚ)^e / 2^1075)) := by
+private theorem normalize (fmt : Format) (a p : ℕ) (widths : fmt.widths = (a, p))
+    (s : ℕ) (hs : s ≤ 1) (k e m : ℕ) (he : k < e) (he' : e < 2^a - 1)
+    (hm : 2^p ≤ m * 2^k) (hm' : m < 2^p * 2) :
+    ∃ w, decode fmt w = some (signed s (m * (2:ℚ)^e / 2^(2^(a-1)-1+p))) := by
   induction k generalizing e m with
   | zero | succ k ih =>
-    by_cases h : 2^52 ≤ m
-    · let w := s * 2^63 + e * 2^52 + (m - 2^52)
-      have sign : w / 2^63 = s := by unfold w; omega
-      have exp : w / 2^52 % 2^11 = e := by unfold w; omega
-      have frac : w % 2^52 = m - 2^52 := by unfold w; omega
+    by_cases h : 2^p ≤ m
+    · let w := 2^p * (2^a * s + e) + (m - 2^p)
+      have hfrac : m - 2^p < 2^p := by omega
+      have hexp : e < 2^a := by omega
+      have high : w / 2^p = 2^a * s + e := by
+        unfold w
+        rw [Nat.mul_add_div (Nat.two_pow_pos p),
+            Nat.div_eq_of_lt hfrac, Nat.add_zero]
+      have sign : w / 2^(a+p) = s := by
+        rw [Nat.add_comm, pow_add, ← Nat.div_div_eq_div_mul, high,
+            Nat.mul_add_div (Nat.two_pow_pos a), Nat.div_eq_of_lt hexp, Nat.add_zero]
+      have exp : w / 2^p % 2^a = e := by
+        rw [high, Nat.mul_add_mod, Nat.mod_eq_of_lt hexp]
+      have frac : w % 2^p = m - 2^p := by
+        unfold w
+        rw [Nat.mul_add_mod, Nat.mod_eq_of_lt hfrac]
       have hi : ¬ s > 1 := by omega
       have he0 : e ≠ 0 := by omega
-      have he1 : e ≠ 2^11 - 1 := by omega
       refine ⟨w, ?_⟩
-      simp only [decode, Format.widths, show 11 + 52 = 63 by rfl, sign, exp, frac, hi, he1,
+      simp only [decode, widths, sign, exp, frac, hi, ne_of_lt he',
         or_self, ite_false, he0, Nat.add_sub_of_le h, max_eq_left (show e ≥ 1 by omega)]
       rfl
     · first
       | simp only [pow_zero, mul_one] at hm; exact False.elim (h hm)
-      | have shifted : 2^52 ≤ (m * 2) * 2^k := by rw [pow_succ' 2 k, ← mul_assoc] at hm; exact hm
+      | have shifted : 2^p ≤ (m * 2) * 2^k := by rw [pow_succ' 2 k, ← mul_assoc] at hm; exact hm
         obtain ⟨w, hw⟩ := ih (e-1) (m*2) (by omega) (by omega) shifted (by omega)
         refine ⟨w, hw.trans ?_⟩
         rw [Nat.cast_mul, Nat.cast_ofNat, mul_assoc, ← pow_succ', Nat.sub_add_cancel (by omega : 1 ≤ e)]
+
+/-- Every finite binary16 value, including each subnormal, has an exact
+    binary32 representation. This is a format theorem, independent of hardware. -/
+theorem widenHalf (word : ℕ) (q : ℚ) (h : decode .f16 word = some q) :
+    ∃ w, decode .f32 w = some q := by
+  let s := word / 2^15
+  let e := word / 2^10 % 2^5
+  let m := if e = 0 then word % 2^10 else 2^10 + word % 2^10
+  change (if s > 1 ∨ e = 31 then none else
+    some (signed s (m * (2:ℚ)^(max e 1) / 2^25))) = some q at h
+  split at h
+  · contradiction
+  rename_i finite
+  have he : e < 32 := Nat.mod_lt _ (by decide)
+  have hm : m < 2^11 := by
+    have := Nat.mod_lt word (by decide : 0 < 2^10)
+    unfold m
+    split <;> omega
+  rw [← Option.some.inj h]
+  by_cases zero : m = 0
+  · refine ⟨0, ?_⟩
+    simp [zero, signed]
+    decide +kernel
+  have eq : (m : ℚ) * 2^(max e 1) / 2^25 = m * 2^(max e 1 + 125) / 2^150 := by
+    rw [pow_add, ← mul_assoc, show 150 = 25+125 by rfl, pow_add (2:ℚ) 25,
+        mul_div_mul_right _ _ (pow_ne_zero 125 (by decide : (2:ℚ) ≠ 0))]
+  rw [eq]
+  exact normalize .f32 8 23 rfl s (by omega) 23 _ _ (by omega) (by omega) (by omega) (by omega)
 
 /-- Every finite binary32 value, including each subnormal, has an exact
     binary64 representation. This is a format theorem, independent of hardware. -/
@@ -171,7 +210,7 @@ theorem widenSingle (word : ℕ) (q : ℚ) (h : decode .f32 word = some q) :
     rw [pow_add, ← mul_assoc, show 1075 = 150+925 by rfl, pow_add (2:ℚ) 150,
         mul_div_mul_right _ _ (pow_ne_zero 925 (by decide : (2:ℚ) ≠ 0))]
   rw [eq]
-  exact normalize s (by omega) 52 _ _ (by omega) (by omega) (by omega) (by omega)
+  exact normalize .f64 11 52 rfl s (by omega) 52 _ _ (by omega) (by omega) (by omega) (by omega)
 
 /-- Padding a bfloat16 payload with sixteen low bits of zero is exact,
     including agreement on which words are rejected. -/
@@ -189,5 +228,17 @@ theorem widenBfloat (w : ℕ) : decode .f32 (w * 65536) = decode .bf16 w := by
     sign, exp, frac, sig, show 2^(8-1)-1+23 = 150 by rfl,
     show 2^(8-1)-1+7 = 134 by rfl]
   by_cases h : w / 2^7 % 2^8 = 0 <;> simp only [h, ite_true, ite_false, scale]
+
+/-- Any finite supported storage word has an equal binary64 value. This
+    preserves real values, so the two signed zeros may map to the same word. -/
+theorem widenToDouble (fmt : Format) (word : ℕ) (q : ℚ) (h : decode fmt word = some q) :
+    ∃ w, decode .f64 w = some q := by
+  cases fmt with
+  | f16 =>
+    obtain ⟨w, hw⟩ := widenHalf word q h
+    exact widenSingle w q hw
+  | bf16 => exact widenSingle _ q ((widenBfloat word).trans h)
+  | f32 => exact widenSingle word q h
+  | f64 => exact ⟨word, h⟩
 
 end Jkopt

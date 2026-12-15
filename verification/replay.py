@@ -193,6 +193,8 @@ def replay(binary, save, strict):
         "Jkopt.coneNonneg",
         "Jkopt.splitBound",
         "Jkopt.impossible",
+        "Jkopt.widenHalf",
+        "Jkopt.widenToDouble",
         "Jkopt.widenSingle",
         "Jkopt.widenBfloat",
         "compressionGap",

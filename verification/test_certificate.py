@@ -142,6 +142,12 @@ class Controls(unittest.TestCase):
         ):
             verify(LP, Witness((Word.double(2),), 1, 0, GOOD.prices))
 
+    def test_same_payload_different_format(self):
+        # 0x3c00 encodes one in binary16 and 1/128 in bfloat16.
+        verify(LP, Witness((Word("f16", 0x3C00),), 1, 0, GOOD.prices))
+        with self.assertRaisesRegex(RuntimeError, "error:"):
+            verify(LP, Witness((Word("bf16", 0x3C00),), 1, 0, GOOD.prices))
+
     def test_untrusted_axiom(self):
         with self.assertRaisesRegex(ValueError, "untrusted axiom"):
             check(
