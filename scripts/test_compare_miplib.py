@@ -6,8 +6,8 @@
 
 import csv
 import gzip
-import io
 import hashlib
+import io
 import itertools
 import tempfile
 import unittest

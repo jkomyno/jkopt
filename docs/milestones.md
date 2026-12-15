@@ -1,4 +1,4 @@
-# Milestones 5–21
+# Milestones 5–22
 
 ## Milestone 5. Portable solver sessions
 
@@ -165,3 +165,30 @@ by probing. The [signed-cycle tests](../src/pdlp/milp/mir/cover.rs)
 enumerate all sign patterns and feasible assignments for cycles of
 lengths three through seven. See the [comparison](../benchmarks/milp-21.md)
 for the effect on search and the limits of the MIPLIB evidence.
+
+## Milestone 22. Root recovery and sparse parity
+
+A failed first LP gets one retry without simplex scaling. The
+[60-model replay](../benchmarks/holdout.md#root-retry-on-all-60-models)
+recorded no numerical stops at ten seconds. Eight models closed.
+
+[Sparse parity elimination](../src/pdlp/milp/integral.rs) can also
+prove infeasibility before the first LP. The [graph comparison](../benchmarks/results/sparse-parity.tsv)
+uses five seeds at each of 256, 512, 1,024 and 2,048 vertices. A cycle
+and a random perfect matching give three incident edges per vertex.
+Each vertex has a binary variable `z` and an equation
+`sum(incident edge bits) − 2z = b`. A random set of edges determines
+the parity bits `b`. Flipping one bit makes the total right side odd,
+while every edge contributes twice on the left.
+
+Both builds returned verified assignments on all 20 feasible controls.
+On the 20 contradictions, `ced27f0` reached the 64-node limit every
+time. The sparse pass at `5bb78cf` proved all 20 before starting an LP.
+This measures a generated family of parity systems. It does not
+estimate the effect on general MIPLIB models.
+
+Run the comparison with two release binaries built with `direct`.
+
+```sh
+python3 scripts/check_parity.py "$before" "$after"
+```
