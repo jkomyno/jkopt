@@ -5,9 +5,9 @@ mod price;
 
 use super::{Incumbent, Problem, candidate};
 
-struct Walk<'a> {
+struct Walk {
     sets: Vec<Vec<usize>>,
-    rows: Vec<&'a [u32]>,
+    rows: Vec<Vec<u32>>,
     cost: Vec<i64>,
     total: i64,
     selected: Vec<usize>,
@@ -22,8 +22,8 @@ struct Walk<'a> {
     position: Vec<usize>,
 }
 
-impl<'a> Walk<'a> {
-    fn read(p: &'a Problem) -> Option<Self> {
+impl Walk {
+    fn read(p: &Problem) -> Option<Self> {
         let n = p.num_vars();
 
         if n > 100_000
@@ -68,7 +68,7 @@ impl<'a> Walk<'a> {
                 cost[j] = c as i64;
                 sets[j].push(rows.len());
             }
-            rows.push(cols);
+            rows.push(cols.to_vec());
         }
 
         let m = rows.len();
@@ -91,6 +91,34 @@ impl<'a> Walk<'a> {
             missing: (0..m).collect(),
             position: (0..m).collect(),
         })
+    }
+
+    fn unit(&self) -> f64 {
+        self.cost
+            .iter()
+            .copied()
+            .filter(|&c| c > 0)
+            .min()
+            .unwrap_or(1) as f64
+    }
+
+    // Restrict only the repair choices. The independent certificate
+    // still charges every set, and the LP keeps every column.
+    fn restrict(&mut self, prices: &[f64]) {
+        let slack = self
+            .sets
+            .iter()
+            .zip(&self.cost)
+            .map(|(set, &c)| set.iter().fold(c as f64, |v, &i| v - prices[i]))
+            .collect::<Vec<_>>();
+
+        let cutoff = self.unit() * 0.001;
+
+        for row in &mut self.rows {
+            if row.iter().any(|&j| slack[j as usize] <= cutoff) {
+                row.retain(|&j| slack[j as usize] <= cutoff);
+            }
+        }
     }
 
     fn remove(&mut self, t: usize) -> Option<usize> {
@@ -130,7 +158,7 @@ impl<'a> Walk<'a> {
     }
 
     fn repair(&mut self, i: usize, skip: Option<usize>, t: usize) {
-        let row = self.rows[i];
+        let row = &self.rows[i];
         let mut best = row[0] as usize;
         let mut most = -1;
 
@@ -187,15 +215,18 @@ pub(super) fn trial(
         return None;
     }
 
-    let walk = Walk::read(p)?;
-    let lower = walk.price(p, ids, advance);
+    let mut walk = Walk::read(p)?;
+    let lower = walk.price(p, ids, advance).map(|(b, prices)| {
+        walk.restrict(&prices);
+        b
+    });
     let target = lower.map(|b| b - p.sense().sign() * p.offset());
     let point = exchange(walk, p, ids, target, stop);
     Some((lower, point))
 }
 
 fn exchange(
-    mut walk: Walk<'_>,
+    mut walk: Walk,
     p: &Problem,
     ids: &[usize],
     target: Option<f64>,
@@ -207,7 +238,7 @@ fn exchange(
     let mut stale = 0;
     let mut work = 1_000_000_000_usize;
 
-    for t in 0..=100_000 {
+    for t in 0..=500_000 {
         if walk.missing.is_empty() && walk.total < best {
             best = walk.total;
             point.clone_from(&walk.selected);

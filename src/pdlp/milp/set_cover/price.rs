@@ -3,7 +3,7 @@
 
 use super::{Problem, Walk};
 
-impl Walk<'_> {
+impl Walk {
     // Clip each purchase to one. This preserves unit demands and can
     // only decrease nonnegative costs. Price each demand, subtracting
     // the full discount of every set cheaper than its rows. At most
@@ -29,7 +29,7 @@ impl Walk<'_> {
         p: &Problem,
         ids: &[usize],
         advance: &mut impl FnMut() -> bool,
-    ) -> Option<f64> {
+    ) -> Option<(f64, Vec<f64>)> {
         let sign = p.sense().sign();
         let offset = sign * p.offset();
 
@@ -54,7 +54,7 @@ impl Walk<'_> {
             return None;
         }
 
-        let unit = *self.cost.iter().filter(|&&c| c > 0).min()? as f64;
+        let unit = self.unit();
 
         let mut y = vec![0.; self.rows.len()];
         let mut previous = y.clone();
@@ -138,7 +138,7 @@ impl Walk<'_> {
             curvature *= 0.94;
         }
 
-        Some(offset + self.certify(&witness) as f64)
+        Some((offset + self.certify(&witness) as f64, witness))
     }
 }
 
@@ -172,9 +172,15 @@ mod tests {
         .with_offset(-3.)
         .unwrap();
         let cover = Walk::read(&p).unwrap();
-        assert_eq!(cover.price(&p, &[0, 1, 2], &mut || true), Some(-1.));
+        assert_eq!(
+            cover.price(&p, &[0, 1, 2], &mut || true).map(|v| v.0),
+            Some(-1.)
+        );
         assert_eq!(cover.price(&p, &[0, 1], &mut || true), None);
-        assert_eq!(cover.price(&p, &[0, 1, 2], &mut || false), Some(-3.));
+        assert_eq!(
+            cover.price(&p, &[0, 1, 2], &mut || false).map(|v| v.0),
+            Some(-3.)
+        );
     }
 
     #[test]
@@ -226,13 +232,17 @@ mod tests {
             let cover = Walk::read(&p).unwrap();
             let ids = [0, 1, 2, 3, 4, 5, 6];
             let mut remaining = 64;
-            let b = cover
+            let (b, prices) = cover
                 .price(&p, &ids, &mut || {
                     remaining -= 1;
                     remaining >= 0
                 })
                 .unwrap();
             assert!(b <= optimum);
+            let mut restricted = Walk::read(&p).unwrap();
+            restricted.restrict(&prices);
+            assert!(restricted.rows.iter().all(|row| !row.is_empty()));
+            assert_eq!(restricted.certify(&prices), cover.certify(&prices));
             let adversarial = rows.map(|_| rand(20) as f64 + 0.1);
             assert!(cover.certify(&adversarial) as f64 <= optimum);
         }
