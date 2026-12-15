@@ -1,4 +1,4 @@
-# Milestones 5–33
+# Milestones 5–34
 
 ## Milestone 5. Portable solver sessions
 
@@ -453,4 +453,32 @@ It does not replay the branch tree.
 ```sh
 uv run scripts/compare_miplib.py "$after" --jkopt-only \
   --manifest benchmarks/holdout.tsv --seconds 10 --names neos-1445743
+```
+
+## Milestone 34. Independent sets and fractional clique covers
+
+The binary conflicts on `sorrell8` split into ten connected components.
+In the [paired replay](../benchmarks/results/independent-cover.tsv)
+at one second, `62ead93` found −350 with a −374 bound. The previous
+release build found −260 with a −1,022.5 bound. Three additional
+one-second runs also reached the reference −350. All four timed out
+with a 6.86% gap. The model guided development.
+
+The [search](../src/pdlp/milp/independent/walk.rs) starts with a
+maximal independent set, replaces a selected vertex by two compatible
+choices and perturbs the selection after local improvements stall.
+It gives every component a short search before longer restarts.
+
+A [separate calculation](../src/pdlp/milp/independent/cover.rs)
+assigns fractional weights to cliques. Every independent set chooses
+at most one vertex from each clique. Round the weights to multiples
+of 2^−24 and cover any remaining deficit at each vertex with a singleton.
+The sum of the resulting weights bounds the selection size from above.
+The solver computes that sum in integers, rounds down within each
+component and adds the bounds. The tests check all 1,024 labeled graphs
+on five vertices and a disconnected model with both row orientations.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --baseline "$before" \
+  --manifest benchmarks/holdout.tsv --seconds 1 --names sorrell8
 ```
