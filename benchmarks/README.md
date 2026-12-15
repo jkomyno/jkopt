@@ -3,8 +3,12 @@
 Rust benchmarks use the public interface of the crate. Downloaded inputs
 live in the untracked `.cache/` directory.
 
-The [conflict learning and root cut comparison](conflict-cuts.md)
-measures proof progress and incumbent quality at fixed LP budgets.
+At one second on [178 development models](conflict-cuts.md#one-second-comparison-with-highs-and-scip),
+jkopt proved 20, HiGHS 5 and SCIP 4. On [60 held-out models](holdout.md#december-15-follow-up)
+at 60 seconds, the counts were 11, 23 and 17 respectively. The reports
+identify the builds, solver limits, accepted proofs and failed audits.
+The [conflict learning and root cut study](conflict-cuts.md) also measures
+incumbent quality at fixed LP budgets.
 
 The [MILP presolve comparison](milp-presolve.md) measures fixed-column
 elimination, coefficient tightening and reliability branching on capacity

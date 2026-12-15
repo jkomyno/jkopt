@@ -190,7 +190,7 @@ solver, rotating order and tolerance `1e-8`. The 178 models are the
 [MIPLIB archives up to 2 MiB compressed](milp-11.md#reproduction).
 They have guided development for multiple milestones. The results
 measure short-budget performance on that set. See the [holdout](holdout.md#december-15-follow-up)
-for the different ranking on previously unseen models at longer budgets.
+for the different ranking on 60 held-out models at longer budgets.
 
 | Metric | jkopt | HiGHS | SCIP |
 | --- | ---: | ---: | ---: |
@@ -220,6 +220,22 @@ time on two against each solver. None of the three comparisons with
 HiGHS reached 100× in process time. Across all 178 models the shifted
 time ratio against HiGHS was 1.15×. A timeout supplies no exact ratio
 of times to proof.
+
+### Ten-second follow-up on the 20 jkopt proofs
+
+We chose the 20 inputs proved by jkopt in the two-second regression
+and [ran all three solvers again](results/branch-selected-10s.tsv) with
+a ten-second solve limit and a 25-second process limit. Selecting by
+jkopt success favors its strengths. This experiment asks how often the
+other solvers finish with more time on those particular inputs.
+
+jkopt repeated all 20 proofs. HiGHS and SCIP each proved the same six
+models. All 60 runs passed the audit. On those six shared proofs jkopt
+was faster every time. The solver-time ratio exceeded 100× on five
+of six against each competitor. Including process startup and input
+parsing, two ratios exceeded 100× against HiGHS and three against
+SCIP. Each other solver timed out 14 times. Those cases contribute
+to coverage and are excluded from the paired ratios.
 
 ## Reproduction
 
@@ -261,6 +277,8 @@ uv run scripts/compare_miplib.py "$final" --baseline "$recovered" --seconds 2 \
   --wall 18 --names $(branch_models miplib)
 uv run scripts/compare_miplib.py "$final" --solvers highs scip --seconds 1 \
   --wall 12 --names $(branch_models miplib)
+uv run scripts/compare_miplib.py "$final" --solvers highs scip --seconds 10 \
+  --wall 25 --names $(branch_models selected-10s)
 uv run scripts/compare_logic.py "$before" "$final" --offset 36 --seeds 12 --seconds 5
 PYTHONPATH=scripts python3 - <<'PY'
 from pathlib import Path
