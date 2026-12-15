@@ -24,9 +24,13 @@ regressions. Historical measurements below describe the builds that produced the
   found 148 objective misses on 6,000 scaled polygons at the handoff.
   Repricing amplified violations leaves one miss (seed 2860) and three
   numerical stops ([exceptions](benchmarks/results/review-oracle.tsv)).
-  The [follow-up](benchmarks/refinement.md) verified all 12,000 cases
+  The [follow-up](benchmarks/refinement.md) verified seeds 0–11,999
   after correcting zero-bound steps, tiny pivots and cancellation in
-  active rows. The original missing corpus keeps this issue open.
+  active rows.
+  The [extended oracle](benchmarks/conflict-cuts.md#open-lp-accuracy-failures)
+  now has three reproducible false optima on seeds 16037, 20985 and
+  21254, plus a numerical stop on 26752. Both the starting and final
+  simplex builds reproduce all four.
 - [x] **Row residuals share one norm.** An LP with `x ≥ 1` and
   `y ≤ 1e12` accepted the origin with zero gap. LP acceptance now includes
   individual row and variable violations on their own scales, before

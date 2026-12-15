@@ -166,6 +166,32 @@ on seeds 12,000–14,999 passed, with a maximum normalized objective
 error below `5.59e-9`. All 2,000 scaled binary models passed again,
 as did 1,024 additional flow cases on seeds 512–1,023.
 
+### Open LP accuracy failures
+
+Extending the simplex oracle to seeds 15,000–26,999 produced 11,996
+verified optima, three false optimal claims and one numerical stop.
+The [four exceptions](results/branch-lp-exceptions.tsv) reproduce with
+identical simplex results on `afc4907` and `c4b496b`. Automatic routing
+also reproduced them. The MILP point check and the continuous LP
+stopping test have different acceptance criteria.
+
+| Seed | Exact optimum | Reported objective | Normalized error or status |
+| ---: | ---: | ---: | ---: |
+| 16037 | −98 | −98.0000057220458 | 5.84e-8 |
+| 20985 | −24 | −24.0000003576278 | 1.49e-8 |
+| 21254 | 92 | 91.9999987483025 | 1.36e-8 |
+| 26752 | −8195669953/1073741824 | −7.63281244132668 | NumericalError |
+
+For seed 16037, the first row and `x ≤ 10` imply `y ≤ 1`. The returned
+point has `x = 10.000000000000002` and `y = 1.000000715255723`.
+After clamping `x` to 10, the first row misses by about `1.43e-6`.
+Relative to a side of magnitude `1.61e10`, the residual is small enough
+to pass the LP test. Reducing the requested tolerance to `1e-12` still
+gave the same simplex answer. Run the extended check below to reproduce
+the nonzero exit.
+
+### Repeating the logic comparison
+
 The [two-second comparison](results/branch-residual-2s.tsv) against
 `368b368` on all 178 development models used the new point checker
 for both builds. Both proved the same 20 optima and found feasible
@@ -288,4 +314,10 @@ rows = read(Path("benchmarks/results/branch-final-logic.tsv"))
 for field in ("solve_s", "wall_s"):
     print(field, paired_speedups(rows, field))
 PY
+```
+
+The separate failing accuracy regression uses the following command.
+
+```sh
+python3 scripts/check_small_lp.py "$final" --start 15000 --seeds 12000
 ```
