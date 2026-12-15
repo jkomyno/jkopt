@@ -3,6 +3,8 @@
 
 use super::{Incumbent, Problem, binary, candidate};
 
+mod balanced;
+
 struct Slot {
     bye: usize,
     home: usize,
@@ -209,6 +211,9 @@ impl Round {
 }
 
 pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Incumbent> {
+    if let Some(point) = balanced::solve(p, ids, &stop) {
+        return Some(point);
+    }
     let league = League::read(p, ids)?;
     let n = league.n;
     let mut patterns = Vec::new();
