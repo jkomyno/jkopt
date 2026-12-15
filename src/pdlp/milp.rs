@@ -959,7 +959,7 @@ fn search(
 
     if let Some((p, gates)) = indicators
         && result.incumbent.is_none()
-        && let Some(point) = indicator::project::trial(p, integer_columns, gates, || {
+        && let Some((point, proven)) = indicator::project::trial(p, integer_columns, gates, || {
             settings.cancelled()
                 || settings
                     .time_limit
@@ -969,6 +969,15 @@ fn search(
         && sign * point.objective >= bound
     {
         result.first_incumbent_time = Some(start.elapsed());
+
+        if proven {
+            result.status = Optimal;
+            result.best_bound = Some(point.objective);
+            result.gap = Some(0.);
+            result.incumbent = Some(point);
+            result.solve_time = start.elapsed();
+            return Ok(result);
+        }
         result.incumbent = Some(point);
     }
 

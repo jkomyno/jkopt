@@ -2,6 +2,8 @@
 //! time slice of resource rows. Only a check of the complete original
 //! model can turn the proposed schedule into an incumbent.
 
+mod load;
+
 use super::{Incumbent, Indicator, Problem, complete, verify};
 
 struct Task {
@@ -353,7 +355,7 @@ pub(in crate::pdlp::milp) fn trial(
     ids: &[usize],
     gates: &[Indicator],
     stop: impl Fn() -> bool,
-) -> Option<Incumbent> {
+) -> Option<(Incumbent, bool)> {
     let project = Project::read(p, gates, &stop)?;
     let n = project.tasks.len();
     let mut state = 17_u64;
@@ -408,8 +410,12 @@ pub(in crate::pdlp::milp) fn trial(
         }
     }
 
-    complete(p, gates, &mut lo, &mut hi, stop)?;
-    verify(p, ids, gates, lo, 0.)
+    complete(p, gates, &mut lo, &mut hi, &stop)?;
+    let point = verify(p, ids, gates, lo, 0.)?;
+    let proven = best > 0
+        && p.sense().sign() * point.objective == best as f64
+        && load::excludes(p, ids, gates, &project, best - 1, &stop) == Some(true);
+    Some((point, proven))
 }
 
 #[cfg(test)]
@@ -505,7 +511,7 @@ mod tests {
             Bounds::new(vec![0.; 13], upper.clone()).unwrap(),
         )
         .unwrap();
-        let point = trial(&p, &ids, &gates, || false).unwrap();
+        let (point, _) = trial(&p, &ids, &gates, || false).unwrap();
         assert_eq!(point.objective, 4.);
         assert_eq!(point.violation, 0.);
         upper[4] = 3.;
