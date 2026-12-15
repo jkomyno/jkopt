@@ -218,6 +218,10 @@ def audit_cases():
         yield int(r["seed"]), report
     yield 157, None  # The symmetric PDHG gap hid an objective miss.
     yield 76570, None  # The previously rounded zero objective was within tolerance.
+    # Check the worst cost and row errors found when auditing the coordinates,
+    # including a bounded column whose improving reduced cost was skipped.
+    for seed in (329673, 361201, 493904, 571892, 777889, 801767, 813828):
+        yield seed, None
 
 
 def replay(binary, save, strict):
@@ -310,7 +314,19 @@ def replay(binary, save, strict):
     # Additional misses and numerical stops found by the million-case audit.
     # Require the original words when the optimum is representable. For
     # rounded vertices, prove proximity for the actual point and both costs.
-    rounded = (96590, 281699, 299942, 362334, 447374, 447790, 700847, 754204, 854045)
+    rounded = (
+        96590,
+        281699,
+        299942,
+        362334,
+        447374,
+        447790,
+        571892,
+        700847,
+        754204,
+        777889,
+        854045,
+    )
     for seed, old_report in audit_cases():
         cost, rows = instance(seed)
         model = mps(cost, rows)
@@ -327,7 +343,9 @@ def replay(binary, save, strict):
             miss = max(0, max(a * x + b * y - rhs for a, b, rhs in rows))
             code += emit_row_error(p, miss, F(1, 2**53))
             names.append(name + ".rowError")
-            print(f"Seed {seed} maximum row violation {miss} ({float(miss):.6g})")
+            print(
+                f"Seed {seed} proposed maximum row violation {miss} ({float(miss):.6g})"
+            )
             extra = "nearby"
         else:
             code = emit(p, recover(p, point), report)
