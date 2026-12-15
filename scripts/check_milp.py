@@ -9,6 +9,7 @@ import gzip
 import math
 import subprocess
 import tempfile
+from fractions import Fraction
 from pathlib import Path
 
 import highspy
@@ -33,21 +34,41 @@ def split_indicators(path):
     return "".join(kept), indicators
 
 
-def verify(path, point, expected):
+def exact_dot(left, right):
+    """Multiply and sum the parsed binary64 inputs without rounding."""
+    return sum(Fraction(a) * Fraction(b) for a, b in zip(left, right, strict=True))
+
+
+def verify(path, point, expected, *, exact=False):
+    dot = exact_dot if exact else math.sumprod
     # HiGHS cannot read INDICATORS, so it reads the model without them and
     # each indicator row is checked only while its column takes its value.
     text, indicators = split_indicators(path)
     solver = highspy.Highs()
     solver.silent()
+    # Only reading the model. The solver's numerical factorization limits
+    # should not prevent checking a finite coefficient in the original units.
+    if (
+        solver.setOptionValue("large_matrix_value", highspy.kHighsInf)
+        != highspy.HighsStatus.kOk
+    ):
+        raise ValueError("could not configure the MPS checker")
     with tempfile.TemporaryDirectory() as tmp:
         source = path
         if indicators:
             source = Path(tmp) / "model.mps"
             source.write_text(text)
-        if solver.readModel(str(source)) == highspy.HighsStatus.kError:
-            raise ValueError(f"HiGHS could not read {path}")
+        status = solver.readModel(str(source))
+        if status == highspy.HighsStatus.kError:
+            raise ValueError(f"HiGHS could not read {path.name}")
     solver.ensureRowwise()
     lp = solver.getLp()
+    if status == highspy.HighsStatus.kWarning:
+        # A discarded tiny coefficient can matter at a large column value.
+        from verify_maros import restore_small_entries
+
+        _, threshold = solver.getOptionValue("small_matrix_value")
+        restore_small_entries(text.encode(), lp, threshold)
     values = {}
     for line in point.read_text().splitlines():
         name, value = line.split("\t")
@@ -62,10 +83,6 @@ def verify(path, point, expected):
             raise ValueError(f"fractional integer column {lp.col_names_[j]}")
     a = lp.a_matrix_
     starts, indices, data = a.start_, a.index_, a.value_
-    activity = [
-        math.fsum(data[k] * x[indices[k]] for k in range(starts[i], starts[i + 1]))
-        for i in range(lp.num_row_)
-    ]
     rows = {name: i for i, name in enumerate(lp.row_names_)}
     cols = {name: j for j, name in enumerate(lp.col_names_)}
     enforced = [True] * lp.num_row_
@@ -74,40 +91,69 @@ def verify(path, point, expected):
     for row, column, value in indicators:
         enforced[rows[row]] |= x[cols[column]] == value
     violation = max(
-        max(lo - v, v - hi, 0.0)
-        for lo, v, hi in [
-            *zip(lp.col_lower_, x, lp.col_upper_, strict=True),
-            *(
-                (lo, v, hi)
-                for lo, v, hi, on in zip(
-                    lp.row_lower_, activity, lp.row_upper_, enforced, strict=True
-                )
-                if on
-            ),
-        ]
+        (
+            max(lo - v, v - hi, 0.0)
+            for lo, v, hi in zip(lp.col_lower_, x, lp.col_upper_, strict=True)
+        ),
+        default=0.0,
     )
-    objective = math.fsum(
-        [lp.offset_, *(c * v for c, v in zip(lp.col_cost_, x, strict=True))]
-    )
+    for i, (lo, hi, on) in enumerate(
+        zip(lp.row_lower_, lp.row_upper_, enforced, strict=True)
+    ):
+        if not on:
+            continue
+        # Include the side in the extended-precision dot product. Rounding
+        # either a product or the full activity first can hide a violation.
+        start, end = starts[i], starts[i + 1]
+        weights = [*data[start:end], -1.0]
+        point_row = [x[indices[k]] for k in range(start, end)]
+        point_row.append(0.0)
+        for side, sign in ((lo, -1), (hi, 1)):
+            if math.isfinite(side):
+                point_row[-1] = side
+                distance = sign * dot(weights, point_row)
+                if not math.isfinite(distance):
+                    raise ValueError(f"nonfinite residual on row {i}")
+                violation = max(violation, distance)
+    objective = dot([lp.offset_, *lp.col_cost_], [1.0, *x])
     if (
         not math.isfinite(violation)
         or not math.isfinite(objective)
         or violation > 1e-8
-        or not math.isclose(objective, expected, rel_tol=1e-10, abs_tol=1e-8)
+        or (
+            expected is not None
+            and not math.isclose(objective, expected, rel_tol=1e-10, abs_tol=1e-8)
+        )
     ):
         raise ValueError(f"{path.name} objective {objective} violation {violation}")
-    print(f"{path.stem}\t{objective:.12g}\t{violation:.8g}")
+    print(f"{path.stem}\t{float(objective):.17g}\t{float(violation):.17g}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "target/release/jkopt")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--point",
+        nargs=2,
+        type=Path,
+        metavar=("MODEL", "SOLUTION"),
+        help="check a saved solution with exact rational row and objective dot products",
+    )
     parser.add_argument(
+        "--objective", type=float, help="expected objective for --point"
+    )
+    mode.add_argument(
         "--incumbent",
         help="check feasibility and reported cost on a stress instance after one second",
     )
     args = parser.parse_args()
+    if args.objective is not None and not args.point:
+        parser.error("--objective requires --point")
     print("name\tobjective\tviolation")
+    if args.point:
+        verify(*args.point, args.objective, exact=True)
+        return
     selections = {
         "stress": ["flugpl", "gr4x6", "enlight4", "enlight_hard", "markshare_4_0"],
         "lots": [f"lots-{n}" for n in (4, 8, 16, 32, 64, 128)],

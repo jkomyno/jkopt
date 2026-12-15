@@ -228,6 +228,31 @@ class RunTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(maximizes(path), expected)
 
+    def test_checker_keeps_large_and_small_coefficients_in_original_units(self):
+        from check_milp import verify
+
+        source = self.tmp / "scale.mps"
+        point = self.tmp / "point.tsv"
+        for coefficient, limit, valid, invalid in [
+            ("1e17", "1e17", 1, 2),
+            # (2^27 + 1)^2 exceeds the exactly representable side by one.
+            ("134217729", "18014398777917440", 134217728, 134217729),
+            ("1e-10", "1", 10**10, 2 * 10**10),
+        ]:
+            with self.subTest(coefficient=coefficient):
+                source.write_text(
+                    "NAME scale\nROWS\n N obj\n L capacity\nCOLUMNS\n"
+                    f" x obj 1 capacity {coefficient}\nRHS\n rhs capacity {limit}\nENDATA\n"
+                )
+                for exact in (False, True):
+                    point.write_text(f"x\t{valid}\n")
+                    verify(source, point, valid, exact=exact)
+                    with self.assertRaises(ValueError):
+                        verify(source, point, valid + 100, exact=exact)
+                    point.write_text(f"x\t{invalid}\n")
+                    with self.assertRaisesRegex(ValueError, "violation"):
+                        verify(source, point, invalid, exact=exact)
+
     def test_pairs_alternate_and_exports_are_checked(self):
         # The solution path is the last argument.
         report = (
