@@ -1,6 +1,7 @@
 //! Root cuts and disjunctions valid on integer columns.
 
 use super::{Bounds, Problem};
+use std::collections::{BTreeMap, BTreeSet};
 
 // A bounded dense elimination keeps the inner loop contiguous. Each XOR
 // combines 512 coefficients, including those beyond the first machine word.
@@ -74,6 +75,47 @@ fn reduce(rows: &mut [Equation], lo: &mut [f64], hi: &mut [f64]) -> Option<()> {
     Some(())
 }
 
+// Wide systems store only odd coefficients. Charge both input and
+// fill-in against the budget. Dropping an equation loses deductions only.
+#[derive(Default)]
+struct SparseParity {
+    pivots: BTreeMap<u32, (Vec<u32>, bool)>,
+    work: usize,
+}
+
+impl SparseParity {
+    const MAX_WORK: usize = 1 << 18;
+
+    fn insert(&mut self, mut row: BTreeSet<u32>, mut rhs: bool) -> Option<()> {
+        while let Some(j) = row.pop_first() {
+            let Some((tail, bit)) = self.pivots.get(&j) else {
+                self.pivots.insert(j, (row.into_iter().collect(), rhs));
+                return Some(());
+            };
+
+            self.work = self.work.saturating_add(tail.len() + 1);
+
+            if self.work > Self::MAX_WORK {
+                return Some(());
+            }
+
+            rhs ^= bit;
+
+            for &k in tail {
+                if !row.remove(&k) {
+                    row.insert(k);
+                }
+            }
+        }
+        (!rhs).then_some(())
+    }
+
+    fn charge(&mut self, size: usize) -> bool {
+        self.work = self.work.saturating_add(size);
+        self.work <= Self::MAX_WORK
+    }
+}
+
 pub(super) fn gcd(mut a: i64, mut b: i64) -> i64 {
     while b != 0 {
         (a, b) = (b, a % b);
@@ -120,6 +162,7 @@ impl Cuts {
         let mut lower = problem.row_bounds().lower().to_vec();
         let mut upper = problem.row_bounds().upper().to_vec();
         let mut parity = Vec::new();
+        let mut sparse = SparseParity::default();
         let mut domains = Vec::new();
 
         for i in 0..problem.num_rows() {
@@ -183,28 +226,40 @@ impl Cuts {
                 return None;
             }
 
-            if lo.len() <= WIDTH
-                && parity.len() < WIDTH
-                && lower[i] == upper[i]
-                && lower[i].abs() <= MAX
-            {
-                let mut eq = Equation {
-                    rhs: (lower[i] as i64 / unit) & 1 != 0,
-                    ..Equation::default()
-                };
+            if lower[i] != upper[i] || lower[i].abs() > MAX {
+                continue;
+            }
 
-                for (&col, &a) in cols.iter().zip(values) {
-                    let j = col as usize;
+            let dense = lo.len() <= WIDTH && parity.len() < WIDTH;
 
-                    if (a as i64 / unit) & 1 != 0 {
-                        if lo[j] == hi[j] {
-                            eq.rhs ^= lo[j] as i64 & 1 != 0;
-                        } else {
-                            eq.bits[j / 64] |= 1 << (j % 64);
-                        }
+            if !dense && (cols.len() > WIDTH || !sparse.charge(cols.len() + 1)) {
+                continue;
+            }
+
+            let mut eq = Equation {
+                rhs: (lower[i] as i64 / unit) & 1 != 0,
+                ..Equation::default()
+            };
+
+            let mut odd = BTreeSet::new();
+
+            for (&col, &a) in cols.iter().zip(values) {
+                let j = col as usize;
+
+                if (a as i64 / unit) & 1 != 0 {
+                    if lo[j] == hi[j] {
+                        eq.rhs ^= lo[j] as i64 & 1 != 0;
+                    } else if dense {
+                        eq.bits[j / 64] |= 1 << (j % 64);
+                    } else {
+                        odd.insert(col);
                     }
                 }
+            }
+            if dense {
                 parity.push(eq);
+            } else {
+                sparse.insert(odd, eq.rhs)?;
             }
         }
 

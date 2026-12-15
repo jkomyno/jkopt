@@ -702,7 +702,13 @@ measurements](../benchmarks/root.md).
 [Root cuts](../src/pdlp/milp/integral.rs) round each pure integer
 row inward to multiples of its coefficient GCD. On systems of at most
 512 variables, packed XOR elimination on up to 512 equalities detects
-inconsistent parities and tightens single-variable bounds. If an integral
+inconsistent parities and tightens single-variable bounds. For wider
+models and excess equalities, sparse elimination stores the columns
+whose normalized coefficients are odd. Each pivot cancels the smallest
+remaining column. An empty row with an odd right side proves a conflict.
+The sparse pass skips rows longer than 512 entries and stops after
+charging 262,144 input and pivot entries, including row headers.
+Exhausting the budget proves nothing about feasibility. If an integral
 equality has one fractional coefficient, its product with the corresponding
 variable must be integral. For short domains the solver retains the
 possible values and branches across gaps first.

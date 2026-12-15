@@ -602,6 +602,35 @@ fn parity_pivots_cross_machine_words_and_detect_conflicts() {
 }
 
 #[test]
+fn wide_parity_cycles_close_before_the_first_lp() {
+    // Each edge equates its endpoints modulo two. Changing one RHS
+    // reverses just that relation, contradicting the path around the ring.
+    let n = 1024;
+    let entries = (0..n).flat_map(|i| [(i, i, 3.), (i, (i + 1) % n, 3.), (i, n + i, -6.)]);
+
+    let mut rhs = vec![0.; n];
+    rhs[0] = 3.;
+    let mut p = Problem::minimize(
+        vec![0.; 2 * n],
+        Csr::from_triplets(n, 2 * n, entries).unwrap(),
+        Bounds::equal_to(rhs.clone()).unwrap(),
+        Bounds::new(vec![0.; 2 * n], vec![1.; 2 * n]).unwrap(),
+    )
+    .unwrap();
+
+    let ids = (0..2 * n).collect::<Vec<_>>();
+    let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
+    assert_eq!(result.status, MilpStatus::Infeasible);
+    assert_eq!(result.nodes, 0);
+
+    rhs[0] = 0.;
+    p.set_row_bounds(Bounds::equal_to(rhs).unwrap()).unwrap();
+    let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
+    assert_eq!(result.status, MilpStatus::Optimal);
+    assert_eq!(result.incumbent.unwrap().violation, 0.);
+}
+
+#[test]
 fn disjunctions_and_negative_row_rounding_keep_all_valid_values() {
     let p = Problem::maximize(
         vec![1., 0.],
