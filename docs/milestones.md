@@ -810,3 +810,22 @@ assignment on 128 generated binary models.
 uv run scripts/compare_miplib.py "$after" --baseline "$before" \
   --manifest benchmarks/holdout.tsv --seconds 1 --names 30_70_45_095_98
 ```
+
+## Milestone 48. Exchange entire prerequisite trees
+
+With the common price from milestone 47, excess cost comes from
+selected columns priced above their contribution and demand rows
+covered more often than required. The [exchange search](../src/pdlp/milp/multicover/exchange.rs)
+chooses one of these sources, removes a column with its selected
+dependents and repairs shortages. Each repair charges for the whole
+chain of missing prerequisites. Shared demands earn credit only up to
+their shortage. The walk allows occasional cost increases and checks
+the best point against the original rows before returning it.
+
+On `30_70_45_095_98`, [three one-second runs](../benchmarks/results/multicover-exchange-1s.tsv)
+reduced cost from 178 to 31 with bound 12 in both builds. The
+[ten-second run](../benchmarks/results/multicover-exchange-10s.tsv)
+returned 29 with bound 12. HiGHS 1.16.1 returned 45 with bound
+−5,910. Neither proved optimality. The model guided the move penalties
+and acceptance rate. The one-second comparison used the command from
+milestone 47 with builds `4c22275` and `b30b7f1`.
