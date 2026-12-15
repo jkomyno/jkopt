@@ -6,11 +6,14 @@
 
 import gzip
 import hashlib
+import itertools
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import check_flow
+import compare_logic
 import compare_miplib
 import compare_miplib_root
 import report_miplib
@@ -40,6 +43,51 @@ def reference(status="opt", objective="10"):
 def result(status="Optimal", objective=None, bound=None):
     values = {"status": status, "objective": objective, "bound": bound}
     return {k: v for k, v in values.items() if v is not None}
+
+
+class OracleTest(unittest.TestCase):
+    def test_signed_clauses_match_all_assignments(self):
+        for seed in range(20):
+            clauses, costs = compare_logic.instance(9, seed)
+            expected = min(
+                sum(c * x for c, x in zip(costs, bits))
+                for bits in itertools.product((0, 1), repeat=len(costs))
+                if all(
+                    any(bits[j] == sign for j, sign in row.items()) for row in clauses
+                )
+            )
+            self.assertEqual(compare_logic.minimum(clauses, costs), expected)
+
+    def test_switched_knapsack_matches_exhaustive_resource_allocations(self):
+        # Groups 0 and 1 use opposite states of the same switch. In group
+        # 0 two flows compete for three units. One unit of the first flow
+        # uses two units of resource, so half flows can be optimal.
+        groups = [
+            check_flow.Group(0, 1, 3),
+            check_flow.Group(0, 0, 2),
+            check_flow.Group(1, 1, 4),
+        ]
+        flows = [
+            check_flow.Flow(0, 2, 2, 4),
+            check_flow.Flow(0, 1, 1, 6),
+            check_flow.Flow(1, 1, 3, 5),
+            check_flow.Flow(2, 3, 1, 3),
+        ]
+        costs = [2, -1]
+        ranges = [range(f.weight * f.upper + 1) for f in flows]
+        for capacity in range(1, 8):
+            expected = min(
+                2 * z - w - 4 * a - 6 * b - 5 * c - 3 * d
+                for z, w in itertools.product((0, 1), repeat=2)
+                for a, b, c, d in itertools.product(*ranges)
+                if a + b <= 3 * z
+                and c <= 2 * (1 - z)
+                and d <= 4 * w
+                and a + b + c + d <= capacity
+            )
+            self.assertEqual(
+                check_flow.minimum(costs, groups, flows, capacity), expected
+            )
 
 
 class AuditTest(unittest.TestCase):
