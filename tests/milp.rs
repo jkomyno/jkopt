@@ -1784,3 +1784,25 @@ fn a_failed_root_can_recover_in_original_units_within_both_limits() {
     assert_eq!(point.x, [1., 1., 1., 0.]);
     assert_eq!(point.objective, 1.);
 }
+
+#[test]
+fn composite_moduli_exclude_integer_boxes_before_the_first_lp() {
+    // 5x + 12(y-z) = 7 implies x = -1 mod 12.
+    for (lower, expected) in [(0., MilpStatus::Infeasible), (-1., MilpStatus::Optimal)] {
+        let p = Problem::minimize(
+            vec![1., 0., 0.],
+            Csr::from_triplets(1, 3, [(0, 0, 5.), (0, 1, 12.), (0, 2, -12.)]).unwrap(),
+            Bounds::equal_to(vec![7.]).unwrap(),
+            Bounds::new(vec![lower, 0., 0.], vec![10., 2., 2.]).unwrap(),
+        )
+        .unwrap();
+        let answer = solve_milp(&p, &[0, 1, 2], Settings::default(), 1).unwrap();
+        assert_eq!(answer.status, expected);
+
+        if expected == MilpStatus::Infeasible {
+            assert_eq!(answer.nodes, 0);
+        } else {
+            assert_eq!(answer.incumbent.unwrap().objective, -1.);
+        }
+    }
+}

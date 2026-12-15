@@ -123,6 +123,72 @@ pub(super) fn gcd(mut a: i64, mut b: i64) -> i64 {
     a
 }
 
+// In a primitive equality, reduce modulo the gcd of every coefficient
+// except a_j. Then a_j is invertible, so x_j has one possible residue.
+// Coefficients and rhs are bounded by 2^51. Use i128 for Bezout products.
+fn residues(
+    cols: &[u32],
+    values: &[f64],
+    unit: i64,
+    rhs: i64,
+    lo: &mut [f64],
+    hi: &mut [f64],
+    domains: &mut Vec<(usize, Vec<f64>)>,
+) -> Option<()> {
+    let mut prefix = Vec::with_capacity(values.len());
+    let mut divisor = 0;
+
+    for &a in values {
+        prefix.push(divisor);
+        divisor = gcd(divisor, a.abs() as i64);
+    }
+
+    let mut suffix = 0;
+
+    for k in (0..cols.len()).rev() {
+        let j = cols[k] as usize;
+        let a = values[k] as i64;
+        let modulus = gcd(prefix[k], suffix) / unit;
+        suffix = gcd(suffix, a.abs());
+
+        if modulus < 2 || !lo[j].is_finite() || !hi[j].is_finite() {
+            continue;
+        }
+
+        let m = i128::from(modulus);
+        let (mut r, mut s) = (m, i128::from(a / unit).rem_euclid(m));
+        let (mut u, mut v) = (0, 1);
+
+        while s != 0 {
+            (u, v) = (v, u - (r / s) * v);
+            (r, s) = (s, r % s);
+        }
+        debug_assert_eq!(r, 1);
+        let residue = (u * i128::from(rhs / unit)).rem_euclid(m);
+        let (l, h) = (lo[j] as i128, hi[j] as i128);
+        let first = l + (residue - l).rem_euclid(m);
+        let last = h - (h - residue).rem_euclid(m);
+
+        if first > last {
+            return None;
+        }
+        lo[j] = first as f64;
+        hi[j] = last as f64;
+
+        if first != last
+            && (last - first) / m <= 128
+            && domains.len() < 64
+            && !domains.iter().any(|&(col, _)| col == j)
+        {
+            let allowed = (0..=(last - first) / m)
+                .map(|t| (first + t * m) as f64)
+                .collect();
+            domains.push((j, allowed));
+        }
+    }
+    Some(())
+}
+
 pub(super) struct Cuts {
     pub rows: Bounds,
     pub objective_step: Option<i64>,
@@ -230,6 +296,10 @@ impl Cuts {
                 continue;
             }
 
+            if (2..=WIDTH).contains(&cols.len()) && values.iter().any(|a| a.abs() > unit as f64) {
+                residues(cols, values, unit, lower[i] as i64, lo, hi, &mut domains)?;
+            }
+
             let dense = lo.len() <= WIDTH && parity.len() < WIDTH;
 
             if !dense && (cols.len() > WIDTH || !sparse.charge(cols.len() + 1)) {
@@ -307,5 +377,56 @@ impl Cuts {
                     .total_cmp(&(x[k] - x[k].round()).abs())
             })
             .map(|j| (j, x[j].floor(), x[j].ceil()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signed_residues_match_direct_divisibility() {
+        for (a, b, scale) in [
+            (2, 3, 1),
+            (-4, 9, 7),
+            (7, -15, 3),
+            (-11, -6, 5),
+            ((1_i64 << 51) - 3, (1_i64 << 51) - 1, 1),
+        ] {
+            for rhs in -20..=20 {
+                for base in [-(1_i64 << 53), -17, (1_i64 << 53) - 33] {
+                    let allowed = (base..=base + 33)
+                        .filter(|&x| {
+                            (i128::from(a) * i128::from(x) - i128::from(rhs)) % i128::from(b) == 0
+                        })
+                        .map(|x| x as f64)
+                        .collect::<Vec<_>>();
+
+                    let mut lo = [base as f64, f64::NEG_INFINITY];
+                    let mut hi = [(base + 33) as f64, f64::INFINITY];
+                    let mut domains = Vec::new();
+                    let ok = residues(
+                        &[0, 1],
+                        &[(a * scale) as f64, (b * scale) as f64],
+                        scale,
+                        rhs * scale,
+                        &mut lo,
+                        &mut hi,
+                        &mut domains,
+                    );
+
+                    assert_eq!(ok.is_some(), !allowed.is_empty());
+
+                    if !allowed.is_empty() {
+                        assert_eq!(lo[0], allowed[0]);
+                        assert_eq!(hi[0], *allowed.last().unwrap());
+                    }
+
+                    if allowed.len() > 1 {
+                        assert_eq!(domains[0].1, allowed);
+                    }
+                }
+            }
+        }
     }
 }
