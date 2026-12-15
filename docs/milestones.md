@@ -740,3 +740,26 @@ reference optimum. The incumbent remained 3,632. This case guided
 the pricing schedule. On [48 other models](../benchmarks/results/linked-discount-root.tsv)
 the same root limits as milestone 43 gave identical statuses,
 objectives and bounds. The builds were `d3586d5` and `25c20a7`.
+
+## Milestone 45. Minimum ordering width
+
+The [ordering solver](../src/pdlp/milp/width.rs) minimizes the largest
+difference between a prefix length and the number of groups completed
+by that prefix. In the complementary suffix, the same difference is
+the number of groups still blocked minus the suffix size. Build the
+order backwards and cache failed suffix sets. The feasibility of the
+remaining extensions depends only on that set. Binary search finds
+the least attainable width. Every flag chain and permutation must be
+present or implied, and the recovered point must satisfy all rows.
+Tests compare with every permutation on 60 generated instances.
+
+On `pw-myciel4`, [three one-second runs](../benchmarks/results/width-1s.tsv)
+at `8c7c1ca` proved width 10 in 0.28–0.30 ms each (15–24 ms including
+process overhead). The previous build returned 21 with bound zero.
+In a [ten-second comparison](../benchmarks/results/width-10s.tsv)
+HiGHS 1.16.1 found 10 with bound four. This case guided development.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --baseline "$before" \
+  --manifest benchmarks/holdout.tsv --seconds 1 --names pw-myciel4
+```
