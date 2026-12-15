@@ -4,7 +4,7 @@ import unittest
 from fractions import Fraction
 from unittest.mock import patch
 
-from certificate import Problem, Witness, Word, check, verify
+from certificate import Leaf, Problem, Split, Witness, Word, check, verify
 
 LP = Problem((1,), (((-1,), -1),))
 GOOD = Witness((1,), 1, 0, ((0, 1),))
@@ -50,6 +50,26 @@ class Controls(unittest.TestCase):
         w = Witness((0,), 0, 0, dual_cones=((-1, 0),))
         with self.assertRaisesRegex(RuntimeError, "unsolved goals"):
             verify(Problem((-1,), (), cones=cones), w)
+
+    def test_exhaustive_integer_split(self):
+        # min -x for integer x ≤ -1/2. Only the left child is feasible.
+        p = Problem((-1,), (((1,), Fraction(-1, 2)),), integers=(0,))
+        left = Leaf(((1, 1),))
+        right = Leaf(((0, 2), (1, 2)), contradiction=True)
+        tree = Split(0, -1, left, right)
+        verify(p, Witness((-1,), 1, 0, tree=tree))
+        with self.assertRaisesRegex(TypeError, "missing proof child"):
+            verify(p, Witness((-1,), 1, 0, tree=Split(0, -1, left, None)))
+        # Move the split so the supposedly empty child now contains -1.
+        with self.assertRaisesRegex(RuntimeError, "ring"):
+            verify(p, Witness((-1,), 1, 0, tree=Split(0, -2, left, right)))
+
+    def test_continuous_split_and_fractional_incumbent(self):
+        p = Problem((0, 0), (), integers=(0,))
+        with self.assertRaisesRegex(ValueError, "integer column"):
+            verify(p, Witness((0, 0), 0, 0, tree=Split(1, 0, Leaf(()), Leaf(()))))
+        with self.assertRaisesRegex(RuntimeError, "unsolved goals"):
+            verify(p, Witness((Fraction(1, 2), 0), 0, 0, tree=Leaf(())))
 
     def test_forged_objective(self):
         with self.assertRaisesRegex(RuntimeError, "error:"):

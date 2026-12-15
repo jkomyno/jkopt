@@ -22,7 +22,7 @@ class Word:
     def double(cls, x):
         return cls("f64", int.from_bytes(struct.pack(">d", x), "big"))
 
-    def lean(self):
+    def exact(self):
         code = {"f16": "e", "bf16": "f", "f32": "f", "f64": "d"}[self.fmt]
         if type(self.bits) is not int:
             raise ValueError("expected integer bits")
@@ -34,8 +34,11 @@ class Word:
         value = struct.unpack(">" + code, raw)[0]
         if not math.isfinite(value):
             raise ValueError("nonfinite scalar")
+        return Fraction(value)
+
+    def lean(self):
         # Python proposes the rational. Lean independently checks it against the bits.
-        q = number(Fraction(value))
+        q = number(self.exact())
         return f"(scalar .{self.fmt} {self.bits:#x} {q} (by decide +kernel))"
 
 
@@ -56,6 +59,7 @@ class Problem:
     offset: object = 0
     # Each Lorentz block is an ordered tuple of (a, b) for a'x + b, head first.
     cones: tuple = ()
+    integers: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -69,6 +73,110 @@ class Witness:
     squares: tuple = ()
     # One dual Lorentz vector per block, including its head.
     dual_cones: tuple = ()
+    tree: "Split | Leaf | None" = None
+
+
+def index(i, size):
+    if type(i) is not int or not 0 <= i < size:
+        raise ValueError("invalid index")
+    return i
+
+
+@dataclass(frozen=True)
+class Leaf:
+    """Price the original rows, then ancestor slacks in root-to-leaf order."""
+
+    prices: tuple
+    contradiction: bool = False
+    margin: object = 0
+
+
+@dataclass(frozen=True)
+class Split:
+    """Cover an integer column by x ≤ k and x ≥ k+1."""
+
+    column: int
+    k: int
+    left: "Split | Leaf"
+    right: "Split | Leaf"
+
+
+def weighted_sum(terms):
+    surplus, positive = "0", "le_refl 0"
+    for weight, term, proof in terms:
+        surplus = f"({number(weight)} * {term} + {surplus})"
+        positive = (
+            f"add_nonneg (mul_nonneg (by norm_num [scalar]) {proof}) ({positive})"
+        )
+    return surplus, positive
+
+
+def hypothesis(i):
+    return "h" + ".2" * i + ".1"
+
+
+def branch_proof(problem, witness, slack):
+    """Emit an exhaustive proof for the supplied original MILP and incumbent."""
+    if problem.quadratic or problem.cones or witness.squares or witness.prices:
+        raise ValueError("MILP proofs require linear rows and leaf prices")
+    integers = {}
+    primal = ["?_"] * len(slack)
+    for j in problem.integers:
+        index(j, len(problem.linear))
+        if j in integers:
+            raise ValueError("duplicate integer column")
+        integers[j] = hypothesis(len(slack) + len(integers))
+        value = witness.point[j]
+        z = int(value.exact() if isinstance(value, Word) else value)
+        primal.append(f"⟨({z} : ℤ), by norm_num [point, scalar]⟩")
+    primal.append("trivial")
+    lines = ["  refine ⟨?_, ?_, ?_⟩", "  · refine ⟨" + ", ".join(primal) + "⟩"]
+    if slack:
+        lines.append("    all_goals norm_num [point, scalar]")
+    lines.append("  · intro x h")
+
+    def visit(node, path, indent):
+        if isinstance(node, Split):
+            j = index(node.column, len(problem.linear))
+            if j not in integers or type(node.k) is not int:
+                raise ValueError("a split requires an integer column and threshold")
+            lines.append(f"{indent}apply splitBound ({node.k}) {integers[j]}")
+            threshold = f"(({node.k} : ℤ) : ℝ)"
+            for child, side in [
+                (node.left, f"({threshold} - x {j})"),
+                (node.right, f"(x {j} - ({threshold} + 1))"),
+            ]:
+                label = f"side{len(path)}"
+                lines.append(f"{indent}· intro {label}")
+                visit(child, [*path, (side, label)], indent + "  ")
+            return
+        if not isinstance(node, Leaf):
+            raise TypeError("missing proof child")
+        terms = []
+        for i, price in node.prices:
+            index(i, len(slack) + len(path))
+            term, proof = (
+                (slack[i], hypothesis(i)) if i < len(slack) else path[i - len(slack)]
+            )
+            terms.append((price, term, proof))
+        if node.margin != 0:
+            terms.append((node.margin, "1", "zero_le_one"))
+        surplus, positive = weighted_sum(terms)
+        lines.append(f"{indent}have pos : 0 ≤ {surplus} := {positive}")
+        if node.contradiction:
+            lines.append(f"{indent}exact (impossible (by ring1) pos).elim")
+        else:
+            lines.append(
+                f"{indent}have id : cost x = {number(witness.lower)} + {surplus} := by"
+            )
+            lines.append(f"{indent}  dsimp only [cost, scalar]")
+            lines.append(f"{indent}  ring1")
+            lines.append(f"{indent}rw [id]")
+            lines.append(f"{indent}exact le_add_of_nonneg_right pos")
+
+    visit(witness.tree, [], "    ")
+    lines.append("  · norm_num [cost, point, scalar]")
+    return "\n".join(lines)
 
 
 def emit(problem, witness, reported=None, *, refute=None):
@@ -76,11 +184,6 @@ def emit(problem, witness, reported=None, *, refute=None):
     n = len(problem.linear)
     if not n or len(witness.point) != n:
         raise ValueError("invalid point dimension")
-
-    def index(i, size):
-        if type(i) is not int or not 0 <= i < size:
-            raise ValueError("invalid index")
-        return i
 
     def dot(a):
         if len(a) != n:
@@ -95,15 +198,10 @@ def emit(problem, witness, reported=None, *, refute=None):
     terms = []
     for i, price in witness.prices:
         term = slack[index(i, len(slack))]
-        terms.append((price, term, "h" + ".2" * i + ".1"))
+        terms.append((price, term, hypothesis(i)))
     for weight, a, b in witness.squares:
         terms.append((weight, f"({dot(a)} + {number(b)})^2", "(sq_nonneg _)"))
-    surplus, positive = "0", "le_refl 0"
-    for weight, term, proof in terms:
-        surplus = f"({number(weight)} * {term} + {surplus})"
-        positive = (
-            f"add_nonneg (mul_nonneg (by norm_num [scalar]) {proof}) ({positive})"
-        )
+    surplus, positive = weighted_sum(terms)
 
     def tail(entries):
         body = "".join(f"if i = {i} then {e} else " for i, e in enumerate(entries))
@@ -115,14 +213,17 @@ def emit(problem, witness, reported=None, *, refute=None):
         t, *v = (f"({dot(a)} + {number(b)})" for a, b in block)
         s, *w = map(number, dual)
         primal = f"{len(v)} {t} {tail(v)}"
-        proof = "h" + ".2" * len(conditions) + ".1"
+        proof = hypothesis(len(conditions))
         conditions.append(f"Lorentz {primal}")
         surplus = f"(pairing {primal} {s} {tail(w)} + {surplus})"
         dual_proof = "(by norm_num [Lorentz, scalar, Finset.sum_range_succ])"
         positive = f"add_nonneg (coneNonneg {proof} {dual_proof}) ({positive})"
+    if bool(problem.integers) != (witness.tree is not None):
+        raise ValueError("integer constraints require a complete proof tree")
+    conditions.extend(f"Integral (x {index(j, n)})" for j in problem.integers)
     constraints = " ∧ ".join([*conditions, "True"])
     identity = (
-        "norm_num [cost, pairing, scalar, Finset.sum_range_succ]\n    all_goals ring1"
+        "conv_rhs => norm_num [pairing, scalar, Finset.sum_range_succ]\n    dsimp only [cost, scalar]\n    ring1"
         if problem.cones
         else "dsimp only [cost, scalar]\n    ring1"
     )
@@ -141,7 +242,11 @@ def feasible (x : ℕ → ℝ) : Prop := {constraints}
 def cost (x : ℕ → ℝ) : ℝ := {cost}
 def point (i : ℕ) : ℝ := {point(witness.point)}
 theorem result : Certified feasible cost point {lo} {eps} := by
-  apply certify (fun x => {surplus})
+"""
+    if problem.integers:
+        code += branch_proof(problem, witness, slack) + "\n"
+    else:
+        code += f"""  apply certify (fun x => {surplus})
   · norm_num [feasible, point, scalar, Lorentz, Finset.sum_range_succ]
   · intro x
     {identity}
@@ -200,5 +305,7 @@ def verify(problem, witness, reported=None):
         names.append("report")
     if problem.cones:
         names.append("Jkopt.coneNonneg")
+    if problem.integers:
+        names.extend(["Jkopt.splitBound", "Jkopt.impossible"])
     check(source, names)
     return source

@@ -8,7 +8,7 @@ import time
 from fractions import Fraction as F
 from pathlib import Path
 
-from certificate import HERE, Problem, Witness, Word, check, emit
+from certificate import HERE, Leaf, Problem, Split, Witness, Word, check, emit
 
 sys.path.insert(0, str(HERE.parent / "scripts"))
 from check_small_lp import instance, mps
@@ -41,6 +41,22 @@ COLUMNS
 QUADOBJ
  x x 4 y 2
  y y 4
+ENDATA
+"""
+MILP = """NAME branch
+ROWS
+ N cost
+ L cap
+COLUMNS
+ x cost -1 cap 2
+ y cost -1 cap 2
+ z cost -1
+RHS
+ rhs cap 3
+BOUNDS
+ BV b x
+ BV b y
+ UP b z 0.5
 ENDATA
 """
 EPS = F(1, 10**8)
@@ -132,6 +148,35 @@ def cone_answers(binary):
         yield "Cone" + precision, emit(problem, witness, report)
 
 
+def mixed_integer_answer(binary):
+    point, report = solve(binary, MILP, "f64", ["x", "y", "z"], "milp")
+    rows = (
+        ((2, 2, 0), 3),
+        ((1, 0, 0), 1),
+        ((0, 1, 0), 1),
+        ((0, 0, 1), F(1, 2)),
+        ((-1, 0, 0), 0),
+        ((0, -1, 0), 0),
+        ((0, 0, -1), 0),
+    )
+    problem = Problem((-1, -1, -1), rows, integers=(0, 1))
+    # This independent tree uses the original rows and two path slacks.
+    # The two bounds use x ≤ 0 or y ≤ 0. If both are ≥ 1 the capacity
+    # slack plus twice each branch slack equals -1.
+    tree = Split(
+        0,
+        0,
+        Leaf(((7, 1), (2, 1), (3, 1))),
+        Split(
+            1,
+            0,
+            Leaf(((8, 1), (1, 1), (3, 1))),
+            Leaf(((0, 1), (7, 2), (8, 2)), contradiction=True),
+        ),
+    )
+    return emit(problem, Witness(point, F(-3, 2), 0, tree=tree), report)
+
+
 def replay(binary, save, strict):
     source = (HERE / "Formats.lean").read_text()
     names = [
@@ -139,6 +184,8 @@ def replay(binary, save, strict):
         "Jkopt.errorBound",
         "Jkopt.transfer",
         "Jkopt.coneNonneg",
+        "Jkopt.splitBound",
+        "Jkopt.impossible",
         "Jkopt.widenSingle",
         "Jkopt.widenBfloat",
         "compressionGap",
@@ -223,6 +270,8 @@ def replay(binary, save, strict):
     for name, proof in cone_answers(binary):
         add(name, proof, "report")
         certified.append(name)
+    add("MixedInteger", mixed_integer_answer(binary), "report")
+    certified.append("MixedInteger")
     solve_end = time.perf_counter()
 
     # A rank-one QP with a cross term, an active constraint and mixed storage.

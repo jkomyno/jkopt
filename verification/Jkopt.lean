@@ -9,6 +9,27 @@ public import Mathlib.Tactic.Ring
 
 namespace Jkopt
 
+/-- A real-valued solver column restricted to the integers. -/
+def Integral (x : ℝ) : Prop := ∃ z : ℤ, x = z
+
+/-- Both children together cover every integer value. The directions are
+    nonnegative slacks so a leaf can reuse the same price check as an LP. -/
+theorem splitBound {x value lower : ℝ} (k : ℤ) (h : Integral x)
+    (left : 0 ≤ (k:ℝ) - x → lower ≤ value)
+    (right : 0 ≤ x - ((k:ℝ) + 1) → lower ≤ value) : lower ≤ value := by
+  obtain ⟨z, rfl⟩ := h
+  by_cases le : z ≤ k
+  · exact left (sub_nonneg.mpr (Int.cast_le.mpr le))
+  · apply right
+    rw [sub_nonneg, ← Int.cast_one (R := ℝ), ← Int.cast_add, Int.cast_le]
+    omega
+
+/-- A nonnegative linear combination of feasible slacks cannot equal -1. -/
+theorem impossible {s : ℝ} (identity : (-1:ℝ) = s) (positive : 0 ≤ s) : False := by
+  rw [← identity] at positive
+  norm_num at positive
+
+
 /-- Lorentz membership without a floating-point norm or square root. -/
 def Lorentz (n : ℕ) (t : ℝ) (v : ℕ → ℝ) : Prop :=
   0 ≤ t ∧ ∑ i ∈ Finset.range n, (v i)^2 ≤ t^2
