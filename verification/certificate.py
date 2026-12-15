@@ -274,6 +274,30 @@ theorem rejected : ¬ feasible badPoint ∧
     return code
 
 
+def emit_nearby(problem, optimum, observed, reported, tolerance):
+    """Check proximity to an exact optimum without calling the output feasible."""
+    if optimum.epsilon != 0 or len(observed) != len(problem.linear):
+        raise ValueError("need an exact optimum and all observed coordinates")
+    upper = number(tolerance)
+    values = "".join(
+        f"if i = {i} then {number(v)} else " for i, v in enumerate(observed)
+    )
+    differences = [f"(observed {i} - point {i})" for i in range(len(observed))]
+    differences += [
+        "(cost observed - cost point)",
+        f"({number(reported)} - cost point)",
+    ]
+    bounds = " ∧ ".join(f"(-{upper} ≤ {d} ∧ {d} ≤ {upper})" for d in differences)
+    return (
+        emit(problem, optimum)
+        + f"""
+noncomputable def observed (i : ℕ) : ℝ := {values}0
+theorem nearby : {bounds} := by
+  norm_num [cost, point, observed, scalar]
+"""
+    )
+
+
 def check(source, names, timeout=90):
     """Require a clean kernel run and one axiom audit for every requested theorem."""
     source += "\n" + "\n".join(f"#print axioms {name}" for name in names)

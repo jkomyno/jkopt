@@ -1,6 +1,7 @@
 """Run actual jkopt solves and replay kernel checks. No network or external solver."""
 
 import argparse
+import csv
 import subprocess
 import sys
 import tempfile
@@ -8,8 +9,8 @@ import time
 from fractions import Fraction as F
 from pathlib import Path
 
-from certificate import HERE, Problem, Witness, Word, check, emit
-from recover import recover
+from certificate import HERE, Problem, Witness, Word, check, emit, emit_nearby, number
+from recover import reconstruct, recover
 
 sys.path.insert(0, str(HERE.parent / "scripts"))
 from check_small_lp import instance, mps
@@ -164,6 +165,25 @@ def mixed_integer_answer(binary):
     return emit(problem, recover(problem, point), report)
 
 
+def audit_cases():
+    """Preserve the baseline failures, including answers above the true cost."""
+    path = HERE.parent / "benchmarks/results/lean-lp-exceptions.tsv"
+    with path.open() as stream:
+        rows = list(csv.DictReader(stream, delimiter="\t"))
+    if len({int(r["seed"]) for r in rows}) != 37 or len(rows) != 37:
+        raise ValueError("missing or duplicate audited LP")
+    if sum(r["old_status"] == "Optimal" for r in rows) != 18:
+        raise ValueError("unexpected archived false optimum count")
+    for r in rows:
+        report = (
+            Word.double(float(r["old_objective"]))
+            if r["old_status"] == "Optimal"
+            else None
+        )
+        yield int(r["seed"]), report
+    yield 76570, None  # The previously rounded zero objective was within tolerance.
+
+
 def replay(binary, save, strict):
     source = (HERE / "Formats.lean").read_text()
     names = [
@@ -242,6 +262,34 @@ def replay(binary, save, strict):
                 add(name, emit(p, w, report), "report")
                 seen.add((point, report))
             certified.append(name)
+    # Additional misses and numerical stops found by the million-case audit.
+    # Require the original words when the optimum is representable. For
+    # rounded vertices, prove proximity for the actual point and both costs.
+    rounded = (96590, 281699, 299942, 362334, 447374, 447790, 700847, 754204, 854045)
+    for seed, old_report in audit_cases():
+        cost, rows = instance(seed)
+        point, report = solve(binary, mps(cost, rows), "f64", ["x", "y"], "simplex")
+        rows += [(-1, 0, 0), (0, -1, 0), (1, 0, 10), (0, 1, 10)]
+        p = Problem(cost, tuple(((a, b), rhs) for a, b, rhs in rows))
+        name = f"Audit{seed}"
+        if seed in rounded:
+            optimum = reconstruct(p, point)
+            code = emit_nearby(p, optimum, point, report, F(1, 10**12))
+            extra = "nearby"
+        else:
+            code = emit(p, recover(p, point), report)
+            extra = "report"
+            certified.append(name)
+        if old_report is not None:
+            # State the scaled test directly against the proven optimal
+            # cost. Do not trust the reference value or error in the TSV.
+            code += f"""
+theorem missed : max 1 |cost point| / 10^8 < |{number(old_report)} - cost point| := by
+  norm_num [cost, point, scalar, abs_eq_max_neg, max_def]
+"""
+            names.append(name + ".missed")
+        add(name, code, extra)
+
     for name, proof in cone_answers(binary):
         add(name, proof, "report")
         certified.append(name)
@@ -262,9 +310,10 @@ def replay(binary, save, strict):
             file.write(source)
     check(source, names)
     end = time.perf_counter()
+    print(f"Proved proximity to exact optima on rounded vertices {rounded}")
     print(f"Certified live solves: {', '.join(certified)}")
     print(
-        "Certified mixed-storage QP and four LP optima. Refuted all three archived claims."
+        "Certified mixed-storage QP. Refuted 3 archived points and 18 further objective claims."
     )
     print(
         f"Solver runs and emission {solve_end - start:.3f}s, Lean replay and audit {end - solve_end:.3f}s"

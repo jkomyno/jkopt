@@ -4,8 +4,8 @@ import unittest
 from fractions import Fraction
 from unittest.mock import patch
 
-from certificate import Leaf, Problem, Split, Witness, Word, check, verify
-from recover import recover
+from certificate import Leaf, Problem, Split, Witness, Word, check, emit_nearby, verify
+from recover import reconstruct, recover
 
 LP = Problem((1,), (((-1,), -1),))
 GOOD = Witness((1,), 1, 0, ((0, 1),))
@@ -22,6 +22,19 @@ class Recovery(unittest.TestCase):
         verify(p, witness, Word.double(0.5))
         with self.assertRaisesRegex(ValueError, "gap"):
             recover(p, point)
+
+    def test_nearby_is_distinct_from_feasibility(self):
+        # The objective is exact even if the second coordinate violates y >= 1.
+        p = Problem((1, 0), (((-1, 0), -1), ((0, -1), -1)))
+        point = (1, Word("f64", 0x3FEFFFFFFFFFFFFF))
+        with self.assertRaisesRegex(ValueError, "infeasible"):
+            recover(p, point)
+        w = reconstruct(p, point)
+        self.assertEqual(w.point, (1, 1))
+        for tolerance, report in [(0, 1), (Fraction(1, 10**12), 2)]:
+            code = emit_nearby(p, w, point, report, tolerance)
+            with self.assertRaisesRegex(RuntimeError, "error:"):
+                check("import Jkopt\nopen Jkopt\n" + code, ["result", "nearby"])
 
     def test_negative_split_and_shared_budget(self):
         p = Problem((-1,), (((1,), Fraction(-1, 2)),), integers=(0,))

@@ -67,6 +67,21 @@ def recover(problem, point, epsilon=0, *, budget=4096):
     Return a proposal for the original point, preserving every input word.
     A search failure says nothing about the validity of the answer.
     """
+    return _search(problem, point, epsilon, budget, reconstruct=False)
+
+
+def reconstruct(problem, hint, *, budget=4096):
+    """Suggest a rational optimum near a continuous answer, which may be infeasible.
+
+    Use emit_nearby to check both the new optimum and its distance from the
+    original output. This never establishes feasibility of the hint.
+    """
+    if problem.integers:
+        raise ValueError("reconstruction requires a continuous model")
+    return _search(problem, hint, 0, budget, reconstruct=True)
+
+
+def _search(problem, point, epsilon, budget, *, reconstruct):
     n = len(problem.linear)
     if (
         not 1 <= n <= 8
@@ -84,7 +99,7 @@ def recover(problem, point, epsilon=0, *, budget=4096):
     x = tuple(map(exact, point))
     offset, eps = exact(problem.offset), exact(epsilon)
     rows = tuple((tuple(map(exact, a)), exact(b)) for a, b in problem.rows)
-    if eps < 0 or any(dot(a, x) > b for a, b in rows):
+    if eps < 0 or (not reconstruct and any(dot(a, x) > b for a, b in rows)):
         raise ValueError("negative tolerance or infeasible point")
     for j in problem.integers:
         if x[index(j, n)].denominator != 1:
@@ -162,7 +177,9 @@ def recover(problem, point, epsilon=0, *, budget=4096):
     if result is None:
         raise ValueError("no supporting prices found")
     y, prices = result
-    if cost(y) < lower:
+    if reconstruct:
+        point = y
+    elif cost(y) < lower:
         raise ValueError("gap exceeds tolerance")
     squares = tuple((w, r, -dot(r, y)) for w, r in decomposition)
     return Witness(point, cost(y), epsilon, prices, squares)

@@ -108,7 +108,7 @@ cargo +"$nightly" fuzz run --target "$host" --fuzz-dir .fuzz models -- -runs=${J
 """
 
 [tasks.check-lean]
-description = "Replay LP and convex QP certificates and reject invalid proofs"
+description = "Replay LP, QP, SOCP and MILP certificates and reject invalid proofs"
 tools = { "github:leanprover/lean4" = "4.36.0" }
 run = """
 set -eu
