@@ -1,0 +1,3 @@
+name	development	reference_status	reference	solver	position	limit_s	wall_limit_s	status	accepted	check	objective	bound	gap	nodes	solve_s	wall_s	peak_mib	sense	first_incumbent_s	detail
+neos-2626858-aoos	0	inf		baseline	1	60.0	90.0	TimeLimit	0			1.1904154299328974e1		292533	60.000024458	60.012863	9.02	min		-
+neos-2626858-aoos	0	inf		jkopt	2	60.0	90.0	Infeasible	1					36721	10.166573417	10.175064	9.0	min		-

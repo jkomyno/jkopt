@@ -141,9 +141,11 @@ regressions. Historical measurements below describe the builds that produced the
   nor `neos-3699377-maori` returned an incumbent. The [full replay](benchmarks/holdout.md#root-retry-on-all-60-models)
   had no numerical stops at 10 s. The [60 s replay](benchmarks/holdout.md#root-recovery-at-60-seconds)
   also had none, with all 60 audits passing.
-- [ ] **Lost infeasibility proof on `neos-2626858-aoos`.** The
+- [x] **Lost infeasibility proof on `neos-2626858-aoos`.** The
   [60 s replay](benchmarks/holdout.md#root-recovery-at-60-seconds)
   timed out after 193,641 nodes. The earlier proof took 79,143 nodes.
+  [Tighter integer row bounds](benchmarks/holdout.md#bounded-remainders)
+  restored the proof in 36,721 nodes at 10.17 s.
 - [x] **Indicator constraints are not read.** 6 of 60 held-out models
   use MPS `INDICATORS` sections. SCIP solves them. Fixed: the parser
   reads them. Fixed switches now bypass big-M. Variable switches use

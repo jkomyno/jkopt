@@ -1,4 +1,4 @@
-# Milestones 5–29
+# Milestones 5–30
 
 ## Milestone 5. Portable solver sessions
 
@@ -339,3 +339,18 @@ uv run scripts/compare_miplib_root.py "$before" "$after" --seconds 3 \
   --nodes 256 --iterations 10000000 \
   --names $(awk -F '\t' 'NR>1 && $15>=256{print $1}' benchmarks/results/cuboids-1s.tsv)
 ```
+
+## Milestone 30. Tighten integer rows with a bounded remainder
+
+In a row such as `4000 sum(x) + z ≥ 4200`, binary `z` cannot make
+one unit of the sum sufficient. The left side must reach at least
+8000. [Presolve](../src/pdlp/milp/integral.rs) takes the term with
+smallest absolute coefficient and computes the GCD of the others.
+When the term's range is narrower than the GCD, round the remaining
+sum with the most favorable value of that term, then restore the
+least favorable value. This preserves all feasible integer points
+without changing the matrix. Signed integer tests compare both sides
+against enumeration over 4,428 combinations of bounds and coefficients.
+
+The [paired replay](../benchmarks/holdout.md#bounded-remainders)
+recovered an infeasibility proof on `neos-2626858-aoos` at 60 seconds.

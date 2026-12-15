@@ -260,3 +260,25 @@ isolate the impact of any single change on speed.
 uv run scripts/compare_miplib.py "$after" --jkopt-only \
   --manifest benchmarks/holdout.tsv --seconds 60
 ```
+
+## Bounded remainders
+
+On [neos-2626858-aoos](results/aoos-remainder.tsv), `57a07d7`
+timed out after 292,533 nodes in 60 s. With tighter integer rows,
+`4b47895` proved infeasibility after 36,721 nodes in 10.17 s.
+This model motivated the change, so the replay measures a regression
+fix. It gives no independent estimate of generalization.
+
+The [10 s sweep](results/remainder-holdout-10s.tsv) stopped at 36,519
+nodes on that model. Across all 60 instances the same eight proofs,
+33 points and 58 finite bounds as in the [earlier sweep](results/root-retry-holdout-10s.tsv)
+were present, with no numerical stops or failed audits. Two single-thread
+processes split the manifest at row 30, sharing the host with builds
+and tests. Both release builds used `direct`.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --baseline "$before" \
+  --manifest benchmarks/holdout.tsv --seconds 60 --names neos-2626858-aoos
+uv run scripts/compare_miplib.py "$after" --jkopt-only \
+  --manifest benchmarks/holdout.tsv --seconds 10
+```
