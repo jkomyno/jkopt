@@ -1,4 +1,4 @@
-# Milestones 5–28
+# Milestones 5–29
 
 ## Milestone 5. Portable solver sessions
 
@@ -306,4 +306,36 @@ uv run scripts/compare_miplib.py "$after" --baseline "$before" --seconds 10 \
   --names fhnw-binpack4-4 fhnw-binpack4-48
 uv run scripts/compare_miplib.py "$after" --jkopt-only --seconds 1 \
   --names $(awk -F '\t' '$5=="jkopt"{print $1}' benchmarks/results/switches-1s.tsv)
+```
+
+## Milestone 29. Signed clique cuts
+
+When a violated triangle contains three mutually exclusive literals,
+[extend it](../src/pdlp/milp/odd_cycle.rs) with other literals that
+conflict with every member. Each additional choice keeps the upper
+bound at one. The search remembers which triangles previous cuts
+already cover. Small mixed models also run the primal dive from eight
+binary columns.
+
+The [regression](../tests/milp.rs) has three groups of size 4, 5, 6,
+8, 10, 12, 16 or 20. Within a group each pair satisfies
+`0.5 x_i + 0.5 x_j + 0.25 t ≥ 0.75`, with binary choices and one
+shared continuous variable in [0,1]. At most one choice can be zero
+per group. On the first four sizes the previous CLI used 5, 6, 11
+and 197 nodes. It hit the 256-node cap on the last four. All eight
+close in two LP solves at `57a07d7`.
+
+An initial greedy search at `851ad9f` worsened the incumbent on
+`gmu-35-40` from −2,303,997.46 to −1,738,628.80 at 256 nodes in all
+three trials. Extending violated triangles restored the earlier
+incumbent and iteration count. On [46 matched pairs](../benchmarks/results/clique-256.tsv)
+the final version kept all statuses and incumbent values. Two bounds
+improved slightly under the three-second limit. The cut budget depends
+on elapsed time, so this comparison does not establish general progress
+on the root bound.
+
+```sh
+uv run scripts/compare_miplib_root.py "$before" "$after" --seconds 3 \
+  --nodes 256 --iterations 10000000 \
+  --names $(awk -F '\t' 'NR>1 && $15>=256{print $1}' benchmarks/results/cuboids-1s.tsv)
 ```
