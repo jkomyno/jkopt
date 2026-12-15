@@ -19,6 +19,7 @@ mod capacity;
 mod cardinality;
 mod chains;
 mod conflict;
+mod cuboids;
 mod disjunction;
 mod dive;
 mod domains;
@@ -700,6 +701,10 @@ fn search(
         .or_else(|| {
             bins::solve(problem, integer_columns, expired)
                 .map(|point| (MilpMethod::BinPacking, point))
+        })
+        .or_else(|| {
+            cuboids::solve(problem, integer_columns, expired)
+                .map(|point| (MilpMethod::Presolve, point))
         })
         .or_else(|| {
             precedence::solve(problem, integer_columns, expired)

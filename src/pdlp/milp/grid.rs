@@ -124,6 +124,7 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
         if stop() {
             return false;
         }
+
         let mut axes = BTreeSet::new();
 
         for &j in cols {
