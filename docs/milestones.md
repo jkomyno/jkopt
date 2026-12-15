@@ -1,4 +1,4 @@
-# Milestones 5–23
+# Milestones 5–26
 
 ## Milestone 5. Portable solver sessions
 
@@ -213,3 +213,53 @@ binary decisions for every cross-chain pair. On `supportcase26` the
 bound and schedule agree within 1e-11 before the first LP. An
 [independent rational calculation](../benchmarks/milp-23.md)
 confirms the result and exposes a conflict with the MIPLIB reference.
+
+## Milestone 24. Feasible flows after rounding
+
+For a model with binary switches and continuous variables, fix switches
+above 1e-6 to one and the others to zero, then solve for the flows.
+If needed, try thresholds of 0.5 and 1 − 1e-6 and finally open all
+switches. The [search](../src/pdlp/milp/neighborhood.rs) charges each LP
+to the solve limits and rechecks every point on the original model.
+
+At [one second](../benchmarks/results/switches-1s.tsv), `63c5ab4` found
+94 checked points against 92 for `8f04b8f`. Both proved the same 20
+results with no audit failures. The 177 pairs cover the milestone 20
+development list except for the [reference conflict](../benchmarks/milp-23.md).
+At [ten seconds](../benchmarks/results/switches-10s.tsv) the earlier build
+still had no points on the two gains. The new build found its first point
+at 0.15 s on `b1c1s1` and 0.10 s on `tr12-30`. Neither closed.
+
+## Milestone 25. Fixed charges
+
+On models with positive switch costs, `ec98a73` tries up to eight
+reweighted relaxations. Divide each charge by the previous switch
+value, capped at a factor of 256. This favors concentrating flow on
+fewer switches. Fix the switches and solve with the original costs
+before accepting an improvement.
+
+In [three paired trials](../benchmarks/results/switches-reweighted.tsv)
+at five seconds, the cost on `b1c1s1` fell from 70,433.52 to
+33,303.30–33,476.51. On `tr12-30` the new cost of 136,251 beat one
+earlier result and lost to two. The comparison uses one CPU thread,
+`direct` release builds, tolerance 1e-8 and a shared host. These are
+development models. The two gains in coverage do not establish an
+overall lead on incumbent quality.
+
+```sh
+uv run scripts/compare_miplib.py "$fixed" --baseline "$before" --seconds 1 \
+  --names $(awk -F '\t' '$5=="jkopt" && $1!="supportcase26"{print $1}' benchmarks/results/branch-10s.tsv)
+uv run scripts/compare_miplib.py "$fixed" --baseline "$before" --seconds 10 --names b1c1s1 tr12-30
+uv run scripts/compare_miplib.py "$reweighted" --baseline "$fixed" --seconds 5 --names b1c1s1 tr12-30
+```
+
+## Milestone 26. Integer congruences
+
+In an integer equality, divide by the common factor of the coefficients.
+Modulo the GCD of all coefficients except one, the remaining variable
+has just one possible residue. [Presolve](../src/pdlp/milp/integral.rs)
+tightens both finite bounds and retains short lists of admissible values
+for branching. The tests compare 615 signed intervals with direct
+divisibility checks, including intervals ending at ±2⁵³. The
+[composite-modulus regression](../tests/milp.rs) proves infeasibility
+before the first LP and recovers the optimum when one endpoint moves.
