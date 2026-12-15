@@ -282,3 +282,18 @@ uv run scripts/compare_miplib.py "$after" --baseline "$before" \
 uv run scripts/compare_miplib.py "$after" --jkopt-only \
   --manifest benchmarks/holdout.tsv --seconds 10
 ```
+
+## Disjoint packing proof
+
+At `8e3b089`, the [10 s replay](results/disjoint-holdout-10s.tsv)
+returned seven optima, two infeasibility proofs and 51 time limits.
+All 60 audits passed. The [preceding run](results/remainder-holdout-10s.tsv)
+had the same 33 models with points and 58 with finite bounds.
+Only `neos-1445743` changed status, reaching Optimal in 5.91 s.
+It was already a development case at this point.
+
+Of the 33 shared incumbents, two improved, two worsened and 29 tied.
+Of the 58 shared bounds, four improved, four worsened and 50 tied.
+The comparison treats differences below one part per million of
+the larger absolute value or one, whichever is greater, as ties.
+The two processes again split the manifest at row 30 on a shared host.
