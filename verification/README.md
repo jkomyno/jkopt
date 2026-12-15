@@ -3,7 +3,7 @@
 Run `mise run check-lean` from the repository root. The first run needs
 network access to install Lean 4.36.0, Lake packages and the relevant mathlib
 cache. Subsequent proof checks can use the installed tools and local artifacts.
-The task builds the release CLI and two examples, exercises controls and checks one
+The task builds the release CLI and three examples, exercises controls and checks one
 batch of proofs. This adds no dependency or work to a normal Rust solve.
 
 ## What a pass means
@@ -140,6 +140,42 @@ Inputs accept integers, fractions and tagged words. Use `Word("f32", 0x3f800000)
 for a stored single-precision 1. A bare Python float is rejected. Use
 `Word.double` for the exact value stored after conversion to binary64.
 
+## Sparse row arithmetic
+
+The [Rust example](../examples/lean_rows.rs) evaluates individual products
+and prefixes of five rows with `Csr::cast`, `Real::from_f64` and
+`Csr::row_dot` in both iteration precisions. It exports the original and
+stored input words and the output words. Each prefix is a separate row.
+The [replay](arithmetic.py) uses these observations to check local errors
+against fixed budgets. It also proves the exact row result and the actual
+last prefix. Each listed loss consumes the entire row budget. All other
+stages must have zero error.
+
+| Original calculation | Exact | Observed f32 | Observed f64 | Loss |
+| --- | ---: | ---: | ---: | --- |
+| 16777217 − 16777216 | 1 | 0 | 1 | Input conversion |
+| −(1 + 2⁻²³)(1 − 2⁻²³) + 1 | 2⁻⁴⁶ | 0 | 2⁻⁴⁶ | Product |
+| 2²⁴ + 1 − 2²⁴ | 1 | 0 | 1 | Accumulation |
+| 2⁵³ + 1 − 2⁵³ | 1 | 0 | 0 | Accumulation in both precisions |
+| 2⁻¹⁵⁰ × 1 | 2⁻¹⁵⁰ | 0 | 2⁻¹⁵⁰ | Input conversion to zero |
+
+`productError` separates the change in the exact product due to input
+conversion from the rounding of the stored product. `reductionError`
+adds two child error bounds and the local addition error. It applies to
+any binary reduction tree with evidence for its own operations. The CPU
+evidence covers the stated left-to-right order.
+
+For a row with observed activity z, verified absolute error bound e and
+upper limit b, `rowDecision` proves two implications.
+
+* If z + e ≤ b, the original row holds.
+* If b < z − e, the original row is violated.
+
+Otherwise the bound alone leaves the decision open. For example, the
+fourth row has z = 0 and e = 1 even in f64. With b = 0, the exact result
+1 violates the constraint. The replay checks these observations offline.
+It cannot establish the behavior of every input, compiler or device.
+
 ## Precision and trust
 
 The [decoder](Jkopt.lean) models binary16, bfloat16, binary32 and binary64.
@@ -178,9 +214,9 @@ the resulting error. It assumes no particular device rounding behavior.
 The trusted input boundary includes the Python model translation, QPS
 fixtures, CLI text round-trip and correspondence of the emitted statement
 to the intended problem. Inspect the generated statement when changing
-any of them. The proofs cover the represented model. They do not verify
-Rust implementations, device casts, intermediate floating-point arithmetic,
-convergence or internal search decisions. The cone and ray examples export
+any of them. The proofs cover the represented model and the supplied arithmetic
+observations. Rust implementations, device casts, unobserved operations,
+convergence and internal search decisions remain outside the proofs. The cone and ray examples export
 coefficients and answer bits from Rust. Their shapes and variable bounds
 are part of the fixtures. The other examples state their original models
 separately from the CLI input. Large sparse proof generation remains open.

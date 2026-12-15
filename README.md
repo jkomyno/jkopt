@@ -396,8 +396,10 @@ correction on the CPU in `f64`.
 Run `mise run check-lean` for independent checks of small CPU LP, convex QP,
 SOCP and MILP answers. The [Lean guide](verification/README.md) shows how to
 recover a witness, prove feasibility and bound the objective error. Separate
-checks measure distance to exact optima for rounded vertices. Verification
-runs outside the solver.
+checks measure distance to exact optima for rounded vertices and
+[bound sparse row errors](verification/README.md#sparse-row-arithmetic)
+from conversion, products and accumulation. Verification runs outside
+the solver.
 
 ## Devices
 
