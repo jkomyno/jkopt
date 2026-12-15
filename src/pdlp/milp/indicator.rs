@@ -1,5 +1,7 @@
 //! Rows that hold only while a binary column takes one value.
 
+pub(super) mod paths;
+
 use super::rounding::{product, sum};
 use super::{Incumbent, MilpError, SettingsError, candidate_on_rows};
 use crate::{Bounds, Csr, Problem, Sense};

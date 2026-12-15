@@ -461,8 +461,18 @@ fn feasible_node(
 pub fn solve_milp(
     problem: &Problem,
     integer_columns: &[usize],
+    settings: Settings,
+    node_limit: u64,
+) -> Result<MilpSolution, MilpError> {
+    solve_original(problem, integer_columns, settings, node_limit, None)
+}
+
+fn solve_original(
+    problem: &Problem,
+    integer_columns: &[usize],
     mut settings: Settings,
     node_limit: u64,
+    indicators: Option<(&Problem, &[Indicator])>,
 ) -> Result<MilpSolution, MilpError> {
     let control = settings.control.take();
     settings.control = control.as_ref().map(Control::nested);
@@ -480,7 +490,7 @@ pub fn solve_milp(
         settings,
         node_limit,
         report,
-        Origin::Original,
+        Origin::Original(indicators),
     )?;
     report(result.progress());
 
@@ -543,7 +553,13 @@ pub fn solve_milp_with_indicators(
     let reformulated = indicator::reformulate(problem, integer_columns, indicators)?;
     let setup = start.elapsed();
     settings.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
-    let mut result = solve_milp(&reformulated, integer_columns, settings, node_limit)?;
+    let mut result = solve_original(
+        &reformulated,
+        integer_columns,
+        settings,
+        node_limit,
+        Some((problem, indicators)),
+    )?;
 
     if let Some(point) = result.incumbent.take() {
         result.incumbent =
@@ -598,8 +614,8 @@ impl MilpSolution {
     }
 }
 
-enum Origin {
-    Original,
+enum Origin<'a> {
+    Original(Option<(&'a Problem, &'a [Indicator])>),
     Reduced,
     Neighborhood(Incumbent),
 }
@@ -612,7 +628,7 @@ fn search(
     settings: Settings,
     node_limit: u64,
     report: impl Fn(Progress),
-    origin: Origin,
+    origin: Origin<'_>,
 ) -> Result<MilpSolution, MilpError> {
     use MilpStatus::*;
 
@@ -641,7 +657,11 @@ fn search(
         return Err(MilpError::InvalidTolerance);
     }
 
-    let original_search = matches!(origin, Origin::Original);
+    let original_search = matches!(origin, Origin::Original(_));
+    let indicators = match &origin {
+        Origin::Original(data) => *data,
+        _ => None,
+    };
     let incumbent = match origin {
         Origin::Neighborhood(point) => Some(point),
         _ => None,
@@ -702,6 +722,19 @@ fn search(
 
     if device != Device::Cpu {
         return Err(MilpError::UnsupportedDeviceModel);
+    }
+
+    if let Some((p, gates)) = indicators
+        && let Some(point) = indicator::paths::trial(p, integer_columns, gates, expired)
+        && point.violation == 0.
+    {
+        result.status = Optimal;
+        result.best_bound = Some(point.objective);
+        result.gap = Some(0.);
+        result.incumbent = Some(point);
+        result.solve_time = start.elapsed();
+        result.first_incumbent_time = Some(result.solve_time);
+        return Ok(result);
     }
 
     // A master has only unit costs, so it cannot itself contain the
