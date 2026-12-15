@@ -1,0 +1,5 @@
+name	development	reference_status	reference	solver	position	limit_s	wall_limit_s	status	accepted	check	objective	bound	gap	nodes	solve_s	wall_s	peak_mib	sense	first_incumbent_s	detail
+mspsphard03i	0	opt	30	HiGHS-1.16.1	1	10.0	40.0	InputError	0							0.237348	49.38	min		HiGHS could not read mspsphard03i.mps
+mspsphard03i	0	opt	30	jkopt	2	10.0	40.0	TimeLimit	0		3.1000000000000000e1	2.0000000000000000e1	0.3548387096774194	21	10.004010667	10.06659	95.98	min	0.038295291	-
+mspsphard01i	0	opt	35	jkopt	1	10.0	40.0	TimeLimit	0		3.5000000000000000e1	1.8000000000000000e1	0.4857142857142857	87	10.001703750	10.037254	62.59	min	0.026302458	-
+mspsphard01i	0	opt	35	HiGHS-1.16.1	2	10.0	40.0	InputError	0							0.156549	44.88	min		HiGHS could not read mspsphard01i.mps

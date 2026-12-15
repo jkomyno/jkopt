@@ -1046,3 +1046,23 @@ replaced a timeout at bound nine with a proof of 44 in 17.6–18.5 ms
 rejected the input. Across the [six indicator models](../benchmarks/results/indicator-six-1s.tsv)
 at one second, the last two milestones added two proofs. Four models
 still timed out without points. Both solved models guided development.
+
+## Milestone 58. Staffing and project start times
+
+The [project heuristic](../src/pdlp/milp/indicator/project.rs)
+reads precedence arcs and staffing choices from resource rows for
+the first period. For each task it enumerates minimal worker sets.
+It tries different priority orders, using a bit per period at each
+resource load level to find the earliest available start. Propagation
+fills the remaining columns. The original rows and active indicators
+check the whole schedule.
+
+In [three one-second trials](../benchmarks/results/project-starts-1s.tsv)
+both development models gained points. The makespan was 35 on
+`mspsphard01i` and 31 on `mspsphard03i`. The first matches the
+reference, and the second misses by one period. The lower bounds
+were 18 and 20, down from 21 on the second model. The
+[ten-second run](../benchmarks/results/project-starts-10s.tsv)
+gave the same results. HiGHS rejected both inputs. The
+[six-model comparison](../benchmarks/results/project-indicators.tsv)
+retained both existing proofs.
