@@ -57,15 +57,15 @@ Lean checks the concrete result in each case. The per-batch subprocess has
 a 90-second deadline and uses a single Lean worker with a 2048 MB Lean memory
 limit. The input is trusted local code. This is not a sandbox for arbitrary Lean.
 
-The standard replay runs 74 CPU solves. The claims depend on the returned status and point.
+The standard replay runs 84 CPU solves. The claims depend on the returned status and point.
 
 | Live outputs | Check |
 | --- | --- |
 | 6 LP and convex QP examples | Exact feasibility and absolute gap at most 1e-8 in both iteration precisions. One QP has a cross term. |
 | 11 runs of four scaled LPs | Exact feasibility and zero gap with `--strict`, which CI uses. Simplex and automatic selection cover all four. PDHG covers the three archived false optima. |
-| 35 further simplex solves | Exact feasibility, objective and zero gap on the exported binary64 words. |
+| 42 further simplex solves | Exact feasibility, objective and zero gap on the exported binary64 words. |
 | 6 PDHG solves | Seeds 157, 103985 and 795810 in f32 and f64. Exact feasibility and zero gap on the exported words. Identical answers on the same model share a proof. |
-| 11 rounded LP vertices | A separate rational optimum, each coordinate of the exported point, its cost and the reported objective are checked. Each difference from the exact optimum must be within 1e-12. Lean also checks the maximum violation and whether the exported point is feasible. |
+| 14 rounded LP vertices | A separate rational optimum, each coordinate of the exported point, its cost and the reported objective are checked. Each difference from the exact optimum must be within 1e-12. Lean also checks the maximum violation and whether the exported point is feasible. |
 | 2 [affine cone solves](../examples/lean_cone.rs) | Minimize t with (t + 2, 3, 4) in the Lorentz cone. Both precisions pass at 1e-8 with the recovered dual (1, −3/5, −4/5). |
 | 2 [simplex witnesses](../examples/lean_rays.rs) | A signed Farkas certificate proves infeasibility. A feasible base point and a direction with negative slope prove unboundedness below. |
 | 1 MILP | A two-split proof gives −3/2 for two binaries and a continuous variable. The root relaxation is −2. |
@@ -73,8 +73,8 @@ The standard replay runs 74 CPU solves. The claims depend on the returned status
 For each rounded vertex, `rowError` proves the largest positive excess
 over all five upper rows and four box bounds. It checks each inequality
 `a·x − b ≤ 2⁻⁵³ (1 + |b| + Σ |aᵢ xᵢ|)` using the actual exported words.
-Seeds 447790 and 777889 are exactly feasible among the eleven. The other
-nine violate at least one row. The largest excess is 1 / 262144 on seed
+Seeds 447790, 777889 and 1598868 are exactly feasible among the fourteen.
+The other eleven violate at least one row. The largest excess is 1 / 262144 on seed
 571892, about 3.815e-6 in original units. A relative tolerance
 does not guarantee a given absolute error.
 
@@ -87,7 +87,7 @@ each real cost threshold. Both examples use the actual simplex witnesses.
 A numerical certificate with a small violation may fail this exact test.
 
 Lean also refutes the three [archived simplex answers](../benchmarks/conflict-cuts.md#open-lp-accuracy-failures)
-and proves the four exact optima. It checks all 18 further historical
+and proves the four exact optima. It checks all 20 further historical
 objective misses against the proven cost of an optimizer. A synthetic rank-one QP exercises mixed
 storage. [Controls](test_certificate.py) include a broken decoder, a missing
 cross term, negative prices, infeasible cone and integer points, invalid

@@ -202,25 +202,42 @@ def mixed_integer_answer(binary):
 
 def audit_cases():
     """Preserve the baseline failures, including answers above the true cost."""
-    path = HERE.parent / "benchmarks/results/lean-lp-exceptions.tsv"
-    with path.open() as stream:
-        rows = list(csv.DictReader(stream, delimiter="\t"))
-    if len({int(r["seed"]) for r in rows}) != 37 or len(rows) != 37:
-        raise ValueError("missing or duplicate audited LP")
-    if sum(r["old_status"] == "Optimal" for r in rows) != 18:
-        raise ValueError("unexpected archived false optimum count")
-    for r in rows:
-        report = (
-            Word.double(float(r["old_objective"]))
-            if r["old_status"] == "Optimal"
-            else None
-        )
-        yield int(r["seed"]), report
+    seen = set()
+    for label, count, misses in (("exceptions", 37, 18), ("holdout", 8, 2)):
+        path = HERE.parent / f"benchmarks/results/lean-lp-{label}.tsv"
+        with path.open() as stream:
+            rows = list(csv.DictReader(stream, delimiter="\t"))
+        if (
+            len(rows) != count
+            or sum(r["old_status"] == "Optimal" for r in rows) != misses
+        ):
+            raise ValueError(f"unexpected archived LP counts in {label}")
+        for r in rows:
+            seed = int(r["seed"])
+            if seed in seen or r["old_status"] not in ("Optimal", "NumericalError"):
+                raise ValueError(f"invalid archived LP {seed}")
+            seen.add(seed)
+            report = (
+                Word.double(float(r["old_objective"]))
+                if r["old_status"] == "Optimal"
+                else None
+            )
+            yield seed, report
     yield 157, None  # The symmetric PDHG gap hid an objective miss.
     yield 76570, None  # The previously rounded zero objective was within tolerance.
     # Check the worst cost and row errors found when auditing the coordinates,
     # including a bounded column whose improving reduced cost was skipped.
-    for seed in (329673, 361201, 493904, 571892, 777889, 801767, 813828):
+    for seed in (
+        329673,
+        361201,
+        493904,
+        571892,
+        777889,
+        801767,
+        813828,
+        1011010,
+        1404917,
+    ):
         yield seed, None
 
 
@@ -326,6 +343,9 @@ def replay(binary, save, strict):
         754204,
         777889,
         854045,
+        1011010,
+        1598868,
+        1621835,
     )
     for seed, old_report in audit_cases():
         cost, rows = instance(seed)
@@ -397,7 +417,7 @@ theorem missed : max 1 |cost point| / 10^8 < |{number(old_report)} - cost point|
     print(f"Proved proximity to exact optima on rounded vertices {rounded}")
     print(f"Certified live solves: {', '.join(certified)}")
     print(
-        "Certified mixed-storage QP. Refuted 3 archived points and 18 further objective claims."
+        "Certified mixed-storage QP. Refuted 3 archived points and 20 further objective claims."
     )
     print(
         f"Solver runs and emission {solve_end - start:.3f}s, Lean replay and audit {end - solve_end:.3f}s"
