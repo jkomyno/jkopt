@@ -106,3 +106,21 @@ mkdir -p .fuzz/corpus/models
 cp scripts/fuzz/seeds/* .fuzz/corpus/models/
 cargo +"$nightly" fuzz run --target "$host" --fuzz-dir .fuzz models -- -runs=${JKOPT_FUZZ_RUNS:-20000} -max_len=4096 -timeout=5
 """
+
+[tasks.check-lean]
+description = "Replay LP and convex QP certificates and reject invalid proofs"
+tools = { "github:leanprover/lean4" = "4.36.0" }
+run = """
+set -eu
+(
+    cd verification
+    lean --version | grep -F 'version 4.36.0,'
+    if [ ! -f .lake/packages/mathlib/.lake/build/lib/lean/Mathlib/Tactic/Ring.olean ]; then
+        MATHLIB_CACHE_PARALLEL_MAX=4 lake exe cache get Mathlib.Basic.Real.Basic Mathlib.Tactic.NormNum Mathlib.Tactic.Ring
+    fi
+    lake build Jkopt
+)
+cargo build --locked --release --bin jkopt
+python3 -B verification/test_certificate.py
+python3 -B verification/replay.py target/release/jkopt
+"""
