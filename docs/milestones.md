@@ -559,3 +559,31 @@ the assignment. Pricing and LP bounds remain independent of this search.
 uv run scripts/compare_miplib.py "$after" --baseline "$before" \
   --manifest benchmarks/holdout.tsv --seconds .25 --names neos-555424
 ```
+
+## Milestone 38. Remove irrelevant terms from integer rows
+
+For each side of an integer row, compute the last admissible multiple
+of the other coefficients' GCD under the most favorable value of the
+smallest term. If the least favorable value still admits that multiple,
+the term cannot affect that side. When both sides pass, [remove the
+term](../src/pdlp/milp/integral.rs) and use the bounds on the remaining
+sum. The original constraints still decide whether to accept a point.
+The signed enumeration from milestone 30 checks both versions.
+
+On [three runs](../benchmarks/results/aoos-projection.tsv) of
+`neos-2626858-aoos`, the proof fell from 36,721 nodes to 23,157.
+The previous build took 10.52–12.29 s and the new build 7.39–8.16 s
+on a shared host. This model guided development. Across [46 other
+models](../benchmarks/results/remainder-projection-256.tsv) at 256
+nodes, all statuses and incumbent objectives agreed. The lower bound
+rose from 5 to 7 on `lectsched-5-obj` and from 955,410 to 955,698
+on `neos-3627168-kasai`. The other 44 bounds agreed. These measurements
+compare release builds of `bce5994` and `ea58533` with `direct`.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --baseline "$before" \
+  --manifest benchmarks/holdout.tsv --seconds 25 --names neos-2626858-aoos
+uv run scripts/compare_miplib_root.py "$before" "$after" \
+  --seconds 10 --nodes 256 --iterations 10000000 \
+  --names $(awk '$2 == "before" {print $1}' benchmarks/results/remainder-projection-256.tsv)
+```
