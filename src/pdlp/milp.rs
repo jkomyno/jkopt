@@ -25,6 +25,7 @@ mod disjunction;
 mod dive;
 mod domains;
 mod flow;
+mod graceful;
 mod grid;
 mod independent;
 mod indicator;
@@ -706,6 +707,10 @@ fn search(
         })
         .or_else(|| {
             cuboids::solve(problem, integer_columns, expired)
+                .map(|point| (MilpMethod::Presolve, point))
+        })
+        .or_else(|| {
+            graceful::solve(problem, integer_columns, expired)
                 .map(|point| (MilpMethod::Presolve, point))
         })
         .or_else(|| {
