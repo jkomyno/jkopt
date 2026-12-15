@@ -366,8 +366,8 @@ feasible model runs with alternating row factors 2^k and 2^−k.
 | Power | Seeds | Verified at 4b47895 | Verified at 8f06a2c |
 | ---: | ---: | ---: | ---: |
 | 0 | 5,000 | 5,000 | 5,000 |
-| 15 | 5,000 | 5,000 | 5,000 |
-| 50 | 5,000 | 4,606 | 4,999 |
+| 15 | 5,000 | 4,999 | 5,000 |
+| 50 | 5,000 | 4,607 | 4,999 |
 
 All other solves stopped with a numerical error. A scaled LP can return
 a continuous coordinate a few ulps outside a tight row. The
