@@ -920,3 +920,30 @@ a seven-item instance with and without an incompatible extra row.
 uv run scripts/compare_miplib.py "$after" --baseline "$before" \
   --manifest benchmarks/holdout.tsv --seconds 1 --names neos-738098
 ```
+
+## Milestone 53. Weighted set exchanges
+
+The [cover search](../src/pdlp/milp/set_cover.rs) removes a set
+that loses little coverage per unit saved. It then picks a missing
+row and buys the set that covers the most missing weight per unit
+cost. Rows that repeatedly lose coverage gain weight. A row with a
+single owner contributes its weight to that owner's removal cost.
+Updating these costs only on affected rows saves a scan of all
+selected sets' memberships. The original model checks the returned
+point, including any capacities left out of the exchange search.
+
+In [three paired one-second runs](../benchmarks/results/set-cover-1s.tsv),
+`core2536-691` improved from 831 to 704 and `rail507` from 220 to 185
+every time. Both models guided development. Each gap shrank despite
+weaker lower bounds. The exchanges left less time for the LP, with
+bounds falling from 637–639 to 615–627 and from 163–164 to 161–162
+respectively. [Another 48 paired roots](../benchmarks/results/set-cover-root.tsv)
+had identical statuses, objectives and bounds under the milestone 43
+limits.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --baseline "$before" \
+  --manifest benchmarks/holdout.tsv --seconds 1 --names core2536-691
+uv run scripts/compare_miplib.py "$after" --baseline "$before" \
+  --seconds 1 --names rail507
+```
