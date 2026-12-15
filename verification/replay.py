@@ -66,6 +66,12 @@ EXCEPTIONS = {
         (9.999999791383743, 4),
         91.99999874830246,
     ),
+    26752: (
+        (F(10737418231, 1073741824), F(887, 128)),
+        ((1, F(150994937, 8388608)), (4, F(75497465, 1073741824))),
+        None,
+        None,
+    ),
 }
 
 
@@ -88,7 +94,7 @@ def solve(binary, text, precision, columns, method="pdhg"):
                 "--tolerance",
                 "1e-8",
                 "--iteration-limit",
-                "4096",
+                "100000" if method == "pdhg" else "4096",
             ],
             text=True,
             capture_output=True,
@@ -119,7 +125,6 @@ def replay(binary, save, strict):
         "doubleBoundary",
         "narrowingLoss",
     ]
-    findings = []
     certified = []
 
     def add(name, code, extra=None):
@@ -166,23 +171,31 @@ def replay(binary, save, strict):
 
     for seed, (opt, prices, bad, objective) in EXCEPTIONS.items():
         cost, rows = instance(seed)
-        point, report = solve(binary, mps(cost, rows), "f64", ["x", "y"], "simplex")
+        model = mps(cost, rows)
         rows += [(-1, 0, 0), (0, -1, 0), (1, 0, 10), (0, 1, 10)]
         p = Problem(cost, tuple(((a, b), rhs) for a, b, rhs in rows))
         lower = sum(a * b for a, b in zip(cost, opt))
         tol = EPS * max(1, abs(lower))
-        archived = tuple(map(Word.double, bad)), Word.double(objective)
-        add(
-            f"Seed{seed}",
-            emit(p, Witness(opt, lower, 0, prices), refute=(*archived, tol)),
-            "rejected",
+        if bad is not None:
+            archived = tuple(map(Word.double, bad)), Word.double(objective), tol
+            add(
+                f"Seed{seed}",
+                emit(p, Witness(opt, lower, 0, prices), refute=archived),
+                "rejected",
+            )
+
+        # Share proof text only for identical words on the same model.
+        seen = set()
+        methods = (
+            ("simplex", "auto", "pdhg") if bad is not None else ("simplex", "auto")
         )
-        if (point, report) == archived:
-            findings.append(seed)
-        else:
-            # A changed solver must earn a fresh certificate.
-            name = f"Live{seed}"
-            add(name, emit(p, Witness(point, lower, tol, prices), report), "report")
+        for method in methods:
+            point, report = solve(binary, model, "f64", ["x", "y"], method)
+            name = f"Live{seed}{method}"
+            if (point, report) not in seen:
+                w = Witness(point, lower, 0 if strict else tol, prices)
+                add(name, emit(p, w, report), "report")
+                seen.add((point, report))
             certified.append(name)
     solve_end = time.perf_counter()
 
@@ -207,13 +220,12 @@ def replay(binary, save, strict):
     end = time.perf_counter()
     print(f"Certified live solves: {', '.join(certified)}")
     print(
-        "Certified mixed-storage QP and three exact LP optima. Refuted all three archived claims."
+        "Certified mixed-storage QP and four LP optima. Refuted all three archived claims."
     )
-    print(f"Live false optima: {findings}")
     print(
         f"CLI solves and emission {solve_end - start:.3f}s, Lean replay and audit {end - solve_end:.3f}s"
     )
-    return int(bool(findings) and strict)
+    return 0
 
 
 if __name__ == "__main__":
@@ -223,7 +235,9 @@ if __name__ == "__main__":
         "--save", type=Path, help="keep generated Lean source for inspection"
     )
     parser.add_argument(
-        "--strict", action="store_true", help="fail on known live false optima too"
+        "--strict",
+        action="store_true",
+        help="require exact feasibility and zero gap on all four scaled LPs",
     )
     args = parser.parse_args()
     try:

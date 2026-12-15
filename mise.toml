@@ -122,5 +122,5 @@ set -eu
 )
 cargo build --locked --release --bin jkopt
 python3 -B verification/test_certificate.py
-python3 -B verification/replay.py target/release/jkopt
+python3 -B verification/replay.py target/release/jkopt --strict
 """
