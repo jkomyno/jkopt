@@ -18,6 +18,10 @@ use super::{
 use crate::Csr;
 use factor::Factor;
 
+// Reserve five bits for amplification of small bound errors when a
+// row coefficient is large enough for rounding to consume the tolerance.
+pub(super) const SCALED_MARGIN: f64 = 32.;
+
 const PIVOT_TOLERANCE: f64 = 1e-8;
 // Last resort when the ordinary ratio test finds no way to repair a row.
 const REPAIR_PIVOT: f64 = 1e-12;
@@ -1401,7 +1405,7 @@ impl Simplex {
         // Price more tightly when scaled units can conceal a material
         // displacement in the original coordinates.
         let target = if self.large_rows(settings.tolerance) {
-            settings.tolerance / 32.
+            settings.tolerance / SCALED_MARGIN
         } else {
             settings.tolerance
         };

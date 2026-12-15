@@ -1529,6 +1529,19 @@ fn retains_reduced_cost_roundoff_through_endpoint_pricing() {
 #[test]
 fn recovers_scaled_vertices_and_bounds_after_cancellation() {
     for (seed, cost, rows, point) in [
+        // The violated row has a much smaller endpoint than the largest row.
+        (
+            103985,
+            [2., -4.],
+            [
+                (-262_144., 1., -2_621_435.),
+                (-1_073_741_824., -3_072., -10_737_433_600.),
+                (16_384., 805_306_368., 4_026_695_683.),
+                (-6_144., 2., -61_421.),
+                (-196_608., 16., -1_965_997.),
+            ],
+            [10., 5.],
+        ),
         // A fresh solve of the near-parallel basis must not undo the last exchange.
         (
             788437,
@@ -1671,12 +1684,17 @@ fn recovers_scaled_vertices_and_bounds_after_cancellation() {
 
         // A small relative KKT residual on the same rows can fool PDHG
         // independently of the simplex pricing decision.
-        if matches!(seed, 16037 | 20985 | 21254) {
+        if !matches!(seed, 16037 | 20985 | 21254 | 103985 | 795810) {
+            continue;
+        }
+
+        for precision in [jkopt::Precision::F32, jkopt::Precision::F64] {
             let mut first_order = Solver::new(
                 &p,
                 Settings {
                     tolerance: 1e-8,
                     iteration_limit: 100_000,
+                    precision,
                     ..settings()
                 },
             )

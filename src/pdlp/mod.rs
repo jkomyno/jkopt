@@ -810,8 +810,8 @@ impl Solver {
     /// Stops at optimality to the requested tolerance, a verified LP certificate,
     /// a limit or an error. See [`Status`] for the possible outcomes.
     ///
-    /// For LPs with at most 256 rows and columns, a large endpoint can hide
-    /// an absolute violation in the relative residual. In this case a CPU
+    /// For LPs with at most 256 rows and columns, a large coefficient or
+    /// endpoint can obscure violations in other rows. In this case a CPU
     /// simplex check shares the remaining time and iteration budget.
     ///
     /// The session keeps the returned point and the adapted primal weight, so
@@ -893,12 +893,23 @@ impl Solver {
         }
         let rows = p.row_bounds();
         let threshold = tol / (8. * f64::EPSILON);
-        let suspect = (0..p.num_rows()).any(|i| {
-            [rows.lower()[i], rows.upper()[i]]
-                .into_iter()
-                .any(|b| b.is_finite() && b.abs() > threshold)
-                && certificate::row_violation(p, rows, i, &solution.x) > tol
-        });
+        // Coupled rows can turn a small miss at a zero endpoint into
+        // a material objective error. The violated row need not be the
+        // one that triggers the scale check.
+        let scaled = rows
+            .lower()
+            .iter()
+            .chain(rows.upper())
+            .chain(p.constraints().values())
+            .any(|v| v.is_finite() && v.abs() > threshold);
+
+        if !scaled {
+            return;
+        }
+
+        let target = tol / simplex::SCALED_MARGIN;
+        let suspect =
+            (0..p.num_rows()).any(|i| certificate::row_violation(p, rows, i, &solution.x) > target);
 
         if !suspect {
             return;
