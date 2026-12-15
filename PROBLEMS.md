@@ -102,7 +102,9 @@ regressions. Historical measurements below describe the builds that produced the
   improved the bound on `neos-933966` from 265 to 316 against a reference
   of 318. [Linked discounts](benchmarks/results/linked-discount-1s.tsv)
   reached the reference bound of 3,010 on `neos-935769`. Both guided
-  development. The overall gap to HiGHS remains open.
+  development. [Multicover pricing](benchmarks/results/multicover-1s.tsv)
+  reached the reference bound of 12 on `30_70_45_095_98`. The overall
+  gap to HiGHS remains open.
 - [x] **No improvement heuristics on mixed models.** HiGHS's sub-MIP
   heuristics found 62 of its 95 improving incumbents on the development
   models. jkopt's run only on pure binary models. Fixed: RINS runs as a
@@ -166,6 +168,8 @@ regressions. Historical measurements below describe the builds that produced the
   HiGHS won 14 of 29 shared points, jkopt won four and 11 tied.
   [Counting attainable rewards](benchmarks/results/threshold-rewards.tsv)
   then closed the gap on `prod1`. These cases guided development.
+  In the [balanced league replay](benchmarks/holdout.md#balanced-league-replay)
+  jkopt won seven of 29 paired objectives, HiGHS won nine and 13 tied.
   The broader incumbent gap remains open.
 
 - [x] **Unbounded or free integer domains are rejected.** Nine MIPLIB
