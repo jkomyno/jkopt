@@ -25,10 +25,34 @@ def instance(seed):
     return (c, d), rows
 
 
+BOX = [(-1, 0, 0), (0, -1, 0), (1, 0, 10), (0, 1, 10)]
+
+
+def point_errors(case, point, optimum):
+    """Check the returned words using integer arithmetic on a common dyadic grid."""
+    if len(point) != 2 or not all(map(math.isfinite, point)):
+        return math.inf, math.inf, math.inf
+    (c, d), rows = case
+    (x, dx), (y, dy) = (v.as_integer_ratio() for v in point)
+    unit = max(dx, dy)
+    x, y = x * (unit // dx), y * (unit // dy)
+    worst, numerator, denominator = 0, 0, 1
+    for a, b, rhs in (*rows, *BOX):
+        u, v, h = a * x, b * y, rhs * unit
+        miss = u + v - h
+        if miss > 0:
+            worst = max(worst, miss)
+            scale = unit + abs(h) + abs(u) + abs(v)
+            if miss * denominator > numerator * scale:
+                numerator, denominator = miss, scale
+    error = abs(Fraction(c * x + d * y, unit) - optimum) / max(1, abs(optimum))
+    return Fraction(worst, unit), Fraction(numerator, denominator), error
+
+
 def minimum(cost, rows):
     """Every optimum is attained at an intersection of two nonparallel edges."""
     c, d = cost
-    edges = [*rows, (-1, 0, 0), (0, -1, 0), (1, 0, 10), (0, 1, 10)]
+    edges = [*rows, *BOX]
     values = []
     for (a, b, h), (p, q, k) in itertools.combinations(edges, 2):
         det = a * q - p * b
@@ -59,11 +83,14 @@ def candidates(binary, seeds, options):
             chunk = range(start, min(start + 512, seeds.stop))
             cases = [instance(seed) for seed in chunk]
             models = "".join(mps(*case) for case in cases)
-            run = subprocess.run([binary], input=models, capture_output=True, text=True,
+            args = [binary, "--point"] if options.point else [binary]
+            run = subprocess.run(args, input=models, capture_output=True, text=True,
                                  timeout=15, check=True)
             for seed, case, line in zip(chunk, cases, run.stdout.splitlines(), strict=True):
-                status, objective = line.split("\t")
-                yield seed, minimum(*case), status, float(objective), None
+                status, objective, *values = line.split("\t")
+                if len(values) != (2 if options.point else 0):
+                    raise ValueError("unexpected batch output, rebuild audit_simplex")
+                yield seed, case, status, float(objective), None, tuple(map(float, values))
         return
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -74,13 +101,23 @@ def candidates(binary, seeds, options):
             args = [binary, "solve", path, "--method", options.method,
                     "--precision", options.precision, "--tolerance", "1e-8",
                     "--iteration-limit", str(options.iteration_limit)]
+            if options.point:
+                output = Path(tmp) / f"point-{seed}.tsv"
+                args.extend(["--solution", output])
             run = subprocess.run(args, capture_output=True, text=True, timeout=5, check=False)
             if run.returncode not in (0, 1):
                 raise RuntimeError(f"seed {seed} failed: {run.stderr}")
             fields = dict(line.split(maxsplit=1) for line in run.stdout.splitlines())
             objective = float(fields.get("objective", "nan"))
             iterations = int(fields["iterations"].split()[0])
-            yield seed, minimum(*case), fields["status"], objective, iterations
+            point = ()
+            if options.point and fields["status"] == "Optimal":
+                rows = [line.split("\t") for line in output.read_text().splitlines()]
+                if [name for name, _ in rows] != ["x", "y"]:
+                    raise ValueError(f"seed {seed} returned unexpected columns")
+                point = tuple(float(v) for _, v in rows)
+                output.unlink()
+            yield seed, case, fields["status"], objective, iterations, point
 
 
 def main():
@@ -95,6 +132,8 @@ def main():
     parser.add_argument("--iteration-limit", type=int, default=4096)
     parser.add_argument("--iterations", action="store_true",
                         help="include reported iteration counts in the CLI audit")
+    parser.add_argument("--point", action="store_true",
+                        help="check row-scaled violations and cost of exported coordinates")
     options = parser.parse_args()
     if options.batch and (options.method != "simplex" or options.precision != "f64"
                           or options.iteration_limit != 4096 or options.iterations):
@@ -105,20 +144,33 @@ def main():
         parser.error("expected a positive seed count")
     output = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     columns = ["seed", "optimum", "status", "objective", "error", "outcome"]
-    output.writerow(columns + (["iterations"] if options.iterations else []))
+    if options.iterations:
+        columns.append("iterations")
+    if options.point:
+        columns.extend(["violation", "scaled_violation", "point_error"])
+    output.writerow(columns)
     failed = False
     seeds = range(options.start, options.start + options.seeds)
     results = candidates(options.binary.resolve(), seeds, options)
-    for seed, optimum, status, objective, iterations in results:
+    tolerance = Fraction(1, 10**8)
+    for seed, case, status, objective, iterations, point in results:
+        optimum = minimum(*case)
         error = (abs(Fraction(objective) - optimum) / max(1, abs(optimum))
                  if math.isfinite(objective) else math.inf)
+        metrics = []
         if status == "Optimal":
-            outcome = "verified" if error <= Fraction(1, 10**8) else "wrong"
+            if options.point:
+                metrics = point_errors(case, point, optimum)
+            outcome = "verified" if max([error, *metrics[1:]]) <= tolerance else "wrong"
         else:
             outcome = "wrong" if status in ("Infeasible", "Unbounded") else "unresolved"
         failed |= outcome == "wrong"
         row = [seed, optimum, status, objective, float(error), outcome]
-        output.writerow(row + ([iterations] if options.iterations else []))
+        if options.iterations:
+            row.append(iterations)
+        if options.point:
+            row.extend(map(float, metrics) if metrics else [""] * 3)
+        output.writerow(row)
     return int(failed)
 
 

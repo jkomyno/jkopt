@@ -5,6 +5,7 @@ use jkopt::{Settings, Solver, parse_qps};
 use std::io::{self, BufRead};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let point = std::env::args().nth(1).as_deref() == Some("--point");
     let mut text = String::new();
 
     for line in io::stdin().lock().lines() {
@@ -20,7 +21,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ..Settings::default()
             };
             let result = Solver::new_simplex(&model.problem, settings)?.solve();
-            println!("{:?}\t{:.16e}", result.status, result.objective);
+
+            if point {
+                let [x, y] = result.x.as_slice() else {
+                    return Err("expected two polygon coordinates".into());
+                };
+                println!("{:?}\t{:.16e}\t{x}\t{y}", result.status, result.objective);
+            } else {
+                println!("{:?}\t{:.16e}", result.status, result.objective);
+            }
+
             text.clear();
         }
     }
