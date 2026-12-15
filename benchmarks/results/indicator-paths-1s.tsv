@@ -1,0 +1,7 @@
+name	development	reference_status	reference	solver	position	limit_s	wall_limit_s	status	accepted	check	objective	bound	gap	nodes	solve_s	wall_s	peak_mib	sense	first_incumbent_s	detail
+amaze22012-06-28i	0	opt	0	jkopt	1	1.0	31.0	Optimal	1		0.0000000000000000e0	0.0000000000000000e0	0.0	0	0.003332292	0.0297	9.59	min	0.003209584	-
+amaze22012-06-28i	0	opt	0	baseline	2	1.0	31.0	TimeLimit	0			0.0000000000000000e0		143	1.002444333	1.027619	24.23	min		-
+amaze22012-06-28i	0	opt	0	jkopt	1	1.0	31.0	Optimal	1		0.0000000000000000e0	0.0000000000000000e0	0.0	0	0.004785250	0.035763	10.47	min	0.004542000	-
+amaze22012-06-28i	0	opt	0	baseline	2	1.0	31.0	TimeLimit	0			0.0000000000000000e0		136	1.000800208	1.024886	24.16	min		-
+amaze22012-06-28i	0	opt	0	jkopt	1	1.0	31.0	Optimal	1		0.0000000000000000e0	0.0000000000000000e0	0.0	0	0.002872750	0.026556	9.52	min	0.002770001	-
+amaze22012-06-28i	0	opt	0	baseline	2	1.0	31.0	TimeLimit	0			0.0000000000000000e0		121	1.000431000	1.024354	24.03	min		-

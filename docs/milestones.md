@@ -989,3 +989,36 @@ reached 693 and 177, compared with 733 and 176 for HiGHS. Both solvers
 returned bounds of 689 and 173. A longer pricing pass can change which
 sets the heuristic considers. [All 48 other root pairs](../benchmarks/results/cover-repair-root.tsv)
 retained their statuses, objectives and bounds.
+
+The [one-second development replay](../benchmarks/results/cover-dev-1s.tsv)
+at `8e1c659` retained all 22 proofs and 176 finite bounds from the
+[league replay](../benchmarks/results/league-1s.tsv). All 177 audits
+passed. Both runs exclude `supportcase26` pending the cost discrepancy.
+Checked points rose from 94 to 96. Of the 94 shared objectives six
+improved, four worsened and 84 tied. Seventeen bounds improved,
+21 worsened and 138 tied at relative tolerance 10⁻⁶.
+
+A [one-node replay](../benchmarks/results/cover-dev-root.tsv)
+of the 24 models with a worse objective or bound allowed one million
+iterations and ten seconds. Twenty reached the node limit. Among
+these, `icir97_tension` gained a point and the other results agreed
+within tolerance. The four time-limited pairs agreed at [20,000
+iterations](../benchmarks/results/cover-dev-20k.tsv). This comparison
+leaves deeper search differences unresolved.
+
+## Milestone 56. Conditional label paths
+
+On a square grid, a one-hot successor choice can require the next
+cell to have the same label. The [path search](../src/pdlp/milp/indicator/paths.rs)
+tries disjoint routes between pairs of equal fixed labels, extending
+the most constrained endpoint first. Propagation fills the auxiliary
+columns. The search only attempts constant objectives. A solution
+must satisfy the original bounds, unconditional rows and every active
+indicator with zero violation. Failure returns to ordinary search.
+
+On the development model `amaze22012-06-28i`, [three runs](../benchmarks/results/indicator-paths-1s.tsv)
+proved objective zero in 2.9–4.8 ms (27–36 ms wall time) before the
+first LP. The previous build timed out without a point in all three.
+[HiGHS](../benchmarks/results/indicator-paths-10s.tsv) rejected the
+input. Tests cover copied labels, switches active at zero and an
+impossible crossing.
