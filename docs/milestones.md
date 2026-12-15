@@ -849,3 +849,27 @@ Both models guided the search and penalty schedule. In
 with the limits from milestone 43, `neos-933966` reached 341. All
 other statuses, objectives and bounds agreed.
 The comparison used `b30b7f1` and `f957ac6`.
+
+## Milestone 50. Mandatory spacing
+
+When improving a checked incumbent would require collecting every
+binary reward, [fix those switches](../src/pdlp/milp/spacing.rs)
+temporarily and eliminate unit pivots from integer equations. The
+remaining inequalities can force coordinates apart. Discard directions
+that exceed the available span. If every remaining direction separates
+the same pair, record the smallest required distance. A clique of
+`n` coordinates needs room for at least `n - 1` such gaps.
+
+On `pigeon-08`, eight coordinates would need seven gaps of at least
+10 in a span of 60. This proves the checked cost of −7,000 optimal.
+In [three runs](../benchmarks/results/spacing-1s.tsv), the proof took
+1.39–1.44 ms of solver time and zero LP nodes. The previous build
+searched 4,341–4,528 nodes in one second. Both it and
+[HiGHS at ten seconds](../benchmarks/results/spacing-10s.tsv)
+retained a bound of −8,000. This model guided development. Tests
+cover two to ten coordinates, including exact fits and missing pairs.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --baseline "$before" \
+  --manifest benchmarks/holdout.tsv --seconds 1 --names pigeon-08
+```
