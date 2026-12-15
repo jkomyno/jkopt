@@ -1,4 +1,4 @@
-# Milestones 5–26
+# Milestones 5–28
 
 ## Milestone 5. Portable solver sessions
 
@@ -263,3 +263,47 @@ for branching. The tests compare 615 signed intervals with direct
 divisibility checks, including intervals ending at ±2⁵³. The
 [composite-modulus regression](../tests/milp.rs) proves infeasibility
 before the first LP and recovers the optimum when one endpoint moves.
+
+## Milestone 27. Packing conflicts
+
+A group of switches with sum strictly less than its size requires
+at least one zero. If each zero enforces a coordinate difference, a
+pair of objects must be separated along at least one axis. On an axis
+with bounds `[l,h]` and separation `d`, assign a coordinate `x` the
+cell number `floor((x-l)/d)`. Two coordinates in the same cell
+differ by less than `d`. The [grid check](../src/pdlp/milp/grid.rs)
+looks for a clique larger than the product of the cell counts.
+
+On `fhnw-binpack4-4` ten items must fit in nine cells. Their long
+side cannot fit across the width of 360. With rotation fixed, the
+long sides of length 400 cannot be separated within 560. Width 110
+allows three positions across 360 and height 33 allows three across
+100. The test also checks a feasible assignment on the upper boundary
+and another where a single missing edge allows two points to coincide.
+
+## Milestone 28. Constructive packing
+
+The [placement search](../src/pdlp/milp/cuboids.rs) tries a common
+rotation per shape and six axis orders. It places larger boxes first
+and considers the three new corners created by each placement.
+Only a point satisfying every original row and bound at zero tolerance
+can close a constant objective. On `fhnw-binpack4-48` it placed all
+35 items. The independent checker verified the export.
+
+The [ten-second comparison](../benchmarks/results/cuboids-10s.tsv)
+used `d012e79` and the packing build of milestones 27 and 28, before
+the final input size guard. The earlier build timed out at 98,730
+and 19,436 nodes. The new build proved infeasibility in 6.0 ms and
+optimality in 1.5 ms, both at zero LP nodes. The [one-second replay](../benchmarks/results/cuboids-1s.tsv)
+on the same 177 models as milestone 24 accepted 22 proofs, up from 20,
+with no audit failures. Checked points rose from 94 to 95. Besides
+the packing result, `icir97_tension` gained a point and `neos-911970`
+lost one. The runs shared the host and several solver changes separate
+the two sweeps.
+
+```sh
+uv run scripts/compare_miplib.py "$after" --baseline "$before" --seconds 10 \
+  --names fhnw-binpack4-4 fhnw-binpack4-48
+uv run scripts/compare_miplib.py "$after" --jkopt-only --seconds 1 \
+  --names $(awk -F '\t' '$5=="jkopt"{print $1}' benchmarks/results/switches-1s.tsv)
+```
