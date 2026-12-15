@@ -98,7 +98,11 @@ regressions. Historical measurements below describe the builds that produced the
   are implemented. At 256 nodes four bounds improved and one worsened
   across 48 matched pairs. [Odd-cycle cuts](benchmarks/milp-21.md)
   closed four generated models at the root. The MIPLIB follow-up found
-  no repeatable improvement. The overall gap to HiGHS remains open.
+  no repeatable improvement. [Discount pricing](benchmarks/results/discount-1s.tsv)
+  improved the bound on `neos-933966` from 265 to 316 against a reference
+  of 318. [Linked discounts](benchmarks/results/linked-discount-1s.tsv)
+  reached the reference bound of 3,010 on `neos-935769`. Both guided
+  development. The overall gap to HiGHS remains open.
 - [x] **No improvement heuristics on mixed models.** HiGHS's sub-MIP
   heuristics found 62 of its 95 improving incumbents on the development
   models. jkopt's run only on pure binary models. Fixed: RINS runs as a

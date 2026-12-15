@@ -722,3 +722,21 @@ These runs compare `ecf803d` against `d3586d5`. The tests include
 uv run scripts/compare_miplib_root.py "$before" "$after" --seconds 5 \
   --iterations 1000000 --names $(awk '$2 == "before" {print $1}' benchmarks/results/discount-root.tsv)
 ```
+
+## Milestone 44. Charge a discount for each required assignment
+
+If binary `z` requires `x`, write `x = z + (x - z)`. The residual
+is nonnegative and is binary when `x` is binary. This lets the
+[cover calculation](../src/pdlp/milp/cover.rs) charge `z` for
+each unit of capacity its assignments consume. For equality rows
+the upper side lets pricing recover excess charges from the lower side.
+The search uses a separate step size per row and reduces smoothing
+more rapidly for weighted rewards. The final certificate still uses
+integer arithmetic.
+
+In [three one-second runs](../benchmarks/results/linked-discount-1s.tsv)
+on `neos-935769`, the bound rose from 2,786 to 3,010, matching the
+reference optimum. The incumbent remained 3,632. This case guided
+the pricing schedule. On [48 other models](../benchmarks/results/linked-discount-root.tsv)
+the same root limits as milestone 43 gave identical statuses,
+objectives and bounds. The builds were `d3586d5` and `25c20a7`.
