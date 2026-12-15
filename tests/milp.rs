@@ -1703,3 +1703,55 @@ fn root_cuts_prove_a_fixed_charge_node_with_fractional_capacities() {
     assert_eq!(result.status, MilpStatus::Optimal);
     assert!((result.incumbent.unwrap().objective - 10.).abs() < 1e-9);
 }
+
+#[test]
+fn a_failed_root_can_recover_in_original_units_within_both_limits() {
+    // The last row forces x0 = x1 = x2 = 1. The first then forces x3 = 0.
+    let p = Problem::minimize(
+        vec![-2., 0., 3., -2.],
+        Csr::from_triplets(
+            3,
+            4,
+            [
+                (0, 0, 1e5),
+                (0, 1, -1e5),
+                (0, 2, -3.),
+                (0, 3, 2e-5),
+                (1, 0, 2e-5),
+                (1, 2, 3e-5),
+                (1, 3, -1.),
+                (2, 0, -1e5),
+                (2, 1, -3.),
+                (2, 2, -3.),
+            ],
+        )
+        .unwrap(),
+        Bounds::at_most(vec![-3., 5e-5, -100006.]).unwrap(),
+        Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
+    )
+    .unwrap();
+
+    let run = |nodes, iteration_limit| {
+        solve_milp(
+            &p,
+            &[0, 1],
+            Settings {
+                tolerance: 1e-8,
+                iteration_limit,
+                ..Settings::default()
+            },
+            nodes,
+        )
+        .unwrap()
+    };
+    let first = run(1, 100);
+    assert_eq!(first.status, MilpStatus::NodeLimit);
+    let limited = run(2, first.iterations + 1);
+    assert_eq!(limited.status, MilpStatus::IterationLimit);
+    assert_eq!(limited.iterations, first.iterations + 1);
+    let result = run(2, 100);
+    assert_eq!(result.status, MilpStatus::Optimal);
+    let point = result.incumbent.unwrap();
+    assert_eq!(point.x, [1., 1., 1., 0.]);
+    assert_eq!(point.objective, 1.);
+}

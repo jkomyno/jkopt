@@ -1382,12 +1382,17 @@ fn search(
             };
             result.iterations += lp.iterations;
 
-            // Degenerate warm bases can fail after many bound changes.
-            // Charge one restart to the same node and iteration limits.
-            if !retried
-                && lp.status == Status::NumericalError
-                && let Ok(simplex) = super::simplex::Simplex::new(solver.problem())
-            {
+            // A cold root can repeat the same unstable pivots after a reset.
+            // Change its units on the one budgeted retry. Children can
+            // recover from a bad warm basis with the usual cold restart.
+            if !retried && lp.status == Status::NumericalError {
+                let restart = if result.nodes == 1 {
+                    super::simplex::Simplex::unscaled
+                } else {
+                    super::simplex::Simplex::new
+                };
+
+                let simplex = restart(solver.problem()).map_err(MilpError::Relaxation)?;
                 solver.backend = super::Backend::Simplex(simplex);
                 retried = true;
                 continue;

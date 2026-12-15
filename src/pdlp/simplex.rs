@@ -254,6 +254,19 @@ impl Simplex {
             *d = 1.0 / unit(*d);
         }
 
+        Ok(Self::with_scale(problem, scale))
+    }
+
+    pub(super) fn unscaled(problem: &Problem) -> Result<Self, SettingsError> {
+        let width = problem
+            .num_vars()
+            .checked_add(problem.num_rows())
+            .ok_or(SettingsError::SimplexTooLarge)?;
+        Ok(Self::with_scale(problem, vec![1.; width]))
+    }
+
+    fn with_scale(problem: &Problem, scale: Vec<f64>) -> Self {
+        let (n, m) = (problem.num_vars(), problem.num_rows());
         let mut rows = problem.constraints().clone();
         let row_scale: Vec<_> = scale[n..].iter().map(|&d| -1.0 / d).collect();
         rows.scale(&row_scale, &scale[..n]);
@@ -262,13 +275,13 @@ impl Simplex {
             rows,
             factor: Factor::default(),
             weights: vec![1.0; m],
+            status: vec![Basic; scale.len()],
             scale,
             basic: vec![0; m],
-            status: vec![Basic; width],
             cold: true,
         };
         simplex.reset(problem);
-        Ok(simplex)
+        simplex
     }
 
     fn reset(&mut self, problem: &Problem) {
