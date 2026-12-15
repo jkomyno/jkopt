@@ -182,6 +182,45 @@ The new solver cleared 100× against HiGHS in 46 of 60 cases. Including
 worker startup and parsing, the median speedup was 39.95× and 12 cases
 cleared 100×. These are planted instances with three literals per row.
 
+## One-second comparison with HiGHS and SCIP
+
+The [three-solver sweep](results/branch-peers-1s.tsv) used the final
+solver at `c4b496b`, HiGHS 1.16.1 and SCIP 10.0 with one thread per
+solver, rotating order and tolerance `1e-8`. The 178 models are the
+[MIPLIB archives up to 2 MiB compressed](milp-11.md#reproduction).
+They have guided development for multiple milestones. The results
+measure short-budget performance on that set. See the [holdout](holdout.md#december-15-follow-up)
+for the different ranking on previously unseen models at longer budgets.
+
+| Metric | jkopt | HiGHS | SCIP |
+| --- | ---: | ---: | ---: |
+| Proofs within 1 s | 20 | 5 | 4 |
+| Points passing audit | 94 | 96 | 91 |
+| Finite bounds passing audit | 178 | 136 | 123 |
+| Median relative gap | 25.8% | 36.0% | 53.4% |
+| Models contributing to median gap | 94 | 96 | 84 |
+| Shifted time, 1 s shift | 0.854 s | 0.980 s | 0.982 s |
+| Median peak RSS | 23.45 MiB | 104.53 MiB | 145.14 MiB |
+| Solve time over 1.05 s | 1 | 42 | 10 |
+
+All 534 runs passed the reference audit. A separate checker verified
+the exported jkopt points. The one-second solve limit starts after
+parsing. A separate 12-second process limit covers startup, reading,
+solving and writing. Late proofs pay the same one second as timeouts.
+SCIP's proof on `neos-787933` at 1.021 s missed the deadline.
+
+Of 72 shared points with HiGHS, jkopt had the better objective on 38,
+HiGHS on 26 and eight tied. HiGHS led on dual bounds, winning 61 of
+136 comparisons against 36 for jkopt and 39 ties. Against SCIP, jkopt
+won 57 of 76 objective comparisons, lost 15 and tied four.
+
+Only three proofs were shared with HiGHS and three with SCIP. jkopt
+finished first on all six comparisons and exceeded 100× in solver
+time on two against each solver. None of the three comparisons with
+HiGHS reached 100× in process time. Across all 178 models the shifted
+time ratio against HiGHS was 1.15×. A timeout supplies no exact ratio
+of times to proof.
+
 ## Reproduction
 
 Build each revision with
@@ -220,6 +259,8 @@ python3 scripts/milp_stability.py "$final" --seeds 400
 python3 scripts/check_flow.py "$final" --start 512 --seeds 512
 uv run scripts/compare_miplib.py "$final" --baseline "$recovered" --seconds 2 \
   --wall 18 --names $(branch_models miplib)
+uv run scripts/compare_miplib.py "$final" --solvers highs scip --seconds 1 \
+  --wall 12 --names $(branch_models miplib)
 uv run scripts/compare_logic.py "$before" "$final" --offset 36 --seeds 12 --seconds 5
 PYTHONPATH=scripts python3 - <<'PY'
 from pathlib import Path
