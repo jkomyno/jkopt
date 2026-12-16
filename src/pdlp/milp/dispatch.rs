@@ -1,0 +1,345 @@
+//! Recover a feasible dispatch from a continuous relaxation. Allocate
+//! each period's flow to the cheapest available sources, reconstruct
+//! piecewise linear states, then check every original row.
+
+use super::{Incumbent, Problem, candidate, certificate};
+use crate::Csr;
+use std::collections::BTreeMap;
+
+struct Source {
+    flow: usize,
+    cap: f64,
+    level: usize,
+    gate: usize,
+    balance: usize,
+    initial: Option<usize>,
+    current: Vec<usize>,
+    next: Vec<usize>,
+}
+
+struct Model<'a> {
+    p: &'a Problem,
+    columns: Csr<f64>,
+    binary: Vec<bool>,
+}
+
+impl Model<'_> {
+    fn terms(&self, i: usize) -> impl Iterator<Item = (usize, f64)> {
+        let (cols, a) = self.p.constraints().row(i);
+        cols.iter().zip(a).map(|(&j, &v)| (j as usize, v))
+    }
+
+    fn rows(&self, j: usize) -> impl Iterator<Item = usize> {
+        self.columns.row(j).0.iter().map(|&i| i as usize)
+    }
+
+    fn equality(&self, i: usize) -> bool {
+        self.p.row_bounds().lower()[i] == self.p.row_bounds().upper()[i]
+    }
+
+    fn source(&self, switch: usize) -> Option<(usize, Source)> {
+        let [a, b] = self.columns.row(switch).0 else {
+            return None;
+        };
+        let (a, b) = (*a as usize, *b as usize);
+        let (link, gate) = if self.p.constraints().row(a).0.len() == 2 {
+            (a, b)
+        } else {
+            (b, a)
+        };
+
+        let rows = self.p.row_bounds();
+
+        if self.p.constraints().row(link).0.len() != 2
+            || self.p.constraints().row(gate).0.len() > 34
+            || rows.upper()[link] != 0.
+            || !rows.lower()[gate].is_finite()
+        {
+            return None;
+        }
+
+        let (flow, scale) = self.terms(link).find(|&(j, _)| j != switch)?;
+        let cap = -self.terms(link).find(|&(j, _)| j == switch)?.1 / scale;
+
+        if self.columns.row(flow).0.len() != 3
+            || self.binary[flow]
+            || scale <= 0.
+            || cap <= 0.
+            || self.p.objective()[flow] != 0.
+        {
+            return None;
+        }
+
+        let level = self.terms(gate).find(|&(_, v)| v > 0.)?.0;
+        let current: Vec<_> = self
+            .terms(gate)
+            .filter_map(|(j, v)| (v < 0. && j != switch).then_some(j))
+            .collect();
+
+        if !(2..=32).contains(&current.len()) {
+            return None;
+        }
+
+        let demand = self.rows(flow).find(|&r| {
+            self.p.constraints().row(r).0.len() <= 256
+                && self.equality(r)
+                && rows.lower()[r] > 0.
+                && self.terms(r).all(|(_, v)| v == 1.)
+        })?;
+        let balance = self.rows(flow).find(|&r| r != demand && self.equality(r))?;
+
+        if self.p.constraints().row(balance).0.len() > 65 {
+            return None;
+        }
+
+        let next: Vec<_> = self
+            .terms(balance)
+            .filter_map(|(j, v)| (v > 0.).then_some(j))
+            .collect();
+
+        if next.len() != current.len() {
+            return None;
+        }
+
+        let initial = self.rows(current[0]).find(|&r| {
+            self.p.constraints().row(r).0.len() == current.len()
+                && self.equality(r)
+                && rows.lower()[r] < 0.
+                && self.terms(r).all(|(_, v)| v < 0.)
+        });
+
+        Some((
+            demand,
+            Source {
+                flow,
+                cap,
+                level,
+                gate,
+                balance,
+                initial,
+                current,
+                next,
+            },
+        ))
+    }
+
+    fn interpolate(&self, row: usize, weights: &[usize], x: &mut [f64]) -> Option<()> {
+        let mut knots = Vec::new();
+
+        for (j, a) in self.terms(row) {
+            if weights.contains(&j) {
+                knots.push((a, j));
+                x[j] = 0.;
+            }
+        }
+        if knots.len() != weights.len() {
+            return None;
+        }
+
+        knots.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let residual = |x: &[f64]| {
+            certificate::activity_minus(self.p, row, x, self.p.row_bounds().lower()[row])
+        };
+        let target = -residual(x);
+        let pair = knots
+            .windows(2)
+            .find(|w| w[0].0 < w[1].0 && w[0].0 <= target && target <= w[1].0)?;
+        let [(a, i), (b, j)] = *pair else { return None };
+        x[j] = (target - a) / (b - a);
+        x[i] = 1. - x[j];
+        // Correct cancellation in balances with large state units.
+        let (k, c) = if x[i] < x[j] { (i, a) } else { (j, b) };
+        x[k] -= residual(x) / c;
+        Some(())
+    }
+
+    fn distribute(&self, demand: usize, sources: &[Source], x: &mut [f64]) -> Option<()> {
+        let mut remaining = self.p.row_bounds().lower()[demand];
+        let mut ranked = Vec::new();
+
+        for s in sources {
+            if let Some(i) = s.initial {
+                self.interpolate(i, &s.current, x)?;
+            }
+            let mut required = self.p.row_bounds().lower()[s.gate];
+            let mut scale = 0.;
+
+            for (j, a) in self.terms(s.gate) {
+                if j == s.level {
+                    scale = a;
+                } else if self.binary[j] {
+                    required -= a;
+                } else {
+                    required -= a * x[j];
+                }
+            }
+            ranked.push((required / scale, s));
+        }
+
+        ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let level = sources.first()?.level;
+
+        if sources.iter().any(|s| s.level != level) {
+            return None;
+        }
+
+        let mut limit = self.p.var_bounds().upper()[level];
+
+        for i in self.rows(level) {
+            if let Some((_, v)) = self.terms(i).find(|&(j, _)| j == level)
+                && v < 0.
+                && self.p.row_bounds().lower()[i].is_finite()
+            {
+                let slack =
+                    certificate::activity_minus(self.p, i, x, self.p.row_bounds().lower()[i]);
+                limit = limit.min(x[level] - slack / v);
+            }
+        }
+        for (required, s) in ranked {
+            let flow = remaining.min(s.cap);
+
+            if flow > 0. && required > limit + 1e-8 {
+                return None;
+            }
+            if flow > 0. {
+                x[level] = x[level].max(required);
+            }
+            remaining -= flow;
+            x[s.flow] = flow;
+            self.interpolate(s.balance, &s.next, x)?;
+        }
+        (remaining == 0.).then_some(())
+    }
+}
+
+pub(super) fn trial(
+    p: &Problem,
+    ids: &[usize],
+    point: &[f64],
+    tolerance: f64,
+    stop: impl Fn() -> bool,
+) -> Option<Incumbent> {
+    if ids.len() < 2
+        || ids.len() >= p.num_vars() / 2
+        || p.num_vars() > 100_000
+        || p.constraints().nnz() > 1_000_000
+        || stop()
+    {
+        return None;
+    }
+    let mut binary = vec![false; p.num_vars()];
+
+    for &j in ids {
+        if p.var_bounds().lower()[j] < 0.
+            || p.var_bounds().upper()[j] > 1.
+            || p.objective()[j] != 0.
+        {
+            return None;
+        }
+        binary[j] = true;
+    }
+    let model = Model {
+        p,
+        columns: p.constraints().transpose(),
+        binary,
+    };
+
+    let mut periods = BTreeMap::new();
+
+    for (idx, &j) in ids.iter().enumerate() {
+        if idx.is_multiple_of(64) && stop() {
+            return None;
+        }
+
+        if let Some((demand, s)) = model.source(j) {
+            periods.entry(demand).or_insert_with(Vec::new).push(s);
+        }
+    }
+    if periods.is_empty() {
+        return None;
+    }
+
+    let mut x = point.to_vec();
+
+    for (demand, sources) in periods {
+        if stop() || sources.len() != p.constraints().row(demand).0.len() {
+            return None;
+        }
+        model.distribute(demand, &sources, &mut x)?;
+    }
+
+    for (idx, &j) in ids.iter().enumerate() {
+        if idx.is_multiple_of(64) && stop() {
+            return None;
+        }
+
+        x[j] = 0.;
+
+        if model
+            .rows(j)
+            .any(|i| certificate::row_violation(p, p.row_bounds(), i, &x) > tolerance)
+        {
+            x[j] = 1.;
+        }
+    }
+
+    candidate(p, x, ids, tolerance)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Bounds;
+
+    #[test]
+    fn use_the_lowest_threshold_first_and_recheck_the_capacity() {
+        // Each source starts at a different point on the same curve.
+        // Its final state must increase by exactly the flow assigned.
+        let mut entries = vec![(0, 1, 1.), (0, 7, 1.)];
+        let mut lo = vec![1.5];
+        let mut hi = lo.clone();
+
+        for (i, initial) in [2., 1.5].into_iter().enumerate() {
+            let j = 1 + 6 * i;
+            let r = 1 + 6 * i;
+            entries.extend([
+                (r, j, 1.),
+                (r, j + 1, -1.),
+                (r + 1, 0, 1.),
+                (r + 1, j + 1, -10.),
+                (r + 1, j + 2, -1.),
+                (r + 1, j + 3, -3.),
+                (r + 2, j + 2, -1.),
+                (r + 2, j + 3, -3.),
+                (r + 3, j, -1.),
+                (r + 3, j + 4, 1.),
+                (r + 3, j + 5, 3.),
+                (r + 4, j + 2, 1.),
+                (r + 4, j + 3, 1.),
+                (r + 5, j + 4, 1.),
+                (r + 5, j + 5, 1.),
+            ]);
+            lo.extend([-f64::INFINITY, -10., -initial, initial, 1., 1.]);
+            hi.extend([0., f64::INFINITY, -initial, initial, 1., 1.]);
+        }
+
+        let mut upper = vec![1.; 13];
+        upper[0] = 2.;
+        let mut p = Problem::minimize(
+            vec![0.; 13],
+            Csr::from_triplets(13, 13, entries).unwrap(),
+            Bounds::new(lo, hi).unwrap(),
+            Bounds::new(vec![0.; 13], upper.clone()).unwrap(),
+        )
+        .unwrap();
+
+        let solve = |p: &Problem| trial(p, &[2, 8], &[0.; 13], 0., || false);
+        let point = solve(&p).unwrap();
+        assert_eq!((point.x[1], point.x[7]), (0.5, 1.));
+        assert_eq!(point.violation, 0.);
+        upper[0] = 1.75;
+        p.set_var_bounds(Bounds::new(vec![0.; 13], upper).unwrap())
+            .unwrap();
+        assert!(solve(&p).is_none());
+    }
+}

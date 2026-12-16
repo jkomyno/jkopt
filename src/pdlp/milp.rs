@@ -25,6 +25,7 @@ mod cuboids;
 mod discount;
 mod disjoint;
 mod disjunction;
+mod dispatch;
 mod dive;
 mod domains;
 mod flow;
@@ -1785,6 +1786,23 @@ fn search(
                     } else {
                         split
                     };
+
+                    if result.nodes == 1
+                        && split.is_some()
+                        && result.incumbent.is_none()
+                        && let Some(point) = dispatch::trial(
+                            original,
+                            integer_columns,
+                            &lp.x,
+                            settings.tolerance.min(1e-8),
+                            expired,
+                        )
+                        && sign * point.objective >= bound
+                    {
+                        result.first_incumbent_time = Some(start.elapsed());
+                        best = sign * point.objective;
+                        result.incumbent = Some(point);
+                    }
 
                     // Only retry models eligible for the initial sparse dive.
                     if result.nodes == 1
