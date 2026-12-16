@@ -1,7 +1,7 @@
 //! Fix rounded switches and reoptimize the continuous variables.
-//! On pure binary models a feasibility pump looks for a first
-//! point, then RINS and local branching search boxes and balls around the best
-//! one. Nothing here prunes the tree: callers only receive verified points.
+//! Local branching counts changes only on binary columns. Pure binary
+//! models also use a feasibility pump and RINS. Callers receive only
+//! verified points and keep the original tree bounds.
 
 use super::super::{Backend, BasisStatus, Solution};
 use super::{Bounds, Incumbent, Problem, Settings, Solver, Status, candidate, certificate};
@@ -64,14 +64,18 @@ pub(super) fn run(
         solve,
     };
 
-    if integers.len() < n {
-        if let Some(point) = incumbent {
-            return s.reweight(&mut base, root, point);
+    let mixed = integers.len() < n;
+    let mut found = None;
+    if mixed {
+        let Some(point) = incumbent else {
+            return s.fix_switches(&mut base, root);
+        };
+        found = s.reweight(&mut base, root, point);
+        if found.is_some() || s.spent {
+            return found;
         }
-        return s.fix_switches(&mut base, root);
     }
 
-    let mut found = None;
     let (mut x, mut cost) = if let Some(point) = incumbent {
         (point.x.clone(), sign * point.objective)
     } else {
@@ -81,7 +85,7 @@ pub(super) fn run(
         return Some(point);
     };
 
-    let mut radius = RADIUS;
+    let mut radius = if mixed { 2 } else { RADIUS };
     let mut moved = true;
 
     for _ in 0..ROUNDS {
@@ -91,7 +95,7 @@ pub(super) fn run(
 
         // RINS depends only on the incumbent. Repeating it without a new
         // one would solve the same LPs.
-        let mut point = if moved {
+        let mut point = if moved && !mixed {
             s.rins(&mut base, root, &x, cost)
         } else {
             None
@@ -107,7 +111,7 @@ pub(super) fn run(
             x.clone_from(&point.x);
             cost = sign * point.objective;
             found = Some(point);
-        } else if radius >= n {
+        } else if radius >= integers.len() {
             // The ball already covered the whole cube.
             break;
         } else {
@@ -390,7 +394,8 @@ impl Search<'_, '_> {
         cost: f64,
         radius: usize,
     ) -> Option<Incumbent> {
-        let mut solver = Solver::new_simplex(&ball(self.p, x, radius)?, settings.clone()).ok()?;
+        let mut solver =
+            Solver::new_simplex(&ball(self.p, self.integers, x, radius)?, settings.clone()).ok()?;
 
         // An unsolved parent has only slacks in its basis. Leave the child
         // cold in that case so simplex can choose its own start.
@@ -403,7 +408,12 @@ impl Search<'_, '_> {
             child.extend_basis(&solver.problem, parent);
         }
 
-        self.dive(&mut solver, vec![0.; x.len()], vec![1.; x.len()], cost)
+        self.dive(
+            &mut solver,
+            self.p.var_bounds().lower().to_vec(),
+            self.p.var_bounds().upper().to_vec(),
+            cost,
+        )
     }
 
     // Round a batch of variables after each LP. If that closes the box, undo
@@ -417,10 +427,10 @@ impl Search<'_, '_> {
     ) -> Option<Incumbent> {
         let p = self.p;
         let sign = p.sense().sign();
-        let whole = p
-            .objective()
-            .iter()
-            .all(|c| c.fract() == 0. && c.abs() <= 1e6);
+        let whole = self.integers.len() == p.num_vars()
+            && p.objective()
+                .iter()
+                .all(|c| c.fract() == 0. && c.abs() <= 1e6);
 
         let below = |cost: f64| {
             if whole {
@@ -443,9 +453,10 @@ impl Search<'_, '_> {
 
             match lp.status {
                 Status::Optimal if value <= cutoff => {
-                    batch = roundings(&lp.x, &lo, &hi);
+                    batch = roundings(self.integers, &lp.x, &lo, &hi);
 
-                    if let Some(point) = candidate(p, lp.x, self.integers, 0.)
+                    if let Some(point) =
+                        candidate(p, lp.x, self.integers, solver.settings.tolerance)
                         && sign * point.objective <= cutoff
                     {
                         cutoff = below(sign * point.objective);
@@ -481,10 +492,12 @@ impl Search<'_, '_> {
 
 // Keep selected variables, then round the fifth of the fractional ones that
 // are closest to an integer. Ties go up, since a one propagates further.
-fn roundings(x: &[f64], lo: &[f64], hi: &[f64]) -> Vec<(usize, f64)> {
+fn roundings(ids: &[usize], x: &[f64], lo: &[f64], hi: &[f64]) -> Vec<(usize, f64)> {
     let open = |j: &usize| lo[*j] < hi[*j];
     let distance = |j: usize| x[j].min(1. - x[j]);
-    let mut fractional = (0..x.len())
+    let mut fractional = ids
+        .iter()
+        .copied()
         .filter(open)
         .filter(|&j| distance(j) > INTEGRAL)
         .collect::<Vec<_>>();
@@ -500,7 +513,8 @@ fn roundings(x: &[f64], lo: &[f64], hi: &[f64]) -> Vec<(usize, f64)> {
     });
     fractional.truncate(fractional.len().div_ceil(5));
 
-    (0..x.len())
+    ids.iter()
+        .copied()
         .filter(open)
         .filter(|&j| x[j] >= 1. - INTEGRAL)
         .chain(fractional)
@@ -520,7 +534,7 @@ fn perturb(target: &mut [bool], x: &[f64], count: usize) {
 }
 
 // Append the Hamming ball sum(x: center=0) + sum(1-x: center=1) <= radius.
-fn ball(p: &Problem, center: &[f64], radius: usize) -> Option<Problem> {
+fn ball(p: &Problem, ids: &[usize], center: &[f64], radius: usize) -> Option<Problem> {
     let (m, n) = (p.num_rows(), p.num_vars());
     let a = p.constraints();
     let mut entries = Vec::with_capacity(a.nnz() + n);
@@ -530,12 +544,12 @@ fn ball(p: &Problem, center: &[f64], radius: usize) -> Option<Problem> {
         entries.extend(cols.iter().zip(values).map(|(&j, &v)| (i, j as usize, v)));
     }
 
-    entries.extend(center.iter().enumerate().map(|(j, v)| (m, j, 1. - 2. * v)));
+    entries.extend(ids.iter().map(|&j| (m, j, 1. - 2. * center[j])));
     let mut lo = p.row_bounds().lower().to_vec();
     let mut hi = p.row_bounds().upper().to_vec();
 
     lo.push(f64::NEG_INFINITY);
-    hi.push(radius as f64 - center.iter().sum::<f64>());
+    hi.push(radius as f64 - ids.iter().map(|&j| center[j]).sum::<f64>());
 
     let build = match p.sense() {
         Sense::Minimize => Problem::minimize,
@@ -659,6 +673,31 @@ mod tests {
     }
 
     #[test]
+    fn local_search_can_gain_less_than_one_with_integral_cost_coefficients() {
+        // Exactly one switch is on. Changing both lets the continuous
+        // variable rise by a quarter, outside the unit interval.
+        let p = Problem::maximize(
+            vec![0., 1., 0.],
+            Csr::from_triplets(2, 3, [(0, 0, 1.), (0, 2, 1.), (1, 1, 1.), (1, 2, -0.25)]).unwrap(),
+            Bounds::equal_to(vec![1., 5.]).unwrap(),
+            Bounds::new(vec![0., 5., 0.], vec![1., 6., 1.]).unwrap(),
+        )
+        .unwrap();
+        let start = candidate(&p, vec![1., 5., 0.], &[0, 2], 0.).unwrap();
+        let point = run(
+            &p,
+            &[0, 2],
+            &[0., 5.25, 1.],
+            Some(&start),
+            &Settings::default(),
+            &mut |solver| Some(solver.solve()),
+        )
+        .unwrap();
+        assert_eq!(point.x, [0., 5.25, 1.]);
+        assert_eq!(point.objective, 5.25);
+    }
+
+    #[test]
     fn improves_an_incumbent_within_the_lp_limit() {
         let p = cycle(5);
         let all = [0, 1, 2, 3, 4];
@@ -713,7 +752,7 @@ mod tests {
     #[test]
     fn ball_counts_flips_in_both_directions() {
         let p = cycle(5);
-        let near = ball(&p, &[1., 1., 1., 1., 0.], 2).unwrap();
+        let near = ball(&p, &[0, 1, 2, 3, 4], &[1., 1., 1., 1., 0.], 2).unwrap();
         let inside = |x: [f64; 5]| candidate(&near, x.to_vec(), &[0, 1, 2, 3, 4], 0.).is_some();
 
         assert!(inside([1., 0., 1., 1., 1.]));

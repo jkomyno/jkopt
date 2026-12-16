@@ -1956,7 +1956,6 @@ fn search(
                         && !dominated(bound, best)
                         && ((!wide && binary(original, integer_columns))
                             || (path.is_empty()
-                                && result.incumbent.is_none()
                                 && neighborhood::mixed_binary(original, integer_columns)))
                     {
                         root_hint = Some(lp.x.clone());
