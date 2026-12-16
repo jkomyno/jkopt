@@ -5,7 +5,6 @@
 //! start. Repeating this shift preserves feasibility.
 
 use super::Project;
-use std::collections::HashMap;
 
 // A nibble per resource. The high bit stays set after subtraction
 // precisely when the remaining capacity covers every demand.
@@ -19,7 +18,7 @@ struct Job {
 }
 
 // A running job needs only its id, selected mode and remaining time.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct Running {
     id: u8,
     mode: u8,
@@ -30,7 +29,7 @@ type Active = [Running; 5];
 
 struct Search<'a> {
     jobs: Vec<Job>,
-    failed: HashMap<(u32, Active), u8>,
+    failed: Vec<[u128; 4]>,
     calls: usize,
     stop: &'a dyn Fn() -> bool,
 }
@@ -62,10 +61,23 @@ impl Search<'_> {
             return Some(true);
         }
 
-        if self
-            .failed
-            .get(&(left, active))
-            .is_some_and(|&l| l >= limit)
+        // A state needs 32 unfinished bits plus five 16-bit slots.
+        // Keep the entire key so collisions only cause recomputation.
+        let key = active.iter().fold(u128::from(left), |v, r| {
+            (v << 16)
+                | (u128::from(r.id) << 10)
+                | (u128::from(r.mode) << 6)
+                | u128::from(r.remaining)
+        });
+
+        let hash = (key as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ ((key >> 64) as u64).wrapping_mul(0xd6e8_feb8_6659_fd93);
+
+        let slot = ((hash ^ (hash >> 32)) as usize) & (self.failed.len() - 1);
+
+        if self.failed[slot]
+            .iter()
+            .any(|&entry| entry >> 8 == key && entry as u8 >= limit)
         {
             return Some(false);
         }
@@ -95,10 +107,12 @@ impl Search<'_> {
         if self.choose(left, active, len, free, limit, (ready, must))? {
             return Some(true);
         }
-        if self.failed.len() >= 750_000 {
-            return None;
-        }
-        self.failed.insert((left, active), limit);
+
+        // Failures at longer deadlines also rule out shorter ones.
+        let replace = self.failed[slot]
+            .iter_mut()
+            .min_by_key(|entry| **entry as u8)?;
+        *replace = (key << 8) | u128::from(limit);
         Some(false)
     }
 
@@ -186,7 +200,7 @@ pub(super) fn excludes(
 ) -> Option<bool> {
     let n = project.tasks.len();
 
-    if n > 32 || project.capacity.len() > 16 || stop() {
+    if deadline > 63 || n > 32 || project.capacity.len() > 16 || stop() {
         return None;
     }
 
@@ -240,9 +254,10 @@ pub(super) fn excludes(
             break;
         }
     }
+
     let mut search = Search {
         jobs,
-        failed: HashMap::new(),
+        failed: vec![[0; 4]; 1 << n.clamp(6, 17)],
         calls: 0,
         stop,
     };
