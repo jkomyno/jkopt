@@ -1253,3 +1253,16 @@ The [ten-second replay](../benchmarks/results/dispatch-10s.tsv)
 confirmed both proofs. HiGHS found no point on the three inputs.
 Neither solver found a point on `neos-3762025-ognon`. The two new
 proofs came after the 60-model project replay.
+
+## Milestone 68. Adjust operating levels without changing output
+
+On `neos-3762025-ognon`, the last two periods need higher operating
+levels than the root settings can supply under the greedy allocation.
+The solver tries pairs of compatible breakpoints at the required
+output and checks the resulting dispatch against all original rows.
+
+In [three paired runs](../benchmarks/results/dispatch-levels-1s.tsv)
+the solver at `7f0c7ab` found a point worth 650844.84 within 21 ms.
+The previous build found none. The [ten-second comparison](../benchmarks/results/dispatch-levels-10s.tsv)
+left a 7.2% gap to the bound of 603955.75. Both previous proofs
+remained intact. HiGHS returned no point on the three models.
