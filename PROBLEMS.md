@@ -21,6 +21,11 @@ then reached **four proofs and 12 checked points**. It proved
 `10teams` at 924 and found the first point on `b2c1s1`. Median peak
 memory rose to 19 MiB. Six bounds improved and three weakened.
 
+[Reversible propagation](benchmarks/feasibility.md) raised one-second
+coverage from 9 to 19 on 88 difficult development models. On 24 fresh
+models it found three additional points under a one-iteration limit.
+At two seconds both builds had 18 points and three proofs.
+
 The following 60 models guided development. Both evaluations used
 a ten-second limit per model.
 A proof means an optimal or infeasible result accepted by the benchmark
