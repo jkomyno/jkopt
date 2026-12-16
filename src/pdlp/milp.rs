@@ -65,6 +65,7 @@ mod roster;
 mod rounding;
 mod schedule;
 mod set_cover;
+mod slices;
 mod spacing;
 mod threshold;
 mod width;
@@ -1026,6 +1027,15 @@ fn search(
             return Ok(result);
         }
         result.incumbent = Some(point);
+    }
+
+    if original_search
+        && result.incumbent.is_none()
+        && slices::conflict(problem, integer_columns, expired)
+    {
+        result.status = Infeasible;
+        result.solve_time = start.elapsed();
+        return Ok(result);
     }
 
     // Preserve specialized bounds and incumbent searches. Re-enter once
