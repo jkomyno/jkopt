@@ -468,6 +468,21 @@ class RunTest(unittest.TestCase):
         run = solve([self.stub("exec sleep 10")], Path("tiny.mps"), 0.2)
         self.assertEqual(run["status"], "WallLimit")
 
+    def test_row_permutation_preserves_objective_and_column_records(self):
+        src = self.tmp / "original.mps"
+        dst = self.tmp / "permuted.mps"
+        data = MODEL.replace(b" L cap", b" G floor\n* comment\n L cap")
+        src.write_bytes(data)
+        compare_miplib_root.reorder_rows(src, dst, "reverse")
+        self.assertEqual(
+            dst.read_bytes(), MODEL.replace(b" L cap", b" L cap\n* comment\n G floor")
+        )
+        compare_miplib_root.reorder_rows(src, dst, "1")
+        self.assertEqual(src.read_bytes(), data)
+        self.assertEqual(
+            sorted(src.read_bytes().splitlines()), sorted(dst.read_bytes().splitlines())
+        )
+
     def test_root_comparison_checks_points_and_bounds_even_at_the_limit(self):
         report = (
             "for last; do :; done\n"

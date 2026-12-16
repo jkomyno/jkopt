@@ -7,6 +7,7 @@
 import argparse
 import csv
 import math
+import random
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -16,14 +17,54 @@ from check_milp import verify
 from compare_miplib import MANIFEST, ROOT, TOL, audit, maximizes, solve, unpack
 
 
+def reorder_rows(source, target, order):
+    """Permute only named constraints. Keep objective rows and comments in place."""
+    lines = source.read_bytes().splitlines(keepends=True)
+    positions = []
+    inside = False
+    for i, line in enumerate(lines):
+        if line.startswith(b"*") or not line.strip():
+            continue
+        token = line.split(None, 1)[0].upper()
+        if not line[:1].isspace():
+            if inside:
+                break
+            inside = token == b"ROWS"
+        elif inside and token in (b"E", b"G", b"L"):
+            positions.append(i)
+    if not positions:
+        raise ValueError(f"no constraint rows in {source.name}")
+    rows = [lines[i] for i in positions]
+    if order == "reverse":
+        rows.reverse()
+    else:
+        random.Random(int(order)).shuffle(rows)
+    for i, row in zip(positions, rows, strict=True):
+        lines[i] = row
+    target.write_bytes(b"".join(lines))
+
+
 def compare(
-    row, before, after, *, nodes=1, iterations=1, seconds=0.25, repeat=1, cache=None
+    row,
+    before,
+    after,
+    *,
+    nodes=1,
+    iterations=1,
+    seconds=0.25,
+    repeat=1,
+    cache=None,
+    row_order=None,
 ):
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / f"{row['name']}.mps"
         if not unpack(row, path, 128 << 20, cache):
             raise ValueError(f"input too large: {path.name}")
         sign = -1 if maximizes(path) else 1
+        original = path
+        if row_order is not None:
+            path = path.with_suffix(".reordered.mps")
+            reorder_rows(original, path, row_order)
         builds = [("before", before), ("after", after)]
         for trial in range(1, repeat + 1):
             order = builds if trial % 2 else builds[::-1]
@@ -57,7 +98,7 @@ def compare(
                     raise ValueError((row["name"], label, error or run))
                 if "objective" in run:
                     with redirect_stdout(sys.stderr):
-                        verify(path, point, float(run["objective"]))
+                        verify(original, point, float(run["objective"]))
                 yield [
                     row["name"],
                     label,
@@ -74,6 +115,7 @@ def compare(
                         )
                     ],
                     trial,
+                    *([row_order] if row_order is not None else []),
                 ]
 
 
@@ -87,7 +129,13 @@ def main():
     parser.add_argument("--nodes", type=int, default=1)
     parser.add_argument("--iterations", type=int, default=1)
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--row-order", help="reverse or an integer shuffle seed")
     args = parser.parse_args()
+    if args.row_order not in (None, "reverse"):
+        try:
+            int(args.row_order)
+        except ValueError:
+            parser.error("--row-order must be reverse or an integer seed")
     if (
         not math.isfinite(args.seconds)
         or min(args.nodes, args.iterations, args.repeat, args.seconds) <= 0
@@ -111,6 +159,7 @@ def main():
             "solve_s",
             "wall_s",
             "trial",
+            *(["row_order"] if args.row_order is not None else []),
         ]
     )
     for name, row in rows.items():
@@ -124,6 +173,7 @@ def main():
                     iterations=args.iterations,
                     seconds=args.seconds,
                     repeat=args.repeat,
+                    row_order=args.row_order,
                     cache=ROOT / ".cache" / "benchmarks" / args.manifest.stem,
                 )
             )
