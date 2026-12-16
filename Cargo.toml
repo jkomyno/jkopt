@@ -25,6 +25,9 @@ cuda = ["dep:cubecl", "cubecl/cuda"]
 threads = ["dep:rayon"]
 # Reuse a sparse factorization for CPU linear and quadratic programs.
 direct = ["dep:faer"]
+# Let a mixed-integer search without a point probe both children of its root
+# split with paired PDHG lanes. Off by default while it is being evaluated.
+sibling-probes = []
 
 [dependencies]
 # Pinned exactly: the kernel interface changes between releases.

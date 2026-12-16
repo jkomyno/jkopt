@@ -4,12 +4,16 @@
 //! verified points and keep the original tree bounds.
 
 use super::super::{Backend, BasisStatus, Solution};
-use super::{Bounds, Incumbent, Problem, Settings, Solver, Status, candidate, certificate};
+use super::{
+    Bounds, Duration, Incumbent, Instant, Problem, Settings, Solver, Status, candidate, certificate,
+};
 use crate::{Csr, Sense};
 use std::collections::BTreeSet;
 
 mod project;
 
+/// LP calls in one pass of the regular and the sibling search together.
+pub(super) const CALLS: u32 = 32;
 const PUMP_LPS: usize = 24;
 const DIVE_LPS: usize = 16;
 const ROUNDS: usize = 4;
@@ -17,6 +21,61 @@ const RADIUS: usize = 10;
 const INTEGRAL: f64 = 1e-6;
 
 type Oracle<'a> = dyn FnMut(&mut Solver) -> Option<Solution> + 'a;
+
+// What the primal searches of a node may still spend. Every LP call or PDHG
+// lane takes one call and one node. The search counters are borrowed, so
+// spending updates them directly.
+pub(super) struct Budget<'a> {
+    pub(super) calls: u32,
+    pub(super) nodes: &'a mut u64,
+    pub(super) node_limit: u64,
+    pub(super) iterations: &'a mut u64,
+    // Supplies the iteration limit and cancellation.
+    pub(super) settings: &'a Settings,
+    pub(super) start: Instant,
+    // Measured from `start`.
+    pub(super) deadline: Option<Duration>,
+}
+
+impl Budget<'_> {
+    fn time_left(&self) -> Option<Duration> {
+        self.deadline
+            .map(|t| t.saturating_sub(self.start.elapsed()))
+    }
+
+    fn stopped(&self) -> bool {
+        self.settings.cancelled() || self.time_left() == Some(Duration::ZERO)
+    }
+
+    fn iterations_left(&self) -> u64 {
+        self.settings
+            .iteration_limit
+            .saturating_sub(*self.iterations)
+    }
+
+    // Whether `lps` more calls fit, each with a node and an iteration.
+    fn fits(&self, lps: u32) -> bool {
+        let lps = u64::from(lps);
+
+        u64::from(self.calls) >= lps
+            && self.node_limit.saturating_sub(*self.nodes) >= lps
+            && self.iterations_left() >= lps
+            && !self.stopped()
+    }
+
+    pub(super) fn ask(&mut self, lp: &mut Solver) -> Option<Solution> {
+        if !self.fits(1) {
+            return None;
+        }
+        lp.settings.iteration_limit = self.iterations_left().min(4096);
+        lp.settings.time_limit = self.time_left();
+        self.calls -= 1;
+        *self.nodes += 1;
+        let trial = lp.solve();
+        *self.iterations += trial.iterations;
+        Some(trial)
+    }
+}
 
 pub(super) fn mixed_binary(p: &Problem, ids: &[usize]) -> bool {
     let vars = p.var_bounds();
@@ -124,6 +183,127 @@ pub(super) fn run(
     }
 
     found
+}
+
+// Branch on the most fractional switch and let the paired PDHG kernel
+// approach both children from the root point. Returns its completed paired
+// sweeps and, if any, each child's hint clamped into that child's box.
+fn split(
+    p: &Problem,
+    integers: &[usize],
+    root: &[f64],
+    limit: u64,
+    stop: impl Fn() -> bool,
+) -> (u64, Option<[Vec<f64>; 2]>) {
+    let n = p.num_vars();
+
+    if limit == 0 || root.len() != n || p.constraints().nnz() > 1_000_000 || stop() {
+        return (0, None);
+    }
+
+    let distance = |j: usize| root[j].min(1. - root[j]);
+    let Some(j) = integers
+        .iter()
+        .copied()
+        .filter(|&j| distance(j) > INTEGRAL)
+        .max_by(|&a, &b| distance(a).total_cmp(&distance(b)))
+    else {
+        return (0, None);
+    };
+
+    let vars = p.var_bounds();
+    let child = |v: f64| {
+        let (mut lo, mut hi) = (vars.lower().to_vec(), vars.upper().to_vec());
+        (lo[j], hi[j]) = (v, v);
+        Bounds::new(lo, hi).ok()
+    };
+    let (Some(down), Some(up)) = (child(0.), child(1.)) else {
+        return (0, None);
+    };
+
+    super::siblings::trial(p, [&down, &up], root, limit, stop)
+}
+
+// Split the root and complete both child hints. The pair takes two calls
+// and two nodes, and each paired sweep two iterations. Nothing more is
+// spent once the budget stops.
+pub(super) fn probe(
+    p: &Problem,
+    integers: &[usize],
+    root: &[f64],
+    settings: &Settings,
+    budget: &mut Budget<'_>,
+) -> Option<Incumbent> {
+    if !budget.fits(2) {
+        return None;
+    }
+
+    let limit = (budget.iterations_left() / 2).min(32);
+    let (sweeps, hints) = split(p, integers, root, limit, || budget.stopped());
+
+    if sweeps > 0 {
+        budget.calls -= 2;
+        *budget.nodes += 2;
+    }
+
+    *budget.iterations += 2 * sweeps;
+
+    let hints = hints.filter(|_| !budget.stopped())?;
+    let lps = budget.fits(1);
+    let ask: &mut Oracle<'_> = &mut |lp| budget.ask(lp);
+
+    complete(p, integers, hints, settings, lps.then_some(ask))
+}
+
+// Verify each child's rounded hint on the original rows. If a mixed model
+// misses them, reoptimize its continuous columns with the switches fixed.
+// Keep the better point. Without `solve`, no simplex session is built.
+fn complete(
+    p: &Problem,
+    integers: &[usize],
+    hints: [Vec<f64>; 2],
+    settings: &Settings,
+    solve: Option<&mut Oracle<'_>>,
+) -> Option<Incumbent> {
+    let sign = p.sense().sign();
+    let mut settings = settings.clone();
+    settings.tolerance = settings.tolerance.min(1e-8);
+    let tolerance = settings.tolerance;
+    let mut fixed = solve
+        .filter(|_| integers.len() < p.num_vars())
+        .and_then(|solve| {
+            let solver = Solver::new_simplex(p, settings).ok()?;
+            let search = Search {
+                p,
+                integers,
+                spent: false,
+                solve,
+            };
+            Some((solver, search))
+        });
+
+    let mut best: Option<Incumbent> = None;
+
+    for x in hints {
+        let mut point = candidate(p, x.clone(), integers, tolerance);
+
+        if point.is_none()
+            && let Some((solver, s)) = &mut fixed
+            && !s.spent
+        {
+            point = s.fixed_lp(solver, &x, 0.5);
+        }
+
+        if let Some(point) = point
+            && best
+                .as_ref()
+                .is_none_or(|b| sign * point.objective < sign * b.objective)
+        {
+            best = Some(point);
+        }
+    }
+
+    best
 }
 
 struct Search<'a, 'b> {
@@ -781,6 +961,155 @@ mod tests {
         assert_eq!(better.objective, 1.);
         assert_eq!(better.x, [0., 0., 2., 1.]);
         assert_eq!(better.violation, 0.);
+    }
+
+    #[test]
+    fn sibling_hints_complete_continuous_columns_and_keep_the_cheaper_child() {
+        // Minimize 3z + y with 2z + y >= 2. The z = 0 hint leaves y short of
+        // the row, so only the fixed LP verifies it. The z = 1 hint is feasible.
+        let p = Problem::minimize(
+            vec![3., 1.],
+            Csr::from_triplets(1, 2, [(0, 0, 2.), (0, 1, 1.)]).unwrap(),
+            Bounds::at_least(vec![2.]).unwrap(),
+            Bounds::new(vec![0., 0.], vec![1., 4.]).unwrap(),
+        )
+        .unwrap();
+
+        let hints = || [vec![0., 1.9], vec![1., 0.]];
+        let settings = Settings::default();
+        let mut calls = 0;
+        let point = complete(
+            &p,
+            &[0],
+            hints(),
+            &settings,
+            Some(&mut |s| {
+                calls += 1;
+                Some(s.solve())
+            }),
+        )
+        .unwrap();
+        assert_eq!((calls, point.x, point.objective), (1, vec![0., 2.], 2.));
+
+        let spent = complete(&p, &[0], hints(), &settings, Some(&mut |_| None)).unwrap();
+        assert_eq!(spent.x, [1., 0.]);
+        let skipped = complete(&p, &[0], hints(), &settings, None).unwrap();
+        assert_eq!(skipped.x, [1., 0.]);
+
+        let (sweeps, hints) = split(&p, &[0], &[0.5, 1.], 4, || false);
+        assert_eq!(sweeps, 4);
+        assert_eq!(hints.unwrap().map(|x| x[0]), [0., 1.]);
+
+        // Without a fractional switch or a sweep, nothing is debited.
+        assert_eq!(split(&p, &[0], &[1., 0.5], 32, || false), (0, None));
+        assert_eq!(split(&p, &[0], &[0.5, 1.], 0, || false), (0, None));
+    }
+
+    // Probe the root z = 1/2 of: minimize 3z + y with 2z + y >= 2. Returns the
+    // point and the calls left, nodes and iterations after the probe.
+    fn probed(
+        settings: &Settings,
+        calls: u32,
+        nodes: u64,
+        iterations: u64,
+    ) -> (Option<Incumbent>, (u32, u64, u64)) {
+        let p = Problem::minimize(
+            vec![3., 1.],
+            Csr::from_triplets(1, 2, [(0, 0, 2.), (0, 1, 1.)]).unwrap(),
+            Bounds::at_least(vec![2.]).unwrap(),
+            Bounds::new(vec![0., 0.], vec![1., 4.]).unwrap(),
+        )
+        .unwrap();
+
+        let (mut n, mut i) = (nodes, iterations);
+        let mut budget = Budget {
+            calls,
+            nodes: &mut n,
+            node_limit: 10,
+            iterations: &mut i,
+            settings,
+            start: Instant::now(),
+            deadline: None,
+        };
+        let point = probe(&p, &[0], &[0.5, 1.], settings, &mut budget);
+        let calls = budget.calls;
+
+        (point, (calls, n, i))
+    }
+
+    #[test]
+    fn paired_probe_debits_each_lane_within_the_remaining_budget() {
+        let settings = Settings {
+            iteration_limit: 1_000,
+            ..Settings::default()
+        };
+
+        // Each lane and each completion LP take one call and one node.
+        let (point, (calls, nodes, iterations)) = probed(&settings, CALLS, 0, 0);
+        assert_eq!(point.unwrap().x[0], 0.);
+        assert_eq!(nodes, u64::from(CALLS - calls));
+        assert!(nodes >= 2 && iterations >= 2 * 32);
+
+        // The pair uses the last two calls, so the hints are only verified.
+        let (point, spent) = probed(&settings, 2, 0, 0);
+        assert!(point.is_some());
+        assert_eq!(spent, (0, 2, 2 * 32));
+
+        // Seven iterations allow three paired sweeps. The pair takes the
+        // last two nodes, which leaves none for completion.
+        assert_eq!(probed(&settings, CALLS, 8, 993).1, (CALLS - 2, 10, 999));
+
+        // A pair needs two calls, two nodes and two iterations.
+        for (calls, nodes, iterations) in [(1, 0, 0), (CALLS, 9, 0), (CALLS, 0, 999)] {
+            let (point, spent) = probed(&settings, calls, nodes, iterations);
+            assert!(point.is_none());
+            assert_eq!(spent, (calls, nodes, iterations));
+        }
+    }
+
+    #[test]
+    fn budget_spends_nothing_past_a_limit_or_after_cancellation() {
+        let control = crate::Control::new();
+        let settings = Settings {
+            iteration_limit: 50,
+            control: Some(control.clone()),
+            ..Settings::default()
+        };
+
+        let p = cycle(3);
+        let mut solver = Solver::new_simplex(&p, settings.clone()).unwrap();
+
+        let mut ask = |calls: u32, nodes: u64, iterations: u64| {
+            let (mut n, mut i) = (nodes, iterations);
+            let mut budget = Budget {
+                calls,
+                nodes: &mut n,
+                node_limit: 10,
+                iterations: &mut i,
+                settings: &settings,
+                start: Instant::now(),
+                deadline: None,
+            };
+            let lp = budget.ask(&mut solver);
+            let calls = budget.calls;
+
+            (lp.is_some(), (calls, n, i))
+        };
+
+        for limit in [(0, 0, 0), (1, 10, 0), (1, 0, 50)] {
+            assert_eq!(ask(limit.0, limit.1, limit.2), (false, limit));
+        }
+
+        let (solved, (calls, nodes, iterations)) = ask(1, 9, 47);
+        assert!(solved);
+        assert_eq!((calls, nodes), (0, 10));
+        assert!(iterations >= 47);
+
+        control.cancel();
+        assert_eq!(ask(CALLS, 0, 0), (false, (CALLS, 0, 0)));
+        assert_eq!(probed(&settings, CALLS, 0, 0).1, (CALLS, 0, 0));
+        // Only the call that ran set a limit: the iterations left.
+        assert_eq!(solver.settings.iteration_limit, 3);
     }
 
     #[test]

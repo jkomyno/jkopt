@@ -65,6 +65,7 @@ mod roster;
 mod rounding;
 mod schedule;
 mod set_cover;
+mod siblings;
 mod slices;
 mod spacing;
 mod threshold;
@@ -2134,40 +2135,46 @@ fn search(
                             .time_limit
                             .map(|t| start.elapsed() + t.saturating_sub(start.elapsed()) / 10);
 
-                        let mut calls = 0;
-                        let mut ask = |lp: &mut Solver| {
-                            if calls >= 32
-                                || result.nodes >= node_limit
-                                || result.iterations >= settings.iteration_limit
-                                || settings.cancelled()
-                                || deadline.is_some_and(|t| start.elapsed() >= t)
-                            {
-                                return None;
-                            }
-                            lp.settings.iteration_limit =
-                                (settings.iteration_limit - result.iterations).min(4096);
-
-                            lp.settings.time_limit =
-                                deadline.map(|t| t.saturating_sub(start.elapsed()));
-
-                            calls += 1;
-                            result.nodes += 1;
-                            let trial = lp.solve();
-                            result.iterations += trial.iterations;
-                            Some(trial)
+                        // The regular and the sibling search share one budget.
+                        let mut budget = neighborhood::Budget {
+                            calls: neighborhood::CALLS,
+                            nodes: &mut result.nodes,
+                            node_limit,
+                            iterations: &mut result.iterations,
+                            settings: &settings,
+                            start,
+                            deadline,
                         };
 
                         let mut limits = settings.clone();
                         limits.time_limit = deadline.map(|t| t.saturating_sub(start.elapsed()));
 
-                        if let Some(trial) = neighborhood::run(
+                        let mut found = neighborhood::run(
                             original,
                             integer_columns,
                             root,
                             result.incumbent.as_ref(),
                             &limits,
-                            &mut ask,
-                        ) && sign * trial.objective < best
+                            &mut |lp| budget.ask(lp),
+                        );
+
+                        // Without a point this block does not run again, so
+                        // each search probes the two children at most once.
+                        if cfg!(feature = "sibling-probes")
+                            && found.is_none()
+                            && result.incumbent.is_none()
+                        {
+                            found = neighborhood::probe(
+                                original,
+                                integer_columns,
+                                root,
+                                &limits,
+                                &mut budget,
+                            );
+                        }
+
+                        if let Some(trial) = found
+                            && sign * trial.objective < best
                         {
                             best = sign * trial.objective;
                             result
