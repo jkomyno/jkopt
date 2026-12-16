@@ -1400,3 +1400,32 @@ models, six shared objectives improved, three worsened and 25 tied.
 Only the new build found a point on `sct2`. Bounds improved on 15,
 weakened on five and tied on 26. The shared machine also ran builds
 and tests, so these time limits do not isolate search quality.
+
+The [matched comparison](../benchmarks/results/dual-progress-budgets.tsv)
+uses `scripts/compare_miplib_root.py` on all 46 models with 512 nodes,
+60,000 iterations and a 15-second cap. Each build hit that cap twice.
+The comparison from `229e784` to `e8178c1` shows 12 stronger bounds,
+four weaker and 30 ties. Among 33 shared objectives, three improved,
+three worsened and 27 tied. Only the new build found a point on
+`sct2`. It also retained the early points on `berlin_5_8_0` and
+`neos-4338804-snowy` that the first tie breaker lost. Neither build
+proved any of the 46 results at these limits.
+
+## Milestone 74. Focus single-row cuts on fractional values
+
+An LP point that satisfies one row and assigns integer values to all
+its integer columns satisfies every valid mixed-integer cut from that
+row alone. At `478f02d`, such rows no longer consume any of the 64
+single-row rounding attempts. They remain available for aggregation.
+A regression puts 2,000 tight, integral rows ahead of a violated
+rounding cut while other variables fill the tableau budget. The
+original separator found no cut. The new one closes the target
+variable's upper bound from one quarter to zero.
+
+The [46-model comparison](../benchmarks/results/mir-fractional-budgets.tsv)
+against `e8178c1` used 16 nodes, 15,000 iterations and six seconds.
+Each build reached the node limit on 43 models and the iteration limit
+on three. The new bounds were stronger on `csched010`,
+`icir97_tension` and `timtab1`, weaker on `csched007` and `roll3000`
+and unchanged elsewhere. All 26 shared objectives tied. Neither
+build found a point on the other 20 inputs.
