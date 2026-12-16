@@ -19,6 +19,39 @@ const GAP: u64 = 500;
 /// One sub-MIP may use this fraction of the remaining time and nodes.
 const SHARE: u32 = 20;
 
+/// Node allowance of the next sub-MIP. Misses that use at least half of
+/// their budget are expensive. After two such misses each halves the
+/// allowance, down to `MIN_NODES`. An improvement resets the count and
+/// doubles it, up to `NODES`. Cheap misses change neither.
+#[derive(Debug)]
+struct Allowance {
+    nodes: u64,
+    misses: u8,
+}
+
+impl Allowance {
+    const fn new() -> Self {
+        Self {
+            nodes: NODES,
+            misses: 0,
+        }
+    }
+
+    /// Records an attempt that was given `budget` nodes and used `spent`.
+    fn record(&mut self, budget: u64, spent: u64, improved: bool) {
+        if improved {
+            self.misses = 0;
+            self.nodes = self.nodes.saturating_mul(2).min(NODES);
+        } else if spent.saturating_mul(2) >= budget {
+            self.misses = self.misses.saturating_add(1);
+
+            if self.misses >= 2 {
+                self.nodes = (self.nodes / 2).max(MIN_NODES);
+            }
+        }
+    }
+}
+
 /// When to search the neighborhood of the incumbent, and the box of the
 /// root, which bounds the columns left free.
 pub(super) struct Rins {
@@ -29,6 +62,7 @@ pub(super) struct Rins {
     next: u64,
     gap: u64,
     groups: u8,
+    allowance: Allowance,
 }
 
 impl Rins {
@@ -41,6 +75,7 @@ impl Rins {
             next: 0,
             gap: GAP,
             groups: 0,
+            allowance: Allowance::new(),
         }
     }
 
@@ -63,7 +98,10 @@ impl Rins {
             return false;
         };
 
-        let nodes = NODES.min(self.node_limit.saturating_sub(result.nodes) / u64::from(SHARE));
+        let nodes = self
+            .allowance
+            .nodes
+            .min(self.node_limit.saturating_sub(result.nodes) / u64::from(SHARE));
         let iterations = settings.iteration_limit.saturating_sub(result.iterations);
 
         // Deeper nodes agree with the incumbent on more columns, so a
@@ -102,15 +140,18 @@ impl Rins {
             ..settings.clone()
         };
 
+        let budget = if local { nodes.min(48) } else { nodes };
+        let mut spent = 0;
         let point = match search(
             &sub.problem,
             &sub.integers,
             limits,
-            if local { nodes.min(48) } else { nodes },
+            budget,
             |_| {},
             super::Origin::Neighborhood(start),
         ) {
             Ok(answer) => {
+                spent = answer.nodes;
                 result.nodes += answer.nodes;
                 result.iterations += answer.iterations;
                 answer.incumbent
@@ -128,6 +169,12 @@ impl Rins {
         .filter(|point| sign * point.objective < cost);
 
         let improved = point.is_some();
+
+        // Local searches have their own small fixed budget, so only their
+        // improvements say anything about the allowance.
+        if improved || !local {
+            self.allowance.record(budget, spent, improved);
+        }
 
         if improved {
             result.incumbent = point;
@@ -333,6 +380,53 @@ impl Neighborhood {
 mod tests {
     use super::super::{Duration, MilpMethod, MilpStatus};
     use super::*;
+
+    #[test]
+    fn allowance_shrinks_only_after_repeated_expensive_misses() {
+        let mut allowance = Allowance::new();
+
+        // Cheap misses neither shrink the allowance nor count as repeats.
+        for _ in 0..5 {
+            allowance.record(NODES, NODES / 2 - 1, false);
+        }
+        assert_eq!(allowance.nodes, NODES);
+
+        allowance.record(NODES, NODES, false);
+        assert_eq!(allowance.nodes, NODES);
+        allowance.record(NODES, NODES / 2, false);
+        assert_eq!(allowance.nodes, 250);
+
+        allowance.record(250, 3, false);
+        assert_eq!(allowance.nodes, 250);
+        allowance.record(250, 200, false);
+        assert_eq!(allowance.nodes, 125);
+
+        for _ in 0..10 {
+            allowance.record(allowance.nodes, allowance.nodes, false);
+        }
+        assert_eq!(allowance.nodes, MIN_NODES);
+    }
+
+    #[test]
+    fn allowance_recovers_on_improvements_up_to_the_cap() {
+        let mut allowance = Allowance {
+            nodes: MIN_NODES,
+            misses: 7,
+        };
+
+        allowance.record(MIN_NODES, MIN_NODES, true);
+        assert_eq!(allowance.nodes, 2 * MIN_NODES);
+
+        // The improvement reset the count, so one expensive miss is kept.
+        allowance.record(allowance.nodes, allowance.nodes, false);
+        assert_eq!(allowance.nodes, 2 * MIN_NODES);
+
+        for _ in 0..10 {
+            allowance.record(allowance.nodes, 1, true);
+        }
+        assert_eq!(allowance.nodes, NODES);
+        assert_eq!(allowance.misses, 0);
+    }
 
     #[test]
     fn connected_search_trades_switches_and_reoptimizes_continuous_flow() {
