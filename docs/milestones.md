@@ -1326,3 +1326,36 @@ ten-second cap. Three differences disappeared. At 40 nodes on `bienst2`
 only the new build returned a point, costing 69.33 in 417 ms. Both
 bounds were 15.28. The evidence supports a feasibility gain on this
 model. Closing the gap remains open.
+
+## Milestone 72. Escape long sequences of dual ties
+
+A child LP on `bienst2` took hundreds of thousands of pivots without
+repeating the checkpoint basis. Its entering variables had zero or
+nearly zero reduced cost. Restarting, disabling scaling and suppressing
+zero-price bound flips all failed to clear the stall.
+
+After 128 consecutive dual pivots with negligible entering cost, the
+solver at `c64a4bd` temporarily shifts nonbasic costs in the direction
+that preserves dual feasibility. It carries the shifts through basis
+rebuilds and restores the original objective before cleanup, terminal
+checks or export. Tests exercise interruption, warm restart and a
+250-variable feasibility problem with a planted solution. The latter
+took 1,345 iterations before and 695 after with a release CLI.
+
+The [one-second pairs](../benchmarks/results/dual-ties-1s.tsv) use the
+same 46 mixed models as milestone 71. The release builds used `direct`
+and one thread on a shared host. All 92 results passed the audit.
+Bounds improved on 17 models, tied on 26 and weakened on three.
+Of 34 shared objectives, four improved, four worsened and 26 tied.
+Only the new build found a point on `sct2`. Neither build proved a
+result within one second.
+
+We [repeated all nine objective differences](../benchmarks/results/dual-ties-budgets.tsv)
+with limits of 512 nodes, 60,000 iterations and 15 seconds. On
+`uct-subprob`, search advanced from two nodes to 512 and improved
+the cost from 441 to 357. On `sct2`, it advanced from two nodes
+to 512 and found a feasible solution. On `bienst2` it reached
+164 nodes instead of 51 and reduced the cost from 69.33 to 63.
+Both `berlin_5_8_0` and `neos-4338804-snowy` lost their early
+incumbent at these limits. More nodes can also cost more time when
+the baseline spends its iteration budget on cheap degenerate pivots.
