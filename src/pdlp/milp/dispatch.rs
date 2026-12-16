@@ -1,5 +1,5 @@
 //! Recover a feasible dispatch from a continuous relaxation. Allocate
-//! each period's flow to the cheapest available sources, reconstruct
+//! each period's flow to sources with the lowest thresholds, reconstruct
 //! piecewise linear states, then check every original row.
 
 use super::{Incumbent, Problem, candidate, certificate};
@@ -153,6 +153,88 @@ impl Model<'_> {
         Some(())
     }
 
+    // Keep the output fixed while changing the operating level. Two
+    // breakpoints can mix only if their selector requirements agree.
+    fn blend(&self, row: usize, x: &mut [f64]) -> Option<()> {
+        let pool: Vec<_> = self
+            .terms(row)
+            .filter(|&(j, _)| self.p.objective()[j] != 0.)
+            .collect();
+
+        if !(2..=128).contains(&pool.len()) {
+            return None;
+        }
+
+        let output = self.rows(pool[0].0).find(|&r| {
+            self.equality(r)
+                && self.p.constraints().row(r).0.len() == pool.len() + 1
+                && self.terms(r).any(|(_, v)| v > 0. && v != 1.)
+        })?;
+
+        let mut target = 0.;
+        let mut options = Vec::new();
+
+        for &(j, head) in &pool {
+            let value = self.terms(output).find(|&(k, _)| k == j)?.1;
+            target += x[j] * value;
+            x[j] = 0.;
+
+            if self.columns.row(j).0.len() > 64 {
+                return None;
+            }
+
+            let mut bits = Vec::new();
+
+            for r in self.rows(j) {
+                let cap = self.p.row_bounds().upper()[r];
+
+                if cap == 0. || cap == 1. {
+                    if self.p.constraints().row(r).0.len() > 256 {
+                        return None;
+                    }
+                    for (k, v) in self.terms(r) {
+                        if self.binary[k] && v.abs() == 1. {
+                            if bits.len() >= 32 {
+                                return None;
+                            }
+                            bits.push((k, v < 0.));
+                        }
+                    }
+                }
+            }
+            options.push((j, value, head, bits));
+        }
+
+        let needed = -certificate::activity_minus(self.p, row, x, self.p.row_bounds().lower()[row]);
+        let mut best = f64::INFINITY;
+        let mut choice = None;
+        let cost = self.p.objective();
+
+        for &(i, a, h, ref left) in &options {
+            for &(j, b, g, ref right) in &options {
+                if a > target || target > b || a >= b {
+                    continue;
+                }
+                let t = (target - a) / (b - a);
+                let price = self.p.sense().sign() * ((1. - t) * cost[i] + t * cost[j]);
+
+                if price >= best
+                    || (1. - t) * h + t * g < needed - 1e-10
+                    || (t > 0. && t < 1. && left.iter().any(|&(k, v)| right.contains(&(k, !v))))
+                {
+                    continue;
+                }
+                best = price;
+                choice = Some((i, j, t));
+            }
+        }
+
+        let (i, j, t) = choice?;
+        x[i] = 1. - t;
+        x[j] = t;
+        Some(())
+    }
+
     fn distribute(&self, demand: usize, sources: &[Source], x: &mut [f64]) -> Option<()> {
         let mut remaining = self.p.row_bounds().lower()[demand];
         let mut ranked = Vec::new();
@@ -183,24 +265,9 @@ impl Model<'_> {
             return None;
         }
 
-        let mut limit = self.p.var_bounds().upper()[level];
-
-        for i in self.rows(level) {
-            if let Some((_, v)) = self.terms(i).find(|&(j, _)| j == level)
-                && v < 0.
-                && self.p.row_bounds().lower()[i].is_finite()
-            {
-                let slack =
-                    certificate::activity_minus(self.p, i, x, self.p.row_bounds().lower()[i]);
-                limit = limit.min(x[level] - slack / v);
-            }
-        }
         for (required, s) in ranked {
             let flow = remaining.min(s.cap);
 
-            if flow > 0. && required > limit + 1e-8 {
-                return None;
-            }
             if flow > 0. {
                 x[level] = x[level].max(required);
             }
@@ -208,6 +275,16 @@ impl Model<'_> {
             x[s.flow] = flow;
             self.interpolate(s.balance, &s.next, x)?;
         }
+
+        for i in self.rows(level) {
+            if self.p.row_bounds().lower()[i].is_finite()
+                && self.terms(i).any(|(j, v)| j == level && v < 0.)
+                && certificate::row_violation(self.p, self.p.row_bounds(), i, x) > 1e-8
+            {
+                self.blend(i, x)?;
+            }
+        }
+
         (remaining == 0.).then_some(())
     }
 }
@@ -290,6 +367,52 @@ pub(super) fn trial(
 mod tests {
     use super::*;
     use crate::Bounds;
+
+    #[test]
+    fn changing_the_level_preserves_output_and_respects_exclusive_selectors() {
+        // Breakpoints zero and one would be cheaper together, but
+        // require opposite values of the same switch.
+        let entries = [
+            (0, 0, 3.),
+            (0, 1, 3.),
+            (0, 2, 3.),
+            (0, 3, 1.),
+            (0, 4, -1.),
+            (1, 0, 1.),
+            (1, 1, 3.),
+            (1, 2, 5.),
+            (1, 3, 2.),
+            (1, 5, -1.),
+            (2, 0, 1.),
+            (2, 6, -1.),
+            (3, 1, 1.),
+            (3, 6, 1.),
+            (4, 0, 1.),
+            (4, 1, 1.),
+            (4, 2, 1.),
+            (4, 3, 1.),
+        ];
+
+        let inf = f64::INFINITY;
+        let p = Problem::minimize(
+            vec![1., 1., 5., 1., 0., 0., 0.],
+            Csr::from_triplets(5, 7, entries).unwrap(),
+            Bounds::new(vec![0., 0., -inf, -inf, 1.], vec![inf, 0., 0., 1., 1.]).unwrap(),
+            Bounds::nonnegative(7),
+        )
+        .unwrap();
+
+        let model = Model {
+            p: &p,
+            columns: p.constraints().transpose(),
+            binary: vec![false, false, false, false, false, false, true],
+        };
+
+        let mut x = vec![0., 0., 0., 1., 3., 2., 1.];
+        model.blend(0, &mut x).unwrap();
+        assert_eq!(&x[..4], &[0.75, 0., 0.25, 0.]);
+        assert_eq!(candidate(&p, x, &[6], 0.).unwrap().objective, 2.);
+    }
 
     #[test]
     fn use_the_lowest_threshold_first_and_recheck_the_capacity() {
