@@ -419,3 +419,32 @@ uv run scripts/compare_miplib.py "$after" --manifest benchmarks/holdout.tsv \
   --seconds 10 > replay.tsv
 python3 scripts/report_miplib.py replay.tsv --manifest benchmarks/holdout.tsv
 ```
+
+## Job shop replay
+
+The [ten-second replay](results/job-shop-holdout-10s.tsv) used the
+release build with `direct` at `7fbac2e`. It predates the last two
+project scheduling changes. Comparisons ran sequentially on a shared
+host while builds and tests ran. The models now measure regressions
+because several guided development.
+
+| Measure | jkopt | HiGHS 1.16.1 |
+| --- | ---: | ---: |
+| Accepted proofs | 22 | 10 |
+| Checked points | 41 | 36 |
+| Finite bounds on audited results | 57 | 47 |
+| Better objective among 29 pairs | 9 | 7 |
+| Stronger bound among 47 pairs | 9 | 19 |
+| Smaller gap among 29 pairs | 14 | 7 |
+
+All jkopt audits passed. The solver proved 19 optima and three
+infeasibilities and reached the time limit on 38 models. HiGHS could
+not read seven inputs. The report excluded its result on
+`australia-abs-cta` because its bound excluded the reference.
+
+Against the quota replay, jkopt gained four indicator proofs and
+four additional checked points. On 37 shared objectives, three
+improved and 34 tied. Of 57 shared bounds, seven improved, 48 tied
+and two worsened (`mspsphard03i` and `nu120-pr12`). The subsequent
+[completion search](results/project-events-1s.tsv) closed the gap
+on `mspsphard03i`. Timing and search depth can vary across runs.

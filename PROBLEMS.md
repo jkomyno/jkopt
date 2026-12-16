@@ -174,7 +174,10 @@ regressions. Historical measurements below describe the builds that produced the
   jkopt won seven of 29 paired objectives, HiGHS won nine and 13 tied.
   The [quota replay](benchmarks/holdout.md#quota-replay) recorded eight
   wins each and 13 ties. HiGHS still won 20 bound comparisons to nine.
-  The broader incumbent gap remains open.
+  In the [job shop replay](benchmarks/holdout.md#job-shop-replay)
+  jkopt won nine of 29 paired objectives, HiGHS won seven and 13 tied.
+  HiGHS still had the stronger bound on 19 of 47 pairs to nine for jkopt.
+  These models guided development. The broader incumbent gap remains open.
 
 - [x] **Unbounded or free integer domains are rejected.** Nine MIPLIB
   models fail before solving ([milp-9](benchmarks/milp-9.md),
