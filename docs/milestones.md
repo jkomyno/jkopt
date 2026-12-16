@@ -1304,3 +1304,25 @@ binary assignments the lower endpoint exceeds the upper by at least
 give a minimum separation of 0.00003773299804421537. The Rust tests
 compare 289 smaller instances with exhaustive enumeration and include
 a rounding case that must stay open.
+
+## Milestone 71. Round disjoint switch quotas
+
+When a row requires exactly k switches, rounding equal fractions at a
+common threshold can never select k of them. At `f1a05d8` we rank the
+switches in disjoint quota rows, fix the top k and reoptimize the
+continuous variables. Six deterministic rankings share the LP budget.
+
+The [one-second comparison](../benchmarks/results/switch-quota-1s.tsv)
+against `e4c0186` covers 46 unfinished mixed models from the development
+and former holdout sets. Both release builds used `direct` and one
+thread. All 92 runs cleared the audit. On `bienst2` only the new build
+found a point, first at 248 ms and ending at 65.6. Of 33 other shared
+objectives, 30 tied, one improved and two worsened. Bounds tied on
+36 models, improved on four and worsened on six.
+
+We [repeated the four objective differences](../benchmarks/results/switch-quota-budgets.tsv)
+with the smaller node count from each pair, 30,000 iterations and a
+ten-second cap. Three differences disappeared. At 40 nodes on `bienst2`
+only the new build returned a point, costing 69.33 in 417 ms. Both
+bounds were 15.28. The evidence supports a feasibility gain on this
+model. Closing the gap remains open.
