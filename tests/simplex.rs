@@ -164,6 +164,117 @@ fn dual_ratio_test_crosses_boxed_variables_and_respects_the_budget() {
 }
 
 #[test]
+fn dual_ties_reach_a_planted_vertex_within_the_pivot_budget() {
+    // All costs vanish. Each equality counts how many of its eight
+    // columns are selected by the known solution x[j] = (j % 3 == 0).
+    let n = 250;
+    let m = 3 * n / 4;
+    let mut entries = Vec::new();
+
+    let mut rhs = vec![0.; m];
+    let mut seed = 3_u64;
+
+    for (i, b) in rhs.iter_mut().enumerate() {
+        let start = entries.len();
+
+        while entries.len() < start + 8 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let j = (seed >> 32) as usize % n;
+
+            if !entries[start..].contains(&(i, j, 1.)) {
+                entries.push((i, j, 1.));
+                *b += f64::from(j.is_multiple_of(3));
+            }
+        }
+    }
+
+    let lp = Problem::minimize(
+        vec![0.; n],
+        Csr::from_triplets(m, n, entries).unwrap(),
+        Bounds::equal_to(rhs).unwrap(),
+        Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+    )
+    .unwrap();
+
+    let mut solver = Solver::new_simplex(
+        &lp,
+        Settings {
+            iteration_limit: 1000,
+            tolerance: 1e-8,
+            ..settings()
+        },
+    )
+    .unwrap();
+    let solution = solver.solve();
+    assert_eq!(solution.status, Status::Optimal);
+    assert_eq!(solution.objective, 0.);
+    assert_eq!(solution.y, vec![0.; m]);
+
+    for i in 0..m {
+        let (cols, _) = lp.constraints().row(i);
+        let sum = cols.iter().map(|&j| solution.x[j as usize]).sum::<f64>();
+        assert!((sum - lp.row_bounds().lower()[i]).abs() < 1e-7);
+    }
+}
+
+#[test]
+fn long_dual_ties_restore_original_prices_on_interrupt_and_cleanup() {
+    // Every row has a free choice at zero cost and a slightly dearer
+    // substitute. Temporary tie breaking can reverse that order.
+    let rows = 320;
+    let lp = Problem::minimize(
+        (0..rows).flat_map(|_| [0., 1e-7]).collect(),
+        Csr::from_triplets(
+            rows,
+            2 * rows,
+            (0..rows).flat_map(|i| [(i, 2 * i, 1.), (i, 2 * i + 1, 1.)]),
+        )
+        .unwrap(),
+        Bounds::at_least(vec![1.; rows]).unwrap(),
+        Bounds::nonnegative(2 * rows),
+    )
+    .unwrap();
+
+    for iteration_limit in [160, 5000] {
+        let mut solver = Solver::new_simplex(
+            &lp,
+            Settings {
+                iteration_limit,
+                ..settings()
+            },
+        )
+        .unwrap();
+        let mut result = solver.solve();
+
+        if iteration_limit == 160 {
+            assert_eq!(result.status, Status::IterationLimit);
+            assert_eq!(result.iterations, iteration_limit);
+            assert!(result.y.iter().all(|&v| v == 0. || v == 1e-7));
+
+            for _ in 0..4 {
+                result = solver.solve();
+
+                if result.status == Status::Optimal {
+                    break;
+                }
+            }
+        }
+        assert_eq!(result.status, Status::Optimal);
+        assert_eq!(result.objective, 0.);
+        assert_eq!(result.y, vec![0.; rows]);
+        assert!(
+            result
+                .x
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .all(|&pair| pair == [1., 0.])
+        );
+        assert_eq!(solver.solve().iterations, 0);
+    }
+}
+
+#[test]
 fn dual_initialization_restores_original_bounds_before_returning() {
     // The objective points to infinity on the box. The equality bounds y.
     // Pricing must pick y over x to finish within one pivot.

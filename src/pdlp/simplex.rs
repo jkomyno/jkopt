@@ -144,11 +144,31 @@ struct State {
     bounds: Vec<Interval>,
     z: Vec<f64>,
     reduced: Vec<f64>,
+    shifts: Vec<f64>,
     edge: Vec<f64>,
     reference: Vec<bool>,
 }
 
 impl State {
+    // Split a long run of tied dual breakpoints. Basic costs stay
+    // unchanged, so shifting away from each nonbasic bound preserves
+    // dual feasibility. Keep the costs fixed across flips and rebuilds.
+    fn perturb(&mut self, status: &[BasisStatus], magnitude: f64) {
+        let mut seed = 17_u64;
+
+        for (j, &side) in status.iter().enumerate() {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let delta = magnitude * (1. + (seed >> 32) as f64 / 4294967296.);
+            let shift = match side {
+                Lower => delta,
+                Upper => -delta,
+                Basic | Free => 0.,
+            };
+            self.shifts.push(shift);
+            self.reduced[j] += shift;
+        }
+    }
+
     fn violated(&self, j: usize, eps: f64) -> bool {
         let v = self.z[j];
         (v.clamp(self.bounds[j].lo, self.bounds[j].hi) - v).abs() > eps
@@ -659,6 +679,10 @@ impl Simplex {
 
     // Recompute both sides from the retained basis after data edits.
     fn start(&mut self, problem: &Problem, phase: Phase) -> State {
+        self.start_shifted(problem, phase, Vec::new())
+    }
+
+    fn start_shifted(&mut self, problem: &Problem, phase: Phase, shifts: Vec<f64>) -> State {
         let bounds: Vec<_> = intervals(problem)
             .zip(&self.scale)
             .map(|(b, &d)| {
@@ -695,6 +719,10 @@ impl Simplex {
             .zip(&self.scale)
             .map(|(&v, &d)| v * d * problem.sense().sign())
             .collect();
+
+        for (r, &shift) in reduced.iter_mut().zip(&shifts) {
+            *r += shift;
+        }
         reduced.resize(z.len(), 0.0);
 
         let n = self.rows.ncols();
@@ -705,10 +733,18 @@ impl Simplex {
 
         for (i, &j) in self.basic.iter().enumerate() {
             z[j] = rhs[i];
-            reduced[n + i] = if j < n { -reduced[j] } else { 0.0 };
+            reduced[n + i] = if j < n {
+                -reduced[j]
+            } else {
+                -shifts.get(j).copied().unwrap_or_default()
+            };
         }
         self.factor.solve_transpose(&mut reduced[n..]);
         self.price(&mut reduced);
+
+        for (r, &shift) in reduced[n..].iter_mut().zip(shifts.iter().skip(n)) {
+            *r += shift;
+        }
 
         for &j in &self.basic {
             reduced[j] = 0.0;
@@ -719,6 +755,7 @@ impl Simplex {
             bounds,
             z,
             reduced,
+            shifts,
             edge: vec![1.0; self.status.len()],
             reference: self.status.iter().map(|&s| s != Basic).collect(),
         }
@@ -1433,7 +1470,7 @@ impl Simplex {
             return false;
         }
 
-        *state = self.start(problem, state.phase);
+        *state = self.start_shifted(problem, state.phase, std::mem::take(&mut state.shifts));
 
         if refine && state.phase == Phase::Optimize {
             self.correct_basis(problem, state);
@@ -1496,6 +1533,8 @@ impl Simplex {
         // Check for a repeated basis at doubling intervals, independent
         // of how many bounds a single pivot crosses. Switch to least
         // index pivots only on repetition, keeping long runs productive.
+        let mut stalled = 0;
+        let mut attempted = false;
         let mut checkpoint = Vec::new();
         let mut refreshed = false;
         let mut bland = false;
@@ -1524,6 +1563,24 @@ impl Simplex {
             remaining -= 1;
             pivot.remaining = settings.iteration_limit.saturating_sub(*iterations);
             let mut step = self.next(state, &mut pivot, eps, dual_eps, bland);
+
+            // Only take dual pivots with the temporary objective. Reprice
+            // the retained basis before primal cleanup or any proof.
+            if !state.shifts.is_empty()
+                && (!pivot.dual_feasible || !matches!(step, Step::Pivot { .. }))
+            {
+                state.shifts.clear();
+                state.reduced.fill(0.);
+                pivot.flips.clear();
+
+                if !self.refactor(problem, state, &mut pivot, false) {
+                    return (Status::NumericalError, None);
+                }
+
+                remaining = 0;
+                refreshed = true;
+                continue;
+            }
 
             // A large unrelated cost can hide an improving half-line in
             // the normalized dual residual. With large row scales even a
@@ -1632,11 +1689,26 @@ impl Simplex {
                         *iterations += pivot.flips.len() as u64;
                         self.apply_flips(state, &mut pivot, eps);
                     }
+
+                    if !attempted
+                        && pivot.dual_feasible
+                        && state.phase == Phase::Optimize
+                        && state.reduced[column].abs() <= dual_eps
+                    {
+                        stalled += 1;
+                    } else {
+                        stalled = 0;
+                    }
                     if !self.pivot(state, &mut pivot, row, column, to) {
                         return (Status::NumericalError, None);
                     }
 
                     *iterations += 1;
+
+                    if stalled == 128 {
+                        attempted = true;
+                        state.perturb(&self.status, 1e-5);
+                    }
 
                     let delicate = repair || pivot.direction[row].abs() < PIVOT_TOLERANCE;
 
@@ -2071,6 +2143,18 @@ impl Simplex {
         let (mut status, certificate, x, mut y, kkt) = loop {
             let (status, certificate) =
                 self.run(problem, settings, start, &mut state, &mut iterations, eps);
+
+            // A limit or numerical stop may interrupt a perturbed run.
+            // Never export its temporary dual prices.
+            if !state.shifts.is_empty() {
+                if status == Status::NumericalError {
+                    // A failed factorization cannot reprice the basis.
+                    state.reduced.fill(0.);
+                } else {
+                    state = self.start(problem, Phase::Optimize);
+                }
+            }
+
             let retry = if status == Status::Optimal {
                 self.refinement_tolerance(&state, settings.tolerance)
                     .filter(|&target| target <= eps * 0.5)
