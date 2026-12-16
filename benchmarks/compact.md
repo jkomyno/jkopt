@@ -1,5 +1,35 @@
 # Compact MILP comparison
 
+## One second on 72 models
+
+The [four-solver sweep](results/compact-four.tsv) compares `14aee64`
+with three local reference solvers. Gurobi and jkopt each returned
+57 unflagged points. Gurobi proved five more results and had the
+better objective on 30 of 56 shared points.
+
+| Solver | Points | Accepted proofs | Median gap | Median peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Gurobi 14.0.0 | 57 | 21 | 2.4% | 57.5 MiB |
+| jkopt | 57 | 16 | 9.0% | 10.1 MiB |
+| SCIP 10.0 | 52 | 13 | 13.4% | 83.1 MiB |
+| HiGHS 1.16.1 | 52 | 12 | 13.8% | 67.3 MiB |
+
+Median gaps use each solver's own finite samples. The next table
+compares only models where both solvers reported the relevant value.
+Each cell lists jkopt wins, ties and losses in that order.
+
+| Opponent | Objective | Bound | Gap |
+| --- | ---: | ---: | ---: |
+| Gurobi | 7 / 19 / 30 | 11 / 19 / 35 | 9 / 12 / 35 |
+| SCIP | 30 / 14 / 7 | 17 / 18 / 27 | 26 / 9 / 15 |
+| HiGHS | 21 / 13 / 17 | 21 / 15 / 27 | 22 / 6 / 23 |
+
+The first 38 inputs come from the MIPLIB manifest and guided development.
+Gurobi and jkopt each closed six of them. All five additional Gurobi
+proofs in the aggregate came from the other 34 inputs, where it proved
+15 to jkopt's ten. The sample is too small and size-restricted to
+establish a ranking across MIPLIB.
+
 ## Search changes
 
 Strong branching already pays for trial LPs. The solver now retains a
@@ -64,3 +94,37 @@ sample. Their counts cannot be added.
 six worse ones. Each point was checked on the original input. The gains
 on `neos17` and `ran14x18-disj-8` survived, as did the regressions on
 `bppc4-08` and `neos-911970`. The latter again differed by over 50 units.
+
+## Reproduction
+
+The four-way comparison used a local size-limited Gurobi license. The
+sample consists of cached inputs with at most 2,000 distinct columns and
+2,000 constraint rows across five manifests. This selects small inputs,
+including models used during development. The results describe one run
+per solver on a shared Apple M1 Pro. Other tests and builds ran on the
+same machine. Timing differences can change the number of nodes explored.
+
+Each process used one solver thread and a tolerance of 1e-8. Solver order
+rotates by manifest index. Solve times exclude parsing. Wall times include
+process startup, parsing and export. The reference workers run in Python,
+so peak RSS includes interpreter and binding costs. A proof counts only
+when an optimal or infeasible status passes the reference checks within
+the solver budget. Points include timed-out incumbents. The runner checks
+the exported points of jkopt and Gurobi against the original rows. For
+HiGHS and SCIP it audits reported costs and bounds. Comparisons use
+shared finite, unflagged results and relative and absolute tolerances
+of 1e-8.
+
+The [supportcase26 discrepancy](milp-23.md#why-the-official-audit-fails)
+remains in the data. The reference check rejects jkopt's bound. Its
+point and proof are excluded from the counts and paired comparisons.
+
+```sh
+mise exec -- cargo build --locked --release --features direct
+for set in miplib holdout unseen transfer difficult; do
+  set -- $(awk -v set="$set" '$1 == set { print $2 }' benchmarks/results/compact-four.tsv | sort -u)
+  uv run --with gurobipy==14.0.0 scripts/compare_miplib.py target/release/jkopt \
+    --manifest "benchmarks/$set.tsv" --solvers highs scip gurobi \
+    --seconds 1 --names "$@" > "/tmp/jkopt-$set.tsv"
+done
+```
