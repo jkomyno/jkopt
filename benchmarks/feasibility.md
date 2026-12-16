@@ -1,5 +1,20 @@
 # Finding a first feasible point
 
+The [short-row retry](#retrying-with-short-rows-first) reached **24
+feasible points in one second** on 88 development models, up from 9
+before propagation. The [exchange search](#improving-the-first-solution)
+then improved seven early costs. The largest gains were on related
+drayage models. On [20 previously unused difficult inputs](difficult.md)
+coverage increased by just one point at two seconds. At five seconds
+we still trailed HiGHS and SCIP on the inputs all three could read.
+
+The CPU implementation reuses a sparse column index and packs the
+fields read together during repair. The [Metal measurements](repair-locality.md)
+cover independent batches of proposed points. The GPU does not run
+the propagation search.
+
+## Initial comparison
+
 On 88 difficult mixed-integer models, reversible propagation raised
 one-second solution coverage from **9 to 19**. On a fresh sample of
 24 models it raised coverage from **13 to 16** under a one-iteration
@@ -159,8 +174,7 @@ with both builds. Each count is out of 88 models.
 | Shuffle 3 | 7 | 12 |
 | Succeeded in all five orders | 7 | 12 |
 
-The new
-build found a point on every input where the single pass succeeded. Three of the five additional
+The retry preserved every successful input from the single pass. Three of the five additional
 models that succeeded in every order are related drayage problems.
 The input permutations measure robustness within a model. They do
 not increase the number of distinct models tested.
@@ -201,3 +215,31 @@ Six costs improved and 35 tied. Four bounds improved, three weakened
 and 34 tied. Both builds proved two results. No exported point failed
 the independent audit. This subset measures solution quality on
 models where a point was already available.
+
+## Continuous endpoints
+
+Computing a singleton interval from opposite ends of a box can
+give a lower endpoint larger than its upper endpoint. For example,
+in binary64, `1 - (1 - 0.3)` exceeds `0.3`. We now try the midpoint
+projected onto the previous interval when the discrepancy contributes
+at most 1e-8 to the row. This applies only to continuous variables
+inside the heuristic. The original feasibility and integer checks
+still decide whether to accept the point.
+
+In a [paired replay](results/endpoint-early.tsv) against `22d1402`,
+coverage under the one-iteration limit rose from 16 to 19 on the
+88, stayed at 18 on the 24 and rose from seven to eight on the 20.
+One shared cost worsened on `neos-827175`. The table shows all four
+additional solutions. We repeated the exports and [recomputed row
+residuals](results/endpoint-exact.tsv) with exact rational arithmetic
+on the parsed binary64 data using `scripts/check_milp.py --point`.
+
+| Model | Objective | Known optimum | Largest violation |
+| --- | ---: | ---: | ---: |
+| app1-1 | 0 | −3 | 5.56e-17 |
+| app1-2 | −41 | −41 | 5.56e-17 |
+| satellites2-60-fs | 136 | −19.0000000001 | 2.04e-10 |
+| stoch-vrpvrp-s5v2c8vrp-v2c8i | 596 | 330 | 1.67e-16 |
+
+The cost on `app1-2` matched the reference in 49 ms. The lower
+bound was −266. The search did not prove optimality.
