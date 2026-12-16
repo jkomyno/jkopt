@@ -1160,3 +1160,17 @@ proved 30 in 0.75–0.87 s. The previous build found 30 with a lower
 bound of 20. [HiGHS](../benchmarks/results/project-events-10s.tsv)
 could not read this input. The [indicator replay](../benchmarks/results/project-events-indicators.tsv)
 gave five proofs and six checked reference objectives.
+
+## Milestone 64. Limit the memory used by completion search
+
+A cache slot now holds four complete state keys with the longest
+deadline each failure rules out. The index uses a hash, but a lookup
+must match the entire unfinished set, running tasks, modes and
+remaining times. Evicting a state can require another search.
+The table occupies at most 8 MiB.
+
+In [three paired runs](../benchmarks/results/project-cache-2s.tsv)
+on `mspsphard03i`, median solve time fell from 857 to 563 ms and
+median process peak memory from 89.3 to 48.6 MiB. Both builds proved
+30 every time. The [six-model replay](../benchmarks/results/project-cache-indicators.tsv)
+kept all five proofs and all six checked points.
