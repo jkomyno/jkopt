@@ -102,6 +102,7 @@ impl Rins {
             .allowance
             .nodes
             .min(self.node_limit.saturating_sub(result.nodes) / u64::from(SHARE));
+
         let iterations = settings.iteration_limit.saturating_sub(result.iterations);
 
         // Deeper nodes agree with the incumbent on more columns, so a

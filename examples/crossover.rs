@@ -54,6 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 } else {
                     (mode, baseline(p, mode)?)
                 };
+
                 let elapsed = start.elapsed();
 
                 print(&model.name, trial, label, &run, elapsed);
@@ -75,6 +76,7 @@ fn baseline(p: &Problem, mode: &str) -> Result<Run, SettingsError> {
     if mode == "cold" {
         return Ok(finish(&mut Solver::new_simplex(p, settings)?, None, 0));
     }
+
     let opts = Settings {
         time_limit: Some(Duration::from_millis(200)),
         tolerance: 1e-6,
@@ -180,6 +182,7 @@ fn race(
         }
         (run, Instant::now())
     };
+
     let ((early_run, early_end), (full_run, full_end)) = thread::scope(|scope| {
         let a = scope.spawn(|| worker(early, early_control, full_control));
         let b = scope.spawn(|| worker(full, full_control, early_control));
@@ -189,6 +192,7 @@ fn race(
             b.join().expect("full route panicked"),
         )
     });
+
     let mut routes = [
         ("race:early", early_run?, early_end),
         ("race:full", full_run?, full_end),
@@ -218,6 +222,7 @@ fn print(name: &str, trial: u32, mode: &str, run: &Run, elapsed: Duration) {
     let (status, it) = run.seed.as_ref().map_or(("-".into(), 0), |p| {
         (format!("{:?}", p.status), p.iterations)
     });
+
     let r = &run.result;
 
     println!(
