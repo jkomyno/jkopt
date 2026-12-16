@@ -206,32 +206,71 @@ impl Model<'_> {
         }
 
         let needed = -certificate::activity_minus(self.p, row, x, self.p.row_bounds().lower()[row]);
-        let mut best = f64::INFINITY;
-        let mut choice = None;
-        let cost = self.p.objective();
 
-        for &(i, a, h, ref left) in &options {
-            for &(j, b, g, ref right) in &options {
-                if a > target || target > b || a >= b {
-                    continue;
-                }
-                let t = (target - a) / (b - a);
-                let price = self.p.sense().sign() * ((1. - t) * cost[i] + t * cost[j]);
+        // A vertex of the blend has at most three positive weights.
+        // The weights sum to one and fix output. The required level
+        // supplies a third equality only when it binds.
+        let mut conflict = vec![0_u128; options.len()];
 
-                if price >= best
-                    || (1. - t) * h + t * g < needed - 1e-10
-                    || (t > 0. && t < 1. && left.iter().any(|&(k, v)| right.contains(&(k, !v))))
-                {
-                    continue;
+        for (i, (_, _, _, left)) in options.iter().enumerate() {
+            for (j, (_, _, _, right)) in options.iter().enumerate().take(i) {
+                if left.iter().any(|&(k, v)| right.contains(&(k, !v))) {
+                    conflict[i] |= 1 << j;
+                    conflict[j] |= 1 << i;
                 }
-                best = price;
-                choice = Some((i, j, t));
             }
         }
 
-        let (i, j, t) = choice?;
-        x[i] = 1. - t;
-        x[j] = t;
+        let mut best = f64::INFINITY;
+        let mut choice = None;
+        let cost = self.p.objective();
+        let mut consider = |weights: [(usize, f64); 3]| {
+            let value =
+                self.p.sense().sign() * weights.iter().map(|&(i, w)| cost[i] * w).sum::<f64>();
+
+            if value < best {
+                best = value;
+                choice = Some(weights);
+            }
+        };
+
+        for (u, &(i, a, h, _)) in options.iter().enumerate() {
+            if a == target && h >= needed {
+                consider([(i, 1.), (i, 0.), (i, 0.)]);
+            }
+            for (v, &(j, b, g, _)) in options.iter().enumerate().skip(u + 1) {
+                if conflict[u] & (1 << v) != 0 {
+                    continue;
+                }
+
+                let t = (target - a) / (b - a);
+
+                if (0. ..=1.).contains(&t) && (1. - t) * h + t * g >= needed - 1e-10 {
+                    consider([(i, 1. - t), (j, t), (j, 0.)]);
+                }
+                for (w, &(k, c, f, _)) in options.iter().enumerate().skip(v + 1) {
+                    if (conflict[u] | conflict[v]) & (1 << w) != 0 {
+                        continue;
+                    }
+
+                    let det = (b - a) * (f - h) - (c - a) * (g - h);
+
+                    if det == 0. {
+                        continue;
+                    }
+                    let y = ((target - a) * (f - h) - (needed - h) * (c - a)) / det;
+                    let z = ((needed - h) * (b - a) - (target - a) * (g - h)) / det;
+
+                    if y > 0. && z > 0. && y + z < 1. {
+                        consider([(i, 1. - y - z), (j, y), (k, z)]);
+                    }
+                }
+            }
+        }
+
+        for (j, v) in choice? {
+            x[j] += v;
+        }
         Some(())
     }
 
@@ -367,6 +406,45 @@ pub(super) fn trial(
 mod tests {
     use super::*;
     use crate::Bounds;
+
+    #[test]
+    fn three_way_blend_can_meet_both_output_and_level_more_cheaply() {
+        let p = Problem::minimize(
+            vec![1., 5., 5., 0., 0.],
+            Csr::from_triplets(
+                3,
+                5,
+                [
+                    (0, 0, 1.),
+                    (0, 1, 3.),
+                    (0, 2, 3.),
+                    (0, 3, -1.),
+                    (1, 0, 2.),
+                    (1, 1, 1.),
+                    (1, 2, 3.),
+                    (1, 4, -1.),
+                    (2, 0, 1.),
+                    (2, 1, 1.),
+                    (2, 2, 1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(vec![0., 0., 1.], vec![f64::INFINITY, 0., 1.]).unwrap(),
+            Bounds::nonnegative(5),
+        )
+        .unwrap();
+
+        let model = Model {
+            p: &p,
+            columns: p.constraints().transpose(),
+            binary: vec![false; 5],
+        };
+
+        let mut x = vec![1., 0., 0., 2., 2.];
+        model.blend(0, &mut x).unwrap();
+        assert_eq!(&x[..3], &[0.5, 0.25, 0.25]);
+        assert_eq!(candidate(&p, x, &[], 0.).unwrap().objective, 3.);
+    }
 
     #[test]
     fn changing_the_level_preserves_output_and_respects_exclusive_selectors() {
