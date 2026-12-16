@@ -365,16 +365,13 @@ pub(super) fn separate(
     // identity sum_i q_i (A_i x - activity_i) = 0 over rows with small
     // integer coefficients. Applying MIR to the identity yields a Gomory
     // mixed-integer cut for a fractional basic.
+    let distance = |j: usize| (x[j].round() - x[j]).abs();
     let mut fractional: Vec<_> = ids
         .iter()
         .copied()
-        .filter(|&j| (x[j].round() - x[j]).abs() > 1e-5)
+        .filter(|&j| distance(j) > 1e-5)
         .collect();
-    fractional.sort_by(|&j, &k| {
-        (x[j].fract() - 0.5)
-            .abs()
-            .total_cmp(&(x[k].fract() - 0.5).abs())
-    });
+    fractional.sort_by(|&j, &k| distance(k).total_cmp(&distance(j)));
 
     for j in fractional.into_iter().take(16) {
         if stop() {
@@ -451,6 +448,36 @@ mod tests {
         let lp = next.solve();
         assert_eq!(lp.status, Status::Optimal);
         assert_eq!(lp.objective, 1.);
+    }
+
+    #[test]
+    fn negative_half_integers_get_tableau_cuts_before_smaller_positive_fractions() {
+        // The first sixteen columns would exhaust the tableau budget.
+        // The three negative columns form a translated odd cycle.
+        let mut entries: Vec<_> = (0..16).map(|i| (i, i, 1.)).collect();
+
+        for i in 0..3 {
+            entries.push((16 + i, 16 + i, 1.));
+            entries.push((16 + i, 16 + (i + 1) % 3, 1.));
+        }
+
+        let mut upper = vec![0.25; 16];
+        upper.extend([-1.; 3]);
+        let p = Problem::maximize(
+            vec![1.; 19],
+            Csr::from_triplets(19, 19, entries).unwrap(),
+            Bounds::at_most(upper).unwrap(),
+            Bounds::new(vec![-1.; 19], vec![1.; 19]).unwrap(),
+        )
+        .unwrap();
+        let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
+        let root = solver.solve();
+        assert_eq!(&root.x[16..], &[-0.5; 3]);
+        let ids = (0..19).collect::<Vec<_>>();
+        let mut next = separate(&solver, &ids, &root.x, 19, || false).unwrap();
+        let lp = next.solve();
+        assert_eq!(lp.status, Status::Optimal);
+        assert!(lp.x[16..].iter().sum::<f64>() <= -2.);
     }
 
     #[test]
