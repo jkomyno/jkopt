@@ -280,3 +280,31 @@ The frequencies below do not estimate performance on the entire set.
   `neos-3083819-nubu` the first point arrived at 24 ms instead of
   832–887 ms. However, the new build finished at 6,342,269 in all
   four trials. The baseline reached 6,320,671 or 6,324,947.
+
+## Limiting unsuccessful dives
+
+At `8be40d9`, a dive returns after 32 dead ends without reaching
+a new maximum decision depth. Reaching a deeper decision resets
+the counter. This limits work in the heuristic and leaves time for
+the second row order or LP solve. It has no bearing on whether a
+branch can be pruned.
+
+Against `2060611`, [four alternating early trials](results/backtrack-early.tsv)
+on each of the 88 retained all 19 early points at identical costs.
+The [four permuted orders](results/backtrack-order.tsv) also retained
+every early point and cost.
+
+We took the median solve time per model and build. The sum fell
+from 2.84 to 2.32 seconds (18%). The median across models fell from
+29.66 to 19.09 ms (36%). Savings were concentrated. Only 53 of the
+88 had a lower median and the median per-model time ratio was 0.997.
+For example, `bnatt400` took 9.0 ms instead of 46.7 and
+`supportcase4` took 13.0 instead of 44.8.
+
+We [repeated the 11 regressions](results/backtrack-repeat.tsv)
+with four paired trials per model against `2060611`. The bound
+improved on `csched010` and `ns1830653` in all four trials.
+On `blp-ic98` and `leo2` the bounds tied across all four.
+On `atlanta-ip` the bound weakened three times and improved once.
+All shared objectives tied. That leaves the cost regression on
+`neos-3083819-nubu` unresolved.
