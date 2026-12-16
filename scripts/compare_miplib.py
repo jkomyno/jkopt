@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["highspy==1.16.1", "numpy==2.5.5", "pyscipopt==6.3.0"]
 # ///
-"""Compare the jkopt CLI with HiGHS, SCIP or another build on cached MIPLIB inputs, one thread each."""
+"""Compare the jkopt CLI with HiGHS, SCIP, Gurobi or another build on cached MIPLIB inputs, one thread each."""
 
 import argparse
 import csv
@@ -90,6 +90,57 @@ def highs_worker(path, seconds):
     print(f"nodes {info.mip_node_count}")
     print(f"time {elapsed:.9f}")
     return 0 if status == "Optimal" else 1
+
+
+def gurobi_worker(path, seconds, point):
+    """Run the optional local optimizer and export the incumbent for independent audit."""
+    import gurobipy as gp
+
+    try:
+        with gp.Env(empty=True) as env:
+            env.setParam("OutputFlag", 0)
+            env.start()
+            with gp.read(path, env=env) as model:
+                model.Params.Threads = 1
+                model.Params.MIPGap = TOL
+                model.Params.MIPGapAbs = TOL
+                model.Params.IntFeasTol = TOL
+                model.Params.FeasibilityTol = TOL
+                model.Params.OptimalityTol = TOL
+                model.Params.TimeLimit = float(seconds)
+                start = perf_counter()
+                model.optimize()
+                elapsed = perf_counter() - start
+                status = {
+                    gp.GRB.OPTIMAL: "Optimal",
+                    gp.GRB.INFEASIBLE: "Infeasible",
+                    gp.GRB.UNBOUNDED: "Unbounded",
+                    gp.GRB.INF_OR_UNBD: "InfeasibleOrUnbounded",
+                    gp.GRB.TIME_LIMIT: "TimeLimit",
+                    gp.GRB.NUMERIC: "NumericalError",
+                }.get(model.Status, f"GurobiStatus{model.Status}")
+                print(f"status {status}")
+                if model.SolCount:
+                    print(f"objective {model.ObjVal!r}")
+                    with open(point, "x") as output:
+                        for v in model.getVars():
+                            value = v.X
+                            if v.VType in ("I", "B") and abs(value - round(value)) <= TOL:
+                                value = round(value)
+                            print(v.VarName, value, sep="\t", file=output)
+                if status in ("Optimal", "TimeLimit") and abs(model.ObjBound) < gp.GRB.INFINITY:
+                    print(f"best bound {model.ObjBound!r}")
+                print(f"nodes {int(model.NodeCount)}")
+                print(f"time {elapsed:.9f}")
+                return 0 if status == "Optimal" else 1
+    except gp.GurobiError as error:
+        if error.errno in (gp.GRB.Error.SIZE_LIMIT_EXCEEDED, gp.GRB.Error.NO_LICENSE):
+            print("status LicenseError")
+            print("time 0")
+            print(f"Gurobi error {error.errno}", file=sys.stderr)
+            return 1
+        print(f"Gurobi error {error.errno}: {error}", file=sys.stderr)
+        return 2
 
 
 def scip_worker(path, seconds):
@@ -275,6 +326,8 @@ def compare(row, index, binary, seconds, wall, cap, cache=None, *, others=None, 
             point = Path(tmp) / f"{label}.tsv"
             if label == HIGHS:
                 command = worker("highs", path, str(seconds))
+            elif label.startswith("Gurobi-"):
+                command = worker("gurobi", path, str(seconds), point)
             elif label.startswith("SCIP-"):
                 command = worker("scip", path, str(seconds))
             else:
@@ -298,7 +351,7 @@ def compare(row, index, binary, seconds, wall, cap, cache=None, *, others=None, 
             run = dict(failure) if failure else solve(command, path, wall)
             if not failure:
                 run["check"] = audit(row, run, sign)
-                if label in ("jkopt", "baseline") and "objective" in run and not run["check"]:
+                if (label in ("jkopt", "baseline") or label.startswith("Gurobi-")) and "objective" in run and not run["check"]:
                     run["check"] = check_point(path, point, run["objective"], wall)
             if "objective" in run and "bound" in run:
                 cost, bound = float(run["objective"]), float(run["bound"])
@@ -345,7 +398,7 @@ def main():
     parser.add_argument(
         "--solvers",
         nargs="+",
-        choices=["highs", "scip"],
+        choices=["highs", "scip", "gurobi"],
         help="reference solvers to run beside jkopt (default highs, ignored with --baseline)",
     )
     parser.add_argument("--seconds", type=float, default=5.0, help="solver time limit")
@@ -389,6 +442,12 @@ def main():
             import pyscipopt
 
             labels["scip"] = f"SCIP-{pyscipopt.Model().version()}"
+        if "gurobi" in solvers:
+            try:
+                import gurobipy
+            except ImportError:
+                parser.error("use uv run --with gurobipy scripts/compare_miplib.py for Gurobi")
+            labels["gurobi"] = "Gurobi-" + ".".join(map(str, gurobipy.gurobi.version()))
         others = [labels[s] for s in dict.fromkeys(solvers)]
     with args.manifest.open(newline="") as source:
         rows = list(enumerate(csv.DictReader(source, delimiter="\t")))
@@ -415,6 +474,8 @@ if __name__ == "__main__":
     match sys.argv[1:]:
         case ["--worker-highs", model_path, limit]:
             sys.exit(highs_worker(model_path, limit))
+        case ["--worker-gurobi", model_path, limit, point_path]:
+            sys.exit(gurobi_worker(model_path, limit, point_path))
         case ["--worker-scip", model_path, limit]:
             sys.exit(scip_worker(model_path, limit))
         case ["--worker-verify", model_path, point_path, value]:

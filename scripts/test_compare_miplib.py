@@ -7,6 +7,7 @@
 import csv
 import gzip
 import hashlib
+import importlib.util
 import io
 import itertools
 import tempfile
@@ -434,6 +435,19 @@ class RunTest(unittest.TestCase):
         self.assertEqual([row["solver"] for row in rows], ["jkopt"])
         self.assertEqual(rows[0]["check"], "solution file is missing")
         self.assertEqual(rows[0]["accepted"], "0")
+
+    @unittest.skipUnless(importlib.util.find_spec("gurobipy"), "optional Gurobi worker")
+    def test_gurobi_export_is_independently_verified(self):
+        binary = self.stub("exit 2")
+        _, row = compare(self.row, 0, binary, 1, 10, 1 << 20, others=["Gurobi-test"])
+        if row["status"] == "LicenseError":
+            self.skipTest("no local Gurobi license")
+        self.assertEqual(row["accepted"], 1, row)
+        self.assertEqual(float(row["objective"]), -2)
+        with patch.object(compare_miplib, "check_point", return_value="bad point"):
+            _, row = compare(self.row, 0, binary, 1, 10, 1 << 20, others=["Gurobi-test"])
+        self.assertEqual(row["accepted"], 0)
+        self.assertEqual(row["check"], "bad point")
 
     def test_baseline_cannot_reuse_the_other_build_export(self):
         report = "echo 'status Optimal'\necho 'objective -2'\necho 'best bound -2'\necho 'time 0.1 s'"
