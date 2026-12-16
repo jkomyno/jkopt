@@ -21,10 +21,14 @@ struct Row {
     min: f64,
     max: f64,
     value: f64,
-    queued: bool,
+    width: f64,
 }
 
 impl Row {
+    fn can_tighten(&self, lo: f64, hi: f64) -> bool {
+        self.max - lo < self.width || hi - self.min < self.width
+    }
+
     fn update(&mut self, a: f64, old: Domain, new: Domain) {
         let l = a * (new.lo - old.lo);
         let u = a * (new.hi - old.hi);
@@ -41,6 +45,7 @@ struct Dive<'a> {
     vars: Vec<Domain>,
     rows: Vec<Row>,
     pending: Vec<u32>,
+    queued: Vec<bool>,
     depth: u32,
     saved: Vec<u32>,
     trail: Vec<(u32, u32, Domain)>,
@@ -59,20 +64,26 @@ impl Dive<'_> {
         let (rows, values) = self.columns.row(j);
         self.budget = self.budget.saturating_sub(rows.len());
 
-        for (&i, &a) in rows.iter().zip(values) {
-            let row = &mut self.rows[i as usize];
+        let b = self.p.row_bounds();
+
+        for (&index, &a) in rows.iter().zip(values) {
+            let i = index as usize;
+            let row = &mut self.rows[i];
             row.update(a, old, new);
 
-            if save && !row.queued {
-                self.pending.push(i);
-                row.queued = true;
+            // Only rollback widens a domain between row scans.
+            if !save {
+                row.width = row.width.max(a.abs() * (new.hi - new.lo));
+            } else if !self.queued[i] && row.can_tighten(b.lower()[i], b.upper()[i]) {
+                self.pending.push(index);
+                self.queued[i] = true;
             }
         }
     }
 
     fn undo(&mut self, mark: usize) {
         for i in self.pending.drain(..) {
-            self.rows[i as usize].queued = false;
+            self.queued[i as usize] = false;
         }
         while self.trail.len() > mark {
             let Some((j, level, old)) = self.trail.pop() else {
@@ -97,7 +108,7 @@ impl Dive<'_> {
             }
 
             let i = i as usize;
-            self.rows[i].queued = false;
+            self.queued[i] = false;
             let row = self.rows[i];
             // Moving away from either maximizing or minimizing endpoint
             // can spend at most the corresponding row slack.
@@ -108,6 +119,14 @@ impl Dive<'_> {
                 return false;
             }
 
+            // Every term can move by at most width. If both slacks
+            // cover that movement, no endpoint can be excluded.
+            if down >= row.width && up >= row.width {
+                self.budget -= 1;
+                continue;
+            }
+
+            let mut width = 0f64;
             let (cols, values) = self.p.constraints().row(i);
             self.budget = self.budget.saturating_sub(cols.len() + 1);
 
@@ -136,7 +155,10 @@ impl Dive<'_> {
                 if lo > v.lo + 1e-9 || hi < v.hi - 1e-9 {
                     self.set(j, Domain { lo, hi }, true);
                 }
+                let v = self.vars[j];
+                width = width.max(a.abs() * (v.hi - v.lo));
             }
+            self.rows[i].width = width;
         }
         true
     }
@@ -249,9 +271,10 @@ pub(super) fn trial(
         let (cols, values) = a.row(i);
 
         for (&j, &v) in cols.iter().zip(values) {
-            row.update(v, Domain { lo: 0., hi: 0. }, vars[j as usize]);
+            let x = vars[j as usize];
+            row.update(v, Domain { lo: 0., hi: 0. }, x);
+            row.width = row.width.max(v.abs() * (x.hi - x.lo));
         }
-        row.queued = true;
     }
 
     let mut dive = Dive {
@@ -261,6 +284,7 @@ pub(super) fn trial(
         columns,
         rows,
         pending: (0..m as u32).rev().collect(),
+        queued: vec![true; m],
         trail: Vec::new(),
         saved: vec![0; p.num_vars()],
         depth: 0,
@@ -322,6 +346,36 @@ pub(super) fn trial(
 mod tests {
     use super::*;
     use crate::Bounds;
+
+    #[test]
+    fn propagate_a_shared_quota_within_the_dive_budget() {
+        // Each pair needs one switch. The first switch in every pair
+        // spends a shared quota. Rescanning that row after each choice
+        // would cost over eight million visits before the quota binds.
+        let n = 4096;
+        let entries = (0..n).flat_map(|i| [(i, 2 * i, 1.), (i, 2 * i + 1, 1.), (n, 2 * i, -1.)]);
+
+        let mut lo = vec![1.; n + 1];
+        let mut hi = lo.clone();
+        lo[n] = -2048.;
+        hi[n] = 0.;
+        let p = Problem::minimize(
+            vec![0.; 2 * n],
+            Csr::from_triplets(n + 1, 2 * n, entries).unwrap(),
+            Bounds::new(lo, hi).unwrap(),
+            Bounds::new(vec![0.; 2 * n], vec![1.; 2 * n]).unwrap(),
+        )
+        .unwrap();
+
+        let ids: Vec<_> = (0..2 * n).collect();
+        let bounds = p.var_bounds();
+        let walk =
+            super::super::start(&p, &ids, bounds.lower(), bounds.upper(), None, &|| false).unwrap();
+        let point = trial(walk, &ids, 0., || false).unwrap();
+        assert_eq!(point.x.iter().sum::<f64>(), n as f64);
+        assert!(point.x.iter().step_by(2).sum::<f64>() <= 2048.);
+        assert_eq!(point.violation, 0.);
+    }
 
     #[test]
     fn backtrack_from_an_odd_cycle_and_recover_continuous_flow() {
