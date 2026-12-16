@@ -5,17 +5,19 @@ import Metal
 // Every product and partial sum is a small exactly representable integer.
 guard let device = MTLCreateSystemDefaultDevice() else { fatalError("Metal is unavailable") }
 let queue = device.makeCommandQueue()!
+let sparse = CommandLine.arguments.dropFirst().first == "--csr"
+let range = sparse ? "offsets[i]; k < offsets[i+1]" : "i*dims.z; k < (i+1)*dims.z"
 let source = """
   #include <metal_stdlib>
   using namespace metal;
   kernel void score(device const uint* idx, device const float* a,
                     device const float* x, device float* out,
-                    constant uint4& dims, uint id [[thread_position_in_grid]], uint size [[threads_per_grid]]) {
+                    constant uint4& dims, device const uint* offsets, uint id [[thread_position_in_grid]], uint size [[threads_per_grid]]) {
       uint m = size / dims.y;
       uint i = dims.w == 2 ? id % m : id / dims.y;
       uint lane = dims.w == 2 ? id / m : id % dims.y;
       float sum = 0;
-      for (uint k = i*dims.z; k < (i+1)*dims.z; ++k) {
+      for (uint k = \(range); ++k) {
           uint j = idx[k];
           sum += a[k] * x[dims.w == 1 ? j*dims.y + lane : lane*dims.x + j];
       }
@@ -36,9 +38,12 @@ func random() -> Int {
   seed = seed &* 6_364_136_223_846_793_005 &+ 1
   return Int(seed >> 32)
 }
-for (m, n, width) in [(512, 1024, 8), (4096, 4096, 16), (8192, 16384, 48)] {
-  let ids = (0..<m * width).map { _ in UInt32(random() % n) }
-  let a = (0..<m * width).map { _ in Float(random() % 9 - 4) }
+func measure(_ n: Int, _ offsets: [UInt32], _ ids: [UInt32], width: Int) {
+  let m = offsets.count - 1
+  precondition(m > 0 && n > 0 && !ids.isEmpty && ids.allSatisfy { $0 < n })
+  precondition(max(n, m) <= Int(UInt32.max) / 128)
+  let starts = buffer(offsets)
+  let a = ids.map { _ in Float(random() % 9 - 4) }
   let indices = buffer(ids)
   let coeff = buffer(a)
   for lanes in [31, 32, 128] {
@@ -56,7 +61,7 @@ for (m, n, width) in [(512, 1024, 8), (4096, 4096, 16), (8192, 16384, 48)] {
       let inputs = [buffer(xs), buffer(xt)]
       var expected = [Float](repeating: 0, count: m * lanes)
       for i in 0..<m {
-        for k in i * width..<(i + 1) * width {
+        for k in Int(offsets[i])..<Int(offsets[i + 1]) {
           for lane in 0..<lanes {
             expected[i * lanes + lane] += a[k] * xt[Int(ids[k]) * lanes + lane]
           }
@@ -73,6 +78,7 @@ for (m, n, width) in [(512, 1024, 8), (4096, 4096, 16), (8192, 16384, 48)] {
           encoder.setBuffer(buf, offset: 0, index: i)
         }
         encoder.setBytes(&dims, length: 16, index: 4)
+        encoder.setBuffer(starts, offset: 0, index: 5)
         encoder.dispatchThreads(
           MTLSize(width: m * lanes, height: 1, depth: 1),
           threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1))
@@ -95,5 +101,26 @@ for (m, n, width) in [(512, 1024, 8), (4096, 4096, 16), (8192, 16384, 48)] {
         }
       }
     }
+  }
+}
+
+if sparse {
+  guard let line = readLine(), let n = Int(line) else { fatalError("Expected column count") }
+  var offsets: [UInt32] = [0]
+  var ids: [UInt32] = []
+  while let row = readLine() {
+    let columns = row.split(separator: " ")
+    precondition(4 * columns.count + 6 <= 1 << 24)
+    for column in columns {
+      guard let j = UInt32(column) else { fatalError("Invalid column index") }
+      ids.append(j)
+    }
+    offsets.append(UInt32(ids.count))
+  }
+  measure(n, offsets, ids, width: 0)
+} else {
+  for (m, n, width) in [(512, 1024, 8), (4096, 4096, 16), (8192, 16384, 48)] {
+    let ids = (0..<m * width).map { _ in UInt32(random() % n) }
+    measure(n, (0...m).map { UInt32($0 * width) }, ids, width: width)
   }
 }

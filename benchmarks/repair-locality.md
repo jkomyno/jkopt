@@ -70,3 +70,42 @@ Run on a Mac with Metal and the Xcode command line tools.
 xcrun swiftc -O benchmarks/metal/feasibility.swift -o .cache/feasibility
 .cache/feasibility
 ```
+
+## Variable row lengths
+
+We repeated the Metal experiment using four MIPLIB sparsity patterns.
+The probe reads actual column indices and row offsets, with no row
+padding. We retained the generated coefficients and candidates to
+keep the comparisons exact. Seed 72 restarts for each pattern.
+The [324 measured trials](results/metal-patterns.tsv) use the same
+rotation, warmup and reference checks as above. Width zero denotes
+variable row lengths. All comparisons against the CPU passed.
+
+| Pattern | Rows | Entries | Longest row | Batch | Packed median µs | Range µs | Strided / packed | Row-parallel / packed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| drayage-25-23 | 4,630 | 41,550 | 105 | 31 | 394 | 359–674 | 1.74 | 3.45 |
+| | | | | 32 | 363 | 352–643 | 1.83 | 3.55 |
+| | | | | 128 | 577 | 431–904 | 2.57 | 5.80 |
+| app1-2 | 53,467 | 199,175 | 50 | 31 | 932 | 771–1078 | 2.00 | 2.80 |
+| | | | | 32 | 998 | 811–1060 | 2.23 | 2.69 |
+| | | | | 128 | 1804 | 1363–2306 | 3.58 | 2.99 |
+| 30n20b8 | 576 | 109,706 | 640 | 31 | 815 | 760–1095 | 1.57 | 3.69 |
+| | | | | 32 | 860 | 782–1061 | 1.56 | 3.50 |
+| | | | | 128 | 983 | 845–1318 | 3.62 | 8.91 |
+| neos-3009394-lami | 2,028 | 6,760 | 4 | 31 | 300 | 266–336 | 1.00 | 0.97 |
+| | | | | 32 | 306 | 277–340 | 1.00 | 0.98 |
+| | | | | 128 | 378 | 331–609 | 1.46 | 1.14 |
+
+On the shortest rows, row-parallel scoring had a small advantage at
+31 and 32 candidates. On the three larger patterns, packing reduced
+median latency in every measured shape. The probe excludes the cost
+of converting an existing candidate-major batch. Its results are
+most applicable when the producer can already write packed data.
+
+Use the same compiled probe as above. The [pattern extractor](metal/pattern.py)
+uses HiGHS to read a local model. The first three patterns are in
+`miplib.tsv`, the fourth in `difficult.tsv`.
+
+```sh
+uv run benchmarks/metal/pattern.py .cache/benchmarks/miplib/app1-2.mps.gz | .cache/feasibility --csr
+```
