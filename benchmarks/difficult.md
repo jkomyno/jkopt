@@ -45,3 +45,27 @@ parsing. We passed both the baseline and HiGHS as comparison solvers
 to `compare`, rotating the three programs in manifest order. Other
 benchmarks and verification tasks ran on the machine. The results
 are a single sample at a short deadline.
+
+## Five seconds with SCIP
+
+We repeated all 20 models at five seconds per solver with the same
+jkopt build (`71a1ac7`), HiGHS and SCIP. The process deadline was
+35 seconds. [All 60 results](results/difficult-5s.tsv) include
+timeouts and input failures. No solver proved a result.
+
+| Solver | Feasible points on all 20 | On the 18 common inputs | Median peak MiB |
+| --- | ---: | ---: | ---: |
+| jkopt | 9 | 8 | 35.7 |
+| HiGHS 1.16.1 | 10 | 10 | 134.4 |
+| SCIP 10.0 | 11 | 10 | 213.2 |
+
+HiGHS rejected the same two inputs. SCIP rejected `bley_xs1noM`
+because it treated a coefficient as infinite. Among the 18 common
+inputs, only jkopt found a point on `nag`. Both other solvers found
+points on `t1722` and `neos-4358725-tagus` where jkopt timed out
+without one. All exported jkopt points passed the independent audit.
+
+```sh
+uv run scripts/select_holdout.py --restore benchmarks/difficult.tsv
+uv run scripts/compare_miplib.py ./jkopt --manifest benchmarks/difficult.tsv --solvers highs scip --seconds 5
+```

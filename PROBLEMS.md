@@ -10,6 +10,11 @@ regressions. Historical measurements below describe the builds that produced the
 
 ## MILP scorecard
 
+On [20 models outside the MIPLIB easy list](benchmarks/difficult.md#five-seconds-with-scip)
+at five seconds, jkopt found 9 feasible points, HiGHS 10 and SCIP 11.
+On the 18 inputs all three read, coverage was 8, 10 and 10 respectively.
+None proved a result.
+
 **General search still trails HiGHS and SCIP.** In the [fresh 20-model
 evaluation](benchmarks/unseen.md), jkopt proved 2 results and found
 11 feasible points. HiGHS achieved 6 and 14, SCIP 7 and 15. Median
