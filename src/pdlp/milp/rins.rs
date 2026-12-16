@@ -1,4 +1,4 @@
-//! RINS as a sub-MIP for any model with integer columns. Integer columns
+//! Search connected groups of integer columns, then use RINS. Integer columns
 //! on which the incumbent and a node's relaxation agree are fixed, and a
 //! short branch and bound over the other columns looks for a better point.
 //! Callers only receive points that pass the candidate check on the full
@@ -28,6 +28,7 @@ pub(super) struct Rins {
     node_limit: u64,
     next: u64,
     gap: u64,
+    groups: u8,
 }
 
 impl Rins {
@@ -39,6 +40,7 @@ impl Rins {
             node_limit,
             next: 0,
             gap: GAP,
+            groups: 0,
         }
     }
 
@@ -46,8 +48,7 @@ impl Rins {
         nodes >= self.next
     }
 
-    /// Fixes the integer columns on which `relaxation` agrees with the
-    /// incumbent and searches the rest. The sub-MIP's nodes and iterations
+    /// Searches a restricted subproblem. Its nodes and iterations
     /// count toward `result`. Returns whether it replaced the incumbent.
     pub(super) fn improve(
         &mut self,
@@ -56,6 +57,7 @@ impl Rins {
         relaxation: &[f64],
         settings: &Settings,
         result: &mut MilpSolution,
+        solver: &super::Solver,
     ) -> bool {
         let Some(incumbent) = &result.incumbent else {
             return false;
@@ -70,8 +72,22 @@ impl Rins {
             return false;
         }
 
+        let mut fixed = vec![false; p.num_vars()];
+        let local = self.groups < 3
+            && integers.len() >= 40
+            && p.constraints().nnz() <= 500_000
+            && connected(solver, integers, relaxation, &incumbent.x, &mut fixed);
+
+        if local {
+            self.groups += 1;
+        } else {
+            for &j in integers {
+                fixed[j] = (relaxation[j] - incumbent.x[j]).abs() <= AGREE;
+            }
+        }
+
         let Some((sub, start)) =
-            Neighborhood::fix(p, integers, &self.lo, &self.hi, relaxation, incumbent)
+            Neighborhood::fix(p, integers, &self.lo, &self.hi, &fixed, incumbent)
         else {
             return false;
         };
@@ -90,7 +106,7 @@ impl Rins {
             &sub.problem,
             &sub.integers,
             limits,
-            nodes,
+            if local { nodes.min(48) } else { nodes },
             |_| {},
             super::Origin::Neighborhood(start),
         ) {
@@ -115,17 +131,85 @@ impl Rins {
 
         if improved {
             result.incumbent = point;
-        } else {
+        } else if !local {
             self.gap = self.gap.saturating_mul(2);
         }
-        self.next = result.nodes.saturating_add(self.gap);
+        self.next = result
+            .nodes
+            .saturating_add(if local { 100 } else { self.gap });
 
         improved
     }
 }
 
-/// The problem left after fixing agreeing integer columns at their
-/// incumbent values.
+// Start at the largest disagreement with the LP. Borrow both sparse
+// orientations from the node and visit each short row at most once.
+// Long coupling rows would connect distant columns in a single step.
+fn connected(
+    solver: &super::Solver,
+    integers: &[usize],
+    relaxation: &[f64],
+    x: &[f64],
+    fixed: &mut [bool],
+) -> bool {
+    let super::super::Backend::Simplex(simplex) = &solver.backend else {
+        return false;
+    };
+
+    let distance = |j: usize| (relaxation[j] - x[j]).abs();
+    let Some(&seed) = integers
+        .iter()
+        .max_by(|&&j, &&k| distance(j).total_cmp(&distance(k)))
+    else {
+        return false;
+    };
+
+    let p = solver.problem();
+    let mut rows = vec![false; p.num_rows()];
+
+    for &j in integers {
+        fixed[j] = true;
+    }
+    fixed[seed] = false;
+    let limit = (integers.len() / 5).clamp(24, 96);
+    let mut queue = Vec::with_capacity(limit);
+    queue.push(seed);
+
+    let mut head = 0;
+
+    while head < queue.len() {
+        let j = queue[head];
+        head += 1;
+
+        for &i in simplex.column_rows(j) {
+            let i = i as usize;
+
+            if std::mem::replace(&mut rows[i], true) {
+                continue;
+            }
+            let js = p.constraints().row(i).0;
+
+            if js.len() > 64 {
+                continue;
+            }
+
+            for &k in js {
+                let k = k as usize;
+
+                if std::mem::take(&mut fixed[k]) {
+                    queue.push(k);
+
+                    if queue.len() == limit {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+/// The problem left after fixing selected integers at their incumbent values.
 struct Neighborhood {
     problem: Problem,
     integers: Vec<usize>,
@@ -142,18 +226,11 @@ impl Neighborhood {
         integers: &[usize],
         lo: &[f64],
         hi: &[f64],
-        relaxation: &[f64],
+        fixed: &[bool],
         incumbent: &Incumbent,
     ) -> Option<(Self, Incumbent)> {
         let n = p.num_vars();
         let x = &incumbent.x;
-
-        let mut fixed = vec![false; n];
-
-        for &j in integers {
-            fixed[j] = (relaxation[j] - x[j]).abs() <= AGREE;
-        }
-
         let count = integers.iter().filter(|&&j| fixed[j]).count();
 
         // With few fixings this is nearly the whole problem. With every
@@ -256,6 +333,64 @@ impl Neighborhood {
 mod tests {
     use super::super::{Duration, MilpMethod, MilpStatus};
     use super::*;
+
+    #[test]
+    fn connected_search_trades_switches_and_reoptimizes_continuous_flow() {
+        // A dense budget couples all 70 switches. The first pair also
+        // shares a short equality and controls a continuous shipment.
+        let mut costs = vec![0.; 71];
+        costs[1] = 4.;
+        costs[2] = 9.;
+        costs[70] = 1.;
+        let entries =
+            (0..70)
+                .map(|j| (0, j, 1.))
+                .chain([(1, 0, 1.), (1, 1, 1.), (2, 0, -0.5), (2, 70, 1.)]);
+
+        let p = Problem::minimize(
+            costs,
+            Csr::from_triplets(3, 71, entries).unwrap(),
+            Bounds::new(vec![0., 1., 0.], vec![35., 1., 0.]).unwrap(),
+            Bounds::new(vec![0.; 71], vec![1.; 71]).unwrap(),
+        )
+        .unwrap();
+
+        let ids = (0..70).collect::<Vec<_>>();
+        let mut x = vec![0.; 71];
+        x[1] = 1.;
+        x[2] = 1.;
+        let mut result = MilpSolution {
+            method: MilpMethod::BranchAndBound,
+            status: MilpStatus::TimeLimit,
+            incumbent: candidate(&p, x, &ids, 0.),
+            first_incumbent_time: None,
+            best_bound: None,
+            gap: None,
+            nodes: 0,
+            iterations: 0,
+            solve_time: Duration::ZERO,
+        };
+
+        let settings = Settings::default();
+        let solver = super::super::Solver::new_simplex(&p, settings.clone()).unwrap();
+        let mut rins = Rins::new(
+            p.var_bounds().lower(),
+            p.var_bounds().upper(),
+            Instant::now(),
+            10_000,
+        );
+
+        let mut lp = vec![0.; 71];
+        lp[0] = 1.;
+        lp[2] = 0.5;
+        lp[70] = 0.5;
+        assert!(rins.improve(&p, &ids, &lp, &settings, &mut result, &solver));
+        let point = result.incumbent.unwrap();
+        assert_eq!(&point.x[..3], &[1., 0., 1.]);
+        assert_eq!(point.x[70], 0.5);
+        assert_eq!(point.objective, 9.5);
+        assert!(result.nodes <= 48);
+    }
 
     const SITES: usize = 7;
 
@@ -383,7 +518,10 @@ mod tests {
                 Instant::now(),
                 1 << 20,
             );
-            let accepted = rins.improve(&p, &integers, &relaxation, &settings, &mut result);
+
+            let solver = super::super::Solver::new_simplex(&p, settings.clone()).unwrap();
+            let accepted =
+                rins.improve(&p, &integers, &relaxation, &settings, &mut result, &solver);
             let point = result.incumbent.unwrap();
 
             assert!(result.nodes > 0, "seed {seed}");

@@ -2053,7 +2053,14 @@ fn search(
                         && rins.due(result.nodes)
                         && !dominated(bound, best)
                         && !expired()
-                        && rins.improve(original, integer_columns, &lp.x, &settings, &mut result)
+                        && rins.improve(
+                            original,
+                            integer_columns,
+                            &lp.x,
+                            &settings,
+                            &mut result,
+                            &solver,
+                        )
                     {
                         best = sign * result.incumbent.as_ref().expect("improved").objective;
                     }
