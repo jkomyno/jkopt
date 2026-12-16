@@ -14,6 +14,8 @@ regressions. Historical measurements below describe the builds that produced the
 evaluation](benchmarks/unseen.md), jkopt proved 2 results and found
 11 feasible points. HiGHS achieved 6 and 14, SCIP 7 and 15. Median
 peak memory was 14 MiB for jkopt, 115 for HiGHS and 134 for SCIP.
+After diagnosing the sole numerical stop, a [full replay](benchmarks/unseen.md#replay-after-diagnosing-the-numerical-stop)
+reached three proofs and kept all 11 feasible points.
 
 The following 60 models guided development. Both evaluations used
 a ten-second limit per model.

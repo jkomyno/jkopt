@@ -44,3 +44,13 @@ uv run scripts/compare_miplib.py target/release/jkopt --manifest benchmarks/unse
   --solvers highs scip --seconds 10 > .cache/unseen-10s.tsv
 python3 scripts/report_miplib.py .cache/unseen-10s.tsv --manifest benchmarks/unseen.tsv
 ```
+
+## Replay after diagnosing the numerical stop
+
+The [jkopt replay](results/switch-replay-10s.tsv) at `c76f016`
+covered all 20 models at 10 seconds each. It proved two optima
+and one infeasibility, returned 11 checked points, and reached
+17 time limits. No numerical stops or audit failures remained.
+The [new proof](../docs/milestones.md#milestone-70-intersect-conditional-bounds-before-branching)
+is on `neos-3135526-osun`, which guided the fix. Keep the original
+two-proof result for the comparison on previously unseen inputs.
