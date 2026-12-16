@@ -14,7 +14,9 @@ regressions. Historical measurements below describe the builds that produced the
 one-second coverage from **10 to 27 of 88** on difficult development
 models. Two-second coverage rose from 18 to 19 on 24 transfer models
 and from 7 to 9 on 20 models outside the MIPLIB easy list. Proof
-counts stayed flat. On the 88, two shared costs and ten bounds worsened.
+counts stayed flat. On the 88, two shared costs and seven bounds worsened.
+[Limiting stalled dives](benchmarks/feasibility.md#limiting-unsuccessful-dives)
+cut aggregate early solve time by 18% while retaining all 19 early points.
 
 On [20 models outside the easy list](benchmarks/difficult.md#five-seconds-with-scip)
 at five seconds, jkopt initially found 9 feasible points, HiGHS 10 and

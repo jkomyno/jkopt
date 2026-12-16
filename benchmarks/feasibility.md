@@ -1,27 +1,29 @@
 # Finding a first feasible point
 
-## Results after continuous endpoint repair
+## Results after limiting unsuccessful dives
 
-The final comparison uses `478f02d` before the work and `2060611`
+The final comparison uses `478f02d` before the work and `8be40d9`
 after it. Each row represents a separate paired replay. All new
 incumbents passed independent checks. The new build retained every
 model previously covered in each pair.
 
 | Sample and time per model | Feasible before | Feasible after | Proofs per build |
 | --- | ---: | ---: | ---: |
-| [88 development models, 1 second](results/repair-1s.tsv) | 10 | **27** | 2 |
-| [24 transfer models, 2 seconds](results/repair-transfer-2s.tsv) | 18 | **19** | 3 |
-| [20 outside the easy list, 2 seconds](results/repair-difficult-2s.tsv) | 7 | **9** | 0 |
+| [88 development models, 1 second](results/backtrack-development.tsv) | 10 | **27** | 2 |
+| [24 transfer models, 2 seconds](results/backtrack-transfer.tsv) | 18 | **19** | 3 |
+| [20 outside the easy list, 2 seconds](results/backtrack-difficult.tsv) | 7 | **9** | 0 |
 
-On the 88, median peak memory rose from 29.8 to 30.1 MiB. Of ten
+On the 88, median peak memory was 29.9 and 29.8 MiB respectively. Of ten
 shared costs, eight tied and two worsened (`leo1` and
-`neos-3083819-nubu`). Two dual bounds improved, ten weakened and
-76 tied. Baseline coverage ranged from eight to ten across replays
+`neos-3083819-nubu`). Seven dual bounds weakened and
+81 tied. On the 24, two shared costs worsened and 16 tied. On the 20,
+all seven shared costs tied. Baseline coverage on the 88 ranged from
+eight to ten across replays
 on this shared machine. These samples have now guided development.
 See the [initial difficult comparison](difficult.md) for results on
 previously unused models.
 
-The [final row-order test](results/repair-order.tsv) repeats the
+The [row-order test after endpoint repair](results/repair-order.tsv) repeats the
 four permutations against `71a1ac7`. Early coverage rose from
 13, 13, 12 and 12 to 15, 15, 14 and 14. Including the original
 order, 13 models succeeded in all five orders. The chronological
@@ -262,6 +264,12 @@ on the parsed binary64 data using `scripts/check_milp.py --point`.
 
 The cost on `app1-2` matched the reference in 49 ms. The lower
 bound was −266. The search did not prove optimality.
+
+We also compared `2060611` with `478f02d` under the normal timed
+limits. Coverage was 10 to 27 on the [88](results/repair-1s.tsv),
+18 to 19 on the [24](results/repair-transfer-2s.tsv), and 7 to 9
+on the [20](results/repair-difficult-2s.tsv). On the 88, two bounds
+improved and ten weakened.
 
 ## Repeating the regressions
 
