@@ -95,6 +95,18 @@ six worse ones. Each point was checked on the original input. The gains
 on `neos17` and `ran14x18-disj-8` survived, as did the regressions on
 `bppc4-08` and `neos-911970`. The latter again differed by over 50 units.
 
+## Five seconds on seven selected problems
+
+The [five-second replay](results/compact-five.tsv) focuses on seven
+models with large gaps or missing points in earlier experiments. Gurobi
+and HiGHS both beat jkopt on all five shared objectives. Each proved
+`neos17`. Gurobi alone found a point on `csched008` and none found
+one on `csched007`. On `neos-4338804-snowy`, jkopt still returned
+4283 while Gurobi reached 1489. On `neos-4954672-berkel`, jkopt
+improved to 4,590,675 and Gurobi reached 2,662,718. These are separate
+runs with different time budgets. The local search can follow a
+different path when more time is available.
+
 ## Reproduction
 
 The four-way comparison used a local size-limited Gurobi license. The
