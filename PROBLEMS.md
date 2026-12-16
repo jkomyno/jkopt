@@ -19,8 +19,9 @@ audit. Feasible points include incumbents from unfinished searches.
 | [Initial run](benchmarks/holdout.md#results-at-10-seconds) | 7 | 28 | 7 | 7 |
 | [Quota pricing](benchmarks/holdout.md#quota-replay) | 18 | 37 | 0 | 0 |
 | [Job shop](benchmarks/holdout.md#job-shop-replay) | 22 | 41 | 0 | 0 |
+| [Project scheduling](benchmarks/holdout.md#project-replay) | 24 | 41 | 0 | 0 |
 
-On the 52 mutually readable, unflagged inputs in the job shop run,
+On the 52 mutually readable, unflagged inputs in the project replay,
 jkopt proved 18 results to HiGHS's 10. HiGHS returned 36 feasible
 objectives to jkopt's 33 and won 19 bound comparisons to nine.
 The [six indicator cases](benchmarks/results/project-pricing-indicators.tsv)

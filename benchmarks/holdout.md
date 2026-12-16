@@ -450,3 +450,31 @@ improved and 34 tied. Of 57 shared bounds, seven improved, 48 tied
 and two worsened (`mspsphard03i` and `nu120-pr12`). The subsequent
 [completion search](results/project-events-1s.tsv) closed the gap
 on `mspsphard03i`. Timing and search depth can vary across runs.
+
+## Project replay
+
+The [ten-second replay](results/project-holdout-10s.tsv) used the
+`direct` release build at `d56b4c9`. Other builds and tests shared
+the host. All 60 jkopt results passed the audit. The solver proved
+21 optima and three infeasibilities. The other 36 hit the time limit.
+The two additional proofs since the job shop replay were on
+`mspsphard03i` and `mrcpspj30-53-3i`. Both previously had feasible
+points. The set of models with a feasible point stayed the same.
+
+| Measure | jkopt | HiGHS 1.16.1 |
+| --- | ---: | ---: |
+| Accepted proofs on all 60 | 24 | 10 |
+| Feasible objectives passing audit | 41 | 36 |
+| Finite bounds passing audit | 57 | 47 |
+| Proofs on 52 shared inputs | 18 | 10 |
+| Feasible objectives on 52 shared inputs | 33 | 36 |
+| Better objective among 29 pairs | 9 | 7 |
+| Stronger bound among 47 pairs | 9 | 19 |
+| Smaller gap among 29 pairs | 14 | 7 |
+| Median peak RSS across 60 inputs | 24.5 MiB | 137.2 MiB |
+
+The shared subset excludes seven inputs HiGHS could not read and
+`australia-abs-cta`, where its bound excluded the reference. The harness
+independently checked jkopt's exported points. It audited reported
+HiGHS objectives against the references. These comparisons predate
+the dispatch heuristic. Models in the replay guided development.
