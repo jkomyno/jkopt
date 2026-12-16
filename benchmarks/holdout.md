@@ -1,7 +1,9 @@
 # Held-out MIPLIB evaluation
 
-The MIPLIB benchmark set has guided development since milestone 9, so
-it now measures regressions, not generalization. This set does.
+The initial evaluation used 60 previously unseen models. Several
+subsequently guided development, so later replays measure regressions.
+See the [MILP scorecard](../PROBLEMS.md#milp-scorecard) for progress.
+The selection and rules below describe the original experiment.
 
 ## Selection
 

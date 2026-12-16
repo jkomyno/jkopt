@@ -8,6 +8,29 @@ The [December 15 review](benchmarks/solver-review.md) revisits the 17
 items previously marked complete. The [follow-up](benchmarks/refinement.md) closes the two QP
 regressions. Historical measurements below describe the builds that produced them.
 
+## MILP scorecard
+
+The same 60 MIPLIB models ran with a ten-second limit per model.
+A proof means an optimal or infeasible result accepted by the benchmark
+audit. Feasible points include incumbents from unfinished searches.
+
+| jkopt build | Proofs | Checked feasible points | Numerical stops | Unsupported inputs |
+| --- | ---: | ---: | ---: | ---: |
+| [Initial run](benchmarks/holdout.md#results-at-10-seconds) | 7 | 28 | 7 | 7 |
+| [Quota pricing](benchmarks/holdout.md#quota-replay) | 18 | 37 | 0 | 0 |
+| [Job shop](benchmarks/holdout.md#job-shop-replay) | 22 | 41 | 0 | 0 |
+
+On the 52 mutually readable, unflagged inputs in the job shop run,
+jkopt proved 18 results to HiGHS's 10. HiGHS returned 36 feasible
+objectives to jkopt's 33 and won 19 bound comparisons to nine.
+The [six indicator cases](benchmarks/results/project-pricing-indicators.tsv)
+now all finish within one second. This set guided development. We need
+fresh models to measure how well the gains transfer.
+
+The main priorities are finding feasible points on mixed models,
+improving bounds early in search, and resolving the `supportcase26`
+reference discrepancy. See sections 2 and 3 for the evidence.
+
 ## 0. Correctness
 
 - [ ] **An LP can be accepted as optimal with a wrong objective.** On a
