@@ -19,6 +19,8 @@ struct Mode {
     demand: Vec<(usize, usize)>,
 }
 
+type Schedule = Vec<(usize, usize)>;
+
 struct Project {
     tasks: Vec<Task>,
     capacity: Vec<usize>,
@@ -350,6 +352,116 @@ impl Project {
     }
 }
 
+fn generator() -> impl FnMut(usize) -> usize {
+    let mut state = 17_u64;
+    move |n| {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (state >> 32) as usize % n
+    }
+}
+
+impl Project {
+    // The longest remaining chain gives a latest start at the target
+    // makespan. Summing lateness distinguishes orders with equal spans.
+    fn earlier(&self, target: usize, stop: &impl Fn() -> bool) -> Option<(usize, Schedule)> {
+        let n = self.tasks.len();
+        let mut tail = self.tasks.iter().map(|t| t.duration).collect::<Vec<_>>();
+
+        for _ in 0..n {
+            let mut changed = false;
+
+            for (i, task) in self.tasks.iter().enumerate() {
+                let mut pred = task.before;
+
+                while pred != 0 {
+                    let j = pred.trailing_zeros() as usize;
+                    pred &= pred - 1;
+                    let length = self.tasks[j].duration + tail[i];
+
+                    if length > target {
+                        return None;
+                    }
+
+                    if tail[j] < length {
+                        tail[j] = length;
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        let mut random = generator();
+        let mut order = (0..n).collect::<Vec<_>>();
+
+        let mut preference = vec![0; n];
+
+        let mut schedule = vec![(0, 0); n];
+        let mut score = usize::MAX;
+        const RESTART: usize = 10_000;
+        for t in 0..10 * RESTART {
+            if t % 32 == 0 && stop() {
+                return None;
+            }
+
+            if t % RESTART == 0 {
+                score = usize::MAX;
+
+                for k in (1..n).rev() {
+                    order.swap(k, random(k + 1));
+                }
+
+                for (v, task) in preference.iter_mut().zip(&self.tasks) {
+                    *v = random(task.modes.len());
+                }
+            }
+
+            let i = random(n);
+            let j = random(n);
+            let k = random(n);
+            let old = preference[k];
+            let worker = random(2) == 0;
+
+            if worker {
+                preference[k] = random(self.tasks[k].modes.len());
+            } else {
+                order.swap(i, j);
+            }
+
+            if let Some(span) = self.build(&order, &preference, self.horizon, &mut schedule) {
+                if span <= target {
+                    return Some((span, schedule));
+                }
+
+                let late = schedule
+                    .iter()
+                    .zip(&tail)
+                    .map(|(&(s, _), &d)| (s + d).saturating_sub(target))
+                    .sum::<usize>();
+
+                let heat = 3. * (1. - 0.98 * (t % RESTART) as f64 / RESTART as f64);
+
+                if late <= score
+                    || (random(1_000_000) as f64)
+                        < 1e6 * ((score as f64 - late as f64) / heat).exp()
+                {
+                    score = late;
+                    continue;
+                }
+            }
+
+            if worker {
+                preference[k] = old;
+            } else {
+                order.swap(i, j);
+            }
+        }
+        None
+    }
+}
+
 pub(in crate::pdlp::milp) fn trial(
     p: &Problem,
     ids: &[usize],
@@ -358,12 +470,7 @@ pub(in crate::pdlp::milp) fn trial(
 ) -> Option<(Incumbent, bool)> {
     let project = Project::read(p, gates, &stop)?;
     let n = project.tasks.len();
-    let mut state = 17_u64;
-    let mut random = |n| {
-        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
-        (state >> 32) as usize % n
-    };
-
+    let mut random = generator();
     let mut order = (0..n).collect::<Vec<_>>();
 
     let mut preference = vec![0; n];
@@ -394,28 +501,42 @@ pub(in crate::pdlp::milp) fn trial(
         return None;
     }
 
-    let mut lo = p.var_bounds().lower().to_vec();
-    let mut hi = p.var_bounds().upper().to_vec();
-    let mut fix = |j, v| {
-        lo[j] = v;
-        hi[j] = v;
-    };
-    fix(project.finish, best as f64);
+    let check = |best: usize, chosen: Schedule| -> Option<(Incumbent, bool)> {
+        let mut lo = p.var_bounds().lower().to_vec();
+        let mut hi = p.var_bounds().upper().to_vec();
+        let mut fix = |j, v| {
+            lo[j] = v;
+            hi[j] = v;
+        };
+        fix(project.finish, best as f64);
 
-    for (task, (t, m)) in project.tasks.iter().zip(chosen) {
-        fix(task.column, t as f64);
+        for (task, (t, m)) in project.tasks.iter().zip(chosen) {
+            fix(task.column, t as f64);
 
-        for (i, &j) in task.selectors.iter().enumerate() {
-            fix(j, f64::from(task.modes[m].bits & (1 << i) != 0));
+            for (i, &j) in task.selectors.iter().enumerate() {
+                fix(j, f64::from(task.modes[m].bits & (1 << i) != 0));
+            }
         }
+
+        complete(p, gates, &mut lo, &mut hi, &stop)?;
+        let point = verify(p, ids, gates, lo, 0.)?;
+        let proven = best > 0
+            && p.sense().sign() * point.objective == best as f64
+            && load::excludes(p, ids, gates, &project, best - 1, &stop) == Some(true);
+        Some((point, proven))
+    };
+    let first = check(best, chosen)?;
+
+    if !first.1
+        && best > 1
+        && let Some((span, plan)) = project.earlier(best - 1, &stop)
+        && let Some(improved) = check(span, plan)
+        && p.sense().sign() * (improved.0.objective - first.0.objective) < 0.
+    {
+        return Some(improved);
     }
 
-    complete(p, gates, &mut lo, &mut hi, &stop)?;
-    let point = verify(p, ids, gates, lo, 0.)?;
-    let proven = best > 0
-        && p.sense().sign() * point.objective == best as f64
-        && load::excludes(p, ids, gates, &project, best - 1, &stop) == Some(true);
-    Some((point, proven))
+    Some(first)
 }
 
 #[cfg(test)]
@@ -455,6 +576,13 @@ mod tests {
         assert_eq!(build(7, &mut out), Some(7));
         assert_eq!(out, [(0, 0), (0, 0), (4, 0), (6, 0)]);
         assert_eq!(build(6, &mut out), None);
+        assert!(project.earlier(7, &|| true).is_none());
+        assert!(project.earlier(2, &|| false).is_none());
+        let (span, plan) = project.earlier(6, &|| false).unwrap();
+        assert_eq!(span, 6);
+        assert_eq!(plan[2].0, 0);
+        assert_eq!(plan[0].0, 2);
+        assert!(plan[3].0 >= 2);
     }
 
     #[test]
