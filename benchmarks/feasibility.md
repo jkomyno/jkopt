@@ -90,3 +90,48 @@ uv run scripts/compare_miplib_root.py ./before ./after --manifest benchmarks/tra
   --nodes 1 --iterations 1 --seconds 1 --names $(tail -n +2 benchmarks/transfer.tsv | cut -f1)
 uv run scripts/compare_miplib.py ./after --baseline ./before --manifest benchmarks/transfer.tsv --seconds 2
 ```
+
+## Skipping rows with slack
+
+At `97f74f8` each row caches an upper bound on the largest movement
+of any one term, the maximum of `abs(a[j]) * (hi[j] - lo[j])`.
+When both row slacks cover that movement, propagation cannot exclude
+an endpoint. We skip the coefficient scan. Shrinking a domain keeps
+the cached upper bound valid. Rollback raises it as needed.
+
+The early comparison isolates this optimization against `96e1fc2`.
+The timed runs repeat the full comparison against `478f02d`.
+
+| Sample | Limits | Before | After |
+| --- | --- | ---: | ---: |
+| 88 development models | [1 node and 1 iteration](results/slack-early.tsv) | 10 | 15 |
+| Same 88 | [1 second](results/slack-1s.tsv) | 8 | 23 |
+| 24 transfer models | [1 node and 1 iteration](results/slack-transfer-early.tsv) | 16 | 17 |
+| Same 24 | [2 seconds](results/slack-transfer-2s.tsv) | 18 | 19 |
+
+All exported points passed the independent checks. Median early
+solve time on the 88 was 24.11 ms before and 23.29 ms after.
+The one-second baseline missed `neos-3083819-nubu`, which took
+0.89 seconds to find in the earlier run. The new build found it
+under the one-iteration limit. All eight shared costs tied. Five
+bounds improved and eight weakened. Both builds proved two results.
+
+On the transfer replay, `neos-1593097` gained a solution at 23,888
+in 17 ms. At two seconds, 17 shared costs tied and `qnet1` worsened.
+Three bounds improved and three weakened. Both builds proved three
+results. The transfer models have now been used several times.
+
+### Sensitivity to row order
+
+We changed only E, G and L declarations within the MPS ROWS section
+of the 88 models. We reversed their sequence, then independently
+shuffled the original sequence with Python `random.Random(seed).shuffle`
+for seeds 1, 2 and 3. We kept column order fixed. The early limits
+were unchanged. We checked each point against the original file.
+
+In [352 trials](results/slack-order.tsv) the reversed order yielded
+nine points and the shuffles yielded eight, seven and seven. Seven
+models succeeded in every order including the original. This is a
+material sensitivity to input order. The 15 early points in the
+original order overstate how often the heuristic can recover a point
+from another representation of the same model.
