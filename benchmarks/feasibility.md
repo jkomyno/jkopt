@@ -179,3 +179,25 @@ Both builds proved two results. The [two-second transfer replay](results/order-t
 rose from **18 to 19** with three proofs each. Shared costs tied on
 16 models, improved on one and worsened on one. No export failed
 the independent audit.
+
+## Improving the first solution
+
+At `22d1402`, a point from propagation enters the same exchange
+search as a point from the repair walk. We reuse the column index
+and learned penalties. We reset activities and the list of violated
+rows. The original candidate is available immediately if cancelled.
+A replacement has to improve cost and pass a fresh feasibility check.
+
+We compared against `71a1ac7` on all 88 development, 24 transfer
+and [20 difficult models](difficult.md). This is a replay. Under
+the [one-iteration limit](results/polish-early.tsv) both versions
+found the same 41 points by model. Seven costs improved and 34 tied
+within tolerance. On these 41 models, median solve time including
+polishing rose from 11.4 to 16.2 ms. Three improvements were on
+related drayage problems, where costs fell by 79–85%.
+
+We repeated [those 41 models at one second](results/polish-1s.tsv).
+Six costs improved and 35 tied. Four bounds improved, three weakened
+and 34 tied. Both builds proved two results. No exported point failed
+the independent audit. This subset measures solution quality on
+models where a point was already available.
