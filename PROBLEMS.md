@@ -28,6 +28,9 @@ The [six indicator cases](benchmarks/results/project-pricing-indicators.tsv)
 now all finish within one second. This set guided development. We need
 fresh models to measure how well the gains transfer.
 
+Since that replay, [flow reconstruction](benchmarks/results/dispatch-10s.tsv)
+proved two more cases at the root. The table counts only full runs.
+
 The main priorities are finding feasible points on mixed models,
 improving bounds early in search, and resolving the `supportcase26`
 reference discrepancy. See sections 2 and 3 for the evidence.

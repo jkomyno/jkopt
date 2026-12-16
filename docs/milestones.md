@@ -1235,3 +1235,21 @@ fell from 376 to 336 ms, though one run was slower. All runs proved
 An independent test compares the search with enumeration of start
 times and mode choices on 128 four-task projects with two renewable
 resources and two budgets.
+
+## Milestone 67. Recover feasible flows at the root
+
+A relaxation can split flow between fractional switches. The
+dispatch heuristic sends each period's demand to the sources with
+the lowest activation thresholds first. It interpolates each resulting
+state between neighboring breakpoints and corrects the residual on
+the smaller weight. The solver checks the reconstructed point against
+the original rows. The root LP supplies the bound.
+
+In [three one-second comparisons](../benchmarks/results/dispatch-1s.tsv)
+the previous build found no feasible points on any of the three
+models. At `ee9dc19` jkopt proved `neos-3699377-maori` in 60–61 ms
+and `neos-3703351-marne` in 34–36 ms. Both needed a single LP.
+The [ten-second replay](../benchmarks/results/dispatch-10s.tsv)
+confirmed both proofs. HiGHS found no point on the three inputs.
+Neither solver found a point on `neos-3762025-ognon`. The two new
+proofs came after the 60-model project replay.
