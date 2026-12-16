@@ -69,3 +69,13 @@ without one. All exported jkopt points passed the independent audit.
 uv run scripts/select_holdout.py --restore benchmarks/difficult.tsv
 uv run scripts/compare_miplib.py ./jkopt --manifest benchmarks/difficult.tsv --solvers highs scip --seconds 5
 ```
+
+## Replay after continuous endpoint repair
+
+In the [two-second replay](results/repair-difficult-2s.tsv) against
+`478f02d`, `2060611` raised coverage from seven to nine. The additional
+models were `rococoC12-010001` and `stoch-vrpvrp-s5v2c8vrp-v2c8i`.
+Seven shared costs tied. Two bounds improved and 18 tied.
+In the [five-second jkopt replay](results/repair-difficult-5s.tsv)
+coverage reached ten with no proofs. Eight of those ten were on the
+18 common inputs. We did not rerun the other solvers in this replay.

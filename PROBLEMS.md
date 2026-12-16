@@ -10,10 +10,17 @@ regressions. Historical measurements below describe the builds that produced the
 
 ## MILP scorecard
 
-On [20 models outside the MIPLIB easy list](benchmarks/difficult.md#five-seconds-with-scip)
-at five seconds, jkopt found 9 feasible points, HiGHS 10 and SCIP 11.
-On the 18 inputs all three read, coverage was 8, 10 and 10 respectively.
-None proved a result.
+[Generic repair and propagation](benchmarks/feasibility.md) raised
+one-second coverage from **10 to 27 of 88** on difficult development
+models. Two-second coverage rose from 18 to 19 on 24 transfer models
+and from 7 to 9 on 20 models outside the MIPLIB easy list. Proof
+counts stayed flat. On the 88, two shared costs and ten bounds worsened.
+
+On [20 models outside the easy list](benchmarks/difficult.md#five-seconds-with-scip)
+at five seconds, jkopt initially found 9 feasible points, HiGHS 10 and
+SCIP 11. The [jkopt replay](benchmarks/difficult.md#replay-after-continuous-endpoint-repair)
+reached 10. On the 18 inputs all three read, coverage remained 8, 10
+and 10 respectively. None proved a result.
 
 **General search still trails HiGHS and SCIP.** In the [fresh 20-model
 evaluation](benchmarks/unseen.md), jkopt proved 2 results and found
@@ -25,13 +32,6 @@ The [general search replay](benchmarks/unseen.md#general-search-replay)
 then reached **four proofs and 12 checked points**. It proved
 `10teams` at 924 and found the first point on `b2c1s1`. Median peak
 memory rose to 19 MiB. Six bounds improved and three weakened.
-
-[Reversible propagation with a short-row retry](benchmarks/feasibility.md#retrying-with-short-rows-first)
-raised one-second coverage from 9 to 24 on 88 difficult development
-models. A two-second replay on 24 transfer models went from 18 to 19
-points. Proof counts stayed flat. The retry raised early coverage
-across all five tested row orders from seven to twelve models.
-Ten dual bounds weakened on the 88.
 
 The following 60 models guided development. Both evaluations used
 a ten-second limit per model.
