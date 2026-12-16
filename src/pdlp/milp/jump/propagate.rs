@@ -40,8 +40,8 @@ impl Row {
 
 struct Dive<'a> {
     p: &'a Problem,
-    columns: Csr<f64>,
-    integer: Vec<bool>,
+    columns: &'a Csr<f64>,
+    integer: &'a [bool],
     vars: Vec<Domain>,
     rows: Vec<Row>,
     pending: Vec<u32>,
@@ -165,13 +165,17 @@ impl Dive<'_> {
 
     // Repair the first violated row in cyclic order. Rank its moves
     // by the change in violations measured in units of column movement.
-    fn choice(&mut self, cursor: &mut usize) -> Option<(usize, Domain, Option<Domain>)> {
+    fn choice(
+        &mut self,
+        cursor: &mut usize,
+        order: &[u32],
+    ) -> Option<(usize, Domain, Option<Domain>)> {
         let b = self.p.row_bounds();
 
         for _ in 0..self.rows.len() {
             self.budget = self.budget.checked_sub(1)?;
-            let i = *cursor;
-            *cursor = (i + 1) % self.rows.len();
+            let i = order[*cursor] as usize;
+            *cursor = (*cursor + 1) % order.len();
             let y = self.rows[i].value;
             let gap = y.clamp(b.lower()[i], b.upper()[i]) - y;
 
@@ -231,6 +235,64 @@ impl Dive<'_> {
         }
         None
     }
+
+    fn run(
+        &mut self,
+        order: &[u32],
+        ids: &[usize],
+        tolerance: f64,
+        stop: &impl Fn() -> bool,
+    ) -> Option<Incumbent> {
+        let mut branches = Vec::new();
+        let mut cursor = 0;
+
+        while self.budget > 0 && !stop() {
+            if self.propagate(stop) {
+                // Forget old alternatives before the log grows beyond a few
+                // MiB. The current point and domains stay intact. This only
+                // limits backtracking inside the heuristic.
+                if self.trail.len() >= 65_536 {
+                    branches.clear();
+                    self.trail.clear();
+                    self.depth = 0;
+                    self.saved.fill(0);
+                }
+
+                // Save the complementary integer interval. Continuous
+                // repairs are tentative and undone with the last split.
+                if let Some((j, first, second)) = self.choice(&mut cursor, order) {
+                    if let Some(other) = second {
+                        branches.push((self.trail.len(), j, other));
+                        self.depth += 1;
+                    }
+                    self.set(j, first, true);
+                    continue;
+                }
+                if self.budget == 0 || stop() {
+                    return None;
+                }
+
+                let x = self.vars.iter().map(|v| v.value()).collect();
+
+                if let Some(point) = candidate(self.p, x, ids, tolerance.min(1e-9)) {
+                    return Some(point);
+                }
+            }
+            if self.budget == 0 {
+                return None;
+            }
+
+            let (mark, j, other) = branches.pop()?;
+            self.depth -= 1;
+            self.undo(mark);
+
+            if self.budget == 0 || stop() {
+                return None;
+            }
+            self.set(j, other, true);
+        }
+        None
+    }
 }
 
 pub(super) fn trial(
@@ -259,87 +321,65 @@ pub(super) fn trial(
         return None;
     }
 
-    let vars: Vec<_> = lo
-        .iter()
-        .zip(hi)
-        .map(|(&lo, &hi)| Domain { lo, hi })
-        .collect();
+    let mut order: Vec<_> = (0..m as u32).collect();
+    let attempt = |order: &[u32], budget: usize| {
+        let vars: Vec<_> = lo
+            .iter()
+            .zip(hi)
+            .map(|(&lo, &hi)| Domain { lo, hi })
+            .collect();
 
-    let mut rows = vec![Row::default(); m];
+        let mut rows = vec![Row::default(); m];
 
-    for (i, row) in rows.iter_mut().enumerate() {
-        let (cols, values) = a.row(i);
+        for (i, row) in rows.iter_mut().enumerate() {
+            let (cols, values) = a.row(i);
 
-        for (&j, &v) in cols.iter().zip(values) {
-            let x = vars[j as usize];
-            row.update(v, Domain { lo: 0., hi: 0. }, x);
-            row.width = row.width.max(v.abs() * (x.hi - x.lo));
+            for (&j, &v) in cols.iter().zip(values) {
+                let x = vars[j as usize];
+                row.update(v, Domain { lo: 0., hi: 0. }, x);
+                row.width = row.width.max(v.abs() * (x.hi - x.lo));
+            }
         }
-    }
 
-    let mut dive = Dive {
-        p,
-        integer,
-        vars,
-        columns,
-        rows,
-        pending: (0..m as u32).rev().collect(),
-        queued: vec![true; m],
-        trail: Vec::new(),
-        saved: vec![0; p.num_vars()],
-        depth: 0,
-        budget: 4_000_000,
+        let mut dive = Dive {
+            p,
+            integer: &integer,
+            vars,
+            columns: &columns,
+            rows,
+            pending: order.iter().rev().copied().collect(),
+            queued: vec![true; m],
+            trail: Vec::new(),
+            saved: vec![0; p.num_vars()],
+            depth: 0,
+            budget,
+        };
+
+        dive.run(order, ids, tolerance, &stop)
     };
 
-    let mut branches = Vec::new();
-    let mut cursor = 0;
+    let point = attempt(&order, 4_000_000);
 
-    while dive.budget > 0 && !stop() {
-        if dive.propagate(&stop) {
-            // Forget old alternatives before the log grows beyond a few
-            // MiB. The current point and domains stay intact. This only
-            // limits backtracking inside the heuristic.
-            if dive.trail.len() >= 65_536 {
-                branches.clear();
-                dive.trail.clear();
-                dive.depth = 0;
-                dive.saved.fill(0);
-            }
-
-            // Save the complementary integer interval. Continuous
-            // repairs are tentative and undone with the last split.
-            if let Some((j, first, second)) = dive.choice(&mut cursor) {
-                if let Some(other) = second {
-                    branches.push((dive.trail.len(), j, other));
-                    dive.depth += 1;
-                }
-                dive.set(j, first, true);
-                continue;
-            }
-            if dive.budget == 0 || stop() {
-                return None;
-            }
-
-            let x = dive.vars.iter().map(|v| v.value()).collect();
-
-            if let Some(point) = candidate(p, x, ids, tolerance.min(1e-9)) {
-                return Some(point);
-            }
-        }
-        if dive.budget == 0 {
-            return None;
-        }
-
-        let (mark, j, other) = branches.pop()?;
-        dive.depth -= 1;
-        dive.undo(mark);
-
-        if dive.budget == 0 || stop() {
-            return None;
-        }
-        dive.set(j, other, true);
+    if point.is_some() || stop() {
+        return point;
     }
-    None
+
+    // Give short constraints priority and group similar column ranges
+    // without moving matrix entries or rebuilding the column index.
+    order.sort_by_cached_key(|&i| {
+        let (cols, _) = a.row(i as usize);
+        (
+            cols.len() as u32,
+            cols.first().copied().unwrap_or_default(),
+            cols.last().copied().unwrap_or_default(),
+        )
+    });
+
+    if stop() || order.is_sorted() {
+        return None;
+    }
+
+    attempt(&order, 2_000_000)
 }
 
 #[cfg(test)]
@@ -375,6 +415,41 @@ mod tests {
         assert_eq!(point.x.iter().sum::<f64>(), n as f64);
         assert!(point.x.iter().step_by(2).sum::<f64>() <= 2048.);
         assert_eq!(point.violation, 0.);
+    }
+
+    #[test]
+    fn reconsider_a_continuous_fixing_in_a_different_row_order() {
+        // Repairing x+y+d=1 first fixes continuous x to one. Then
+        // x+z<=1 forces z=0 and y+z=1 forces y=1, a contradiction.
+        // Starting with the short rows selects y first instead.
+        let p = Problem::minimize(
+            vec![0.; 5],
+            Csr::from_triplets(
+                4,
+                5,
+                [
+                    (0, 0, 1.),
+                    (0, 1, 1.),
+                    (0, 2, 1.),
+                    (1, 0, 1.),
+                    (1, 3, 1.),
+                    (2, 1, 1.),
+                    (2, 3, 1.),
+                    (3, 1, 1.),
+                    (3, 4, -1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(vec![1., 0., 1., 0.], vec![1., 1., 1., 0.]).unwrap(),
+            Bounds::new(vec![0.; 5], vec![1.; 5]).unwrap(),
+        )
+        .unwrap();
+
+        let ids = [1, 2, 3, 4];
+        let b = p.var_bounds();
+        let walk = super::super::start(&p, &ids, b.lower(), b.upper(), None, &|| false).unwrap();
+        let point = trial(walk, &ids, 0., || false).unwrap();
+        assert_eq!(point.x, [0., 1., 0., 0., 1.]);
     }
 
     #[test]
