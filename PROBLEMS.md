@@ -10,7 +10,13 @@ regressions. Historical measurements below describe the builds that produced the
 
 ## MILP scorecard
 
-The same 60 MIPLIB models ran with a ten-second limit per model.
+**General search still trails HiGHS and SCIP.** In the [fresh 20-model
+evaluation](benchmarks/unseen.md), jkopt proved 2 results and found
+11 feasible points. HiGHS achieved 6 and 14, SCIP 7 and 15. Median
+peak memory was 14 MiB for jkopt, 115 for HiGHS and 134 for SCIP.
+
+The following 60 models guided development. Both evaluations used
+a ten-second limit per model.
 A proof means an optimal or infeasible result accepted by the benchmark
 audit. Feasible points include incumbents from unfinished searches.
 
@@ -25,8 +31,7 @@ On the 52 mutually readable, unflagged inputs in the project replay,
 jkopt proved 18 results to HiGHS's 10. HiGHS returned 36 feasible
 objectives to jkopt's 33 and won 19 bound comparisons to nine.
 The [six indicator cases](benchmarks/results/project-pricing-indicators.tsv)
-now all finish within one second. This set guided development. We need
-fresh models to measure how well the gains transfer.
+now all finish within one second.
 
 Since that replay, [flow reconstruction](benchmarks/results/dispatch-10s.tsv)
 proved two more cases at the root. The table counts only full runs.
@@ -150,6 +155,10 @@ reference discrepancy. See sections 2 and 3 for the evidence.
   fell from 570 to 33 ms in total. The 178-model proof count stayed at 20.
 
 ## 3. MILP coverage and robustness
+
+- [ ] **Numerical stop on an infeasible model.** In the [fresh evaluation](benchmarks/unseen.md),
+  `neos-3135526-osun` stopped after 61 LP solves in 1.22 s. Both
+  comparison solvers proved infeasibility.
 
 - [x] **Frequent numerical stops.** 7 of 60 held-out models end in
   `NumericalError` at 10 s. HiGHS and SCIP have none
