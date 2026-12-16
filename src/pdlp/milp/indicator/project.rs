@@ -3,6 +3,7 @@
 //! model can turn the proposed schedule into an incumbent.
 
 mod load;
+mod multi;
 
 use super::{Incumbent, Indicator, Problem, complete, verify};
 
@@ -32,9 +33,6 @@ impl Project {
     fn read(p: &Problem, gates: &[Indicator], stop: &impl Fn() -> bool) -> Option<Self> {
         let n = p.num_vars();
 
-        if n > 100_000 || p.num_rows() > 100_000 || p.constraints().nnz() > 500_000 || stop() {
-            return None;
-        }
         let c = p.objective();
         let finish = c.iter().position(|&v| v != 0.)?;
         let horizon = p.var_bounds().upper()[finish];
@@ -468,7 +466,14 @@ pub(in crate::pdlp::milp) fn trial(
     gates: &[Indicator],
     stop: impl Fn() -> bool,
 ) -> Option<(Incumbent, bool)> {
-    let project = Project::read(p, gates, &stop)?;
+    if p.num_vars() > 100_000 || p.num_rows() > 100_000 || p.constraints().nnz() > 500_000 || stop()
+    {
+        return None;
+    }
+
+    let Some(project) = Project::read(p, gates, &stop) else {
+        return multi::trial(p, ids, gates, &stop).map(|point| (point, false));
+    };
     let n = project.tasks.len();
     let mut random = generator();
     let mut order = (0..n).collect::<Vec<_>>();
