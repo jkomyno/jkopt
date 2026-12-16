@@ -21,12 +21,12 @@ then reached **four proofs and 12 checked points**. It proved
 `10teams` at 924 and found the first point on `b2c1s1`. Median peak
 memory rose to 19 MiB. Six bounds improved and three weakened.
 
-[Reversible propagation with slack checks](benchmarks/feasibility.md#skipping-rows-with-slack)
-raised one-second coverage from 8 to 23 on 88 difficult development
+[Reversible propagation with a short-row retry](benchmarks/feasibility.md#retrying-with-short-rows-first)
+raised one-second coverage from 9 to 24 on 88 difficult development
 models. A two-second replay on 24 transfer models went from 18 to 19
-points. Proof counts stayed flat. [Row order](benchmarks/feasibility.md#sensitivity-to-row-order)
-remains a weakness. Shuffling rows cut early coverage on the 88 from
-15 to 7–8.
+points. Proof counts stayed flat. The retry raised early coverage
+across all five tested row orders from seven to twelve models.
+Ten dual bounds weakened on the 88.
 
 The following 60 models guided development. Both evaluations used
 a ten-second limit per model.
