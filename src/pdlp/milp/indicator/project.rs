@@ -473,7 +473,7 @@ pub(in crate::pdlp::milp) fn trial(
     }
 
     let Some(project) = Project::read(p, gates, &stop) else {
-        return multi::trial(p, ids, gates, &stop).map(|point| (point, false));
+        return multi::trial(p, ids, gates, &stop, &expired);
     };
     let n = project.tasks.len();
     let mut random = generator();

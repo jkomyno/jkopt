@@ -2,6 +2,9 @@
 //! profiles are proposals only. Completion and the original rows
 //! decide whether the resulting schedule is feasible.
 
+mod certificate;
+mod search;
+
 use super::{Incumbent, Indicator, Problem, complete, verify};
 
 #[derive(Clone, Copy)]
@@ -521,7 +524,8 @@ pub(super) fn trial(
     ids: &[usize],
     gates: &[Indicator],
     stop: &impl Fn() -> bool,
-) -> Option<Incumbent> {
+    expired: &impl Fn() -> bool,
+) -> Option<(Incumbent, bool)> {
     let project = Project::read(p, gates, stop)?;
     let (span, modes, end) = project.search(stop)?;
     let mut lo = p.var_bounds().lower().to_vec();
@@ -543,7 +547,12 @@ pub(super) fn trial(
 
     complete(p, gates, &mut lo, &mut hi, stop)?;
     decode(p, &mut lo, &hi);
-    verify(p, ids, gates, lo, 0.)
+    let point = verify(p, ids, gates, lo, 0.)?;
+    let proven = span > 0
+        && point.objective * p.sense().sign() == span as f64
+        && certificate::check(p, ids, gates, &project, expired).is_some()
+        && search::excludes(&project, span - 1, expired) == Some(true);
+    Some((point, proven))
 }
 
 #[cfg(test)]
