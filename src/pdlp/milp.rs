@@ -2157,12 +2157,15 @@ fn search(
                             Some(trial)
                         };
 
+                        let mut limits = settings.clone();
+                        limits.time_limit = deadline.map(|t| t.saturating_sub(start.elapsed()));
+
                         if let Some(trial) = neighborhood::run(
                             original,
                             integer_columns,
                             root,
                             result.incumbent.as_ref(),
-                            &settings,
+                            &limits,
                             &mut ask,
                         ) && sign * trial.objective < best
                         {

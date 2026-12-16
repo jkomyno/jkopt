@@ -8,6 +8,8 @@ use super::{Bounds, Incumbent, Problem, Settings, Solver, Status, candidate, cer
 use crate::{Csr, Sense};
 use std::collections::BTreeSet;
 
+mod project;
+
 const PUMP_LPS: usize = 24;
 const DIVE_LPS: usize = 16;
 const ROUNDS: usize = 4;
@@ -246,6 +248,15 @@ impl Search<'_, '_> {
 
         if groups.is_empty() {
             return None;
+        }
+
+        let start = std::time::Instant::now();
+
+        if let Some(x) =
+            project::trial(p, self.integers, &groups, || solver.settings.expired(start))
+            && let Some(point) = self.fixed_lp(solver, &x, 0.5)
+        {
+            return Some(point);
         }
 
         let mut x = root.to_vec();
@@ -587,6 +598,53 @@ mod tests {
             unit(n),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn swaps_resolve_a_chain_of_continuous_equalities_before_the_first_lp() {
+        // s = 1 + 2a and t = s + 3b - 2. Only (a,b) = (0,1)
+        // produces t = 2. The dependent row comes first.
+        let p = Problem::minimize(
+            vec![0., 0., 0., 0., 1., 0.],
+            Csr::from_triplets(
+                4,
+                6,
+                [
+                    (0, 5, 1.),
+                    (0, 4, -1.),
+                    (0, 2, -3.),
+                    (1, 4, 1.),
+                    (1, 0, -2.),
+                    (2, 0, 1.),
+                    (2, 1, 1.),
+                    (3, 2, 1.),
+                    (3, 3, 1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::equal_to(vec![-2., 1., 1., 1.]).unwrap(),
+            Bounds::new(vec![0., 0., 0., 0., 0., 2.], vec![1., 1., 1., 1., 4., 2.]).unwrap(),
+        )
+        .unwrap();
+
+        let ids = [0, 1, 2, 3];
+        let mut calls = 0;
+        let point = run(
+            &p,
+            &ids,
+            &[0.5; 6],
+            None,
+            &Settings::default(),
+            &mut |solver| {
+                calls += 1;
+                (calls == 1).then(|| solver.solve())
+            },
+        )
+        .unwrap();
+        assert_eq!(point.x, [0., 1., 1., 0., 1., 2.]);
+        assert_eq!(point.violation, 0.);
+        let groups = [(1, vec![0, 1]), (1, vec![2, 3])];
+        assert!(project::trial(&p, &ids, &groups, || true).is_none());
     }
 
     #[test]
