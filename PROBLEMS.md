@@ -16,6 +16,10 @@ evaluation](benchmarks/unseen.md), jkopt proved 2 results and found
 peak memory was 14 MiB for jkopt, 115 for HiGHS and 134 for SCIP.
 After diagnosing the sole numerical stop, a [full replay](benchmarks/unseen.md#replay-after-diagnosing-the-numerical-stop)
 reached three proofs and kept all 11 feasible points.
+The [general search replay](benchmarks/unseen.md#general-search-replay)
+then reached **four proofs and 12 checked points**. It proved
+`10teams` at 924 and found the first point on `b2c1s1`. Median peak
+memory rose to 19 MiB. Six bounds improved and three weakened.
 
 The following 60 models guided development. Both evaluations used
 a ten-second limit per model.

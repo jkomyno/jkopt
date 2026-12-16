@@ -54,3 +54,37 @@ and one infeasibility, returned 11 checked points, and reached
 The [new proof](../docs/milestones.md#milestone-70-intersect-conditional-bounds-before-branching)
 is on `neos-3135526-osun`, which guided the fix. Keep the original
 two-proof result for the comparison on previously unseen inputs.
+
+## General search replay
+
+At `478f02d`, the [20-model replay](results/dual-replay-10s.tsv)
+reached four accepted proofs and 12 checked feasible points. Three
+models finished optimal, one infeasible and 16 hit the ten-second
+limit. There were no numerical stops or audit flags. Median peak
+RSS rose from 14.4 to 19.1 MiB since the switch replay. The runs
+shared the machine with builds and tests. The original comparison
+above remains the evaluation on previously unseen inputs.
+
+All 11 previous feasible objectives were retained or improved.
+Costs fell on `neos-5182409-nasivi` (583 to 531), `10teams`
+(1,030 to 924) and `neos-5140963-mincio` (14,394 to 14,393).
+The additional point was on `b2c1s1`. Six bounds improved and
+three weakened. The latter were on `nu120-pr9`,
+`neos-5140963-mincio` and `sp98ir`.
+
+The [10teams comparison](results/dual-teams.tsv) used 2,000 nodes,
+two million iterations and 20 seconds. At `229e784`, the first node
+consumed the entire iteration budget. The initial perturbation
+prototype reached the correct bound of 924 but still returned 1,030
+at the node limit. Both `e8178c1` and `478f02d` proved 924 in 196,557
+iterations across 1,405 nodes, in about 1.67 seconds. The ten-second
+replay used different limits and took 1.69 seconds.
+
+[Three further pairs](results/dual-stalls.tsv) compare `229e784` and
+`478f02d` at 512 nodes, 60,000 iterations and 12 seconds. All six
+runs reached the iteration limit. On `b2c1s1` the solver advanced
+from two nodes to 193 and found a feasible point. On
+`rococoC11-011100` it advanced from one node to 349 and lifted the
+bound from zero to 9,065. On `neos-1223462` it advanced from three
+nodes to six, with the same bound, no point and almost twice the
+solve time. This stall remains open.
