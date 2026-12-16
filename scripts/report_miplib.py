@@ -85,6 +85,32 @@ def summarize(rows):
     }
 
 
+def shared_coverage(rows):
+    """Count proofs and feasible objectives on mutually supported, unflagged inputs."""
+    by_name = {}
+    for r in rows:
+        if not r["check"] and r["status"] not in {
+            "InputError",
+            "Unsupported",
+            "HarnessError",
+        }:
+            by_name.setdefault(r["name"], {})[r["solver"]] = r
+
+    counts = {}
+    for runs in by_name.values():
+        if "jkopt" not in runs:
+            continue
+        for solver, other in runs.items():
+            if solver == "jkopt":
+                continue
+            tally = counts.setdefault(solver, Counter())
+            tally["models"] += 1
+            for r in (runs["jkopt"], other):
+                tally[r["solver"] + " proofs"] += int(r["accepted"])
+                tally[r["solver"] + " points"] += usable(r, "objective")
+    return {solver: dict(tally) for solver, tally in counts.items()}
+
+
 def pairs(rows, field):
     """Yield a pair only if both results are finite and unflagged."""
     by_name = {}
@@ -173,6 +199,8 @@ def main():
             runs = [r for r in cohort if r["solver"] == s]
             print(label, s, *(f"{k}={v}" for k, v in summarize(runs).items()))
             print(" ", dict(sorted(Counter(r["status"] for r in runs).items())))
+        for s, coverage in sorted(shared_coverage(cohort).items()):
+            print(label, "shared inputs with", s, coverage)
         for field in ("objective", "bound", "gap"):
             if wins := paired_wins(cohort, field):
                 print(label, f"paired {field} wins", wins)

@@ -160,6 +160,36 @@ class ReportTest(unittest.TestCase):
         rows[1]["accepted"] = "0"
         self.assertEqual(report_miplib.paired_speedups(rows)[HIGHS]["pairs"], 1)
 
+    def test_shared_coverage_counts_timeouts_and_excludes_failed_audits_per_pair(self):
+        rows = []
+        for name in ("ok", "unsupported", "flagged"):
+            row = {
+                "name": name,
+                "status": "Optimal",
+                "check": "",
+                "accepted": "1",
+                "objective": "0",
+            }
+            rows.append(dict(row, solver="jkopt"))
+            rows.append(dict(row, solver="third"))
+            rows.append(
+                dict(row, solver=HIGHS, status="TimeLimit", accepted="0", objective="")
+            )
+        rows[5]["status"] = "InputError"
+        rows[8]["check"] = "invalid bound"
+        coverage = report_miplib.shared_coverage(reversed(rows))
+        self.assertEqual(coverage["third"]["models"], 3)
+        self.assertEqual(
+            coverage[HIGHS],
+            {
+                "models": 1,
+                "jkopt proofs": 1,
+                "jkopt points": 1,
+                HIGHS + " proofs": 0,
+                HIGHS + " points": 0,
+            },
+        )
+
     def test_paired_costs_require_two_valid_points_and_respect_sense(self):
         rows = []
         for name, sense, value in [
@@ -362,7 +392,13 @@ class RunTest(unittest.TestCase):
             writer = csv.DictWriter(out, self.row, delimiter="\t")
             writer.writeheader()
             writer.writerow(self.row)
-        args = ["compare_miplib", str(binary), "--manifest", str(manifest), "--jkopt-only"]
+        args = [
+            "compare_miplib",
+            str(binary),
+            "--manifest",
+            str(manifest),
+            "--jkopt-only",
+        ]
         with (
             patch("sys.argv", args),
             patch("sys.stdout", new_callable=io.StringIO) as output,
