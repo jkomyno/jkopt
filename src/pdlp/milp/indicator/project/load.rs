@@ -2,6 +2,9 @@
 //! is charged to at most one task. Minimize its task's total charge
 //! over all remaining start times and staffing requirements.
 
+mod calendar;
+mod events;
+
 use super::{Indicator, Problem, Project};
 
 #[derive(Clone, Copy)]
@@ -169,12 +172,18 @@ fn events(
     result
 }
 
+pub(super) enum Method {
+    Total,
+    Calendar,
+}
+
 pub(super) fn excludes(
     p: &Problem,
     ids: &[usize],
     gates: &[Indicator],
     project: &Project,
     deadline: usize,
+    method: Method,
     stop: &impl Fn() -> bool,
 ) -> Option<bool> {
     if deadline > 127 || p.offset() != 0. || stop() {
@@ -315,7 +324,15 @@ pub(super) fn excludes(
         }
         required += least;
     }
-    Some(required > capacity)
+    if required > capacity {
+        return Some(true);
+    }
+
+    if matches!(method, Method::Calendar) {
+        calendar::covered(p, project, &windows, &event, &requirements, deadline, stop)?;
+        return events::excludes(project, deadline, stop);
+    }
+    Some(false)
 }
 
 #[cfg(test)]
@@ -390,25 +407,40 @@ mod tests {
                     duration: 1,
                     before: 0,
                     selectors: vec![7 * i + 3, 7 * i + 4],
-                    modes: vec![],
+                    modes: (0..2)
+                        .map(|s| super::super::Mode {
+                            bits: 1 << s,
+                            demand: vec![(s, 1)],
+                        })
+                        .collect(),
                 })
                 .collect(),
         };
 
         let ids = (0..29).collect::<Vec<_>>();
-        let check = |p: &Problem, limit| excludes(p, &ids, &gates, &project, limit, &|| false);
+        let check = |p: &Problem, limit| {
+            excludes(p, &ids, &gates, &project, limit, Method::Total, &|| false)
+        };
         assert_eq!(check(&p, 1), Some(true));
         assert_eq!(check(&p, 2), Some(false));
         assert_eq!(
-            excludes(&p, &ids[..28], &gates, &project, 1, &|| false),
+            excludes(&p, &ids[..28], &gates, &project, 1, Method::Total, &|| {
+                false
+            }),
             None
         );
         assert_eq!(
-            excludes(&p, &ids, &gates[..2], &project, 1, &|| false),
+            excludes(&p, &ids, &gates[..2], &project, 1, Method::Total, &|| false),
             Some(false)
         );
+        let calendar = |p: &Problem, g: &[Indicator], d| {
+            excludes(p, &ids, g, &project, d, Method::Calendar, &|| false)
+        };
+        assert_eq!(calendar(&p, &gates, 2), None);
+        assert_eq!(calendar(&p, &gates[..2], 1), None);
         hi.iter_mut().rev().take(2).for_each(|v| *v = 2.);
         p.set_row_bounds(Bounds::new(lo, hi).unwrap()).unwrap();
         assert_eq!(check(&p, 1), Some(false));
+        assert_eq!(calendar(&p, &gates, 1), None);
     }
 }

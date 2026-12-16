@@ -465,6 +465,7 @@ pub(in crate::pdlp::milp) fn trial(
     ids: &[usize],
     gates: &[Indicator],
     stop: impl Fn() -> bool,
+    expired: impl Fn() -> bool,
 ) -> Option<(Incumbent, bool)> {
     if p.num_vars() > 100_000 || p.num_rows() > 100_000 || p.constraints().nnz() > 500_000 || stop()
     {
@@ -527,21 +528,44 @@ pub(in crate::pdlp::milp) fn trial(
         let point = verify(p, ids, gates, lo, 0.)?;
         let proven = best > 0
             && p.sense().sign() * point.objective == best as f64
-            && load::excludes(p, ids, gates, &project, best - 1, &stop) == Some(true);
+            && load::excludes(
+                p,
+                ids,
+                gates,
+                &project,
+                best - 1,
+                load::Method::Total,
+                &stop,
+            ) == Some(true);
         Some((point, proven))
     };
     let first = check(best, chosen)?;
 
-    if !first.1
+    let (point, proven) = if !first.1
         && best > 1
         && let Some((span, plan)) = project.earlier(best - 1, &stop)
         && let Some(improved) = check(span, plan)
         && p.sense().sign() * (improved.0.objective - first.0.objective) < 0.
     {
-        return Some(improved);
-    }
+        best = span;
+        improved
+    } else {
+        first
+    };
 
-    Some(first)
+    let exact = proven
+        || (best > 0
+            && p.sense().sign() * point.objective == best as f64
+            && load::excludes(
+                p,
+                ids,
+                gates,
+                &project,
+                best - 1,
+                load::Method::Calendar,
+                &expired,
+            ) == Some(true));
+    Some((point, exact))
 }
 
 #[cfg(test)]
@@ -644,12 +668,12 @@ mod tests {
             Bounds::new(vec![0.; 13], upper.clone()).unwrap(),
         )
         .unwrap();
-        let (point, _) = trial(&p, &ids, &gates, || false).unwrap();
+        let (point, _) = trial(&p, &ids, &gates, || false, || false).unwrap();
         assert_eq!(point.objective, 4.);
         assert_eq!(point.violation, 0.);
         upper[4] = 3.;
         p.set_var_bounds(Bounds::new(vec![0.; 13], upper).unwrap())
             .unwrap();
-        assert!(trial(&p, &ids, &gates, || false).is_none());
+        assert!(trial(&p, &ids, &gates, || false, || false).is_none());
     }
 }

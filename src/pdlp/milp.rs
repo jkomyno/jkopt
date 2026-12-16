@@ -959,12 +959,18 @@ fn search(
 
     if let Some((p, gates)) = indicators
         && result.incumbent.is_none()
-        && let Some((point, proven)) = indicator::project::trial(p, integer_columns, gates, || {
-            settings.cancelled()
-                || settings
-                    .time_limit
-                    .is_some_and(|t| start.elapsed() >= t / 4)
-        })
+        && let Some((point, proven)) = indicator::project::trial(
+            p,
+            integer_columns,
+            gates,
+            || {
+                settings.cancelled()
+                    || settings
+                        .time_limit
+                        .is_some_and(|t| start.elapsed() >= t / 4)
+            },
+            expired,
+        )
         && point.violation == 0.
         && sign * point.objective >= bound
     {
