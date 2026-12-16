@@ -1281,3 +1281,26 @@ The [ten-second replay](../benchmarks/results/dispatch-triples-10s.tsv)
 retained the two previous proofs and a 0.83% gap on this model.
 The reference cost is 607171.50, so the schedule still has room
 for improvement.
+
+## Milestone 70. Intersect conditional bounds before branching
+
+When each row in a group contains one shared continuous variable
+with unit coefficient and otherwise only binary switches, fixing
+the switches gives an interval for that variable. Group identical
+switch columns by count. Round all interval endpoints outward and
+stop only if every combination gives an empty intersection. Skipping
+rows relaxes the problem, so a contradiction still proves infeasibility.
+
+In [three paired runs](../benchmarks/results/switch-conflict.tsv) on
+`neos-3135526-osun`, the previous build stopped with a numerical error
+after 61 LP solves in 1.21–1.22 s. At `c76f016`, presolve proved the
+contradiction without an LP in 0.11–1.27 ms. This bypasses the
+numerical failure for this family. Its cause in simplex remains open.
+
+The [independent calculation](../scripts/check_switch_conflict.py)
+uses only five rows and the upper bound on `C0001`. Across all 16,384
+binary assignments the lower endpoint exceeds the upper by at least
+0.000037733 in exact decimal arithmetic. The exact binary64 inputs
+give a minimum separation of 0.00003773299804421537. The Rust tests
+compare 289 smaller instances with exhaustive enumeration and include
+a rounding case that must stay open.

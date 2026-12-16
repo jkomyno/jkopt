@@ -156,9 +156,12 @@ reference discrepancy. See sections 2 and 3 for the evidence.
 
 ## 3. MILP coverage and robustness
 
-- [ ] **Numerical stop on an infeasible model.** In the [fresh evaluation](benchmarks/unseen.md),
+- [x] **Numerical stop on an infeasible model.** In the [fresh evaluation](benchmarks/unseen.md),
   `neos-3135526-osun` stopped after 61 LP solves in 1.22 s. Both
-  comparison solvers proved infeasibility.
+  comparison solvers proved infeasibility. [Switch enumeration](benchmarks/results/switch-conflict.tsv)
+  now proves infeasibility in presolve in all three runs. An
+  [independent exact check](scripts/check_switch_conflict.py) verifies
+  the contradiction. The underlying numerical failure remains undiagnosed.
 
 - [x] **Frequent numerical stops.** 7 of 60 held-out models end in
   `NumericalError` at 10 s. HiGHS and SCIP have none
