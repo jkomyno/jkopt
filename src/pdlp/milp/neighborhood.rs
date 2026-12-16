@@ -66,11 +66,13 @@ pub(super) fn run(
 
     let mixed = integers.len() < n;
     let mut found = None;
+
     if mixed {
         let Some(point) = incumbent else {
             return s.fix_switches(&mut base, root);
         };
         found = s.reweight(&mut base, root, point);
+
         if found.is_some() || s.spent {
             return found;
         }

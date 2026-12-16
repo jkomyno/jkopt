@@ -1997,6 +1997,7 @@ fn search(
                             best = sign * point.objective;
                             result.incumbent = Some(point);
                         }
+
                         bound = bound.max(decision.lower);
 
                         if bound == f64::INFINITY || dominated(bound, best) {

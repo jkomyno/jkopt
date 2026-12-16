@@ -186,6 +186,7 @@ impl Brancher {
             .incumbent
             .as_ref()
             .map_or(f64::INFINITY, |point| sign * point.objective);
+
         let mut incumbent = None;
         let mut forced = Vec::new();
         let mut sides = [[f64::NEG_INFINITY; 2]; 3];
