@@ -39,6 +39,7 @@ struct Probe {
 }
 
 struct Trial {
+    primal: Option<Vec<f64>>,
     iterations: u64,
     objective: Option<f64>,
     lower: f64,
@@ -46,10 +47,11 @@ struct Trial {
 
 pub(super) struct Decision {
     pub column: usize,
+    pub incumbent: Option<super::Incumbent>,
     pub lower: f64,
     // Indexed by the selected variable's down and up branches.
     pub children: [f64; 2],
-    // Each entry retains the side opposite a verified infeasible child.
+    // The opposite side is infeasible or cannot beat the incumbent.
     pub forced: Vec<(usize, bool)>,
 }
 
@@ -63,6 +65,8 @@ pub(super) struct Brancher {
 }
 
 pub(super) struct Limits<'a> {
+    pub original: &'a Problem,
+    pub bound: f64,
     pub start: Instant,
     pub objective_step: Option<i64>,
     pub settings: &'a Settings,
@@ -176,6 +180,13 @@ impl Brancher {
         candidates.sort_by(rank);
 
         let mut lower = f64::NEG_INFINITY;
+        let sign = p.sense().sign();
+        let mut best = budget
+            .result
+            .incumbent
+            .as_ref()
+            .map_or(f64::INFINITY, |point| sign * point.objective);
+        let mut incumbent = None;
         let mut forced = Vec::new();
         let mut sides = [[f64::NEG_INFINITY; 2]; 3];
 
@@ -221,6 +232,23 @@ impl Brancher {
                         self.observe(v.j, v.value, v.up, p.sense().sign() * (cost - lp.objective));
                     }
 
+                    // Reuse the child LP point even if another variable wins
+                    // the split. Only the original rows can accept it.
+                    if trial.lower < best
+                        && let Some(x) = trial.primal
+                        && let Some(point) = super::candidate(
+                            budget.original,
+                            x,
+                            ids,
+                            budget.settings.tolerance.min(1e-8),
+                        )
+                        && sign * point.objective < best
+                        && sign * point.objective >= budget.bound.max(trial.lower)
+                    {
+                        best = sign * point.objective;
+                        incumbent = Some(point);
+                    }
+
                     let k = candidates.iter().position(|&j| j == v.j).unwrap();
                     sides[k][usize::from(v.up)] = trial.lower;
                 }
@@ -231,8 +259,8 @@ impl Brancher {
             for (&j, [down, up]) in candidates.iter().zip(sides) {
                 lower = lower.max(down.min(up));
 
-                if down == f64::INFINITY || up == f64::INFINITY {
-                    forced.push((j, down == f64::INFINITY));
+                if down >= best || up >= best {
+                    forced.push((j, down >= best));
                 }
             }
         }
@@ -244,6 +272,7 @@ impl Brancher {
 
         Some(Decision {
             column: j,
+            incumbent,
             children: sides[index],
             lower,
             forced,
@@ -298,6 +327,11 @@ fn evaluate(
     };
 
     Some(Trial {
+        primal: matches!(
+            lp.status,
+            Status::Optimal | Status::IterationLimit | Status::TimeLimit
+        )
+        .then_some(lp.x),
         iterations: lp.iterations,
         objective: (lp.status == Status::Optimal).then_some(lp.objective),
         lower,
@@ -308,6 +342,52 @@ fn evaluate(
 mod tests {
     use super::*;
     use crate::{Csr, MilpStatus, solve_milp};
+
+    #[test]
+    fn probe_finds_a_maximizer_and_rechecks_it_against_the_original_rows() {
+        // The parent has x = y = 0.75. Either down probe gives (0,0).
+        // An extra original requirement x + y >= 1 rules that point out.
+        let model = |minimum| {
+            Problem::maximize(
+                vec![1., 1.],
+                Csr::from_triplets(2, 2, [(0, 0, 1.), (0, 1, -1.), (1, 0, 1.), (1, 1, 1.)])
+                    .unwrap(),
+                Bounds::new(vec![0., minimum], vec![0., 1.5]).unwrap(),
+                Bounds::new(vec![0.; 2], vec![1.; 2]).unwrap(),
+            )
+            .unwrap()
+        };
+        let p = model(0.);
+        let settings = Settings::default();
+        let mut parent = Simplex::new(&p).unwrap();
+        let lp = parent.solve(&p, &settings);
+        let decide = |original: &Problem| {
+            let mut result = solve_milp(&p, &[0, 1], settings.clone(), 1).unwrap();
+            result.incumbent = None;
+            Brancher::new(2, 1)
+                .unwrap()
+                .choose(
+                    &p,
+                    &parent,
+                    &lp,
+                    &[0, 1],
+                    Limits {
+                        original,
+                        bound: -1.5,
+                        start: Instant::now(),
+                        objective_step: Some(1),
+                        settings: &settings,
+                        nodes: 10,
+                        result: &mut result,
+                    },
+                )
+                .unwrap()
+        };
+        let decision = decide(&p);
+        assert_eq!(decision.incumbent.unwrap().x, [0., 0.]);
+        assert_eq!(decision.lower, 0.);
+        assert!(decide(&model(1.)).incumbent.is_none());
+    }
 
     #[test]
     fn the_more_expensive_sibling_keeps_its_own_probe_bound() {
@@ -395,6 +475,8 @@ mod tests {
                     &lp,
                     &ids,
                     Limits {
+                        original: &p,
+                        bound: f64::NEG_INFINITY,
                         start: Instant::now(),
                         objective_step: Some(1),
                         settings: &settings,
@@ -453,7 +535,7 @@ mod tests {
         assert_eq!(full.status, MilpStatus::Optimal);
         assert_eq!(full.incumbent.as_ref().unwrap().objective, 6.);
         // Probes and node order are deterministic.
-        assert_eq!(full.nodes, 28);
+        assert_eq!(full.nodes, 27);
         // Integer solutions cost whole numbers, so eight nodes certify the
         // rounded LP value 5 but not the optimum 6.
         assert_eq!(solve(1, 10000, 8).best_bound, Some(5.));

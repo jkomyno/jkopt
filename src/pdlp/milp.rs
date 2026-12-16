@@ -1982,6 +1982,8 @@ fn search(
                             &lp,
                             integer_columns,
                             branching::Limits {
+                                original,
+                                bound,
                                 objective_step: cuts.objective_step,
                                 start,
                                 settings: &settings,
@@ -1989,6 +1991,13 @@ fn search(
                                 result: &mut result,
                             },
                         ) {
+                        if let Some(point) = decision.incumbent {
+                            result
+                                .first_incumbent_time
+                                .get_or_insert_with(|| start.elapsed());
+                            best = sign * point.objective;
+                            result.incumbent = Some(point);
+                        }
                         bound = bound.max(decision.lower);
 
                         if bound == f64::INFINITY || dominated(bound, best) {
