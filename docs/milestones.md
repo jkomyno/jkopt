@@ -1102,3 +1102,22 @@ The first verified point took 75–79 ms. The lower bound stayed at 20
 even at [ten seconds](../benchmarks/results/project-lateness-10s.tsv),
 so optimality remains open. The [indicator replay](../benchmarks/results/project-lateness-indicators.tsv)
 retained the three earlier proofs.
+
+## Milestone 61. Flexible job shops
+
+For each pair of machine choices the solver checks both possible start
+orders. At every potential later start it looks for a capacity row
+that would overflow for the entire range of overlapping earlier starts.
+A missing period leaves the pair unrestricted in the relaxation.
+The search enumerates precedence orders and machine choices, placing
+each operation as early as its predecessors and previous conflicts
+allow. The resulting lower bound proves optimality only when a schedule
+at that value passes every original row and switch.
+
+On `fjspeasy01i` the previous build reached a bound of 216 without a
+point. [Three paired runs](../benchmarks/results/job-shop-1s.tsv)
+proved 253 in 14.7–15.5 ms. The search explored 131,154 partial or
+complete schedules in a diagnostic run. These are internal to the
+relaxation and do not count as LP nodes. [HiGHS](../benchmarks/results/job-shop-10s.tsv)
+could not read the input. The [six-model replay](../benchmarks/results/job-shop-indicators.tsv)
+gave four proofs and five checked points. All six models guided development.

@@ -1,0 +1,3 @@
+name	development	reference_status	reference	solver	position	limit_s	wall_limit_s	status	accepted	check	objective	bound	gap	nodes	solve_s	wall_s	peak_mib	sense	first_incumbent_s	detail
+fjspeasy01i	0	opt	253	jkopt	1	10.0	40.0	Optimal	1		2.5300000000000000e2	2.5300000000000000e2	0.0	0	0.015308667	0.046877	20.81	min	0.014961667	-
+fjspeasy01i	0	opt	253	HiGHS-1.16.1	2	10.0	40.0	InputError	0							0.165625	44.67	min		HiGHS could not read fjspeasy01i.mps
