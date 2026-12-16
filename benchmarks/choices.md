@@ -9,6 +9,33 @@ release mode with `direct` and tolerance 1e-8 on the same Apple M1 Pro.
 Other jobs shared the host. All exported points passed independent
 checks against the input files.
 
+## Four solvers on 72 compact models
+
+The [one-second replay](results/choices-four.tsv) follows the
+[compact comparison protocol](compact.md#reproduction). This sample
+includes development inputs and is restricted by the Gurobi license.
+It overlaps the 88-model set above.
+
+| Solver | Unflagged points | Accepted proofs | Median gap |
+| --- | ---: | ---: | ---: |
+| jkopt | 60 | 16 | 10.4% |
+| Gurobi 14.0.0 | 57 | 21 | 2.5% |
+| HiGHS 1.16.1 | 53 | 12 | 13.3% |
+| SCIP 10.0 | 52 | 13 | 14.1% |
+
+The medians cover different sets of models. On shared finite results,
+the following counts give jkopt wins, ties and losses in that order.
+
+| Opponent | Objective | Bound | Gap |
+| --- | ---: | ---: | ---: |
+| Gurobi | 6 / 19 / 31 | 11 / 19 / 35 | 8 / 12 / 36 |
+| HiGHS | 21 / 14 / 17 | 22 / 15 / 27 | 23 / 6 / 23 |
+| SCIP | 29 / 15 / 7 | 18 / 18 / 27 | 27 / 9 / 15 |
+
+The [supportcase26 audit](milp-23.md#why-the-official-audit-fails)
+still rejects jkopt's bound. That row remains in the output and is
+excluded from the point, proof and paired counts.
+
 ## Which models changed?
 
 The three new points belong to the same scheduling family. Two guided

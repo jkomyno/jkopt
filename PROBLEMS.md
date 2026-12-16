@@ -10,10 +10,14 @@ regressions. Historical measurements below describe the builds that produced the
 
 ## MILP scorecard
 
-[One second on 72 compact models](benchmarks/compact.md) gave jkopt
-16 accepted proofs, Gurobi 21, SCIP 13 and HiGHS 12. Gurobi and jkopt
-each found 57 unflagged points. **Objective quality and bounds remain
-weak.** On shared results Gurobi won 30 objectives to seven and 35
+[Repair through continuous equalities](benchmarks/choices.md) raised
+coverage from 27 to **30 of 88** difficult inputs. All three gains
+came from one scheduling family. Both builds proved two results.
+
+[One second on 72 compact models](benchmarks/choices.md#four-solvers-on-72-compact-models) gave jkopt
+16 accepted proofs, Gurobi 21, SCIP 13 and HiGHS 12. jkopt found 60
+unflagged points and Gurobi 57. **Objective quality and bounds remain
+weak.** On shared results Gurobi won 31 objectives to six and 35
 bounds to 11. HiGHS and SCIP also won more bound comparisons than
 jkopt. The sample fits a size-limited license and includes development
 inputs. The published `supportcase26` discrepancy remains flagged.
