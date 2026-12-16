@@ -204,9 +204,80 @@ impl Search<'_, '_> {
         candidate(self.p, lp.x, self.integers, solver.settings.tolerance)
     }
 
+    // Threshold rounding can switch every variable in a quota row
+    // on or off. Rank each disjoint set and keep exactly its quota.
+    fn quotas(&mut self, solver: &mut Solver, root: &[f64]) -> Option<Incumbent> {
+        let p = self.p;
+        let mut available = vec![false; p.num_vars()];
+
+        for &j in self.integers {
+            available[j] = true;
+        }
+
+        let mut groups = Vec::new();
+
+        for (i, &b) in p.row_bounds().lower().iter().enumerate() {
+            if b != p.row_bounds().upper()[i] || b.fract() != 0. || b < 1. {
+                continue;
+            }
+            let (cols, a) = p.constraints().row(i);
+
+            if b >= cols.len() as f64
+                || a.iter().any(|&v| v != 1.)
+                || cols.iter().any(|&j| !available[j as usize])
+            {
+                continue;
+            }
+
+            let mut ids = Vec::new();
+
+            for &j in cols {
+                available[j as usize] = false;
+                ids.push(j as usize);
+            }
+            groups.push((b as usize, ids));
+        }
+
+        if groups.is_empty() {
+            return None;
+        }
+
+        let mut x = root.to_vec();
+        let mut seed = 17_u64;
+
+        for noise in [0., 0.25, 0.5, 1., 2., 4.] {
+            for (count, ids) in &mut groups {
+                for &j in ids.iter() {
+                    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    x[j] = root[j] + noise * ((seed >> 32) as f64 / 4294967296.);
+                }
+
+                ids.sort_unstable_by(|&i, &j| x[j].total_cmp(&x[i]));
+
+                for (rank, &j) in ids.iter().enumerate() {
+                    x[j] = f64::from(rank < *count);
+                }
+            }
+
+            if let Some(point) = self.fixed_lp(solver, &x, 0.5) {
+                return Some(point);
+            }
+            if self.spent {
+                break;
+            }
+        }
+        None
+    }
+
     // A fractional switch can carry essential flow even when its value
     // is far below one half. Try the LP support before nearest rounding.
     fn fix_switches(&mut self, solver: &mut Solver, root: &[f64]) -> Option<Incumbent> {
+        let point = self.quotas(solver, root);
+
+        if point.is_some() || self.spent {
+            return point;
+        }
+
         let mut tried = BTreeSet::new();
 
         for threshold in [INTEGRAL, 0.5, 1. - INTEGRAL, f64::NEG_INFINITY] {
@@ -500,6 +571,33 @@ mod tests {
             unit(n),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn tied_switches_can_require_opposite_roundings_beside_continuous_flow() {
+        let p = Problem::minimize(
+            vec![0.; 3],
+            Csr::from_triplets(2, 3, [(0, 0, 1.), (0, 2, 1.), (1, 1, 1.), (1, 2, -0.5)]).unwrap(),
+            Bounds::new(vec![1., 0.], vec![1., 0.]).unwrap(),
+            unit(3),
+        )
+        .unwrap();
+
+        let mut calls = 0;
+        let point = run(
+            &p,
+            &[0, 2],
+            &[0.5, 0.25, 0.5],
+            None,
+            &Settings::default(),
+            &mut |s| {
+                calls += 1;
+                (calls <= 1).then(|| s.solve())
+            },
+        )
+        .unwrap();
+        assert_eq!(point.x[0] + point.x[2], 1.);
+        assert_eq!(point.x[1], 0.5 * point.x[2]);
     }
 
     #[test]
