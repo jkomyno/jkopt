@@ -252,11 +252,24 @@ impl Search<'_, '_> {
 
         let start = std::time::Instant::now();
 
-        if let Some(x) =
-            project::trial(p, self.integers, &groups, || solver.settings.expired(start))
-            && let Some(point) = self.fixed_lp(solver, &x, 0.5)
-        {
-            return Some(point);
+        let limits = solver.settings.clone();
+        let stop = || limits.expired(start);
+
+        if let Some(mut assignment) = project::trial(p, self.integers, &groups, stop) {
+            let first = self.fixed_lp(solver, &assignment.point(), 0.5);
+
+            if !self.spent
+                && assignment.guide(&groups, root, stop)
+                && let Some(point) = self.fixed_lp(solver, &assignment.point(), 0.5)
+                && first
+                    .as_ref()
+                    .is_none_or(|old| p.sense().sign() * (point.objective - old.objective) < 0.)
+            {
+                return Some(point);
+            }
+            if first.is_some() || self.spent {
+                return first;
+            }
         }
 
         let mut x = root.to_vec();
@@ -598,6 +611,44 @@ mod tests {
             unit(n),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_guided_swap_must_improve_the_completed_objective() {
+        // The first assignment has s=1. The guide prefers the second
+        // switch, which raises s to 2. Keep the better completed point.
+        for (price, expected) in [(1., 1.), (-1., 2.)] {
+            let p = Problem::minimize(
+                vec![0., 0., price],
+                Csr::from_triplets(
+                    2,
+                    3,
+                    [(0, 0, 1.), (0, 1, 1.), (1, 0, 1.), (1, 1, 2.), (1, 2, -1.)],
+                )
+                .unwrap(),
+                Bounds::equal_to(vec![1., 0.]).unwrap(),
+                Bounds::new(vec![0., 0., 1.], vec![1., 1., 2.]).unwrap(),
+            )
+            .unwrap();
+
+            let solve = |limit: usize| {
+                let mut calls = 0;
+                run(
+                    &p,
+                    &[0, 1],
+                    &[0., 1., 2.],
+                    None,
+                    &Settings::default(),
+                    &mut |solver| {
+                        calls += 1;
+                        (calls <= limit).then(|| solver.solve())
+                    },
+                )
+                .unwrap()
+            };
+            assert_eq!(solve(1).x[2], 1.);
+            assert_eq!(solve(2).x[2], expected);
+        }
     }
 
     #[test]

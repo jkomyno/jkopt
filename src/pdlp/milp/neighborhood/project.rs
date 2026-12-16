@@ -127,12 +127,105 @@ fn project(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Vec<
     Some((rows, columns))
 }
 
+fn update(columns: &Csr<f64>, rows: &mut [Row], j: usize, sign: f64) {
+    let (rs, vs) = columns.row(j);
+
+    for (&i, &a) in rs.iter().zip(vs) {
+        rows[i as usize].value += sign * a;
+    }
+}
+
+pub(super) struct Assignment {
+    columns: Csr<f64>,
+    rows: Vec<Row>,
+    selected: Vec<usize>,
+}
+
+impl Assignment {
+    pub(super) fn point(&self) -> Vec<f64> {
+        let mut x = vec![0.; self.columns.nrows()];
+
+        for &j in &self.selected {
+            x[j] = 1.;
+        }
+        x
+    }
+
+    pub(super) fn guide(
+        &mut self,
+        groups: &[(usize, Vec<usize>)],
+        root: &[f64],
+        stop: impl Fn() -> bool,
+    ) -> bool {
+        let Self {
+            columns,
+            rows,
+            selected,
+        } = self;
+
+        let mut changed = false;
+        let mut budget = 4_000_000usize;
+
+        // Move back toward the LP optimum without reopening a
+        // projected violation. Undo each rejected swap immediately.
+        for _ in 0..8 {
+            let mut moved = false;
+
+            for (active, (_, group)) in selected.iter_mut().zip(groups) {
+                if stop() {
+                    return false;
+                }
+
+                let old = *active;
+                update(columns, rows, old, -1.);
+                let (affected, _) = columns.row(old);
+                let mut best = old;
+
+                for &j in group {
+                    if root[j] <= root[best] {
+                        continue;
+                    }
+                    let (extra, _) = columns.row(j);
+                    budget = budget.saturating_sub(affected.len() + extra.len() + 1);
+
+                    if budget == 0 || stop() {
+                        return false;
+                    }
+
+                    update(columns, rows, j, 1.);
+
+                    if affected.iter().chain(extra).all(|&i| {
+                        let r = &rows[i as usize];
+                        r.error(r.value) <= 1e-8
+                    }) {
+                        best = j;
+                    }
+
+                    update(columns, rows, j, -1.);
+                }
+
+                update(columns, rows, best, 1.);
+                moved |= old != best;
+                *active = best;
+            }
+
+            changed |= moved;
+
+            if !moved {
+                break;
+            }
+        }
+
+        changed
+    }
+}
+
 pub(super) fn trial(
     p: &Problem,
     ids: &[usize],
     groups: &[(usize, Vec<usize>)],
     stop: impl Fn() -> bool,
-) -> Option<Vec<f64>> {
+) -> Option<Assignment> {
     if groups.iter().any(|g| g.0 != 1)
         || groups.iter().map(|g| g.1.len()).sum::<usize>() != ids.len()
     {
@@ -150,16 +243,8 @@ pub(super) fn trial(
         .map(|(_, g)| g[random() % g.len()])
         .collect::<Vec<_>>();
 
-    let update = |rows: &mut [Row], j, sign: f64| {
-        let (rs, vs) = columns.row(j);
-
-        for (&i, &a) in rs.iter().zip(vs) {
-            rows[i as usize].value += sign * a;
-        }
-    };
-
     for &j in &selected {
-        update(&mut rows, j, 1.);
+        update(&columns, &mut rows, j, 1.);
     }
 
     let mut budget = 20_000_000usize;
@@ -193,12 +278,11 @@ pub(super) fn trial(
         }
 
         let Some(i) = bad else {
-            let mut x = vec![0.; p.num_vars()];
-
-            for j in selected {
-                x[j] = 1.;
-            }
-            return Some(x);
+            return Some(Assignment {
+                columns,
+                rows,
+                selected,
+            });
         };
 
         // Remove one contributor before comparing alternatives. Every
@@ -223,7 +307,7 @@ pub(super) fn trial(
 
         let k = pick.unwrap_or_else(|| random() % groups.len());
         let old = selected[k];
-        update(&mut rows, old, -1.);
+        update(&columns, &mut rows, old, -1.);
 
         let mut best = f64::INFINITY;
 
@@ -244,7 +328,7 @@ pub(super) fn trial(
                 selected[k] = j;
             }
         }
-        update(&mut rows, selected[k], 1.);
+        update(&columns, &mut rows, selected[k], 1.);
     }
     None
 }
