@@ -262,3 +262,21 @@ on the parsed binary64 data using `scripts/check_milp.py --point`.
 
 The cost on `app1-2` matched the reference in 49 ms. The lower
 bound was −266. The search did not prove optimality.
+
+## Repeating the regressions
+
+We selected all 11 models where `2060611` had a weaker bound or
+worse incumbent than `478f02d` in the one-second comparison.
+[Four more paired trials](results/repair-regressions.tsv) alternated
+which binary ran first. We compared costs and bounds with relative
+and absolute tolerances of 1e-8. These are selected regressions.
+The frequencies below do not estimate performance on the entire set.
+
+* Bounds were weaker in all four repeats on `blp-ic98`, `leo2` and
+  `unitcal_7`. They were weaker in three repeats on `atlanta-ip`,
+  `blp-ar98`, `leo1`, `ns1830653` and `tbfp-network`. They weakened
+  twice on `csched010` and tied four times on `dano3_5`.
+* The cost on `leo1` improved twice and worsened twice. On
+  `neos-3083819-nubu` the first point arrived at 24 ms instead of
+  832–887 ms. However, the new build finished at 6,342,269 in all
+  four trials. The baseline reached 6,320,671 or 6,324,947.
