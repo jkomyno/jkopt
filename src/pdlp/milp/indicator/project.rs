@@ -466,6 +466,8 @@ pub(in crate::pdlp::milp) fn trial(
     gates: &[Indicator],
     stop: impl Fn() -> bool,
     expired: impl Fn() -> bool,
+    found: impl FnOnce(),
+    solve: impl FnOnce(&Problem) -> Option<crate::Solution>,
 ) -> Option<(Incumbent, bool)> {
     if p.num_vars() > 100_000 || p.num_rows() > 100_000 || p.constraints().nnz() > 500_000 || stop()
     {
@@ -473,7 +475,7 @@ pub(in crate::pdlp::milp) fn trial(
     }
 
     let Some(project) = Project::read(p, gates, &stop) else {
-        return multi::trial(p, ids, gates, &stop, &expired);
+        return multi::trial(p, ids, gates, &stop, &expired, found, solve);
     };
     let n = project.tasks.len();
     let mut random = generator();
@@ -540,6 +542,8 @@ pub(in crate::pdlp::milp) fn trial(
         Some((point, proven))
     };
     let first = check(best, chosen)?;
+
+    found();
 
     let (point, proven) = if !first.1
         && best > 1
@@ -668,12 +672,12 @@ mod tests {
             Bounds::new(vec![0.; 13], upper.clone()).unwrap(),
         )
         .unwrap();
-        let (point, _) = trial(&p, &ids, &gates, || false, || false).unwrap();
+        let (point, _) = trial(&p, &ids, &gates, || false, || false, || {}, |_| None).unwrap();
         assert_eq!(point.objective, 4.);
         assert_eq!(point.violation, 0.);
         upper[4] = 3.;
         p.set_var_bounds(Bounds::new(vec![0.; 13], upper).unwrap())
             .unwrap();
-        assert!(trial(&p, &ids, &gates, || false, || false).is_none());
+        assert!(trial(&p, &ids, &gates, || false, || false, || {}, |_| None).is_none());
     }
 }

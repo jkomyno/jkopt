@@ -2,9 +2,8 @@
 //! fit the deadline and both nonrenewable budgets.
 
 use super::Project;
-use crate::{Bounds, Csr, Problem, Settings, Solver};
+use crate::{Bounds, Csr, Problem};
 use std::collections::HashMap;
-use std::time::Duration;
 
 #[derive(Clone, Copy, Default)]
 struct Mode {
@@ -46,7 +45,12 @@ struct State {
     price: i64,
 }
 
-fn price(jobs: &mut [Job], groups: &[Group], budget: [usize; 2]) -> Option<(i64, i64)> {
+fn price(
+    jobs: &mut [Job],
+    groups: &[Group],
+    budget: [usize; 2],
+    solve: impl FnOnce(&Problem) -> Option<crate::Solution>,
+) -> Option<(i64, i64)> {
     // One column per feasible simultaneous group. Each period of
     // mode k delivers 1/d of a job and consumes 1/d of its budget.
     let n = jobs.len();
@@ -84,17 +88,7 @@ fn price(jobs: &mut [Job], groups: &[Group], budget: [usize; 2]) -> Option<(i64,
     )
     .ok()?;
 
-    let s = Solver::new_simplex(
-        &p,
-        Settings {
-            tolerance: 1e-8,
-            iteration_limit: 2000,
-            time_limit: Some(Duration::from_millis(100)),
-            ..Settings::default()
-        },
-    )
-    .ok()?
-    .solve();
+    let s = solve(&p)?;
 
     if s.y.len() != n + 2 || s.status != crate::Status::Optimal {
         return None;
@@ -271,6 +265,7 @@ pub(super) fn excludes(
     project: &Project,
     deadline: usize,
     stop: &impl Fn() -> bool,
+    solve: impl FnOnce(&Problem) -> Option<crate::Solution>,
 ) -> Option<bool> {
     let n = project.tasks.len();
 
@@ -374,7 +369,7 @@ pub(super) fn excludes(
         return None;
     }
 
-    let (rate, base) = price(&mut jobs, &groups, budget)?;
+    let (rate, base) = price(&mut jobs, &groups, budget, solve)?;
     drop(groups);
 
     // Every period costs at most rate. A schedule spends at least
@@ -415,6 +410,14 @@ pub(super) fn excludes(
 mod tests {
     use super::super::{Limit, Task};
     use super::*;
+
+    fn solve(p: &Problem) -> Option<crate::Solution> {
+        Some(
+            crate::Solver::new_simplex(p, crate::Settings::default())
+                .ok()?
+                .solve(),
+        )
+    }
 
     #[test]
     fn priced_events_match_two_job_enumeration() {
@@ -475,10 +478,11 @@ mod tests {
                         best = best.min(if overlap { a.max(b) } else { a + b });
                     }
                 }
-                assert_eq!(excludes(&p, best - 1, &|| false), Some(true));
-                assert_eq!(excludes(&p, best, &|| false), Some(false));
+                assert_eq!(excludes(&p, best - 1, &|| false, solve), Some(true));
+                assert_eq!(excludes(&p, best, &|| false, solve), Some(false));
             }
         }
-        assert_eq!(excludes(&p, 5, &|| true), None);
+        assert_eq!(excludes(&p, 5, &|| true, solve), None);
+        assert_eq!(excludes(&p, 5, &|| false, |_| None), None);
     }
 }

@@ -620,6 +620,44 @@ enum Origin<'a> {
     Neighborhood(Incumbent),
 }
 
+fn project_prices(
+    lp: &Problem,
+    settings: &Settings,
+    start: Instant,
+    node_limit: u64,
+    result: &mut MilpSolution,
+) -> Option<super::Solution> {
+    let cap = Duration::from_millis(100);
+    let remaining = settings
+        .time_limit
+        .map_or(cap, |t| t.saturating_sub(start.elapsed()).min(cap));
+
+    if remaining.is_zero()
+        || settings.cancelled()
+        || result.nodes >= node_limit
+        || result.iterations >= settings.iteration_limit
+    {
+        return None;
+    }
+
+    let mut solver = Solver::new_simplex(
+        lp,
+        Settings {
+            tolerance: 1e-8,
+            iteration_limit: (settings.iteration_limit - result.iterations).min(2000),
+            time_limit: Some(remaining),
+            control: settings.control.clone(),
+            ..Settings::default()
+        },
+    )
+    .ok()?;
+
+    result.nodes += 1;
+    let solution = solver.solve();
+    result.iterations += solution.iterations;
+    Some(solution)
+}
+
 // Given an incumbent, this is a neighborhood search: it starts from that
 // point and runs no improvement searches of its own.
 fn search(
@@ -970,11 +1008,13 @@ fn search(
                         .is_some_and(|t| start.elapsed() >= t / 4)
             },
             expired,
+            || first = Some(start.elapsed()),
+            |lp| project_prices(lp, &settings, start, node_limit, &mut result),
         )
         && point.violation == 0.
         && sign * point.objective >= bound
     {
-        result.first_incumbent_time = Some(start.elapsed());
+        result.first_incumbent_time = first;
 
         if proven {
             result.status = Optimal;

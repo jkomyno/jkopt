@@ -525,6 +525,8 @@ pub(super) fn trial(
     gates: &[Indicator],
     stop: &impl Fn() -> bool,
     expired: &impl Fn() -> bool,
+    found: impl FnOnce(),
+    solve: impl FnOnce(&Problem) -> Option<crate::Solution>,
 ) -> Option<(Incumbent, bool)> {
     let project = Project::read(p, gates, stop)?;
     let (span, modes, end) = project.search(stop)?;
@@ -548,10 +550,13 @@ pub(super) fn trial(
     complete(p, gates, &mut lo, &mut hi, stop)?;
     decode(p, &mut lo, &hi);
     let point = verify(p, ids, gates, lo, 0.)?;
+
+    found();
+
     let proven = span > 0
         && point.objective * p.sense().sign() == span as f64
         && certificate::check(p, ids, gates, &project, expired).is_some()
-        && search::excludes(&project, span - 1, expired) == Some(true);
+        && search::excludes(&project, span - 1, expired, solve) == Some(true);
     Some((point, proven))
 }
 

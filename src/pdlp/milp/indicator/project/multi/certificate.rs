@@ -310,3 +310,102 @@ pub(super) fn check(
         && missing.iter().all(|&x| x == 0))
     .then_some(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::Task;
+    use super::*;
+    use crate::{Bounds, Csr};
+
+    #[test]
+    fn charge_requires_both_start_and_finish_comparisons() {
+        let project = Project {
+            finish: 12,
+            tasks: (0..2)
+                .map(|start| Task {
+                    start,
+                    duration: [1, 2, 3],
+                    before: 0,
+                    flags: [0; 3],
+                })
+                .collect(),
+            renewable: vec![],
+            budgets: vec![],
+        };
+
+        let mut values = vec![None; 13];
+        values[2] = Some(Profile {
+            task: Some(1),
+            values: [1, 2, 3],
+        });
+        values[9] = Some(Profile {
+            task: None,
+            values: [4; 3],
+        });
+
+        let inf = f64::INFINITY;
+        let p = Problem::minimize(
+            vec![0.; 13],
+            Csr::from_triplets(
+                7,
+                13,
+                [
+                    (0, 0, 1.),
+                    (0, 1, -1.),
+                    (0, 3, -1.),
+                    (1, 1, 1.),
+                    (1, 2, 1.),
+                    (1, 0, -1.),
+                    (1, 4, -1.),
+                    (2, 3, 1.),
+                    (3, 4, 1.),
+                    (4, 5, 1.),
+                    (4, 6, 1.),
+                    (4, 7, -1.),
+                    (5, 8, 1.),
+                    (5, 9, -1.),
+                    (6, 8, 1.),
+                    (6, 10, -1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![-1., 0., -inf, -inf, -inf, -inf, 0.],
+                vec![-1., 0., inf, inf, 1., inf, 0.],
+            )
+            .unwrap(),
+            Bounds::nonnegative(13),
+        )
+        .unwrap();
+
+        let mut gates = [
+            Indicator {
+                row: 2,
+                column: 5,
+                value: false,
+                lower: -inf,
+                upper: 0.,
+            },
+            Indicator {
+                row: 3,
+                column: 6,
+                value: false,
+                lower: -inf,
+                upper: 0.,
+            },
+            Indicator {
+                row: 5,
+                column: 7,
+                value: true,
+                lower: 0.,
+                upper: 0.,
+            },
+        ];
+
+        let read = |g: &[Indicator]| charges(&p, g, &project, &values)[10];
+        assert_eq!(read(&gates), Some((0, 1, [4; 3])));
+        assert_eq!(read(&gates[1..]), None);
+        gates[1].upper = 1.;
+        assert_eq!(read(&gates), None);
+    }
+}
