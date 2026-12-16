@@ -149,7 +149,15 @@ impl Dive<'_> {
                 hi = hi.min(v.hi);
 
                 if lo > hi {
-                    return false;
+                    if self.integer[j] || (lo - hi) * a.abs() > 1e-8 {
+                        return false;
+                    }
+                    // The same continuous endpoint computed from opposite
+                    // ends of the interval can round in opposite directions.
+                    // Limit the discrepancy in row units. The final candidate
+                    // must still pass the original feasibility check.
+                    lo = lo.midpoint(hi).clamp(v.lo, v.hi);
+                    hi = lo;
                 }
 
                 if lo > v.lo + 1e-9 || hi < v.hi - 1e-9 {
@@ -379,6 +387,30 @@ pub(super) fn trial(
 mod tests {
     use super::*;
     use crate::Bounds;
+
+    #[test]
+    fn tolerate_cancellation_in_a_singleton_but_recheck_the_original_rows() {
+        // For x = 0.3 in [0,1], the computed lower endpoint
+        // 1 - (1 - 0.3) exceeds the upper endpoint 0.3.
+        let solve = |cap| {
+            let p = Problem::minimize(
+                vec![0.; 2],
+                Csr::from_triplets(3, 2, [(0, 0, 1.), (1, 0, 1.), (2, 1, 1.)]).unwrap(),
+                Bounds::new(vec![0.3, 0., 1.], vec![0.3, cap, 1.]).unwrap(),
+                Bounds::new(vec![0.; 2], vec![1.; 2]).unwrap(),
+            )
+            .unwrap();
+            let b = p.var_bounds();
+            let walk =
+                super::super::start(&p, &[1], b.lower(), b.upper(), None, &|| false).unwrap();
+            trial(&walk, &[1], 1e-9, || false)
+        };
+
+        let point = solve(1.).unwrap();
+        assert!((point.x[0] - 0.3).abs() <= f64::EPSILON);
+        assert_eq!(point.x[1], 1.);
+        assert!(solve(0.3 - 5e-9).is_none());
+    }
 
     #[test]
     fn propagate_a_shared_quota_within_the_dive_budget() {
