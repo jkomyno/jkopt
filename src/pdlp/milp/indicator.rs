@@ -3,6 +3,7 @@
 mod paths;
 pub(super) mod project;
 mod ruler;
+mod shop;
 
 use super::rounding::{product, sum};
 use super::{Incumbent, MilpError, SettingsError, candidate_on_rows};
@@ -229,7 +230,7 @@ pub(super) fn trial(
     if p.objective().iter().all(|&c| c == 0.) {
         paths::trial(p, ids, gates, stop)
     } else {
-        ruler::trial(p, ids, gates, &stop)
+        ruler::trial(p, ids, gates, &stop).or_else(|| shop::trial(p, ids, gates, &stop))
     }
 }
 
