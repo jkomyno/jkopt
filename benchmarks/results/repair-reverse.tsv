@@ -1,0 +1,311 @@
+name	arm	status	via	objective_num	dx	dy	edits	unsigned	signed	minimum	iterations	attempts	rejected	searches	pdhg_status	fallback_status	setup_ns	search_ns	replay_ns	fallback_ns	total_ns	verified_ns	integral	first_end_ns
+xmas10	normal	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	12245708	132958	0	988544084	1000922750	-	true	11763625
+xmas10	raw	late	-	-	-	-	-	-	-	-	256	0	0	0	IterationLimit	TimeLimit	45206293	35511666	9333	920190542	1000917834	-	true	80204750
+xmas10	fold	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	11488667	244417	0	989249708	1000982792	-	true	11159959
+xmas10	full	late	-	-	-	-	-	-	-	-	256	42	0	42	IterationLimit	TimeLimit	44481833	124438042	0	832162542	1001082417	-	true	168374375
+xmas10	priority	late	-	-	-	-	-	-	-	-	256	42	0	84	IterationLimit	TimeLimit	45236166	146876542	0	808667334	1000780042	-	true	191582708
+timtab1CUTS	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	563750	3276875	0	3752250	7592875	-	false	519667
+timtab1CUTS	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	523042	3300958	0	3842042	7666042	-	false	488292
+timtab1CUTS	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	620500	3317542	0	3651208	7589250	-	false	591375
+timtab1CUTS	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	557876	3265249	0	4324584	8147709	-	false	529334
+timtab1CUTS	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	543209	3372333	0	3635958	7551500	-	false	507959
+t1722	fold	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	43560999	53210	0	959271833	1002886042	-	true	42056250
+t1722	full	late	-	-	-	-	-	-	-	-	256	19	0	19	IterationLimit	TimeLimit	92368834	409550207	0	500559042	1002478083	-	true	500617625
+t1722	priority	late	-	-	-	-	-	-	-	-	256	17	0	33	IterationLimit	TimeLimit	92055167	411726416	0	499478834	1003260417	-	true	502471334
+t1722	normal	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	43336876	40332	0	959528667	1002905875	-	true	42051709
+t1722	raw	late	-	-	-	-	-	-	-	-	256	0	0	0	IterationLimit	TimeLimit	90859708	153661834	27125	757677833	1002226500	-	true	243307292
+swath2	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	8175458	3284251	0	3051458	14511167	-	false	7918125
+swath2	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	8028958	3236583	0	3113500	14379041	-	false	7765125
+swath2	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	8269916	3335918	0	2975583	14581417	-	false	8024042
+swath2	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	8110499	3261793	0	3025375	14397667	-	false	7839000
+swath2	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	8316500	3275417	0	3005958	14597875	-	false	8070416
+supportcase41	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	54435791	3644293	0	582003291	640083375	-	false	52839541
+supportcase41	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	53928084	3740374	0	637200209	694868667	-	false	52314667
+supportcase41	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	58626625	4035249	0	779368459	842030333	-	false	57058916
+supportcase41	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	61248291	3928917	0	589754458	654931666	-	false	59479291
+supportcase41	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	53442834	3615708	0	554092125	611150667	-	false	51886375
+supportcase4	normal	exact	fallback	0	2	1	-	-	-	-	0	0	0	0		Optimal	8247209	109166	361167	442250	9159792	9159792	true	8212459
+supportcase4	raw	exact	fallback	0	2	1	-	-	-	-	256	0	0	0	IterationLimit	Optimal	74404250	28381667	442541	439375	103667833	103667833	true	102743167
+supportcase4	fold	exact	fallback	0	2	1	-	-	-	-	0	0	0	0		Optimal	8753792	128084	349416	434333	9665625	9665625	true	8746583
+supportcase4	full	exact	rounded_full	0	30	1	2	2	2	true	256	1	0	1	IterationLimit		73869959	30120041	346750	0	104336750	104336750	true	104336583
+supportcase4	priority	exact	rounded_priority	0	30	1	2	2	2	true	256	1	0	1	IterationLimit		73738791	30262334	340458	0	104341583	104341583	true	104341416
+supportcase20	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	7099667	3261750	0	28944750	39306167	-	true	6913625
+supportcase20	full	abstain	-	-	-	-	-	-	-	-	256	39	30	9	IterationLimit	Optimal	19032542	69450333	0	28718042	117200917	-	true	84912709
+supportcase20	priority	abstain	-	-	-	-	-	-	-	-	256	39	30	18	IterationLimit	Optimal	19133126	74040541	0	28757875	121931542	-	true	89662042
+supportcase20	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	7083374	3308668	0	28361333	38753375	-	true	6879375
+supportcase20	raw	abstain	-	-	-	-	-	-	-	-	256	0	0	0	IterationLimit	Optimal	19284834	31923082	3292	28585583	79796791	-	true	47684625
+sp98ir	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	12111001	3262540	0	52443959	67817500	-	false	11744709
+sp98ir	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	11993833	3253376	0	51007083	66254292	-	false	11637417
+sp98ir	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	12034999	3272793	0	51925208	67233000	-	false	11673125
+sp98ir	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	11578167	3291833	0	52281000	67151000	-	false	11226125
+sp98ir	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	12017625	3286250	0	52269167	67573042	-	false	11665167
+shiftreg1-4	normal	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	9488334	193375	0	991509625	1001191334	-	false	9080000
+shiftreg1-4	raw	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	9484791	193417	0	991527583	1001205791	-	false	9079125
+shiftreg1-4	fold	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	9621208	183042	0	992154375	1001958625	-	false	9219416
+shiftreg1-4	full	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	9431541	190875	0	991748750	1001371166	-	false	9028833
+shiftreg1-4	priority	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	9609458	188250	0	991516292	1001314000	-	false	9205000
+set3-20	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	3568542	2644416	0	118046459	124259417	-	false	3353083
+set3-20	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	3474250	2666000	0	117832166	123972416	-	false	3297708
+set3-20	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	3501875	2728041	0	118666042	124895958	-	false	3323833
+set3-20	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	3530625	2653208	0	117580084	123763917	-	false	3351000
+set3-20	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	3453416	2652876	0	130272458	136378750	-	false	3277500
+rococoC12-010001	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	16489583	3366666	0	315908209	335764458	-	true	15948792
+rococoC12-010001	full	abstain	-	-	-	-	-	-	-	-	256	42	0	42	IterationLimit	Optimal	32570167	169453583	0	333320417	535344167	-	true	198154667
+rococoC12-010001	priority	abstain	-	-	-	-	-	-	-	-	256	42	0	84	IterationLimit	Optimal	32308292	205107374	0	330498167	567913833	-	true	233016541
+rococoC12-010001	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	19106708	3382334	0	347631958	370121000	-	true	18483000
+rococoC12-010001	raw	abstain	-	-	-	-	-	-	-	-	256	0	0	0	IterationLimit	Optimal	34715541	54967210	26458	358934125	448643334	-	true	85472917
+rococoC11-011100	full	abstain	-	-	-	-	-	-	-	-	256	42	0	42	IterationLimit	Optimal	16822750	78622666	0	161979375	257424791	-	true	91823416
+rococoC11-011100	priority	abstain	-	-	-	-	-	-	-	-	256	42	0	84	IterationLimit	Optimal	17629501	95570291	0	154194958	267394750	-	true	109666917
+rococoC11-011100	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	7492167	3251916	0	153758459	164502542	-	true	7225750
+rococoC11-011100	raw	abstain	-	-	-	-	-	-	-	-	256	0	0	0	IterationLimit	Optimal	16687083	23889001	6583	155475958	196058625	-	true	37053583
+rococoC11-011100	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	7508958	3273875	0	154083292	164866125	-	true	7266250
+qnet1	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	1165124	19126	0	24694958	25879208	-	false	1101583
+qnet1	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	1163625	19042	0	25171666	26354333	-	false	1103458
+qnet1	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	1150208	18624	0	24770084	25938916	-	false	1082041
+qnet1	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	1139333	18416	0	24903542	26061291	-	false	1074000
+qnet1	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	1155625	16917	0	24603875	25776417	-	false	1094500
+pb-market-split8-70-4	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	220459	3235124	0	78959	3534542	-	true	219209
+pb-market-split8-70-4	raw	abstain	-	-	-	-	-	-	-	-	256	0	0	0	IterationLimit	Optimal	458291	7639126	2333	90417	8190167	-	true	4867000
+pb-market-split8-70-4	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	232668	3234999	0	62417	3530084	-	true	238209
+pb-market-split8-70-4	full	abstain	-	-	-	-	-	-	-	-	256	14	0	14	IterationLimit	Optimal	430541	7943293	7958	61375	8443167	-	true	5155875
+pb-market-split8-70-4	priority	abstain	-	-	-	-	-	-	-	-	256	14	0	28	IterationLimit	Optimal	430250	8502333	15376	58416	9006375	-	true	5731166
+pb-grow22	raw	late	-	-	-	-	-	-	-	-	256	0	0	0	IterationLimit	TimeLimit	524949001	96925125	87666	378844333	1000806125	-	true	621843333
+pb-grow22	fold	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	33292375	35124	0	967550167	1000877666	-	true	33201541
+pb-grow22	full	late	-	-	-	-	-	-	-	-	256	0	0	0	IterationLimit	TimeLimit	523732833	94938124	0	382176584	1000847541	-	true	618556291
+pb-grow22	priority	late	-	-	-	-	-	-	-	-	256	0	0	0	IterationLimit	TimeLimit	537935000	94636001	0	368174416	1000745417	-	true	632471667
+pb-grow22	normal	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	34014084	34457	0	966792875	1000841416	-	true	33943250
+opt1217	fold	exact	fallback	-44928	2244	187	-	-	-	-	0	0	0	0		Optimal	464624	39126	37125	2588958	3129833	3129833	true	479125
+opt1217	full	exact	fallback	-44928	2244	187	-	-	-	-	256	39	0	39	IterationLimit	Optimal	839709	10195291	29375	2560458	13624833	13624833	true	11009125
+opt1217	priority	exact	fallback	-44928	2244	187	-	-	-	-	256	39	0	78	IterationLimit	Optimal	840000	13674711	38706	2705208	17258625	17258625	true	14479750
+opt1217	normal	exact	fallback	-44928	2244	187	-	-	-	-	0	0	0	0		Optimal	454875	13958	22875	2566625	3058333	3058333	true	424750
+opt1217	raw	exact	fallback	-44928	2244	187	-	-	-	-	256	0	0	0	IterationLimit	Optimal	835708	4556376	23416	2552875	7968375	7968375	true	5360583
+nu120-pr9	full	exact	fallback	9150000	480	4	-	-	-	-	256	42	42	0	IterationLimit	Optimal	21504625	53393834	308333	81569375	156776167	156776167	true	74512333
+nu120-pr9	priority	exact	fallback	9150000	480	4	-	-	-	-	256	42	42	0	IterationLimit	Optimal	21282583	53557584	304750	82068958	157213875	157213875	true	74458334
+nu120-pr9	normal	exact	fallback	9150000	480	4	-	-	-	-	0	0	0	0		Optimal	6403167	138584	308333	81635208	88485292	88485292	true	6151667
+nu120-pr9	raw	exact	fallback	9150000	480	4	-	-	-	-	256	0	0	0	IterationLimit	Optimal	21084958	21219209	304958	83136583	125745708	125745708	true	41938292
+nu120-pr9	fold	exact	fallback	9150000	480	4	-	-	-	-	0	0	0	0		Optimal	6534584	145541	303292	82210125	89193542	89193542	true	6301542
+nsa	priority	abstain	-	-	-	-	-	-	-	-	256	30	6	48	IterationLimit	Optimal	20087792	22881833	39667	7954708	50964000	-	true	42934375
+nsa	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	1153167	25082	0	7910417	9088666	-	true	1109250
+nsa	raw	abstain	-	-	-	-	-	-	-	-	256	0	0	0	IterationLimit	Optimal	20537209	6543582	2834	8020583	35104208	-	true	27010208
+nsa	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	1277167	78584	38083	7938750	9332584	-	true	1319375
+nsa	full	abstain	-	-	-	-	-	-	-	-	256	30	6	24	IterationLimit	Optimal	20025625	19840040	20251	7917250	47803166	-	true	39800791
+no-ip-65059	normal	exact	fallback	0	18	1	-	-	-	-	0	0	0	0		Optimal	4041125	92125	132250	6769375	11034875	11034875	true	3905500
+no-ip-65059	raw	exact	raw_grid	0	30	1	-	-	-	-	18	0	0	0	Optimal		9175708	4404084	132958	0	13712750	13712750	true	13712583
+no-ip-65059	fold	exact	fold	0	72	1	-	-	-	-	0	0	0	0			3985541	75209	131000	0	4191750	4191750	true	4191750
+no-ip-65059	full	exact	rounded_full	0	30	1	0	0	0	true	18	1	0	1	Optimal		8980249	5186084	156625	0	14322958	14322958	true	14322916
+no-ip-65059	priority	exact	rounded_priority	0	30	1	0	0	0	true	18	1	0	1	Optimal		9054542	4966208	131083	0	14151833	14151833	true	14151750
+neos-595904	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	4906584	3242666	0	92052083	100201333	-	false	4705167
+neos-595904	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	4950125	3237209	0	91849708	100037042	-	false	4749625
+neos-595904	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	4899417	3235083	0	91864375	99998875	-	false	4703083
+neos-595904	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	4902251	3241458	0	92141625	100285334	-	false	4703209
+neos-595904	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	4921875	3235417	0	92164458	100321750	-	false	4721250
+neos-5266653-tugela	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	43324125	3594375	0	128149000	175067500	-	false	41640375
+neos-5266653-tugela	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	45923625	3594625	0	126392625	175910875	-	false	44458417
+neos-5266653-tugela	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	46018126	3687541	0	127671750	177377417	-	false	43987292
+neos-5266653-tugela	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	44514667	3746624	0	164282792	212544083	-	false	42922375
+neos-5266653-tugela	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	46932708	3597667	0	129609250	180139625	-	false	45440959
+neos-5182409-nasivi	full	abstain	-	-	-	-	-	-	-	-	256	29	10	19	IterationLimit	Optimal	36980792	155000375	8250	16546833	208536250	-	true	188636041
+neos-5182409-nasivi	priority	abstain	-	-	-	-	-	-	-	-	256	29	10	38	IterationLimit	Optimal	36218918	159001791	12874	16488792	211722375	-	true	191885583
+neos-5182409-nasivi	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	3004083	3241208	0	16658125	22903416	-	true	2889875
+neos-5182409-nasivi	raw	abstain	-	-	-	-	-	-	-	-	256	0	0	0	IterationLimit	Optimal	36358042	14050834	1666	16543208	66953750	-	true	47034125
+neos-5182409-nasivi	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	2910083	3242749	0	16827084	22979916	-	true	2809375
+neos-5140963-mincio	priority	exact	fallback	372834	42	14	-	-	-	-	256	29	0	58	IterationLimit	Optimal	534583	8665667	39333	145167	9384750	9384750	true	9204458
+neos-5140963-mincio	normal	exact	fallback	372834	42	14	-	-	-	-	0	0	0	0		Optimal	258542	7250	10166	120417	396375	396375	true	248041
+neos-5140963-mincio	raw	exact	fallback	372834	42	14	-	-	-	-	256	0	0	0	IterationLimit	Optimal	491667	3850626	13541	116458	4472292	4472292	true	4328667
+neos-5140963-mincio	fold	exact	fallback	372834	42	14	-	-	-	-	0	0	0	0		Optimal	240041	7668	10250	113708	371667	371667	true	230625
+neos-5140963-mincio	full	exact	fallback	372834	42	14	-	-	-	-	256	29	0	29	IterationLimit	Optimal	488543	6775416	24625	135958	7424542	7424542	true	7258125
+neos-5051588-culgoa	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	6475500	48250	0	79062292	85586042	-	false	6223000
+neos-5051588-culgoa	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	6483583	48084	0	77863833	84395500	-	false	6234375
+neos-5051588-culgoa	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	6501667	47500	0	77988625	84537792	-	false	6245459
+neos-5051588-culgoa	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	6476874	48209	0	78442917	84968000	-	false	6224625
+neos-5051588-culgoa	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	6554250	47792	0	78673125	85275167	-	false	6298583
+neos-4358725-tagus	raw	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	17490750	384875	0	985337458	1003213083	-	false	16753958
+neos-4358725-tagus	fold	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	17102499	467500	0	984564584	1002134583	-	false	16363583
+neos-4358725-tagus	full	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	16488416	442083	0	985453209	1002383708	-	false	15754875
+neos-4358725-tagus	priority	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	17227667	405084	0	984356583	1001989334	-	false	16488709
+neos-4358725-tagus	normal	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	16673708	470460	0	985038041	1002182209	-	false	15936667
+neos-3696678-lyvia	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	9473125	143709	0	78679000	88295834	-	false	9106292
+neos-3696678-lyvia	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	9338084	144290	0	81121417	90603791	-	false	8978875
+neos-3696678-lyvia	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	9340375	155417	0	79859208	89355000	-	false	8977709
+neos-3696678-lyvia	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	9311458	143542	0	79094375	88549375	-	false	8941875
+neos-3696678-lyvia	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	9380500	144584	0	78638458	88163542	-	false	9018709
+neos-3682128-sandon	full	late	-	-	-	-	-	-	-	-	256	0	0	0	IterationLimit	TimeLimit	140167959	44154374	0	817167875	1001490208	-	true	183582916
+neos-3682128-sandon	priority	late	-	-	-	-	-	-	-	-	256	0	0	0	IterationLimit	TimeLimit	139567791	43783501	0	818030333	1001381625	-	true	182629041
+neos-3682128-sandon	normal	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	12778666	176584	0	988415083	1001370333	-	true	12227416
+neos-3682128-sandon	raw	late	-	-	-	-	-	-	-	-	256	0	0	0	IterationLimit	TimeLimit	139242083	43690125	0	818506709	1001438917	-	true	182220167
+neos-3682128-sandon	fold	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	12814792	180376	0	988490666	1001485834	-	true	12279209
+neos-3661949-lesse	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	4162749	36168	0	47482250	51681167	-	false	4003625
+neos-3661949-lesse	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	4138375	36125	0	47480000	51654500	-	false	3987041
+neos-3661949-lesse	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	4153625	37124	0	47591292	51782041	-	false	3999416
+neos-3661949-lesse	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	4159083	36333	0	47680459	51875875	-	false	4001750
+neos-3661949-lesse	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	4164708	37084	0	47464458	51666250	-	false	4011292
+neos-3660371-kurow	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	3919917	170375	119375	96709750	100919417	-	false	3734542
+neos-3660371-kurow	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	3893125	170124	118750	96435542	100617541	-	false	3702291
+neos-3660371-kurow	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	3913666	168959	119125	96326208	100527958	-	false	3731583
+neos-3660371-kurow	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	3906209	170166	120041	96585709	100782125	-	false	3719042
+neos-3660371-kurow	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	3927542	171584	118833	96661375	100879334	-	false	3740375
+neos-3610040-iskar	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	382917	21416	1208	2249042	2654583	-	false	361000
+neos-3610040-iskar	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	348042	20417	875	2248625	2617959	-	false	330834
+neos-3610040-iskar	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	351875	24958	959	2235875	2613667	-	false	334917
+neos-3610040-iskar	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	354958	19749	834	2187417	2562958	-	false	338000
+neos-3610040-iskar	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	347792	19666	834	2171958	2540250	-	false	330959
+neos-3135526-osun	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	4214959	3401291	0	33087500	40703750	-	false	4057167
+neos-3135526-osun	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	4175083	3235375	0	32971583	40382041	-	false	4030166
+neos-3135526-osun	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	4175292	3238000	0	32917833	40331125	-	false	4032417
+neos-3135526-osun	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	4120333	3310500	0	32751625	40182458	-	false	3974208
+neos-3135526-osun	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	4198292	3233541	0	32742959	40174792	-	false	4052792
+neos-3009394-lami	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	2212126	69583	58208	20285417	22625334	-	false	2110459
+neos-3009394-lami	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	2190084	61333	58125	20178250	22487792	-	false	2095334
+neos-3009394-lami	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	2211209	61873	58959	20274667	22606708	-	false	2120083
+neos-3009394-lami	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	2188709	58124	57667	20109292	22413792	-	false	2094542
+neos-3009394-lami	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	2172791	58084	57917	20154708	22443500	-	false	2082333
+neos-2656603-coxs	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	471750	85667	0	1324083	1881500	-	false	439667
+neos-2656603-coxs	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	459167	85083	0	1290334	1834584	-	false	438000
+neos-2656603-coxs	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	451209	85291	0	1272333	1808833	-	false	430042
+neos-2656603-coxs	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	453876	85458	0	1269500	1808834	-	false	432959
+neos-2656603-coxs	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	444459	85208	0	1264875	1794542	-	false	423667
+neos-2652786-brda	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	452124	3230084	0	957167	4639375	-	false	431083
+neos-2652786-brda	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	451499	3219001	0	942833	4613333	-	false	430625
+neos-2652786-brda	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	450458	3307542	0	934375	4692375	-	false	429625
+neos-2652786-brda	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	476750	3223792	0	977125	4677667	-	false	453667
+neos-2652786-brda	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	462959	3221332	0	940375	4624666	-	false	441500
+neos-1593097	raw	abstain	-	-	-	-	-	-	-	-	256	0	0	0	IterationLimit	Optimal	193228291	69283210	10875	119142541	381664917	-	true	258535375
+neos-1593097	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	22451417	3264374	0	134314917	160030708	-	true	21706708
+neos-1593097	full	abstain	-	-	-	-	-	-	-	-	256	24	2	22	IterationLimit	Optimal	193104750	309652584	1764250	119583500	624105084	-	true	500512292
+neos-1593097	priority	abstain	-	-	-	-	-	-	-	-	256	15	0	29	IterationLimit	Optimal	193185166	308268583	3339877	119022916	623816542	-	true	500728500
+neos-1593097	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	21490583	3243125	0	118937750	143671458	-	true	20733333
+neos-1430701	fold	exact	fallback	-468	6	1	-	-	-	-	0	0	0	0		Optimal	721250	58874	51375	3670667	4502166	4502166	true	736916
+neos-1430701	full	exact	fallback	-468	6	1	-	-	-	-	256	14	12	2	IterationLimit	Optimal	4121501	6478375	28541	3739125	14367542	14367542	true	10546917
+neos-1430701	priority	exact	fallback	-468	6	1	-	-	-	-	256	14	12	4	IterationLimit	Optimal	4109166	6569168	26833	3645500	14350667	14350667	true	10623625
+neos-1430701	normal	exact	fallback	-468	6	1	-	-	-	-	0	0	0	0		Optimal	654417	23499	26750	3618542	4323208	4323208	true	626292
+neos-1430701	raw	exact	fallback	-468	6	1	-	-	-	-	256	0	0	0	IterationLimit	Optimal	4097084	5114583	28458	3628750	12868875	12868875	true	9162750
+neos-1420546	full	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	18994375	202375	0	983620167	1002816917	-	false	18062917
+neos-1420546	priority	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	18683375	264333	0	984111042	1003058750	-	false	17769791
+neos-1420546	normal	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	19411500	250749	0	983528084	1003190333	-	false	18456416
+neos-1420546	raw	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	18543834	234125	0	983803083	1002581042	-	false	17618375
+neos-1420546	fold	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	18526751	216416	0	983756125	1002499292	-	false	17616667
+neos-1223462	priority	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	10664249	67126	0	990640458	1001371833	-	false	10280708
+neos-1223462	normal	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	10654167	70000	0	989955208	1000679375	-	false	10275709
+neos-1223462	raw	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	11415457	69460	0	989255833	1000740750	-	false	11029458
+neos-1223462	fold	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	10626334	66333	0	990026625	1000719292	-	false	10246750
+neos-1223462	full	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	10663333	71750	0	989979125	1000714208	-	false	10277125
+nag	normal	exact	fallback	27900000	60000	1	-	-	-	-	0	0	0	0		Optimal	6403625	259209	246583	55319875	62229292	62229292	true	6147375
+nag	raw	exact	fallback	27900000	60000	1	-	-	-	-	256	0	0	0	IterationLimit	Optimal	28192834	24425542	257999	55381792	108258167	108258167	true	52116375
+nag	fold	exact	fallback	27900000	60000	1	-	-	-	-	0	0	0	0		Optimal	6232208	309375	246542	55114750	61902875	61902875	true	6042541
+nag	full	exact	fallback	27900000	60000	1	-	-	-	-	256	36	32	4	IterationLimit	Optimal	27592583	57038750	254916	56503167	141389416	141389416	true	84134125
+nag	priority	exact	fallback	27900000	60000	1	-	-	-	-	256	36	32	8	IterationLimit	Optimal	27924500	61184041	287209	56001375	145397125	145397125	true	88601333
+milo-v12-6-r1-75-1	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	9189959	3468291	0	613509292	626167542	-	false	8794209
+milo-v12-6-r1-75-1	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	9153292	3514750	0	620758792	633426834	-	false	8759500
+milo-v12-6-r1-75-1	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	9339542	3497917	0	622949416	635786875	-	false	8938584
+milo-v12-6-r1-75-1	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	9917875	3490168	0	617260666	630668709	-	false	9497417
+milo-v12-6-r1-75-1	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	9357376	3445416	0	615418125	628220917	-	false	8963209
+mik-250-20-75-5	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	1587792	7208	0	247500	1842500	-	true	1530250
+mik-250-20-75-5	full	abstain	-	-	-	-	-	-	-	-	256	14	0	14	IterationLimit	Optimal	3355625	11047042	0	255375	14658042	-	true	14344250
+mik-250-20-75-5	priority	abstain	-	-	-	-	-	-	-	-	256	14	0	28	IterationLimit	Optimal	3423458	12062792	0	247333	15733583	-	true	15437208
+mik-250-20-75-5	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	1526626	5999	0	243875	1776500	-	true	1483125
+mik-250-20-75-5	raw	abstain	-	-	-	-	-	-	-	-	256	0	0	0	IterationLimit	Optimal	3328499	7668334	2042	246708	11245583	-	true	10946458
+manna81	full	exact	fallback	-26594	2	2	-	-	-	-	256	14	0	14	IterationLimit	Optimal	11911834	44103458	441583	305902334	362359209	362359209	true	55820875
+manna81	priority	exact	fallback	-26594	2	2	-	-	-	-	256	14	0	28	IterationLimit	Optimal	11987292	57837665	660752	308811333	379297042	379297042	true	69780834
+manna81	normal	exact	fallback	-26594	2	2	-	-	-	-	0	0	0	0		Optimal	5025916	224542	195792	305226875	310673125	310673125	true	4826083
+manna81	raw	exact	fallback	-26594	2	2	-	-	-	-	256	0	0	0	IterationLimit	Optimal	11772541	18063626	339833	302941250	333117250	333117250	true	29564000
+manna81	fold	exact	fallback	-26594	2	2	-	-	-	-	0	0	0	0		Optimal	5042000	221333	196583	305112375	310572291	310572291	true	4840125
+lrn	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	11058084	144583	0	895967500	907170167	-	false	10583833
+lrn	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	11308833	143917	0	894523125	905975875	-	false	10872417
+lrn	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	11047792	151042	0	892288791	903487625	-	false	10615291
+lrn	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	11116417	183792	0	917236125	928536334	-	false	10669959
+lrn	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	10981875	155209	0	891506041	902643125	-	false	10544375
+ger50-17-ptp-pop-6t	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	3522833	118126	0	65557708	69198667	-	false	3375792
+ger50-17-ptp-pop-6t	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	3485751	118707	0	66012417	69616875	-	false	3348084
+ger50-17-ptp-pop-6t	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	3530250	118750	0	66125958	69774958	-	false	3386000
+ger50-17-ptp-pop-6t	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	3494084	119541	0	67562208	71175833	-	false	3348083
+ger50-17-ptp-pop-6t	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	3535834	124708	0	65869583	69530125	-	false	3392750
+gen-ip021	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	279625	3313709	0	197000	3790334	-	false	266084
+gen-ip021	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	219000	3232292	0	151708	3603000	-	false	203583
+gen-ip021	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	186917	3216834	0	131916	3535667	-	false	176458
+gen-ip021	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	176833	3226167	0	123333	3526333	-	false	170625
+gen-ip021	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	178750	3221418	0	115416	3515584	-	false	172625
+fastxgemm-n2r7s4t1	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	6727999	154709	200667	222769833	229853208	-	false	6496916
+fastxgemm-n2r7s4t1	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	6735999	163834	200875	223861500	230962208	-	false	6504250
+fastxgemm-n2r7s4t1	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	7016416	156209	200750	223243750	230617125	-	false	6778042
+fastxgemm-n2r7s4t1	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	6700458	193876	219541	232376750	239490625	-	false	6467292
+fastxgemm-n2r7s4t1	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	7670625	169041	205417	240295917	248341000	-	false	7405417
+f2gap401600	full	abstain	-	-	-	-	-	-	-	-	256	14	0	14	IterationLimit	Optimal	7278917	9605832	2834	2883167	19770750	-	true	16839000
+f2gap401600	priority	abstain	-	-	-	-	-	-	-	-	256	14	0	28	IterationLimit	Optimal	7515834	10655417	3666	2764292	20939209	-	true	18133292
+f2gap401600	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	1294542	35208	0	2708750	4038500	-	true	1290333
+f2gap401600	raw	abstain	-	-	-	-	-	-	-	-	256	0	0	0	IterationLimit	Optimal	7398084	6317374	3583	2858209	16577250	-	true	13671667
+f2gap401600	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	1270124	34085	0	2589916	3894125	-	true	1267250
+enlight8	priority	exact	raw	0	2	1	-	-	-	-	143	0	0	0	Optimal		304541	208917	5375	0	518833	518833	true	518792
+enlight8	normal	exact	fallback	0	2	1	-	-	-	-	0	0	0	0		Optimal	131166	3000	4584	7875	146625	146625	true	124958
+enlight8	raw	exact	raw	0	2	1	-	-	-	-	143	0	0	0	Optimal		290126	199083	5375	0	494584	494584	true	494584
+enlight8	fold	exact	fallback	0	2	1	-	-	-	-	0	0	0	0		Optimal	137833	8251	4667	6791	157542	157542	true	137792
+enlight8	full	exact	raw	0	2	1	-	-	-	-	143	0	0	0	Optimal		286666	187834	4458	0	478958	478958	true	478917
+dws012-01	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	36151500	3295458	0	14151750	53598708	-	false	34994333
+dws012-01	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	35009668	3309749	0	13549417	51868834	-	false	33818292
+dws012-01	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	34439708	3325167	0	14230708	51995583	-	false	33275875
+dws012-01	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	34612666	3364959	0	13966333	51943958	-	false	33427083
+dws012-01	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	34678000	3284750	0	13976667	51939417	-	false	33426167
+drayage-25-32	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	12822334	3318583	0	27963583	44104500	-	false	12404834
+drayage-25-32	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	13171333	3279168	0	26873958	43324459	-	false	12748000
+drayage-25-32	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	12678625	3280667	0	28030417	43989709	-	false	12267292
+drayage-25-32	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	12646459	3281208	0	26953917	42881584	-	false	12232334
+drayage-25-32	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	13092917	3344542	0	27028833	43466292	-	false	12671250
+dell	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Infeasible	1019167	3272958	0	4409000	8701125	-	false	968625
+dell	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Infeasible	1025583	3238083	0	4323292	8586958	-	false	977666
+dell	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Infeasible	987459	3239749	0	4324958	8552166	-	false	944250
+dell	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Infeasible	1085291	3238334	0	4558083	8881708	-	false	1027583
+dell	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Infeasible	1083916	3272125	0	4463292	8819333	-	false	995000
+dc1c	full	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	26761500	81333	0	974439834	1001282667	-	false	26030833
+dc1c	priority	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	26542833	76542	0	974815000	1001434375	-	false	25821291
+dc1c	normal	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	26736000	65083	0	976181792	1002982875	-	false	26009583
+dc1c	raw	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	26184792	68957	0	974930084	1001183833	-	false	25472625
+dc1c	fold	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	25842667	67375	0	975411291	1001321333	-	false	25122708
+cvs08r139-94	priority	abstain	-	-	-	-	-	-	-	-	188	14	0	28	Optimal	Optimal	5030376	17110999	0	393182250	415323625	-	true	18815500
+cvs08r139-94	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	2239250	3312125	0	394452833	400004208	-	true	2232375
+cvs08r139-94	raw	abstain	-	-	-	-	-	-	-	-	188	0	0	0	Optimal	Optimal	5023124	9175208	8250	394003959	408210541	-	true	10884791
+cvs08r139-94	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	2239792	3374666	61875	394241667	399918000	-	true	2360500
+cvs08r139-94	full	abstain	-	-	-	-	-	-	-	-	188	14	0	14	Optimal	Optimal	4993125	15289250	0	393775125	414057500	-	true	16969125
+bppc8-02	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	851417	4875	0	278667	1134959	-	true	818917
+bppc8-02	raw	abstain	-	-	-	-	-	-	-	-	256	0	0	0	IterationLimit	Optimal	1717916	5166043	1125	257583	7142667	-	true	6856208
+bppc8-02	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	815834	15499	0	243292	1074625	-	true	804583
+bppc8-02	full	abstain	-	-	-	-	-	-	-	-	256	42	0	42	IterationLimit	Optimal	1680750	10980876	28541	248583	12938750	-	true	12662250
+bppc8-02	priority	abstain	-	-	-	-	-	-	-	-	256	42	0	84	IterationLimit	Optimal	1690457	14081082	56669	249958	16078166	-	true	15800833
+bppc6-02	raw	abstain	-	-	-	-	-	-	-	-	256	0	0	0	IterationLimit	Optimal	91566667	92659041	9000	160753375	344988083	-	true	183411833
+bppc6-02	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	34564125	74417	0	160525083	195163625	-	true	33756750
+bppc6-02	full	abstain	-	-	-	-	-	-	-	-	256	42	42	0	IterationLimit	Optimal	93186792	266321583	0	160664208	520172583	-	true	358298416
+bppc6-02	priority	abstain	-	-	-	-	-	-	-	-	256	42	42	0	IterationLimit	Optimal	91596209	260813249	0	160983250	513392708	-	true	351533500
+bppc6-02	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	33569043	35166	0	189455250	223059459	-	true	32705209
+bley_xs1noM	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	6582001	3276499	0	674095250	683953750	-	false	6352292
+bley_xs1noM	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	6514249	4499792	0	735690875	746704916	-	false	6281583
+bley_xs1noM	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	7435333	3308458	0	712001792	722745583	-	false	7213750
+bley_xs1noM	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	6330001	3351832	0	752084375	761766208	-	false	6108583
+bley_xs1noM	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	6386291	3286168	0	672962958	682635417	-	false	6161667
+biella1	full	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	15895458	58875	0	984789625	1000743958	-	false	15450000
+biella1	priority	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	15795167	65875	0	984957208	1000818250	-	false	15354208
+biella1	normal	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	16020124	64126	0	984767875	1000852125	-	false	15566708
+biella1	raw	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	15737334	88958	0	985070208	1000896500	-	false	15296375
+biella1	fold	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	19611209	72375	0	981248375	1000931959	-	false	19126417
+beasleyC2	priority	exact	fallback	370	9	9	-	-	-	-	256	42	41	2	IterationLimit	Optimal	81203208	23537292	88875	28950875	133780250	133780250	true	104559459
+beasleyC2	normal	exact	fallback	370	9	9	-	-	-	-	0	0	0	0		Optimal	2143916	908500	148792	31930125	35131333	35131333	true	2037833
+beasleyC2	raw	exact	fallback	370	9	9	-	-	-	-	256	0	0	0	IterationLimit	Optimal	85985959	17226624	106250	38776083	142094916	142094916	true	102901000
+beasleyC2	fold	exact	fallback	370	9	9	-	-	-	-	0	0	0	0		Optimal	2396250	107334	94083	29718417	32316084	32316084	true	2295417
+beasleyC2	full	exact	fallback	370	9	9	-	-	-	-	256	42	41	1	IterationLimit	Optimal	78660751	18905749	91125	25396917	123054542	123054542	true	97378792
+b2c1s1	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	5211041	148792	101958	40079625	45541416	-	false	5038375
+b2c1s1	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	3485417	164457	101709	35678334	39429917	-	false	3328250
+b2c1s1	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	5025042	156583	102250	38079000	43362875	-	false	4861334
+b2c1s1	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	3625417	149832	100042	36510875	40386166	-	false	3460375
+b2c1s1	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	3449750	148583	98666	36138417	39835416	-	false	3286041
+app2-1	raw	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	2906125	169500	22958	168875	3267458	-	false	2797875
+app2-1	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	2887541	178459	22084	165125	3253209	-	false	2784917
+app2-1	full	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	2874625	175000	22500	164375	3236500	-	false	2773583
+app2-1	priority	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	2942000	182541	22875	170667	3318083	-	false	2834083
+app2-1	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	2900375	177667	35792	167541	3281375	-	false	2794917
+30_70_45_095_100	fold	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	15211875	386416	0	986140584	1001738875	-	true	14818167
+30_70_45_095_100	full	late	-	-	-	-	-	-	-	-	256	14	0	14	IterationLimit	TimeLimit	40469000	140809125	75458	820319250	1001672833	-	true	180598875
+30_70_45_095_100	priority	late	-	-	-	-	-	-	-	-	256	14	0	28	IterationLimit	TimeLimit	39040458	189636373	101919	773131958	1001910708	-	true	227947583
+30_70_45_095_100	normal	late	-	-	-	-	-	-	-	-	0	0	0	0		TimeLimit	15668834	258791	0	986117625	1002045250	-	true	15114750
+30_70_45_095_100	raw	late	-	-	-	-	-	-	-	-	256	0	0	0	IterationLimit	TimeLimit	39419541	49959792	199583	914668209	1004247125	-	true	88768625
+10teams	full	abstain	-	-	-	-	-	-	-	-	256	41	0	41	IterationLimit	Optimal	5532500	42814545	15831	59984041	108346917	-	true	45011417
+10teams	priority	abstain	-	-	-	-	-	-	-	-	256	41	0	82	IterationLimit	Optimal	5442666	56908959	27458	61428042	123807125	-	true	59021792
+10teams	normal	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	3202333	3278209	0	61916333	68396875	-	true	3082333
+10teams	raw	abstain	-	-	-	-	-	-	-	-	256	0	0	0	IterationLimit	Optimal	5445626	13091167	1416	65287500	83825709	-	true	15061834
+10teams	fold	abstain	-	-	-	-	-	-	-	-	0	0	0	0		Optimal	2864709	3231999	0	60513459	66610167	-	true	2760084

@@ -1,0 +1,11 @@
+name	arm	status	via	objective_num	dx	dy	edits	unsigned	signed	minimum	iterations	attempts	rejected	searches	pdhg_status	fallback_status	setup_ns	search_ns	replay_ns	fallback_ns	total_ns	verified_ns	integral	first_end_ns
+decomp2	normal	exact	fallback	-5760	36	1	-	-	-	-	0	0	0	0		Optimal	23747542	303957	783042	513014459	537849000	537849000	true	22963500
+decomp2	raw	exact	fallback	-5760	36	1	-	-	-	-	256	0	0	0	IterationLimit	Optimal	44653667	49250542	694958	504389542	598988709	598988709	true	92927834
+decomp2	fold	exact	fold	-2560	16	1	-	-	-	-	0	0	0	0			20520417	318416	669625	0	21508458	21508458	true	21508333
+decomp2	full	exact	rounded_full	-4800	30	1	691	691	691	true	256	1	0	1	IterationLimit		43929874	54848876	669000	0	99447750	99447750	true	99447583
+decomp2	priority	exact	rounded_priority	-4800	30	1	691	691	691	true	256	1	0	1	IterationLimit		44374625	54990250	683500	0	100048375	100048375	true	100048333
+neos-3004026-krka	raw	exact	fallback	0	5	1	-	-	-	-	99	0	0	0	Optimal	Optimal	28067208	24357124	639334	143617917	196681583	196681583	true	51431541
+neos-3004026-krka	fold	exact	fold	0	4	1	-	-	-	-	0	0	0	0			13809208	371875	564500	0	14745583	14745583	true	14743250
+neos-3004026-krka	full	exact	rounded_full	0	30	1	2145	2145	2145	true	99	1	0	1	Optimal		27220625	28431375	572958	0	56224958	56224958	true	56224792
+neos-3004026-krka	priority	exact	rounded_priority	0	30	1	2145	2145	2145	true	99	1	0	1	Optimal		26930293	28030498	565584	0	55526375	55526375	true	55526167
+neos-3004026-krka	normal	exact	fallback	0	5	1	-	-	-	-	0	0	0	0		Optimal	15497958	318251	566750	143283791	159666750	159666750	true	14822417
