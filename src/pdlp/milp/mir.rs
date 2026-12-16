@@ -332,6 +332,17 @@ pub(super) fn separate(
 
     'rows: for i in (0..m).filter(|&i| exact[i]) {
         let (js, vs) = a.row(i);
+
+        // A feasible row with integral values on every integer column
+        // already satisfies its single-row MIR cuts. Save the limited
+        // dense rounding trials for rows that can exclude this point.
+        if !js
+            .iter()
+            .any(|&j| integer[j as usize] && x[j as usize].fract() != 0.)
+        {
+            continue;
+        }
+
         let d = vs.iter().map(|v| v.abs() as i128).max().unwrap_or(0);
 
         if d <= 1 {
@@ -448,6 +459,36 @@ mod tests {
         let lp = next.solve();
         assert_eq!(lp.status, Status::Optimal);
         assert_eq!(lp.objective, 1.);
+    }
+
+    #[test]
+    fn integral_projections_do_not_exhaust_the_row_cut_budget() {
+        // A tight integral prefix fills both row budgets. Sixteen
+        // half integers take all tableau positions ahead of x = 1/4.
+        let mut upper = vec![2.; 2000];
+        upper.push(1.);
+        upper.extend([0.5; 16]);
+        let m = upper.len();
+        let entries = (0..2000)
+            .map(|i| (i, 0, 2.))
+            .chain([(2000, 1, 4.)])
+            .chain((0..16).map(|i| (2001 + i, 2 + i, 1.)));
+
+        let p = Problem::maximize(
+            vec![1.; 18],
+            Csr::from_triplets(m, 18, entries).unwrap(),
+            Bounds::at_most(upper).unwrap(),
+            Bounds::nonnegative(18),
+        )
+        .unwrap();
+        let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
+        let root = solver.solve();
+        assert_eq!(root.x[1], 0.25);
+        let ids = (0..18).collect::<Vec<_>>();
+        let mut next = separate(&solver, &ids, &root.x, m, || false).unwrap();
+        let lp = next.solve();
+        assert_eq!(lp.status, Status::Optimal);
+        assert_eq!(lp.x[1], 0.);
     }
 
     #[test]
