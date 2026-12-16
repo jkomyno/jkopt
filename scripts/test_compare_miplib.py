@@ -19,6 +19,7 @@ import compare_logic
 import compare_miplib
 import compare_miplib_root
 import report_miplib
+import select_holdout
 from compare_miplib import HIGHS, audit, compare, maximizes, slack, solve, unpack
 
 # min -x with 2x <= 5 and integer x in [0, 4]. The optimum is -2.
@@ -159,6 +160,30 @@ class ReportTest(unittest.TestCase):
         )
         rows[1]["accepted"] = "0"
         self.assertEqual(report_miplib.paired_speedups(rows)[HIGHS]["pairs"], 1)
+
+    def test_restore_reuses_verified_inputs_and_rejects_bad_downloads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest = root / "frozen.tsv"
+            archive = root / "frozen/tiny.mps.gz"
+            data = gzip.compress(MODEL)
+            digest = hashlib.sha256(data).hexdigest()
+            manifest.write_text(f"name\tsha256\ntiny\t{digest}\n")
+            with (
+                patch.object(select_holdout, "CACHE", root / "holdout"),
+                patch(
+                    "urllib.request.urlopen",
+                    side_effect=[io.BytesIO(data), io.BytesIO(b"bad")],
+                ) as download,
+            ):
+                select_holdout.restore(manifest)
+                select_holdout.restore(manifest)
+                self.assertEqual(download.call_count, 1)
+                self.assertEqual(archive.read_bytes(), data)
+                archive.write_bytes(b"stale")
+                with self.assertRaisesRegex(ValueError, "SHA-256"):
+                    select_holdout.restore(manifest)
+                self.assertEqual(archive.read_bytes(), b"stale")
 
     def test_shared_coverage_counts_timeouts_and_excludes_failed_audits_per_pair(self):
         rows = []

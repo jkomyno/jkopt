@@ -22,8 +22,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "https://miplib.zib.de/downloads/"
-EASY = ("easy-v20.test", "27ca8796ad02729c3d74f06aea7214b78a84ffaafa6af0ebc2365ba1aa3becd2")
-SOLU = ("miplib2017-v38.solu", "10d8707da8d8ed9935af8ed94cb90fe62e038cc28aa7c653309470b9e8703ea7")
+EASY = (
+    "easy-v20.test",
+    "27ca8796ad02729c3d74f06aea7214b78a84ffaafa6af0ebc2365ba1aa3becd2",
+)
+SOLU = (
+    "miplib2017-v38.solu",
+    "10d8707da8d8ed9935af8ed94cb90fe62e038cc28aa7c653309470b9e8703ea7",
+)
 INSTANCES = "https://miplib.zib.de/WebData/instances/"
 SALT = "jkopt-holdout-2026-12-14"
 MANIFEST = ROOT / "benchmarks" / "holdout.tsv"
@@ -63,18 +69,50 @@ def used_names():
     return tokens
 
 
+def restore(manifest):
+    """Populate the cache from a frozen selection without repeating the draw."""
+    if manifest.stem in ("", ".", ".."):
+        raise ValueError("invalid cache directory")
+    cache = CACHE.parent / manifest.stem
+    cache.mkdir(parents=True, exist_ok=True)
+    with manifest.open() as source:
+        for row in csv.DictReader(source, delimiter="\t"):
+            name = row["name"] + ".mps.gz"
+            if Path(name).name != name:
+                raise ValueError(f"invalid model name {name}")
+            path = cache / name
+            digest = row["sha256"]
+            if not re.fullmatch(r"[a-f0-9]{64}", digest):
+                raise ValueError(f"invalid SHA-256 for {name}")
+            if (
+                path.exists()
+                and hashlib.sha256(path.read_bytes()).hexdigest() == digest
+            ):
+                continue
+            data = fetch(INSTANCES + name, digest)
+            path.write_bytes(data)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--restore", type=Path, help="fetch the pinned models in an existing manifest"
+    )
     parser.add_argument("--count", type=int, default=60)
     parser.add_argument("--max-kib", type=int, default=1024, help="compressed size cap")
     args = parser.parse_args()
+    if args.restore:
+        restore(args.restore)
+        return
     easy = fetch(BASE + EASY[0], EASY[1]).decode().split()
     refs = references(fetch(BASE + SOLU[0], SOLU[1]).decode())
     used = used_names()
     pool = [n.removesuffix(".mps.gz") for n in easy]
     pool = [n for n in pool if n not in used and n in refs]
     pool.sort(key=lambda n: hashlib.sha256(f"{SALT}:{n}".encode()).hexdigest())
-    print(f"{len(easy)} easy models, {len(pool)} unused with references", file=sys.stderr)
+    print(
+        f"{len(easy)} easy models, {len(pool)} unused with references", file=sys.stderr
+    )
     CACHE.mkdir(parents=True, exist_ok=True)
     rows = []
     for name in pool:
@@ -104,7 +142,9 @@ def main():
     if len(rows) < args.count:
         parser.error(f"only {len(rows)} models fit the cap")
     with MANIFEST.open("w", newline="") as sink:
-        writer = csv.DictWriter(sink, list(rows[0]), delimiter="\t", lineterminator="\n")
+        writer = csv.DictWriter(
+            sink, list(rows[0]), delimiter="\t", lineterminator="\n"
+        )
         writer.writeheader()
         writer.writerows(rows)
 

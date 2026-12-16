@@ -31,7 +31,7 @@ No solver result influenced the choice.
 ## Reproduction
 
 ```sh
-SSL_CERT_FILE=/opt/homebrew/etc/openssl@3/cert.pem uv run scripts/select_holdout.py
+SSL_CERT_FILE=/opt/homebrew/etc/openssl@3/cert.pem uv run scripts/select_holdout.py --restore benchmarks/holdout.tsv
 mise exec -- cargo build --release --locked --features threads,direct,wgpu --bin jkopt
 export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 uv run scripts/compare_miplib.py target/release/jkopt --manifest benchmarks/holdout.tsv \
