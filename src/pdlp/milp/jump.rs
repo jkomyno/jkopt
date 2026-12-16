@@ -376,21 +376,35 @@ pub(super) fn trial(
     found: impl FnOnce(),
 ) -> Option<Incumbent> {
     let mut walk = start(p, ids, lo, hi, None, &stop)?;
-    let Some(mut seed) = walk
+    let repaired = walk
         .repair(&[], &stop)
-        .and_then(|()| candidate(p, walk.x.clone(), ids, 0.))
-    else {
-        return propagate::trial(walk, ids, tolerance, stop);
-    };
-
+        .and_then(|()| candidate(p, walk.x.clone(), ids, 0.));
+    let restart = repaired.is_none();
+    let mut seed = repaired.or_else(|| propagate::trial(&walk, ids, tolerance, &stop))?;
     found();
 
     if stop() {
         return Some(seed);
     }
+
+    let tolerance = if restart { tolerance.min(1e-9) } else { 0. };
+
+    if restart {
+        // Keep the column index and penalties learned during repair.
+        // Recompute activities because the dive changed the assignment.
+        walk.x.copy_from_slice(&seed.x);
+        walk.tabu.fill(0);
+        walk.bad.clear();
+        walk.position.fill(usize::MAX);
+
+        for i in 0..walk.rows.len() {
+            walk.rows[i].activity = p.constraints().row_dot(i, &walk.x);
+            walk.refresh(i);
+        }
+    }
     let mut order = walk.improve(&stop);
 
-    if let Some(improved) = candidate(p, walk.x.clone(), ids, 0.)
+    if let Some(improved) = candidate(p, walk.x.clone(), ids, tolerance)
         && p.sense().sign() * (improved.objective - seed.objective) < 0.
     {
         seed = improved;
@@ -439,7 +453,7 @@ pub(super) fn trial(
         }
 
         if changed
-            && let Some(point) = candidate(p, walk.x.clone(), ids, 0.)
+            && let Some(point) = candidate(p, walk.x.clone(), ids, tolerance)
             && p.sense().sign() * (point.objective - seed.objective) < 0.
         {
             seed = point;
@@ -450,7 +464,7 @@ pub(super) fn trial(
         let order = walk.improve(&stop);
         walk.polish(&order, Exchange::Single, &stop);
 
-        if let Some(point) = candidate(p, walk.x, ids, 0.)
+        if let Some(point) = candidate(p, walk.x, ids, tolerance)
             && p.sense().sign() * (point.objective - seed.objective) < 0.
         {
             return Some(point);
@@ -650,6 +664,39 @@ mod tests {
         let point = trial(&p, &[0, 1, 2, 3], &[0.; 4], &[1.; 4], 0., || false, || {}).unwrap();
         assert_eq!(point.x, [1.; 4]);
         assert_eq!(point.objective, 6.);
+    }
+
+    #[test]
+    fn polish_a_propagated_seed_without_losing_it_on_cancellation() {
+        // The small residual fails the initial exact check. Propagation
+        // selects the first switch. Exchanging it requires flipping both.
+        let p = Problem::minimize(
+            vec![1., 0., 0.],
+            Csr::from_triplets(2, 3, [(0, 0, 1.), (0, 1, 1.), (1, 2, 1.)]).unwrap(),
+            Bounds::new(vec![1., 1e-12], vec![1., 1.]).unwrap(),
+            Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
+        )
+        .unwrap();
+
+        let run = |cancel| {
+            let found = std::cell::Cell::new(false);
+            let point = trial(
+                &p,
+                &[0, 1],
+                &[0.; 3],
+                &[1.; 3],
+                1e-9,
+                || cancel && found.get(),
+                || found.set(true),
+            )
+            .unwrap();
+            assert!(found.get());
+            assert!(point.violation <= 1e-9);
+
+            point.x
+        };
+        assert_eq!(run(true), [1., 0., 0.]);
+        assert_eq!(run(false), [0., 1., 0.]);
     }
 
     #[test]

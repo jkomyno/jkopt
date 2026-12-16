@@ -296,19 +296,12 @@ impl Dive<'_> {
 }
 
 pub(super) fn trial(
-    walk: Walk<'_>,
+    walk: &Walk<'_>,
     ids: &[usize],
     tolerance: f64,
     stop: impl Fn() -> bool,
 ) -> Option<Incumbent> {
-    let Walk {
-        p,
-        integer,
-        columns,
-        lo,
-        hi,
-        ..
-    } = walk;
+    let (p, lo, hi) = (walk.p, walk.lo, walk.hi);
     let a = p.constraints();
     let m = p.num_rows();
 
@@ -343,9 +336,9 @@ pub(super) fn trial(
 
         let mut dive = Dive {
             p,
-            integer: &integer,
+            integer: &walk.integer,
             vars,
-            columns: &columns,
+            columns: &walk.columns,
             rows,
             pending: order.iter().rev().copied().collect(),
             queued: vec![true; m],
@@ -411,7 +404,7 @@ mod tests {
         let bounds = p.var_bounds();
         let walk =
             super::super::start(&p, &ids, bounds.lower(), bounds.upper(), None, &|| false).unwrap();
-        let point = trial(walk, &ids, 0., || false).unwrap();
+        let point = trial(&walk, &ids, 0., || false).unwrap();
         assert_eq!(point.x.iter().sum::<f64>(), n as f64);
         assert!(point.x.iter().step_by(2).sum::<f64>() <= 2048.);
         assert_eq!(point.violation, 0.);
@@ -448,7 +441,7 @@ mod tests {
         let ids = [1, 2, 3, 4];
         let b = p.var_bounds();
         let walk = super::super::start(&p, &ids, b.lower(), b.upper(), None, &|| false).unwrap();
-        let point = trial(walk, &ids, 0., || false).unwrap();
+        let point = trial(&walk, &ids, 0., || false).unwrap();
         assert_eq!(point.x, [0., 1., 0., 0., 1.]);
     }
 
@@ -485,8 +478,8 @@ mod tests {
         let make = || {
             super::super::start(&p, &ids, bounds.lower(), bounds.upper(), None, &|| false).unwrap()
         };
-        assert!(trial(make(), &ids, 0., || true).is_none());
-        let point = trial(make(), &ids, 0., || false).unwrap();
+        assert!(trial(&make(), &ids, 0., || true).is_none());
+        let point = trial(&make(), &ids, 0., || false).unwrap();
         assert_eq!(&point.x[..2], &[0., 1.]);
         assert_eq!(point.x[5], -0.5);
         assert_eq!(point.violation, 0.);
