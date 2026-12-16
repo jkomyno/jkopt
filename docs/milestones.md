@@ -1266,3 +1266,18 @@ the solver at `7f0c7ab` found a point worth 650844.84 within 21 ms.
 The previous build found none. The [ten-second comparison](../benchmarks/results/dispatch-levels-10s.tsv)
 left a 7.2% gap to the bound of 603955.75. Both previous proofs
 remained intact. HiGHS returned no point on the three models.
+
+## Milestone 69. Mix three operating points
+
+Fixing output and the sum of the weights leaves one more equality
+when the required operating level binds. The solver tries triples
+of compatible breakpoints and solves the two differences for the
+two free weights. Only a full check can accept the resulting point.
+
+In [three paired runs](../benchmarks/results/dispatch-triples-1s.tsv)
+on `neos-3762025-ognon`, the cost fell from 650844.84 to 609028.16.
+The bound stayed at 603955.75. The first point took 19–20 ms.
+The [ten-second replay](../benchmarks/results/dispatch-triples-10s.tsv)
+retained the two previous proofs and a 0.83% gap on this model.
+The reference cost is 607171.50, so the schedule still has room
+for improvement.
