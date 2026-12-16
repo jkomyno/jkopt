@@ -1086,3 +1086,19 @@ proved 35 in 28–32 ms with no LP nodes. The previous build returned
 rejected this development input. The [six-model replay](../benchmarks/results/staffing-indicators.tsv)
 retained both earlier proofs. Tests vary the worker capacity, deadline,
 integrality of the finish time and number of active implications.
+
+## Milestone 60. Earlier starts for critical chains
+
+For a target one period shorter than the incumbent, each task has
+a latest start given by its longest remaining precedence chain.
+Summing lateness across tasks distinguishes schedules with the same
+finish time. The search changes the task order or staffing preference
+and gradually reduces the chance of accepting a larger penalty.
+The first verified schedule remains available if the search expires.
+
+On `mspsphard03i` the incumbent improved from 31 to the reference
+30 in [three paired runs](../benchmarks/results/project-lateness-1s.tsv).
+The first verified point took 75–79 ms. The lower bound stayed at 20
+even at [ten seconds](../benchmarks/results/project-lateness-10s.tsv),
+so optimality remains open. The [indicator replay](../benchmarks/results/project-lateness-indicators.tsv)
+retained the three earlier proofs.
