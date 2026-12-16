@@ -1174,3 +1174,19 @@ on `mspsphard03i`, median solve time fell from 857 to 563 ms and
 median process peak memory from 89.3 to 48.6 MiB. Both builds proved
 30 every time. The [six-model replay](../benchmarks/results/project-cache-indicators.tsv)
 kept all five proofs and all six checked points.
+
+### Development replay after the completion proof
+
+The [one-second replay](../benchmarks/results/project-dev-1s.tsv)
+at `fd23e8b` retained all 22 proofs and 176 finite bounds from the
+[cover replay](../benchmarks/results/cover-dev-1s.tsv). All 177 audits
+passed. Checked points fell from 96 to 94. Five shared objectives
+improved and one worsened. Of 176 shared bounds, 21 improved and
+six worsened. Other builds ran during the replay.
+
+The [eight follow-ups](../benchmarks/results/project-dev-budgets.tsv)
+used the earlier node counts, 20,000 iterations and a 12-second limit
+for both builds. Both recovered feasible points on `supportcase40`
+and `neos-3083819-nubu`. Seven pairs had identical objectives and
+bounds. On `neos-3627168-kasai` both hit the iteration limit and
+the newer build returned a better objective and bound.
