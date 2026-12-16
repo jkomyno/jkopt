@@ -1121,3 +1121,19 @@ complete schedules in a diagnostic run. These are internal to the
 relaxation and do not count as LP nodes. [HiGHS](../benchmarks/results/job-shop-10s.tsv)
 could not read the input. The [six-model replay](../benchmarks/results/job-shop-indicators.tsv)
 gave four proofs and five checked points. All six models guided development.
+
+## Milestone 62. Project modes and resource budgets
+
+Some execution modes reduce a task's duration at the expense of
+higher demand. Propagating the three choices through equalities
+recovers a duration and resource profile for each mode. The search
+tracks renewable capacity at each period and a separate budget
+for the whole project. After assigning starts and modes it completes
+the weighted binary choices and checks the original model.
+
+On `mrcpspj30-53-3i`, [three paired runs](../benchmarks/results/project-modes-1s.tsv)
+improved from no point to the reference 34 in 104–108 ms. The
+[ten-second run](../benchmarks/results/project-modes-10s.tsv)
+still had a lower bound of 30. The [indicator replay](../benchmarks/results/project-modes-indicators.tsv)
+found all six reference objectives, with four optimality proofs.
+The two remaining gaps are on this model and `mspsphard03i`.

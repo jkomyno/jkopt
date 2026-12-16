@@ -1,0 +1,3 @@
+name	development	reference_status	reference	solver	position	limit_s	wall_limit_s	status	accepted	check	objective	bound	gap	nodes	solve_s	wall_s	peak_mib	sense	first_incumbent_s	detail
+mrcpspj30-53-3i	0	opt	34	HiGHS-1.16.1	1	10.0	40.0	InputError	0							0.148793	44.39	min		HiGHS could not read mrcpspj30-53-3i.mps
+mrcpspj30-53-3i	0	opt	34	jkopt	2	10.0	40.0	TimeLimit	0		3.4000000000000000e1	3.0000000000000000e1	0.11764705882352941	2105	10.001811459	10.033863	58.16	min	0.105970959	-
