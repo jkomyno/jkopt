@@ -11,6 +11,20 @@ enum Exchange {
     Penalty,
 }
 
+// Every column score gathers these four fields together.
+struct Row {
+    activity: f64,
+    weight: f64,
+    lo: f64,
+    hi: f64,
+}
+
+impl Row {
+    fn error(&self, value: f64) -> f64 {
+        value.clamp(self.lo, self.hi) - value
+    }
+}
+
 struct Walk<'a> {
     p: &'a Problem,
     columns: Csr<f64>,
@@ -22,23 +36,17 @@ struct Walk<'a> {
     step: usize,
     budget: usize,
     history: Vec<(usize, f64, f64)>,
-    activity: Vec<f64>,
-    weight: Vec<f64>,
+    rows: Vec<Row>,
     // Dense set of violated rows with O(1) insertion and swap removal.
     bad: Vec<usize>,
     position: Vec<usize>,
 }
 
 impl Walk<'_> {
-    fn error(&self, i: usize, value: f64) -> f64 {
-        let b = self.p.row_bounds();
-        value.clamp(b.lower()[i], b.upper()[i]) - value
-    }
-
     fn refresh(&mut self, i: usize) {
         let pos = self.position[i];
 
-        if self.error(i, self.activity[i]).abs() > 1e-10 {
+        if self.rows[i].error(self.rows[i].activity).abs() > 1e-10 {
             if pos == usize::MAX {
                 self.position[i] = self.bad.len();
                 self.bad.push(i);
@@ -60,7 +68,7 @@ impl Walk<'_> {
         for k in 0..self.columns.row(j).0.len() {
             let (rows, weights) = self.columns.row(j);
             let i = rows[k] as usize;
-            self.activity[i] += d * weights[k];
+            self.rows[i].activity += d * weights[k];
             self.refresh(i);
         }
     }
@@ -93,9 +101,9 @@ impl Walk<'_> {
 
             state = state.wrapping_mul(1664525).wrapping_add(1013904223);
             let i = self.bad[state as usize % self.bad.len()];
-            let gap = self.error(i, self.activity[i]);
+            let gap = self.rows[i].error(self.rows[i].activity);
             let (cols, values) = self.p.constraints().row(i);
-            self.weight[i] = (self.weight[i] * 1.25).min(1e12);
+            self.rows[i].weight = (self.rows[i].weight * 1.25).min(1e12);
             let mut best = (f64::INFINITY, f64::INFINITY);
             let mut chosen = None;
 
@@ -144,10 +152,9 @@ impl Walk<'_> {
                 let mut score = 0.;
 
                 for (&r, &v) in rows.iter().zip(weights) {
-                    let r = r as usize;
-                    let y = self.activity[r];
-                    score +=
-                        self.weight[r] * (self.error(r, y + d * v).abs() - self.error(r, y).abs());
+                    let row = &self.rows[r as usize];
+                    let y = row.activity;
+                    score += row.weight * (row.error(y + d * v).abs() - row.error(y).abs());
                 }
                 if self.tabu[j] > self.step && score >= 0. {
                     continue;
@@ -225,7 +232,7 @@ impl Walk<'_> {
                 let i = i as usize;
                 let v = a * sign;
                 let rhs = if v > 0. { b.upper()[i] } else { b.lower()[i] };
-                step = step.min((rhs - self.activity[i]) / v);
+                step = step.min((rhs - self.rows[i].activity) / v);
             }
             if self.integer[j] {
                 step = step.floor();
@@ -310,8 +317,15 @@ fn start<'a>(
         x.push(v.clamp(lo[j], hi[j]));
     }
 
-    let mut activity = vec![0.; m];
-    a.mul_vec(&x, &mut activity);
+    let bounds = p.row_bounds();
+    let rows = (0..m)
+        .map(|i| Row {
+            activity: a.row_dot(i, &x),
+            weight: 1. / a.row(i).1.iter().fold(1f64, |s, a| s.max(a.abs())),
+            lo: bounds.lower()[i],
+            hi: bounds.upper()[i],
+        })
+        .collect();
     let mut walk = Walk {
         p,
         lo,
@@ -323,10 +337,7 @@ fn start<'a>(
         columns: a.transpose(),
         x,
         integer,
-        activity,
-        weight: (0..m)
-            .map(|i| 1. / a.row(i).1.iter().fold(1f64, |s, a| s.max(a.abs())))
-            .collect(),
+        rows,
         bad: vec![],
         position: vec![usize::MAX; m],
     };
