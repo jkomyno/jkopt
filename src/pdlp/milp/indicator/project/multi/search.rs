@@ -3,7 +3,6 @@
 
 use super::Project;
 use crate::{Bounds, Csr, Problem};
-use std::collections::HashMap;
 
 #[derive(Clone, Copy, Default)]
 struct Mode {
@@ -29,7 +28,7 @@ struct Group {
 struct Search<'a> {
     jobs: Vec<Job>,
     rate: i64,
-    failed: HashMap<(u32, [u16; 5], [usize; 2]), u8>,
+    failed: Vec<[u128; 4]>,
     calls: usize,
     stop: &'a dyn Fn() -> bool,
 }
@@ -143,7 +142,7 @@ impl Search<'_> {
 
         for v in s.active {
             if v != 0 {
-                todo &= !(1 << (v >> 8));
+                todo &= !(1 << (v >> 6));
                 len += 1;
             }
         }
@@ -151,9 +150,25 @@ impl Search<'_> {
             return Some(true);
         }
 
-        let key = (s.left, s.active, s.budget);
+        // A running task uses five id bits, two mode bits and four
+        // duration bits. Keep all 87 bits to distinguish collisions.
+        let key = s
+            .active
+            .iter()
+            .fold(u128::from(s.left), |k, &v| (k << 11) | u128::from(v));
 
-        if self.failed.get(&key).is_some_and(|&t| t >= s.time) {
+        let key = (key << 32) | ((s.budget[1] as u128) << 16) | (s.budget[0] as u128);
+        let hash = (key as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ ((key >> 64) as u64).wrapping_mul(0xd6e8_feb8_6659_fd93);
+
+        let slot = (hash ^ (hash >> 32)) as usize & (self.failed.len() - 1);
+
+        // A failed state with the same remaining budgets and more
+        // time rules out this one. Running tasks fix the free capacity.
+        if self.failed[slot]
+            .iter()
+            .any(|&v| v >> 8 == key && v as u8 >= s.time)
+        {
             return Some(false);
         }
 
@@ -184,10 +199,9 @@ impl Search<'_> {
         if self.choose(s, len, ready, must)? {
             return Some(true);
         }
-        if self.failed.len() >= 750_000 {
-            return None;
-        }
-        self.failed.insert(key, s.time);
+
+        let replace = self.failed[slot].iter_mut().min_by_key(|v| **v as u8)?;
+        *replace = (key << 8) | u128::from(s.time);
         Some(false)
     }
 
@@ -205,7 +219,7 @@ impl Search<'_> {
                 }
                 let mut next = s;
                 *next.active.get_mut(len)? =
-                    ((i as u16) << 8) | ((k as u16) << 4) | u16::from(m.duration);
+                    ((i as u16) << 6) | ((k as u16) << 4) | u16::from(m.duration);
 
                 for r in 0..2 {
                     next.free[r] -= m.load[r];
@@ -242,8 +256,8 @@ impl Search<'_> {
 
         for &v in &s.active[..len] {
             if (v & 15) as u8 == dt {
-                let i = (v >> 8) as usize;
-                let m = self.jobs[i].modes[(v as usize >> 4) & 15];
+                let i = (v >> 6) as usize;
+                let m = self.jobs[i].modes[(v as usize >> 4) & 3];
                 next.left &= !(1 << i);
 
                 for r in 0..2 {
@@ -325,6 +339,10 @@ pub(super) fn excludes(
     let free = [a.capacity, b.capacity];
     let budget = [c.capacity, d.capacity];
 
+    if budget.iter().any(|&b| b > u16::MAX as usize) {
+        return None;
+    }
+
     let mut groups = vec![Group {
         mask: 0,
         free,
@@ -399,10 +417,11 @@ pub(super) fn excludes(
     let mut search = Search {
         jobs,
         rate,
-        failed: HashMap::new(),
+        failed: vec![[0; 4]; 1 << n.min(17)],
         calls: 0,
         stop,
     };
+
     Some(!search.feasible(state)?)
 }
 
@@ -484,5 +503,76 @@ mod tests {
         }
         assert_eq!(excludes(&p, 5, &|| true, solve), None);
         assert_eq!(excludes(&p, 5, &|| false, |_| None), None);
+    }
+
+    #[test]
+    fn priced_search_matches_all_starts_and_modes_with_two_budgets() {
+        let mut random = super::super::super::generator();
+
+        for case in 0..128 {
+            let tasks = (0..4)
+                .map(|start| Task {
+                    start,
+                    flags: [0; 3],
+                    before: random(1 << start) as u64,
+                    duration: [1, 1 + random(2), 3],
+                })
+                .collect();
+
+            let mut limits = || {
+                (0..2)
+                    .map(|_| Limit {
+                        capacity: 3 + random(4),
+                        load: (0..4).map(|_| [1 + random(3), random(4), 0]).collect(),
+                    })
+                    .collect()
+            };
+
+            let p = Project {
+                finish: 4,
+                tasks,
+                renewable: limits(),
+                budgets: limits(),
+            };
+
+            let feasible = (0..9_usize.pow(4)).any(|mut code| {
+                let mut end = [0; 4];
+                let mut usage = [[0; 3]; 2];
+                let mut spent = [0; 2];
+
+                for (i, t) in p.tasks.iter().enumerate() {
+                    let k = code % 3;
+                    let start = code / 3 % 3;
+                    code /= 9;
+                    end[i] = start + t.duration[k];
+
+                    if end[i] > 3 || (0..i).any(|j| t.before & (1 << j) != 0 && end[j] > start) {
+                        return false;
+                    }
+
+                    for r in 0..2 {
+                        spent[r] += p.budgets[r].load[i][k];
+
+                        if spent[r] > p.budgets[r].capacity {
+                            return false;
+                        }
+
+                        for load in &mut usage[r][start..end[i]] {
+                            *load += p.renewable[r].load[i][k];
+
+                            if *load > p.renewable[r].capacity {
+                                return false;
+                            }
+                        }
+                    }
+                }
+                true
+            });
+            assert_eq!(
+                excludes(&p, 3, &|| false, solve),
+                Some(!feasible),
+                "case {case}"
+            );
+        }
     }
 }
