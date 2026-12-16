@@ -1359,3 +1359,44 @@ to 512 and found a feasible solution. On `bienst2` it reached
 Both `berlin_5_8_0` and `neos-4338804-snowy` lost their early
 incumbent at these limits. More nodes can also cost more time when
 the baseline spends its iteration budget on cheap degenerate pivots.
+
+## Milestone 73. Keep productive pivots and rank signed fractions equally
+
+The first tie breaker could interrupt steady progress. At `e8178c1`,
+simplex counts violated basic bounds every 64 consecutive dual pivots
+with negligible entering cost. It shifts costs once when that count
+stops falling. The interruption test checks exported prices after
+192 iterations on a planted feasibility problem. A separate 320-row
+case with a slightly more expensive substitute in each row must now
+finish in one pass.
+
+The [generated comparison](../benchmarks/results/dual-ties-generated.tsv)
+against `229e784` uses zero objectives and unit boxes. Each row sums
+either eight or sixteen variables in the boundary family. Every third
+column is one in the planted point. The interior family includes
+four-variable rows and has a constant feasible point of one half.
+The [checker](../scripts/check_dual_ties.py) reconstructs the exported
+binary64 coordinates as exact fractions and checks each equality and
+box endpoint. Run it with the two release binaries as follows.
+
+```sh
+python3 scripts/check_dual_ties.py ./after --baseline ./before
+```
+
+| Family | Optimal before | Optimal after | Iterations before | Iterations after |
+| --- | ---: | ---: | ---: | ---: |
+| Boundary | 15/18 | 18/18 | 41,317 | 24,254 |
+| Interior | 27/27 | 27/27 | 11,771 | 12,562 |
+
+The totals include three baseline stops at 4,000 iterations. The
+largest absolute violation among all exported optima was below
+1.4e-12. The interior overhead remains a cost of the new rule.
+
+The [one-second replay](../benchmarks/results/dual-progress-1s.tsv)
+also includes the signed tableau ordering fix at `4e6f32d`. Ranking
+by distance to the nearest integer lets a negative half-integer
+compete on equal terms for the 16 tableau positions. On 46 mixed
+models, six shared objectives improved, three worsened and 25 tied.
+Only the new build found a point on `sct2`. Bounds improved on 15,
+weakened on five and tied on 26. The shared machine also ran builds
+and tests, so these time limits do not isolate search quality.
