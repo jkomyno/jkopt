@@ -1530,11 +1530,15 @@ impl Simplex {
             violations: Vec::new(),
         };
 
+        // A zero dual step can still repair a basic violation. Keep
+        // the original costs while the infeasible set is shrinking.
+        let mut previous = None;
+        let mut stalled = 0;
+        let mut attempted = false;
+
         // Check for a repeated basis at doubling intervals, independent
         // of how many bounds a single pivot crosses. Switch to least
         // index pivots only on repetition, keeping long runs productive.
-        let mut stalled = 0;
-        let mut attempted = false;
         let mut checkpoint = Vec::new();
         let mut refreshed = false;
         let mut bland = false;
@@ -1698,6 +1702,7 @@ impl Simplex {
                         stalled += 1;
                     } else {
                         stalled = 0;
+                        previous = None;
                     }
                     if !self.pivot(state, &mut pivot, row, column, to) {
                         return (Status::NumericalError, None);
@@ -1705,9 +1710,19 @@ impl Simplex {
 
                     *iterations += 1;
 
-                    if stalled == 128 {
-                        attempted = true;
-                        state.perturb(&self.status, 1e-5);
+                    if stalled == 64 {
+                        let count = self
+                            .basic
+                            .iter()
+                            .filter(|&&j| state.violated(j, eps))
+                            .count();
+
+                        if previous.is_some_and(|last| count >= last) {
+                            attempted = true;
+                            state.perturb(&self.status, 1e-5);
+                        }
+                        previous = Some(count);
+                        stalled = 0;
                     }
 
                     let delicate = repair || pivot.direction[row].abs() < PIVOT_TOLERANCE;

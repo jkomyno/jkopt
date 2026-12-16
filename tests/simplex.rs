@@ -196,6 +196,19 @@ fn dual_ties_reach_a_planted_vertex_within_the_pivot_budget() {
     )
     .unwrap();
 
+    let mut interrupted = Solver::new_simplex(
+        &lp,
+        Settings {
+            iteration_limit: 192,
+            tolerance: 1e-8,
+            ..settings()
+        },
+    )
+    .unwrap();
+    let partial = interrupted.solve();
+    assert_eq!(partial.status, Status::IterationLimit);
+    assert_eq!(partial.y, vec![0.; m]);
+
     let mut solver = Solver::new_simplex(
         &lp,
         Settings {
@@ -218,7 +231,7 @@ fn dual_ties_reach_a_planted_vertex_within_the_pivot_budget() {
 }
 
 #[test]
-fn long_dual_ties_restore_original_prices_on_interrupt_and_cleanup() {
+fn productive_zero_price_pivots_finish_in_one_pass_or_after_restart() {
     // Every row has a free choice at zero cost and a slightly dearer
     // substitute. Temporary tie breaking can reverse that order.
     let rows = 320;
@@ -235,7 +248,7 @@ fn long_dual_ties_restore_original_prices_on_interrupt_and_cleanup() {
     )
     .unwrap();
 
-    for iteration_limit in [160, 5000] {
+    for iteration_limit in [160, 320] {
         let mut solver = Solver::new_simplex(
             &lp,
             Settings {
