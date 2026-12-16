@@ -1310,9 +1310,15 @@ fn search(
         .or_else(|| periodic::trial(original, integer_columns, dive_stop))
         .or_else(|| repair::trial(original, integer_columns, &lo, &hi, dive_stop))
         .or_else(|| {
-            jump::trial(original, integer_columns, &lo, &hi, dive_stop, || {
-                first = Some(start.elapsed())
-            })
+            jump::trial(
+                original,
+                integer_columns,
+                &lo,
+                &hi,
+                settings.tolerance,
+                dive_stop,
+                || first = Some(start.elapsed()),
+            )
         })
         && sign * point.objective >= bound
     {

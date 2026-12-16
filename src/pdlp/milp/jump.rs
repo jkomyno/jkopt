@@ -4,6 +4,8 @@
 use super::{Incumbent, Problem, candidate};
 use crate::Csr;
 
+mod propagate;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Exchange {
     Single,
@@ -326,6 +328,7 @@ fn start<'a>(
             hi: bounds.upper()[i],
         })
         .collect();
+
     let mut walk = Walk {
         p,
         lo,
@@ -345,7 +348,6 @@ fn start<'a>(
     for i in 0..m {
         walk.refresh(i);
     }
-    walk.repair(&[], stop)?;
     Some(walk)
 }
 
@@ -359,7 +361,8 @@ pub(super) fn from_root(
     root: &[f64],
     stop: impl Fn() -> bool,
 ) -> Option<Incumbent> {
-    let walk = start(p, ids, lo, hi, Some(root), &stop)?;
+    let mut walk = start(p, ids, lo, hi, Some(root), &stop)?;
+    walk.repair(&[], &stop)?;
     candidate(p, walk.x, ids, 0.)
 }
 
@@ -368,11 +371,17 @@ pub(super) fn trial(
     ids: &[usize],
     lo: &[f64],
     hi: &[f64],
+    tolerance: f64,
     stop: impl Fn() -> bool,
     found: impl FnOnce(),
 ) -> Option<Incumbent> {
     let mut walk = start(p, ids, lo, hi, None, &stop)?;
-    let mut seed = candidate(p, walk.x.clone(), ids, 0.)?;
+    let Some(mut seed) = walk
+        .repair(&[], &stop)
+        .and_then(|()| candidate(p, walk.x.clone(), ids, 0.))
+    else {
+        return propagate::trial(walk, ids, tolerance, stop);
+    };
 
     found();
 
@@ -490,6 +499,7 @@ mod tests {
             &[0, 1],
             &[0.; 3],
             &[1., 1., f64::INFINITY],
+            0.,
             || false,
             || {},
         )
@@ -547,7 +557,7 @@ mod tests {
             Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
         )
         .unwrap();
-        let point = trial(&p, &[0, 1, 2], &[0.; 3], &[1.; 3], || false, || {}).unwrap();
+        let point = trial(&p, &[0, 1, 2], &[0.; 3], &[1.; 3], 0., || false, || {}).unwrap();
         assert_eq!(point.x, [1.; 3]);
         assert_eq!(point.objective, 2.);
     }
@@ -565,7 +575,7 @@ mod tests {
         .unwrap();
 
         let hi = [1., 1., 1., f64::INFINITY];
-        let point = trial(&p, &[0, 1, 2, 3], &[0.; 4], &hi, || false, || {}).unwrap();
+        let point = trial(&p, &[0, 1, 2, 3], &[0.; 4], &hi, 0., || false, || {}).unwrap();
         assert_eq!(point.x[..3], [1.; 3]);
         assert_eq!(point.objective, 2.);
     }
@@ -591,7 +601,7 @@ mod tests {
         )
         .unwrap();
         let b = p.var_bounds();
-        let run = |stop: fn() -> bool| trial(&p, &[0], b.lower(), b.upper(), stop, || {});
+        let run = |stop: fn() -> bool| trial(&p, &[0], b.lower(), b.upper(), 0., stop, || {});
         assert!(run(|| true).is_none());
         let point = run(|| false).unwrap();
         assert_eq!(point.x, [-4., 4.5, 0.5]);
@@ -609,7 +619,7 @@ mod tests {
             Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
         )
         .unwrap();
-        let point = trial(&p, &[0, 1, 2, 3], &[0.; 4], &[1.; 4], || false, || {}).unwrap();
+        let point = trial(&p, &[0, 1, 2, 3], &[0.; 4], &[1.; 4], 0., || false, || {}).unwrap();
         assert_eq!(point.x, [1., 0., 1., 0.]);
         assert_eq!(point.objective, 3.);
     }
@@ -637,7 +647,7 @@ mod tests {
             Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
         )
         .unwrap();
-        let point = trial(&p, &[0, 1, 2, 3], &[0.; 4], &[1.; 4], || false, || {}).unwrap();
+        let point = trial(&p, &[0, 1, 2, 3], &[0.; 4], &[1.; 4], 0., || false, || {}).unwrap();
         assert_eq!(point.x, [1.; 4]);
         assert_eq!(point.objective, 6.);
     }
@@ -651,6 +661,6 @@ mod tests {
             Bounds::nonnegative(1),
         )
         .unwrap();
-        assert!(trial(&p, &[0], &[0.], &[1.], || false, || {}).is_none());
+        assert!(trial(&p, &[0], &[0.], &[1.], 0., || false, || {}).is_none());
     }
 }
