@@ -160,7 +160,10 @@ regressions. Historical measurements below describe the builds that produced the
   [outward rounding](src/pdlp/milp/indicator.rs). `check_milp.py`
   checks active indicator rows. Evidence on 14 non-held-out indicator
   models: no bound above a reference, and MIPLIB's reference points pass
-  the checker. Search quality on them stays weak (one optimum in 10 s).
+  the checker. That run proved one optimum in 10 s. The separate
+  [six-model replay](benchmarks/results/project-pricing-indicators.tsv)
+  now proves all six in under one second each. They guided development.
+  Search quality on the other 14 needs a fresh measurement.
 - [ ] **Worse incumbents.** In the [December 15 held-out sweep](benchmarks/holdout.md#december-15-follow-up),
   HiGHS had the better objective 15 times and jkopt once among 26
   shared points at 10 s. At 60 s HiGHS won 19 and the other 10 tied.

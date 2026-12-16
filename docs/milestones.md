@@ -1190,3 +1190,27 @@ for both builds. Both recovered feasible points on `supportcase40`
 and `neos-3083819-nubu`. Seven pairs had identical objectives and
 bounds. On `neos-3627168-kasai` both hit the iteration limit and
 the newer build returned a better objective and bound.
+
+## Milestone 65. Price simultaneous work on multimode projects
+
+On `mrcpspj30-53-3i`, [three paired runs](../benchmarks/results/project-pricing-1s.tsv)
+with a one-second limit found 34 on both builds. Milestone 64 stopped
+with a bound of 30. At `d56b4c9` the solver verified its first schedule
+in 105–107 ms and proved 34 in 362–369 ms, using one LP and 127 pivots.
+Peak memory rose from 40–42 to 69–73 MiB. The [six indicator models](../benchmarks/results/project-pricing-indicators.tsv)
+all passed the checker with optimal results. These models guided
+development. HiGHS rejected the indicator input in the
+[ten-second comparison](../benchmarks/results/project-pricing-10s.tsv).
+
+The proof checks both resource limits at every possible task start.
+It prices sets of tasks that can run together, then converts the LP
+prices to integers and recomputes the maximum price per period.
+Every schedule has to pay for each task in one mode. Choosing a more
+expensive mode or leaving capacity unused consumes part of the slack
+between that minimum charge and the deadline's total allowance.
+The completion search excludes 33 by exhausting the remaining choices.
+
+Run `python3 scripts/check_project_schedule.py target/release/jkopt`
+with the cached model to reproduce the proof. A one-iteration budget
+keeps the verified point without a proof. Relaxing a single capacity
+row or weakening a switch also blocks the proof under the test limits.
