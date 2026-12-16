@@ -1137,3 +1137,26 @@ improved from no point to the reference 34 in 104–108 ms. The
 still had a lower bound of 30. The [indicator replay](../benchmarks/results/project-modes-indicators.tsv)
 found all six reference objectives, with four optimality proofs.
 The two remaining gaps are on this model and `mspsphard03i`.
+
+## Milestone 63. Prove a deadline impossible at completion events
+
+The project search first checks that the original rows imply the
+precedence arcs and capacity limits at every possible start. Each
+allowed staffing assignment must contain a retained mode. This lets
+the search drop extra workers without excluding a feasible schedule.
+
+In that relaxation, a task starting between two finish events can
+move back to the earlier event. Any task using resources during the
+added interval was still running at the old start. The search therefore
+needs to consider only time zero and task completions. It records
+failed states by unfinished tasks, active modes and remaining durations.
+Cancellation or an exhausted state budget leaves the proof open.
+Tests compare 256 small project and deadline combinations with
+enumeration over every integer start and mode.
+
+On `mspsphard03i` all 12 resources passed the calendar checks.
+[Three paired runs](../benchmarks/results/project-events-1s.tsv)
+proved 30 in 0.75–0.87 s. The previous build found 30 with a lower
+bound of 20. [HiGHS](../benchmarks/results/project-events-10s.tsv)
+could not read this input. The [indicator replay](../benchmarks/results/project-events-indicators.tsv)
+gave five proofs and six checked reference objectives.
