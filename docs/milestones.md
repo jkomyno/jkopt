@@ -1214,3 +1214,24 @@ Run `python3 scripts/check_project_schedule.py target/release/jkopt`
 with the cached model to reproduce the proof. A one-iteration budget
 keeps the verified point without a proof. Relaxing a single capacity
 row or weakening a switch also blocks the proof under the test limits.
+
+## Milestone 66. Bound memory for multimode completion search
+
+The [first cache](../benchmarks/results/project-budget-dominance.tsv)
+grouped states by unfinished and running tasks. Failure with more
+time and both budgets at least as large also rules out a tighter state.
+With four entries per group this lost enough useful states to slow
+the median proof on `mrcpspj30-53-3i` from 408 to 643 ms.
+
+The [revised cache](../benchmarks/results/project-budget-cache.tsv)
+includes both remaining budgets in the lookup. It stores all 119 key
+bits and the failed deadline in 16 bytes. Collisions can evict an
+entry but cannot turn a different state into a match. The table
+uses at most 8 MiB. In three pairs against milestone 65, median
+process peak memory fell from 70.8 to 47.7 MiB. Median solve time
+fell from 376 to 336 ms, though one run was slower. All runs proved
+34. Other builds and benchmarks shared the host.
+
+An independent test compares the search with enumeration of start
+times and mode choices on 128 four-task projects with two renewable
+resources and two budgets.
