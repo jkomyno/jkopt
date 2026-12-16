@@ -253,6 +253,8 @@ impl Dive<'_> {
     ) -> Option<Incumbent> {
         let mut branches = Vec::new();
         let mut cursor = 0;
+        let mut conflicts = 0;
+        let mut deepest = 0;
 
         while self.budget > 0 && !stop() {
             if self.propagate(stop) {
@@ -263,6 +265,7 @@ impl Dive<'_> {
                     branches.clear();
                     self.trail.clear();
                     self.depth = 0;
+                    deepest = 0;
                     self.saved.fill(0);
                 }
 
@@ -272,6 +275,10 @@ impl Dive<'_> {
                     if let Some(other) = second {
                         branches.push((self.trail.len(), j, other));
                         self.depth += 1;
+                    }
+                    if self.depth > deepest {
+                        deepest = self.depth;
+                        conflicts = 0;
                     }
                     self.set(j, first, true);
                     continue;
@@ -287,6 +294,15 @@ impl Dive<'_> {
                 }
             }
             if self.budget == 0 {
+                return None;
+            }
+
+            // Repeated dead ends at the same or shallower depth can
+            // consume the whole dive. Leave time for the other row
+            // order or the LP. This never prunes a search node.
+            conflicts += 1;
+
+            if conflicts >= 32 {
                 return None;
             }
 
