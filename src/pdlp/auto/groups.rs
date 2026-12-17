@@ -327,10 +327,17 @@ pub(super) fn solve(
         return None;
     }
 
-    let mut s = simplex::Simplex::new(&reduction.reduced).ok()?;
-    let mut settings = opts.clone();
-    settings.time_limit = opts.time_limit.map(|t| t.saturating_sub(start.elapsed()));
-    let result = s.solve(&reduction.reduced, &settings);
+    let q = &reduction.reduced;
+
+    if let Some(point) = super::corner::trial(q, opts, start, iterations) {
+        return Some(reduction.recover(p, point.x, point.y));
+    }
+    if expired() || *iterations >= opts.iteration_limit {
+        return None;
+    }
+
+    let mut s = simplex::Simplex::new(q).ok()?;
+    let result = s.solve_after(q, opts, start, *iterations);
     *iterations = result.iterations;
 
     (result.status == Status::Optimal).then(|| reduction.recover(p, result.x, result.y))

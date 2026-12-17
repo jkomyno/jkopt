@@ -1,6 +1,7 @@
 //! Cold-start LP method selection. Once simplex takes over it owns the session.
 
 mod assignment;
+mod corner;
 mod groups;
 mod packing;
 #[cfg(feature = "direct")]

@@ -38,7 +38,8 @@ pub(super) fn mixed_trial(
     }
 
     let reduction = Reduction::new(p, || opts.expired(start))?;
-    let point = solve(&reduction.problem, opts, start, iterations)?;
+    let point = super::corner::trial(&reduction.problem, opts, start, iterations)
+        .or_else(|| solve(&reduction.problem, opts, start, iterations))?;
     Some(reduction.recover(point))
 }
 
@@ -226,7 +227,12 @@ impl Reduction {
                             && ((mixed && (height == 1 || width == 2))
                                 || implied(row, j, rhs[i], p.var_bounds()))
                     })
-                    .min_by_key(|&j| cols[j].len())
+                    .min_by_key(|&j| {
+                        (
+                            mixed && !implied(row, j, rhs[i], p.var_bounds()),
+                            cols[j].len(),
+                        )
+                    })
                 else {
                     continue;
                 };
@@ -396,6 +402,16 @@ mod tests {
                 Bounds::new(vec![0.; 2], vec![2., f64::INFINITY]).unwrap(),
             )
             .unwrap();
+            // With y >= 0 the equality already implies its bound.
+            let simple = Reduction::new(&lp, || false).unwrap();
+            assert_eq!(simple.cols, [0]);
+            assert_eq!(simple.rows, [1]);
+            // Force both pivot choices to retain a bound, keeping
+            // the same optimum but exercising both signs of a.
+            let mut lp = lp;
+            let lower = if a > 0. { 2. } else { 6. };
+            lp.set_var_bounds(Bounds::new(vec![0., lower], vec![2., f64::INFINITY]).unwrap())
+                .unwrap();
             let r = Reduction::new(&lp, || false).unwrap();
             let bounds = r.problem.row_bounds();
 
