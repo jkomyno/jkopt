@@ -894,13 +894,30 @@ impl Simplex {
     }
 
     fn start_shifted(&mut self, problem: &Problem, phase: Phase, shifts: Vec<f64>) -> State {
+        let (m, n) = (problem.num_rows(), problem.num_vars());
+        let balance = phase == Phase::DualFeasibility
+            && m >= 512
+            && n.saturating_mul(4) >= m.saturating_mul(7)
+            && self.rows.nnz() / m >= 6;
+
         let bounds: Vec<_> = intervals(problem)
             .zip(&self.scale)
-            .map(|(b, &d)| {
+            .enumerate()
+            .map(|(j, (b, &d))| {
                 if phase == Phase::DualFeasibility {
+                    // Any positive finite box intersects every recession
+                    // ray near zero. On wide bases temper variable scaling
+                    // and allow more activity in heavily scaled rows.
+                    let radius = if !balance {
+                        1.
+                    } else if j < n {
+                        1. / d.sqrt()
+                    } else {
+                        d.sqrt()
+                    };
                     Interval {
-                        lo: if b.lo.is_finite() { 0.0 } else { -1.0 },
-                        hi: if b.hi.is_finite() { 0.0 } else { 1.0 },
+                        lo: if b.lo.is_finite() { 0.0 } else { -radius },
+                        hi: if b.hi.is_finite() { 0.0 } else { radius },
                     }
                 } else {
                     Interval {
@@ -2244,7 +2261,7 @@ impl Simplex {
 
     // When neither side is feasible and a cost points to infinity,
     // minimize the same objective on the recession cone intersected
-    // with the unit box. Zero is feasible. An optimum of zero supplies
+    // with a bounded box. Zero is feasible. An optimum of zero supplies
     // dual-feasible prices for the original LP. Only the basis and
     // prices are carried over, even if the auxiliary optimum is negative.
     fn dual_phase_one(
@@ -2555,6 +2572,27 @@ mod tests {
                 (0..n).filter(|&i| values[i] != 0.).collect::<Vec<_>>()
             );
         }
+    }
+
+    #[test]
+    fn auxiliary_box_preserves_recession_signs_and_original_bounds() {
+        let m = 512;
+        let n = 2 * m;
+        let entries = (0..m).flat_map(|i| (0..6).map(move |k| (i, (2 * i + k) % n, 1.)));
+        let lp = Problem::minimize(
+            vec![1.; n],
+            Csr::from_triplets(m, n, entries).unwrap(),
+            Bounds::at_most(vec![8.; m]).unwrap(),
+            Bounds::nonnegative(n),
+        )
+        .unwrap();
+        let mut simplex = Simplex::with_scale(&lp, vec![4.; n + m]);
+        let aux = simplex.start(&lp, Phase::DualFeasibility);
+        assert_eq!((aux.bounds[0].lo, aux.bounds[0].hi), (0., 0.5));
+        assert_eq!((aux.bounds[n].lo, aux.bounds[n].hi), (-2., 0.));
+        let original = simplex.start(&lp, Phase::Optimize);
+        assert_eq!(original.bounds[0].hi, f64::INFINITY);
+        assert_eq!(original.bounds[n].hi, 2.);
     }
 
     #[test]
