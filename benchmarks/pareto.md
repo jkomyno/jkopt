@@ -6,6 +6,61 @@ which has the lower median solve time? A lead on either aggregate can hide
 losses on individual problems. Run `python3 scripts/pareto_report.py` to
 recompute the paired counts from the [trial records](results/pareto/).
 
+## Current LP comparison
+
+At `f4960e8`, jkopt beat Gurobi 14 on **34 of 62** jointly verified
+Netlib models in [four rounds](results/pareto/netlib-balance-peer.tsv).
+The license limits this comparison to 2,000 rows and 2,000 columns.
+At 250 ms and tolerance 1e-8, jkopt verified 64 of 64 models and Gurobi
+verified 62. The new build retained all 30 [previous wins](results/pareto/netlib-presolve-peer.tsv)
+and added `degen3`, `grow7`, `scfxm2` and `scsd6`. The sum of positive
+median gaps fell from 98.06 to 69.32 ms across those separate runs.
+The largest remaining gaps were `maros` (15.41 ms), `perold` (9.49 ms)
+and `pilot4` (7.60 ms).
+
+In [12 alternating rounds](results/pareto/netlib-balance-retest.tsv)
+jkopt beat its previous build on all five models in every round.
+The table reports median milliseconds. The lead on `degen3` is under
+1% and the loss on `ganges` is under 2%.
+
+| Model | Before | After | Gurobi 14 | Rounds faster than Gurobi |
+|---|---:|---:|---:|---:|
+| degen3 | 72.010 | 58.285 | 58.762 | 10/12 |
+| ganges | 4.542 | 4.175 | 4.113 | 1/12 |
+| maros | 34.892 | 28.963 | 13.437 | 0/12 |
+| pilot4 | 25.761 | 22.420 | 14.874 | 0/12 |
+| bnl1 | 19.480 | 16.451 | 13.186 | 0/12 |
+
+Both builds verified [91 of 91 Netlib LPs](results/pareto/netlib-balance.tsv)
+in two alternating rounds with a 10 s budget. Of the 91 medians, 70
+fell and 21 rose. No increase exceeded 5%. All five [focus models](results/pareto/netlib-balance-focus.tsv)
+and the five [previously slower cases](results/pareto/netlib-balance-slow.tsv)
+had lower medians over eight alternating rounds. The latter differences
+were all under 2%.
+
+All 70 generated cases beat Gurobi on median solve time. These comprise
+[14 original models](results/pareto/generated-balance-peer.tsv),
+eight narrow cases on [121732](results/pareto/generated-balance-narrow.tsv)
+and [121733](results/pareto/generated-balance-fresh.tsv), and 48 mixed
+cases on [121734](results/pareto/generated-balance-mixed.tsv),
+[121781](results/pareto/generated-balance-held.tsv) and
+[ten more seeds](results/pareto/generated-balance-seeds.tsv).
+Seven narrow cases rose by less than 1% relative to the old binary.
+The mixed cases include rescalings and share a planted optimum structure.
+They do not establish performance on arbitrary mixed LPs.
+
+The earlier build slowed several wide models. The final build restores
+the original ratio test. It scans eight entries at once only when
+collecting the nonzero positions of an inverse row or pivot direction.
+The scan preserves index order and retains nonfinite values for checking.
+Wide scaling now requires fewer than ten nonzeros per column on average.
+This restores the original scaling on `forplan` and `wood1p`.
+
+For reproduction, follow the box corner commands below with `f4960e8`
+as AFTER and the same `d9440c6` baseline. Skip the separate four-model
+large case run. The mixed seeds below are repeat checks of the same
+inputs used on `98e38ec`. They were held out only for that earlier build.
+
 ## Box corners, scaling and dual pricing
 
 The [12-round retests](results/pareto/netlib-corner-retest.tsv) compare
