@@ -184,11 +184,32 @@ pub(super) fn solve(
 
     let mut y = vec![0.; m];
 
-    // Start with feasible prices on the right. Subtracting the cheapest
-    // incident cost removes large column offsets before the first search.
-    for (j, &[_, v]) in edges.iter().enumerate() {
-        if !fixed[j] {
-            y[v] = f64::min(y[v], cost(j));
+    // Estimate job offsets from column means. Use one common half-unit
+    // shift before flooring. Newly introduced workers take the best
+    // feasible response to these prices, including after each repair.
+    // Bound the sum of absolute costs so integer accumulation is exact.
+    if cfg!(feature = "assignment-prices")
+        && supplies.is_empty()
+        && p.objective()
+            .iter()
+            .all(|c| c.fract() == 0. && c.abs() * (edges.len() as f64) < 2_f64.powi(53))
+    {
+        for (j, &[_, v]) in edges.iter().enumerate() {
+            y[v] += cost(j);
+        }
+
+        for (v, price) in y.iter_mut().enumerate() {
+            if *price != 0. {
+                *price = (*price / p.constraints().row(v).0.len() as f64 + 0.5).floor();
+            }
+        }
+    } else {
+        // Start with feasible prices on the right. Subtracting the cheapest
+        // incident cost removes large column offsets before the first search.
+        for (j, &[_, v]) in edges.iter().enumerate() {
+            if !fixed[j] {
+                y[v] = f64::min(y[v], cost(j));
+            }
         }
     }
 
@@ -208,17 +229,34 @@ pub(super) fn solve(
 
         *iterations += 1;
         // Dual feasibility on the newly introduced left vertex.
-        y[root] = p
-            .constraints()
-            .row(root)
-            .0
-            .iter()
-            .filter(|&&j| !fixed[j as usize])
-            .map(|&j| {
-                let j = j as usize;
-                cost(j) - y[edges[j][1]]
-            })
-            .fold(f64::INFINITY, f64::min);
+        let mut best = f64::INFINITY;
+        let mut free = None;
+
+        for &j in p.constraints().row(root).0 {
+            let j = j as usize;
+
+            if fixed[j] {
+                continue;
+            }
+            let v = edges[j][1];
+            let price = cost(j) - y[v];
+
+            if price < best {
+                best = price;
+                free = None;
+            }
+            if price == best && mate[v].is_none() {
+                free = Some(j);
+            }
+        }
+        y[root] = best;
+
+        // A free tight edge is already a shortest augmenting path.
+        if let Some(j) = free {
+            mate[root] = Some(j);
+            mate[edges[j][1]] = Some(j);
+            continue;
+        }
 
         // Only clear right vertices touched by the last search. Every
         // left distance is overwritten on entry to the alternating tree.

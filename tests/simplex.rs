@@ -723,6 +723,27 @@ fn assignment_reassigns_a_greedy_match_and_restores_scaled_prices() {
 }
 
 #[test]
+fn assignment_repairs_collisions_after_rounding_signed_job_prices() {
+    // Two workers prefer the same job. A later cheaper edge must also
+    // invalidate any free edge retained at a higher price.
+    let costs = vec![8., -10., 7., 7., -8., 5., 10., -10., 9.];
+    let entries = (0..9).flat_map(|j| [(j / 3, j, 1.), (3 + j % 3, j, 1.)]);
+    let lp = Problem::minimize(
+        costs,
+        Csr::from_triplets(6, 9, entries).unwrap(),
+        Bounds::equal_to(vec![1.; 6]).unwrap(),
+        Bounds::nonnegative(9),
+    )
+    .unwrap();
+    let mut solver = Solver::new_auto(&lp, settings()).unwrap();
+    let sol = solver.solve();
+    assert_eq!(sol.status, Status::Optimal);
+    assert_eq!((sol.objective, sol.dual_objective), (3., 3.));
+    assert_eq!(sol.x, [1., 0., 0., 0., 0., 1., 0., 1., 0.]);
+    assert!(solver.basis().is_none());
+}
+
+#[test]
 fn odd_cycles_require_fractional_assignments() {
     let lp = Problem::minimize(
         vec![1.; 6],

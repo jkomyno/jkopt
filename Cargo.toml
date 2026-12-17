@@ -28,6 +28,8 @@ direct = ["dep:faer"]
 # Let a mixed-integer search without a point probe both children of its root
 # split with paired PDHG lanes. Off by default while it is being evaluated.
 sibling-probes = []
+# Estimate integral assignment prices from rounded job means before matching.
+assignment-prices = []
 
 [dependencies]
 # Pinned exactly: the kernel interface changes between releases.
