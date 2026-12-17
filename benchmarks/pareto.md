@@ -8,6 +8,93 @@ recompute the paired counts from the [trial records](results/pareto/).
 
 ## Current LP comparison
 
+In the [12-round comparison](results/pareto/netlib-seeded-all.tsv),
+`8db091f` verified all 64 eligible Netlib models at 1e-8 within
+250 ms. Gurobi 14 verified 62 under the same checks. The local license
+limits the comparison to 2,000 rows and columns. Median solve time
+favored jkopt on 59 of 62 common passes, up from 58. Positive gaps
+totaled 8.63 ms, down from 11.35 ms. The three losses were `maros`,
+`modszk1` and `vtpbase`.
+
+The [four-round comparison](results/pareto/netlib-seeded-peer.tsv)
+also lost `seba`. Its lead in the longer full run reversed again
+in the [individual retests](results/pareto/netlib-seeded-retest.tsv)
+shown below in ms. The new win on `scrs8` held in all 12 individual
+rounds. It took 866 iterations including the initial exchanges, down
+from 1,380.
+
+| Model | Before | After | Gurobi 14 | Rounds faster than Gurobi |
+|---|---:|---:|---:|---:|
+| maros | 22.339 | 21.438 | 14.049 | 0/12 |
+| pilot4 | 14.929 | 14.969 | 15.681 | 12/12 |
+| perold | 28.338 | 28.470 | 40.977 | 12/12 |
+| modszk1 | 5.687 | 5.177 | 3.782 | 0/12 |
+| scrs8 | 4.875 | 3.315 | 3.532 | 12/12 |
+| vtpbase | 0.751 | 0.632 | 0.598 | 2/12 |
+| sc205 | 0.601 | 0.590 | 0.938 | 11/12 |
+| scorpion | 0.749 | 0.753 | 0.898 | 11/12 |
+| gfrd-pnc | 2.536 | 2.219 | 2.382 | 10/12 |
+| ganges | 4.202 | 4.047 | 4.689 | 11/12 |
+| degen3 | 61.680 | 59.454 | 62.374 | 12/12 |
+| seba | 0.987 | 1.008 | 0.985 | 4/12 |
+| boeing1 | 2.961 | 2.892 | 3.073 | 10/12 |
+| bnl1 | 11.972 | 11.571 | 13.733 | 12/12 |
+| bandm | 3.140 | 3.019 | 3.764 | 12/12 |
+| finnis | 1.912 | 1.889 | 2.200 | 12/12 |
+| e226 | 2.902 | 2.803 | 3.422 | 12/12 |
+| scfxm3 | 12.080 | 11.648 | 13.953 | 12/12 |
+
+Both builds verified [91 of 91 models](results/pareto/netlib-seeded.tsv)
+in two alternating rounds with a 10 s limit. Medians fell on 67 and
+rose on 24. Both increases above 5% reversed in [12 more rounds](results/pareto/netlib-seeded-controls.tsv).
+All five [first-batch models](results/pareto/netlib-seeded-focus.tsv)
+and four [second-batch models](results/pareto/netlib-seeded-next.tsv)
+improved over eight rounds.
+
+All 148 generated LPs verified and beat Gurobi on median solve time.
+These reuse earlier seeds. Both groups of four mixed LPs were slower
+than the prior build on [121834](results/pareto/generated-seeded-mixed.tsv)
+and [121881](results/pareto/generated-seeded-held.tsv).
+
+### Changes to the starting basis and factorization
+
+If nonnegative variables sum to one, each is at most one. Setting
+every improving variable to one can violate the equality by a large
+amount. On long, disjoint unit sums, the new simplex trial puts a
+minimum-cost member into the basis and the others at zero. In
+minimization units the group price is the minimum cost, so all other
+members have nonnegative reduced costs. The selected columns form a
+diagonal submatrix on those rows. This permits direct exchanges with
+the activity columns. Each exchange consumes one iteration. Other
+rows can still be infeasible, and original-model checks still apply.
+
+The trial uses groups of at least eight members and skips this start
+if more than 32 groups qualify. Each variable must name its group as
+the witness for its implied bound. This ensures disjointness even
+when the model contains other overlapping sums. The trial doubles
+the relative weight of equality violations during row scaling and
+uses the unit reference for approximate dual pricing.
+
+Sparse, wide equality trials now visit longer rows first and use
+unit-reference pricing. Small inequality-heavy trials that remove fixed
+columns can keep a bound on a substituted variable as a short row.
+The factorization also recycles storage from the previous basis during
+each rebuild. Unused buffers are released at the end of the rebuild.
+
+### Reproduction
+
+Use the [previous comparison](#interior-margin-and-recession-box)
+with direct builds at `417847e` and `8db091f` and the same generated
+models. For the two eight-round batches, use
+`--only maros modszk1 scrs8 vtpbase ganges` and
+`--only bnl1 seba degen3 scfxm3 sc205`. Retest each table entry
+separately for 12 rounds. To list unresolved full-suite comparisons,
+run `python3 scripts/pareto_report.py --suite netlib-seeded-all --require-dominance`.
+
+The control command uses `--rounds 12 --only adlittle stocfor1`.
+
+## Interior margin and recession box
+
 In the [12-round full comparison](results/pareto/netlib-margin-all.tsv),
 `417847e` verified all 64 eligible Netlib models at 1e-8 within
 250 ms. Gurobi 14 verified 62 under the same checks. The local license
