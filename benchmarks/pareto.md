@@ -6,6 +6,152 @@ which has the lower median solve time? A lead on either aggregate can hide
 losses on individual problems. Run `python3 scripts/pareto_report.py` to
 recompute the paired counts from the [trial records](results/pareto/).
 
+## Follow-up at f92d118
+
+The baseline for this update is `90b2379`. We kept the original runs below
+for comparison. The new build added a proof on a real allocation problem,
+solved more quadratic programs, and brought one more cone problem under
+the deadline. It still trails Gurobi on compact MILP coverage and the conic
+solvers on CBLIB.
+
+### Resource comparisons
+
+Run `python3 scripts/pareto_report.py --resources` to compare three medians
+on each MILP that both solvers passed in every trial. A solver dominates
+when it uses no more solve time, process wall time or peak resident memory,
+and uses strictly less of at least one. Wall time and memory include the
+adapter process. jkopt runs as a native executable and the other solvers
+use Python bindings. These measurements describe the tested commands.
+They cannot isolate memory use inside each solver.
+
+| Suite | Peer | jkopt checked | Peer checked | jkopt dominates | Peer dominates | Tradeoff or tie |
+|---|---|---:|---:|---:|---:|---:|
+| Allocation | Each of Gurobi, HiGHS and SCIP | 17/17 | 17/17 | 17 | 0 | 0 |
+| Compact | Gurobi | 18/72 | 21/72 | 12 | 0 | 2 |
+| Compact | HiGHS | 18/72 | 12/72 | 7 | 0 | 2 |
+| Compact | SCIP | 18/72 | 13/72 | 10 | 0 | 1 |
+
+The [compact rerun](results/pareto/compact-update.tsv) retained all 17
+previous proofs. It reuses the archived competitor runs under the same
+one-second budget. Of the 17 shared passes with the previous build,
+seven were faster and ten slower. Comparing finite values without audit
+flags at 1e-8 relative and absolute tolerance, two incumbents improved,
+six worsened, 13 bounds strengthened and 12 weakened. These single runs
+overlapped builds. The official audit still rejects `supportcase26`.
+[Exact enumeration](milp-23.md#why-the-official-audit-fails) reproduced
+1745.124182346033 from binary64 inputs. We retained the official reference.
+
+### Max-min allocation
+
+[The new presolver](../src/pdlp/milp/allocation.rs) counts how many items
+each recipient needs for a target, assuming they can pick their favorite
+items first. If these counts exceed the supply, the target is impossible.
+It searches for a disjoint matching attaining the highest remaining target.
+When matching fails with up to 10 items and 16 recipients, a subset
+dynamic program maximizes the minimum utility over all partitions.
+Larger unresolved cases continue through the usual search. The solver
+checks the assignment on every original row and bound before acceptance.
+
+On `opt1217`, improving the minimum utility beyond 16 would require at
+least 49 items among the 16 recipients. Only 48 exist. Matching attains
+16, giving objective −16 without branching. The baseline had the same
+incumbent and a bound of −19.43 at timeout. Three fresh trials gave median
+solve times of 0.064 ms for jkopt, 22.96 ms for Gurobi, 123.45 ms for SCIP
+and 285.29 ms for HiGHS. Median process times were 13.2 ms for jkopt
+and 134.2 ms for Gurobi.
+
+The [new suite](results/pareto/allocations.tsv) combines this transfer case
+with 16 [generated instances](../scripts/generated_allocations.py). The
+generator enumerates all 59,049 assignments for three recipients and ten
+items or all 65,536 for four and eight. Half of the instances give every
+recipient the same favorite item. Each family uses seeds 100–103.
+All 204 solver runs passed. The results apply to these families and sizes.
+The compact and allocation counts overlap on `opt1217`.
+
+### Quadratic programs
+
+The [direct solver](../src/pdlp/direct.rs) eliminates one dual variable
+per variable bound before factorization. For n variables and m rows the
+system shrinks from 2n + m to n + m. The eliminated block contributes
+a diagonal term, updated whenever the penalty changes. A test substitutes
+the recovered direction into the original equations across four penalty
+settings. On larger automatic solves the Newton trial gets up to 90% of
+the solve budget. Wide and fully boxed problems retain a longer ADMM
+warmup. The Newton solver delays iterative refinement until closer to
+complementarity. Original-unit acceptance criteria are unchanged.
+
+[Two further rounds](results/pareto/maros-update.tsv) ran after the builds
+and verification jobs finished. On one Apple M1 Pro CPU thread, each solve
+had a 0.25 second budget including setup. The original-unit KKT check
+required 1e-6. SGM10 uses a ten-second shift and charges the full budget
+for failed and late solves. The table gives its median across rounds.
+
+| Solver | Round 1 | Round 2 | Passed both of 138 | SGM10 |
+|---|---:|---:|---:|---:|
+| Baseline | 114 | 114 | 114 | 59.7 ms |
+| jkopt | 121 | 122 | 121 | 51.3 ms |
+| PIQP 0.8.1 | 120 | 119 | 119 | 58.0 ms |
+
+jkopt kept every baseline pass and lowered median time on 105 of 114.
+The largest regression was 20.1 ms on `qscfxm2`. Against PIQP, jkopt
+won on 32 of 114 shared passes. The sums of those medians were 2.75 s
+for jkopt and 2.93 s for PIQP. A few larger gains outweighed many smaller
+losses. PIQP alone of the pair passed `aug2dqp`, `cvxqp3_m`, `ksip`,
+`qpilotno` and `qscfxm3` consistently.
+
+In [two rounds overlapping builds](results/pareto/maros-load.tsv), jkopt
+verified 122 and 117, the baseline 114 and 111, and PIQP 120 and 114.
+jkopt was faster on 94 of 111 shared passes against the baseline and
+31 of 107 against PIQP. Requiring every round to pass penalizes deadline
+crossings. The two experiments are reported separately.
+
+### Cone programs
+
+The [paired CBLIB run](results/pareto/cblib-update.tsv) improved from two
+to three verified cases out of 41. On `chainsing-1000-3`, total setup
+and solve time fell from 334 ms to 133 ms. For affine cone problems with
+at least 4,096 nonzeros, setup now tries at most 32 power iterations
+before using the unit norm bound from diagonal scaling. Projection uses
+one square root at ordinary magnitudes and recomputes the norm with
+`hypot` if squaring overflows or underflows. Both shared passes sped up.
+38 cases still missed the deadline. Some large cases spent more than
+the entire budget in setup. The previous peer runs verified six each.
+
+### Reproduce the update
+
+Set `BEFORE` and `AFTER` to separate absolute directories. Run this
+in a checkout of `90b2379` to save the baseline executables.
+
+```sh
+mkdir -p "$BEFORE"
+PYTHONPATH=scripts python3 - "$BEFORE" <<'PY'
+import sys
+from pathlib import Path
+import bench_binary
+
+directory = Path(sys.argv[1])
+bench_binary.build(directory, "maros", ["direct"])
+bench_binary.build(directory, "cblib")
+PY
+```
+
+With the pinned inputs cached, run the following commands from the
+updated repository root. Repeat both MILP commands three times.
+The compact model list and original budgets appear below.
+
+```sh
+mkdir -p "$AFTER"
+PYTHONPATH=scripts python3 -c 'from pathlib import Path; import sys, bench_binary; bench_binary.build(Path(sys.argv[1]), "cblib")' "$AFTER"
+mise exec -- cargo build --locked --release --features direct --bin jkopt
+python3 scripts/generated_allocations.py
+uv run --with gurobipy==14.0.0 scripts/compare_miplib.py target/release/jkopt --seconds 1 --manifest .cache/allocations.tsv --solvers highs scip gurobi
+uv run --with gurobipy==14.0.0 scripts/compare_miplib.py target/release/jkopt --seconds 1 --manifest benchmarks/transfer.tsv --solvers highs scip gurobi --names opt1217
+uv run scripts/compare_maros.py --baseline "$BEFORE/maros" --solvers jkopt piqp --rounds 2 --time-limit .25
+uv run scripts/compare_cblib.py --jkopt-pair "$BEFORE/cblib" "$AFTER/cblib" --time-limit .25
+```
+
+## Original comparison at 36ceab2
+
 | Suite | Models | Peer | jkopt checked | Peer checked | jkopt faster on shared passes |
 |---|---:|---|---:|---:|---:|
 | Netlib | 91 | HiGHS 1.16.1 | 84 | 81 | 49/81 |
@@ -19,7 +165,7 @@ recompute the paired counts from the [trial records](results/pareto/).
 | Maros QP | 138 | PIQP | 114 | 119 | 29/108 |
 | CBLIB | 41 | Clarabel | 2 | 6 | 0/2 |
 
-## Timing networks
+### Timing networks
 
 The [projection](../src/pdlp/milp/paths.rs) recognizes a forest of bounded
 times with at most one outgoing arc per vertex. Each arc limits
@@ -52,7 +198,7 @@ for SCIP and 665.92 ms for HiGHS. Iskar also appears in the compact set.
 All four solvers passed [every timing trial](results/pareto/paths.tsv).
 jkopt had the lowest median on each of the 16 generated cases and Iskar.
 
-## Broader comparisons
+### Broader comparisons
 
 On [72 compact MILPs](results/pareto/compact.tsv), the new build retained
 all 16 previous proofs and added Iskar. Both builds returned 60 incumbents
@@ -78,7 +224,7 @@ experiment skipping the initial ADMM steps on cold quadratic solves
 exchanged one verified case for another in two rounds. The published
 build retains the existing warmup.
 
-## Measurement and reproduction
+### Measurement and reproduction
 
 Apple M1 Pro, one CPU thread per solver, release builds with `direct`.
 The baseline is `e013d95` and the solver changes end at `36ceab2`.

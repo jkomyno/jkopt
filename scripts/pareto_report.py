@@ -1,7 +1,9 @@
 """Compare coverage and paired median times in the checked benchmark archives."""
 
+import argparse
 import csv
 from collections import defaultdict
+from math import isfinite
 from pathlib import Path
 from statistics import median
 
@@ -21,7 +23,12 @@ def checked_time(suite, row):
     return float(row["seconds"])
 
 
-def compare(suite, local, rounds):
+def dominates(a, b):
+    """Minimize all recorded metrics, requiring at least one strict improvement."""
+    return a != b and all(x <= y for x, y in zip(a, b, strict=True))
+
+
+def compare(suite, local, rounds, resources=False):
     samples = defaultdict(lambda: defaultdict(dict))
     with (RESULTS / f"{suite}.tsv").open() as source:
         for row in csv.DictReader(source, delimiter="\t"):
@@ -30,7 +37,14 @@ def compare(suite, local, rounds):
             group = samples[row["solver"]][key]
             if trial in group:
                 raise ValueError(f"duplicate trial for {suite} {key}")
-            group[trial] = checked_time(suite, row)
+            elapsed = checked_time(suite, row)
+            if resources and elapsed is not None:
+                values = (elapsed, float(row["wall_s"]), float(row["peak_mib"]))
+                if not all(isfinite(x) and x >= 0 for x in values):
+                    raise ValueError(f"invalid resource measurement for {suite} {key}")
+                group[trial] = values
+            else:
+                group[trial] = elapsed
 
     times = {}
     for solver, cases in samples.items():
@@ -39,7 +53,12 @@ def compare(suite, local, rounds):
             if set(values) != set(range(1, rounds + 1)):
                 raise ValueError(f"incomplete trials for {suite} {solver} {case}")
             if None not in values.values():
-                times[solver][case] = median(values.values())
+                if resources:
+                    times[solver][case] = tuple(
+                        map(median, zip(*values.values(), strict=True))
+                    )
+                else:
+                    times[solver][case] = (median(values.values()),)
 
     ours = times.pop(local)
     for solver, theirs in times.items():
@@ -47,8 +66,8 @@ def compare(suite, local, rounds):
         if not cases <= samples[local].keys():
             raise ValueError(f"missing local cases for {solver}")
         both = ours.keys() & theirs.keys()
-        faster = sum(ours[k] < theirs[k] for k in both)
-        slower = sum(ours[k] > theirs[k] for k in both)
+        faster = sum(dominates(ours[k], theirs[k]) for k in both)
+        slower = sum(dominates(theirs[k], ours[k]) for k in both)
         yield (
             suite,
             solver,
@@ -63,6 +82,13 @@ def compare(suite, local, rounds):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--resources",
+        action="store_true",
+        help="compare solve time, process wall time and peak RSS jointly on MILPs",
+    )
+    resources = parser.parse_args().resources
     print(
         "suite",
         "peer",
@@ -70,9 +96,9 @@ if __name__ == "__main__":
         "jkopt",
         "peer_checked",
         "both",
-        "faster",
-        "slower",
-        "tied",
+        "dominates" if resources else "faster",
+        "dominated" if resources else "slower",
+        "incomparable_or_tied" if resources else "tied",
         sep="\t",
     )
     for args in [
@@ -83,6 +109,18 @@ if __name__ == "__main__":
         ("paths", "jkopt", 3),
         ("maros", "jkopt", 1),
         ("cblib", "jkopt", 1),
+        ("compact-update", "jkopt", 1),
+        ("allocations", "jkopt", 3),
+        ("maros-load", "jkopt", 2),
+        ("maros-update", "jkopt", 2),
+        ("cblib-update", "after", 1),
     ]:
-        for result in compare(*args):
+        if resources and args[0] not in (
+            "compact",
+            "compact-update",
+            "paths",
+            "allocations",
+        ):
+            continue
+        for result in compare(*args, resources=resources):
             print(*result, sep="\t")

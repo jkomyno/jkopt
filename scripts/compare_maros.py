@@ -325,7 +325,12 @@ def main():
     parser.add_argument("--relative", action="store_true",
                         help="also set relative tolerances to --tolerance (default 0)")
     parser.add_argument("--solvers", nargs="+", choices=SOLVERS, default=list(SOLVERS))
+    parser.add_argument("--baseline", type=Path, help="also run a saved Maros bench executable")
     options = parser.parse_args()
+    binaries = {}
+    if options.baseline:
+        binaries["baseline"] = options.baseline.resolve()
+        options.solvers.insert(0, "baseline")
     if options.rounds < 1 or not all(math.isfinite(v) and v > 0
                                      for v in (options.time_limit, options.tolerance)):
         parser.error("rounds, time limit and tolerance must be positive and finite")
@@ -345,17 +350,18 @@ def main():
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     writer.writerow(["round", "solver", "name", "tolerance", "relative", "limit", *Score._fields])
     samples = {name: {case["name"]: [] for case in cases} for name in options.solvers}
-    workers = {name: Worker(name) for name in options.solvers if name != "jkopt"}
+    workers = {name: Worker(name) for name in versions}
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
-        binary = bench_binary.build(directory, "maros", ["direct"]) if "jkopt" in options.solvers else None
+        if "jkopt" in options.solvers:
+            binaries["jkopt"] = bench_binary.build(directory, "maros", ["direct"])
         for trial in range(options.rounds):
             for index, case in enumerate(cases):
                 solver, lp = read(case, directory / "case.mps")
                 hessian = solver.getModel().hessian_
                 shift = (trial + index) % len(options.solvers)
                 for name in options.solvers[shift:] + options.solvers[:shift]:
-                    result = (run_jkopt(binary, case, lp, options) if name == "jkopt"
+                    result = (run_jkopt(binaries[name], case, lp, options) if name in binaries
                               else workers[name].solve(case, options))
                     row = score(lp, hessian, case, result, options)
                     samples[name][case["name"]].append(row)
