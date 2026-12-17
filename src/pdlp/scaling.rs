@@ -56,16 +56,24 @@ impl Scaling {
         let (unit_rows, unit_cols) = (vec![1.0; scaled.nrows()], vec![1.0; scaled.ncols()]);
 
         for _ in 0..GEOMETRIC_ITERATIONS {
-            let (mut row_range, _) = abs_range(&scaled);
+            let mut row_range = abs_range::<true>(&scaled);
             equalize_cone_rows(&mut row_range, cones);
-            apply(&mut scaled, &mut row, &mut col, &row_range, &unit_cols);
-            let (_, col_range) = abs_range(&scaled);
-            apply(&mut scaled, &mut row, &mut col, &unit_rows, &col_range);
+            let rows_changed = apply(&mut scaled, &mut row, &mut col, &row_range, &unit_cols);
+            let col_range = abs_range::<false>(&scaled);
+            let cols_changed = apply(&mut scaled, &mut row, &mut col, &unit_rows, &col_range);
+
+            // Only stop at an exact fixed point of the complete pass.
+            if !rows_changed && !cols_changed {
+                break;
+            }
         }
         for _ in 0..RUIZ_ITERATIONS {
             let (mut row_max, col_max) = abs_reduce(&scaled, f64::max);
             equalize_cone_rows(&mut row_max, cones);
-            apply(&mut scaled, &mut row, &mut col, &row_max, &col_max);
+
+            if !apply(&mut scaled, &mut row, &mut col, &row_max, &col_max) {
+                break;
+            }
         }
 
         let (mut row_sum, col_sum) = abs_reduce(&scaled, |a, b| a + b);
@@ -197,35 +205,28 @@ fn abs_reduce(matrix: &Csr<f64>, combine: impl Fn(f64, f64) -> f64) -> (Vec<f64>
     (rows, cols)
 }
 
-/// The product of the smallest and largest nonzero magnitudes of every row and
-/// column, or zero where there is none.
-fn abs_range(matrix: &Csr<f64>) -> (Vec<f64>, Vec<f64>) {
-    let widen = |range: &mut (f64, f64), magnitude: f64| {
-        range.0 = range.0.min(magnitude);
-        range.1 = range.1.max(magnitude);
-    };
+/// Geometric scaling alternates axes. Column ranges computed before
+/// the row update would already be stale when the column pass begins.
+fn abs_range<const ROWS: bool>(matrix: &Csr<f64>) -> Vec<f64> {
+    let len = if ROWS { matrix.nrows() } else { matrix.ncols() };
+    let mut ranges = vec![(f64::INFINITY, 0.0_f64); len];
 
-    let mut rows = vec![(f64::INFINITY, 0.0); matrix.nrows()];
-
-    let mut cols = vec![(f64::INFINITY, 0.0); matrix.ncols()];
-
-    for (row, row_range) in rows.iter_mut().enumerate() {
+    for row in 0..matrix.nrows() {
         let (indices, values) = matrix.row(row);
 
-        for (&col, value) in indices.iter().zip(values) {
-            if *value != 0.0 {
-                widen(row_range, value.abs());
-                widen(&mut cols[col as usize], value.abs());
+        for (&col, &value) in indices.iter().zip(values) {
+            if value != 0.0 {
+                let range = &mut ranges[if ROWS { row } else { col as usize }];
+                range.0 = range.0.min(value.abs());
+                range.1 = range.1.max(value.abs());
             }
         }
     }
 
-    let product = |(low, high): (f64, f64)| if high > 0.0 { low * high } else { 0.0 };
-
-    (
-        rows.into_iter().map(product).collect(),
-        cols.into_iter().map(product).collect(),
-    )
+    ranges
+        .into_iter()
+        .map(|(low, high)| if high > 0.0 { low * high } else { 0.0 })
+        .collect()
 }
 
 /// Divides rows and columns by the square root of their magnitudes and
@@ -236,7 +237,7 @@ fn apply(
     col: &mut [f64],
     row_magnitude: &[f64],
     col_magnitude: &[f64],
-) {
+) -> bool {
     let factor = |magnitude: &f64| {
         if *magnitude > 0.0 {
             1.0 / magnitude.sqrt()
@@ -246,6 +247,10 @@ fn apply(
     };
     let row_factor: Vec<f64> = row_magnitude.iter().map(factor).collect();
     let col_factor: Vec<f64> = col_magnitude.iter().map(factor).collect();
+
+    if row_factor.iter().chain(&col_factor).all(|&x| x == 1.) {
+        return false;
+    }
     matrix.scale(&row_factor, &col_factor);
 
     for (scale, factor) in row.iter_mut().zip(&row_factor) {
@@ -255,6 +260,7 @@ fn apply(
     for (scale, factor) in col.iter_mut().zip(&col_factor) {
         *scale *= factor;
     }
+    true
 }
 
 pub(crate) fn norm(values: &[f64]) -> f64 {
@@ -347,6 +353,18 @@ pub(super) fn power_iteration(matrix: &Csr<f64>, passes: usize) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn geometric_ranges_follow_the_updated_axis_and_keep_empty_lines() {
+        let mut a = Csr::from_triplets(2, 3, [(0, 0, -2.), (0, 2, 8.)]).unwrap();
+        let mut r = [1.; 2];
+        let mut c = [1.; 3];
+        let rows = abs_range::<true>(&a);
+        assert_eq!(rows, [16., 0.]);
+        assert!(apply(&mut a, &mut r, &mut c, &rows, &[1.; 3]));
+        assert_eq!(abs_range::<false>(&a), [0.25, 0., 4.]);
+        assert!(!apply(&mut a, &mut r, &mut c, &[1., 0.], &[1.; 3]));
+    }
 
     #[test]
     fn scaling_round_trips_points_and_equilibrates_rows() {
