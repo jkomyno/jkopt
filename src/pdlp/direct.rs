@@ -11,7 +11,7 @@ use faer::linalg::cholesky::ldlt::factor::LdltRegularization;
 use faer::sparse::linalg::cholesky::{
     LdltRef, SymbolicCholesky, SymmetricOrdering, factorize_symbolic_cholesky,
 };
-use faer::sparse::{SparseColMat, Triplet};
+use faer::sparse::{SparseColMat, SymbolicSparseColMat, Triplet};
 use faer::{Conj, MatMut, Par, Side};
 
 use super::kkt::{self, Kkt, Products};
@@ -117,6 +117,42 @@ const MAX_POLISH_VALUES: usize = 2 * 1024 * 1024;
 pub(super) const TRIAL_VALUES: usize = 3 * 1024 * 1024;
 const MAX_QP_TRIAL_VALUES: usize = 16 * 1024 * 1024;
 
+// Each constraint row is already a sorted column of the upper KKT
+// triangle. Append its diagonal last so a refactor can update it in place.
+struct Upper {
+    starts: Vec<usize>,
+    rows: Vec<usize>,
+    values: Vec<f64>,
+}
+
+impl Upper {
+    fn new(size: usize, off_diagonal: usize) -> Self {
+        let mut starts = Vec::with_capacity(size + 1);
+        starts.push(0);
+        Self {
+            starts,
+            rows: Vec::with_capacity(size + off_diagonal),
+            values: Vec::with_capacity(size + off_diagonal),
+        }
+    }
+
+    fn push(&mut self, row: usize, value: f64) {
+        self.rows.push(row);
+        self.values.push(value);
+    }
+
+    fn diagonal(&mut self, value: f64) {
+        self.push(self.starts.len() - 1, value);
+        self.starts.push(self.rows.len());
+    }
+
+    fn finish(self) -> SparseColMat<usize, f64> {
+        let n = self.starts.len() - 1;
+        let pattern = SymbolicSparseColMat::new_checked(n, n, self.starts, None, self.rows);
+        SparseColMat::new(pattern, self.values)
+    }
+}
+
 impl Factorization {
     fn new(
         problem: &Problem,
@@ -132,50 +168,48 @@ impl Factorization {
 
         // Eliminate the variable-bound duals. Their scaled identity D
         // adds D² R to the primal diagonal without creating any fill.
-        let mut entries = Vec::new();
+        let q = problem.quadratic();
+        let extra = q.map_or(0, |q| q.nnz() / 2);
+        let mut upper = Upper::new(size, problem.constraints().nnz() + extra);
 
-        if let Some(quadratic) = problem.quadratic() {
-            let sign = problem.sense().sign();
+        for (j, base) in diagonal.iter_mut().enumerate() {
+            // Problem validates exact symmetry, so row j supplies column j.
+            if let Some(q) = q {
+                let (indices, values) = q.row(j);
 
-            for row in 0..cols {
-                let (indices, values) = quadratic.row(row);
+                for (&i, &v) in indices.iter().zip(values) {
+                    let i = i as usize;
 
-                for (&col, &value) in indices.iter().zip(values) {
-                    let col = col as usize;
+                    if i > j {
+                        break;
+                    }
+                    let scale = equilibration.vars[i] * equilibration.vars[j];
+                    let value = problem.sense().sign() * v * scale;
 
-                    if row <= col {
-                        let scale = equilibration.vars[row] * equilibration.vars[col];
-
-                        if row == col {
-                            diagonal[row] += sign * value * scale;
-                        } else {
-                            entries.push(Triplet::new(row, col, sign * value * scale));
-                        }
+                    if i == j {
+                        *base += value;
+                    } else {
+                        upper.push(i, value);
                     }
                 }
             }
+
+            let d = equilibration.vars[j] * equilibration.rows[rows + j];
+            upper.diagonal(*base + penalties[rows + j] * d * d);
         }
 
-        for (col, &base) in diagonal.iter().enumerate() {
-            let d = equilibration.vars[col] * equilibration.rows[rows + col];
-            entries.push(Triplet::new(col, col, base + penalties[rows + col] * d * d));
-        }
-
-        for row in 0..rows {
+        for (row, &penalty) in penalties[..rows].iter().enumerate() {
             let (indices, values) = problem.constraints().row(row);
-            entries.extend(indices.iter().zip(values).map(|(&col, &value)| {
+
+            for (&col, &value) in indices.iter().zip(values) {
                 let col = col as usize;
                 let scale = equilibration.vars[col] * equilibration.rows[row];
-                Triplet::new(col, cols + row, value * scale)
-            }));
+                upper.push(col, value * scale);
+            }
+            upper.diagonal(-penalty.recip());
         }
 
-        for (index, &penalty) in penalties[..rows].iter().enumerate() {
-            entries.push(Triplet::new(cols + index, cols + index, -penalty.recip()));
-        }
-
-        let matrix = SparseColMat::try_new_from_triplets(size, size, &entries)
-            .map_err(|_| SettingsError::DirectFactorization)?;
+        let matrix = upper.finish();
         let mut factor = Self::analyze(&matrix, usize::MAX)?;
         factor.refactor(&matrix, None)?;
         Ok((factor, matrix))

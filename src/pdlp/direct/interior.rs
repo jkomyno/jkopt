@@ -1,11 +1,11 @@
 //! Mehrotra predictor-corrector steps for min ½xᵀQx + cᵀx with Ax ≥ b.
 
-use faer::sparse::{SparseColMat, Triplet};
+use faer::sparse::SparseColMat;
 
 mod normal;
 mod schur;
 
-use super::Factorization;
+use super::{Factorization, Upper};
 use crate::pdlp::Scaling;
 use crate::{Csr, Problem};
 use normal::Normal;
@@ -232,46 +232,46 @@ impl<'a> NewtonSystem<'a> {
             return None;
         }
 
-        let mut entries = Vec::with_capacity(n + m + matrix.nnz());
-
-        // The Q diagonal survives both relative regularization and a
-        // uniform-shift retry. Only its upper triangle enters sparse LDLᵀ.
+        // Scaling the two sides can round symmetric entries differently.
+        // Read the original upper triangle even after diagonal scaling.
+        let qt = problem.hessian.as_ref().map(Csr::transpose);
+        let mut upper = Upper::new(n + m, matrix.nnz() + qt.as_ref().map_or(0, |q| q.nnz() / 2));
         let mut curvature = Vec::new();
 
-        if let Some(q) = &problem.hessian {
-            curvature.resize(n, 0.0);
+        for j in 0..n {
+            let mut diagonal = 0.;
 
-            for (i, diagonal) in curvature.iter_mut().enumerate() {
-                let (indices, values) = q.row(i);
+            if let Some(q) = &qt {
+                let (indices, values) = q.row(j);
 
-                for (&col, &value) in indices.iter().zip(values) {
-                    let j = col as usize;
+                for (&i, &value) in indices.iter().zip(values) {
+                    let i = i as usize;
 
-                    if j == i {
-                        *diagonal = value;
-                    } else if j > i {
-                        entries.push(Triplet::new(i, j, value));
+                    if i > j {
+                        break;
+                    }
+                    if i == j {
+                        diagonal = value;
+                    } else {
+                        upper.push(i, value);
                     }
                 }
+                curvature.push(diagonal);
             }
+            upper.diagonal(primal_shift + diagonal);
         }
+        drop(qt);
 
-        for j in 0..n {
-            entries.push(Triplet::new(
-                j,
-                j,
-                primal_shift + curvature.get(j).copied().unwrap_or(0.0),
-            ));
-        }
         for i in 0..m {
             let (indices, values) = matrix.row(i);
 
             for (&col, &a) in indices.iter().zip(values) {
-                entries.push(Triplet::new(col as usize, n + i, -a));
+                upper.push(col as usize, -a);
             }
-            entries.push(Triplet::new(n + i, n + i, -dual_shift));
+            upper.diagonal(-dual_shift);
         }
-        let upper = SparseColMat::try_new_from_triplets(n + m, n + m, &entries).ok()?;
+
+        let upper = upper.finish();
         let factor = Factorization::analyze(&upper, limit).ok()?;
 
         // Keep both numeric factors within the trial limit. Only condense
