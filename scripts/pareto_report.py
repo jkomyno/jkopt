@@ -113,6 +113,8 @@ if __name__ == "__main__":
         ("allocations", "jkopt", 3),
         ("maros-load", "jkopt", 2),
         ("maros-update", "jkopt", 2),
+        ("maros-five", "jkopt", 2),
+        ("maros-retest", "jkopt", 5),
         ("cblib-update", "after", 1),
     ]:
         if resources and args[0] not in (

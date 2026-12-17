@@ -260,6 +260,7 @@ impl<'a> NewtonSystem<'a> {
             }
             upper.diagonal(primal_shift + diagonal);
         }
+
         drop(qt);
 
         for i in 0..m {
@@ -466,6 +467,19 @@ impl<'a> NewtonSystem<'a> {
                         } else {
                             (slack[i] / y[i]) * dy[i]
                         };
+                }
+
+                // On QP trials, stop correcting a direction when every
+                // unshifted equation already agrees with its own RHS.
+                // Keep Phase I and LP polishing on their fixed schedule.
+                if self.problem.hessian.is_some()
+                    && !self.problem.phase_one
+                    && residual
+                        .iter()
+                        .zip(base)
+                        .all(|(&r, &b)| r.abs() <= 1e-12 * (1. + b.abs()))
+                {
+                    break;
                 }
                 solve(&mut residual)?;
 

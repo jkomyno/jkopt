@@ -6,6 +6,73 @@ which has the lower median solve time? A lead on either aggregate can hide
 losses on individual problems. Run `python3 scripts/pareto_report.py` to
 recompute the paired counts from the [trial records](results/pareto/).
 
+## Five changes since f6330fc
+
+The first three commits reuse sparse LDLᵀ scratch space, avoid redundant
+scaling passes and assemble ordered KKT columns directly. Reusing the
+workspace keeps the larger of the solve and refactor buffers alive for
+the lifetime of the factorization.
+
+The fourth commit extends the sparse Schur solve to diagonal QPs. Trials
+require at least 8,192 entries in the full factor, short constraint columns
+and at least 10% fewer entries in the reduced factor. Both factors must fit
+the storage budget. These are selection heuristics. The solver checks
+the recovered row equations and retries the full system if the reduced
+solve fails. This measures residuals without estimating a condition number.
+
+The fifth change ends Newton refinement early on QPs when every unshifted
+equation satisfies `abs(residual) <= 1e-12 * (1 + abs(rhs))`. The final
+optimality checks, LP refinement and Phase I are unchanged.
+
+### Development runs
+
+Each [paired trial](results/pareto/qp-trials.tsv) used the same 15 models
+for two rounds. Each build passed the same 12 models in both rounds.
+Times sum per-model medians over those 12. Each row has its own baseline
+run, so the differences cannot be added.
+
+| Candidate | Baseline | Baseline time | Candidate time | Faster |
+|---|---|---:|---:|---:|
+| setup (first three changes) | f6330fc | 1.379 s | 1.328 s | 9/12 |
+| schur | 7bfbdc9 | 1.268 s | 1.153 s | 10/12 |
+| rejected-bounds | 77b685a | 1.156 s | 1.158 s | 6/12 |
+| refinement | 77b685a | 1.219 s | 1.157 s | 10/12 |
+
+The Schur change reduced `hues-mod` from 137 to 44 ms. We discarded
+a separate experiment eliminating only bound rows for coupled Hessians.
+The refinement run overlapped other work and included a slowdown on
+`qship08l` from 178 to 187 ms.
+
+### Full Maros comparison
+
+We ran [two rounds on 138 QPs](results/pareto/maros-five.tsv) on one
+Apple M1 Pro CPU thread, rotating solver order. The 250 ms budget includes
+solver setup. Both rounds must pass the independent original-unit KKT
+checks at 1e-6. SGM10 uses a ten-second shift and charges 250 ms for
+each failure or late solve. To reproduce, follow the Maros commands
+below with the baseline built at `f6330fc`.
+
+| Solver | Passed both rounds | Median SGM10 |
+|---|---:|---:|
+| f6330fc | 122/138 | 52.1 ms |
+| jkopt | 122/138 | 49.7 ms |
+| PIQP 0.8.1 | 119/138 | 58.9 ms |
+
+jkopt kept every baseline pass and ran faster on 109 of 122. The sum of
+per-model medians fell 10.5%, from 3.239 s to 2.898 s. The largest gain
+was on `hues-mod` (136 to 41 ms) and the largest loss was on `powell20`
+(92 to 114 ms).
+
+PIQP was faster on 83 of 115 shared passes. Large gains on the LISWET
+family helped jkopt win on total median time (2.717 s versus 3.175 s).
+PIQP alone of the pair passed `cvxqp3_m`, `ksip`, `qpilotno` and `qscfxm3`.
+
+We [repeated the three largest regressions and the largest gain](results/pareto/maros-retest.tsv)
+for five rounds. Median time improved on `powell20` (96 to 86 ms),
+`qship12s` (72 to 68 ms) and `hues-mod` (137 to 42 ms). The small loss
+on `qscfxm2` persisted (61.02 to 61.47 ms). These selected reruns
+do not replace any timings in the full comparison.
+
 ## Follow-up at f92d118
 
 The baseline for this update is `90b2379`. We kept the original runs below
