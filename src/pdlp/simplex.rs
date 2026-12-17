@@ -212,37 +212,6 @@ struct Pivot {
     remaining: u64,
 }
 
-// Inspect eight dense prices at once, then visit only eligible magnitudes.
-// Low bits first preserves the original ratio test and tie order.
-fn visit_prices(prices: &[f64], support: &[usize], limit: f64, mut consider: impl FnMut(usize)) {
-    if support.is_empty() {
-        let (chunks, tail) = prices.as_chunks::<8>();
-
-        for (i, chunk) in chunks.iter().enumerate() {
-            let mut bits = 0_u8;
-
-            for (k, v) in chunk.iter().enumerate() {
-                bits |= u8::from(v.abs() > limit) << k;
-            }
-            while bits != 0 {
-                consider(i * 8 + bits.trailing_zeros() as usize);
-                bits &= bits - 1;
-            }
-        }
-        for (k, v) in tail.iter().enumerate() {
-            if v.abs() > limit {
-                consider(8 * chunks.len() + k);
-            }
-        }
-    } else {
-        for &j in support {
-            if prices[j].abs() > limit {
-                consider(j);
-            }
-        }
-    }
-}
-
 // Each solve records a superset of its writes. Empty means that the
 // previous solve was dense, including the first use of a workspace.
 fn clear_work(values: &mut [f64], support: &mut Vec<usize>) {
@@ -276,6 +245,29 @@ enum Step {
     },
 }
 
+// Build the support in input order. Include NaNs and infinities so
+// the incremental finite checks see every exceptional value.
+fn nonzeros(values: &[f64], out: &mut Vec<usize>) {
+    let (chunks, tail) = values.as_chunks::<8>();
+
+    for (i, chunk) in chunks.iter().enumerate() {
+        let mut bits = 0_u8;
+
+        for (k, v) in chunk.iter().enumerate() {
+            bits |= u8::from(*v != 0.) << k;
+        }
+        while bits != 0 {
+            out.push(i * 8 + bits.trailing_zeros() as usize);
+            bits &= bits - 1;
+        }
+    }
+    for (i, v) in tail.iter().enumerate() {
+        if *v != 0. {
+            out.push(8 * chunks.len() + i);
+        }
+    }
+}
+
 impl Simplex {
     pub(super) fn new(problem: &Problem) -> Result<Self, SettingsError> {
         Self::equilibrate(problem, false, false)
@@ -294,12 +286,13 @@ impl Simplex {
             && problem.constraints().nnz() / m >= 8
             && has_inequality();
 
-        // On larger bases the change in pivot order can outweigh the
-        // benefit of balancing column lengths. Keep max scaling there.
+        // On large bases and dense columns the change in pivot order
+        // can outweigh the benefit of balancing column lengths.
         let wide = (128..=1024).contains(&m)
             && iterations / 4 >= m as u64
             && n.saturating_mul(4) >= m.saturating_mul(7)
-            && problem.constraints().nnz() / m >= 6;
+            && problem.constraints().nnz() / m >= 6
+            && problem.constraints().nnz() / n < 10;
         let mut simplex = Self::equilibrate(problem, row_norm, wide)?;
 
         if m >= 256 && n > m && iterations / 4 >= m as u64 {
@@ -742,7 +735,7 @@ impl Simplex {
             // A sparse transpose solve already identified the active
             // rows in order. Reuse them directly.
             if support.is_empty() {
-                support.extend((0..self.basic.len()).filter(|&i| prices[n + i] != 0.));
+                nonzeros(&prices[n..], support);
             }
             let mut size = support.len();
 
@@ -750,20 +743,9 @@ impl Simplex {
                 size += self.rows.row(i).0.len();
 
                 if size > 2 * limit {
-                    // We already know every active row. Reuse that scan
-                    // even when the structural prices must be dense.
-                    for i in support.drain(..) {
-                        let value = prices[n + i];
+                    support.clear();
 
-                        if value != 0. {
-                            let (indices, entries) = self.rows.row(i);
-
-                            for (&j, &a) in indices.iter().zip(entries) {
-                                prices[j as usize] += value * a;
-                            }
-                        }
-                    }
-
+                    self.price(prices);
                     return;
                 }
             }
@@ -862,7 +844,7 @@ impl Simplex {
         // Retaining a short direction's support avoids
         // checking the entire primal and dual vectors after each pivot.
         if limit == 0 && !pivot.support.is_empty() && pivot.dual_feasible {
-            affected.extend((0..direction.len()).filter(|&i| direction[i] != 0.));
+            nonzeros(direction, affected);
         }
     }
 
@@ -1138,13 +1120,26 @@ impl Simplex {
             support.iter().map(|&j| prices[j].abs()).fold(1., f64::max)
         };
 
-        let eligible = |j: usize| state.bounds[j].allows(self.status[j], -sign * prices[j]);
-        let breakpoint = |j: usize| {
-            if pivot.dual_feasible {
-                (-sign * state.reduced[j] / prices[j]).max(0.)
-            } else {
-                0.
-            }
+        let candidates = |limit: f64| {
+            let dense = if support.is_empty() { prices.len() } else { 0 };
+            prices[..dense]
+                .iter()
+                .copied()
+                .enumerate()
+                .chain(support.iter().map(|&j| (j, prices[j])))
+                .filter(move |&(j, a)| {
+                    a.abs() > limit && state.bounds[j].allows(self.status[j], -sign * a)
+                })
+                .map(|(j, a)| {
+                    (
+                        j,
+                        if pivot.dual_feasible {
+                            (-sign * state.reduced[j] / a).max(0.0)
+                        } else {
+                            0.0
+                        },
+                    )
+                })
         };
 
         let to = if sign > 0.0 { Lower } else { Upper };
@@ -1159,11 +1154,7 @@ impl Simplex {
             PIVOT_TOLERANCE * max
         };
 
-        visit_prices(prices, support, limit, |j| {
-            if !eligible(j) {
-                return;
-            }
-            let step = breakpoint(j);
+        for (j, step) in candidates(limit) {
             let a = prices[j];
 
             if step < ratio
@@ -1174,19 +1165,14 @@ impl Simplex {
                 ratio = step;
                 best = Some(j);
             }
-        });
+        }
 
         // Columns that cannot absorb the violation together leave the row
         // blocked. Pivoting on their small entries would only amplify error.
         if relaxed {
             // The basic value can round across an endpoint even when
             // exhausting the entering column reaches it exactly.
-            let mut available = 0.;
-            visit_prices(prices, support, limit, |j| {
-                if eligible(j) {
-                    available += capacity(j);
-                }
-            });
+            let available = candidates(limit).map(|(j, _)| capacity(j)).sum::<f64>();
             let rounding = 8. * f64::EPSILON * state.z[leaving].abs();
 
             if gap - available > rounding {
@@ -1203,11 +1189,7 @@ impl Simplex {
         // is dual feasible beyond that price. Stop at the first breakpoint
         // that can absorb the remaining violation, reserving one pivot.
         if pivot.dual_feasible && !bland && pivot.remaining > 1 && capacity(column) < gap {
-            visit_prices(prices, support, limit, |j| {
-                if eligible(j) {
-                    pivot.flips.push((j, breakpoint(j)));
-                }
-            });
+            pivot.flips.extend(candidates(limit));
             let rank = |&(j, r): &(usize, f64), &(k, t): &(usize, f64)| {
                 r.total_cmp(&t)
                     .then_with(|| prices[k].abs().total_cmp(&prices[j].abs()))
@@ -2452,17 +2434,35 @@ mod tests {
     }
 
     #[test]
-    fn dense_price_masks_match_sparse_order_across_chunks_and_tail() {
-        let prices = [
-            0., -2., 1., 0., 3., 1., 1., -4., -5., 0., 0., 1., 2., -3., 0., 0., 0., 4.,
+    fn support_keeps_nonfinite_values_and_row_order() {
+        let values = [
+            0.,
+            -0.,
+            f64::INFINITY,
+            0.,
+            0.,
+            1.,
+            0.,
+            -2.,
+            f64::NAN,
+            0.,
+            0.,
+            3.,
+            0.,
+            0.,
+            0.,
+            0.,
+            4.,
+            0.,
         ];
 
-        let support = [1, 2, 4, 5, 6, 7, 8, 11, 12, 13, 17];
-
-        for indices in [&[][..], &support[..]] {
-            let mut active = Vec::new();
-            visit_prices(&prices, indices, 1., |j| active.push(j));
-            assert_eq!(active, [1, 4, 7, 8, 12, 13, 17]);
+        for n in 0..=values.len() {
+            let mut rows = Vec::new();
+            nonzeros(&values[..n], &mut rows);
+            assert_eq!(
+                rows,
+                (0..n).filter(|&i| values[i] != 0.).collect::<Vec<_>>()
+            );
         }
     }
 
