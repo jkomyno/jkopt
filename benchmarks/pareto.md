@@ -6,6 +6,113 @@ which has the lower median solve time? A lead on either aggregate can hide
 losses on individual problems. Run `python3 scripts/pareto_report.py` to
 recompute the paired counts from the [trial records](results/pareto/).
 
+## Box corners, scaling and dual pricing
+
+The [12-round retests](results/pareto/netlib-corner-retest.tsv) compare
+`d9440c6` with `98e38ec` in milliseconds. All five medians improved.
+The difference on `degen3` is smaller than 0.4%, so the lead may reverse.
+
+| Model | Before | After | Gurobi 14 |
+|---|---:|---:|---:|
+| degen3 | 71.400 | 57.764 | 57.980 |
+| maros | 34.531 | 28.879 | 13.236 |
+| ganges | 4.571 | 4.403 | 4.038 |
+| pilot4 | 25.654 | 23.119 | 14.860 |
+| bnl1 | 19.484 | 16.651 | 12.998 |
+
+In [four rounds at 250 ms](results/pareto/netlib-corner-peer.tsv),
+jkopt verified 64 of 64 cases and Gurobi verified 62. The new build
+retained all 30 earlier wins and added `degen3`, `scfxm2` and `scsd6`.
+The sum of positive median gaps fell from 98.06 to 72.27 ms across
+the 62 common passes in separate runs. Gurobi won 29 of those cases.
+
+Both jkopt builds verified [91 of 91 cases](results/pareto/netlib-corner.tsv)
+in two alternating rounds at 10 seconds. There were 55 lower medians and
+36 higher ones. All five [focused cases](results/pareto/netlib-corner-focus.tsv)
+improved over eight rounds. In [four rounds on larger cases](results/pareto/netlib-corner-large.tsv)
+iteration counts were unchanged, but `woodw` rose from 78.275 to
+85.807 ms. An [eight-round follow-up](results/pareto/netlib-corner-slow.tsv)
+confirmed slowdowns on `woodw`, `fit2d`, `wood1p`, `czprob` and `forplan`.
+
+All 14 [original generated LPs](results/pareto/generated-corner-peer.tsv)
+and the eight narrow LPs across [121732](results/pareto/generated-corner-narrow.tsv)
+and [121733](results/pareto/generated-corner-fresh.tsv) remained faster
+than Gurobi. On the [mixed development seed](results/pareto/generated-corner-mixed.tsv)
+and [fresh seed](results/pareto/generated-corner-held.tsv), all eight
+cases beat both peers. A further [40 mixed cases](results/pareto/generated-corner-seeds.tsv)
+all verified and beat Gurobi. The table shows medians of the ten
+per-seed medians in milliseconds. These families share a construction
+with tight inequalities, so this result only tests transfer within that
+distribution.
+
+| Family | jkopt | Gurobi 14 |
+|---|---:|---:|
+| Unit pairs | 0.260 | 6.052 |
+| Unit pairs scaled | 0.217 | 6.699 |
+| Signed pairs | 0.393 | 5.134 |
+| Signed pairs scaled | 0.346 | 6.213 |
+
+### How the solver chooses a candidate
+
+In mixed presolve, prefer an equality pivot that makes the eliminated
+variable's bounds redundant, then minimize column degree. For example,
+in `x − y = 1` with both variables nonnegative, eliminating `x` leaves
+`y ≥ 0` unchanged. Eliminating `y` requires keeping `x ≥ 1`.
+
+After substitution, try a corner on nonnegative minimization models
+with finite row upper bounds. If all upper bounds are zero, try the
+origin. Otherwise require a unit box. Starting at the midpoint, project
+onto each upper row with relaxation 1.5, clip to the box and extrapolate
+by 0.9 of the previous sweep's displacement. Every four sweeps, round
+to a corner and test all row upper bounds for equality. Stop after 48
+sweeps. This search can miss an optimum even when a suitable corner
+exists.
+
+For a candidate with every upper row tight, seek prices `y ≤ 0`.
+At lower bounds require `A_jᵀ y ≤ c_j`, and at upper bounds require
+`A_jᵀ y ≥ c_j`. Together these conditions imply that any feasible
+displacement has nonnegative cost. Project onto violated halfspaces
+with relaxation 1.6 and a diagonal metric using squared row maxima,
+then clip prices at zero. A sweep with no corrections must succeed
+within 64 sweeps. Both stages together can spend at most a quarter of
+the remaining trial iterations. Simplex inherits elapsed time and
+iterations. Recovery and the original LP checks still decide acceptance.
+
+For automatic simplex, systems with 128 to 1,024 rows, at least 1.75
+columns per row, at least six entries per row on average and at least
+four iterations per row can use Euclidean row and column scaling.
+For large coefficient spreads, use row maxima and column absolute sums.
+The new scaling requires nonzero magnitudes in [2⁻⁴⁰, 2⁴⁰]. All scale
+factors are powers of two. Removing the size guard raised `greenbea`
+from 4,731 to 14,911 iterations in development. The guard restored
+the old iteration counts on `greenbea`, `greenbeb`, `woodw` and `80bau3b`.
+
+On the existing narrow row-scaling path, signed unit matrices with
+an explicit unit upper bound use Euclidean norms on inequalities and
+absolute sums on equalities. During dual simplex, the dense ratio
+test scans eight prices together, visiting qualifying indices in
+increasing order. Cheaper approximate edge weights and combining the
+two forward solves both caused slowdowns in development and were dropped.
+
+### Reproduction
+
+Build direct-feature `netlib` binaries at `d9440c6` and `98e38ec` using
+`scripts/bench_binary.py`. Run `scripts/check_netlib_regressions.py BEFORE AFTER`
+with its defaults and with `--rounds 8 --only degen3 ganges maros pilot4 cycle`.
+Use `scripts/compare_netlib.py` with Gurobi 14.0.0 and the common options
+`--tier 2 --max-dimension 2000 --time-limit .25 --tolerance 1e-8 --auto-binary AFTER`.
+
+* Run `--solvers auto gurobi --rounds 4` alone, with `--generated-seed 121731`,
+  and with `--mixed-only --generated-seed SEED` for 121782 through 121791.
+  The combined archive records the seed in the manifest column.
+* For three-way comparisons add `--before-binary BEFORE --solvers auto gurobi before`.
+  Run `--rounds 12 --only NAME` separately for `degen3`, `maros`, `ganges`,
+  `pilot4` and `bnl1`. Run `--rounds 8 --generated-seed SEED` with
+  `--narrow-only` for 121732 and 121733 and `--mixed-only` for 121734 and 121781.
+
+* For the larger cases use the regression runner with `--rounds 4 --only greenbea greenbeb woodw 80bau3b`.
+  For the slowdown retest use `--rounds 8 --only fit2d wood1p czprob woodw forplan`.
+
 ## Mixed constraints and implied bounds
 
 In [12 rounds per model](results/pareto/netlib-presolve-retest.tsv),
