@@ -8,6 +8,117 @@ recompute the paired counts from the [trial records](results/pareto/).
 
 ## Current LP comparison
 
+On [40 signed LPs](results/pareto/generated-active-signed.tsv) with
+256 and 512 rows, the median speedup at `c4a150a` over `5cf6443`
+was **28.76×**. On the 20 cases
+from the five new seeds the median speedup was 28.66×. Every case
+passed the independent 1e-8 checks in all eight rounds. Across these
+320 solves, the maximum reported dual residual was 4.95e-11 and the
+maximum gap was 6.12e-11, both rounded up. Primal residuals and
+objective errors were zero.
+
+| Rows | Cases | Before (ms) | After (ms) | Gurobi 14 (ms) | Speedup over before | Speedup over Gurobi |
+|---:|---:|---:|---:|---:|---:|---:|
+| 256 | 20 | 8.371 | 0.293 | 9.341 | 28.56× | 30.88× |
+| 512 | 20 | 17.347 | 0.587 | 29.511 | 28.95× | 51.60× |
+| 1,024 | 8 | 32.090 | 1.325 | 90.636 | 24.89× | 68.86× |
+| 1,536 | 8 | 49.289 | 2.038 | 174.189 | 24.14× | 84.90× |
+| 4,096 | 2 | 136.920 | 5.815 | — | 23.56× | — |
+| 8,192 | 2 | 276.104 | 14.718 | — | 18.78× | — |
+
+Each timing column gives the median of case medians. Speedup columns
+give the median of paired ratios. The budget was 250 ms for the first
+two sizes. In the [250 ms run on larger LPs](results/pareto/generated-active-large.tsv)
+Gurobi timed out once on scaled 1,536 with seed 121910. The table uses
+the [one-second repeat](results/pareto/generated-active-repeat.tsv)
+for both middle sizes. All 16 cases passed for all three solvers on
+the repeat. Scaled 1,536 on seed 121912 reached 102.00× against Gurobi
+in the first run and 99.96× on repeat. Seed 121910 reached 114.78×
+when both passed. The local Gurobi license excludes larger sizes.
+
+The [two-second run](results/pareto/generated-active-scale.tsv)
+includes the 4,096-row pair. In the [five-second test](results/pareto/generated-active-stress.tsv)
+the previous build solved both 8,192-row cases but timed out in all
+eight trials at 16,384 rows. On a [single longer retry per case](results/pareto/generated-active-long.tsv)
+the new build verified in 32.51 and 31.68 ms. The previous build
+timed out at 60 s on both. These are coverage gains. No paired
+completed-solve ratio is available. The larger pair has 36,864 rows
+and columns combined, above the 32,768 limit for the old interior
+trial. The previous build therefore took the simplex route.
+
+The other [158 generated cases](results/pareto/generated-active-controls.tsv)
+also passed and beat Gurobi. Six of those cases, the existing
+512-row packing pairs, already use a separate solver path. Their
+169–233× advantages over Gurobi do not measure this change.
+
+In the [12-round Netlib run](results/pareto/netlib-active-all.tsv)
+jkopt verified 64 of 64 models and Gurobi verified 62. The same 60
+common passes favored jkopt. The two remaining losses were `maros`
+(20.388 vs 13.656 ms) and `modszk1` (4.631 vs 3.621 ms).
+
+Both builds passed all [91 Netlib cases](results/pareto/netlib-active.tsv)
+under the 10 s budget with unchanged iteration counts. In two rounds
+29 medians fell and 62 rose. We [repeated the 23 increases above 5%](results/pareto/netlib-active-retest.tsv)
+for 12 rounds. Eight reversed and 15 stayed slower. Two remained above
+5%, `kb2` (+6.76%, 15 µs) and `standmps` (+5.69%, 49 µs).
+
+### How the trial works
+
+For nonnegative variables and upper-bounded rows, suppose every row
+is tight. Divide each row by the common magnitude of its entries.
+The trial requires signed unit coefficients after scaling and integral
+scaled right-hand sides. It rescales the signed objective to mean
+absolute cost 16. With this scaled data, each coordinate update
+minimizes
+
+```text
+c'x + ||b - Ax + y||² / 2
+```
+
+over one nonnegative variable with the others held fixed. The squared
+norm of its column equals the number of entries. After a sweep, update
+the multipliers by adding the residual `b - Ax`. Every fourth sweep,
+try rounding to nonnegative integers. Continue to the price search
+only if the rounded point satisfies every original row at equality.
+
+Project the prices toward `y <= 0` and `A'y <= c`, with equality
+on positive variables. Between full scans the solver revisits only
+positive variables and nearly tight dual inequalities. Restore the
+original units before the standard optimality check. Tight rows and
+integral solutions are hypotheses. Either can fail. The trial charges
+each sweep to the iteration limit and shares the solve deadline with
+the fallback. It can cost time on problems where the hypotheses fail.
+
+### Reproduction
+
+Use direct builds of the Netlib benchmark at `5cf6443` and `c4a150a`
+with `scripts/compare_netlib.py` from `4669e14`. Use the same CPU
+configuration as the [previous run](#sorted-sparse-substitutions),
+including `--tier 2 --time-limit .25 --tolerance 1e-8 --max-dimension 2000`.
+Use `--solvers auto gurobi before` with both binary paths for the
+eight-round comparisons.
+
+* For `--narrow-only`, use seeds 121732, 121733, 121832, 121833,
+  121893 and 121910 through 121914.
+* For `--narrow-sizes 1024 1536 4096`, use seeds 121832 and 121910
+  through 121912. The dimension limit excludes the 4096-row pair.
+* For larger comparisons, use `--solvers auto before`, seed 121910
+  and four rounds. Raise the dimension limit to 6000 and the time
+  limit to 2 s for the same three sizes. Then remove the dimension
+  limit and use `--narrow-sizes 8192 16384 --tier 1 --time-limit 5`.
+* Compare auto and Gurobi for four rounds on the remaining generated
+  controls using the same seeds as before, including 121893 for all
+  families. Run 12 rounds on Netlib. Use the default two rounds of
+  `scripts/check_netlib_regressions.py` for the wider comparison.
+* Repeat the 1,024 and 1,536 sizes with the same four seeds,
+  `--narrow-sizes 1024 1536 --time-limit 1` and eight rounds. Repeat
+  the stress run with `--narrow-sizes 16384 --time-limit 60 --rounds 1`.
+* For the 12-round regression retest, use `--only agg agg2 capri cycle
+  degen3 fit1d ganges gfrd-pnc grow15 grow22 kb2 modszk1 pilotnov
+  recipe sc50a scagr25 ship04s ship12l sierra stair standata standmps woodw`.
+
+## Sorted sparse substitutions
+
 The [12-round Netlib run](results/pareto/netlib-packedrows-all.tsv)
 at `5cf6443` favored jkopt on **60 of 62** common passes by median
 solve time. The [four-round run](results/pareto/netlib-packedrows-peer.tsv)
