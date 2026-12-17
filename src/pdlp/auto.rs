@@ -114,24 +114,69 @@ fn one_sided(problem: &Problem) -> bool {
         && vars.upper().iter().all(|v| v.is_infinite())
 }
 
-fn can_reduce(p: &Problem, iterations: u64) -> bool {
-    let m = p.num_rows();
-    cfg!(feature = "direct")
-        && m >= 512
-        && p.num_vars() >= m
-        && p.num_vars() + m <= 32_768
-        && p.constraints().nnz() <= 200_000
-        && (p.row_bounds().lower() == p.row_bounds().upper()
-            || (iterations / 8 >= m as u64
-                && 4 * p.num_vars() < 7 * m
-                && 3 * p
-                    .row_bounds()
-                    .lower()
-                    .iter()
-                    .zip(p.row_bounds().upper())
-                    .filter(|(l, u)| l == u)
-                    .count()
-                    >= m))
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReductionPlan {
+    Equality,
+    MixedSimplex,
+    MixedInterior,
+}
+
+fn reduction_plan(p: &Problem, iterations: u64) -> Option<ReductionPlan> {
+    let (m, n) = (p.num_rows(), p.num_vars());
+
+    if !cfg!(feature = "direct")
+        || m < 256
+        || n < m
+        || n + m > 32_768
+        || p.constraints().nnz() > 200_000
+    {
+        return None;
+    }
+    let rows = p.row_bounds();
+
+    if rows.lower() == rows.upper() {
+        return (m >= 512 || n < 2 * m).then_some(ReductionPlan::Equality);
+    }
+
+    let wide = 4 * n >= 7 * m;
+
+    if iterations / 8 < m as u64 || (wide && (m > 1024 || 2 * n > 5 * m)) {
+        return None;
+    }
+
+    let equalities = rows
+        .lower()
+        .iter()
+        .zip(rows.upper())
+        .filter(|(l, u)| l == u)
+        .count();
+
+    if 3 * equalities < m {
+        return None;
+    }
+
+    // Removing fixed columns before ordering shrinks the Newton system.
+    // Prefer this trial when most columns have no direct objective cost.
+    let sparse_cost = p.objective().iter().filter(|&&c| c != 0.).count() * 32 <= n;
+
+    if sparse_cost && p.constraints().nnz() / n >= 4 {
+        let vars = p.var_bounds();
+        let fixed = vars
+            .lower()
+            .iter()
+            .zip(vars.upper())
+            .filter(|(l, u)| l == u)
+            .count();
+
+        if fixed * 64 >= n {
+            return Some(ReductionPlan::MixedInterior);
+        }
+    }
+    // Preserve cheap wide simplex starts and existing interior trials.
+    if wide && (sparse_cost || try_interior(p, iterations)) {
+        return None;
+    }
+    Some(ReductionPlan::MixedSimplex)
 }
 
 impl Solver {
@@ -146,8 +191,8 @@ impl Solver {
     /// Disjoint sum constraints can be reduced before simplex.
     /// Other small models use revised simplex. With the `direct` feature,
     /// larger models may start with a bounded predictor-corrector interior
-    /// solve. On equality LPs the trial can eliminate implied bounds
-    /// by substitution and recover the original primal and dual solution.
+    /// solve. The trial can substitute equalities and fixed variables
+    /// before recovering the original primal and dual solution.
     /// A failed trial leaves the remaining budget to simplex.
     /// Use [`Self::new_simplex`] if a basis is required on every solve.
     ///
@@ -182,7 +227,7 @@ impl Solver {
             || !(assignment::candidate(problem)
                 || packing::candidate(problem)
                 || try_interior(problem, settings.iteration_limit)
-                || can_reduce(problem, settings.iteration_limit)
+                || reduction_plan(problem, settings.iteration_limit).is_some()
                 || groups::candidate(problem)
                 || super::face::candidate(problem))
         {
@@ -281,14 +326,14 @@ impl Solver {
             if expired() {
                 return None;
             }
-            if can_reduce(&self.problem, self.settings.iteration_limit) {
-                let rows = self.problem.row_bounds();
-
-                if rows.lower() != rows.upper() {
+            if let Some(plan) = reduction_plan(&self.problem, self.settings.iteration_limit) {
+                if plan == ReductionPlan::MixedSimplex {
                     return reduce::mixed_trial(&self.problem, &opts, start, iterations);
                 }
 
-                if let Some(r) = Reduction::new(&self.problem, expired) {
+                if let Some(r) =
+                    Reduction::new(&self.problem, expired, plan == ReductionPlan::MixedInterior)
+                {
                     let point = if assignment::candidate(&r.problem) {
                         assignment::solve(&r.problem, iterations, opts.iteration_limit, expired)?
                     } else {

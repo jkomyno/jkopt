@@ -22,6 +22,7 @@ pub(super) struct Reduction {
     rows: Vec<usize>,
     cols: Vec<usize>,
     pivots: Vec<Pivot>,
+    fixed: Vec<(usize, f64)>,
     original_rows: usize,
 }
 
@@ -37,7 +38,7 @@ pub(super) fn mixed_trial(
         return Some(point);
     }
 
-    let reduction = Reduction::new(p, || opts.expired(start))?;
+    let reduction = Reduction::new(p, || opts.expired(start), false)?;
     let point = super::corner::trial(&reduction.problem, opts, start, iterations)
         .or_else(|| solve(&reduction.problem, opts, start, iterations))?;
     Some(reduction.recover(point))
@@ -159,7 +160,7 @@ fn implied(row: &Sparse, j: usize, rhs: f64, bounds: &Bounds) -> bool {
 }
 
 impl Reduction {
-    pub fn new(p: &Problem, expired: impl Fn() -> bool) -> Option<Self> {
+    pub fn new(p: &Problem, expired: impl Fn() -> bool, remove_fixed: bool) -> Option<Self> {
         if expired() {
             return None;
         }
@@ -190,6 +191,33 @@ impl Reduction {
 
         let mut keep_row = vec![true; m];
         let mixed = rhs != upper;
+        let mut fixed = Vec::new();
+
+        // Fixed variables have unrestricted reduced costs. Shift both
+        // row endpoints and the constant before recording any pivots.
+        if remove_fixed {
+            let b = p.var_bounds();
+
+            for (j, column) in cols.iter_mut().enumerate() {
+                let x = b.lower()[j];
+
+                if x != b.upper()[j] {
+                    continue;
+                }
+                for (i, a) in std::mem::take(column) {
+                    rows[i].remove(&j);
+                    rhs[i] -= x * a;
+                    upper[i] -= x * a;
+                }
+
+                offset += cost[j] * x;
+                fixed.push((j, x));
+            }
+        }
+
+        // On sparse systems also allow a two-entry column. Retaining
+        // its box can add at most 13 entries when the row has width 16.
+        let sparse = mixed && a.nnz() < 3 * n && (256..=1024).contains(&m);
         let mut order: Vec<_> = (0..m).collect();
         order.sort_by_key(|&i| rows[i].len());
 
@@ -210,7 +238,7 @@ impl Reduction {
 
                 let largest = row.values().map(|a| a.abs()).fold(0., f64::max);
                 // At worst the pivot creates (width-1)(height-1) entries
-                // while removing width+height-1. Permit no net fill.
+                // while removing width+height-1. Bound fill before accounting for any retained box.
                 let Some(j) = row
                     .keys()
                     .copied()
@@ -224,7 +252,10 @@ impl Reduction {
                             && height <= 32
                             && width.saturating_sub(2) * height.saturating_sub(2) <= 2
                             && row[&j].abs() >= 1e-4 * largest
-                            && ((mixed && (height == 1 || width == 2))
+                            && ((mixed
+                                && (height == 1
+                                    || width == 2
+                                    || sparse && height == 2 && width <= 16))
                                 || implied(row, j, rhs[i], p.var_bounds()))
                     })
                     .min_by_key(|&j| {
@@ -312,6 +343,10 @@ impl Reduction {
             keep_col[pivot.col] = false;
         }
 
+        for &(j, _) in &fixed {
+            keep_col[j] = false;
+        }
+
         let live_rows: Vec<_> = (0..m).filter(|&i| keep_row[i]).collect();
         let live_cols: Vec<_> = (0..n).filter(|&j| keep_col[j]).collect();
 
@@ -353,6 +388,7 @@ impl Reduction {
             rows: live_rows,
             cols: live_cols,
             pivots,
+            fixed,
             original_rows: m,
         })
     }
@@ -365,7 +401,7 @@ impl Reduction {
     }
 
     pub fn recover(&self, point: Point) -> Point {
-        let mut x = vec![0.; self.cols.len() + self.pivots.len()];
+        let mut x = vec![0.; self.cols.len() + self.pivots.len() + self.fixed.len()];
 
         let mut y = vec![0.; self.original_rows];
 
@@ -374,6 +410,10 @@ impl Reduction {
         }
         for (&i, v) in self.rows.iter().zip(point.y) {
             y[i] = v;
+        }
+
+        for &(j, v) in &self.fixed {
+            x[j] = v;
         }
 
         for p in self.pivots.iter().rev() {
@@ -393,6 +433,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fixed_cost_and_shifted_range_survive_equality_substitution() {
+        // With f = 2 and f + x - y = 5, maximize 8 + 3y
+        // over -3 <= 3y <= 6. The original upper row is active.
+        let lp = Problem::maximize(
+            vec![1., 2., 1.],
+            Csr::from_triplets(
+                2,
+                3,
+                [
+                    (0, 0, 1.),
+                    (0, 1, 1.),
+                    (0, 2, -1.),
+                    (1, 0, 4.),
+                    (1, 1, 1.),
+                    (1, 2, 2.),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(vec![5., 8.], vec![5., 17.]).unwrap(),
+            Bounds::new(vec![2., 0., 0.], vec![2., f64::INFINITY, f64::INFINITY]).unwrap(),
+        )
+        .unwrap();
+        let reduced = Reduction::new(&lp, || false, true).unwrap();
+        assert_eq!(reduced.problem.offset(), -8.);
+        assert_eq!(reduced.problem.objective(), [-3.]);
+        assert_eq!(reduced.problem.row_bounds().lower(), [-3.]);
+        assert_eq!(reduced.problem.row_bounds().upper(), [6.]);
+        let point = reduced.recover(Point {
+            x: vec![2.],
+            y: vec![-1.],
+        });
+        assert_eq!(point.x, [2., 5., 2.]);
+        assert_eq!(point.y, [-1., -1.]);
+        assert_eq!(
+            super::super::kkt::evaluate(&lp, &point.x, &point.y, &mut Default::default()).worst(),
+            0.
+        );
+    }
+
+    #[test]
     fn retained_boxes_restore_prices_and_shift_both_sides() {
         for a in [-2., 2.] {
             let lp = Problem::maximize(
@@ -403,7 +483,7 @@ mod tests {
             )
             .unwrap();
             // With y >= 0 the equality already implies its bound.
-            let simple = Reduction::new(&lp, || false).unwrap();
+            let simple = Reduction::new(&lp, || false, false).unwrap();
             assert_eq!(simple.cols, [0]);
             assert_eq!(simple.rows, [1]);
             // Force both pivot choices to retain a bound, keeping
@@ -412,7 +492,7 @@ mod tests {
             let lower = if a > 0. { 2. } else { 6. };
             lp.set_var_bounds(Bounds::new(vec![0., lower], vec![2., f64::INFINITY]).unwrap())
                 .unwrap();
-            let r = Reduction::new(&lp, || false).unwrap();
+            let r = Reduction::new(&lp, || false, false).unwrap();
             let bounds = r.problem.row_bounds();
 
             assert_eq!(r.cols, [1]);
@@ -502,7 +582,7 @@ mod tests {
         .unwrap()
         .with_offset(3.)
         .unwrap();
-        let reduced = Reduction::new(&lp, || false).unwrap();
+        let reduced = Reduction::new(&lp, || false, false).unwrap();
         assert_eq!(reduced.rows, [2]);
         assert_eq!(reduced.cols, [2, 3]);
         assert_eq!(reduced.problem.objective(), [-5., 0.]);
@@ -525,10 +605,10 @@ mod tests {
             Bounds::nonnegative(2),
         )
         .unwrap();
-        assert!(Reduction::new(&lp, || false).is_none());
+        assert!(Reduction::new(&lp, || false, false).is_none());
         lp.set_row_bounds(Bounds::at_most(vec![3.]).unwrap())
             .unwrap();
         lp.set_var_bounds(Bounds::free(2)).unwrap();
-        assert!(Reduction::new(&lp, || false).is_none());
+        assert!(Reduction::new(&lp, || false, false).is_none());
     }
 }
