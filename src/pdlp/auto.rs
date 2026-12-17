@@ -1,5 +1,6 @@
 //! Cold-start LP method selection. Once simplex takes over it owns the session.
 
+mod active;
 mod assignment;
 mod corner;
 mod groups;
@@ -279,6 +280,7 @@ impl Solver {
 
         if settings.iteration_limit < 128
             || !(assignment::candidate(problem)
+                || active::candidate(problem)
                 || packing::candidate(problem)
                 || try_interior(problem, settings.iteration_limit)
                 || reduction_plan(problem, settings.iteration_limit).is_some()
@@ -371,6 +373,12 @@ impl Solver {
         }
         if let Some(point) =
             packing::solve(&self.problem, iterations, opts.iteration_limit, expired)
+        {
+            return Some(point);
+        }
+
+        if active::candidate(&self.problem)
+            && let Some(point) = active::solve(&self.problem, &opts, start, iterations)
         {
             return Some(point);
         }
