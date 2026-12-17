@@ -6,6 +6,99 @@ which has the lower median solve time? A lead on either aggregate can hide
 losses on individual problems. Run `python3 scripts/pareto_report.py` to
 recompute the paired counts from the [trial records](results/pareto/).
 
+## Narrow LPs and sparse transpose solves at 667f08f
+
+Both builds passed all [91 Netlib cases](results/pareto/netlib-advance.tsv)
+in both rounds with a 10 s budget and tolerance 1e-8. Worst primal,
+dual, gap and objective errors remained 4.24e-9, 1.56e-9, 1.26e-9 and
+1.20e-9 respectively. The sum of per-model medians fell from 6.363 s
+to 6.294 s. Only 43 medians improved and 48 rose. The largest increase
+was 64.5 ms on `dfl001`, whose 32 iterations and scores were unchanged.
+Two rounds do not establish the cause of these timing differences.
+
+Only three iteration counts changed from a8ebbde. We used these
+models to develop the selector.
+
+| Model | Before ms | After ms | Before iterations | After iterations |
+|---|---:|---:|---:|---:|
+| fffff800 | 89.37 | 11.42 | 1021 | 925 |
+| maros | 70.98 | 40.44 | 46 | 2479 |
+| cycle | 89.98 | 57.33 | 24 | 1620 |
+
+In four fresh rounds with the same license cap, tolerance and 250 ms budget
+as below, [Netlib](results/pareto/netlib-advance-peer.tsv) coverage was
+64/64 versus 62/64 for Gurobi. The count of faster jkopt medians stayed
+at 27 of 62 common passes. Summing only positive differences in median
+seconds on those shared passes gives 227 ms behind, down from 341 ms
+in the earlier archive. These are separate runs, so both solvers'
+timings can move. [Generated LPs](results/pareto/generated-advance-peer.tsv)
+remained 14/14 verified and faster with seed 121731.
+
+The new four-round run gained `tuff` and lost `scsd6` on time.
+In [16 additional rounds](results/pareto/netlib-advance-retest.tsv)
+using `--only` for each model, Gurobi led on both. Median milliseconds
+for jkopt and Gurobi respectively were 2.465 and 2.456 on `tuff`,
+4.017 and 3.967 on `scsd6`. Neither is a secure win.
+
+The [one-second compact MILP rerun](results/pareto/compact-advance.tsv)
+compared the two jkopt release binaries with `--baseline` on the same
+72 inputs. Both accepted the same 23 models. Eight solves were faster
+and 15 slower. Their combined solve time rose from 395.84 to 398.09 ms.
+Including wall time and peak RSS, five improved on the Pareto comparison,
+seven regressed and eleven were tied or incomparable. This single trial
+cannot establish stable differences.
+
+With the selector held fixed, [six rounds](results/pareto/netlib-transpose.tsv)
+compared 33a85b2 with 667f08f. All 91 models had identical iteration
+counts, objectives and independent residuals across all twelve solves.
+The sum of medians fell from 6.355 to 6.338 seconds. There were 46
+faster and 45 slower medians. We extended the original two rounds after
+a timing spike (`pilot87` took 1.816 s once versus about 0.8 s otherwise)
+and retained every observation. The timing evidence for the sparse
+optimization alone is inconclusive.
+
+### Why skipping work is safe
+
+For a simplex unit solve, start with the one nonzero entry of the unit
+vector. Each transposed basis update reads its pivot and the entries in
+its replacement column. It writes only the pivot. Store a bit for each
+such reader on each row. Visit pending updates from newest to oldest,
+adding earlier readers of each nonzero output. Inductively every
+unvisited update with a nonzero input is pending. A skipped update has
+only zero inputs and a finite nonzero pivot, so its output is zero.
+Cancellation can leave extra work scheduled. It cannot remove a needed
+update. The same argument skips triangular scatters before the first
+possible nonzero source. The remaining operations retain their original
+order. This argument concerns numerical values, including either sign
+of zero, for the stored factors after the usual roundoff filtering.
+
+With at most 100 updates, a row's readers fit in one 128-bit mask.
+For a reached set of updates R, the update stage takes work proportional
+to the sum over R of one plus each update's stored entry count. Index
+maintenance scans each new column once and the triangular factors once
+per rebuild. The extra storage on this machine is up to 24 bytes per
+basis row for bases of at least 128 rows. Dense reachability can cost
+more than scanning. No worst-case speedup follows.
+
+### What needs empirical validation
+
+Commit 33a85b2 changes automatic method selection. Within the existing
+interior candidates with at least 512 rows and at most half singleton
+columns, it prefers simplex below 1.75 columns per row when at least
+four iterations per row are available. This is a heuristic. On the
+development models, two faster solves used more iterations. With a
+128-iteration limit, the release CLI still solved `maros` in 46 and
+`cycle` in 24. Other iteration or time budgets can change coverage.
+
+To repeat the full Netlib comparison, build the `netlib` bench with
+`direct` at each revision using `scripts/bench_binary.py` and save
+the two executables separately. Run
+`uv run scripts/check_netlib_regressions.py BEFORE AFTER > trials.tsv`.
+The command reverses build order for round two. It exits unsuccessfully
+if any model passing both baseline rounds fails either candidate round,
+including a reference objective miss. Inspect timings separately with
+`python3 scripts/pareto_report.py --losses` for the archived runs.
+
 ## Gurobi comparison after 96f9585
 
 The comparison uses Gurobi 14.0.0 on one Apple M1 Pro CPU thread.
