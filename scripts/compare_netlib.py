@@ -118,6 +118,29 @@ def solve_highs(solver, options, name):
     return status, elapsed, sol.col_value, sol.row_dual
 
 
+def solve_gurobi(lp, case, options):
+    """Time optimization only and map the original MPS names back to HiGHS order."""
+    import gurobipy as gp
+
+    with gp.Env(empty=True) as env:
+        env.setParam("OutputFlag", 0)
+        env.setParam("Threads", 1)
+        env.start()
+        with gp.read(str(options.directory / f"{case['name']}.mps"), env=env) as model:
+            model.Params.TimeLimit = options.time_limit
+            model.Params.FeasibilityTol = options.tolerance
+            model.Params.OptimalityTol = options.tolerance
+            start = perf_counter()
+            model.optimize()
+            elapsed = perf_counter() - start
+            if model.Status != gp.GRB.OPTIMAL:
+                status = "TimeLimit" if model.Status == gp.GRB.TIME_LIMIT else str(model.Status)
+                return status, elapsed, np.full(lp.num_col_, np.nan), np.full(lp.num_row_, np.nan)
+            x = [model.getVarByName(s).X for s in lp.col_names_]
+            y = [model.getConstrByName(s).Pi for s in lp.row_names_]
+            return "Optimal", elapsed, x, y
+
+
 def solve_pdlp(lp, options):
     from ortools.linear_solver import linear_solver_pb2
     from ortools.pdlp import solve_log_pb2, solvers_pb2
@@ -210,6 +233,8 @@ def run_round(name, options, cases):
             key = case["name"]
             if local:
                 result = statuses[key], *read_point(directory / f"{key}.tsv", lp)
+            elif name == "gurobi":
+                result = solve_gurobi(lp, case, options)
             elif name.startswith("highs"):
                 result = solve_highs(solver, options, name)
             else:
@@ -322,6 +347,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tier", type=int, choices=(0, 1, 2), default=0)
     parser.add_argument("--only")
+    parser.add_argument("--max-dimension", type=int,
+                        help="compare only LPs with at most this many rows and columns")
     parser.add_argument("--generated-seed", type=int,
                         help="use seeded LPs with known optima instead of Netlib")
     parser.add_argument("--rounds", type=int, default=1)
@@ -330,7 +357,7 @@ def main():
     parser.add_argument("--device", choices=("cpu", "wgpu"), default="cpu")
     parser.add_argument("--solvers", nargs="+",
                         choices=("jkopt", "auto", "simplex", "highs", "highs-default",
-                                 "highs-ipm", "highs-simplex", "pdlp"),
+                                 "highs-ipm", "highs-simplex", "pdlp", "gurobi"),
                         default=["jkopt", "highs", "pdlp"])
     options = parser.parse_args()
     if options.rounds < 1 or not all(math.isfinite(v) and v > 0
@@ -352,7 +379,9 @@ def main():
 def run_manifest(manifest, options, parser):
     with manifest.open() as f:
         cases = [r for r in csv.DictReader(f, delimiter="\t") if int(r["tier"]) <= options.tier
-                 and (options.only is None or r["name"] == options.only)]
+                 and (options.only is None or r["name"] == options.only)
+                 and (options.max_dimension is None
+                      or max(int(r["rows"]), int(r["cols"])) <= options.max_dimension)]
     if not cases:
         parser.error("no matching case in the selected tier")
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")

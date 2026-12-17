@@ -5,6 +5,7 @@ import math
 import tempfile
 import unittest
 from fractions import Fraction
+from importlib.util import find_spec
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,6 +16,7 @@ from compare_netlib import (
     measure,
     residual_medians,
     score,
+    solve_gurobi,
     solve_highs,
 )
 from generated_lps import generate
@@ -116,6 +118,19 @@ class ComparisonTest(unittest.TestCase):
                     result = score(lp, case, point, self.options)
                     self.assertTrue(result.verified)
                     self.assertLess(result.objective_error, 1e-8)
+
+    @unittest.skipUnless(find_spec("gurobipy"), "requires a local Gurobi installation")
+    def test_gurobi_prices_are_replayed_in_original_mps_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            with generate(directory, seed=18, tier=0).open() as manifest:
+                cases = list(csv.DictReader(manifest, delimiter="\t"))
+            options = SimpleNamespace(directory=directory, time_limit=10., tolerance=1e-8)
+            for case in cases:
+                _, lp = load(case, directory)
+                result = score(lp, case, solve_gurobi(lp, case, options), options)
+                self.assertTrue(result.verified, case["name"])
+                self.assertLess(result.objective_error, options.tolerance)
 
     def test_an_optimal_status_cannot_hide_an_invalid_or_late_point(self):
         for args in [(3, -1), (2, 1), (1, -1), (math.nan, -1), (2, math.inf),

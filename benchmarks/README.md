@@ -3,6 +3,9 @@
 Rust benchmarks use the public interface of the crate. Downloaded inputs
 live in the untracked `.cache/` directory.
 
+The [cross-suite comparison](pareto.md) reports checked coverage and paired
+solve times for LPs, MILPs, quadratic programs and conic problems.
+
 At one second on [178 development models](conflict-cuts.md#one-second-comparison-with-highs-and-scip),
 jkopt proved 20, HiGHS 5 and SCIP 4. On [60 held-out models](holdout.md#december-15-follow-up)
 at 60 seconds, the counts were 11, 23 and 17 respectively. The reports
