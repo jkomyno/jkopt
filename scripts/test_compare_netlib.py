@@ -1,6 +1,7 @@
 """Check the independent Netlib scorer against an LP with a known optimum."""
 
 import csv
+import io
 import math
 import tempfile
 import unittest
@@ -8,7 +9,9 @@ from fractions import Fraction
 from importlib.util import find_spec
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
+import check_netlib_regressions as regression
 from compare_netlib import (
     highs_speedups,
     jointly_accurate,
@@ -52,6 +55,21 @@ class ComparisonTest(unittest.TestCase):
 
     def check_point(self, x, y, seconds=1.0, status="Optimal"):
         return score(self.lp, {"objective": "1"}, (status, seconds, [x], [y]), self.options)
+
+    def test_regression_gate_rejects_lost_case_despite_offsetting_gain(self):
+        good = self.check_point(2, -1)
+        miss = good._replace(objective_error=1e-6)
+        before = [("a", 1, good), ("b", 1, miss)]
+        after = [("a", 1, good), ("b", 1, good)]
+        with (
+            patch("sys.argv", ["compare", "old", "new"]),
+            patch("sys.stdout", new_callable=io.StringIO),
+            patch.object(regression, "trial", side_effect=[
+                before, after, [("a", 1, miss), ("b", 1, good)], before,
+            ]),
+            self.assertRaisesRegex(SystemExit, "Lost verified models.*'a'"),
+        ):
+            regression.main()
 
     def test_small_row_and_projection_survive_large_unrelated_bound(self):
         lp = SimpleNamespace(
