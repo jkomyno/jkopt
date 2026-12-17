@@ -8,6 +8,92 @@ recompute the paired counts from the [trial records](results/pareto/).
 
 ## Current LP comparison
 
+The [12-round Netlib run](results/pareto/netlib-packedrows-all.tsv)
+at `5cf6443` favored jkopt on **60 of 62** common passes by median
+solve time. The [four-round run](results/pareto/netlib-packedrows-peer.tsv)
+had the same two losses. At 1e-8 and 250 ms, jkopt passed all 64
+models within the local Gurobi license limit of 2,000 rows and columns.
+Gurobi 14 returned optimal on `grow15` and `grow22` but missed the
+independent primal feasibility check. Neither counts as a timing win.
+
+| Full run | jkopt (ms) | Gurobi 14 (ms) |
+|---|---:|---:|
+| maros | 20.545 | 13.619 |
+| modszk1 | 4.741 | 3.475 |
+| vtpbase | 0.423 | 0.486 |
+| seba | 0.586 | 0.880 |
+
+The sum of positive gaps fell from 8.63 to 8.19 ms. The new win
+on `vtpbase` held in all 12 individual trials, as did the earlier
+narrow win on `seba`. These [individual retests](results/pareto/netlib-packedrows-retest.tsv)
+include the previous build at `8db091f`. Times are medians in ms.
+
+| Model | Before | After | Gurobi 14 | Rounds faster than Gurobi |
+|---|---:|---:|---:|---:|
+| maros | 21.266 | 21.020 | 13.913 | 0/12 |
+| pilot4 | 14.973 | 14.600 | 15.739 | 12/12 |
+| perold | 28.106 | 27.855 | 41.021 | 12/12 |
+| modszk1 | 5.089 | 4.792 | 3.679 | 0/12 |
+| scrs8 | 3.252 | 3.184 | 3.458 | 11/12 |
+| vtpbase | 0.631 | 0.517 | 0.601 | 12/12 |
+| sc205 | 0.571 | 0.508 | 0.891 | 12/12 |
+| scorpion | 0.755 | 0.688 | 0.849 | 12/12 |
+| gfrd-pnc | 2.045 | 1.928 | 2.212 | 12/12 |
+| ganges | 3.866 | 3.557 | 4.386 | 12/12 |
+| degen3 | 58.832 | 58.929 | 62.043 | 12/12 |
+| seba | 1.005 | 0.711 | 0.963 | 12/12 |
+| boeing1 | 2.849 | 2.728 | 3.112 | 11/12 |
+| bnl1 | 11.373 | 11.229 | 13.600 | 12/12 |
+| bandm | 2.978 | 2.862 | 3.571 | 12/12 |
+| finnis | 1.899 | 1.817 | 2.176 | 12/12 |
+| e226 | 2.766 | 2.640 | 3.241 | 12/12 |
+| scfxm3 | 11.377 | 10.980 | 13.911 | 12/12 |
+
+Both builds passed [91 of 91 Netlib models](results/pareto/netlib-packedrows.tsv)
+in two alternating rounds with a 10 s limit. Medians fell on 61 and
+rose on 30. We [retested](results/pareto/netlib-packedrows-controls.tsv)
+the ten increases above 5% or 1 ms for 12 rounds. Five persisted,
+from 0.3% on `degen3` to 2.0% on `ship08s`. The two largest absolute
+increases were 12.69 ms on `greenbeb` and 6.14 ms on `greenbea`.
+The [first batch](results/pareto/netlib-packedrows-focus.tsv) improved
+on three of five models and the [second](results/pareto/netlib-packedrows-next.tsv)
+on all five over eight rounds.
+
+All 148 repeated generated cases and [30 new cases](results/pareto/generated-packedrows-unseen.tsv)
+passed and beat Gurobi on median solve time. On the new seed, 11
+medians improved over the prior build, 18 rose and one tied.
+The largest increase was 0.076 ms on `narrow-512-scaled`.
+
+### Sparse substitutions
+
+CSR already stores each row in increasing column order. Scanning the
+rows in order also produces sorted columns. The reduction now appends
+both views to vectors, then uses binary search to locate coefficients
+during substitution. Insertions and removals can shift a long suffix.
+For fixed columns the solver therefore shifts the row bounds first
+and removes all fixed entries in one pass over the rows.
+
+On compact trials below 256 rows with fixed columns, the solver
+visits rows with the shortest incident column first, breaking ties by
+row width. This limits how many other rows a substitution can affect.
+Across the 91 models only `vtpbase` changed iteration count, from
+152 to 125.
+
+### Reproduction
+
+Use direct builds at `8db091f` and `5cf6443` and the [previous
+protocol](#unit-sums-and-sparse-factors). The repeated generated
+families use seed 121831 for the default set, 121832 and 121833 for
+narrow LPs, 121834 and 121881 through 121891 for mixed LPs, and
+121892 for small mixed LPs. The older repeat uses 121731, 121732,
+121733, 121734 and 121781 through 121791 in the same order, omitting
+small mixed LPs. For the new set use `--generated-seed 121893 --rounds 8
+--solvers auto gurobi before` with each of the four families.
+Run `python3 scripts/pareto_report.py --suite netlib-packedrows-all --require-dominance`
+to list unresolved full-suite comparisons.
+
+## Unit sums and sparse factors
+
 In the [12-round comparison](results/pareto/netlib-seeded-all.tsv),
 `8db091f` verified all 64 eligible Netlib models at 1e-8 within
 250 ms. Gurobi 14 verified 62 under the same checks. The local license
