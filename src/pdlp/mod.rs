@@ -1063,6 +1063,10 @@ impl Pdhg {
 
         let norm = if quadratic.is_some() {
             scaling::spectral_bound(&matrix)
+        } else if !problem.cones().is_empty() && matrix.nnz() >= 4096 {
+            // Cone rebalancing can repeat setup. Bound the work on clustered
+            // singular values and use the scaling pass's unit bound instead.
+            scaling::power_iteration(&matrix, 32).unwrap_or(1.0)
         } else {
             scaling::scaled_norm(&matrix)
         };

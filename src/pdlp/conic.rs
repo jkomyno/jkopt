@@ -553,7 +553,14 @@ pub(super) fn cone_distance(mut values: impl Iterator<Item = f64>) -> f64 {
 fn project_cone<T: Real>(values: &mut [T]) {
     let (head, tail) = values.split_first_mut().expect("cone dimension validated");
     let t = head.to_f64();
-    let norm = tail.iter().map(|x| x.to_f64()).fold(0.0_f64, f64::hypot);
+    // A single square root suffices at ordinary magnitudes. Recompute
+    // with scaled hypot if squaring overflows or loses the tail to underflow.
+    let squared = tail.iter().map(|x| x.to_f64().powi(2)).sum::<f64>();
+    let norm = if squared.is_normal() {
+        squared.sqrt()
+    } else {
+        tail.iter().map(|x| x.to_f64()).fold(0.0_f64, f64::hypot)
+    };
 
     if !t.is_finite() || !norm.is_finite() {
         *head = T::from_f64(f64::NAN);
@@ -596,6 +603,18 @@ mod tests {
         assert!(LorentzBoost::cones(&boosts, &[cone]).is_none());
         let matrix = Csr::from_triplets(3, 2, [(2, 0, f64::MAX)]).unwrap();
         assert!(LorentzBoost::matrix(&boosts, &matrix).is_none());
+    }
+
+    #[test]
+    fn projection_handles_extreme_tail_magnitudes() {
+        for scale in [1e-250, 1., 1e250] {
+            let mut point = [0., 3. * scale, 4. * scale];
+            project_cone(&mut point);
+
+            for (value, expected) in point.into_iter().zip([2.5, 1.5, 2.]) {
+                assert!((value / scale - expected).abs() < 1e-14);
+            }
+        }
     }
 
     #[test]
