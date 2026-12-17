@@ -38,6 +38,11 @@ impl Eta {
 pub(super) struct Factor {
     factors: Vec<Eta>,
     updates: usize,
+    // Bit k marks an input of the transpose of update k, including
+    // its diagonal. The update chain is rebuilt at most every 100 pivots.
+    readers: Vec<u128>,
+    // First triangular scatter using each row as a source.
+    first: Vec<usize>,
     transpose: Vec<Eta>,
     update_nnz: usize,
     factor_nnz: usize,
@@ -72,22 +77,64 @@ impl Factor {
     pub(super) fn unit_transpose(&self, row: usize, x: &mut [f64], touched: &mut Vec<usize>) {
         x[row] = 1.;
         touched.clear();
+        let indexed = Self::index_limit(x.len()) != 0;
 
-        if Self::index_limit(x.len()) == 0 {
-            self.solve_transpose(x);
-            return;
+        if indexed {
+            touched.push(row);
         }
 
-        touched.push(row);
+        let updates = &self.factors[self.factors.len() - self.updates..];
 
-        for e in self.factors.iter().rev().take(self.updates) {
-            e.solve_transpose(x);
+        let mut start = self.first.get(row).copied().unwrap_or(0);
 
-            if x[e.row] != 0. {
-                touched.push(e.row);
+        if self.readers.is_empty() || self.updates > u128::BITS as usize {
+            for e in updates.iter().rev() {
+                e.solve_transpose(x);
+
+                if x[e.row] != 0. {
+                    start = 0;
+
+                    if indexed {
+                        touched.push(e.row);
+                    }
+                }
+            }
+        } else {
+            // Each transpose writes only its pivot. Initially only row
+            // can be read. A new nonzero enables only earlier updates.
+            // Process the highest bit first to retain the dense sum order.
+            let mut pending = self.readers[row];
+
+            while pending != 0 {
+                let k = u128::BITS - 1 - pending.leading_zeros();
+                let e = &updates[k as usize];
+                e.solve_transpose(x);
+
+                if x[e.row] != 0. {
+                    pending |= self.readers[e.row];
+
+                    if !self.first.is_empty() {
+                        start = start.min(self.first[e.row]);
+                    }
+
+                    if indexed {
+                        touched.push(e.row);
+                    }
+                }
+                pending &= (1u128 << k) - 1;
             }
         }
-        Self::scatter(&self.transpose, x, touched);
+
+        // All earlier triangular transformations have a zero source.
+        let tail = &self.transpose[start..];
+
+        if indexed {
+            Self::scatter(tail, x, touched);
+        } else {
+            for e in tail {
+                e.solve(x);
+            }
+        }
     }
 
     pub(super) fn forward(&self, x: &mut [f64], touched: &mut Vec<usize>) {
@@ -134,6 +181,25 @@ impl Factor {
             .chain(touched.iter().map(|&i| (i, direction[i])))
             .filter(|&(i, v)| i != row && v.abs() > 1e-13)
             .collect();
+
+        if !direction[row].is_finite() || direction[row] == 0. {
+            self.readers.clear();
+        } else if direction.len() >= 128
+            && self.updates < u128::BITS as usize
+            && (self.updates == 0 || !self.readers.is_empty())
+        {
+            self.readers.resize(direction.len(), 0);
+            let bit = 1u128 << self.updates;
+            self.readers[row] |= bit;
+
+            for &(i, value) in &entries {
+                if !value.is_finite() {
+                    self.readers.clear();
+                    break;
+                }
+                self.readers[i] |= bit;
+            }
+        }
         self.update_nnz += entries.len();
         self.factors.push(Eta {
             row,
@@ -198,6 +264,7 @@ impl Factor {
 
         self.factors.clear();
         self.updates = 0;
+        self.readers.clear();
         self.update_nnz = 0;
 
         for _ in 0..matrix.columns.len() {
@@ -251,6 +318,15 @@ impl Factor {
             &mut self.transpose,
             m,
         );
+        self.first.clear();
+
+        if m >= 128 {
+            self.first.resize(m, self.transpose.len());
+
+            for (i, e) in self.transpose.iter().enumerate().rev() {
+                self.first[e.row] = i;
+            }
+        }
         self.factors.extend(upper.into_iter().rev());
         self.factor_nnz = self.factors.iter().map(|e| e.entries.len()).sum();
         true
@@ -465,6 +541,44 @@ impl Buckets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unit_transpose_matches_full_chain_across_rebuilds() {
+        let n = 256;
+        let columns = Csr::from_triplets(
+            n,
+            n,
+            (0..n).flat_map(|i| [(i, i, 2.), (i, (i + 1) % n, -0.25)]),
+        )
+        .unwrap();
+
+        let mut basic = (0..n).collect::<Vec<_>>();
+
+        let mut weights = vec![1.; n];
+        let mut factor = Factor::default();
+
+        for offset in [0, 83] {
+            assert!(factor.rebuild(&columns, &mut basic, &mut weights));
+
+            for k in 0..100 {
+                let mut d = vec![0.; n];
+                let j = offset + (k * 7) % 41;
+                d[j] = 1.;
+                d[offset + (j - offset + 1) % 41] = -0.5;
+                d[offset + (k * 13) % 41 + 41] = 0.25;
+                factor.update(j, &d, &[]);
+            }
+
+            for j in 0..n {
+                let mut dense = vec![0.; n];
+                dense[j] = 1.;
+                factor.solve_transpose(&mut dense);
+                let mut actual = vec![0.; n];
+                factor.unit_transpose(j, &mut actual, &mut Vec::new());
+                assert_eq!(actual, dense);
+            }
+        }
+    }
 
     #[test]
     fn forward_and_transpose_solves_track_permutations_and_exchanges() {
