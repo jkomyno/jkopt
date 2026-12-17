@@ -139,6 +139,8 @@ pub(super) enum Scaling {
     #[cfg(feature = "direct")]
     Row,
     #[cfg(feature = "direct")]
+    Groups,
+    #[cfg(feature = "direct")]
     Energy,
 }
 
@@ -292,7 +294,7 @@ fn nonzeros(values: &[f64], out: &mut Vec<usize>) {
 
 impl Simplex {
     pub(super) fn new(problem: &Problem) -> Result<Self, SettingsError> {
-        Self::equilibrate(problem, false, false)
+        Self::equilibrate(problem, None, false)
     }
 
     pub(super) fn automatic(problem: &Problem, iterations: u64) -> Result<Self, SettingsError> {
@@ -326,11 +328,14 @@ impl Simplex {
             && problem.constraints().nnz() / n < 10;
 
         let mut simplex = match scaling {
-            Scaling::Automatic => Self::equilibrate(problem, row_norm, wide)?,
+            Scaling::Automatic => Self::equilibrate(problem, row_norm.then_some(1.), wide)?,
             #[cfg(feature = "direct")]
-            Scaling::Row => Self::equilibrate(problem, true, false)?,
+            Scaling::Row => Self::equilibrate(problem, Some(1.), false)?,
+            // Weight equality violations twice as heavily after seeding unit sums.
             #[cfg(feature = "direct")]
-            Scaling::Energy => Self::equilibrate(problem, false, true)?,
+            Scaling::Groups => Self::equilibrate(problem, Some(0.5), false)?,
+            #[cfg(feature = "direct")]
+            Scaling::Energy => Self::equilibrate(problem, None, true)?,
         };
         simplex.pricing = pricing;
 
@@ -338,6 +343,45 @@ impl Simplex {
             simplex.prefer_dual_start(problem);
         }
         Ok(simplex)
+    }
+
+    // Called on a fresh activity basis. Each selected unit sum has
+    // disjoint support, so earlier exchanges leave the next column intact.
+    #[cfg(feature = "direct")]
+    pub(super) fn start_unit_groups(
+        &mut self,
+        problem: &Problem,
+        groups: &[(usize, usize)],
+    ) -> u64 {
+        let n = problem.num_vars();
+
+        let mut direction = vec![0.; problem.num_rows()];
+        let mut exchanges = 0;
+
+        for &(i, j) in groups {
+            direction.fill(0.);
+
+            let (rows, values) = self.columns.row(j);
+
+            for (&r, &v) in rows.iter().zip(values) {
+                direction[r as usize] = v;
+            }
+
+            if direction[i].abs() < PIVOT_TOLERANCE {
+                continue;
+            }
+            self.factor.update(i, &direction, &[]);
+
+            for &k in problem.constraints().row(i).0 {
+                self.status[k as usize] = Lower;
+            }
+
+            self.basic[i] = j;
+            self.status[j] = Basic;
+            self.status[n + i] = Lower;
+            exchanges += 1;
+        }
+        exchanges
     }
 
     // The activity basis is already primal feasible on some boxed LPs.
@@ -379,7 +423,11 @@ impl Simplex {
         }
     }
 
-    fn equilibrate(problem: &Problem, row_norm: bool, wide: bool) -> Result<Self, SettingsError> {
+    fn equilibrate(
+        problem: &Problem,
+        equality_scale: Option<f64>,
+        wide: bool,
+    ) -> Result<Self, SettingsError> {
         let (n, m) = (problem.num_vars(), problem.num_rows());
         let width = n.checked_add(m).ok_or(SettingsError::SimplexTooLarge)?;
         // Equilibrate once using powers of two to keep endpoint changes exact.
@@ -433,10 +481,9 @@ impl Simplex {
         // A maximum ignores degree on signed unit matrices. Normalize row
         // activities by their absolute sum while keeping variables in original
         // units. Avoid very small normalized entries and oversized norms.
-        if row_norm {
+        if let Some(equality_scale) = equality_scale {
             // For signed unit matrices with explicit boxes, use the
-            // Euclidean norm on inequalities. Equality rows retain their
-            // full activity scale even when their sum is fixed.
+            // Euclidean norm on inequalities.
             let boxed_units = problem.var_bounds().upper().contains(&1.)
                 && problem.constraints().values().iter().all(|v| v.abs() == 1.);
 
@@ -448,7 +495,9 @@ impl Simplex {
                 let sum = values.iter().map(|v| v.abs()).sum::<f64>();
                 max_sum = max_sum.max(sum);
                 max_entry = values.iter().fold(max_entry, |v, x| v.max(x.abs()));
-                *d = unit(if boxed_units && bounds.lower()[i] != bounds.upper()[i] {
+                *d = unit(if bounds.lower()[i] == bounds.upper()[i] {
+                    sum * equality_scale
+                } else if boxed_units {
                     sum.sqrt()
                 } else {
                     sum

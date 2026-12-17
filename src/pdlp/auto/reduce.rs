@@ -47,14 +47,14 @@ pub(super) fn simplex_trial(
     plan: ReductionPlan,
 ) -> Option<Point> {
     if let Some((bounded, witness)) = unit_bounds(p) {
-        let mut point = solve(
-            &bounded,
-            opts,
-            start,
-            iterations,
-            Scaling::Automatic,
-            DualPricing::Exact,
-        )?;
+        let groups = unit_groups(p, &witness);
+        let (scaling, pricing) = if groups.is_empty() {
+            (Scaling::Automatic, DualPricing::Exact)
+        } else {
+            (Scaling::Groups, DualPricing::Unit)
+        };
+
+        let mut point = solve(&bounded, opts, start, iterations, scaling, pricing, &groups)?;
         restore_prices(p, &mut point, witness);
         return Some(point);
     }
@@ -70,7 +70,7 @@ pub(super) fn simplex_trial(
             (Scaling::Energy, DualPricing::Exact)
         }
         ReductionPlan::Compact => (Scaling::Energy, DualPricing::Unit),
-        _ if p.row_bounds().lower() == p.row_bounds().upper() => (Scaling::Row, DualPricing::Max),
+        _ if p.row_bounds().lower() == p.row_bounds().upper() => (Scaling::Row, DualPricing::Unit),
         // Frequent singleton bounds leave sparse pivots where an extra
         // solve for the exact dual weights can dominate the update.
         _ if (512..=1024).contains(&m) && super::many_singletons(p) => {
@@ -93,6 +93,7 @@ pub(super) fn simplex_trial(
                 iterations,
                 scaling,
                 pricing,
+                &[],
             )
         })?;
 
@@ -108,11 +109,16 @@ fn solve(
     iterations: &mut u64,
     scaling: Scaling,
     pricing: DualPricing,
+    groups: &[(usize, usize)],
 ) -> Option<Point> {
     if opts.expired(start) || *iterations >= opts.iteration_limit {
         return None;
     }
     let mut basis = simplex::Simplex::priced(p, opts.iteration_limit, scaling, pricing).ok()?;
+
+    if !groups.is_empty() && opts.iteration_limit - *iterations >= groups.len() as u64 {
+        *iterations += basis.start_unit_groups(p, groups);
+    }
     let result = basis.solve_after(p, opts, start, *iterations);
     *iterations = result.iterations;
 
@@ -177,6 +183,44 @@ fn unit_bounds(p: &Problem) -> Option<(Problem, Vec<Option<usize>>)> {
         .set_var_bounds(Bounds::new(b.lower().to_vec(), upper).ok()?)
         .ok()?;
     Some((bounded, witness))
+}
+
+// Starting all improving variables at one can grossly violate a
+// long unit sum. Its cheapest member alone satisfies the equality
+// and sets a price that leaves all other reduced costs nonnegative.
+fn unit_groups(p: &Problem, witness: &[Option<usize>]) -> Vec<(usize, usize)> {
+    let mut groups = Vec::new();
+    let cost = |j: usize| p.objective()[j] * p.sense().sign();
+
+    for (i, &l) in p.row_bounds().lower().iter().enumerate() {
+        if l != 1. || p.row_bounds().upper()[i] != 1. {
+            continue;
+        }
+        let indices = p.constraints().row(i).0;
+
+        // A shared column has only one witness. Requiring every
+        // member to name this row makes selected groups disjoint.
+        if indices.len() < 8 || !indices.iter().all(|&j| witness[j as usize] == Some(i)) {
+            continue;
+        }
+
+        let best = indices
+            .iter()
+            .map(|&j| j as usize)
+            .min_by(|&a, &b| cost(a).total_cmp(&cost(b)));
+
+        if let Some(j) = best
+            && cost(j) < 0.
+        {
+            groups.push((i, j));
+
+            if groups.len() > 32 {
+                return Vec::new();
+            }
+        }
+    }
+
+    groups
 }
 
 fn restore_prices(p: &Problem, point: &mut Point, witness: Vec<Option<usize>>) {
@@ -301,10 +345,23 @@ impl Reduction {
         // inequality substitution to small, tall simplex trials.
         let thin = plan == ReductionPlan::Simplex && a.nnz() <= 3 * n;
         let monotone = thin && mixed && n <= m && m <= 256;
-        let fill_limit = if monotone || (thin && !mixed) { 12 } else { 2 };
+        let short_boxes = compact && m < 256 && !fixed.is_empty();
+        let fill_limit = if monotone || (thin && !mixed) {
+            12
+        } else if short_boxes {
+            6
+        } else {
+            2
+        };
 
         let mut order: Vec<_> = (0..m).collect();
         order.sort_by_key(|&i| rows[i].len());
+
+        // On wide sparse equality systems, first consume singleton
+        // columns in the longest balances before eliminating short rows.
+        if thin && !mixed {
+            order.reverse();
+        }
 
         for _ in 0..3 {
             let before = pivots.len();
@@ -358,7 +415,10 @@ impl Reduction {
                             && height <= 32
                             && width.saturating_sub(2) * height.saturating_sub(2) <= fill_limit
                             && row[&j].abs() >= 1e-4 * largest
-                            && ((mixed && (height == 1 || width == 2 || sparse && width <= 16))
+                            && ((mixed
+                                && (height == 1
+                                    || width == 2
+                                    || (sparse || short_boxes) && width <= 16))
                                 || implied(row, j, b, p.var_bounds()))
                     })
                     .min_by_key(|&j| (mixed && !implied(row, j, b, p.var_bounds()), cols[j].len()))
@@ -745,6 +805,37 @@ mod tests {
                 0.
             );
         }
+    }
+
+    #[test]
+    fn disjoint_unit_sums_start_at_the_cheapest_members() {
+        let lp = Problem::maximize(
+            (0..16).map(|j| (j + 1) as f64).collect(),
+            Csr::from_triplets(2, 16, (0..16).map(|j| (j / 8, j, 1.))).unwrap(),
+            Bounds::equal_to(vec![1.; 2]).unwrap(),
+            Bounds::nonnegative(16),
+        )
+        .unwrap();
+        let (_, mut witness) = unit_bounds(&lp).unwrap();
+        assert_eq!(unit_groups(&lp, &witness), [(0, 7), (1, 15)]);
+        witness[0] = Some(1);
+        assert_eq!(unit_groups(&lp, &witness), [(1, 15)]);
+
+        let mut steps = 0;
+        let point = simplex_trial(
+            &lp,
+            &Settings::default(),
+            Instant::now(),
+            &mut steps,
+            ReductionPlan::Simplex,
+        )
+        .unwrap();
+        assert_eq!(steps, 2);
+        assert_eq!(point.x[7] + point.x[15], 2.);
+        assert_eq!(
+            super::super::kkt::evaluate(&lp, &point.x, &point.y, &mut Default::default()).worst(),
+            0.
+        );
     }
 
     #[test]
