@@ -8,6 +8,86 @@ recompute the paired counts from the [trial records](results/pareto/).
 
 ## Current LP comparison
 
+On the [four-round comparison](results/pareto/netlib-thin-peer.tsv),
+`9c6e722` verified all 64 eligible Netlib models at 1e-8 within 250 ms.
+Gurobi 14 verified 62 under the same checks. The local license limits
+this comparison to 2,000 rows and columns. Median solve time favored
+jkopt on 50 of the 62 common passes, up from 41. The sum of positive
+median time gaps fell from 37.85 to 29.66 ms across separate runs.
+The largest remaining gaps were `maros` (15.55 ms), `modszk1` (3.90 ms)
+and `pilot4` (3.74 ms).
+
+All 11 models with changed iteration counts improved on the prior
+build in the [12-round retests](results/pareto/netlib-thin-retest.tsv).
+Eight of them turned losses into wins in the four-round comparison
+and beat Gurobi in every retest round. The unchanged models include
+several close calls. On `degen3` the median favored jkopt despite winning
+only five rounds. On `scfxm3` the four-round loss became a lead of just
+0.002 ms. Treat these as unresolved. Times below are medians in ms.
+
+| Model | Before | After | Gurobi 14 | Rounds faster than Gurobi |
+|---|---:|---:|---:|---:|
+| shell | 4.402 | 2.546 | 3.283 | 12/12 |
+| modszk1 | 9.961 | 7.558 | 3.724 | 0/12 |
+| lotfi | 2.339 | 0.612 | 0.950 | 12/12 |
+| brandy | 2.832 | 1.893 | 2.776 | 12/12 |
+| bore3d | 1.307 | 0.535 | 0.807 | 12/12 |
+| scagr7 | 0.775 | 0.435 | 0.632 | 12/12 |
+| scorpion | 1.362 | 0.756 | 0.862 | 12/12 |
+| sc105 | 0.533 | 0.328 | 0.512 | 12/12 |
+| sc205 | 1.929 | 1.297 | 0.869 | 0/12 |
+| stocfor1 | 0.518 | 0.339 | 0.595 | 12/12 |
+| share1b | 1.010 | 0.926 | 1.364 | 12/12 |
+| ganges | 4.395 | 4.524 | 4.648 | 9/12 |
+| degen3 | 60.937 | 60.991 | 61.209 | 5/12 |
+| scfxm3 | 13.683 | 13.542 | 13.544 | 7/12 |
+| grow7 | 4.717 | 4.614 | 4.725 | 10/12 |
+| maros | 29.645 | 29.593 | 13.448 | 0/12 |
+| seba | 0.978 | 0.977 | 0.981 | 7/12 |
+
+Both builds verified [91 of 91 models](results/pareto/netlib-thin.tsv)
+in two alternating rounds with a 10 s limit. Medians fell on 71 and
+rose on 20. Both [first](results/pareto/netlib-thin-focus.tsv) and
+[second](results/pareto/netlib-thin-next.tsv) five-model batches improved
+on all cases over eight rounds. Two slowdowns exceeded 5% in the broad
+run. On [12 more rounds](results/pareto/netlib-thin-slowdowns.tsv),
+`25fv47` improved from 60.836 to 60.515 ms and `standgub` rose from
+0.273 to 0.283 ms. Neither changed iteration count.
+
+All 148 generated LPs verified and beat Gurobi on median solve time.
+These comprise [70 repeats](results/pareto/generated-thin-repeat.tsv),
+70 using new seeds across the same families, and
+[eight smaller mixed LPs](results/pareto/generated-thin-small.tsv).
+On the small signed pairs the median fell from 0.840–1.927 ms to
+0.097–0.151 ms. Two small unit pairs were slower than the previous
+build by 0.002 and 0.028 ms.
+
+### Routing and reproduction
+
+With the direct feature enabled, try simplex after equality substitution
+on mixed LPs with at least 96 rows and at least seven columns per eight
+rows. The new small or slightly tall cases need at least one third
+equality rows, at most nine nonzeros per column on average, and at least
+eight iterations of budget per row. The wider models still have aspect
+ratio limits. In a separate trial for 512–1,024 rows and two to four
+columns per row, require at least 90% equalities and more than one but
+at most three nonzeros per column on average. The lower density limit
+keeps independent columns on the existing equality path. Without it,
+a test of postsolve and bound edits failed its iteration check.
+
+Use the [wider presolve procedure](#wider-lp-presolve) with direct builds
+at `27e3f54` and `9c6e722`. For the two eight-round batches, use
+`--only shell modszk1 lotfi brandy bore3d` and
+`--only scagr7 scorpion sc105 sc205 stocfor1`. Run each model in the
+table separately for 12 rounds. Repeat the generated inputs below with
+four rounds of auto and Gurobi, then add 100 to each original seed and
+use the original round counts and solvers. For the new small models use
+`--generated-seed 121892 --small-mixed-only --rounds 8 --before-binary BEFORE --solvers auto gurobi before`.
+Run `python3 scripts/pareto_report.py --suite netlib-thin-peer --require-dominance`
+to list unresolved comparisons.
+
+## Wider LP presolve
+
 On the [four-round Gurobi comparison](results/pareto/netlib-wide-peer.tsv),
 `27e3f54` won 41 of 62 common passes, up from 34. At 250 ms and tolerance
 1e-8, jkopt verified 64 cases and Gurobi 14 verified 62. The local
