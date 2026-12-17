@@ -293,7 +293,10 @@ impl Simplex {
             && iterations / 4 >= m as u64
             && problem.constraints().nnz() / m >= 8
             && has_inequality();
-        let wide = m >= 128
+
+        // On larger bases the change in pivot order can outweigh the
+        // benefit of balancing column lengths. Keep max scaling there.
+        let wide = (128..=1024).contains(&m)
             && iterations / 4 >= m as u64
             && n.saturating_mul(4) >= m.saturating_mul(7)
             && problem.constraints().nnz() / m >= 6;
@@ -2465,25 +2468,32 @@ mod tests {
 
     #[test]
     fn wide_scaling_accounts_for_column_degree_and_budget() {
-        let m = 128;
-        let entries = (0..m).flat_map(|i| {
-            (0..8).map(move |k| (i, if k == 0 { 0 } else { 1 + (i + k) % (2 * m - 1) }, 1.))
-        });
+        let build = |m| {
+            let entries = (0..m).flat_map(|i| {
+                (0..8).map(move |k| (i, if k == 0 { 0 } else { 1 + (i + k) % (2 * m - 1) }, 1.))
+            });
 
-        let lp = Problem::minimize(
-            vec![1.; 2 * m],
-            Csr::from_triplets(m, 2 * m, entries).unwrap(),
-            Bounds::at_most(vec![1.; m]).unwrap(),
-            Bounds::nonnegative(2 * m),
-        )
-        .unwrap();
-
+            Problem::minimize(
+                vec![1.; 2 * m],
+                Csr::from_triplets(m, 2 * m, entries).unwrap(),
+                Bounds::at_most(vec![1.; m]).unwrap(),
+                Bounds::nonnegative(2 * m),
+            )
+            .unwrap()
+        };
+        let lp = build(128);
+        let m = lp.num_rows();
         let scale = Simplex::automatic(&lp, 512).unwrap().scale;
         assert!(scale[0] < scale[30]);
         assert!(scale[2 * m] > 1.);
         assert_eq!(
             Simplex::automatic(&lp, 511).unwrap().scale,
             Simplex::new(&lp).unwrap().scale
+        );
+        let large = build(1025);
+        assert_eq!(
+            Simplex::automatic(&large, 10000).unwrap().scale,
+            Simplex::new(&large).unwrap().scale
         );
     }
 
