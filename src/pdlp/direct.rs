@@ -217,7 +217,11 @@ impl Factorization {
             return Err(SettingsError::DirectFactorization);
         }
         let values = vec![0.0; symbolic.len_val()];
-        let workspace = MemBuffer::new(symbolic.solve_in_place_scratch::<f64>(1, Par::Seq));
+        // Numeric factorization and triangular solves never overlap.
+        // Reserve the larger scratch requirement once per symbolic pattern.
+        let solve = symbolic.solve_in_place_scratch::<f64>(1, Par::Seq);
+        let numeric = symbolic.factorize_numeric_ldlt_scratch::<f64>(Par::Seq, Default::default());
+        let workspace = MemBuffer::new(solve.or(numeric));
         Ok(Self {
             symbolic,
             values,
@@ -230,10 +234,6 @@ impl Factorization {
         matrix: &SparseColMat<usize, f64>,
         signs: Option<&[i8]>,
     ) -> Result<(), SettingsError> {
-        let mut scratch = MemBuffer::new(
-            self.symbolic
-                .factorize_numeric_ldlt_scratch::<f64>(Par::Seq, Default::default()),
-        );
         self.symbolic
             .factorize_numeric_ldlt(
                 &mut self.values,
@@ -245,7 +245,7 @@ impl Factorization {
                     dynamic_regularization_delta: 1e-9,
                 }),
                 Par::Seq,
-                MemStack::new(&mut scratch),
+                MemStack::new(&mut self.workspace),
                 Default::default(),
             )
             .map_err(|_| SettingsError::DirectFactorization)?;
