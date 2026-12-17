@@ -212,6 +212,37 @@ struct Pivot {
     remaining: u64,
 }
 
+// Inspect eight dense prices at once, then visit only eligible magnitudes.
+// Low bits first preserves the original ratio test and tie order.
+fn visit_prices(prices: &[f64], support: &[usize], limit: f64, mut consider: impl FnMut(usize)) {
+    if support.is_empty() {
+        let (chunks, tail) = prices.as_chunks::<8>();
+
+        for (i, chunk) in chunks.iter().enumerate() {
+            let mut bits = 0_u8;
+
+            for (k, v) in chunk.iter().enumerate() {
+                bits |= u8::from(v.abs() > limit) << k;
+            }
+            while bits != 0 {
+                consider(i * 8 + bits.trailing_zeros() as usize);
+                bits &= bits - 1;
+            }
+        }
+        for (k, v) in tail.iter().enumerate() {
+            if v.abs() > limit {
+                consider(8 * chunks.len() + k);
+            }
+        }
+    } else {
+        for &j in support {
+            if prices[j].abs() > limit {
+                consider(j);
+            }
+        }
+    }
+}
+
 // Each solve records a superset of its writes. Empty means that the
 // previous solve was dense, including the first use of a workspace.
 fn clear_work(values: &mut [f64], support: &mut Vec<usize>) {
@@ -247,7 +278,7 @@ enum Step {
 
 impl Simplex {
     pub(super) fn new(problem: &Problem) -> Result<Self, SettingsError> {
-        Self::equilibrate(problem, false)
+        Self::equilibrate(problem, false, false)
     }
 
     pub(super) fn automatic(problem: &Problem, iterations: u64) -> Result<Self, SettingsError> {
@@ -262,7 +293,11 @@ impl Simplex {
             && iterations / 4 >= m as u64
             && problem.constraints().nnz() / m >= 8
             && has_inequality();
-        let mut simplex = Self::equilibrate(problem, row_norm)?;
+        let wide = m >= 128
+            && iterations / 4 >= m as u64
+            && n.saturating_mul(4) >= m.saturating_mul(7)
+            && problem.constraints().nnz() / m >= 6;
+        let mut simplex = Self::equilibrate(problem, row_norm, wide)?;
 
         if m >= 256 && n > m && iterations / 4 >= m as u64 {
             simplex.prefer_dual_start(problem);
@@ -309,7 +344,7 @@ impl Simplex {
         }
     }
 
-    fn equilibrate(problem: &Problem, row_norm: bool) -> Result<Self, SettingsError> {
+    fn equilibrate(problem: &Problem, row_norm: bool, wide: bool) -> Result<Self, SettingsError> {
         let (n, m) = (problem.num_vars(), problem.num_rows());
         let width = n.checked_add(m).ok_or(SettingsError::SimplexTooLarge)?;
         // Equilibrate once using powers of two to keep endpoint changes exact.
@@ -322,10 +357,55 @@ impl Simplex {
             }
         };
 
+        // On wide rows, normalize the energy of each row, then that
+        // of each scaled column. For a large coefficient spread avoid
+        // squaring inputs and accumulate absolute column sums instead.
+        if wide {
+            let (small, large) = problem
+                .constraints()
+                .values()
+                .iter()
+                .map(|x| x.abs())
+                .filter(|&x| x > 0.)
+                .fold((f64::INFINITY, 0_f64), |(l, h), x| (l.min(x), h.max(x)));
+            let energy = large * f64::EPSILON.sqrt() <= small;
+
+            if small >= 2f64.powi(-40) && large <= 2f64.powi(40) {
+                for i in 0..m {
+                    let (indices, values) = problem.constraints().row(i);
+                    let norm = if energy {
+                        values.iter().map(|x| x * x).sum::<f64>().sqrt()
+                    } else {
+                        values.iter().map(|x| x.abs()).fold(0., f64::max)
+                    };
+
+                    let d = unit(norm);
+                    scale[n + i] = d;
+
+                    for (&j, &a) in indices.iter().zip(values) {
+                        let v = a / d;
+                        scale[j as usize] += if energy { v * v } else { v.abs() };
+                    }
+                }
+
+                for v in &mut scale[..n] {
+                    *v = 1. / unit(if energy { v.sqrt() } else { *v });
+                }
+                return Ok(Self::with_scale(problem, scale));
+            }
+        }
+
         // A maximum ignores degree on signed unit matrices. Normalize row
         // activities by their absolute sum while keeping variables in original
         // units. Avoid very small normalized entries and oversized norms.
         if row_norm {
+            // For signed unit matrices with explicit boxes, use the
+            // Euclidean norm on inequalities. Equality rows retain their
+            // full activity scale even when their sum is fixed.
+            let boxed_units = problem.var_bounds().upper().contains(&1.)
+                && problem.constraints().values().iter().all(|v| v.abs() == 1.);
+
+            let bounds = problem.row_bounds();
             let mut max_sum = 0.0_f64;
             let mut max_entry = 0.0_f64;
             let safe = scale[n..].iter_mut().enumerate().all(|(i, d)| {
@@ -333,7 +413,11 @@ impl Simplex {
                 let sum = values.iter().map(|v| v.abs()).sum::<f64>();
                 max_sum = max_sum.max(sum);
                 max_entry = values.iter().fold(max_entry, |v, x| v.max(x.abs()));
-                *d = unit(sum);
+                *d = unit(if boxed_units && bounds.lower()[i] != bounds.upper()[i] {
+                    sum.sqrt()
+                } else {
+                    sum
+                });
 
                 sum <= 2f64.powi(40) && values.iter().all(|v| v.abs() >= *d * f64::EPSILON.sqrt())
             });
@@ -663,9 +747,20 @@ impl Simplex {
                 size += self.rows.row(i).0.len();
 
                 if size > 2 * limit {
-                    support.clear();
+                    // We already know every active row. Reuse that scan
+                    // even when the structural prices must be dense.
+                    for i in support.drain(..) {
+                        let value = prices[n + i];
 
-                    self.price(prices);
+                        if value != 0. {
+                            let (indices, entries) = self.rows.row(i);
+
+                            for (&j, &a) in indices.iter().zip(entries) {
+                                prices[j as usize] += value * a;
+                            }
+                        }
+                    }
+
                     return;
                 }
             }
@@ -1040,26 +1135,13 @@ impl Simplex {
             support.iter().map(|&j| prices[j].abs()).fold(1., f64::max)
         };
 
-        let candidates = |limit: f64| {
-            let dense = if support.is_empty() { prices.len() } else { 0 };
-            prices[..dense]
-                .iter()
-                .copied()
-                .enumerate()
-                .chain(support.iter().map(|&j| (j, prices[j])))
-                .filter(move |&(j, a)| {
-                    a.abs() > limit && state.bounds[j].allows(self.status[j], -sign * a)
-                })
-                .map(|(j, a)| {
-                    (
-                        j,
-                        if pivot.dual_feasible {
-                            (-sign * state.reduced[j] / a).max(0.0)
-                        } else {
-                            0.0
-                        },
-                    )
-                })
+        let eligible = |j: usize| state.bounds[j].allows(self.status[j], -sign * prices[j]);
+        let breakpoint = |j: usize| {
+            if pivot.dual_feasible {
+                (-sign * state.reduced[j] / prices[j]).max(0.)
+            } else {
+                0.
+            }
         };
 
         let to = if sign > 0.0 { Lower } else { Upper };
@@ -1074,7 +1156,11 @@ impl Simplex {
             PIVOT_TOLERANCE * max
         };
 
-        for (j, step) in candidates(limit) {
+        visit_prices(prices, support, limit, |j| {
+            if !eligible(j) {
+                return;
+            }
+            let step = breakpoint(j);
             let a = prices[j];
 
             if step < ratio
@@ -1085,14 +1171,19 @@ impl Simplex {
                 ratio = step;
                 best = Some(j);
             }
-        }
+        });
 
         // Columns that cannot absorb the violation together leave the row
         // blocked. Pivoting on their small entries would only amplify error.
         if relaxed {
             // The basic value can round across an endpoint even when
             // exhausting the entering column reaches it exactly.
-            let available = candidates(limit).map(|(j, _)| capacity(j)).sum::<f64>();
+            let mut available = 0.;
+            visit_prices(prices, support, limit, |j| {
+                if eligible(j) {
+                    available += capacity(j);
+                }
+            });
             let rounding = 8. * f64::EPSILON * state.z[leaving].abs();
 
             if gap - available > rounding {
@@ -1109,7 +1200,11 @@ impl Simplex {
         // is dual feasible beyond that price. Stop at the first breakpoint
         // that can absorb the remaining violation, reserving one pivot.
         if pivot.dual_feasible && !bland && pivot.remaining > 1 && capacity(column) < gap {
-            pivot.flips.extend(candidates(limit));
+            visit_prices(prices, support, limit, |j| {
+                if eligible(j) {
+                    pivot.flips.push((j, breakpoint(j)));
+                }
+            });
             let rank = |&(j, r): &(usize, f64), &(k, t): &(usize, f64)| {
                 r.total_cmp(&t)
                     .then_with(|| prices[k].abs().total_cmp(&prices[j].abs()))
@@ -2351,6 +2446,45 @@ mod tests {
             assert_eq!(sol.status, Status::Optimal);
             assert_eq!(sol.x, [rhs, 0.]);
         }
+    }
+
+    #[test]
+    fn dense_price_masks_match_sparse_order_across_chunks_and_tail() {
+        let prices = [
+            0., -2., 1., 0., 3., 1., 1., -4., -5., 0., 0., 1., 2., -3., 0., 0., 0., 4.,
+        ];
+
+        let support = [1, 2, 4, 5, 6, 7, 8, 11, 12, 13, 17];
+
+        for indices in [&[][..], &support[..]] {
+            let mut active = Vec::new();
+            visit_prices(&prices, indices, 1., |j| active.push(j));
+            assert_eq!(active, [1, 4, 7, 8, 12, 13, 17]);
+        }
+    }
+
+    #[test]
+    fn wide_scaling_accounts_for_column_degree_and_budget() {
+        let m = 128;
+        let entries = (0..m).flat_map(|i| {
+            (0..8).map(move |k| (i, if k == 0 { 0 } else { 1 + (i + k) % (2 * m - 1) }, 1.))
+        });
+
+        let lp = Problem::minimize(
+            vec![1.; 2 * m],
+            Csr::from_triplets(m, 2 * m, entries).unwrap(),
+            Bounds::at_most(vec![1.; m]).unwrap(),
+            Bounds::nonnegative(2 * m),
+        )
+        .unwrap();
+
+        let scale = Simplex::automatic(&lp, 512).unwrap().scale;
+        assert!(scale[0] < scale[30]);
+        assert!(scale[2 * m] > 1.);
+        assert_eq!(
+            Simplex::automatic(&lp, 511).unwrap().scale,
+            Simplex::new(&lp).unwrap().scale
+        );
     }
 
     #[test]
