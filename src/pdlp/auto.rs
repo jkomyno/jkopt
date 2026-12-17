@@ -117,7 +117,7 @@ fn one_sided(problem: &Problem) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReductionPlan {
     Equality,
-    MixedSimplex,
+    Simplex,
     MixedInterior,
 }
 
@@ -125,8 +125,8 @@ fn reduction_plan(p: &Problem, iterations: u64) -> Option<ReductionPlan> {
     let (m, n) = (p.num_rows(), p.num_vars());
 
     if !cfg!(feature = "direct")
-        || m < 256
-        || n < m
+        || m < 96
+        || 8 * n < 7 * m
         || n + m > 32_768
         || p.constraints().nnz() > 200_000
     {
@@ -134,13 +134,34 @@ fn reduction_plan(p: &Problem, iterations: u64) -> Option<ReductionPlan> {
     }
     let rows = p.row_bounds();
 
+    let nnz = p.constraints().nnz();
+    let budget = iterations / 8 >= m as u64;
+
+    // Very sparse, wide systems can leave cheap simplex bases after
+    // substitution, even if a few rows still carry inequalities.
+    if budget && (512..=1024).contains(&m) && n >= 2 * m && n <= 4 * m && nnz <= 3 * n {
+        let ranged = rows
+            .lower()
+            .iter()
+            .zip(rows.upper())
+            .filter(|(l, u)| l != u)
+            .count();
+
+        if 10 * ranged <= m {
+            return Some(ReductionPlan::Simplex);
+        }
+    }
+
     if rows.lower() == rows.upper() {
+        if m < 256 || n < m {
+            return None;
+        }
         return (m >= 512 || n < 2 * m).then_some(ReductionPlan::Equality);
     }
 
     let wide = 4 * n >= 7 * m;
 
-    if iterations / 8 < m as u64 || (wide && (m > 1024 || 2 * n > 5 * m)) {
+    if !budget || (wide && (m > 1024 || 2 * n > 5 * m)) {
         return None;
     }
 
@@ -153,6 +174,12 @@ fn reduction_plan(p: &Problem, iterations: u64) -> Option<ReductionPlan> {
 
     if 3 * equalities < m {
         return None;
+    }
+
+    // On small or slightly tall systems the cost of substitution
+    // outweighs the saved pivots when columns are dense.
+    if m < 256 || n < m {
+        return (m <= 1024 && nnz <= 9 * n).then_some(ReductionPlan::Simplex);
     }
 
     // Removing fixed columns before ordering shrinks the Newton system.
@@ -176,7 +203,7 @@ fn reduction_plan(p: &Problem, iterations: u64) -> Option<ReductionPlan> {
     if wide && (sparse_cost || try_interior(p, iterations)) {
         return None;
     }
-    Some(ReductionPlan::MixedSimplex)
+    Some(ReductionPlan::Simplex)
 }
 
 impl Solver {
@@ -327,8 +354,8 @@ impl Solver {
                 return None;
             }
             if let Some(plan) = reduction_plan(&self.problem, self.settings.iteration_limit) {
-                if plan == ReductionPlan::MixedSimplex {
-                    return reduce::mixed_trial(&self.problem, &opts, start, iterations);
+                if plan == ReductionPlan::Simplex {
+                    return reduce::simplex_trial(&self.problem, &opts, start, iterations);
                 }
 
                 if let Some(r) =
@@ -400,6 +427,29 @@ impl Solver {
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    #[cfg(feature = "direct")]
+    #[test]
+    fn sparse_simplex_reduction_requires_an_iteration_budget() {
+        for (m, n, ranged) in [(128, 120, 48), (512, 1024, 0), (512, 1536, 2)] {
+            let entries = (0..n).flat_map(|j| [(j % m, j, 1.), ((j + 1) % m, j, -1.)]);
+
+            let mut upper = vec![0.; m];
+            upper[..ranged].fill(1.);
+            let p = Problem::minimize(
+                vec![1.; n],
+                Csr::from_triplets(m, n, entries).unwrap(),
+                Bounds::new(vec![0.; m], upper).unwrap(),
+                Bounds::nonnegative(n),
+            )
+            .unwrap();
+
+            let budget = 8 * m as u64;
+
+            assert!(reduction_plan(&p, budget) == Some(ReductionPlan::Simplex));
+            assert!(reduction_plan(&p, budget - 1) != Some(ReductionPlan::Simplex));
+        }
+    }
 
     #[test]
     fn narrow_one_sided_trials_depend_on_column_locality() {

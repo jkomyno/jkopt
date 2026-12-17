@@ -37,7 +37,7 @@ pub(super) struct Reduction {
     original_rows: usize,
 }
 
-pub(super) fn mixed_trial(
+pub(super) fn simplex_trial(
     p: &Problem,
     opts: &Settings,
     start: Instant,
@@ -619,7 +619,8 @@ mod tests {
             assert_eq!(bounds.lower()[1], -15. / a);
             assert_eq!(bounds.upper()[1], 30. - 15. / a);
             let mut steps = 0;
-            let point = mixed_trial(&lp, &Settings::default(), Instant::now(), &mut steps).unwrap();
+            let point =
+                simplex_trial(&lp, &Settings::default(), Instant::now(), &mut steps).unwrap();
             assert_eq!(point.x, if a > 0. { [0., 5.] } else { [2., 9.] });
             assert_eq!(point.y, [-1., 0.]);
             assert_eq!(
@@ -673,7 +674,7 @@ mod tests {
         };
 
         let mut used = 2;
-        assert!(mixed_trial(&lp, &settings, Instant::now(), &mut used).is_none());
+        assert!(simplex_trial(&lp, &settings, Instant::now(), &mut used).is_none());
         assert_eq!(used, 2);
     }
 
