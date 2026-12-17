@@ -7,7 +7,7 @@ use crate::Csr;
 struct Eta {
     row: usize,
     diagonal: f64,
-    entries: Vec<(usize, f64)>,
+    entries: Entries,
 }
 
 impl Eta {
@@ -240,6 +240,21 @@ impl Factor {
             }
         }
 
+        // Recycle sparse buffers within this rebuild. The pool is
+        // local so unused storage is released when the new LU is ready.
+        let mut workspace: Vec<_> = self
+            .factors
+            .drain(..)
+            .chain(self.transpose.drain(..))
+            .filter_map(|mut e| {
+                if e.entries.capacity() == 0 {
+                    return None;
+                }
+                e.entries.clear();
+                Some(e.entries)
+            })
+            .collect();
+
         let mut matrix = Elimination::new(m);
         // Unit activity columns can be eliminated immediately. Their
         // rows contribute only to the upper triangular factor.
@@ -250,7 +265,7 @@ impl Factor {
                 basic[j - n] = j;
                 weights[j - n] = weight;
             } else {
-                matrix.add_column(columns, j, weight, &active);
+                matrix.add_column(columns, j, weight, &active, &mut workspace);
             }
         }
 
@@ -262,7 +277,6 @@ impl Factor {
 
         let mut upper = Vec::new();
 
-        self.factors.clear();
         self.updates = 0;
         self.readers.clear();
         self.update_nnz = 0;
@@ -298,7 +312,11 @@ impl Factor {
                 }
             }
 
-            if !below.is_empty() {
+            if below.is_empty() {
+                if below.capacity() > 0 {
+                    workspace.push(below);
+                }
+            } else {
                 self.factors.push(Eta {
                     row,
                     diagonal: 1.,
@@ -310,13 +328,26 @@ impl Factor {
         // Keep both orientations of LU. A unit right-hand side often
         // reaches few pivots. Scattering from nonzeros skips entire dot
         // products in BTRAN, including all entries in unreached rows.
-        self.transpose.clear();
-        transpose_into(&upper, pivots.iter().copied(), &mut self.transpose, m);
+        for col in matrix.columns {
+            debug_assert!(col.upper.is_empty());
+            if col.upper.capacity() > 0 {
+                workspace.push(col.upper);
+            }
+        }
+
+        transpose_into(
+            &upper,
+            pivots.iter().copied(),
+            &mut self.transpose,
+            m,
+            &mut workspace,
+        );
         transpose_into(
             &self.factors,
             pivots.iter().rev().map(|&(i, _)| (i, 1.0)),
             &mut self.transpose,
             m,
+            &mut workspace,
         );
         self.first.clear();
 
@@ -338,11 +369,15 @@ fn transpose_into(
     order: impl Iterator<Item = (usize, f64)>,
     target: &mut Vec<Eta>,
     m: usize,
+    workspace: &mut Vec<Entries>,
 ) {
     let mut rows = vec![Vec::new(); m];
 
     for e in columns {
         for &(i, v) in &e.entries {
+            if rows[i].capacity() == 0 {
+                rows[i] = workspace.pop().unwrap_or_default();
+            }
             rows[i].push((e.row, v));
         }
     }
@@ -357,11 +392,13 @@ fn transpose_into(
     }
 }
 
+type Entries = Vec<(usize, f64)>;
+
 struct Column {
     variable: usize,
     weight: f64,
-    entries: Vec<(usize, f64)>,
-    upper: Vec<(usize, f64)>,
+    entries: Entries,
+    upper: Entries,
 }
 
 // Sparse Schur complement. Columns hold the values, rows the indices
@@ -383,13 +420,20 @@ impl Elimination {
         }
     }
 
-    fn add_column(&mut self, matrix: &Csr<f64>, variable: usize, weight: f64, active: &[bool]) {
+    fn add_column(
+        &mut self,
+        matrix: &Csr<f64>,
+        variable: usize,
+        weight: f64,
+        active: &[bool],
+        workspace: &mut Vec<Entries>,
+    ) {
         let (ids, values) = matrix.row(variable);
         let mut col = Column {
             variable,
             weight,
-            entries: Vec::new(),
-            upper: Vec::new(),
+            entries: workspace.pop().unwrap_or_default(),
+            upper: workspace.pop().unwrap_or_default(),
         };
 
         let k = self.columns.len();
