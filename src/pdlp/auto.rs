@@ -39,7 +39,7 @@ fn try_interior(problem: &Problem, iterations: u64) -> bool {
 
     if !cfg!(feature = "direct")
         || m < 128
-        || n < m + m / 2
+        || n < m
         || n + m > 32_768
         || a.nnz() > 200_000
         || a.nnz() / m < 9
@@ -47,16 +47,32 @@ fn try_interior(problem: &Problem, iterations: u64) -> bool {
         return false;
     }
 
+    if n < m + m / 2 {
+        // On one-sided LPs, the Newton system couples rows that share
+        // a column. Mostly local columns limit the number of long edges.
+        if m < 256 || !one_sided(problem) || a.nnz() / n < 4 {
+            return false;
+        }
+        let mut spans = vec![(m, 0usize); n];
+
+        for i in 0..m {
+            for &j in a.row(i).0 {
+                let (first, last) = &mut spans[j as usize];
+                *first = (*first).min(i);
+                *last = i;
+            }
+        }
+
+        return spans
+            .iter()
+            .filter(|&&(first, last)| first <= last && last - first <= m / 4)
+            .count()
+            * 8
+            >= 7 * n;
+    }
     if m < 512 {
         // The matrix-free step is available on wide, one-sided systems.
-        let rows = problem.row_bounds();
-        let vars = problem.var_bounds();
-        return n >= 2 * m
-            && a.nnz() / n >= 4
-            && rows.lower().iter().all(|v| v.is_infinite())
-            && rows.upper().iter().all(|v| v.is_finite())
-            && vars.lower().iter().all(|v| v.is_finite())
-            && vars.upper().iter().all(|v| v.is_infinite());
+        return n >= 2 * m && a.nnz() / n >= 4 && one_sided(problem);
     }
 
     let mut degree = vec![0u8; n];
@@ -86,6 +102,15 @@ fn try_interior(problem: &Problem, iterations: u64) -> bool {
         .count();
 
     a.nnz() / n >= 4 && equalities * 5 < m * 4
+}
+
+fn one_sided(problem: &Problem) -> bool {
+    let rows = problem.row_bounds();
+    let vars = problem.var_bounds();
+    rows.lower().iter().all(|v| v.is_infinite())
+        && rows.upper().iter().all(|v| v.is_finite())
+        && vars.lower().iter().all(|v| v.is_finite())
+        && vars.upper().iter().all(|v| v.is_infinite())
 }
 
 fn can_reduce(p: &Problem) -> bool {
@@ -313,6 +338,25 @@ impl Solver {
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    #[test]
+    fn narrow_one_sided_trials_depend_on_column_locality() {
+        let m = 256;
+        let n = 320;
+
+        for stride in [1, 23] {
+            let entries = (0..n).flat_map(|j| (0..8).map(move |d| ((j + d * stride) % m, j, 1.)));
+            let p = Problem::minimize(
+                vec![-1.; n],
+                Csr::from_triplets(m, n, entries).unwrap(),
+                Bounds::at_most(vec![1.; m]).unwrap(),
+                Bounds::nonnegative(n),
+            )
+            .unwrap();
+
+            assert_eq!(try_interior(&p, u64::MAX), stride == 1);
+        }
+    }
 
     #[test]
     fn narrow_lp_keeps_interior_for_tight_iteration_limits() {
