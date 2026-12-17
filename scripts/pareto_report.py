@@ -28,7 +28,7 @@ def dominates(a, b):
     return a != b and all(x <= y for x, y in zip(a, b, strict=True))
 
 
-def compare(suite, local, rounds, resources=False, losses=False):
+def compare(suite, local, rounds, resources=False, losses=False, strict=False):
     samples = defaultdict(lambda: defaultdict(dict))
     with (RESULTS / f"{suite}.tsv").open() as source:
         for row in csv.DictReader(source, delimiter="\t"):
@@ -38,6 +38,8 @@ def compare(suite, local, rounds, resources=False, losses=False):
             if trial in group:
                 raise ValueError(f"duplicate trial for {suite} {key}")
             elapsed = checked_time(suite, row)
+            if elapsed is not None and not (isfinite(elapsed) and elapsed >= 0):
+                raise ValueError(f"invalid solve time for {suite} {key}")
             if resources and elapsed is not None:
                 values = (elapsed, float(row["wall_s"]), float(row["peak_mib"]))
                 if not all(isfinite(x) and x >= 0 for x in values):
@@ -61,10 +63,38 @@ def compare(suite, local, rounds, resources=False, losses=False):
                     times[solver][case] = (median(values.values()),)
 
     ours = times.pop(local)
+    if strict and not times:
+        raise ValueError(f"no peer for {suite}")
     for solver, theirs in times.items():
         cases = samples[solver].keys()
         if not cases <= samples[local].keys():
             raise ValueError(f"missing local cases for {solver}")
+        if strict:
+            for case in sorted(samples[local]):
+                a, b = ours.get(case), theirs.get(case)
+                if case not in cases:
+                    reason = "unpaired"
+                elif a is None:
+                    reason = "both_unverified" if b is None else "unverified"
+                elif b is None or dominates(a, b):
+                    continue
+                elif a == b:
+                    reason = "tied"
+                else:
+                    reason = "dominated" if dominates(b, a) else "tradeoff"
+                manifest, name = case
+                yield (
+                    suite,
+                    solver,
+                    manifest or "",
+                    name,
+                    reason,
+                    a[0] if a else "",
+                    b[0] if b else "",
+                    *(a[1:] if resources and a else ("", "")),
+                    *(b[1:] if resources and b else ("", "")),
+                )
+            continue
         if losses:
             for case in sorted(theirs):
                 if case not in ours or dominates(theirs[case], ours[case]):
@@ -108,10 +138,38 @@ if __name__ == "__main__":
         action="store_true",
         help="list cases where a verified peer was faster or jkopt missed a check",
     )
+    mode.add_argument(
+        "--require-dominance",
+        action="store_true",
+        help="fail on any unresolved case, using all available MILP resource metrics",
+    )
+    parser.add_argument(
+        "--suite", action="append", help="limit output to named archives"
+    )
     options = parser.parse_args()
+    failed = False
+    requested = set(options.suite or [])
+    seen = set()
     resources = options.resources
-    if options.losses:
-        print("suite", "peer", "manifest", "name", "reason", "jkopt_s", "peer_s", sep="\t")
+    if options.require_dominance:
+        print(
+            "suite",
+            "peer",
+            "manifest",
+            "name",
+            "reason",
+            "jkopt_s",
+            "peer_s",
+            "jkopt_wall_s",
+            "jkopt_peak_mib",
+            "peer_wall_s",
+            "peer_peak_mib",
+            sep="\t",
+        )
+    elif options.losses:
+        print(
+            "suite", "peer", "manifest", "name", "reason", "jkopt_s", "peer_s", sep="\t"
+        )
     else:
         print(
             "suite",
@@ -155,7 +213,9 @@ if __name__ == "__main__":
         ("timing-gurobi", "jkopt", 1),
         ("allocations-gurobi", "jkopt", 1),
     ]:
-        if resources and args[0] not in (
+        if requested and args[0] not in requested:
+            continue
+        has_resources = args[0] in (
             "compact",
             "compact-update",
             "compact-advance",
@@ -165,7 +225,19 @@ if __name__ == "__main__":
             "compact-retest",
             "timing-gurobi",
             "allocations-gurobi",
-        ):
+        )
+        if resources and not has_resources:
             continue
-        for result in compare(*args, resources=resources, losses=options.losses):
+        seen.add(args[0])
+        for result in compare(
+            *args,
+            resources=has_resources and (resources or options.require_dominance),
+            losses=options.losses,
+            strict=options.require_dominance,
+        ):
+            failed |= options.require_dominance
             print(*result, sep="\t")
+    if requested - seen:
+        parser.error(f"unknown or inapplicable suites: {sorted(requested - seen)}")
+    if failed:
+        raise SystemExit(1)

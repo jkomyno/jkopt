@@ -14,6 +14,32 @@ class ComparisonTest(unittest.TestCase):
         self.assertFalse(report.dominates((1, 2, 3), (1, 2, 3)))
         self.assertFalse(report.dominates((1, 2, 3), (2, 2, 1)))
 
+    def test_strict_gate_catches_ties_tradeoffs_and_missing_checks(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(report, "RESULTS", Path(tmp)),
+        ):
+            path = Path(tmp) / "trial.tsv"
+            path.write_text(
+                "name\tsolver\taccepted\tsolve_s\twall_s\tpeak_mib\n"
+                "a\tlocal\t1\t1\t2\t4\na\tpeer\t1\t2\t3\t3\n"
+                "b\tlocal\t0\t1\t2\t3\nb\tpeer\t0\t1\t2\t3\n"
+                "c\tlocal\t1\t1\t2\t3\nc\tpeer\t1\t1\t2\t3\n"
+                "d\tlocal\t1\t1\t2\t3\nd\tpeer\t0\t1\t2\t3\n"
+                "e\tlocal\t1\t1\t2\t3\n"
+                "f\tlocal\t1\t1\t2\t3\nf\tpeer\t1\t2\t2\t3\n"
+            )
+            gaps = report.compare("trial", "local", 1, resources=True, strict=True)
+            self.assertEqual(
+                [(row[3], row[4]) for row in gaps],
+                [
+                    ("a", "tradeoff"),
+                    ("b", "both_unverified"),
+                    ("c", "tied"),
+                    ("e", "unpaired"),
+                ],
+            )
+
     def test_require_every_trial_and_use_coordinate_medians(self):
         with (
             tempfile.TemporaryDirectory() as tmp,
