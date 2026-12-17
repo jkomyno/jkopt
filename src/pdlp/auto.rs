@@ -33,7 +33,7 @@ pub(super) fn validate_lp(problem: &Problem, settings: &Settings) -> Result<(), 
 
 // On sparse or narrow LPs the simplex basis is usually cheaper than
 // factoring the full Newton system. Singleton columns contribute little fill.
-fn try_interior(problem: &Problem) -> bool {
+fn try_interior(problem: &Problem, iterations: u64) -> bool {
     let a = problem.constraints();
     let (m, n) = (a.nrows(), a.ncols());
 
@@ -68,6 +68,13 @@ fn try_interior(problem: &Problem) -> bool {
 
     if degree.iter().filter(|&&d| d == 1).count() > n / 2 {
         return true;
+    }
+
+    // A narrow LP with few singleton columns can spend more on Newton
+    // factorizations than on simplex pivots. Keep the low-iteration
+    // route when the budget leaves little room for a simplex solve.
+    if 4 * n < 7 * m && iterations >= 4 * m as u64 {
+        return false;
     }
 
     let rows = problem.row_bounds();
@@ -138,7 +145,7 @@ impl Solver {
         if settings.iteration_limit < 128
             || !(assignment::candidate(problem)
                 || packing::candidate(problem)
-                || try_interior(problem)
+                || try_interior(problem, settings.iteration_limit)
                 || can_reduce(problem)
                 || groups::candidate(problem)
                 || super::face::candidate(problem))
@@ -248,7 +255,7 @@ impl Solver {
                 };
                 return Some(r.recover(point));
             }
-            if !expired() && try_interior(&self.problem) {
+            if !expired() && try_interior(&self.problem, self.settings.iteration_limit) {
                 return super::boost::interior(
                     &self.problem,
                     &self.center,
@@ -292,5 +299,29 @@ impl Solver {
             restarts: 0,
             solve_time: start.elapsed(),
         })
+    }
+}
+
+#[cfg(all(test, feature = "direct"))]
+mod tests {
+    use super::*;
+    use crate::{Bounds, Csr};
+
+    #[test]
+    fn narrow_lp_keeps_interior_for_tight_iteration_limits() {
+        let m = 512;
+        let n = 800;
+        let entries = (0..m).flat_map(|i| (0..12).map(move |d| (i, (i * 12 + d) % n, 1.)));
+        let a = Csr::from_triplets(m, n, entries).unwrap();
+        let p = Problem::minimize(
+            vec![1.; n],
+            a,
+            Bounds::at_most(vec![1.; m]).unwrap(),
+            Bounds::nonnegative(n),
+        )
+        .unwrap();
+
+        assert!(try_interior(&p, 2047));
+        assert!(!try_interior(&p, 2048));
     }
 }
