@@ -247,6 +247,25 @@ enum Step {
 
 impl Simplex {
     pub(super) fn new(problem: &Problem) -> Result<Self, SettingsError> {
+        Self::equilibrate(problem, false)
+    }
+
+    pub(super) fn automatic(problem: &Problem, iterations: u64) -> Result<Self, SettingsError> {
+        let (n, m) = (problem.num_vars(), problem.num_rows());
+        let has_inequality = || {
+            let b = problem.row_bounds();
+            b.lower().iter().zip(b.upper()).any(|(l, u)| l != u)
+        };
+        let row_norm = m >= 256
+            && n >= m
+            && n.saturating_mul(4) < m.saturating_mul(7)
+            && iterations / 4 >= m as u64
+            && problem.constraints().nnz() / m >= 8
+            && has_inequality();
+        Self::equilibrate(problem, row_norm)
+    }
+
+    fn equilibrate(problem: &Problem, row_norm: bool) -> Result<Self, SettingsError> {
         let (n, m) = (problem.num_vars(), problem.num_rows());
         let width = n.checked_add(m).ok_or(SettingsError::SimplexTooLarge)?;
         // Equilibrate once using powers of two to keep endpoint changes exact.
@@ -258,6 +277,30 @@ impl Simplex {
                 v.log2().round().clamp(-40.0, 40.0).exp2()
             }
         };
+
+        // A maximum ignores degree on signed unit matrices. Normalize row
+        // activities by their absolute sum while keeping variables in original
+        // units. Avoid very small normalized entries and oversized norms.
+        if row_norm {
+            let mut max_sum = 0.0_f64;
+            let mut max_entry = 0.0_f64;
+            let safe = scale[n..].iter_mut().enumerate().all(|(i, d)| {
+                let (_, values) = problem.constraints().row(i);
+                let sum = values.iter().map(|v| v.abs()).sum::<f64>();
+                max_sum = max_sum.max(sum);
+                max_entry = values.iter().fold(max_entry, |v, x| v.max(x.abs()));
+                *d = unit(sum);
+
+                sum <= 2f64.powi(40) && values.iter().all(|v| v.abs() >= *d * f64::EPSILON.sqrt())
+            });
+
+            // Require at least one binary order of magnitude between
+            // the matrix infinity norm and the largest entry.
+            if safe && max_sum >= 2. * max_entry {
+                scale[..n].fill(1.);
+                return Ok(Self::with_scale(problem, scale));
+            }
+        }
 
         for i in 0..m {
             let (indices, values) = problem.constraints().row(i);
@@ -2242,6 +2285,41 @@ mod tests {
     use super::super::{Backend, Solver};
     use super::*;
     use crate::Bounds;
+
+    #[test]
+    fn automatic_row_scaling_respects_budget_and_small_coefficients() {
+        let n = 256;
+        let build = |a| {
+            let entries = (0..n).flat_map(|i| {
+                (0..8).map(move |d| (i, (i + d) % n, if i == 0 && d == 0 { a } else { 1. }))
+            });
+            Problem::minimize(
+                vec![1.; n],
+                Csr::from_triplets(n, n, entries).unwrap(),
+                Bounds::at_most(vec![1.; n]).unwrap(),
+                Bounds::nonnegative(n),
+            )
+            .unwrap()
+        };
+        let p = build(1.);
+        let scaled = Simplex::automatic(&p, 1024).unwrap();
+        assert_eq!(&scaled.scale[..n], &[1.; 256]);
+        assert_eq!(&scaled.scale[n..], &[8.; 256]);
+        assert_eq!(
+            Simplex::automatic(&p, 1023).unwrap().scale,
+            Simplex::new(&p).unwrap().scale
+        );
+        let concentrated = build(100.);
+        assert_eq!(
+            Simplex::automatic(&concentrated, 1024).unwrap().scale,
+            Simplex::new(&concentrated).unwrap().scale
+        );
+        let tiny = build(1e-12);
+        assert_eq!(
+            Simplex::automatic(&tiny, 1024).unwrap().scale,
+            Simplex::new(&tiny).unwrap().scale
+        );
+    }
 
     #[test]
     fn a_packed_parent_basis_reoptimizes_a_branch_in_fewer_iterations() {

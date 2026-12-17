@@ -150,7 +150,13 @@ impl Solver {
                 || groups::candidate(problem)
                 || super::face::candidate(problem))
         {
-            return Self::new_simplex(problem, settings);
+            let simplex = simplex::Simplex::automatic(problem, settings.iteration_limit)?;
+            return Ok(Self {
+                problem: problem.clone(),
+                center: Point::zero(problem),
+                settings,
+                backend: Backend::Simplex(simplex),
+            });
         }
         Ok(Self {
             problem: problem.clone(),
@@ -188,7 +194,8 @@ impl Solver {
             return result;
         }
         let mut simplex =
-            simplex::Simplex::new(&self.problem).expect("LP dimensions checked at construction");
+            simplex::Simplex::automatic(&self.problem, self.settings.iteration_limit - iterations)
+                .expect("LP dimensions checked at construction");
 
         let mut remaining = self.settings.clone();
         remaining.iteration_limit -= iterations;
