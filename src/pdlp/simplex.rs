@@ -122,6 +122,26 @@ impl PackedBasis {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) enum DualPricing {
+    #[default]
+    Exact,
+    #[cfg(feature = "direct")]
+    Max,
+    #[cfg(feature = "direct")]
+    Unit,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) enum Scaling {
+    #[default]
+    Automatic,
+    #[cfg(feature = "direct")]
+    Row,
+    #[cfg(feature = "direct")]
+    Energy,
+}
+
 pub(super) struct Simplex {
     rows: Csr<f64>,
     columns: Csr<f64>,
@@ -131,6 +151,7 @@ pub(super) struct Simplex {
     basic: Vec<usize>,
     status: Vec<BasisStatus>,
     cold: bool,
+    pricing: DualPricing,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -208,6 +229,7 @@ struct Pivot {
     violations: Vec<u64>,
     // A dual-feasible pivot preserves reduced-cost signs in exact arithmetic.
     dual_feasible: bool,
+    primal: bool,
     flips: Vec<(usize, f64)>,
     remaining: u64,
 }
@@ -274,6 +296,15 @@ impl Simplex {
     }
 
     pub(super) fn automatic(problem: &Problem, iterations: u64) -> Result<Self, SettingsError> {
+        Self::priced(problem, iterations, Scaling::Automatic, DualPricing::Exact)
+    }
+
+    pub(super) fn priced(
+        problem: &Problem,
+        iterations: u64,
+        scaling: Scaling,
+        pricing: DualPricing,
+    ) -> Result<Self, SettingsError> {
         let (n, m) = (problem.num_vars(), problem.num_rows());
         let has_inequality = || {
             let b = problem.row_bounds();
@@ -293,7 +324,15 @@ impl Simplex {
             && n.saturating_mul(4) >= m.saturating_mul(7)
             && problem.constraints().nnz() / m >= 6
             && problem.constraints().nnz() / n < 10;
-        let mut simplex = Self::equilibrate(problem, row_norm, wide)?;
+
+        let mut simplex = match scaling {
+            Scaling::Automatic => Self::equilibrate(problem, row_norm, wide)?,
+            #[cfg(feature = "direct")]
+            Scaling::Row => Self::equilibrate(problem, true, false)?,
+            #[cfg(feature = "direct")]
+            Scaling::Energy => Self::equilibrate(problem, false, true)?,
+        };
+        simplex.pricing = pricing;
 
         if m >= 256 && n > m && iterations / 4 >= m as u64 {
             simplex.prefer_dual_start(problem);
@@ -466,6 +505,7 @@ impl Simplex {
             scale,
             basic: vec![0; m],
             cold: true,
+            pricing: DualPricing::Exact,
         };
         simplex.reset(problem);
         simplex
@@ -1036,6 +1076,7 @@ impl Simplex {
                 }
             }
         }
+        pivot.primal = leaving.is_none();
         pivot.dual_feasible = leaving.is_some() && entering.is_none();
 
         if let Some((row, sign)) = leaving {
@@ -1449,14 +1490,22 @@ impl Simplex {
                     .sum::<f64>())
                 / (d * d);
 
-            for ((v, &a), w) in state
-                .reduced
-                .iter_mut()
-                .zip(&pivot.prices)
-                .zip(&mut state.edge)
-            {
-                *w = w.max(a * a * norm);
-                *v -= price * a;
+            if !pivot.support.is_empty() && norm.is_finite() && price.is_finite() {
+                for &j in &pivot.support {
+                    let a = pivot.prices[j];
+                    state.edge[j] = state.edge[j].max(a * a * norm);
+                    state.reduced[j] -= price * a;
+                }
+            } else {
+                for ((v, &a), w) in state
+                    .reduced
+                    .iter_mut()
+                    .zip(&pivot.prices)
+                    .zip(&mut state.edge)
+                {
+                    *w = w.max(a * a * norm);
+                    *v -= price * a;
+                }
             }
             state.edge[leaving] = norm.max(1.0);
         }
@@ -1468,6 +1517,52 @@ impl Simplex {
         }
         state.reduced[leaving] = -price;
         state.reduced[column] = 0.0;
+
+        // A primal step has no infeasible row to price. Restart dual
+        // weights at one in case a later edit or rounding error needs them.
+        if pivot.primal {
+            self.weights.fill(1.);
+        } else {
+            self.update_dual_weights(row, pivot);
+        }
+
+        self.factor.update(row, &pivot.direction, &pivot.affected);
+        self.basic[row] = column;
+        self.status[leaving] = to;
+        self.status[column] = Basic;
+        true
+    }
+
+    fn update_dual_weights(&mut self, row: usize, pivot: &mut Pivot) {
+        let d = pivot.direction[row];
+
+        // Approximate the updated inverse row length by the larger
+        // of the old length and the contribution from the pivot row.
+        // Using a unit reference limits propagation of overestimates.
+        #[cfg(feature = "direct")]
+        if let DualPricing::Max | DualPricing::Unit = self.pricing {
+            let length = if matches!(self.pricing, DualPricing::Unit) {
+                1.
+            } else {
+                self.weights[row]
+            };
+
+            let norm = length / (d * d);
+
+            if pivot.affected.is_empty() {
+                for (w, a) in self.weights.iter_mut().zip(&pivot.direction) {
+                    *w = w.max(a * a * norm);
+                }
+            } else {
+                for &i in &pivot.affected {
+                    let a = pivot.direction[i];
+                    self.weights[i] = self.weights[i].max(a * a * norm);
+                }
+            }
+
+            self.weights[row] = norm.max(1.);
+            return;
+        }
 
         // Dual steepest edge. After the exchange, inverse row i becomes
         // r_i - (direction[i] / d) r_row. One forward solve supplies all
@@ -1516,11 +1611,6 @@ impl Simplex {
             }
         }
         self.weights[row] = norm / (d * d);
-        self.factor.update(row, &pivot.direction, &pivot.affected);
-        self.basic[row] = column;
-        self.status[leaving] = to;
-        self.status[column] = Basic;
-        true
     }
 
     fn large_rows(&self, tolerance: f64) -> bool {
@@ -1698,6 +1788,7 @@ impl Simplex {
                 Vec::new()
             },
             dual_feasible: false,
+            primal: false,
             flips: Vec::new(),
             remaining: 0,
             cross: vec![0.0; self.basic.len()],

@@ -1,8 +1,10 @@
 //! Equality substitution and implied bounds for cold LP trials.
 //! Recover candidates in original units before the caller checks optimality.
 
+use super::ReductionPlan;
 use super::{Instant, Point, Problem, Settings, Status, simplex};
 use crate::{Bounds, Csr};
+use simplex::{DualPricing, Scaling};
 use std::collections::BTreeMap;
 
 type Sparse = BTreeMap<usize, f64>;
@@ -42,26 +44,75 @@ pub(super) fn simplex_trial(
     opts: &Settings,
     start: Instant,
     iterations: &mut u64,
+    plan: ReductionPlan,
 ) -> Option<Point> {
     if let Some((bounded, witness)) = unit_bounds(p) {
-        let mut point = solve(&bounded, opts, start, iterations)?;
+        let mut point = solve(
+            &bounded,
+            opts,
+            start,
+            iterations,
+            Scaling::Automatic,
+            DualPricing::Exact,
+        )?;
         restore_prices(p, &mut point, witness);
         return Some(point);
     }
 
-    let reduction = Reduction::new(p, || opts.expired(start), false)?;
-    let point = super::corner::trial(&reduction.problem, opts, start, iterations)
-        .or_else(|| solve(&reduction.problem, opts, start, iterations))?;
+    let (m, n) = (p.num_rows(), p.num_vars());
+    let reduction = Reduction::new(p, || opts.expired(start), plan)?;
+    // Normalize activity rows after equality substitution. On larger
+    // inequality systems balance column energy after folding bounds.
+    let (scaling, pricing) = match plan {
+        ReductionPlan::Boxed => (Scaling::Row, DualPricing::Exact),
+        ReductionPlan::Compact if m < 256 => (Scaling::Automatic, DualPricing::Max),
+        ReductionPlan::Compact if reduction.fixed.is_empty() => {
+            (Scaling::Energy, DualPricing::Exact)
+        }
+        ReductionPlan::Compact => (Scaling::Energy, DualPricing::Unit),
+        _ if p.row_bounds().lower() == p.row_bounds().upper() => (Scaling::Row, DualPricing::Max),
+        // Frequent singleton bounds leave sparse pivots where an extra
+        // solve for the exact dual weights can dominate the update.
+        _ if (512..=1024).contains(&m) && super::many_singletons(p) => {
+            let pricing = if 4 * n < 7 * m {
+                DualPricing::Unit
+            } else {
+                DualPricing::Max
+            };
+            (Scaling::Automatic, pricing)
+        }
+        _ => (Scaling::Automatic, DualPricing::Exact),
+    };
+
+    let point =
+        super::corner::trial(&reduction.problem, opts, start, iterations).or_else(|| {
+            solve(
+                &reduction.problem,
+                opts,
+                start,
+                iterations,
+                scaling,
+                pricing,
+            )
+        })?;
+
     Some(reduction.recover(point))
 }
 
 // Only an optimal candidate may leave presolve. The original problem
 // owns all infeasibility and unboundedness decisions.
-fn solve(p: &Problem, opts: &Settings, start: Instant, iterations: &mut u64) -> Option<Point> {
+fn solve(
+    p: &Problem,
+    opts: &Settings,
+    start: Instant,
+    iterations: &mut u64,
+    scaling: Scaling,
+    pricing: DualPricing,
+) -> Option<Point> {
     if opts.expired(start) || *iterations >= opts.iteration_limit {
         return None;
     }
-    let mut basis = simplex::Simplex::automatic(p, opts.iteration_limit).ok()?;
+    let mut basis = simplex::Simplex::priced(p, opts.iteration_limit, scaling, pricing).ok()?;
     let result = basis.solve_after(p, opts, start, *iterations);
     *iterations = result.iterations;
 
@@ -171,7 +222,15 @@ fn implied(row: &Sparse, j: usize, rhs: f64, bounds: &Bounds) -> bool {
 }
 
 impl Reduction {
-    pub fn new(p: &Problem, expired: impl Fn() -> bool, remove_fixed: bool) -> Option<Self> {
+    pub(super) fn new(
+        p: &Problem,
+        expired: impl Fn() -> bool,
+        plan: ReductionPlan,
+    ) -> Option<Self> {
+        let compact = plan == ReductionPlan::Compact;
+        let remove_fixed = compact || plan == ReductionPlan::MixedInterior;
+        let boxed = plan == ReductionPlan::Boxed;
+
         if expired() {
             return None;
         }
@@ -201,7 +260,7 @@ impl Reduction {
         let mut pivots = Vec::new();
 
         let mut keep_row = vec![true; m];
-        let mixed = rhs != upper;
+        let mixed = boxed || rhs != upper;
         let mut fixed = Vec::new();
 
         // Fixed variables have unrestricted reduced costs. Shift both
@@ -228,14 +287,15 @@ impl Reduction {
 
         // On sparse systems also allow short rows to retain a box. Keeping
         // the row adds at most 15 entries to the no-fill substitution.
-        let sparse = mixed
-            && a.nnz() < 4 * n
-            && (256..=1024).contains(&m)
-            && p.var_bounds()
-                .lower()
-                .iter()
-                .zip(p.var_bounds().upper())
-                .all(|(l, u)| l != u);
+        let sparse = boxed
+            || mixed
+                && a.nnz() < 4 * n
+                && (256..=1024).contains(&m)
+                && p.var_bounds()
+                    .lower()
+                    .iter()
+                    .zip(p.var_bounds().upper())
+                    .all(|(l, u)| l != u);
 
         let mut order: Vec<_> = (0..m).collect();
         order.sort_by_key(|&i| rows[i].len());
@@ -348,8 +408,9 @@ impl Reduction {
             }
         }
 
-        // Only rebuild the matrix for a material reduction in order.
-        if pivots.is_empty() || pivots.len() * 10 < m || expired() {
+        // A compact trial also removes fixed columns or singleton
+        // rows, so it need not eliminate many equality pivots.
+        if (!compact && (pivots.is_empty() || pivots.len() * 10 < m)) || expired() {
             return None;
         }
 
@@ -378,7 +439,7 @@ impl Reduction {
 
         // Repricing costs one pass through the reduced matrix. Reserve
         // it for models where a material fraction of rows disappear.
-        if mixed && !remove_fixed {
+        if mixed && (!remove_fixed || compact) {
             let count = rows.iter().filter(|row| row.len() == 1).count();
 
             if count >= 8 && count * 16 >= keep_row.iter().filter(|&&live| live).count() {
@@ -510,6 +571,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn compact_trial_recovers_prices_without_any_equality_pivots() {
+        let lp = Problem::minimize(
+            vec![1., -2., 1.],
+            Csr::from_triplets(
+                3,
+                3,
+                [(0, 0, 1.), (0, 1, 1.), (1, 1, 1.), (1, 2, 1.), (2, 2, 1.)],
+            )
+            .unwrap(),
+            Bounds::at_most(vec![5., 10., 4.]).unwrap(),
+            Bounds::new(vec![2., 0., 0.], vec![2., f64::INFINITY, f64::INFINITY]).unwrap(),
+        )
+        .unwrap();
+
+        let mut used = 0;
+        let point = simplex_trial(
+            &lp,
+            &Settings::default(),
+            Instant::now(),
+            &mut used,
+            ReductionPlan::Compact,
+        )
+        .unwrap();
+        assert_eq!(point.x, [2., 3., 0.]);
+        assert_eq!(point.y, [-2., 0., 0.]);
+    }
+
+    #[test]
     fn only_the_tightest_signed_singleton_receives_the_price() {
         // x = z+1 and several competing intervals on -2z. The
         // second singleton tightens both bounds to 1 <= z <= 3.
@@ -532,7 +621,7 @@ mod tests {
                 Bounds::nonnegative(3),
             )
             .unwrap();
-            let r = Reduction::new(&lp, || false, false).unwrap();
+            let r = Reduction::new(&lp, || false, ReductionPlan::Simplex).unwrap();
             assert_eq!(r.rows, [9]);
             assert_eq!(r.problem.var_bounds().lower()[0], 1.);
             assert_eq!(r.problem.var_bounds().upper()[0], 3.);
@@ -575,7 +664,7 @@ mod tests {
             Bounds::new(vec![2., 0., 0.], vec![2., f64::INFINITY, f64::INFINITY]).unwrap(),
         )
         .unwrap();
-        let reduced = Reduction::new(&lp, || false, true).unwrap();
+        let reduced = Reduction::new(&lp, || false, ReductionPlan::MixedInterior).unwrap();
         assert_eq!(reduced.problem.offset(), -8.);
         assert_eq!(reduced.problem.objective(), [-3.]);
         assert_eq!(reduced.problem.row_bounds().lower(), [-3.]);
@@ -603,7 +692,7 @@ mod tests {
             )
             .unwrap();
             // With y >= 0 the equality already implies its bound.
-            let simple = Reduction::new(&lp, || false, false).unwrap();
+            let simple = Reduction::new(&lp, || false, ReductionPlan::Simplex).unwrap();
             assert_eq!(simple.cols, [0]);
             assert_eq!(simple.rows, [1]);
             // Force both pivot choices to retain a bound, keeping
@@ -612,15 +701,21 @@ mod tests {
             let lower = if a > 0. { 2. } else { 6. };
             lp.set_var_bounds(Bounds::new(vec![0., lower], vec![2., f64::INFINITY]).unwrap())
                 .unwrap();
-            let r = Reduction::new(&lp, || false, false).unwrap();
+            let r = Reduction::new(&lp, || false, ReductionPlan::Simplex).unwrap();
             let bounds = r.problem.row_bounds();
 
             assert_eq!(r.cols, [1]);
             assert_eq!(bounds.lower()[1], -15. / a);
             assert_eq!(bounds.upper()[1], 30. - 15. / a);
             let mut steps = 0;
-            let point =
-                simplex_trial(&lp, &Settings::default(), Instant::now(), &mut steps).unwrap();
+            let point = simplex_trial(
+                &lp,
+                &Settings::default(),
+                Instant::now(),
+                &mut steps,
+                ReductionPlan::Simplex,
+            )
+            .unwrap();
             assert_eq!(point.x, if a > 0. { [0., 5.] } else { [2., 9.] });
             assert_eq!(point.y, [-1., 0.]);
             assert_eq!(
@@ -674,7 +769,16 @@ mod tests {
         };
 
         let mut used = 2;
-        assert!(simplex_trial(&lp, &settings, Instant::now(), &mut used).is_none());
+        assert!(
+            simplex_trial(
+                &lp,
+                &settings,
+                Instant::now(),
+                &mut used,
+                ReductionPlan::Simplex
+            )
+            .is_none()
+        );
         assert_eq!(used, 2);
     }
 
@@ -703,7 +807,7 @@ mod tests {
         .unwrap()
         .with_offset(3.)
         .unwrap();
-        let reduced = Reduction::new(&lp, || false, false).unwrap();
+        let reduced = Reduction::new(&lp, || false, ReductionPlan::Simplex).unwrap();
         assert_eq!(reduced.rows, [2]);
         assert_eq!(reduced.cols, [2, 3]);
         assert_eq!(reduced.problem.objective(), [-5., 0.]);
@@ -726,10 +830,10 @@ mod tests {
             Bounds::nonnegative(2),
         )
         .unwrap();
-        assert!(Reduction::new(&lp, || false, false).is_none());
+        assert!(Reduction::new(&lp, || false, ReductionPlan::Simplex).is_none());
         lp.set_row_bounds(Bounds::at_most(vec![3.]).unwrap())
             .unwrap();
         lp.set_var_bounds(Bounds::free(2)).unwrap();
-        assert!(Reduction::new(&lp, || false, false).is_none());
+        assert!(Reduction::new(&lp, || false, ReductionPlan::Simplex).is_none());
     }
 }

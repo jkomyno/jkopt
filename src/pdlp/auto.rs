@@ -119,6 +119,16 @@ enum ReductionPlan {
     Equality,
     Simplex,
     MixedInterior,
+    Compact,
+    Boxed,
+}
+
+fn many_singletons(p: &Problem) -> bool {
+    (0..p.num_rows())
+        .filter(|&i| p.constraints().row(i).0.len() == 1)
+        .count()
+        * 16
+        >= p.num_rows()
 }
 
 fn reduction_plan(p: &Problem, iterations: u64) -> Option<ReductionPlan> {
@@ -156,6 +166,11 @@ fn reduction_plan(p: &Problem, iterations: u64) -> Option<ReductionPlan> {
         if m < 256 || n < m {
             return None;
         }
+        // Retain non-implied boxes as rows when singleton equations
+        // can remove a material fraction of the basis.
+        if budget && m <= 1024 && n < 2 * m && many_singletons(p) {
+            return Some(ReductionPlan::Boxed);
+        }
         return (m >= 512 || n < 2 * m).then_some(ReductionPlan::Equality);
     }
 
@@ -173,7 +188,19 @@ fn reduction_plan(p: &Problem, iterations: u64) -> Option<ReductionPlan> {
         .count();
 
     if 3 * equalities < m {
-        return None;
+        if wide || m > 1024 || equalities == 0 {
+            return None;
+        }
+
+        let vars = p.var_bounds();
+        let fixed = vars
+            .lower()
+            .iter()
+            .zip(vars.upper())
+            .filter(|(l, u)| l == u)
+            .count();
+
+        return (fixed * 16 >= n || many_singletons(p)).then_some(ReductionPlan::Compact);
     }
 
     // On small or slightly tall systems the cost of substitution
@@ -353,14 +380,16 @@ impl Solver {
             if expired() {
                 return None;
             }
+
             if let Some(plan) = reduction_plan(&self.problem, self.settings.iteration_limit) {
-                if plan == ReductionPlan::Simplex {
-                    return reduce::simplex_trial(&self.problem, &opts, start, iterations);
+                if matches!(
+                    plan,
+                    ReductionPlan::Simplex | ReductionPlan::Compact | ReductionPlan::Boxed
+                ) {
+                    return reduce::simplex_trial(&self.problem, &opts, start, iterations, plan);
                 }
 
-                if let Some(r) =
-                    Reduction::new(&self.problem, expired, plan == ReductionPlan::MixedInterior)
-                {
+                if let Some(r) = Reduction::new(&self.problem, expired, plan) {
                     let point = if assignment::candidate(&r.problem) {
                         assignment::solve(&r.problem, iterations, opts.iteration_limit, expired)?
                     } else {
