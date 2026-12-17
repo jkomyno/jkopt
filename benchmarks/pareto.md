@@ -6,6 +6,118 @@ which has the lower median solve time? A lead on either aggregate can hide
 losses on individual problems. Run `python3 scripts/pareto_report.py` to
 recompute the paired counts from the [trial records](results/pareto/).
 
+## Checking individual models
+
+Run `python3 scripts/pareto_report.py --require-dominance` for the
+archived comparisons. Use repeated `--suite NAME` arguments to select
+specific archives. Exit status 1 means at least one unresolved pair.
+Without a filter, the report includes old builds, internal baselines and
+retests, so summing the rows double counts models. It cannot detect a
+model absent from both sides of an archive or establish current results
+on an unmeasured build.
+
+Each model must pass every local trial. A verified local solve against
+a peer that missed verification counts as a coverage win. When both
+pass, jkopt must improve at least one measured cost and increase none.
+The costs are median solve time and, where recorded on MILPs, median
+wall time and peak resident memory. Ties, tradeoffs, missing pairs and
+mutual failures remain open. The gate measures observed costs without
+a noise allowance. It makes no claim of statistical significance.
+
+## Simplex row scaling
+
+[PDHCG's CPU scaling implementation](https://github.com/pdhcg/PDHCG/blob/0055bed82bef9c08dbb2c4cf5d625e67f3bf2aba/src/device/cpu/scaling.c)
+motivated testing row and column sums alongside maximum and logarithmic
+scaling. We varied the powers of the sums independently from 0 to 1 in
+steps of 0.25 on `degen3`, `maros` and `ganges`. This was a simplex
+experiment. No PDHCG iteration or convergence result transfers to it.
+
+On a signed unit matrix, dividing by the maximum absolute entry does
+nothing. Instead, for each nonempty row with absolute sum s in the
+unclipped range, use the nearest power of two to s in log space.
+The resulting absolute row sum lies between 1/√2 and √2. Thus for
+any variable step with infinity norm at most one, the scaled activity
+changes by at most √2 in exact arithmetic. This bounds row sensitivity
+but gives no bound on basis conditioning or pivot count.
+
+The heuristic applies only to automatic LP simplex with at least 256
+rows, between 1 and 1.75 columns per row (upper endpoint excluded),
+at least eight entries per row on average, at least one inequality and
+at least four iterations available per row. Variables keep their
+original units. A row sum above 2^40 or a normalized coefficient below
+the square root of machine epsilon restores the original scaling for
+the entire model. Explicit simplex and the ordinary MILP basis
+constructor keep their previous scaling.
+
+An [eight-round pilot](results/pareto/netlib-rows-pilot.tsv) exposed a
+slowdown on `fffff800` from 11.81 to 13.00 ms even though the number of
+pivots fell. Its largest coefficient is 108984.56 and the largest
+absolute row sum is 108985.56. We now require the matrix infinity norm
+to be at least twice the largest absolute coefficient. This rule
+selects models where accumulating entries changes the maximum by at
+least a factor of two. We developed it on known Netlib models.
+
+### Results at 2852c44
+
+The [full Netlib comparison](results/pareto/netlib-rows.tsv) retained
+91/91 verified LPs in both rounds with a ten-second limit and 1e-8
+tolerance. Only six iteration counts changed. The new build had 43
+faster and 48 slower medians. Timing variation was substantial. For
+example, the baseline took 11.72 and 39.39 ms on `fffff800`. The table
+uses the eight-round comparison for the two jkopt columns and the
+separate four-round comparison for Gurobi. Times are medians in ms.
+
+| Model | Before | After | Gurobi |
+|---|---:|---:|---:|
+| degen3 | 145.859 | 88.820 | 59.175 |
+| maros | 41.304 | 38.521 | 13.473 |
+| ganges | 31.557 | 31.408 | 3.932 |
+| boeing1 | 6.762 | 4.356 | 2.990 |
+| stair | 11.072 | 10.804 | 7.326 |
+| degen2 | 10.747 | 8.106 | 7.169 |
+| fffff800 | 11.487 | 11.436 | 3.985 |
+| cycle | 58.736 | 53.898 | outside license cap |
+
+The guard restored the original pivot count on `fffff800`. The
+`ganges` matrix has fewer than eight entries per row on average.
+Neither model changed scaling, so their small timing differences give
+no evidence of an improvement.
+
+In [four paired Gurobi rounds](results/pareto/netlib-rows-peer.tsv)
+jkopt verified 64/64 and Gurobi 62/64. All 27 earlier median wins
+remained and `scsd6` joined them. Its [16-round retest](results/pareto/netlib-rows-retest.tsv)
+gave 3.927 ms for jkopt versus 4.047 ms for Gurobi. This model had
+unchanged iterations and previously changed sides. Summing only positive
+jkopt minus Gurobi median differences over common verified models gives
+170.68 ms, down from 227.21 ms in the previous archive. Independent runs
+include changes in both solvers' timings.
+
+The [existing generated suite](results/pareto/generated-rows-peer.tsv)
+retained 14/14 verified wins. Both solvers verified the four new models.
+Only `narrow-256-scaled` favored jkopt in four rounds and again in a
+[16-round repeat](results/pareto/generated-narrow-retest.tsv). The
+three remaining losses were 0.074, 1.870 and 5.516 ms for `narrow-256`,
+`narrow-512` and `narrow-512-scaled` respectively.
+
+### Repeating the comparisons
+
+Use the frozen binary procedure below with the baseline at `b7fe7fa`.
+For [the focused retest](results/pareto/netlib-rows-focus.tsv), add
+`--rounds 8 --only degen3 maros ganges boeing1 stair degen2 fffff800 cycle`.
+Both model and build order reverse in even rounds. To compare with
+Gurobi use `scripts/compare_netlib.py` with `--tier 2 --rounds 4`,
+`--time-limit .25 --tolerance 1e-8 --max-dimension 2000 --solvers auto gurobi`,
+also repeating with `--generated-seed 121731`.
+
+For the four new signed LPs, use `--tier 1 --narrow-only --generated-seed 121732`
+with the same budget and rounds. Each variable contributes to eight rows
+in a local neighborhood. The generator constructs feasible primal and
+dual points with matching objectives. Positive row scaling leaves the
+known optimum unchanged. The solver rule was fixed before measuring
+these models. [Baseline](results/pareto/generated-narrow-before.tsv)
+and [candidate](results/pareto/generated-narrow.tsv) each ran separately
+against Gurobi. These runs do not alternate the two jkopt revisions.
+
 ## Narrow LPs and sparse transpose solves at 667f08f
 
 Both builds passed all [91 Netlib cases](results/pareto/netlib-advance.tsv)
