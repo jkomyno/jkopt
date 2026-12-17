@@ -554,7 +554,11 @@ impl Simplex {
         clear_work(prices, support);
         self.factor.unit_transpose(row, &mut prices[n..], support);
 
-        let limit = Factor::index_limit(prices.len());
+        let limit = if prices.len() < 2048 {
+            prices.len() / 8
+        } else {
+            Factor::index_limit(prices.len())
+        };
 
         // Rows often overlap. Mark columns once and visit set bits
         // in increasing order, avoiding a sort of repeated indices.
@@ -1519,7 +1523,7 @@ impl Simplex {
             support: Vec::new(),
             // Recover sparse prices when the transpose solve returns a
             // dense vector. Keep its existing index list on tall systems.
-            priced: if Factor::index_limit(self.status.len()) > 0
+            priced: if self.status.len() >= 128
                 && (Factor::index_limit(self.basic.len()) == 0 || n >= 8 * self.basic.len())
             {
                 vec![0; n.div_ceil(64)]
