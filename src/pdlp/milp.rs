@@ -55,6 +55,7 @@ mod packing;
 mod partition;
 mod paths;
 mod patterns;
+mod peak;
 mod periodic;
 mod planning;
 mod precedence;
@@ -1269,6 +1270,10 @@ fn search(
     };
 
     if let Some(b) = super::face::binary_bound(original, integer_columns, expired) {
+        bound = bound.max(b);
+    }
+
+    if let Some(b) = peak::bound(original, integer_columns, expired) {
         bound = bound.max(b);
     }
 
