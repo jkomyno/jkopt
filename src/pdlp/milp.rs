@@ -7,6 +7,7 @@ use super::{
 use core::fmt;
 
 mod activation;
+mod allocation;
 mod assignment;
 mod batch;
 
@@ -769,6 +770,19 @@ fn search(
     if let Some((p, gates)) = indicators
         && let Some(point) = indicator::trial(p, integer_columns, gates, expired)
         && point.violation == 0.
+    {
+        result.status = Optimal;
+        result.best_bound = Some(point.objective);
+        result.gap = Some(0.);
+        result.incumbent = Some(point);
+        result.solve_time = start.elapsed();
+        result.first_incumbent_time = Some(result.solve_time);
+        return Ok(result);
+    }
+
+    if original_search
+        && indicators.is_none()
+        && let Some(point) = allocation::solve(problem, integer_columns, expired)
     {
         result.status = Optimal;
         result.best_bound = Some(point.objective);

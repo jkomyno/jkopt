@@ -1,0 +1,358 @@
+//! Certify max-min allocations by counting items and matching value thresholds.
+//! For any target, each recipient needs at least as many items as its
+//! highest-valued prefix reaching that target. Ignore competition for this
+//! bound, then require a disjoint allocation attaining it.
+
+use super::{Incumbent, Problem, candidate};
+use crate::Sense;
+
+#[derive(Clone, Copy)]
+struct Choice {
+    item: usize,
+    column: usize,
+    value: u64,
+}
+
+pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> Option<Incumbent> {
+    let n = p.num_vars();
+
+    if ids.len() + 1 != n || n > 65_536 || p.num_rows() > 512 || expired() {
+        return None;
+    }
+
+    let level = p.objective().iter().position(|&c| c != 0.)?;
+    let c = p.objective()[level];
+
+    if !matches!(
+        (p.sense(), c),
+        (Sense::Maximize, 1.) | (Sense::Minimize, -1.)
+    ) || ids.iter().any(|&j| {
+        j == level
+            || p.objective()[j] != 0.
+            || p.var_bounds().lower()[j] != 0.
+            || p.var_bounds().upper()[j] != 1.
+    }) {
+        return None;
+    }
+
+    // Every binary belongs to exactly one item. A zero-value assignment
+    // can appear in the item row alone.
+    let mut item = vec![None; n];
+    let mut defaults = Vec::new();
+    let mut recipients = Vec::new();
+    let bounds = p.row_bounds();
+
+    for i in 0..p.num_rows() {
+        let (cols, values) = p.constraints().row(i);
+
+        match (bounds.lower()[i], bounds.upper()[i]) {
+            (1., 1.) => {
+                for (&j, &a) in cols.iter().zip(values) {
+                    let j = j as usize;
+
+                    if j == level || a != 1. || item[j].replace(defaults.len()).is_some() {
+                        return None;
+                    }
+                }
+                defaults.push(*cols.first()? as usize);
+            }
+            (0., f64::INFINITY) => recipients.push(i),
+            _ => return None,
+        }
+    }
+
+    if recipients.is_empty() || defaults.is_empty() {
+        return None;
+    }
+
+    let mut preferences = Vec::new();
+
+    for row in recipients {
+        let (cols, values) = p.constraints().row(row);
+        let mut choices = Vec::new();
+        let mut found = false;
+
+        for (&j, &a) in cols.iter().zip(values) {
+            let column = j as usize;
+
+            if column == level {
+                if a != -1. {
+                    return None;
+                }
+
+                found = true;
+            } else {
+                // With at most 2^16 entries, all sums are exact in f64.
+                if !(1.0..=1e9).contains(&a) || a.fract() != 0. {
+                    return None;
+                }
+
+                choices.push(Choice {
+                    item: item[column].take()?,
+                    column,
+                    value: a as u64,
+                });
+            }
+        }
+
+        if !found || choices.is_empty() {
+            return None;
+        }
+
+        choices.sort_unstable_by_key(|x| (std::cmp::Reverse(x.value), x.item));
+        preferences.push(choices);
+    }
+
+    let (value, columns) = allocate(&preferences, defaults, expired)?;
+
+    let mut x = vec![0.; n];
+    x[level] = value as f64;
+
+    for j in columns {
+        x[j] = 1.;
+    }
+
+    candidate(p, x, ids, 0.)
+}
+
+fn allocate(
+    preferences: &[Vec<Choice>],
+    mut columns: Vec<usize>,
+    expired: impl Fn() -> bool,
+) -> Option<(u64, Vec<usize>)> {
+    let mut lower = 0;
+    let mut upper = preferences
+        .iter()
+        .map(|options| options.iter().map(|x| x.value).sum::<u64>())
+        .min()?
+        + 1;
+
+    while upper - lower > 1 {
+        let target = lower + (upper - lower) / 2;
+        let mut required = 0;
+
+        for options in preferences {
+            let mut value = 0;
+
+            for choice in options {
+                value += choice.value;
+                required += 1;
+
+                if value >= target {
+                    break;
+                }
+            }
+        }
+        if required > columns.len() {
+            upper = target;
+        } else {
+            lower = target;
+        }
+    }
+
+    // Each slot accepts an item at least as valuable as its prefix
+    // entry. Only the last slot needs the remaining value. A failed
+    // matching says nothing about feasibility of other bundles.
+    let mut slots = Vec::new();
+
+    for options in preferences {
+        let mut remaining = lower;
+
+        for choice in options {
+            if remaining == 0 {
+                break;
+            }
+            let threshold = remaining.min(choice.value);
+            let end = options.partition_point(|x| x.value >= threshold);
+            slots.push(&options[..end]);
+            remaining -= threshold;
+        }
+    }
+
+    let mut owners = vec![None; columns.len()];
+
+    let mut seen = vec![false; columns.len()];
+
+    for slot in 0..slots.len() {
+        seen.fill(false);
+
+        if expired() {
+            return None;
+        }
+
+        if !augment(slot, &slots, &mut owners, &mut columns, &mut seen) {
+            return partition(preferences, columns, expired);
+        }
+    }
+    Some((lower, columns))
+}
+
+// When preferences overlap, the best bundle may consist of several
+// medium-value items. For small instances enumerate submasks of available
+// items, with at most 16 * 3^10 transitions. Each prefix maximizes the
+// minimum value over its recipients. Unused items keep a legal default.
+fn partition(
+    preferences: &[Vec<Choice>],
+    mut columns: Vec<usize>,
+    expired: impl Fn() -> bool,
+) -> Option<(u64, Vec<usize>)> {
+    if columns.len() > 10 || preferences.len() > 16 {
+        return None;
+    }
+    let size = 1_usize << columns.len();
+    let mut best = vec![u64::MAX; size];
+    let mut history = Vec::new();
+
+    for options in preferences {
+        if expired() {
+            return None;
+        }
+
+        let mut values = vec![0; size];
+
+        for choice in options {
+            let item = 1 << choice.item;
+            values[item] = choice.value.max(values[item]);
+        }
+
+        let mut next = vec![0; size];
+
+        let mut chosen = vec![0; size];
+
+        for mask in 1..size {
+            let rest = mask & (mask - 1);
+            values[mask] = values[rest] + values[mask ^ rest];
+            let mut bundle = mask;
+
+            while bundle != 0 {
+                let score = values[bundle].min(best[mask ^ bundle]);
+
+                if score > next[mask] {
+                    next[mask] = score;
+                    chosen[mask] = bundle;
+                }
+                bundle = (bundle - 1) & mask;
+            }
+        }
+        history.push(chosen);
+        best = next;
+    }
+
+    let mut mask = size - 1;
+
+    for (options, chosen) in preferences.iter().zip(history).rev() {
+        let mut bundle = chosen[mask];
+        mask ^= bundle;
+
+        // Options are sorted by descending value, so the first column
+        // for an item realizes its maximum contribution.
+        for choice in options {
+            let bit = 1 << choice.item;
+
+            if bundle & bit != 0 {
+                columns[choice.item] = choice.column;
+                bundle ^= bit;
+            }
+        }
+    }
+    Some((best[size - 1], columns))
+}
+
+fn augment(
+    slot: usize,
+    slots: &[&[Choice]],
+    owners: &mut [Option<usize>],
+    columns: &mut [usize],
+    seen: &mut [bool],
+) -> bool {
+    for &Choice { item, column, .. } in slots[slot] {
+        if std::mem::replace(&mut seen[item], true) {
+            continue;
+        }
+
+        if owners[item].is_none_or(|old| augment(old, slots, owners, columns, seen)) {
+            owners[item] = Some(slot);
+            columns[item] = column;
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Bounds, Csr};
+
+    fn model(values: [[f64; 4]; 2]) -> Problem {
+        let mut entries = vec![(0, 0, -1.), (1, 0, -1.)];
+
+        for (i, row) in values.iter().enumerate() {
+            for (j, &value) in row.iter().enumerate() {
+                let col = 1 + 4 * i + j;
+                entries.extend([(i, col, value), (2 + j, col, 1.)]);
+            }
+        }
+
+        let mut cost = vec![0.; 9];
+        cost[0] = 1.;
+        let mut upper = vec![1.; 9];
+        upper[0] = 100.;
+
+        Problem::maximize(
+            cost,
+            Csr::from_triplets(6, 9, entries).unwrap(),
+            Bounds::new(
+                vec![0., 0., 1., 1., 1., 1.],
+                vec![f64::INFINITY, f64::INFINITY, 1., 1., 1., 1.],
+            )
+            .unwrap(),
+            Bounds::new(vec![0.; 9], upper).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn matching_certificates_agree_with_every_partition() {
+        let ids = (1..9).collect::<Vec<_>>();
+
+        for bits in 0..256 {
+            let values = std::array::from_fn(|i| {
+                std::array::from_fn(|j| {
+                    if bits & (1 << (4 * i + j)) == 0 {
+                        2.
+                    } else {
+                        5.
+                    }
+                })
+            });
+            let p = model(values);
+
+            let point = solve(&p, &ids, || false).unwrap();
+
+            let best = (0..16)
+                .map(|mask| {
+                    let mut totals = [0_f64; 2];
+
+                    for (j, (&a, &b)) in values[0].iter().zip(&values[1]).enumerate() {
+                        let i = (mask >> j) & 1;
+                        totals[i] += [a, b][i];
+                    }
+                    totals[0].min(totals[1])
+                })
+                .fold(0., f64::max);
+            assert_eq!(point.objective, best);
+        }
+    }
+
+    #[test]
+    fn competing_for_the_same_item_does_not_prove_infeasibility() {
+        let ids = (1..9).collect::<Vec<_>>();
+        let p = model([[9., 1., 1., 1.]; 2]);
+        assert!(solve(&p, &ids, || true).is_none());
+        let answer = crate::solve_milp(&p, &ids, crate::Settings::default(), 1000).unwrap();
+        assert_eq!(answer.status, crate::MilpStatus::Optimal);
+        assert_eq!(answer.nodes, 0);
+        assert_eq!(answer.incumbent.unwrap().objective, 3.);
+    }
+}
