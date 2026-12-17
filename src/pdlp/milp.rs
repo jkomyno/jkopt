@@ -51,6 +51,7 @@ mod nogood;
 mod odd_cycle;
 mod packing;
 mod partition;
+mod paths;
 mod patterns;
 mod periodic;
 mod planning;
@@ -776,6 +777,72 @@ fn search(
         result.solve_time = start.elapsed();
         result.first_incumbent_time = Some(result.solve_time);
         return Ok(result);
+    }
+
+    // Path covers are necessary conditions. Report a projected optimum
+    // only after lifting its switches and checking the original model.
+    if original_search
+        && indicators.is_none()
+        && let Some(projection) = paths::Projection::build(problem, integer_columns, expired)
+    {
+        let lift = |x: Vec<f64>| {
+            let cost = projection.problem.objective_value(&x);
+            let full = projection.expand(problem, integer_columns, x)?;
+            candidate(problem, full, integer_columns, 0.).filter(|p| p.objective == cost)
+        };
+
+        if let Some(point) = projection.small_solution(expired).and_then(lift) {
+            result.status = Optimal;
+            result.best_bound = Some(point.objective);
+            result.gap = Some(0.);
+            result.incumbent = Some(point);
+            result.solve_time = start.elapsed();
+            result.first_incumbent_time = Some(result.solve_time);
+            return Ok(result);
+        }
+
+        let ids = (0..integer_columns.len()).collect::<Vec<_>>();
+        let mut trial = settings.clone();
+        trial.time_limit = settings
+            .time_limit
+            .map(|t| t.saturating_sub(start.elapsed()) / 2);
+        let mut answer = search(
+            &projection.problem,
+            &ids,
+            trial,
+            node_limit,
+            drop::<Progress>,
+            Origin::Reduced,
+        )?;
+
+        if answer.status == Optimal
+            && let Some(point) = answer.incumbent.take()
+            && let Some(checked) = lift(point.x)
+            && answer.best_bound == Some(checked.objective)
+        {
+            answer.first_incumbent_time = Some(start.elapsed());
+            answer.incumbent = Some(checked);
+            answer.solve_time = start.elapsed();
+            return Ok(answer);
+        }
+
+        // A rounded cover can admit switches with no feasible lift.
+        // Retry on the original rows, charging all the projection work.
+        let setup = start.elapsed();
+        settings.threads = threads;
+        settings.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
+        settings.iteration_limit = settings.iteration_limit.saturating_sub(answer.iterations);
+        let mut full = search(
+            problem,
+            integer_columns,
+            settings,
+            node_limit.saturating_sub(answer.nodes),
+            report,
+            Origin::Reduced,
+        )?;
+        full.nodes += answer.nodes;
+        full.iterations += answer.iterations;
+        return Ok(full.postsolve(start, setup, Some));
     }
 
     // A master has only unit costs, so it cannot itself contain the
