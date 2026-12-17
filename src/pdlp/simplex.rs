@@ -199,7 +199,7 @@ struct Pivot {
     prices: Vec<f64>,
     // Empty selects dense pricing. Otherwise sorted, unique, and includes every nonzero.
     support: Vec<usize>,
-    // Scratch bits for wide matrices. Clear all bits before returning.
+    // Scratch bits for indexed pricing. Clear all bits before returning.
     priced: Vec<u64>,
     cross: Vec<f64>,
     cross_support: Vec<usize>,
@@ -556,7 +556,7 @@ impl Simplex {
 
         let limit = Factor::index_limit(prices.len());
 
-        // Wide rows often overlap. Mark columns once and visit set bits
+        // Rows often overlap. Mark columns once and visit set bits
         // in increasing order, avoiding a sort of repeated indices.
         if !pivot.priced.is_empty() {
             let words = &mut pivot.priced;
@@ -670,7 +670,7 @@ impl Simplex {
 
         self.factor.forward(direction, affected);
 
-        // On a wide matrix retaining a short direction's support avoids
+        // Retaining a short direction's support avoids
         // checking the entire primal and dual vectors after each pivot.
         if limit == 0 && !pivot.support.is_empty() && pivot.dual_feasible {
             affected.extend((0..direction.len()).filter(|&i| direction[i] != 0.));
@@ -1517,7 +1517,11 @@ impl Simplex {
             affected: Vec::new(),
             prices: vec![0.0; self.status.len()],
             support: Vec::new(),
-            priced: if n >= 8 * self.basic.len() && Factor::index_limit(self.status.len()) > 0 {
+            // Recover sparse prices when the transpose solve returns a
+            // dense vector. Keep its existing index list on tall systems.
+            priced: if Factor::index_limit(self.status.len()) > 0
+                && (Factor::index_limit(self.basic.len()) == 0 || n >= 8 * self.basic.len())
+            {
                 vec![0; n.div_ceil(64)]
             } else {
                 Vec::new()
