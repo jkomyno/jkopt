@@ -56,6 +56,19 @@ class ComparisonTest(unittest.TestCase):
     def check_point(self, x, y, seconds=1.0, status="Optimal"):
         return score(self.lp, {"objective": "1"}, (status, seconds, [x], [y]), self.options)
 
+    def test_focused_pairs_reverse_model_and_build_order(self):
+        with (
+            patch("sys.argv", ["compare", "old", "new", "--only", "maros", "ganges"]),
+            patch("sys.stdout", new_callable=io.StringIO),
+            patch.object(regression, "trial", return_value=[]) as trial,
+        ):
+            regression.main()
+        forward = [(p, n) for n in ("maros", "ganges") for p in ("old", "new")]
+        self.assertEqual(
+            [(str(p), batch[0]["name"]) for (p, batch, _), _kw in trial.call_args_list],
+            forward + forward[::-1],
+        )
+
     def test_regression_gate_rejects_lost_case_despite_offsetting_gain(self):
         good = self.check_point(2, -1)
         miss = good._replace(objective_error=1e-6)
