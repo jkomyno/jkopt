@@ -177,6 +177,14 @@ class ComparisonTest(unittest.TestCase):
             self.assertEqual(len(cases), 4)
             self.check_scale_pairs(directory, cases)
 
+    def test_large_narrow_scale_pairs_have_the_same_known_optimum(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            with generate(directory, seed=42, tier=0, large_narrow_only=True).open() as manifest:
+                cases = list(csv.DictReader(manifest, delimiter="\t"))
+            self.assertEqual([row["rows"] for row in cases], ["1024", "1024"])
+            self.check_scale_pairs(directory, cases)
+
     def test_generated_scale_pairs_have_the_same_known_optimum(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)

@@ -383,6 +383,8 @@ def main():
     family = parser.add_mutually_exclusive_group()
     family.add_argument("--narrow-only", action="store_true",
                         help="use only the generated signed narrow LP scale pairs")
+    family.add_argument("--large-narrow-only", action="store_true",
+                        help="generate signed narrow LP scale pairs with 1024, 1536 and 4096 rows")
     family.add_argument("--mixed-only", action="store_true",
                         help="use only the generated mixed equality and inequality LPs")
     family.add_argument("--small-mixed-only", action="store_true",
@@ -410,7 +412,8 @@ def main():
                 parser.error(f"--{name}-binary requires an existing file and {name} in --solvers")
             options.frozen[name] = binary.resolve()
     if options.generated_seed is None and (
-            options.narrow_only or options.mixed_only or options.small_mixed_only):
+            options.narrow_only or options.large_narrow_only
+            or options.mixed_only or options.small_mixed_only):
         parser.error("generated families require --generated-seed")
     if options.rounds < 1 or not all(math.isfinite(v) and v > 0
                                      for v in (options.time_limit, options.tolerance)):
@@ -425,6 +428,7 @@ def main():
             from generated_lps import generate
             options.directory = Path(tmp)
             manifest = generate(options.directory, options.generated_seed, options.tier,
+                                large_narrow_only=options.large_narrow_only,
                                 narrow_only=options.narrow_only, mixed_only=options.mixed_only,
                                 small_mixed_only=options.small_mixed_only)
         run_manifest(manifest, options, parser)
