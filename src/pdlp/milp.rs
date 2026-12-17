@@ -39,6 +39,7 @@ pub use indicator::Indicator;
 
 mod integral;
 mod jump;
+mod kernel;
 mod league;
 mod links;
 mod margins;
@@ -1113,7 +1114,8 @@ fn search(
 
     if original_search
         && result.incumbent.is_none()
-        && slices::conflict(problem, integer_columns, expired)
+        && (slices::conflict(problem, integer_columns, expired)
+            || kernel::conflict(problem, integer_columns, expired))
     {
         result.status = Infeasible;
         result.solve_time = start.elapsed();
