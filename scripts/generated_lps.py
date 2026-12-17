@@ -96,7 +96,7 @@ def write_lp(path, model, rng, scaled):
     return rows, len(columns), sum(len(t) for _, t in columns), objective, sha256(data).hexdigest()
 
 
-def generate(directory, seed, tier, *, narrow_only=False, large_narrow_only=False,
+def generate(directory, seed, tier, *, narrow_only=False, narrow_sizes=None,
              mixed_only=False, small_mixed_only=False):
     """Write a temporary suite with the same manifest columns as Netlib."""
     manifest = directory / "cases.tsv"
@@ -105,8 +105,8 @@ def generate(directory, seed, tier, *, narrow_only=False, large_narrow_only=Fals
         writer.writerow(["name", "tier", "rows", "cols", "nnz", "objective", "sha256"])
         sizes = (256, 512) if narrow_only else (32, 192, 512)
         families = ("narrow",) if narrow_only else ("assignment", "expanded", "packing")
-        if large_narrow_only:
-            sizes = (1024, 1536, 4096)
+        if narrow_sizes:
+            sizes = narrow_sizes
             families = ("narrow",)
         if mixed_only or small_mixed_only:
             sizes = (128, 192) if small_mixed_only else (512,)
