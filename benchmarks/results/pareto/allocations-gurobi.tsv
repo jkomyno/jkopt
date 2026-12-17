@@ -1,0 +1,35 @@
+manifest	name	development	reference_status	reference	solver	position	limit_s	wall_limit_s	status	accepted	check	objective	bound	gap	nodes	solve_s	wall_s	peak_mib	sense	first_incumbent_s	detail
+allocations	independent-3-10-100	0	opt	-21	jkopt	1	1.0	31.0	Optimal	1		-2.1000000000000000e1	-2.1000000000000000e1	0.0	0	0.000237458	0.006895	2.72	min	0.000237458	-
+allocations	independent-3-10-100	0	opt	-21	Gurobi-14.0.0	2	1.0	31.0	Optimal	1		-21.0	-21.0	0.0	1	0.001140584	0.09424	47.47	min		-
+allocations	independent-3-10-101	0	opt	-22	Gurobi-14.0.0	1	1.0	31.0	Optimal	1		-22.0	-22.0	0.0	1	0.001297959	0.095131	47.67	min		-
+allocations	independent-3-10-101	0	opt	-22	jkopt	2	1.0	31.0	Optimal	1		-2.2000000000000000e1	-2.2000000000000000e1	0.0	0	0.000238792	0.00661	2.72	min	0.000238792	-
+allocations	independent-3-10-102	0	opt	-26	jkopt	1	1.0	31.0	Optimal	1		-2.6000000000000000e1	-2.6000000000000000e1	0.0	0	0.000251083	0.006948	2.7	min	0.000251083	-
+allocations	independent-3-10-102	0	opt	-26	Gurobi-14.0.0	2	1.0	31.0	Optimal	1		-26.0	-26.0	0.0	1	0.000939000	0.097556	47.41	min		-
+allocations	independent-3-10-103	0	opt	-19	Gurobi-14.0.0	1	1.0	31.0	Optimal	1		-19.0	-19.0	0.0	1	0.001344292	0.096731	47.61	min		-
+allocations	independent-3-10-103	0	opt	-19	jkopt	2	1.0	31.0	Optimal	1		-1.9000000000000000e1	-1.9000000000000000e1	0.0	0	0.000241542	0.006738	2.7	min	0.000241542	-
+allocations	contested-3-10-100	0	opt	-30	jkopt	1	1.0	31.0	Optimal	1		-3.0000000000000000e1	-3.0000000000000000e1	0.0	0	0.000242042	0.007173	2.72	min	0.000242042	-
+allocations	contested-3-10-100	0	opt	-30	Gurobi-14.0.0	2	1.0	31.0	Optimal	1		-30.0	-30.0	0.0	1	0.001232875	0.098007	47.92	min		-
+allocations	contested-3-10-101	0	opt	-30	Gurobi-14.0.0	1	1.0	31.0	Optimal	1		-30.0	-30.0	0.0	1	0.001060583	0.095034	47.19	min		-
+allocations	contested-3-10-101	0	opt	-30	jkopt	2	1.0	31.0	Optimal	1		-3.0000000000000000e1	-3.0000000000000000e1	0.0	0	0.000242417	0.007153	2.7	min	0.000242417	-
+allocations	contested-3-10-102	0	opt	-33	jkopt	1	1.0	31.0	Optimal	1		-3.3000000000000000e1	-3.3000000000000000e1	0.0	0	0.000242042	0.006952	2.7	min	0.000242042	-
+allocations	contested-3-10-102	0	opt	-33	Gurobi-14.0.0	2	1.0	31.0	Optimal	1		-33.0	-33.0	0.0	1	0.000999000	0.095127	47.3	min		-
+allocations	contested-3-10-103	0	opt	-27	Gurobi-14.0.0	1	1.0	31.0	Optimal	1		-27.0	-27.0	0.0	1	0.001167209	0.093118	47.11	min		-
+allocations	contested-3-10-103	0	opt	-27	jkopt	2	1.0	31.0	Optimal	1		-2.7000000000000000e1	-2.7000000000000000e1	0.0	0	0.000242459	0.006819	2.72	min	0.000242459	-
+allocations	independent-4-8-100	0	opt	-12	jkopt	1	1.0	31.0	Optimal	1		-1.2000000000000000e1	-1.2000000000000000e1	0.0	0	0.000061708	0.006565	2.7	min	0.000061708	-
+allocations	independent-4-8-100	0	opt	-12	Gurobi-14.0.0	2	1.0	31.0	Optimal	1		-12.0	-12.0	0.0	1	0.001336333	0.097696	47.38	min		-
+allocations	independent-4-8-101	0	opt	-13	Gurobi-14.0.0	1	1.0	31.0	Optimal	1		-13.0	-13.0	0.0	1	0.001465375	0.093838	47.27	min		-
+allocations	independent-4-8-101	0	opt	-13	jkopt	2	1.0	31.0	Optimal	1		-1.3000000000000000e1	-1.3000000000000000e1	0.0	0	0.000054292	0.006504	2.7	min	0.000054292	-
+allocations	independent-4-8-102	0	opt	-16	jkopt	1	1.0	31.0	Optimal	1		-1.6000000000000000e1	-1.6000000000000000e1	0.0	0	0.000012000	0.006204	2.62	min	0.000012000	-
+allocations	independent-4-8-102	0	opt	-16	Gurobi-14.0.0	2	1.0	31.0	Optimal	1		-16.0	-16.0	0.0	1	0.000640125	0.095046	46.73	min		-
+allocations	independent-4-8-103	0	opt	-12	Gurobi-14.0.0	1	1.0	31.0	Optimal	1		-12.0	-12.0	0.0	1	0.000643125	0.094467	46.48	min		-
+allocations	independent-4-8-103	0	opt	-12	jkopt	2	1.0	31.0	Optimal	1		-1.2000000000000000e1	-1.2000000000000000e1	0.0	0	0.000011917	0.006205	2.64	min	0.000011917	-
+allocations	contested-4-8-100	0	opt	-17	jkopt	1	1.0	31.0	Optimal	1		-1.7000000000000000e1	-1.7000000000000000e1	0.0	0	0.000056709	0.006324	2.7	min	0.000056709	-
+allocations	contested-4-8-100	0	opt	-17	Gurobi-14.0.0	2	1.0	31.0	Optimal	1		-17.0	-17.0	0.0	1	0.001267750	0.097297	47.56	min		-
+allocations	contested-4-8-101	0	opt	-17	Gurobi-14.0.0	1	1.0	31.0	Optimal	1		-17.0	-17.0	0.0	1	0.003431416	0.098508	47.56	min		-
+allocations	contested-4-8-101	0	opt	-17	jkopt	2	1.0	31.0	Optimal	1		-1.7000000000000000e1	-1.7000000000000000e1	0.0	0	0.000052292	0.006347	2.7	min	0.000052292	-
+allocations	contested-4-8-102	0	opt	-17	jkopt	1	1.0	31.0	Optimal	1		-1.7000000000000000e1	-1.7000000000000000e1	0.0	0	0.000054875	0.00617	2.7	min	0.000054875	-
+allocations	contested-4-8-102	0	opt	-17	Gurobi-14.0.0	2	1.0	31.0	Optimal	1		-17.0	-17.0	0.0	1	0.003197208	0.095823	47.52	min		-
+allocations	contested-4-8-103	0	opt	-14	Gurobi-14.0.0	1	1.0	31.0	Optimal	1		-14.0	-14.0	0.0	1	0.001892375	0.097797	48.0	min		-
+allocations	contested-4-8-103	0	opt	-14	jkopt	2	1.0	31.0	Optimal	1		-1.4000000000000000e1	-1.4000000000000000e1	0.0	0	0.000057333	0.006601	2.69	min	0.000057333	-
+transfer	opt1217	0	opt	-16.00000000000012	Gurobi-14.0.0	1	1.0	31.0	Optimal	1		-16.0	-16.0	0.0	1	0.020757250	0.115835	49.86	min		-
+transfer	opt1217	0	opt	-16.00000000000012	jkopt	2	1.0	31.0	Optimal	1		-1.6000000000000000e1	-1.6000000000000000e1	0.0	0	0.000110833	0.007276	3.44	min	0.000110833	-

@@ -36,6 +36,14 @@ class ComparisonTest(unittest.TestCase):
                 list(report.compare("trial", "local", 3, resources=True)),
                 [("trial", "peer", 2, 1, 2, 1, 1, 0, 0)],
             )
+            path.write_text("\n".join(rows).replace("peer\t1\t3", "peer\t1\t1"))
+            self.assertEqual(
+                list(report.compare("trial", "local", 3, losses=True)),
+                [
+                    ("trial", "peer", "", "a", "slower", 2.0, 1.0),
+                    ("trial", "peer", "", "b", "unverified", "", 2.0),
+                ],
+            )
             path.write_text("\n".join(rows[:-1]))
             with self.assertRaisesRegex(ValueError, "incomplete trials"):
                 list(report.compare("trial", "local", 3))

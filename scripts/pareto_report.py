@@ -16,7 +16,7 @@ def checked_time(suite, row):
     if row["verified"] != "True":
         return None
     if (
-        suite in ("netlib", "netlib-pairs", "generated")
+        suite.startswith(("netlib", "generated"))
         and not float(row["objective_error"]) <= 1e-8
     ):
         return None
@@ -28,7 +28,7 @@ def dominates(a, b):
     return a != b and all(x <= y for x, y in zip(a, b, strict=True))
 
 
-def compare(suite, local, rounds, resources=False):
+def compare(suite, local, rounds, resources=False, losses=False):
     samples = defaultdict(lambda: defaultdict(dict))
     with (RESULTS / f"{suite}.tsv").open() as source:
         for row in csv.DictReader(source, delimiter="\t"):
@@ -65,6 +65,20 @@ def compare(suite, local, rounds, resources=False):
         cases = samples[solver].keys()
         if not cases <= samples[local].keys():
             raise ValueError(f"missing local cases for {solver}")
+        if losses:
+            for case in sorted(theirs):
+                if case not in ours or dominates(theirs[case], ours[case]):
+                    manifest, name = case
+                    yield (
+                        suite,
+                        solver,
+                        manifest or "",
+                        name,
+                        "slower" if case in ours else "unverified",
+                        ours[case][0] if case in ours else "",
+                        theirs[case][0],
+                    )
+            continue
         both = ours.keys() & theirs.keys()
         faster = sum(dominates(ours[k], theirs[k]) for k in both)
         slower = sum(dominates(theirs[k], ours[k]) for k in both)
@@ -83,24 +97,34 @@ def compare(suite, local, rounds, resources=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--resources",
         action="store_true",
         help="compare solve time, process wall time and peak RSS jointly on MILPs",
     )
-    resources = parser.parse_args().resources
-    print(
-        "suite",
-        "peer",
-        "models",
-        "jkopt",
-        "peer_checked",
-        "both",
-        "dominates" if resources else "faster",
-        "dominated" if resources else "slower",
-        "incomparable_or_tied" if resources else "tied",
-        sep="\t",
+    mode.add_argument(
+        "--losses",
+        action="store_true",
+        help="list cases where a verified peer was faster or jkopt missed a check",
     )
+    options = parser.parse_args()
+    resources = options.resources
+    if options.losses:
+        print("suite", "peer", "manifest", "name", "reason", "jkopt_s", "peer_s", sep="\t")
+    else:
+        print(
+            "suite",
+            "peer",
+            "models",
+            "jkopt",
+            "peer_checked",
+            "both",
+            "dominates" if resources else "faster",
+            "dominated" if resources else "slower",
+            "incomparable_or_tied" if resources else "tied",
+            sep="\t",
+        )
     for args in [
         ("netlib-pairs", "final", 3),
         ("netlib", "auto", 2),
@@ -116,13 +140,25 @@ if __name__ == "__main__":
         ("maros-five", "jkopt", 2),
         ("maros-retest", "jkopt", 5),
         ("cblib-update", "after", 1),
+        ("netlib-pricing", "auto", 2),
+        ("assignment-gurobi", "jkopt", 2),
+        ("netlib-gurobi", "auto", 4),
+        ("generated-gurobi", "auto", 4),
+        ("compact-gurobi", "jkopt", 1),
+        ("compact-retest", "jkopt", 3),
+        ("timing-gurobi", "jkopt", 1),
+        ("allocations-gurobi", "jkopt", 1),
     ]:
         if resources and args[0] not in (
             "compact",
             "compact-update",
             "paths",
             "allocations",
+            "compact-gurobi",
+            "compact-retest",
+            "timing-gurobi",
+            "allocations-gurobi",
         ):
             continue
-        for result in compare(*args, resources=resources):
+        for result in compare(*args, resources=resources, losses=options.losses):
             print(*result, sep="\t")

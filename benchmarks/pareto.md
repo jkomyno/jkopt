@@ -6,6 +6,128 @@ which has the lower median solve time? A lead on either aggregate can hide
 losses on individual problems. Run `python3 scripts/pareto_report.py` to
 recompute the paired counts from the [trial records](results/pareto/).
 
+## Gurobi comparison after 96f9585
+
+The comparison uses Gurobi 14.0.0 on one Apple M1 Pro CPU thread.
+We selected changes using known losses, so this measures performance
+on the existing suites. The compact baseline was measured separately
+during development. Its timing overlapped builds. Use the paired
+Gurobi results for comparisons between solvers.
+
+| Suite | Rounds | jkopt checked | Gurobi checked | jkopt faster on shared passes |
+|---|---:|---:|---:|---:|
+| [Compact MILP](results/pareto/compact-gurobi.tsv) | 1 | 23/72 | 21/72 | 17/19 |
+| [Timing networks](results/pareto/timing-gurobi.tsv) | 1 | 17/17 | 17/17 | 17/17 |
+| [Allocation](results/pareto/allocations-gurobi.tsv) | 1 | 17/17 | 17/17 | 17/17 |
+| [Netlib](results/pareto/netlib-gurobi.tsv) | 4 | 64/64 | 62/64 | 27/62 |
+| [Generated LP](results/pareto/generated-gurobi.tsv) | 4 | 14/14 | 14/14 | 14/14 |
+| [Assignment](results/pareto/assignment-gurobi.tsv) | 2 | 1,280/1,280 | 1,280/1,280 | 1,280/1,280 |
+
+The LP comparison uses 250 ms and 1e-8 tolerance. The first two rounds
+overlapped some unrelated CPU activity. We retained both and repeated
+them with the frozen benchmark executable. Gurobi missed the primal
+residual check on `grow15` and `grow22`. Its largest time advantages
+were on `fffff800` (4 versus 91 ms) and `degen3` (61 versus 142 ms).
+The assignment driver has no time limit. Its timer excludes model setup.
+
+The new build kept all 18 baseline passes and added five on the
+[72 compact MILPs](results/pareto/compact-gurobi.tsv). Gurobi alone
+of the pair solved `neos17` and `qnet1`. It also ran faster on `dell`
+and `f2gap801600`. The table shows median solve time across the
+[three paired runs](results/pareto/compact-retest.tsv) with a one-second
+budget. Both solvers passed all three runs on every model shown.
+
+| New jkopt pass | jkopt | Gurobi |
+|---|---:|---:|
+| bppc8-02 | 0.754 ms | 37.424 ms |
+| mik-250-20-75-4 | 0.331 ms | 318.184 ms |
+| mik-250-20-75-5 | 0.311 ms | 102.671 ms |
+| neos859080 | 0.195 ms | 35.058 ms |
+| nsa | 0.217 ms | 674.931 ms |
+
+The MILP harness checks reported statuses against the reference and
+audits returned incumbents. For infeasible models such as `neos859080`,
+status agreement is weaker evidence than independent proof replay.
+Across the 19 shared compact passes, jkopt dominated on solve time,
+process wall time and peak resident memory together on 17. On the other
+two, Gurobi won on solve time and jkopt won on process time and memory.
+The latter two metrics include Python startup for Gurobi.
+
+### Simplex pricing and assignments
+
+For price vectors of length 128 through 2,047, simplex can now collect
+sparse column indices in a reusable bitset. It switches back to scanning
+when the estimated work exceeds one quarter of the vector. The
+[paired Netlib run](results/pareto/netlib-pricing.tsv) used the same
+direct-feature benchmark at `fb462aa` and `ba252b4`, ten seconds per
+model, tolerance 1e-8, and two rounds in opposite build order. Times
+include setup. All 91 models passed with identical iteration counts.
+Among the 51 models in the new size range, 40 were faster and the sum of
+medians fell from 398 to 385 ms. The largest slowdown in that range was
+0.59 ms on `grow22`.
+
+The [cold assignment comparison](results/pareto/assignment-gurobi.tsv)
+includes 1,280 distinct cost matrices. Both solvers passed every check,
+and jkopt had the lower median time on every matrix. Two orders give
+limited information about tail latency.
+
+### Where the additional proofs come from
+
+- [Signed differences](../src/pdlp/milp/kernel.rs) replace opposite
+  homogeneous columns by a single coordinate when integer switches
+  prevent both parts from being positive. Elimination modulo 65,537
+  excludes every nonzero lift in a bounded box on `neos859080`.
+  A separate row rules out all zeros.
+- [Peak load](../src/pdlp/milp/peak.rs) uses two time periods at a time.
+  Each job that must occupy at least one of the two periods contributes
+  a mandatory load or a choice between sides. Subset sums bound the
+  best split. On `bppc8-02` the bound is 507, up from 486.5 in the
+  LP relaxation. A separate bounded search attains it.
+- [Pooled capacity](../src/pdlp/milp/pool.rs) prices the coupling rows at
+  one. On both `mik-250` instances the reduced cost of even one shared
+  integer unit excludes that entire branch. The other branch needs
+  only the total continuous capacity, which can be rounded down
+  because the remaining activities and right-hand sides are integral.
+  The solver fills the cheapest capacity first and optimizes each
+  private knapsack separately.
+- [Parity costs](../src/pdlp/milp/parity.rs) propagate binary inputs
+  through copies and four-inequality XOR relations. On `nsa` the cost
+  separates into four groups of nine inputs, so only 2,048 assignments
+  need scoring. Independent minimization gives a lower bound even
+  with extra constraints. The combined point must pass all original rows.
+
+These are structural tests. They do not read model names, reference
+answers or other solvers' outputs. An inconclusive proof leaves the
+remaining budget to regular search. The Rust tests include exhaustive
+small controls. The Lean suite covers its existing example set and
+does not formalize these four algorithms.
+
+### Reproduction
+
+Run `python3 scripts/pareto_report.py --losses` for the individual misses
+and slower paired medians. A peer has to pass every round to appear
+there. Use `--resources` to include peak resident memory and process
+wall time in the MILP comparison.
+
+Use the original commands below with `--solvers gurobi` for the compact
+models and timing networks and the allocation commands with the same
+solver selection. The nine-model repeat includes all seven previously
+Gurobi-only compact passes and both previous shared timing losses.
+It includes the original paired run and two additional trials.
+For LPs run twice using `lp --solvers auto gurobi --max-dimension 2000` with and
+without `--generated-seed 121731`. The cap reflects the local license.
+The adapter builds the Gurobi model from the same row-wise arrays
+used in independent verification. Its previous second MPS parse read
+422 columns on `forplan` where the reference model has 421. Model
+conversion is outside the optimization timer.
+
+Build the current default [assignment driver](assignment-prices.md)
+and pass its path as the only binary to
+`scripts/compare_assignment_prices.py --gurobi-pair` in the same Python
+environment. The harness combines the original and additional seeds,
+then reverses both solver and input order for round two. It checks
+objective agreement and the original assignment constraints.
+
 ## Five changes since f6330fc
 
 The first three commits reuse sparse LDLᵀ scratch space, avoid redundant
