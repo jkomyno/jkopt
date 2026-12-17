@@ -8,6 +8,92 @@ recompute the paired counts from the [trial records](results/pareto/).
 
 ## Current LP comparison
 
+On the [four-round comparison](results/pareto/netlib-weights-peer.tsv),
+`3ef37cf` verified 64 of 64 eligible Netlib models at 1e-8 within
+250 ms. Gurobi 14 verified 62 under the same checks. The local license
+limits the comparison to 2,000 rows and columns. Median solve time
+favored jkopt on 56 of 62 common passes, up from 50. The sum of positive
+median gaps fell from 29.66 to 24.86 ms across the two runs.
+
+All six new wins held in every [retest round](results/pareto/netlib-weights-retest.tsv).
+All six remaining losses also held in every round. The table shows
+medians in ms. Both `degen3` and `ganges` remain close.
+
+| Model | Before | After | Gurobi 14 | Rounds faster than Gurobi |
+|---|---:|---:|---:|---:|
+| bandm | 5.705 | 3.116 | 3.810 | 12/12 |
+| bnl1 | 14.374 | 11.759 | 13.515 | 12/12 |
+| boeing1 | 4.208 | 2.851 | 3.098 | 12/12 |
+| e226 | 3.439 | 2.876 | 3.335 | 12/12 |
+| finnis | 2.482 | 1.905 | 2.368 | 12/12 |
+| modszk1 | 7.883 | 6.080 | 3.913 | 0/12 |
+| vtpbase | 1.038 | 0.735 | 0.601 | 0/12 |
+| scfxm2 | 7.791 | 6.825 | 8.648 | 12/12 |
+| scfxm3 | 13.722 | 11.713 | 13.646 | 12/12 |
+| grow7 | 4.637 | 3.891 | 4.779 | 12/12 |
+| sc205 | 1.303 | 1.133 | 0.898 | 0/12 |
+| pilot4 | 19.546 | 19.857 | 15.412 | 0/12 |
+| scrs8 | 4.768 | 4.720 | 3.439 | 0/12 |
+| ganges | 4.068 | 4.175 | 4.311 | 8/12 |
+| degen3 | 60.529 | 60.432 | 61.098 | 8/12 |
+| maros | 29.606 | 29.628 | 13.611 | 0/12 |
+| seba | 0.967 | 0.965 | 0.999 | 11/12 |
+| scorpion | 0.740 | 0.749 | 0.846 | 11/12 |
+| gfrd-pnc | 2.084 | 2.060 | 2.219 | 12/12 |
+| perold | 37.559 | 38.069 | 40.643 | 12/12 |
+
+Both builds verified [91 of 91 models](results/pareto/netlib-weights.tsv)
+in two alternating rounds with a 10 s limit. Medians fell on 46 and rose
+on 45. Eleven rose by over 5%. None of those increases exceeded 3% on
+12 rounds, including `maros` above, `bore3d` among the
+[six development controls](results/pareto/netlib-weights-slowdowns.tsv)
+and [nine additional controls](results/pareto/netlib-weights-controls.tsv).
+All ten models in the [first](results/pareto/netlib-weights-focus.tsv)
+and [second](results/pareto/netlib-weights-next.tsv) batches improved
+over eight rounds.
+
+All 148 generated LPs verified and beat Gurobi on median solve time.
+These reuse the previous seeds. Both groups of four narrow cases
+were slower than the previous build. See the [first](results/pareto/generated-weights-narrow.tsv)
+and [second](results/pareto/generated-weights-fresh.tsv) groups.
+
+### What changed
+
+Primal simplex skips the forward solve used to update dual steepest-edge
+weights. A primal pivot starts with no row violation to price. Resetting
+the weights to one leaves a valid starting point if an edit or numerical
+drift requires dual simplex again. Sparse Devex updates visit the columns
+in the pivot row when the update factors are finite.
+
+Some reduced LPs use approximate dual weights. For pivot row `r` and
+direction `d`, the new inverse row at `i != r` is the old row minus
+`(d_i/d_r)` times row `r`. Exact steepest edge needs their inner product.
+The trial uses `max(w_i, d_i² t)` instead, where `t` is either
+`w_r/d_r²` or `1/d_r²`. It sets the pivot weight to `max(1,t)`.
+These weights choose a row. They do not bound the solution error.
+Using them indiscriminately slowed `degen3` in development.
+
+Presolve can now retain variable bounds during substitution in
+equality-only models with many singleton rows. On inequality-heavy
+models, fixed columns and singleton rows can justify rebuilding the
+matrix even when few equalities disappear. Recovered answers still
+require an original-model check. All attempts share the solve budget.
+
+### Reproduction
+
+Use the [previous comparison](#small-and-sparse-lps) procedure and seeds
+with direct builds at `9c6e722` and `3ef37cf`. For the two eight-round
+batches, use `--only bandm bnl1 boeing1 e226 finnis` and
+`--only modszk1 vtpbase scfxm2 scfxm3 grow7`. Retest each model in
+the table separately for 12 rounds. For the six additional controls,
+run `scripts/check_netlib_regressions.py BEFORE AFTER --rounds 12 --only agg2 bore3d scagr7 ship12s tuff wood1p`.
+Run `python3 scripts/pareto_report.py --suite netlib-weights-peer --require-dominance`
+to list unresolved comparisons.
+
+The nine extra controls use the same command with `--only 25fv47 boeing2 brandy czprob fit1p nesm pilotnov ship12l woodw`.
+
+## Small and sparse LPs
+
 On the [four-round comparison](results/pareto/netlib-thin-peer.tsv),
 `9c6e722` verified all 64 eligible Netlib models at 1e-8 within 250 ms.
 Gurobi 14 verified 62 under the same checks. The local license limits
