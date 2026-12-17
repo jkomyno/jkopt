@@ -113,14 +113,24 @@ fn one_sided(problem: &Problem) -> bool {
         && vars.upper().iter().all(|v| v.is_infinite())
 }
 
-fn can_reduce(p: &Problem) -> bool {
+fn can_reduce(p: &Problem, iterations: u64) -> bool {
     let m = p.num_rows();
     cfg!(feature = "direct")
         && m >= 512
         && p.num_vars() >= m
         && p.num_vars() + m <= 32_768
         && p.constraints().nnz() <= 200_000
-        && p.row_bounds().lower() == p.row_bounds().upper()
+        && (p.row_bounds().lower() == p.row_bounds().upper()
+            || (iterations / 8 >= m as u64
+                && 4 * p.num_vars() < 7 * m
+                && 3 * p
+                    .row_bounds()
+                    .lower()
+                    .iter()
+                    .zip(p.row_bounds().upper())
+                    .filter(|(l, u)| l == u)
+                    .count()
+                    >= m))
 }
 
 impl Solver {
@@ -171,7 +181,7 @@ impl Solver {
             || !(assignment::candidate(problem)
                 || packing::candidate(problem)
                 || try_interior(problem, settings.iteration_limit)
-                || can_reduce(problem)
+                || can_reduce(problem, settings.iteration_limit)
                 || groups::candidate(problem)
                 || super::face::candidate(problem))
         {
@@ -270,22 +280,28 @@ impl Solver {
             if expired() {
                 return None;
             }
-            if can_reduce(&self.problem)
-                && let Some(r) = Reduction::new(&self.problem, expired)
-            {
-                let point = if assignment::candidate(&r.problem) {
-                    assignment::solve(&r.problem, iterations, opts.iteration_limit, expired)?
-                } else {
-                    super::boost::interior(
-                        &r.problem,
-                        &r.project(&self.center),
-                        &opts,
-                        start,
-                        iterations,
-                        super::direct::TRIAL_VALUES,
-                    )?
-                };
-                return Some(r.recover(point));
+            if can_reduce(&self.problem, self.settings.iteration_limit) {
+                let rows = self.problem.row_bounds();
+
+                if rows.lower() != rows.upper() {
+                    return reduce::mixed_trial(&self.problem, &opts, start, iterations);
+                }
+
+                if let Some(r) = Reduction::new(&self.problem, expired) {
+                    let point = if assignment::candidate(&r.problem) {
+                        assignment::solve(&r.problem, iterations, opts.iteration_limit, expired)?
+                    } else {
+                        super::boost::interior(
+                            &r.problem,
+                            &r.project(&self.center),
+                            &opts,
+                            start,
+                            iterations,
+                            super::direct::TRIAL_VALUES,
+                        )?
+                    };
+                    return Some(r.recover(point));
+                }
             }
             if !expired() && try_interior(&self.problem, self.settings.iteration_limit) {
                 return super::boost::interior(

@@ -1,7 +1,7 @@
-//! Eliminate a variable when its equality and the other variable bounds
-//! already imply its entire box. Keep both sides of each pivot for postsolve.
+//! Equality substitution and implied bounds for cold LP trials.
+//! Recover candidates in original units before the caller checks optimality.
 
-use super::{Point, Problem};
+use super::{Instant, Point, Problem, Settings, Status, simplex};
 use crate::{Bounds, Csr};
 use std::collections::BTreeMap;
 
@@ -22,6 +22,120 @@ pub(super) struct Reduction {
     rows: Vec<usize>,
     cols: Vec<usize>,
     pivots: Vec<Pivot>,
+    original_rows: usize,
+}
+
+pub(super) fn mixed_trial(
+    p: &Problem,
+    opts: &Settings,
+    start: Instant,
+    iterations: &mut u64,
+) -> Option<Point> {
+    if let Some((bounded, witness)) = unit_bounds(p) {
+        let mut point = solve(&bounded, opts, start, iterations)?;
+        restore_prices(p, &mut point, witness);
+        return Some(point);
+    }
+
+    let reduction = Reduction::new(p, || opts.expired(start))?;
+    let point = solve(&reduction.problem, opts, start, iterations)?;
+    Some(reduction.recover(point))
+}
+
+// Only an optimal candidate may leave presolve. The original problem
+// owns all infeasibility and unboundedness decisions.
+fn solve(p: &Problem, opts: &Settings, start: Instant, iterations: &mut u64) -> Option<Point> {
+    if opts.expired(start) || *iterations >= opts.iteration_limit {
+        return None;
+    }
+    let mut basis = simplex::Simplex::automatic(p, opts.iteration_limit).ok()?;
+    let result = basis.solve_after(p, opts, start, *iterations);
+    *iterations = result.iterations;
+
+    if result.status != Status::Optimal {
+        return None;
+    }
+
+    let sign = p.sense().sign();
+
+    Some(Point {
+        x: result.x,
+        y: result.y.into_iter().map(|v| sign * v).collect(),
+    })
+}
+
+// A unit-sum row over nonnegative variables proves x_j <= 1 for
+// each member. Require coverage of every improving unbounded ray
+// so the box alone supplies a dual-feasible starting basis.
+fn unit_bounds(p: &Problem) -> Option<(Problem, Vec<Option<usize>>)> {
+    let b = p.var_bounds();
+
+    if !b.lower().iter().all(|&l| l == 0.) || !b.upper().iter().all(|u| u.is_infinite()) {
+        return None;
+    }
+
+    let mut witness = vec![None; p.num_vars()];
+
+    for (i, &u) in p.row_bounds().upper().iter().enumerate() {
+        if u != 1. {
+            continue;
+        }
+
+        let (indices, values) = p.constraints().row(i);
+
+        if values.iter().all(|&v| v == 1.) {
+            for &j in indices {
+                witness[j as usize] = Some(i);
+            }
+        }
+    }
+
+    let mut improving = false;
+
+    for (&c, row) in p.objective().iter().zip(&witness) {
+        if c * p.sense().sign() < 0. {
+            row.as_ref()?;
+
+            improving = true;
+        }
+    }
+    if !improving {
+        return None;
+    }
+
+    let upper = witness
+        .iter()
+        .map(|r| if r.is_some() { 1. } else { f64::INFINITY })
+        .collect();
+
+    let mut bounded = p.clone();
+    bounded
+        .set_var_bounds(Bounds::new(b.lower().to_vec(), upper).ok()?)
+        .ok()?;
+    Some((bounded, witness))
+}
+
+fn restore_prices(p: &Problem, point: &mut Point, witness: Vec<Option<usize>>) {
+    let sign = p.sense().sign();
+    let mut reduced: Vec<_> = p.objective().iter().map(|c| sign * c).collect();
+
+    for (i, &y) in point.y.iter().enumerate() {
+        let (indices, values) = p.constraints().row(i);
+
+        for (&j, &v) in indices.iter().zip(values) {
+            reduced[j as usize] -= y * v;
+        }
+    }
+    // At x_j = 1 all other members of its witness are zero. Moving
+    // the negative reduced cost to the row only raises their prices.
+    for (j, row) in witness.into_iter().enumerate() {
+        if let Some(i) = row
+            && reduced[j] < 0.
+            && point.x[j] > 0.5
+        {
+            point.y[i] += reduced[j];
+        }
+    }
 }
 
 fn gather(indices: &[usize], values: &[f64]) -> Vec<f64> {
@@ -45,9 +159,10 @@ fn implied(row: &Sparse, j: usize, rhs: f64, bounds: &Bounds) -> bool {
 
 impl Reduction {
     pub fn new(p: &Problem, expired: impl Fn() -> bool) -> Option<Self> {
-        if p.row_bounds().lower() != p.row_bounds().upper() || expired() {
+        if expired() {
             return None;
         }
+
         let a = p.constraints();
         let (m, n) = (a.nrows(), a.ncols());
         let mut rows = vec![Sparse::new(); m];
@@ -66,10 +181,14 @@ impl Reduction {
         }
 
         let mut rhs = p.row_bounds().lower().to_vec();
+        let mut upper = p.row_bounds().upper().to_vec();
         let sign = p.sense().sign();
         let mut cost: Vec<_> = p.objective().iter().map(|v| v * sign).collect();
         let mut offset = p.offset() * sign;
         let mut pivots = Vec::new();
+
+        let mut keep_row = vec![true; m];
+        let mixed = rhs != upper;
         let mut order: Vec<_> = (0..m).collect();
         order.sort_by_key(|&i| rows[i].len());
 
@@ -84,7 +203,7 @@ impl Reduction {
                 let row = &rows[i];
                 let width = row.len();
 
-                if !(1..=128).contains(&width) {
+                if rhs[i] != upper[i] || !(1..=128).contains(&width) {
                     continue;
                 }
 
@@ -98,25 +217,32 @@ impl Reduction {
                         let height = cols[j].len();
                         // Substitute a singleton supply into its balance
                         // equation. Leave forced assignment edges in place.
-                        (width > 1
+                        (mixed
+                            || width > 1
                             || (height == 2 && cols[j].keys().any(|&r| r != i && rhs[r] == 0.)))
                             && height <= 32
                             && width.saturating_sub(2) * height.saturating_sub(2) <= 2
                             && row[&j].abs() >= 1e-4 * largest
-                            && implied(row, j, rhs[i], p.var_bounds())
+                            && ((mixed && (height == 1 || width == 2))
+                                || implied(row, j, rhs[i], p.var_bounds()))
                     })
                     .min_by_key(|&j| cols[j].len())
                 else {
                     continue;
                 };
 
+                let retain = mixed && !implied(row, j, rhs[i], p.var_bounds());
+                let b = rhs[i];
                 let mut terms = std::mem::take(&mut rows[i]);
                 let mut prices = std::mem::take(&mut cols[j]);
                 let value = terms.remove(&j)?;
                 prices.remove(&i);
 
                 for (&k, &v) in &terms {
-                    cols[k].remove(&i);
+                    if !retain {
+                        cols[k].remove(&i);
+                    }
+
                     cost[k] -= v * (cost[j] / value);
                 }
                 offset += rhs[i] * (cost[j] / value);
@@ -126,6 +252,7 @@ impl Reduction {
 
                     let factor = entry / value;
                     rhs[r] -= factor * rhs[i];
+                    upper[r] -= factor * rhs[i];
 
                     for (&k, &v) in &terms {
                         let new = rows[r].get(&k).copied().unwrap_or_default() - factor * v;
@@ -139,11 +266,24 @@ impl Reduction {
                         }
                     }
                 }
+
+                // For ax + t = b, carry the eliminated box as
+                // b - max(aL,aU) <= t <= b - min(aL,aU).
+                keep_row[i] = retain;
+
+                if retain {
+                    let lo = value * p.var_bounds().lower()[j];
+                    let hi = value * p.var_bounds().upper()[j];
+                    rhs[i] = b - lo.max(hi);
+                    upper[i] = b - lo.min(hi);
+                    rows[i] = terms.clone();
+                }
+
                 pivots.push(Pivot {
                     row: i,
                     col: j,
                     value,
-                    rhs: rhs[i],
+                    rhs: b,
                     cost: cost[j],
                     terms,
                     prices,
@@ -159,12 +299,10 @@ impl Reduction {
         if pivots.is_empty() || pivots.len() * 10 < m || expired() {
             return None;
         }
-        let mut keep_row = vec![true; m];
 
         let mut keep_col = vec![true; n];
 
         for pivot in &pivots {
-            keep_row[pivot.row] = false;
             keep_col[pivot.col] = false;
         }
 
@@ -177,17 +315,24 @@ impl Reduction {
             index[j] = k;
         }
 
-        let mut entries = Vec::new();
+        // BTreeMap order survives the monotone column renumbering.
+        let mut ptr = vec![0];
+        let mut indices = Vec::with_capacity(a.nnz());
+        let mut values = Vec::with_capacity(a.nnz());
 
-        for (r, &i) in live_rows.iter().enumerate() {
-            entries.extend(rows[i].iter().map(|(&j, &v)| (r, index[j], v)));
+        for &i in &live_rows {
+            for (&j, &v) in &rows[i] {
+                indices.push(index[j] as u32);
+                values.push(v);
+            }
+            ptr.push(u32::try_from(values.len()).ok()?);
         }
 
         let vars = p.var_bounds();
         let problem = Problem::minimize(
             gather(&live_cols, &cost),
-            Csr::from_triplets(live_rows.len(), live_cols.len(), entries).ok()?,
-            Bounds::equal_to(gather(&live_rows, &rhs)).ok()?,
+            Csr::from_raw_parts(live_rows.len(), live_cols.len(), ptr, indices, values).ok()?,
+            Bounds::new(gather(&live_rows, &rhs), gather(&live_rows, &upper)).ok()?,
             Bounds::new(
                 gather(&live_cols, vars.lower()),
                 gather(&live_cols, vars.upper()),
@@ -202,6 +347,7 @@ impl Reduction {
             rows: live_rows,
             cols: live_cols,
             pivots,
+            original_rows: m,
         })
     }
 
@@ -215,7 +361,7 @@ impl Reduction {
     pub fn recover(&self, point: Point) -> Point {
         let mut x = vec![0.; self.cols.len() + self.pivots.len()];
 
-        let mut y = vec![0.; self.rows.len() + self.pivots.len()];
+        let mut y = vec![0.; self.original_rows];
 
         for (&j, v) in self.cols.iter().zip(point.x) {
             x[j] = v;
@@ -225,9 +371,11 @@ impl Reduction {
         }
 
         for p in self.pivots.iter().rev() {
-            // Solve the eliminated equation and enforce zero reduced cost.
+            // Undo the substitution before recovering earlier pivots.
             x[p.col] = p.terms.iter().fold(p.rhs, |b, (&k, &a)| b - a * x[k]) / p.value;
-            y[p.row] = p.prices.iter().fold(p.cost, |c, (&r, &a)| c - a * y[r]) / p.value;
+            // The retained row price contributes the bound multiplier.
+            // Dropped rows start at zero.
+            y[p.row] += p.prices.iter().fold(p.cost, |c, (&r, &a)| c - a * y[r]) / p.value;
         }
 
         Point { x, y }
@@ -237,6 +385,81 @@ impl Reduction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_boxes_restore_prices_and_shift_both_sides() {
+        for a in [-2., 2.] {
+            let lp = Problem::maximize(
+                vec![0.5 * a, 1.],
+                Csr::from_triplets(2, 2, [(0, 0, a), (0, 1, 1.), (1, 0, 3.), (1, 1, 2.)]).unwrap(),
+                Bounds::new(vec![5., 0.], vec![5., 30.]).unwrap(),
+                Bounds::new(vec![0.; 2], vec![2., f64::INFINITY]).unwrap(),
+            )
+            .unwrap();
+            let r = Reduction::new(&lp, || false).unwrap();
+            let bounds = r.problem.row_bounds();
+
+            assert_eq!(r.cols, [1]);
+            assert_eq!(bounds.lower()[1], -15. / a);
+            assert_eq!(bounds.upper()[1], 30. - 15. / a);
+            let mut steps = 0;
+            let point = mixed_trial(&lp, &Settings::default(), Instant::now(), &mut steps).unwrap();
+            assert_eq!(point.x, if a > 0. { [0., 5.] } else { [2., 9.] });
+            assert_eq!(point.y, [-1., 0.]);
+            assert_eq!(
+                super::super::kkt::evaluate(&lp, &point.x, &point.y, &mut Default::default())
+                    .worst(),
+                0.
+            );
+        }
+    }
+
+    #[test]
+    fn implied_upper_price_returns_to_the_supporting_row() {
+        let lp = Problem::maximize(
+            vec![3., 1., 0.],
+            Csr::from_triplets(2, 3, [(0, 0, 1.), (0, 1, 1.), (1, 1, 1.), (1, 2, -1.)]).unwrap(),
+            Bounds::at_most(vec![1., 1.]).unwrap(),
+            Bounds::nonnegative(3),
+        )
+        .unwrap();
+        let (bounded, witness) = unit_bounds(&lp).unwrap();
+
+        assert_eq!(bounded.var_bounds().upper(), &[1., 1., f64::INFINITY]);
+        let mut point = Point {
+            x: vec![1., 0., 0.],
+            y: vec![-1., 0.],
+        };
+
+        let miss = |p: &Problem, q: &Point| {
+            super::super::kkt::evaluate(p, &q.x, &q.y, &mut Default::default()).worst()
+        };
+        assert_eq!(miss(&bounded, &point), 0.);
+        assert!(miss(&lp, &point) > 0.);
+        restore_prices(&lp, &mut point, witness);
+        assert_eq!(point.y, [-3., 0.]);
+        assert_eq!(miss(&lp, &point), 0.);
+    }
+
+    #[test]
+    fn reduced_trial_stops_at_the_shared_iteration_limit() {
+        let lp = Problem::maximize(
+            vec![1., 1.],
+            Csr::from_triplets(2, 2, [(0, 0, 1.), (0, 1, 1.), (1, 1, 1.)]).unwrap(),
+            Bounds::new(vec![1., 0.], vec![1., 2.]).unwrap(),
+            Bounds::nonnegative(2),
+        )
+        .unwrap();
+
+        let settings = Settings {
+            iteration_limit: 2,
+            ..Settings::default()
+        };
+
+        let mut used = 2;
+        assert!(mixed_trial(&lp, &settings, Instant::now(), &mut used).is_none());
+        assert_eq!(used, 2);
+    }
 
     #[test]
     fn undo_chained_pivots_in_reverse_for_both_sides() {
