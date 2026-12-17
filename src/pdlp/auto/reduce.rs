@@ -297,6 +297,12 @@ impl Reduction {
                     .zip(p.var_bounds().upper())
                     .all(|(l, u)| l != u);
 
+        // A little more fill is cheap on very sparse systems. Restrict
+        // inequality substitution to small, tall simplex trials.
+        let thin = plan == ReductionPlan::Simplex && a.nnz() <= 3 * n;
+        let monotone = thin && mixed && n <= m && m <= 256;
+        let fill_limit = if monotone || (thin && !mixed) { 12 } else { 2 };
+
         let mut order: Vec<_> = (0..m).collect();
         order.sort_by_key(|&i| rows[i].len());
 
@@ -310,8 +316,12 @@ impl Reduction {
 
                 let row = &rows[i];
                 let width = row.len();
+                let inequality = rhs[i] != upper[i];
+                let b = upper[i];
 
-                if rhs[i] != upper[i] || !(1..=128).contains(&width) {
+                if !(1..=128).contains(&width)
+                    || (inequality && !(monotone && rhs[i] == f64::NEG_INFINITY && b.is_finite()))
+                {
                     continue;
                 }
 
@@ -323,29 +333,40 @@ impl Reduction {
                     .copied()
                     .filter(|&j| {
                         let height = cols[j].len();
+
+                        // For a*x + t <= b with a>0, raising x to
+                        // (b-t)/a must preserve every other row, its
+                        // box and the objective or improve them.
+                        if inequality
+                            && !(row[&j] > 0.
+                                && cost[j] <= 0.
+                                && p.var_bounds().upper()[j] == f64::INFINITY
+                                && cols[j].iter().all(|(&r, &v)| {
+                                    r == i
+                                        || (v < 0. && rhs[r] == f64::NEG_INFINITY)
+                                        || (v > 0. && upper[r] == f64::INFINITY)
+                                }))
+                        {
+                            return false;
+                        }
+
                         // Substitute a singleton supply into its balance
                         // equation. Leave forced assignment edges in place.
                         (mixed
                             || width > 1
                             || (height == 2 && cols[j].keys().any(|&r| r != i && rhs[r] == 0.)))
                             && height <= 32
-                            && width.saturating_sub(2) * height.saturating_sub(2) <= 2
+                            && width.saturating_sub(2) * height.saturating_sub(2) <= fill_limit
                             && row[&j].abs() >= 1e-4 * largest
                             && ((mixed && (height == 1 || width == 2 || sparse && width <= 16))
-                                || implied(row, j, rhs[i], p.var_bounds()))
+                                || implied(row, j, b, p.var_bounds()))
                     })
-                    .min_by_key(|&j| {
-                        (
-                            mixed && !implied(row, j, rhs[i], p.var_bounds()),
-                            cols[j].len(),
-                        )
-                    })
+                    .min_by_key(|&j| (mixed && !implied(row, j, b, p.var_bounds()), cols[j].len()))
                 else {
                     continue;
                 };
 
-                let retain = mixed && !implied(row, j, rhs[i], p.var_bounds());
-                let b = rhs[i];
+                let retain = mixed && !implied(row, j, b, p.var_bounds());
                 let mut terms = std::mem::take(&mut rows[i]);
                 let mut prices = std::mem::take(&mut cols[j]);
                 let value = terms.remove(&j)?;
@@ -358,14 +379,14 @@ impl Reduction {
 
                     cost[k] -= v * (cost[j] / value);
                 }
-                offset += rhs[i] * (cost[j] / value);
+                offset += b * (cost[j] / value);
 
                 for (&r, &entry) in &prices {
                     rows[r].remove(&j);
 
                     let factor = entry / value;
-                    rhs[r] -= factor * rhs[i];
-                    upper[r] -= factor * rhs[i];
+                    rhs[r] -= factor * b;
+                    upper[r] -= factor * b;
 
                     for (&k, &v) in &terms {
                         let new = rows[r].get(&k).copied().unwrap_or_default() - factor * v;
@@ -819,6 +840,52 @@ mod tests {
         assert_eq!(point.x, [3.5, 8., 2.5, 0.]);
         assert_eq!(point.y, [0., 0.5, -2.5]);
         assert_eq!(lp.objective_value(&point.x), 22.5);
+    }
+
+    #[test]
+    fn monotone_upper_row_carries_the_downstream_price() {
+        // Maximize y along y <= x <= z <= 4. Only x lacks a box upper bound.
+        let model = |sign, limit, cost| {
+            Problem::minimize(
+                vec![cost, -1., 0.],
+                Csr::from_triplets(
+                    3,
+                    3,
+                    [
+                        (0, 0, 1.),
+                        (0, 2, -1.),
+                        (1, 0, sign),
+                        (1, 1, 1.),
+                        (2, 2, 1.),
+                    ],
+                )
+                .unwrap(),
+                Bounds::at_most(vec![0., 0., 4.]).unwrap(),
+                Bounds::new(vec![0.; 3], vec![limit, 10., 10.]).unwrap(),
+            )
+            .unwrap()
+        };
+        let lp = model(-1., f64::INFINITY, 0.);
+        let reduced = Reduction::new(&lp, || false, ReductionPlan::Simplex).unwrap();
+        assert_eq!(reduced.cols, [1, 2]);
+        let point = reduced.recover(Point {
+            x: vec![4., 4.],
+            y: vec![-1., -1.],
+        });
+        assert_eq!(point.x, [4.; 3]);
+        assert_eq!(point.y, [-1.; 3]);
+        assert_eq!(
+            super::super::kkt::evaluate(&lp, &point.x, &point.y, &mut Default::default()).worst(),
+            0.
+        );
+
+        for blocked in [
+            model(1., f64::INFINITY, 0.),
+            model(-1., 2., 0.),
+            model(-1., f64::INFINITY, 1.),
+        ] {
+            assert!(Reduction::new(&blocked, || false, ReductionPlan::Simplex).is_none());
+        }
     }
 
     #[test]
