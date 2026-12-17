@@ -73,12 +73,19 @@ def gurobi(c, env):
         return ns, model.ObjVal
 
 
-def cases():
-    for seed in range(10):
-        for i in range(32):
-            yield "paper", 12, seed, i
+def cases(holdout=False, large=False):
+    if large:
+        for seed in range(60, 120) if holdout else range(60):
+            if holdout:
+                yield "fresh", 128, seed, 0
+            yield "random", 128, seed, 0
+        return
+    if not holdout:
+        for seed in range(10):
+            for i in range(32):
+                yield "paper", 12, seed, i
     for n in (12, 24, 40):
-        for seed in range(10, 20):
+        for seed in range(20, 30) if holdout else range(10, 20):
             for i in range(8):
                 yield "fresh", n, seed, i
                 yield "random", n, seed, i
@@ -89,16 +96,17 @@ def main():
     parser.add_argument("baseline")
     parser.add_argument("shortcut")
     parser.add_argument("rounded")
+    parser.add_argument(
+        "--holdout",
+        action="store_true",
+        help="use independent seeds and omit paper cases",
+    )
     parser.add_argument("--reverse", action="store_true")
     parser.add_argument(
-        "--large", action="store_true", help="128x128 random control, jkopt only"
+        "--large", action="store_true", help="128x128 controls, jkopt only"
     )
     args = parser.parse_args()
-    data = (
-        list(cases())
-        if not args.large
-        else [("random", 128, seed, 0) for seed in range(60)]
-    )
+    data = list(cases(args.holdout, args.large))
     if args.reverse:
         data.reverse()
     matrices = [costs(*key) for key in [("warmup", 12, 100, 0), *data]]

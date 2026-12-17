@@ -182,7 +182,7 @@ pub(super) fn solve(
 
     let cost = |j: usize| p.sense().sign() * p.objective()[j];
 
-    let mut y = vec![0.; m];
+    let mut y = vec![f64::INFINITY; m];
 
     // Estimate job offsets from column means. Use one common half-unit
     // shift before flooring. Newly introduced workers take the best
@@ -194,6 +194,8 @@ pub(super) fn solve(
             .iter()
             .all(|c| c.fract() == 0. && c.abs() * (edges.len() as f64) < 2_f64.powi(53))
     {
+        y.fill(0.);
+
         for (j, &[_, v]) in edges.iter().enumerate() {
             y[v] += cost(j);
         }
@@ -268,7 +270,8 @@ pub(super) fn solve(
         reached.clear();
 
         let mut u = root;
-        let mut end = loop {
+        let mut best_free = f64::INFINITY;
+        let mut end = 'search: loop {
             reached.push(u);
 
             // Matched edges are tight. Crossing one backwards costs zero.
@@ -281,12 +284,20 @@ pub(super) fn solve(
                 let v = edges[j][1];
                 let d = dist[u] + (cost(j) - y[u] - y[v]).max(0.);
 
-                if d < dist[v] {
+                if d < best_free && d < dist[v] {
                     if dist[v].is_infinite() {
                         touched.push(v);
                     }
                     dist[v] = d;
                     from[v] = j;
+
+                    // No later path can beat the current search distance.
+                    if mate[v].is_none() {
+                        if d == dist[u] {
+                            break 'search v;
+                        }
+                        best_free = d;
+                    }
                     // Nonnegative finite distances have the same ordering
                     // as their bits. Prefer a free endpoint on equal paths.
                     queue.push(Reverse((d.to_bits(), mate[v].is_some(), v)));

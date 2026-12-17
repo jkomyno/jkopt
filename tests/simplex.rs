@@ -723,10 +723,28 @@ fn assignment_reassigns_a_greedy_match_and_restores_scaled_prices() {
 }
 
 #[test]
+fn assignment_improves_a_free_endpoint_through_an_occupied_job() {
+    // Workers 0 and 2 both prefer job 0 after subtracting job minima.
+    // Moving worker 0 to job 1 costs less than sending worker 2 there.
+    check_assignment(
+        vec![1., 6., 9., 9., 4., 1., 1., 9., 10.],
+        8.,
+        [0., 1., 0., 0., 0., 1., 1., 0., 0.],
+    );
+}
+
+#[test]
 fn assignment_repairs_collisions_after_rounding_signed_job_prices() {
     // Two workers prefer the same job. A later cheaper edge must also
     // invalidate any free edge retained at a higher price.
-    let costs = vec![8., -10., 7., 7., -8., 5., 10., -10., 9.];
+    check_assignment(
+        vec![8., -10., 7., 7., -8., 5., 10., -10., 9.],
+        3.,
+        [1., 0., 0., 0., 0., 1., 0., 1., 0.],
+    );
+}
+
+fn check_assignment(costs: Vec<f64>, optimum: f64, expected: [f64; 9]) {
     let entries = (0..9).flat_map(|j| [(j / 3, j, 1.), (3 + j % 3, j, 1.)]);
     let lp = Problem::minimize(
         costs,
@@ -738,8 +756,8 @@ fn assignment_repairs_collisions_after_rounding_signed_job_prices() {
     let mut solver = Solver::new_auto(&lp, settings()).unwrap();
     let sol = solver.solve();
     assert_eq!(sol.status, Status::Optimal);
-    assert_eq!((sol.objective, sol.dual_objective), (3., 3.));
-    assert_eq!(sol.x, [1., 0., 0., 0., 0., 1., 0., 1., 0.]);
+    assert_eq!((sol.objective, sol.dual_objective), (optimum, optimum));
+    assert_eq!(sol.x, expected);
     assert!(solver.basis().is_none());
 }
 

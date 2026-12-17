@@ -1,5 +1,7 @@
 # Cold assignment solves with estimated job prices
 
+The [follow-up on new seeds](#follow-up-on-new-seeds) measures the current default.
+
 On the paper's 320 assignments, rounded prices plus the tight-edge shortcut
 cut median solve time by about 20% from jkopt at `0bf1c7f`. The shortcut
 alone saved 7–9%. On 128×128 random costs, rounding added 36–42% compared
@@ -71,7 +73,7 @@ variants because 16,384 variables exceed the local restricted Gurobi license.
 
 ## Reproduce
 
-Run from the changed checkout. Set `original` to a separate checkout of
+For the initial results, run from `c7bf479`. Set `original` to a separate checkout of
 `0bf1c7f`. Use the same [driver](harnesses/dual_repair.rs) for each build.
 The [comparison](../scripts/compare_assignment_prices.py) requires a Gurobi
 license covering 1,600 variables.
@@ -99,3 +101,57 @@ compare_assignment --reverse > "$out/reverse.tsv"
 compare_assignment --large > "$out/large-forward.tsv"
 compare_assignment --large --reverse > "$out/large-reverse.tsv"
 ```
+
+## Follow-up on new seeds
+
+The previous default initialized each job at the smaller of zero and its
+cheapest cost. That left positive column offsets in the search. Starting
+at the true minimum removes those offsets. During each search, the first
+free job gives an upper bound on the shortest augmenting path. The solver
+skips paths at or above that bound and finishes immediately when a free
+job is reachable at the current distance. All remaining path lengths are
+at least that large because reduced costs are nonnegative.
+
+I compared two other starting prices during development. A worker update
+followed by a job update improved rounded prices on random costs but still
+lost to the previous default at size 128. Taking worker minima before job
+minima helped random costs and gave up most of the gain on the paper cases.
+The default now uses job minima and the search bound. The optional rounded
+initializer shares the search bound.
+
+I froze both variants before testing seeds 20–29 at sizes 12, 24 and 40
+and seeds 60–119 at size 128. Each smaller group has 80 cases and each
+large group has 60. In separate instrumented calls to the assignment kernel,
+heap insertions dropped from 377,409 to 88,360 across the smaller cases
+and from 1,927,184 to 278,151 across the large cases.
+
+Median solve times in microseconds, forward / reverse.
+
+| Costs | Size | Previous default | New default | New rounded | HiGHS | Gurobi |
+|---|---:|---:|---:|---:|---:|---:|
+| fresh | 12 | 12.8 / 12.0 | 10.7 / 10.4 | 10.1 / 10.2 | 321.0 / 305.5 | 148.9 / 147.1 |
+| fresh | 24 | 43.1 / 44.3 | 35.5 / 34.8 | 32.5 / 32.7 | 1080.4 / 1102.9 | 489.2 / 496.0 |
+| fresh | 40 | 117.2 / 118.2 | 91.8 / 91.1 | 85.5 / 84.1 | 3194.8 / 3205.4 | 1426.9 / 1438.1 |
+| fresh | 128 | 1266.7 / 1280.3 | 986.8 / 986.4 | 919.3 / 918.7 | — | — |
+| random | 12 | 11.4 / 10.5 | 8.8 / 8.6 | 9.9 / 9.8 | 259.2 / 248.6 | 114.2 / 113.9 |
+| random | 24 | 36.7 / 38.2 | 28.1 / 27.8 | 31.7 / 32.4 | 831.5 / 835.7 | 294.4 / 295.7 |
+| random | 40 | 100.4 / 101.4 | 71.4 / 70.5 | 84.3 / 83.6 | 2310.9 / 2326.7 | 760.8 / 768.8 |
+| random | 128 | 1101.6 / 1093.6 | 733.6 / 731.1 | 966.9 / 977.0 | — | — |
+
+All 600 objectives agreed across the participating builds in both orders.
+On the 480 cases within the Gurobi license limit, both defaults and the
+rounded build beat both external solvers on every timed call. The new
+default beat the previous one on 453 cases forward and 445 in reverse.
+Across groups, its median fell by 13–33%. Rounding still costs time on
+random cases, so it remains optional.
+
+See the [forward](results/assignment-search-forward.tsv) and
+[reverse](results/assignment-search-reverse.tsv) runs and the large
+[forward](results/assignment-search-large-forward.tsv) and
+[reverse](results/assignment-search-large-reverse.tsv) controls.
+
+To reproduce the follow-up, use the commands above from the current
+checkout with `original` pointing to `c7bf479`. Pass `--holdout` to each
+`compare_assignment` invocation. The TSV columns `baseline`, `shortcut`
+and `rounded` now represent the previous default, the new default and
+the new build with `assignment-prices`.
