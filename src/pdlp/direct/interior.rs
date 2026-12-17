@@ -401,8 +401,11 @@ impl<'a> NewtonSystem<'a> {
         // Early polishing steps only need to identify the active set.
         // Refine the unshifted equations near complementarity and throughout
         // Phase I, where small errors can invalidate the certificate.
+        // On QPs with affordable factors, start refinement earlier to
+        // resolve small changes in the quadratic gradient.
         let refinements = if (self.problem.hessian.is_some()
-            && factor.values.len() <= super::TRIAL_VALUES)
+            && factor.values.len() <= super::TRIAL_VALUES
+            && mu < 1e-3)
             || self.problem.phase_one
             || mu <= f64::EPSILON.sqrt()
         {

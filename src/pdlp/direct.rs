@@ -122,25 +122,18 @@ impl Factorization {
         problem: &Problem,
         equilibration: &Equilibration,
         penalties: &[f64],
+        diagonal: &mut [f64],
     ) -> Result<(Self, SparseColMat<usize, f64>), SettingsError> {
         let cols = problem.num_vars();
         let rows = problem.num_rows();
         let size = cols
-            .checked_add(penalties.len())
+            .checked_add(rows)
             .ok_or(SettingsError::DirectFactorization)?;
 
-        // The upper triangle of [ Q + σI  Bᵀ ], with B = [ A ] and R diagonal.
-        //                       [   B   −R⁻¹ ]            [ I ]
+        // Eliminate the variable-bound duals. Their scaled identity D
+        // adds D² R to the primal diagonal without creating any fill.
         let mut entries = Vec::new();
 
-        for col in 0..cols {
-            entries.push(Triplet::new(col, col, PRIMAL_REGULARIZATION));
-            entries.push(Triplet::new(
-                col,
-                cols + rows + col,
-                equilibration.vars[col] * equilibration.rows[rows + col],
-            ));
-        }
         if let Some(quadratic) = problem.quadratic() {
             let sign = problem.sense().sign();
 
@@ -152,10 +145,20 @@ impl Factorization {
 
                     if row <= col {
                         let scale = equilibration.vars[row] * equilibration.vars[col];
-                        entries.push(Triplet::new(row, col, sign * value * scale));
+
+                        if row == col {
+                            diagonal[row] += sign * value * scale;
+                        } else {
+                            entries.push(Triplet::new(row, col, sign * value * scale));
+                        }
                     }
                 }
             }
+        }
+
+        for (col, &base) in diagonal.iter().enumerate() {
+            let d = equilibration.vars[col] * equilibration.rows[rows + col];
+            entries.push(Triplet::new(col, col, base + penalties[rows + col] * d * d));
         }
 
         for row in 0..rows {
@@ -167,7 +170,7 @@ impl Factorization {
             }));
         }
 
-        for (index, &penalty) in penalties.iter().enumerate() {
+        for (index, &penalty) in penalties[..rows].iter().enumerate() {
             entries.push(Triplet::new(cols + index, cols + index, -penalty.recip()));
         }
 
@@ -277,6 +280,7 @@ pub(super) struct Direct {
     matrix: SparseColMat<usize, f64>,
     /// The factor applied to every setup penalty, kept between solves.
     penalty_scale: f64,
+    diagonal: Vec<f64>,
     var_scale: Vec<f64>,
     objective: Vec<f64>,
     x: Vec<f64>,
@@ -309,7 +313,12 @@ impl Direct {
                 }
             })
             .collect();
-        let (factorization, matrix) = Factorization::new(problem, &equilibration, &penalties)?;
+
+        // Save the unpenalized diagonal to avoid subtracting nearly
+        // equal quantities when the penalty decreases.
+        let mut diagonal = vec![PRIMAL_REGULARIZATION; cols];
+        let (factorization, matrix) =
+            Factorization::new(problem, &equilibration, &penalties, &mut diagonal)?;
         let size = factorization.symbolic.nrows();
 
         Ok(Self {
@@ -317,6 +326,7 @@ impl Direct {
             factorization,
             matrix,
             penalty_scale: 1.0,
+            diagonal,
             var_scale: equilibration.vars,
             objective: vec![0.0; cols],
             x: vec![0.0; cols],
@@ -422,11 +432,27 @@ impl Direct {
         let mut trial = self
             .trial_limit
             .or_else(|| (regression || rescue).then_some(TRIAL_VALUES));
-        let large = trial.is_some_and(|limit| limit > TRIAL_VALUES);
+
+        // Give the cached factor a full penalty update on wide problems
+        // where a few linking rows couple many simple bounds.
+        let early = self.trial_limit.is_some()
+            && self.split.len() >= 1024
+            && rows >= problem.num_vars().div_ceil(16);
+
+        // With a finite box on every variable, ADMM can often close
+        // the gap at the first penalty adjustment without a second factor.
+        let boxed = early
+            && problem
+                .var_bounds()
+                .lower()
+                .iter()
+                .zip(problem.var_bounds().upper())
+                .all(|(l, u)| l.is_finite() && u.is_finite());
+
         let warmup = if rescue {
             1024
-        } else if large {
-            32
+        } else if early && !boxed {
+            16
         } else {
             128
         };
@@ -470,7 +496,7 @@ impl Direct {
                 // Reserve time for resuming ADMM when the trial fails.
                 options.time_limit = settings
                     .time_limit
-                    .map(|t| if large { t - t / 10 } else { t / 2 });
+                    .map(|t| if early { t - t / 10 } else { t / 2 });
 
                 if options.expired(start) {
                     None
@@ -632,12 +658,21 @@ impl Direct {
     fn rescale(&mut self, factor: f64) -> Result<(), SettingsError> {
         let cols = self.x.len();
 
-        for (index, split) in self.split.iter().enumerate() {
+        let (rows, bounds) = self.split.split_at(self.candidate_y.len());
+
+        for (j, split) in bounds.iter().enumerate() {
+            let d = self.var_scale[j] * split.scale;
+            let diagonal = self.matrix.col_range(j).end - 1;
+            self.matrix.val_mut()[diagonal] = self.diagonal[j] + split.penalty * factor * d * d;
+        }
+
+        for (index, split) in rows.iter().enumerate() {
             let col = cols + index;
             let diagonal = self.matrix.row_idx_of_col(col).position(|row| row == col);
             let diagonal = diagonal.expect("every penalty has a diagonal entry");
             self.matrix.val_of_col_mut(col)[diagonal] = -(split.penalty * factor).recip();
         }
+
         self.factorization.refactor(&self.matrix, None)?;
         self.penalty_scale *= factor;
 
@@ -650,8 +685,12 @@ impl Direct {
     fn step(&mut self) {
         let (primal, dual) = self.rhs.split_at_mut(self.x.len());
 
-        for ((rhs, x), cost) in primal.iter_mut().zip(&self.x).zip(&self.objective) {
-            *rhs = PRIMAL_REGULARIZATION * x - cost;
+        let bounds = &self.split[dual.len()..];
+
+        for (j, (rhs, split)) in primal.iter_mut().zip(bounds).enumerate() {
+            let d = self.var_scale[j] * split.scale;
+            *rhs = PRIMAL_REGULARIZATION * self.x[j] - self.objective[j]
+                + d * (split.penalty * split.z - split.lambda);
         }
 
         for (rhs, split) in dual.iter_mut().zip(&self.split) {
@@ -660,8 +699,13 @@ impl Direct {
         self.factorization.solve_in_place(&mut self.rhs);
         let (primal, dual) = self.rhs.split_at(self.x.len());
 
-        for (x, step) in self.x.iter_mut().zip(primal) {
-            *x += RELAXATION * (step - *x);
+        for (j, split) in self.split[dual.len()..].iter_mut().enumerate() {
+            let d = self.var_scale[j] * split.scale;
+            let activity = d * primal[j];
+            split.project(
+                split.z + RELAXATION * (activity - split.z) + split.lambda / split.penalty,
+            );
+            self.x[j] += RELAXATION * (primal[j] - self.x[j]);
         }
 
         for (split, step) in self.split.iter_mut().zip(dual) {
@@ -692,6 +736,60 @@ fn box_bounds(problem: &Problem) -> impl Iterator<Item = (&f64, &f64)> {
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    #[test]
+    fn condensed_bounds_satisfy_full_system_after_penalty_updates() {
+        let p = Problem::minimize(
+            vec![1., -2.],
+            Csr::from_triplets(1, 2, [(0, 0, 2.), (0, 1, -3.)]).unwrap(),
+            Bounds::equal_to(vec![1.]).unwrap(),
+            Bounds::new(vec![0., -1.], vec![3., -1.]).unwrap(),
+        )
+        .unwrap()
+        .with_quadratic(
+            Csr::from_triplets(2, 2, [(0, 0, 8.), (1, 1, 2.), (0, 1, 1.), (1, 0, 1.)]).unwrap(),
+        )
+        .unwrap();
+        let mut direct = Direct::new(&p).unwrap();
+        let scales = [direct.var_scale[0], direct.var_scale[1]];
+        direct.objective = vec![scales[0], -2. * scales[1]];
+
+        for factor in [1., 32., 0.001, 31.25] {
+            if factor != 1. {
+                direct.rescale(factor).unwrap();
+            }
+            direct.x.copy_from_slice(&[-0.5, 0.75]);
+
+            let mut rhs = [0.; 3];
+
+            for (i, split) in direct.split.iter_mut().enumerate() {
+                split.z = [1., 2., -1.][i];
+                split.lambda = [0.125, -0.75, 0.25][i];
+                rhs[i] = split.z - split.lambda / split.penalty;
+            }
+
+            direct.step();
+            let x = [direct.rhs[0], direct.rhs[1]];
+            let a = [
+                2. * scales[0] * direct.split[0].scale,
+                -3. * scales[1] * direct.split[0].scale,
+            ];
+
+            let y = direct.rhs[2];
+            let row = a[0] * x[0] + a[1] * x[1] - y / direct.split[0].penalty;
+            assert!((row - rhs[0]).abs() < 1e-10);
+
+            for j in 0..2 {
+                let bound = &direct.split[j + 1];
+                let d = scales[j] * bound.scale;
+                let dual = bound.penalty * (d * x[j] - rhs[j + 1]);
+                let qx = [8., 2.][j] * scales[j].powi(2) * x[j] + scales[0] * scales[1] * x[1 - j];
+                let lhs = qx + PRIMAL_REGULARIZATION * x[j] + a[j] * y + d * dual;
+                let expected = PRIMAL_REGULARIZATION * [-0.5, 0.75][j] - direct.objective[j];
+                assert!((lhs - expected).abs() < 1e-9);
+            }
+        }
+    }
 
     #[test]
     fn dense_newton_blocks_solve_the_original_equations() {
