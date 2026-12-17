@@ -8,6 +8,90 @@ recompute the paired counts from the [trial records](results/pareto/).
 
 ## Current LP comparison
 
+In the [12-round full comparison](results/pareto/netlib-margin-all.tsv),
+`417847e` verified all 64 eligible Netlib models at 1e-8 within
+250 ms. Gurobi 14 verified 62 under the same checks. The local license
+limits the comparison to 2,000 rows and columns. Median solve time
+favored jkopt on 58 of 62 common passes. The four losses were `maros`,
+`modszk1`, `scrs8` and `vtpbase`. Their positive gaps totaled 11.35 ms.
+
+The [four-round comparison](results/pareto/netlib-margin-peer.tsv)
+went from 56 to 57 wins, adding `pilot4`. Its total positive gap
+fell from 23.58 to 11.52 ms. The loss on `seba` reversed in both
+longer runs. The following medians in ms come from [separate 12-round
+runs](results/pareto/netlib-margin-retest.tsv) with the previous build.
+`pilot4` took 27 interior steps instead of 39 and `perold` took 23
+instead of 33. On `maros` the iteration count fell from 2,143 to 1,844.
+
+| Model | Before | After | Gurobi 14 | Rounds faster than Gurobi |
+|---|---:|---:|---:|---:|
+| maros | 30.477 | 22.257 | 13.997 | 0/12 |
+| pilot4 | 19.786 | 14.944 | 15.574 | 12/12 |
+| perold | 38.186 | 28.015 | 40.890 | 12/12 |
+| modszk1 | 5.532 | 5.560 | 3.721 | 0/12 |
+| scrs8 | 4.736 | 4.781 | 3.588 | 0/12 |
+| vtpbase | 0.744 | 0.733 | 0.585 | 0/12 |
+| sc205 | 0.583 | 0.601 | 0.865 | 12/12 |
+| scorpion | 0.755 | 0.752 | 0.848 | 11/12 |
+| gfrd-pnc | 2.073 | 2.083 | 2.285 | 12/12 |
+| ganges | 4.002 | 4.035 | 4.345 | 12/12 |
+| degen3 | 61.628 | 61.501 | 62.151 | 11/12 |
+| seba | 1.004 | 1.006 | 1.017 | 7/12 |
+| boeing1 | 2.883 | 2.920 | 3.228 | 12/12 |
+| bnl1 | 11.778 | 11.790 | 13.706 | 12/12 |
+| bandm | 3.098 | 3.133 | 3.796 | 12/12 |
+| finnis | 1.910 | 1.916 | 2.327 | 12/12 |
+| e226 | 2.904 | 2.884 | 3.441 | 12/12 |
+| scfxm3 | 11.936 | 12.009 | 13.881 | 12/12 |
+
+Both builds verified [91 of 91 models](results/pareto/netlib-margin.tsv)
+in two alternating rounds with a 10 s limit. Medians fell on 52 and rose
+on 39. All six models with changed iteration counts got faster. Eight
+increases exceeded 5%. None exceeded 3% on [12 more rounds](results/pareto/netlib-margin-controls.tsv),
+although seven of those eight medians remained higher.
+All five [first-batch models](results/pareto/netlib-margin-focus.tsv)
+and three [second-batch models](results/pareto/netlib-margin-next.tsv)
+improved over eight rounds.
+
+All 148 generated LPs verified and beat Gurobi on median solve time.
+These use the previous seeds. Five of eight [small mixed LPs](results/pareto/generated-margin-small.tsv)
+had higher medians than the previous build.
+
+### Initialization changes
+
+After fixed-column elimination on mixed LPs with sparse costs, the
+interior trial initializes inequality slacks and prices to at least 0.2
+in scaled units. The earlier floor was 0.01. In development, floors
+from 0.15 through 0.25 gave the same step counts on `pilot4` and
+`perold`. The usual Ruiz scaling, stopping checks and shared budgets
+remain in place.
+
+Simplex can look for a dual-feasible starting basis by minimizing the
+objective over recession directions inside a temporary box. Every
+improving ray intersects any box with positive finite radii near zero.
+Changing those radii preserves the existence of an improving direction,
+though the basis and search time can change. For at least 512 rows,
+1.75 columns per row and six entries per row on average, the new radii
+are `1/√d` for structural columns and `√d` for row activities, where
+`d` is the corresponding scale factor. The original bounds are restored
+before optimizing the given problem. Early cost perturbation also helped
+on some seeds but slowed others and was excluded.
+
+### Reproduction
+
+Use the [previous comparison](#monotone-inequalities) with direct
+builds at `c607cde` and `417847e`, repeating the same generated families
+and seeds. Use `--only maros pilot4 perold scrs8 vtpbase` and
+`--only bnl1 seba degen3 ganges sc205` for the two eight-round batches.
+Repeat the full Gurobi comparison with `--rounds 12` and run each
+table entry separately for 12 rounds with both builds and Gurobi.
+Run `python3 scripts/pareto_report.py --suite netlib-margin-all --require-dominance`
+to list unresolved comparisons.
+
+The control command uses `--rounds 12 --only agg agg2 gfrd-pnc maros-r7 scrs8 sctap1 seba ship08s`.
+
+## Monotone inequalities
+
 On the [four-round comparison](results/pareto/netlib-monotone-peer.tsv),
 `c607cde` verified 64 of 64 eligible Netlib models at 1e-8 within
 250 ms. Gurobi 14 verified 62 under the same checks. The local license
