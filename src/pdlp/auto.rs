@@ -139,7 +139,7 @@ fn reduction_plan(p: &Problem, iterations: u64) -> Option<ReductionPlan> {
 
     // Very sparse, wide systems can leave cheap simplex bases after
     // substitution, even if a few rows still carry inequalities.
-    if budget && (512..=1024).contains(&m) && n >= 2 * m && n <= 4 * m && nnz <= 3 * n {
+    if budget && (512..=1024).contains(&m) && n >= 2 * m && n <= 4 * m && nnz > n && nnz <= 3 * n {
         let ranged = rows
             .lower()
             .iter()
