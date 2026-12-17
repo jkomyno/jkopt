@@ -45,6 +45,22 @@ def narrow(n, rng):
     return "L", n, columns
 
 
+def mixed(n, rng, signed):
+    """Doubleton equalities coupled by sparse one-sided rows."""
+    pairs = 5 * n // 8
+    columns = []
+    for i in range(pairs):
+        # The unit pair proves both upper bounds. In the signed variant
+        # only nonnegativity and the linking constraints restrict the pair.
+        for side in range(2):
+            a = -1 if signed and side else 1
+            terms = [(i, a)]
+            for row in rng.sample(range(pairs, n), 3):
+                terms.append((row, rng.choice((-2, -1, 1, 2))))
+            columns.append((1 - side, terms))
+    return "E" * pairs + "L" * (n - pairs), n, columns
+
+
 def write_lp(path, model, rng, scaled):
     sense, rows, columns = model
     prices = [-rng.randint(1, 16) for _ in range(rows)]
@@ -55,7 +71,9 @@ def write_lp(path, model, rng, scaled):
     rhs = [0] * rows
     objective = 0
     lines = [f"NAME          {path.stem}", "ROWS", " N  COST"]
-    lines.extend(f" {sense}  R{i}" for i in range(rows))
+    senses = sense * rows if len(sense) == 1 else sense
+    assert len(senses) == rows
+    lines.extend(f" {kind}  R{i}" for i, kind in enumerate(senses))
     lines.append("COLUMNS")
     rng.shuffle(columns)
     for j, (x, terms) in enumerate(columns):
@@ -78,7 +96,7 @@ def write_lp(path, model, rng, scaled):
     return rows, len(columns), sum(len(t) for _, t in columns), objective, sha256(data).hexdigest()
 
 
-def generate(directory, seed, tier, *, narrow_only=False):
+def generate(directory, seed, tier, *, narrow_only=False, mixed_only=False):
     """Write a temporary suite with the same manifest columns as Netlib."""
     manifest = directory / "cases.tsv"
     with manifest.open("w", newline="") as out:
@@ -86,12 +104,16 @@ def generate(directory, seed, tier, *, narrow_only=False):
         writer.writerow(["name", "tier", "rows", "cols", "nnz", "objective", "sha256"])
         sizes = (256, 512) if narrow_only else (32, 192, 512)
         families = ("narrow",) if narrow_only else ("assignment", "expanded", "packing")
+        if mixed_only:
+            sizes, families = (512,), ("unit-pairs", "signed-pairs")
         for level, n in enumerate(sizes[:tier + 1]):
             for family in families:
                 for scaled in (False, True):
                     name = f"{family}-{n}" + ("-scaled" if scaled else "")
                     rng = Random(f"{seed}-{family}-{n}")
-                    if family == "narrow":
+                    if mixed_only:
+                        model = mixed(n, rng, signed=family == "signed-pairs")
+                    elif family == "narrow":
                         model = narrow(n, rng)
                     elif family == "packing":
                         model = packing(n, rng)

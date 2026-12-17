@@ -152,6 +152,14 @@ class ComparisonTest(unittest.TestCase):
         samples = {"auto": auto, "highs-default": defaults, "highs-ipm": ipm, "simplex": auto}
         self.assertEqual(highs_speedups(samples, 1e-4), {"a": 20., "b": 30.})
 
+    def test_mixed_scale_pairs_have_the_same_known_optimum(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            with generate(directory, seed=42, tier=0, mixed_only=True).open() as manifest:
+                cases = list(csv.DictReader(manifest, delimiter="\t"))
+            self.assertEqual(len(cases), 4)
+            self.check_scale_pairs(directory, cases)
+
     def test_narrow_scale_pairs_have_the_same_known_optimum(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
