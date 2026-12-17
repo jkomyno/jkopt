@@ -94,8 +94,13 @@ def cases(holdout=False, large=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline")
-    parser.add_argument("shortcut")
-    parser.add_argument("rounded")
+    parser.add_argument("shortcut", nargs="?")
+    parser.add_argument("rounded", nargs="?")
+    parser.add_argument(
+        "--gurobi-pair",
+        action="store_true",
+        help="time one jkopt binary and Gurobi on both sample sets in both orders",
+    )
     parser.add_argument(
         "--holdout",
         action="store_true",
@@ -106,14 +111,41 @@ def main():
         "--large", action="store_true", help="128x128 controls, jkopt only"
     )
     args = parser.parse_args()
+    if args.gurobi_pair:
+        if args.shortcut or args.rounded or args.large or args.reverse or args.holdout:
+            parser.error("--gurobi-pair takes only the baseline binary")
+        data = [*cases(), *cases(holdout=True)]
+        print("round", "solver", "name", "seconds", "objective", "verified", sep="\t")
+        for trial in (1, 2):
+            args.reverse = trial == 2
+            for key, times, value in measure(args, data.copy(), ["baseline", "gurobi"]):
+                for solver, ns in zip(("jkopt", "gurobi"), times, strict=True):
+                    print(
+                        trial,
+                        solver,
+                        "-".join(map(str, key)),
+                        ns / 1e9,
+                        value,
+                        True,
+                        sep="\t",
+                    )
+        return
+    if not args.shortcut or not args.rounded:
+        parser.error("provide all three binaries or select --gurobi-pair")
     data = list(cases(args.holdout, args.large))
+    labels = ["baseline", "shortcut", "rounded"]
+    if not args.large:
+        labels.extend(["highs", "gurobi"])
+    print("family", "n", "seed", "query", "objective", *labels, sep="\t")
+    for key, times, value in measure(args, data, labels):
+        print(*key, value, *times, sep="\t")
+
+
+def measure(args, data, labels):
     if args.reverse:
         data.reverse()
     matrices = [costs(*key) for key in [("warmup", 12, 100, 0), *data]]
     wire = "".join(" ".join(map(str, c.ravel())) + "\n" for c in matrices)
-    labels = ["baseline", "shortcut", "rounded"]
-    if not args.large:
-        labels.extend(["highs", "gurobi"])
     runs = {}
     for label in reversed(labels) if args.reverse else labels:
         if label == "highs":
@@ -130,12 +162,11 @@ def main():
             ).splitlines()
             runs[label] = [tuple(map(int, line.split())) for line in lines]
     ordered = [runs[label] for label in labels]
-    print("family", "n", "seed", "query", "objective", *labels, sep="\t")
     for key, results in zip([None, *data], zip(*ordered, strict=True), strict=True):
         times, values = zip(*results, strict=True)
         assert len(set(values)) == 1, (key, values)
         if key:
-            print(*key, values[0], *times, sep="\t")
+            yield key, times, values[0]
 
 
 if __name__ == "__main__":

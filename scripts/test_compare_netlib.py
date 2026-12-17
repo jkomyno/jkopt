@@ -128,9 +128,21 @@ class ComparisonTest(unittest.TestCase):
             options = SimpleNamespace(directory=directory, time_limit=10., tolerance=1e-8)
             for case in cases:
                 _, lp = load(case, directory)
-                result = score(lp, case, solve_gurobi(lp, case, options), options)
+                result = score(lp, case, solve_gurobi(lp, options), options)
                 self.assertTrue(result.verified, case["name"])
                 self.assertLess(result.objective_error, options.tolerance)
+
+    @unittest.skipUnless(find_spec("gurobipy"), "requires a local Gurobi installation")
+    def test_gurobi_uses_the_scored_rows_with_ranges_free_rows_and_offset(self):
+        lp = SimpleNamespace(
+            num_col_=1, num_row_=2, col_cost_=[-1.], offset_=5.,
+            col_lower_=[-math.inf], col_upper_=[math.inf],
+            row_lower_=[1., -math.inf], row_upper_=[3., math.inf],
+            a_matrix_=SimpleNamespace(start_=[0, 1, 2], index_=[0, 0], value_=[1., 2.]),
+        )
+        result = score(lp, {"objective": "2"}, solve_gurobi(lp, self.options), self.options)
+        self.assertTrue(result.verified)
+        self.assertEqual(result.objective, 2.)
 
     def test_an_optimal_status_cannot_hide_an_invalid_or_late_point(self):
         for args in [(3, -1), (2, 1), (1, -1), (math.nan, -1), (2, math.inf),

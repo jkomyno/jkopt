@@ -118,15 +118,40 @@ def solve_highs(solver, options, name):
     return status, elapsed, sol.col_value, sol.row_dual
 
 
-def solve_gurobi(lp, case, options):
-    """Time optimization only and map the original MPS names back to HiGHS order."""
+def solve_gurobi(lp, options):
+    """Time optimization only, using the exact row-wise LP scored by measure()."""
     import gurobipy as gp
 
     with gp.Env(empty=True) as env:
         env.setParam("OutputFlag", 0)
         env.setParam("Threads", 1)
         env.start()
-        with gp.read(str(options.directory / f"{case['name']}.mps"), env=env) as model:
+        # Reading the MPS twice can change the model. In particular, fixed
+        # field names with embedded spaces in FORPLAN split into extra columns.
+        with gp.Model(env=env) as model:
+            variables = [
+                model.addVar(lb=lo, ub=hi, obj=c)
+                for lo, hi, c in zip(lp.col_lower_, lp.col_upper_, lp.col_cost_, strict=True)
+            ]
+            model.ObjCon = lp.offset_
+            matrix = lp.a_matrix_
+            starts, indices, values = matrix.start_, matrix.index_, matrix.value_
+            rows = []
+            for i, (lo, hi) in enumerate(zip(lp.row_lower_, lp.row_upper_, strict=True)):
+                section = slice(starts[i], starts[i + 1])
+                expr = gp.LinExpr(values[section], [variables[j] for j in indices[section]])
+                if lo == hi:
+                    row = model.addConstr(expr == hi)
+                elif math.isfinite(lo) and math.isfinite(hi):
+                    row = model.addRange(expr, lo, hi)
+                elif math.isfinite(lo):
+                    row = model.addConstr(expr >= lo)
+                elif math.isfinite(hi):
+                    row = model.addConstr(expr <= hi)
+                else:
+                    row = None
+                rows.append(row)
+            model.update()
             model.Params.TimeLimit = options.time_limit
             model.Params.FeasibilityTol = options.tolerance
             model.Params.OptimalityTol = options.tolerance
@@ -136,8 +161,8 @@ def solve_gurobi(lp, case, options):
             if model.Status != gp.GRB.OPTIMAL:
                 status = "TimeLimit" if model.Status == gp.GRB.TIME_LIMIT else str(model.Status)
                 return status, elapsed, np.full(lp.num_col_, np.nan), np.full(lp.num_row_, np.nan)
-            x = [model.getVarByName(s).X for s in lp.col_names_]
-            y = [model.getConstrByName(s).Pi for s in lp.row_names_]
+            x = [var.X for var in variables]
+            y = [row.Pi if row is not None else 0. for row in rows]
             return "Optimal", elapsed, x, y
 
 
@@ -234,7 +259,7 @@ def run_round(name, options, cases):
             if local:
                 result = statuses[key], *read_point(directory / f"{key}.tsv", lp)
             elif name == "gurobi":
-                result = solve_gurobi(lp, case, options)
+                result = solve_gurobi(lp, options)
             elif name.startswith("highs"):
                 result = solve_highs(solver, options, name)
             else:
