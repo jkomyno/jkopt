@@ -6,6 +6,101 @@ which has the lower median solve time? A lead on either aggregate can hide
 losses on individual problems. Run `python3 scripts/pareto_report.py` to
 recompute the paired counts from the [trial records](results/pareto/).
 
+## Mixed constraints and implied bounds
+
+In [12 rounds per model](results/pareto/netlib-presolve-retest.tsv),
+the new solver cut median solve time by 58% on `ganges`, 18% on
+`degen3` and 7% on `maros`. Gurobi remained faster on all three.
+The table reports median milliseconds. Both jkopt builds and Gurobi
+passed every check in these retests.
+
+| Model | Before | After | Gurobi 14 |
+|---|---:|---:|---:|
+| ganges | 10.710 | 4.548 | 4.066 |
+| degen3 | 87.217 | 71.638 | 57.556 |
+| maros | 37.354 | 34.567 | 13.224 |
+| fffff800 | 11.058 | 2.779 | 4.028 |
+| scfxm3 | 23.584 | 16.115 | 13.209 |
+| scfxm1 | 3.441 | 3.427 | 3.488 |
+| tuff | 2.380 | 2.329 | 2.423 |
+| sctap2 | 5.110 | 3.333 | 3.786 |
+
+In [eight alternating rounds](results/pareto/netlib-presolve-focus.tsv),
+all five focused cases improved. The iteration count fell from 1,504 to
+978 on `ganges`, 2,043 to 1,526 on `bnl2` and 1,567 to 899 on `cycle`.
+It rose from 2,586 to 4,856 on `degen3` and 2,060 to 2,105 on `maros`.
+Fewer iterations alone cannot explain the timing gains.
+
+Both builds verified [91 of 91 Netlib models](results/pareto/netlib-presolve.tsv)
+at 10 seconds in two alternating rounds. All ten models with changed
+iteration counts got faster. Overall 51 medians fell and 40 rose.
+In [four rounds at 250 ms](results/pareto/netlib-presolve-peer.tsv),
+jkopt verified 64 models and Gurobi verified 62. On the common 62,
+jkopt won 30 and lost 32. The sum of positive time gaps fell from
+151.68 ms in the [previous run](results/pareto/netlib-starts-peer.tsv)
+to 98.06 ms. All 26 previous wins held. Of the four new wins, only
+`fffff800` and `sctap2` changed iteration counts. The previous binary
+also beat Gurobi on `scfxm1` and `tuff` in the retests.
+
+The [original generated suite](results/pareto/generated-presolve-peer.tsv)
+retained 14 wins and the narrow models retained all eight across
+[seed 121732](results/pareto/generated-presolve-narrow.tsv) and
+[seed 121733](results/pareto/generated-presolve-fresh.tsv).
+Six narrow medians rose relative to the old binary by less than 0.2 ms each.
+
+The [new mixed suite](results/pareto/generated-presolve-mixed.tsv)
+uses 320 two-variable equalities and 192 linking inequalities.
+Each model has a known optimum from complementary primal and dual
+solutions. Powers of two rescale the rows in the second copy.
+All three solvers passed all eight rounds. Only the scaled unit pair
+beat Gurobi (5.826 vs 6.022 ms), and it was slightly slower than the
+previous build (5.814 ms). Both signed cases improved from about
+18 to 15.5 ms but still trailed Gurobi at 5.168 and 6.295 ms.
+
+### How the reductions work
+
+The direct-feature auto solver tries mixed presolve on systems with at
+least 512 rows, at least one third equalities, between 1 (inclusive)
+and 1.75 (exclusive) variables per row and at least eight available
+iterations per row. The existing caps of 32,768 rows plus variables
+and 200,000 nonzeros still apply.
+
+* On `degen3`, nonnegativity and a row with unit coefficients and
+  upper bound one imply an upper bound of one on each member. The
+  solver makes these bounds explicit when they cover every improving
+  variable and all original variable domains are nonnegative rays.
+  At a member's upper bound the other members are zero, so its negative
+  reduced cost can move to the supporting row without making another
+  member's reduced cost negative. This restores the original dual prices.
+* On `ganges` and `maros`, the solver substitutes equality pivots into
+  both sides of neighboring constraints. When eliminating a singleton
+  column or using a two-term equality, a binding variable bound can
+  survive as a row. For `ax + t = b` and `L ≤ x ≤ U`, keep
+  `b − max(aL,aU) ≤ t ≤ b − min(aL,aU)`. Reversing the pivots restores
+  the primal variables and adds the equality prices to the retained
+  row prices. Requiring all eliminated bounds to be redundant slowed
+  `maros` and `cycle` in development.
+
+These are trial solves. The original model must pass the optimality
+checks after recovery. Any fallback to the original simplex solver
+shares the time and iteration budgets. Only the original solver can
+report infeasibility or unboundedness.
+
+### Reproduction
+
+Build direct-feature `netlib` binaries at `b891079` and `5750384` using
+`scripts/bench_binary.py`. Run `scripts/check_netlib_regressions.py BEFORE AFTER`
+with its defaults and with `--rounds 8 --only degen3 ganges maros cycle bnl2`.
+Use `scripts/compare_netlib.py` from `b8e7f09` with Gurobi 14.0.0,
+`--tier 2 --max-dimension 2000 --time-limit .25 --tolerance 1e-8 --auto-binary AFTER`
+and these options.
+
+* Run `--solvers auto gurobi --rounds 4` alone and with `--generated-seed 121731`.
+* Add `--before-binary BEFORE --solvers auto gurobi before` to the common
+  options for three-way comparisons. Use `--rounds 12 --only NAME` for
+  each model in the table. Use `--rounds 8 --generated-seed SEED` with
+  `--narrow-only` for 121732 and 121733 and `--mixed-only` for 121734.
+
 ## Cold starts and local columns
 
 The new auto solver at `88b1364` beat both the previous build and
