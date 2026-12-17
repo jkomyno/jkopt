@@ -262,7 +262,51 @@ impl Simplex {
             && iterations / 4 >= m as u64
             && problem.constraints().nnz() / m >= 8
             && has_inequality();
-        Self::equilibrate(problem, row_norm)
+        let mut simplex = Self::equilibrate(problem, row_norm)?;
+
+        if m >= 256 && n > m && iterations / 4 >= m as u64 {
+            simplex.prefer_dual_start(problem);
+        }
+        Ok(simplex)
+    }
+
+    // The activity basis is already primal feasible on some boxed LPs.
+    // Preserve that start. If both sides need repair, minimizing over
+    // the box gives dual feasibility without a single basis exchange.
+    fn prefer_dual_start(&mut self, problem: &Problem) {
+        let n = problem.num_vars();
+        let costs = problem
+            .objective()
+            .iter()
+            .map(|&c| c * problem.sense().sign());
+
+        let mut improves = false;
+
+        for ((cost, b), &side) in costs.clone().zip(intervals(problem)).zip(&self.status) {
+            if (cost < 0. && !b.hi.is_finite()) || (cost > 0. && !b.lo.is_finite()) {
+                return;
+            }
+            improves |= b.allows(side, -cost);
+        }
+        if !improves {
+            return;
+        }
+
+        let x: Vec<_> = intervals(problem)
+            .zip(&self.status[..n])
+            .map(|(b, &s)| b.endpoint(s))
+            .collect();
+
+        let violated = intervals(problem).skip(n).enumerate().any(|(i, b)| {
+            let v = problem.constraints().row_dot(i, &x);
+            v < b.lo || v > b.hi
+        });
+
+        if violated {
+            for ((cost, b), side) in costs.zip(intervals(problem)).zip(&mut self.status) {
+                *side = b.priced(cost);
+            }
+        }
     }
 
     fn equilibrate(problem: &Problem, row_norm: bool) -> Result<Self, SettingsError> {
@@ -2285,6 +2329,29 @@ mod tests {
     use super::super::{Backend, Solver};
     use super::*;
     use crate::Bounds;
+
+    #[test]
+    fn box_minimum_repairs_prices_only_when_the_initial_rows_are_infeasible() {
+        let lp = |rhs, upper| {
+            Problem::minimize(
+                vec![-1., 0.],
+                Csr::from_triplets(1, 2, [(0, 0, 1.), (0, 1, 1.)]).unwrap(),
+                Bounds::equal_to(vec![rhs]).unwrap(),
+                Bounds::new(vec![0.; 2], vec![upper, 1.]).unwrap(),
+            )
+            .unwrap()
+        };
+
+        for (rhs, upper, side) in [(0., 1., Lower), (1., 1., Upper), (1., f64::INFINITY, Lower)] {
+            let p = lp(rhs, upper);
+            let mut simplex = Simplex::new(&p).unwrap();
+            simplex.prefer_dual_start(&p);
+            assert_eq!(simplex.status, [side, Lower, Basic]);
+            let sol = simplex.solve(&p, &Settings::default());
+            assert_eq!(sol.status, Status::Optimal);
+            assert_eq!(sol.x, [rhs, 0.]);
+        }
+    }
 
     #[test]
     fn automatic_row_scaling_respects_budget_and_small_coefficients() {
