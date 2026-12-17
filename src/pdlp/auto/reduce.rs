@@ -5,9 +5,32 @@ use super::ReductionPlan;
 use super::{Instant, Point, Problem, Settings, Status, simplex};
 use crate::{Bounds, Csr};
 use simplex::{DualPricing, Scaling};
-use std::collections::BTreeMap;
 
-type Sparse = BTreeMap<usize, f64>;
+type Sparse = Vec<(usize, f64)>;
+
+fn remove_entry(row: &mut Sparse, j: usize) -> Option<f64> {
+    let k = row.binary_search_by_key(&j, |&(i, _)| i).ok()?;
+    Some(row.remove(k).1)
+}
+
+fn add_entry(row: &mut Sparse, j: usize, delta: f64) {
+    match row.binary_search_by_key(&j, |&(i, _)| i) {
+        Ok(k) => {
+            let v = row[k].1 + delta;
+
+            if v == 0. {
+                row.remove(k);
+            } else {
+                row[k].1 = v;
+            }
+        }
+        Err(k) => {
+            if delta != 0. {
+                row.insert(k, (j, delta));
+            }
+        }
+    }
+}
 
 struct Pivot {
     row: usize,
@@ -250,10 +273,10 @@ fn gather(indices: &[usize], values: &[f64]) -> Vec<f64> {
     indices.iter().map(|&i| values[i]).collect()
 }
 
-fn implied(row: &Sparse, j: usize, rhs: f64, bounds: &Bounds) -> bool {
+fn implied(row: &Sparse, j: usize, pivot: f64, rhs: f64, bounds: &Bounds) -> bool {
     let (mut lo, mut hi) = (rhs, rhs);
 
-    for (&k, &a) in row {
+    for &(k, a) in row {
         if k != j {
             let l = a * bounds.lower()[k];
             let u = a * bounds.upper()[k];
@@ -261,7 +284,7 @@ fn implied(row: &Sparse, j: usize, rhs: f64, bounds: &Bounds) -> bool {
             hi -= l.min(u);
         }
     }
-    let (x, y) = (lo / row[&j], hi / row[&j]);
+    let (x, y) = (lo / pivot, hi / pivot);
     !x.is_nan() && !y.is_nan() && x.min(y) >= bounds.lower()[j] && x.max(y) <= bounds.upper()[j]
 }
 
@@ -285,13 +308,16 @@ impl Reduction {
 
         let mut cols = vec![Sparse::new(); n];
 
+        // CSR columns increase within a row. Visiting rows in order
+        // also builds sorted columns without searches or shifts.
         for (i, row) in rows.iter_mut().enumerate() {
             let (indices, values) = a.row(i);
+            row.reserve_exact(indices.len());
 
             for (&j, &v) in indices.iter().zip(values) {
                 if v != 0. {
-                    row.insert(j as usize, v);
-                    cols[j as usize].insert(i, v);
+                    row.push((j as usize, v));
+                    cols[j as usize].push((i, v));
                 }
             }
         }
@@ -319,13 +345,19 @@ impl Reduction {
                     continue;
                 }
                 for (i, a) in std::mem::take(column) {
-                    rows[i].remove(&j);
                     rhs[i] -= x * a;
                     upper[i] -= x * a;
                 }
 
                 offset += cost[j] * x;
                 fixed.push((j, x));
+            }
+
+            // Compact wide rows once even when many columns are fixed.
+            if !fixed.is_empty() {
+                for row in &mut rows {
+                    row.retain(|&(j, _)| b.lower()[j] != b.upper()[j]);
+                }
             }
         }
 
@@ -361,6 +393,16 @@ impl Reduction {
         // columns in the longest balances before eliminating short rows.
         if thin && !mixed {
             order.reverse();
+        } else if short_boxes {
+            // Prefer a short pivot column to avoid propagating a
+            // retained bound through many rows. Break ties by width.
+            order.sort_by_key(|&i| {
+                rows[i]
+                    .iter()
+                    .map(|&(j, _)| cols[j].len())
+                    .min()
+                    .unwrap_or(0)
+            });
         }
 
         for _ in 0..3 {
@@ -382,23 +424,23 @@ impl Reduction {
                     continue;
                 }
 
-                let largest = row.values().map(|a| a.abs()).fold(0., f64::max);
+                let largest = row.iter().map(|&(_, a)| a.abs()).fold(0., f64::max);
                 // At worst the pivot creates (width-1)(height-1) entries
                 // while removing width+height-1. Bound fill before accounting for any retained box.
-                let Some(j) = row
-                    .keys()
+                let Some((j, pivot)) = row
+                    .iter()
                     .copied()
-                    .filter(|&j| {
+                    .filter(|&(j, pivot)| {
                         let height = cols[j].len();
 
                         // For a*x + t <= b with a>0, raising x to
                         // (b-t)/a must preserve every other row, its
                         // box and the objective or improve them.
                         if inequality
-                            && !(row[&j] > 0.
+                            && !(pivot > 0.
                                 && cost[j] <= 0.
                                 && p.var_bounds().upper()[j] == f64::INFINITY
-                                && cols[j].iter().all(|(&r, &v)| {
+                                && cols[j].iter().all(|&(r, v)| {
                                     r == i
                                         || (v < 0. && rhs[r] == f64::NEG_INFINITY)
                                         || (v > 0. && upper[r] == f64::INFINITY)
@@ -411,53 +453,53 @@ impl Reduction {
                         // equation. Leave forced assignment edges in place.
                         (mixed
                             || width > 1
-                            || (height == 2 && cols[j].keys().any(|&r| r != i && rhs[r] == 0.)))
+                            || (height == 2
+                                && cols[j].iter().any(|&(r, _)| r != i && rhs[r] == 0.)))
                             && height <= 32
                             && width.saturating_sub(2) * height.saturating_sub(2) <= fill_limit
-                            && row[&j].abs() >= 1e-4 * largest
+                            && pivot.abs() >= 1e-4 * largest
                             && ((mixed
                                 && (height == 1
                                     || width == 2
                                     || (sparse || short_boxes) && width <= 16))
-                                || implied(row, j, b, p.var_bounds()))
+                                || implied(row, j, pivot, b, p.var_bounds()))
                     })
-                    .min_by_key(|&j| (mixed && !implied(row, j, b, p.var_bounds()), cols[j].len()))
+                    .min_by_key(|&(j, pivot)| {
+                        (
+                            mixed && !implied(row, j, pivot, b, p.var_bounds()),
+                            cols[j].len(),
+                        )
+                    })
                 else {
                     continue;
                 };
 
-                let retain = mixed && !implied(row, j, b, p.var_bounds());
+                let retain = mixed && !implied(row, j, pivot, b, p.var_bounds());
                 let mut terms = std::mem::take(&mut rows[i]);
                 let mut prices = std::mem::take(&mut cols[j]);
-                let value = terms.remove(&j)?;
-                prices.remove(&i);
+                let value = remove_entry(&mut terms, j)?;
+                remove_entry(&mut prices, i);
 
-                for (&k, &v) in &terms {
+                for &(k, v) in &terms {
                     if !retain {
-                        cols[k].remove(&i);
+                        remove_entry(&mut cols[k], i);
                     }
 
                     cost[k] -= v * (cost[j] / value);
                 }
                 offset += b * (cost[j] / value);
 
-                for (&r, &entry) in &prices {
-                    rows[r].remove(&j);
+                for &(r, entry) in &prices {
+                    remove_entry(&mut rows[r], j);
 
                     let factor = entry / value;
                     rhs[r] -= factor * b;
                     upper[r] -= factor * b;
 
-                    for (&k, &v) in &terms {
-                        let new = rows[r].get(&k).copied().unwrap_or_default() - factor * v;
-
-                        if new == 0. {
-                            rows[r].remove(&k);
-                            cols[k].remove(&r);
-                        } else {
-                            rows[r].insert(k, new);
-                            cols[k].insert(r, new);
-                        }
+                    for &(k, v) in &terms {
+                        let delta = -factor * v;
+                        add_entry(&mut rows[r], k, delta);
+                        add_entry(&mut cols[k], r, delta);
                     }
                 }
 
@@ -528,7 +570,7 @@ impl Reduction {
                     if row.len() != 1 {
                         continue;
                     }
-                    let (&j, &a) = row.first_key_value()?;
+                    let &(j, a) = row.first()?;
                     let k = index[j];
                     let (l, u) = if a > 0. {
                         (rhs[i] / a, upper[i] / a)
@@ -557,13 +599,13 @@ impl Reduction {
         }
 
         let live_rows: Vec<_> = (0..m).filter(|&i| keep_row[i]).collect();
-        // BTreeMap order survives the monotone column renumbering.
+        // Sorted order survives the monotone column renumbering.
         let mut ptr = vec![0];
         let mut indices = Vec::with_capacity(a.nnz());
         let mut values = Vec::with_capacity(a.nnz());
 
         for &i in &live_rows {
-            for (&j, &v) in &rows[i] {
+            for &(j, v) in &rows[i] {
                 indices.push(index[j] as u32);
                 values.push(v);
             }
@@ -637,10 +679,10 @@ impl Reduction {
 
         for p in self.pivots.iter().rev() {
             // Undo the substitution before recovering earlier pivots.
-            x[p.col] = p.terms.iter().fold(p.rhs, |b, (&k, &a)| b - a * x[k]) / p.value;
+            x[p.col] = p.terms.iter().fold(p.rhs, |b, &(k, a)| b - a * x[k]) / p.value;
             // The retained row price contributes the bound multiplier.
             // Dropped rows start at zero.
-            y[p.row] += p.prices.iter().fold(p.cost, |c, (&r, &a)| c - a * y[r]) / p.value;
+            y[p.row] += p.prices.iter().fold(p.cost, |c, &(r, a)| c - a * y[r]) / p.value;
         }
 
         Point { x, y }
@@ -650,6 +692,19 @@ impl Reduction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn substitution_keeps_fill_sorted_and_drops_exact_cancellation() {
+        let mut row = vec![(2, 1.), (5, -4.)];
+        add_entry(&mut row, 3, 0.25);
+        add_entry(&mut row, 0, 2.);
+        add_entry(&mut row, 2, -1.);
+        add_entry(&mut row, 5, 1.);
+        add_entry(&mut row, 6, 0.);
+        assert_eq!(remove_entry(&mut row, 2), None);
+        assert_eq!(remove_entry(&mut row, 3), Some(0.25));
+        assert_eq!(row, [(0, 2.), (5, -3.)]);
+    }
 
     #[test]
     fn compact_trial_recovers_prices_without_any_equality_pivots() {
