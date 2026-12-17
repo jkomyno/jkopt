@@ -8,6 +8,103 @@ recompute the paired counts from the [trial records](results/pareto/).
 
 ## Current LP comparison
 
+On the [four-round Gurobi comparison](results/pareto/netlib-wide-peer.tsv),
+`27e3f54` won 41 of 62 common passes, up from 34. At 250 ms and tolerance
+1e-8, jkopt verified 64 cases and Gurobi 14 verified 62. The local
+license limits the comparison to 2,000 rows and columns. The sum of
+positive median time gaps fell from 69.32 to 37.85 ms across separate
+runs. The largest remaining gaps were `maros` (15.69 ms), `modszk1`
+(6.14 ms) and `pilot4` (4.33 ms).
+
+The [12-round retests](results/pareto/netlib-wide-retest.tsv) confirmed
+seven of the eight new wins. Both `scfxm3` and the earlier win `degen3`
+switched to losses by under 1%. The previous win `grow7` trailed Gurobi
+in both comparisons. The table reports median milliseconds.
+
+| Model | Before | After | Gurobi 14 | Rounds faster than Gurobi |
+|---|---:|---:|---:|---:|
+| perold | 48.390 | 36.705 | 38.980 | 12/12 |
+| stair | 10.462 | 6.775 | 7.223 | 12/12 |
+| pilot4 | 22.274 | 18.788 | 14.742 | 0/12 |
+| etamacro | 6.649 | 3.545 | 4.131 | 12/12 |
+| gfrd-pnc | 5.873 | 2.014 | 2.128 | 12/12 |
+| scagr25 | 4.658 | 1.649 | 2.401 | 12/12 |
+| seba | 1.298 | 0.951 | 0.932 | 4/12 |
+| degen2 | 7.752 | 6.015 | 7.091 | 12/12 |
+| maros | 28.660 | 28.990 | 13.186 | 0/12 |
+| ganges | 4.175 | 3.907 | 3.996 | 11/12 |
+| degen3 | 58.119 | 57.980 | 57.670 | 4/12 |
+| scfxm3 | 14.481 | 13.187 | 13.072 | 0/12 |
+| bnl1 | 16.390 | 13.886 | 13.054 | 0/12 |
+| grow7 | 4.505 | 4.569 | 4.533 | 4/12 |
+
+Both builds verified [91 of 91 Netlib models](results/pareto/netlib-wide.tsv)
+in two alternating rounds at 10 seconds. Sixty medians fell and 31 rose.
+No median rose by more than 5%. All five [first-batch models](results/pareto/netlib-wide-focus.tsv)
+and four of five [second-batch models](results/pareto/netlib-wide-next.tsv)
+improved in eight alternating rounds.
+
+All 70 generated LPs verified and beat Gurobi on median solve time.
+The archive includes [14 original cases](results/pareto/generated-wide-peer.tsv),
+eight narrow cases on [121732](results/pareto/generated-wide-narrow.tsv) and
+[121733](results/pareto/generated-wide-fresh.tsv), and 48 mixed cases on
+[121734](results/pareto/generated-wide-mixed.tsv), [121781](results/pareto/generated-wide-held.tsv)
+and [ten additional seeds](results/pareto/generated-wide-seeds.tsv).
+These are repeat runs of existing inputs.
+
+### What changed
+
+The automatic direct-feature LP path tries equality substitution on
+more models, starting at 256 rows. For mixed models it requires at
+least one third equalities and eight available iterations per row.
+With at least 1.75 variables per row it also limits the trial to 1,024
+rows and 2.5 variables per row. The wider path preserves existing
+interior trials and sparse objective starts unless the fixed-column
+rule applies.
+
+When at most one cost in 32 is nonzero, at least one variable in 64
+is fixed and columns average at least four entries, remove the fixed
+columns before substituting equalities and using an interior solve.
+For a fixed value `x_j = v`, shift each row endpoint by `−A_ij v` and
+the objective constant by `c_j v`. Restore the value before reversing
+the substitutions. This helps `perold`, where solving the reduced
+problem by simplex more than doubled solve time during development.
+
+For reduced simplex trials, convert singleton rows into variable bounds
+when there are at least eight and they account for at least one row
+in 16. A negative coefficient reverses the endpoints. After solving,
+the last row to tighten the active side receives the reduced cost
+divided by its coefficient. Transfer the price once per variable,
+then undo earlier pivots. On sparse mixed systems with no fixed variables,
+a substitution may keep a bound as a row with up to 15 terms.
+Only an original-model check can accept the recovered point. Failed
+attempts still share the time and iteration limits with fallback.
+
+Temporary bounds on improving rays in `maros` reduced the pivot count
+in some development runs but increased elapsed time. Two extra
+centrality corrections reduced Newton steps on `perold`, with little
+timing benefit after removing fixed columns. Both experiments were
+left out.
+
+### Reproduction
+
+Build direct-feature `netlib` binaries at `baa12c8` and `27e3f54` with
+`scripts/bench_binary.py`. Run `scripts/check_netlib_regressions.py BEFORE AFTER`
+with its defaults, then with `--rounds 8 --only perold stair pilot4 etamacro gfrd-pnc`
+and `--rounds 8 --only degen2 scagr25 seba capri maros`.
+Run `scripts/compare_netlib.py` with Gurobi 14.0.0, `--tier 2 --max-dimension 2000`,
+`--time-limit .25 --tolerance 1e-8 --auto-binary AFTER` and these options.
+
+* Run `--solvers auto gurobi --rounds 4` alone, with `--generated-seed 121731`
+  and with `--mixed-only --generated-seed SEED` for 121782 through 121791.
+  Record each seed in the combined manifest column.
+* Add `--before-binary BEFORE --solvers auto gurobi before` to the common
+  options for three-way comparisons. Use `--rounds 12 --only NAME` for
+  each of the 14 models in the retest archive. Use `--rounds 8 --generated-seed SEED`
+  with `--narrow-only` for 121732 and 121733 and `--mixed-only` for 121734 and 121781.
+
+## Scaling and nonzero support
+
 At `f4960e8`, jkopt beat Gurobi 14 on **34 of 62** jointly verified
 Netlib models in [four rounds](results/pareto/netlib-balance-peer.tsv).
 The license limits this comparison to 2,000 rows and 2,000 columns.
