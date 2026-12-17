@@ -274,13 +274,22 @@ impl<'a> NewtonSystem<'a> {
         let upper = upper.finish();
         let factor = Factorization::analyze(&upper, limit).ok()?;
 
-        // Keep both numeric factors within the trial limit. Only condense
-        // expensive LP trials when the reduced factor saves at least 10%.
+        // The inverse primal block stays diagonal exactly when the first
+        // n columns contain only the n mandatory diagonal entries.
         let fill = factor.values.len();
+        let diagonal = n > 0 && upper.col_range(n - 1).end == n;
+        let threshold = if problem.hessian.is_some() {
+            8192
+        } else {
+            200_000
+        };
+
+        // Keep the full factor available for a failed residual check.
+        // Count both factors against the storage budget.
         let reduced = if !problem.phase_one
             && limit > super::MAX_POLISH_VALUES
-            && fill >= 200_000
-            && problem.hessian.is_none()
+            && fill >= threshold
+            && diagonal
             && normal.is_none()
         {
             schur::Schur::new(matrix, (limit - fill).min(fill * 9 / 10))

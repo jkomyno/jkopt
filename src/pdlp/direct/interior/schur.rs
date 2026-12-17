@@ -1,4 +1,4 @@
-//! Sparse Schur solve for large LPs with short columns and simple bounds.
+//! Sparse Schur solve for diagonal primal blocks and short columns.
 
 use super::{Csr, Factorization, SparseColMat};
 use faer::sparse::SymbolicSparseColMat;
@@ -200,6 +200,34 @@ impl Schur {
 mod tests {
     use super::*;
     use faer::sparse::Triplet;
+
+    #[test]
+    fn only_diagonal_curvature_allows_primal_elimination() {
+        use super::super::{Inequalities, NewtonSystem};
+
+        let n = 2048;
+        let entries = (0..n).flat_map(|j| [(0, j, 1.), (j + 1, j, 1.)]);
+        let mut system = Inequalities {
+            matrix: Csr::from_triplets(n + 1, n, entries).unwrap(),
+            bounds: vec![0.; n + 1],
+            hessian: None,
+            prices: Vec::new(),
+            fixed: vec![false; n + 1],
+            phase_one: false,
+        };
+
+        for coupled in [false, true] {
+            let mut q: Vec<_> = (0..n).map(|j| (j, j, 2.)).collect();
+
+            if coupled {
+                q.extend([(0, 1, 0.5), (1, 0, 0.5)]);
+            }
+            system.hessian = Some(Csr::from_triplets(n, n, q).unwrap());
+            let trial =
+                NewtonSystem::for_trial(&system, super::super::super::TRIAL_VALUES).unwrap();
+            assert_eq!(trial.reduced.is_some(), !coupled);
+        }
+    }
 
     #[test]
     fn upper_and_lower_bounds_recover_the_augmented_direction() {
