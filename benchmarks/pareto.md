@@ -6,6 +6,114 @@ which has the lower median solve time? A lead on either aggregate can hide
 losses on individual problems. Run `python3 scripts/pareto_report.py` to
 recompute the paired counts from the [trial records](results/pareto/).
 
+## Cold starts and local columns
+
+The new auto solver at `88b1364` beat both the previous build and
+Gurobi 14.0.0 on all four signed narrow LPs on each of two seeds.
+Each cell is a median in milliseconds across eight rounds. The
+[development seed](results/pareto/generated-starts-narrow.tsv) was
+used for selection. The [fresh seed](results/pareto/generated-starts-fresh.tsv)
+was first run with the policy fixed.
+
+| Model | Before | After | Gurobi | Fresh before | Fresh after | Fresh Gurobi |
+|---|---:|---:|---:|---:|---:|---:|
+| narrow-256 | 8.615 | 8.164 | 8.579 | 10.043 | 7.574 | 8.089 |
+| narrow-256-scaled | 8.376 | 8.188 | 9.673 | 9.925 | 7.255 | 10.285 |
+| narrow-512 | 33.733 | 16.094 | 32.385 | 44.901 | 16.006 | 25.035 |
+| narrow-512-scaled | 33.403 | 16.799 | 27.876 | 44.274 | 16.095 | 32.076 |
+
+All three solvers passed every check. The new build matched each
+reference objective. Its maximum measured primal, dual or gap residual
+was 1.88e-16, versus 7.10e-25 for the prior build. This is a timing
+comparison with a fixed acceptance threshold of 1e-8. Residual magnitude
+within tolerance is a separate consideration.
+
+In [eight alternating rounds](results/pareto/netlib-starts-focus.tsv),
+`ganges` fell from 31.418 to 11.071 ms and 1,617 to 1,504 iterations.
+The other four medians rose by 0.002 to 0.635 ms. Their iteration
+counts stayed fixed, including both `grow` controls.
+
+Both builds verified [91 of 91 Netlib models](results/pareto/netlib-starts.tsv)
+with a 10 s budget and two alternating rounds. The new build had 71
+lower medians and 20 higher ones. Only `ganges` changed its iteration
+count. In [four rounds against Gurobi](results/pareto/netlib-starts-peer.tsv)
+at 250 ms, jkopt verified 64 of 64 models and Gurobi verified 62.
+On the 62 common passes jkopt was faster on 26, down from 28.
+The sum of positive median time differences fell from 170.68 to
+151.68 ms across separate runs. The [original generated LPs](results/pareto/generated-starts-peer.tsv)
+retained 14 of 14 wins.
+
+The two changed wins were `tuff` and `scsd6`. In a
+[16-round comparison](results/pareto/netlib-starts-retest.tsv)
+with all three solvers, `tuff` switched back while `scsd6` remained
+slightly slower than Gurobi. These small differences have varied
+across runs. Both still need attention. The three Netlib targets
+remain slower than Gurobi.
+
+| Model | Before ms | After ms | Gurobi ms |
+|---|---:|---:|---:|
+| tuff | 2.485 | 2.474 | 2.593 |
+| scsd6 | 3.987 | 4.020 | 3.999 |
+| degen3 | 93.118 | 92.656 | 62.186 |
+| ganges | 32.072 | 11.359 | 4.333 |
+| maros | 39.259 | 39.496 | 13.916 |
+
+### What changed
+
+For automatic simplex, start with the row activities basic. If the
+current box endpoints violate a row and admit an improving move, check
+whether the objective has a finite minimum over the variable bounds.
+When it does, set each nonbasic variable with positive minimization
+cost to its lower bound and each with negative cost to its upper bound.
+The basic costs are zero, so the structural reduced costs are the
+original scaled costs. This makes the starting basis dual feasible.
+It leaves primal feasibility and the original-unit checks to the solver.
+
+The extra check applies when there are at least 256 rows, more variables
+than rows and at least four iterations available per row. An unconditional
+switch increased `grow22` from 1,105 to 11,236 iterations during
+development. The new rule preserves an already feasible starting point.
+The previous rule for models requiring more flips than rows still runs
+first.
+
+For direct-feature automatic LP solves, consider a short interior trial
+on one-sided systems with at least 256 rows and between 1 and roughly 1.5
+columns per row. At least seven eighths of columns must have all their
+entries within a quarter of the row count from first to last. The
+existing bounds on size and density still apply. The test scans the
+sparse matrix once and stores two indices per column. It estimates
+locality in the input order. It cannot guarantee low factor fill, and
+permutations can change the choice. Trial iterations and elapsed time
+count against the same budget as any simplex fallback.
+
+We used `degen3`, `maros`, `ganges` and `narrow-512-scaled` for
+development. Forcing interior solves on all four increased runtime on
+`degen3` and `maros`. Skipping the initial feasibility phase and
+extending update chains also produced timeouts or numerical failures
+in development. These experimental settings are absent from the solver.
+
+### Reproduction
+
+Save direct-feature `netlib` benchmark executables for the two revisions
+using `scripts/bench_binary.py`. Use the baseline at `ba4893f`. Run
+`scripts/check_netlib_regressions.py BEFORE AFTER` with its defaults,
+then with `--rounds 8 --only degen3 ganges maros grow15 grow22`.
+For the Gurobi comparisons run `scripts/compare_netlib.py` in the
+Gurobi 14.0.0 environment with the following common options.
+
+```sh
+--auto-binary AFTER --tier 2 --max-dimension 2000 --time-limit .25 --tolerance 1e-8
+```
+
+Add `--rounds 4 --solvers auto gurobi` for Netlib and repeat with
+`--generated-seed 121731`. For the two narrow suites add
+`--rounds 8 --before-binary BEFORE --solvers auto gurobi before --narrow-only`
+and `--generated-seed 121732` or `--generated-seed 121733`. Each
+even round reverses solver order. The new seed tests different data
+from the same generator. For the 16-round comparison use
+`--rounds 16 --only MODEL --before-binary BEFORE --solvers auto gurobi before`
+for each model in the table.
+
 ## Checking individual models
 
 Run `python3 scripts/pareto_report.py --require-dominance` for the
