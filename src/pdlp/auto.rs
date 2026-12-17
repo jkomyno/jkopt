@@ -393,13 +393,22 @@ impl Solver {
                     let point = if assignment::candidate(&r.problem) {
                         assignment::solve(&r.problem, iterations, opts.iteration_limit, expired)?
                     } else {
-                        super::boost::interior(
+                        // With fixed columns removed and few nonzero costs,
+                        // zero prices leave most bound pairs close to the
+                        // boundary. Start farther inside the scaled box.
+                        let margin = if plan == ReductionPlan::MixedInterior {
+                            0.2
+                        } else {
+                            0.01
+                        };
+                        super::boost::interior_with_margin(
                             &r.problem,
                             &r.project(&self.center),
                             &opts,
                             start,
                             iterations,
                             super::direct::TRIAL_VALUES,
+                            margin,
                         )?
                     };
                     return Some(r.recover(point));

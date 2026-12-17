@@ -243,6 +243,18 @@ pub(super) fn interior(
     steps: &mut u64,
     factor_limit: usize,
 ) -> Option<Point> {
+    interior_with_margin(problem, center, settings, start, steps, factor_limit, 0.01)
+}
+
+pub(super) fn interior_with_margin(
+    problem: &Problem,
+    center: &Point,
+    settings: &Settings,
+    start: Instant,
+    steps: &mut u64,
+    factor_limit: usize,
+    margin: f64,
+) -> Option<Point> {
     let (scaling, _) = Scaling::new(
         problem.constraints(),
         problem.row_bounds(),
@@ -267,6 +279,7 @@ pub(super) fn interior(
                 steps,
                 normalize,
                 factor_limit,
+                margin,
             }),
         )
     };
@@ -287,6 +300,7 @@ struct Trial<'a> {
     steps: &'a mut u64,
     normalize: bool,
     factor_limit: usize,
+    margin: f64,
 }
 
 fn relax_face(
@@ -348,11 +362,13 @@ fn relax_face(
     let rows = problem.row_bounds();
     // Equality multipliers are free. Give the remaining bound slacks
     // and prices a wider initial margin on cold equality models.
-    let floor = if normalize || (trial.is_some() && rows.lower() == rows.upper()) {
-        0.1
-    } else {
-        0.01
-    };
+    let floor = trial.as_ref().map_or(0.01, |t| {
+        if normalize || rows.lower() == rows.upper() {
+            t.margin.max(0.1)
+        } else {
+            t.margin
+        }
+    });
 
     let mut iterate = system.warm_start(x, &prices, floor);
     // Optional PDHG polishing retains its smaller budget.
@@ -591,7 +607,7 @@ mod tests {
         let center = Point::zero(&problem);
         let tolerance = 1e-6;
 
-        let run = |limit| {
+        let run = |limit, margin| {
             let settings = Settings {
                 tolerance,
                 iteration_limit: limit,
@@ -599,29 +615,32 @@ mod tests {
             };
 
             let mut steps = 0;
-            let point = interior(
+            let point = interior_with_margin(
                 &problem,
                 &center,
                 &settings,
                 Instant::now(),
                 &mut steps,
                 crate::pdlp::direct::TRIAL_VALUES,
+                margin,
             );
             (point, steps)
         };
 
-        // The caller checks only the tolerance, so any later step is wasted.
-        let fewest = (1..=MAX_RELAX_STEPS as u64)
-            .find(|&limit| run(limit).0.is_some())
-            .expect("the trial converges");
+        for margin in [0.01, 0.2] {
+            // The caller checks only the tolerance, so any later step is wasted.
+            let fewest = (1..=MAX_RELAX_STEPS as u64)
+                .find(|&limit| run(limit, margin).0.is_some())
+                .expect("the trial converges");
 
-        let (point, steps) = run(u64::MAX);
-        assert_eq!(steps, fewest);
+            let (point, steps) = run(u64::MAX, margin);
+            assert_eq!(steps, fewest);
 
-        let point = point.expect("an unlimited trial converges");
-        let check = kkt::evaluate(&problem, &point.x, &point.y, &mut Products::default());
-        assert!(check.worst() <= tolerance);
-        assert!((check.primal_objective + 20.0).abs() <= 1e-4);
+            let point = point.expect("an unlimited trial converges");
+            let check = kkt::evaluate(&problem, &point.x, &point.y, &mut Products::default());
+            assert!(check.worst() <= tolerance);
+            assert!((check.primal_objective + 20.0).abs() <= 1e-4);
+        }
     }
 
     #[test]
