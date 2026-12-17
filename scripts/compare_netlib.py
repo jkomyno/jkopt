@@ -385,6 +385,8 @@ def main():
                         help="use only the generated signed narrow LP scale pairs")
     family.add_argument("--mixed-only", action="store_true",
                         help="use only the generated mixed equality and inequality LPs")
+    family.add_argument("--small-mixed-only", action="store_true",
+                        help="generate mixed LP scale pairs with 128 and 192 rows")
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--time-limit", type=float, default=10.0)
     parser.add_argument("--tolerance", type=float, default=1e-4)
@@ -407,7 +409,8 @@ def main():
             if name not in options.solvers or not binary.is_file():
                 parser.error(f"--{name}-binary requires an existing file and {name} in --solvers")
             options.frozen[name] = binary.resolve()
-    if (options.narrow_only or options.mixed_only) and options.generated_seed is None:
+    if options.generated_seed is None and (
+            options.narrow_only or options.mixed_only or options.small_mixed_only):
         parser.error("generated families require --generated-seed")
     if options.rounds < 1 or not all(math.isfinite(v) and v > 0
                                      for v in (options.time_limit, options.tolerance)):
@@ -422,7 +425,8 @@ def main():
             from generated_lps import generate
             options.directory = Path(tmp)
             manifest = generate(options.directory, options.generated_seed, options.tier,
-                                narrow_only=options.narrow_only, mixed_only=options.mixed_only)
+                                narrow_only=options.narrow_only, mixed_only=options.mixed_only,
+                                small_mixed_only=options.small_mixed_only)
         run_manifest(manifest, options, parser)
 
 

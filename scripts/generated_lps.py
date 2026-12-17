@@ -96,7 +96,7 @@ def write_lp(path, model, rng, scaled):
     return rows, len(columns), sum(len(t) for _, t in columns), objective, sha256(data).hexdigest()
 
 
-def generate(directory, seed, tier, *, narrow_only=False, mixed_only=False):
+def generate(directory, seed, tier, *, narrow_only=False, mixed_only=False, small_mixed_only=False):
     """Write a temporary suite with the same manifest columns as Netlib."""
     manifest = directory / "cases.tsv"
     with manifest.open("w", newline="") as out:
@@ -104,14 +104,15 @@ def generate(directory, seed, tier, *, narrow_only=False, mixed_only=False):
         writer.writerow(["name", "tier", "rows", "cols", "nnz", "objective", "sha256"])
         sizes = (256, 512) if narrow_only else (32, 192, 512)
         families = ("narrow",) if narrow_only else ("assignment", "expanded", "packing")
-        if mixed_only:
-            sizes, families = (512,), ("unit-pairs", "signed-pairs")
+        if mixed_only or small_mixed_only:
+            sizes = (128, 192) if small_mixed_only else (512,)
+            families = ("unit-pairs", "signed-pairs")
         for level, n in enumerate(sizes[:tier + 1]):
             for family in families:
                 for scaled in (False, True):
                     name = f"{family}-{n}" + ("-scaled" if scaled else "")
                     rng = Random(f"{seed}-{family}-{n}")
-                    if mixed_only:
+                    if mixed_only or small_mixed_only:
                         model = mixed(n, rng, signed=family == "signed-pairs")
                     elif family == "narrow":
                         model = narrow(n, rng)
