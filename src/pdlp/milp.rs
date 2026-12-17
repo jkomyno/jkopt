@@ -58,6 +58,7 @@ mod patterns;
 mod peak;
 mod periodic;
 mod planning;
+mod pool;
 mod precedence;
 mod prices;
 mod pricing;
@@ -889,6 +890,10 @@ fn search(
                 .map(|point| (MilpMethod::Presolve, point))
         })
         .or_else(|| {
+            pool::solve(problem, integer_columns, expired)
+                .map(|point| (MilpMethod::Presolve, point))
+        })
+        .or_else(|| {
             bins::solve(problem, integer_columns, expired)
                 .map(|point| (MilpMethod::BinPacking, point))
         })
@@ -1273,11 +1278,9 @@ fn search(
         bound = bound.max(b);
     }
 
-    if let Some(b) = peak::bound(original, integer_columns, expired) {
-        bound = bound.max(b);
-    }
-
-    if let Some((b, point)) = quota::evaluate(original, integer_columns, expired) {
+    if let Some((b, point)) = peak::evaluate(original, integer_columns, expired)
+        .or_else(|| quota::evaluate(original, integer_columns, expired))
+    {
         bound = bound.max(b);
 
         if let Some(point) = point
