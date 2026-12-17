@@ -33,6 +33,18 @@ def packing(n, rng):
     return "L", n, columns
 
 
+def narrow(n, rng):
+    """Signed unit coefficients with overlapping local rows and a planted optimum."""
+    columns = []
+    for j in range(5 * n // 4):
+        anchor = j % n
+        terms = [(anchor, 1)]
+        for offset in rng.sample(range(1, 24), 7):
+            terms.append(((anchor + offset) % n, rng.choice((-1, 1))))
+        columns.append((rng.randint(1, 8) if j % 3 == 0 else 0, terms))
+    return "L", n, columns
+
+
 def write_lp(path, model, rng, scaled):
     sense, rows, columns = model
     prices = [-rng.randint(1, 16) for _ in range(rows)]
@@ -66,19 +78,25 @@ def write_lp(path, model, rng, scaled):
     return rows, len(columns), sum(len(t) for _, t in columns), objective, sha256(data).hexdigest()
 
 
-def generate(directory, seed, tier):
+def generate(directory, seed, tier, *, narrow_only=False):
     """Write a temporary suite with the same manifest columns as Netlib."""
     manifest = directory / "cases.tsv"
     with manifest.open("w", newline="") as out:
         writer = csv.writer(out, delimiter="\t", lineterminator="\n")
         writer.writerow(["name", "tier", "rows", "cols", "nnz", "objective", "sha256"])
-        for level, n in enumerate((32, 192, 512)[:tier + 1]):
-            for family in ("assignment", "expanded", "packing"):
+        sizes = (256, 512) if narrow_only else (32, 192, 512)
+        families = ("narrow",) if narrow_only else ("assignment", "expanded", "packing")
+        for level, n in enumerate(sizes[:tier + 1]):
+            for family in families:
                 for scaled in (False, True):
                     name = f"{family}-{n}" + ("-scaled" if scaled else "")
                     rng = Random(f"{seed}-{family}-{n}")
-                    model = (packing(n, rng) if family == "packing"
-                             else assignment(n, rng, family == "expanded"))
+                    if family == "narrow":
+                        model = narrow(n, rng)
+                    elif family == "packing":
+                        model = packing(n, rng)
+                    else:
+                        model = assignment(n, rng, family == "expanded")
                     info = write_lp(directory / f"{name}.mps", model, rng, scaled)
                     writer.writerow([name, level, *info])
     return manifest

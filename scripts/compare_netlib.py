@@ -376,6 +376,8 @@ def main():
                         help="compare only LPs with at most this many rows and columns")
     parser.add_argument("--generated-seed", type=int,
                         help="use seeded LPs with known optima instead of Netlib")
+    parser.add_argument("--narrow-only", action="store_true",
+                        help="use only the generated signed narrow LP scale pairs")
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--time-limit", type=float, default=10.0)
     parser.add_argument("--tolerance", type=float, default=1e-4)
@@ -385,6 +387,8 @@ def main():
                                  "highs-ipm", "highs-simplex", "pdlp", "gurobi"),
                         default=["jkopt", "highs", "pdlp"])
     options = parser.parse_args()
+    if options.narrow_only and options.generated_seed is None:
+        parser.error("--narrow-only requires --generated-seed")
     if options.rounds < 1 or not all(math.isfinite(v) and v > 0
                                      for v in (options.time_limit, options.tolerance)):
         parser.error("rounds, time limit and tolerance must be positive and finite")
@@ -397,7 +401,8 @@ def main():
         else:
             from generated_lps import generate
             options.directory = Path(tmp)
-            manifest = generate(options.directory, options.generated_seed, options.tier)
+            manifest = generate(options.directory, options.generated_seed, options.tier,
+                                narrow_only=options.narrow_only)
         run_manifest(manifest, options, parser)
 
 

@@ -135,21 +135,31 @@ class ComparisonTest(unittest.TestCase):
         samples = {"auto": auto, "highs-default": defaults, "highs-ipm": ipm, "simplex": auto}
         self.assertEqual(highs_speedups(samples, 1e-4), {"a": 20., "b": 30.})
 
+    def test_narrow_scale_pairs_have_the_same_known_optimum(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            with generate(directory, seed=42, tier=1, narrow_only=True).open() as manifest:
+                cases = list(csv.DictReader(manifest, delimiter="\t"))
+            self.assertEqual(len(cases), 4)
+            self.check_scale_pairs(directory, cases)
+
     def test_generated_scale_pairs_have_the_same_known_optimum(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             with generate(directory, seed=42, tier=0).open() as manifest:
                 cases = list(csv.DictReader(manifest, delimiter="\t"))
             self.assertEqual(len(cases), 6)
-            for original, scaled in zip(cases[::2], cases[1::2], strict=True):
-                self.assertEqual(original["objective"], scaled["objective"])
-                for case in (original, scaled):
-                    solver, lp = load(case, directory)
-                    point = solve_highs(solver, self.options, "highs-default")
-                    result = score(lp, case, point, self.options)
-                    self.assertTrue(result.verified)
-                    self.assertLess(result.objective_error, 1e-8)
+            self.check_scale_pairs(directory, cases)
 
+    def check_scale_pairs(self, directory, cases):
+        for original, scaled in zip(cases[::2], cases[1::2], strict=True):
+            self.assertEqual(original["objective"], scaled["objective"])
+            for case in (original, scaled):
+                solver, lp = load(case, directory)
+                point = solve_highs(solver, self.options, "highs-default")
+                result = score(lp, case, point, self.options)
+                self.assertTrue(result.verified)
+                self.assertLess(result.objective_error, 1e-8)
     @unittest.skipUnless(find_spec("gurobipy"), "requires a local Gurobi installation")
     def test_gurobi_prices_are_replayed_in_original_mps_order(self):
         with tempfile.TemporaryDirectory() as tmp:
