@@ -52,6 +52,7 @@ mod nodes;
 mod nogood;
 mod odd_cycle;
 mod packing;
+mod parity;
 mod partition;
 mod paths;
 mod patterns;
@@ -890,7 +891,8 @@ fn search(
                 .map(|point| (MilpMethod::Presolve, point))
         })
         .or_else(|| {
-            pool::solve(problem, integer_columns, expired)
+            parity::solve(problem, integer_columns, expired)
+                .or_else(|| pool::solve(problem, integer_columns, expired))
                 .map(|point| (MilpMethod::Presolve, point))
         })
         .or_else(|| {
