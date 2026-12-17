@@ -198,10 +198,14 @@ def run_jkopt(directory, options, name):
     simplex = name == "simplex"
     device = options.device if name == "jkopt" else "cpu"
     features = "direct,wgpu" if device == "wgpu" else "direct"
-    command = [
+    binary = options.frozen.get(name)
+    prefix = [str(binary)] if binary else [
         "mise", "exec", "--", "cargo", "bench", "--locked", "--bench", "netlib",
-        *([] if simplex else ["--features", features]), "--", "--tier", str(options.tier),
-        "--method", "pdhg" if name == "jkopt" else name,
+        *([] if simplex else ["--features", features]), "--",
+    ]
+    method = {"before": "auto", "jkopt": "pdhg"}.get(name, name)
+    command = [
+        *prefix, "--tier", str(options.tier), "--method", method,
         "--points", str(directory), "--time-limit", str(options.time_limit),
         "--tolerance", str(options.tolerance), "--device", device,
         "--precision", "f32" if device == "wgpu" else "f64",
@@ -250,7 +254,7 @@ def score(lp, case, result, options):
 def run_round(name, options, cases):
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
-        local = name in ("jkopt", "auto", "simplex")
+        local = name in ("jkopt", "auto", "before", "simplex")
         if local:
             statuses = run_jkopt(directory, options, name)
         for case in cases:
@@ -382,11 +386,24 @@ def main():
     parser.add_argument("--time-limit", type=float, default=10.0)
     parser.add_argument("--tolerance", type=float, default=1e-4)
     parser.add_argument("--device", choices=("cpu", "wgpu"), default="cpu")
+    parser.add_argument("--auto-binary", type=Path,
+                        help="frozen direct-feature netlib executable for auto")
+    parser.add_argument("--before-binary", type=Path,
+                        help="frozen direct-feature netlib executable for the before solver")
     parser.add_argument("--solvers", nargs="+",
-                        choices=("jkopt", "auto", "simplex", "highs", "highs-default",
+                        choices=("jkopt", "auto", "before", "simplex", "highs", "highs-default",
                                  "highs-ipm", "highs-simplex", "pdlp", "gurobi"),
                         default=["jkopt", "highs", "pdlp"])
     options = parser.parse_args()
+    options.frozen = {}
+    if "before" in options.solvers and not options.before_binary:
+        parser.error("before requires --before-binary")
+    for name in ("auto", "before"):
+        binary = getattr(options, name + "_binary")
+        if binary:
+            if name not in options.solvers or not binary.is_file():
+                parser.error(f"--{name}-binary requires an existing file and {name} in --solvers")
+            options.frozen[name] = binary.resolve()
     if options.narrow_only and options.generated_seed is None:
         parser.error("--narrow-only requires --generated-seed")
     if options.rounds < 1 or not all(math.isfinite(v) and v > 0

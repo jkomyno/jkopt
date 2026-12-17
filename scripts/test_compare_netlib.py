@@ -18,6 +18,7 @@ from compare_netlib import (
     load,
     measure,
     residual_medians,
+    run_jkopt,
     score,
     solve_gurobi,
     solve_highs,
@@ -55,6 +56,22 @@ class ComparisonTest(unittest.TestCase):
 
     def check_point(self, x, y, seconds=1.0, status="Optimal"):
         return score(self.lp, {"objective": "1"}, (status, seconds, [x], [y]), self.options)
+
+    def test_frozen_builds_use_the_same_auto_arguments(self):
+        opts = SimpleNamespace(
+            frozen={"before": Path("old"), "auto": Path("new")}, tier=2,
+            time_limit=0.25, tolerance=1e-8, generated_seed=1,
+            directory=Path("cases"), only=None,
+        )
+        with patch("compare_netlib.subprocess.run") as run:
+            run.return_value.stdout = "name\tstatus\na\tOptimal\n"
+            for name in ("before", "auto"):
+                self.assertEqual(run_jkopt(Path("points"), opts, name), {"a": "Optimal"})
+
+        old, new = [call.args[0] for call in run.call_args_list]
+        self.assertEqual((old[0], new[0]), ("old", "new"))
+        self.assertEqual(old[1:], new[1:])
+        self.assertEqual(old[old.index("--method") + 1], "auto")
 
     def test_focused_pairs_reverse_model_and_build_order(self):
         with (
