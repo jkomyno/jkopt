@@ -8,6 +8,88 @@ recompute the paired counts from the [trial records](results/pareto/).
 
 ## Current LP comparison
 
+On the [four-round comparison](results/pareto/netlib-monotone-peer.tsv),
+`c607cde` verified 64 of 64 eligible Netlib models at 1e-8 within
+250 ms. Gurobi 14 verified 62 under the same checks. The local license
+limits the comparison to 2,000 rows and columns. Median solve time
+favored jkopt on 56 of 62 common passes. The sum of positive median
+gaps fell from 24.86 to 23.58 ms between runs.
+
+The [12-round retests](results/pareto/netlib-monotone-retest.tsv)
+confirmed the new win on `sc205`. The four-round loss on `seba` by
+0.012 ms reversed in the retest. Five models lost every round, with
+`maros` accounting for two thirds of the total four-round gap.
+Times below are medians in ms.
+
+| Model | Before | After | Gurobi 14 | Rounds faster than Gurobi |
+|---|---:|---:|---:|---:|
+| sc105 | 0.307 | 0.204 | 0.521 | 12/12 |
+| sc205 | 1.134 | 0.583 | 0.890 | 12/12 |
+| modszk1 | 5.937 | 5.666 | 3.779 | 0/12 |
+| vtpbase | 0.752 | 0.752 | 0.603 | 0/12 |
+| pilot4 | 20.230 | 20.023 | 15.699 | 0/12 |
+| maros | 29.504 | 29.719 | 13.650 | 0/12 |
+| scrs8 | 4.727 | 4.755 | 3.502 | 0/12 |
+| scorpion | 0.735 | 0.760 | 0.852 | 12/12 |
+| gfrd-pnc | 2.050 | 2.047 | 2.203 | 12/12 |
+| ganges | 3.986 | 3.957 | 4.193 | 12/12 |
+| degen3 | 58.992 | 58.797 | 58.972 | 9/12 |
+| seba | 0.969 | 0.977 | 1.015 | 10/12 |
+| boeing1 | 2.851 | 2.863 | 3.096 | 11/12 |
+| bnl1 | 11.421 | 11.441 | 13.241 | 12/12 |
+| bandm | 3.070 | 3.090 | 3.582 | 12/12 |
+| finnis | 1.903 | 1.886 | 2.190 | 12/12 |
+| e226 | 2.855 | 2.861 | 3.261 | 12/12 |
+| scfxm3 | 11.606 | 11.516 | 13.383 | 12/12 |
+
+Both builds verified [91 of 91 models](results/pareto/netlib-monotone.tsv)
+in two alternating rounds with a 10 s limit. Medians fell on 61 and rose
+on 30. Only `sc105`, `sc205` and `modszk1` changed iteration counts.
+All three improved in the [eight-round batch](results/pareto/netlib-monotone-focus.tsv).
+Only one of five [additional controls](results/pareto/netlib-monotone-next.tsv)
+improved over eight rounds.
+
+All 148 generated LPs verified and beat Gurobi on median solve time.
+These were repeat trials using the same seeds. Seven of the eight
+[small mixed cases](results/pareto/generated-monotone-small.tsv)
+had higher medians than the previous build.
+
+The five increases above 5% in the broad run were all under 4% or
+reversed on [12 rounds](results/pareto/netlib-monotone-controls.tsv).
+
+### When an upper row can be tight
+
+Consider a minimization problem with `a x + t ≤ b`, where `a > 0` and
+`t` depends only on other variables. Suppose `x` has no upper bound,
+its objective coefficient is nonpositive, and increasing it relaxes
+every other row containing it. Any feasible point can then set
+`x = (b − t)/a` without increasing cost. This gives an equal optimal
+value even when some optimal points have slack. The lower bound on
+`x` still applies after substitution. Restore its row price by reversing
+the substitution and check the recovered answer on the original LP.
+
+The implementation checks these conditions on the current rows and
+costs after each substitution. It tries this rule on mixed simplex
+trials with at most 256 rows, at least as many rows as columns, and at
+most three entries per column on average. These trials and equally
+sparse equality-only simplex trials allow up to 12 estimated new entries
+net of removals per pivot before counting any retained bound row.
+Broader use slowed `scorpion` and `gfrd-pnc` in development.
+
+### Reproduction
+
+Use the [previous run](#simplex-pricing-and-sparse-bounds) with direct
+builds at `3ef37cf` and `c607cde`, the same generated families and
+seeds, and eight-round batches `--only sc105 sc205 modszk1 scorpion gfrd-pnc`
+and `--only stocfor1 scagr7 shell vtpbase scrs8`. Retest each table entry
+separately for 12 rounds. Run
+`python3 scripts/pareto_report.py --suite netlib-monotone-peer --require-dominance`
+to list unresolved comparisons.
+
+The control command uses `--rounds 12 --only agg3 etamacro israel scsd1 standata`.
+
+## Simplex pricing and sparse bounds
+
 On the [four-round comparison](results/pareto/netlib-weights-peer.tsv),
 `3ef37cf` verified 64 of 64 eligible Netlib models at 1e-8 within
 250 ms. Gurobi 14 verified 62 under the same checks. The local license
