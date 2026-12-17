@@ -17,7 +17,18 @@ struct Pivot {
     prices: Sparse,
 }
 
+// A singleton can tighten either or both sides of a variable.
+// Store the original row index and the reduced column index.
+struct Tightening {
+    row: usize,
+    col: usize,
+    coefficient: f64,
+    lower: bool,
+    upper: bool,
+}
+
 pub(super) struct Reduction {
+    tightenings: Vec<Tightening>,
     pub problem: Problem,
     rows: Vec<usize>,
     cols: Vec<usize>,
@@ -215,9 +226,17 @@ impl Reduction {
             }
         }
 
-        // On sparse systems also allow a two-entry column. Retaining
-        // its box can add at most 13 entries when the row has width 16.
-        let sparse = mixed && a.nnz() < 3 * n && (256..=1024).contains(&m);
+        // On sparse systems also allow short rows to retain a box. Keeping
+        // the row adds at most 15 entries to the no-fill substitution.
+        let sparse = mixed
+            && a.nnz() < 4 * n
+            && (256..=1024).contains(&m)
+            && p.var_bounds()
+                .lower()
+                .iter()
+                .zip(p.var_bounds().upper())
+                .all(|(l, u)| l != u);
+
         let mut order: Vec<_> = (0..m).collect();
         order.sort_by_key(|&i| rows[i].len());
 
@@ -252,10 +271,7 @@ impl Reduction {
                             && height <= 32
                             && width.saturating_sub(2) * height.saturating_sub(2) <= 2
                             && row[&j].abs() >= 1e-4 * largest
-                            && ((mixed
-                                && (height == 1
-                                    || width == 2
-                                    || sparse && height == 2 && width <= 16))
+                            && ((mixed && (height == 1 || width == 2 || sparse && width <= 16))
                                 || implied(row, j, rhs[i], p.var_bounds()))
                     })
                     .min_by_key(|&j| {
@@ -347,7 +363,6 @@ impl Reduction {
             keep_col[j] = false;
         }
 
-        let live_rows: Vec<_> = (0..m).filter(|&i| keep_row[i]).collect();
         let live_cols: Vec<_> = (0..n).filter(|&j| keep_col[j]).collect();
 
         let mut index = vec![0; n];
@@ -356,6 +371,50 @@ impl Reduction {
             index[j] = k;
         }
 
+        let vars = p.var_bounds();
+        let mut lo = gather(&live_cols, vars.lower());
+        let mut hi = gather(&live_cols, vars.upper());
+        let mut tightenings = Vec::new();
+
+        // Repricing costs one pass through the reduced matrix. Reserve
+        // it for models where a material fraction of rows disappear.
+        if mixed && !remove_fixed {
+            let count = rows.iter().filter(|row| row.len() == 1).count();
+
+            if count >= 8 && count * 16 >= keep_row.iter().filter(|&&live| live).count() {
+                for (i, row) in rows.iter().enumerate() {
+                    if row.len() != 1 {
+                        continue;
+                    }
+                    let (&j, &a) = row.first_key_value()?;
+                    let k = index[j];
+                    let (l, u) = if a > 0. {
+                        (rhs[i] / a, upper[i] / a)
+                    } else {
+                        (upper[i] / a, rhs[i] / a)
+                    };
+
+                    if l.is_nan() || u.is_nan() {
+                        return None;
+                    }
+                    if l > lo[k] || u < hi[k] {
+                        tightenings.push(Tightening {
+                            row: i,
+                            col: k,
+                            coefficient: a,
+                            lower: l > lo[k],
+                            upper: u < hi[k],
+                        });
+                        lo[k] = lo[k].max(l);
+                        hi[k] = hi[k].min(u);
+                    }
+
+                    keep_row[i] = false;
+                }
+            }
+        }
+
+        let live_rows: Vec<_> = (0..m).filter(|&i| keep_row[i]).collect();
         // BTreeMap order survives the monotone column renumbering.
         let mut ptr = vec![0];
         let mut indices = Vec::with_capacity(a.nnz());
@@ -369,16 +428,11 @@ impl Reduction {
             ptr.push(u32::try_from(values.len()).ok()?);
         }
 
-        let vars = p.var_bounds();
         let problem = Problem::minimize(
             gather(&live_cols, &cost),
             Csr::from_raw_parts(live_rows.len(), live_cols.len(), ptr, indices, values).ok()?,
             Bounds::new(gather(&live_rows, &rhs), gather(&live_rows, &upper)).ok()?,
-            Bounds::new(
-                gather(&live_cols, vars.lower()),
-                gather(&live_cols, vars.upper()),
-            )
-            .ok()?,
+            Bounds::new(lo, hi).ok()?,
         )
         .ok()?
         .with_offset(offset)
@@ -389,6 +443,7 @@ impl Reduction {
             cols: live_cols,
             pivots,
             fixed,
+            tightenings,
             original_rows: m,
         })
     }
@@ -416,6 +471,28 @@ impl Reduction {
             x[j] = v;
         }
 
+        // The last row to tighten a side owns that bound multiplier.
+        // Transfer each reduced cost at most once, before undoing pivots.
+        if !self.tightenings.is_empty() {
+            let mut costs = self.problem.objective().to_vec();
+
+            for (i, &r) in self.rows.iter().enumerate() {
+                let (indices, values) = self.problem.constraints().row(i);
+
+                for (&j, &a) in indices.iter().zip(values) {
+                    costs[j as usize] -= a * y[r];
+                }
+            }
+            for t in self.tightenings.iter().rev() {
+                let cost = costs[t.col];
+
+                if (t.lower && cost > 0.) || (t.upper && cost < 0.) {
+                    y[t.row] = cost / t.coefficient;
+                    costs[t.col] = 0.;
+                }
+            }
+        }
+
         for p in self.pivots.iter().rev() {
             // Undo the substitution before recovering earlier pivots.
             x[p.col] = p.terms.iter().fold(p.rhs, |b, (&k, &a)| b - a * x[k]) / p.value;
@@ -431,6 +508,49 @@ impl Reduction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_tightest_signed_singleton_receives_the_price() {
+        // x = z+1 and several competing intervals on -2z. The
+        // second singleton tightens both bounds to 1 <= z <= 3.
+        let mut entries = vec![(0, 0, 1.), (0, 1, -1.), (9, 1, 1.), (9, 2, 1.)];
+        entries.extend((1..=8).map(|i| (i, 1, -2.)));
+        let mut lo = vec![-8.; 10];
+        let mut hi = vec![0.; 10];
+        lo[0] = 1.;
+        hi[0] = 1.;
+        lo[2] = -6.;
+        hi[2] = -2.;
+        lo[9] = 0.;
+        hi[9] = 10.;
+
+        for c in [2., -4.] {
+            let lp = Problem::minimize(
+                vec![1., c, 1.],
+                Csr::from_triplets(10, 3, entries.clone()).unwrap(),
+                Bounds::new(lo.clone(), hi.clone()).unwrap(),
+                Bounds::nonnegative(3),
+            )
+            .unwrap();
+            let r = Reduction::new(&lp, || false, false).unwrap();
+            assert_eq!(r.rows, [9]);
+            assert_eq!(r.problem.var_bounds().lower()[0], 1.);
+            assert_eq!(r.problem.var_bounds().upper()[0], 3.);
+            let z = if c > 0. { 1. } else { 3. };
+            let point = r.recover(Point {
+                x: vec![z, 0.],
+                y: vec![0.],
+            });
+            assert_eq!(point.x, [z + 1., z, 0.]);
+            assert_eq!(point.y[1], 0.);
+            assert_eq!(point.y[2], -(1. + c) / 2.);
+            assert_eq!(
+                super::super::kkt::evaluate(&lp, &point.x, &point.y, &mut Default::default())
+                    .worst(),
+                0.
+            );
+        }
+    }
 
     #[test]
     fn fixed_cost_and_shifted_range_survive_equality_substitution() {
