@@ -4,6 +4,7 @@ use faer::sparse::SparseColMat;
 
 mod normal;
 mod schur;
+mod sparse;
 
 use super::{Factorization, Upper};
 use crate::pdlp::Scaling;
@@ -185,6 +186,7 @@ pub(in crate::pdlp) struct NewtonSystem<'a> {
     reduced: Option<schur::Schur>,
     upper: SparseColMat<usize, f64>,
     factor: Factorization,
+    pattern: Option<sparse::Pattern>,
     normal: Option<Normal>,
     signs: Option<Vec<i8>>,
     curvature: Vec<f64>,
@@ -309,7 +311,14 @@ impl<'a> NewtonSystem<'a> {
             None
         };
 
+        let pattern = if problem.hessian.is_some() && reduced.is_none() && !problem.phase_one {
+            sparse::Pattern::new(&factor, &upper)
+        } else {
+            None
+        };
+
         Some(Self {
+            pattern,
             problem,
             upper,
             curvature,
@@ -420,7 +429,12 @@ impl<'a> NewtonSystem<'a> {
             normal.prepare(matrix, &self.upper);
         } else if let Some(s) = &mut self.reduced {
             s.prepare(matrix, &self.upper)?;
-        } else if factor.refactor(&self.upper, signs).is_err() {
+        } else if self
+            .pattern
+            .as_mut()
+            .is_none_or(|plan| plan.factor(factor, &self.upper, n).is_none())
+            && factor.refactor(&self.upper, signs).is_err()
+        {
             // Retry an unstable relative step with the original uniform shift.
             signs?;
 
