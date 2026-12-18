@@ -115,7 +115,7 @@ pub(super) struct Factorization {
 }
 
 // Keep optional refinements from allocating a dense triangle on large LPs.
-const MAX_REFINEMENT_VALUES: usize = 8 * 1024 * 1024;
+pub(super) const MAX_REFINEMENT_VALUES: usize = 8 * 1024 * 1024;
 const MAX_POLISH_VALUES: usize = 2 * 1024 * 1024;
 pub(super) const TRIAL_VALUES: usize = 3 * 1024 * 1024;
 const MAX_QP_TRIAL_VALUES: usize = 16 * 1024 * 1024;

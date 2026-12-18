@@ -6,6 +6,8 @@ mod assignment;
 mod band;
 mod corner;
 #[cfg(feature = "direct")]
+mod equality;
+#[cfg(feature = "direct")]
 mod flow;
 mod groups;
 mod packing;
@@ -253,6 +255,11 @@ impl Solver {
     /// iteration, including a retry with all arcs free after a failed
     /// initial factorization. The retry uses one of those six steps.
     /// No step starts after a quarter of either budget is spent.
+    /// Strictly convex separable QPs with equality rows can solve for
+    /// row prices and adjust active bounds. Each attempted face or
+    /// single-bound update counts as one iteration, including refinement.
+    /// At most eight steps start before half the time or a quarter of
+    /// the iteration budget is spent. The original KKT check gates acceptance.
     /// Wide separable QPs can drop nonnegative variables whose removal
     /// improves or preserves every constraint and the objective.
     /// With at least 128 iterations available, these wide models and
@@ -299,6 +306,7 @@ impl Solver {
             if super::direct::projection::candidate(problem)
                 || super::direct::regression::bounded(problem).is_some()
                 || (settings.iteration_limit >= 128 && flow::candidate(problem))
+                || (settings.iteration_limit >= 128 && equality::candidate(problem))
                 || (settings.iteration_limit >= 128 && wide::candidate(problem))
                 || (settings.iteration_limit >= 128 && super::boost::cold_qp(problem))
             {
@@ -411,6 +419,8 @@ impl Solver {
             )
         } else if self.settings.iteration_limit >= 128 && flow::candidate(&self.problem) {
             flow::solve(&self.problem, &self.settings, start, &mut iterations)
+        } else if self.settings.iteration_limit >= 128 && equality::candidate(&self.problem) {
+            equality::solve(&self.problem, &self.settings, start, &mut iterations)
         } else if self.settings.iteration_limit >= 128 && wide::candidate(&self.problem) {
             wide::solve(&self.problem, &self.settings, start, &mut iterations)
         } else {
