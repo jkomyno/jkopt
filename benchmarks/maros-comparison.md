@@ -236,7 +236,7 @@ directory can be cleaned while it runs. Check the reader and each solver's dual
 mapping with:
 
 ```sh
-uv run --no-project --python 3.14 --with clarabel==0.11.1 --with highspy==1.16.1 --with numpy==2.5.5 --with osqp==1.1.3 --with piqp==0.8.1 --with proxsuite==0.8.4 --with scipy==1.18.1 python -B scripts/test_compare_maros.py
+uv run --no-project --python 3.14 --with clarabel==0.11.1 --with highspy==1.16.1 --with numpy==2.5.5 --with osqp==1.1.3 --with piqp==0.8.2 --with proxsuite==0.8.4 --with scipy==1.18.1 python -B scripts/test_compare_maros.py
 ```
 
 Raw outputs are in [`results/`](results/). The `maros-auto-*` and `maros-kkt-*`

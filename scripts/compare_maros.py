@@ -2,7 +2,7 @@
 # requires-python = ">=3.14,<3.15"
 # dependencies = [
 #     "clarabel==0.11.1", "highspy==1.16.1", "numpy==2.5.5", "osqp==1.1.3",
-#     "piqp==0.8.1", "proxsuite==0.8.4", "scipy==1.18.1",
+#     "piqp==0.8.2", "proxsuite==0.8.4", "scipy==1.18.1",
 # ]
 # ///
 """Compare fresh one-thread Maros–Mészáros QP solves with one independent KKT check."""

@@ -11,6 +11,88 @@ both HiGHS modes, quadratic and conic solvers and the full MIPLIB list.
 HiGHS IPM beat jkopt on time and all three residuals on `dfl001`.
 The earlier PIQP lead on `ksip` reversed in the projection runs below.
 
+## Cold starts and structured QPs at `22ef32d`
+
+The [development run](results/pareto/maros-adaptive-focus.tsv) compares
+25 models in five rotating rounds. All passed independent checks with
+both jkopt builds. The candidate beat PIQP 0.8.2 on time on 18 models,
+up from nine at `bf3a8c6`. The table shows medians and ranges in ms
+including setup. Speedup compares the two jkopt medians.
+
+| Model | Previous | jkopt | PIQP | Speedup |
+| --- | ---: | ---: | ---: | ---: |
+| cvxqp1_m | 69.252 (68.411–69.316) | 20.679 (20.415–21.409) | 54.075 (53.024–57.269) | 3.3× |
+| cvxqp2_m | 48.451 (47.729–48.939) | 17.683 (17.541–18.065) | 29.103 (28.572–29.493) | 2.7× |
+| cvxqp3_m | 344.545 (339.970–348.358) | 34.335 (34.188–35.294) | 69.200 (68.499–70.008) | 10.0× |
+| qfffff80 | 143.392 (140.644–164.343) | 26.399 (25.995–31.703) | 30.049 (29.733–31.465) | 5.4× |
+| laser | 12.954 (12.825–13.370) | 0.728 (0.701–0.751) | 2.892 (2.827–2.995) | 17.8× |
+| primalc1 | 2.541 (2.463–2.588) | 0.232 (0.222–0.244) | 0.814 (0.749–0.838) | 11.0× |
+| primalc2 | 2.782 (2.687–2.802) | 0.131 (0.121–0.135) | 0.636 (0.626–0.686) | 21.2× |
+| primalc5 | 2.587 (2.565–2.620) | 0.123 (0.116–0.131) | 0.632 (0.623–0.644) | 21.0× |
+| primalc8 | 5.735 (5.602–5.808) | 0.266 (0.264–0.280) | 1.622 (1.596–1.676) | 21.6× |
+| gouldqp2 | 4.741 (4.725–4.786) | 2.225 (2.158–2.290) | 1.103 (1.096–1.166) | 2.1× |
+| gouldqp3 | 4.707 (4.588–4.904) | 2.335 (2.235–2.438) | 1.351 (1.329–1.438) | 2.0× |
+| qscfxm3 | 24.488 (24.221–24.654) | 21.378 (20.971–21.425) | 16.009 (15.577–16.418) | 1.1× |
+
+On `cvxqp3_m`, a separate single-thread baseline run spent 0.34 s of
+user CPU in 0.35 s of wall time. The old solve used 236 iterations
+including warmup. Starting directly with scaled Newton steps took 11.
+On `laser`, fitting the binding sides of local intervals took eight
+steps with a four-diagonal LDLᵀ factor. On `primalc2`, removing 220 of
+231 nonnegative variables left a much smaller diagonal QP. Every removed
+coordinate could be set to zero without worsening the objective or
+violating a row. Both specialized trials check the original system.
+The Newton solver also reuses direction and refinement buffers. Across
+ten spot checks before and after that storage change, the reported
+iterations, residuals and objectives matched at benchmark precision.
+
+### Full Maros comparison
+
+The [138-model sweep](results/pareto/maros-adaptive-full.tsv) includes
+the development cases. Each run used one thread, a 0.5 s solve limit
+and independent 1e-6 checks. Python 3.14.6 ran the adapters on a shared
+ten-core Mac. The one-minute load average was 10.15 at the start.
+Solver order rotated by model and round. These comparisons use the
+harness settings, without per-model competitor tuning.
+
+Both builds verified 129 models in all five rounds. The other nine hit
+the time limit in every round (`boyd1`, `boyd2`, `cont-200`, `cont-201`,
+`cont-300`, the three large `cvxqp` instances and `exdata`). Counts below
+cover only pairs where both passed every round. Dominance requires
+no worse median time, primal residual, dual residual or gap and at
+least one strict improvement.
+
+| Peer | Shared passes | Faster | Slower | jkopt dominates | Peer dominates | Tradeoff or tie |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Previous jkopt | 129 | 110 | 19 | 102 | 18 | 9 |
+| PIQP 0.8.2 | 121 | 50 | 71 | 16 | 33 | 72 |
+| Clarabel 0.11.1 | 111 | 95 | 16 | 9 | 9 | 93 |
+| OSQP 1.1.3 | 50 | 41 | 9 | 16 | 0 | 34 |
+| Gurobi 14.0.0 | 30 | 30 | 0 | 7 | 0 | 23 |
+
+Gurobi excluded 102 cases under the local license. The other six
+unpaired Gurobi cases failed verification in at least one round.
+Against PIQP, the candidate gained 11 timing wins and lost two.
+The losses on `lotschd` and `hs268` were each about one microsecond.
+On `qgrow22` the median rose from 18.37 to 19.90 ms. Its primal residual
+improved from 4.54e-7 to 3.76e-7 while its dual residual rose from
+1.08e-16 to 1.42e-9.
+
+### Reproduce the adaptive QP runs
+
+Use the projection setup below with baseline `bf3a8c6`. For the candidate
+use `22ef32d` with the PIQP pin in `scripts/compare_maros.py` changed
+to 0.8.2. Run the reports from the checkout containing the archives.
+
+```sh
+compare_maros_qp --rounds 5 --time-limit 0.5 --only cvxqp1_m cvxqp2_m cvxqp3_m qfffff80 laser gouldqp2 gouldqp3 \
+  primalc1 primalc2 primalc5 primalc8 ksip dualc1 dualc2 dualc5 dualc8 qpilotno qscfxm3 qscfxm2 qpcboei2 \
+  qshare2b qrecipe stadat1 stadat2 stadat3 > "$saved/maros-adaptive-focus.tsv"
+compare_maros_qp --rounds 5 --time-limit 0.5 > "$saved/maros-adaptive-full.tsv"
+python3 -B scripts/pareto_report.py --suite maros-adaptive-focus --suite maros-adaptive-full
+python3 -B scripts/pareto_report.py --quality --suite maros-adaptive-focus --suite maros-adaptive-full
+```
+
 ## Mixed constraints and bounded slopes at `8ba39fc`
 
 The [five-round comparison](results/pareto/maros-structured-focus.tsv)

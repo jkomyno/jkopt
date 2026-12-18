@@ -31,6 +31,8 @@ class ComparisonTest(unittest.TestCase):
             ("generated-fresh-audit", 120, (*lp, "gurobi"), 4),
             ("generated-audit-retest", 4, lp, 8),
             ("netlib-audit-retest", 8, lp, 5),
+            ("maros-adaptive-focus", 25, (*qp, "baseline"), 5),
+            ("maros-adaptive-full", "maros", (*qp, "baseline"), 5),
             ("maros-structured-focus", 14, (*qp, "baseline"), 5),
             ("maros-structured-retest", 8, (*qp, "baseline"), 11),
             ("maros-structured-full", "maros", (*qp, "baseline"), 2),

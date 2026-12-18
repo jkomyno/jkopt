@@ -218,6 +218,8 @@ if __name__ == "__main__":
         ("miplib-audit-retest", "jkopt", 5),
         ("miplib-holdout", "jkopt", 1),
         ("generated-fresh-audit", "auto", 4),
+        ("maros-adaptive-focus", "jkopt", 5),
+        ("maros-adaptive-full", "jkopt", 5),
         ("maros-structured-focus", "jkopt", 5),
         ("maros-structured-retest", "jkopt", 11),
         ("maros-structured-full", "jkopt", 2),
