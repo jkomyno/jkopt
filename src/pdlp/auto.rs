@@ -249,8 +249,8 @@ impl Solver {
     /// Convex regression with uniform slope limits can instead fit a
     /// piecewise linear curve, counting each knot update as an iteration.
     /// Separable quadratic flows with disposal arcs can try up to six
-    /// active-set steps within a quarter of both budgets, counting each
-    /// node-price solve as one iteration.
+    /// active-set steps. Each node-price solve counts as one iteration.
+    /// No step starts after a quarter of either budget is spent.
     /// Wide separable QPs can drop nonnegative variables whose removal
     /// improves or preserves every constraint and the objective.
     /// With at least 128 iterations available, these wide models and

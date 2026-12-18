@@ -88,7 +88,7 @@ pub(super) fn solve(
     let mut entries = Vec::with_capacity(n + m);
     let mut products = kkt::Products::default();
 
-    for _ in 0..6 {
+    for step in 0..6 {
         if *used >= settings.iteration_limit / 4
             || settings.expired(start)
             || settings
@@ -130,7 +130,16 @@ pub(super) fn solve(
         for (i, &d) in diagonal.iter().enumerate() {
             entries.push(Triplet::new(i, i, d));
         }
-        let mut factor = Factorization::factor(m, &entries).ok()?;
+        let Ok(mut factor) = Factorization::factor(m, &entries) else {
+            // The initial guess can disconnect an entire component from
+            // all exits. Retry once with every arc free. Both attempts
+            // consume the ordinary time and iteration budgets.
+            if step == 0 && active.contains(&true) {
+                active.fill(false);
+                continue;
+            }
+            return None;
+        };
         factor.solve_in_place(&mut y);
 
         let mut changed = false;
@@ -161,6 +170,62 @@ pub(super) fn solve(
 mod tests {
     use super::*;
     use crate::{Bounds, Csr, Solver, Status};
+
+    #[test]
+    fn parallel_arcs_recover_after_a_singular_price_system() {
+        for isolated in [false, true] {
+            // A pair of parallel arcs carries two units. Clamping both
+            // isolates the second node. With a separate exit node even
+            // the free system is singular and needs the direct fallback.
+            let groups = 64;
+            let n = 3 * groups;
+            let stride = if isolated { 3 } else { 2 };
+            let m = stride * groups;
+            let entries = (0..groups).flat_map(|k| {
+                let i = stride * k;
+                let j = 3 * k;
+                let exit = if isolated { i + 2 } else { i };
+                [
+                    (i, j, 1.),
+                    (i + 1, j, -1.),
+                    (i, j + 1, 1.),
+                    (i + 1, j + 1, -1.),
+                    (exit, j + 2, 1.),
+                ]
+            });
+
+            let rhs = if isolated {
+                [2., -2., 1.].repeat(groups)
+            } else {
+                [3., -2.].repeat(groups)
+            };
+
+            let p = Problem::maximize(
+                vec![0.; n],
+                Csr::from_triplets(m, n, entries).unwrap(),
+                Bounds::equal_to(rhs).unwrap(),
+                Bounds::nonnegative(n),
+            )
+            .unwrap()
+            .with_quadratic(Csr::from_triplets(n, n, (0..n).map(|j| (j, j, -1.))).unwrap())
+            .unwrap();
+
+            let mut used = 0;
+            let point = solve(&p, &Settings::default(), Instant::now(), &mut used);
+            assert_eq!(point.is_none(), isolated);
+            let mut solver = Solver::new_auto(&p, Settings::default()).unwrap();
+            let solution = solver.solve();
+            assert_eq!(solution.status, Status::Optimal);
+
+            if isolated {
+                assert!(solution.iterations > used);
+            } else {
+                assert_eq!(solution.iterations, 2);
+            }
+
+            assert!(solution.x.iter().all(|v| (v - 1.).abs() < 1e-5));
+        }
+    }
 
     #[test]
     fn free_arcs_allow_reverse_flow_and_unpenalized_exits() {
