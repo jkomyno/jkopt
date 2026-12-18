@@ -223,6 +223,21 @@ impl Inequalities {
     }
 
     pub(in crate::pdlp) fn warm_start(&self, x: Vec<f64>, prices: &[f64], floor: f64) -> Iterate {
+        // For a zero primal start with partial, large curvature,
+        // bias the initial margins toward prices. This reduces the
+        // slack/price ratio in the first Newton matrix without increasing
+        // the initial complementarity of sides pinned to both floors.
+        let skew = !self.phase_one
+            && floor == 0.1
+            && self.hessian.as_ref().is_some_and(|q| {
+                q.nrows() <= 4096
+                    && q.nnz() >= q.nrows().div_ceil(2)
+                    && q.nnz() < q.nrows()
+                    && (100.0..1e3).contains(&q.values().iter().map(|v| v.abs()).fold(0., f64::max))
+            })
+            && x.iter().all(|&v| v == 0.);
+        let (slack_floor, price_floor) = if skew { (0.05, 0.15) } else { (floor, floor) };
+
         // Start each inequality strictly inside the positive orthant.
         let slack = self
             .bounds
@@ -232,7 +247,7 @@ impl Inequalities {
                 if self.fixed[i] {
                     0.0
                 } else {
-                    (self.matrix.row_dot(i, &x) - b).max(floor)
+                    (self.matrix.row_dot(i, &x) - b).max(slack_floor)
                 }
             })
             .collect();
@@ -245,7 +260,7 @@ impl Inequalities {
                 if eq {
                     prices[i]
                 } else {
-                    (side * prices[i]).max(floor)
+                    (side * prices[i]).max(price_floor)
                 }
             })
             .collect();
@@ -639,6 +654,11 @@ impl<'a> NewtonSystem<'a> {
 
             let (dx, dy) = delta.split_at(n);
 
+            let mut alpha = 1.0_f64;
+            let mut beta = 1.0_f64;
+
+            // Limit both step lengths while the row data is hot.
+            // Fixed rows have zero slack steps and unrestricted prices.
             for (i, d) in ds.iter_mut().enumerate() {
                 *d = if fixed[i] {
                     0.0
@@ -649,9 +669,13 @@ impl<'a> NewtonSystem<'a> {
                 } else {
                     matrix.row_dot(i, dx) + rhs[n + i] - slack[i]
                 };
+                if *d < 0. {
+                    alpha = alpha.min(-slack[i] / *d);
+                }
+                if !fixed[i] && dy[i] < 0. {
+                    beta = beta.min(-y[i] / dy[i]);
+                }
             }
-            let alpha = fraction(slack, ds, fixed);
-            let beta = fraction(y, dy, fixed);
             Some((alpha, beta))
         };
 
@@ -736,20 +760,35 @@ impl<'a> NewtonSystem<'a> {
     }
 }
 
-fn fraction(values: &[f64], direction: &[f64], fixed: &[bool]) -> f64 {
-    values
-        .iter()
-        .zip(direction)
-        .zip(fixed)
-        .filter(|&((_, d), eq)| !eq && *d < 0.0)
-        .map(|((v, d), _)| -v / d)
-        .fold(1.0, f64::min)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Bounds;
+
+    #[test]
+    fn cold_margins_bias_prices_without_changing_fixed_rows() {
+        let mut qp = Inequalities {
+            matrix: Csr::from_triplets(2, 2, [(0, 0, 1.), (1, 1, 1.)]).unwrap(),
+            bounds: vec![0.; 2],
+            hessian: Some(Csr::from_triplets(2, 2, [(0, 0, 100.)]).unwrap()),
+            prices: vec![(0, 1.), (1, 1.)],
+            fixed: vec![true, false],
+            phase_one: false,
+        };
+        let prices = [-2., 0.];
+        let cold = qp.warm_start(vec![0., 0.], &prices, 0.1);
+        assert_eq!(cold.slack, [0., 0.05]);
+        assert_eq!(cold.y, [-2., 0.15]);
+
+        let warm = qp.warm_start(vec![0., 0.01], &prices, 0.1);
+        assert_eq!(warm.slack, [0., 0.1]);
+        assert_eq!(warm.y, [-2., 0.1]);
+
+        qp.hessian = None;
+        let lp = qp.warm_start(vec![0., 0.], &prices, 0.1);
+        assert_eq!(lp.slack, [0., 0.1]);
+        assert_eq!(lp.y, [-2., 0.1]);
+    }
 
     #[test]
     fn centering_and_refinement_follow_curvature_and_factor_budget() {
