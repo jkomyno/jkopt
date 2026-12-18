@@ -9,6 +9,15 @@ import pareto_report as report
 
 
 class ComparisonTest(unittest.TestCase):
+    def test_license_exclusion_is_unresolved_even_if_local_passes(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(report, "RESULTS", Path(tmp)):
+            (Path(tmp) / "trial.tsv").write_text(
+                "name\tsolver\tstatus\tverified\tseconds\n"
+                "a\tlocal\tOptimal\tTrue\t1\na\tpeer\tLicenseLimit\tFalse\t0\n"
+            )
+            gaps = list(report.compare("trial", "local", 1, strict=True))
+            self.assertEqual([row[4] for row in gaps], ["license_exclusion"])
+
     def test_quality_keeps_each_residual_and_excludes_failed_trials(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(report, "RESULTS", Path(tmp)):
             path = Path(tmp) / "trial.tsv"

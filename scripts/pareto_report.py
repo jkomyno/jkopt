@@ -32,9 +32,12 @@ def compare(suite, local, rounds, resources=False, losses=False, strict=False, q
     if quality and (resources or losses or strict):
         raise ValueError("quality is a separate comparison mode")
     samples = defaultdict(lambda: defaultdict(dict))
+    excluded = set()
     with (RESULTS / f"{suite}.tsv").open() as source:
         for row in csv.DictReader(source, delimiter="\t"):
             key = row.get("manifest"), row["name"]
+            if row.get("status") in ("LicenseLimit", "LicenseError"):
+                excluded.add((row["solver"], key))
             trial = int(row.get("round", row.get("trial", "1")))
             group = samples[row["solver"]][key]
             if trial in group:
@@ -78,6 +81,8 @@ def compare(suite, local, rounds, resources=False, losses=False, strict=False, q
                 a, b = ours.get(case), theirs.get(case)
                 if case not in cases:
                     reason = "unpaired"
+                elif (solver, case) in excluded:
+                    reason = "license_exclusion"
                 elif a is None:
                     reason = "both_unverified" if b is None else "unverified"
                 elif b is None or dominates(a, b):
@@ -195,6 +200,8 @@ if __name__ == "__main__":
         )
     for args in [
         ("generated-fresh-audit", "auto", 4),
+        ("maros-full", "jkopt", 2),
+        ("maros-audit-retest", "jkopt", 5),
         ("netlib-audit-retest", "auto", 5),
         ("generated-audit-retest", "auto", 8),
         ("netlib-highs-full", "auto", 3),

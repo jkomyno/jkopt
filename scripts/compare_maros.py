@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from contextlib import ExitStack
 from importlib.metadata import version
 from pathlib import Path
 from statistics import median
@@ -189,19 +190,21 @@ def osqp_solver(qp, tol, rel, limit):
     return run, point
 
 
-def gurobi_solver(qp, tol, rel, limit):
+def gurobi_solver(qp, tol, rel, limit, stack):
     """Optional gurobipy adapter. Preserve ranged rows by adding both finite sides."""
     import gurobipy as gp
 
     equal, other = rows(qp)
     blocks = [(equal, "=", qp.row_lo), (other & np.isfinite(qp.row_lo), ">", qp.row_lo),
               (other & np.isfinite(qp.row_hi), "<", qp.row_hi)]
-    env = gp.Env(empty=True)
+    # Gurobi uses an absolute feasibility tolerance and a relative barrier gap.
+    # The independent KKT check remains identical for all solvers.
+    env = stack.enter_context(gp.Env(empty=True))
     env.setParam("OutputFlag", 0)
     env.start()
 
     def run():
-        model = gp.Model(env=env)
+        model = stack.enter_context(gp.Model(env=env))
         model.Params.Threads = 1
         model.Params.TimeLimit = limit
         model.Params.FeasibilityTol = model.Params.OptimalityTol = max(1e-9, min(tol, 1e-2))
@@ -233,18 +236,22 @@ def gurobi_solver(qp, tol, rel, limit):
     return run, point
 
 
-ADAPTERS = {"gurobi": gurobi_solver, "clarabel": clarabel_solver, "piqp": piqp_solver,
+ADAPTERS = {"clarabel": clarabel_solver, "piqp": piqp_solver,
             "proxqp": proxqp_solver, "osqp": osqp_solver}
 
 
 def solve(name, qp, tol, rel, limit, ready=lambda: None):
     """Time solver setup and solve, then map duals to jkopt's row convention."""
-    run, point = ADAPTERS[name](qp, tol, rel, limit)
-    ready()
-    start = perf_counter()
-    raw = run()
-    seconds = perf_counter() - start
-    status, ok, x, y = point(raw)
+    with ExitStack() as stack:
+        if name == "gurobi":
+            run, point = gurobi_solver(qp, tol, rel, limit, stack)
+        else:
+            run, point = ADAPTERS[name](qp, tol, rel, limit)
+        ready()
+        start = perf_counter()
+        raw = run()
+        seconds = perf_counter() - start
+        status, ok, x, y = point(raw)
     if x is None:
         return status, False, seconds, None, None
     return status, ok, seconds, np.asarray(x, dtype=float), np.asarray(y, dtype=float)
