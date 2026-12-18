@@ -476,8 +476,6 @@ impl Solver {
                 start,
                 &mut iterations,
             )
-        } else if self.settings.iteration_limit >= 128 && tiny::candidate(&self.problem) {
-            tiny::solve(&self.problem, &self.settings, start, &mut iterations)
         } else if self.settings.iteration_limit >= 128 && flow::candidate(&self.problem) {
             flow::solve(&self.problem, &self.settings, start, &mut iterations)
         } else if self.settings.iteration_limit >= 128 && equality::candidate(&self.problem) {
@@ -496,6 +494,14 @@ impl Solver {
             && wide::candidate(&self.problem)
         {
             point = wide::solve(&self.problem, &self.settings, start, &mut iterations);
+        }
+
+        if point.is_none()
+            && iterations == 0
+            && self.settings.iteration_limit >= 128
+            && tiny::candidate(&self.problem)
+        {
+            point = tiny::solve(&self.problem, &self.settings, start, &mut iterations);
         }
 
         // If a reduction declined the model, the ordinary cold trial

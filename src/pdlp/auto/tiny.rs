@@ -6,18 +6,26 @@ const N: usize = 8;
 const SIZE: usize = 2 * N;
 
 pub(super) fn candidate(p: &Problem) -> bool {
-    p.num_vars() <= N && p.num_rows() <= N
+    p.num_vars() <= N && p.num_rows() <= N && p.quadratic().is_some_and(|q| q.nnz() > 0)
 }
 
 // Solve [Q A' | -c; A 0 | b] with partial pivoting. The last
 // coordinates are negative prices in the solver's minimization convention.
 // The caller checks the resulting point against the original problem.
 fn eliminate(a: &mut [[f64; SIZE + 1]; SIZE], size: usize) -> Option<[f64; SIZE]> {
+    // Dependent faces need not leave an exactly zero pivot. Scale
+    // the cutoff by the coefficient matrix, excluding the RHS.
+    let scale = a[..size]
+        .iter()
+        .flat_map(|r| &r[..size])
+        .fold(0.0_f64, |s, v| s.max(v.abs()));
+    let cutoff = size as f64 * f64::EPSILON * scale;
+
     for k in 0..size {
         let pivot = (k..size).max_by(|&i, &j| a[i][k].abs().total_cmp(&a[j][k].abs()))?;
         a.swap(pivot, k);
         let row = a[k];
-        if row[k] == 0. || !row[k].is_finite() {
+        if row[k].abs() <= cutoff || !row[k].is_finite() {
             return None;
         }
         for r in &mut a[k + 1..size] {
@@ -231,6 +239,35 @@ mod tests {
         assert_eq!(result.x, [4., 1.]);
         assert_eq!(result.y, [1.]);
         assert_eq!(result.iterations, 1);
+    }
+
+    #[test]
+    fn rounding_noise_cannot_supply_a_missing_pivot() {
+        let mut a = [[0.; super::SIZE + 1]; super::SIZE];
+        a[0][..3].copy_from_slice(&[0.1, 0.3, 1.]);
+        a[1][..3].copy_from_slice(&[0.3, 0.9, 3.]);
+        assert!(super::eliminate(&mut a, 2).is_none());
+    }
+
+    #[test]
+    fn coupled_cost_and_equality_recover_the_original_price() {
+        let p = Problem::minimize(
+            vec![-1., 0.],
+            Csr::from_triplets(1, 2, [(0, 0, 1.), (0, 1, 1.)]).unwrap(),
+            Bounds::equal_to(vec![3.]).unwrap(),
+            Bounds::nonnegative(2),
+        )
+        .unwrap()
+        .with_quadratic(
+            Csr::from_triplets(2, 2, [(0, 0, 2.), (0, 1, 1.), (1, 0, 1.), (1, 1, 2.)]).unwrap(),
+        )
+        .unwrap();
+        let mut solver = Solver::new_auto(&p, Settings::default()).unwrap();
+        let result = solver.solve();
+        assert_eq!(result.status, Status::Optimal);
+        assert!((result.x[0] - 2.).abs() < 1e-12);
+        assert!((result.x[1] - 1.).abs() < 1e-12);
+        assert!((result.y[0] - 4.).abs() < 1e-12);
     }
 
     #[test]
