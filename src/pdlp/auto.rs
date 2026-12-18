@@ -242,6 +242,7 @@ impl Solver {
     /// iteration. The time limit includes any deferred fallback factorization.
     /// Convex regression with uniform slope limits can instead fit a
     /// piecewise linear curve, counting each knot update as an iteration.
+    /// Moderate coupled or mixed QPs can try an interior solve first.
     /// Other box-constrained QPs start with cached ADMM steps and
     /// can try a bounded interior solve if the initial steps are insufficient.
     ///
@@ -259,7 +260,7 @@ impl Solver {
     /// # Errors
     ///
     /// Returns the errors of [`Self::new_simplex`] for LPs and
-    /// [`Self::new_direct`] for quadratic models. Tall dense and bounded convex regression QPs defer
+    /// [`Self::new_direct`] for quadratic models. QPs selected for a preliminary trial defer
     /// factorization until fallback. A failure then returns
     /// [`Status::NumericalError`] from [`Self::solve`].
     ///
@@ -278,6 +279,7 @@ impl Solver {
         if problem.quadratic().is_some() {
             if super::direct::projection::candidate(problem)
                 || super::direct::regression::bounded(problem).is_some()
+                || (settings.iteration_limit >= 128 && super::boost::cold_qp(problem))
             {
                 validate_settings(&settings)?;
                 super::validate_direct(problem, &settings)?;
@@ -376,7 +378,21 @@ impl Solver {
         let mut iterations = 0;
 
         // Edits can invalidate uniform bounds or the free endpoint.
-        let point = if super::direct::projection::candidate(&self.problem) {
+        let project = super::direct::projection::candidate(&self.problem);
+        let cold = !project && super::boost::cold_qp(&self.problem);
+        let point = if cold {
+            let mut opts = self.settings.clone();
+            opts.iteration_limit /= 2;
+            opts.time_limit = opts.time_limit.map(|t| t - t / 4);
+            super::boost::interior(
+                &self.problem,
+                &self.center,
+                &opts,
+                start,
+                &mut iterations,
+                super::direct::TRIAL_VALUES,
+            )
+        } else if project {
             super::direct::projection::solve(&self.problem, &self.settings, start, &mut iterations)
         } else {
             super::direct::regression::bounded(&self.problem).and_then(|bounds| {
@@ -402,7 +418,9 @@ impl Solver {
         } else if self.settings.expired(start) {
             Status::TimeLimit
         } else if let Ok(mut direct) = super::direct::Direct::new(&self.problem) {
-            direct.enable_interior(&self.problem);
+            if !cold {
+                direct.enable_interior(&self.problem);
+            }
             let result = direct.solve_since(
                 &self.problem,
                 &self.settings,
@@ -410,6 +428,10 @@ impl Solver {
                 start,
                 iterations,
             );
+
+            if cold {
+                direct.enable_interior(&self.problem);
+            }
             self.backend = Backend::Direct(Box::new(direct));
             self.keep_point(&result);
 
@@ -572,6 +594,37 @@ mod tests {
     use crate::{Bounds, Csr};
 
     #[cfg(feature = "direct")]
+    #[test]
+    fn cold_coupled_qp_restores_equality_prices_and_rechecks_edits() {
+        let n = 256;
+        let entries = (0..n)
+            .map(|i| (i, i, 1e6))
+            .chain([(0, 1, 1e5), (1, 0, 1e5)]);
+
+        let problem = Problem::minimize(
+            vec![0.; n],
+            Csr::from_triplets(1, n, [(0, 0, 1.), (0, 1, 1.)]).unwrap(),
+            Bounds::equal_to(vec![2.]).unwrap(),
+            Bounds::new(vec![-5.; n], vec![5.; n]).unwrap(),
+        )
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(n, n, entries).unwrap())
+        .unwrap();
+        let mut solver = Solver::new_auto(&problem, Settings::default()).unwrap();
+
+        for rhs in [2., 4.] {
+            solver
+                .set_row_bounds(Bounds::equal_to(vec![rhs]).unwrap())
+                .unwrap();
+            let result = solver.solve();
+            assert_eq!(result.status, Status::Optimal);
+            assert!(matches!(solver.backend, Backend::Auto));
+            assert!((result.x[0] - 0.5 * rhs).abs() < 1e-5);
+            assert!((result.y[0] / (5.5e5 * rhs) - 1.).abs() < 1e-5);
+            assert_eq!(solver.solve().iterations, 0);
+        }
+    }
+
     #[test]
     fn sparse_simplex_reduction_requires_an_iteration_budget() {
         for (m, n, ranged) in [(128, 120, 48), (512, 1024, 0), (512, 1536, 2)] {

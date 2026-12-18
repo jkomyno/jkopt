@@ -468,7 +468,9 @@ impl Direct {
         // A changed penalty can leave a small QP stalled for thousands
         // of triangular solves. Bound the extra factor storage and allow
         // one Newton trial after the cached factor has had a long run.
-        let rescue = !linear
+        // A failed cold interior trial has already spent this solve’s budget for Newton steps.
+        let rescue = iterations == 0
+            && !linear
             && !regression
             && self.trial_limit.is_none()
             && self.factorization.values.len() <= TRIAL_VALUES;

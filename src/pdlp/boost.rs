@@ -302,6 +302,18 @@ pub(super) fn mixed_rows(p: &Problem) -> bool {
     pairs.clone().any(|(l, u)| l == u) && pairs.any(|(l, u)| l != u)
 }
 
+// Dense variable coupling or mixed row types often make the ADMM
+// warmup more expensive than a cold predictor-corrector solve. Bound
+// the size here because the trial uses a fixed sparse fill budget.
+pub(super) fn cold_qp(p: &Problem) -> bool {
+    let n = p.num_vars();
+    (32..=4096).contains(&n)
+        && p.num_rows() > 0
+        && p.constraints().nnz() <= MAX_RELAX_NONZEROS
+        && p.quadratic()
+            .is_some_and(|q| (n >= 256 && q.nnz() > n) || mixed_rows(p))
+}
+
 struct Trial<'a> {
     steps: &'a mut u64,
     normalize: bool,
@@ -349,7 +361,7 @@ fn relax_face(
     let mut initial_margin = None;
 
     if let Some(q) = &mut system.hessian
-        && (normalize || (trial.is_some() && mixed_rows(problem)))
+        && (normalize || (trial.is_some() && (mixed_rows(problem) || cold_qp(problem))))
     {
         let peak = q.values().iter().fold(1.0_f64, |z, v| z.max(v.abs()));
 
@@ -357,7 +369,7 @@ fn relax_face(
             return None;
         }
 
-        // Mixed QPs can have curvature much larger than the scaled
+        // Coupled and mixed QPs can have curvature much larger than the scaled
         // linear costs. Split that imbalance geometrically on the first
         // trial, keeping full normalization for the retry.
         if normalize {
@@ -370,6 +382,10 @@ fn relax_face(
                 magnitude = peak.sqrt();
                 initial_margin = Some(1.);
             }
+        } else if peak >= 100. && q.nnz() > q.nrows() {
+            // Moderate curvature benefits from a wider starting margin
+            // without shrinking the objective and prices.
+            initial_margin = Some(1.);
         }
 
         if magnitude > 1. {
