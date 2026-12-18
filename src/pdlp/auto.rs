@@ -200,7 +200,7 @@ fn reduction_plan(p: &Problem, iterations: u64) -> Option<ReductionPlan> {
 
     // A tall sparse system can keep its short pivot rows as bounds.
     // Wide systems also benefit when most rows are equations and
-    // many columns have an explicit box to preserve.
+    // at least half the columns have a finite upper bound.
     if 2 * equalities >= m {
         let tall = m > 1024 && n < m && nnz <= 5 * n;
         let wide_box = (512..=1024).contains(&m)
@@ -638,6 +638,7 @@ impl Solver {
                     return Some(r.recover(point));
                 }
             }
+
             if !expired() && try_interior(&self.problem, self.settings.iteration_limit) {
                 // Dense columns make restarting simplex expensive. Give
                 // the Newton trial more of the original deadline and a
@@ -889,20 +890,22 @@ mod tests {
             let a = Csr::from_triplets(m, n, entries).unwrap();
             let budget = 8 * m as u64;
 
-            for ranged in [m / 2, m / 2 + 1] {
+            for (ranged, finite) in [(m / 2, n / 2), (m / 2 + 1, n), (m / 2, n / 2 - 1)] {
                 let mut upper = vec![0.; m];
                 upper[..ranged].fill(1.);
+                let mut caps = vec![f64::INFINITY; n];
+                caps[..finite].fill(1.);
                 let p = Problem::minimize(
                     vec![1.; n],
                     a.clone(),
                     Bounds::new(vec![0.; m], upper).unwrap(),
-                    Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+                    Bounds::new(vec![0.; n], caps).unwrap(),
                 )
                 .unwrap();
 
                 assert_eq!(
                     reduction_plan(&p, budget) == Some(ReductionPlan::Boxed),
-                    ranged == m / 2
+                    ranged == m / 2 && (n < m || finite >= n / 2)
                 );
                 assert!(reduction_plan(&p, budget - 1).is_none());
             }

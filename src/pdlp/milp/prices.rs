@@ -289,10 +289,12 @@ pub(super) fn activation(
             if (!positive && lo > 0.) || (!negative && hi < 0.) {
                 return Some(add_demands(p, integers, cost, stop));
             }
+
             if (!positive && lo == 0. && negative) || (!negative && hi == 0. && positive) {
                 for (&j, &v) in js.iter().zip(vs) {
                     zero[j as usize] |= v != 0.;
                 }
+
                 changed = true;
             }
         }
@@ -328,11 +330,13 @@ fn add_demands(p: &Problem, integers: &[usize], mut cost: f64, stop: impl Fn() -
         } else {
             continue;
         };
+
         let (js, vs) = p.constraints().row(i);
         let terms = js
             .iter()
             .zip(vs)
             .filter_map(|(&j, &v)| (sign * v > 0.).then_some((j as usize, sign * v)));
+
         let mut price = f64::INFINITY;
 
         for (j, v) in terms.clone() {
@@ -451,6 +455,7 @@ mod tests {
                 vec![-1., -bypass, -1., 1., 0., 1., -10.],
             )
             .unwrap();
+
             let p = Problem::maximize(
                 vec![-0.1, 0., -7., 0.],
                 a,
@@ -469,6 +474,7 @@ mod tests {
             } else {
                 assert_eq!(proof, None);
             }
+
             assert_eq!(activation(&p, &[], 0., || false), None);
             assert_eq!(activation(&p, &[2], 0., || true), None);
         }

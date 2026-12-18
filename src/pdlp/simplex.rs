@@ -306,6 +306,7 @@ impl Simplex {
         let pricing = {
             let (m, n) = (problem.num_rows(), problem.num_vars());
             let bounds = problem.var_bounds();
+
             // Large, wide bases with free columns can need a dual feasibility
             // phase. Reuse weights only on short auxiliary pivot rows.
             if m > 1024

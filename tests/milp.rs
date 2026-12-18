@@ -822,6 +822,7 @@ fn mandatory_integer_cost_is_signed_in_the_reported_root_bound() {
         } else {
             Problem::maximize
         };
+
         let p = build(
             vec![sign * 7., sign * 8., sign * 0.25],
             Csr::from_triplets(2, 3, [(0, 0, 10.), (0, 1, 10.), (0, 2, -1.), (1, 2, 1.)]).unwrap(),
