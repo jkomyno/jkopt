@@ -108,6 +108,7 @@ pub(super) fn solve(
 
                     for h in 0..=k {
                         let r = rows[h] as usize;
+                        debug_assert!(r <= i);
                         let v = values[h] * scale;
 
                         if m <= 8 {
@@ -119,6 +120,7 @@ pub(super) fn solve(
                 }
             }
         }
+
         if m <= 8 {
             for i in 0..m {
                 for j in 0..=i {
@@ -185,7 +187,7 @@ pub(super) fn solve(
             let target = x[index].clamp(bounds.lower()[index], bounds.upper()[index]);
             let denom = 1. - inverse[index] * a.row_dot(index, &direction);
 
-            if denom <= f64::EPSILON || !denom.is_finite() {
+            if denom <= f64::EPSILON.sqrt() || !denom.is_finite() {
                 return None;
             }
             let step = (x[index] - target) / denom;
