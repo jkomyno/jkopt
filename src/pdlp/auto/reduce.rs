@@ -329,13 +329,22 @@ impl Reduction {
         plan: ReductionPlan,
     ) -> Option<Self> {
         let compact = plan == ReductionPlan::Compact;
+        // Preserve the existing boxed start when simplex can flip a
+        // variable between distinct finite endpoints. Propagation also
+        // changes the scaling and pivot order on these models.
+        let vars = p.var_bounds();
         let propagate = plan == ReductionPlan::Simplex
             && p.row_bounds().lower() != p.row_bounds().upper()
-            && p.var_bounds()
+            && vars
                 .lower()
                 .iter()
-                .zip(p.var_bounds().upper())
-                .any(|(&l, &u)| l == 0. && u == 0.);
+                .zip(vars.upper())
+                .any(|(&l, &u)| l == 0. && u == 0.)
+            && vars
+                .lower()
+                .iter()
+                .zip(vars.upper())
+                .all(|(&l, &u)| l == u || u.is_infinite());
 
         let remove_fixed = propagate || compact || plan == ReductionPlan::MixedInterior;
         let boxed = plan == ReductionPlan::Boxed;
@@ -810,7 +819,7 @@ mod tests {
     fn cascading_zero_bounds_restore_both_price_signs() {
         // x <= 0, x - y >= 0, y + z <= 0. Undo in reverse so
         // the first row absorbs the price of the second.
-        let p = Problem::minimize(
+        let mut p = Problem::minimize(
             vec![-1., -8., -3., 0., 0., 0.],
             Csr::from_triplets(
                 4,
@@ -855,6 +864,13 @@ mod tests {
             super::super::kkt::evaluate(&p, &point.x, &point.y, &mut Default::default()).worst(),
             0.
         );
+
+        let mut upper = p.var_bounds().upper().to_vec();
+        upper[3] = 5.;
+        p.set_var_bounds(Bounds::new(vec![0.; 6], upper).unwrap())
+            .unwrap();
+        let boxed = Reduction::new(&p, || false, ReductionPlan::Simplex).unwrap();
+        assert!(boxed.forced.is_empty());
     }
 
     #[test]
