@@ -141,6 +141,12 @@ fn solve(
 
     if !groups.is_empty() && opts.iteration_limit - *iterations >= groups.len() as u64 {
         *iterations += basis.start_unit_groups(p, groups);
+    } else if groups.is_empty()
+        && p.num_vars() >= 2 * p.num_rows()
+        && p.constraints().nnz() <= 3 * p.num_vars()
+        && opts.iteration_limit - *iterations >= p.num_rows() as u64
+    {
+        *iterations += basis.start_triangular(p);
     }
     let result = basis.solve_after(p, opts, start, *iterations);
     *iterations = result.iterations;

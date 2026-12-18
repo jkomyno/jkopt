@@ -345,6 +345,71 @@ impl Simplex {
         Ok(simplex)
     }
 
+    // On a fresh activity basis, exchange zero-cost columns for fixed
+    // activities. Each pivot row is absent from every earlier column,
+    // so the selected submatrix is triangular with nonzero diagonal.
+    // The basic costs remain zero, preserving dual feasibility.
+    #[cfg(feature = "direct")]
+    pub(super) fn start_triangular(&mut self, p: &Problem) -> u64 {
+        let n = p.num_vars();
+
+        // Keep the zero prices dual feasible. In particular no open
+        // price may trigger the auxiliary box on this structural basis.
+        if p.row_bounds().lower() != p.row_bounds().upper()
+            || p.objective()
+                .iter()
+                .zip(p.var_bounds().lower())
+                .any(|(&c, &l)| c < 0. || (c > 0. && !l.is_finite()))
+        {
+            return 0;
+        }
+
+        let mut order: Vec<_> = (0..n)
+            .filter(|&j| p.objective()[j] == 0. && self.columns.row(j).0.len() <= 6)
+            .collect();
+        order.sort_by_key(|&j| self.columns.row(j).0.len());
+        let mut covered = vec![false; p.num_rows()];
+        let mut count = 0;
+
+        for j in order {
+            let (ix, vs) = self.columns.row(j);
+            let mut best = None;
+            let mut largest = 0_f64;
+            let mut score = 0.;
+
+            for (&i, &a) in ix.iter().zip(vs) {
+                largest = largest.max(a.abs());
+                let i = i as usize;
+
+                if !covered[i] && a.abs() > score {
+                    score = a.abs();
+                    best = Some(i);
+                }
+            }
+            if let Some(i) = best
+                && score >= PIVOT_TOLERANCE.max(1e-4 * largest)
+            {
+                self.status[n + i] = Lower;
+                self.status[j] = Basic;
+                self.basic[i] = j;
+                count += 1;
+
+                for &r in ix {
+                    covered[r as usize] = true;
+                }
+            }
+        }
+        if count > 0
+            && !self
+                .factor
+                .rebuild(&self.columns, &mut self.basic, &mut self.weights)
+        {
+            self.reset(p);
+        }
+
+        count
+    }
+
     // Called on a fresh activity basis. Each selected unit sum has
     // disjoint support, so earlier exchanges leave the next column intact.
     #[cfg(feature = "direct")]
@@ -2588,6 +2653,43 @@ mod tests {
             assert_eq!(sol.status, Status::Optimal);
             assert_eq!(sol.x, [rhs, 0.]);
         }
+    }
+
+    #[cfg(feature = "direct")]
+    #[test]
+    fn triangular_start_uses_fresh_rows_and_preserves_zero_prices() {
+        let make = |cost| {
+            Problem::minimize(
+                vec![0., 0., 0., cost],
+                Csr::from_triplets(
+                    2,
+                    4,
+                    [
+                        (0, 0, 1.),
+                        (0, 1, 1.),
+                        (1, 1, 1.),
+                        (0, 2, 2.),
+                        (1, 2, 2.),
+                        (1, 3, 1.),
+                    ],
+                )
+                .unwrap(),
+                Bounds::equal_to(vec![3., 1.]).unwrap(),
+                Bounds::nonnegative(4),
+            )
+            .unwrap()
+        };
+        let p = make(2.);
+        let mut simplex = Simplex::new(&p).unwrap();
+        assert_eq!(simplex.start_triangular(&p), 2);
+        let sol = simplex.solve(&p, &Settings::default());
+        assert_eq!(sol.status, Status::Optimal);
+        assert_eq!(sol.x, [2., 1., 0., 0.]);
+        assert_eq!(sol.y, [0., 0.]);
+        let open = make(-1.);
+        let mut simplex = Simplex::new(&open).unwrap();
+        assert_eq!(simplex.start_triangular(&open), 0);
+        assert_eq!(simplex.basic, [4, 5]);
     }
 
     #[test]
