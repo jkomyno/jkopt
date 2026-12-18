@@ -123,7 +123,12 @@ pub(super) fn trial(
             }
             if (x[j] == 0. && miss > 0.) || (x[j] != 0. && miss < 0.) {
                 ok = false;
-                let delta = 1.6 * miss / norms[j];
+                // Clipping a price at zero can leave the other corrections
+                // too small to change a floating-point value. Aim a few
+                // ulps inside the half-space on tiny misses. The next
+                // sweep still checks the original inequality.
+                let step = miss.abs().max(8. * f64::EPSILON * c.abs());
+                let delta = 1.6 * step.copysign(miss) / norms[j];
 
                 if !delta.is_finite() {
                     return None;
@@ -177,6 +182,25 @@ mod tests {
                 0.
             );
         }
+    }
+
+    #[test]
+    fn clipped_price_can_clear_a_one_ulp_miss() {
+        // The second price stays at zero. The first must reach -1/2
+        // to support the second column, while the first limits it to
+        // at least -4/3.
+        let lp = Problem::minimize(
+            vec![4., -1.],
+            Csr::from_triplets(2, 2, [(0, 0, -3.), (0, 1, 2.), (1, 0, -1.), (1, 1, -1.)]).unwrap(),
+            Bounds::at_most(vec![0.; 2]).unwrap(),
+            Bounds::nonnegative(2),
+        )
+        .unwrap();
+        let point = trial(&lp, &Settings::default(), Instant::now(), &mut 0).unwrap();
+        assert_eq!(point.x, [0., 0.]);
+        assert_eq!(point.y[1], 0.);
+        assert!(-3. * point.y[0] <= 4.);
+        assert!(2. * point.y[0] <= -1.);
     }
 
     #[test]
