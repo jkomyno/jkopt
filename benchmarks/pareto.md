@@ -11,12 +11,38 @@ both HiGHS modes, quadratic and conic solvers and the full MIPLIB list.
 HiGHS IPM beat jkopt on time and all three residuals on `dfl001`.
 The earlier PIQP lead on `ksip` reversed in the projection runs below.
 
+## Sparse Newton updates at `1959dff`
+
+Only the diagonal of the augmented Newton matrix changes between steps.
+For sparse simplicial factors, jkopt now stores each row's predecessors,
+the corresponding factor slots and the permuted off-diagonal inputs.
+A numeric update can then reuse those lists and write the same LDLᵀ
+storage that faer uses for the solves. The extra space counts against
+the factor budget. Eligibility requires at most 262,144 factor entries
+and an average of at most 16 entries per column.
+
+In the [five-round development run](results/pareto/maros-sparse-focus.tsv)
+the cache at `45365be` improved 18 of 21 medians against `22ef32d`.
+The median on `qgrow22` improved from 19.875 to 17.569 ms but PIQP still
+took 14.252 ms. The two builds beat PIQP on the same five cases.
+A separate experiment replacing faer's triangular solves slowed 13 of
+the 21 cases and was dropped. The subsequent storage check at `1959dff`
+also accounts for the transpose and scratch arrays when deciding whether
+to build the cache.
+
+Use `python3 scripts/pareto_report.py --ranges --suite maros-sparse-focus`
+to compare timing ranges. A lead needs the slowest time on one side
+to beat the fastest on the other. Any overlap, including a shared
+endpoint, goes in its own column. These ranges describe the observed
+runs and have no statistical confidence level.
+
 ## Cold starts and structured QPs at `22ef32d`
 
 The [development run](results/pareto/maros-adaptive-focus.tsv) compares
 25 models in five rotating rounds. All passed independent checks with
 both jkopt builds. The candidate beat PIQP 0.8.2 on time on 18 models,
-up from nine for the `baseline` rows (`bf3a8c6`) in that same run. The table shows medians and ranges in ms
+up from nine for the `baseline` rows (`bf3a8c6`) in that same run.
+The table shows medians and ranges in ms
 including setup. Speedup compares the two jkopt medians.
 
 | Model | Previous | jkopt | PIQP | Speedup |
@@ -74,6 +100,7 @@ Gurobi excluded 102 cases under the local license. The other six
 unpaired Gurobi cases failed verification in at least one round.
 Comparing both builds with the same PIQP 0.8.2 trials in the full
 sweep, the candidate gained 11 timing wins and lost two (41 to 50).
+Ten gained wins had disjoint ranges. The exception was `cvxqp3_s`.
 The losses on `lotschd` and `hs268` were each about one microsecond.
 The ranges overlap on both, so those median differences are inconclusive.
 On `qgrow22` the median rose from 18.37 to 19.90 ms. Its primal residual
@@ -83,7 +110,8 @@ improved from 4.54e-7 to 3.76e-7 while its dual residual rose from
 ### Reproduce the adaptive QP runs
 
 Use the projection setup below with baseline `bf3a8c6`. Use `d48c5ea`
-for the candidate with the same solver code and the 0.8.2 pin. Run the reports from the checkout containing the archives.
+for the candidate with the same solver code and the 0.8.2 pin.
+Run the reports from the checkout containing the archives.
 
 ```sh
 compare_maros_qp --rounds 5 --time-limit 0.5 --only cvxqp1_m cvxqp2_m cvxqp3_m qfffff80 laser gouldqp2 gouldqp3 \

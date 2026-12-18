@@ -28,7 +28,10 @@ def dominates(a, b):
     return a != b and all(x <= y for x, y in zip(a, b, strict=True))
 
 
-def compare(suite, local, rounds, resources=False, losses=False, strict=False, quality=False):
+def compare(suite, local, rounds, resources=False, losses=False, strict=False, quality=False,
+            ranges=False):
+    if ranges and (resources or losses or strict or quality):
+        raise ValueError("timing ranges are a separate comparison mode")
     if quality and (resources or losses or strict):
         raise ValueError("quality is a separate comparison mode")
     samples = defaultdict(lambda: defaultdict(dict))
@@ -73,7 +76,11 @@ def compare(suite, local, rounds, resources=False, losses=False, strict=False, q
             if set(values) != set(range(1, rounds + 1)):
                 raise ValueError(f"incomplete trials for {suite} {solver} {case}")
             if None not in values.values():
-                times[solver][case] = tuple(map(median, zip(*values.values(), strict=True)))
+                if ranges:
+                    seconds = [trial[0] for trial in values.values()]
+                    times[solver][case] = min(seconds), max(seconds)
+                else:
+                    times[solver][case] = tuple(map(median, zip(*values.values(), strict=True)))
 
     ours = times.pop(local)
     if strict and not times:
@@ -127,8 +134,12 @@ def compare(suite, local, rounds, resources=False, losses=False, strict=False, q
                     )
             continue
         both = ours.keys() & theirs.keys()
-        faster = sum(dominates(ours[k], theirs[k]) for k in both)
-        slower = sum(dominates(theirs[k], ours[k]) for k in both)
+        if ranges:
+            faster = sum(ours[k][1] < theirs[k][0] for k in both)
+            slower = sum(theirs[k][1] < ours[k][0] for k in both)
+        else:
+            faster = sum(dominates(ours[k], theirs[k]) for k in both)
+            slower = sum(dominates(theirs[k], ours[k]) for k in both)
         yield (
             suite,
             solver,
@@ -146,6 +157,11 @@ def compare(suite, local, rounds, resources=False, losses=False, strict=False, q
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--ranges",
+        action="store_true",
+        help="count a lead only if every observed time beats every peer time on that model",
+    )
     mode.add_argument(
         "--quality",
         action="store_true",
@@ -204,7 +220,7 @@ if __name__ == "__main__":
             "both",
             "dominates" if multi else "faster",
             "dominated" if multi else "slower",
-            "incomparable_or_tied" if multi else "tied",
+            "incomparable_or_tied" if multi else ("overlap" if options.ranges else "tied"),
             "license_exclusions",
             sep="\t",
         )
@@ -218,6 +234,7 @@ if __name__ == "__main__":
         ("miplib-audit-retest", "jkopt", 5),
         ("miplib-holdout", "jkopt", 1),
         ("generated-fresh-audit", "auto", 4),
+        ("maros-sparse-focus", "jkopt", 5),
         ("maros-adaptive-focus", "jkopt", 5),
         ("maros-adaptive-full", "jkopt", 5),
         ("maros-structured-focus", "jkopt", 5),
@@ -501,6 +518,7 @@ if __name__ == "__main__":
             *args,
             resources=has_resources and (resources or options.require_dominance),
             quality=options.quality,
+            ranges=options.ranges,
             losses=options.losses,
             strict=options.require_dominance,
         ):

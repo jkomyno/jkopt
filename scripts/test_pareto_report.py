@@ -31,6 +31,7 @@ class ComparisonTest(unittest.TestCase):
             ("generated-fresh-audit", 120, (*lp, "gurobi"), 4),
             ("generated-audit-retest", 4, lp, 8),
             ("netlib-audit-retest", 8, lp, 5),
+            ("maros-sparse-focus", 21, (*qp, "proxqp", "baseline"), 5),
             ("maros-adaptive-focus", 25, (*qp, "baseline"), 5),
             ("maros-adaptive-full", "maros", (*qp, "baseline"), 5),
             ("maros-structured-focus", 14, (*qp, "baseline"), 5),
@@ -66,6 +67,25 @@ class ComparisonTest(unittest.TestCase):
                     for row in rows
                 )
                 self.assertEqual(observed, Counter(product(cases, solvers, range(1, rounds + 1))))
+
+    def test_timing_ranges_require_separation_and_complete_verification(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(report, "RESULTS", Path(tmp)):
+            rows = ["round\tname\tsolver\tverified\tseconds"]
+            for name, local, peer in [
+                ("faster", [1, 2], [3, 4]),
+                ("slower", [5, 6], [3, 4]),
+                ("touch", [2, 3], [3, 4]),
+                ("overlap", [2, 5], [3, 4]),
+                ("failed", [1, None], [3, 4]),
+            ]:
+                for solver, samples in [("local", local), ("peer", peer)]:
+                    for trial, seconds in enumerate(samples, 1):
+                        rows.append(f"{trial}\t{name}\t{solver}\t{seconds is not None}\t{seconds}")
+            (Path(tmp) / "trial.tsv").write_text("\n".join(rows))
+            self.assertEqual(
+                list(report.compare("trial", "local", 2, ranges=True)),
+                [("trial", "peer", 5, 4, 5, 4, 1, 1, 2, 0)],
+            )
 
     def test_license_exclusion_is_unresolved_even_if_local_passes(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(report, "RESULTS", Path(tmp)):
