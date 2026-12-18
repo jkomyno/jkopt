@@ -274,6 +274,7 @@ pub(in crate::pdlp) struct NewtonSystem<'a> {
     dual_shift: f64,
     inequalities: usize,
     centering_floor: f64,
+    refinement_threshold: f64,
     work: Work,
 }
 
@@ -315,10 +316,19 @@ impl<'a> NewtonSystem<'a> {
                 && limit == super::TRIAL_VALUES
                 && q.nrows() <= 4096
                 && q.nnz() >= q.nrows().div_ceil(2)
-                && q.nnz() < q.nrows()
-                && q.values().iter().all(|v| v.abs() < 1e3)
             {
-                system.centering_floor = 0.005;
+                if q.nnz() < q.nrows() && q.values().iter().all(|v| v.abs() < 1e3) {
+                    system.centering_floor = 0.005;
+                }
+
+                // For short sparse factors, checking both unshifted
+                // directions can cost as much as the triangular solves.
+                // Delay refinement until complementarity is small, but
+                // retain the earlier checks for very sparse or strongly
+                // coupled Hessians and for larger factor budgets.
+                if system.pattern.is_some() && q.nnz() <= 2 * q.nrows() {
+                    system.refinement_threshold = 1e-6;
+                }
             }
 
             return Some(system);
@@ -429,6 +439,7 @@ impl<'a> NewtonSystem<'a> {
                 signs
             }),
             inequalities,
+            refinement_threshold: 1e-3,
             centering_floor: if problem.phase_one { 0. } else { 0.02 },
             work: Work {
                 rhs: vec![0.; n + m],
@@ -550,7 +561,7 @@ impl<'a> NewtonSystem<'a> {
         // resolve small changes in the quadratic gradient.
         let refinements = if (self.problem.hessian.is_some()
             && factor.values.len() <= super::TRIAL_VALUES
-            && mu < 1e-3)
+            && mu < self.refinement_threshold)
             || self.problem.phase_one
             || mu <= f64::EPSILON.sqrt()
         {
@@ -741,7 +752,7 @@ mod tests {
     use crate::Bounds;
 
     #[test]
-    fn smaller_centering_floor_is_limited_to_moderate_partial_curvature() {
+    fn centering_and_refinement_follow_curvature_and_factor_budget() {
         let n = 5;
         let mut qp = Inequalities {
             matrix: Csr::from_triplets(n, n, (0..n).map(|i| (i, i, 1.))).unwrap(),
@@ -754,23 +765,31 @@ mod tests {
 
         let limit = super::super::TRIAL_VALUES;
 
-        for (count, value, budget, expected) in [
-            (1, 1., limit, 0.02),
-            (2, 1., limit, 0.02),
-            (3, 1., limit, 0.005),
-            (4, 1., limit, 0.005),
-            (5, 1., limit, 0.02),
-            (3, 1e3, limit, 0.02),
-            (3, 1., 2 * limit, 0.02),
+        for (count, value, budget, floor, threshold) in [
+            (1, 1., limit, 0.02, 1e-3),
+            (2, 1., limit, 0.02, 1e-3),
+            (3, 1., limit, 0.005, 1e-6),
+            (4, 1., limit, 0.005, 1e-6),
+            (5, 1., limit, 0.02, 1e-6),
+            (3, 1e3, limit, 0.02, 1e-6),
+            (3, 1., 2 * limit, 0.02, 1e-3),
         ] {
             qp.hessian = Some(Csr::from_triplets(n, n, (0..count).map(|j| (j, j, value))).unwrap());
             let trial = NewtonSystem::for_trial(&qp, budget).unwrap();
-            assert_eq!(trial.centering_floor, expected);
+            assert_eq!(trial.centering_floor, floor);
+            assert_eq!(trial.refinement_threshold, threshold);
         }
+
+        let diagonal = (0..n).map(|j| (j, j, 4.));
+        let links = (1..n).flat_map(|j| [(j - 1, j, 1.), (j, j - 1, 1.)]);
+        qp.hessian = Some(Csr::from_triplets(n, n, diagonal.chain(links)).unwrap());
+        let coupled = NewtonSystem::for_trial(&qp, limit).unwrap();
+        assert_eq!(coupled.refinement_threshold, 1e-3);
 
         qp.phase_one = true;
         let phase = NewtonSystem::for_trial(&qp, limit).unwrap();
         assert_eq!(phase.centering_floor, 0.);
+        assert_eq!(phase.refinement_threshold, 1e-3);
     }
 
     #[test]
