@@ -2184,6 +2184,20 @@ the slack-to-price ratio on sides pinned at both minima. On sides
 with large initial slack, raising the price can increase initial
 complementarity. Phase I and fixed rows are unaffected.
 
+In [the QP corrector](../src/pdlp/direct/interior.rs), a nearly
+full affine step can signal that centering would delay convergence.
+With nonzero curvature outside Phase I, require mean complementarity
+below `1e-3` in scaled units, both affine step limits at least 0.99
+and predicted mean complementarity below 1% of its current value.
+Then use the cubic centering rule without a floor. If both corrected
+step limits also reach 0.99, test a fraction of
+`1 - sqrt(f64::EPSILON)` of each feasible step. Use it only when the
+resulting mean complementarity is positive and below the same 1%
+threshold. Otherwise retain the usual 0.995 fraction. This test
+reuses the computed directions and needs no additional factorization.
+It estimates only complementarity. The ordinary checks in
+original coordinates still determine acceptance.
+
 During an ordinary QP trial, the Newton solver normally starts
 refining directions against the unshifted equations below mean
 complementarity `1e-3` for factors within the standard budget.
@@ -2197,6 +2211,15 @@ can also try a predictor-corrector solve with the scaled Hessian.
 Ordinarily it waits at least 128 iterations, limits numeric Newton factor
 values to 24 MiB and allows the trial up to half the solve time including
 elapsed time.
+
+An automatic QP solve with no prior iterations can also try Newton
+at a check between iterations 64 and 127 when the largest KKT error
+exceeds four times the square root of the requested tolerance.
+This empirical shortcut requires at least 128 allowed iterations,
+8 to 1,024 variables, fewer than 1,024 total row and variable bounds
+and the standard trial factor budget. It excludes the regression fit.
+The shortcut uses the same single trial and fallback budget. See the
+[measured tradeoffs](../benchmarks/pareto.md#qp-accuracy).
 
 When the ADMM factor already exceeds that size and the Hessian is diagonal,
 the trial can start after 32 iterations and run until 90% of the time limit.

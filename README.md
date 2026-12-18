@@ -473,17 +473,17 @@ The [cross-solver report](benchmarks/pareto.md) separates verified
 coverage, speed and solution quality. It also lists the
 [next three priorities](benchmarks/pareto.md#next-three-priorities).
 
-In a [three-round Maros–Mészáros comparison](benchmarks/pareto.md#qp-starting-margins)
-at `1e-6` with 0.5 seconds per solve, both jkopt builds passed all
-rounds on 128 of 138 QPs. With `direct`, the new build had the lower
-median time on 81 of 120 shared passes against PIQP 0.8.2 and all
-30 against Gurobi 14. Gurobi's license excluded 102 models and six
-more missed the checks. The timer includes setup and Gurobi model
-construction. On time and all three residuals together, jkopt dominated
-PIQP on 24 models and PIQP dominated on 25. The two builds differed in
-median objectives or residuals on three shared passes. All three ran
-faster with at least one larger residual within tolerance. The host
-was busy. Both builds passed two additional models on a separate retest.
+In the [three-round QP comparison](benchmarks/pareto.md#qp-accuracy)
+at `1e-6` and 0.5 seconds per solve, both jkopt builds with `direct`
+verified 130 of 138 Maros–Mészáros cases. Median duality gap fell
+from 1.75e-8 to 3.52e-9, with 13 smaller gaps and two larger ones.
+The new build was faster on 78 of 130 shared medians. On the 121
+cases verified by both jkopt and PIQP 0.8.2, jkopt won 78 timings.
+PIQP retained the lower median gap, 8.01e-11 against 3.97e-9.
+Considering time and all three residuals together, jkopt dominated
+on 26 models and PIQP on 25. Gurobi 14 verified 30 models, excluded
+102 under its license and missed six others. jkopt won all 30 shared
+timings. Timings include setup and Gurobi model construction.
 
 In an earlier M1 Pro run, the automatic QP solver with `direct` passed independent
 residual checks on [138 of 138 Maros–Mészáros QPs](benchmarks/README.md#full-automatic-qp-sweep)

@@ -7,13 +7,13 @@ The [cross-suite comparison](pareto.md) reports checked coverage and paired
 solve times for LPs, MILPs, quadratic programs and conic problems.
 Start with the [remaining gaps](pareto.md#next-three-priorities) and
 the [one-second Netlib comparison](pareto.md#netlib-trials).
-To recompute the LP and QP comparisons and the 18-model and six-model QP retests
+To recompute the LP and QP comparisons and the 24-model and eight-model QP comparisons
 from the repository root, run
 
 ```sh
-python3 -B scripts/pareto_report.py --suite netlib-trials --suite netlib-steps --suite netlib-repeat --suite maros-margins --suite maros-margins-focus --suite maros-margins-repeat
-python3 -B scripts/pareto_report.py --suite netlib-trials --suite netlib-steps --suite netlib-repeat --suite maros-margins --suite maros-margins-focus --suite maros-margins-repeat --quality
-python3 -B scripts/pareto_report.py --suite netlib-trials --suite netlib-steps --suite netlib-repeat --suite maros-margins --suite maros-margins-focus --suite maros-margins-repeat --ranges
+python3 -B scripts/pareto_report.py --suite netlib-trials --suite netlib-steps --suite netlib-repeat --suite maros-accuracy --suite maros-accuracy-focus --suite maros-accuracy-repeat
+python3 -B scripts/pareto_report.py --suite netlib-trials --suite netlib-steps --suite netlib-repeat --suite maros-accuracy --suite maros-accuracy-focus --suite maros-accuracy-repeat --quality
+python3 -B scripts/pareto_report.py --suite netlib-trials --suite netlib-steps --suite netlib-repeat --suite maros-accuracy --suite maros-accuracy-focus --suite maros-accuracy-repeat --ranges
 ```
 
 The first command counts median timing wins. The second includes

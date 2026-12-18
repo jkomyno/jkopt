@@ -14,10 +14,10 @@ The earlier PIQP lead on `ksip` reversed in the projection runs below.
 
 ## Next three priorities
 
-1. **Reduce sparse QP factorization and solve time.** PIQP still led
-   on 39 of 120 shared medians in the [latest sweep](#qp-starting-margins).
-   Target `qsctap1` and `qscsd8` and check fresh QPs before broadening
-   the starting rule. Track the higher gap on `qsctap3`.
+1. **Improve QP accuracy and time together.** PIQP still won
+   43 of 121 shared timings in the [latest sweep](#qp-accuracy).
+   Investigate the larger gaps on `hs21` and `primalc2` and the
+   cost of each Newton step on `qbandm` and `dual3`.
 2. **Reduce LP factorization cost.** On [dfl001](#dfl001-factorization)
    the next experiment needs to reduce numerical factor work or Newton
    steps. Track intermittent misses on `maros-r7` and `pilot87` in
@@ -31,6 +31,131 @@ The earlier PIQP lead on `ksip` reversed in the projection runs below.
    improvement](#mandatory-integer-costs). Keep the separate
    [reference dispute](milp-23.md#why-the-official-audit-fails) out of
    the win count until it is resolved.
+
+## QP accuracy
+
+In `5fdbc6a` and `9434a7b`, a [predictor-corrector step](../docs/architecture.md)
+can move closer to the boundary when the affine and corrected
+directions both predict at least a 99% reduction in complementarity.
+This reuses the current Newton factor. A separate change lets slow
+ADMM runs on compact QPs try Newton at 64 iterations instead of 128.
+The acceptance test, iteration cap and time allowance are unchanged.
+
+In development, relaxing centering on small complementarity alone
+increased `qrecipe` from 11 to 604 iterations. Switching every warmup
+to 16 iterations also hurt several problems that ADMM solved quickly.
+The retained rules check predicted progress and current residuals.
+The Maros cases informed these choices. Both comparisons below use
+one thread, release builds with `direct`, a 0.5 s limit and absolute
+tolerance `1e-6` with the [existing timing conventions](#maros-refinement).
+The baseline has the QP code from `06fa249`. The trials rotate solver
+order on a busy shared host.
+
+The [three-round sweep](results/pareto/maros-accuracy.tsv) started
+at a one-minute load average of 28.07. Each entry below compares
+only models verified in all three rounds by both solvers. Joint wins
+require weak improvement in time, primal residual, dual residual and
+gap, with at least one strict improvement.
+
+| Peer | Verified jkopt / peer | Shared | Faster / slower | Disjoint wins / losses | Joint wins / losses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Previous | 130 / 130 | 130 | 78 / 52 | 22 / 6 | 71 / 49 |
+| PIQP 0.8.2 | 130 / 121 | 121 | 78 / 43 | 74 / 35 | 26 / 25 |
+| Gurobi 14 | 130 / 30 | 30 | 30 / 0 | 30 / 0 | 8 / 0 |
+
+Gurobi excluded 102 models under its license and missed six others.
+Both jkopt builds timed out on the same eight cases. The earlier
+[margin comparison](#qp-starting-margins) used a different shared
+set, so its counts cannot measure this change.
+
+For each shared case, take the median over rounds, then the median
+over cases. Compared with the prior build, median gap fell from
+1.75e-8 to 3.52e-9. Only 15 models changed gap, with 13 improvements
+and two regressions. On `qsctap3` it fell from 7.43e-7 to 1.26e-10.
+On `primalc2` it rose from 1.74e-10 to 1.84e-10, and on `hs21` it
+rose from 1.54e-7 to 9.80e-7. The latter saved one iteration but
+increased relative reference error to 1.9e-6. Reference objective
+error is tracked separately from the acceptance test.
+
+Median primal residual fell from 1.73e-13 to 7.69e-14 and median
+dual residual from 7.48e-15 to 5.22e-15. Three primal and four dual
+residuals increased. On the 121 shared PIQP cases, jkopt's median gap
+was 3.97e-9 against PIQP's 8.01e-11. PIQP returned a smaller gap
+on 76 cases.
+
+A [seven-round repeat](results/pareto/maros-accuracy-repeat.tsv)
+included the six disjoint slowdowns, `liswet12` and `qsctap2`.
+The six slower medians persisted, but the timing ranges overlapped
+on all eight models. The largest absolute slowdown was `liswet12`
+at 92.62 ms versus 90.85 ms. Only `qsctap2` improved its median,
+from 8.88 ms to 8.74 ms.
+
+In a separate [iteration check](results/qp-iterations.tsv), 15 of
+128 cases took fewer iterations and none took more. We selected
+first-round verified jkopt cases below 190 ms from the
+[previous sweep](results/pareto/maros-margins.tsv) and ran each
+build once per model. The six cases saving 64 iterations were
+`dual1`, `dual3`, `hs118`, `qbandm`, `qisrael` and `values`.
+This counts ADMM and Newton iterations together. They have different
+costs, so compare timings separately.
+
+### Nine-round comparison
+
+On [24 development cases](results/pareto/maros-accuracy-focus.tsv),
+the new build improved 16 median times, with four nonoverlapping
+wins and no nonoverlapping losses against the prior build. PIQP
+won 16 of 24 medians. Gurobi verified eight and excluded 16.
+The one-minute load average started at 33.40 and Rust tests
+overlapped the run. Times below are medians and ranges in milliseconds.
+
+| Model | Previous | jkopt | PIQP |
+| --- | ---: | ---: | ---: |
+| dual1 | 2.242 (2.151–2.913) | 1.822 (1.769–2.044) | 1.343 (1.312–1.399) |
+| dual3 | 4.368 (4.247–4.486) | 3.728 (3.643–11.653) | 2.615 (2.537–2.922) |
+| hs118 | 0.218 (0.211–0.306) | 0.194 (0.186–0.199) | 0.099 (0.096–0.122) |
+| values | 2.487 (2.400–3.639) | 2.153 (2.080–2.714) | 1.145 (1.067–1.373) |
+| qbandm | 6.110 (5.951–6.684) | 5.327 (5.169–5.513) | 3.425 (3.288–3.555) |
+| qisrael | 4.370 (4.188–4.828) | 3.839 (3.805–4.136) | 2.726 (2.673–2.837) |
+| qsctap3 | 11.391 (11.107–12.540) | 11.516 (11.221–11.850) | 12.363 (12.162–12.678) |
+| qscsd8 | 7.557 (7.408–8.469) | 7.586 (7.410–7.784) | 6.273 (6.091–7.694) |
+
+### Generated chains
+
+The [independent objective check](../scripts/check_qp_chains.py)
+uses 24 new strictly convex QPs. Variables lie in [0, 2] with one
+fixed sum. The Hessian combines a positive diagonal with an optional
+path Laplacian. The prescribed solution has gradient +1 at zero,
+−1 at two and zero elsewhere, so every feasible direction has
+nonnegative directional derivative. The positive diagonal makes
+the minimizer unique. The script evaluates objective error from the
+quadratic expansion around that solution and measures the maximum
+absolute violation of the bounds and sum. The gap comes from jkopt.
+
+In the [paired check](results/qp-chains.tsv) both builds reported
+optimal on all 24 cases at both tolerances. Maximum violation was
+6.89e-11. At `1e-6`, two objective errors fell, including the coupled
+512-variable unit-scale case from 2.85e-7 to 1.49e-12 at six steps.
+Both builds had relative objective error 1.054e-6 at scale 10,000
+on that size despite a passing gap of 9.55e-7. The solver tolerance
+does not directly bound this reference error. At `1e-8`, three errors
+fell and one rose from 1.46e-9 to 7.16e-9 with two fewer iterations.
+All were below 1e-8. These checks measure accuracy only.
+
+### Reproduce the accuracy runs
+
+Use the [build helper](#reproduce-the-three-solver-comparisons)
+to save the prior benchmark in `$d/base` at `06fa249` and the prior
+CLI in `$d/previous` at `d8e0df7`. Save `9434a7b` in `$d/after`
+and run the comparisons at that revision with the current scripts.
+For iteration counts use the two saved `maros` binaries with
+`--method auto --time-limit .5 --tolerance 1e-6 --max-nnz 1000000000 --only NAME`.
+
+```sh
+python3 scripts/check_qp_chains.py "$d/previous/jkopt" "$d/after/jkopt"
+uv run --python 3.14.6 --with gurobipy==14.0.0 scripts/compare_maros.py --rounds 9 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt piqp gurobi --only cvxqp1_s dual1 dual3 hs118 hs21 primalc1 primalc2 primalc5 primalc8 qafiro qbandm qbore3d qisrael qscsd1 qscsd8 qsctap1 qsctap2 qsctap3 qship04l qstandat values qrecipe liswet12 qgrow7
+uv run --python 3.14.6 --with gurobipy==14.0.0 scripts/compare_maros.py --rounds 3 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt piqp gurobi
+uv run --python 3.14.6 --with gurobipy==14.0.0 scripts/compare_maros.py --rounds 7 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt piqp gurobi --only cont-101 cvxqp3_s liswet7 qscorpio stadat1 stadat2 liswet12 qsctap2
+```
 
 ## QP starting margins
 
