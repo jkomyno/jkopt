@@ -375,7 +375,7 @@ mod tests {
 
     #[test]
     fn mixed_faces_recover_planted_prices_under_row_scaling() {
-        // At x = (1,-2,3) the first two faces have prices 2 and -3.
+        // At x = (1,-2,3) the signed row duals are 2/scale and -3.
         // Hx+c = (-1,5,-1) = Aᵀy. All other rows are strictly slack.
         for scale in [1e-4, 1., 1e4] {
             let entries = (0..24).flat_map(|i| {
@@ -442,6 +442,36 @@ mod tests {
         let result = Solver::new_auto(&p, settings).unwrap().solve();
         assert_eq!(result.status, Status::IterationLimit);
         assert_eq!(result.iterations, 2);
+    }
+
+    #[test]
+    fn shift_cannot_certify_a_free_linear_direction() {
+        // The shifted minimizer is finite, but x[1] can grow without
+        // bound in the original problem and has reduced cost -1.
+        let p = Problem::minimize(
+            vec![0., -1.],
+            Csr::from_triplets(16, 2, (0..16).map(|i| (i, 0, 1.))).unwrap(),
+            Bounds::at_most(vec![1.; 16]).unwrap(),
+            Bounds::free(2),
+        )
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(2, 2, [(0, 0, 2.)]).unwrap())
+        .unwrap();
+
+        let settings = Settings {
+            iteration_limit: 10,
+            ..Settings::default()
+        };
+
+        let mut used = 0;
+        let point = solve(&p, &settings, Instant::now(), &mut used).unwrap();
+        assert!(point.x[1] > 1e9);
+
+        let mut solver = Solver::new_auto(&p, settings).unwrap();
+        let result = solver.solve();
+        assert_ne!(result.status, Status::Optimal);
+        assert!(matches!(solver.backend, crate::pdlp::Backend::Direct(_)));
+        assert!(result.iterations <= 10);
     }
 
     #[test]

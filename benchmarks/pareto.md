@@ -48,13 +48,17 @@ on each run. All other columns use the repeat. Baseline is `47a6aab`.
 | dualc8 | 0.0621 | 0.0620 | 1.2772 | 20.6× | 1.3375 | 2.6551 | 1.9673 | 1.5815 |
 | ksip | 0.3408 | 0.3300 | 447.6259 | 1356.3× | 5.4056 | 15.2108 | failed | 15.7940 |
 
-Both runs gave jkopt the fastest verified median on all five.
+Both runs gave jkopt the fastest verified median on all five development
+models. These timings do not establish performance on unseen inputs.
 OSQP reached its iteration limit on `ksip`. Each check requires a successful
 status, time within budget and primal residual, dual residual and gap at
 most 1e-6 from the independent checker. Reference objective error is
 reported separately. On `ksip` it fell from 2.81e-6 to 1.24e-9.
 In the repeat, jkopt beat PIQP on time and all three residual measures on
-one model, `ksip`. The other four had tradeoffs.
+one model, `ksip`. The other four had tradeoffs. Against baseline, the
+median gap on `dualc8` rose from 3.79e-11 to 9.29e-9, within tolerance.
+A global shift can also distort small curvatures on badly scaled inputs
+and cost a failed trial before fallback.
 
 ### All 138 QPs, two rounds with a 0.5-second limit
 
@@ -62,7 +66,9 @@ The [full sweep](results/pareto/maros-projection-full.tsv) verified the
 same 127 models on both jkopt builds in both rounds. On 122 of those,
 the reported objectives and all three residual measures matched exactly.
 The other five are the models above. A time win requires a lower median
-where both solvers passed twice. Small differences can be noise.
+where both solvers passed twice. Outside the five affected cases, treat
+timing differences from baseline as noise. The 83/44 split does not
+establish a gain on the 122 unchanged cases.
 
 | Peer | Verified | Both verified | jkopt faster | Peer faster |
 | --- | ---: | ---: | ---: | ---: |
@@ -81,7 +87,8 @@ and Gurobi 14.0.0 with one thread per solver. See the
 ### Reproduce the comparison
 
 Use the [audit setup](cross-solver-audit.md) and a checkout of `c9a306e`
-with the same benchmark cache. Build the baseline in a separate worktree.
+with the same benchmark cache. The comparison script pins the open-source
+solvers in its dependency list. Build the baseline in a separate worktree.
 Use the report commands from a checkout containing the archived runs.
 
 ```sh
@@ -92,14 +99,14 @@ import bench_binary
 bench_binary.build(Path(".."), "maros", ["direct"])')
 git worktree remove "$saved/base"
 compare_maros_qp() {
-  uv run --with gurobipy==14.0.0 scripts/compare_maros.py --baseline "$saved/maros" \
+  uv run --python 3.14.6 --with gurobipy==14.0.0 scripts/compare_maros.py --baseline "$saved/maros" \
     --solvers jkopt piqp clarabel osqp gurobi "$@"
 }
-compare_maros_qp --rounds 7 --time-limit 2 --only ksip dualc1 dualc2 dualc5 dualc8
-compare_maros_qp --rounds 2 --time-limit 0.5
-compare_maros_qp --rounds 7 --time-limit 2 --only ksip dualc1 dualc2 dualc5 dualc8
-python3 -B scripts/pareto_report.py --suite maros-projection-full --suite maros-projection-repeat
-python3 -B scripts/pareto_report.py --quality --suite maros-projection-full --suite maros-projection-repeat
+compare_maros_qp --rounds 7 --time-limit 2 --only ksip dualc1 dualc2 dualc5 dualc8 > "$saved/maros-projection-focus.tsv"
+compare_maros_qp --rounds 2 --time-limit 0.5 > "$saved/maros-projection-full.tsv"
+compare_maros_qp --rounds 7 --time-limit 2 --only ksip dualc1 dualc2 dualc5 dualc8 > "$saved/maros-projection-repeat.tsv"
+python3 -B scripts/pareto_report.py --suite maros-projection-focus --suite maros-projection-full --suite maros-projection-repeat
+python3 -B scripts/pareto_report.py --quality --suite maros-projection-focus --suite maros-projection-full --suite maros-projection-repeat
 ```
 
 ## Current LP comparison
