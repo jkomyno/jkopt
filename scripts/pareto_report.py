@@ -209,6 +209,8 @@ if __name__ == "__main__":
             sep="\t",
         )
     for args in [
+        ("cblib-audit-timeouts", "jkopt", 2),
+        ("maros-audit-timeouts", "jkopt", 2),
         ("cblib-audit-retest", "jkopt", 5),
         ("cblib-full", "jkopt", 2),
         ("miplib-audit-retest", "jkopt", 5),

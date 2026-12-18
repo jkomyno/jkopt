@@ -33,8 +33,10 @@ class ComparisonTest(unittest.TestCase):
             ("netlib-audit-retest", 8, lp, 5),
             ("maros-full", "maros", qp, 2),
             ("maros-audit-retest", 5, qp, 5),
+            ("maros-audit-timeouts", 11, qp, 2),
             ("cblib-full", "cblib", cone, 2),
             ("cblib-audit-retest", 5, cone, 5),
+            ("cblib-audit-timeouts", 8, cone, 2),
             ("miplib-holdout", "holdout", mip, 1),
             ("miplib-audit-retest", 5, mip, 5),
         ]:
