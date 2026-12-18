@@ -127,6 +127,8 @@ pub(super) enum DualPricing {
     #[default]
     Exact,
     #[cfg(feature = "direct")]
+    SparsePhaseOne,
+    #[cfg(feature = "direct")]
     Max,
     #[cfg(feature = "direct")]
     Unit,
@@ -1656,11 +1658,22 @@ impl Simplex {
         state.reduced[leaving] = -price;
         state.reduced[column] = 0.0;
 
+        // After forced substitutions, short tableau rows are frequent.
+        // During the auxiliary solve keep the previous pricing estimates
+        // on those exchanges and save a forward solve. An empty support
+        // denotes dense storage and still needs the full update.
+        #[cfg(feature = "direct")]
+        let reuse = matches!(self.pricing, DualPricing::SparsePhaseOne)
+            && state.phase == Phase::DualFeasibility
+            && (1..=4).contains(&pivot.support.len());
+        #[cfg(not(feature = "direct"))]
+        let reuse = false;
+
         // A primal step has no infeasible row to price. Restart dual
         // weights at one in case a later edit or rounding error needs them.
         if pivot.primal {
             self.weights.fill(1.);
-        } else {
+        } else if !reuse {
             self.update_dual_weights(row, pivot);
         }
 
@@ -2697,6 +2710,30 @@ mod tests {
         let mut simplex = Simplex::new(&open).unwrap();
         assert_eq!(simplex.start_triangular(&open), 0);
         assert_eq!(simplex.basic, [4, 5]);
+    }
+
+    #[cfg(feature = "direct")]
+    #[test]
+    fn short_phase_one_rows_retain_weights_and_recover_original_prices() {
+        // Include the activity column in the support. Four entries keep
+        // the initial estimate, five trigger the inverse row norm update.
+        for (width, weight) in [(3, 1.), (4, 0.25)] {
+            let n = 128;
+            let p = Problem::minimize(
+                (0..n).map(|j| if j == 0 { -1. } else { 1. }).collect(),
+                Csr::from_triplets(1, n, (0..width).map(|j| (0, j, 2.))).unwrap(),
+                Bounds::equal_to(vec![6.]).unwrap(),
+                Bounds::nonnegative(n),
+            )
+            .unwrap();
+            let mut simplex = Simplex::unscaled(&p).unwrap();
+            simplex.pricing = DualPricing::SparsePhaseOne;
+            let sol = simplex.solve(&p, &Settings::default());
+            assert_eq!(sol.status, Status::Optimal);
+            assert_eq!(sol.x[0], 3.);
+            assert_eq!(sol.y, [-0.5]);
+            assert_eq!(simplex.weights, [weight]);
+        }
     }
 
     #[test]

@@ -114,7 +114,7 @@ pub(super) fn simplex_trial(
     // Normalize activity rows after equality substitution. On larger
     // inequality systems balance column energy after folding bounds.
     let (scaling, pricing) = match plan {
-        _ if !reduction.forced.is_empty() => (Scaling::Energy, DualPricing::Exact),
+        _ if !reduction.forced.is_empty() => (Scaling::Energy, DualPricing::SparsePhaseOne),
         ReductionPlan::Boxed => (Scaling::Row, DualPricing::Exact),
         ReductionPlan::Compact if m < 256 => (Scaling::Automatic, DualPricing::Max),
         ReductionPlan::Compact if reduction.fixed.is_empty() => {
