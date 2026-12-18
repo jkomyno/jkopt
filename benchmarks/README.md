@@ -7,7 +7,7 @@ The [cross-suite comparison](pareto.md) reports checked coverage and paired
 solve times for LPs, MILPs, quadratic programs and conic problems.
 Start with the [remaining gaps](pareto.md#next-three-priorities) and
 the [one-second Netlib comparison](pareto.md#netlib-trials).
-To recompute the LP and QP comparisons and the 24-model and eight-model QP comparisons
+To recompute the LP and QP sweeps and both QP retests
 from the repository root, run
 
 ```sh

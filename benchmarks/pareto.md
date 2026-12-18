@@ -69,7 +69,8 @@ Both jkopt builds timed out on the same eight cases. The earlier
 set, so its counts cannot measure this change.
 
 For each shared case, take the median over rounds, then the median
-over cases. Compared with the prior build, median gap fell from
+over cases. The median of the 130 new-to-prior time ratios was
+0.995. Compared with the prior build, median gap fell from
 1.75e-8 to 3.52e-9. Only 15 models changed gap, with 13 improvements
 and two regressions. On `qsctap3` it fell from 7.43e-7 to 1.26e-10.
 On `primalc2` it rose from 1.74e-10 to 1.84e-10, and on `hs21` it
@@ -81,12 +82,16 @@ Median primal residual fell from 1.73e-13 to 7.69e-14 and median
 dual residual from 7.48e-15 to 5.22e-15. Three primal and four dual
 residuals increased. On the 121 shared PIQP cases, jkopt's median gap
 was 3.97e-9 against PIQP's 8.01e-11. PIQP returned a smaller gap
-on 76 cases.
+on 76 cases. On the same 121 cases, the median of the per-model
+jkopt/PIQP time ratios improved from 0.820 to 0.774, while the
+number of faster medians fell from 80 to 78. At a tighter gap
+threshold of 1e-8, 66 jkopt results met the threshold, up from 58.
+PIQP had 100. These counts use the same runs at tolerance 1e-6.
 
 A [seven-round repeat](results/pareto/maros-accuracy-repeat.tsv)
 included the six disjoint slowdowns, `liswet12` and `qsctap2`.
-The six slower medians persisted, but the timing ranges overlapped
-on all eight models. The largest absolute slowdown was `liswet12`
+Seven medians were slower, including the original six. Timing ranges
+overlapped on all eight models. The largest absolute slowdown was `liswet12`
 at 92.62 ms versus 90.85 ms. Only `qsctap2` improved its median,
 from 8.88 ms to 8.74 ms.
 
@@ -129,7 +134,9 @@ path Laplacian. The prescribed solution has gradient +1 at zero,
 nonnegative directional derivative. The positive diagonal makes
 the minimizer unique. The script evaluates objective error from the
 quadratic expansion around that solution and measures the maximum
-absolute violation of the bounds and sum. The gap comes from jkopt.
+absolute violation of the bounds and sum. The signed error column
+uses the recomputed objective minus the known optimum, divided by
+the larger of one and the absolute optimum. The gap comes from jkopt.
 
 In the [paired check](results/qp-chains.tsv) both builds reported
 optimal on all 24 cases at both tolerances. Maximum violation was
@@ -145,7 +152,8 @@ All were below 1e-8. These checks measure accuracy only.
 
 Use the [build helper](#reproduce-the-three-solver-comparisons)
 to save the prior benchmark in `$d/base` at `06fa249` and the prior
-CLI in `$d/previous` at `d8e0df7`. Save `9434a7b` in `$d/after`
+CLI in `$d/previous` at `d8e0df7`. These revisions share the same
+direct QP code. Save `9434a7b` in `$d/after`
 and run the comparisons at that revision with the current scripts.
 For iteration counts use the two saved `maros` binaries with
 `--method auto --time-limit .5 --tolerance 1e-6 --max-nnz 1000000000 --only NAME`.

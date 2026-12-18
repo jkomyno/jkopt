@@ -839,6 +839,7 @@ mod tests {
         let mut direct = Direct::new(&problem).unwrap();
         direct.enable_interior(&problem);
         settings.iteration_limit = 128;
+        let mut center = crate::pdlp::Point::zero(&problem);
         let solved = direct.solve(&problem, &settings, &mut center);
         assert_eq!(solved.status, Status::Optimal, "{solved:?}");
         assert!(

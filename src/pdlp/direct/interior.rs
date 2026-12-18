@@ -822,7 +822,7 @@ mod tests {
 
         // A linear objective keeps the ordinary fraction even when
         // its affine predictor reaches the solution exactly.
-        qp.hessian = None;
+        qp.hessian = Some(Csr::from_triplets(1, 1, []).unwrap());
         let mut lp = NewtonSystem::for_trial(&qp, super::super::TRIAL_VALUES).unwrap();
         let mut point = qp.warm_start(vec![1e-5], &[1.], 1e-8);
         lp.step(&mut point, &[1.]).unwrap();

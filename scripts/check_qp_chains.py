@@ -43,9 +43,9 @@ def case(n, scale, link):
         e = [v - w for v, w in zip(z, x)]
         cost = math.fsum(t * (a + 0.5 * b * t) for t, a, b in zip(e, g, d))
         cost += link * 0.5 * math.fsum((u - v) ** 2 for u, v in itertools.pairwise(e))
-        return abs(cost) / max(1, abs(fstar)), max(
-            abs(math.fsum(e)), -min(z), max(z) - 2
-        )
+        error = cost / max(1, abs(fstar))
+        violation = max(abs(math.fsum(e)), -min(z), max(z) - 2)
+        return abs(error), violation, error
 
     return "\n".join(text + ["ENDATA", ""]), measure
 
@@ -94,6 +94,7 @@ def main():
             "gap",
             "objective_error",
             "feasibility",
+            "signed_objective_error",
         ]
     )
     with tempfile.TemporaryDirectory() as tmp:
