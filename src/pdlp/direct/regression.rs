@@ -468,4 +468,75 @@ mod tests {
             assert!(edited.x[n - 1] - edited.x[n - 2] <= 0.50001);
         }
     }
+
+    #[test]
+    fn weighted_maximum_recovers_long_linear_segments() {
+        let n = 4097_usize;
+        let mid = n / 2;
+        let slopes = (0..n - 1).flat_map(|i| [(i, i, -1.), (i, i + 1, 1.)]);
+        let curvature = (0..n - 2).flat_map(|i| {
+            [
+                (n - 1 + i, i, -1.),
+                (n - 1 + i, i + 1, 2.),
+                (n - 1 + i, i + 2, -1.),
+            ]
+        });
+
+        let mut lower = vec![-2.; n - 1];
+
+        let mut upper = vec![2.; n - 1];
+        lower.resize(2 * n - 3, f64::NEG_INFINITY);
+        upper.resize(2 * n - 3, 0.);
+
+        let weight = |i: usize| 1. + (i % 3) as f64;
+
+        // Plant x[i] = |i-mid|. Every curvature row except the kink
+        // has public price +1 for maximization. Both slopes are interior.
+        let mut costs: Vec<_> = (0..n).map(|i| weight(i) * i.abs_diff(mid) as f64).collect();
+
+        for i in 1..n - 1 {
+            if i != mid {
+                costs[i - 1] -= 1.;
+                costs[i] += 2.;
+                costs[i + 1] -= 1.;
+            }
+        }
+
+        let p = Problem::maximize(
+            costs,
+            Csr::from_triplets(2 * n - 3, n, slopes.chain(curvature)).unwrap(),
+            Bounds::new(lower, upper).unwrap(),
+            Bounds::free(n),
+        )
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(n, n, (0..n).map(|i| (i, i, -weight(i)))).unwrap())
+        .unwrap();
+
+        let mut solver = Solver::new_auto(&p, Settings::default()).unwrap();
+        let result = solver.solve();
+
+        assert_eq!(result.status, Status::Optimal);
+        assert!(matches!(solver.backend, crate::pdlp::Backend::Auto));
+
+        for (i, &value) in result.x.iter().enumerate() {
+            assert!((value - i.abs_diff(mid) as f64).abs() < 1e-8);
+        }
+
+        for (i, &price) in result.y[n - 1..].iter().enumerate() {
+            let expected = if i + 1 == mid { 0. } else { 1. };
+            assert!((price - expected).abs() < 1e-5);
+        }
+
+        assert_eq!(solver.solve().iterations, 0);
+
+        let limited = Settings {
+            iteration_limit: 2,
+            ..Settings::default()
+        };
+
+        let result = Solver::new_auto(&p, limited).unwrap().solve();
+
+        assert_eq!(result.status, Status::IterationLimit);
+        assert_eq!(result.iterations, 2);
+    }
 }

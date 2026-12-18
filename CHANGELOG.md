@@ -24,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - separate flow covers and implied bounds in the general MILP root relaxation
 - fit weighted convex sequences through tridiagonal systems with a checked fallback
 
+### Changed
+
+- With `direct`, `Solver::new_auto` can defer factorization for tall dense
+  QPs and convex regression with uniform slope limits. If the fallback
+  factorization fails, `solve` returns `Status::NumericalError`.
+
 ### Fixed
 
 - retain small row violations next to large right-hand sides when checking MILP points and LP rays
