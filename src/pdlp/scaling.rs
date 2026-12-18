@@ -53,32 +53,20 @@ impl Scaling {
         let mut row = vec![1.0; scaled.nrows()];
 
         let mut col = vec![1.0; scaled.ncols()];
-        let (unit_rows, unit_cols) = (vec![1.0; scaled.nrows()], vec![1.0; scaled.ncols()]);
+        geometric(&mut scaled, &mut row, &mut col, cones);
 
-        for _ in 0..GEOMETRIC_ITERATIONS {
-            let mut row_range = abs_range::<true>(&scaled);
-            equalize_cone_rows(&mut row_range, cones);
-            let rows_changed = apply(&mut scaled, &mut row, &mut col, &row_range, &unit_cols);
-            let col_range = abs_range::<false>(&scaled);
-            let cols_changed = apply(&mut scaled, &mut row, &mut col, &unit_rows, &col_range);
-
-            // Only stop at an exact fixed point of the complete pass.
-            if !rows_changed && !cols_changed {
-                break;
-            }
-        }
         for _ in 0..RUIZ_ITERATIONS {
             let (mut row_max, col_max) = abs_reduce(&scaled, f64::max);
             equalize_cone_rows(&mut row_max, cones);
 
-            if !apply(&mut scaled, &mut row, &mut col, &row_max, &col_max) {
+            if !apply(&mut scaled, &mut row, &mut col, row_max, col_max) {
                 break;
             }
         }
 
         let (mut row_sum, col_sum) = abs_reduce(&scaled, |a, b| a + b);
         equalize_cone_rows(&mut row_sum, cones);
-        apply(&mut scaled, &mut row, &mut col, &row_sum, &col_sum);
+        apply(&mut scaled, &mut row, &mut col, row_sum, col_sum);
 
         let mut scaling = Self {
             row,
@@ -205,62 +193,103 @@ fn abs_reduce(matrix: &Csr<f64>, combine: impl Fn(f64, f64) -> f64) -> (Vec<f64>
     (rows, cols)
 }
 
-/// Geometric scaling alternates axes. Column ranges computed before
-/// the row update would already be stale when the column pass begins.
-fn abs_range<const ROWS: bool>(matrix: &Csr<f64>) -> Vec<f64> {
-    let len = if ROWS { matrix.nrows() } else { matrix.ncols() };
-    let mut ranges = vec![(f64::INFINITY, 0.0_f64); len];
+// Each update also measures the opposite axis for the next update.
+// Keep the two multiplications separate to preserve rounding.
+fn geometric(matrix: &mut Csr<f64>, row: &mut [f64], col: &mut [f64], cones: &[SecondOrderCone]) {
+    let mut rows: Vec<_> = (0..matrix.nrows())
+        .map(|i| range_product(matrix.row(i).1.iter().copied()))
+        .collect();
 
-    for row in 0..matrix.nrows() {
-        let (indices, values) = matrix.row(row);
+    let mut columns = vec![0.; col.len()];
 
-        for (&col, &value) in indices.iter().zip(values) {
-            if value != 0.0 {
-                let range = &mut ranges[if ROWS { row } else { col as usize }];
-                range.0 = range.0.min(value.abs());
-                range.1 = range.1.max(value.abs());
+    let mut low = vec![f64::INFINITY; col.len()];
+
+    for _ in 0..GEOMETRIC_ITERATIONS {
+        equalize_cone_rows(&mut rows, cones);
+        let rows_changed = factors(&mut rows, row);
+        low.fill(f64::INFINITY);
+        columns.fill(0.0);
+
+        for (i, &scale) in rows.iter().enumerate() {
+            let (indices, values) = matrix.row_mut(i);
+
+            for (&j, v) in indices.iter().zip(values) {
+                *v *= scale;
+
+                if *v != 0. {
+                    let j = j as usize;
+                    low[j] = low[j].min(v.abs());
+                    columns[j] = f64::max(columns[j], v.abs());
+                }
             }
         }
-    }
 
-    ranges
-        .into_iter()
-        .map(|(low, high)| if high > 0.0 { low * high } else { 0.0 })
-        .collect()
+        for (high, &min) in columns.iter_mut().zip(&low) {
+            if *high > 0. {
+                *high *= min;
+            }
+        }
+
+        let cols_changed = factors(&mut columns, col);
+
+        if !rows_changed && !cols_changed {
+            break;
+        }
+
+        for (i, range) in rows.iter_mut().enumerate() {
+            let (indices, values) = matrix.row_mut(i);
+            *range = range_product(indices.iter().zip(values).map(|(&j, v)| {
+                *v *= columns[j as usize];
+                *v
+            }));
+        }
+    }
 }
 
-/// Divides rows and columns by the square root of their magnitudes and
-/// accumulates the factors. Empty rows and columns keep their scale.
+fn range_product(values: impl Iterator<Item = f64>) -> f64 {
+    let mut min = f64::INFINITY;
+    let mut max = 0.0_f64;
+
+    for v in values {
+        if v != 0. {
+            min = min.min(v.abs());
+            max = max.max(v.abs());
+        }
+    }
+    if max > 0. { min * max } else { 0. }
+}
+
+// Reuse the magnitude buffer for the next matrix update. Empty
+// lines retain unit scale. Check the rounded factors for convergence.
+fn factors(magnitudes: &mut [f64], accumulated: &mut [f64]) -> bool {
+    for v in magnitudes.iter_mut() {
+        *v = if *v > 0. { v.sqrt().recip() } else { 1. };
+    }
+
+    if magnitudes.iter().all(|&x| x == 1.) {
+        return false;
+    }
+
+    for (scale, &factor) in accumulated.iter_mut().zip(magnitudes.iter()) {
+        *scale *= factor;
+    }
+    true
+}
+
 fn apply(
     matrix: &mut Csr<f64>,
     row: &mut [f64],
     col: &mut [f64],
-    row_magnitude: &[f64],
-    col_magnitude: &[f64],
+    mut row_magnitude: Vec<f64>,
+    mut col_magnitude: Vec<f64>,
 ) -> bool {
-    let factor = |magnitude: &f64| {
-        if *magnitude > 0.0 {
-            1.0 / magnitude.sqrt()
-        } else {
-            1.0
-        }
-    };
-    let row_factor: Vec<f64> = row_magnitude.iter().map(factor).collect();
-    let col_factor: Vec<f64> = col_magnitude.iter().map(factor).collect();
+    let rows_changed = factors(&mut row_magnitude, row);
+    let cols_changed = factors(&mut col_magnitude, col);
 
-    if row_factor.iter().chain(&col_factor).all(|&x| x == 1.) {
-        return false;
+    if rows_changed || cols_changed {
+        matrix.scale(&row_magnitude, &col_magnitude);
     }
-    matrix.scale(&row_factor, &col_factor);
-
-    for (scale, factor) in row.iter_mut().zip(&row_factor) {
-        *scale *= factor;
-    }
-
-    for (scale, factor) in col.iter_mut().zip(&col_factor) {
-        *scale *= factor;
-    }
-    true
+    rows_changed || cols_changed
 }
 
 pub(crate) fn norm(values: &[f64]) -> f64 {
@@ -359,11 +388,55 @@ mod tests {
         let mut a = Csr::from_triplets(2, 3, [(0, 0, -2.), (0, 2, 8.)]).unwrap();
         let mut r = [1.; 2];
         let mut c = [1.; 3];
-        let rows = abs_range::<true>(&a);
-        assert_eq!(rows, [16., 0.]);
-        assert!(apply(&mut a, &mut r, &mut c, &rows, &[1.; 3]));
-        assert_eq!(abs_range::<false>(&a), [0.25, 0., 4.]);
-        assert!(!apply(&mut a, &mut r, &mut c, &[1., 0.], &[1.; 3]));
+        geometric(&mut a, &mut r, &mut c, &[]);
+        assert_eq!(r, [0.25, 1.]);
+        assert_eq!(c, [2., 1., 0.5]);
+        assert_eq!(a.values(), &[-1., 1.]);
+    }
+
+    #[test]
+    fn fused_scaling_matches_alternating_passes_with_cone_rows() {
+        let cones = [SecondOrderCone::new(1, vec![0.; 3]).unwrap()];
+        let mut a = Csr::from_triplets(
+            4,
+            5,
+            [
+                (0, 0, -0.03),
+                (0, 2, 7.),
+                (1, 1, 1e4),
+                (1, 2, -0.5),
+                (2, 2, 0.07),
+                (2, 3, 200.),
+            ],
+        )
+        .unwrap();
+        let mut expected = a.clone();
+        let mut r = [1.; 4];
+        let mut c = [1.; 5];
+        geometric(&mut a, &mut r, &mut c, &cones);
+
+        let mut rows = [1.; 4];
+        let mut cols = [1.; 5];
+
+        for _ in 0..GEOMETRIC_ITERATIONS {
+            let mut range = (0..4)
+                .map(|i| range_product(expected.row(i).1.iter().copied()))
+                .collect::<Vec<_>>();
+            equalize_cone_rows(&mut range, &cones);
+            factors(&mut range, &mut rows);
+            expected.scale(&range, &[1.; 5]);
+
+            let transpose = expected.transpose();
+            let mut range = (0..5)
+                .map(|i| range_product(transpose.row(i).1.iter().copied()))
+                .collect::<Vec<_>>();
+            factors(&mut range, &mut cols);
+            expected.scale(&[1.; 4], &range);
+        }
+
+        assert_eq!(a, expected);
+        assert_eq!(r, rows);
+        assert_eq!(c, cols);
     }
 
     #[test]

@@ -370,6 +370,12 @@ impl<T> Csr<T> {
         (&self.col_idx[range.clone()], &self.values[range])
     }
 
+    /// Borrow a row for numeric updates without changing the sparsity pattern.
+    pub(crate) fn row_mut(&mut self, row: usize) -> (&[u32], &mut [T]) {
+        let range = self.row_range(row);
+        (&self.col_idx[range.clone()], &mut self.values[range])
+    }
+
     #[inline]
     fn row_range(&self, row: usize) -> core::ops::Range<usize> {
         self.row_ptr[row] as usize..self.row_ptr[row + 1] as usize
