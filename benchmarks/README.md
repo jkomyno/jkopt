@@ -23,8 +23,11 @@ models from the full sweep, so keep the two counts separate.
 
 At one second on [178 development models](conflict-cuts.md#one-second-comparison-with-highs-and-scip),
 jkopt proved 20, HiGHS 5 and SCIP 4. On [60 held-out models](holdout.md#december-15-follow-up)
-at 60 seconds, the counts were 11, 23 and 17 respectively. The reports
-identify the builds, solver limits, accepted proofs and failed audits.
+at 60 seconds, the counts were 11, 23 and 17 respectively. The same 60
+models later guided development. In a
+[ten-second regression run](holdout.md#project-replay), jkopt proved
+24 cases. On the 52 shared inputs it proved 18 and HiGHS proved 10.
+Seven HiGHS inputs failed to load and one bound failed the audit.
 The [conflict learning and root cut study](conflict-cuts.md) also measures
 incumbent quality at fixed LP budgets.
 

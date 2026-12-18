@@ -8,7 +8,8 @@ recompute the paired counts from the [trial records](results/pareto/).
 
 The [cross-solver audit](cross-solver-audit.md) extends the comparison to
 both HiGHS modes, quadratic and conic solvers and the full MIPLIB list.
-HiGHS IPM beat jkopt on time and all three residuals on `dfl001`.
+In that audit’s five-second retest, HiGHS IPM beat jkopt on time and
+all three residuals on `dfl001`.
 The earlier PIQP lead on `ksip` reversed in the projection runs below.
 
 ## Next three priorities
@@ -17,7 +18,8 @@ These are proposed experiments. Each starts with a fresh baseline on
 the same revision. The archived runs below span different builds.
 
 1. **Close the largest repeatable QP gaps.** On `qsctap3`, PIQP took
-   12.63 ms against jkopt's 17.53 ms in the [final retest](results/pareto/maros-reservation.tsv).
+   12.53 ms against jkopt's 17.13 ms in the
+   [nine-round retest](results/pareto/maros-storage-retest.tsv).
    Profile factorization, triangular solves and Newton step counts on
    `qsctap1` through `qsctap3` and `qscsd8`. Then repeat the
    [full comparison](#full-comparison-at-584e196). Track the eight
@@ -30,10 +32,10 @@ the same revision. The archived runs below span different builds.
    aiming for 91 passes without losing existing wins against either
    HiGHS mode.
 3. **Strengthen MILP bounds under a fixed budget.** In the
-   [ten-second quota replay](holdout.md#quota-replay), jkopt had the
-   stronger bound on nine of 47 comparable pairs and HiGHS on 20.
-   Compare root bounds with final bounds on the 20 losses to identify
-   where cuts or branching could help. Protect the 18 accepted proofs
+   [ten-second project replay](holdout.md#project-replay), jkopt had the
+   stronger bound on nine of 47 comparable pairs and HiGHS on 19.
+   Compare root bounds with final bounds on the 19 losses to identify
+   where cuts or branching could help. Protect the 24 accepted proofs
    on the 60-model replay and evaluate changes on unseen cases.
    Keep the separate [reference dispute](milp-23.md#why-the-official-audit-fails)
    out of the win count until it is resolved.
@@ -218,10 +220,10 @@ improved from 143.559 to 140.323 ms. The speedup on `primalc8`
 repeated at 1.240 vs 0.244 ms.
 
 The [final repeat](results/pareto/maros-reservation.tsv) used the
-same 15 cases after switching to fallible storage reservations.
+same 15 cases after making reservations for inequality assembly fallible.
 The run overlapped the Rust checks. The two additional PIQP median
 wins repeated, with overlapping ranges. On `primalc8`, the median
-fell from 1.205 to 0.244 ms. These timings compare the entire series
+fell from 1.205 to 0.2445 ms. These timings compare the entire series
 with `ed44f0b` and cannot isolate the cost of the reservation change.
 
 ### Reproducing the comparisons
