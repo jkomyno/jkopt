@@ -813,6 +813,28 @@ fn one_sided_prices_do_not_discard_a_finite_bound() {
 }
 
 #[test]
+fn mandatory_integer_cost_is_signed_in_the_reported_root_bound() {
+    // At least one supplier must open. The LP can pay for a tenth of
+    // one supplier, and the continuous demand has its own cost.
+    for sign in [1., -1.] {
+        let build = if sign == 1. {
+            Problem::minimize
+        } else {
+            Problem::maximize
+        };
+        let p = build(
+            vec![sign * 7., sign * 8., sign * 0.25],
+            Csr::from_triplets(2, 3, [(0, 0, 10.), (0, 1, 10.), (0, 2, -1.), (1, 2, 1.)]).unwrap(),
+            Bounds::at_least(vec![0., 1.]).unwrap(),
+            Bounds::nonnegative(3),
+        )
+        .unwrap();
+        let limited = solve_milp(&p, &[0, 1], Settings::default(), 1).unwrap();
+        assert!((7.24999..=7.25).contains(&(sign * limited.best_bound.unwrap())));
+    }
+}
+
+#[test]
 fn excluding_the_zero_cost_face_only_raises_the_integer_bound() {
     // With z=0 both x+y=1 and x=y are required. Both values of a
     // binary x fail, but the continuous relaxation admits (1/2,1/2,0).
