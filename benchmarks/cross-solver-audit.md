@@ -5,6 +5,9 @@ The claim that jkopt wins every benchmark is **false** for solver revision
 The new [trial records](results/pareto/) include failed attempts.
 A single verified counterexample suffices to reject universal dominance.
 
+The [later QP comparison](pareto.md#tall-dense-qps-at-c9a306e) revisits
+`ksip` and repeats the full Maros sweep after the projection change.
+
 ## How to read the results
 
 Each count compares the medians on models where both solvers passed
