@@ -634,17 +634,51 @@ mod tests {
         .unwrap()
         .with_quadratic(Csr::from_triplets(n, n, entries).unwrap())
         .unwrap();
+
+        let mut steps = 0;
+        let point = band::fit(&p, &Settings::default(), Instant::now(), &mut steps).unwrap();
         let mut solver = Solver::new_auto(&p, Settings::default()).unwrap();
         let result = solver.solve();
         assert_eq!(result.status, Status::Optimal);
         assert!(matches!(solver.backend, Backend::Auto));
-        assert!((2..=12).contains(&result.iterations));
+        assert!((2..=12).contains(&steps));
+        assert_eq!(result.iterations, steps);
+        assert_eq!(result.x, point.x);
 
         for j in (0..n).step_by(2) {
             assert!((result.x[j] - 1.).abs() < 1e-5);
             assert!(result.x[j + 1].abs() < 1e-5);
             assert!((result.y[j] + 1.).abs() < 1e-5);
             assert_eq!(result.y[j + 1], 0.);
+        }
+    }
+
+    #[test]
+    fn singular_interior_fit_charges_steps_before_fallback() {
+        // Once the midpoint penalties disappear, each pair has a null
+        // direction. The regularized Newton system can still solve it.
+        let n = 256;
+        let entries = (0..n).flat_map(|j| [(j, j, 1.), (j, j ^ 1, 1.)]);
+        let p = Problem::minimize(
+            vec![-1.; n],
+            Csr::from_triplets(n, n, (0..n).map(|i| (i, i, 1.))).unwrap(),
+            Bounds::new(vec![-2.; n], vec![2.; n]).unwrap(),
+            Bounds::free(n),
+        )
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(n, n, entries).unwrap())
+        .unwrap();
+
+        let mut steps = 0;
+        assert!(band::fit(&p, &Settings::default(), Instant::now(), &mut steps).is_none());
+        assert_eq!(steps, 2);
+        let mut solver = Solver::new_auto(&p, Settings::default()).unwrap();
+        let result = solver.solve();
+        assert_eq!(result.status, Status::Optimal);
+        assert!(result.iterations > steps);
+
+        for pair in result.x.as_chunks::<2>().0 {
+            assert!((pair[0] + pair[1] - 1.).abs() < 1e-5);
         }
     }
 

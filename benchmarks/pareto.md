@@ -16,7 +16,7 @@ The earlier PIQP lead on `ksip` reversed in the projection runs below.
 The [development run](results/pareto/maros-adaptive-focus.tsv) compares
 25 models in five rotating rounds. All passed independent checks with
 both jkopt builds. The candidate beat PIQP 0.8.2 on time on 18 models,
-up from nine at `bf3a8c6`. The table shows medians and ranges in ms
+up from nine for the `baseline` rows (`bf3a8c6`) in that same run. The table shows medians and ranges in ms
 including setup. Speedup compares the two jkopt medians.
 
 | Model | Previous | jkopt | PIQP | Speedup |
@@ -72,17 +72,18 @@ least one strict improvement.
 
 Gurobi excluded 102 cases under the local license. The other six
 unpaired Gurobi cases failed verification in at least one round.
-Against PIQP, the candidate gained 11 timing wins and lost two.
+Comparing both builds with the same PIQP 0.8.2 trials in the full
+sweep, the candidate gained 11 timing wins and lost two (41 to 50).
 The losses on `lotschd` and `hs268` were each about one microsecond.
+The ranges overlap on both, so those median differences are inconclusive.
 On `qgrow22` the median rose from 18.37 to 19.90 ms. Its primal residual
 improved from 4.54e-7 to 3.76e-7 while its dual residual rose from
 1.08e-16 to 1.42e-9.
 
 ### Reproduce the adaptive QP runs
 
-Use the projection setup below with baseline `bf3a8c6`. For the candidate
-use `22ef32d` with the PIQP pin in `scripts/compare_maros.py` changed
-to 0.8.2. Run the reports from the checkout containing the archives.
+Use the projection setup below with baseline `bf3a8c6`. Use `d48c5ea`
+for the candidate with the same solver code and the 0.8.2 pin. Run the reports from the checkout containing the archives.
 
 ```sh
 compare_maros_qp --rounds 5 --time-limit 0.5 --only cvxqp1_m cvxqp2_m cvxqp3_m qfffff80 laser gouldqp2 gouldqp3 \
