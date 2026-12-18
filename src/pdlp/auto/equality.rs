@@ -31,18 +31,16 @@ pub(super) fn candidate(p: &Problem) -> bool {
                 return false;
             }
 
-            let mut movable = 0;
+            (0..n).all(|j| {
+                let lo = vars.lower()[j];
+                let hi = vars.upper()[j];
 
-            for (&lo, &hi) in vars.lower().iter().zip(vars.upper()) {
-                if lo != hi {
-                    if lo.is_finite() || hi.is_finite() {
-                        return false;
-                    }
-
-                    movable += 1;
+                if lo == hi {
+                    q.row(j).0.is_empty()
+                } else {
+                    !lo.is_finite() && !hi.is_finite() && q.row(j).0 == [j as u32]
                 }
-            }
-            movable == q.nnz()
+            })
         })
 }
 
@@ -300,9 +298,16 @@ mod tests {
             Bounds::equal_to(vec![1.; m]).unwrap(),
             Bounds::new(lo, hi).unwrap(),
         )
-        .unwrap()
-        .with_quadratic(Csr::from_triplets(n, n, (0..n - 1).map(|j| (j, j, 1.))).unwrap())
         .unwrap();
+        // Same count, but the missing cost belongs to a free variable.
+        let misplaced = p
+            .clone()
+            .with_quadratic(Csr::from_triplets(n, n, (1..n).map(|j| (j, j, 1.))).unwrap())
+            .unwrap();
+        assert!(!candidate(&misplaced));
+        let p = p
+            .with_quadratic(Csr::from_triplets(n, n, (0..n - 1).map(|j| (j, j, 1.))).unwrap())
+            .unwrap();
         assert!(candidate(&p));
         let result = Solver::new_auto(&p, Settings::default()).unwrap().solve();
         assert_eq!(result.status, Status::Optimal);

@@ -261,8 +261,9 @@ impl Solver {
     /// iteration, including a retry with all arcs free after a failed
     /// initial factorization. The retry uses one of those six steps.
     /// No step starts after a quarter of either budget is spent.
-    /// Strictly convex separable QPs with equality rows can solve for
-    /// row prices and adjust active bounds. Each attempted face or
+    /// Separable equality QPs with positive curvature on movable
+    /// coordinates can solve for row prices and adjust active bounds.
+    /// Fixed coordinates can have zero curvature. Each attempted face or
     /// single-bound update counts as one iteration, including refinement.
     /// At most eight steps (two for more than eight rows, enforcing
     /// at most one bound) start before half the time or a quarter of
@@ -691,12 +692,35 @@ mod tests {
         .unwrap()
         .with_quadratic(Csr::from_triplets(5, 5, (0..5).map(|i| (i, i, 1.))).unwrap())
         .unwrap();
-        let mut solver = Solver::new_auto(&p, Settings::default()).unwrap();
+
+        let settings = Settings {
+            tolerance: 1e-9,
+            ..Settings::default()
+        };
+        let mut solver = Solver::new_auto(&p, settings).unwrap();
         let result = solver.solve();
         assert_eq!(result.status, Status::Optimal);
         assert_eq!(result.iterations, 1);
         assert_eq!(result.x, [4., 3., 2., 1., 1.]);
         assert_eq!(result.y, [1., 0., 0.]);
+
+        // The last inequality now limits the slope and has positive price.
+        solver.set_objective(vec![0.; 5]).unwrap();
+        let flat = solver.solve();
+        assert_eq!(flat.status, Status::Optimal);
+        assert_eq!(flat.x, [1.; 5]);
+        assert_eq!(flat.y, [1., 3., 6.]);
+
+        // The best straight segment has a negative first price. The
+        // unconstrained minimizer has a bend and is already feasible.
+        solver.set_objective(vec![-5., -2., -1., -1., -1.]).unwrap();
+        let bent = solver.solve();
+        assert_eq!(bent.status, Status::Optimal);
+        assert!(bent.iterations > 1);
+
+        for (x, expected) in bent.x.iter().zip([5., 2., 1., 1., 1.]) {
+            assert!((x - expected).abs() < 1e-3);
+        }
     }
 
     #[test]
