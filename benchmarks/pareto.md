@@ -8,6 +8,54 @@ recompute the paired counts from the [trial records](results/pareto/).
 
 ## Current LP comparison
 
+The [12-round Netlib comparison](results/pareto/netlib-triangular-all.tsv)
+at `6d53bd2` gave jkopt **61 wins in 62 common passes** against
+Gurobi 14. All 64 eligible models passed for jkopt. Gurobi missed
+the independent primal check on `grow15` and `grow22`. The only
+remaining timing loss was `maros` at 20.583 vs 13.704 ms.
+
+[Individual runs](results/pareto/netlib-triangular-retest.tsv) with the
+prior build at `c4a150a` used 12 rounds. The table gives medians in ms.
+
+| Model | Before | After | Gurobi 14 |
+|---|---:|---:|---:|
+| modszk1 | 4.871 | 1.917 | 3.803 |
+| maros | 20.860 | 20.981 | 13.870 |
+| kb2 | 0.228 | 0.220 | 0.499 |
+| standmps | 0.883 | 0.856 | 2.025 |
+
+Both builds passed all [91 wider checks](results/pareto/netlib-triangular.tsv)
+at 10 s. In two rounds 47 medians fell and 44 rose. Only `modszk1`
+changed iteration count, from 556 to 548. All four models improved
+in a separate [12-round paired comparison](results/pareto/netlib-triangular-focus.tsv).
+
+### Starting basis for sparse equalities
+
+The trial orders short zero-cost columns by length. Each selected
+column must have a sufficiently large entry on a row absent from all
+earlier columns. This makes the pivot submatrix triangular. The
+remaining activity columns complete the basis. All basic costs stay
+zero, so zero row prices remain dual feasible. The trial requires
+nonnegative costs and finite lower bounds for every positive cost.
+It charges one exchange per selected column but factors the entire
+starting basis once. In a development run on `modszk1` the triangular start
+selected 442 columns and left 106 iterations.
+
+### Reproduction
+
+Use the [previous protocol](#signed-sparse-projection) with direct
+builds at `c4a150a` and `6d53bd2`. Use 12 rounds for the full Netlib
+run, then each table entry separately with both builds and Gurobi.
+Pass all four names together to `scripts/check_netlib_regressions.py`
+with `--rounds 12 --only modszk1 maros standmps kb2`. Repeat the
+generated suites for four rounds with auto and Gurobi. For the larger
+signed set use the one-second budget. All 214 cases verified and
+favored jkopt, including [40 signed instances](results/pareto/generated-triangular-signed.tsv),
+[16 larger cases](results/pareto/generated-triangular-large.tsv)
+and [158 controls](results/pareto/generated-triangular-controls.tsv).
+
+## Signed sparse projection
+
 On [40 signed LPs](results/pareto/generated-active-signed.tsv) with
 256 and 512 rows, the median speedup at `c4a150a` over `5cf6443`
 was **28.76×**. On the 20 cases
