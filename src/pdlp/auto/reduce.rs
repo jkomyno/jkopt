@@ -32,6 +32,32 @@ fn add_entry(row: &mut Sparse, j: usize, delta: f64) {
     }
 }
 
+// Each nonzero in a one-sided row points away from its zero bound.
+// Once earlier fixings have been applied, every remaining variable
+// must equal zero. Save its column before any later substitutions.
+struct ForcedRow {
+    row: usize,
+    columns: Vec<(f64, f64, Sparse)>,
+}
+
+impl ForcedRow {
+    fn restore_price(&self, y: &mut [f64]) {
+        let mut price = 0_f64;
+
+        for (a, c, entries) in &self.columns {
+            let reduced = entries.iter().fold(*c, |v, &(i, b)| v - b * y[i]);
+
+            // Require c - A'y >= 0 on each variable at its lower bound.
+            if *a > 0. {
+                price = price.min(reduced / a);
+            } else {
+                price = price.max(reduced / a);
+            }
+        }
+        y[self.row] = price;
+    }
+}
+
 struct Pivot {
     row: usize,
     col: usize,
@@ -60,6 +86,7 @@ pub(super) struct Reduction {
     pivots: Vec<Pivot>,
     fixed: Vec<(usize, f64)>,
     original_rows: usize,
+    forced: Vec<ForcedRow>,
 }
 
 pub(super) fn simplex_trial(
@@ -87,6 +114,7 @@ pub(super) fn simplex_trial(
     // Normalize activity rows after equality substitution. On larger
     // inequality systems balance column energy after folding bounds.
     let (scaling, pricing) = match plan {
+        _ if !reduction.forced.is_empty() => (Scaling::Energy, DualPricing::Exact),
         ReductionPlan::Boxed => (Scaling::Row, DualPricing::Exact),
         ReductionPlan::Compact if m < 256 => (Scaling::Automatic, DualPricing::Max),
         ReductionPlan::Compact if reduction.fixed.is_empty() => {
@@ -301,7 +329,15 @@ impl Reduction {
         plan: ReductionPlan,
     ) -> Option<Self> {
         let compact = plan == ReductionPlan::Compact;
-        let remove_fixed = compact || plan == ReductionPlan::MixedInterior;
+        let propagate = plan == ReductionPlan::Simplex
+            && p.row_bounds().lower() != p.row_bounds().upper()
+            && p.var_bounds()
+                .lower()
+                .iter()
+                .zip(p.var_bounds().upper())
+                .any(|(&l, &u)| l == 0. && u == 0.);
+
+        let remove_fixed = propagate || compact || plan == ReductionPlan::MixedInterior;
         let boxed = plan == ReductionPlan::Boxed;
 
         if expired() {
@@ -367,6 +403,63 @@ impl Reduction {
             }
         }
 
+        let mut forced = Vec::new();
+
+        if propagate {
+            // A zero fixing may expose another forcing row. Stopping
+            // early only leaves more work for the reduced simplex solve.
+            for _ in 0..8 {
+                if expired() {
+                    return None;
+                }
+
+                let before = fixed.len();
+
+                for i in 0..m {
+                    if rows[i].is_empty() {
+                        if rhs[i] <= 0. && upper[i] >= 0. {
+                            keep_row[i] = false;
+                        }
+
+                        continue;
+                    }
+
+                    let positive = upper[i] == 0.
+                        && rows[i]
+                            .iter()
+                            .all(|&(j, a)| a > 0. && p.var_bounds().lower()[j] == 0.);
+                    let negative = rhs[i] == 0.
+                        && rows[i]
+                            .iter()
+                            .all(|&(j, a)| a < 0. && p.var_bounds().lower()[j] == 0.);
+
+                    if !(positive || negative) {
+                        continue;
+                    }
+
+                    keep_row[i] = false;
+                    let mut columns = Vec::with_capacity(rows[i].len());
+
+                    for (j, a) in std::mem::take(&mut rows[i]) {
+                        let entries = std::mem::take(&mut cols[j]);
+
+                        for &(r, _) in &entries {
+                            if r != i {
+                                remove_entry(&mut rows[r], j);
+                            }
+                        }
+                        columns.push((a, cost[j], entries));
+                        fixed.push((j, 0.));
+                    }
+                    forced.push(ForcedRow { row: i, columns });
+                }
+
+                if fixed.len() == before {
+                    break;
+                }
+            }
+        }
+
         // On sparse systems also allow short rows to retain a box. Keeping
         // the row adds at most 15 entries to the no-fill substitution.
         let sparse = boxed
@@ -380,11 +473,15 @@ impl Reduction {
                     .all(|(l, u)| l != u);
 
         // A little more fill is cheap on very sparse systems. Restrict
-        // inequality substitution to small, tall simplex trials.
+        // inequality substitution to small, tall trials or improving
+        // singleton columns after a cascade of zero fixings.
         let thin = plan == ReductionPlan::Simplex && a.nnz() <= 3 * n;
-        let monotone = thin && mixed && n <= m && m <= 256;
+        let cascade = !forced.is_empty();
+        let monotone = cascade || thin && mixed && n <= m && m <= 256;
         let short_boxes = compact && m < 256 && !fixed.is_empty();
-        let fill_limit = if monotone || (thin && !mixed) {
+        let fill_limit = if cascade {
+            0
+        } else if monotone || (thin && !mixed) {
             12
         } else if short_boxes {
             6
@@ -442,6 +539,10 @@ impl Reduction {
                         // For a*x + t <= b with a>0, raising x to
                         // (b-t)/a must preserve every other row, its
                         // box and the objective or improve them.
+                        if inequality && cascade && height != 1 {
+                            return false;
+                        }
+
                         if inequality
                             && !(pivot > 0.
                                 && cost[j] <= 0.
@@ -568,7 +669,7 @@ impl Reduction {
 
         // Repricing costs one pass through the reduced matrix. Reserve
         // it for models where a material fraction of rows disappear.
-        if mixed && (!remove_fixed || compact) {
+        if mixed && (!remove_fixed || compact || cascade) {
             let count = rows.iter().filter(|row| row.len() == 1).count();
 
             if count >= 8 && count * 16 >= keep_row.iter().filter(|&&live| live).count() {
@@ -635,6 +736,7 @@ impl Reduction {
             fixed,
             tightenings,
             original_rows: m,
+            forced,
         })
     }
 
@@ -691,6 +793,11 @@ impl Reduction {
             y[p.row] += p.prices.iter().fold(p.cost, |c, &(r, a)| c - a * y[r]) / p.value;
         }
 
+        // Earlier fixings can appear in later rows, so recover their
+        // prices last. Every later multiplier is then known.
+        for group in self.forced.iter().rev() {
+            group.restore_price(&mut y);
+        }
         Point { x, y }
     }
 }
@@ -698,6 +805,57 @@ impl Reduction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cascading_zero_bounds_restore_both_price_signs() {
+        // x <= 0, x - y >= 0, y + z <= 0. Undo in reverse so
+        // the first row absorbs the price of the second.
+        let p = Problem::minimize(
+            vec![-1., -8., -3., 0., 0., 0.],
+            Csr::from_triplets(
+                4,
+                6,
+                [
+                    (0, 0, 1.),
+                    (1, 0, 1.),
+                    (1, 1, -1.),
+                    (2, 1, 1.),
+                    (2, 2, 1.),
+                    (3, 3, 1.),
+                    (3, 4, -1.),
+                    (0, 5, -1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![f64::NEG_INFINITY, 0., f64::NEG_INFINITY, 0.],
+                vec![0., f64::INFINITY, 0., 0.],
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![0.; 6],
+                vec![
+                    f64::INFINITY,
+                    f64::INFINITY,
+                    f64::INFINITY,
+                    f64::INFINITY,
+                    f64::INFINITY,
+                    0.,
+                ],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let reduction = Reduction::new(&p, || false, ReductionPlan::Simplex).unwrap();
+        assert_eq!(reduction.forced.len(), 3);
+        let point = reduction.recover(Point::zero(&reduction.problem));
+        assert_eq!(point.x, [0.; 6]);
+        assert_eq!(point.y, [-6., 5., -3., 0.]);
+        assert_eq!(
+            super::super::kkt::evaluate(&p, &point.x, &point.y, &mut Default::default()).worst(),
+            0.
+        );
+    }
 
     #[test]
     fn substitution_keeps_fill_sorted_and_drops_exact_cancellation() {

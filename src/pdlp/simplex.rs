@@ -153,6 +153,7 @@ pub(super) struct Simplex {
     basic: Vec<usize>,
     status: Vec<BasisStatus>,
     cold: bool,
+    energy_scaled: bool,
     pricing: DualPricing,
 }
 
@@ -337,6 +338,11 @@ impl Simplex {
             #[cfg(feature = "direct")]
             Scaling::Energy => Self::equilibrate(problem, None, true)?,
         };
+        #[cfg(feature = "direct")]
+        {
+            simplex.energy_scaled = matches!(scaling, Scaling::Energy);
+        }
+
         simplex.pricing = pricing;
 
         if m >= 256 && n > m && iterations / 4 >= m as u64 {
@@ -619,6 +625,7 @@ impl Simplex {
             scale,
             basic: vec![0; m],
             cold: true,
+            energy_scaled: false,
             pricing: DualPricing::Exact,
         };
         simplex.reset(problem);
@@ -1011,7 +1018,7 @@ impl Simplex {
         let (m, n) = (problem.num_rows(), problem.num_vars());
         let balance = phase == Phase::DualFeasibility
             && m >= 512
-            && n.saturating_mul(4) >= m.saturating_mul(7)
+            && (self.energy_scaled || n.saturating_mul(4) >= m.saturating_mul(7))
             && self.rows.nnz() / m >= 6;
 
         let bounds: Vec<_> = intervals(problem)
