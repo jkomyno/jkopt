@@ -155,6 +155,7 @@ mod tests {
         solver.set_objective(costs).unwrap();
         let edited = solver.solve();
         assert_eq!(edited.status, Status::Optimal);
+        assert!(matches!(solver.backend, crate::pdlp::Backend::Auto));
         assert!((edited.x[2] - 1.).abs() < 1e-5);
 
         let coupled = (0..n)

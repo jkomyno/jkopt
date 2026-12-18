@@ -302,7 +302,7 @@ pub(super) fn mixed_rows(p: &Problem) -> bool {
     pairs.clone().any(|(l, u)| l == u) && pairs.any(|(l, u)| l != u)
 }
 
-// Dense variable coupling or mixed row types often make the ADMM
+// Variable coupling or mixed row types often make the ADMM
 // warmup more expensive than a cold predictor-corrector solve. Bound
 // the size here because the trial uses a fixed sparse fill budget.
 pub(super) fn cold_qp(p: &Problem) -> bool {
@@ -310,8 +310,9 @@ pub(super) fn cold_qp(p: &Problem) -> bool {
     (32..=4096).contains(&n)
         && p.num_rows() > 0
         && p.constraints().nnz() <= MAX_RELAX_NONZEROS
-        && p.quadratic()
-            .is_some_and(|q| (n >= 256 && q.nnz() > n) || mixed_rows(p))
+        && p.quadratic().is_some_and(|q| {
+            q.nnz() <= MAX_RELAX_NONZEROS && ((n >= 256 && q.nnz() > n) || mixed_rows(p))
+        })
 }
 
 struct Trial<'a> {

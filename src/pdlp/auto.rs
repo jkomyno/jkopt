@@ -2,6 +2,8 @@
 
 mod active;
 mod assignment;
+#[cfg(feature = "direct")]
+mod band;
 mod corner;
 mod groups;
 mod packing;
@@ -246,7 +248,9 @@ impl Solver {
     /// piecewise linear curve, counting each knot update as an iteration.
     /// Wide separable QPs can drop nonnegative variables whose removal
     /// improves or preserves every constraint and the objective.
-    /// Moderate coupled or mixed QPs can try an interior solve first.
+    /// With at least 128 iterations available, these wide models and
+    /// moderate coupled or mixed QPs can try an interior solve first.
+    /// Each Newton step counts as one iteration.
     /// Other box-constrained QPs start with cached ADMM steps and
     /// can try a bounded interior solve if the initial steps are insufficient.
     ///
@@ -283,7 +287,7 @@ impl Solver {
         if problem.quadratic().is_some() {
             if super::direct::projection::candidate(problem)
                 || super::direct::regression::bounded(problem).is_some()
-                || wide::candidate(problem)
+                || (settings.iteration_limit >= 128 && wide::candidate(problem))
                 || (settings.iteration_limit >= 128 && super::boost::cold_qp(problem))
             {
                 validate_settings(&settings)?;
@@ -383,36 +387,46 @@ impl Solver {
         let mut iterations = 0;
 
         // Edits can invalidate uniform bounds or the free endpoint.
-        let project = super::direct::projection::candidate(&self.problem);
-        let wide = wide::candidate(&self.problem);
-        let cold = !project && !wide && super::boost::cold_qp(&self.problem);
-        let point = if cold {
+        let mut point = if super::direct::projection::candidate(&self.problem) {
+            super::direct::projection::solve(&self.problem, &self.settings, start, &mut iterations)
+        } else if let Some(bounds) = super::direct::regression::bounded(&self.problem) {
+            super::direct::regression::fit_bounded(
+                &self.problem,
+                bounds,
+                &self.settings,
+                start,
+                &mut iterations,
+            )
+        } else if self.settings.iteration_limit >= 128 && wide::candidate(&self.problem) {
+            wide::solve(&self.problem, &self.settings, start, &mut iterations)
+        } else {
+            None
+        };
+
+        // If a reduction declined the model, the ordinary cold trial
+        // still has its entire budget. Never pay for the same trial twice.
+        let cold = point.is_none()
+            && iterations == 0
+            && self.settings.iteration_limit >= 128
+            && super::boost::cold_qp(&self.problem);
+
+        if cold {
             let mut opts = self.settings.clone();
             opts.iteration_limit /= 2;
             opts.time_limit = opts.time_limit.map(|t| t - t / 4);
-            super::boost::interior(
-                &self.problem,
-                &self.center,
-                &opts,
-                start,
-                &mut iterations,
-                super::direct::TRIAL_VALUES,
-            )
-        } else if wide {
-            wide::solve(&self.problem, &self.settings, start, &mut iterations)
-        } else if project {
-            super::direct::projection::solve(&self.problem, &self.settings, start, &mut iterations)
-        } else {
-            super::direct::regression::bounded(&self.problem).and_then(|bounds| {
-                super::direct::regression::fit_bounded(
+            point = band::fit(&self.problem, &self.settings, start, &mut iterations);
+
+            if point.is_none() {
+                point = super::boost::interior(
                     &self.problem,
-                    bounds,
-                    &self.settings,
+                    &self.center,
+                    &opts,
                     start,
                     &mut iterations,
-                )
-            })
-        };
+                    super::direct::TRIAL_VALUES,
+                );
+            }
+        }
 
         if let Some(point) = point
             && let Some(result) = self.accept(&point, iterations, start)
@@ -601,7 +615,6 @@ mod tests {
     use super::*;
     use crate::{Bounds, Csr};
 
-    #[cfg(feature = "direct")]
     #[test]
     fn cold_coupled_qp_restores_equality_prices_and_rechecks_edits() {
         let n = 256;
