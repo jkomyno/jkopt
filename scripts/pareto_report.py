@@ -184,6 +184,8 @@ if __name__ == "__main__":
             sep="\t",
         )
     for args in [
+        ("netlib-highs-full", "auto", 3),
+        ("generated-highs-full", "auto", 4),
         ("netlib-pairs", "final", 3),
         ("netlib", "auto", 2),
         ("generated", "auto", 2),
