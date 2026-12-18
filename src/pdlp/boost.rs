@@ -377,8 +377,12 @@ fn relax_face(
             magnitude = peak;
         } else if peak >= 1e3 {
             if scale > 1e3 {
-                // Distant bounds already shrink the primal coordinates.
-                initial_margin = Some(0.001);
+                // Distant bounds shrink the primal coordinates. Coupled
+                // equality systems benefit from keeping the bound slacks
+                // away from zero even when those coordinates are small.
+                let coupled_equalities = q.nnz() > q.nrows()
+                    && problem.row_bounds().lower() == problem.row_bounds().upper();
+                initial_margin = Some(if coupled_equalities { 0.3 } else { 0.001 });
             } else {
                 magnitude = peak.sqrt();
                 initial_margin = Some(1.);
@@ -391,6 +395,10 @@ fn relax_face(
             // slack can pin inactive sides near the origin. This also
             // happens with moderate curvature on only some coordinates.
             initial_margin = Some(0.1);
+        } else if scale == 1. && peak > 1. && peak < 100. && q.nnz() > q.nrows() {
+            // With moderate coupling and unit-scale bounds, seed both
+            // sides above the small default used for mixed constraints.
+            initial_margin = Some(0.2);
         } else if peak >= 100. && q.nnz() > q.nrows() {
             // Moderate curvature benefits from a wider starting margin
             // without shrinking the objective and prices.
@@ -645,6 +653,42 @@ mod tests {
         let check = kkt::evaluate(&problem, &point.x, &point.y, &mut Products::default());
         assert!(check.worst() <= settings.tolerance);
         assert!(point.y.iter().all(|v| (v / 1e5 - 1.).abs() < 1e-5));
+    }
+
+    #[test]
+    fn coupled_equality_trials_recover_prices_across_bound_scales() {
+        let n = 32;
+        let a = Csr::from_triplets(n / 2, n, (0..n).map(|j| (j / 2, j, 1.))).unwrap();
+        let q =
+            Csr::from_triplets(n, n, (0..n).flat_map(|j| [(j, j, 4.), (j, j ^ 1, 1.)])).unwrap();
+
+        for upper in [1., 1e5] {
+            let p = Problem::minimize(
+                vec![0.; n],
+                a.clone(),
+                Bounds::equal_to(vec![1.; n / 2]).unwrap(),
+                Bounds::new(vec![0.; n], vec![upper; n]).unwrap(),
+            )
+            .unwrap()
+            .with_quadratic(q.clone())
+            .unwrap();
+
+            let mut steps = 0;
+            let point = interior(
+                &p,
+                &Point::zero(&p),
+                &Settings {
+                    tolerance: 1e-6,
+                    ..Settings::default()
+                },
+                Instant::now(),
+                &mut steps,
+                crate::pdlp::direct::TRIAL_VALUES,
+            )
+            .unwrap();
+            assert!(point.x.iter().all(|v| (v - 0.5).abs() < 1e-6));
+            assert!(point.y.iter().all(|v| (v - 2.5).abs() < 1e-5));
+        }
     }
 
     #[test]
