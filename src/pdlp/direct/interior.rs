@@ -39,14 +39,39 @@ impl Inequalities {
 
         // Each side preserves the sorted source columns. The optional
         // Phase I variable always comes last, so no triplet sort is needed.
-        let mut offsets = vec![0];
-        let mut columns = Vec::with_capacity(problem.constraints().nnz());
-        let mut coefficients = Vec::with_capacity(problem.constraints().nnz());
-        let mut bounds = Vec::new();
-        let mut prices = Vec::new();
-        let mut fixed = Vec::new();
         let lower = rows.lower().iter().chain(vars.lower());
         let upper = rows.upper().iter().chain(vars.upper());
+        let mut count = 0;
+        let mut capacity = 0;
+        let starts = problem.constraints().row_ptr();
+
+        // Reserve once for both sides, bound rows and the Phase I column.
+        // Explicit zeros may leave unused slots, but no row needs to grow.
+        for (i, (&lo, &hi)) in lower.clone().zip(upper.clone()).enumerate() {
+            let sides = usize::from(lo.is_finite())
+                + usize::from(hi.is_finite() && (scales.is_none() || hi != lo));
+
+            let width = if i < m {
+                (starts[i + 1] - starts[i]) as usize
+            } else {
+                1
+            };
+
+            count += sides;
+            capacity += sides * (width + usize::from(scales.is_none()));
+        }
+        u32::try_from(capacity).ok()?;
+
+        u32::try_from(count).ok()?;
+
+        let mut offsets = Vec::with_capacity(count + 1);
+        offsets.push(0);
+
+        let mut columns = Vec::with_capacity(capacity);
+        let mut coefficients = Vec::with_capacity(capacity);
+        let mut bounds = Vec::with_capacity(count);
+        let mut prices = Vec::with_capacity(count);
+        let mut fixed = Vec::with_capacity(count);
 
         for (i, (&lo, &hi)) in lower.zip(upper).enumerate() {
             for (side, bound) in [(1.0, lo), (-1.0, hi)] {
@@ -707,7 +732,7 @@ mod tests {
     }
 
     #[test]
-    fn phase_one_keeps_both_sides_sorted_and_appends_violation_last() {
+    fn sorted_sides_append_violation_only_in_phase_one() {
         let p = Problem::minimize(
             vec![0.; 3],
             Csr::from_raw_parts(1, 3, vec![0, 3], vec![0, 1, 2], vec![1., 0., -2.]).unwrap(),
@@ -726,5 +751,17 @@ mod tests {
         assert_eq!(system.matrix.row(1).1, [-0.5, 1., 1.]);
         assert_eq!(system.matrix.row(2).0, [1, 3]);
         assert_eq!(system.matrix.row(3).1, [-1., 1.]);
+
+        let (scale, _) = Scaling::new(p.constraints(), p.row_bounds(), p.objective(), &[]);
+        let polish = Inequalities::new(&p, Mode::Polish(&scale)).unwrap();
+        assert_eq!(polish.fixed, [false, false, true]);
+        assert_eq!(polish.matrix.row_ptr(), [0, 2, 4, 5]);
+        assert_eq!(polish.matrix.row(0).0, [0, 2]);
+        assert_eq!(polish.matrix.row(1).0, [0, 2]);
+        assert_eq!(polish.matrix.row(2).0, [1]);
+        assert_eq!(polish.matrix.row(2).1, [1.]);
+        let mut y = [0.];
+        polish.add_multipliers(&[2., 3., 9.], &mut y);
+        assert_eq!(y, [-1.]);
     }
 }

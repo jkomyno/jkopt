@@ -473,6 +473,8 @@ fn relax_face(
         }
 
         let mut point = spare.take().unwrap_or_else(|| Point::zero(problem));
+        debug_assert_eq!(point.x.len(), iterate.x.len());
+        debug_assert_eq!(point.y.len(), problem.num_rows());
 
         for (x, v) in point.x.iter_mut().zip(&iterate.x) {
             *x = v * scale;
