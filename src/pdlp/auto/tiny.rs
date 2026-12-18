@@ -19,17 +19,21 @@ fn eliminate(a: &mut [[f64; SIZE + 1]; SIZE], size: usize) -> Option<[f64; SIZE]
         .iter()
         .flat_map(|r| &r[..size])
         .fold(0.0_f64, |s, v| s.max(v.abs()));
+
     let cutoff = size as f64 * f64::EPSILON * scale;
 
     for k in 0..size {
         let pivot = (k..size).max_by(|&i, &j| a[i][k].abs().total_cmp(&a[j][k].abs()))?;
         a.swap(pivot, k);
         let row = a[k];
+
         if row[k].abs() <= cutoff || !row[k].is_finite() {
             return None;
         }
+
         for r in &mut a[k + 1..size] {
             let ratio = r[k] / row[k];
+
             for j in k + 1..=size {
                 r[j] -= ratio * row[j];
             }
@@ -37,12 +41,15 @@ fn eliminate(a: &mut [[f64; SIZE + 1]; SIZE], size: usize) -> Option<[f64; SIZE]
     }
 
     let mut z = [0.; SIZE];
+
     for i in (0..size).rev() {
         let mut b = a[i][size];
+
         for j in i + 1..size {
             b -= a[i][j] * z[j];
         }
         z[i] = b / a[i][i];
+
         if !z[i].is_finite() {
             return None;
         }
@@ -68,10 +75,13 @@ pub(super) fn solve(
         };
         (b.lower()[j], b.upper()[j])
     };
+
     // Index rows first, then variable bounds. Keep equalities throughout.
     let mut faces = [None; SIZE];
+
     for (i, face) in faces[..m + n].iter_mut().enumerate() {
         let (lo, hi) = bounds(i);
+
         if lo == hi {
             *face = Some(lo);
         }
@@ -82,12 +92,14 @@ pub(super) fn solve(
     // first encountered along the coordinate descent ray from zero.
     for j in 0..n {
         let c = sign * p.objective()[j];
+
         if c == 0. || !q.row(j).0.is_empty() || faces[m + j].is_some() {
             continue;
         }
         let direction = -c.signum();
         let mut nearest = f64::INFINITY;
         let mut side = None;
+
         for i in 0..=m {
             let (index, slope) = if i == m {
                 (m + j, direction)
@@ -98,9 +110,11 @@ pub(super) fn solve(
                 };
                 (i, direction * values[k])
             };
+
             let (lo, hi) = bounds(index);
             let b = if slope > 0. { hi } else { lo };
             let distance = b / slope;
+
             if distance >= 0. && distance < nearest {
                 nearest = distance;
                 side = Some((index, b));
@@ -117,14 +131,19 @@ pub(super) fn solve(
         if settings.expired(start) {
             return None;
         }
+
         let size = n + faces.iter().flatten().count();
+
         if size > 2 * n {
             return None;
         }
+
         *steps += 1;
         let mut a = [[0.; SIZE + 1]; SIZE];
+
         for (i, row) in a[..n].iter_mut().enumerate() {
             let (cols, values) = q.row(i);
+
             for (&j, &v) in cols.iter().zip(values) {
                 row[j as usize] = sign * v;
             }
@@ -132,10 +151,13 @@ pub(super) fn solve(
         }
 
         let mut k = n;
+
         for (i, face) in faces.iter().enumerate() {
             let Some(b) = face else { continue };
+
             if i < m {
                 let (cols, values) = p.constraints().row(i);
+
                 for (&j, &v) in cols.iter().zip(values) {
                     a[k][j as usize] = v;
                     a[j as usize][k] = v;
@@ -153,17 +175,21 @@ pub(super) fn solve(
         let mut worst = 0.;
         let mut change = None;
         k = n;
+
         for (i, &face) in faces[..m + n].iter().enumerate() {
             let (lo, hi) = bounds(i);
             let (miss, next) = if let Some(b) = face {
                 let price = -z[k];
                 k += 1;
+
                 if i < m {
                     y[i] = price;
                 }
+
                 if lo == hi {
                     continue;
                 }
+
                 (if b == lo { -price } else { price }, None)
             } else {
                 let value = if i < m {
@@ -171,9 +197,11 @@ pub(super) fn solve(
                 } else {
                     z[i - m]
                 };
+
                 let b = value.clamp(lo, hi);
                 ((value - b).abs(), Some(b))
             };
+
             if miss > worst {
                 worst = miss;
                 change = Some((i, next));

@@ -2148,8 +2148,19 @@ regression can attempt refinement at 128 iterations even without a
 penalty change.
 
 With `direct`, [automatic QP selection](../src/pdlp/auto.rs)
-can try a structured solve before building an ADMM factor. For a
-[cold predictor-corrector trial](../src/pdlp/boost.rs), it requires
+can try a structured solve before building an ADMM factor. With at
+least 128 iterations available and at most eight variables and eight
+rows, a [dense active-set trial](../src/pdlp/auto/tiny.rs) can follow
+the specialized reductions if none spent an iteration or returned a
+point. It starts with equalities and fixed variables. For coordinates
+with no curvature it can also try a finite side in the direction of
+decreasing cost. Each solve adds a violated side or drops a side
+with a wrong-sign multiplier, or proposes a point for the original
+KKT checks. A small pivot, failed check or unresolved active set
+leaves the remaining budget to ADMM. The trial charges at most
+`2n + 1` solves for `n` variables.
+
+For a [cold predictor-corrector trial](../src/pdlp/boost.rs), it requires
 at least 128 allowed iterations, 32 to 4,096 variables, at least
 one row and bounded matrix sizes. The model must mix equality and
 inequality rows or have at least 256 variables and more stored Hessian
@@ -2204,7 +2215,13 @@ complementarity `1e-3` for factors within the standard budget.
 With the sparse update pattern, the standard trial budget, at most
 4,096 variables and between 0.5 and 2 stored Hessian entries per
 variable on average, it waits until below `1e-6`. This avoids two
-direction checks on early steps. Phase I still refines throughout.
+direction checks on early steps. With the same pattern and budget,
+a nonempty Hessian averaging fewer than 0.5 entries per variable
+also qualifies from 512 variables upward. In this last case, if
+the first acceptable point has a worst residual above 1% of the
+trial target, the solver can take one more Newton step. It keeps
+the smaller worst residual and charges the step to the same budget.
+Phase I still refines throughout.
 
 For general QPs that start with the cached ADMM factor, the solver
 can also try a predictor-corrector solve with the scaled Hessian.

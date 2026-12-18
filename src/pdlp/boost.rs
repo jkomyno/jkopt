@@ -802,12 +802,14 @@ mod tests {
         .unwrap()
         .with_quadratic(Csr::from_triplets(n, n, [(0, 0, 1.)]).unwrap())
         .unwrap();
+
         let run = |iteration_limit| {
             let settings = Settings {
                 iteration_limit,
                 tolerance: 1e-6,
                 ..Settings::default()
             };
+
             let mut steps = 0;
             let point = interior(
                 &p,
@@ -820,6 +822,7 @@ mod tests {
             let check = kkt::evaluate(&p, &point.x, &point.y, &mut Products::default());
             assert!(check.worst() <= settings.tolerance);
             assert!(steps <= iteration_limit);
+
             Some((steps, check.worst()))
         };
         let (first, error) = (1..=MAX_RELAX_STEPS as u64).find_map(run).unwrap();

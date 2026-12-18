@@ -550,8 +550,22 @@ mod tests {
                 .unwrap();
             let edited = solver.solve();
             assert_eq!(edited.status, Status::Optimal);
-            assert!(matches!(solver.backend, crate::pdlp::Backend::Direct(_)));
-            assert!(edited.x[n - 1] - edited.x[n - 2] <= 0.50001);
+
+            // The unequal slope limits invalidate the structured fit.
+            // With full curvature the small active set can solve the
+            // edit. A free, zero-cost leading coordinate instead leaves
+            // its initial system singular and exercises the fallback.
+            if offset == 0 {
+                assert!(matches!(solver.backend, crate::pdlp::Backend::Auto));
+            } else {
+                assert!(matches!(solver.backend, crate::pdlp::Backend::Direct(_)));
+            }
+
+            for (value, expected) in edited.x[offset..].iter().zip([0., -1., -0.75, -0.25]) {
+                assert!((value - expected).abs() < 1e-5);
+            }
+
+            assert!((edited.y[n - 2] + 0.625).abs() < 1e-5);
         }
     }
 

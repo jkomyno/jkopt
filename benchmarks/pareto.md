@@ -15,9 +15,10 @@ The earlier PIQP lead on `ksip` reversed in the projection runs below.
 ## Next three priorities
 
 1. **Improve QP accuracy and time together.** PIQP still won
-   43 of 121 shared timings in the [latest sweep](#qp-accuracy).
-   Investigate the larger gaps on `hs21` and `primalc2` and the
-   cost of each Newton step on `qbandm` and `dual3`.
+   43 of 121 shared timings in the [previous sweep](#qp-accuracy).
+   After the [active-set and refinement changes](#small-active-sets-and-sparse-refinement),
+   focus on the four larger timing losses, especially `qship04l`
+   and `qscrs8`.
 2. **Reduce LP factorization cost.** On [dfl001](#dfl001-factorization)
    the next experiment needs to reduce numerical factor work or Newton
    steps. Track intermittent misses on `maros-r7` and `pilot87` in
@@ -31,6 +32,95 @@ The earlier PIQP lead on `ksip` reversed in the projection runs below.
    improvement](#mandatory-integer-costs). Keep the separate
    [reference dispute](milp-23.md#why-the-official-audit-fails) out of
    the win count until it is resolved.
+
+## Small active sets and sparse refinement
+
+The [small active-set trial](../src/pdlp/auto/tiny.rs) handles up to
+eight variables and eight rows. It solves the KKT system on the stack
+before paying for a sparse factorization. The [sparse Newton
+change](../docs/architecture.md) delays early refinements when little
+of the objective has curvature. It can use one more final step to
+improve an acceptable point, keeping the better result. Both paths
+use the original acceptance checks and share the solve budget.
+
+### Full suite
+
+The [five-round sweep](results/pareto/maros-active.tsv) compared
+the two jkopt builds at tolerance `1e-6` and 0.5 s per solve on
+one thread, alternating order. Both verified the same 130 of 138
+models in every round. On those 130, taking medians over rounds
+and then over models, the gap fell from 3.52e-9 to 8.64e-10
+(4.07× smaller). Seventeen gaps fell, 112 were unchanged, and
+`qship04l` rose by 9.0e-16. The number at or below 1e-8 rose
+from 71 to 79. Median primal residual fell from 7.69e-14 to
+4.48e-14 and dual residual from 5.22e-15 to 2.28e-16.
+Median relative reference objective error fell from 1.51e-8 to
+1.17e-8. It increased on four cases, most visibly `hs268` and
+`s268` from 5.67e-7 to 5.73e-7.
+
+The median per-model speedup was 1.003×. The new build had 71
+faster and 59 slower medians, with 19 wins and one loss on
+nonoverlapping ranges. A [15-round repeat](results/pareto/maros-active-repeat.tsv)
+on that loss, `qscsd1`, still had a slower median (1.813 vs 1.795 ms)
+but the ranges overlapped. These runs shared the machine with Rust
+validation. A previous sweep stopped during round two under storage
+pressure and contributes no samples to these counts.
+
+### Focused comparison
+
+The [eleven-round comparison](results/pareto/maros-active-focus.tsv)
+covers twelve small models and four larger development cases.
+Both jkopt builds verified all 16 in every
+round. The median of the per-model speedups was 2.94×. The sum of
+the 16 median times fell from 34.87 to 30.56 ms, a 12.4% reduction.
+All medians improved. Only the ranges on `hs21` overlapped.
+PIQP 0.8.2 verified 15 cases, missing `tame`. It won all four larger
+timings and lost all eleven shared small timings.
+
+| Model | Prior µs | New µs | PIQP µs | Prior gap | New gap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| hs21 | 68.50 | 14.12 | 47.00 | 9.80e-7 | 0 |
+| hs268 | 67.67 | 14.25 | 61.63 | 8.02e-7 | 1.39e-11 |
+| qscrs8 | 6458 | 5802 | 4365 | 5.35e-7 | 1.64e-9 |
+| qship04l | 7980 | 6506 | 5058 | 2.78962e-10 | 2.78963e-10 |
+| qship04s | 5638 | 4826 | 3568 | 7.95e-8 | 2.21e-14 |
+| qsierra | 14230 | 13263 | 12516 | 7.27e-9 | 7.27e-9 |
+
+Times include setup and solve, excluding the launcher and parsing.
+The first `hs21` sample took 957 µs on the prior build and 105 µs
+on the new one. Both remain in the archive and median calculations.
+
+At [tolerance 1e-8](results/pareto/maros-active-strict.tsv), both
+builds again verified all 16 cases in five rounds. The new build
+improved all 16 median times with 14 nonoverlapping wins. The
+median per-model speedup was 2.98×. Median gap fell from 7.10e-12
+to 1.00e-15, but median reference objective error rose slightly
+from 4.888e-9 to 4.893e-9.
+
+The [small chain check](results/qp-chains-small.tsv) uses the same
+[known optima](#generated-chains) with 2, 4, 6 and 8 variables.
+Both CLIs reported optimal on all 24 cases at both tolerances.
+Median iterations fell from 64 to 4. Across both tolerances, the
+largest absolute constraint violation fell from 2.89e-6 to 1.32e-15
+and maximum relative objective error from 6.83e-7 to 5.55e-17. These are accuracy and iteration measurements.
+
+### Reproduce the active-set comparison
+
+Save the [Maros benchmark](#reproduce-the-three-solver-comparisons)
+with `direct` at `73c09bd` as `$d/base/maros`. Save the release CLI
+with `direct` at `73c09bd` and `c1f0fd0` under `$d/base` and `$d/after`.
+Run the benchmark at `c1f0fd0` using the current scripts.
+The original baseline executable used the same solver code from
+`9434a7b`. Subsequent changes before `73c09bd` were tests and reporting.
+
+```sh
+uv run --python 3.14.6 scripts/compare_maros.py --rounds 11 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt piqp --only hs21 hs35 hs35mod hs51 hs52 hs53 hs76 qptest tame zecevic2 hs268 s268 qship04l qship04s qscrs8 qsierra
+uv run --python 3.14.6 scripts/compare_maros.py --rounds 5 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt
+uv run --python 3.14.6 scripts/compare_maros.py --rounds 5 --tolerance 1e-8 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt piqp --only hs21 hs35 hs35mod hs51 hs52 hs53 hs76 qptest tame zecevic2 hs268 s268 qship04l qship04s qscrs8 qsierra
+uv run --python 3.14.6 scripts/compare_maros.py --rounds 15 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt piqp --only qscsd1
+# Use the current script with the same two release CLI builds.
+python3 scripts/check_qp_chains.py --small "$d/base/jkopt" "$d/after/jkopt"
+```
 
 ## QP accuracy
 

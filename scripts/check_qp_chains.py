@@ -5,6 +5,7 @@ The gap is the CLI value. Feasibility and objective errors are recomputed
 from the exported primal vector, independently of jkopt's dual estimates.
 """
 
+import argparse
 import csv
 import itertools
 import math
@@ -80,7 +81,13 @@ def solve(binary, path, n, tolerance):
 
 
 def main():
-    before, after = sys.argv[1:]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("before")
+    parser.add_argument("after")
+    parser.add_argument("--small", action="store_true", help="use 2, 4, 6 and 8 variables")
+    args = parser.parse_args()
+    before, after = args.before, args.after
+    sizes = (2, 4, 6, 8) if args.small else (16, 64, 256, 512)
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     writer.writerow(
         [
@@ -99,7 +106,7 @@ def main():
     )
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "chain.qps"
-        for n in (16, 64, 256, 512):
+        for n in sizes:
             for scale in (1, 100, 10000):
                 for link in (0, 1):
                     text, measure = case(n, scale, link)
