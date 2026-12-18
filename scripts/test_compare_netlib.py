@@ -234,6 +234,20 @@ class ComparisonTest(unittest.TestCase):
                 self.assertTrue(result.verified)
                 self.assertLess(result.objective_error, 1e-8)
     @unittest.skipUnless(find_spec("gurobipy"), "requires a local Gurobi installation")
+    def test_only_gurobi_size_limits_are_excluded(self):
+        import gurobipy as gp
+
+        limit = gp.GurobiError(gp.GRB.Error.SIZE_LIMIT_EXCEEDED, "model too large")
+        with patch.object(gp.Model, "optimize", side_effect=limit):
+            row = score(self.lp, {"objective": "1"}, solve_gurobi(self.lp, self.options), self.options)
+        self.assertEqual(row.status, "LicenseLimit")
+        self.assertFalse(row.verified)
+        self.assertTrue(math.isinf(row.primal))
+        error = gp.GurobiError(gp.GRB.Error.INVALID_ARGUMENT, "invalid argument")
+        with patch.object(gp.Model, "optimize", side_effect=error), self.assertRaises(gp.GurobiError):
+            solve_gurobi(self.lp, self.options)
+
+    @unittest.skipUnless(find_spec("gurobipy"), "requires a local Gurobi installation")
     def test_gurobi_prices_are_replayed_in_original_mps_order(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)

@@ -156,7 +156,14 @@ def solve_gurobi(lp, options):
             model.Params.FeasibilityTol = options.tolerance
             model.Params.OptimalityTol = options.tolerance
             start = perf_counter()
-            model.optimize()
+            try:
+                model.optimize()
+            except gp.GurobiError as exc:
+                if exc.errno != gp.GRB.Error.SIZE_LIMIT_EXCEEDED:
+                    raise
+                elapsed = perf_counter() - start
+                return ("LicenseLimit", elapsed, np.full(lp.num_col_, np.nan),
+                        np.full(lp.num_row_, np.nan))
             elapsed = perf_counter() - start
             if model.Status != gp.GRB.OPTIMAL:
                 status = "TimeLimit" if model.Status == gp.GRB.TIME_LIMIT else str(model.Status)
