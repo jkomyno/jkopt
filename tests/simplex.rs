@@ -810,6 +810,33 @@ fn packing_redistributes_tied_activities_and_handles_new_capacities() {
 }
 
 #[test]
+fn packing_rechecks_prices_before_reusing_them_after_edits() {
+    let lp = Problem::maximize(
+        vec![1.5, 1.],
+        Csr::from_triplets(2, 2, [(0, 0, 1.), (1, 0, 0.5), (1, 1, 1.)]).unwrap(),
+        Bounds::at_most(vec![2., 4.]).unwrap(),
+        Bounds::nonnegative(2),
+    )
+    .unwrap();
+    let mut solver = Solver::new_auto(&lp, settings()).unwrap();
+    let first = solver.solve();
+    assert_eq!(first.status, Status::Optimal);
+    solver
+        .set_row_bounds(Bounds::at_most(vec![4., 7.]).unwrap())
+        .unwrap();
+    let repaired = solver.solve();
+    assert_eq!(repaired.status, Status::Optimal);
+    assert_eq!(repaired.x, [4., 5.]);
+    assert_eq!(repaired.y, first.y);
+    assert!(repaired.iterations < first.iterations);
+    solver.set_objective(vec![2.5, 1.]).unwrap();
+    let repriced = solver.solve();
+    assert_eq!(repriced.status, Status::Optimal);
+    assert_eq!(repriced.y, [2., 1.]);
+    assert_eq!(repriced.objective, 15.);
+}
+
+#[test]
 fn packing_falls_back_when_the_optimal_face_leaves_capacity_unused() {
     // Activity 0 needs more of resource 1 than is available at full
     // utilization of resource 0. Prices for fully occupied rows fail.

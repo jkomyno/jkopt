@@ -122,7 +122,10 @@ impl Packing {
         let mut y = vec![0.; self.capacity.len()];
         let mut next = y.clone();
 
-        for _ in 0..8 {
+        // Screening requires an even number of undamped steps.
+        const PLAIN: usize = 8;
+        const _: () = assert!(PLAIN.is_multiple_of(2));
+        for _ in 0..PLAIN {
             tick()?;
 
             next.fill(0.);
@@ -150,7 +153,7 @@ impl Packing {
         };
 
         let mut history = None;
-        let mut remaining = 96 - 9;
+        let mut remaining = 96 - PLAIN - 1;
 
         while remaining > 0 {
             tick()?;
@@ -385,6 +388,7 @@ fn relax(current: &mut [f64], next: &[f64]) -> bool {
 
 pub(super) fn solve(
     p: &Problem,
+    previous: &[f64],
     iterations: &mut u64,
     limit: u64,
     expired: impl Fn() -> bool,
@@ -401,6 +405,35 @@ pub(super) fn solve(
         *iterations += 1;
         Some(())
     };
+
+    // A capacity edit leaves the dual constraints intact. Warm starts
+    // and objective edits need not, so recheck every column and require
+    // the same price support used by the cold quantity solve. The caller
+    // still evaluates both sides and the gap in original units.
+    if previous.iter().any(|&v| v < 0.) {
+        tick()?;
+
+        let prices: Vec<_> = previous
+            .iter()
+            .zip(&packing.scale)
+            .map(|(&v, &s)| -v * s)
+            .collect();
+
+        if prices.iter().all(|v| v.is_finite() && *v >= 0.)
+            && packing
+                .owner
+                .iter()
+                .enumerate()
+                .all(|(j, &i)| packing.score(j, &prices) <= prices[i] + 1e-12 * (1. + prices[i]))
+            && let Some(x) = packing.quantities(&prices, &mut tick)
+        {
+            return Some(Point {
+                x,
+                y: previous.to_vec(),
+            });
+        }
+    }
+
     let mut y = packing.prices(&mut tick)?;
     let x = packing.quantities(&y, &mut tick)?;
 
@@ -474,16 +507,25 @@ mod tests {
             .unwrap();
         assert!(y.iter().all(|v| (v - 1.).abs() < 1e-12));
         assert!(extrapolate(&[0.], &[1.], &[1.], &[2.]).is_none());
+        assert!(extrapolate(&[0.], &[1.], &[1.], &[3.]).is_none());
     }
 
     #[test]
     fn screen_keeps_ties_and_rejects_strict_losers() {
         let lp = Problem::maximize(
-            vec![3., 1., 0.5, 8.],
+            vec![1.5, 1.5, 0.5, 1.5],
             Csr::from_triplets(
                 2,
                 4,
-                [(0, 0, 1.), (0, 1, 1.), (0, 2, 1.), (1, 0, 1.), (1, 3, 4.)],
+                [
+                    (0, 0, 1.),
+                    (0, 1, 1.),
+                    (0, 2, 1.),
+                    (1, 0, 0.5),
+                    (1, 1, 0.5),
+                    (1, 3, 1.),
+                    (0, 3, 0.5),
+                ],
             )
             .unwrap(),
             Bounds::at_most(vec![10., 2.]).unwrap(),
@@ -491,7 +533,16 @@ mod tests {
         )
         .unwrap();
         let packing = Packing::new(&lp).unwrap();
-        assert_eq!(packing.screen(&[1., 8.]), [0, 1, 3]);
-        assert_eq!(packing.prices(&mut || Some(())).unwrap(), [1., 8.]);
+        // T^8(0) = 1 - (1/2)^8, strictly below both binding prices.
+        assert_eq!(packing.screen(&[255. / 256.; 2]), [0, 1, 3]);
+        let mut used = 0;
+        let y = packing
+            .prices(&mut || {
+                used += 1;
+                Some(())
+            })
+            .unwrap();
+        assert!(used > 9);
+        assert!(y.iter().all(|v| (v - 1.).abs() < 1e-12));
     }
 }

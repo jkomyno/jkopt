@@ -371,9 +371,13 @@ impl Solver {
         if *iterations > 0 {
             return None;
         }
-        if let Some(point) =
-            packing::solve(&self.problem, iterations, opts.iteration_limit, expired)
-        {
+        if let Some(point) = packing::solve(
+            &self.problem,
+            &self.center.y,
+            iterations,
+            opts.iteration_limit,
+            expired,
+        ) {
             return Some(point);
         }
 
