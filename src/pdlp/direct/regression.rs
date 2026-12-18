@@ -5,6 +5,15 @@ use super::super::Point;
 use super::{Kkt, Problem, Products};
 
 pub(super) fn matches(p: &Problem) -> bool {
+    convex_rows(p)
+        && p.var_bounds()
+            .lower()
+            .iter()
+            .chain(p.var_bounds().upper())
+            .all(|v| !v.is_finite())
+}
+
+fn convex_rows(p: &Problem) -> bool {
     let n = p.num_vars();
     let Some(q) = p.quadratic() else { return false };
     let sign = p.sense().sign();
@@ -13,10 +22,7 @@ pub(super) fn matches(p: &Problem) -> bool {
         && q.nnz() == n
         && (0..n).all(|i| {
             let (js, a) = q.row(i);
-            js == [i as u32]
-                && sign * a[0] > 0.
-                && p.var_bounds().lower()[i] == f64::NEG_INFINITY
-                && p.var_bounds().upper()[i] == f64::INFINITY
+            js == [i as u32] && sign * a[0] > 0.
         })
         && (0..n - 2).all(|i| {
             let (js, a) = p.constraints().row(i);
@@ -26,6 +32,86 @@ pub(super) fn matches(p: &Problem) -> bool {
                 && p.row_bounds().lower()[i] == 0.
                 && p.row_bounds().upper()[i] == f64::INFINITY
         })
+}
+
+pub(in crate::pdlp) fn anchored(p: &Problem) -> bool {
+    let n = p.num_vars();
+    let bounds = p.var_bounds();
+    n >= 3
+        && p.num_rows() == n - 2
+        && bounds.lower()[n - 2..] == bounds.upper()[n - 2..]
+        && bounds.lower()[n - 2..].iter().all(|v| v.is_finite())
+        && convex_rows(p)
+}
+
+// With the last two values fixed, try a single straight segment before
+// the last interval. Its slope minimizes a one-dimensional quadratic.
+// Twice summing the gradient recovers the prices of the second differences.
+// Any negative price or violated box requires a more general fit.
+pub(in crate::pdlp) fn fit_anchored(
+    p: &Problem,
+    settings: &super::Settings,
+    start: super::Instant,
+    used: &mut u64,
+) -> Option<Point> {
+    if settings.expired(start) || *used >= settings.iteration_limit {
+        return None;
+    }
+
+    *used += 1;
+    settings.report(*used);
+
+    let m = p.num_rows();
+    let bounds = p.var_bounds();
+    let left = bounds.lower()[m];
+    let right = bounds.lower()[m + 1];
+    let sign = p.sense().sign();
+    let q = p.quadratic()?;
+    let gradient = |i: usize, x: f64| sign * (q.row(i).1[0] * x + p.objective()[i]);
+    let mut linear = 0.;
+    let mut quadratic = 0.;
+
+    for i in 0..m {
+        let d = (m - i) as f64;
+        linear += d * gradient(i, left);
+        quadratic += d * d * sign * q.row(i).1[0];
+    }
+    let slope = (-linear / quadratic).max(left - right);
+
+    if !linear.is_finite() || !quadratic.is_normal() || !slope.is_finite() {
+        return None;
+    }
+
+    let mut x = Vec::with_capacity(m + 2);
+    let mut y = Vec::with_capacity(m);
+    let mut delta = 0.;
+    let mut price = 0.;
+
+    for i in 0..m {
+        let value = left + (m - i) as f64 * slope;
+
+        if !value.is_finite() || value < bounds.lower()[i] || value > bounds.upper()[i] {
+            return None;
+        }
+        x.push(value);
+        delta += gradient(i, value);
+        price += delta;
+
+        if !price.is_finite() {
+            return None;
+        }
+
+        if i + 1 == m && slope > left - right {
+            // The final second difference is strictly positive.
+            y.push(0.);
+        } else if price < 0. {
+            return None;
+        } else {
+            y.push(price);
+        }
+    }
+    x.extend([left, right]);
+    Some(Point { x, y })
 }
 
 // Evaluate a feasible upper estimate on the lower convex hull and a

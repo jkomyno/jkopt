@@ -8,19 +8,42 @@ pub(super) fn candidate(p: &Problem) -> bool {
     let n = p.num_vars();
     let m = p.num_rows();
     let rows = p.row_bounds();
+    let vars = p.var_bounds();
+
     (128..=50_000).contains(&n)
         && m > 0
         && m < n
         && p.constraints().nnz() <= 8 * n
-        && p.quadratic().is_some_and(|q| q.nnz() == n)
         && rows.lower() == rows.upper()
         && rows.lower().iter().all(|v| v.is_finite())
-        && (m <= 8
-            || p.var_bounds()
-                .lower()
-                .iter()
-                .chain(p.var_bounds().upper())
-                .all(|v| v.is_finite()))
+        && p.quadratic().is_some_and(|q| {
+            if q.nnz() == n {
+                return m <= 8
+                    || vars
+                        .lower()
+                        .iter()
+                        .chain(vars.upper())
+                        .all(|v| v.is_finite());
+            }
+            // Fixed endpoints can have zero curvature. Their contribution
+            // moves to the RHS before the free columns form the Gram matrix.
+            if q.nnz() < m || q.nnz() > n {
+                return false;
+            }
+
+            let mut movable = 0;
+
+            for (&lo, &hi) in vars.lower().iter().zip(vars.upper()) {
+                if lo != hi {
+                    if lo.is_finite() || hi.is_finite() {
+                        return false;
+                    }
+
+                    movable += 1;
+                }
+            }
+            movable == q.nnz()
+        })
 }
 
 pub(super) fn solve(
@@ -34,8 +57,19 @@ pub(super) fn solve(
     let q = p.quadratic()?;
     let sign = p.sense().sign();
     let mut inverse = Vec::with_capacity(n);
+    let bounds = p.var_bounds();
+
+    let mut fixed = vec![false; n];
+
+    let mut x = vec![0.; n];
 
     for j in 0..n {
+        if bounds.lower()[j] == bounds.upper()[j] && q.row(j).0.is_empty() {
+            x[j] = bounds.lower()[j];
+            fixed[j] = true;
+            inverse.push(0.);
+            continue;
+        }
         let ([i], [d]) = q.row(j) else { return None };
         let w = sign / d;
 
@@ -47,21 +81,17 @@ pub(super) fn solve(
 
     let a = p.constraints().transpose();
 
-    if (0..n).any(|j| a.row(j).0.len() > 8) {
+    if (0..n).any(|j| !fixed[j] && a.row(j).0.len() > 8) {
         return None;
     }
-    let mut x = vec![0.; n];
 
     let mut y = vec![0.; m];
-
-    let mut fixed = vec![false; n];
-    let bounds = p.var_bounds();
     let capacity = if m <= 8 {
         m * m
     } else {
         (0..n)
             .map(|j| {
-                let count = a.row(j).0.len();
+                let count = if fixed[j] { 0 } else { a.row(j).0.len() };
                 count * (count + 1) / 2
             })
             .sum()
@@ -142,6 +172,9 @@ pub(super) fn solve(
         let mut index = 0;
 
         for j in 0..n {
+            if inverse[j] == 0. {
+                continue;
+            }
             let v = inverse[j] * (a.row_dot(j, &y) - sign * p.objective()[j]);
 
             if !v.is_finite() {
@@ -196,7 +229,9 @@ pub(super) fn solve(
                 *v += step * d;
             }
             for j in 0..n {
-                x[j] = inverse[j] * (a.row_dot(j, &y) - sign * p.objective()[j]);
+                if !fixed[j] {
+                    x[j] = inverse[j] * (a.row_dot(j, &y) - sign * p.objective()[j]);
+                }
             }
             x[index] = target;
             fixed[index] = true;
@@ -247,6 +282,35 @@ pub(super) fn solve(
 mod tests {
     use super::*;
     use crate::{Bounds, Csr, Solver, Status};
+
+    #[test]
+    fn fixed_endpoints_shift_the_equality_rhs_without_inverting_zero_curvature() {
+        let n = 129;
+        let m = 64;
+        let entries = (0..m).flat_map(|i| [(i, i, 1.), (i, i + m, 1.), (i, n - 1, -1.)]);
+
+        let mut lo = vec![f64::NEG_INFINITY; n];
+
+        let mut hi = vec![f64::INFINITY; n];
+        lo[n - 1] = 3.;
+        hi[n - 1] = 3.;
+        let p = Problem::minimize(
+            vec![0.; n],
+            Csr::from_triplets(m, n, entries).unwrap(),
+            Bounds::equal_to(vec![1.; m]).unwrap(),
+            Bounds::new(lo, hi).unwrap(),
+        )
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(n, n, (0..n - 1).map(|j| (j, j, 1.))).unwrap())
+        .unwrap();
+        assert!(candidate(&p));
+        let result = Solver::new_auto(&p, Settings::default()).unwrap().solve();
+        assert_eq!(result.status, Status::Optimal);
+        assert_eq!(result.iterations, 1);
+        assert_eq!(result.x[n - 1], 3.);
+        assert!(result.x[..n - 1].iter().all(|v| (*v - 2.).abs() < 1e-10));
+        assert!(result.y.iter().all(|v| (*v - 2.).abs() < 1e-10));
+    }
 
     #[test]
     fn one_active_bound_recovers_signed_prices_and_respects_budget() {

@@ -254,6 +254,8 @@ impl Solver {
     /// iteration. The time limit includes any deferred fallback factorization.
     /// Convex regression with uniform slope limits can instead fit a
     /// piecewise linear curve, counting each knot update as an iteration.
+    /// With two fixed final observations, convex regression can try
+    /// fitting one straight segment before the last interval in one step.
     /// Separable quadratic flows with disposal arcs can try up to six
     /// active-set steps. Each attempted node-price solve counts as one
     /// iteration, including a retry with all arcs free after a failed
@@ -271,6 +273,9 @@ impl Solver {
     /// For a nonnegative common margin with free quadratic coordinates,
     /// the trial can project the dual prices instead. Dual construction
     /// and projection setup each count as a step, as does each face change.
+    /// The projection reserves half the iterations and stops starting
+    /// new steps after half the time. A declined structural test with
+    /// no charged steps still allows the wide reduction.
     /// Wide separable QPs can drop nonnegative variables whose removal
     /// improves or preserves every constraint and the objective.
     /// With at least 128 iterations available, these wide models and
@@ -316,6 +321,7 @@ impl Solver {
         if problem.quadratic().is_some() {
             if super::direct::projection::candidate(problem)
                 || super::direct::regression::bounded(problem).is_some()
+                || super::direct::regression::anchored(problem)
                 || (settings.iteration_limit >= 128 && flow::candidate(problem))
                 || (settings.iteration_limit >= 128 && equality::candidate(problem))
                 || (settings.iteration_limit >= 128 && states::candidate(problem))
@@ -422,6 +428,13 @@ impl Solver {
         // Edits can invalidate uniform bounds or the free endpoint.
         let mut point = if super::direct::projection::candidate(&self.problem) {
             super::direct::projection::solve(&self.problem, &self.settings, start, &mut iterations)
+        } else if super::direct::regression::anchored(&self.problem) {
+            super::direct::regression::fit_anchored(
+                &self.problem,
+                &self.settings,
+                start,
+                &mut iterations,
+            )
         } else if let Some(bounds) = super::direct::regression::bounded(&self.problem) {
             super::direct::regression::fit_bounded(
                 &self.problem,
@@ -661,6 +674,30 @@ impl Solver {
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    #[test]
+    fn anchored_convex_fit_checks_prices_and_respects_both_endpoints() {
+        let rows = (0..3).flat_map(|i| [(i, i, 1.), (i, i + 1, -2.), (i, i + 2, 1.)]);
+        let mut lo = vec![f64::NEG_INFINITY; 5];
+        let mut hi = vec![f64::INFINITY; 5];
+        lo[3..].fill(1.);
+        hi[3..].fill(1.);
+        let p = Problem::minimize(
+            vec![-3., -5., -1., 0., 0.],
+            Csr::from_triplets(3, 5, rows).unwrap(),
+            Bounds::nonnegative(3),
+            Bounds::new(lo, hi).unwrap(),
+        )
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(5, 5, (0..5).map(|i| (i, i, 1.))).unwrap())
+        .unwrap();
+        let mut solver = Solver::new_auto(&p, Settings::default()).unwrap();
+        let result = solver.solve();
+        assert_eq!(result.status, Status::Optimal);
+        assert_eq!(result.iterations, 1);
+        assert_eq!(result.x, [4., 3., 2., 1., 1.]);
+        assert_eq!(result.y, [1., 0., 0.]);
+    }
 
     #[test]
     fn banded_maximization_releases_interior_observations() {

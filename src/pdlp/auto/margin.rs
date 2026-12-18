@@ -82,6 +82,7 @@ pub(super) fn solve(
             cost[i] += scale * sign * p.objective()[j];
 
             for r in 0..=k {
+                debug_assert!(indices[r] as usize <= i);
                 gram[i * m + indices[r] as usize] += scale * values[r];
             }
         }
@@ -115,13 +116,21 @@ pub(super) fn solve(
     for (j, value) in x.iter_mut().enumerate() {
         *value *= at.row_dot(j, &y) - sign * p.objective()[j];
     }
+
     // Round the recovered margin inward if summing in the original
     // coordinates puts a binding inequality just outside its upper side.
-    x[t] = point.y[0];
+    if !point.y[0].is_finite() {
+        return None;
+    }
+    x[t] = point.y[0].max(0.);
 
     for (i, &coefficient) in h.iter().enumerate() {
         let activity = p.constraints().row_dot(i, &x);
         let excess = activity - p.row_bounds().upper()[i];
+
+        if excess > settings.tolerance * (1. + activity.abs()) {
+            return None;
+        }
 
         if excess > 0. {
             let (cols, values) = p.constraints().row(i);

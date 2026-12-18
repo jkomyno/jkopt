@@ -72,9 +72,6 @@ pub(super) fn solve(
         return None;
     }
 
-    *used += 1;
-    settings.report(*used);
-
     // Every pivot row contains just one state not yet expressed in terms
     // of controls. The other state coefficients refer to earlier pivots.
     let at = a.transpose();
@@ -101,7 +98,9 @@ pub(super) fn solve(
         let j = cols[k] as usize;
         let scale = values[k].recip();
 
-        if !scale.is_normal() {
+        let peak = values.iter().fold(0.0_f64, |v, a| v.max(a.abs()));
+
+        if !scale.is_normal() || values[k].abs() < f64::EPSILON.sqrt() * peak {
             return None;
         }
         order.push((i, j, scale));
@@ -118,9 +117,12 @@ pub(super) fn solve(
         }
     }
 
-    if order.len() != free {
+    if order.len() != free || settings.expired(start) {
         return None;
     }
+
+    *used += 1;
+    settings.report(*used);
 
     // A reverse substitution maps a residual row price to all original
     // prices, annihilating the free columns. Apply that map one row at a
@@ -147,6 +149,11 @@ pub(super) fn solve(
         y.fill(0.);
         y[i] = 1.;
         lift(&mut y);
+
+        if !y.iter().all(|price| price.is_finite()) {
+            return None;
+        }
+
         reduced.push(y.iter().zip(&rhs).map(|(price, b)| price * b).sum());
 
         for (k, &j) in controls.iter().enumerate() {
@@ -196,6 +203,28 @@ pub(super) fn solve(
 mod tests {
     use super::*;
     use crate::{Solver, Status};
+
+    #[test]
+    fn nontriangular_state_cycle_declines_before_charging_elimination() {
+        let n = 128;
+        let entries = (0..3).flat_map(|i| [(i, 0, 1.), (i, 1, 1.), (i, i + 2, 1.)]);
+
+        let mut lower = vec![0.; n];
+        lower[..2].fill(f64::NEG_INFINITY);
+        let p = Problem::minimize(
+            vec![0.; n],
+            Csr::from_triplets(3, n, entries).unwrap(),
+            Bounds::equal_to(vec![1.; 3]).unwrap(),
+            Bounds::new(lower, vec![f64::INFINITY; n]).unwrap(),
+        )
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(n, n, (2..n).map(|j| (j, j, 1.))).unwrap())
+        .unwrap();
+        assert!(candidate(&p));
+        let mut used = 0;
+        assert!(solve(&p, &Settings::default(), Instant::now(), &mut used).is_none());
+        assert_eq!(used, 0);
+    }
 
     #[test]
     fn recover_integrated_controls_with_nonzero_fixed_endpoints() {
