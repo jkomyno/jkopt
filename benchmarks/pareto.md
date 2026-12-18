@@ -11,6 +11,104 @@ both HiGHS modes, quadratic and conic solvers and the full MIPLIB list.
 HiGHS IPM beat jkopt on time and all three residuals on `dfl001`.
 The earlier PIQP lead on `ksip` reversed in the projection runs below.
 
+## Mixed constraints and bounded slopes at `8ba39fc`
+
+The [five-round comparison](results/pareto/maros-structured-focus.tsv)
+covers nine development cases and five previous projection wins. All 14
+passed every round at 1e-6 with a 0.5-second limit. The earlier solver
+(`c9a306e`) passed 12. Times below are medians in milliseconds including
+setup. A timeout is a failed solve and has no speedup ratio.
+
+| Model | Previous | jkopt | PIQP | Gurobi |
+| --- | ---: | ---: | ---: | ---: |
+| stadat1 | 69.830 | 0.379 | 102.738 | License limit |
+| stadat2 | 71.667 | 0.475 | 9.003 | License limit |
+| stadat3 | 160.971 | 0.844 | 17.152 | License limit |
+| qpilotno | Timeout | 110.447 | 150.779 | License limit |
+| qscfxm3 | Timeout | 24.765 | 16.486 | License limit |
+| qscfxm2 | 60.574 | 15.931 | 10.877 | License limit |
+| qpcboei2 | 4.032 | 2.537 | 1.585 | 3.020 |
+| qrecipe | 4.174 | 1.241 | 0.811 | 2.019 |
+| qshare2b | 5.146 | 1.247 | 0.709 | 2.527 |
+
+jkopt kept the fastest verified median on `ksip` and the four `dualc`
+models. Some submillisecond times rose against the previous build.
+For example, the median on `dualc1` rose from 0.079 to 0.098 ms.
+The focus run lost no previous time wins against external solvers.
+The independent checks use primal residual, dual residual and gap.
+See the [audit](cross-solver-audit.md) for timer boundaries.
+
+### Why these cases changed
+
+On mixed equality and inequality QPs, automatic selection tries the
+interior solver earlier. When the largest scaled Hessian coefficient
+is at least 1,000, the first trial divides the objective by the square
+root of that magnitude and widens the initial margin. When bound scaling
+already exceeds 1,000, it instead starts with a smaller margin. The
+retry still uses full normalization. The solver restores the dual prices
+and tests the original KKT conditions. These starting choices are empirical.
+
+For convex regression with uniform slope limits, the slopes are ordered.
+Bounding the smallest and largest bounds them all. The nonnegative
+increments between slopes, including the distances to the two limits,
+sum to the width of the allowed interval. Positive increments mark the
+knots of a piecewise linear fit. For fixed knots, each sample touches
+at most two adjacent knot values. The resulting tridiagonal system
+and the two cumulative sums that recover prices take linear time per
+iteration. The trial can cycle, so it stops after at most 48 iterations
+and reserves at least half the iteration budget for fallback. It must
+pass the original checks including every slope constraint.
+
+### All 138 QPs, two rounds with a 0.5-second limit
+
+The [full sweep](results/pareto/maros-structured-full.tsv) verified 129
+models twice, including all 127 verified by the previous build. Both
+`qpilotno` and `qscfxm3` moved from timeout to verified. Nine still timed
+out, including both `boyd` models, three large `cont` models, three large
+`cvxqp` models and `exdata`.
+
+| Peer | Verified twice | Both verified | jkopt faster | Peer faster |
+| --- | ---: | ---: | ---: | ---: |
+| Previous | 127 | 127 | 68 | 59 |
+| PIQP | 121 | 121 | 42 | 79 |
+| Clarabel | 111 | 111 | 82 | 29 |
+| OSQP | 51 | 51 | 39 | 12 |
+| Gurobi | 30 | 30 | 30 | 0 |
+
+Gurobi's license excluded 102 problems. Six additional cases failed
+independent verification. Across the 30 shared cases, jkopt dominated
+on time and the three residual measures on seven. The other 23 had
+tradeoffs. PIQP dominated on 39 cases. Small differences in two-round
+medians can be noise, especially on unchanged solver paths.
+
+The two-round sweep had two lost external time wins relative to the
+paired baseline comparison, `lotschd` against PIQP and `qsc205`
+against OSQP. The [11-round retest](results/pareto/maros-structured-retest.tsv)
+included those two, `s268`, `dualc1` and four Gurobi comparisons. Both
+losses reversed. On `lotschd` the margin was just 2 microseconds. On
+`qsc205`, jkopt took 1.505 ms against OSQP's 1.770 ms. The two builds
+do differ in accuracy there. In the full sweep the gap rose from 1.95e-9
+to 4.23e-7, within the 1e-6 threshold. The retest is a selected subset
+and does not replace the original measurements.
+
+### Reproduce the structured QP runs
+
+Use the setup in the projection section below with `8ba39fc` for the
+candidate and `c9a306e` for the separate baseline worktree. The
+`compare_maros_qp` function defined there supplies the same solver list,
+package versions and saved baseline binary. The reporting commands need
+the checkout containing the new archives.
+
+```sh
+compare_maros_qp --rounds 5 --time-limit 0.5 --only ksip dualc1 dualc2 dualc5 dualc8 \
+  qpilotno qscfxm3 qscfxm2 qpcboei2 qshare2b qrecipe stadat1 stadat2 stadat3 > "$saved/maros-structured-focus.tsv"
+compare_maros_qp --rounds 2 --time-limit 0.5 > "$saved/maros-structured-full.tsv"
+compare_maros_qp --rounds 11 --time-limit 0.5 --only lotschd s268 qsc205 qpcblend \
+  qpcboei2 qshare2b qrecipe dualc1 > "$saved/maros-structured-retest.tsv"
+python3 -B scripts/pareto_report.py --suite maros-structured-focus --suite maros-structured-full --suite maros-structured-retest
+python3 -B scripts/pareto_report.py --quality --suite maros-structured-focus --suite maros-structured-full --suite maros-structured-retest
+```
+
 ## Tall dense QPs at `c9a306e`
 
 Automatic mode tries dual active-set projection on QPs with 1–64 variables,
