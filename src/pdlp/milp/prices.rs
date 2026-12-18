@@ -225,12 +225,15 @@ pub(super) fn activation(
     p: &Problem,
     integers: &[usize],
     current: f64,
+    iterations: &mut u64,
+    limit: u64,
     stop: impl Fn() -> bool,
 ) -> Option<f64> {
     let sign = p.sense().sign();
     let a = p.constraints();
 
-    if p.offset() != 0.
+    if *iterations >= limit.saturating_sub(1)
+        || p.offset() != 0.
         || p.num_vars() > 150_000
         || p.num_rows() > 150_000
         || a.nnz() > 750_000
@@ -251,6 +254,16 @@ pub(super) fn activation(
         return None;
     }
 
+    // Each propagation sweep and demand pricing pass consumes one
+    // iteration. Leave the final iteration for the node relaxation.
+    let mut advance = || {
+        if *iterations >= limit.saturating_sub(1) || stop() {
+            return false;
+        }
+        *iterations += 1;
+        true
+    };
+
     let mut zero: Vec<_> = p.var_bounds().upper().iter().map(|&u| u == 0.).collect();
 
     for &j in integers {
@@ -262,6 +275,10 @@ pub(super) fn activation(
     // A work limit only weakens the proof. In a row with one sign left
     // and a zero endpoint, every nonzero term must vanish separately.
     for _ in 0..8 {
+        if !advance() {
+            return None;
+        }
+
         let mut changed = false;
 
         for i in 0..p.num_rows() {
@@ -287,7 +304,11 @@ pub(super) fn activation(
             }
 
             if (!positive && lo > 0.) || (!negative && hi < 0.) {
-                return Some(add_demands(p, integers, cost, stop));
+                return Some(if advance() {
+                    add_demands(p, integers, cost, stop)
+                } else {
+                    cost
+                });
             }
 
             if (!positive && lo == 0. && negative) || (!negative && hi == 0. && positive) {
@@ -467,7 +488,7 @@ mod tests {
                 Bounds::nonnegative(4),
             )
             .unwrap();
-            let proof = activation(&p, &[2], 0., || false);
+            let proof = activation(&p, &[2], 0., &mut 0, 10, || false);
 
             if bypass == 0. {
                 assert!((7.09999..=7.1).contains(&proof.unwrap()));
@@ -475,8 +496,8 @@ mod tests {
                 assert_eq!(proof, None);
             }
 
-            assert_eq!(activation(&p, &[], 0., || false), None);
-            assert_eq!(activation(&p, &[2], 0., || true), None);
+            assert_eq!(activation(&p, &[], 0., &mut 0, 10, || false), None);
+            assert_eq!(activation(&p, &[2], 0., &mut 0, 10, || true), None);
         }
     }
 
@@ -493,7 +514,12 @@ mod tests {
 
         // z >= 1 already contributes 7. Both copies of that demand must
         // be ignored. The remaining disjoint costs are 2 and 1/3.
-        let bound = activation(&p, &[0], 0., || false).unwrap();
+        let mut used = 0;
+        assert_eq!(activation(&p, &[0], 0., &mut used, 2, || false), Some(7.));
+        assert_eq!(used, 1);
+
+        let bound = activation(&p, &[0], 0., &mut used, 4, || false).unwrap();
+        assert_eq!(used, 3);
         assert!((9.33333..=9. + 1. / 3.).contains(&bound));
     }
 
