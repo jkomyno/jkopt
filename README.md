@@ -473,7 +473,13 @@ The [cross-solver report](benchmarks/pareto.md) separates verified
 coverage, speed and solution quality. It also lists the
 [next three priorities](benchmarks/pareto.md#next-three-priorities).
 
-In a [five-round QP comparison](benchmarks/pareto.md#small-active-sets-and-sparse-refinement),
+In the [scaling comparison](benchmarks/pareto.md#scaling-and-sparse-row-access),
+jkopt improved 115 of 130 verified median times with a median speedup
+of 1.037×. A separate export check found identical solutions on those
+130 models. Against PIQP 0.8.2, jkopt won 86 of 121 shared timings.
+PIQP retained the lower median duality gap, 8.01e-11 against 8.30e-10.
+
+In the preceding [five-round QP comparison](benchmarks/pareto.md#small-active-sets-and-sparse-refinement),
 both jkopt builds verified the same 130 of 138 cases. The median
 duality gap fell from 3.52e-9 to 8.64e-10. Median per-model speedup
 was 1.003× across those 130 and 2.94× in a separate 16-model retest.

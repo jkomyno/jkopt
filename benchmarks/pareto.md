@@ -15,10 +15,9 @@ The earlier PIQP lead on `ksip` reversed in the projection runs below.
 ## Next three priorities
 
 1. **Improve QP accuracy and time together.** PIQP still won
-   43 of 121 shared timings in the [previous sweep](#qp-accuracy).
-   After the [active-set and refinement changes](#small-active-sets-and-sparse-refinement),
-   focus on the four larger timing losses, especially `qship04l`
-   and `qscrs8`.
+   35 of 121 shared timings in the [scaling sweep](#scaling-and-sparse-row-access).
+   Profile ordering and factorization on `qship04l`, `qship04s` and
+   `qscrs8` while tracking the duality gap.
 2. **Reduce LP factorization cost.** On [dfl001](#dfl001-factorization)
    the next experiment needs to reduce numerical factor work or Newton
    steps. Track intermittent misses on `maros-r7` and `pilot87` in
@@ -32,6 +31,100 @@ The earlier PIQP lead on `ksip` reversed in the projection runs below.
    improvement](#mandatory-integer-costs). Keep the separate
    [reference dispute](milp-23.md#why-the-official-audit-fails) out of
    the win count until it is resolved.
+
+## Scaling and sparse row access
+
+In the [five-round sweep](results/pareto/maros-scaling.tsv) both
+jkopt builds verified the same 130 of 138 problems in every round.
+The independent checks found identical residuals and objective errors.
+Median time fell on 115 models. The median per-model speedup was
+1.037× and the sum of medians fell from 1.708 to 1.673 seconds.
+The timing ranges were disjoint in 43 gains and zero losses.
+
+A [nine-round retest](results/pareto/maros-scaling-repeat.tsv) of the
+15 slower cases left three slower medians, `aug3d`, `genhs28` and
+`liswet2`. All 15 ranges overlapped. These selected repeats are
+reported separately and do not replace the original observations.
+
+PIQP 0.8.2 verified 121 cases in every round of the full sweep.
+On those cases jkopt went from 80 to 86 timing wins, but PIQP had
+a lower median duality gap, 8.01e-11 against 8.30e-10. Counting
+time and all three residuals together, jkopt dominated on 34 cases,
+PIQP on 18 and neither on 69.
+
+On four QPs, two-second samples of repeated cold solves attributed
+12–23% of main-thread samples to the two triangular kernels. On
+`qship04l`, AMD ordering alone accounted for 287 of 1,602 samples.
+These profiles exclude parsing and are separate from the timing runs.
+A replacement triangular solve that cached reciprocal pivots slowed
+eight of ten medians in nine rounds. A shortcut for a single predecessor
+in the numeric update had overlapping timing ranges on all ten.
+Neither change shipped.
+
+The retained [scaling pass](../src/pdlp/scaling.rs) measures column
+ranges while updating rows, then measures row ranges while updating
+columns. The twelve possible geometric passes share three buffers.
+The row and column multiplications still happen separately and in
+the original order. Ruiz and final scaling reuse the magnitude
+vectors for factors. The second change inlines sparse row access
+in the Newton loops.
+
+In [13 rounds on ten development cases](results/pareto/maros-scaling-focus.tsv),
+the median of prior/new time ratios was 1.084. All ten medians fell,
+four with nonoverlapping ranges. Their sum fell from 56.38 to 52.53 ms.
+Against PIQP 0.8.2, jkopt won four of ten medians. Times below include
+setup and solve, excluding parsing and process launch.
+
+| Model | Prior ms | New ms | PIQP ms |
+| --- | ---: | ---: | ---: |
+| qship04l | 6.535 | 6.005 | 5.031 |
+| qship04s | 4.868 | 4.482 | 3.462 |
+| qscrs8 | 5.880 | 5.489 | 4.475 |
+| qsierra | 13.137 | 12.305 | 12.688 |
+
+In a separate [13-round comparison](results/pareto/maros-scaling-inline.tsv)
+against scaling alone, inlining improved eight medians, with a median
+speedup of 1.014×. All ten timing ranges overlapped, so the isolated
+benefit is uncertain.
+
+A separate [export comparison](results/maros-scaling-points.tsv)
+ran the full manifest once per build. For every model both builds
+reported optimal, the iteration count and the SHA-256 digest of all
+named primal and dual values matched. For each file from `--points`
+we excluded only the first line, which records elapsed time. The
+eight time-limited models can stop at different iterates. This check
+compares exported values and does not establish exact optimality.
+
+In a Netlib check, the two release CLIs returned the same iteration
+counts and identical solution files for `afiro`, `degen3`, `ganges`,
+`maros`, `greenbeb`, `pilot87` and `maros-r7`. Neither exported a
+solution on `dfl001` with the initial three-second allowance. Both
+returned identical files after 31 steps on a separate 12-second run.
+The checks used `--method auto --threads 1 --tolerance 1e-6`.
+
+### Reproduce the scaling runs
+
+Use the [build helper](#reproduce-the-three-solver-comparisons)
+to save the direct-feature Maros benchmark from `ddc242a` in
+`$d/base` and `b59f5fe` in `$d/scaling`. Run at `2e71aec`. The
+measurements used saved release binaries with the same comparison
+script, rotating order within each round. The runs shared the machine
+with Rust validation. The full run used one thread and an absolute
+tolerance of 1e-6. Time limits are checked between solver steps.
+
+```sh
+set -- qship04l qship04s qscrs8 qsierra qscsd1 qsctap3 qscfxm1 qgrow7 qrecipe qstandat
+for build in base scaling; do
+    uv run --python 3.14.6 scripts/compare_maros.py --rounds 13 --time-limit .5 --baseline "$d/$build/maros" --solvers jkopt piqp --only "$@"
+done
+uv run --python 3.14.6 scripts/compare_maros.py --rounds 5 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt piqp
+uv run --python 3.14.6 scripts/compare_maros.py --rounds 9 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt piqp --only aug3d aug3dc cont-050 cvxqp2_m dual1 dualc2 genhs28 hues-mod huestis liswet2 liswet3 liswet5 liswet8 q25fv47 stcqp1
+```
+
+For the export check run each Maros binary with
+`--method auto --max-nnz 1000000000 --time-limit .5 --tolerance 1e-6 --points "$empty_directory"`
+using a fresh directory per build. Hash each file with
+`tail -n +2 "$file" | shasum -a 256`.
 
 ## Small active sets and sparse refinement
 
