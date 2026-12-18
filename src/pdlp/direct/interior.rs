@@ -148,14 +148,17 @@ impl Inequalities {
 
     pub(in crate::pdlp) fn multipliers(&self, y: &[f64], rows: usize) -> Vec<f64> {
         let mut result = vec![0.0; rows];
+        self.add_multipliers(y, &mut result);
+        result
+    }
 
+    pub(in crate::pdlp) fn add_multipliers(&self, y: &[f64], result: &mut [f64]) {
         for (&(row, scale), &value) in self.prices.iter().zip(y) {
-            if row >= rows {
+            if row >= result.len() {
                 break;
             }
             result[row] += scale * value;
         }
-        result
     }
 
     pub(in crate::pdlp) fn warm_start(&self, x: Vec<f64>, prices: &[f64], floor: f64) -> Iterate {

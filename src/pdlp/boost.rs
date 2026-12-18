@@ -448,6 +448,8 @@ fn relax_face(
     // solution, where slack and multiplier magnitudes separate more clearly.
     let mut thresholds = [target, target.min(1e-9)].into_iter().peekable();
     let mut stop = MAX_RELAX_STEPS;
+    // Keep the accepted point intact while recycling rejected iterates.
+    let mut spare = None;
 
     for step in 0..MAX_RELAX_STEPS {
         if step >= stop {
@@ -470,10 +472,14 @@ fn relax_face(
             break;
         }
 
-        let mut point = Point {
-            x: iterate.x.iter().map(|v| v * scale).collect(),
-            y: system.multipliers(&iterate.y, problem.num_rows()),
-        };
+        let mut point = spare.take().unwrap_or_else(|| Point::zero(problem));
+
+        for (x, v) in point.x.iter_mut().zip(&iterate.x) {
+            *x = v * scale;
+        }
+
+        point.y.fill(0.);
+        system.add_multipliers(&iterate.y, &mut point.y);
 
         if magnitude > 1. {
             for y in &mut point.y {
@@ -499,8 +505,10 @@ fn relax_face(
         if error > target {
             // Preserve a verified point while seeking higher accuracy.
             if error < best_error {
-                best = Some(point);
+                spare = best.replace(point);
                 best_error = error;
+            } else {
+                spare = Some(point);
             }
 
             continue;
@@ -548,11 +556,13 @@ fn relax_face(
 
         if trial.0 <= best_error {
             best_error = trial.0;
-            best = Some(trial.1);
+            spare = best.replace(trial.1);
 
             if best_error <= 2.0 * f64::EPSILON {
                 break;
             }
+        } else {
+            spare = Some(trial.1);
         }
     }
 
