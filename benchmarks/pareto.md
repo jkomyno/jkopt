@@ -11,6 +11,239 @@ both HiGHS modes, quadratic and conic solvers and the full MIPLIB list.
 HiGHS IPM beat jkopt on time and all three residuals on `dfl001`.
 The earlier PIQP lead on `ksip` reversed in the projection runs below.
 
+## Equality rows, margins and control models
+
+The [first five-round run](results/pareto/maros-equality-focus.tsv)
+at `08bb9d0` tested row-price solves on separable equality QPs.
+The [next five-round run](results/pareto/maros-price-focus.tsv)
+at `db15c8e` added state elimination, common margins and a wider
+starting margin for mixed constraints. The baseline for both was
+the solver at `5a8f5c7`, also used in `9fddd77`. Each run used one
+thread, a 0.5 s budget, original-coordinate 1e-6 checks and rotated
+solver order. The initial one-minute load averages on the shared
+ten-core Mac were 10.81 and 13.35. Times include setup and show
+medians with observed ranges in milliseconds. Any strictly lower
+median counts as faster, even if the ranges overlap. These were development
+cases. The Gurobi license excluded every case in both runs.
+
+| Model | Previous | jkopt | PIQP 0.8.2 |
+| --- | ---: | ---: | ---: |
+| cont-050 | 74.460 (73.920–76.426) | 5.146 (5.118–5.658) | 41.996 (41.771–43.660) |
+| cont-100 | 356.420 (345.982–370.227) | 20.650 (19.465–21.352) | 360.253 (358.644–373.788) |
+| cont-200 | Missed budget | 91.181 (90.647–105.969) | Missed budget |
+| hues-mod | 39.427 (38.664–40.095) | 0.915 (0.911–0.983) | 17.786 (17.582–18.033) |
+| huestis | 10.518 (10.490–10.802) | 0.940 (0.923–1.005) | 20.325 (20.169–21.005) |
+| ubh1 | 56.290 (55.695–56.536) | 2.431 (2.333–2.477) | 29.935 (29.372–30.562) |
+| primal1 | 3.258 (3.221–3.323) | 0.453 (0.445–0.472) | 2.259 (2.206–2.278) |
+| primal2 | 4.996 (4.934–5.110) | 0.431 (0.424–0.459) | 2.865 (2.819–2.930) |
+| primal3 | 14.315 (14.218–14.730) | 0.844 (0.839–0.900) | 10.688 (10.474–10.952) |
+| primal4 | 24.049 (23.488–25.150) | 0.474 (0.471–0.485) | 7.763 (7.556–7.964) |
+| qscorpio | 2.467 (2.387–2.569) | 1.540 (1.513–1.636) | 1.247 (1.213–1.285) |
+| qship04l | 12.176 (11.885–12.256) | 8.074 (7.959–8.261) | 5.063 (4.947–5.129) |
+| qship04s | 8.273 (7.977–8.381) | 5.492 (5.404–5.640) | 3.637 (3.409–5.204) |
+| qship08l | 154.335 (152.345–160.056) | 90.070 (87.602–95.426) | 136.991 (134.838–142.805) |
+| qship08s | 45.861 (45.607–46.999) | 24.632 (24.115–25.099) | 34.027 (33.828–34.663) |
+| qship12l | 270.109 (263.549–274.077) | 135.160 (134.877–138.357) | 248.775 (244.909–252.825) |
+| qship12s | 53.097 (52.563–53.390) | 25.515 (25.270–26.417) | 24.509 (24.216–25.282) |
+
+### What changed
+
+For positive diagonal curvature and equality rows, eliminate the free
+coordinates and solve for row prices. With up to eight rows, update
+the set of clamped coordinates and rebuild the small matrix. Larger
+systems try the most violated bound with a rank-one inverse update,
+then refine feasibility using the same factorization. The solver
+checks the original KKT conditions before accepting the result.
+`cont-200` needed the larger factor limit already used for refinement.
+
+When unpenalized free variables can be eliminated in sequence, a
+reverse pass on the pivot equations recovers the prices. On `ubh1`
+that leaves six equations from the original 12,000. For `primal1`
+through `primal4`, eliminating the free coordinates instead leaves
+a dual projection with one inequality. Its price recovers the common
+margin. This reduced the `primal4` median by a factor of 50.8.
+
+On mixed constraints where the scaled bounds and Hessian entries
+have magnitudes at most one, the initial slack and price margin
+increased to 0.1. On `qship12s` this cut the Newton count from 36 to
+14. PIQP retained a smaller median, with overlapping ranges.
+These choices are empirical. The margin search included the shipping
+cases and measured iteration counts at several starting values.
+
+### Full comparison before the endpoint change
+
+The [138-model sweep](results/pareto/maros-price-full.tsv) at
+`db15c8e` started at a one-minute load average of 8.08. All five
+trials passed on 130 models for jkopt, 128 for the previous build
+and 120 for PIQP. The two coverage gains over the previous build
+were `cont-100` and `cont-200`. Among the 128 shared passes, jkopt
+had 98 lower and 30 higher medians. Only 17 wins had disjoint
+timing ranges. No loss had disjoint ranges.
+
+On all 15 shared passes with changed median residuals, the new
+build was faster. Nine of those had a tradeoff against the previous
+build on at least one of the three residuals. For example, the
+median gap on `qship12l` rose from 6.7e-8 to 5.4e-7. The unchanged
+1e-6 threshold still accepted the solution.
+
+Against PIQP, jkopt won 67 of 120 paired medians and lost 53.
+Requiring disjoint ranges gave 60 wins, 44 losses and 16 overlaps.
+Requiring dominance on median time, primal residual, dual residual
+and gap gave 23 wins, 30 losses and 67 tradeoffs.
+
+### Fixed endpoints at `00463ca`
+
+The [14-model retest](results/pareto/maros-endpoint-focus.tsv)
+added two ways to exploit fixed observations. For `dtoc3`, subtract
+the fixed coordinates from the equality right hand side before
+inverting the remaining positive diagonal. For `yao`, try a straight
+segment ending at the penultimate observation, with the last
+observation fixed separately. Minimize over the segment slope,
+recover prices by summing the gradient twice and check the original
+problem. A failed trial leaves the remaining budget to the solver.
+
+| Model | Previous | jkopt | PIQP 0.8.2 |
+| --- | ---: | ---: | ---: |
+| dtoc3 | 23.617 (23.287–24.437) | 3.956 (3.568–5.193) | 10.592 (10.258–10.894) |
+| yao | 20.598 (20.263–23.999) | 0.159 (0.152–0.176) | 14.580 (14.251–17.910) |
+
+The run started at a one-minute load average of 18.82. jkopt
+verified all 14 cases. Its slowest trial beat the fastest trial on
+every shared pass against PIQP (12), Clarabel (8) and OSQP (4).
+Gurobi excluded all 14. Against PIQP, nine wins also held on all
+three residuals. The roughly 130× speedup on `yao` over the previous
+build came with a primal residual of 1.13e-15, up from zero. PIQP
+had a smaller primal residual of 2.93e-19. On `dtoc3`, jkopt beat
+both on time and all three residuals.
+
+The [full endpoint sweep](results/pareto/maros-endpoint-full.tsv)
+started at a one-minute load average of 13.24. Across five rounds
+jkopt passed 130 of 138 models, including all 121 passed by PIQP.
+The median comparison gave jkopt 68 wins and 53 losses. Disjoint
+ranges gave 56 wins and 40 losses, with 25 overlaps. Considering
+time and all three residuals together gave 25 wins, 31 losses and
+65 tradeoffs. The eight jkopt timeouts were `boyd1`, `boyd2`,
+`cont-201`, `cont-300`, `cvxqp1_l`, `cvxqp2_l`, `cvxqp3_l` and
+`exdata`. The timer is cooperative and some calls exceeded 0.5 s.
+All such failures remain in the archive.
+
+A subsequent routing check at `0aaea34` verifies that the missing
+quadratic costs are on the fixed coordinates. Only `dtoc3` met the
+old fixed-endpoint test in this manifest. It also met the new one.
+
+### Process measurements
+
+In a separate five-round check with alternating order, the median
+peak resident set size fell from 59.84 to 28.94 MiB on `cont-100`,
+30.19 to 16.31 MiB on `dtoc3` and 7.44 to 4.66 MiB on `yao`.
+For `cont-100`, whole-process wall time fell from 0.38–0.39 s to
+0.04 s and CPU time from 0.36–0.38 s to 0.03 s. These include startup
+and parsing. The 0.01 s clock resolution is too coarse to compare
+the short solves. To repeat, run each binary at `5a8f5c7` and
+`00463ca` under macOS `/usr/bin/time -lp` with
+`--max-nnz 1000000 --method auto --only cont-100 --time-limit .5 --tolerance 1e-6`
+and substitute each model name.
+
+### Mixed constraints with partial curvature at `f45577b`
+
+A [13-model comparison](results/pareto/maros-curvature-focus.tsv)
+against `00463ca` tested a second use of the 0.1 starting margin.
+It applies when the scaled bound magnitude is at most one, the
+peak scaled curvature is in [100, 1000), the Hessian has fewer
+nonzero entries than columns and the rows mix equalities and
+inequalities. The thresholds are empirical. The development sweep
+compared starting margins and objective scales by iteration count.
+For example, `qsctap2` needed 13 Newton steps instead of 20.
+The one-minute load average started at 16.85.
+
+| Model | Endpoint build | jkopt | PIQP 0.8.2 |
+| --- | ---: | ---: | ---: |
+| qbrandy | 5.190 (5.036–5.855) | 2.747 (2.643–3.273) | 2.888 (2.798–3.132) |
+| qshare1b | 2.857 (2.799–2.942) | 1.663 (1.640–1.723) | 1.352 (1.308–1.430) |
+| qsctap1 | 3.172 (3.079–3.384) | 2.533 (2.444–2.762) | 1.794 (1.748–2.134) |
+| qsctap2 | 15.703 (15.408–16.377) | 11.576 (11.280–12.249) | 8.847 (8.645–9.026) |
+| qsctap3 | 20.287 (19.854–21.142) | 18.036 (17.575–18.681) | 12.555 (12.317–14.900) |
+
+All 13 models verified in every round. All nine with changed
+residuals had lower median times. Six wins had disjoint ranges.
+The one higher median was on `qetamacr`, an unchanged control with
+overlapping ranges. Seven of the nine changed solutions had a larger
+residual on at least one measure. On `qbrandy` the dual residual
+increased from 1.8e-12 to 3.0e-7. Its median time improved enough
+to pass PIQP's, but their ranges overlap.
+
+Against PIQP, jkopt won four paired medians and lost nine. It won
+every paired median against Clarabel (12), OSQP (2) and Gurobi (3).
+The license excluded ten models. All three Gurobi comparisons had
+tradeoffs when residuals were included.
+
+### Full comparison at `f45577b`
+
+The [five-round comparison](results/pareto/maros-curvature-full.tsv)
+used the same 0.5 s budget and independent checks. The initial
+one-minute load average was 10.59. Part of the first round overlapped
+with Lean replay. These are local setup and solve times. For Gurobi
+they include Python model construction after environment startup.
+Reading inputs, conversion to the common representation and external
+verification are outside the timer.
+
+| Peer | Verified jkopt / peer | Both | Faster / slower | Disjoint wins / losses | Joint wins / losses | License exclusions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PIQP 0.8.2 | 130 / 121 | 121 | 69 / 52 | 64 / 45 | 25 / 31 | 0 |
+| Gurobi 14.0.0 | 130 / 30 | 30 | 30 / 0 | 30 / 0 | 7 / 0 | 102 |
+
+Joint wins require a lower median on at least one of time, primal
+residual, dual residual and gap, with no increase on the other three.
+Gurobi returned an optimal status on 36 models. Six missed the
+independent check. The dual residual exceeded 1e-6 on `dpklo1` and
+the gap exceeded it on `dual4`, `hs268`, `hs35mod`, `hs51` and
+`s268`. License exclusions provide no evidence of a speed advantage.
+
+jkopt verified every model either peer verified, with the same eight
+timeouts as the endpoint build. Its 30 timing wins over Gurobi had
+disjoint ranges. On 23 of those, the residuals produced tradeoffs.
+Against PIQP there were 12 overlapping timing ranges and 65 joint
+tradeoffs. The largest remaining median deficits were `qsctap3`
+(17.31 vs 12.32 ms), `qscsd8` (9.42 vs 6.15 ms) and `qgrow22`
+(16.96 vs 13.70 ms). The strict dominance check still fails.
+
+### Reproduce these runs
+
+Use the projection setup below to save the `5a8f5c7` baseline binary
+as `$saved/maros`. Run the following in the indicated checkouts with
+the same input cache. Use the reporting commands in a checkout with
+the trial archives.
+
+```sh
+compare_prices() {
+  uv run --python 3.14.6 --with gurobipy==14.0.0 scripts/compare_maros.py --rounds 5 --time-limit .5 \
+    --baseline "$saved/maros" --solvers jkopt piqp clarabel osqp gurobi --only "$@"
+}
+# 08bb9d0
+compare_prices cont-050 cont-100 cont-200 hues-mod huestis yao aug2dcqp laser primalc2 cvxqp3_m qship12s ubh1 > "$saved/maros-equality-focus.tsv"
+# db15c8e
+compare_prices ubh1 dtoc3 qscorpio qship04s qship04l qship08s qship08l qship12s qship12l primal1 primal2 primal3 primal4 primalc2 qscfxm3 > "$saved/maros-price-focus.tsv"
+uv run --python 3.14.6 scripts/compare_maros.py --rounds 5 --time-limit .5 --baseline "$saved/maros" \
+  --solvers jkopt piqp > "$saved/maros-price-full.tsv"
+# 00463ca
+compare_prices dtoc3 yao liswet1 liswet7 ubh1 cont-050 cont-100 cont-200 hues-mod huestis primal1 primal2 primal3 primal4 > "$saved/maros-endpoint-focus.tsv"
+uv run --python 3.14.6 scripts/compare_maros.py --rounds 5 --time-limit .5 \
+  --solvers jkopt piqp > "$saved/maros-endpoint-full.tsv"
+# Save the endpoint build for the next comparison.
+PYTHONPATH=scripts python3 -c 'from pathlib import Path
+import bench_binary, sys
+bench_binary.build(Path(sys.argv[1]), "maros", ["direct"])' "$saved"
+# f45577b
+compare_prices dtoc3 qafiro qbrandy qetamacr qfffff80 qpcblend qscagr25 qscagr7 qscrs8 qsctap1 qsctap2 qsctap3 qshare1b > "$saved/maros-curvature-focus.tsv"
+uv run --python 3.14.6 --with gurobipy==14.0.0 scripts/compare_maros.py --rounds 5 --time-limit .5 \
+  --solvers jkopt piqp gurobi > "$saved/maros-curvature-full.tsv"
+for mode in '' --ranges --quality; do
+  python3 -B scripts/pareto_report.py $mode --suite maros-curvature-full --suite maros-curvature-focus \
+    --suite maros-endpoint-full --suite maros-endpoint-focus \
+    --suite maros-price-full --suite maros-price-focus --suite maros-equality-focus
+done
+```
+
 ## Flow networks at `07319e1`
 
 In a quadratic flow problem, a node with a disposal arc can absorb
