@@ -1,11 +1,12 @@
 """Check the Maros reader and every solver's dual mapping against the shared KKT check."""
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from compare_maros import ADAPTERS, problem, score, solve
+from compare_maros import SOLVERS, problem, score, solve
 from verify_maros import load
 
 # min x1^2/2 + x2^2/2 + x3^2/2 - 3 x1 + x2 - 2 x3 + 5 x4 with x4 fixed at 0.5,
@@ -66,9 +67,14 @@ class MarosTest(unittest.TestCase):
                      (status, ok, seconds, x, -y if flip else y), OPTIONS)
 
     def test_every_solver_point_passes_the_shared_check(self):
-        for name in ADAPTERS:
+        for name in SOLVERS[1:]:
             with self.subTest(name=name):
                 self.assertTrue(self.check(name).verified)
+
+    @unittest.skipUnless(os.getenv("TEST_GUROBI"), "requires a Gurobi license")
+    def test_gurobi_range_duals(self):
+        self.assertTrue(self.check("gurobi").verified)
+        self.assertFalse(self.check("gurobi", flip=True).verified)
 
     def test_flipped_duals_fail_the_shared_check(self):
         result = self.check("clarabel", flip=True)

@@ -28,7 +28,8 @@ from scipy import sparse
 from verify_maros import product, read
 
 SOLVERS = ("jkopt", "clarabel", "piqp", "proxqp", "osqp")
-PACKAGES = {"clarabel": "clarabel", "piqp": "piqp", "proxqp": "proxsuite", "osqp": "osqp"}
+PACKAGES = {"gurobi": "gurobipy", "clarabel": "clarabel", "piqp": "piqp",
+            "proxqp": "proxsuite", "osqp": "osqp"}
 GRACE = 1.0  # seconds past the limit before a solver without a time limit is killed
 
 
@@ -188,8 +189,52 @@ def osqp_solver(qp, tol, rel, limit):
     return run, point
 
 
-ADAPTERS = {"clarabel": clarabel_solver, "piqp": piqp_solver, "proxqp": proxqp_solver,
-            "osqp": osqp_solver}
+def gurobi_solver(qp, tol, rel, limit):
+    """Optional gurobipy adapter. Preserve ranged rows by adding both finite sides."""
+    import gurobipy as gp
+
+    equal, other = rows(qp)
+    blocks = [(equal, "=", qp.row_lo), (other & np.isfinite(qp.row_lo), ">", qp.row_lo),
+              (other & np.isfinite(qp.row_hi), "<", qp.row_hi)]
+    env = gp.Env(empty=True)
+    env.setParam("OutputFlag", 0)
+    env.start()
+
+    def run():
+        model = gp.Model(env=env)
+        model.Params.Threads = 1
+        model.Params.TimeLimit = limit
+        model.Params.FeasibilityTol = model.Params.OptimalityTol = max(1e-9, min(tol, 1e-2))
+        model.Params.BarConvTol = min(tol, 1.0)
+        model.Params.NonConvex = 0
+        x = model.addMVar(len(qp.c), lb=qp.col_lo, ub=qp.col_hi)
+        model.setObjective(0.5 * (x @ qp.p @ x) + qp.c @ x)
+        constraints = [(mask, model.addMConstr(qp.a[mask], x, sense, rhs[mask]))
+                       for mask, sense, rhs in blocks if mask.any()]
+        try:
+            model.optimize()
+        except gp.GurobiError as exc:
+            if exc.errno == gp.GRB.Error.SIZE_LIMIT_EXCEEDED:
+                return None
+            raise
+        return model, x, constraints
+
+    def point(result):
+        if result is None:
+            return "LicenseLimit", False, None, None
+        model, x, constraints = result
+        if model.Status != gp.GRB.OPTIMAL:
+            return f"GurobiStatus{model.Status}", False, None, None
+        y = np.zeros(len(qp.row_lo))
+        for mask, block in constraints:
+            y[mask] += block.Pi
+        return "Optimal", True, x.X, y
+
+    return run, point
+
+
+ADAPTERS = {"gurobi": gurobi_solver, "clarabel": clarabel_solver, "piqp": piqp_solver,
+            "proxqp": proxqp_solver, "osqp": osqp_solver}
 
 
 def solve(name, qp, tol, rel, limit, ready=lambda: None):
@@ -200,6 +245,8 @@ def solve(name, qp, tol, rel, limit, ready=lambda: None):
     raw = run()
     seconds = perf_counter() - start
     status, ok, x, y = point(raw)
+    if x is None:
+        return status, False, seconds, None, None
     return status, ok, seconds, np.asarray(x, dtype=float), np.asarray(y, dtype=float)
 
 
@@ -324,7 +371,8 @@ def main():
     parser.add_argument("--tolerance", type=float, default=1e-6)
     parser.add_argument("--relative", action="store_true",
                         help="also set relative tolerances to --tolerance (default 0)")
-    parser.add_argument("--solvers", nargs="+", choices=SOLVERS, default=list(SOLVERS))
+    parser.add_argument("--solvers", nargs="+", choices=(*SOLVERS, "gurobi"), default=list(SOLVERS),
+                        help="include Gurobi via uv run --with gurobipy")
     parser.add_argument("--baseline", type=Path, help="also run a saved Maros bench executable")
     options = parser.parse_args()
     binaries = {}
