@@ -1,5 +1,6 @@
 //! Row prices for finished and interrupted relaxations.
-//! Only the independent box minimum is used for pruning.
+//! Check price bounds by independent box minimization. A separate
+//! activation proof propagates zeros before pricing disjoint demands.
 
 use super::{Bounds, Problem, certificate};
 
@@ -217,6 +218,143 @@ fn collective(
     Some(())
 }
 
+// If all costly integer columns vanish, zero flow can propagate through
+// continuous links. A conflicting demand proves that some integer pays at
+// least one unit of cost, even if the LP can open a fractional capacity.
+pub(super) fn activation(
+    p: &Problem,
+    integers: &[usize],
+    current: f64,
+    stop: impl Fn() -> bool,
+) -> Option<f64> {
+    let sign = p.sense().sign();
+    let a = p.constraints();
+
+    if p.offset() != 0.
+        || p.num_vars() > 150_000
+        || p.num_rows() > 150_000
+        || a.nnz() > 750_000
+        || stop()
+        || p.var_bounds().lower().iter().any(|&v| v < 0.)
+        || p.objective().iter().any(|&v| sign * v < 0.)
+    {
+        return None;
+    }
+
+    let cost = integers
+        .iter()
+        .map(|&j| sign * p.objective()[j])
+        .filter(|&v| v > 0.)
+        .reduce(f64::min)?;
+
+    if cost <= current {
+        return None;
+    }
+
+    let mut zero: Vec<_> = p.var_bounds().upper().iter().map(|&u| u == 0.).collect();
+
+    for &j in integers {
+        zero[j] |= p.objective()[j] != 0.;
+    }
+
+    let rows = p.row_bounds();
+
+    // A work limit only weakens the proof. In a row with one sign left
+    // and a zero endpoint, every nonzero term must vanish separately.
+    for _ in 0..8 {
+        let mut changed = false;
+
+        for i in 0..p.num_rows() {
+            if i % 128 == 0 && stop() {
+                return None;
+            }
+
+            let (lo, hi) = (rows.lower()[i], rows.upper()[i]);
+
+            if lo < 0. && hi > 0. {
+                continue;
+            }
+
+            let (js, vs) = a.row(i);
+            let mut positive = false;
+            let mut negative = false;
+
+            for (&j, &v) in js.iter().zip(vs) {
+                if !zero[j as usize] {
+                    positive |= v > 0.;
+                    negative |= v < 0.;
+                }
+            }
+
+            if (!positive && lo > 0.) || (!negative && hi < 0.) {
+                return Some(add_demands(p, integers, cost, stop));
+            }
+            if (!positive && lo == 0. && negative) || (!negative && hi == 0. && positive) {
+                for (&j, &v) in js.iter().zip(vs) {
+                    zero[j as usize] |= v != 0.;
+                }
+                changed = true;
+            }
+        }
+
+        if !changed {
+            break;
+        }
+    }
+    None
+}
+
+// A positive demand d <= a'x needs at least d min(c_j/a_j) over
+// positive coefficients, since x >= 0. Charge only continuous columns
+// and reserve their support so neither the activation nor a later row
+// spends the same cost again.
+fn add_demands(p: &Problem, integers: &[usize], mut cost: f64, stop: impl Fn() -> bool) -> f64 {
+    let mut used = vec![false; p.num_vars()];
+
+    for &j in integers {
+        used[j] = true;
+    }
+
+    let rows = p.row_bounds();
+
+    for i in 0..p.num_rows() {
+        if i % 128 == 0 && stop() {
+            break;
+        }
+        let (sign, demand) = if rows.lower()[i] > 0. {
+            (1., rows.lower()[i])
+        } else if rows.upper()[i] < 0. {
+            (-1., -rows.upper()[i])
+        } else {
+            continue;
+        };
+        let (js, vs) = p.constraints().row(i);
+        let terms = js
+            .iter()
+            .zip(vs)
+            .filter_map(|(&j, &v)| (sign * v > 0.).then_some((j as usize, sign * v)));
+        let mut price = f64::INFINITY;
+
+        for (j, v) in terms.clone() {
+            if used[j] {
+                price = 0.;
+                break;
+            }
+            price = price.min((p.sense().sign() * p.objective()[j] / v).next_down());
+        }
+
+        if price.is_finite() && price > 0. {
+            cost = cost.max(price.mul_add(demand, cost).next_down());
+
+            for (j, _) in terms {
+                used[j] = true;
+            }
+        }
+    }
+
+    cost
+}
+
 pub(super) fn trial(
     p: &Problem,
     vars: &Bounds,
@@ -299,6 +437,59 @@ pub(super) fn trial(
 mod tests {
     use super::*;
     use crate::Csr;
+
+    #[test]
+    fn mandatory_integer_activation_crosses_continuous_links() {
+        // Demand x >= 1, x <= y, and y <= 10 z. A stored zero in
+        // the link must not disable the independent bypass w.
+        for bypass in [0., 1.] {
+            let a = Csr::from_raw_parts(
+                3,
+                4,
+                vec![0, 2, 5, 7],
+                vec![0, 3, 0, 1, 3, 1, 2],
+                vec![-1., -bypass, -1., 1., 0., 1., -10.],
+            )
+            .unwrap();
+            let p = Problem::maximize(
+                vec![-0.1, 0., -7., 0.],
+                a,
+                Bounds::new(
+                    vec![f64::NEG_INFINITY, 0., f64::NEG_INFINITY],
+                    vec![-1., f64::INFINITY, 0.],
+                )
+                .unwrap(),
+                Bounds::nonnegative(4),
+            )
+            .unwrap();
+            let proof = activation(&p, &[2], 0., || false);
+
+            if bypass == 0. {
+                assert!((7.09999..=7.1).contains(&proof.unwrap()));
+            } else {
+                assert_eq!(proof, None);
+            }
+            assert_eq!(activation(&p, &[], 0., || false), None);
+            assert_eq!(activation(&p, &[2], 0., || true), None);
+        }
+    }
+
+    #[test]
+    fn disjoint_demands_do_not_charge_a_column_twice() {
+        let a = Csr::from_triplets(4, 3, [(0, 0, 1.), (1, 0, 1.), (2, 1, 1.), (3, 2, 3.)]).unwrap();
+        let p = Problem::minimize(
+            vec![7., 2., 1.],
+            a,
+            Bounds::new(vec![1.; 4], vec![f64::INFINITY; 4]).unwrap(),
+            Bounds::nonnegative(3),
+        )
+        .unwrap();
+
+        // z >= 1 already contributes 7. Both copies of that demand must
+        // be ignored. The remaining disjoint costs are 2 and 1/3.
+        let bound = activation(&p, &[0], 0., || false).unwrap();
+        assert!((9.33333..=9. + 1. / 3.).contains(&bound));
+    }
 
     #[test]
     fn shared_prices_recover_the_fractional_triangle_bound() {

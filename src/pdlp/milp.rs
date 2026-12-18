@@ -1755,6 +1755,13 @@ fn search(
             let vars = Bounds::new(lower, upper).expect("nonempty branch");
 
             if result.nodes == 0
+                && let Some(b) = prices::activation(original, integer_columns, bound, expired)
+                && b <= best
+            {
+                bound = bound.max(b);
+            }
+
+            if result.nodes == 0
                 && let Some(b) = prices::trial(original, &vars, cuts.objective_step, expired)
                 && b <= best
             {
