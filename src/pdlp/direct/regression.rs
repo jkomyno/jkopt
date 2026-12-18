@@ -490,12 +490,14 @@ mod tests {
 
         let weight = |i: usize| 1. + (i % 3) as f64;
 
-        // Plant x[i] = |i-mid|. Every curvature row except the kink
-        // has public price +1 for maximization. Both slopes are interior.
-        let mut costs: Vec<_> = (0..n).map(|i| weight(i) * i.abs_diff(mid) as f64).collect();
+        // Plant a flat central segment between two off-center bends.
+        // Each tight curvature row has public price +1 for maximization.
+        let sample = |i: usize| i.abs_diff(mid).saturating_sub(mid / 2) as f64;
+        let bend = |i: usize| i.abs_diff(mid) == mid / 2;
+        let mut costs: Vec<_> = (0..n).map(|i| weight(i) * sample(i)).collect();
 
         for i in 1..n - 1 {
-            if i != mid {
+            if !bend(i) {
                 costs[i - 1] -= 1.;
                 costs[i] += 2.;
                 costs[i + 1] -= 1.;
@@ -512,22 +514,34 @@ mod tests {
         .with_quadratic(Csr::from_triplets(n, n, (0..n).map(|i| (i, i, -weight(i)))).unwrap())
         .unwrap();
 
-        let mut solver = Solver::new_auto(&p, Settings::default()).unwrap();
+        let mut solver = Solver::new_auto(
+            &p,
+            Settings {
+                iteration_limit: 128,
+                ..Settings::default()
+            },
+        )
+        .unwrap();
         let result = solver.solve();
 
         assert_eq!(result.status, Status::Optimal);
         assert!(matches!(solver.backend, crate::pdlp::Backend::Auto));
 
         for (i, &value) in result.x.iter().enumerate() {
-            assert!((value - i.abs_diff(mid) as f64).abs() < 1e-8);
+            assert!((value - sample(i)).abs() < 1e-8);
         }
 
         for (i, &price) in result.y[n - 1..].iter().enumerate() {
-            let expected = if i + 1 == mid { 0. } else { 1. };
+            let expected = if bend(i + 1) { 0. } else { 1. };
             assert!((price - expected).abs() < 1e-5);
         }
 
-        assert_eq!(solver.solve().iterations, 0);
+        assert!(result.y[..n - 1].iter().all(|v| v.abs() < 1e-10));
+
+        let warm = solver.solve();
+        assert_eq!(warm.status, Status::Optimal);
+        assert_eq!(warm.iterations, 0);
+        assert_eq!(warm.x, result.x);
 
         let limited = Settings {
             iteration_limit: 2,

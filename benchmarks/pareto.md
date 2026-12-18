@@ -75,6 +75,11 @@ out, including both `boyd` models, three large `cont` models, three large
 | OSQP | 51 | 51 | 39 | 12 |
 | Gurobi | 30 | 30 | 30 | 0 |
 
+On time and the three residuals jointly, jkopt dominated the previous
+build on 55 shared cases and was dominated on 58, with 14 ties or
+tradeoffs. The corresponding focus counts were 3, 4 and 5. Identical
+residuals and small timing fluctuations can decide these comparisons.
+
 Gurobi's license excluded 102 problems. Six additional cases failed
 independent verification. Across the 30 shared cases, jkopt dominated
 on time and the three residual measures on seven. The other 23 had
@@ -84,8 +89,9 @@ medians can be noise, especially on unchanged solver paths.
 The two-round sweep had two lost external time wins relative to the
 paired baseline comparison, `lotschd` against PIQP and `qsc205`
 against OSQP. The [11-round retest](results/pareto/maros-structured-retest.tsv)
-included those two, `s268`, `dualc1` and four Gurobi comparisons. Both
-losses reversed. On `lotschd` the margin was just 2 microseconds. On
+included those two, `s268`, `dualc1` and four Gurobi comparisons. The
+new median on `lotschd` was 2 microseconds faster than PIQP, too close
+to call. On
 `qsc205`, jkopt took 1.505 ms against OSQP's 1.770 ms. The two builds
 do differ in accuracy there. In the full sweep the gap rose from 1.95e-9
 to 4.23e-7, within the 1e-6 threshold. The retest is a selected subset
