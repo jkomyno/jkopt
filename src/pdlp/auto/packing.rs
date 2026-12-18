@@ -270,10 +270,12 @@ impl Packing {
         for (j, &i) in self.owner.iter().enumerate() {
             let gap = self.profit[j] - self.other.row_dot(j, y) - y[i];
 
-            if !gap.is_finite() || gap > 1e-12 * (1. + y[i]) {
+            let tolerance = 1e-11 * (1. + y[i]);
+
+            if !gap.is_finite() || gap > tolerance {
                 return None;
             }
-            if gap.abs() <= 1e-11 * (1. + y[i]) {
+            if gap >= -tolerance {
                 count[i] += 1.;
                 tight.push(j);
             }
@@ -436,8 +438,8 @@ pub(super) fn solve(
         if prices.iter().all(|v| v.is_finite() && *v >= 0.)
             && let Some(support) = packing.support(&prices)
         {
-            // Complete tight support already identifies a price fixed
-            // point. If quantities fail, reserve the budget for simplex.
+            // These prices approximately satisfy the fixed-point equation.
+            // Skip a likely duplicate attempt to leave time for simplex.
             return Some(Point {
                 x: packing.quantities(support, &mut tick)?,
                 y: previous.to_vec(),
@@ -470,13 +472,17 @@ mod tests {
         )
         .unwrap();
 
+        let packing = Packing::new(&p).unwrap();
+        assert!(packing.support(&[1. - 5e-12, 1.]).is_some());
+        assert!(packing.support(&[1. - 5e-10, 1.]).is_none());
+
         let mut used = 0;
         assert!(solve(&p, &[-1., -1.], &mut used, 100, || false).is_none());
         assert_eq!(used, 2);
 
         // Inflated prices are feasible but have no tight support.
         // Missing or incomplete support must still allow cold pricing.
-        for previous in [&[-2., -2.][..], &[-1.][..]] {
+        for previous in [&[-2., -2.][..], &[-0.5, -0.5], &[-1.], &[-1., -1., -1.]] {
             let mut used = 0;
             assert!(solve(&p, previous, &mut used, 100, || false).is_none());
             assert!(used > 2);

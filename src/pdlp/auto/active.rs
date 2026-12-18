@@ -281,7 +281,7 @@ mod tests {
         let p = blocks(1.);
         let mut used = 0;
         let point = solve(&p, &Settings::default(), Instant::now(), &mut used).unwrap();
-        assert!(used > 12);
+        assert!(used >= 16);
         assert_eq!(point.x, [1., 0., 0., 0.].repeat(32));
     }
 
