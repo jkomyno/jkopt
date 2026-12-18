@@ -275,7 +275,24 @@ mod tests {
         let distant = diagonal().chain([(0, 4, 0.5), (4, 0, 0.5)]);
         p.set_quadratic(Csr::from_triplets(n, n, distant).unwrap())
             .unwrap();
+
+        let before = steps;
         assert!(fit(&p, &Settings::default(), Instant::now(), &mut steps).is_none());
+        assert_eq!(steps, before);
+
+        let limited = Settings {
+            iteration_limit: 4,
+            ..Settings::default()
+        };
+
+        p.set_quadratic(
+            Csr::from_triplets(n, n, diagonal().chain([(0, 1, 0.5), (1, 0, 0.5)])).unwrap(),
+        )
+        .unwrap();
+
+        let mut spent = 0;
+        assert!(fit(&p, &limited, Instant::now(), &mut spent).is_none());
+        assert_eq!(spent, 1);
     }
 
     #[test]

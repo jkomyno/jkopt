@@ -250,7 +250,11 @@ impl Solver {
     /// improves or preserves every constraint and the objective.
     /// With at least 128 iterations available, these wide models and
     /// moderate coupled or mixed QPs can try an interior solve first.
-    /// Each Newton step counts as one iteration.
+    /// For local two-sided constraints and a banded Hessian, the interior
+    /// trial may start with up to 12 active-set steps within a quarter
+    /// of the time and iteration limits. Each active-set or Newton step
+    /// counts as one iteration. Together they can use half the iterations
+    /// and three quarters of the time before falling back to ADMM.
     /// Other box-constrained QPs start with cached ADMM steps and
     /// can try a bounded interior solve if the initial steps are insufficient.
     ///
@@ -614,6 +618,35 @@ impl Solver {
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    #[test]
+    fn banded_maximization_releases_interior_observations() {
+        // Each pair has optimum (1, 0), with a binding lower side and a
+        // slack second row. The midpoint fit initially penalizes both.
+        let n = 512;
+        let entries = (0..n).flat_map(|j| [(j, j, -2.), (j, j ^ 1, 0.5)]);
+        let p = Problem::maximize(
+            [1., -0.5].repeat(n / 2),
+            Csr::from_triplets(n, n, (0..n).map(|i| (i, i, 1.))).unwrap(),
+            Bounds::new([1., -2.].repeat(n / 2), vec![2.; n]).unwrap(),
+            Bounds::free(n),
+        )
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(n, n, entries).unwrap())
+        .unwrap();
+        let mut solver = Solver::new_auto(&p, Settings::default()).unwrap();
+        let result = solver.solve();
+        assert_eq!(result.status, Status::Optimal);
+        assert!(matches!(solver.backend, Backend::Auto));
+        assert!((2..=12).contains(&result.iterations));
+
+        for j in (0..n).step_by(2) {
+            assert!((result.x[j] - 1.).abs() < 1e-5);
+            assert!(result.x[j + 1].abs() < 1e-5);
+            assert!((result.y[j] + 1.).abs() < 1e-5);
+            assert_eq!(result.y[j + 1], 0.);
+        }
+    }
 
     #[test]
     fn cold_coupled_qp_restores_equality_prices_and_rechecks_edits() {
