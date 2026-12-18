@@ -8,6 +8,73 @@ recompute the paired counts from the [trial records](results/pareto/).
 
 ## Current LP comparison
 
+### Packing and signed LPs at `d3a55ae`
+
+The packing trial bounds prices with eight alternating steps. It skips
+strictly dominated columns during subsequent price iterations, tests one
+extrapolation on slow solves and checks every column again before assigning
+quantities. If each row owns one tight column and a sink exists, the trial
+eliminates sources by forward substitution. Cycles and their dependents
+still use iteration. After edits the solver rechecks the previous prices
+before attempting a new quantity solve. All paths require the original LP
+checks before returning an optimum.
+
+For signed LPs the solver periodically revisits zero coordinates and
+switches to full sweeps after step 32. It sums eight-entry columns in
+pairs and increases momentum after 72 dual sweeps. Up to 192 extra
+sweeps are available while the full scans show a normalized violation
+of at most 1e-3. Every sweep consumes the shared trial budget.
+
+An intermediate version took 46–50 ms on the two 1,536-row cases
+from seed 122021. That seed became part of the [development
+replay](results/pareto/generated-screened-replay.tsv). The final build
+took 2.71 and 2.69 ms there, compared with 2.82 and 2.81 ms at
+`7cf364d`. Across 60 development cases, 55 improved. Both scalings at
+512 rows for seed 121832 slowed by 6–8%, the scaled 512-row case for
+121911 by 0.7%, and both 1,024-row cases for 121912 by about 21%.
+
+The [fresh comparison](results/pareto/generated-screened-holdout.tsv)
+uses seeds 122031–122033, both row scalings, four rounds, one CPU
+thread, a two-second limit and 1e-8 tolerance. The fastest peer on each
+case is the minimum median time across Gurobi 14, HiGHS 1.16.1 and
+HiGHS IPM. Speedups are medians of the six individual peer/jkopt ratios.
+Times are medians across the same six cases in milliseconds.
+
+| Family | Previous jkopt | Current jkopt | Fastest peer | Speedup | Range | Target |
+|---|---:|---:|---:|---:|---:|---:|
+| Packing 512 | 0.646 | 0.437 | 32.23 | 68.9× | 60.4–80.1× | 100× |
+| Narrow 1536 | 2.485 | 1.977 | 162.15 | 78.5× | 71.2–104.3× | 150× |
+
+Both targets remain open. The previous jkopt build was faster on
+both narrow cases for seed 122031 by about 4%.
+
+The [chain and cycle suite](results/pareto/generated-screened-chains.tsv)
+uses the same settings and seeds. Use `--chains-only` with
+`scripts/compare_netlib.py --generated-seed SEED --tier 2` to generate
+16-row chains with shuffled columns, with and without cycles in alternate
+blocks. The current build beat the previous build and each external
+solver on all 36 cases. At 512 rows, median speedup over the fastest
+external solver was 10.1× on chains and 9.1× with cycles.
+
+At the earlier budgets jkopt again won **294 of 294 shared cases**
+against Gurobi. In [12 Netlib rounds](results/pareto/netlib-screened-all.tsv)
+jkopt passed 64 of 64, Gurobi 62 of 64. Gurobi missed verification on
+`grow15` and `grow22`. The 232 generated cases comprise
+[158 controls](results/pareto/generated-screened-controls.tsv),
+[40 signed](results/pareto/generated-screened-signed.tsv),
+[16 larger signed](results/pareto/generated-screened-large.tsv)
+and [18 cascades](results/pareto/generated-screened-cascade.tsv).
+These results measure median solve time among verified runs. They
+do not establish a memory advantage.
+
+In the separate [91-LP comparison](results/pareto/netlib-screened.tsv)
+both builds passed every check. The reported objective, objective error,
+residuals, gap, status and iteration count matched throughout. The new
+build was faster on 49 of 91 cases over two rounds. The median time
+ratio was within 0.4% of parity.
+
+### Earlier simplex measurements at `7cf364d`
+
 Packing simplex updates and reusing workspace at `7cf364d` reduced
 cumulative solve-time heap allocation by **60.9%** across the five
 profiled LPs. Allocation events fell from 62,924 to 29,491. Peak live
