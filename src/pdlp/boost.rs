@@ -383,9 +383,13 @@ fn relax_face(
                 magnitude = peak.sqrt();
                 initial_margin = Some(1.);
             }
-        } else if peak == 1. && scale == 1. && mixed_rows(problem) {
-            // Both maxima are floored at one. With small costs and bounds,
-            // a tiny slack can pin many inactive sides near the origin.
+        } else if scale == 1.
+            && (peak == 1. || (peak >= 100. && q.nnz() < q.nrows()))
+            && mixed_rows(problem)
+        {
+            // Both maxima are floored at one. With small bounds, a tiny
+            // slack can pin inactive sides near the origin. This also
+            // happens with moderate curvature on only some coordinates.
             initial_margin = Some(0.1);
         } else if peak >= 100. && q.nnz() > q.nrows() {
             // Moderate curvature benefits from a wider starting margin
@@ -562,29 +566,42 @@ mod tests {
 
     #[test]
     fn small_mixed_qp_recovers_active_lower_side() {
-        let p = Problem::minimize(
+        let base = Problem::minimize(
             vec![1., 0.],
             Csr::from_triplets(2, 2, [(0, 0, 1.), (0, 1, 1.), (1, 0, 1.)]).unwrap(),
             Bounds::new(vec![1., 0.75], vec![1., f64::INFINITY]).unwrap(),
             Bounds::nonnegative(2),
         )
-        .unwrap()
-        .with_quadratic(Csr::from_triplets(2, 2, [(0, 0, 0.5), (1, 1, 0.5)]).unwrap())
         .unwrap();
 
-        let mut used = 0;
-        let point = interior(
-            &p,
-            &Point::zero(&p),
-            &Settings::default(),
-            Instant::now(),
-            &mut used,
-            crate::pdlp::direct::TRIAL_VALUES,
-        )
-        .unwrap();
-        assert!((point.x[0] - 0.75).abs() < 1e-5);
-        assert!((point.y[0] - 0.125).abs() < 1e-5);
-        assert!((point.y[1] - 1.25).abs() < 1e-5);
+        // Both costs put the minimizer at (.75, .25). The second
+        // leaves one coordinate linear and has much larger curvature.
+        for (entries, prices) in [
+            (vec![(0, 0, 0.5), (1, 1, 0.5)], [0.125, 1.25]),
+            (vec![(0, 0, 200.)], [0., 151.]),
+        ] {
+            let p = base
+                .clone()
+                .with_quadratic(Csr::from_triplets(2, 2, entries).unwrap())
+                .unwrap();
+
+            let mut used = 0;
+            let point = interior(
+                &p,
+                &Point::zero(&p),
+                &Settings {
+                    tolerance: 1e-9,
+                    ..Settings::default()
+                },
+                Instant::now(),
+                &mut used,
+                crate::pdlp::direct::TRIAL_VALUES,
+            )
+            .unwrap();
+            assert!((point.x[0] - 0.75).abs() < 1e-8);
+            assert!((point.y[0] - prices[0]).abs() < 1e-6);
+            assert!((point.y[1] - prices[1]).abs() < 1e-6);
+        }
     }
 
     #[test]
