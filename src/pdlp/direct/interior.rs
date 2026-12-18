@@ -27,6 +27,29 @@ pub(in crate::pdlp) struct Inequalities {
     phase_one: bool,
 }
 
+/// Accumulate one row of Aᵀy and return the corresponding entry of Ax.
+/// Variable bounds contribute just one term to each product.
+#[inline(always)]
+fn products(matrix: &Csr<f64>, i: usize, x: &[f64], price: f64, target: &mut [f64]) -> f64 {
+    let (indices, values) = matrix.row(i);
+
+    if let ([col], [a]) = (indices, values) {
+        let j = *col as usize;
+        target[j] += a * price;
+        // Preserve the dot product's initial positive zero.
+        return 0.0 + a * x[j];
+    }
+
+    let mut activity = 0.0;
+
+    for (&col, &a) in indices.iter().zip(values) {
+        let j = col as usize;
+        target[j] += a * price;
+        activity += a * x[j];
+    }
+    activity
+}
+
 fn reserved<T>(capacity: usize) -> Option<Vec<T>> {
     let mut values = Vec::new();
     values.try_reserve_exact(capacity).ok()?;
@@ -290,6 +313,7 @@ pub(in crate::pdlp) struct NewtonSystem<'a> {
     normal: Option<Normal>,
     signs: Option<Vec<i8>>,
     curvature: Vec<f64>,
+    hessian_rows: Option<Vec<usize>>,
     primal_shift: f64,
     dual_shift: f64,
     inequalities: usize,
@@ -460,6 +484,19 @@ impl<'a> NewtonSystem<'a> {
             problem,
             upper,
             curvature,
+            // With fewer than n/2 entries, most rows are guaranteed empty.
+            // Reuse the same row list for the gradient and refinement.
+            hessian_rows: problem
+                .hessian
+                .as_ref()
+                .filter(|q| q.nnz() < n / 2)
+                .map(|q| {
+                    q.row_ptr()
+                        .windows(2)
+                        .enumerate()
+                        .filter_map(|(i, p)| (p[0] != p[1]).then_some(i))
+                        .collect()
+                }),
             reduced,
             factor,
             normal,
@@ -514,34 +551,42 @@ impl<'a> NewtonSystem<'a> {
             extra,
         } = &mut self.work;
 
-        for (j, &cost) in objective.iter().enumerate() {
-            rhs[j] = -cost
-                - self
-                    .problem
-                    .hessian
-                    .as_ref()
-                    .map_or(0.0, |q| q.row_dot(j, x));
+        debug_assert_eq!(objective.len(), n);
+        debug_assert_eq!(x.len(), n);
 
-            // A constant shift can stall progress on large coordinates.
-            // Regularize the relative step, retaining a small absolute floor.
-            if !self.problem.phase_one {
+        for (value, &cost) in rhs[..n].iter_mut().zip(objective) {
+            *value = -cost;
+        }
+
+        let subtract_hessian = |values: &mut [f64], point: &[f64]| {
+            if let Some(q) = &self.problem.hessian {
+                if let Some(rows) = &self.hessian_rows {
+                    for &j in rows {
+                        values[j] -= q.row_dot(j, point);
+                    }
+                } else {
+                    for (j, value) in values[..n].iter_mut().enumerate() {
+                        *value -= q.row_dot(j, point);
+                    }
+                }
+            }
+        };
+        subtract_hessian(rhs, x);
+
+        // A constant shift can stall progress on large coordinates.
+        // Regularize the relative step, retaining a small absolute floor.
+        if !self.problem.phase_one {
+            for (j, &value) in x.iter().enumerate() {
                 let diagonal = self.upper.col_range(j).end - 1;
                 self.upper.val_mut()[diagonal] = self.curvature.get(j).copied().unwrap_or(0.0)
-                    + (self.primal_shift / (1.0 + x[j].abs()).powi(2)).max(1e-13);
+                    + (self.primal_shift / (1.0 + value.abs()).powi(2)).max(1e-13);
             }
         }
 
         let mut mu = 0.0;
 
         for i in 0..m {
-            let (indices, values) = matrix.row(i);
-            let mut activity = 0.0;
-
-            for (&col, &a) in indices.iter().zip(values) {
-                let j = col as usize;
-                rhs[j] += a * y[i];
-                activity += a * x[j];
-            }
+            let activity = products(matrix, i, x, y[i], rhs);
 
             let ratio = if fixed[i] { 0.0 } else { slack[i] / y[i] };
 
@@ -627,21 +672,10 @@ impl<'a> NewtonSystem<'a> {
 
                 let (dx, dy) = delta.split_at(n);
 
-                if let Some(q) = &self.problem.hessian {
-                    for (j, item) in residual[..n].iter_mut().enumerate() {
-                        *item -= q.row_dot(j, dx);
-                    }
-                }
+                subtract_hessian(residual, dx);
 
                 for i in 0..m {
-                    let (indices, values) = matrix.row(i);
-                    let mut activity = 0.0;
-
-                    for (&col, &a) in indices.iter().zip(values) {
-                        let j = col as usize;
-                        residual[j] += a * dy[i];
-                        activity += a * dx[j];
-                    }
+                    let activity = products(matrix, i, dx, dy[i], residual);
                     residual[n + i] += activity
                         + if fixed[i] {
                             0.0
@@ -918,6 +952,35 @@ mod tests {
         let phase = NewtonSystem::for_trial(&qp, limit).unwrap();
         assert_eq!(phase.centering_floor, 0.);
         assert_eq!(phase.refinement_threshold, 1e-3);
+    }
+
+    #[test]
+    fn skipping_empty_hessian_rows_preserves_refined_directions() {
+        const N: usize = 12;
+        let qp = Inequalities {
+            matrix: Csr::from_triplets(N, N, (0..N).map(|i| (i, i, -1.))).unwrap(),
+            bounds: vec![-1.; N],
+            hessian: Some(
+                Csr::from_triplets(N, N, [(1, 1, 2.), (1, 10, -1.), (10, 1, -1.), (10, 10, 3.)])
+                    .unwrap(),
+            ),
+            prices: (0..N).map(|i| (i, 1.)).collect(),
+            fixed: vec![false; N],
+            phase_one: false,
+        };
+        let mut trial = NewtonSystem::for_trial(&qp, super::super::TRIAL_VALUES).unwrap();
+        assert_eq!(trial.hessian_rows.as_deref(), Some([1, 10].as_slice()));
+        let solve = |system: &mut NewtonSystem<'_>| {
+            // Refine whenever mu is below this threshold.
+            system.refinement_threshold = f64::INFINITY;
+            let mut point = qp.warm_start(vec![0.25; N], &[0.; N], 0.1);
+            system.step(&mut point, &[1.; N]).unwrap();
+            (point.x, point.slack, point.y)
+        };
+        let sparse = solve(&mut trial);
+        let mut reference = NewtonSystem::for_trial(&qp, super::super::TRIAL_VALUES).unwrap();
+        reference.hessian_rows = None;
+        assert_eq!(sparse, solve(&mut reference));
     }
 
     #[test]
