@@ -1647,6 +1647,12 @@ fn search(
         && problem.num_rows() <= 4096
         && problem.constraints().nnz() <= 500_000;
 
+    // General integer domains can require repeated splits of the
+    // same column. Preserve edge weights across these bound edits.
+    let reoptimize = learn
+        && integer_columns.len() == original.num_vars()
+        && lo.iter().zip(&hi).any(|(l, h)| h - l > 1.);
+
     let mut brancher =
         branching::Brancher::new(if learn { problem.num_vars() } else { 0 }, threads)?;
 
@@ -1797,6 +1803,11 @@ fn search(
             solver
                 .set_var_bounds(vars)
                 .expect("same number of variables");
+
+            if reoptimize && let super::Backend::Simplex(simplex) = &mut solver.backend {
+                simplex.retain_pricing();
+            }
+
             result.nodes += 1;
             let mut lp = if feasibility
                 && !stop()

@@ -165,8 +165,8 @@ pub struct Settings {
     pub tolerance: f64,
     /// Stop after this many iterations. Defaults to no limit.
     /// MILP search shares this budget across nodes and pricing passes.
-    /// The root activation proof skips its sweeps when at most one
-    /// iteration remains, reserving that iteration for the relaxation.
+    /// Root activation skips propagation and demand pricing when at most
+    /// one iteration remains, reserving it for the relaxation.
     pub iteration_limit: u64,
     /// Stop after this much wall-clock time. Defaults to no limit.
     pub time_limit: Option<Duration>,

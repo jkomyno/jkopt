@@ -126,6 +126,9 @@ impl PackedBasis {
 pub(super) enum DualPricing {
     #[default]
     Exact,
+    // Preserve steepest-edge weights through primal pivots and avoid
+    // temporary costs when the basis will price many related nodes.
+    Reoptimize,
     #[cfg(feature = "direct")]
     SparsePhaseOne,
     #[cfg(feature = "direct")]
@@ -654,6 +657,10 @@ impl Simplex {
         };
         simplex.reset(problem);
         simplex
+    }
+
+    pub(super) fn retain_pricing(&mut self) {
+        self.pricing = DualPricing::Reoptimize;
     }
 
     fn reset(&mut self, problem: &Problem) {
@@ -1709,7 +1716,7 @@ impl Simplex {
 
         // A primal step has no infeasible row to price. Restart dual
         // weights at one in case a later edit or rounding error needs them.
-        if pivot.primal {
+        if pivot.primal && !matches!(self.pricing, DualPricing::Reoptimize) {
             self.weights.fill(1.);
         } else if !reuse {
             self.update_dual_weights(row, pivot);
@@ -1990,7 +1997,8 @@ impl Simplex {
         // the original costs while the infeasible set is shrinking.
         let mut previous = None;
         let mut stalled = 0;
-        let mut attempted = false;
+
+        let mut attempted = matches!(self.pricing, DualPricing::Reoptimize);
 
         // Check for a repeated basis at doubling intervals, independent
         // of how many bounds a single pivot crosses. Switch to least
@@ -2918,6 +2926,23 @@ mod tests {
             Simplex::automatic(&tiny, 1024).unwrap().scale,
             Simplex::new(&tiny).unwrap().scale
         );
+    }
+
+    #[test]
+    fn retained_pricing_tracks_inverse_row_length_after_primal_exchange() {
+        let p = Problem::maximize(
+            vec![1.],
+            Csr::from_triplets(1, 1, [(0, 0, 2.)]).unwrap(),
+            Bounds::at_most(vec![5.]).unwrap(),
+            Bounds::nonnegative(1),
+        )
+        .unwrap();
+        let mut simplex = Simplex::unscaled(&p).unwrap();
+        simplex.retain_pricing();
+        let solution = simplex.solve(&p, &Settings::default());
+        assert_eq!(solution.status, Status::Optimal);
+        assert_eq!(solution.x, [2.5]);
+        assert_eq!(simplex.weights, [0.25]);
     }
 
     #[test]

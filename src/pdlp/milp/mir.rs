@@ -330,15 +330,26 @@ pub(super) fn separate(
     let bounds = p.row_bounds();
     let mut trials = 0;
 
+    // On subsequent pure integer rounds keep the source prefix fixed
+    // so changes of basis do not promote late cuts into the row budget.
+    let fixed_prefix = m > rows
+        && ids.len() == n
+        && p.var_bounds()
+            .lower()
+            .iter()
+            .zip(p.var_bounds().upper())
+            .any(|(l, h)| h - l > 1.);
+
     'rows: for i in (0..m).filter(|&i| exact[i]) {
         let (js, vs) = a.row(i);
 
         // A feasible row with integral values on every integer column
         // already satisfies its single-row MIR cuts. Save the limited
         // dense rounding trials for rows that can exclude this point.
-        if !js
-            .iter()
-            .any(|&j| integer[j as usize] && x[j as usize].fract() != 0.)
+        if !fixed_prefix
+            && !js
+                .iter()
+                .any(|&j| integer[j as usize] && x[j as usize].fract() != 0.)
         {
             continue;
         }

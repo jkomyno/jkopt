@@ -516,11 +516,14 @@ mod tests {
         // z >= 1 already contributes 7. Both copies of that demand must
         // be ignored. The remaining disjoint costs are 2 and 1/3.
         let mut used = 0;
+        assert_eq!(activation(&p, &[0], 0., &mut used, 1, || false), None);
+        assert_eq!(used, 0);
         assert_eq!(activation(&p, &[0], 0., &mut used, 2, || false), Some(7.));
         assert_eq!(used, 1);
 
-        let bound = activation(&p, &[0], 0., &mut used, 4, || false).unwrap();
-        assert_eq!(used, 3);
+        used = 0;
+        let bound = activation(&p, &[0], 0., &mut used, 3, || false).unwrap();
+        assert_eq!(used, 2);
         assert!((9.33333..=9. + 1. / 3.).contains(&bound));
     }
 
