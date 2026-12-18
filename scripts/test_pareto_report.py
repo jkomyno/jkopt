@@ -14,9 +14,13 @@ class ComparisonTest(unittest.TestCase):
             (Path(tmp) / "trial.tsv").write_text(
                 "name\tsolver\tstatus\tverified\tseconds\n"
                 "a\tlocal\tOptimal\tTrue\t1\na\tpeer\tLicenseLimit\tFalse\t0\n"
+                "b\tlocal\tTimeLimit\tFalse\t2\nb\tpeer\tLicenseError\tFalse\t0\n"
             )
             gaps = list(report.compare("trial", "local", 1, strict=True))
-            self.assertEqual([row[4] for row in gaps], ["license_exclusion"])
+            self.assertEqual(
+                [row[4] for row in gaps], ["license_exclusion", "unverified_and_license_exclusion"]
+            )
+            self.assertEqual(list(report.compare("trial", "local", 1))[0][-1], 2)
 
     def test_quality_keeps_each_residual_and_excludes_failed_trials(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(report, "RESULTS", Path(tmp)):
@@ -28,10 +32,10 @@ class ComparisonTest(unittest.TestCase):
             rows.append("failed\tlocal\tFalse\tinf\tnan\tnan\tnan\tnan")
             rows.append("failed\tpeer\tTrue\t2\t0\t0\t0\t0")
             path.write_text("\n".join(rows))
-            self.assertEqual(list(report.compare("trial", "local", 1))[0][-3:], (2, 0, 0))
+            self.assertEqual(list(report.compare("trial", "local", 1))[0][6:9], (2, 0, 0))
             self.assertEqual(
                 list(report.compare("trial", "local", 1, quality=True)),
-                [("trial", "peer", 3, 2, 3, 2, 1, 0, 1)],
+                [("trial", "peer", 3, 2, 3, 2, 1, 0, 1, 0)],
             )
             path.write_text(path.read_text().replace("1e-8", "nan"))
             with self.assertRaisesRegex(ValueError, "invalid measurement"):
@@ -88,7 +92,7 @@ class ComparisonTest(unittest.TestCase):
             path.write_text("\n".join(rows))
             self.assertEqual(
                 list(report.compare("trial", "local", 3, resources=True)),
-                [("trial", "peer", 2, 1, 2, 1, 1, 0, 0)],
+                [("trial", "peer", 2, 1, 2, 1, 1, 0, 0, 0)],
             )
             path.write_text("\n".join(rows).replace("peer\t1\t3", "peer\t1\t1"))
             self.assertEqual(

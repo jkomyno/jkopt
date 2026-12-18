@@ -55,7 +55,10 @@ def compare(suite, local, rounds, resources=False, losses=False, strict=False, q
                 fields = ("primal", "dual", "gap")
                 if "cone" in row:
                     fields += ("cone",)
-            values = (elapsed, *(float(row[key]) for key in fields))
+            try:
+                values = (elapsed, *(float(row[field]) for field in fields))
+            except (KeyError, TypeError, ValueError) as error:
+                raise ValueError(f"invalid measurement for {suite} {key}") from error
             if not all(isfinite(x) and x >= 0 for x in values):
                 raise ValueError(f"invalid measurement for {suite} {key}")
             group[trial] = values
@@ -82,7 +85,7 @@ def compare(suite, local, rounds, resources=False, losses=False, strict=False, q
                 if case not in cases:
                     reason = "unpaired"
                 elif (solver, case) in excluded:
-                    reason = "license_exclusion"
+                    reason = "license_exclusion" if a else "unverified_and_license_exclusion"
                 elif a is None:
                     reason = "both_unverified" if b is None else "unverified"
                 elif b is None or dominates(a, b):
@@ -131,6 +134,7 @@ def compare(suite, local, rounds, resources=False, losses=False, strict=False, q
             faster,
             slower,
             len(both) - faster - slower,
+            sum((solver, case) in excluded for case in cases),
         )
 
 
@@ -196,9 +200,12 @@ if __name__ == "__main__":
             "dominates" if multi else "faster",
             "dominated" if multi else "slower",
             "incomparable_or_tied" if multi else "tied",
+            "license_exclusions",
             sep="\t",
         )
     for args in [
+        ("miplib-audit-retest", "jkopt", 5),
+        ("miplib-holdout", "jkopt", 1),
         ("generated-fresh-audit", "auto", 4),
         ("maros-full", "jkopt", 2),
         ("maros-audit-retest", "jkopt", 5),
@@ -452,6 +459,8 @@ if __name__ == "__main__":
         if requested and args[0] not in requested:
             continue
         has_resources = args[0] in (
+            "miplib-audit-retest",
+            "miplib-holdout",
             "compact",
             "compact-update",
             "compact-advance",
