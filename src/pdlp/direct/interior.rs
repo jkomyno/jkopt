@@ -212,6 +212,7 @@ pub(in crate::pdlp) struct NewtonSystem<'a> {
     primal_shift: f64,
     dual_shift: f64,
     inequalities: usize,
+    centering_floor: f64,
     work: Work,
 }
 
@@ -240,11 +241,25 @@ impl<'a> NewtonSystem<'a> {
     }
 
     pub(in crate::pdlp) fn for_trial(problem: &'a Inequalities, limit: usize) -> Option<Self> {
-        if problem.hessian.is_some() {
+        if let Some(q) = &problem.hessian {
             // A shift on the dual block softens equalities and active
             // bounds. Keep it small for ill-conditioned difference rows
             // and refine both directions against the unshifted system.
-            return Self::build(problem, 1e-10, 1e-15, limit, None);
+            let mut system = Self::build(problem, 1e-10, 1e-15, limit, None)?;
+
+            // Empirical shortcut for moderate, partially quadratic systems.
+            // Below half an entry per column, more aggressive centering
+            // often changes the final residuals without saving any steps.
+            if limit == super::TRIAL_VALUES
+                && q.nrows() <= 4096
+                && q.nnz() >= q.nrows().div_ceil(2)
+                && q.nnz() < q.nrows()
+                && q.values().iter().all(|v| v.abs() < 1e3)
+            {
+                system.centering_floor = 0.005;
+            }
+
+            return Some(system);
         }
         Self::build(problem, 1e-7, 1e-9, limit, Normal::new(problem))
     }
@@ -352,6 +367,7 @@ impl<'a> NewtonSystem<'a> {
                 signs
             }),
             inequalities,
+            centering_floor: if problem.phase_one { 0. } else { 0.02 },
             work: Work {
                 rhs: vec![0.; n + m],
                 corrected: Vec::new(),
@@ -586,7 +602,7 @@ impl<'a> NewtonSystem<'a> {
 
         // Maintain centrality during polishing. Phase I needs to drive
         // multipliers on inactive inequalities all the way to zero.
-        let floor = if self.problem.phase_one { 0.0 } else { 0.02 };
+        let floor = self.centering_floor;
         let target = mu * (predicted / mu).clamp(0.0, 1.0).powi(3).max(floor);
 
         corrected.clone_from(rhs);
@@ -661,6 +677,34 @@ fn fraction(values: &[f64], direction: &[f64], fixed: &[bool]) -> f64 {
 mod tests {
     use super::*;
     use crate::Bounds;
+
+    #[test]
+    fn smaller_centering_floor_is_limited_to_moderate_partial_curvature() {
+        let n = 4;
+        let mut qp = Inequalities {
+            matrix: Csr::from_triplets(n, n, (0..n).map(|i| (i, i, 1.))).unwrap(),
+            bounds: vec![0.; n],
+            hessian: None,
+            prices: Vec::new(),
+            fixed: vec![false; n],
+            phase_one: false,
+        };
+
+        let limit = super::super::TRIAL_VALUES;
+
+        for (count, value, budget, expected) in [
+            (1, 1., limit, 0.02),
+            (2, 1., limit, 0.005),
+            (3, 1., limit, 0.005),
+            (4, 1., limit, 0.02),
+            (3, 1e3, limit, 0.02),
+            (3, 1., 2 * limit, 0.02),
+        ] {
+            qp.hessian = Some(Csr::from_triplets(n, n, (0..count).map(|j| (j, j, value))).unwrap());
+            let trial = NewtonSystem::for_trial(&qp, budget).unwrap();
+            assert_eq!(trial.centering_floor, expected);
+        }
+    }
 
     #[test]
     fn phase_one_keeps_both_sides_sorted_and_appends_violation_last() {
