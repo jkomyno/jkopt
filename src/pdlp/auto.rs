@@ -18,6 +18,8 @@ mod reduce;
 #[cfg(feature = "direct")]
 mod states;
 #[cfg(feature = "direct")]
+mod tiny;
+#[cfg(feature = "direct")]
 mod wide;
 
 use super::{
@@ -312,6 +314,9 @@ impl Solver {
     /// of the time and iteration limits. Each active-set or Newton step
     /// counts as one iteration. Together they can use half the iterations
     /// and three quarters of the time before falling back to ADMM.
+    /// With at least 128 iterations available, QPs with up to eight
+    /// variables and eight rows can try an active-set solve. Each dense
+    /// system costs one iteration, up to twice the variable count plus one.
     /// Other box-constrained QPs start with cached ADMM steps and
     /// can try a bounded interior solve if the initial steps are insufficient.
     ///
@@ -349,6 +354,7 @@ impl Solver {
             if super::direct::projection::candidate(problem)
                 || super::direct::regression::bounded(problem).is_some()
                 || super::direct::regression::anchored(problem)
+                || (settings.iteration_limit >= 128 && tiny::candidate(problem))
                 || (settings.iteration_limit >= 128 && flow::candidate(problem))
                 || (settings.iteration_limit >= 128 && equality::candidate(problem))
                 || (settings.iteration_limit >= 128 && states::candidate(problem))
@@ -470,6 +476,8 @@ impl Solver {
                 start,
                 &mut iterations,
             )
+        } else if self.settings.iteration_limit >= 128 && tiny::candidate(&self.problem) {
+            tiny::solve(&self.problem, &self.settings, start, &mut iterations)
         } else if self.settings.iteration_limit >= 128 && flow::candidate(&self.problem) {
             flow::solve(&self.problem, &self.settings, start, &mut iterations)
         } else if self.settings.iteration_limit >= 128 && equality::candidate(&self.problem) {
