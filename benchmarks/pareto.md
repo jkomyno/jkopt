@@ -11,6 +11,33 @@ both HiGHS modes, quadratic and conic solvers and the full MIPLIB list.
 HiGHS IPM beat jkopt on time and all three residuals on `dfl001`.
 The earlier PIQP lead on `ksip` reversed in the projection runs below.
 
+## Next three priorities
+
+These are proposed experiments. Each starts with a fresh baseline on
+the same revision. The archived runs below span different builds.
+
+1. **Close the largest repeatable QP gaps.** On `qsctap3`, PIQP took
+   12.63 ms against jkopt's 17.53 ms in the [final retest](results/pareto/maros-reservation.tsv).
+   Profile factorization, triangular solves and Newton step counts on
+   `qsctap1` through `qsctap3` and `qscsd8`. Then repeat the
+   [full comparison](#full-comparison-at-584e196). Track the eight
+   timeouts separately and check whether faster solves also reduce
+   the 29 joint losses to PIQP. Test on fresh QPs before generalizing.
+2. **Recover the one-second LP timeouts.** In the [Netlib sweep](#netlib-lp-comparison),
+   `pilot87` and `dfl001` missed the deadline. On `greenbeb`, HiGHS IPM
+   took 179 ms against 648 ms for jkopt. Measure setup, iterations and
+   fallback time separately on those three. Retest all 91 at `1e-8`,
+   aiming for 91 passes without losing existing wins against either
+   HiGHS mode.
+3. **Strengthen MILP bounds under a fixed budget.** In the
+   [ten-second quota replay](holdout.md#quota-replay), jkopt had the
+   stronger bound on nine of 47 comparable pairs and HiGHS on 20.
+   Compare root bounds with final bounds on the 20 losses to identify
+   where cuts or branching could help. Protect the 18 accepted proofs
+   on the 60-model replay and evaluate changes on unseen cases.
+   Keep the separate [reference dispute](milp-23.md#why-the-official-audit-fails)
+   out of the win count until it is resolved.
+
 ## Sparse constraint setup and centering
 
 These comparisons use the same local setup and solve timer as the

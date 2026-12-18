@@ -2103,9 +2103,36 @@ can consume up to half the time limit including elapsed time. Convex
 regression can attempt refinement at 128 iterations even without a
 penalty change.
 
-For a general box-constrained QP, `Solver::new_auto` with `direct` starts with
-the cached ADMM factor. It can try a sparse predictor-corrector solve
-including the scaled Hessian, with one retry using normalized curvature.
+With `direct`, [automatic QP selection](../src/pdlp/auto.rs)
+can try a structured solve before building an ADMM factor. For a
+[cold predictor-corrector trial](../src/pdlp/boost.rs), it requires
+at least 128 allowed iterations, 32 to 4,096 variables, at least
+one row and bounded matrix sizes. The model must mix equality and
+inequality rows or have at least 256 variables and more stored Hessian
+entries than variables. If no earlier attempt used iterations or
+returned a point, the cold path tries a band fit first. The interior
+trial gets half the iteration limit and three quarters of the time
+limit measured from the start of the solve. If the point fails the
+original checks, ADMM can use the remaining budget.
+
+[Constraint assembly](../src/pdlp/direct/interior.rs) counts finite
+sides and reserves compressed sparse row storage before copying the
+sorted columns. Polishing represents an equality once. Phase I keeps
+both sides and appends the common violation variable to each row.
+Newton steps reuse rejected primal and dual buffers while keeping
+the best point separate.
+
+The first QP trial adjusts starting margins using the bound scale,
+scaled Hessian magnitudes and stored entry count. A retry can
+normalize curvature. With the standard trial factor budget and at
+most 4,096 variables, the centering floor drops from 0.02 to 0.005
+if the scaled Hessian stores at least half as many entries as variables
+but fewer than one per variable on average, all below 1,000 in absolute
+value. Phase I retains a zero floor. These [empirical choices](../benchmarks/pareto.md#sparse-constraint-setup-and-centering)
+leave the acceptance checks unchanged.
+
+For general QPs that start with the cached ADMM factor, the solver
+can also try a predictor-corrector solve with the scaled Hessian.
 Ordinarily it waits at least 128 iterations, limits numeric Newton factor
 values to 24 MiB and allows the trial up to half the solve time including
 elapsed time.

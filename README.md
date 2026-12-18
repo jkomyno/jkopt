@@ -469,12 +469,29 @@ Mittelmann LPs, MIPLIB relaxations and integer searches, production
 planning, MPC, Maros and QPLIB. It includes raw timings, gaps, memory
 limits and warm-start comparisons.
 
-On an M1 Pro, the automatic QP solver with `direct` passed independent
+The [cross-solver report](benchmarks/pareto.md) separates verified
+coverage, speed and solution quality. It also lists the
+[next three priorities](benchmarks/pareto.md#next-three-priorities).
+
+In a [five-round Maros–Mészáros comparison](benchmarks/pareto.md#full-comparison-at-584e196)
+at `1e-6` with 0.5 seconds per solve, jkopt with `direct` passed all
+rounds on 130 of 138 QPs. It had the lower median time on 73 of 120
+shared passes against PIQP 0.8.2 and all 30 against Gurobi 14.
+Gurobi's license excluded 102 models and six more missed the checks.
+The QP timer includes model setup. On time and all three residuals
+together, jkopt dominated PIQP on 25 models and PIQP dominated on 29.
+
+In an earlier M1 Pro run, the automatic QP solver with `direct` passed independent
 residual checks on [138 of 138 Maros–Mészáros QPs](benchmarks/README.md#full-automatic-qp-sweep)
 at `1e-4` within 10 seconds per solve. The archive has one discrepant
 reference objective, bounded independently with rational arithmetic.
 
-Against HiGHS IPM, jkopt was faster on 74 of 88 jointly verified LPs in
+In the [one-second Netlib sweep](benchmarks/pareto.md#netlib-lp-comparison)
+at `1e-8`, jkopt passed 89 of 91 LPs. It was faster on 82 of 86
+shared passes against default HiGHS and 83 of 87 against HiGHS IPM.
+The LP timer excludes model construction for the external solvers.
+
+In an earlier experiment, jkopt was faster than HiGHS IPM on 74 of 88 jointly verified LPs in
 a [three-round comparison](benchmarks/README.md#three-round-ipm-comparison).
 The median speedup was 2.32×. HiGHS had the lower shifted geometric
 mean time on that set.

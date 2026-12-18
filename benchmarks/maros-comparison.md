@@ -1,6 +1,9 @@
 # Maros–Mészáros at tight tolerances
 
-These runs used the earlier signed gap. The [follow-up review](solver-review.md) uses absolute price terms and checks projected points.
+For the five-round, 0.5-second comparison against PIQP 0.8.2 and
+Gurobi 14, see [the later Maros sweep](pareto.md#full-comparison-at-584e196).
+
+The ten-second runs on this page used the earlier signed gap. The [follow-up review](solver-review.md) uses absolute price terms and checks projected points.
 
 This page compares jkopt's `auto` method with four open-source QP solvers on all 138
 Maros–Mészáros problems at `1e-6` and `1e-8`. Before this run, jkopt had only been

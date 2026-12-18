@@ -5,6 +5,21 @@ live in the untracked `.cache/` directory.
 
 The [cross-suite comparison](pareto.md) reports checked coverage and paired
 solve times for LPs, MILPs, quadratic programs and conic problems.
+Start with the [remaining gaps](pareto.md#next-three-priorities) and
+the [one-second Netlib comparison](pareto.md#netlib-lp-comparison).
+To recompute the full QP comparison and the separate 15-model retest
+from the repository root, run
+
+```sh
+python3 -B scripts/pareto_report.py --suite maros-storage-full --suite maros-reservation
+python3 -B scripts/pareto_report.py --suite maros-storage-full --suite maros-reservation --quality
+python3 -B scripts/pareto_report.py --suite maros-storage-full --suite maros-reservation --ranges
+```
+
+The first command counts median timing wins. The second includes
+the primal residual, dual residual and gap. The third counts only
+nonoverlapping timing ranges as wins or losses. The retest reuses
+models from the full sweep, so keep the two counts separate.
 
 At one second on [178 development models](conflict-cuts.md#one-second-comparison-with-highs-and-scip),
 jkopt proved 20, HiGHS 5 and SCIP 4. On [60 held-out models](holdout.md#december-15-follow-up)
@@ -1212,8 +1227,12 @@ uv run --python 3.15 scripts/verify_maros.py "$points" --max-nnz 2300000
 python3 scripts/bound_liswet.py .cache/benchmarks/maros/liswet8.qps "$points/liswet8.tsv"
 ```
 
-[Maros–Mészáros at tight tolerances](maros-comparison.md) repeats this sweep at `1e-6`
-and `1e-8` and compares it with Clarabel, PIQP, ProxQP and OSQP under the same check.
+The [earlier ten-second comparisons](maros-comparison.md) at `1e-6`
+and `1e-8` used a signed gap. The [solver review](solver-review.md)
+explains the subsequent change to absolute price terms.
+The [half-second comparison](pareto.md#sparse-constraint-setup-and-centering)
+covers 138 models at `1e-6`, including independent checks, heap traces
+and separate retests after changes to the Newton solver.
 
 ## Control QP and clearance SOCP
 
