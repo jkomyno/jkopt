@@ -481,9 +481,10 @@ Gurobi's license excluded 102 models and six more missed the checks.
 The QP timer includes setup for each solver and Gurobi model construction.
 On time and all three residuals together, jkopt dominated PIQP on
 25 models and PIQP dominated on 30. Against the previous build, jkopt
-won 52 and lost 59 joint comparisons. Among 22 models with changed
-scores, 17 had at least one larger residual within tolerance. The
-shared host was busy, so small timing differences are uncertain.
+won 52 and lost 59 joint comparisons. Of the 22 models whose median
+objective or residuals changed, 17 had at least one larger residual
+within tolerance. The shared host was busy, so small timing
+differences are uncertain.
 
 In an earlier M1 Pro run, the automatic QP solver with `direct` passed independent
 residual checks on [138 of 138 Maros–Mészáros QPs](benchmarks/README.md#full-automatic-qp-sweep)

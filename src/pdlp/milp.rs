@@ -147,6 +147,8 @@ pub struct MilpSolution {
     /// LP solves started, including the root and each round of cuts.
     pub nodes: u64,
     /// Total simplex iterations, sequential crossover pushes, pricing passes and projection sweeps.
+    /// Root activation charges up to eight propagation sweeps and one
+    /// demand pricing pass, including work that yields no stronger bound.
     pub iterations: u64,
     /// Elapsed time including search setup.
     pub solve_time: Duration,

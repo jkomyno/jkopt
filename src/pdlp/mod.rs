@@ -164,6 +164,9 @@ pub struct Settings {
     /// objective gap. Defaults to `1e-4`.
     pub tolerance: f64,
     /// Stop after this many iterations. Defaults to no limit.
+    /// MILP search shares this budget across nodes and pricing passes.
+    /// The root activation proof skips its sweeps when at most one
+    /// iteration remains, reserving that iteration for the relaxation.
     pub iteration_limit: u64,
     /// Stop after this much wall-clock time. Defaults to no limit.
     pub time_limit: Option<Duration>,

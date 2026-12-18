@@ -177,11 +177,13 @@ so elapsed time alone cannot explain this difference.
 In `e582018`, each propagation and demand pricing pass consumes a
 shared iteration, leaving at least one iteration for simplex.
 The [ten-second repeat](results/activation-charged.tsv) returned
-the same bounds on `neos-1396125`. The [single-build replay](results/activation-charged-proofs.tsv)
+the same jkopt and HiGHS bounds as the earlier peer comparison on
+`neos-1396125`. The [single-build replay](results/activation-charged-proofs.tsv)
 overlapped heavy compilation and verified 21 of the 24 historical
 proofs. In the [paired rerun](results/activation-final.tsv) with no
 Rust build running, both `131ca4f` and `e582018` verified 23.
-`aligninq` and `neos-1445743` recovered. Both builds still missed
+The unchanged candidate finished `aligninq` and `neos-1445743`
+within budget on this repeat. Both builds still missed
 `neos-2626858-aoos`. The LP and QP runs above predate this change
 to the MILP search.
 
