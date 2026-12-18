@@ -27,7 +27,8 @@ were the only Maros instances meeting even the dimension and nonzero
 filters. Five rotating rounds used the same peers and 0.5 s budget
 as the sparse sweep below. The load average was 11.33 at the start.
 Times include setup and show median (minimum–maximum) in milliseconds.
-The previous build is `bf3a8c6`.
+The previous build is `bf3a8c6`. The comparison includes all intervening
+changes, including the sparse cache.
 
 | Model | Previous | jkopt | PIQP 0.8.2 | Clarabel |
 | --- | ---: | ---: | ---: | ---: |
@@ -44,12 +45,16 @@ jkopt's slowest run beat the fastest run of each verified peer on
 every shared model. OSQP passed six, ProxQP passed two and the Gurobi
 license excluded all eight. Against PIQP, only one of the eight also
 showed dominance on median time and all three residuals. The other
-seven had tradeoffs. All eight took one to four node solves.
+seven had tradeoffs. All eight took one to four node solves. On all
+eight the median primal residual exceeded both the previous build's
+and Clarabel's. The largest jkopt median primal residual was 1.05e-12
+or less, still below the 1e-6 threshold.
 
 The [full five-round comparison](results/pareto/maros-flow-full.tsv)
 used a fresh run against PIQP alone at a starting load average of 7.66.
-jkopt verified 129 models and PIQP 120, all shared. PIQP solved
-`q25fv47` but exceeded the time budget once (0.516 s). The same nine
+jkopt verified 129 models. PIQP verified 120, all shared. PIQP solved
+`q25fv47` but exceeded the time budget once (0.516 s), excluding it
+from the shared passes and reducing the count from 121. The same nine
 models listed below timed out for jkopt. Against PIQP, jkopt won
 56 and lost 64 median timings. The ranges separated on 47 wins
 and 55 losses, with 18 overlapping. Joint comparison of median time,
@@ -128,7 +133,8 @@ It gained 11 against PIQP and 17 against Clarabel.
 
 The [Netlib sweep](results/pareto/netlib-adaptive-full.tsv) used the
 LP code and adapter at `4737863` with the first QP-only flow trial in
-the working tree. Each of five rounds reversed the previous solver order.
+the working tree. The trial requires a quadratic objective, so it
+cannot run on these LPs. Solver order alternated over five rounds.
 The load average at the start was 8.77. The time limit was one second
 per LP and the report requires residuals and relative objective error
 at most 1e-8. Solver setup and timing follow the Netlib harness.
@@ -149,7 +155,9 @@ for HiGHS and 179 ms for HiGHS IPM.
 
 ### Reproduce the flow, sparse and LP sweeps
 
-Follow the projection setup below to build the saved baseline.
+Follow the projection setup below for each saved baseline. After
+each build, move `$saved/maros` to `$saved/maros-22ef32d` or
+`$saved/maros-bf3a8c6` as appropriate.
 The sparse development run used baseline `22ef32d` and candidate
 `45365be`. The two seven-way sweeps below it used baseline `bf3a8c6`.
 Use the candidate checkout indicated before each command and a
@@ -157,17 +165,19 @@ checkout containing the archives for the reports.
 
 ```sh
 compare_seven() {
+  baseline_binary=$1
+  shift
   uv run --python 3.14.6 --with gurobipy==14.0.0 scripts/compare_maros.py --rounds 5 --time-limit 0.5 \
-    --baseline "$saved/maros" --solvers jkopt piqp clarabel osqp gurobi proxqp "$@"
+    --baseline "$baseline_binary" --solvers jkopt piqp clarabel osqp gurobi proxqp "$@"
 }
 # 45365be with the 22ef32d baseline
-compare_seven --only hs268 lotschd gouldqp2 gouldqp3 qrecipe qscfxm3 qpcboei2 qgrow22 qshare2b qbrandy \
+compare_seven "$saved/maros-22ef32d" --only hs268 lotschd gouldqp2 gouldqp3 qrecipe qscfxm3 qpcboei2 qgrow22 qshare2b qbrandy \
   qbandm qstair qpcstair qscsd1 qscsd8 qgrow15 qship04s qship12s qfffff80 laser cvxqp3_m > "$saved/maros-sparse-focus.tsv"
 # 1959dff with the bf3a8c6 baseline
-compare_seven > "$saved/maros-sparse-full.tsv"
+compare_seven "$saved/maros-bf3a8c6" > "$saved/maros-sparse-full.tsv"
 # 07319e1 with the bf3a8c6 baseline
-compare_seven --only aug2dqp aug2dcqp aug3dqp aug3dcqp aug2d aug2dc aug3d aug3dc > "$saved/maros-flow-focus.tsv"
-uv run scripts/compare_maros.py --rounds 5 --time-limit 0.5 --solvers jkopt piqp > "$saved/maros-flow-full.tsv"
+compare_seven "$saved/maros-bf3a8c6" --only aug2dqp aug2dcqp aug3dqp aug3dcqp aug2d aug2dc aug3d aug3dc > "$saved/maros-flow-focus.tsv"
+uv run --python 3.14.6 scripts/compare_maros.py --rounds 5 --time-limit 0.5 --solvers jkopt piqp > "$saved/maros-flow-full.tsv"
 # 4737863
 uv run --with gurobipy==14.0.0 scripts/compare_netlib.py --tier 2 --rounds 5 --time-limit 1 --tolerance 1e-8 \
   --solvers auto highs highs-ipm gurobi > "$saved/netlib-adaptive-full.tsv"

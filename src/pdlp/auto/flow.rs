@@ -174,8 +174,9 @@ mod tests {
     #[test]
     fn parallel_arcs_recover_after_a_singular_price_system() {
         for isolated in [false, true] {
-            // A pair of parallel arcs carries two units. Clamping both
-            // isolates the second node. With a separate exit node even
+            // A pair of parallel arcs carries two units. With an exit at
+            // the first node, clamping both isolates the second node.
+            // A separate exit leaves the arcs free from the start, but
             // the free system is singular and needs the direct fallback.
             let groups = 64;
             let n = 3 * groups;
@@ -209,6 +210,16 @@ mod tests {
             .unwrap()
             .with_quadratic(Csr::from_triplets(n, n, (0..n).map(|j| (j, j, -1.))).unwrap())
             .unwrap();
+
+            assert!(candidate(&p));
+            let short = Settings {
+                iteration_limit: 4,
+                ..Settings::default()
+            };
+
+            let mut spent = 0;
+            assert!(solve(&p, &short, Instant::now(), &mut spent).is_none());
+            assert_eq!(spent, 1);
 
             let mut used = 0;
             let point = solve(&p, &Settings::default(), Instant::now(), &mut used);
