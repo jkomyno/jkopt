@@ -663,6 +663,10 @@ impl Simplex {
         self.pricing = DualPricing::Reoptimize;
     }
 
+    pub(super) fn retains_pricing(&self) -> bool {
+        matches!(self.pricing, DualPricing::Reoptimize)
+    }
+
     fn reset(&mut self, problem: &Problem) {
         let n = problem.num_vars();
         // If the objective has a finite minimizer on the box and
@@ -1716,7 +1720,7 @@ impl Simplex {
 
         // A primal step has no infeasible row to price. Restart dual
         // weights at one in case a later edit or rounding error needs them.
-        if pivot.primal && !matches!(self.pricing, DualPricing::Reoptimize) {
+        if pivot.primal && !self.retains_pricing() {
             self.weights.fill(1.);
         } else if !reuse {
             self.update_dual_weights(row, pivot);
@@ -1997,8 +2001,7 @@ impl Simplex {
         // the original costs while the infeasible set is shrinking.
         let mut previous = None;
         let mut stalled = 0;
-
-        let mut attempted = matches!(self.pricing, DualPricing::Reoptimize);
+        let mut attempted = self.retains_pricing();
 
         // Check for a repeated basis at doubling intervals, independent
         // of how many bounds a single pivot crosses. Switch to least
@@ -2926,6 +2929,32 @@ mod tests {
             Simplex::automatic(&tiny, 1024).unwrap().scale,
             Simplex::new(&tiny).unwrap().scale
         );
+    }
+
+    #[test]
+    fn retained_pricing_handles_a_long_zero_cost_stall() {
+        // Each pivot moves a single violation to the next row. After
+        // two batches of 64 pivots the violation count is unchanged.
+        let n = 140;
+        let entries = (0..n)
+            .map(|j| (j, j, 1.))
+            .chain((1..n).map(|j| (j, j - 1, -1.)));
+
+        let mut lower = vec![0.; n];
+        lower[0] = 1.;
+        let p = Problem::minimize(
+            vec![0.; n],
+            Csr::from_triplets(n, n, entries).unwrap(),
+            Bounds::at_least(lower).unwrap(),
+            Bounds::nonnegative(n),
+        )
+        .unwrap();
+        let mut simplex = Simplex::unscaled(&p).unwrap();
+        simplex.retain_pricing();
+        let solution = simplex.solve(&p, &Settings::default());
+        assert_eq!(solution.status, Status::Optimal);
+        assert!(solution.iterations >= 128);
+        assert_eq!(solution.x, vec![1.; n]);
     }
 
     #[test]

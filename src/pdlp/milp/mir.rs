@@ -332,25 +332,17 @@ pub(super) fn separate(
 
     // On subsequent pure integer rounds keep the source prefix fixed
     // so changes of basis do not promote late cuts into the row budget.
-    let fixed_prefix = m > rows
-        && ids.len() == n
-        && p.var_bounds()
-            .lower()
-            .iter()
-            .zip(p.var_bounds().upper())
-            .any(|(l, h)| h - l > 1.);
+    let fixed_prefix = m > rows && simplex.retains_pricing();
 
     'rows: for i in (0..m).filter(|&i| exact[i]) {
         let (js, vs) = a.row(i);
+        // Feasible integral projections need no dense rounding. Only
+        // count them against the budget when preserving row order.
+        let fractional = js
+            .iter()
+            .any(|&j| integer[j as usize] && x[j as usize].fract() != 0.);
 
-        // A feasible row with integral values on every integer column
-        // already satisfies its single-row MIR cuts. Save the limited
-        // dense rounding trials for rows that can exclude this point.
-        if !fixed_prefix
-            && !js
-                .iter()
-                .any(|&j| integer[j as usize] && x[j as usize].fract() != 0.)
-        {
+        if !fractional && !fixed_prefix {
             continue;
         }
 
@@ -369,6 +361,10 @@ pub(super) fn separate(
                 break 'rows;
             }
             trials += 1;
+
+            if !fractional {
+                continue;
+            }
 
             let mut c = vec![0; n];
 
@@ -495,7 +491,19 @@ mod tests {
         let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
         let root = solver.solve();
         assert_eq!(root.x[1], 0.25);
+
+        let Backend::Simplex(simplex) = &mut solver.backend else {
+            unreachable!()
+        };
+        simplex.retain_pricing();
+
         let ids = (0..18).collect::<Vec<_>>();
+
+        // With a previously appended row, keep the prefix fixed.
+        if let Some(mut later) = separate(&solver, &ids, &root.x, m - 1, || false) {
+            assert_eq!(later.solve().x[1], 0.25);
+        }
+
         let mut next = separate(&solver, &ids, &root.x, m, || false).unwrap();
         let lp = next.solve();
         assert_eq!(lp.status, Status::Optimal);
