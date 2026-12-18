@@ -10,6 +10,8 @@ mod equality;
 #[cfg(feature = "direct")]
 mod flow;
 mod groups;
+#[cfg(feature = "direct")]
+mod margin;
 mod packing;
 #[cfg(feature = "direct")]
 mod reduce;
@@ -266,6 +268,9 @@ impl Solver {
     /// If substitution of unpenalized free states leaves at most eight
     /// equality rows, automatic selection can also try that smaller model.
     /// The elimination counts as one step against the same budget.
+    /// For a nonnegative common margin with free quadratic coordinates,
+    /// the trial can project the dual prices instead. Dual construction
+    /// and projection setup each count as a step, as does each face change.
     /// Wide separable QPs can drop nonnegative variables whose removal
     /// improves or preserves every constraint and the objective.
     /// With at least 128 iterations available, these wide models and
@@ -314,6 +319,7 @@ impl Solver {
                 || (settings.iteration_limit >= 128 && flow::candidate(problem))
                 || (settings.iteration_limit >= 128 && equality::candidate(problem))
                 || (settings.iteration_limit >= 128 && states::candidate(problem))
+                || (settings.iteration_limit >= 128 && margin::candidate(problem))
                 || (settings.iteration_limit >= 128 && wide::candidate(problem))
                 || (settings.iteration_limit >= 128 && super::boost::cold_qp(problem))
             {
@@ -430,6 +436,8 @@ impl Solver {
             equality::solve(&self.problem, &self.settings, start, &mut iterations)
         } else if self.settings.iteration_limit >= 128 && states::candidate(&self.problem) {
             states::solve(&self.problem, &self.settings, start, &mut iterations)
+        } else if self.settings.iteration_limit >= 128 && margin::candidate(&self.problem) {
+            margin::solve(&self.problem, &self.settings, start, &mut iterations)
         } else {
             None
         };
