@@ -37,7 +37,11 @@ impl Inequalities {
             )),
         };
 
-        let mut entries = Vec::new();
+        // Each side preserves the sorted source columns. The optional
+        // Phase I variable always comes last, so no triplet sort is needed.
+        let mut offsets = vec![0];
+        let mut columns = Vec::with_capacity(problem.constraints().nnz());
+        let mut coefficients = Vec::with_capacity(problem.constraints().nnz());
         let mut bounds = Vec::new();
         let mut prices = Vec::new();
         let mut fixed = Vec::new();
@@ -59,7 +63,13 @@ impl Inequalities {
                 }
                 fixed.push(equality);
 
-                let row = bounds.len();
+                let mut push = |col, value| {
+                    if value != 0. {
+                        columns.push(col);
+                        coefficients.push(value);
+                    }
+                };
+
                 let mut scale = side;
 
                 if i < m {
@@ -69,19 +79,18 @@ impl Inequalities {
                         scale *= row_scale[i];
 
                         for (&col, &a) in indices.iter().zip(values) {
-                            let col = col as usize;
-                            entries.push((row, col, a * scale / var_scale[col]));
+                            push(col, a * scale / var_scale[col as usize]);
                         }
                     } else {
                         let largest = values.iter().map(|a| a.abs()).fold(1e-8, f64::max);
                         scale /= largest.max(0.01 * bound.abs());
 
                         for (&col, &a) in indices.iter().zip(values) {
-                            entries.push((row, col as usize, a * scale));
+                            push(col, a * scale);
                         }
                     }
                 } else {
-                    entries.push((row, i - m, side));
+                    push((i - m) as u32, side);
 
                     if let Some((_, var_scale)) = &scales {
                         scale *= var_scale[i - m];
@@ -89,9 +98,10 @@ impl Inequalities {
                 }
 
                 if scales.is_none() {
-                    entries.push((row, n, 1.0));
+                    push(n as u32, 1.0);
                 }
 
+                offsets.push(u32::try_from(columns.len()).ok()?);
                 bounds.push(scale * bound);
                 prices.push((i, if scales.is_some() { side } else { scale }));
             }
@@ -104,8 +114,14 @@ impl Inequalities {
                 *b /= norm;
             }
         }
-        let matrix =
-            Csr::from_triplets(bounds.len(), n + usize::from(scales.is_none()), entries).ok()?;
+        let matrix = Csr::from_raw_parts(
+            bounds.len(),
+            n + usize::from(scales.is_none()),
+            offsets,
+            columns,
+            coefficients,
+        )
+        .ok()?;
         Some(Self {
             matrix,
             bounds,
@@ -636,4 +652,32 @@ fn fraction(values: &[f64], direction: &[f64], fixed: &[bool]) -> f64 {
         .filter(|&((_, d), eq)| !eq && *d < 0.0)
         .map(|((v, d), _)| -v / d)
         .fold(1.0, f64::min)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Bounds;
+
+    #[test]
+    fn phase_one_keeps_both_sides_sorted_and_appends_violation_last() {
+        let p = Problem::minimize(
+            vec![0.; 3],
+            Csr::from_raw_parts(1, 3, vec![0, 3], vec![0, 1, 2], vec![1., 0., -2.]).unwrap(),
+            Bounds::new(vec![-1.], vec![3.]).unwrap(),
+            Bounds::new(
+                vec![f64::NEG_INFINITY, 2., f64::NEG_INFINITY],
+                vec![f64::INFINITY, 2., f64::INFINITY],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let system = Inequalities::new(&p, Mode::PhaseOne).unwrap();
+        assert_eq!(system.matrix.row_ptr(), [0, 3, 6, 8, 10]);
+        assert_eq!(system.matrix.row(0).0, [0, 2, 3]);
+        assert_eq!(system.matrix.row(0).1, [0.5, -1., 1.]);
+        assert_eq!(system.matrix.row(1).1, [-0.5, 1., 1.]);
+        assert_eq!(system.matrix.row(2).0, [1, 3]);
+        assert_eq!(system.matrix.row(3).1, [-1., 1.]);
+    }
 }
