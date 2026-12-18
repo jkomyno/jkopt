@@ -11,6 +11,59 @@ both HiGHS modes, quadratic and conic solvers and the full MIPLIB list.
 HiGHS IPM beat jkopt on time and all three residuals on `dfl001`.
 The earlier PIQP lead on `ksip` reversed in the projection runs below.
 
+## Flow networks at `07319e1`
+
+In a quadratic flow problem, a node with a disposal arc can absorb
+surplus locally. The trial initially fixes bounded arcs going from
+such nodes into the interior at their lower limits. For the other arcs,
+stationarity gives flows directly from the node prices. Substitution
+leaves one equation per node. The solver revises the active bounds
+from the prices and checks the original KKT conditions, including any
+unpenalized disposal arcs. An unsuccessful trial falls back to the
+direct solver. The initial bound choice is a heuristic.
+
+The [eight development models](results/pareto/maros-flow-focus.tsv)
+were the only Maros instances meeting even the dimension and nonzero
+filters. Five rotating rounds used the same peers and 0.5 s budget
+as the sparse sweep below. The load average was 11.33 at the start.
+Times include setup and show median (minimum–maximum) in milliseconds.
+The previous build is `bf3a8c6`.
+
+| Model | Previous | jkopt | PIQP 0.8.2 | Clarabel |
+| --- | ---: | ---: | ---: | ---: |
+| aug2d | 39.81 (38.43–106.89) | 10.11 (9.92–15.40) | 33.30 (32.73–34.18) | 25.75 (24.82–29.12) |
+| aug2dc | 38.64 (37.73–41.19) | 9.75 (9.72–11.43) | 38.83 (37.30–39.46) | 25.65 (24.55–32.37) |
+| aug2dcqp | 177.88 (172.74–180.80) | 34.99 (32.98–38.94) | 104.67 (103.42–106.76) | 267.17 (255.36–275.16) |
+| aug2dqp | 188.47 (185.62–190.35) | 18.24 (17.70–19.54) | 128.10 (123.73–137.49) | 327.81 (313.87–343.25) |
+| aug3d | 7.19 (6.89–7.55) | 1.78 (1.73–2.05) | 3.88 (3.79–4.15) | 4.41 (4.32–4.44) |
+| aug3dc | 7.33 (7.03–7.34) | 1.84 (1.78–1.91) | 4.04 (3.88–4.20) | 4.40 (4.38–4.57) |
+| aug3dcqp | 22.03 (21.50–22.62) | 3.85 (3.81–3.97) | 15.97 (15.52–16.43) | 34.84 (33.51–35.79) |
+| aug3dqp | 23.70 (22.94–24.68) | 3.84 (3.74–4.02) | 15.76 (15.60–16.30) | 38.07 (37.14–40.43) |
+
+jkopt's slowest run beat the fastest run of each verified peer on
+every shared model. OSQP passed six, ProxQP passed two and the Gurobi
+license excluded all eight. Against PIQP, only one of the eight also
+showed dominance on median time and all three residuals. The other
+seven had tradeoffs. All eight took one to four node solves.
+
+The [full five-round comparison](results/pareto/maros-flow-full.tsv)
+used a fresh run against PIQP alone at a starting load average of 7.66.
+jkopt verified 129 models and PIQP 120, all shared. PIQP solved
+`q25fv47` but exceeded the time budget once (0.516 s). The same nine
+models listed below timed out for jkopt. Against PIQP, jkopt won
+56 and lost 64 median timings. The ranges separated on 47 wins
+and 55 losses, with 18 overlapping. Joint comparison of median time,
+primal and dual residuals and gap gave 17 wins, 30 losses and 73
+tradeoffs or ties. The largest median deficits were `cont-050`
+(32.7 ms), `qship12s` (29.6 ms) and `ubh1` (27.2 ms).
+
+These are separate runs. The other peers were compared on the full
+suite before adding the flow trial, then on the eight affected models.
+The later retry for singular initial price systems at `5a8f5c7` is
+outside these timing runs. A separate replay of all eight models
+matched the timed solver on iteration counts, residuals and objectives
+at benchmark precision.
+
 ## Sparse Newton updates at `1959dff`
 
 Only the diagonal of the augmented Newton matrix changes between steps.
@@ -24,7 +77,10 @@ and an average of at most 16 entries per column.
 In the [five-round development run](results/pareto/maros-sparse-focus.tsv)
 the cache at `45365be` improved 18 of 21 medians against `22ef32d`.
 The median on `qgrow22` improved from 19.875 to 17.569 ms but PIQP still
-took 14.252 ms. The two builds beat PIQP on the same five cases.
+took 14.252 ms. The two builds beat PIQP on the same five cases. On the full set
+of 21, PIQP dominated on nine and jkopt on none. The other 12
+had tradeoffs. Gurobi verified four models, excluded 16 and missed
+the independent check on one. Clarabel verified 20 of the 21.
 A separate experiment replacing faer's triangular solves slowed 13 of
 the 21 cases and was dropped. The subsequent storage check at `1959dff`
 also accounts for the transpose and scratch arrays when deciding whether
@@ -35,6 +91,91 @@ to compare timing ranges. A lead needs the slowest time on one side
 to beat the fastest on the other. Any overlap, including a shared
 endpoint, goes in its own column. These ranges describe the observed
 runs and have no statistical confidence level.
+
+### Full comparison with the sparse cache
+
+The [five-round sweep](results/pareto/maros-sparse-full.tsv) at
+`1959dff` compares with `bf3a8c6` and adds ProxQP. Both jkopt builds
+passed 129 of 138 models every round. The same nine models as in the
+cold-start run below timed out. The host load average was 8.85 at
+the start. Peer versions, settings and timing boundaries match the
+cold-start run, with ProxSuite 0.8.4 added. Worker termination after
+the solve limit plus one second of grace counts as failure.
+
+The three comparisons use only shared passes. Each pair of counts
+gives jkopt wins first and peer wins second. Ranges require strict
+separation. Joint dominance uses median time, primal and dual residuals
+and gap. The other cases overlap or have tradeoffs.
+
+| Peer | Shared passes | Median time | Ranges | Joint dominance |
+| --- | ---: | ---: | ---: | ---: |
+| Previous jkopt | 129 | 109 / 20 | 63 / 2 | 60 / 19 |
+| PIQP | 121 | 50 / 71 | 46 / 64 | 16 / 32 |
+| Clarabel | 111 | 100 / 11 | 96 / 9 | 9 / 6 |
+| OSQP | 51 | 43 / 8 | 41 / 7 | 17 / 0 |
+| Gurobi | 30 | 30 / 0 | 30 / 0 | 7 / 0 |
+| ProxQP | 61 | 49 / 12 | 45 / 11 | 8 / 2 |
+
+The Gurobi license excluded 102 models and six other Gurobi cases
+missed the independent checks. The two clear timing regressions
+against the previous jkopt build were `ksip` (0.321 to 0.328 ms)
+and `s268` (0.060 to 0.065 ms). On `qgrow22`, jkopt went from
+18.57 to 17.35 ms. The candidate lost three median wins against PIQP
+(`hs268`, `lotschd`, `s268`) and one against Clarabel (`qship12l`).
+It gained 11 against PIQP and 17 against Clarabel.
+
+### Netlib LP comparison
+
+The [Netlib sweep](results/pareto/netlib-adaptive-full.tsv) used the
+LP code and adapter at `4737863` with the first QP-only flow trial in
+the working tree. Each of five rounds reversed the previous solver order.
+The load average at the start was 8.77. The time limit was one second
+per LP and the report requires residuals and relative objective error
+at most 1e-8. Solver setup and timing follow the Netlib harness.
+jkopt passed 89 of 91. `pilot87` and `dfl001` timed out. The adapter
+records Gurobi size exclusions separately (27 models). It propagates
+other optimization errors.
+
+| Peer | Shared passes | Median time | Ranges | Joint dominance |
+| --- | ---: | ---: | ---: | ---: |
+| HiGHS 1.16.1 | 86 | 82 / 4 | 72 / 4 | 13 / 0 |
+| HiGHS IPM 1.16.1 | 87 | 83 / 4 | 78 / 2 | 15 / 0 |
+| Gurobi 14.0.0 | 62 | 62 / 0 | 49 / 0 | 7 / 0 |
+
+HiGHS had the lower median on `woodw`, `stocfor2`, `80bau3b` and
+`greenbeb`. HiGHS IPM led on `nesm`, `stocfor2`, `greenbeb` and
+`maros-r7`. On `greenbeb` the medians were 648 ms for jkopt, 358 ms
+for HiGHS and 179 ms for HiGHS IPM.
+
+### Reproduce the flow, sparse and LP sweeps
+
+Follow the projection setup below to build the saved baseline.
+The sparse development run used baseline `22ef32d` and candidate
+`45365be`. The two seven-way sweeps below it used baseline `bf3a8c6`.
+Use the candidate checkout indicated before each command and a
+checkout containing the archives for the reports.
+
+```sh
+compare_seven() {
+  uv run --python 3.14.6 --with gurobipy==14.0.0 scripts/compare_maros.py --rounds 5 --time-limit 0.5 \
+    --baseline "$saved/maros" --solvers jkopt piqp clarabel osqp gurobi proxqp "$@"
+}
+# 45365be with the 22ef32d baseline
+compare_seven --only hs268 lotschd gouldqp2 gouldqp3 qrecipe qscfxm3 qpcboei2 qgrow22 qshare2b qbrandy \
+  qbandm qstair qpcstair qscsd1 qscsd8 qgrow15 qship04s qship12s qfffff80 laser cvxqp3_m > "$saved/maros-sparse-focus.tsv"
+# 1959dff with the bf3a8c6 baseline
+compare_seven > "$saved/maros-sparse-full.tsv"
+# 07319e1 with the bf3a8c6 baseline
+compare_seven --only aug2dqp aug2dcqp aug3dqp aug3dcqp aug2d aug2dc aug3d aug3dc > "$saved/maros-flow-focus.tsv"
+uv run scripts/compare_maros.py --rounds 5 --time-limit 0.5 --solvers jkopt piqp > "$saved/maros-flow-full.tsv"
+# 4737863
+uv run --with gurobipy==14.0.0 scripts/compare_netlib.py --tier 2 --rounds 5 --time-limit 1 --tolerance 1e-8 \
+  --solvers auto highs highs-ipm gurobi > "$saved/netlib-adaptive-full.tsv"
+for mode in '' --ranges --quality; do
+  python3 -B scripts/pareto_report.py $mode --suite maros-sparse-focus --suite maros-sparse-full \
+    --suite maros-flow-focus --suite maros-flow-full --suite netlib-adaptive-full
+done
+```
 
 ## Cold starts and structured QPs at `22ef32d`
 
@@ -100,7 +241,8 @@ Gurobi excluded 102 cases under the local license. The other six
 unpaired Gurobi cases failed verification in at least one round.
 Comparing both builds with the same PIQP 0.8.2 trials in the full
 sweep, the candidate gained 11 timing wins and lost two (41 to 50).
-Ten gained wins had disjoint ranges. The exception was `cvxqp3_s`.
+Ten gains had disjoint jkopt and PIQP timing ranges. The exception
+was `cvxqp3_s`.
 The losses on `lotschd` and `hs268` were each about one microsecond.
 The ranges overlap on both, so those median differences are inconclusive.
 On `qgrow22` the median rose from 18.37 to 19.90 ms. Its primal residual
