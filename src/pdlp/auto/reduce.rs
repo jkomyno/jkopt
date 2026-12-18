@@ -357,7 +357,14 @@ impl Reduction {
         let (m, n) = (a.nrows(), a.ncols());
         let mut rows = vec![Sparse::new(); m];
 
-        let mut cols = vec![Sparse::new(); n];
+        // Count each column once. Reuse these counters for the reduced
+        // variable map after substitution.
+        let mut index = vec![0; n];
+
+        for &j in a.col_idx() {
+            index[j as usize] += 1;
+        }
+        let mut cols: Vec<_> = index.iter().copied().map(Sparse::with_capacity).collect();
 
         // CSR columns increase within a row. Visiting rows in order
         // also builds sorted columns without searches or shifts.
@@ -664,8 +671,6 @@ impl Reduction {
         }
 
         let live_cols: Vec<_> = (0..n).filter(|&j| keep_col[j]).collect();
-
-        let mut index = vec![0; n];
 
         for (k, &j) in live_cols.iter().enumerate() {
             index[j] = k;

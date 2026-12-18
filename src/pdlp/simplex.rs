@@ -149,7 +149,7 @@ pub(super) enum Scaling {
 pub(super) struct Simplex {
     rows: Csr<f64>,
     columns: Csr<f64>,
-    factor: Factor,
+    factor: Box<Factor>,
     weights: Vec<f64>,
     scale: Vec<f64>,
     basic: Vec<usize>,
@@ -621,7 +621,7 @@ impl Simplex {
         let mut simplex = Self {
             columns: rows.transpose(),
             rows,
-            factor: Factor::default(),
+            factor: Box::default(),
             weights: vec![1.0; m],
             status: vec![Basic; scale.len()],
             scale,
@@ -665,7 +665,8 @@ impl Simplex {
         for (i, j) in self.basic.iter_mut().enumerate() {
             *j = n + i;
         }
-        self.factor = Factor::default();
+
+        *self.factor = Factor::default();
         self.weights.fill(1.0);
     }
 
@@ -1013,10 +1014,6 @@ impl Simplex {
 
     // Recompute both sides from the retained basis after data edits.
     fn start(&mut self, problem: &Problem, phase: Phase) -> State {
-        self.start_shifted(problem, phase, Vec::new())
-    }
-
-    fn start_shifted(&mut self, problem: &Problem, phase: Phase, shifts: Vec<f64>) -> State {
         let (m, n) = (problem.num_rows(), problem.num_vars());
         let balance = phase == Phase::DualFeasibility
             && m >= 512
@@ -1051,7 +1048,33 @@ impl Simplex {
             })
             .collect();
 
-        let mut z = vec![0.0; self.status.len()];
+        let width = self.status.len();
+        let mut state = State {
+            phase,
+            bounds,
+            z: vec![0.; width],
+            reduced: Vec::with_capacity(width),
+            shifts: Vec::new(),
+            edge: vec![1.; width],
+            reference: Vec::with_capacity(width),
+        };
+        self.refresh_basis(problem, &mut state);
+        state
+    }
+
+    // Within a phase the scaled bounds and objective shifts survive
+    // refactorization. Reuse the point, price and Devex buffers.
+    fn refresh_basis(&mut self, problem: &Problem, state: &mut State) {
+        let State {
+            bounds,
+            z,
+            reduced,
+            shifts,
+            reference,
+            ..
+        } = state;
+        reference.clear();
+        reference.extend(self.status.iter().map(|&s| s != Basic));
 
         for (j, side) in self.status.iter_mut().enumerate() {
             if *side != Basic {
@@ -1061,29 +1084,32 @@ impl Simplex {
                     *side = b.nearest(0.0);
                 }
                 z[j] = b.endpoint(*side);
+            } else {
+                z[j] = 0.;
             }
         }
 
-        let mut reduced: Vec<_> = problem
-            .objective()
-            .iter()
-            .zip(&self.scale)
-            .map(|(&v, &d)| v * d * problem.sense().sign())
-            .collect();
+        reduced.clear();
+        reduced.extend(
+            problem
+                .objective()
+                .iter()
+                .zip(&self.scale)
+                .map(|(&v, &d)| v * d * problem.sense().sign()),
+        );
 
-        for (r, &shift) in reduced.iter_mut().zip(&shifts) {
+        for (r, &shift) in reduced.iter_mut().zip(shifts.iter()) {
             *r += shift;
         }
-        reduced.resize(z.len(), 0.0);
 
+        // Activity prices are not needed until the forward solve is
+        // complete. Store its right hand side in their final slots.
         let n = self.rows.ncols();
-        let mut rhs: Vec<_> = (0..self.basic.len())
-            .map(|i| -z[n + i] - self.rows.row_dot(i, &z))
-            .collect();
-        self.factor.solve(&mut rhs);
+        reduced.extend((0..self.basic.len()).map(|i| -z[n + i] - self.rows.row_dot(i, z)));
+        self.factor.solve(&mut reduced[n..]);
 
         for (i, &j) in self.basic.iter().enumerate() {
-            z[j] = rhs[i];
+            z[j] = reduced[n + i];
             reduced[n + i] = if j < n {
                 -reduced[j]
             } else {
@@ -1091,7 +1117,7 @@ impl Simplex {
             };
         }
         self.factor.solve_transpose(&mut reduced[n..]);
-        self.price(&mut reduced);
+        self.price(reduced);
 
         for (r, &shift) in reduced[n..].iter_mut().zip(shifts.iter().skip(n)) {
             *r += shift;
@@ -1099,16 +1125,6 @@ impl Simplex {
 
         for &j in &self.basic {
             reduced[j] = 0.0;
-        }
-
-        State {
-            phase,
-            bounds,
-            z,
-            reduced,
-            shifts,
-            edge: vec![1.0; self.status.len()],
-            reference: self.status.iter().map(|&s| s != Basic).collect(),
         }
     }
 
@@ -1882,7 +1898,8 @@ impl Simplex {
             return false;
         }
 
-        *state = self.start_shifted(problem, state.phase, std::mem::take(&mut state.shifts));
+        state.edge.fill(1.);
+        self.refresh_basis(problem, state);
 
         if refine && state.phase == Phase::Optimize {
             self.correct_basis(problem, state);

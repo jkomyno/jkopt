@@ -23,29 +23,87 @@ impl Eta {
             }
         }
     }
+}
 
-    fn solve_transpose(&self, x: &mut [f64]) {
-        let mut t = x[self.row];
+// Both transposed triangular factors and basis updates are traversed
+// in a fixed order and discarded together on rebuild.
+// Keep the row indices and coefficients contiguous across pivots. A row
+// fits in the CSR index type, but cumulative offsets can exceed u32.
+struct PackedEta {
+    row: usize,
+    diagonal: f64,
+    range: std::ops::Range<usize>,
+}
 
-        for &(i, v) in &self.entries {
+#[derive(Default)]
+struct PackedEtas {
+    pivots: Vec<PackedEta>,
+    rows: Vec<u32>,
+    values: Vec<f64>,
+}
+
+impl PackedEtas {
+    fn clear(&mut self) {
+        self.pivots.clear();
+        self.rows.clear();
+        self.values.clear();
+    }
+
+    fn entries(&self, e: &PackedEta) -> impl Iterator<Item = (usize, f64)> + '_ {
+        self.rows[e.range.clone()]
+            .iter()
+            .zip(&self.values[e.range.clone()])
+            .map(|(&i, &v)| (i as usize, v))
+    }
+
+    fn solve_transpose(&self, e: &PackedEta, x: &mut [f64]) {
+        let mut t = x[e.row];
+
+        for (i, v) in self.entries(e) {
             t -= x[i] * v;
         }
-        x[self.row] = t / self.diagonal;
+        x[e.row] = t / e.diagonal;
+    }
+
+    fn solve(&self, start: usize, x: &mut [f64], mut support: Option<&mut Vec<usize>>) {
+        let limit = Factor::index_limit(x.len());
+
+        for e in &self.pivots[start..] {
+            if x[e.row] == 0. {
+                continue;
+            }
+
+            if let Some(touched) = &mut support {
+                if !touched.is_empty() && touched.len() + e.range.len() <= limit {
+                    touched.extend(self.rows[e.range.clone()].iter().map(|&i| i as usize));
+                } else {
+                    touched.clear();
+                }
+            }
+
+            let t = x[e.row] / e.diagonal;
+            x[e.row] = t;
+
+            for (i, v) in self.entries(e) {
+                x[i] -= t * v;
+            }
+        }
     }
 }
 
 #[derive(Default)]
 pub(super) struct Factor {
     factors: Vec<Eta>,
-    updates: usize,
+    updates: PackedEtas,
     // Bit k marks an input of the transpose of update k, including
     // its diagonal. The update chain is rebuilt at most every 100 pivots.
     readers: Vec<u128>,
     // First triangular scatter using each row as a source.
     first: Vec<usize>,
-    transpose: Vec<Eta>,
-    update_nnz: usize,
+    transpose: PackedEtas,
     factor_nnz: usize,
+    elimination: Elimination,
+    spare: Vec<Entries>,
 }
 
 impl Factor {
@@ -59,15 +117,14 @@ impl Factor {
         for eta in &self.factors {
             eta.solve(x);
         }
+        self.updates.solve(0, x, None);
     }
 
     pub(super) fn solve_transpose(&self, x: &mut [f64]) {
-        for eta in self.factors.iter().rev().take(self.updates) {
-            eta.solve_transpose(x);
+        for eta in self.updates.pivots.iter().rev() {
+            self.updates.solve_transpose(eta, x);
         }
-        for eta in &self.transpose {
-            eta.solve(x);
-        }
+        self.transpose.solve(0, x, None);
     }
 
     // Solve B^T u = e_row and collect a superset of nonzero positions.
@@ -83,13 +140,13 @@ impl Factor {
             touched.push(row);
         }
 
-        let updates = &self.factors[self.factors.len() - self.updates..];
+        let updates = &self.updates.pivots;
 
         let mut start = self.first.get(row).copied().unwrap_or(0);
 
-        if self.readers.is_empty() || self.updates > u128::BITS as usize {
+        if self.readers.is_empty() || updates.len() > u128::BITS as usize {
             for e in updates.iter().rev() {
-                e.solve_transpose(x);
+                self.updates.solve_transpose(e, x);
 
                 if x[e.row] != 0. {
                     start = 0;
@@ -108,7 +165,7 @@ impl Factor {
             while pending != 0 {
                 let k = u128::BITS - 1 - pending.leading_zeros();
                 let e = &updates[k as usize];
-                e.solve_transpose(x);
+                self.updates.solve_transpose(e, x);
 
                 if x[e.row] != 0. {
                     pending |= self.readers[e.row];
@@ -126,14 +183,11 @@ impl Factor {
         }
 
         // All earlier triangular transformations have a zero source.
-        let tail = &self.transpose[start..];
+        self.transpose.solve(start, x, indexed.then_some(touched));
 
         if indexed {
-            Self::scatter(tail, x, touched);
-        } else {
-            for e in tail {
-                e.solve(x);
-            }
+            touched.sort_unstable();
+            touched.dedup();
         }
     }
 
@@ -142,6 +196,9 @@ impl Factor {
             self.solve(x);
         } else {
             Self::scatter(&self.factors, x, touched);
+            self.updates.solve(0, x, Some(touched));
+            touched.sort_unstable();
+            touched.dedup();
         }
     }
 
@@ -158,10 +215,6 @@ impl Factor {
                 e.solve(x);
             }
         }
-
-        // Restore input row order for deterministic floating-point sums.
-        touched.sort_unstable();
-        touched.dedup();
     }
 
     // B' = B E where the replacement column of E is B⁻¹ a.
@@ -174,25 +227,36 @@ impl Factor {
             0
         };
 
-        let entries: Vec<_> = direction[..dense]
+        debug_assert!(u32::try_from(direction.len()).is_ok());
+        let start = self.updates.rows.len();
+
+        for (i, v) in direction[..dense]
             .iter()
             .copied()
             .enumerate()
             .chain(touched.iter().map(|&i| (i, direction[i])))
             .filter(|&(i, v)| i != row && v.abs() > 1e-13)
-            .collect();
+        {
+            self.updates.rows.push(i as u32);
+            self.updates.values.push(v);
+        }
+        let update = PackedEta {
+            row,
+            diagonal: direction[row],
+            range: start..self.updates.rows.len(),
+        };
 
         if !direction[row].is_finite() || direction[row] == 0. {
             self.readers.clear();
         } else if direction.len() >= 128
-            && self.updates < u128::BITS as usize
-            && (self.updates == 0 || !self.readers.is_empty())
+            && self.updates.pivots.len() < u128::BITS as usize
+            && (self.updates.pivots.is_empty() || !self.readers.is_empty())
         {
             self.readers.resize(direction.len(), 0);
-            let bit = 1u128 << self.updates;
+            let bit = 1u128 << self.updates.pivots.len();
             self.readers[row] |= bit;
 
-            for &(i, value) in &entries {
+            for (i, value) in self.updates.entries(&update) {
                 if !value.is_finite() {
                     self.readers.clear();
                     break;
@@ -200,24 +264,19 @@ impl Factor {
                 self.readers[i] |= bit;
             }
         }
-        self.update_nnz += entries.len();
-        self.factors.push(Eta {
-            row,
-            diagonal: direction[row],
-            entries,
-        });
-        self.updates += 1;
+        self.updates.pivots.push(update);
     }
 
     pub(super) fn has_updates(&self) -> bool {
-        self.updates != 0
+        !self.updates.pivots.is_empty()
     }
 
     // Limit both accumulated roundoff and the cost of applying a long
     // update chain. Narrow models have at most n structural basic columns.
     pub(super) fn needs_rebuild(&self, n: usize) -> bool {
-        self.updates >= n.clamp(32, 100)
-            || (self.updates >= 24 && self.update_nnz > self.factor_nnz.max(n).saturating_mul(2))
+        self.updates.pivots.len() >= n.clamp(32, 100)
+            || (self.updates.pivots.len() >= 24
+                && self.updates.rows.len() > self.factor_nnz.max(n).saturating_mul(2))
     }
 
     // Factor the current basis with threshold Markowitz pivoting. Store
@@ -240,46 +299,44 @@ impl Factor {
             }
         }
 
-        // Recycle sparse buffers within this rebuild. The pool is
-        // local so unused storage is released when the new LU is ready.
-        let mut workspace: Vec<_> = self
-            .factors
-            .drain(..)
-            .chain(self.transpose.drain(..))
-            .filter_map(|mut e| {
-                if e.entries.capacity() == 0 {
-                    return None;
-                }
-                e.entries.clear();
-                Some(e.entries)
-            })
-            .collect();
+        let workspace = &mut self.spare;
 
-        let mut matrix = Elimination::new(m);
+        for mut e in self.factors.drain(..) {
+            if e.entries.capacity() > 0 {
+                e.entries.clear();
+                workspace.push(e.entries);
+            }
+        }
+
+        let matrix = &mut self.elimination;
+        matrix.reset(m);
+        matrix
+            .columns
+            .reserve_exact(active.iter().filter(|&&a| a).count());
         // Unit activity columns can be eliminated immediately. Their
         // rows contribute only to the upper triangular factor.
-        let order: Vec<_> = basic.iter().copied().zip(weights.iter().copied()).collect();
+        let mut pivots: Vec<_> = basic.iter().copied().zip(weights.iter().copied()).collect();
 
-        for (j, weight) in order {
+        for (j, weight) in pivots.drain(..) {
             if j >= n {
                 basic[j - n] = j;
                 weights[j - n] = weight;
             } else {
-                matrix.add_column(columns, j, weight, &active, &mut workspace);
+                matrix.add_column(columns, j, weight, &active, workspace);
             }
         }
 
-        let mut pivots: Vec<_> = active
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &v)| (!v).then_some((i, 1.0)))
-            .collect();
+        pivots.extend(
+            active
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &v)| (!v).then_some((i, 1.0))),
+        );
 
-        let mut upper = Vec::new();
+        let mut upper = Vec::with_capacity(matrix.columns.len());
 
-        self.updates = 0;
+        self.updates.clear();
         self.readers.clear();
-        self.update_nnz = 0;
 
         for _ in 0..matrix.columns.len() {
             let Some((k, p)) = matrix.choose() else {
@@ -306,7 +363,10 @@ impl Factor {
                 *a /= diagonal;
                 remove_index(&mut matrix.rows[*i], k);
             }
-            for t in std::mem::take(&mut matrix.rows[row]) {
+            // Elimination only writes rows below the pivot.
+            for index in 0..matrix.rows[row].len() {
+                let t = matrix.rows[row][index];
+
                 if t != k {
                     matrix.eliminate(t, row, &below);
                 }
@@ -328,33 +388,35 @@ impl Factor {
         // Keep both orientations of LU. A unit right-hand side often
         // reaches few pivots. Scattering from nonzeros skips entire dot
         // products in BTRAN, including all entries in unreached rows.
-        for col in matrix.columns {
+        for col in matrix.columns.drain(..) {
             debug_assert!(col.upper.is_empty());
             if col.upper.capacity() > 0 {
                 workspace.push(col.upper);
             }
         }
 
+        self.transpose.clear();
         transpose_into(
             &upper,
             pivots.iter().copied(),
             &mut self.transpose,
-            m,
-            &mut workspace,
+            &mut matrix.positions,
         );
         transpose_into(
             &self.factors,
             pivots.iter().rev().map(|&(i, _)| (i, 1.0)),
             &mut self.transpose,
-            m,
-            &mut workspace,
+            &mut matrix.positions,
         );
+        // Keep small reusable buffers. Discard excess capacity from
+        // dense columns as soon as the new factors are complete.
+        workspace.retain(|v| v.capacity() <= 32);
         self.first.clear();
 
         if m >= 128 {
-            self.first.resize(m, self.transpose.len());
+            self.first.resize(m, self.transpose.pivots.len());
 
-            for (i, e) in self.transpose.iter().enumerate().rev() {
+            for (i, e) in self.transpose.pivots.iter().enumerate().rev() {
                 self.first[e.row] = i;
             }
         }
@@ -364,30 +426,47 @@ impl Factor {
     }
 }
 
+// Count each output row, assign contiguous ranges in solve order,
+// then scatter in source order to preserve floating-point summation.
+// Borrow the elimination position map until both factors are built.
 fn transpose_into(
     columns: &[Eta],
     order: impl Iterator<Item = (usize, f64)>,
-    target: &mut Vec<Eta>,
-    m: usize,
-    workspace: &mut Vec<Entries>,
+    target: &mut PackedEtas,
+    cursor: &mut [usize],
 ) {
-    let mut rows = vec![Vec::new(); m];
+    cursor.fill(0);
+
+    for e in columns {
+        for &(i, _) in &e.entries {
+            cursor[i] += 1;
+        }
+    }
+
+    let mut end = target.rows.len();
+
+    for (row, diagonal) in order {
+        let start = end;
+        end += cursor[row];
+        cursor[row] = start;
+
+        if diagonal != 1. || end != start {
+            target.pivots.push(PackedEta {
+                row,
+                diagonal,
+                range: start..end,
+            });
+        }
+    }
+    target.rows.resize(end, 0);
+    target.values.resize(end, 0.);
 
     for e in columns {
         for &(i, v) in &e.entries {
-            if rows[i].capacity() == 0 {
-                rows[i] = workspace.pop().unwrap_or_default();
-            }
-            rows[i].push((e.row, v));
-        }
-    }
-    for (row, diagonal) in order {
-        if diagonal != 1.0 || !rows[row].is_empty() {
-            target.push(Eta {
-                row,
-                diagonal,
-                entries: std::mem::take(&mut rows[row]),
-            });
+            let k = cursor[i];
+            cursor[i] += 1;
+            target.rows[k] = e.row as u32;
+            target.values[k] = v;
         }
     }
 }
@@ -403,6 +482,7 @@ struct Column {
 
 // Sparse Schur complement. Columns hold the values, rows the indices
 // of columns to update. Only the active entries participate in pricing.
+#[derive(Default)]
 struct Elimination {
     columns: Vec<Column>,
     rows: Vec<Vec<usize>>,
@@ -411,13 +491,24 @@ struct Elimination {
 }
 
 impl Elimination {
-    fn new(m: usize) -> Self {
-        Self {
-            columns: Vec::new(),
-            rows: vec![Vec::new(); m],
-            buckets: Buckets::new(m),
-            positions: vec![usize::MAX; m],
+    // A failed factorization can leave partially eliminated rows and
+    // columns. Start each rebuild with empty adjacency and bucket lists.
+    fn reset(&mut self, m: usize) {
+        self.columns.clear();
+        self.rows.resize_with(m, Vec::new);
+
+        for row in &mut self.rows {
+            row.clear();
+
+            // Avoid accumulating a dense high-water mark on every row
+            // when successive bases concentrate fill in different rows.
+            if row.capacity() > 64 {
+                *row = Vec::new();
+            }
         }
+        self.buckets.reset(m);
+        self.positions.clear();
+        self.positions.resize(m, usize::MAX);
     }
 
     fn add_column(
@@ -543,6 +634,7 @@ fn remove_index(row: &mut Vec<usize>, k: usize) {
 }
 
 // Constant-time changes of column length after each sparse update.
+#[derive(Default)]
 struct Buckets {
     ids: Vec<Vec<usize>>,
     pos: Vec<usize>,
@@ -550,12 +642,14 @@ struct Buckets {
 }
 
 impl Buckets {
-    fn new(m: usize) -> Self {
-        Self {
-            ids: vec![Vec::new(); m + 1],
-            pos: vec![0; m],
-            min: m,
+    fn reset(&mut self, m: usize) {
+        self.ids.resize_with(m + 1, Vec::new);
+
+        for bucket in &mut self.ids {
+            bucket.clear();
         }
+        self.pos.resize(m, 0);
+        self.min = m;
     }
 
     fn insert(&mut self, k: usize, len: usize) {
@@ -585,6 +679,29 @@ impl Buckets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rebuild_after_singular_basis_discards_old_indices_and_updates() {
+        let columns =
+            Csr::from_triplets(3, 2, [(0, 0, 1.), (1, 0, 2.), (2, 0, 1.), (2, 1, 2.)]).unwrap();
+
+        let mut factor = Factor::default();
+        let mut weights = [1.; 2];
+
+        for _ in 0..2 {
+            assert!(!factor.rebuild(&columns, &mut [0, 1], &mut weights));
+            let mut basic = [0, 2];
+            assert!(factor.rebuild(&columns, &mut basic, &mut weights));
+            assert!(!factor.has_updates());
+            let mut rhs = [5., 6.];
+            factor.solve(&mut rhs);
+            assert_eq!(rhs, basic.map(|j| if j == 0 { 2. } else { 3. }));
+            let mut dual = basic.map(|j| if j == 0 { 2. } else { 8. });
+            factor.solve_transpose(&mut dual);
+            assert_eq!(dual, [2., 3.]);
+            factor.update(0, &[2., 3.], &[0, 1]);
+        }
+    }
 
     #[test]
     fn unit_transpose_matches_full_chain_across_rebuilds() {
@@ -702,23 +819,27 @@ mod tests {
             factor.update(row, &d, &[]);
         }
 
-        factor.transpose = vec![
-            Eta {
-                row: 3,
-                diagonal: 1.,
-                entries: vec![(4, 1.), (11, 1.)],
-            },
-            Eta {
-                row: 7,
-                diagonal: 1.,
-                entries: vec![(4, -1.)],
-            },
-            Eta {
-                row: 11,
-                diagonal: 2.,
-                entries: vec![(14, 0.5)],
-            },
-        ];
+        factor.transpose = PackedEtas {
+            pivots: vec![
+                PackedEta {
+                    row: 3,
+                    diagonal: 1.,
+                    range: 0..2,
+                },
+                PackedEta {
+                    row: 7,
+                    diagonal: 1.,
+                    range: 2..3,
+                },
+                PackedEta {
+                    row: 11,
+                    diagonal: 2.,
+                    range: 3..4,
+                },
+            ],
+            rows: vec![4, 11, 4, 14],
+            values: vec![1., 1., -1., 0.5],
+        };
 
         let mut support = Vec::new();
 
