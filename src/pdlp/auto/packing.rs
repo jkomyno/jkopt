@@ -213,6 +213,51 @@ impl Packing {
         tight.len() != previous
     }
 
+    // With one tight activity per resource, i -> k means that resource
+    // k also pays for i's activity. Eliminate sources independently in
+    // every connected component. Only the cyclic remainder (including
+    // its downstream dependents) needs fixed-point iteration.
+    fn peel(&self, tight: &mut Vec<usize>, capacity: &mut [f64], x: &mut [f64]) -> Option<()> {
+        let m = capacity.len();
+        let mut column = vec![0; m];
+
+        let mut incoming = vec![0usize; m];
+
+        for &j in tight.iter() {
+            column[self.owner[j]] = j;
+
+            for &i in self.other.row(j).0 {
+                incoming[i as usize] += 1;
+            }
+        }
+
+        let mut ready: Vec<_> = (0..m).filter(|&i| incoming[i] == 0).collect();
+
+        while let Some(i) = ready.pop() {
+            let j = column[i];
+            let qty = capacity[i];
+
+            if qty < 0. || !qty.is_finite() {
+                return None;
+            }
+            x[j] = qty / self.divisor[j];
+            let (ix, values) = self.other.row(j);
+
+            for (&k, &v) in ix.iter().zip(values) {
+                let k = k as usize;
+                capacity[k] -= v * qty;
+                incoming[k] -= 1;
+
+                if incoming[k] == 0 {
+                    ready.push(k);
+                }
+            }
+        }
+
+        tight.retain(|&j| incoming[self.owner[j]] != 0);
+        Some(())
+    }
+
     fn quantities(&self, y: &[f64], tick: &mut impl FnMut() -> Option<()>) -> Option<Vec<f64>> {
         let mut count = vec![0.; y.len()];
         let mut tight = Vec::new();
@@ -229,10 +274,24 @@ impl Packing {
             return None;
         }
 
-        let mut qty = self.capacity.clone();
+        let mut x = vec![0.; self.owner.len()];
+        let mut capacity = std::borrow::Cow::Borrowed(self.capacity.as_slice());
+
+        // Every nonempty DAG has a sink. Avoid constructing a graph
+        // when all columns have secondary resource dependencies.
+        if tight.len() == y.len() && tight.iter().any(|&j| self.other.row(j).0.is_empty()) {
+            tick()?;
+
+            self.peel(&mut tight, capacity.to_mut(), &mut x)?;
+
+            if tight.is_empty() {
+                return Some(x);
+            }
+        }
+
+        let mut qty = capacity.to_vec();
         let mut next = qty.clone();
 
-        let mut x = vec![0.; self.owner.len()];
         // Each column of the cross-consumption operator sums to less
         // than one. For fixed shares this is a contraction in the 1-norm.
         // Scatter only the tight columns in their original order.
@@ -253,7 +312,7 @@ impl Packing {
                 }
             }
 
-            for (v, &b) in next.iter_mut().zip(&self.capacity) {
+            for (v, &b) in next.iter_mut().zip(capacity.iter()) {
                 *v = b - *v;
             }
             let settled = relax(&mut qty, &next);
@@ -356,6 +415,45 @@ pub(super) fn solve(
 mod tests {
     use super::*;
     use crate::Bounds;
+
+    #[test]
+    fn solve_chain_directly_and_leave_a_disconnected_cycle() {
+        let p = Problem::maximize(
+            vec![1.5, 1.5, 1., 1.5, 1.5],
+            Csr::from_triplets(
+                5,
+                5,
+                [
+                    (0, 0, 1.),
+                    (1, 1, 1.),
+                    (2, 2, 1.),
+                    (3, 3, 1.),
+                    (4, 4, 1.),
+                    (1, 0, 0.5),
+                    (2, 1, 0.5),
+                    (4, 3, 0.5),
+                    (3, 4, 0.5),
+                ],
+            )
+            .unwrap(),
+            Bounds::at_most(vec![2., 4., 5.5, 3., 3.]).unwrap(),
+            Bounds::nonnegative(5),
+        )
+        .unwrap();
+        let packing = Packing::new(&p).unwrap();
+        let mut active = vec![0, 1, 2, 3, 4];
+        let mut x = vec![0.; 5];
+        packing
+            .peel(&mut active, &mut packing.capacity.clone(), &mut x)
+            .unwrap();
+        assert_eq!(active, [3, 4]);
+        assert_eq!(x, [2., 3., 4., 0., 0.]);
+        let solved = packing.quantities(&[1.; 5], &mut || Some(())).unwrap();
+
+        for (v, w) in solved.iter().zip([2., 3., 4., 2., 2.]) {
+            assert!((v - w).abs() < 1e-12);
+        }
+    }
 
     #[test]
     fn slow_symmetric_price_iteration_accelerates_within_budget() {
