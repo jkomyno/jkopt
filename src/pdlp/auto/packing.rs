@@ -25,7 +25,6 @@ struct Packing {
     divisor: Vec<f64>,
     profit: Vec<f64>,
     owner: Vec<usize>,
-    groups: Csr<f64>,
     other: Csr<f64>,
 }
 
@@ -92,40 +91,63 @@ impl Packing {
             ptr.push(indices.len() as u32);
         }
         let other = Csr::from_raw_parts(n, m, ptr, indices, weights).ok()?;
-        let groups =
-            Csr::from_triplets(m, n, owner.iter().enumerate().map(|(j, &i)| (i, j, 1.))).ok()?;
-
         Some(Self {
             scale,
             capacity,
             divisor,
             profit,
             owner,
-            groups,
             other,
         })
     }
 
     // T_i(y) = max(0, max_{j owned by i} profit_j - other_j · y).
     // The largest off-diagonal row sum bounds its infinity-norm contraction.
+    fn score(&self, j: usize, y: &[f64]) -> f64 {
+        self.profit[j] - self.other.row_dot(j, y)
+    }
+
+    // The normalized price map reverses order, including under rounded
+    // nonnegative dot products. Starting at zero, even iterates bound
+    // every fixed point from below and odd iterates from above.
+    // A strict loss at the lower endpoint excludes even a tie anywhere
+    // in the fixed-point set. Quantities still inspect every column.
+    fn screen(&self, low: &[f64]) -> Vec<usize> {
+        (0..self.owner.len())
+            .filter(|&j| self.score(j, low) >= low[self.owner[j]])
+            .collect()
+    }
+
     fn prices(&self, tick: &mut impl FnMut() -> Option<()>) -> Option<Vec<f64>> {
         let mut y = vec![0.; self.capacity.len()];
         let mut next = y.clone();
 
-        for _ in 0..96 {
+        for _ in 0..8 {
             tick()?;
 
-            for (i, value) in next.iter_mut().enumerate() {
-                *value = self
-                    .groups
-                    .row(i)
-                    .0
-                    .iter()
-                    .map(|&j| {
-                        let j = j as usize;
-                        self.profit[j] - self.other.row_dot(j, &y)
-                    })
-                    .fold(0., f64::max);
+            next.fill(0.);
+
+            for (j, &i) in self.owner.iter().enumerate() {
+                next[i] = f64::max(next[i], self.score(j, &y));
+            }
+            if next == y {
+                return Some(y);
+            }
+            std::mem::swap(&mut y, &mut next);
+        }
+
+        tick()?;
+
+        let active = self.screen(&y);
+
+        for _ in 9..96 {
+            tick()?;
+
+            next.fill(0.);
+
+            for &j in &active {
+                let i = self.owner[j];
+                next[i] = next[i].max(self.score(j, &y));
             }
             if relax(&mut y, &next) {
                 return Some(y);
@@ -259,4 +281,29 @@ pub(super) fn solve(
     }
 
     Some(Point { x, y })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Bounds;
+
+    #[test]
+    fn screen_keeps_ties_and_rejects_strict_losers() {
+        let lp = Problem::maximize(
+            vec![3., 1., 0.5, 8.],
+            Csr::from_triplets(
+                2,
+                4,
+                [(0, 0, 1.), (0, 1, 1.), (0, 2, 1.), (1, 0, 1.), (1, 3, 4.)],
+            )
+            .unwrap(),
+            Bounds::at_most(vec![10., 2.]).unwrap(),
+            Bounds::nonnegative(4),
+        )
+        .unwrap();
+        let packing = Packing::new(&lp).unwrap();
+        assert_eq!(packing.screen(&[1., 8.]), [0, 1, 3]);
+        assert_eq!(packing.prices(&mut || Some(())).unwrap(), [1., 8.]);
+    }
 }
