@@ -19,6 +19,8 @@ use super::kkt::{self, Kkt, Products};
 use super::{Instant, Residuals, Settings, SettingsError, Solution, Status};
 use crate::problem::Problem;
 
+const PIVOT_EPSILON: f64 = 1e-14;
+const PIVOT_DELTA: f64 = 1e-9;
 const PRIMAL_REGULARIZATION: f64 = 1e-6;
 const PENALTY: f64 = 1.0;
 /// Stronger penalty for the rows whose projection always lands on their fixed value.
@@ -276,8 +278,8 @@ impl Factorization {
                 Side::Upper,
                 signs.map_or_else(LdltRegularization::default, |s| LdltRegularization {
                     dynamic_regularization_signs: Some(s),
-                    dynamic_regularization_epsilon: 1e-14,
-                    dynamic_regularization_delta: 1e-9,
+                    dynamic_regularization_epsilon: PIVOT_EPSILON,
+                    dynamic_regularization_delta: PIVOT_DELTA,
                 }),
                 Par::Seq,
                 MemStack::new(&mut self.workspace),

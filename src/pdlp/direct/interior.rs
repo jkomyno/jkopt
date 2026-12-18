@@ -312,7 +312,7 @@ impl<'a> NewtonSystem<'a> {
         };
 
         let pattern = if problem.hessian.is_some() && reduced.is_none() && !problem.phase_one {
-            sparse::Pattern::new(&factor, &upper)
+            sparse::Pattern::new(&factor, &upper, limit - fill)
         } else {
             None
         };

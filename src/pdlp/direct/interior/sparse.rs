@@ -1,6 +1,7 @@
 //! Reuse the rows of a simplicial LDLᵀ factor during Newton steps.
 //! The ordering, elimination pattern and off-diagonal inputs never change.
 
+use super::super::{PIVOT_DELTA, PIVOT_EPSILON};
 use super::{Factorization, SparseColMat};
 use faer::sparse::linalg::cholesky::SymbolicCholeskyRaw;
 
@@ -18,7 +19,11 @@ pub(super) struct Pattern {
 }
 
 impl Pattern {
-    pub(super) fn new(factor: &Factorization, matrix: &SparseColMat<usize, f64>) -> Option<Self> {
+    pub(super) fn new(
+        factor: &Factorization,
+        matrix: &SparseColMat<usize, f64>,
+        spare: usize,
+    ) -> Option<Self> {
         let SymbolicCholeskyRaw::Simplicial(l) = factor.symbolic.raw() else {
             return None;
         };
@@ -27,7 +32,9 @@ impl Pattern {
         let fill = factor.values.len();
 
         // Bound extra storage for the transpose. Dense fronts use faer.
-        if fill > 262_144 || fill > 16 * n {
+        // Each off-diagonal entry costs two f64 slots. Row offsets and
+        // scratch together cost at most 2n + 1 slots on 64-bit targets.
+        if fill > 262_144 || fill > 16 * n || spare < 2 * fill + 1 {
             return None;
         }
 
@@ -62,6 +69,8 @@ impl Pattern {
                 next[i] += 1;
             }
         }
+
+        drop(next);
 
         // Assemble constant inputs in factor order. Fill entries start at zero.
         for (j, &b) in inverse.iter().enumerate() {
@@ -128,7 +137,11 @@ impl Pattern {
 
             // Same signed pivot policy as Factorization::refactor.
             let sign = if original < primal { 1. } else { -1. };
-            values[ptr[i]] = if sign * d <= 1e-14 { sign * 1e-9 } else { d };
+            values[ptr[i]] = if sign * d <= PIVOT_EPSILON {
+                sign * PIVOT_DELTA
+            } else {
+                d
+            };
         }
         Some(())
     }
@@ -138,6 +151,27 @@ impl Pattern {
 mod tests {
     use super::*;
     use crate::pdlp::direct::Upper;
+
+    #[test]
+    fn small_pivots_preserve_primal_and_dual_signs() {
+        let mut upper = Upper::new(32, 0);
+
+        for _ in 0..32 {
+            upper.diagonal(0.);
+        }
+        let a = upper.finish();
+        let mut factor = Factorization::analyze(&a, usize::MAX).unwrap();
+        let mut plan = Pattern::new(&factor, &a, 65).unwrap();
+        plan.factor(&mut factor, &a, 16).unwrap();
+
+        let mut x = [PIVOT_DELTA; 32];
+        factor.solve_in_place(&mut x);
+
+        for (i, v) in x.into_iter().enumerate() {
+            let expected = if i < 16 { 1. } else { -1. };
+            assert!((v - expected).abs() < 1e-12);
+        }
+    }
 
     #[test]
     fn changing_diagonals_match_full_refactor() {
@@ -160,12 +194,19 @@ mod tests {
         }
         let mut a = upper.finish();
         let mut factor = Factorization::analyze(&a, usize::MAX).unwrap();
-        let mut plan = Pattern::new(&factor, &a).unwrap();
+        let storage = 2 * factor.values.len() + 1;
+        assert!(Pattern::new(&factor, &a, storage - 1).is_none());
+        let mut plan = Pattern::new(&factor, &a, storage).unwrap();
 
         let mut signs = vec![1; 2 * n];
         signs[n..].fill(-1);
 
-        for shift in [1e-8, 0.1, 1., 1e5] {
+        for shift in [1e-8_f64, 0.1, 1., 1e5] {
+            for j in 0..n {
+                let k = a.col_range(j).end - 1;
+                a.val_mut()[k] = 2. + shift.min(1.) * (j % 3) as f64;
+            }
+
             for j in n..2 * n {
                 let k = a.col_range(j).end - 1;
                 a.val_mut()[k] = -shift * (1 + j % 5) as f64;
@@ -176,7 +217,10 @@ mod tests {
 
             factor.refactor(&a, Some(&signs)).unwrap();
             factor.solve_in_place(&mut reference);
+            factor.values.fill(f64::NAN);
+            plan.scratch.fill(f64::NAN);
             plan.factor(&mut factor, &a, n).unwrap();
+            assert!(factor.values.iter().all(|v| v.is_finite()));
             factor.solve_in_place(&mut result);
 
             for (x, y) in reference.into_iter().zip(result) {
