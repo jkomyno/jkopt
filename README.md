@@ -480,7 +480,10 @@ shared passes against PIQP 0.8.2 and all 30 against Gurobi 14.
 Gurobi's license excluded 102 models and six more missed the checks.
 The QP timer includes setup for each solver and Gurobi model construction.
 On time and all three residuals together, jkopt dominated PIQP on
-25 models and PIQP dominated on 30.
+25 models and PIQP dominated on 30. Against the previous build, jkopt
+won 52 and lost 59 joint comparisons. Among 22 models with changed
+scores, 17 had at least one larger residual within tolerance. The
+shared host was busy, so small timing differences are uncertain.
 
 In an earlier M1 Pro run, the automatic QP solver with `direct` passed independent
 residual checks on [138 of 138 Maros–Mészáros QPs](benchmarks/README.md#full-automatic-qp-sweep)
@@ -492,7 +495,9 @@ at `1e-8`, jkopt passed 90 of 91 LPs. Only `dfl001` timed out.
 jkopt was faster on 82 of 86 shared passes against default HiGHS
 and 86 of 88 against HiGHS IPM.
 The LP timer includes jkopt solver construction and solve. For HiGHS
-it measures `run` after model construction.
+it measures `run` after model construction. Against the previous build,
+jkopt gained one verified LP but won 39 medians and lost 50. Only
+seven wins and three losses had nonoverlapping ranges.
 
 In an earlier [three-round comparison](benchmarks/README.md#three-round-ipm-comparison),
 jkopt was faster than HiGHS IPM on 74 of 88 jointly verified LPs.
@@ -517,7 +522,7 @@ one additional HiGHS bound failed the audit. On the 52 remaining
 inputs, jkopt proved 18 and HiGHS proved 10. Where both reported
 finite bounds, HiGHS led on 19, jkopt on nine and 19 tied. A later
 [root bound comparison](benchmarks/pareto.md#mandatory-integer-costs)
-reversed one of those losses. Both builds in that comparison reproduced
+improved one of those bounds. Both builds in that comparison reproduced
 23 of the 24 earlier proofs at ten seconds.
 
 Earlier LP runs without `direct` on the M1 Pro follow. Solved means the

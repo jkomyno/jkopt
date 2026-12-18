@@ -260,6 +260,7 @@ pub(super) fn activation(
         if *iterations >= limit.saturating_sub(1) || stop() {
             return false;
         }
+
         *iterations += 1;
         true
     };

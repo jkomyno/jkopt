@@ -108,7 +108,8 @@ The [91-model sweep](results/pareto/netlib-trials.tsv) used one second,
 `1e-8` residual and relative objective error checks and three rounds.
 jkopt times solver construction and solve. HiGHS times `run` and
 Gurobi times `optimize` after model construction. Gurobi excluded 27
-cases under its license. Joint comparisons include time and all three
+cases under its license and missed the checks on two more.
+Joint comparisons include time and all three
 residuals. The objective error is a condition for inclusion.
 
 | Peer | Verified jkopt / peer | Shared | Faster / slower | Disjoint wins / losses | Joint wins / losses |
@@ -118,7 +119,8 @@ residuals. The objective error is a condition for inclusion.
 | HiGHS IPM 1.16.1 | 90 / 88 | 88 | 86 / 2 | 86 / 2 | 15 / 0 |
 | Gurobi 14 | 90 / 62 | 62 | 62 / 0 | 58 / 0 | 7 / 0 |
 
-Only `dfl001` still timed out for jkopt. The new build also beat
+The candidate lost 50 of 89 medians and 50 joint comparisons
+against the previous build. Only `dfl001` still timed out for jkopt. The new build also beat
 HiGHS IPM on `nesm` and `stocfor2`, which the previous build lost.
 The three disjoint regressions against the previous build were
 `sc205`, `scorpion` and `ship04l`. Median increases were 15, 16 and
@@ -169,6 +171,19 @@ proof also timed out for both builds. Compilation shared the host.
 The candidate explored 119,518 nodes without closing the tree.
 The [earlier replay](holdout.md#quota-replay) needed 23,157 nodes,
 so elapsed time alone cannot explain this difference.
+
+### Iteration accounting
+
+In `e582018`, each propagation and demand pricing pass consumes a
+shared iteration, leaving at least one iteration for simplex.
+The [ten-second repeat](results/activation-charged.tsv) returned
+the same bounds on `neos-1396125`. The [single-build replay](results/activation-charged-proofs.tsv)
+overlapped heavy compilation and verified 21 of the 24 historical
+proofs. In the [paired rerun](results/activation-final.tsv) with no
+Rust build running, both `131ca4f` and `e582018` verified 23.
+`aligninq` and `neos-1445743` recovered. Both builds still missed
+`neos-2626858-aoos`. The LP and QP runs above predate this change
+to the MILP search.
 
 ### Transpose storage
 
@@ -234,6 +249,12 @@ uv run scripts/compare_miplib.py "$d/after/jkopt" --manifest benchmarks/holdout.
 uv run scripts/compare_miplib.py "$d/after/jkopt" --baseline "$d/base/jkopt" --manifest benchmarks/holdout.tsv --seconds 10 --names $(awk -F '\t' '$5=="jkopt" && $10=="1"{print $1}' benchmarks/results/project-holdout-10s.tsv) >"$d/activation-proofs.tsv"
 uv run scripts/compare_netlib.py --tier 2 --rounds 7 --time-limit 1 --tolerance 1e-8 --before-binary "$d/base/netlib" --auto-binary "$d/after/netlib" --solvers auto before --only greenbeb >"$d/netlib-green.tsv"
 uv run --python 3.14.6 --with gurobipy==14.0.0 scripts/compare_maros.py --rounds 9 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt piqp gurobi --only qsctap1 qsctap2 qsctap3 qscsd8 qgrow7 qgrow15 qgrow22 qrecipe powell20 qadlittl cvxqp3_s qscfxm1 lotschd qbore3d qship04s s268 qsierra primalc8 >"$d/maros-refinement-focus.tsv"
+# At e582018
+save_build charged
+proofs=$(awk -F '\t' '$5=="jkopt" && $10=="1"{print $1}' benchmarks/results/project-holdout-10s.tsv)
+uv run scripts/compare_miplib.py "$d/charged/jkopt" --manifest benchmarks/holdout.tsv --seconds 10 --names neos-1396125 >"$d/activation-charged.tsv"
+uv run scripts/compare_miplib.py "$d/charged/jkopt" --jkopt-only --manifest benchmarks/holdout.tsv --seconds 10 --names $proofs >"$d/activation-charged-proofs.tsv"
+uv run scripts/compare_miplib.py "$d/charged/jkopt" --baseline "$d/base/jkopt" --manifest benchmarks/holdout.tsv --seconds 10 --names $proofs >"$d/activation-final.tsv"
 ```
 
 From the revision containing the archives, use the commands in

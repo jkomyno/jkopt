@@ -1394,11 +1394,13 @@ smallest positive integer-variable cost.
 
 For a demand `aᵀx ≥ d > 0`, positive coefficients must supply at
 least `d`. The bound can therefore include `d min(cⱼ/aⱼ)` over the
-positive coefficients when they belong to unused continuous variables.
-Each accepted demand reserves those variables. Downward rounding of
-the ratios and fused multiply-adds keeps the bound conservative.
-If propagation stops before proving a contradiction, the trial
-returns no bound.
+positive coefficients only if every one belongs to an unused continuous
+variable. Each accepted demand reserves those variables. The solver
+applies `next_down` after each division and fused multiply-add to
+keep the bound conservative. Each propagation sweep and the optional
+pricing pass cost one iteration. The last iteration is reserved for
+simplex. If propagation stops before proving a contradiction, the
+trial returns no bound.
 
 A simplex solve stopped by its time or iteration limit also provides
 row prices. The search checks their box minimum against the current
