@@ -8,8 +8,8 @@ recompute the paired counts from the [trial records](results/pareto/).
 
 The [cross-solver audit](cross-solver-audit.md) extends the comparison to
 both HiGHS modes, quadratic and conic solvers and the full MIPLIB list.
-It identifies verified counterexamples to universal timing and
-accuracy dominance, including `dfl001` and `ksip`.
+HiGHS IPM beat jkopt on time and all three residuals on `dfl001`.
+PIQP was faster on `ksip` in both the sweep and the retest.
 
 ## Current LP comparison
 

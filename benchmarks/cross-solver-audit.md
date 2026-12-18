@@ -20,13 +20,20 @@ parsing and independent checking are outside the solve timer. For QPs
 the peer timer includes solver setup, including Gurobi model construction
 after starting the environment. Solver-specific conversion costs differ.
 The archive records solver status as well as independent checks.
+jkopt includes solver construction and solve on LP, QP and conic inputs.
+LP peers time HiGHS `run` and Gurobi `optimize` after model construction.
+All tables show coverage across each whole suite, with license-restricted
+comparisons broken out separately in the text.
 
 ## Linear programs
 
 The full LP runs use an objective error threshold of 1e-8 as well as
 independent primal, dual and gap checks at 1e-8. Both HiGHS 1.16.1 modes
 used the requested tolerances. The IPM run explicitly selected interior
-point. The default algorithm remained automatic.
+point. The default algorithm remained automatic. Gurobi LP feasibility and
+optimality tolerances were 1e-8. Netlib and the earlier generated
+families were used in development. Fresh seeds test new instances
+of those families, so they give no guarantee on unseen structures.
 
 | Suite | Peer | jkopt passed | Peer passed | jkopt faster / shared |
 |---|---|---:|---:|---:|
@@ -66,8 +73,12 @@ The 138 Maros–Mészáros QPs ran twice with a 0.5 s limit and a 1e-6
 independent KKT tolerance. The objective error is recorded separately.
 Gurobi used absolute feasibility and optimality tolerances and a relative
 barrier convergence tolerance. The common external check decides
-acceptance. The Gurobi license excluded 102 models, leaving 36 runs per
-round eligible, of which 30 passed both rounds.
+acceptance. PIQP and OSQP used 1e-6 absolute and zero relative
+tolerances. PIQP checked the duality gap with those tolerances.
+Clarabel used 1e-6 feasibility and absolute gap with zero relative gap.
+The Gurobi license excluded 102 models, leaving 36 runs per
+round eligible. On those 36 models jkopt passed all 36 and Gurobi
+passed 30 in both rounds. This subset favors small models.
 
 | Peer | jkopt passed | Peer passed | jkopt faster / shared | jkopt dominates / shared with residuals |
 |---|---:|---:|---:|---:|
@@ -83,7 +94,8 @@ were `stadat3`, `stadat2`, `qshare2b` and `qscfxm2`.
 
 Rerunning the 11 jkopt timeouts twice with a three-second budget
 recovered `boyd1`, `cont-200`, `cvxqp2_l` and `exdata`. PIQP passed two
-other models in that group. A coverage advantage depends on which
+other models in that group. Clarabel passed three, including two
+jkopt missed. All 11 were outside the Gurobi license. A coverage advantage depends on which
 models and time limits a workload uses.
 
 ## Second-order cone programs
@@ -99,8 +111,13 @@ and therefore failed the timing check.
 | SCS 3.3.2 | 6 | 1 / 4 | 0 / 4 |
 | ECOS 2.0.14 | 9 | 0 / 3 | 0 / 3 |
 
+Clarabel used 1e-6 feasibility and absolute and relative gap tolerances.
+SCS used 1e-6 absolute and relative tolerances. ECOS used 1e-6 for
+feasibility and both gap tolerances.
+
 Five rounds at two seconds on the four jkopt passes plus
 `sched_50_50_scaled` gave the same timing counts among shared passes.
+jkopt again passed the three `chainsing-1000` cases and `sambal`.
 On `sambal`, Clarabel took 0.340 ms and jkopt 2.703 ms.
 Two additional rounds at five seconds covered the seven jkopt misses
 where a peer passed, plus `chainsing-10000-1`. ECOS passed all eight,
@@ -113,7 +130,9 @@ inputs. The harness independently recomputes cone residuals in CBF units.
 
 The MIPLIB comparison uses the release CLI with one thread, a 1e-8
 tolerance, a six-second process deadline and a 256 MiB expanded-input
-cap. A pass requires optimal or infeasible status inside the solve
+cap. Peers used 1e-8 for absolute and relative MIP gap and primal
+feasibility. HiGHS and Gurobi also set integer feasibility to 1e-8.
+A pass requires optimal or infeasible status inside the solve
 budget and consistency with the manifest and bounds. jkopt and Gurobi
 also export incumbents for independent checking. HiGHS and SCIP
 report objective and bound without this additional point check.
@@ -129,7 +148,9 @@ The results cannot establish joint accuracy, time and memory dominance.
 The 240-case run is a short-budget screen with one trial at 0.25 s
 per model. Three inputs exceeded the expansion cap for all solvers.
 The license excluded 199 more cases for Gurobi. Shared samples are
-too small to establish general speed rankings.
+too small to establish general speed rankings. Among the 38 inputs
+remaining for Gurobi, jkopt passed eight and Gurobi four. On the
+15 license-eligible holdout cases, jkopt passed six and Gurobi five.
 
 | Suite | Peer | jkopt passed | Peer passed | jkopt faster / shared | jkopt dominates / shared with resources |
 |---|---|---:|---:|---:|---:|
@@ -170,13 +191,19 @@ solver and round. The report flags duplicates and incomplete trials.
 
 ```sh
 python3 -B scripts/test_pareto_report.py
+python3 -B scripts/pareto_report.py
+python3 -B scripts/pareto_report.py --quality --suite generated-fresh-audit
+python3 -B scripts/pareto_report.py --losses --suite maros-audit-retest --suite cblib-audit-retest
+python3 -B scripts/pareto_report.py --suite miplib-audit-reference
 python3 -B scripts/pareto_report.py --suite netlib-highs-full --suite generated-highs-full --suite generated-fresh-audit
 python3 -B scripts/pareto_report.py --quality --suite netlib-audit-retest --suite maros-full --suite cblib-full
 python3 -B scripts/pareto_report.py --resources --suite miplib-full --suite miplib-holdout --suite miplib-audit-retest
 python3 -B scripts/pareto_report.py --require-dominance --suite maros-full
 ```
 
-The last command intentionally exits 1. It checks timing on continuous
+For the `dfl001` table, filter [the retest](results/pareto/netlib-audit-retest.tsv)
+by name and take each solver's column medians for `seconds`, `primal`,
+`dual` and `gap`. The last command intentionally exits 1. It checks timing on continuous
 models and also checks wall time and RSS on MILPs. For continuous
 models, `--quality` separately compares the coordinate medians of time,
 primal residual, dual residual, gap and any cone residual. It requires
@@ -212,7 +239,7 @@ runs. The seed is stored in the `manifest` column.
 | `--narrow-only` | 121732, 121733, 121832, 121833, 121893, 121910–121914 |
 | `--narrow-sizes 1024 1536` | 121832, 121910, 121911, 121912 |
 | `--cascade-only` | 121921–121923 |
-| Fresh, five runs per seed | 122041–122043 |
+| Fresh, five selections per seed | 122041–122043 |
 
 For each fresh seed run each of `--mixed-only`, `--narrow-only`,
 `--cascade-only`, `--chains-only` and the standard selection with
