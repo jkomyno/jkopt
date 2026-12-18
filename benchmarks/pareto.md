@@ -11,6 +11,239 @@ both HiGHS modes, quadratic and conic solvers and the full MIPLIB list.
 HiGHS IPM beat jkopt on time and all three residuals on `dfl001`.
 The earlier PIQP lead on `ksip` reversed in the projection runs below.
 
+## Sparse constraint setup and centering
+
+These comparisons use the same local setup and solve timer as the
+previous Maros runs. Unless specified otherwise, each model gets five cold solves per solver in
+rotating order with one thread, a 0.5 s budget and independent
+1e-6 checks on the original problem. The baseline is `ed44f0b`.
+All models were available for development. Median wins count any
+strict reduction. A disjoint win requires the slowest run to beat
+the peer's fastest run. Joint wins require weak improvement on
+median time, primal and dual residuals and gap, with at least one
+strict improvement. The Gurobi adapter includes Python model setup
+after environment startup. Its license limits the comparison to small
+models where setup can account for a large share of elapsed time.
+
+### Development runs
+
+A CPU sample on the 30,000 nonzero subset showed repeated triangular
+solves and Newton direction calculations among the hottest routines.
+A custom triangular solve with cached reciprocal pivots matched the
+reference test but lost time on the target cases. It was discarded.
+Filtering additional ratios out of the step length calculation gave
+inconsistent gains and was also discarded.
+
+In `8b61113` the solver emits scaled inequalities directly into
+compressed sparse rows. The input already has unique sorted columns.
+In Phase I, the shared violation variable is always the last column.
+In `3629203` subsequent Newton steps reuse the buffers of rejected
+points. A saved best point keeps its own storage.
+
+The centering floor limits how quickly the predictor-corrector
+method can drive complementary products to zero. A smaller floor
+can save steps but can also stall a solve. A global change from
+0.02 to 0.005 increased the iteration count on `qadlittl` from
+28 to 66. The [20-model pilot](results/pareto/maros-centering-focus.tsv)
+and [development sweep](results/pareto/maros-centering-full.tsv)
+limited this change to ordinary QP trials with at most 4,096
+variables, fewer Hessian entries than columns and scaled Hessian
+entries of magnitude below 1,000. The starting one-minute load
+averages were 21.68 and 20.49 on a shared ten-core Mac. The first
+round of the development sweep briefly overlapped heap tracing.
+
+In the pilot, all 20 models passed. The new build beat the previous
+median on 15 and lost on five. In the full development comparison
+both builds passed 130. The new build won 76 medians and lost 54.
+Only four wins and one loss had disjoint ranges. The loss was on
+`dual4`. Against PIQP it won 71 of 120 paired medians. Against
+Gurobi it won all 30 shared medians.
+
+Twenty models changed residuals. On five of them, the new median
+was higher and the step count stayed the same. All five had fewer
+than half as many Hessian entries as variables. The final rule
+keeps the original floor on this sparse group. This threshold is
+empirical and the final comparison reuses the development cases.
+
+### Coupled objectives
+
+The [seven-round comparison](results/pareto/maros-coupling-focus.tsv)
+isolated a change to the starting slack and price floors against
+`3b3ddb6`. The heuristic uses a Hessian entry count above the number
+of variables as evidence of coupling. For coupled equality models
+with bound scale above 1,000 and peak scaled curvature at least
+1,000, it sets a starting margin of 0.3. For coupled models with
+bound scale at most one and peak curvature strictly between one
+and 100, it uses 0.2. Objective normalization on retry is unchanged.
+The initial one-minute load average was 10.59.
+
+| Model | Before (ms) | After (ms) | PIQP (ms) |
+| --- | ---: | ---: | ---: |
+| qgrow7 | 4.462 (4.308–4.504) | 3.417 (3.240–3.709) | 3.630 (3.573–3.729) |
+| qgrow15 | 9.933 (9.658–10.243) | 7.543 (7.358–8.107) | 8.216 (7.969–8.574) |
+| qgrow22 | 17.379 (17.260–18.661) | 14.410 (14.236–15.043) | 14.213 (14.073–14.500) |
+| qadlittl | 0.773 (0.722–1.260) | 0.455 (0.442–0.650) | 0.371 (0.360–0.752) |
+| qscsd8 | 9.593 (9.577–9.882) | 8.935 (8.832–9.155) | 6.310 (6.254–6.577) |
+
+Each entry gives a median and the observed range. All 11 models
+verified. Eight medians improved and three rose. The new build moved
+ahead of PIQP on `qgrow7` and `qgrow15` with overlapping ranges.
+PIQP retained the lower median on the other nine. In development,
+widening the starting margin on distant bounds without the coupling
+and equality checks increased the iteration count on `qrecipe` from
+11 to 592. That model keeps its original starting margin.
+
+### Solve-time allocations
+
+The [first heap comparison](results/maros-interior-heap-pilot.tsv)
+at `3629203` showed lower cumulative allocation but higher peak
+live bytes on all three cases. Reserving arrays for every finite
+side and the optional Phase I column in `3b3ddb6` removed the peak
+increase. The [repeat at `584e196`](results/maros-interior-heap.tsv)
+includes the centering and starting margin changes too.
+
+| Model | Steps before / after | Allocation count | Cumulative bytes | Peak live bytes |
+| --- | ---: | ---: | ---: | ---: |
+| qsctap3 | 16 / 15 | 222 / 153 | 7,864,364 / 6,260,620 | 3,145,952 / 3,142,552 |
+| qgrow22 | 26 / 20 | 242 / 153 | 4,900,480 / 3,429,346 | 2,028,984 / 1,983,234 |
+| qshare1b | 21 / 21 | 221 / 153 | 751,823 / 563,197 | 287,659 / 283,409 |
+
+These are single macOS malloc traces of each build with a five-second
+limit. They count allocations made under `Solver::solve` and exclude
+preexisting memory, anonymous VM regions and allocator overhead.
+The difference in whole-process memory was small. In five alternating
+runs under `/usr/bin/time -lp`, median peak RSS in MiB went from
+7.58 to 7.59 on `qsctap3`, 6.23 to 6.09 on `qgrow22` and 3.83 to
+3.86 on `primalc8`. All ranges overlapped. Wall and CPU times were
+0.00–0.03 s at 0.01 s resolution. Use the untraced solver timings
+for speed comparisons.
+
+### Full comparison at `584e196`
+
+The [138-model run](results/pareto/maros-storage-full.tsv) started
+at a one-minute load average of 11.50 on the shared ten-core host.
+The [12-model retest](results/pareto/maros-storage-focus.tsv) added
+Clarabel, OSQP and ProxQP on the models with changed residuals.
+
+| Peer | Verified jkopt / peer | Both | Faster / slower | Disjoint wins / losses | Joint wins / losses | License exclusions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Previous | 130 / 130 | 130 | 82 / 48 | 7 / 1 | 72 / 48 | 0 |
+| PIQP 0.8.2 | 130 / 120 | 120 | 73 / 47 | 66 / 40 | 25 / 29 | 0 |
+| Gurobi 14.0.0 | 130 / 30 | 30 | 30 / 0 | 30 / 0 | 7 / 0 | 102 |
+
+Both jkopt builds timed out on `boyd1`, `boyd2`, `cont-201`,
+`cont-300`, `cvxqp1_l`, `cvxqp2_l`, `cvxqp3_l` and `exdata`.
+Each verified every model either peer verified. Gurobi returned
+optimal status on 36 models. Six failed the independent checks.
+PIQP missed the budget on one `qship12l` trial. The strict dominance
+check still fails.
+
+Among the 130 shared passes, 118 had identical median objectives
+and residuals. The other 12 appear below with median
+times and ranges in milliseconds.
+
+| Model | Previous | jkopt | PIQP 0.8.2 |
+| --- | ---: | ---: | ---: |
+| qsctap1 | 2.497 (2.452–2.562) | 2.433 (2.367–2.539) | 1.754 (1.733–1.910) |
+| qsctap2 | 11.889 (11.716–12.412) | 11.146 (10.882–12.242) | 8.757 (8.602–8.933) |
+| qsctap3 | 17.932 (17.452–17.982) | 17.294 (16.591–18.015) | 12.231 (11.900–13.058) |
+| primalc1 | 0.214 (0.198–0.222) | 0.200 (0.188–0.266) | 0.781 (0.768–0.829) |
+| primalc2 | 0.129 (0.122–0.146) | 0.121 (0.119–0.124) | 0.649 (0.625–0.700) |
+| primalc5 | 0.124 (0.122–0.132) | 0.124 (0.116–0.172) | 0.656 (0.615–0.697) |
+| primalc8 | 1.237 (1.174–1.278) | 0.241 (0.226–0.242) | 1.625 (1.613–1.692) |
+| qgrow7 | 4.393 (4.243–4.530) | 3.428 (3.377–3.554) | 3.637 (3.517–3.679) |
+| qgrow15 | 9.899 (9.829–10.197) | 7.472 (7.375–7.542) | 8.202 (7.934–8.354) |
+| qgrow22 | 17.501 (17.326–17.752) | 14.301 (13.918–14.457) | 14.272 (13.818–14.596) |
+| qadlittl | 0.741 (0.731–0.772) | 0.456 (0.443–0.470) | 0.375 (0.369–0.474) |
+| qscsd8 | 9.722 (9.605–9.759) | 8.968 (8.718–9.173) | 6.193 (6.161–7.584) |
+
+Eleven of these models were faster, with one or more larger residuals
+on ten of the eleven. On `qsctap2` the gap rose from 7.5e-8 to 7.2e-7.
+On `qgrow7` the primal residual rose from 7.3e-7 to 9.4e-7. The
+1e-6 threshold did not change. On `qgrow22`, all three residuals
+improved. The `primalc5` median rose by about 0.1 microseconds.
+The only disjoint loss against the previous build was on `hs21`,
+from 69 to 74 microseconds. The largest slowdown was on `qship12l`,
+from 141.60 to 154.94 ms with overlapping ranges.
+
+The 12-model retest began at a one-minute load average of 6.05.
+jkopt was faster than Clarabel on all 12, ProxQP on all seven
+shared passes, and Gurobi and OSQP on one shared pass each. Against
+PIQP the split was six faster and six slower. The `qgrow7` and
+`qgrow15` wins had disjoint ranges. Only one of the six wins held
+when also comparing residuals. The other six included three models
+where PIQP dominated.
+
+In the full run, jkopt kept all 69 median wins the previous build
+had against PIQP in the same trials. The four additional wins were
+`qgrow7`, `qgrow15`, `cvxqp3_s` and `hs268`. The latter two had
+unchanged residuals and overlapping timing ranges.
+
+The [nine-round retest](results/pareto/maros-storage-retest.tsv)
+compared `3078085` with `ed44f0b` on 15 models. Only the two
+`qgrow` wins repeated against PIQP. Medians were 3.438 vs 3.735 ms
+on `qgrow7` and 7.691 vs 8.353 ms on `qgrow15`, with overlapping
+ranges on both. PIQP narrowly led on `qgrow22` at 14.437 vs
+14.485 ms. Against the previous build, jkopt improved 11 medians
+and lost four. Three wins and no losses had disjoint ranges.
+The `hs21` medians both rounded to 72 microseconds and `qship12l`
+improved from 143.559 to 140.323 ms. The speedup on `primalc8`
+repeated at 1.240 vs 0.244 ms.
+
+### Reproducing the comparisons
+
+Use the same input cache in the indicated checkouts. Save the
+binaries outside the checkout. For the two development runs only,
+use a disposable checkout of `40dd0a7` with the lower density
+guard removed as shown below. In the coupled comparison the
+benchmarked build preceded a Phase I guard and test updates at
+`584e196`. The guard does not change ordinary QP trials.
+
+```sh
+saved=$(mktemp -d)
+save_maros() {
+  mkdir -p "$saved/$1"
+  PYTHONPATH=scripts python3 -c 'from pathlib import Path
+import bench_binary, sys
+bench_binary.build(Path(sys.argv[1]), "maros", ["direct"])' "$saved/$1"
+}
+compare_interior() {
+  rounds=$1
+  before=$2
+  shift 2
+  uv run --python 3.14.6 --with gurobipy==14.0.0 scripts/compare_maros.py --rounds "$rounds" --time-limit .5 \
+    --baseline "$saved/$before/maros" --solvers jkopt piqp gurobi "$@"
+}
+# ed44f0b
+save_maros base
+# 3629203
+save_maros reuse
+# 3b3ddb6
+save_maros reserved
+# Disposable checkout of 40dd0a7 only
+python3 -c 'from pathlib import Path
+p = Path("src/pdlp/direct/interior.rs")
+guard = "&& q.nnz() >= q.nrows().div_ceil(2)"
+assert p.read_text().count(guard) == 1
+p.write_text(p.read_text().replace(guard, ""))'
+compare_interior 5 base --only qsctap1 qsctap2 qsctap3 qscsd8 qgrow22 qgrow15 qpilotno qadlittl qafiro primalc1 primalc2 primalc5 primalc8 qbrandy qscrs8 qship12s qscagr25 qship04s qscorpio qstandat > "$saved/maros-centering-focus.tsv"
+compare_interior 5 base > "$saved/maros-centering-full.tsv"
+# Clean checkout of 584e196
+save_maros measured
+compare_interior 7 reserved --only qgrow7 qgrow15 qgrow22 qadlittl qscsd8 qbore3d qrecipe qscsd1 qscsd6 qsctap2 qsctap3 > "$saved/maros-coupling-focus.tsv"
+compare_interior 5 base > "$saved/maros-storage-full.tsv"
+compare_interior 5 base clarabel osqp proxqp --only qsctap1 qsctap2 qsctap3 primalc1 primalc2 primalc5 primalc8 qgrow7 qgrow15 qgrow22 qadlittl qscsd8 > "$saved/maros-storage-focus.tsv"
+# 3078085
+compare_interior 9 base --only cvxqp3_s hs268 hs21 dual4 qship12l qship08l stcqp2 qgrow22 primalc5 qgrow15 qgrow7 primalc8 qadlittl qscsd8 qsctap3 > "$saved/maros-storage-retest.tsv"
+# Checkout containing the new archives and profiling script
+python3 -B scripts/netlib_heap.py --maros "$saved/base/maros" "$saved/reuse/maros"
+python3 -B scripts/netlib_heap.py --maros "$saved/base/maros" "$saved/measured/maros"
+for mode in '' --ranges --quality; do
+  python3 -B scripts/pareto_report.py $mode --suite maros-storage-full --suite maros-storage-focus --suite maros-storage-retest \
+    --suite maros-coupling-focus --suite maros-centering-full --suite maros-centering-focus
+done
+```
+
 ## Equality rows, margins and control models
 
 The [first five-round run](results/pareto/maros-equality-focus.tsv)

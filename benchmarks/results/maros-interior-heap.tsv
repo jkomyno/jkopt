@@ -1,0 +1,7 @@
+name	build	iterations	allocations	total_bytes	peak_live_bytes
+qsctap3	before	16	222	7864364	3145952
+qsctap3	after	15	153	6260620	3142552
+qgrow22	before	26	242	4900480	2028984
+qgrow22	after	20	153	3429346	1983234
+qshare1b	before	21	221	751823	287659
+qshare1b	after	21	153	563197	283409
