@@ -599,6 +599,7 @@ mod tests {
             )
             .unwrap();
             assert!((point.x[0] - 0.75).abs() < 1e-8);
+            assert!((point.x[1] - 0.25).abs() < 1e-8);
             assert!((point.y[0] - prices[0]).abs() < 1e-6);
             assert!((point.y[1] - prices[1]).abs() < 1e-6);
         }

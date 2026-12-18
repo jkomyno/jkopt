@@ -263,7 +263,8 @@ impl Solver {
     /// No step starts after a quarter of either budget is spent.
     /// Separable equality QPs with positive curvature on movable
     /// coordinates can solve for row prices and adjust active bounds.
-    /// Fixed coordinates can have zero curvature. Each attempted face or
+    /// If the movable coordinates are free, fixed coordinates can have
+    /// zero curvature. Each attempted face or
     /// single-bound update counts as one iteration, including refinement.
     /// At most eight steps (two for more than eight rows, enforcing
     /// at most one bound) start before half the time or a quarter of
@@ -717,6 +718,9 @@ mod tests {
         let bent = solver.solve();
         assert_eq!(bent.status, Status::Optimal);
         assert!(bent.iterations > 1);
+        assert!(bent.residuals.primal <= 1e-9);
+        assert!(bent.residuals.dual <= 1e-9);
+        assert!(bent.residuals.gap <= 1e-9);
 
         for (x, expected) in bent.x.iter().zip([5., 2., 1., 1., 1.]) {
             assert!((x - expected).abs() < 1e-3);

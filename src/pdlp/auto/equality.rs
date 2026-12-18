@@ -1,4 +1,4 @@
-//! Box-constrained, strictly convex separable costs with equality rows.
+//! Equality rows with positive diagonal curvature on movable coordinates.
 
 use super::{Instant, Point, Problem, Settings};
 use crate::pdlp::direct::Factorization;
@@ -315,6 +315,33 @@ mod tests {
         assert_eq!(result.x[n - 1], 3.);
         assert!(result.x[..n - 1].iter().all(|v| (*v - 2.).abs() < 1e-10));
         assert!(result.y.iter().all(|v| (*v - 2.).abs() < 1e-10));
+    }
+
+    #[test]
+    fn contradictory_fixed_row_cannot_pass_the_original_check() {
+        // After the fixed column is removed, the second row reads 0 = 1.
+        let n = 128;
+        let mut lo = vec![f64::NEG_INFINITY; n];
+
+        let mut hi = vec![f64::INFINITY; n];
+        lo[0] = 2.;
+        hi[0] = 2.;
+        let p = Problem::minimize(
+            vec![0.; n],
+            Csr::from_triplets(2, n, [(0, 1, 1.), (1, 0, 1.)]).unwrap(),
+            Bounds::equal_to(vec![1., 3.]).unwrap(),
+            Bounds::new(lo, hi).unwrap(),
+        )
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(n, n, (1..n).map(|j| (j, j, 1.))).unwrap())
+        .unwrap();
+        assert!(candidate(&p));
+        let settings = Settings {
+            iteration_limit: 128,
+            ..Settings::default()
+        };
+        let mut solver = Solver::new_auto(&p, settings).unwrap();
+        assert_ne!(solver.solve().status, Status::Optimal);
     }
 
     #[test]
