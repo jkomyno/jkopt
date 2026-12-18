@@ -160,6 +160,18 @@ class ComparisonTest(unittest.TestCase):
             self.assertEqual(len(cases), 4)
             self.check_scale_pairs(directory, cases)
 
+    def test_chains_and_cycles_keep_optima_under_scaling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            with generate(directory, seed=42, tier=2, chains_only=True).open() as manifest:
+                cases = list(csv.DictReader(manifest, delimiter="\t"))
+            self.assertEqual(len(cases), 12)
+            for case in cases:
+                n = int(case["rows"])
+                ends = n // (16 if case["name"].startswith("chain-") else 32)
+                self.assertEqual(int(case["nnz"]), 2 * n - ends)
+            self.check_scale_pairs(directory, cases)
+
     def test_cascade_starts_from_one_fixed_zero(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)

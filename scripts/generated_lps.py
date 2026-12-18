@@ -61,6 +61,19 @@ def mixed(n, rng, signed):
     return "E" * pairs + "L" * (n - pairs), n, columns
 
 
+def chains(n, rng, cycles):
+    """Dominant columns in 16-row chains, optionally closing alternate blocks."""
+    columns = []
+    for i in range(n):
+        terms = [(i, 16)]
+        if i % 16 != 15:
+            terms.append((i + 1, rng.randint(1, 4)))
+        elif cycles and i // 16 % 2:
+            terms.append((i - 15, rng.randint(1, 4)))
+        columns.append((rng.randint(1, 8), terms))
+    return "L", n, columns
+
+
 def cascade(n, rng):
     """Signed balances linked to a chain of zero-capacity activities."""
     sense, rows, columns = mixed(n - 8, rng, signed=True)
@@ -116,7 +129,7 @@ def write_lp(path, model, rng, scaled, *, fix_last=False):
 
 
 def generate(directory, seed, tier, *, narrow_only=False, narrow_sizes=None,
-             mixed_only=False, small_mixed_only=False, cascade_only=False):
+             mixed_only=False, small_mixed_only=False, cascade_only=False, chains_only=False):
     """Write a temporary suite with the same manifest columns as Netlib."""
     manifest = directory / "cases.tsv"
     with manifest.open("w", newline="") as out:
@@ -130,6 +143,9 @@ def generate(directory, seed, tier, *, narrow_only=False, narrow_sizes=None,
         if mixed_only or small_mixed_only:
             sizes = (128, 192) if small_mixed_only else (512,)
             families = ("unit-pairs", "signed-pairs")
+        if chains_only:
+            sizes = (128, 256, 512)
+            families = ("chain", "blocks")
         if cascade_only:
             sizes = (128, 256, 512)
             families = ("cascade",)
@@ -138,7 +154,9 @@ def generate(directory, seed, tier, *, narrow_only=False, narrow_sizes=None,
                 for scaled in (False, True):
                     name = f"{family}-{n}" + ("-scaled" if scaled else "")
                     rng = Random(f"{seed}-{family}-{n}")
-                    if cascade_only:
+                    if chains_only:
+                        model = chains(n, rng, cycles=family == "blocks")
+                    elif cascade_only:
                         model = cascade(n, rng)
                     elif mixed_only or small_mixed_only:
                         model = mixed(n, rng, signed=family == "signed-pairs")
