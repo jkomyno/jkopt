@@ -296,6 +296,12 @@ pub(super) fn interior_with_margin(
     point
 }
 
+pub(super) fn mixed_rows(p: &Problem) -> bool {
+    let rows = p.row_bounds();
+    let mut pairs = rows.lower().iter().zip(rows.upper());
+    pairs.clone().any(|(l, u)| l == u) && pairs.any(|(l, u)| l != u)
+}
+
 struct Trial<'a> {
     steps: &'a mut u64,
     normalize: bool,
@@ -340,18 +346,38 @@ fn relax_face(
 
     let normalize = trial.as_ref().is_some_and(|t| t.normalize);
     let mut magnitude = 1.0;
+    let mut initial_margin = None;
 
-    if normalize && let Some(q) = &mut system.hessian {
-        magnitude = q.values().iter().fold(1.0_f64, |z, v| z.max(v.abs()));
+    if let Some(q) = &mut system.hessian
+        && (normalize || (trial.is_some() && mixed_rows(problem)))
+    {
+        let peak = q.values().iter().fold(1.0_f64, |z, v| z.max(v.abs()));
 
-        if !magnitude.is_finite() {
+        if !peak.is_finite() {
             return None;
         }
 
-        q.scale(&vec![magnitude.recip(); q.nrows()], &vec![1.0; q.ncols()]);
+        // Mixed QPs can have curvature much larger than the scaled
+        // linear costs. Split that imbalance geometrically on the first
+        // trial, keeping full normalization for the retry.
+        if normalize {
+            magnitude = peak;
+        } else if peak >= 1e3 {
+            if scale > 1e3 {
+                // Distant bounds already shrink the primal coordinates.
+                initial_margin = Some(0.001);
+            } else {
+                magnitude = peak.sqrt();
+                initial_margin = Some(1.);
+            }
+        }
 
-        for value in objective.iter_mut().chain(&mut prices) {
-            *value /= magnitude;
+        if magnitude > 1. {
+            q.scale(&vec![magnitude.recip(); q.nrows()], &vec![1.0; q.ncols()]);
+
+            for value in objective.iter_mut().chain(&mut prices) {
+                *value /= magnitude;
+            }
         }
     }
 
@@ -370,7 +396,7 @@ fn relax_face(
         }
     });
 
-    let mut iterate = system.warm_start(x, &prices, floor);
+    let mut iterate = system.warm_start(x, &prices, initial_margin.unwrap_or(floor));
     // Optional PDHG polishing retains its smaller budget.
     let extended = trial
         .as_ref()
@@ -424,7 +450,7 @@ fn relax_face(
             y: system.multipliers(&iterate.y, problem.num_rows()),
         };
 
-        if normalize {
+        if magnitude > 1. {
             for y in &mut point.y {
                 *y *= magnitude;
             }
@@ -512,6 +538,36 @@ fn relax_face(
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    #[test]
+    fn mixed_qp_recovers_prices_in_original_units() {
+        // At x=(1,2), the gradient (1e5,2e5) is the sum of the
+        // equality normal and the binding lower normal, each times 1e5.
+        let problem = Problem::minimize(
+            vec![0.; 2],
+            Csr::from_triplets(2, 2, [(0, 0, 1.), (0, 1, 1.), (1, 1, 1.)]).unwrap(),
+            Bounds::new(vec![3., 2.], vec![3., f64::INFINITY]).unwrap(),
+            Bounds::free(2),
+        )
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(2, 2, [(0, 0, 1e5), (1, 1, 1e5)]).unwrap())
+        .unwrap();
+
+        let settings = Settings::default();
+        let mut steps = 0;
+        let point = interior(
+            &problem,
+            &Point::zero(&problem),
+            &settings,
+            Instant::now(),
+            &mut steps,
+            crate::pdlp::direct::TRIAL_VALUES,
+        )
+        .unwrap();
+        let check = kkt::evaluate(&problem, &point.x, &point.y, &mut Products::default());
+        assert!(check.worst() <= settings.tolerance);
+        assert!(point.y.iter().all(|v| (v / 1e5 - 1.).abs() < 1e-5));
+    }
 
     #[test]
     fn quadratic_newton_directions_include_curvature_and_respect_limits() {

@@ -495,7 +495,9 @@ impl Direct {
 
         let warmup = if rescue {
             1024
-        } else if early && !boxed {
+        } else if (early && !boxed)
+            || (self.trial_limit.is_some() && !linear && super::boost::mixed_rows(problem))
+        {
             16
         } else {
             128
