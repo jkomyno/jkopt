@@ -322,6 +322,54 @@ struct Trial<'a> {
     margin: f64,
 }
 
+// The maxima are floored at one during scaling. The entry count is
+// a structural proxy for coupling, including any explicitly stored zeros.
+// The second attempt always keeps the original normalization policy.
+fn qp_start(
+    problem: &Problem,
+    entries: usize,
+    scale: f64,
+    peak: f64,
+    normalize: bool,
+) -> (f64, Option<f64>) {
+    if normalize {
+        return (peak, None);
+    }
+
+    let n = problem.num_vars();
+
+    if peak >= 1e3 {
+        if scale > 1e3 {
+            // Distant bounds already shrink the primal coordinates.
+            let equalities = problem.num_rows() > 0
+                && problem.row_bounds().lower() == problem.row_bounds().upper();
+
+            let margin = if entries > n && equalities {
+                0.3
+            } else {
+                0.001
+            };
+            return (1., Some(margin));
+        }
+
+        // Split the imbalance between curvature and linear costs.
+        return (peak.sqrt(), Some(1.));
+    }
+
+    let margin =
+        if scale == 1. && (peak == 1. || (peak >= 100. && entries < n)) && mixed_rows(problem) {
+            Some(0.1)
+        } else if scale == 1. && peak > 1. && peak < 100. && entries > n {
+            Some(0.2)
+        } else if peak >= 100. && entries > n {
+            Some(1.)
+        } else {
+            None
+        };
+
+    (1., margin)
+}
+
 fn relax_face(
     problem: &Problem,
     candidate: &Point,
@@ -370,40 +418,7 @@ fn relax_face(
             return None;
         }
 
-        // Coupled and mixed QPs can have curvature much larger than the scaled
-        // linear costs. Split that imbalance geometrically on the first
-        // trial, keeping full normalization for the retry.
-        if normalize {
-            magnitude = peak;
-        } else if peak >= 1e3 {
-            if scale > 1e3 {
-                // Distant bounds shrink the primal coordinates. Coupled
-                // equality systems benefit from keeping the bound slacks
-                // away from zero even when those coordinates are small.
-                let coupled_equalities = q.nnz() > q.nrows()
-                    && problem.row_bounds().lower() == problem.row_bounds().upper();
-                initial_margin = Some(if coupled_equalities { 0.3 } else { 0.001 });
-            } else {
-                magnitude = peak.sqrt();
-                initial_margin = Some(1.);
-            }
-        } else if scale == 1.
-            && (peak == 1. || (peak >= 100. && q.nnz() < q.nrows()))
-            && mixed_rows(problem)
-        {
-            // Both maxima are floored at one. With small bounds, a tiny
-            // slack can pin inactive sides near the origin. This also
-            // happens with moderate curvature on only some coordinates.
-            initial_margin = Some(0.1);
-        } else if scale == 1. && peak > 1. && peak < 100. && q.nnz() > q.nrows() {
-            // With moderate coupling and unit-scale bounds, seed both
-            // sides above the small default used for mixed constraints.
-            initial_margin = Some(0.2);
-        } else if peak >= 100. && q.nnz() > q.nrows() {
-            // Moderate curvature benefits from a wider starting margin
-            // without shrinking the objective and prices.
-            initial_margin = Some(1.);
-        }
+        (magnitude, initial_margin) = qp_start(problem, q.nnz(), scale, peak, normalize);
 
         if magnitude > 1. {
             q.scale(&vec![magnitude.recip(); q.nrows()], &vec![1.0; q.ncols()]);
@@ -605,6 +620,8 @@ mod tests {
                 .with_quadratic(Csr::from_triplets(2, 2, entries).unwrap())
                 .unwrap();
 
+            assert_eq!(qp_start(&p, 4, 1e5, 4e5, false), (1., Some(0.001)));
+
             let mut used = 0;
             let point = interior(
                 &p,
@@ -672,6 +689,18 @@ mod tests {
             .unwrap()
             .with_quadratic(q.clone())
             .unwrap();
+
+            let (scale, peak, margin) = if upper == 1. {
+                (1., 4., 0.2)
+            } else {
+                (1e5, 4e5, 0.3)
+            };
+            assert_eq!(
+                qp_start(&p, q.nnz(), scale, peak, false),
+                (1., Some(margin))
+            );
+            assert_eq!(qp_start(&p, q.nnz(), scale, peak, true), (peak, None));
+            assert_ne!(qp_start(&p, n, scale, peak, false).1, Some(margin));
 
             let mut steps = 0;
             let point = interior(

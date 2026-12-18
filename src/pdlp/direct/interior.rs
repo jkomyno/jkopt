@@ -60,10 +60,26 @@ impl Inequalities {
             count += sides;
             capacity += sides * (width + usize::from(scales.is_none()));
         }
-        // The estimate includes explicit zeros. Enforce the index limit
-        // on actual offsets, even if the upper bound exceeds that limit.
+
+        // A stored zero never contributes a coefficient. Only scan
+        // values when the structural estimate would overflow the offsets.
         if capacity > u32::MAX as usize {
-            capacity = problem.constraints().nnz();
+            for (i, (&lo, &hi)) in rows.lower().iter().zip(rows.upper()).enumerate() {
+                let sides = usize::from(lo.is_finite())
+                    + usize::from(hi.is_finite() && (scales.is_none() || hi != lo));
+
+                let zeros = problem
+                    .constraints()
+                    .row(i)
+                    .1
+                    .iter()
+                    .filter(|&&v| v == 0.)
+                    .count();
+
+                capacity -= sides * zeros;
+            }
+
+            u32::try_from(capacity).ok()?;
         }
 
         u32::try_from(count).ok()?;
