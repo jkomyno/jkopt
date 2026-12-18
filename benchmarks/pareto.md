@@ -8,6 +8,104 @@ recompute the paired counts from the [trial records](results/pareto/).
 
 ## Current LP comparison
 
+Packing simplex updates and reusing workspace at `7cf364d` reduced
+cumulative solve-time heap allocation by **60.9%** across the five
+profiled LPs. Allocation events fell from 62,924 to 29,491. Peak live
+heap fell on all five, with the largest reduction on `maros` at 54.3%.
+
+In the [12-round Netlib run](results/pareto/netlib-packed-eta-all.tsv),
+jkopt passed 64 of 64 eligible LPs and had the lower median time on
+**62 of 62 shared passes** against Gurobi 14. Both solvers ran on
+one CPU thread with a 250 ms budget, a 1e-8 tolerance and a local
+license limit of 2,000 rows and columns. Gurobi missed the independent
+checks on `grow15` and `grow22`. On shared passes, jkopt's median
+worst residual was lower on 19, higher on 42 and equal on one.
+
+In the [12-round paired run](results/pareto/netlib-packed-eta-focus.tsv),
+the median solve time fell on all five profiled LPs. The
+[individual comparisons](results/pareto/netlib-packed-eta-retest.tsv)
+included both builds and Gurobi. Each table entry below is a median in ms.
+
+| Model | Before, paired | After, paired | Time reduction | After, individual | Gurobi 14, individual |
+|---|---:|---:|---:|---:|---:|
+| modszk1 | 1.861 | 1.794 | 3.6% | 1.846 | 3.794 |
+| maros | 13.332 | 12.364 | 7.3% | 12.302 | 13.605 |
+| ganges | 3.542 | 3.370 | 4.9% | 3.354 | 4.156 |
+| degen3 | 57.070 | 54.578 | 4.4% | 54.537 | 59.302 |
+| etamacro | 3.390 | 3.085 | 9.0% | 3.130 | 4.465 |
+
+Both builds passed the [91-model comparison](results/pareto/netlib-packed-eta.tsv)
+at 10 seconds. The reported objective, objective error, primal and
+dual residuals, gap, status and iteration count matched on every LP.
+In two paired rounds, median time fell on 71 and rose on 20.
+The median per-model time reduction was 4.1%.
+Four slowdowns above 5% received a
+[12-round retest](results/pareto/netlib-packed-eta-controls.tsv).
+Only `fit1p` remained slower, by 0.9%. In
+[eight more rounds](results/pareto/netlib-packed-eta-large.tsv),
+`pilot`, `greenbeb` and `stocfor2` improved by 0.6%, 9.8% and 7.2%.
+
+In a [48-round comparison](results/pareto/netlib-packed-eta-margin.tsv)
+on `maros`, the new solver won every round against both peers.
+Median times were 12.168 ms for jkopt, 13.163 ms for the previous
+build and 13.473 ms for Gurobi.
+
+Across [40 signed LPs](results/pareto/generated-packed-eta-signed.tsv),
+[16 larger signed LPs](results/pareto/generated-packed-eta-large.tsv),
+[158 controls](results/pareto/generated-packed-eta-controls.tsv)
+and [18 cascade LPs](results/pareto/generated-packed-eta-cascade.tsv),
+jkopt won all 232 comparisons against Gurobi. The median speedup was
+24.9×, with seven above 100×. Of the 18 cascade LPs, eight improved
+against the previous build and ten slowed down. The six
+[development cases](results/pareto/generated-packed-eta-projection.tsv)
+remain separate.
+
+### Heap measurements
+
+The [allocation traces summarized here](results/simplex-heap.tsv)
+cover one fresh process per build and LP. Values are before → after,
+comparing `1a8a4ea` with `7cf364d`. Each percentage gives the reduction
+from the baseline.
+
+| LP | Allocations | Drop | Total MiB | Drop | Peak live MiB | Drop |
+|---|---:|---:|---:|---:|---:|---:|
+| modszk1 | 5,843 → 4,513 | 22.8% | 2.016 → 1.388 | 31.1% | 0.780 → 0.768 | 1.5% |
+| maros | 13,728 → 5,371 | 60.9% | 8.313 → 2.651 | 68.1% | 2.409 → 1.102 | 54.3% |
+| degen3 | 28,985 → 11,011 | 62.0% | 22.342 → 8.141 | 63.6% | 7.409 → 3.743 | 49.5% |
+| ganges | 8,620 → 5,808 | 32.6% | 3.011 → 1.816 | 39.7% | 1.068 → 0.935 | 12.5% |
+| etamacro | 5,748 → 2,788 | 51.5% | 2.859 → 1.077 | 62.3% | 0.654 → 0.434 | 33.7% |
+
+The factor stores pivot updates and transposed triangular factors as
+contiguous row indices and coefficients. Each nonzero uses four bytes
+for its row and eight for its value. Pivot offsets use the platform's
+index width because the accumulated fill can exceed a single matrix's
+index range. The transpose scatter visits entries in their original
+order. Mutable elimination rows keep their small buffers across rebuilds.
+Within a simplex phase, refactorization refreshes the primal point,
+reduced costs and pricing state in place.
+
+On macOS, run `python3 scripts/netlib_heap.py BEFORE AFTER` with two
+unstripped direct-feature Netlib binaries. The [profiler](../scripts/netlib_heap.py)
+uses full malloc stack histories with compaction disabled. Total bytes
+sum allocations attributed to `Solver::solve`. Peak live bytes count
+only those allocations still outstanding at the same time. Parsing,
+preexisting buffers and allocator overhead are outside this metric.
+Allocation counts can vary slightly with in-place reallocations.
+All timings come from separate runs with tracing disabled.
+
+### Reproduction
+
+Use the [previous LP protocol](#short-pivot-rows-and-price-projection)
+with the builds above and the same CPU settings and generated seeds.
+Use the five models in the timing table for the paired and individual
+comparisons. Recheck all regressions over 5% for 12 paired rounds.
+Also repeat `--only pilot greenbeb stocfor2` for eight paired rounds.
+Use the original baseline for the seed 42 comparison. Run
+`python3 scripts/pareto_report.py --suite netlib-packed-eta-all --require-dominance`
+to check coverage and median times.
+
+## Short pivot rows and price projection
+
 At `b6c5f4b`, jkopt had the lower median solve time on **62 of 62
 shared passes** in the [12-round Netlib run](results/pareto/netlib-short-row-all.tsv).
 The previous build won 61. The CPU comparison used one thread, a
