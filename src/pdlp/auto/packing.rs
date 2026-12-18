@@ -220,8 +220,10 @@ impl Packing {
     // k also pays for i's activity. Eliminate sources independently in
     // every connected component. Only the cyclic remainder (including
     // its downstream dependents) needs fixed-point iteration.
+    // Requires exactly one tight column per resource.
     fn peel(&self, tight: &mut Vec<usize>, capacity: &mut [f64], x: &mut [f64]) -> Option<()> {
         let m = capacity.len();
+        debug_assert_eq!(tight.len(), m);
         let mut column = vec![0; m];
 
         let mut incoming = vec![0usize; m];
@@ -261,13 +263,16 @@ impl Packing {
         Some(())
     }
 
-    fn quantities(&self, y: &[f64], tick: &mut impl FnMut() -> Option<()>) -> Option<Vec<f64>> {
+    fn support(&self, y: &[f64]) -> Option<(Vec<usize>, Vec<f64>)> {
         let mut count = vec![0.; y.len()];
         let mut tight = Vec::new();
 
         for (j, &i) in self.owner.iter().enumerate() {
             let gap = self.profit[j] - self.other.row_dot(j, y) - y[i];
 
+            if !gap.is_finite() || gap > 1e-12 * (1. + y[i]) {
+                return None;
+            }
             if gap.abs() <= 1e-11 * (1. + y[i]) {
                 count[i] += 1.;
                 tight.push(j);
@@ -277,12 +282,20 @@ impl Packing {
             return None;
         }
 
+        Some((tight, count))
+    }
+
+    fn quantities(
+        &self,
+        (mut tight, mut count): (Vec<usize>, Vec<f64>),
+        tick: &mut impl FnMut() -> Option<()>,
+    ) -> Option<Vec<f64>> {
         let mut x = vec![0.; self.owner.len()];
         let mut capacity = std::borrow::Cow::Borrowed(self.capacity.as_slice());
 
         // Every nonempty DAG has a sink. Avoid constructing a graph
         // when all columns have secondary resource dependencies.
-        if tight.len() == y.len() && tight.iter().any(|&j| self.other.row(j).0.is_empty()) {
+        if tight.len() == count.len() && tight.iter().any(|&j| self.other.row(j).0.is_empty()) {
             tick()?;
 
             self.peel(&mut tight, capacity.to_mut(), &mut x)?;
@@ -321,10 +334,11 @@ impl Packing {
             let settled = relax(&mut qty, &next);
 
             if qty.iter().any(|&v| v < 0.) {
-                if step % 6 == 5 || settled {
-                    if !self.prune(&mut tight, &qty, &mut count) && (settled || step >= 11) {
-                        return None;
-                    }
+                if (step % 6 == 5 || settled)
+                    && !self.prune(&mut tight, &qty, &mut count)
+                    && (settled || step >= 11)
+                {
+                    return None;
                 }
             } else if settled {
                 for j in tight {
@@ -410,7 +424,7 @@ pub(super) fn solve(
     // and objective edits need not, so recheck every column and require
     // the same price support used by the cold quantity solve. The caller
     // still evaluates both sides and the gap in original units.
-    if previous.iter().any(|&v| v < 0.) {
+    if previous.len() == packing.capacity.len() && previous.iter().any(|&v| v < 0.) {
         tick()?;
 
         let prices: Vec<_> = previous
@@ -420,22 +434,19 @@ pub(super) fn solve(
             .collect();
 
         if prices.iter().all(|v| v.is_finite() && *v >= 0.)
-            && packing
-                .owner
-                .iter()
-                .enumerate()
-                .all(|(j, &i)| packing.score(j, &prices) <= prices[i] + 1e-12 * (1. + prices[i]))
-            && let Some(x) = packing.quantities(&prices, &mut tick)
+            && let Some(support) = packing.support(&prices)
         {
+            // Complete tight support already identifies a price fixed
+            // point. If quantities fail, reserve the budget for simplex.
             return Some(Point {
-                x,
+                x: packing.quantities(support, &mut tick)?,
                 y: previous.to_vec(),
             });
         }
     }
 
     let mut y = packing.prices(&mut tick)?;
-    let x = packing.quantities(&y, &mut tick)?;
+    let x = packing.quantities(packing.support(&y)?, &mut tick)?;
 
     for (v, s) in y.iter_mut().zip(packing.scale) {
         *v = -*v / s;
@@ -448,6 +459,29 @@ pub(super) fn solve(
 mod tests {
     use super::*;
     use crate::Bounds;
+
+    #[test]
+    fn warm_infeasible_quantities_skip_duplicate_cold_attempt() {
+        let p = Problem::maximize(
+            vec![1.5, 1.],
+            Csr::from_triplets(2, 2, [(0, 0, 1.), (1, 0, 0.5), (1, 1, 1.)]).unwrap(),
+            Bounds::at_most(vec![8., 1.]).unwrap(),
+            Bounds::nonnegative(2),
+        )
+        .unwrap();
+
+        let mut used = 0;
+        assert!(solve(&p, &[-1., -1.], &mut used, 100, || false).is_none());
+        assert_eq!(used, 2);
+
+        // Inflated prices are feasible but have no tight support.
+        // Missing or incomplete support must still allow cold pricing.
+        for previous in [&[-2., -2.][..], &[-1.][..]] {
+            let mut used = 0;
+            assert!(solve(&p, previous, &mut used, 100, || false).is_none());
+            assert!(used > 2);
+        }
+    }
 
     #[test]
     fn solve_chain_directly_and_leave_a_disconnected_cycle() {
@@ -481,7 +515,9 @@ mod tests {
             .unwrap();
         assert_eq!(active, [3, 4]);
         assert_eq!(x, [2., 3., 4., 0., 0.]);
-        let solved = packing.quantities(&[1.; 5], &mut || Some(())).unwrap();
+        let solved = packing
+            .quantities(packing.support(&[1.; 5]).unwrap(), &mut || Some(()))
+            .unwrap();
 
         for (v, w) in solved.iter().zip([2., 3., 4., 2., 2.]) {
             assert!((v - w).abs() < 1e-12);
