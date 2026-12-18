@@ -7,6 +7,8 @@ mod groups;
 mod packing;
 #[cfg(feature = "direct")]
 mod reduce;
+#[cfg(feature = "direct")]
+mod wide;
 
 use super::{
     Backend, Device, Instant, Point, Precision, Problem, Residuals, Settings, SettingsError,
@@ -242,6 +244,8 @@ impl Solver {
     /// iteration. The time limit includes any deferred fallback factorization.
     /// Convex regression with uniform slope limits can instead fit a
     /// piecewise linear curve, counting each knot update as an iteration.
+    /// Wide separable QPs can drop nonnegative variables whose removal
+    /// improves or preserves every constraint and the objective.
     /// Moderate coupled or mixed QPs can try an interior solve first.
     /// Other box-constrained QPs start with cached ADMM steps and
     /// can try a bounded interior solve if the initial steps are insufficient.
@@ -279,6 +283,7 @@ impl Solver {
         if problem.quadratic().is_some() {
             if super::direct::projection::candidate(problem)
                 || super::direct::regression::bounded(problem).is_some()
+                || wide::candidate(problem)
                 || (settings.iteration_limit >= 128 && super::boost::cold_qp(problem))
             {
                 validate_settings(&settings)?;
@@ -379,7 +384,8 @@ impl Solver {
 
         // Edits can invalidate uniform bounds or the free endpoint.
         let project = super::direct::projection::candidate(&self.problem);
-        let cold = !project && super::boost::cold_qp(&self.problem);
+        let wide = wide::candidate(&self.problem);
+        let cold = !project && !wide && super::boost::cold_qp(&self.problem);
         let point = if cold {
             let mut opts = self.settings.clone();
             opts.iteration_limit /= 2;
@@ -392,6 +398,8 @@ impl Solver {
                 &mut iterations,
                 super::direct::TRIAL_VALUES,
             )
+        } else if wide {
+            wide::solve(&self.problem, &self.settings, start, &mut iterations)
         } else if project {
             super::direct::projection::solve(&self.problem, &self.settings, start, &mut iterations)
         } else {
