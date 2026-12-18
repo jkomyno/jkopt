@@ -538,12 +538,15 @@ fn relax_face(
 
             continue;
         }
-        // A trial's caller checks only the tolerance, so stop after this
-        // step's face correction. Polishing keeps the best acceptable point
-        // even if a later factorization fails, and gives loose points more
-        // time for the active set to settle.
+        // Keep the accepted point if a final step fails or is worse.
+        // Sparse QPs that delayed refinement can spend one saved step
+        // improving a loose result within the original trial budget.
         let extra = if trial.is_some() {
-            1
+            if error > target * 0.01 && newton.sparse_polish() {
+                2
+            } else {
+                1
+            }
         } else if error <= 1e-8 {
             6
         } else {
@@ -785,6 +788,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn sparse_trial_keeps_the_first_acceptable_point_when_budget_runs_out() {
+        let n = 512;
+        let p = Problem::minimize(
+            vec![1.; n],
+            Csr::from_triplets(1, n, (0..n).map(|j| (0, j, 1.))).unwrap(),
+            Bounds::at_most(vec![10.]).unwrap(),
+            Bounds::nonnegative(n),
+        )
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(n, n, [(0, 0, 1.)]).unwrap())
+        .unwrap();
+        let run = |iteration_limit| {
+            let settings = Settings {
+                iteration_limit,
+                tolerance: 1e-6,
+                ..Settings::default()
+            };
+            let mut steps = 0;
+            let point = interior(
+                &p,
+                &Point::zero(&p),
+                &settings,
+                Instant::now(),
+                &mut steps,
+                crate::pdlp::direct::TRIAL_VALUES,
+            )?;
+            let check = kkt::evaluate(&p, &point.x, &point.y, &mut Products::default());
+            assert!(check.worst() <= settings.tolerance);
+            assert!(steps <= iteration_limit);
+            Some((steps, check.worst()))
+        };
+        let (first, error) = (1..=MAX_RELAX_STEPS as u64).find_map(run).unwrap();
+        let (steps, polished) = run(u64::MAX).unwrap();
+        assert!(steps <= first + 1);
+        assert!(polished <= error);
     }
 
     #[test]

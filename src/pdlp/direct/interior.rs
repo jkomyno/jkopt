@@ -322,6 +322,17 @@ impl<'a> NewtonSystem<'a> {
         Self::build(problem, primal_shift, dual_shift, limit, None)
     }
 
+    // On larger problems with very sparse curvature, trade early
+    // direction refinements for one optional final Newton step.
+    pub(in crate::pdlp) fn sparse_polish(&self) -> bool {
+        self.pattern.is_some()
+            && self
+                .problem
+                .hessian
+                .as_ref()
+                .is_some_and(|q| q.nrows() >= 512 && q.nnz() > 0 && q.nnz() < q.nrows().div_ceil(2))
+    }
+
     pub(in crate::pdlp) fn for_trial(problem: &'a Inequalities, limit: usize) -> Option<Self> {
         if let Some(q) = &problem.hessian {
             // A shift on the dual block softens equalities and active
@@ -343,14 +354,15 @@ impl<'a> NewtonSystem<'a> {
 
                 // For short sparse factors, checking both unshifted
                 // directions can cost as much as the triangular solves.
-                // Delay refinement until complementarity is small, but
-                // retain the earlier checks for very sparse or strongly
-                // coupled Hessians and for larger factor budgets.
+                // Delay refinement until complementarity is small.
                 if system.pattern.is_some() && q.nnz() <= 2 * q.nrows() {
                     system.refinement_threshold = 1e-6;
                 }
             }
 
+            if limit == super::TRIAL_VALUES && system.sparse_polish() {
+                system.refinement_threshold = 1e-6;
+            }
             return Some(system);
         }
         Self::build(problem, 1e-7, 1e-9, limit, Normal::new(problem))
