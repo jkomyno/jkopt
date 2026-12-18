@@ -1,14 +1,54 @@
 """Regression checks for the resource and solve-time comparisons."""
 
+import csv
 import tempfile
 import unittest
+from collections import Counter
+from itertools import product
 from pathlib import Path
 from unittest.mock import patch
 
 import pareto_report as report
 
 
+def records(path):
+    with path.open() as source:
+        lines = (line for line in source if not line.startswith("#"))
+        return list(csv.DictReader(lines, delimiter="\t"))
+
+
 class ComparisonTest(unittest.TestCase):
+    def test_audit_covers_every_expected_model_peer_and_round(self):
+        # A summary computed only from observed trials cannot detect the
+        # disappearance of a whole model or solver from the raw archive.
+        lp = ("auto", "highs", "highs-ipm")
+        qp = ("jkopt", "piqp", "clarabel", "osqp", "gurobi")
+        mip = ("jkopt", "HiGHS-1.16.1", "SCIP-10.0", "Gurobi-14.0.0")
+        for suite, models, solvers, rounds in [
+            ("netlib-highs-full", "netlib", lp, 3),
+            ("generated-highs-full", 244, lp, 4),
+            ("generated-fresh-audit", 120, (*lp, "gurobi"), 4),
+            ("generated-audit-retest", 4, lp, 8),
+            ("netlib-audit-retest", 8, lp, 5),
+            ("maros-full", "maros", qp, 2),
+            ("maros-audit-retest", 5, qp, 5),
+            ("miplib-holdout", "holdout", mip, 1),
+            ("miplib-audit-retest", 5, mip, 5),
+        ]:
+            with self.subTest(suite=suite):
+                rows = records(report.RESULTS / f"{suite}.tsv")
+                cases = {(row.get("manifest"), row["name"]) for row in rows}
+                if isinstance(models, str):
+                    manifest = records(report.RESULTS.parents[1] / f"{models}.tsv")
+                    self.assertEqual(cases, {(None, row["name"]) for row in manifest})
+                else:
+                    self.assertEqual(len(cases), models)
+                observed = Counter(
+                    ((row.get("manifest"), row["name"]), row["solver"], int(row.get("round", 1)))
+                    for row in rows
+                )
+                self.assertEqual(observed, Counter(product(cases, solvers, range(1, rounds + 1))))
+
     def test_license_exclusion_is_unresolved_even_if_local_passes(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(report, "RESULTS", Path(tmp)):
             (Path(tmp) / "trial.tsv").write_text(
