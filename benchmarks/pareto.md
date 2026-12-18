@@ -25,6 +25,9 @@ ten-core Mac were 10.81 and 13.35. Times include setup and show
 medians with observed ranges in milliseconds. Any strictly lower
 median counts as faster, even if the ranges overlap. These were development
 cases. The Gurobi license excluded every case in both runs.
+Rows through `huestis` use `08bb9d0`. Rows from `ubh1` onward use
+`db15c8e`. All speedups over `Previous` are cumulative from `5a8f5c7`,
+including the fixed endpoint comparison below.
 
 | Model | Previous | jkopt | PIQP 0.8.2 |
 | --- | ---: | ---: | ---: |
@@ -61,7 +64,7 @@ reverse pass on the pivot equations recovers the prices. On `ubh1`
 that leaves six equations from the original 12,000. For `primal1`
 through `primal4`, eliminating the free coordinates instead leaves
 a dual projection with one inequality. Its price recovers the common
-margin. This reduced the `primal4` median by a factor of 50.8.
+margin. This reduced the `primal4` median by a factor of 50.7.
 
 On mixed constraints where the scaled bounds and Hessian entries
 have magnitudes at most one, the initial slack and price margin
@@ -76,7 +79,10 @@ The [138-model sweep](results/pareto/maros-price-full.tsv) at
 `db15c8e` started at a one-minute load average of 8.08. All five
 trials passed on 130 models for jkopt, 128 for the previous build
 and 120 for PIQP. The two coverage gains over the previous build
-were `cont-100` and `cont-200`. Among the 128 shared passes, jkopt
+were `cont-100` and `cont-200`. The former is sensitive to timing.
+The previous build passed four trials and timed out once at 617 ms,
+despite passing every trial in the focused comparison.
+Among the 128 shared passes, jkopt
 had 98 lower and 30 higher medians. Only 17 wins had disjoint
 timing ranges. No loss had disjoint ranges.
 
@@ -190,9 +196,11 @@ verification are outside the timer.
 | Peer | Verified jkopt / peer | Both | Faster / slower | Disjoint wins / losses | Joint wins / losses | License exclusions |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | PIQP 0.8.2 | 130 / 121 | 121 | 69 / 52 | 64 / 45 | 25 / 31 | 0 |
-| Gurobi 14.0.0 | 130 / 30 | 30 | 30 / 0 | 30 / 0 | 7 / 0 | 102 |
+| Gurobi 14.0.0 (includes Python model setup) | 130 / 30 | 30 | 30 / 0 | 30 / 0 | 7 / 0 | 102 |
 
-Joint wins require a lower median on at least one of time, primal
+The license restricted Gurobi to small models, where setup can
+account for a large fraction of elapsed time. Joint wins require
+a lower median on at least one of time, primal
 residual, dual residual and gap, with no increase on the other three.
 Gurobi returned an optimal status on 36 models. Six missed the
 independent check. The dual residual exceeded 1e-6 on `dpklo1` and
@@ -216,25 +224,28 @@ the trial archives.
 
 ```sh
 compare_prices() {
+  price_baseline=$1
+  shift
   uv run --python 3.14.6 --with gurobipy==14.0.0 scripts/compare_maros.py --rounds 5 --time-limit .5 \
-    --baseline "$saved/maros" --solvers jkopt piqp clarabel osqp gurobi --only "$@"
+    --baseline "$price_baseline" --solvers jkopt piqp clarabel osqp gurobi --only "$@"
 }
 # 08bb9d0
-compare_prices cont-050 cont-100 cont-200 hues-mod huestis yao aug2dcqp laser primalc2 cvxqp3_m qship12s ubh1 > "$saved/maros-equality-focus.tsv"
+compare_prices "$saved/maros" cont-050 cont-100 cont-200 hues-mod huestis yao aug2dcqp laser primalc2 cvxqp3_m qship12s ubh1 > "$saved/maros-equality-focus.tsv"
 # db15c8e
-compare_prices ubh1 dtoc3 qscorpio qship04s qship04l qship08s qship08l qship12s qship12l primal1 primal2 primal3 primal4 primalc2 qscfxm3 > "$saved/maros-price-focus.tsv"
+compare_prices "$saved/maros" ubh1 dtoc3 qscorpio qship04s qship04l qship08s qship08l qship12s qship12l primal1 primal2 primal3 primal4 primalc2 qscfxm3 > "$saved/maros-price-focus.tsv"
 uv run --python 3.14.6 scripts/compare_maros.py --rounds 5 --time-limit .5 --baseline "$saved/maros" \
   --solvers jkopt piqp > "$saved/maros-price-full.tsv"
 # 00463ca
-compare_prices dtoc3 yao liswet1 liswet7 ubh1 cont-050 cont-100 cont-200 hues-mod huestis primal1 primal2 primal3 primal4 > "$saved/maros-endpoint-focus.tsv"
+compare_prices "$saved/maros" dtoc3 yao liswet1 liswet7 ubh1 cont-050 cont-100 cont-200 hues-mod huestis primal1 primal2 primal3 primal4 > "$saved/maros-endpoint-focus.tsv"
 uv run --python 3.14.6 scripts/compare_maros.py --rounds 5 --time-limit .5 \
   --solvers jkopt piqp > "$saved/maros-endpoint-full.tsv"
-# Save the endpoint build for the next comparison.
+# Save the endpoint build separately for the next comparison.
+mkdir -p "$saved/endpoint"
 PYTHONPATH=scripts python3 -c 'from pathlib import Path
 import bench_binary, sys
-bench_binary.build(Path(sys.argv[1]), "maros", ["direct"])' "$saved"
+bench_binary.build(Path(sys.argv[1]), "maros", ["direct"])' "$saved/endpoint"
 # f45577b
-compare_prices dtoc3 qafiro qbrandy qetamacr qfffff80 qpcblend qscagr25 qscagr7 qscrs8 qsctap1 qsctap2 qsctap3 qshare1b > "$saved/maros-curvature-focus.tsv"
+compare_prices "$saved/endpoint/maros" dtoc3 qafiro qbrandy qetamacr qfffff80 qpcblend qscagr25 qscagr7 qscrs8 qsctap1 qsctap2 qsctap3 qshare1b > "$saved/maros-curvature-focus.tsv"
 uv run --python 3.14.6 --with gurobipy==14.0.0 scripts/compare_maros.py --rounds 5 --time-limit .5 \
   --solvers jkopt piqp gurobi > "$saved/maros-curvature-full.tsv"
 for mode in '' --ranges --quality; do
