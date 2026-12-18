@@ -44,6 +44,7 @@ class ComparisonTest(unittest.TestCase):
             ("maros-storage-full", "maros", ("jkopt", "piqp", "gurobi", "baseline"), 5),
             ("maros-storage-focus", 12, (*qp, "proxqp", "baseline"), 5),
             ("maros-storage-retest", 15, ("jkopt", "piqp", "gurobi", "baseline"), 9),
+            ("maros-reservation", 15, ("jkopt", "piqp", "gurobi", "baseline"), 9),
             ("maros-sparse-focus", 21, (*qp, "proxqp", "baseline"), 5),
             ("maros-sparse-full", "maros", (*qp, "proxqp", "baseline"), 5),
             ("netlib-adaptive-full", "netlib", (*lp, "gurobi"), 5),

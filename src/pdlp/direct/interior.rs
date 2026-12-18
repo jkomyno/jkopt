@@ -25,6 +25,63 @@ pub(in crate::pdlp) struct Inequalities {
     phase_one: bool,
 }
 
+fn reserved<T>(capacity: usize) -> Option<Vec<T>> {
+    let mut values = Vec::new();
+    values.try_reserve_exact(capacity).ok()?;
+    Some(values)
+}
+
+fn storage_size(problem: &Problem, phase_one: bool, limit: usize) -> Option<(usize, usize)> {
+    let m = problem.num_rows();
+    let (rows, vars) = (problem.row_bounds(), problem.var_bounds());
+    let lower = rows.lower().iter().chain(vars.lower());
+    let upper = rows.upper().iter().chain(vars.upper());
+    let side_count = |lo: f64, hi: f64| {
+        usize::from(lo.is_finite()) + usize::from(hi.is_finite() && (phase_one || hi != lo))
+    };
+
+    let mut count = 0;
+    let mut capacity = 0;
+    let starts = problem.constraints().row_ptr();
+
+    // Reserve once for both sides, bound rows and the Phase I column.
+    // Explicit zeros may leave unused slots, but no row needs to grow.
+    for (i, (&lo, &hi)) in lower.zip(upper).enumerate() {
+        let sides = side_count(lo, hi);
+
+        let width = if i < m {
+            (starts[i + 1] - starts[i]) as usize
+        } else {
+            1
+        };
+
+        count += sides;
+        capacity += sides * (width + usize::from(phase_one));
+    }
+
+    // A stored zero never contributes a coefficient. Only scan
+    // values when the structural estimate would overflow the offsets.
+    if capacity > limit {
+        for (i, (&lo, &hi)) in rows.lower().iter().zip(rows.upper()).enumerate() {
+            let sides = side_count(lo, hi);
+
+            let zeros = problem
+                .constraints()
+                .row(i)
+                .1
+                .iter()
+                .filter(|&&v| v == 0.)
+                .count();
+
+            capacity = capacity.checked_sub(sides * zeros)?;
+        }
+
+        (capacity <= limit).then_some(())?;
+    }
+
+    (count <= limit).then_some((count, capacity))
+}
+
 impl Inequalities {
     pub(in crate::pdlp) fn new(problem: &Problem, mode: Mode<'_>) -> Option<Self> {
         let (n, m) = (problem.num_vars(), problem.num_rows());
@@ -41,57 +98,15 @@ impl Inequalities {
         // Phase I variable always comes last, so no triplet sort is needed.
         let lower = rows.lower().iter().chain(vars.lower());
         let upper = rows.upper().iter().chain(vars.upper());
-        let mut count = 0;
-        let mut capacity = 0;
-        let starts = problem.constraints().row_ptr();
-
-        // Reserve once for both sides, bound rows and the Phase I column.
-        // Explicit zeros may leave unused slots, but no row needs to grow.
-        for (i, (&lo, &hi)) in lower.clone().zip(upper.clone()).enumerate() {
-            let sides = usize::from(lo.is_finite())
-                + usize::from(hi.is_finite() && (scales.is_none() || hi != lo));
-
-            let width = if i < m {
-                (starts[i + 1] - starts[i]) as usize
-            } else {
-                1
-            };
-
-            count += sides;
-            capacity += sides * (width + usize::from(scales.is_none()));
-        }
-
-        // A stored zero never contributes a coefficient. Only scan
-        // values when the structural estimate would overflow the offsets.
-        if capacity > u32::MAX as usize {
-            for (i, (&lo, &hi)) in rows.lower().iter().zip(rows.upper()).enumerate() {
-                let sides = usize::from(lo.is_finite())
-                    + usize::from(hi.is_finite() && (scales.is_none() || hi != lo));
-
-                let zeros = problem
-                    .constraints()
-                    .row(i)
-                    .1
-                    .iter()
-                    .filter(|&&v| v == 0.)
-                    .count();
-
-                capacity -= sides * zeros;
-            }
-
-            u32::try_from(capacity).ok()?;
-        }
-
-        u32::try_from(count).ok()?;
-
-        let mut offsets = Vec::with_capacity(count + 1);
+        let (count, capacity) = storage_size(problem, scales.is_none(), u32::MAX as usize)?;
+        let mut offsets = reserved(count.checked_add(1)?)?;
         offsets.push(0);
 
-        let mut columns = Vec::with_capacity(capacity);
-        let mut coefficients = Vec::with_capacity(capacity);
-        let mut bounds = Vec::with_capacity(count);
-        let mut prices = Vec::with_capacity(count);
-        let mut fixed = Vec::with_capacity(count);
+        let mut columns = reserved(capacity)?;
+        let mut coefficients = reserved(capacity)?;
+        let mut bounds = reserved(count)?;
+        let mut prices = reserved(count)?;
+        let mut fixed = reserved(count)?;
 
         for (i, (&lo, &hi)) in lower.zip(upper).enumerate() {
             for (side, bound) in [(1.0, lo), (-1.0, hi)] {
@@ -771,6 +786,12 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
+        // A narrow offset limit forces the explicit-zero recount.
+        assert_eq!(storage_size(&p, true, 10), Some((4, 10)));
+        assert_eq!(storage_size(&p, true, 9), None);
+        assert_eq!(storage_size(&p, false, 5), Some((3, 5)));
+        assert_eq!(storage_size(&p, false, 4), None);
+        assert!(reserved::<f64>(usize::MAX).is_none());
         let system = Inequalities::new(&p, Mode::PhaseOne).unwrap();
         assert_eq!(system.matrix.row_ptr(), [0, 3, 6, 8, 10]);
         assert_eq!(system.matrix.row(0).0, [0, 2, 3]);

@@ -138,7 +138,7 @@ optimal status on 36 models. Six failed the independent checks.
 PIQP missed the budget on one `qship12l` trial. The strict dominance
 check still fails.
 
-Among the 130 shared passes, 118 had identical median objectives
+In the 138-model run, 118 of 130 shared passes had identical median objectives
 and residuals. The other 12 appear below with median
 times and ranges in milliseconds.
 
@@ -180,8 +180,8 @@ had against PIQP in the same trials. The four additional wins were
 unchanged residuals and overlapping timing ranges.
 
 The [nine-round retest](results/pareto/maros-storage-retest.tsv)
-compared `3078085` with `ed44f0b` on 15 models. Only the two
-`qgrow` wins repeated against PIQP. Medians were 3.438 vs 3.735 ms
+compared `3078085` with `ed44f0b` on 15 models. Of the four new wins against PIQP, only the two
+`qgrow` wins repeated. Medians were 3.438 vs 3.735 ms
 on `qgrow7` and 7.691 vs 8.353 ms on `qgrow15`, with overlapping
 ranges on both. PIQP narrowly led on `qgrow22` at 14.437 vs
 14.485 ms. Against the previous build, jkopt improved 11 medians
@@ -189,6 +189,13 @@ and lost four. Three wins and no losses had disjoint ranges.
 The `hs21` medians both rounded to 72 microseconds and `qship12l`
 improved from 143.559 to 140.323 ms. The speedup on `primalc8`
 repeated at 1.240 vs 0.244 ms.
+
+The [final repeat](results/pareto/maros-reservation.tsv) used the
+same 15 cases after switching to fallible storage reservations.
+The run overlapped the Rust checks. The two additional PIQP median
+wins repeated, with overlapping ranges. On `primalc8`, the median
+fell from 1.205 to 0.244 ms. These timings compare the entire series
+with `ed44f0b` and cannot isolate the cost of the reservation change.
 
 ### Reproducing the comparisons
 
@@ -235,11 +242,21 @@ compare_interior 5 base > "$saved/maros-storage-full.tsv"
 compare_interior 5 base clarabel osqp proxqp --only qsctap1 qsctap2 qsctap3 primalc1 primalc2 primalc5 primalc8 qgrow7 qgrow15 qgrow22 qadlittl qscsd8 > "$saved/maros-storage-focus.tsv"
 # 3078085
 compare_interior 9 base --only cvxqp3_s hs268 hs21 dual4 qship12l qship08l stcqp2 qgrow22 primalc5 qgrow15 qgrow7 primalc8 qadlittl qscsd8 qsctap3 > "$saved/maros-storage-retest.tsv"
-# Checkout containing the new archives and profiling script
+# Checkout containing the fallible reservations and final archive
+compare_interior 9 base --only cvxqp3_s hs268 hs21 dual4 qship12l qship08l stcqp2 qgrow22 primalc5 qgrow15 qgrow7 primalc8 qadlittl qscsd8 qsctap3 > "$saved/maros-reservation.tsv"
 python3 -B scripts/netlib_heap.py --maros "$saved/base/maros" "$saved/reuse/maros"
 python3 -B scripts/netlib_heap.py --maros "$saved/base/maros" "$saved/measured/maros"
+for trial in 1 2 3 4 5; do
+  for model in qsctap3 qgrow22 primalc8; do
+    set -- base measured
+    if [ "$((trial % 2))" = 0 ]; then set -- measured base; fi
+    for build do
+      /usr/bin/time -lp "$saved/$build/maros" --max-nnz 1000000 --method auto --only "$model" --time-limit .5 --tolerance 1e-6
+    done
+  done
+done
 for mode in '' --ranges --quality; do
-  python3 -B scripts/pareto_report.py $mode --suite maros-storage-full --suite maros-storage-focus --suite maros-storage-retest \
+  python3 -B scripts/pareto_report.py $mode --suite maros-storage-full --suite maros-storage-focus --suite maros-storage-retest --suite maros-reservation \
     --suite maros-coupling-focus --suite maros-centering-full --suite maros-centering-focus
 done
 ```

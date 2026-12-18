@@ -247,6 +247,7 @@ if __name__ == "__main__":
         ("maros-storage-full", "jkopt", 5),
         ("maros-storage-focus", "jkopt", 5),
         ("maros-storage-retest", "jkopt", 9),
+        ("maros-reservation", "jkopt", 9),
         ("maros-sparse-focus", "jkopt", 5),
         ("maros-sparse-full", "jkopt", 5),
         ("netlib-adaptive-full", "auto", 5),
