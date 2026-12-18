@@ -209,6 +209,8 @@ if __name__ == "__main__":
             sep="\t",
         )
     for args in [
+        ("miplib-audit-reference", "jkopt", 1),
+        ("miplib-full", "jkopt", 1),
         ("cblib-audit-timeouts", "jkopt", 2),
         ("maros-audit-timeouts", "jkopt", 2),
         ("cblib-audit-retest", "jkopt", 5),
@@ -468,6 +470,8 @@ if __name__ == "__main__":
         if requested and args[0] not in requested:
             continue
         has_resources = args[0] in (
+            "miplib-audit-reference",
+            "miplib-full",
             "miplib-audit-retest",
             "miplib-holdout",
             "compact",

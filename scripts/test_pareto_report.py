@@ -38,6 +38,8 @@ class ComparisonTest(unittest.TestCase):
             ("cblib-audit-retest", 5, cone, 5),
             ("cblib-audit-timeouts", 8, cone, 2),
             ("miplib-holdout", "holdout", mip, 1),
+            ("miplib-full", "miplib", mip, 1),
+            ("miplib-audit-reference", 1, mip, 1),
             ("miplib-audit-retest", 5, mip, 5),
         ]:
             with self.subTest(suite=suite):
@@ -48,6 +50,9 @@ class ComparisonTest(unittest.TestCase):
                     self.assertEqual(cases, {(None, row["name"]) for row in manifest})
                 else:
                     self.assertEqual(len(cases), models)
+                limits = ("limit_s", "wall_limit_s") if solvers == mip else ("limit", "tolerance")
+                settings = {tuple(float(row[field]) for field in limits) for row in rows}
+                self.assertEqual(len(settings), 1)
                 observed = Counter(
                     ((row.get("manifest"), row["name"]), row["solver"], int(row.get("round", row.get("trial", 1))))
                     for row in rows
