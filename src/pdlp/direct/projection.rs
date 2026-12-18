@@ -7,7 +7,7 @@
 use super::{Instant, Problem, Settings, box_bounds};
 use crate::pdlp::Point;
 
-pub(super) fn candidate(p: &Problem) -> bool {
+pub(in crate::pdlp) fn candidate(p: &Problem) -> bool {
     let n = p.num_vars();
     (1..=64).contains(&n)
         && p.num_rows() >= 8 * n
@@ -219,7 +219,7 @@ impl Basis {
     }
 }
 
-pub(super) fn solve(
+pub(in crate::pdlp) fn solve(
     p: &Problem,
     settings: &Settings,
     start: Instant,
@@ -340,6 +340,27 @@ mod tests {
         assert_eq!(edited.status, Status::Optimal);
         assert!((edited.objective + 12.).abs() < 1e-10);
         assert!((edited.y.iter().sum::<f64>() - 6.).abs() < 1e-10);
+    }
+
+    #[test]
+    fn singular_metric_caches_fallback_and_charges_trial() {
+        let mut p = model();
+        p.set_quadratic(Csr::from_triplets(2, 2, [(0, 0, -2.)]).unwrap())
+            .unwrap();
+        let mut solver = Solver::new_auto(&p, Settings::default()).unwrap();
+        let result = solver.solve();
+        assert_eq!(result.status, Status::Optimal);
+        assert!((result.objective + 1.).abs() < 1e-5);
+        assert!(matches!(solver.backend, crate::pdlp::Backend::Direct(_)));
+        assert_eq!(solver.solve().iterations, 0);
+
+        let settings = Settings {
+            iteration_limit: 2,
+            ..Settings::default()
+        };
+        let result = Solver::new_auto(&p, settings).unwrap().solve();
+        assert_eq!(result.status, Status::IterationLimit);
+        assert_eq!(result.iterations, 2);
     }
 
     #[test]

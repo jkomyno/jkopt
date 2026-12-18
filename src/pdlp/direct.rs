@@ -4,7 +4,7 @@
 //! The identity block makes variable bounds part of the same projection as row bounds.
 
 pub(super) mod interior;
-mod projection;
+pub(super) mod projection;
 mod regression;
 
 use faer::dyn_stack::{MemBuffer, MemStack};
@@ -409,7 +409,17 @@ impl Direct {
         settings: &Settings,
         center: &mut super::Point,
     ) -> Solution {
-        let start = Instant::now();
+        self.solve_since(problem, settings, center, Instant::now(), 0)
+    }
+
+    pub(super) fn solve_since(
+        &mut self,
+        problem: &Problem,
+        settings: &Settings,
+        center: &mut super::Point,
+        start: Instant,
+        mut iterations: u64,
+    ) -> Solution {
         let linear = problem.quadratic().is_none();
         let mut certificate = if linear {
             super::presolve::inspect(problem, center, settings, start)
@@ -446,7 +456,6 @@ impl Direct {
             split.project(activity * split.scale + lambda / (split.scale * split.penalty));
         }
 
-        let mut iterations = 0_u64;
         let mut factored = 0_u64;
         let mut balance: Option<f64> = None;
         let regression = regression::matches(problem);
@@ -516,13 +525,7 @@ impl Direct {
 
             // Try the structured fit once. If it fails, fall back to the
             // regular budgeted interior trial and cached ADMM factor.
-            let attempt = if iterations == 0
-                && !linear
-                && self.trial_limit.is_some()
-                && projection::candidate(problem)
-            {
-                projection::solve(problem, settings, start, &mut iterations)
-            } else if regression && iterations == 0 {
+            let attempt = if regression && iterations == 0 {
                 regression::fit(problem, settings, start, &mut iterations)
             } else if iterations >= warmup
                 && (!rescue || factored > 0)

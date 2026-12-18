@@ -1,4 +1,4 @@
-//! Cold-start LP method selection. Once simplex takes over it owns the session.
+//! Automatic LP and QP method selection. Fallback solvers own subsequent solves.
 
 mod active;
 mod assignment;
@@ -255,7 +255,9 @@ impl Solver {
     /// # Errors
     ///
     /// Returns the errors of [`Self::new_simplex`] for LPs and
-    /// [`Self::new_direct`] for quadratic models.
+    /// [`Self::new_direct`] for quadratic models. Tall dense QPs defer
+    /// factorization until fallback. A failure then returns
+    /// [`Status::NumericalError`] from [`Self::solve`].
     ///
     /// ```
     /// use jkopt::{Bounds, Csr, Problem, Settings, Solver, Status};
@@ -270,6 +272,17 @@ impl Solver {
     pub fn new_auto(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
         #[cfg(feature = "direct")]
         if problem.quadratic().is_some() {
+            if super::direct::projection::candidate(problem) {
+                validate_settings(&settings)?;
+                super::validate_direct(problem, &settings)?;
+                return Ok(Self {
+                    problem: problem.clone(),
+                    center: Point::zero(problem),
+                    settings,
+                    backend: Backend::Auto,
+                });
+            }
+
             let mut solver = Self::new_direct(problem, settings)?;
 
             if let Backend::Direct(direct) = &mut solver.backend {
@@ -311,6 +324,11 @@ impl Solver {
             return result;
         }
 
+        #[cfg(feature = "direct")]
+        if self.problem.quadratic().is_some() {
+            return self.solve_tall(start);
+        }
+
         if let Some(point) = super::face::trial(&self.problem, || {
             self.settings.cancelled()
                 || self
@@ -345,6 +363,48 @@ impl Solver {
         result.iterations += iterations;
         result.solve_time = start.elapsed();
         result
+    }
+
+    #[cfg(feature = "direct")]
+    fn solve_tall(&mut self, start: Instant) -> Solution {
+        let mut iterations = 0;
+
+        if let Some(point) =
+            super::direct::projection::solve(&self.problem, &self.settings, start, &mut iterations)
+            && let Some(result) = self.accept(&point, iterations, start)
+        {
+            self.center = point;
+            return result;
+        }
+
+        let status = if iterations >= self.settings.iteration_limit {
+            Status::IterationLimit
+        } else if self.settings.expired(start) {
+            Status::TimeLimit
+        } else if let Ok(mut direct) = super::direct::Direct::new(&self.problem) {
+            direct.enable_interior(&self.problem);
+            let result = direct.solve_since(
+                &self.problem,
+                &self.settings,
+                &mut self.center,
+                start,
+                iterations,
+            );
+            self.backend = Backend::Direct(Box::new(direct));
+            self.keep_point(&result);
+
+            return result;
+        } else {
+            Status::NumericalError
+        };
+
+        let check = kkt::evaluate(
+            &self.problem,
+            &self.center.x,
+            &self.center.y,
+            &mut kkt::Products::default(),
+        );
+        self.solution_at(&self.center, check, iterations, start, status)
     }
 
     fn trial(&self, start: Instant, iterations: &mut u64) -> Option<Point> {
@@ -454,9 +514,21 @@ impl Solver {
             &mut kkt::Products::default(),
         );
 
+        (check.worst() <= self.settings.tolerance)
+            .then(|| self.solution_at(point, check, iterations, start, Status::Optimal))
+    }
+
+    fn solution_at(
+        &self,
+        point: &Point,
+        check: kkt::Kkt,
+        iterations: u64,
+        start: Instant,
+        status: Status,
+    ) -> Solution {
         let sign = self.problem.sense().sign();
-        (check.worst() <= self.settings.tolerance).then(|| Solution {
-            status: Status::Optimal,
+        Solution {
+            status,
             certificate: None,
             x: point.x.clone(),
             y: point.y.iter().map(|y| y * sign).collect(),
@@ -470,7 +542,7 @@ impl Solver {
             iterations,
             restarts: 0,
             solve_time: start.elapsed(),
-        })
+        }
     }
 }
 

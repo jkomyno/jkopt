@@ -706,13 +706,7 @@ impl Solver {
         validate_settings(&settings)?;
         #[cfg(feature = "direct")]
         {
-            if settings.device != Device::Cpu
-                || settings.precision != Precision::F64
-                || settings.threads != 1
-                || !problem.cones().is_empty()
-            {
-                return Err(SettingsError::UnsupportedDirectProblem);
-            }
+            validate_direct(problem, &settings)?;
             let direct = direct::Direct::new(problem)?;
             Ok(Self {
                 problem: problem.clone(),
@@ -1016,6 +1010,18 @@ impl Solver {
             }
         }
     }
+}
+
+#[cfg(feature = "direct")]
+fn validate_direct(problem: &Problem, settings: &Settings) -> Result<(), SettingsError> {
+    if settings.device != Device::Cpu
+        || settings.precision != Precision::F64
+        || settings.threads != 1
+        || !problem.cones().is_empty()
+    {
+        return Err(SettingsError::UnsupportedDirectProblem);
+    }
+    Ok(())
 }
 
 fn validate_settings(settings: &Settings) -> Result<(), SettingsError> {
