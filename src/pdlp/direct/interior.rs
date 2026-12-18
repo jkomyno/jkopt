@@ -191,6 +191,17 @@ pub(in crate::pdlp) struct NewtonSystem<'a> {
     primal_shift: f64,
     dual_shift: f64,
     inequalities: usize,
+    work: Work,
+}
+
+// Both predictor and corrector overwrite the same direction. Only the
+// optional extra correction needs a second direction to compare against.
+struct Work {
+    rhs: Vec<f64>,
+    corrected: Vec<f64>,
+    residual: Vec<f64>,
+    step: Vec<f64>,
+    extra: Vec<f64>,
 }
 
 impl<'a> NewtonSystem<'a> {
@@ -313,6 +324,13 @@ impl<'a> NewtonSystem<'a> {
                 signs
             }),
             inequalities,
+            work: Work {
+                rhs: vec![0.; n + m],
+                corrected: Vec::new(),
+                residual: Vec::new(),
+                step: vec![0.; n + 2 * m],
+                extra: Vec::new(),
+            },
         })
     }
 
@@ -339,7 +357,13 @@ impl<'a> NewtonSystem<'a> {
         let (n, m) = (matrix.ncols(), matrix.nrows());
         let Iterate { x, slack, y } = state;
 
-        let mut rhs = vec![0.0; n + m];
+        let Work {
+            rhs,
+            corrected,
+            residual,
+            step,
+            extra,
+        } = &mut self.work;
 
         for (j, &cost) in objective.iter().enumerate() {
             rhs[j] = -cost
@@ -438,12 +462,15 @@ impl<'a> NewtonSystem<'a> {
             }
         };
 
-        let mut direction = |base: &[f64]| {
-            let mut delta = base.to_vec();
-            solve(&mut delta)?;
+        let mut direction = |base: &[f64], output: &mut [f64]| {
+            let (delta, ds) = output.split_at_mut(n + m);
+            delta.copy_from_slice(base);
+            solve(delta)?;
 
             for _ in 0..refinements {
-                let mut residual = base.to_vec();
+                residual.clear();
+                residual.extend_from_slice(base);
+
                 let (dx, dy) = delta.split_at(n);
 
                 if let Some(q) = &self.problem.hessian {
@@ -481,33 +508,33 @@ impl<'a> NewtonSystem<'a> {
                 {
                     break;
                 }
-                solve(&mut residual)?;
+                solve(residual)?;
 
-                for (value, correction) in delta.iter_mut().zip(residual) {
+                for (value, correction) in delta.iter_mut().zip(residual.iter()) {
                     *value += correction;
                 }
             }
 
             let (dx, dy) = delta.split_at(n);
-            let ds: Vec<_> = (0..m)
-                .map(|i| {
-                    if fixed[i] {
-                        0.0
-                    } else if slack[i] < y[i] {
-                        // Near an active bound, forming A dx + Ax - b - s
-                        // loses the small slack. Use S dy + Y ds instead.
-                        (rhs[n + i] - base[n + i]) - slack[i] * (1.0 + dy[i] / y[i])
-                    } else {
-                        matrix.row_dot(i, dx) + rhs[n + i] - slack[i]
-                    }
-                })
-                .collect();
-            let alpha = fraction(slack, &ds, fixed);
+
+            for (i, d) in ds.iter_mut().enumerate() {
+                *d = if fixed[i] {
+                    0.0
+                } else if slack[i] < y[i] {
+                    // Near an active bound, forming A dx + Ax - b - s
+                    // loses the small slack. Use S dy + Y ds instead.
+                    (rhs[n + i] - base[n + i]) - slack[i] * (1.0 + dy[i] / y[i])
+                } else {
+                    matrix.row_dot(i, dx) + rhs[n + i] - slack[i]
+                };
+            }
+            let alpha = fraction(slack, ds, fixed);
             let beta = fraction(y, dy, fixed);
-            Some((delta, ds, alpha, beta))
+            Some((alpha, beta))
         };
 
-        let (affine, ds, alpha, beta) = direction(&rhs)?;
+        let (alpha, beta) = direction(rhs, step)?;
+        let (affine, ds) = step.split_at(n + m);
 
         if self.inequalities == 0 {
             // Equality QPs have no complementarity to center. The full
@@ -528,7 +555,8 @@ impl<'a> NewtonSystem<'a> {
         // multipliers on inactive inequalities all the way to zero.
         let floor = if self.problem.phase_one { 0.0 } else { 0.02 };
         let target = mu * (predicted / mu).clamp(0.0, 1.0).powi(3).max(floor);
-        let mut corrected = rhs.clone();
+
+        corrected.clone_from(rhs);
 
         for i in 0..m {
             if fixed[i] {
@@ -536,7 +564,7 @@ impl<'a> NewtonSystem<'a> {
             }
             corrected[n + i] += (ds[i] * dy[i] - target) / y[i];
         }
-        let (mut step, mut ds, mut alpha, mut beta) = direction(&corrected)?;
+        let (mut alpha, mut beta) = direction(corrected, step)?;
 
         // Project the predicted complementarity products into a neighborhood
         // of the central path just beyond the feasible step. Keep a correction
@@ -551,23 +579,26 @@ impl<'a> NewtonSystem<'a> {
 
                 for i in 0..m {
                     if !fixed[i] {
-                        let product = (slack[i] + a * ds[i]) * (y[i] + b * step[n + i]);
+                        let product = (slack[i] + a * step[n + m + i]) * (y[i] + b * step[n + i]);
                         let shift = (product.clamp(0.1 * target, 10. * target) - product)
                             .max(-10. * target);
                         corrected[n + i] -= shift / y[i];
                     }
                 }
-                let next = direction(&corrected)?;
 
-                if next.2 + next.3 < alpha + beta + 0.02
-                    || !next.0.iter().chain(&next.1).all(|v| v.is_finite())
-                {
+                extra.resize(step.len(), 0.);
+                let next = direction(corrected, extra)?;
+
+                if next.0 + next.1 < alpha + beta + 0.02 || !extra.iter().all(|v| v.is_finite()) {
                     break;
                 }
-                (step, ds, alpha, beta) = next;
+                std::mem::swap(step, extra);
+
+                (alpha, beta) = next;
             }
         }
 
+        let (step, ds) = step.split_at(n + m);
         let (dx, dy) = step.split_at(n);
 
         for j in 0..n {
