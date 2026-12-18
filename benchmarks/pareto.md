@@ -15,7 +15,7 @@ The earlier PIQP lead on `ksip` reversed in the projection runs below.
 ## Next three priorities
 
 1. **Improve QP accuracy and time together.** PIQP still won
-   35 of 121 shared timings in the [scaling sweep](#scaling-and-sparse-row-access).
+   32 of 120 shared timings in the [sparse row sweep](#sparse-hessian-rows-and-single-variable-constraints).
    Profile ordering and factorization on `qship04l`, `qship04s` and
    `qscrs8` while tracking the duality gap.
 2. **Reduce LP factorization cost.** On [dfl001](#dfl001-factorization)
@@ -31,6 +31,78 @@ The earlier PIQP lead on `ksip` reversed in the projection runs below.
    improvement](#mandatory-integer-costs). Keep the separate
    [reference dispute](milp-23.md#why-the-official-audit-fails) out of
    the win count until it is resolved.
+
+## Sparse Hessian rows and single-variable constraints
+
+The [Newton solver](../src/pdlp/direct/interior.rs) now records nonempty
+Hessian rows when the number of stored coefficients is below half the
+variable count. It reuses that list for the gradient and iterative
+refinement. Only 14 variables occur in the quadratic objective of each
+`qship` model, and 33 in `qscrs8`. A shared routine computes each
+constraint's activity and contribution to the dual residual, handling
+single-variable rows directly. The factorization and stopping tests
+are unchanged.
+
+Two ordering experiments were discarded. Lowering the AMD density
+parameter from 10 to 1 increased factor storage on `qship04l` from
+17,486 to 31,848 values. Ordering trailing single-variable rows before
+the remaining system improved all ten development medians in seven
+rounds, but raised the duality gap on `qgrow7` from 2.4e-10 to 8.4e-9.
+That experiment changed floating-point elimination order. The retained
+single-variable optimization only changes how the solver reads a row
+during matrix-vector products.
+
+The [15-round development run](results/pareto/maros-rows-focus.tsv)
+improved seven of ten medians. The median prior/new time ratio was
+1.014× and all ten timing ranges overlapped. Both builds beat PIQP
+on four timings. These runs shared the machine with validation jobs.
+
+In the [five-round sweep](results/pareto/maros-rows.tsv) at 1e-6 and
+0.5 seconds, both builds verified the same 129 of 138 cases every
+round. All four quality measures matched on those cases. The new
+build improved 89 medians, lost 39 and tied one. The median per-model
+speedup was 1.011×. The sum of medians fell from 1.367 to 1.361 seconds.
+Only three gains and no losses had disjoint timing ranges. Both builds
+beat PIQP 0.8.2 on 88 of 120 shared timings. PIQP retained the lower
+median gap, 7.96e-11 against 8.64e-10.
+
+In round one, both builds exceeded the budget on `cont-101`. Both
+passed it in the remaining four rounds. In the [first export
+check](results/maros-rows-points.tsv) the candidate timed out there
+and the baseline solved it. Iterations and solution digests matched
+on all 129 cases that both solved.
+
+After validation finished, a [21-round repeat](results/pareto/maros-rows-repeat.tsv)
+covered the ten development cases plus five with timing spikes or
+budget concerns during the sweep. Both builds passed `cont-101` in
+every repeat. The candidate improved 14 of 15 medians, with a median
+speedup of 1.015×. Only `dtoc3` was slower, by less than a microsecond.
+All ranges overlapped. A [second export check](results/maros-rows-points-repeat.tsv)
+matched iteration counts and solution digests on all 130 solved cases.
+Neither repeat replaces the original trials.
+
+| Model | Prior ms | New ms | PIQP ms |
+| --- | ---: | ---: | ---: |
+| qship04l | 5.886 | 5.780 | 4.926 |
+| qship04s | 4.374 | 4.247 | 3.488 |
+| qscrs8 | 5.367 | 5.214 | 4.380 |
+
+### Reproduce the sparse row runs
+
+Use the [build helper](#reproduce-the-three-solver-comparisons)
+to save the direct-feature Maros benchmark at `6a3ba2b` in
+`$d/base`. Run the following at `ec47ec7`. The trials used saved
+release binaries with the same comparison script. The only source
+changes after building were whitespace, debug assertions and tests.
+Use the [same export procedure](#reproduce-the-scaling-runs) for the
+separate digest checks.
+
+```sh
+set -- qship04l qship04s qscrs8 qsierra qscsd1 qsctap3 qscfxm1 qgrow7 qrecipe qstandat
+uv run --python 3.14.6 scripts/compare_maros.py --rounds 15 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt piqp --only "$@"
+uv run --python 3.14.6 scripts/compare_maros.py --rounds 5 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt piqp
+uv run --python 3.14.6 scripts/compare_maros.py --rounds 21 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt piqp --only "$@" cont-101 dtoc3 primal1 qship08l liswet8
+```
 
 ## Scaling and sparse row access
 
