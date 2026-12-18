@@ -187,9 +187,7 @@ fn reduction_plan(p: &Problem, iterations: u64) -> Option<ReductionPlan> {
         return (m >= 512 || n < 2 * m).then_some(ReductionPlan::Equality);
     }
 
-    let wide = 4 * n >= 7 * m;
-
-    if !budget || (wide && (m > 1024 || 2 * n > 5 * m)) {
+    if !budget {
         return None;
     }
 
@@ -199,6 +197,33 @@ fn reduction_plan(p: &Problem, iterations: u64) -> Option<ReductionPlan> {
         .zip(rows.upper())
         .filter(|(l, u)| l == u)
         .count();
+
+    // A tall sparse system can keep its short pivot rows as bounds.
+    // Wide systems also benefit when most rows are equations and
+    // many columns have an explicit box to preserve.
+    if 2 * equalities >= m {
+        let tall = m > 1024 && n < m && nnz <= 5 * n;
+        let wide_box = (512..=1024).contains(&m)
+            && n >= 4 * m
+            && nnz <= 6 * n
+            && p.var_bounds()
+                .upper()
+                .iter()
+                .filter(|v| v.is_finite())
+                .count()
+                * 2
+                >= n;
+
+        if tall || wide_box {
+            return Some(ReductionPlan::Boxed);
+        }
+    }
+
+    let wide = 4 * n >= 7 * m;
+
+    if wide && (m > 1024 || 2 * n > 5 * m) {
+        return None;
+    }
 
     if 3 * equalities < m {
         if wide || m > 1024 || equalities == 0 {
@@ -614,13 +639,27 @@ impl Solver {
                 }
             }
             if !expired() && try_interior(&self.problem, self.settings.iteration_limit) {
-                return super::boost::interior(
+                // Dense columns make restarting simplex expensive. Give
+                // the Newton trial more of the original deadline and a
+                // wider initial margin, keeping its iteration cap.
+                let margin = if self.problem.num_rows() >= 1024
+                    && self.problem.num_vars() >= 2 * self.problem.num_rows()
+                    && self.problem.constraints().nnz() >= 10 * self.problem.num_vars()
+                {
+                    opts.time_limit = self.settings.time_limit.map(|t| t - t / 10);
+                    0.05
+                } else {
+                    0.01
+                };
+
+                return super::boost::interior_with_margin(
                     &self.problem,
                     &self.center,
                     &opts,
                     start,
                     iterations,
                     super::direct::TRIAL_VALUES,
+                    margin,
                 );
             }
         }
@@ -840,6 +879,33 @@ mod tests {
 
             assert!(reduction_plan(&p, budget) == Some(ReductionPlan::Simplex));
             assert!(reduction_plan(&p, budget - 1) != Some(ReductionPlan::Simplex));
+        }
+    }
+
+    #[test]
+    fn mixed_boxed_reduction_requires_equations_and_pivot_budget() {
+        for (m, n) in [(2048, 2000), (512, 2048)] {
+            let entries = (0..n).flat_map(|j| [(j % m, j, 1.), ((j + 1) % m, j, -1.)]);
+            let a = Csr::from_triplets(m, n, entries).unwrap();
+            let budget = 8 * m as u64;
+
+            for ranged in [m / 2, m / 2 + 1] {
+                let mut upper = vec![0.; m];
+                upper[..ranged].fill(1.);
+                let p = Problem::minimize(
+                    vec![1.; n],
+                    a.clone(),
+                    Bounds::new(vec![0.; m], upper).unwrap(),
+                    Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+                )
+                .unwrap();
+
+                assert_eq!(
+                    reduction_plan(&p, budget) == Some(ReductionPlan::Boxed),
+                    ranged == m / 2
+                );
+                assert!(reduction_plan(&p, budget - 1).is_none());
+            }
         }
     }
 

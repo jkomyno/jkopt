@@ -301,7 +301,28 @@ impl Simplex {
     }
 
     pub(super) fn automatic(problem: &Problem, iterations: u64) -> Result<Self, SettingsError> {
-        Self::priced(problem, iterations, Scaling::Automatic, DualPricing::Exact)
+        let pricing = DualPricing::Exact;
+        #[cfg(feature = "direct")]
+        let pricing = {
+            let (m, n) = (problem.num_rows(), problem.num_vars());
+            let bounds = problem.var_bounds();
+            // Large, wide bases with free columns can need a dual feasibility
+            // phase. Reuse weights only on short auxiliary pivot rows.
+            if m > 1024
+                && n / 2 >= m
+                && iterations / 8 >= m as u64
+                && bounds
+                    .lower()
+                    .iter()
+                    .zip(bounds.upper())
+                    .any(|(l, u)| l.is_infinite() && u.is_infinite())
+            {
+                DualPricing::SparsePhaseOne
+            } else {
+                pricing
+            }
+        };
+        Self::priced(problem, iterations, Scaling::Automatic, pricing)
     }
 
     pub(super) fn priced(
@@ -2805,6 +2826,31 @@ mod tests {
         let original = simplex.start(&lp, Phase::Optimize);
         assert_eq!(original.bounds[0].hi, f64::INFINITY);
         assert_eq!(original.bounds[n].hi, 2.);
+    }
+
+    #[cfg(feature = "direct")]
+    #[test]
+    fn wide_free_columns_enable_sparse_auxiliary_pricing_with_budget() {
+        let m = 1025;
+        let n = 2 * m;
+        let entries = (0..n).map(|j| (j % m, j, 1.));
+        let lp = Problem::minimize(
+            vec![1.; n],
+            Csr::from_triplets(m, n, entries).unwrap(),
+            Bounds::equal_to(vec![1.; m]).unwrap(),
+            Bounds::free(n),
+        )
+        .unwrap();
+
+        let budget = 8 * m as u64;
+        assert!(matches!(
+            Simplex::automatic(&lp, budget).unwrap().pricing,
+            DualPricing::SparsePhaseOne
+        ));
+        assert!(matches!(
+            Simplex::automatic(&lp, budget - 1).unwrap().pricing,
+            DualPricing::Exact
+        ));
     }
 
     #[test]
