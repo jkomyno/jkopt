@@ -8,6 +8,7 @@ import unittest
 from fractions import Fraction
 from importlib.util import find_spec
 from pathlib import Path
+from random import Random
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -23,7 +24,7 @@ from compare_netlib import (
     solve_gurobi,
     solve_highs,
 )
-from generated_lps import generate
+from generated_lps import chains, generate
 from verify_rays import margin
 
 
@@ -159,6 +160,13 @@ class ComparisonTest(unittest.TestCase):
                 cases = list(csv.DictReader(manifest, delimiter="\t"))
             self.assertEqual(len(cases), 4)
             self.check_scale_pairs(directory, cases)
+
+    def test_only_alternate_blocks_close_cycles(self):
+        for cycles in (False, True):
+            _, _, columns = chains(128, Random(42), cycles)
+            for i in range(15, 128, 16):
+                expected = [i, i - 15] if cycles and i // 16 % 2 else [i]
+                self.assertEqual([row for row, _ in columns[i][1]], expected)
 
     def test_chains_and_cycles_keep_optima_under_scaling(self):
         with tempfile.TemporaryDirectory() as tmp:

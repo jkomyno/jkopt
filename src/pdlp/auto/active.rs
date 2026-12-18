@@ -274,6 +274,18 @@ mod tests {
     }
 
     #[test]
+    fn refresh_reactivates_a_coordinate_after_an_empty_working_set() {
+        // Unit demand adds one to the shifted residual per sweep. The
+        // first coordinate needs more than 9 units to overcome its cost,
+        // so the working sets after sweeps 5 and 9 are both empty.
+        let p = blocks(1.);
+        let mut used = 0;
+        let point = solve(&p, &Settings::default(), Instant::now(), &mut used).unwrap();
+        assert!(used > 12);
+        assert_eq!(point.x, [1., 0., 0., 0.].repeat(32));
+    }
+
+    #[test]
     fn restores_scaled_prices_for_maximization() {
         let p = blocks(2.);
         assert!(candidate(&p));
