@@ -42,7 +42,10 @@ def compare(suite, local, rounds, resources=False, losses=False, strict=False, q
             group = samples[row["solver"]][key]
             if trial in group:
                 raise ValueError(f"duplicate trial for {suite} {key}")
-            elapsed = checked_time(suite, row)
+            try:
+                elapsed = checked_time(suite, row)
+            except (KeyError, TypeError, ValueError) as error:
+                raise ValueError(f"invalid solve record for {suite} {key}") from error
             if elapsed is not None and not (isfinite(elapsed) and elapsed >= 0):
                 raise ValueError(f"invalid solve time for {suite} {key}")
             if elapsed is None:
@@ -85,7 +88,9 @@ def compare(suite, local, rounds, resources=False, losses=False, strict=False, q
                 if case not in cases:
                     reason = "unpaired"
                 elif (solver, case) in excluded:
-                    reason = "license_exclusion" if a else "unverified_and_license_exclusion"
+                    reason = (
+                        "license_exclusion" if a is not None else "unverified_and_license_exclusion"
+                    )
                 elif a is None:
                     reason = "both_unverified" if b is None else "unverified"
                 elif b is None or dominates(a, b):
@@ -204,6 +209,8 @@ if __name__ == "__main__":
             sep="\t",
         )
     for args in [
+        ("cblib-audit-retest", "jkopt", 5),
+        ("cblib-full", "jkopt", 2),
         ("miplib-audit-retest", "jkopt", 5),
         ("miplib-holdout", "jkopt", 1),
         ("generated-fresh-audit", "auto", 4),

@@ -23,6 +23,7 @@ class ComparisonTest(unittest.TestCase):
         # disappearance of a whole model or solver from the raw archive.
         lp = ("auto", "highs", "highs-ipm")
         qp = ("jkopt", "piqp", "clarabel", "osqp", "gurobi")
+        cone = ("jkopt", "clarabel", "scs", "ecos")
         mip = ("jkopt", "HiGHS-1.16.1", "SCIP-10.0", "Gurobi-14.0.0")
         for suite, models, solvers, rounds in [
             ("netlib-highs-full", "netlib", lp, 3),
@@ -32,6 +33,8 @@ class ComparisonTest(unittest.TestCase):
             ("netlib-audit-retest", 8, lp, 5),
             ("maros-full", "maros", qp, 2),
             ("maros-audit-retest", 5, qp, 5),
+            ("cblib-full", "cblib", cone, 2),
+            ("cblib-audit-retest", 5, cone, 5),
             ("miplib-holdout", "holdout", mip, 1),
             ("miplib-audit-retest", 5, mip, 5),
         ]:
@@ -44,7 +47,7 @@ class ComparisonTest(unittest.TestCase):
                 else:
                     self.assertEqual(len(cases), models)
                 observed = Counter(
-                    ((row.get("manifest"), row["name"]), row["solver"], int(row.get("round", 1)))
+                    ((row.get("manifest"), row["name"]), row["solver"], int(row.get("round", row.get("trial", 1))))
                     for row in rows
                 )
                 self.assertEqual(observed, Counter(product(cases, solvers, range(1, rounds + 1))))
