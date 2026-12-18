@@ -6,6 +6,11 @@ which has the lower median solve time? A lead on either aggregate can hide
 losses on individual problems. Run `python3 scripts/pareto_report.py` to
 recompute the paired counts from the [trial records](results/pareto/).
 
+The [cross-solver audit](cross-solver-audit.md) extends the comparison to
+both HiGHS modes, quadratic and conic solvers and the full MIPLIB list.
+It identifies verified counterexamples to universal timing and
+accuracy dominance, including `dfl001` and `ksip`.
+
 ## Current LP comparison
 
 ### Packing and signed LPs at `d3a55ae`
