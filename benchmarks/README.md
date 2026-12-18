@@ -7,18 +7,18 @@ The [cross-suite comparison](pareto.md) reports checked coverage and paired
 solve times for LPs, MILPs, quadratic programs and conic problems.
 Start with the [remaining gaps](pareto.md#next-three-priorities) and
 the [one-second Netlib comparison](pareto.md#netlib-trials).
-To recompute the LP and QP comparisons and the separate 18-model QP retest
+To recompute the LP and QP comparisons and the 18-model and six-model QP retests
 from the repository root, run
 
 ```sh
-python3 -B scripts/pareto_report.py --suite netlib-trials --suite maros-refinement --suite maros-refinement-focus
-python3 -B scripts/pareto_report.py --suite netlib-trials --suite maros-refinement --suite maros-refinement-focus --quality
-python3 -B scripts/pareto_report.py --suite netlib-trials --suite maros-refinement --suite maros-refinement-focus --ranges
+python3 -B scripts/pareto_report.py --suite netlib-trials --suite netlib-steps --suite netlib-repeat --suite maros-margins --suite maros-margins-focus --suite maros-margins-repeat
+python3 -B scripts/pareto_report.py --suite netlib-trials --suite netlib-steps --suite netlib-repeat --suite maros-margins --suite maros-margins-focus --suite maros-margins-repeat --quality
+python3 -B scripts/pareto_report.py --suite netlib-trials --suite netlib-steps --suite netlib-repeat --suite maros-margins --suite maros-margins-focus --suite maros-margins-repeat --ranges
 ```
 
 The first command counts median timing wins. The second includes
 the primal residual, dual residual and gap. The third counts only
-nonoverlapping timing ranges as wins or losses. The retest reuses
+nonoverlapping timing ranges as wins or losses. The retests reuse
 models from the full QP sweep, so keep those counts separate.
 
 At one second on [178 development models](conflict-cuts.md#one-second-comparison-with-highs-and-scip),
@@ -30,6 +30,8 @@ models later guided development. In a
 Seven HiGHS inputs failed to load and one more HiGHS result failed
 the bound audit. A [later replay](pareto.md#mandatory-integer-costs)
 reproduced 23 of those 24 proofs in both jkopt builds.
+The [integer pricing replay](pareto.md#integer-pricing) recovered
+all 24 within the same budget.
 The [conflict learning and root cut study](conflict-cuts.md) also measures
 incumbent quality at fixed LP budgets.
 

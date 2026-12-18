@@ -1892,6 +1892,16 @@ order of efficacy, skipping any whose cosine with a cut taken exceeds 0.9.
 When separation ends, cuts whose activities are basic leave the LP. Their
 prices are zero, so the root basis and objective stay the same.
 
+For pure integer models with a domain wider than one, the first
+round skips rows whose integer variables are already integral. After
+adding cuts, the next rounds count these rows against the 64 eligible
+row sides to keep a stable prefix as the fractional solution changes.
+In this class, trees using reliability branching also update dual
+steepest-edge weights after primal pivots and keep the original costs
+through stalls. The repeated-basis safeguard remains active. These
+choices affect search order and can change the size of the tree.
+See the [paired proof replay](../benchmarks/pareto.md#integer-pricing).
+
 Alongside complemented MIR, [flow covers](../src/pdlp/milp/mir/flow.rs)
 use nonnegative flows with bounds `fᵢ ≤ uᵢ zᵢ`, where a switch can
 be a binary variable or its complement. For a subset with capacity
@@ -2161,6 +2171,15 @@ if the scaled Hessian stores at least half as many entries as variables
 but fewer than one per variable on average, all below 1,000 in absolute
 value. Phase I retains a zero floor. These [empirical choices](../benchmarks/pareto.md#sparse-constraint-setup-and-centering)
 leave the acceptance checks unchanged.
+
+For a zero primal start at the 0.1 margin, the solver uses a slack
+floor of 0.05 and a price floor of 0.15 when the same size and entry
+count conditions hold and the scaled peak is in [100, 1000). The
+count includes both halves of the symmetric Hessian. These thresholds
+reuse the centering and starting scale heuristics. The floors reduce
+the slack-to-price ratio on sides pinned at both minima. On sides
+with large initial slack, raising the price can increase initial
+complementarity. Phase I and fixed rows are unaffected.
 
 During an ordinary QP trial, the Newton solver normally starts
 refining directions against the unshifted equations below mean

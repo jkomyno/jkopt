@@ -473,25 +473,24 @@ The [cross-solver report](benchmarks/pareto.md) separates verified
 coverage, speed and solution quality. It also lists the
 [next three priorities](benchmarks/pareto.md#next-three-priorities).
 
-In a [three-round Maros–Mészáros comparison](benchmarks/pareto.md#maros-refinement)
-at `1e-6` with 0.5 seconds per solve, jkopt with `direct` passed all
-rounds on 130 of 138 QPs. It had the lower median time on 74 of 121
-shared passes against PIQP 0.8.2 and all 30 against Gurobi 14.
-Gurobi's license excluded 102 models and six more missed the checks.
-The QP timer includes setup for each solver and Gurobi model construction.
-On time and all three residuals together, jkopt dominated PIQP on
-25 models and PIQP dominated on 30. Against the previous build, jkopt
-won 52 and lost 59 joint comparisons. Of the 22 models whose median
-objective or residuals changed, 17 had at least one larger residual
-within tolerance. The shared host was busy, so small timing
-differences are uncertain.
+In a [three-round Maros–Mészáros comparison](benchmarks/pareto.md#qp-starting-margins)
+at `1e-6` with 0.5 seconds per solve, both jkopt builds passed all
+rounds on 128 of 138 QPs. With `direct`, the new build had the lower
+median time on 81 of 120 shared passes against PIQP 0.8.2 and all
+30 against Gurobi 14. Gurobi's license excluded 102 models and six
+more missed the checks. The timer includes setup and Gurobi model
+construction. On time and all three residuals together, jkopt dominated
+PIQP on 24 models and PIQP dominated on 25. The two builds differed in
+median objectives or residuals on three shared passes. All three ran
+faster with at least one larger residual within tolerance. The host
+was busy. Both builds passed two additional models on a separate retest.
 
 In an earlier M1 Pro run, the automatic QP solver with `direct` passed independent
 residual checks on [138 of 138 Maros–Mészáros QPs](benchmarks/README.md#full-automatic-qp-sweep)
 at `1e-4` within 10 seconds per solve. The archive has one discrepant
 reference objective, bounded independently with rational arithmetic.
 
-In the [one-second Netlib sweep](benchmarks/pareto.md#netlib-trials)
+In the earlier [one-second Netlib sweep](benchmarks/pareto.md#netlib-trials)
 at `1e-8`, jkopt passed 90 of 91 LPs. Only `dfl001` timed out.
 jkopt was faster on 82 of 86 shared passes against default HiGHS
 and 86 of 88 against HiGHS IPM.
@@ -499,6 +498,9 @@ The LP timer includes jkopt solver construction and solve. For HiGHS
 it measures `run` after model construction. Against the previous build,
 jkopt gained one verified LP but won 39 medians and lost 50. Only
 seven wins and three losses had nonoverlapping ranges.
+Two [later checks](benchmarks/pareto.md#netlib-regression-checks)
+passed 89 of 91 each, with intermittent timeouts on `maros-r7`
+and `pilot87` in addition to `dfl001`.
 
 In an earlier [three-round comparison](benchmarks/README.md#three-round-ipm-comparison),
 jkopt was faster than HiGHS IPM on 74 of 88 jointly verified LPs.
@@ -524,7 +526,9 @@ inputs, jkopt proved 18 and HiGHS proved 10. Where both reported
 finite bounds, HiGHS led on 19, jkopt on nine and 19 tied. A later
 [root bound comparison](benchmarks/pareto.md#mandatory-integer-costs)
 improved one of those bounds. Both builds in that comparison reproduced
-23 of the 24 earlier proofs at ten seconds.
+23 of the 24 earlier proofs at ten seconds. A [pricing
+change](benchmarks/pareto.md#integer-pricing) recovered the missing
+infeasible status on `neos-2626858-aoos` in a 24-case replay.
 
 Earlier LP runs without `direct` on the M1 Pro follow. Solved means the
 relative primal residual, dual residual and objective gap are all below the
