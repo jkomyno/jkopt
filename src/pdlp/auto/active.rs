@@ -143,7 +143,8 @@ pub(super) fn solve(p: &Problem, opts: &Settings, start: Instant, used: &mut u64
             }
         }
 
-        if step > 4 && step % 4 == 1 {
+        // End with full sweeps if delayed re-entry slows convergence.
+        if (5..=32).contains(&step) && step % 4 == 1 {
             working.retain(|&j| x[j] > 0.);
         }
 
@@ -177,12 +178,15 @@ pub(super) fn solve(p: &Problem, opts: &Settings, start: Instant, used: &mut u64
     let mut old = y.clone();
     let mut refresh = true;
 
-    for step in 0..192 {
+    // Allow extra projections only while close to a dual certificate.
+    for step in 0..384 {
         charge()?;
+
+        let momentum = if step < 72 { 0.5 } else { 0.62 };
 
         for (v, w) in y.iter_mut().zip(&mut old) {
             let r = *v;
-            *v = (r + 0.5 * (r - *w)).min(0.);
+            *v = (r + momentum * (r - *w)).min(0.);
             *w = r;
         }
 
@@ -198,6 +202,10 @@ pub(super) fn solve(p: &Problem, opts: &Settings, start: Instant, used: &mut u64
                     working.push(j);
                     worst = worst.max(if rounded[j] != 0. { miss.abs() } else { miss });
                 }
+            }
+
+            if step >= 192 && worst > 1e-3 {
+                return None;
             }
 
             if worst <= 1e-8 {
