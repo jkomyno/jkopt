@@ -160,6 +160,17 @@ class ComparisonTest(unittest.TestCase):
             self.assertEqual(len(cases), 4)
             self.check_scale_pairs(directory, cases)
 
+    def test_cascade_starts_from_one_fixed_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            with generate(directory, seed=42, tier=2, cascade_only=True).open() as manifest:
+                cases = list(csv.DictReader(manifest, delimiter="\t"))
+            self.assertEqual(len(cases), 6)
+            for case in cases:
+                _, lp = load(case, directory)
+                self.assertEqual([u for u in lp.col_upper_ if math.isfinite(u)], [0.])
+            self.check_scale_pairs(directory, cases)
+
     def test_small_mixed_scale_pairs_cover_both_sizes(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)

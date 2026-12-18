@@ -387,6 +387,8 @@ def main():
                         help="generate signed narrow scale pairs for up to three row counts")
     family.add_argument("--mixed-only", action="store_true",
                         help="use only the generated mixed equality and inequality LPs")
+    family.add_argument("--cascade-only", action="store_true",
+                        help="generate signed balances with a chain of forced zeros")
     family.add_argument("--small-mixed-only", action="store_true",
                         help="generate mixed LP scale pairs with 128 and 192 rows")
     parser.add_argument("--rounds", type=int, default=1)
@@ -413,7 +415,7 @@ def main():
             options.frozen[name] = binary.resolve()
     if options.generated_seed is None and (
             options.narrow_only or options.narrow_sizes
-            or options.mixed_only or options.small_mixed_only):
+            or options.mixed_only or options.small_mixed_only or options.cascade_only):
         parser.error("generated families require --generated-seed")
     if options.narrow_sizes and (
             len(options.narrow_sizes) > 3 or min(options.narrow_sizes) < 24
@@ -434,7 +436,8 @@ def main():
             manifest = generate(options.directory, options.generated_seed, options.tier,
                                 narrow_sizes=options.narrow_sizes,
                                 narrow_only=options.narrow_only, mixed_only=options.mixed_only,
-                                small_mixed_only=options.small_mixed_only)
+                                small_mixed_only=options.small_mixed_only,
+                                cascade_only=options.cascade_only)
         run_manifest(manifest, options, parser)
 
 

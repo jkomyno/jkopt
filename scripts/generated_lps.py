@@ -61,7 +61,22 @@ def mixed(n, rng, signed):
     return "E" * pairs + "L" * (n - pairs), n, columns
 
 
-def write_lp(path, model, rng, scaled):
+def cascade(n, rng):
+    """Signed balances linked to a chain of zero-capacity activities."""
+    sense, rows, columns = mixed(n - 8, rng, signed=True)
+    # z_i <= z_(i+1) and z_8 fixed at zero. The order exposes one
+    # more forced zero per forward pass. Couple each to a balance.
+    for i in range(9):
+        terms = [(rng.randrange(5 * rows // 8), 1)]
+        if i:
+            terms.append((rows + i - 1, -1))
+        if i < 8:
+            terms.append((rows + i, 1))
+        columns.append((0, terms))
+    return sense + "L" * 8, n, columns
+
+
+def write_lp(path, model, rng, scaled, *, fix_last=False):
     sense, rows, columns = model
     prices = [-rng.randint(1, 16) for _ in range(rows)]
     # Draw the same exponents even in the unscaled variant so the costs
@@ -75,6 +90,7 @@ def write_lp(path, model, rng, scaled):
     assert len(senses) == rows
     lines.extend(f" {kind}  R{i}" for i, kind in enumerate(senses))
     lines.append("COLUMNS")
+    fixed = columns[-1] if fix_last else None
     rng.shuffle(columns)
     for j, (x, terms) in enumerate(columns):
         # c = A^T y + r with r nonnegative and x_j r_j = 0. Scaling
@@ -90,6 +106,9 @@ def write_lp(path, model, rng, scaled):
     assert objective == sum(b * y for b, y in zip(rhs, prices, strict=True))
     lines.append("RHS")
     lines.extend(f"    B  R{i}  {b * scales[i]}" for i, b in enumerate(rhs) if b)
+    if fixed is not None:
+        j = next(j for j, column in enumerate(columns) if column is fixed)
+        lines.extend(["BOUNDS", f" FX BND  X{j}  0"])
     lines.append("ENDATA")
     data = ("\n".join(lines) + "\n").encode("ascii")
     path.write_bytes(data)
@@ -97,7 +116,7 @@ def write_lp(path, model, rng, scaled):
 
 
 def generate(directory, seed, tier, *, narrow_only=False, narrow_sizes=None,
-             mixed_only=False, small_mixed_only=False):
+             mixed_only=False, small_mixed_only=False, cascade_only=False):
     """Write a temporary suite with the same manifest columns as Netlib."""
     manifest = directory / "cases.tsv"
     with manifest.open("w", newline="") as out:
@@ -111,12 +130,17 @@ def generate(directory, seed, tier, *, narrow_only=False, narrow_sizes=None,
         if mixed_only or small_mixed_only:
             sizes = (128, 192) if small_mixed_only else (512,)
             families = ("unit-pairs", "signed-pairs")
+        if cascade_only:
+            sizes = (128, 256, 512)
+            families = ("cascade",)
         for level, n in enumerate(sizes[:tier + 1]):
             for family in families:
                 for scaled in (False, True):
                     name = f"{family}-{n}" + ("-scaled" if scaled else "")
                     rng = Random(f"{seed}-{family}-{n}")
-                    if mixed_only or small_mixed_only:
+                    if cascade_only:
+                        model = cascade(n, rng)
+                    elif mixed_only or small_mixed_only:
                         model = mixed(n, rng, signed=family == "signed-pairs")
                     elif family == "narrow":
                         model = narrow(n, rng)
@@ -124,6 +148,7 @@ def generate(directory, seed, tier, *, narrow_only=False, narrow_sizes=None,
                         model = packing(n, rng)
                     else:
                         model = assignment(n, rng, family == "expanded")
-                    info = write_lp(directory / f"{name}.mps", model, rng, scaled)
+                    info = write_lp(directory / f"{name}.mps", model, rng, scaled,
+                                    fix_last=cascade_only)
                     writer.writerow([name, level, *info])
     return manifest
