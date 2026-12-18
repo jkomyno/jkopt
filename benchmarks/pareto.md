@@ -8,6 +8,103 @@ recompute the paired counts from the [trial records](results/pareto/).
 
 ## Current LP comparison
 
+At `b6c5f4b`, jkopt had the lower median solve time on **62 of 62
+shared passes** in the [12-round Netlib run](results/pareto/netlib-short-row-all.tsv).
+The previous build won 61. The CPU comparison used one thread, a
+250 ms budget, a 1e-8 tolerance and the local Gurobi 14 license limit
+of 2,000 rows and columns. jkopt passed the independent checks on
+all 64 eligible LPs. Gurobi missed them on `grow15` and `grow22`
+in every round.
+
+| Model | jkopt (ms) | Gurobi 14 (ms) |
+|---|---:|---:|
+| maros | 13.424 | 13.762 |
+| degen3 | 58.418 | 60.754 |
+| ganges | 3.502 | 4.069 |
+| etamacro | 3.274 | 4.215 |
+| modszk1 | 1.778 | 3.650 |
+
+This is a timing result at a fixed accuracy threshold. Across the
+62 shared passes, jkopt's median worst residual was lower on 19,
+higher on 42 and equal on one. Its largest individual primal residual
+was 1.13e-9 and the largest relative objective error was 1.25e-9,
+rounded up.
+
+`maros` beat Gurobi in 9 of 12 rounds. The
+[individual retest](results/pareto/netlib-short-row-retest.tsv)
+was closer at 13.567 vs 13.596 ms, with 8 of 12 rounds faster.
+In the [48-round retest](results/pareto/netlib-short-row-margin.tsv),
+jkopt won 42 rounds against Gurobi and 47 against the previous build.
+Medians were 13.789 ms for jkopt, 14.023 ms for Gurobi and 14.753 ms
+for the previous build. This lead is small enough to vary by run.
+
+Both builds passed all [91 LPs at 10 seconds](results/pareto/netlib-short-row.tsv).
+In two rounds 49 medians fell and 42 rose. Only `maros` changed
+iteration count, from 1,365 to 1,339. In the
+[five-model comparison](results/pareto/netlib-short-row-focus.tsv)
+`maros` improved in all 12 rounds. Of five initial slowdowns over 5%,
+only `stocfor1` remained slower on
+[retest](results/pareto/netlib-short-row-controls.tsv), by 0.7%.
+The three largest absolute slowdowns got an
+[eight-round retest](results/pareto/netlib-short-row-large.tsv).
+`greenbeb`, `pilot` and `stocfor2` remained slower by 0.41%, 0.07%
+and 0.31% respectively.
+
+### Generated LPs
+
+jkopt beat Gurobi on all **232** generated cases. The median of
+the per-case speedups was 24.7×. Seven reached 100×, peaking at
+230× on `packing-512-scaled` with seed 121831. These comparisons
+include [40 signed LPs](results/pareto/generated-short-row-signed.tsv),
+[16 large signed LPs](results/pareto/generated-short-row-large.tsv),
+[158 controls](results/pareto/generated-short-row-controls.tsv)
+and [18 new cascade LPs](results/pareto/generated-short-row-cascade.tsv).
+The new cases used three fresh seeds after the solver was frozen.
+Speedups over Gurobi ranged from 5.42× to 26.04×. Against the previous
+build, seven cases were faster and eleven slower.
+
+The [six development cases](results/pareto/generated-short-row-projection.tsv)
+are separate. The projection change cut median time on the unscaled
+512-row case from 7.191 to 0.348 ms and on its scaled copy from
+6.996 to 0.328 ms, relative to the intermediate build.
+
+### What changed
+
+After a chain of forced zero substitutions, dual simplex can reuse its
+row selection weights during the auxiliary solve when a pivot row has
+one to four indexed entries. This saves a forward solve. The weights
+guide pivot choice and can remain approximate in the main solve.
+An empty index list denotes dense storage and still gets a full update.
+The cutoff was selected on `maros`, so its results measure tuning on
+a known instance.
+
+The new `--cascade-only` family links eight nonnegative activities
+through inequalities to one fixed zero. Each activity also participates
+in a signed balance. Every generated model has a known optimum, and
+each scaled copy has the same costs and variable order.
+
+On development seed 42, clipping a row price to zero left a violation
+of about 3.6e-15 on the 512-row case. The projection repeated without
+moving, then fell back to simplex. The update now takes a minimum step
+based on the magnitude of the cost. The next sweep checks the same
+inequalities. Both 512-row variants fell from 503 to 32 iterations.
+
+### Reproduction
+
+Use the [triangular start protocol](#triangular-start) with direct
+builds at `6bbf167` and `b6c5f4b`. Add `etamacro` to the individual
+and paired runs. Repeat `--only maros` for 48 rounds with both builds
+and Gurobi. Recheck increases over 5% in the two-round regression
+run with 12 paired rounds. Use eight rounds for the three largest
+absolute increases with `--only pilot greenbeb stocfor2`. For the new family, use the same comparison
+command with `--tier 2 --cascade-only --generated-seed SEED --rounds 8`
+and `--solvers auto gurobi before` for seeds 121921 through 121923.
+For seed 42 use 12 rounds and the intermediate build at `3606c92` as
+`before`. List missing checks and timing losses with
+`python3 scripts/pareto_report.py --suite netlib-short-row-all --require-dominance`.
+
+## Finite upper bounds after propagation
+
 At `6bbf167`, jkopt won **61 of 62** common passes in the
 [12-round Netlib run](results/pareto/netlib-unboxed-all.tsv). With
 a 250 ms budget and 1e-8 tolerance, jkopt passed all 64 eligible
