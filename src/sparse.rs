@@ -364,6 +364,9 @@ impl<T> Csr<T> {
     /// # Panics
     ///
     /// Panics if `row >= self.nrows()`.
+    // Keep the paired slices visible to the Newton row loops.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     #[must_use]
     pub fn row(&self, row: usize) -> (&[u32], &[T]) {
         let range = self.row_range(row);

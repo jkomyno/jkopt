@@ -550,6 +550,7 @@ mod tests {
                 .unwrap();
             let edited = solver.solve();
             assert_eq!(edited.status, Status::Optimal);
+            assert_eq!(edited.x.len(), n);
 
             // The unequal slope limits invalidate the structured fit.
             // With full curvature the small active set can solve the

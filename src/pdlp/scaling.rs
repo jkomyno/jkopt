@@ -392,6 +392,7 @@ mod tests {
         assert_eq!(r, [0.25, 1.]);
         assert_eq!(c, [2., 1., 0.5]);
         assert_eq!(a.values(), &[-1., 1.]);
+        assert!(!apply(&mut a, &mut r, &mut c, vec![1., 0.], vec![1.; 3]));
     }
 
     #[test]
