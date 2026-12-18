@@ -711,11 +711,12 @@ impl<'a> NewtonSystem<'a> {
         // both sides and removes almost all complementarity, let the
         // cubic rule drive the final QP step. Keep a positive margin
         // against roundoff even when the predicted gap vanishes.
-        let finish = self.problem.hessian.is_some()
+        let finish = self.problem.hessian.as_ref().is_some_and(|q| q.nnz() > 0)
             && !self.problem.phase_one
             && mu < 1e-3
             && alpha.min(beta) >= 0.99
             && predicted < 0.01 * mu;
+
         let floor = if finish { 0. } else { self.centering_floor };
         let target = mu * (predicted / mu).clamp(0.0, 1.0).powi(3).max(floor);
 
@@ -764,8 +765,19 @@ impl<'a> NewtonSystem<'a> {
         let (step, ds) = step.split_at(n + m);
         let (dx, dy) = step.split_at(n);
 
-        let fraction = if finish {
-            1. - f64::EPSILON.sqrt()
+        // The second-order correction can change which side blocks.
+        // Check the actual products before spending the safety margin.
+        let fraction = if finish && alpha.min(beta) >= 0.99 {
+            let full = 1. - f64::EPSILON.sqrt();
+            let next = (0..m)
+                .map(|i| (slack[i] + full * alpha * ds[i]) * (y[i] + full * beta * dy[i]))
+                .sum::<f64>();
+
+            if next > 0. && next < 0.01 * mu * count {
+                full
+            } else {
+                0.995
+            }
         } else {
             0.995
         };
@@ -792,7 +804,7 @@ mod tests {
     fn accurate_predictor_closes_a_qp_gap_without_crossing_the_bound() {
         // Minimize x + x²/2 for x >= 0. Start on the feasible
         // primal-dual path y = 1 + x, near its endpoint (0, 1).
-        let qp = Inequalities {
+        let mut qp = Inequalities {
             matrix: Csr::from_triplets(1, 1, [(0, 0, 1.)]).unwrap(),
             bounds: vec![0.],
             hessian: Some(Csr::from_triplets(1, 1, [(0, 0, 1.)]).unwrap()),
@@ -807,6 +819,14 @@ mod tests {
         assert!(point.slack[0] * point.y[0] < 1e-11);
         assert!((point.x[0] - point.slack[0]).abs() < 1e-12);
         assert!((1. + point.x[0] - point.y[0]).abs() < 1e-12);
+
+        // A linear objective keeps the ordinary fraction even when
+        // its affine predictor reaches the solution exactly.
+        qp.hessian = None;
+        let mut lp = NewtonSystem::for_trial(&qp, super::super::TRIAL_VALUES).unwrap();
+        let mut point = qp.warm_start(vec![1e-5], &[1.], 1e-8);
+        lp.step(&mut point, &[1.]).unwrap();
+        assert!(point.slack[0] >= 4.9e-8);
     }
 
     #[test]

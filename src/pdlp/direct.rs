@@ -497,6 +497,16 @@ impl Direct {
                 .zip(problem.var_bounds().upper())
                 .all(|(l, u)| l.is_finite() && u.is_finite());
 
+        // On small QPs with expensive cached solves, check halfway
+        // through the usual warmup. Keep ADMM if it is already close.
+        let check_progress = iterations == 0
+            && settings.iteration_limit >= 128
+            && self.trial_limit == Some(TRIAL_VALUES)
+            && !linear
+            && !regression
+            && (8..=1024).contains(&problem.num_vars())
+            && self.split.len() < 1024;
+
         let warmup = if rescue {
             1024
         } else if (early && !boxed)
@@ -529,11 +539,15 @@ impl Direct {
                 break Status::TimeLimit;
             }
 
+            let slow = check_progress
+                && (64..128).contains(&iterations)
+                && kkt.worst() > 4. * settings.tolerance.sqrt();
+
             // Try the structured fit once. If it fails, fall back to the
             // regular budgeted interior trial and cached ADMM factor.
             let attempt = if regression && iterations == 0 {
                 regression::fit(problem, settings, start, &mut iterations)
-            } else if iterations >= warmup
+            } else if (iterations >= warmup || slow)
                 && (!rescue || factored > 0)
                 && let Some(budget) = trial.take()
             {
@@ -786,6 +800,54 @@ fn box_bounds(problem: &Problem) -> impl Iterator<Item = (&f64, &f64)> {
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    #[test]
+    fn slow_consensus_switches_to_newton_within_the_original_budget() {
+        // Fix x[0] = 1 and propagate it through a chain of equalities.
+        // The unique point has objective n/2. Cached ADMM steps alone
+        // transmit the boundary condition slowly along the chain.
+        let n = 256;
+        let entries = (0..n)
+            .map(|j| (j, j, 1.))
+            .chain((1..n).map(|j| (j, j - 1, -1.)));
+
+        let mut rhs = vec![0.; n];
+        rhs[0] = 1.;
+        let problem = Problem::minimize(
+            vec![0.; n],
+            Csr::from_triplets(n, n, entries).unwrap(),
+            Bounds::equal_to(rhs).unwrap(),
+            Bounds::nonnegative(n),
+        )
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(n, n, (0..n).map(|i| (i, i, 1.))).unwrap())
+        .unwrap();
+        let mut direct = Direct::new(&problem).unwrap();
+        direct.enable_interior(&problem);
+
+        let mut settings = Settings {
+            tolerance: 1e-6,
+            iteration_limit: 64,
+            ..Settings::default()
+        };
+
+        let mut center = crate::pdlp::Point::zero(&problem);
+        let short = direct.solve(&problem, &settings, &mut center);
+        assert_eq!(short.status, Status::IterationLimit);
+        assert_eq!(short.iterations, 64);
+
+        let mut direct = Direct::new(&problem).unwrap();
+        direct.enable_interior(&problem);
+        settings.iteration_limit = 128;
+        let solved = direct.solve(&problem, &settings, &mut center);
+        assert_eq!(solved.status, Status::Optimal, "{solved:?}");
+        assert!(
+            (65..128).contains(&solved.iterations),
+            "{}",
+            solved.iterations
+        );
+        assert!((solved.objective - n as f64 / 2.).abs() < 1e-5);
+    }
 
     #[test]
     fn condensed_bounds_satisfy_full_system_after_penalty_updates() {
