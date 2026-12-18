@@ -8,37 +8,236 @@ recompute the paired counts from the [trial records](results/pareto/).
 
 The [cross-solver audit](cross-solver-audit.md) extends the comparison to
 both HiGHS modes, quadratic and conic solvers and the full MIPLIB list.
-In that audit’s five-second retest, HiGHS IPM beat jkopt on time and
+In that audit's five-second retest, HiGHS IPM beat jkopt on time and
 all three residuals on `dfl001`.
 The earlier PIQP lead on `ksip` reversed in the projection runs below.
 
 ## Next three priorities
 
-These are proposed experiments. Each starts with a fresh baseline on
-the same revision. The archived runs below span different builds.
-
-1. **Close the largest repeatable QP gaps.** On `qsctap3`, PIQP took
-   12.53 ms against jkopt's 17.13 ms in the
-   [nine-round retest](results/pareto/maros-storage-retest.tsv).
-   Profile factorization, triangular solves and Newton step counts on
-   `qsctap1` through `qsctap3` and `qscsd8`. Then repeat the
-   [full comparison](#full-comparison-at-584e196). Track the eight
-   timeouts separately and check whether faster solves also reduce
-   the 29 joint losses to PIQP. Test on fresh QPs before generalizing.
-2. **Recover the one-second LP timeouts.** In the [Netlib sweep](#netlib-lp-comparison),
-   `pilot87` and `dfl001` missed the deadline. On `greenbeb`, HiGHS IPM
-   took 179 ms against 648 ms for jkopt. Measure setup, iterations and
-   fallback time separately on those three. Retest all 91 at `1e-8`,
-   aiming for 91 passes without losing existing wins against either
-   HiGHS mode.
-3. **Strengthen MILP bounds under a fixed budget.** In the
-   [ten-second project replay](holdout.md#project-replay), jkopt had the
-   stronger bound on nine of 47 comparable pairs and HiGHS on 19.
-   Compare root bounds with final bounds on the 19 losses to identify
-   where cuts or branching could help. Protect the 24 accepted proofs
-   on the 60-model replay and evaluate changes on unseen cases.
+1. **Reduce sparse QP factorization and solve time.** Deferring
+   refinement reduced the medians on `qsctap1` through `qsctap3`
+   and `qscsd8` in [two runs](#maros-refinement). PIQP still led on
+   those four and won 47 of 121 shared medians overall. Profile the
+   remaining triangular solves and factor updates separately. Check
+   all 138 cases, including eight timeouts, then test on fresh QPs.
+2. **Recover `dfl001` and narrow the `greenbeb` gap.** The
+   [one-second sweep](#netlib-trials) recovered `pilot87`. Separate
+   ordering, factorization and fallback costs on the one remaining
+   timeout. On `greenbeb`, test whether shorter updates can reduce the
+   cost per pivot. HiGHS IPM took 177 ms against 616 ms for jkopt.
+3. **Strengthen MILP bounds and recover the missing proof.** The
+   [integer cost bound](#mandatory-integer-costs) improved one of 19
+   losses from the [ten-second project replay](holdout.md#project-replay).
+   Compare root and final bounds on the other 18. Trace the search
+   on `neos-2626858-aoos`, which both builds missed at ten seconds.
    Keep the separate [reference dispute](milp-23.md#why-the-official-audit-fails)
    out of the win count until it is resolved.
+
+## Sparse refinement, LP trials and integer costs
+
+The candidate is `c737068` and the baseline is `131ca4f`. Both use
+release builds with `direct` on a shared ten-core Apple Silicon host.
+The three-round QP and LP runs alternate or rotate solver order and
+use one thread. They started at one-minute load averages of 36.40
+and 14.91 respectively. Lean checks overlapped both runs and the
+second QP round overlapped a release build. All of these models were
+available for development. The comparisons measure the combined changes.
+
+### Maros refinement
+
+In `ccd231a`, sparse QP trials with moderate Hessian entry counts
+delay checking the unshifted Newton directions. The pilot showed that
+early checks often produced no correction. Delaying all the way to
+the square root of machine epsilon hurt `qrecipe` and `powell20`
+in exploratory runs. The selected rule uses mean complementarity
+below `1e-6` on [eligible trials](../docs/architecture.md).
+Acceptance still uses the original problem.
+
+The [full QP sweep](results/pareto/maros-refinement.tsv) used 0.5 s
+and `1e-6`. The timer includes solver setup, including PIQP setup and
+Gurobi model construction after environment startup. The table counts
+strict median wins among models that both solvers verified every round.
+Disjoint wins require all candidate times to beat all peer times.
+Joint wins require weak improvement on time, primal and dual residuals
+and gap, with at least one strict improvement.
+
+| Peer | Verified jkopt / peer | Shared | Faster / slower | Disjoint wins / losses | Joint wins / losses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Previous | 130 / 129 | 129 | 68 / 61 | 16 / 4 | 52 / 59 |
+| PIQP 0.8.2 | 130 / 121 | 121 | 74 / 47 | 66 / 34 | 25 / 30 |
+| Gurobi 14 | 130 / 30 | 30 | 30 / 0 | 30 / 0 | 7 / 0 |
+
+The same eight cases as in the [earlier run](#full-comparison-at-584e196)
+timed out. The baseline also exceeded the budget once on `cont-101`
+at 543 ms. Gurobi had 102 license exclusions and six other misses.
+Among the 129 cases both builds verified, 22 changed median objective
+or residuals. Of those, 20 were faster and 17 increased at least one
+residual. On `qscsd8` the primal residual increased from 2.50e-14 to
+5.19e-14. The table shows medians and ranges in milliseconds.
+
+| Model | Previous | jkopt | PIQP |
+| --- | ---: | ---: | ---: |
+| qsctap1 | 2.445 (2.388–2.462) | 2.060 (2.034–2.205) | 1.819 (1.738–1.904) |
+| qsctap2 | 11.419 (11.001–11.637) | 9.549 (9.370–9.942) | 9.004 (8.808–9.079) |
+| qsctap3 | 17.497 (17.275–18.078) | 14.454 (14.383–14.709) | 12.378 (12.318–12.966) |
+| qscsd8 | 9.043 (8.998–9.319) | 8.005 (7.773–8.058) | 6.402 (6.249–6.453) |
+| qgrow7 | 3.432 (3.386–3.476) | 3.429 (3.413–4.670) | 3.727 (3.699–3.850) |
+| qgrow15 | 7.705 (7.424–7.738) | 7.312 (6.974–9.528) | 8.588 (8.195–9.930) |
+| qgrow22 | 14.957 (14.661–15.802) | 13.352 (13.134–13.443) | 15.444 (13.798–16.159) |
+
+The [nine-round retest](results/pareto/maros-refinement-focus.tsv)
+included the four disjoint regressions from the full sweep and both
+slower cases with changed scores. The candidate improved 15 of 18
+medians. All four original timing losses now had overlapping ranges.
+The medians on `lotschd` and `qrecipe` remained higher by 3 and 9
+microseconds. The other loss was `cvxqp3_s`, up 37 microseconds.
+Median times on the three `qsctap` cases and `qscsd8` fell 11–16%,
+with overlapping ranges. PIQP remained faster on all four. On
+`qgrow22`, jkopt took 13.106 ms against PIQP's 14.806 ms, also with
+overlapping ranges. The retest ended at a one-minute load average
+of 35.10. Small differences are inconclusive.
+
+### Netlib trials
+
+In `c737068`, selected wide LPs get a larger fraction of the existing
+deadline for Newton steps. More sparse mixed LPs can eliminate variables
+while preserving bounds as rows. Some large bases with free columns
+also reuse simplex pricing weights during the auxiliary solve.
+
+The [91-model sweep](results/pareto/netlib-trials.tsv) used one second,
+`1e-8` residual and relative objective error checks and three rounds.
+jkopt times solver construction and solve. HiGHS times `run` and
+Gurobi times `optimize` after model construction. Gurobi excluded 27
+cases under its license. Joint comparisons include time and all three
+residuals. The objective error is a condition for inclusion.
+
+| Peer | Verified jkopt / peer | Shared | Faster / slower | Disjoint wins / losses | Joint wins / losses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Previous | 90 / 89 | 89 | 39 / 50 | 7 / 3 | 35 / 50 |
+| HiGHS 1.16.1 | 90 / 86 | 86 | 82 / 4 | 80 / 3 | 13 / 1 |
+| HiGHS IPM 1.16.1 | 90 / 88 | 88 | 86 / 2 | 86 / 2 | 15 / 0 |
+| Gurobi 14 | 90 / 62 | 62 | 62 / 0 | 58 / 0 | 7 / 0 |
+
+Only `dfl001` still timed out for jkopt. The new build also beat
+HiGHS IPM on `nesm` and `stocfor2`, which the previous build lost.
+The three disjoint regressions against the previous build were
+`sc205`, `scorpion` and `ship04l`. Median increases were 15, 16 and
+36 microseconds respectively. The table shows medians and ranges in
+milliseconds. A timeout means at least one trial missed the limit.
+
+| Model | Previous | jkopt | HiGHS | HiGHS IPM |
+| --- | ---: | ---: | ---: | ---: |
+| pilot | 382.997 (380.492–400.745) | 361.383 (343.824–371.475) | 684.648 (683.771–687.172) | 428.953 (426.824–439.028) |
+| pilot87 | Timeout | 737.885 (710.773–748.063) | Timeout | 975.222 (966.244–998.872) |
+| greenbeb | 649.114 (643.223–669.508) | 615.598 (597.212–818.765) | 370.063 (366.938–380.606) | 176.616 (173.803–187.009) |
+| stocfor2 | 44.948 (44.239–45.343) | 19.090 (19.003–19.248) | 17.202 (16.966–34.214) | 34.003 (33.705–44.257) |
+| nesm | 74.990 (74.400–75.077) | 43.395 (41.968–44.383) | 107.905 (105.880–116.342) | 66.969 (66.857–69.334) |
+| dfl001 | Timeout | Timeout | Timeout | Timeout |
+| maros-r7 | 416.753 (389.561–512.378) | 397.323 (395.030–401.099) | 513.387 (510.694–515.756) | 346.150 (344.776–358.374) |
+
+In a [seven-round follow-up](results/pareto/netlib-green.tsv) on
+`greenbeb`, median time fell from 648.583 ms (634.409–762.312) to
+606.245 ms (600.446–634.824). The ranges overlap. The exploratory run
+took 6,770 pivots with sparse auxiliary pricing and 7,672 with exact
+pricing. HiGHS still had a substantial lead in the full sweep.
+
+### Mandatory integer costs
+
+The [root proof](../docs/architecture.md) in `61d3011` rules out a
+zero value for every costly integer variable simultaneously. On
+`neos-1396125`, this establishes a minimum integer cost of 1,000.
+Pricing disjoint continuous demands adds about 0.03333.
+
+At ten seconds, the [previous build](results/activation-before.tsv)
+reported a lower bound of 388.5524. The new build reported 1,000.0333
+in both comparisons. [HiGHS 1.16.1](results/activation-peers.tsv)
+reported 1,000. All runs timed out without an incumbent. The reference
+objective is 3,000.0453373. This improves the bound on one development
+case and leaves a large gap to the reference. Each pair ran once
+with the candidate first, so these runs cannot establish a speedup.
+
+The [ten-second regression check](results/activation-proofs.tsv)
+selected the 24 accepted cases from the [project replay](holdout.md#project-replay).
+Both builds retained 21 optima and two infeasibility proofs. The
+21 comparable objectives and 22 bounds tied, and no audits failed.
+Both builds timed out on `neos-2626858-aoos`, which the historical
+build had proved infeasible. This is a shared failure against the
+older result. The remaining 35 cases of the 60-model set were not rerun.
+
+A [30-second follow-up](results/activation-long.tsv) on the missing
+proof also timed out for both builds. Compilation shared the host.
+The candidate explored 119,518 nodes without closing the tree.
+The [earlier replay](holdout.md#quota-replay) needed 23,157 nodes,
+so elapsed time alone cannot explain this difference.
+
+### Transpose storage
+
+In `06d48c0` each column's write position starts one slot to the
+right of its usual CSR offset. Once all entries have been scattered,
+the position is the final end offset. This removes one allocation
+of `4 × (columns + 1)` bytes. The inner loop traverses paired slices
+of indices and values.
+
+The [isolated timings](results/transpose-cursors.tsv) include allocation
+and dropping the result. Three runs alternated order on each of ten
+rounds, dropping the first two rounds of each run from the summary.
+The table reports median and range in microseconds per transpose.
+The wide sparse case saves more work on column offsets per entry.
+The 40,000 by 5,000 case was slightly slower, with overlapping ranges.
+Other builds shared the host and timings varied even in a control
+with two copies of the old source.
+
+| Rows × columns | Entries per row | Previous | New |
+| --- | ---: | ---: | ---: |
+| 400 × 500 | 5 | 4.80 (4.58–7.65) | 3.40 (3.25–6.05) |
+| 1,000 × 30,000 | 6 | 89.38 (85.46–158.77) | 27.92 (27.31–51.49) |
+| 40,000 × 40,000 | 5 | 903.65 (832.28–1759.00) | 787.50 (728.02–2012.14) |
+| 40,000 × 5,000 | 15 | 1693.47 (1626.31–5091.33) | 1708.59 (1572.65–5262.71) |
+| 512 × 512 | 250 | 200.95 (193.58–623.66) | 184.33 (179.97–1793.62) |
+
+The driver compiled both versions of `src/sparse.rs` with `rustc -O`.
+For shape `(m,n)` and row width `k`, entry `j` in row `i` has value
+`1.0_f64` and column `(71*i + 97*j) % n`, starting from zero.
+Before timing, the driver checked exact equality of the three output
+arrays. Each batch transposed the same input `floor(2000000/(k*m))`
+times with `std::hint::black_box` on both input and output.
+
+### Reproduce the three solver comparisons
+
+Use the cached inputs and save binaries outside the checkout. Run
+the first build at `131ca4f` and the second at `c737068`. The two
+Maros commands build the checked-out candidate automatically.
+
+```sh
+d=$(mktemp -d)
+save_build() {
+  mkdir -p "$d/$1"
+  mise exec -- cargo build --locked --release --features direct --bin jkopt
+  cp target/release/jkopt "$d/$1/jkopt"
+  PYTHONPATH=scripts python3 - "$d/$1" <<'PY'
+import sys
+from pathlib import Path
+import bench_binary
+for name in ("netlib", "maros"):
+    bench_binary.build(Path(sys.argv[1]), name, ["direct"])
+PY
+}
+# At 131ca4f
+save_build base
+# At c737068
+save_build after
+uv run --python 3.14.6 --with gurobipy==14.0.0 scripts/compare_maros.py --rounds 3 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt piqp gurobi >"$d/maros-refinement.tsv"
+uv run --with gurobipy==14.0.0 scripts/compare_netlib.py --tier 2 --rounds 3 --time-limit 1 --tolerance 1e-8 --before-binary "$d/base/netlib" --auto-binary "$d/after/netlib" --solvers auto before highs highs-ipm gurobi >"$d/netlib-trials.tsv"
+uv run scripts/compare_miplib.py "$d/after/jkopt" --manifest benchmarks/holdout.tsv --seconds 10 --names neos-1396125 >"$d/activation-peers.tsv"
+uv run scripts/compare_miplib.py "$d/after/jkopt" --manifest benchmarks/holdout.tsv --seconds 10 --names neos-1396125 --baseline "$d/base/jkopt" >"$d/activation-before.tsv"
+uv run scripts/compare_miplib.py "$d/after/jkopt" --manifest benchmarks/holdout.tsv --seconds 30 --names neos-2626858-aoos --baseline "$d/base/jkopt" >"$d/activation-long.tsv"
+uv run scripts/compare_miplib.py "$d/after/jkopt" --baseline "$d/base/jkopt" --manifest benchmarks/holdout.tsv --seconds 10 --names $(awk -F '\t' '$5=="jkopt" && $10=="1"{print $1}' benchmarks/results/project-holdout-10s.tsv) >"$d/activation-proofs.tsv"
+uv run scripts/compare_netlib.py --tier 2 --rounds 7 --time-limit 1 --tolerance 1e-8 --before-binary "$d/base/netlib" --auto-binary "$d/after/netlib" --solvers auto before --only greenbeb >"$d/netlib-green.tsv"
+uv run --python 3.14.6 --with gurobipy==14.0.0 scripts/compare_maros.py --rounds 9 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt piqp gurobi --only qsctap1 qsctap2 qsctap3 qscsd8 qgrow7 qgrow15 qgrow22 qrecipe powell20 qadlittl cvxqp3_s qscfxm1 lotschd qbore3d qship04s s268 qsierra primalc8 >"$d/maros-refinement-focus.tsv"
+```
+
+From the revision containing the archives, use the commands in
+[the benchmark guide](README.md) to summarize the recorded results.
 
 ## Sparse constraint setup and centering
 
@@ -217,7 +416,7 @@ ranges on both. PIQP narrowly led on `qgrow22` at 14.437 vs
 and lost four. Three wins and no losses had disjoint ranges.
 The `hs21` medians both rounded to 72 microseconds and `qship12l`
 improved from 143.559 to 140.323 ms. The speedup on `primalc8`
-repeated at 1.240 vs 0.244 ms.
+repeated at 1.240 vs 0.2440 ms.
 
 The [final repeat](results/pareto/maros-reservation.tsv) used the
 same 15 cases after making reservations for inequality assembly fallible.

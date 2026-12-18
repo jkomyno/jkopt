@@ -473,23 +473,24 @@ The [cross-solver report](benchmarks/pareto.md) separates verified
 coverage, speed and solution quality. It also lists the
 [next three priorities](benchmarks/pareto.md#next-three-priorities).
 
-In a [five-round Maros–Mészáros comparison](benchmarks/pareto.md#full-comparison-at-584e196)
+In a [three-round Maros–Mészáros comparison](benchmarks/pareto.md#maros-refinement)
 at `1e-6` with 0.5 seconds per solve, jkopt with `direct` passed all
-rounds on 130 of 138 QPs. It had the lower median time on 73 of 120
+rounds on 130 of 138 QPs. It had the lower median time on 74 of 121
 shared passes against PIQP 0.8.2 and all 30 against Gurobi 14.
 Gurobi's license excluded 102 models and six more missed the checks.
-The QP timer includes solver setup and Gurobi model construction.
-On time and all three residuals
-together, jkopt dominated PIQP on 25 models and PIQP dominated on 29.
+The QP timer includes setup for each solver and Gurobi model construction.
+On time and all three residuals together, jkopt dominated PIQP on
+25 models and PIQP dominated on 30.
 
 In an earlier M1 Pro run, the automatic QP solver with `direct` passed independent
 residual checks on [138 of 138 Maros–Mészáros QPs](benchmarks/README.md#full-automatic-qp-sweep)
 at `1e-4` within 10 seconds per solve. The archive has one discrepant
 reference objective, bounded independently with rational arithmetic.
 
-In the [one-second Netlib sweep](benchmarks/pareto.md#netlib-lp-comparison)
-at `1e-8`, jkopt passed 89 of 91 LPs. It was faster on 82 of 86
-shared passes against default HiGHS and 83 of 87 against HiGHS IPM.
+In the [one-second Netlib sweep](benchmarks/pareto.md#netlib-trials)
+at `1e-8`, jkopt passed 90 of 91 LPs. Only `dfl001` timed out.
+jkopt was faster on 82 of 86 shared passes against default HiGHS
+and 86 of 88 against HiGHS IPM.
 The LP timer includes jkopt solver construction and solve. For HiGHS
 it measures `run` after model construction.
 
@@ -509,12 +510,15 @@ faster on 80/91 LPs and had a smaller worst-case residual. See the
 [local comparison](benchmarks/README.md#local-comparison-results) for
 per-problem counts, accuracy and tuning details.
 
-On a [60-model MILP regression set](benchmarks/holdout.md#project-replay)
+In an earlier [60-model MILP regression run](benchmarks/holdout.md#project-replay)
 with ten seconds per model, jkopt returned 24 accepted proofs.
-On 52 shared inputs, jkopt proved 18 and HiGHS proved 10. HiGHS
-returned stronger bounds on 19 of 47 comparable pairs and jkopt
-on nine. Seven HiGHS inputs failed to load and one bound failed
-the audit.
+The set guided development. Seven HiGHS inputs failed to load and
+one additional HiGHS bound failed the audit. On the 52 remaining
+inputs, jkopt proved 18 and HiGHS proved 10. Where both reported
+finite bounds, HiGHS led on 19, jkopt on nine and 19 tied. A later
+[root bound comparison](benchmarks/pareto.md#mandatory-integer-costs)
+reversed one of those losses. Both builds in that comparison reproduced
+23 of the 24 earlier proofs at ten seconds.
 
 Earlier LP runs without `direct` on the M1 Pro follow. Solved means the
 relative primal residual, dual residual and objective gap are all below the

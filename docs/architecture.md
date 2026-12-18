@@ -167,9 +167,21 @@ x_j = (b_i − Σ_{k≠j} A_ik x_k) / A_ij
 y_i = (c_j − Σ_{r≠i} A_rj y_r) / A_ij
 ```
 
-The predictor-corrector trial starts from the current point. It can
-spend up to half the time and iteration budgets, capped at 96 Newton
-steps. Its factor values are limited to 24 MiB. Above 16 MiB it can
+For sparse mixed systems, [automatic selection](../src/pdlp/auto.rs)
+can also preserve variable bounds as rows when eliminating variables.
+This applies to some tall systems and to wide systems with many finite
+upper bounds. Both require at least half the rows to be equations and
+a budget of at least eight iterations per row. With `direct`, automatic
+simplex can reuse pricing weights for short auxiliary pivot rows on
+wide systems with free columns.
+
+The LP predictor-corrector trial starts from the current point. It
+gets half the iteration budget, capped at 96 Newton steps, and usually
+half the time budget. On unreduced LPs with at least 1,024 rows, at
+least twice as many variables as rows and at least ten stored entries
+per column on average, the trial uses a 0.05 starting margin and a
+deadline at 90% of the original time limit. Its factor values are
+limited to 24 MiB. Above 16 MiB it can
 reuse a factor for up to three extra centrality corrections, keeping
 only directions that increase the sum of feasible step lengths.
 Checks use the original model after restoring all pivots. The session
@@ -1371,6 +1383,23 @@ search along it can move several prices when individual updates would
 stall. Keep the strongest independently checked bound across the two
 trials and the zero prices.
 
+A separate [root bound](../src/pdlp/milp/prices.rs) applies when
+variables and minimization costs are nonnegative and the objective
+offset is zero. Suppose every integer variable with positive cost
+is zero. If all remaining nonzero terms of a row have the same sign
+and that sign would violate a zero endpoint, each term must vanish.
+A contradiction after at most eight passes proves at least one of
+the costly integers is positive. Its contribution is at least the
+smallest positive integer-variable cost.
+
+For a demand `aᵀx ≥ d > 0`, positive coefficients must supply at
+least `d`. The bound can therefore include `d min(cⱼ/aⱼ)` over the
+positive coefficients when they belong to unused continuous variables.
+Each accepted demand reserves those variables. Downward rounding of
+the ratios and fused multiply-adds keeps the bound conservative.
+If propagation stops before proving a contradiction, the trial
+returns no bound.
+
 A simplex solve stopped by its time or iteration limit also provides
 row prices. The search checks their box minimum against the current
 node, even when the primal iterate violates constraints.
@@ -2130,6 +2159,14 @@ if the scaled Hessian stores at least half as many entries as variables
 but fewer than one per variable on average, all below 1,000 in absolute
 value. Phase I retains a zero floor. These [empirical choices](../benchmarks/pareto.md#sparse-constraint-setup-and-centering)
 leave the acceptance checks unchanged.
+
+During an ordinary QP trial, the Newton solver normally starts
+refining directions against the unshifted equations below mean
+complementarity `1e-3` for factors within the standard budget.
+With the sparse update pattern, the standard trial budget, at most
+4,096 variables and between 0.5 and 2 stored Hessian entries per
+variable on average, it waits until below `1e-6`. This avoids two
+direction checks on early steps. Phase I still refines throughout.
 
 For general QPs that start with the cached ADMM factor, the solver
 can also try a predictor-corrector solve with the scaled Hessian.
