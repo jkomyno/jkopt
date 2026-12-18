@@ -8,6 +8,64 @@ recompute the paired counts from the [trial records](results/pareto/).
 
 ## Current LP comparison
 
+At `6bbf167`, jkopt won **61 of 62** common passes in the
+[12-round Netlib run](results/pareto/netlib-unboxed-all.tsv). With
+a 250 ms budget and 1e-8 tolerance, jkopt passed all 64 eligible
+models. Gurobi 14 missed the independent checks on `grow15` and
+`grow22`. The local license limits comparisons to 2,000 rows and
+columns. The only remaining loss was `maros` at 14.639 vs 13.920 ms.
+The sum of positive gaps fell from 7.74 ms in the [starting run](results/pareto/netlib-active-all.tsv)
+to 0.72 ms. The new win on `modszk1` was 1.754 vs 3.695 ms.
+
+The [individual retests](results/pareto/netlib-unboxed-retest.tsv)
+included the starting build at `c4a150a`. Times are medians in ms.
+The [five-model comparison](results/pareto/netlib-unboxed-focus.tsv)
+also showed four improvements and a small slowdown on `etamacro`.
+
+| Model | Before | After | Gurobi 14 | Rounds faster than Gurobi |
+|---|---:|---:|---:|---:|
+| modszk1 | 5.021 | 1.901 | 3.889 | 12/12 |
+| maros | 21.455 | 14.955 | 14.048 | 0/12 |
+| kb2 | 0.231 | 0.221 | 0.519 | 12/12 |
+| standmps | 0.877 | 0.853 | 2.055 | 12/12 |
+| etamacro | 3.544 | 3.577 | 4.442 | 12/12 |
+
+Both builds passed all [91 Netlib checks](results/pareto/netlib-unboxed.tsv)
+under a 10 s budget. Only `modszk1` and `maros` changed iteration
+counts. Medians fell on 53 cases and rose on 38 in two rounds.
+We [repeated the eight increases above 5%](results/pareto/netlib-unboxed-controls.tsv)
+for 12 rounds. Five reversed. None exceeded 5% on repeat. The largest
+remaining increase in this group was 3.9% on `agg2`. Against the
+intermediate build, `etamacro` fell from 668 to 589 iterations and
+from 4.028 to 3.589 ms.
+
+All 214 repeated generated cases passed and beat Gurobi in four-round
+comparisons covering [40 signed instances](results/pareto/generated-unboxed-signed.tsv),
+[16 larger cases](results/pareto/generated-unboxed-large.tsv)
+and [158 controls](results/pareto/generated-unboxed-controls.tsv).
+
+### Why the solver checks for finite upper bounds
+
+The [earlier propagation trial](#forced-zero-propagation) changed
+the starting basis on `etamacro`. The current trial requires every
+finite upper bound to be fixed at its lower bound. This preserves
+the earlier strategy when simplex can flip a variable between distinct
+finite endpoints. It retains the cascade on `maros`, where every
+variable with a finite upper bound is fixed.
+
+### Reproduction
+
+Use the [triangular start protocol](#triangular-start) with builds
+`c4a150a` and `6bbf167`, adding `etamacro` to both the individual
+runs and the five-model paired run. For the [intermediate comparison](results/pareto/netlib-unboxed-guard.tsv),
+replace the first build with `a8abe74` and use
+`--rounds 12 --only etamacro maros modszk1`. Recheck every increase
+over 5% in the two-round comparison with 12 paired rounds. List
+the outstanding comparisons with
+`python3 scripts/pareto_report.py --suite netlib-unboxed-all --require-dominance`.
+
+## Forced zero propagation
+
 In the [12-round Netlib run](results/pareto/netlib-forcing-all.tsv)
 at `a8abe74`, jkopt passed 64 of 64 eligible models and Gurobi 14
 passed 62. The only loss on common passes was `maros`, 14.688 vs
