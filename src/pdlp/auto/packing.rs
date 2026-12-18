@@ -140,14 +140,41 @@ impl Packing {
 
         let active = self.screen(&y);
 
-        for _ in 9..96 {
-            tick()?;
-
-            next.fill(0.);
+        let apply = |prices: &[f64], out: &mut [f64]| {
+            out.fill(0.);
 
             for &j in &active {
                 let i = self.owner[j];
-                next[i] = next[i].max(self.score(j, &y));
+                out[i] = out[i].max(self.score(j, prices));
+            }
+        };
+
+        let mut history = None;
+        let mut remaining = 96 - 9;
+
+        while remaining > 0 {
+            tick()?;
+
+            remaining -= 1;
+            apply(&y, &mut next);
+
+            // Reserve extrapolation for slow contractions. Store one
+            // residual pair and charge the independent trial evaluation.
+            if remaining == 64 {
+                history = Some((y.clone(), next.clone()));
+            } else if let Some((old, image)) = history.take()
+                && let Some(candidate) = extrapolate(&old, &image, &y, &next)
+            {
+                tick()?;
+
+                remaining -= 1;
+                let mut trial = image;
+                apply(&candidate, &mut trial);
+
+                if residual(&candidate, &trial) < residual(&y, &next) {
+                    y = candidate;
+                    next = trial;
+                }
             }
             if relax(&mut y, &next) {
                 return Some(y);
@@ -208,18 +235,26 @@ impl Packing {
         let mut x = vec![0.; self.owner.len()];
         // Each column of the cross-consumption operator sums to less
         // than one. For fixed shares this is a contraction in the 1-norm.
-        let rows = self.other.transpose();
+        // Scatter only the tight columns in their original order.
+        // This preserves the per-row sum without a second matrix.
 
         for step in 0..96 {
             tick()?;
 
+            next.fill(0.);
+
             for &j in &tight {
                 let i = self.owner[j];
-                x[j] = qty[i] / count[i];
+                let share = qty[i] / count[i];
+                let (indices, weights) = self.other.row(j);
+
+                for (&k, &w) in indices.iter().zip(weights) {
+                    next[k as usize] += w * share;
+                }
             }
 
-            for (i, v) in next.iter_mut().enumerate() {
-                *v = self.capacity[i] - rows.row_dot(i, &x);
+            for (v, &b) in next.iter_mut().zip(&self.capacity) {
+                *v = b - *v;
             }
             let settled = relax(&mut qty, &next);
 
@@ -228,8 +263,6 @@ impl Packing {
                     if !self.prune(&mut tight, &qty, &mut count) && (settled || step >= 11) {
                         return None;
                     }
-
-                    x.fill(0.);
                 }
             } else if settled {
                 for j in tight {
@@ -241,6 +274,42 @@ impl Packing {
         }
         None
     }
+}
+
+fn residual(y: &[f64], next: &[f64]) -> f64 {
+    y.iter()
+        .zip(next)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0., f64::max)
+}
+
+// One Anderson step. Minimize the norm of the affine combination of
+// two consecutive residuals. Reject ill-defined or infeasible trials.
+fn extrapolate(old: &[f64], image: &[f64], y: &[f64], next: &[f64]) -> Option<Vec<f64>> {
+    let (mut dot, mut norm) = (0., 0.);
+
+    for i in 0..y.len() {
+        let r = next[i] - y[i];
+        let d = r - (image[i] - old[i]);
+        dot += r * d;
+        norm += d * d;
+    }
+    let alpha = dot / norm;
+
+    if !alpha.is_finite() {
+        return None;
+    }
+
+    let candidate: Vec<_> = next
+        .iter()
+        .zip(image)
+        .map(|(&a, &b)| a + alpha * (b - a))
+        .collect();
+
+    candidate
+        .iter()
+        .all(|v| v.is_finite() && *v >= 0.)
+        .then_some(candidate)
 }
 
 // Damp oscillations while retaining the same fixed point.
@@ -287,6 +356,27 @@ pub(super) fn solve(
 mod tests {
     use super::*;
     use crate::Bounds;
+
+    #[test]
+    fn slow_symmetric_price_iteration_accelerates_within_budget() {
+        let p = Problem::maximize(
+            vec![1.99; 2],
+            Csr::from_triplets(2, 2, [(0, 0, 1.), (0, 1, 0.99), (1, 0, 0.99), (1, 1, 1.)]).unwrap(),
+            Bounds::at_most(vec![1.99; 2]).unwrap(),
+            Bounds::nonnegative(2),
+        )
+        .unwrap();
+        let packing = Packing::new(&p).unwrap();
+        let mut used = 0;
+        let y = packing
+            .prices(&mut || {
+                used += 1;
+                (used <= 40).then_some(())
+            })
+            .unwrap();
+        assert!(y.iter().all(|v| (v - 1.).abs() < 1e-12));
+        assert!(extrapolate(&[0.], &[1.], &[1.], &[2.]).is_none());
+    }
 
     #[test]
     fn screen_keeps_ties_and_rejects_strict_losers() {
