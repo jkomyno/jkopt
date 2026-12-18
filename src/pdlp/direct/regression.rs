@@ -205,3 +205,267 @@ pub(super) fn fit(
     }
     None
 }
+
+// For convex sequences the first and last slopes bound every slope.
+// Recognize uniform scaled differences followed by convexity rows.
+pub(in crate::pdlp) struct Slopes {
+    lo: f64,
+    hi: f64,
+    scale: f64,
+    offset: usize,
+}
+
+pub(in crate::pdlp) fn bounded(p: &Problem) -> Option<Slopes> {
+    let n = p.num_vars();
+    let q = p.quadratic()?;
+
+    if n < 4 || p.num_rows() != 2 * n - 3 {
+        return None;
+    }
+    let offset = usize::from(q.row(0).0.is_empty() && p.objective()[0] == 0.);
+
+    if q.nnz() != n - offset {
+        return None;
+    }
+
+    let a = p.constraints();
+    let rows = p.row_bounds();
+    let scale = *a.row(0).1.get(1)?;
+    let lo = rows.lower()[0];
+    let hi = rows.upper()[0];
+
+    if scale <= 0. || !lo.is_finite() || !hi.is_finite() || lo >= hi {
+        return None;
+    }
+    for i in 0..n {
+        if p.var_bounds().lower()[i].is_finite() || p.var_bounds().upper()[i].is_finite() {
+            return None;
+        }
+        let j = i as u32;
+
+        if i >= offset && (q.row(i).0 != [j] || p.sense().sign() * q.row(i).1[0] <= 0.) {
+            return None;
+        }
+        if i + 1 < n {
+            let (cols, vals) = a.row(i);
+
+            if cols != [j, j + 1]
+                || vals != [-scale, scale]
+                || rows.lower()[i] != lo
+                || rows.upper()[i] != hi
+            {
+                return None;
+            }
+        }
+
+        if i + 2 < n {
+            let k = n - 1 + i;
+            let (cols, vals) = a.row(k);
+
+            if cols != [j, j + 1, j + 2]
+                || vals != [-scale, 2. * scale, -scale]
+                || rows.lower()[k].is_finite()
+                || rows.upper()[k] != 0.
+            {
+                return None;
+            }
+        }
+    }
+
+    Some(Slopes {
+        lo: lo / scale,
+        hi: hi / scale,
+        scale,
+        offset,
+    })
+}
+
+// The nonnegative slope increments include the distance of the first
+// and last slopes from their limits. Their sum is fixed at hi - lo.
+// Positive increments are knots. Before the first and after the last
+// knot, the slope is fixed, so fold each tail into its endpoint's cost.
+pub(in crate::pdlp) fn fit_bounded(
+    p: &Problem,
+    Slopes {
+        lo,
+        hi,
+        scale,
+        offset,
+    }: Slopes,
+    settings: &super::Settings,
+    start: super::Instant,
+    used: &mut u64,
+) -> Option<Point> {
+    let n = p.num_vars() - offset;
+    let q = p.quadratic()?;
+    let sign = p.sense().sign();
+    let w: Vec<_> = (offset..p.num_vars())
+        .map(|i| sign * q.row(i).1[0])
+        .collect();
+
+    let c: Vec<_> = p.objective()[offset..].iter().map(|v| sign * v).collect();
+
+    let mut x = vec![0.; n];
+    let mut weights = w.clone();
+    let mut costs = c.clone();
+
+    let mut knots = vec![n / 2];
+
+    let mut prices = vec![0.; n];
+
+    for _ in 0..48 {
+        if *used >= settings.iteration_limit / 2
+            || settings.expired(start)
+            || settings
+                .time_limit
+                .is_some_and(|t| start.elapsed() >= t / 2)
+        {
+            return None;
+        }
+
+        *used += 1;
+        settings.report(*used);
+
+        let first = *knots.first()?;
+        let last = *knots.last()?;
+
+        weights.copy_from_slice(&w);
+        costs.copy_from_slice(&c);
+
+        for i in 0..first {
+            weights[first] += w[i];
+            costs[first] += c[i] - w[i] * lo * (first - i) as f64;
+        }
+        for i in last + 1..n {
+            weights[last] += w[i];
+            costs[last] += c[i] + w[i] * hi * (i - last) as f64;
+        }
+        interpolate(&knots, &weights, &costs, &mut x)?;
+
+        for i in 0..first {
+            x[i] = x[first] - lo * (first - i) as f64;
+        }
+        for i in last + 1..n {
+            x[i] = x[last] + hi * (i - last) as f64;
+        }
+
+        // An increment at k moves sample i by max(i-k,0). Integrate
+        // the gradient twice to price all increments in linear time.
+        let mut sum = 0.;
+        let mut value = 0.;
+
+        for i in (0..n).rev() {
+            prices[i] = value;
+            sum += w[i] * x[i] + c[i];
+            value += sum;
+        }
+        let common = prices[last];
+        let mut next = Vec::new();
+        let mut split = None;
+        let mut lowest = 0.;
+        let mut active = knots.iter().copied().peekable();
+
+        for i in 0..n {
+            prices[i] -= common;
+
+            if active.next_if_eq(&i).is_some() {
+                if let Some(k) = split.take() {
+                    next.push(k);
+                }
+
+                lowest = 0.;
+                let left = if i == 0 { lo } else { x[i] - x[i - 1] };
+                let right = if i == n - 1 { hi } else { x[i + 1] - x[i] };
+
+                if left <= right {
+                    next.push(i);
+                }
+
+                prices[i] = 0.;
+            } else if prices[i] < lowest {
+                split = Some(i);
+                lowest = prices[i];
+            }
+        }
+        if let Some(k) = split {
+            next.push(k);
+        }
+
+        if next == knots {
+            if !prices.iter().all(|v| v.is_finite()) {
+                return None;
+            }
+
+            let mut y = vec![0.; p.num_rows()];
+            y[offset] = prices[0] / scale;
+            y[p.num_vars() - 2] = -prices[n - 1] / scale;
+
+            for i in 1..n - 1 {
+                y[p.num_vars() - 2 + offset + i] = -prices[i] / scale;
+            }
+
+            // The unweighted first sample can extend the first segment.
+            if offset == 1 {
+                x.insert(0, 2. * x[0] - x[1]);
+            }
+            return Some(Point { x, y });
+        }
+        knots = next;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Bounds, Csr, Problem, Settings, Solver, Status};
+
+    #[test]
+    fn bounded_slopes_recover_endpoint_prices_and_recheck_edits() {
+        for offset in 0..=1 {
+            let n = 4 + offset;
+            let slopes = (0..n - 1).flat_map(|i| [(i, i, -2.), (i, i + 1, 2.)]);
+            let curvature = (0..n - 2).flat_map(|i| {
+                [
+                    (n - 1 + i, i, -2.),
+                    (n - 1 + i, i + 1, 4.),
+                    (n - 1 + i, i + 2, -2.),
+                ]
+            });
+
+            let mut costs = vec![0.; offset];
+            costs.extend([-1., 2., 2., -1.]);
+            let mut lower = vec![-2.; n - 1];
+
+            let mut upper = vec![2.; n - 1];
+            lower.resize(2 * n - 3, f64::NEG_INFINITY);
+            upper.resize(2 * n - 3, 0.);
+            let problem = Problem::minimize(
+                costs,
+                Csr::from_triplets(2 * n - 3, n, slopes.chain(curvature)).unwrap(),
+                Bounds::new(lower.clone(), upper.clone()).unwrap(),
+                Bounds::free(n),
+            )
+            .unwrap()
+            .with_quadratic(Csr::from_triplets(n, n, (offset..n).map(|i| (i, i, 1.))).unwrap())
+            .unwrap();
+            let mut solver = Solver::new_auto(&problem, Settings::default()).unwrap();
+            let result = solver.solve();
+            assert_eq!(result.status, Status::Optimal);
+            assert!(matches!(solver.backend, crate::pdlp::Backend::Auto));
+
+            for (value, expected) in result.x[offset..].iter().zip([0., -1., -1., 0.]) {
+                assert!((value - expected).abs() < 1e-10);
+            }
+            assert!((result.y[offset] - 0.5).abs() < 1e-10);
+            assert!((result.y[n - 2] + 0.5).abs() < 1e-10);
+            upper[n - 2] = 1.;
+            solver
+                .set_row_bounds(Bounds::new(lower, upper).unwrap())
+                .unwrap();
+            let edited = solver.solve();
+            assert_eq!(edited.status, Status::Optimal);
+            assert!(matches!(solver.backend, crate::pdlp::Backend::Direct(_)));
+            assert!(edited.x[n - 1] - edited.x[n - 2] <= 0.50001);
+        }
+    }
+}

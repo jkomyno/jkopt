@@ -5,7 +5,7 @@
 
 pub(super) mod interior;
 pub(super) mod projection;
-mod regression;
+pub(super) mod regression;
 
 use faer::dyn_stack::{MemBuffer, MemStack};
 use faer::linalg::cholesky::ldlt::factor::LdltRegularization;

@@ -240,6 +240,8 @@ impl Solver {
     /// With `direct`, tall dense QPs can first try a dual active-set
     /// projection. Setup and each face addition or removal count as one
     /// iteration. The time limit includes any deferred fallback factorization.
+    /// Convex regression with uniform slope limits can instead fit a
+    /// piecewise linear curve, counting each knot update as an iteration.
     /// Other box-constrained QPs start with cached ADMM steps and
     /// can try a bounded interior solve if the initial steps are insufficient.
     ///
@@ -257,7 +259,7 @@ impl Solver {
     /// # Errors
     ///
     /// Returns the errors of [`Self::new_simplex`] for LPs and
-    /// [`Self::new_direct`] for quadratic models. Tall dense QPs defer
+    /// [`Self::new_direct`] for quadratic models. Tall dense and bounded convex regression QPs defer
     /// factorization until fallback. A failure then returns
     /// [`Status::NumericalError`] from [`Self::solve`].
     ///
@@ -274,7 +276,9 @@ impl Solver {
     pub fn new_auto(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
         #[cfg(feature = "direct")]
         if problem.quadratic().is_some() {
-            if super::direct::projection::candidate(problem) {
+            if super::direct::projection::candidate(problem)
+                || super::direct::regression::bounded(problem).is_some()
+            {
                 validate_settings(&settings)?;
                 super::validate_direct(problem, &settings)?;
                 return Ok(Self {
@@ -328,7 +332,7 @@ impl Solver {
 
         #[cfg(feature = "direct")]
         if self.problem.quadratic().is_some() {
-            return self.solve_tall(start);
+            return self.solve_structured_qp(start);
         }
 
         if let Some(point) = super::face::trial(&self.problem, || {
@@ -368,11 +372,25 @@ impl Solver {
     }
 
     #[cfg(feature = "direct")]
-    fn solve_tall(&mut self, start: Instant) -> Solution {
+    fn solve_structured_qp(&mut self, start: Instant) -> Solution {
         let mut iterations = 0;
 
-        if let Some(point) =
+        // Edits can invalidate uniform bounds or the free endpoint.
+        let point = if super::direct::projection::candidate(&self.problem) {
             super::direct::projection::solve(&self.problem, &self.settings, start, &mut iterations)
+        } else {
+            super::direct::regression::bounded(&self.problem).and_then(|bounds| {
+                super::direct::regression::fit_bounded(
+                    &self.problem,
+                    bounds,
+                    &self.settings,
+                    start,
+                    &mut iterations,
+                )
+            })
+        };
+
+        if let Some(point) = point
             && let Some(result) = self.accept(&point, iterations, start)
         {
             self.center = point;
