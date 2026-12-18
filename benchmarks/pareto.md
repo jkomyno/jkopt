@@ -20,11 +20,13 @@ The earlier PIQP lead on `ksip` reversed in the projection runs below.
    the starting rule. Track the higher gap on `qsctap3`.
 2. **Reduce LP factorization cost.** On [dfl001](#dfl001-factorization)
    the next experiment needs to reduce numerical factor work or Newton
-   steps. On `greenbeb`, test whether shorter updates can reduce pivot
+   steps. Track intermittent misses on `maros-r7` and `pilot87` in
+   [repeat runs](#netlib-regression-checks). On `greenbeb`, target pivot
    time. HiGHS IPM took 177 ms against 616 ms for jkopt in the
    [one-second sweep](#netlib-trials).
 3. **Strengthen MILP bounds.** The [pricing change](#integer-pricing)
-   recovered the missing infeasibility result. Compare root and final
+   recovered the missing infeasibility result. Monitor `neos-1445743`,
+   which came within 1.1 seconds of timing out. Compare root and final
    bounds on the 18 outstanding losses after the [integer cost
    improvement](#mandatory-integer-costs). Keep the separate
    [reference dispute](milp-23.md#why-the-official-audit-fails) out of
@@ -67,7 +69,7 @@ slowdowns. Here are the median milliseconds and ranges for four cases.
 | qscsd8 | 8.065 (7.843–9.913) | 7.692 (7.575–10.974) | 6.516 (6.349–7.819) |
 
 In a [separate three-round repeat](results/pareto/maros-margins-repeat.tsv),
-both jkopt builds passed all six cases. The new build took a median
+both jkopt builds passed all six cases. Build `06fa249` took a median
 352 ms on `cont-101` and 112 ms on `cont-200`. PIQP led on `qsctap3`
 by 0.35 ms with overlapping ranges, reversing the earlier order.
 It still trailed on `qsctap2`. These repeats do not replace misses in
@@ -131,7 +133,10 @@ finished `aoos` in 5.83 seconds at 23,157 nodes. The same baseline timed
 out at 45,652 nodes. The candidate won 16 of 23 shared solve times
 and 14 process wall times. Compilation overlapped this replay.
 On `neos-1445743` the candidate took 8.91 seconds against 5.62.
-These runs support the coverage gain more strongly than a timing claim.
+A [separate repeat](results/pricing-headroom.tsv) on that case
+returned the same optimum in 5.50 seconds against 5.41. The baseline
+ran first in both pairs. These runs support the coverage gain more
+strongly than a timing claim.
 
 ### Reproduce the pricing and margin comparisons
 

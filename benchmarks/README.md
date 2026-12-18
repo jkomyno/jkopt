@@ -30,8 +30,8 @@ models later guided development. In a
 Seven HiGHS inputs failed to load and one more HiGHS result failed
 the bound audit. A [later replay](pareto.md#mandatory-integer-costs)
 reproduced 23 of those 24 proofs in both jkopt builds.
-The [integer pricing replay](pareto.md#integer-pricing) recovered
-all 24 within the same budget.
+Two [integer pricing replays](pareto.md#integer-pricing) recovered
+all 24 within the same budget, each with one trial per solver per model.
 The [conflict learning and root cut study](conflict-cuts.md) also measures
 incumbent quality at fixed LP budgets.
 

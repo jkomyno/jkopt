@@ -492,17 +492,17 @@ mod tests {
         let root = solver.solve();
         assert_eq!(root.x[1], 0.25);
 
+        let ids = (0..18).collect::<Vec<_>>();
+        let mut adaptive = separate(&solver, &ids, &root.x, m - 1, || false).unwrap();
+        assert_eq!(adaptive.solve().x[1], 0.);
+
         let Backend::Simplex(simplex) = &mut solver.backend else {
             unreachable!()
         };
         simplex.retain_pricing();
 
-        let ids = (0..18).collect::<Vec<_>>();
-
         // With a previously appended row, keep the prefix fixed.
-        if let Some(mut later) = separate(&solver, &ids, &root.x, m - 1, || false) {
-            assert_eq!(later.solve().x[1], 0.25);
-        }
+        assert!(separate(&solver, &ids, &root.x, m - 1, || false).is_none());
 
         let mut next = separate(&solver, &ids, &root.x, m, || false).unwrap();
         let lp = next.solve();

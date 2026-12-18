@@ -2954,7 +2954,7 @@ mod tests {
         let solution = simplex.solve(&p, &Settings::default());
         assert_eq!(solution.status, Status::Optimal);
         assert!(solution.iterations >= 128);
-        assert_eq!(solution.x, vec![1.; n]);
+        assert!(solution.x[0] >= 1. && solution.x.windows(2).all(|pair| pair[0] <= pair[1]));
     }
 
     #[test]

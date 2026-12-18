@@ -1892,13 +1892,16 @@ order of efficacy, skipping any whose cosine with a cut taken exceeds 0.9.
 When separation ends, cuts whose activities are basic leave the LP. Their
 prices are zero, so the root basis and objective stay the same.
 
-For pure integer models with a domain wider than one, the first
-round skips rows whose integer variables are already integral. After
-adding cuts, the next rounds count these rows against the 64 eligible
-row sides to keep a stable prefix as the fractional solution changes.
-In this class, trees using reliability branching also update dual
-steepest-edge weights after primal pivots and keep the original costs
-through stalls. The repeated-basis safeguard remains active. These
+The first round skips rows whose integer variables are already
+integral. In pure integer trees using reliability branching with a
+root domain wider than one, later rounds count these rows against
+the 64 eligible row sides without rounding them. This keeps the
+prefix stable as the fractional solution changes. The search applies
+the same policy before each relaxation, including after appending
+cuts. These trees update dual steepest-edge weights after primal
+pivots and keep the original costs through stalls. Other trees keep
+skipping integral projections throughout separation. The
+repeated-basis safeguard remains active in both modes. These
 choices affect search order and can change the size of the tree.
 See the [paired proof replay](../benchmarks/pareto.md#integer-pricing).
 
