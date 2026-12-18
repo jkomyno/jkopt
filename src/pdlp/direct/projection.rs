@@ -1,4 +1,4 @@
-//! Dual active-set trial for tall, strictly convex QPs.
+//! Dual active-set trial for tall convex QPs.
 //!
 //! With signed Hessian H = LLᵀ, z = Lᵀx turns the objective into
 //! squared distance from -L⁻¹c. Only transform normals entering the
@@ -11,6 +11,7 @@ pub(in crate::pdlp) fn candidate(p: &Problem) -> bool {
     let n = p.num_vars();
     (1..=64).contains(&n)
         && p.num_rows() >= 8 * n
+        && p.constraints().nnz() <= 1 << 20
         && p.constraints().nnz() / p.num_rows() >= n.div_ceil(2)
 }
 
@@ -28,6 +29,19 @@ struct Metric(Vec<Vec<f64>>);
 
 impl Metric {
     fn new(p: &Problem) -> Option<Self> {
+        // A semidefinite Hessian can still give a useful working set.
+        // Shift only the trial metric. Auto checks the unshifted KKT
+        // conditions before it can return any candidate as optimal.
+        Self::factor(p, 0.).or_else(|| {
+            let q = p.quadratic()?;
+            let scale = (0..q.nrows())
+                .flat_map(|i| q.row(i).1)
+                .fold(0.0_f64, |a, v| a.max(v.abs()));
+            Self::factor(p, scale * 1e-10)
+        })
+    }
+
+    fn factor(p: &Problem, shift: f64) -> Option<Self> {
         let q = p.quadratic()?;
         let mut rows = Vec::<Vec<f64>>::new();
 
@@ -43,9 +57,9 @@ impl Metric {
             for (j, prev) in rows.iter().enumerate() {
                 row[j] = (row[j] - dot(&row[..j], &prev[..j])) / prev[j];
             }
-            let pivot = row[i] - dot(&row[..i], &row[..i]);
+            let pivot = row[i] + shift - dot(&row[..i], &row[..i]);
 
-            if !pivot.is_normal() || pivot <= 0. {
+            if !pivot.is_normal() || pivot <= q.nrows() as f64 * f64::EPSILON * row[i] {
                 return None;
             }
             row[i] = pivot.sqrt();
@@ -175,8 +189,13 @@ impl Basis {
             // Increasing the new price by t requires subtracting
             // t*rates from the old prices to preserve stationarity.
             let norm2 = dot(&direction, &direction);
-            let independent =
-                self.faces.len() < z.len() && norm2 > 1e-24 * dot(&face.normal, &face.normal);
+
+            if !norm2.is_finite() || !rates.iter().all(|v| v.is_finite()) {
+                return None;
+            }
+
+            let independent = self.faces.len() < z.len()
+                && norm2 > f64::EPSILON * dot(&face.normal, &face.normal);
 
             let mut step = if independent {
                 gap / norm2
@@ -200,6 +219,10 @@ impl Basis {
             }
 
             face.price += step;
+
+            if !face.price.is_finite() || !self.faces.iter().all(|f| f.price.is_finite()) {
+                return None;
+            }
 
             if independent {
                 subtract(z, -step, &direction);
@@ -225,7 +248,12 @@ pub(in crate::pdlp) fn solve(
     start: Instant,
     used: &mut u64,
 ) -> Option<Point> {
-    let limit = (settings.iteration_limit / 2).min(8 * p.num_vars() as u64 + 16);
+    // Bound repeated matrix scans even without a wall-clock limit.
+    let scan_limit = (1_u64 << 24) / p.constraints().nnz().max(1) as u64;
+    let limit = (settings.iteration_limit / 2)
+        .min(8 * p.num_vars() as u64 + 16)
+        .min(scan_limit);
+
     let mut tick = || {
         if *used >= limit
             || settings.expired(start)
@@ -237,6 +265,7 @@ pub(in crate::pdlp) fn solve(
         }
 
         *used += 1;
+        settings.report(*used);
         Some(())
     };
     tick()?;
@@ -277,7 +306,9 @@ pub(in crate::pdlp) fn solve(
             };
             let (gap, sign) = if v < lo { (lo - v, 1.) } else { (v - hi, -1.) };
 
-            if gap > scale * worst {
+            // A rounded residual on a binding face cannot add a new
+            // direction. The final feasibility check still includes it.
+            if gap > scale * worst && !basis.faces.iter().any(|f| f.index == i) {
                 worst = gap / scale;
                 next = Some((i, sign, gap));
             }
@@ -343,20 +374,70 @@ mod tests {
     }
 
     #[test]
-    fn singular_metric_caches_fallback_and_charges_trial() {
+    fn mixed_faces_recover_planted_prices_under_row_scaling() {
+        // At x = (1,-2,3) the first two faces have prices 2 and -3.
+        // Hx+c = (-1,5,-1) = Aᵀy. All other rows are strictly slack.
+        for scale in [1e-4, 1., 1e4] {
+            let entries = (0..24).flat_map(|i| {
+                let s = if i == 0 { scale } else { 1. };
+                [(i, 0, s), (i, 1, if i == 1 { -1. } else { s }), (i, 2, s)]
+            });
+
+            let mut lower = vec![-10.; 24];
+            let mut upper = vec![10.; 24];
+            lower[0] = 2. * scale;
+            upper[0] = if scale == 1. { lower[0] } else { f64::INFINITY };
+            upper[1] = 6.;
+
+            let p = Problem::minimize(
+                vec![-2., 9., -10.],
+                Csr::from_triplets(24, 3, entries).unwrap(),
+                Bounds::new(lower, upper).unwrap(),
+                Bounds::free(3),
+            )
+            .unwrap()
+            .with_quadratic(Csr::from_triplets(3, 3, [(0, 0, 1.), (1, 1, 2.), (2, 2, 3.)]).unwrap())
+            .unwrap();
+            let result = Solver::new_auto(&p, Settings::default()).unwrap().solve();
+            assert_eq!(result.status, Status::Optimal);
+            assert_eq!(result.iterations, 3);
+
+            for (x, expected) in result.x.iter().zip([1., -2., 3.]) {
+                assert!((x - expected).abs() < 1e-12);
+            }
+
+            assert!((result.y[0] * scale - 2.).abs() < 1e-12);
+            assert!((result.y[1] + 3.).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn singular_metric_requires_original_stationarity_and_charges_fallback() {
         let mut p = model();
         p.set_quadratic(Csr::from_triplets(2, 2, [(0, 0, -2.)]).unwrap())
             .unwrap();
+        p.set_objective(vec![-4., 0.]).unwrap();
+
         let mut solver = Solver::new_auto(&p, Settings::default()).unwrap();
         let result = solver.solve();
         assert_eq!(result.status, Status::Optimal);
-        assert!((result.objective + 1.).abs() < 1e-5);
-        assert!(matches!(solver.backend, crate::pdlp::Backend::Direct(_)));
-        assert_eq!(solver.solve().iterations, 0);
+        assert!((result.objective - 4.).abs() < 1e-10);
+        assert!(matches!(solver.backend, crate::pdlp::Backend::Auto));
+
+        let settings = Settings {
+            tolerance: 1e-12,
+            ..Settings::default()
+        };
+        let mut strict = Solver::new_auto(&p, settings.clone()).unwrap();
+        let result = strict.solve();
+        assert_eq!(result.status, Status::Optimal);
+        assert!((result.x[0] + 2.).abs() < 1e-11);
+        assert!(matches!(strict.backend, crate::pdlp::Backend::Direct(_)));
+        assert_eq!(strict.solve().iterations, 0);
 
         let settings = Settings {
             iteration_limit: 2,
-            ..Settings::default()
+            ..settings
         };
         let result = Solver::new_auto(&p, settings).unwrap().solve();
         assert_eq!(result.status, Status::IterationLimit);
@@ -376,6 +457,16 @@ mod tests {
         assert_eq!(used, 3);
         p.set_row_bounds(Bounds::at_least(vec![0.; 16]).unwrap())
             .unwrap();
+        used = 0;
         assert!(solve(&p, &Settings::default(), Instant::now(), &mut used).is_none());
+        assert!(used < 8 * p.num_vars() as u64 + 16);
+
+        let settings = Settings {
+            time_limit: Some(std::time::Duration::ZERO),
+            ..Settings::default()
+        };
+        let result = Solver::new_auto(&p, settings).unwrap().solve();
+        assert_eq!(result.status, Status::TimeLimit);
+        assert_eq!(result.iterations, 0);
     }
 }
