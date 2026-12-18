@@ -22,12 +22,13 @@ fn dot(t: &Csr<f64>, j: usize, x: &[f64]) -> f64 {
     let (ix, vs) = t.row(j);
 
     if let (Ok(indices), Ok(values)) = (<&[u32; 8]>::try_from(ix), <&[f64; 8]>::try_from(vs)) {
-        let mut sum = 0.;
+        let mut pairs = [0.; 4];
 
-        for k in 0..8 {
-            sum += values[k] * x[indices[k] as usize];
+        for k in 0..4 {
+            pairs[k] =
+                values[k] * x[indices[k] as usize] + values[k + 4] * x[indices[k + 4] as usize];
         }
-        sum
+        (pairs[0] + pairs[2]) + (pairs[1] + pairs[3])
     } else {
         t.row_dot(j, x)
     }
@@ -115,6 +116,8 @@ pub(super) fn solve(p: &Problem, opts: &Settings, start: Instant, used: &mut u64
 
     let mut y = vec![0.; m];
 
+    let mut working = Vec::with_capacity(n);
+
     for step in 1..=64 {
         charge()?;
 
@@ -122,7 +125,15 @@ pub(super) fn solve(p: &Problem, opts: &Settings, start: Instant, used: &mut u64
             *r += price;
         }
 
-        for (j, val) in x.iter_mut().enumerate() {
+        // Refresh every fourth sweep so a previously inactive variable
+        // can re-enter. Reuse this buffer for the dual projection below.
+        if step % 4 == 1 {
+            working.clear();
+            working.extend(0..n);
+        }
+
+        for &j in &working {
+            let val = &mut x[j];
             let next = (*val + (dot(&t, j, &residual) - c[j]) * inv[j]).max(0.);
             let diff = next - *val;
 
@@ -130,6 +141,10 @@ pub(super) fn solve(p: &Problem, opts: &Settings, start: Instant, used: &mut u64
                 *val = next;
                 update(&t, j, &mut residual, diff);
             }
+        }
+
+        if step > 4 && step % 4 == 1 {
+            working.retain(|&j| x[j] > 0.);
         }
 
         // Remove the old shift before adding the feasibility residual.
@@ -160,7 +175,6 @@ pub(super) fn solve(p: &Problem, opts: &Settings, start: Instant, used: &mut u64
     // Positive variables need exact prices. Revisit all other half-spaces
     // periodically, keeping nearly tight ones in intervening sweeps.
     let mut old = y.clone();
-    let mut working = Vec::with_capacity(n);
     let mut refresh = true;
 
     for step in 0..192 {
@@ -241,6 +255,22 @@ mod tests {
             Bounds::nonnegative(n),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn short_column_gathers_and_updates_the_same_signed_rows() {
+        let t = Csr::from_triplets(
+            1,
+            16,
+            (0..8).map(|i| (0, 2 * i, if i % 2 == 0 { 1. } else { -1. })),
+        )
+        .unwrap();
+
+        let mut x: Vec<_> = (0..16).map(f64::from).collect();
+        let old = t.row_dot(0, &x);
+        assert_eq!(dot(&t, 0, &x), old);
+        update(&t, 0, &mut x, 0.5);
+        assert_eq!(dot(&t, 0, &x), old - 4.);
     }
 
     #[test]
