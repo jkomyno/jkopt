@@ -72,7 +72,8 @@ in the Newton loops.
 In [13 rounds on ten development cases](results/pareto/maros-scaling-focus.tsv),
 the median of prior/new time ratios was 1.084. All ten medians fell,
 four with nonoverlapping ranges. Their sum fell from 56.38 to 52.53 ms.
-Against PIQP 0.8.2, jkopt won four of ten medians. Times below include
+Against PIQP 0.8.2, jkopt won four of ten medians. All three columns
+below use this same run against `ddc242a`. Times include
 setup and solve, excluding parsing and process launch.
 
 | Model | Prior ms | New ms | PIQP ms |
@@ -85,17 +86,21 @@ setup and solve, excluding parsing and process launch.
 In a separate [13-round comparison](results/pareto/maros-scaling-inline.tsv)
 against scaling alone, inlining improved eight medians, with a median
 speedup of 1.014×. All ten timing ranges overlapped, so the isolated
-benefit is uncertain.
+benefit is uncertain. We kept the attribute because it leaves a single
+implementation of row access. The predecessor shortcut added a branch
+and a second path through the numeric update.
 
 A separate [export comparison](results/maros-scaling-points.tsv)
-ran the full manifest once per build. For every model both builds
-reported optimal, the iteration count and the SHA-256 digest of all
+ran the full manifest once each at `ddc242a` and `2e71aec`. Both
+reported optimal on the same 130 models verified in the sweep.
+For each of those models the iteration count and SHA-256 digest of all
 named primal and dual values matched. For each file from `--points`
 we excluded only the first line, which records elapsed time. The
 eight time-limited models can stop at different iterates. This check
 compares exported values and does not establish exact optimality.
 
-In a Netlib check, the two release CLIs returned the same iteration
+In a Netlib check, the release CLIs from `c1f0fd0` and `2e71aec`
+returned the same iteration
 counts and identical solution files for `afiro`, `degen3`, `ganges`,
 `maros`, `greenbeb`, `pilot87` and `maros-r7`. Neither exported a
 solution on `dfl001` with the initial three-second allowance. Both
@@ -109,8 +114,8 @@ to save the direct-feature Maros benchmark from `ddc242a` in
 `$d/base` and `b59f5fe` in `$d/scaling`. Run at `2e71aec`. The
 measurements used saved release binaries with the same comparison
 script, rotating order within each round. The runs shared the machine
-with Rust validation. The full run used one thread and an absolute
-tolerance of 1e-6. Time limits are checked between solver steps.
+with Rust validation. The script sets one thread and defaults to
+an absolute tolerance of 1e-6. Time limits are checked between solver steps.
 
 ```sh
 set -- qship04l qship04s qscrs8 qsierra qscsd1 qsctap3 qscfxm1 qgrow7 qrecipe qstandat
