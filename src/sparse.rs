@@ -221,20 +221,29 @@ impl<T: Real> Csr<T> {
         for &col in &self.col_idx {
             row_ptr[col as usize + 1] += 1;
         }
-        for col in 0..self.ncols {
-            row_ptr[col + 1] += row_ptr[col];
+
+        // Store each starting position one slot to the right. After
+        // scattering a column its cursor is already the final end offset.
+        let next = &mut row_ptr[1..];
+        let mut start = 0;
+
+        for cursor in next.iter_mut() {
+            let count = *cursor;
+            *cursor = start;
+            start += count;
         }
-        let mut next = row_ptr.clone();
 
         let mut col_idx = vec![0_u32; self.nnz()];
 
         let mut values = vec![T::ZERO; self.nnz()];
 
         for row in 0..self.nrows {
-            for k in self.row_range(row) {
-                let slot = &mut next[self.col_idx[k] as usize];
+            let (columns, entries) = self.row(row);
+
+            for (&col, &entry) in columns.iter().zip(entries) {
+                let slot = &mut next[col as usize];
                 col_idx[*slot as usize] = index(row);
-                values[*slot as usize] = self.values[k];
+                values[*slot as usize] = entry;
                 *slot += 1;
             }
         }
@@ -414,6 +423,21 @@ mod tests {
         at.mul_vec(&y, &mut aty);
         assert_eq!(aty, [3.0, -3.5, 2.0, 3.0]);
         assert_eq!(at.transpose(), a);
+    }
+
+    #[test]
+    fn transpose_preserves_empty_columns_and_explicit_zeros() {
+        let a = Csr::from_raw_parts(3, 5, vec![0, 2, 2, 3], vec![1, 3, 1], vec![0_f32, 3., 2.])
+            .unwrap();
+        let at = a.transpose();
+        assert_eq!(at.row_ptr(), [0, 0, 2, 2, 3, 3]);
+        assert_eq!(at.col_idx(), [0, 2, 0]);
+        assert_eq!(at.values(), [0., 2., 3.]);
+        assert_eq!(at.transpose(), a);
+
+        let empty = Csr::<f64>::from_triplets(3, 0, []).unwrap();
+        assert_eq!(empty.transpose().row_ptr(), [0]);
+        assert_eq!(empty.transpose().transpose(), empty);
     }
 
     #[test]
