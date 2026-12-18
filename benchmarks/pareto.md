@@ -8,6 +8,61 @@ recompute the paired counts from the [trial records](results/pareto/).
 
 ## Current LP comparison
 
+In the [12-round Netlib run](results/pareto/netlib-forcing-all.tsv)
+at `a8abe74`, jkopt passed 64 of 64 eligible models and Gurobi 14
+passed 62. The only loss on common passes was `maros`, 14.688 vs
+13.889 ms. It took 1,365 iterations, down from 1,844. The reduced
+model had 547 rows and 844 columns, down from 683 and 1,203.
+
+The [12-round individual medians](results/pareto/netlib-forcing-retest.tsv)
+in ms include the previous build at `6d53bd2`. A separate
+[paired run](results/pareto/netlib-forcing-focus.tsv) improved on
+two of the four cases.
+
+| Model | Before | After | Gurobi 14 |
+|---|---:|---:|---:|
+| maros | 21.244 | 15.000 | 14.082 |
+| modszk1 | 1.906 | 1.937 | 3.767 |
+| kb2 | 0.220 | 0.222 | 0.515 |
+| standmps | 0.898 | 0.921 | 2.157 |
+
+Both builds passed [91 of 91 Netlib cases](results/pareto/netlib-forcing.tsv)
+in two rounds. Medians fell on 64 and rose on 27. Of 14 increases
+above 5%, only `etamacro` stayed above 5% in [12 more rounds](results/pareto/netlib-forcing-controls.tsv),
+rising from 3.410 to 4.021 ms. Its iteration count rose from 589
+to 668. All 214 generated cases passed and beat Gurobi on median time.
+
+### How zero fixings propagate
+
+For a row with upper bound zero, strictly positive coefficients and
+nonnegative variables, every term must be zero. The same holds for
+strictly negative coefficients with lower bound zero. Removing these
+variables may expose further rows of either kind. The mixed simplex
+trial tries up to eight passes on models with variables fixed at zero.
+It can then substitute improving singleton columns in upper-bounded
+rows, fold singleton bounds and scale the rows and columns by their
+norms before solving. The auxiliary box uses the square roots of the
+scale factors to balance the starting basis.
+
+To recover a supporting price, process the forcing rows in reverse.
+For each variable fixed by row `i`, let `r` be its reduced cost using
+the already restored prices. The remaining requirement is
+`r - a[i,j] y[i] >= 0`. For positive coefficients take the minimum
+of zero and all ratios `r / a[i,j]`. For negative coefficients take
+the maximum. Each recovered price then has the correct sign and
+satisfies every column removed at that step. The solver checks the
+recovered point in original units.
+
+### Reproduction
+
+Follow the [triangular basis comparison](#triangular-start) with
+direct builds at `6d53bd2` and `a8abe74`. Run
+`python3 scripts/pareto_report.py --suite netlib-forcing-all --require-dominance`
+to identify unresolved comparisons.
+
+
+## Triangular start
+
 The [12-round Netlib comparison](results/pareto/netlib-triangular-all.tsv)
 at `6d53bd2` gave jkopt **61 wins in 62 common passes** against
 Gurobi 14. All 64 eligible models passed for jkopt. Gurobi missed
