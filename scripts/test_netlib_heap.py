@@ -1,0 +1,30 @@
+"""Check the heap trace accounting without requiring macOS."""
+
+import unittest
+
+from netlib_heap import summarize
+
+
+class HeapTest(unittest.TestCase):
+    def test_counts_only_solve_allocations_and_tracks_reused_addresses(self):
+        events = [
+            "ALLOC 0x10-0x1f [size=16]: parse",
+            "ALLOC 0x20-0x27 [size=8]: 6Solver5solve",
+            "FREE  0x10: 6Solver5solve",
+            "ALLOC 0x10-0x13 [size=4]: 6Solver5solve",
+            "FREE  0x20: free",
+            "ALLOC 0x20-0x21 [size=2]: 6Solver5solve",
+            "FREE  0x20: free",
+            "FREE  0x10: exit",
+        ]
+        self.assertEqual(summarize(events), (3, 14, 12))
+
+    def test_rejects_missing_stacks_and_incomplete_histories(self):
+        allocation = "ALLOC 0x20-0x27 [size=8]: 6Solver5solve"
+        for events in ([], [allocation], [allocation, allocation, "FREE 0x20: free"]):
+            with self.assertRaises(ValueError):
+                summarize(events)
+
+
+if __name__ == "__main__":
+    unittest.main()
