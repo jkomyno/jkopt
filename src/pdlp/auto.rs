@@ -237,7 +237,8 @@ fn reduction_plan(p: &Problem, iterations: u64) -> Option<ReductionPlan> {
 impl Solver {
     /// Selects a method for an LP or convex QP on one CPU thread in `f64`.
     ///
-    /// With `direct`, box-constrained QPs start with cached ADMM steps and
+    /// With `direct`, tall dense QPs can first try a dual active-set
+    /// projection. Other box-constrained QPs start with cached ADMM steps and
     /// can try a bounded interior solve if the initial steps are insufficient.
     ///
     /// Unit assignment problems can use sparse minimum-cost matching.

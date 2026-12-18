@@ -1,0 +1,360 @@
+//! Dual active-set trial for tall, strictly convex QPs.
+//!
+//! With signed Hessian H = LLᵀ, z = Lᵀx turns the objective into
+//! squared distance from -L⁻¹c. Only transform normals entering the
+//! working set. All feasibility scans stay in the original coordinates.
+
+use super::{Instant, Problem, Settings, box_bounds};
+use crate::pdlp::Point;
+
+pub(super) fn candidate(p: &Problem) -> bool {
+    let n = p.num_vars();
+    (1..=64).contains(&n)
+        && p.num_rows() >= 8 * n
+        && p.constraints().nnz() / p.num_rows() >= n.div_ceil(2)
+}
+
+fn dot(x: &[f64], y: &[f64]) -> f64 {
+    x.iter().zip(y).map(|(a, b)| a * b).sum()
+}
+
+fn subtract(x: &mut [f64], factor: f64, y: &[f64]) {
+    for (a, b) in x.iter_mut().zip(y) {
+        *a -= factor * b;
+    }
+}
+
+struct Metric(Vec<Vec<f64>>);
+
+impl Metric {
+    fn new(p: &Problem) -> Option<Self> {
+        let q = p.quadratic()?;
+        let mut rows = Vec::<Vec<f64>>::new();
+
+        for i in 0..q.nrows() {
+            let mut row = vec![0.; i + 1];
+            let (cols, values) = q.row(i);
+
+            for (&j, &value) in cols.iter().zip(values) {
+                if j as usize <= i {
+                    row[j as usize] = p.sense().sign() * value;
+                }
+            }
+            for (j, prev) in rows.iter().enumerate() {
+                row[j] = (row[j] - dot(&row[..j], &prev[..j])) / prev[j];
+            }
+            let pivot = row[i] - dot(&row[..i], &row[..i]);
+
+            if !pivot.is_normal() || pivot <= 0. {
+                return None;
+            }
+            row[i] = pivot.sqrt();
+            rows.push(row);
+        }
+
+        Some(Self(rows))
+    }
+
+    fn forward(&self, v: &mut [f64]) {
+        for (i, row) in self.0.iter().enumerate() {
+            v[i] = (v[i] - dot(&row[..i], &v[..i])) / row[i];
+        }
+    }
+
+    fn backward(&self, v: &mut [f64]) {
+        for (i, row) in self.0.iter().enumerate().rev() {
+            v[i] /= row[i];
+            let factor = v[i];
+            subtract(&mut v[..i], factor, &row[..i]);
+        }
+    }
+}
+
+struct Face {
+    index: usize,
+    sign: f64,
+    normal: Vec<f64>,
+    price: f64,
+}
+
+impl Face {
+    fn new(p: &Problem, metric: &Metric, index: usize, sign: f64) -> Self {
+        let mut normal = vec![0.; p.num_vars()];
+
+        if index < p.num_rows() {
+            let (cols, values) = p.constraints().row(index);
+
+            for (&j, &a) in cols.iter().zip(values) {
+                normal[j as usize] = a * sign;
+            }
+        } else {
+            normal[index - p.num_rows()] = sign;
+        }
+        metric.forward(&mut normal);
+        Self {
+            index,
+            sign,
+            normal,
+            price: 0.,
+        }
+    }
+}
+
+// Reorthogonalize the entering normal against the thin QR of the
+// active normals. The remainder moves z tangent to every active face.
+fn project(v: &mut [f64], basis: &[Vec<f64>]) -> Vec<f64> {
+    let mut coefficients = vec![0.; basis.len()];
+
+    for _ in 0..2 {
+        for (c, q) in coefficients.iter_mut().zip(basis) {
+            let t = dot(v, q);
+            *c += t;
+            subtract(v, t, q);
+        }
+    }
+
+    coefficients
+}
+
+#[derive(Default)]
+struct Basis {
+    faces: Vec<Face>,
+    orthogonal: Vec<Vec<f64>>,
+    triangular: Vec<Vec<f64>>,
+}
+
+impl Basis {
+    fn extend(&mut self, mut direction: Vec<f64>, mut column: Vec<f64>) -> Option<()> {
+        let norm = dot(&direction, &direction).sqrt();
+
+        if !norm.is_normal() {
+            return None;
+        }
+
+        for x in &mut direction {
+            *x /= norm;
+        }
+
+        column.push(norm);
+        self.orthogonal.push(direction);
+        self.triangular.push(column);
+        Some(())
+    }
+
+    fn drop_face(&mut self, slot: usize) -> Option<()> {
+        self.faces.remove(slot);
+        self.orthogonal.truncate(slot);
+        self.triangular.truncate(slot);
+
+        for i in slot..self.faces.len() {
+            let mut direction = self.faces[i].normal.clone();
+            let column = project(&mut direction, &self.orthogonal);
+            self.extend(direction, column)?;
+        }
+        Some(())
+    }
+
+    fn enter(
+        &mut self,
+        mut face: Face,
+        mut gap: f64,
+        z: &mut [f64],
+        tick: &mut impl FnMut() -> Option<()>,
+    ) -> Option<()> {
+        loop {
+            let mut direction = face.normal.clone();
+            let column = project(&mut direction, &self.orthogonal);
+            let mut rates = column.clone();
+
+            for (j, r) in self.triangular.iter().enumerate().rev() {
+                rates[j] /= r[j];
+                let factor = rates[j];
+                subtract(&mut rates[..j], factor, &r[..j]);
+            }
+
+            // Increasing the new price by t requires subtracting
+            // t*rates from the old prices to preserve stationarity.
+            let norm2 = dot(&direction, &direction);
+            let independent =
+                self.faces.len() < z.len() && norm2 > 1e-24 * dot(&face.normal, &face.normal);
+
+            let mut step = if independent {
+                gap / norm2
+            } else {
+                f64::INFINITY
+            };
+
+            let mut leaving = None;
+
+            for (i, (&rate, old)) in rates.iter().zip(&self.faces).enumerate() {
+                if rate > 0. && old.price / rate < step {
+                    step = old.price / rate;
+                    leaving = Some(i);
+                }
+            }
+            if !step.is_finite() || step < 0. {
+                return None;
+            }
+            for (old, rate) in self.faces.iter_mut().zip(rates) {
+                old.price = (old.price - step * rate).max(0.);
+            }
+
+            face.price += step;
+
+            if independent {
+                subtract(z, -step, &direction);
+                gap = (gap - step * norm2).max(0.);
+            }
+
+            if let Some(i) = leaving {
+                tick()?;
+
+                self.drop_face(i)?;
+            } else {
+                self.extend(direction, column)?;
+                self.faces.push(face);
+                return Some(());
+            }
+        }
+    }
+}
+
+pub(super) fn solve(
+    p: &Problem,
+    settings: &Settings,
+    start: Instant,
+    used: &mut u64,
+) -> Option<Point> {
+    let limit = (settings.iteration_limit / 2).min(8 * p.num_vars() as u64 + 16);
+    let mut tick = || {
+        if *used >= limit
+            || settings.expired(start)
+            || settings
+                .time_limit
+                .is_some_and(|t| start.elapsed() >= t / 2)
+        {
+            return None;
+        }
+
+        *used += 1;
+        Some(())
+    };
+    tick()?;
+
+    let metric = Metric::new(p)?;
+    let mut z: Vec<_> = p
+        .objective()
+        .iter()
+        .map(|c| -p.sense().sign() * c)
+        .collect();
+    metric.forward(&mut z);
+    let mut x = z.clone();
+    let mut basis = Basis::default();
+    let a = p.constraints();
+    let scales: Vec<_> = (0..p.num_rows())
+        .map(|i| {
+            let v = a.row(i).1;
+            dot(v, v).sqrt().max(f64::MIN_POSITIVE)
+        })
+        .collect();
+
+    loop {
+        x.copy_from_slice(&z);
+        metric.backward(&mut x);
+
+        if !x.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+
+        let mut worst = 1e-11;
+        let mut next = None;
+
+        for (i, (&lo, &hi)) in box_bounds(p).enumerate() {
+            let (v, scale) = if i < p.num_rows() {
+                (a.row_dot(i, &x), scales[i])
+            } else {
+                (x[i - p.num_rows()], 1.)
+            };
+            let (gap, sign) = if v < lo { (lo - v, 1.) } else { (v - hi, -1.) };
+
+            if gap > scale * worst {
+                worst = gap / scale;
+                next = Some((i, sign, gap));
+            }
+        }
+
+        let Some((i, sign, gap)) = next else {
+            let mut y = vec![0.; p.num_rows()];
+
+            for f in basis.faces {
+                if f.index < y.len() {
+                    y[f.index] += f.sign * f.price;
+                }
+            }
+
+            return y.iter().all(|v| v.is_finite()).then_some(Point { x, y });
+        };
+        tick()?;
+        basis.enter(Face::new(p, &metric, i, sign), gap, &mut z, &mut tick)?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Bounds, Csr, Solver, Status};
+
+    fn model() -> Problem {
+        // Parallel upper bounds initially outrank either variable bound.
+        // Once both variables bind, the first face must leave the basis.
+        Problem::maximize(
+            vec![0.; 2],
+            Csr::from_triplets(16, 2, (0..16).flat_map(|i| [(i, 0, 1.), (i, 1, 1.)])).unwrap(),
+            Bounds::at_most(vec![-1.8; 16]).unwrap(),
+            Bounds::at_most(vec![-1.; 2]).unwrap(),
+        )
+        .unwrap()
+        .with_quadratic(
+            Csr::from_triplets(2, 2, [(0, 0, -2.), (0, 1, -1.), (1, 0, -1.), (1, 1, -2.)]).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn drops_dependent_face_and_rechecks_after_edits() {
+        let p = model();
+        let mut used = 0;
+        let point = solve(&p, &Settings::default(), Instant::now(), &mut used).unwrap();
+        assert_eq!(used, 5);
+        assert!(point.x.iter().all(|v| (v + 1.).abs() < 1e-12));
+        assert_eq!(point.y, vec![0.; 16]);
+
+        let mut solver = Solver::new_auto(&p, Settings::default()).unwrap();
+        let first = solver.solve();
+        assert_eq!(first.status, Status::Optimal);
+        assert!((first.objective + 3.).abs() < 1e-12);
+        solver
+            .set_row_bounds(Bounds::at_most(vec![-4.; 16]).unwrap())
+            .unwrap();
+        let edited = solver.solve();
+        assert_eq!(edited.status, Status::Optimal);
+        assert!((edited.objective + 12.).abs() < 1e-10);
+        assert!((edited.y.iter().sum::<f64>() - 6.).abs() < 1e-10);
+    }
+
+    #[test]
+    fn limits_and_inconsistent_constraints_do_not_yield_a_point() {
+        let mut p = model();
+        let settings = Settings {
+            iteration_limit: 6,
+            ..Settings::default()
+        };
+
+        let mut used = 0;
+        assert!(solve(&p, &settings, Instant::now(), &mut used).is_none());
+        assert_eq!(used, 3);
+        p.set_row_bounds(Bounds::at_least(vec![0.; 16]).unwrap())
+            .unwrap();
+        assert!(solve(&p, &Settings::default(), Instant::now(), &mut used).is_none());
+    }
+}

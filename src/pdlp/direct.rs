@@ -4,6 +4,7 @@
 //! The identity block makes variable bounds part of the same projection as row bounds.
 
 pub(super) mod interior;
+mod projection;
 mod regression;
 
 use faer::dyn_stack::{MemBuffer, MemStack};
@@ -515,7 +516,13 @@ impl Direct {
 
             // Try the structured fit once. If it fails, fall back to the
             // regular budgeted interior trial and cached ADMM factor.
-            let attempt = if regression && iterations == 0 {
+            let attempt = if iterations == 0
+                && !linear
+                && self.trial_limit.is_some()
+                && projection::candidate(problem)
+            {
+                projection::solve(problem, settings, start, &mut iterations)
+            } else if regression && iterations == 0 {
                 regression::fit(problem, settings, start, &mut iterations)
             } else if iterations >= warmup
                 && (!rescue || factored > 0)
