@@ -5,6 +5,8 @@ mod assignment;
 #[cfg(feature = "direct")]
 mod band;
 mod corner;
+#[cfg(feature = "direct")]
+mod flow;
 mod groups;
 mod packing;
 #[cfg(feature = "direct")]
@@ -246,6 +248,9 @@ impl Solver {
     /// iteration. The time limit includes any deferred fallback factorization.
     /// Convex regression with uniform slope limits can instead fit a
     /// piecewise linear curve, counting each knot update as an iteration.
+    /// Separable quadratic flows with disposal arcs can try up to six
+    /// active-set steps within a quarter of both budgets, counting each
+    /// node-price solve as one iteration.
     /// Wide separable QPs can drop nonnegative variables whose removal
     /// improves or preserves every constraint and the objective.
     /// With at least 128 iterations available, these wide models and
@@ -291,6 +296,7 @@ impl Solver {
         if problem.quadratic().is_some() {
             if super::direct::projection::candidate(problem)
                 || super::direct::regression::bounded(problem).is_some()
+                || (settings.iteration_limit >= 128 && flow::candidate(problem))
                 || (settings.iteration_limit >= 128 && wide::candidate(problem))
                 || (settings.iteration_limit >= 128 && super::boost::cold_qp(problem))
             {
@@ -401,6 +407,8 @@ impl Solver {
                 start,
                 &mut iterations,
             )
+        } else if self.settings.iteration_limit >= 128 && flow::candidate(&self.problem) {
+            flow::solve(&self.problem, &self.settings, start, &mut iterations)
         } else if self.settings.iteration_limit >= 128 && wide::candidate(&self.problem) {
             wide::solve(&self.problem, &self.settings, start, &mut iterations)
         } else {
