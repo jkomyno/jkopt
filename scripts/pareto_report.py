@@ -28,7 +28,9 @@ def dominates(a, b):
     return a != b and all(x <= y for x, y in zip(a, b, strict=True))
 
 
-def compare(suite, local, rounds, resources=False, losses=False, strict=False):
+def compare(suite, local, rounds, resources=False, losses=False, strict=False, quality=False):
+    if quality and (resources or losses or strict):
+        raise ValueError("quality is a separate comparison mode")
     samples = defaultdict(lambda: defaultdict(dict))
     with (RESULTS / f"{suite}.tsv").open() as source:
         for row in csv.DictReader(source, delimiter="\t"):
@@ -40,13 +42,20 @@ def compare(suite, local, rounds, resources=False, losses=False, strict=False):
             elapsed = checked_time(suite, row)
             if elapsed is not None and not (isfinite(elapsed) and elapsed >= 0):
                 raise ValueError(f"invalid solve time for {suite} {key}")
-            if resources and elapsed is not None:
-                values = (elapsed, float(row["wall_s"]), float(row["peak_mib"]))
-                if not all(isfinite(x) and x >= 0 for x in values):
-                    raise ValueError(f"invalid resource measurement for {suite} {key}")
-                group[trial] = values
-            else:
-                group[trial] = elapsed
+            if elapsed is None:
+                group[trial] = None
+                continue
+            fields = ()
+            if resources:
+                fields = ("wall_s", "peak_mib")
+            elif quality:
+                fields = ("primal", "dual", "gap")
+                if "cone" in row:
+                    fields += ("cone",)
+            values = (elapsed, *(float(row[key]) for key in fields))
+            if not all(isfinite(x) and x >= 0 for x in values):
+                raise ValueError(f"invalid measurement for {suite} {key}")
+            group[trial] = values
 
     times = {}
     for solver, cases in samples.items():
@@ -55,12 +64,7 @@ def compare(suite, local, rounds, resources=False, losses=False, strict=False):
             if set(values) != set(range(1, rounds + 1)):
                 raise ValueError(f"incomplete trials for {suite} {solver} {case}")
             if None not in values.values():
-                if resources:
-                    times[solver][case] = tuple(
-                        map(median, zip(*values.values(), strict=True))
-                    )
-                else:
-                    times[solver][case] = (median(values.values()),)
+                times[solver][case] = tuple(map(median, zip(*values.values(), strict=True)))
 
     ours = times.pop(local)
     if strict and not times:
@@ -129,6 +133,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
+        "--quality",
+        action="store_true",
+        help="compare solve time, primal and dual residuals, gap and any cone residual jointly",
+    )
+    mode.add_argument(
         "--resources",
         action="store_true",
         help="compare solve time, process wall time and peak RSS jointly on MILPs",
@@ -151,6 +160,7 @@ if __name__ == "__main__":
     requested = set(options.suite or [])
     seen = set()
     resources = options.resources
+    multi = resources or options.quality
     if options.require_dominance:
         print(
             "suite",
@@ -178,12 +188,15 @@ if __name__ == "__main__":
             "jkopt",
             "peer_checked",
             "both",
-            "dominates" if resources else "faster",
-            "dominated" if resources else "slower",
-            "incomparable_or_tied" if resources else "tied",
+            "dominates" if multi else "faster",
+            "dominated" if multi else "slower",
+            "incomparable_or_tied" if multi else "tied",
             sep="\t",
         )
     for args in [
+        ("generated-fresh-audit", "auto", 4),
+        ("netlib-audit-retest", "auto", 5),
+        ("generated-audit-retest", "auto", 8),
         ("netlib-highs-full", "auto", 3),
         ("generated-highs-full", "auto", 4),
         ("netlib-pairs", "final", 3),
@@ -442,12 +455,15 @@ if __name__ == "__main__":
             "timing-gurobi",
             "allocations-gurobi",
         )
+        if options.quality and not args[0].startswith(("netlib", "generated", "maros", "cblib")):
+            continue
         if resources and not has_resources:
             continue
         seen.add(args[0])
         for result in compare(
             *args,
             resources=has_resources and (resources or options.require_dominance),
+            quality=options.quality,
             losses=options.losses,
             strict=options.require_dominance,
         ):

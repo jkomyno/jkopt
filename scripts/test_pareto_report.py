@@ -9,6 +9,25 @@ import pareto_report as report
 
 
 class ComparisonTest(unittest.TestCase):
+    def test_quality_keeps_each_residual_and_excludes_failed_trials(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(report, "RESULTS", Path(tmp)):
+            path = Path(tmp) / "trial.tsv"
+            rows = ["name\tsolver\tverified\tseconds\tprimal\tdual\tgap\tcone"]
+            for name, cone in (("fast", "0"), ("tradeoff", "1e-8")):
+                rows.append(f"{name}\tlocal\tTrue\t1\t0\t0\t0\t{cone}")
+                rows.append(f"{name}\tpeer\tTrue\t2\t1e-7\t0\t0\t0")
+            rows.append("failed\tlocal\tFalse\tinf\tnan\tnan\tnan\tnan")
+            rows.append("failed\tpeer\tTrue\t2\t0\t0\t0\t0")
+            path.write_text("\n".join(rows))
+            self.assertEqual(list(report.compare("trial", "local", 1))[0][-3:], (2, 0, 0))
+            self.assertEqual(
+                list(report.compare("trial", "local", 1, quality=True)),
+                [("trial", "peer", 3, 2, 3, 2, 1, 0, 1)],
+            )
+            path.write_text(path.read_text().replace("1e-8", "nan"))
+            with self.assertRaisesRegex(ValueError, "invalid measurement"):
+                list(report.compare("trial", "local", 1, quality=True))
+
     def test_strict_improvement_and_tradeoffs(self):
         self.assertTrue(report.dominates((1, 2, 3), (2, 2, 3)))
         self.assertFalse(report.dominates((1, 2, 3), (1, 2, 3)))
