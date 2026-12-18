@@ -60,7 +60,11 @@ impl Inequalities {
             count += sides;
             capacity += sides * (width + usize::from(scales.is_none()));
         }
-        u32::try_from(capacity).ok()?;
+        // The estimate includes explicit zeros. Enforce the index limit
+        // on actual offsets, even if the upper bound exceeds that limit.
+        if capacity > u32::MAX as usize {
+            capacity = problem.constraints().nnz();
+        }
 
         u32::try_from(count).ok()?;
 
@@ -132,6 +136,7 @@ impl Inequalities {
             }
         }
 
+        debug_assert_eq!(count, bounds.len());
         if scales.is_none() {
             let norm = bounds.iter().map(|b| b.abs()).fold(1.0, f64::max);
 
@@ -272,10 +277,11 @@ impl<'a> NewtonSystem<'a> {
             // and refine both directions against the unshifted system.
             let mut system = Self::build(problem, 1e-10, 1e-15, limit, None)?;
 
-            // Empirical shortcut for moderate, partially quadratic systems.
-            // Below half an entry per column, more aggressive centering
+            // Count stored entries in the full scaled Hessian, including
+            // both halves. Below half an entry per column, faster centering
             // often changes the final residuals without saving any steps.
-            if limit == super::TRIAL_VALUES
+            if !problem.phase_one
+                && limit == super::TRIAL_VALUES
                 && q.nrows() <= 4096
                 && q.nnz() >= q.nrows().div_ceil(2)
                 && q.nnz() < q.nrows()
@@ -705,7 +711,7 @@ mod tests {
 
     #[test]
     fn smaller_centering_floor_is_limited_to_moderate_partial_curvature() {
-        let n = 4;
+        let n = 5;
         let mut qp = Inequalities {
             matrix: Csr::from_triplets(n, n, (0..n).map(|i| (i, i, 1.))).unwrap(),
             bounds: vec![0.; n],
@@ -719,9 +725,10 @@ mod tests {
 
         for (count, value, budget, expected) in [
             (1, 1., limit, 0.02),
-            (2, 1., limit, 0.005),
+            (2, 1., limit, 0.02),
             (3, 1., limit, 0.005),
-            (4, 1., limit, 0.02),
+            (4, 1., limit, 0.005),
+            (5, 1., limit, 0.02),
             (3, 1e3, limit, 0.02),
             (3, 1., 2 * limit, 0.02),
         ] {
@@ -729,6 +736,10 @@ mod tests {
             let trial = NewtonSystem::for_trial(&qp, budget).unwrap();
             assert_eq!(trial.centering_floor, expected);
         }
+
+        qp.phase_one = true;
+        let phase = NewtonSystem::for_trial(&qp, limit).unwrap();
+        assert_eq!(phase.centering_floor, 0.);
     }
 
     #[test]
