@@ -11,6 +11,8 @@ use crate::pdlp::Scaling;
 use crate::{Csr, Problem};
 use normal::Normal;
 
+pub(in crate::pdlp) const COLD_MARGIN: f64 = 0.1;
+
 pub(in crate::pdlp) enum Mode<'a> {
     PhaseOne,
     Polish(&'a Scaling),
@@ -225,10 +227,11 @@ impl Inequalities {
     pub(in crate::pdlp) fn warm_start(&self, x: Vec<f64>, prices: &[f64], floor: f64) -> Iterate {
         // For a zero primal start with partial, large curvature,
         // bias the initial margins toward prices. This reduces the
-        // slack/price ratio in the first Newton matrix without increasing
-        // the initial complementarity of sides pinned to both floors.
+        // slack/price ratio for sides at both floors. Other sides may
+        // start with larger complementarity. Use the same full symmetric
+        // entry count as for_trial and the peak range from qp_start.
         let skew = !self.phase_one
-            && floor == 0.1
+            && floor == COLD_MARGIN
             && self.hessian.as_ref().is_some_and(|q| {
                 q.nrows() <= 4096
                     && q.nnz() >= q.nrows().div_ceil(2)
@@ -236,6 +239,7 @@ impl Inequalities {
                     && (100.0..1e3).contains(&q.values().iter().map(|v| v.abs()).fold(0., f64::max))
             })
             && x.iter().all(|&v| v == 0.);
+
         let (slack_floor, price_floor) = if skew { (0.05, 0.15) } else { (floor, floor) };
 
         // Start each inequality strictly inside the positive orthant.
@@ -264,6 +268,7 @@ impl Inequalities {
                 }
             })
             .collect();
+
         Iterate { x, slack, y }
     }
 }
@@ -669,13 +674,16 @@ impl<'a> NewtonSystem<'a> {
                 } else {
                     matrix.row_dot(i, dx) + rhs[n + i] - slack[i]
                 };
+
                 if *d < 0. {
                     alpha = alpha.min(-slack[i] / *d);
                 }
+
                 if !fixed[i] && dy[i] < 0. {
                     beta = beta.min(-y[i] / dy[i]);
                 }
             }
+
             Some((alpha, beta))
         };
 
@@ -775,6 +783,7 @@ mod tests {
             fixed: vec![true, false],
             phase_one: false,
         };
+
         let prices = [-2., 0.];
         let cold = qp.warm_start(vec![0., 0.], &prices, 0.1);
         assert_eq!(cold.slack, [0., 0.05]);
@@ -783,6 +792,18 @@ mod tests {
         let warm = qp.warm_start(vec![0., 0.01], &prices, 0.1);
         assert_eq!(warm.slack, [0., 0.1]);
         assert_eq!(warm.y, [-2., 0.1]);
+
+        assert_eq!(qp.warm_start(vec![0., 0.], &prices, 1.).y, [-2., 1.]);
+
+        qp.phase_one = true;
+        assert_eq!(qp.warm_start(vec![0., 0.], &prices, 0.1).y, [-2., 0.1]);
+
+        qp.phase_one = false;
+
+        for entries in [vec![(0, 0, 1e3)], vec![(0, 0, 100.), (1, 1, 100.)]] {
+            qp.hessian = Some(Csr::from_triplets(2, 2, entries).unwrap());
+            assert_eq!(qp.warm_start(vec![0., 0.], &prices, 0.1).y, [-2., 0.1]);
+        }
 
         qp.hessian = None;
         let lp = qp.warm_start(vec![0., 0.], &prices, 0.1);

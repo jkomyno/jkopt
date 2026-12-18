@@ -125,6 +125,7 @@ impl Pattern {
                 let coefficient = weighted * values[ptr[j]].recip();
 
                 let start = ptr[j] + 1;
+
                 for (&row, &v) in rows[start..slot].iter().zip(&values[start..slot]) {
                     x[row] -= v * weighted;
                 }

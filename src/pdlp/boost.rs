@@ -4,7 +4,7 @@ use faer::sparse::Triplet;
 
 use super::direct::{
     Factorization,
-    interior::{Inequalities, Mode, NewtonSystem},
+    interior::{COLD_MARGIN, Inequalities, Mode, NewtonSystem},
 };
 use super::{Instant, Point, Products, Scaling, Settings, kkt};
 use crate::Problem;
@@ -358,7 +358,7 @@ fn qp_start(
 
     let margin =
         if scale == 1. && (peak == 1. || (peak >= 100. && entries < n)) && mixed_rows(problem) {
-            Some(0.1)
+            Some(COLD_MARGIN)
         } else if scale == 1. && peak > 1. && peak < 100. && entries > n {
             Some(0.2)
         } else if peak >= 100. && entries > n {
@@ -438,7 +438,7 @@ fn relax_face(
     // and prices a wider initial margin on cold equality models.
     let floor = trial.as_ref().map_or(0.01, |t| {
         if normalize || rows.lower() == rows.upper() {
-            t.margin.max(0.1)
+            t.margin.max(COLD_MARGIN)
         } else {
             t.margin
         }
