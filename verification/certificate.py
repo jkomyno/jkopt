@@ -324,7 +324,7 @@ def check(source, names, timeout=90):
     """Require a clean kernel run and one axiom audit for every requested theorem."""
     source += "\n" + "\n".join(f"#print axioms {name}" for name in names)
     run = subprocess.run(
-        ["lake", "env", "lean", "-j1", "-M2048", "--stdin"],
+        ["lake", "env", "lean", "-j1", "-M4096", "--stdin"],
         cwd=HERE,
         input=source,
         capture_output=True,

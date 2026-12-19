@@ -38,7 +38,7 @@ jobs:
           - os: ubuntu-24.04-arm
             target: aarch64
             args: --release --out dist --locked --features python,direct,wgpu
-          - os: macos-14
+          - os: macos-15
             target: aarch64
             args: --release --out dist --locked --features python,direct,wgpu
           - os: windows-latest
@@ -52,13 +52,15 @@ jobs:
         with:
           ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           persist-credentials: false
-      - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
       - name: Build abi3 wheel
         uses: PyO3/maturin-action@v1
         with:
           command: build
           args: ${{ matrix.args }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: wheels-${{ matrix.os }}-${{ matrix.target }}
           path: dist/*.whl
@@ -75,7 +77,7 @@ jobs:
         with:
           command: sdist
           args: --out dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sdist
           path: dist/*.tar.gz
@@ -89,7 +91,7 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist
           merge-multiple: true

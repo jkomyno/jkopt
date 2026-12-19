@@ -54,7 +54,7 @@ python3 -B verification/replay.py target/release/jkopt --strict
 Choose a fresh filename. The Python replay additionally audits theorem
 dependencies, allowing only `propext`, `Classical.choice` and `Quot.sound`.
 Lean checks the concrete result in each case. The per-batch subprocess has
-a 90-second deadline and uses a single Lean worker with a 2048 MB Lean memory
+a 90-second deadline and uses a single Lean worker with a 4096 MB Lean memory
 limit. The input is trusted local code. This is not a sandbox for arbitrary Lean.
 
 The standard replay runs 84 CPU solves. The claims depend on the returned status and point.
