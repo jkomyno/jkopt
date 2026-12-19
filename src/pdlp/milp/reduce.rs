@@ -233,6 +233,44 @@ pub(super) fn compress(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> O
         }
     }
 
+    // A binary can move to an endpoint if that direction
+    // worsens neither the objective nor any row. This preserves an
+    // optimum, even when other integer values would also be feasible.
+    let mut blocked = vec![(false, false); n];
+
+    for i in 0..m {
+        if i % 128 == 0 && stop() {
+            return None;
+        }
+        let (cols, values) = p.constraints().row(i);
+
+        for (&j, &v) in cols.iter().zip(values) {
+            let (down, up) = &mut blocked[j as usize];
+
+            if v > 0. {
+                *down |= rows.lower()[i].is_finite();
+                *up |= rows.upper()[i].is_finite();
+            } else {
+                *down |= rows.upper()[i].is_finite();
+                *up |= rows.lower()[i].is_finite();
+            }
+        }
+    }
+
+    for &j in ids {
+        if lo[j] != 0. || hi[j] != 1. {
+            continue;
+        }
+        let c = p.sense().sign() * p.objective()[j];
+        let (down, up) = blocked[j];
+
+        if !down && c >= 0. {
+            hi[j] = lo[j];
+        } else if !up && c <= 0. {
+            lo[j] = hi[j];
+        }
+    }
+
     let mut redundant = vec![false; m];
 
     let mut caps = vec![f64::INFINITY; m];
@@ -408,6 +446,54 @@ mod tests {
     use crate::{MilpStatus, Settings, solve_milp};
 
     #[test]
+    fn monotone_switches_relax_rows_and_preserve_the_optimum() {
+        // Increasing x0 helps both inequalities. Decreasing x1 helps
+        // the first. x2 trades off the two rows, x3 has a price for
+        // moving up, and x4 belongs to an equality.
+        for (sense, build) in [
+            (1., Problem::minimize as fn(_, _, _, _) -> _),
+            (-1., Problem::maximize),
+        ] {
+            let p = build(
+                [0., 2., 0., 1., 0., -1., 1., 0.]
+                    .map(|c| sense * c)
+                    .to_vec(),
+                Csr::from_triplets(
+                    3,
+                    8,
+                    [
+                        (0, 0, -3.),
+                        (0, 1, 1.),
+                        (0, 2, 1.),
+                        (0, 3, -2.),
+                        (0, 5, 1.),
+                        (1, 0, 1.),
+                        (1, 2, 1.),
+                        (1, 6, 1.),
+                        (2, 4, 1.),
+                        (2, 7, -1.),
+                    ],
+                )
+                .unwrap(),
+                Bounds::new(vec![f64::NEG_INFINITY, 2., 0.], vec![0., f64::INFINITY, 0.]).unwrap(),
+                Bounds::new(vec![0.; 8], vec![1., 1., 1., 1., 1., 6., 6., 1.]).unwrap(),
+            )
+            .unwrap();
+
+            let ids = [0, 1, 2, 3, 4];
+            let reduced = compress(&p, &ids, || false).unwrap();
+            assert_eq!(reduced.columns, [2, 3, 4, 5, 6, 7]);
+            assert_eq!(reduced.problem.row_bounds().upper()[0], 3.);
+            assert_eq!(reduced.problem.row_bounds().lower()[1], 1.);
+            let answer = solve_milp(&p, &ids, Settings::default(), 100).unwrap();
+            assert_eq!(answer.status, MilpStatus::Optimal);
+            let point = answer.incumbent.unwrap();
+            assert_eq!(point.objective, -3. * sense);
+            assert_eq!(point.violation, 0.);
+        }
+    }
+
+    #[test]
     fn saturated_averages_expand_chains_and_sum_duplicate_entries() {
         // 2a = x + y, 2y = u + v, 2b = w + t, x + u + v + w <= 3.
         let entries = [
@@ -496,7 +582,9 @@ mod tests {
 
             let ids = [7, 0, 1, 5, 2, 6];
             let r = compress(&p, &ids, || false).unwrap();
-            assert_eq!(r.integers, [4, 0, 2, 3]);
+            // The unused switch x5 also moves to its cheaper endpoint.
+            assert_eq!(r.columns, [1, 4, 6, 7]);
+            assert_eq!(r.integers, [3, 0, 2]);
             assert_eq!(r.problem.offset(), 11. - 2. * sign);
             assert_eq!(r.problem.num_rows(), 1);
             assert_eq!(r.problem.row_bounds().upper(), [5.5]);
