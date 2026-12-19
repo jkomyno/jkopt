@@ -55,6 +55,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.0"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wheel-${{ matrix.os }}-${{ matrix.target }}
       - name: Build abi3 wheel
         uses: PyO3/maturin-action@v1
         with:

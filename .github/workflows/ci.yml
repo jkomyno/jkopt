@@ -29,18 +29,42 @@ jobs:
           mise exec -- mbx --version
       - run: mise run check
       - run: mise run check-c
-      - run: mise run check-python
-      - name: Check NumPy-only install and CVXPY backend
-        run: |
-          mise exec -- uv venv --clear --python 3.12 .cache/numpy-only
-          mise exec -- uv pip install --python .cache/numpy-only .
-          mise exec -- .cache/numpy-only/bin/python -B -c "import sys; ns = {}; exec('from jkopt import *', ns); assert 'torch' not in sys.modules"
-          mise exec -- .cache/numpy-only/bin/python -B -m unittest discover -s python/tests -p test_solver.py -v
-          mise exec -- uv pip install --python .cache/numpy-only ".[cvxpy]"
-          mise exec -- .cache/numpy-only/bin/python -B -m unittest discover -s python/tests -p test_cvxpy.py -v
       - run: mise run check-release
       - run: mise run check-web
       - run: mise run bench-test
+
+  python:
+    name: Python (NumPy, CVXPY, PyTorch)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: python-ci
+      - name: Build wheel once
+        run: mise exec -- uv build --wheel --out-dir .cache/dist .
+      - name: Test NumPy-only and CVXPY backend
+        run: |
+          whl=(.cache/dist/jkopt-*.whl)
+          mise exec -- uv venv --clear --python 3.12 .cache/numpy-only
+          mise exec -- uv pip install --python .cache/numpy-only "${whl[0]}"
+          mise exec -- .cache/numpy-only/bin/python -B -c "import sys; ns = {}; exec('from jkopt import *', ns); assert 'torch' not in sys.modules"
+          mise exec -- .cache/numpy-only/bin/python -B -m unittest discover -s python/tests -p test_solver.py -v
+          mise exec -- uv pip install --python .cache/numpy-only "${whl[0]}[cvxpy]"
+          mise exec -- .cache/numpy-only/bin/python -B -m unittest discover -s python/tests -p test_cvxpy.py -v
+      - name: Test PyTorch layer and examples
+        run: |
+          whl=(.cache/dist/jkopt-*.whl)
+          mise exec -- uv venv --clear --python 3.12 .cache/pytorch
+          mise exec -- uv pip install --python .cache/pytorch --torch-backend cpu "${whl[0]}" "torch==2.15.0"
+          mise exec -- .cache/pytorch/bin/python -B -m unittest discover -s python/tests -v
+          mise exec -- .cache/pytorch/bin/python -B examples/train_layer.py
+          mise exec -- .cache/pytorch/bin/python -B examples/reconcile.py --method cholesky
+          mise exec -- .cache/pytorch/bin/python -B examples/allocate.py
+          mise exec -- .cache/pytorch/bin/python -B examples/sensitivity.py
 
   msrv:
     name: Rust 1.100 (MSRV)

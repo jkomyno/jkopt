@@ -36,6 +36,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.0"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wheel-cuda-x86_64
       - name: Build abi3 CUDA wheel
         uses: PyO3/maturin-action@v1
         env:
