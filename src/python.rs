@@ -288,6 +288,7 @@ fn parse_grid(dims: &str) -> PyResult<(usize, usize)> {
     let rows = r
         .parse::<usize>()
         .map_err(|_| PyValueError::new_err(format!("invalid grid rows {r:?}")))?;
+
     let cols = c
         .parse::<usize>()
         .map_err(|_| PyValueError::new_err(format!("invalid grid cols {c:?}")))?;
@@ -312,6 +313,7 @@ fn device_from_str(s: &str) -> PyResult<Device> {
         let (rows, cols) = parse_grid(dims)?;
         return Ok(Device::CudaGrid { rows, cols });
     }
+
     Err(PyValueError::new_err(format!(
         "invalid device {s:?}; expected 'cpu', 'wgpu', 'cuda', 'cpu:RxC', or 'cuda:RxC'"
     )))
