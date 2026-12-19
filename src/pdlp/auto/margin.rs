@@ -88,28 +88,14 @@ pub(super) fn solve(
         }
     }
 
-    let mut entries = Vec::with_capacity(m * m);
-
-    for i in 0..m {
-        for j in 0..m {
-            let value = gram[i.max(j) * m + i.min(j)];
-
-            if value != 0. {
-                entries.push((i, j, value));
-            }
-        }
-    }
-
     let dual = Problem::minimize(
         cost,
         Csr::from_triplets(1, m, h.iter().enumerate().map(|(i, &v)| (0, i, v))).ok()?,
         Bounds::at_least(vec![reward]).ok()?,
         Bounds::nonnegative(m),
     )
-    .ok()?
-    .with_quadratic(Csr::from_triplets(m, m, entries).ok()?)
     .ok()?;
-    let point = projection::solve(&dual, settings, start, used)?;
+    let point = projection::solve_gram(&dual, &gram, settings, start, used)?;
     let y: Vec<_> = point.x.into_iter().map(|v| -v).collect();
     let mut x = weights;
 
@@ -125,23 +111,23 @@ pub(super) fn solve(
     x[t] = point.y[0].max(0.);
 
     for (i, &coefficient) in h.iter().enumerate() {
-        let activity = p.constraints().row_dot(i, &x);
-        let excess = activity - p.row_bounds().upper()[i];
+        let upper = p.row_bounds().upper()[i];
+        let mut activity = p.constraints().row_dot(i, &x);
 
-        if excess > settings.tolerance * (1. + activity.abs()) {
+        if activity - upper > settings.tolerance * (1. + activity.abs()) {
             return None;
         }
 
-        if excess > 0. {
-            let (cols, values) = p.constraints().row(i);
-            let magnitude: f64 = cols
-                .iter()
-                .zip(values)
-                .map(|(&j, v)| (v * x[j as usize]).abs())
-                .sum();
-
-            let padding = values.len() as f64 * f64::EPSILON * magnitude;
-            x[t] = (x[t] - (excess + padding) / coefficient).max(0.);
+        // A one-ulp inward step can be absorbed by the row sum. Recheck
+        // in the original order before spending another rounding margin.
+        for _ in 0..3 {
+            if activity <= upper || x[t] == 0. {
+                break;
+            }
+            x[t] = (x[t] - (activity - upper) / coefficient)
+                .next_down()
+                .max(0.);
+            activity = p.constraints().row_dot(i, &x);
         }
     }
 
@@ -155,6 +141,38 @@ pub(super) fn solve(
 mod tests {
     use super::*;
     use crate::{Solver, Status};
+
+    #[test]
+    fn long_binding_row_preserves_the_margin_at_tight_tolerance() {
+        // Each quadratic variable takes value -1/3 at unit row price.
+        // Repeated addition rounds differently with the margin first.
+        let n = 129;
+        let mut cost = vec![0.; n];
+        cost[0] = -1.;
+
+        let mut lower = vec![f64::NEG_INFINITY; n];
+        lower[0] = 0.;
+        let p = Problem::minimize(
+            cost,
+            Csr::from_triplets(1, n, (0..n).map(|j| (0, j, 1.))).unwrap(),
+            Bounds::at_most(vec![0.]).unwrap(),
+            Bounds::new(lower, vec![f64::INFINITY; n]).unwrap(),
+        )
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(n, n, (1..n).map(|j| (j, j, 3.))).unwrap())
+        .unwrap();
+
+        let settings = Settings {
+            tolerance: 1e-13,
+            ..Settings::default()
+        };
+
+        let mut used = 0;
+        let point = solve(&p, &settings, Instant::now(), &mut used).unwrap();
+        assert!(p.constraints().row_dot(0, &point.x) <= 0.);
+        assert!((point.x[0] - 128. / 3.).abs() < 5e-13);
+        assert!((point.y[0] + 1.).abs() < 1e-14);
+    }
 
     #[test]
     fn margin_is_the_lower_row_price_in_the_dual() {

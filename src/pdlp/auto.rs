@@ -288,7 +288,9 @@ impl Solver {
     /// can first try a dual active-set projection. For dense Hessians
     /// this includes up to 128 variables with a single equality, or 64
     /// with other row sets. Setup and each face addition or removal count
-    /// as one iteration. The time limit includes deferred fallback setup.
+    /// as one iteration. A tall projection with one active row, an
+    /// equality, can spend one more iteration refining the original
+    /// equations. The time limit includes deferred fallback setup.
     /// Convex regression with uniform slope limits can instead fit a
     /// piecewise linear curve, counting each knot update as an iteration.
     /// With two fixed final observations, convex regression can try

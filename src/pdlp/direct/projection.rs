@@ -6,6 +6,7 @@
 
 use super::{Instant, Problem, Settings, box_bounds};
 use crate::pdlp::Point;
+use crate::scalar::Dot;
 
 pub(in crate::pdlp) fn candidate(p: &Problem) -> bool {
     let n = p.num_vars();
@@ -51,37 +52,51 @@ struct Metric(Vec<Vec<f64>>);
 
 impl Metric {
     fn new(p: &Problem) -> Option<Self> {
-        // A semidefinite Hessian can still give a useful working set.
-        // Shift only the trial metric. Auto checks the unshifted KKT
-        // conditions before it can return any candidate as optimal.
-        Self::factor(p, 0.).or_else(|| {
-            let q = p.quadratic()?;
-            let scale = (0..q.nrows())
-                .flat_map(|i| q.row(i).1)
-                .fold(0.0_f64, |a, v| a.max(v.abs()));
-            Self::factor(p, scale * 1e-10)
-        })
-    }
-
-    fn factor(p: &Problem, shift: f64) -> Option<Self> {
         let q = p.quadratic()?;
-        let mut rows = Vec::<Vec<f64>>::new();
-
-        for i in 0..q.nrows() {
-            let mut row = vec![0.; i + 1];
+        let sign = p.sense().sign();
+        Self::from_lower(q.nrows(), |i, row| {
             let (cols, values) = q.row(i);
 
             for (&j, &value) in cols.iter().zip(values) {
                 if j as usize <= i {
-                    row[j as usize] = p.sense().sign() * value;
+                    row[j as usize] = sign * value;
                 }
             }
+        })
+    }
+
+    fn from_lower(n: usize, fill: impl Fn(usize, &mut [f64])) -> Option<Self> {
+        // Shift only a semidefinite trial metric. Auto still checks the
+        // unshifted KKT conditions on the original problem.
+        Self::factor(n, &fill, 0.).or_else(|| {
+            let mut row = vec![0.; n];
+            let mut scale = 0.0_f64;
+
+            for i in 0..n {
+                row[..=i].fill(0.);
+                fill(i, &mut row[..=i]);
+
+                for v in &row[..=i] {
+                    scale = scale.max(v.abs());
+                }
+            }
+            Self::factor(n, &fill, scale * 1e-10)
+        })
+    }
+
+    fn factor(n: usize, fill: &impl Fn(usize, &mut [f64]), shift: f64) -> Option<Self> {
+        let mut rows = Vec::<Vec<f64>>::with_capacity(n);
+
+        for i in 0..n {
+            let mut row = vec![0.; i + 1];
+            fill(i, &mut row);
+
             for (j, prev) in rows.iter().enumerate() {
                 row[j] = (row[j] - dot(&row[..j], &prev[..j])) / prev[j];
             }
             let pivot = row[i] + shift - dot(&row[..i], &row[..i]);
 
-            if !pivot.is_normal() || pivot <= q.nrows() as f64 * f64::EPSILON * row[i] {
+            if !pivot.is_normal() || pivot <= n as f64 * f64::EPSILON * row[i] {
                 return None;
             }
             row[i] = pivot.sqrt();
@@ -114,6 +129,16 @@ struct Face {
 }
 
 impl Face {
+    fn bound(&self, p: &Problem) -> f64 {
+        let j = self.index - p.num_rows();
+
+        if self.sign > 0. {
+            p.var_bounds().lower()[j]
+        } else {
+            p.var_bounds().upper()[j]
+        }
+    }
+
     fn new(p: &Problem, metric: &Metric, index: usize, sign: f64) -> Self {
         let mut normal = vec![0.; p.num_vars()];
 
@@ -190,6 +215,83 @@ impl Basis {
         Some(())
     }
 
+    // Correct stationarity and feasibility on the selected face using
+    // the original Hessian, including when the trial metric was shifted.
+    fn refine(&mut self, p: &Problem, metric: &Metric, x: &mut [f64]) {
+        let q = p
+            .quadratic()
+            .expect("tall projection has an explicit Hessian");
+
+        let m = p.num_rows();
+
+        let mut residual = vec![Dot::default(); x.len()];
+        let mut normal = Vec::with_capacity(self.faces.len());
+
+        for (f, column) in self.faces.iter().zip(&self.triangular) {
+            let i = f.index;
+            let target = if i < m {
+                let (indices, values) = p.constraints().row(i);
+                let mut gap = Dot {
+                    sum: p.row_bounds().lower()[i],
+                    error: 0.,
+                };
+
+                for (&j, &v) in indices.iter().zip(values) {
+                    residual[j as usize].accumulate(f.sign * f.price, v);
+                    gap.accumulate(-v, x[j as usize]);
+                }
+                gap.value()
+            } else {
+                let j = i - m;
+                residual[j].accumulate(f.sign, f.price);
+                f.bound(p) - x[j]
+            };
+
+            let k = normal.len();
+            normal.push((f.sign * target - dot(&normal, &column[..k])) / column[k]);
+        }
+        let sign = p.sense().sign();
+        let mut correction = Vec::with_capacity(x.len());
+
+        for (i, mut r) in residual.into_iter().enumerate() {
+            r.accumulate(-sign, p.objective()[i]);
+            let (cols, values) = q.row(i);
+
+            for (&j, &v) in cols.iter().zip(values) {
+                r.accumulate(-sign * v, x[j as usize]);
+            }
+            correction.push(r.value());
+        }
+
+        // If L⁻¹ Fᵀ = QR, the normal component satisfies Rᵀ v = b - Fx.
+        // The remaining correction is the tangent part of L⁻¹ residual.
+        metric.forward(&mut correction);
+        let mut prices = project(&mut correction, &self.orthogonal);
+
+        for ((price, v), q) in prices.iter_mut().zip(normal).zip(&self.orthogonal) {
+            *price -= v;
+            subtract(&mut correction, -v, q);
+        }
+        self.backsolve(&mut prices);
+        metric.backward(&mut correction);
+
+        for (v, d) in x.iter_mut().zip(correction) {
+            *v += d;
+        }
+
+        for (face, d) in self.faces.iter_mut().zip(prices) {
+            face.price -= d;
+        }
+    }
+
+    fn backsolve(&self, rates: &mut [f64]) {
+        for (j, r) in self.triangular.iter().enumerate().rev() {
+            rates[j] /= r[j];
+            let factor = rates[j];
+            subtract(&mut rates[..j], factor, &r[..j]);
+        }
+    }
+
     fn enter(
         &mut self,
         mut face: Face,
@@ -202,11 +304,7 @@ impl Basis {
             let column = project(&mut direction, &self.orthogonal);
             let mut rates = column.clone();
 
-            for (j, r) in self.triangular.iter().enumerate().rev() {
-                rates[j] /= r[j];
-                let factor = rates[j];
-                subtract(&mut rates[..j], factor, &r[..j]);
-            }
+            self.backsolve(&mut rates);
 
             // Increasing the new price by t requires subtracting
             // t*rates from the old prices to preserve stationarity.
@@ -270,6 +368,32 @@ pub(in crate::pdlp) fn solve(
     start: Instant,
     used: &mut u64,
 ) -> Option<Point> {
+    solve_with_metric(p, settings, start, used, || Metric::new(p))
+}
+
+// The margin dual already has the lower triangle of A Q⁻¹ Aᵀ.
+// Its linear problem supplies the costs and feasible set.
+pub(in crate::pdlp) fn solve_gram(
+    p: &Problem,
+    gram: &[f64],
+    settings: &Settings,
+    start: Instant,
+    used: &mut u64,
+) -> Option<Point> {
+    let n = p.num_vars();
+    debug_assert_eq!(gram.len(), n * n);
+    solve_with_metric(p, settings, start, used, || {
+        Metric::from_lower(n, |i, row| row.copy_from_slice(&gram[i * n..=i * n + i]))
+    })
+}
+
+fn solve_with_metric(
+    p: &Problem,
+    settings: &Settings,
+    start: Instant,
+    used: &mut u64,
+    build: impl FnOnce() -> Option<Metric>,
+) -> Option<Point> {
     // Bound repeated matrix scans even without a wall-clock limit.
     let scan_limit = (1_u64 << 24) / p.constraints().nnz().max(1) as u64;
     let limit = (settings.iteration_limit / 2)
@@ -292,7 +416,7 @@ pub(in crate::pdlp) fn solve(
     };
     tick()?;
 
-    let metric = Metric::new(p)?;
+    let metric = build()?;
     let mut z: Vec<_> = p
         .objective()
         .iter()
@@ -302,12 +426,30 @@ pub(in crate::pdlp) fn solve(
     let mut x = z.clone();
     let mut basis = Basis::default();
     let a = p.constraints();
-    let scales: Vec<_> = (0..p.num_rows())
-        .map(|i| {
+    // With nonnegative variables, a nonnegative row with no upper
+    // side and a nonpositive lower side follows from the bounds alone.
+    // Avoid revisiting it on every face change. Acceptance checks all rows.
+    let m = p.num_rows();
+    let tall = m >= 8 * p.num_vars();
+    let nonnegative = tall && p.var_bounds().lower().iter().all(|&l| l >= 0.);
+    let rows = p.row_bounds();
+    let mut scans = Vec::with_capacity(m + p.num_vars());
+
+    for (i, (&lo, &hi)) in box_bounds(p).enumerate() {
+        let scale = if i < m {
             let v = a.row(i).1;
+
+            if v.is_empty()
+                || (nonnegative && lo <= 0. && hi == f64::INFINITY && v.iter().all(|&x| x >= 0.))
+            {
+                continue;
+            }
             dot(v, v).sqrt().max(f64::MIN_POSITIVE)
-        })
-        .collect();
+        } else {
+            1.
+        };
+        scans.push((i, lo, hi, scale));
+    }
 
     loop {
         x.copy_from_slice(&z);
@@ -320,17 +462,8 @@ pub(in crate::pdlp) fn solve(
         let mut worst = 1e-11;
         let mut next = None;
 
-        for (i, (&lo, &hi)) in box_bounds(p).enumerate() {
-            let (v, scale) = if i < p.num_rows() {
-                // No move can change a constant row. The original KKT
-                // check still judges it at the requested tolerance.
-                if a.row(i).0.is_empty() {
-                    continue;
-                }
-                (a.row_dot(i, &x), scales[i])
-            } else {
-                (x[i - p.num_rows()], 1.)
-            };
+        for &(i, lo, hi, scale) in &scans {
+            let v = if i < m { a.row_dot(i, &x) } else { x[i - m] };
             let (gap, sign) = if v < lo { (lo - v, 1.) } else { (v - hi, -1.) };
 
             // A rounded residual on a binding face cannot add a new
@@ -342,15 +475,33 @@ pub(in crate::pdlp) fn solve(
         }
 
         let Some((i, sign, gap)) = next else {
+            let mut active = basis.faces.iter().filter(|f| f.index < m);
+            let refine = tall
+                && active
+                    .next()
+                    .is_some_and(|f| rows.lower()[f.index] == rows.upper()[f.index])
+                && active.next().is_none()
+                && tick().is_some();
+
+            if refine {
+                basis.refine(p, &metric, &mut x);
+            }
+
             let mut y = vec![0.; p.num_rows()];
 
             for f in basis.faces {
                 if f.index < y.len() {
                     y[f.index] += f.sign * f.price;
+                } else if refine {
+                    x[f.index - m] = f.bound(p);
                 }
             }
 
-            return y.iter().all(|v| v.is_finite()).then_some(Point { x, y });
+            return x
+                .iter()
+                .chain(&y)
+                .all(|v| v.is_finite())
+                .then_some(Point { x, y });
         };
         tick()?;
         basis.enter(Face::new(p, &metric, i, sign), gap, &mut z, &mut tick)?;
@@ -376,6 +527,46 @@ mod tests {
             Csr::from_triplets(2, 2, [(0, 0, -2.), (0, 1, -1.), (1, 0, -1.), (1, 1, -2.)]).unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn refined_equality_uses_the_unshifted_hessian_and_respects_new_row_bounds() {
+        let m = 24;
+        let mut lo = vec![0.; m];
+
+        let mut hi = vec![f64::INFINITY; m];
+        lo[0] = 1.;
+        hi[0] = 1.;
+        let mut rows = vec![(0, 0, 1.), (0, 1, 1.)];
+        rows.extend((1..m).flat_map(|i| [(i, 0, 1.), (i, 2, 1.)]));
+        let p = Problem::minimize(
+            vec![0.5, -0.5, 0.],
+            Csr::from_triplets(m, 3, rows).unwrap(),
+            Bounds::new(lo.clone(), hi.clone()).unwrap(),
+            Bounds::nonnegative(3),
+        )
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(3, 3, [(0, 0, 2.), (1, 1, 2.)]).unwrap())
+        .unwrap();
+
+        let settings = Settings {
+            tolerance: 1e-13,
+            ..Settings::default()
+        };
+        let mut solver = Solver::new_auto(&p, settings).unwrap();
+        let result = solver.solve();
+        assert_eq!(result.status, Status::Optimal);
+        assert_eq!(result.iterations, 3);
+        assert!((result.y[0] - 1.).abs() < 1e-14);
+        assert!((result.x[0] - 0.25).abs() < 1e-14);
+        assert!((result.x[1] - 0.75).abs() < 1e-14);
+
+        hi[1] = 0.125;
+        solver.set_row_bounds(Bounds::new(lo, hi).unwrap()).unwrap();
+        let result = solver.solve();
+        assert_eq!(result.status, Status::Optimal);
+        assert!((result.x[0] - 0.125).abs() < 1e-12);
+        assert!(result.y[1] < 0.);
     }
 
     #[test]
