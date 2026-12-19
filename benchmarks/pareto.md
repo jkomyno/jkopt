@@ -15,9 +15,9 @@ The earlier PIQP lead on `ksip` reversed in the projection runs below.
 ## Next three priorities
 
 1. **Improve QP accuracy and time together.** PIQP still won
-   30 of 121 shared timings in the [factor storage sweep](#storage-for-repeated-sparse-factorizations).
-   Profile ordering and factorization on `qship04l`, `qship04s` and
-   `qscrs8` while tracking the duality gap.
+   28 of 121 shared timings in the [signed bound sweep](#signed-bound-elimination).
+   Close the remaining gaps on `qship04l` and `qship04s`, monitoring
+   cancellation when recovering active bound prices.
 2. **Reduce LP factorization cost.** On [dfl001](#dfl001-factorization)
    the next experiment needs to reduce numerical factor work or Newton
    steps. Track intermittent misses on `maros-r7` and `pilot87` in
@@ -31,6 +31,89 @@ The earlier PIQP lead on `ksip` reversed in the projection runs below.
    improvement](#mandatory-integer-costs). Keep the separate
    [reference dispute](milp-23.md#why-the-official-audit-fails) out of
    the win count until it is resolved.
+
+## Signed bound elimination
+
+The [reduced Newton system](../docs/architecture.md#eliminate-a-signed-identity-block-in-sparse-qp-trials)
+factors the coupled Hessian and general constraints, eliminating one
+signed bound per variable. This avoids ordering and factoring the bound
+rows. The solver recovers their multipliers for each right-hand side.
+The earlier [bound experiment](#development-runs) had mixed results,
+so this version targets the sparse curvature regime already used for
+delayed refinement. We limited the trial to 512–4,096 variables,
+the lower cutoff for sparse polishing and the upper cutoff used for
+other small QP trial heuristics. These limits are empirical.
+
+The [25-round development comparison](results/pareto/maros-condensed-focus.tsv)
+used a half-second budget and 1e-6 absolute tolerance. The timing ranges
+of the two jkopt builds were disjoint on each target. The sum of the
+three medians fell from 15.277 to 12.790 ms. Median times include setup
+and solve, excluding parsing and process startup.
+
+| Model | Factor dimension | Prior ms | New ms | PIQP 0.8.2 ms | Speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| qship04l | 4,638 → 2,520 | 5.757 | 4.955 | 4.949 | 1.16× |
+| qship04s | 3,318 → 1,860 | 4.279 | 3.597 | 3.485 | 1.19× |
+| qscrs8 | 2,828 → 1,659 | 5.241 | 4.238 | 4.429 | 1.24× |
+
+The duality gap fell slightly on both ship models. On `qscrs8` it
+rose from 1.64483e-9 to 1.64559e-9. All three dual residuals rose.
+The largest increase was on `qscrs8`, from 4.96e-17 to 6.55e-14.
+Its primal residual rose from 1.01e-15 to 1.10e-14. We kept the
+previous centering and step-length parameters after trying alternatives
+on these development cases. These cases informed the selection rule.
+
+In the [11-round comparison at 1e-8](results/pareto/maros-condensed-strict.tsv),
+both jkopt builds and PIQP passed every trial. jkopt won all three medians
+against PIQP, but each timing range overlapped PIQP's. On `qship04s`
+the margin was just 3 microseconds.
+
+| Model | Prior ms | New ms | PIQP ms |
+| --- | ---: | ---: | ---: |
+| qship04l | 6.277 | 5.300 | 5.416 |
+| qship04s | 4.382 | 3.700 | 3.703 |
+| qscrs8 | 5.638 | 4.424 | 4.869 |
+
+In the [five-round sweep](results/pareto/maros-condensed.tsv) at 1e-6,
+both jkopt builds verified 130 of 138 cases every round. The
+[export audit](results/maros-condensed-points.tsv) found identical
+iteration counts on those 130 and matching solution digests on 127.
+Only the three targets changed. Both builds timed out on the same eight
+cases. The median duality gap stayed at 8.64e-10. The new build
+improved 69 median times and lost 61, a 1.002× median speedup.
+Three gains and one loss had disjoint ranges.
+
+On 121 cases shared with PIQP 0.8.2, jkopt went from 92 to 93
+timing wins. PIQP retained a lower median gap, 8.01e-11 against
+8.30e-10. Counting time and all three residuals together, jkopt
+dominated on 34 models, PIQP on 15 and neither on 72.
+
+A [21-round repeat](results/pareto/maros-condensed-repeat.tsv)
+covered four cases with disjoint losses in the first three rounds.
+`stadat3` recovered. `cvxqp2_m`, `hs76` and `qptest` remained slower
+with overlapping ranges. None meet the bound elimination criteria.
+On `hs76` median time rose from 14.08 to 15.62 µs and on `qptest`
+from 12.00 to 13.79 µs. A trial that shortened the active-set scans
+and inlined the small dense elimination failed to recover the prior
+timings. We discarded it.
+
+### Reproduce the signed bound comparison
+
+Use the [build helper](#reproduce-the-three-solver-comparisons)
+to save the direct-feature Maros benchmark at `f8faa16` in
+`$d/base`. Run at `6f785c5`. The trials used saved release binaries
+and the same comparison script. Only formatting, comments and tests
+changed between the candidate build and commit. A focused Rust test
+ran briefly during round two of the full sweep. Use the
+[export procedure](#reproduce-the-scaling-runs) for the digest audit.
+
+```sh
+set -- qship04l qship04s qscrs8
+uv run --python 3.14.6 scripts/compare_maros.py --rounds 25 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt piqp --only "$@"
+uv run --python 3.14.6 scripts/compare_maros.py --rounds 5 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt piqp
+uv run --python 3.14.6 scripts/compare_maros.py --rounds 11 --tolerance 1e-8 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt piqp --only "$@"
+uv run --python 3.14.6 scripts/compare_maros.py --rounds 21 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt piqp --only qptest cvxqp2_m stadat3 hs76
+```
 
 ## Storage for repeated sparse factorizations
 
@@ -64,12 +147,12 @@ verified the same 130 of 138 cases in both builds at 1e-6 and 0.5 seconds.
 Median residuals and objective errors matched for each case. The new
 build improved 85 medians and lost 45. The median prior/new ratio was
 1.004× and the sum of medians fell from 1.662 to 1.653 seconds. Just
-one gain and one loss (`stadat1`) had disjoint ranges. On 121 shared
+one gain (`primalc5`) and one loss (`stadat1`) had disjoint ranges. On 121 shared
 cases, the previous build beat PIQP 0.8.2 on 90 timings and the new
 build on 91. PIQP retained a lower median gap, 8.01e-11 against 8.30e-10.
 
 The [25-round repeat](results/pareto/maros-ldlt-repeat.tsv) included
-five slower cases with disjoint ranges after three rounds, the largest
+five slower cases with disjoint ranges in the first three sweep rounds, the largest
 relative loss after five rounds (`yao`) and the three target QPs.
 Three medians improved and six worsened. All nine ranges overlapped.
 The new build was 0.4–1.0% slower on the three targets. These timings

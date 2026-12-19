@@ -473,6 +473,12 @@ The [cross-solver report](benchmarks/pareto.md) separates verified
 coverage, speed and solution quality. It also lists the
 [next three priorities](benchmarks/pareto.md#next-three-priorities).
 
+[Signed bound elimination](benchmarks/pareto.md#signed-bound-elimination)
+sped up three development QPs by 1.16–1.24×. Across 138 cases,
+both builds verified the same 130 in all five rounds. Median speedup
+was 1.002×. Against PIQP 0.8.2, jkopt won 93 of 121 shared timings,
+up from 92 in that run. PIQP retained the lower median duality gap.
+
 The [sparse factor storage change](benchmarks/pareto.md#storage-for-repeated-sparse-factorizations)
 removed two allocations and saved 22–37 KB of retained storage on
 three target QPs. Timings were mixed. Both builds verified 130 of
