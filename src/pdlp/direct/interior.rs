@@ -312,6 +312,7 @@ pub(in crate::pdlp) struct NewtonSystem<'a> {
     pattern: Option<sparse::Pattern>,
     normal: Option<Normal>,
     signs: Option<Vec<i8>>,
+    bound_weights: Vec<f64>,
     curvature: Vec<f64>,
     hessian_rows: Option<Vec<usize>>,
     primal_shift: f64,
@@ -362,7 +363,9 @@ impl<'a> NewtonSystem<'a> {
             // A shift on the dual block softens equalities and active
             // bounds. Keep it small for ill-conditioned difference rows
             // and refine both directions against the unshifted system.
-            let mut system = Self::build(problem, 1e-10, 1e-15, limit, None)?;
+            let mut system = Self::bound_start(problem, limit)
+                .and_then(|core| Self::assemble(problem, 1e-10, 1e-15, limit, None, core))
+                .or_else(|| Self::build(problem, 1e-10, 1e-15, limit, None))?;
 
             // Count stored entries in the full scaled Hessian, including
             // both halves. Below half an entry per column, faster centering
@@ -392,12 +395,57 @@ impl<'a> NewtonSystem<'a> {
         Self::build(problem, 1e-7, 1e-9, limit, Normal::new(problem))
     }
 
+    // Keep dense curvature and diagonal Schur candidates on their usual paths.
+    // For coupled sparse QPs, a trailing signed identity removes n pivots
+    // without introducing off-diagonal fill. Never eliminate fixed rows.
+    fn bound_start(problem: &Inequalities, limit: usize) -> Option<usize> {
+        let q = problem.hessian.as_ref()?;
+        let matrix = &problem.matrix;
+        let n = matrix.ncols();
+        let start = matrix.nrows().checked_sub(n)?;
+
+        if problem.phase_one
+            || limit != super::TRIAL_VALUES
+            || !(512..=4096).contains(&n)
+            || q.nnz() >= n.div_ceil(2)
+            || !(0..n).any(|j| q.row(j).0.iter().any(|&i| i as usize != j))
+        {
+            return None;
+        }
+
+        (0..n)
+            .all(|j| {
+                let i = start + j;
+                let (cols, values) = matrix.row(i);
+                !problem.fixed[i] && cols == [j as u32] && matches!(values, [1.] | [-1.])
+            })
+            .then_some(start)
+    }
+
     fn build(
         problem: &'a Inequalities,
         primal_shift: f64,
         dual_shift: f64,
         limit: usize,
         normal: Option<Normal>,
+    ) -> Option<Self> {
+        Self::assemble(
+            problem,
+            primal_shift,
+            dual_shift,
+            limit,
+            normal,
+            problem.matrix.nrows(),
+        )
+    }
+
+    fn assemble(
+        problem: &'a Inequalities,
+        primal_shift: f64,
+        dual_shift: f64,
+        limit: usize,
+        normal: Option<Normal>,
+        core: usize,
     ) -> Option<Self> {
         let matrix = &problem.matrix;
         let (n, m) = (matrix.ncols(), matrix.nrows());
@@ -410,7 +458,11 @@ impl<'a> NewtonSystem<'a> {
         // Scaling the two sides can round symmetric entries differently.
         // Read the original upper triangle even after diagonal scaling.
         let qt = problem.hessian.as_ref().map(Csr::transpose);
-        let mut upper = Upper::new(n + m, matrix.nnz() + qt.as_ref().map_or(0, |q| q.nnz() / 2));
+        let mut upper = Upper::new(
+            n + core,
+            matrix.row_ptr()[core] as usize + qt.as_ref().map_or(0, |q| q.nnz() / 2),
+        );
+
         let mut curvature = Vec::new();
 
         for j in 0..n {
@@ -438,7 +490,7 @@ impl<'a> NewtonSystem<'a> {
 
         drop(qt);
 
-        for i in 0..m {
+        for i in 0..core {
             let (indices, values) = matrix.row(i);
 
             for (&col, &a) in indices.iter().zip(values) {
@@ -464,6 +516,7 @@ impl<'a> NewtonSystem<'a> {
         // Count both factors against the storage budget.
         let reduced = if !problem.phase_one
             && limit > super::MAX_POLISH_VALUES
+            && core == m
             && fill >= threshold
             && diagonal
             && normal.is_none()
@@ -483,6 +536,7 @@ impl<'a> NewtonSystem<'a> {
             pattern,
             problem,
             upper,
+            bound_weights: vec![0.; m - core],
             curvature,
             // With fewer than n/2 entries, most rows are guaranteed empty.
             // Reuse the same row list for the gradient and refinement.
@@ -503,7 +557,7 @@ impl<'a> NewtonSystem<'a> {
             primal_shift,
             dual_shift,
             signs: (!problem.phase_one).then(|| {
-                let mut signs = vec![1; n + m];
+                let mut signs = vec![1; n + core];
                 signs[n..].fill(-1);
                 signs
             }),
@@ -522,6 +576,22 @@ impl<'a> NewtonSystem<'a> {
 
     /// Returns mean complementarity over inequalities before the step.
     pub(in crate::pdlp) fn step(&mut self, state: &mut Iterate, objective: &[f64]) -> Option<f64> {
+        if !self.bound_weights.is_empty() {
+            if let Some(mu) = self.try_step(state, objective) {
+                return Some(mu);
+            }
+
+            // Build the full system only on failure, before changing the iterate.
+            let mut full = Self::build(
+                self.problem,
+                self.primal_shift,
+                self.dual_shift,
+                super::TRIAL_VALUES,
+                None,
+            )?;
+            full.refinement_threshold = self.refinement_threshold;
+            *self = full;
+        }
         if self.normal.is_some() || self.reduced.is_some() {
             if let Some(mu) = self.try_step(state, objective) {
                 return Some(mu);
@@ -575,7 +645,7 @@ impl<'a> NewtonSystem<'a> {
 
         // A constant shift can stall progress on large coordinates.
         // Regularize the relative step, retaining a small absolute floor.
-        if !self.problem.phase_one {
+        if !self.problem.phase_one && self.bound_weights.is_empty() {
             for (j, &value) in x.iter().enumerate() {
                 let diagonal = self.upper.col_range(j).end - 1;
                 self.upper.val_mut()[diagonal] = self.curvature.get(j).copied().unwrap_or(0.0)
@@ -583,9 +653,12 @@ impl<'a> NewtonSystem<'a> {
             }
         }
 
+        let core = m - self.bound_weights.len();
         let mut mu = 0.0;
 
-        for i in 0..m {
+        let sides = &matrix.values()[matrix.row_ptr()[core] as usize..];
+
+        for i in 0..core {
             let activity = products(matrix, i, x, y[i], rhs);
 
             let ratio = if fixed[i] { 0.0 } else { slack[i] / y[i] };
@@ -597,6 +670,32 @@ impl<'a> NewtonSystem<'a> {
             let diagonal = self.upper.col_range(n + i).end - 1;
             self.upper.val_mut()[diagonal] = -ratio - self.dual_shift;
             rhs[n + i] = activity - bounds[i];
+            mu += slack[i] * y[i];
+        }
+
+        // For a signed bound a, eliminating the pivot -r adds a²/r = 1/r
+        // to the primal diagonal. Apply the signed LDLᵀ safeguard to this pivot.
+        for (j, weight) in self.bound_weights.iter_mut().enumerate() {
+            let i = core + j;
+            let ratio = slack[i] / y[i];
+
+            if !ratio.is_finite() || ratio <= 0. {
+                return None;
+            }
+
+            let r = ratio + self.dual_shift;
+            *weight = if r <= super::PIVOT_EPSILON {
+                super::PIVOT_DELTA
+            } else {
+                r
+            }
+            .recip();
+
+            let diagonal = self.upper.col_range(j).end - 1;
+            let shift = (self.primal_shift / (1.0 + x[j].abs()).powi(2)).max(1e-13);
+            self.upper.val_mut()[diagonal] = self.curvature[j] + shift + *weight;
+            rhs[j] += sides[j] * y[i];
+            rhs[n + i] = sides[j] * x[j] - bounds[i];
             mu += slack[i] * y[i];
         }
 
@@ -619,13 +718,18 @@ impl<'a> NewtonSystem<'a> {
             .as_ref()
             // The predictor overwrites the entire direction after factorization.
             .is_none_or(|plan| {
-                plan.factor(factor, &self.upper, n, &mut step[..n + m])
+                plan.factor(factor, &self.upper, n, &mut step[..n + core])
                     .is_none()
             })
             && factor.refactor(&self.upper, signs).is_err()
         {
             // Retry an unstable relative step with the original uniform shift.
             signs?;
+
+            if core < m {
+                // A uniform shift would overwrite the bound contributions.
+                return None;
+            }
 
             for j in 0..n {
                 let diagonal = self.upper.col_range(j).end - 1;
@@ -660,7 +764,29 @@ impl<'a> NewtonSystem<'a> {
             } else if let Some(s) = &mut self.reduced {
                 s.solve(matrix, rhs)
             } else {
-                factor.solve_in_place(rhs);
+                // Eliminate -a dx - r dy = b for every predictor, corrector
+                // and refinement RHS, then recover dy in the original order.
+                let (main, tail) = rhs.split_at_mut(n + core);
+
+                for (((v, b), a), w) in main
+                    .iter_mut()
+                    .zip(tail.iter())
+                    .zip(sides)
+                    .zip(&self.bound_weights)
+                {
+                    *v -= (a * w) * b;
+                }
+
+                factor.solve_in_place(main);
+
+                for (((b, v), a), w) in tail
+                    .iter_mut()
+                    .zip(main)
+                    .zip(sides)
+                    .zip(&self.bound_weights)
+                {
+                    *b = -(*b + a * *v) * w;
+                }
                 Some(())
             }
         };
@@ -678,7 +804,7 @@ impl<'a> NewtonSystem<'a> {
 
                 subtract_hessian(residual, dx);
 
-                for i in 0..m {
+                for i in 0..core {
                     let activity = products(matrix, i, dx, dy[i], residual);
                     residual[n + i] += activity
                         + if fixed[i] {
@@ -686,6 +812,12 @@ impl<'a> NewtonSystem<'a> {
                         } else {
                             (slack[i] / y[i]) * dy[i]
                         };
+                }
+
+                for (j, &side) in sides.iter().enumerate() {
+                    let i = core + j;
+                    residual[j] += side * dy[i];
+                    residual[n + i] += (0.0 + side * dx[j]) + (slack[i] / y[i]) * dy[i];
                 }
 
                 // On QP trials, stop correcting a direction when every
@@ -707,6 +839,10 @@ impl<'a> NewtonSystem<'a> {
                 }
             }
 
+            if core < m && !delta.iter().all(|v| v.is_finite()) {
+                return None;
+            }
+
             let (dx, dy) = delta.split_at(n);
 
             let mut alpha = 1.0_f64;
@@ -714,7 +850,7 @@ impl<'a> NewtonSystem<'a> {
 
             // Limit both step lengths while the row data is hot.
             // Fixed rows have zero slack steps and unrestricted prices.
-            for (i, d) in ds.iter_mut().enumerate() {
+            for (i, d) in ds[..core].iter_mut().enumerate() {
                 *d = if fixed[i] {
                     0.0
                 } else if slack[i] < y[i] {
@@ -730,6 +866,25 @@ impl<'a> NewtonSystem<'a> {
                 }
 
                 if !fixed[i] && dy[i] < 0. {
+                    beta = beta.min(-y[i] / dy[i]);
+                }
+            }
+
+            for (j, &side) in sides.iter().enumerate() {
+                let i = core + j;
+                let d = if slack[i] < y[i] {
+                    (rhs[n + i] - base[n + i]) - slack[i] * (1.0 + dy[i] / y[i])
+                } else {
+                    (0.0 + side * dx[j]) + rhs[n + i] - slack[i]
+                };
+                ds[i] = d;
+
+                // Only divide when this bound can shorten the step.
+                if -alpha * d >= slack[i] && d < 0. {
+                    alpha = alpha.min(-slack[i] / d);
+                }
+
+                if -beta * dy[i] >= y[i] && dy[i] < 0. {
                     beta = beta.min(-y[i] / dy[i]);
                 }
             }
@@ -772,11 +927,19 @@ impl<'a> NewtonSystem<'a> {
 
         corrected.clone_from(rhs);
 
-        for i in 0..m {
-            if fixed[i] {
-                continue;
+        for i in 0..core {
+            if !fixed[i] {
+                corrected[n + i] += (ds[i] * dy[i] - target) / y[i];
             }
-            corrected[n + i] += (ds[i] * dy[i] - target) / y[i];
+        }
+
+        for (((v, s), d), price) in corrected[n + core..]
+            .iter_mut()
+            .zip(&ds[core..])
+            .zip(&dy[core..])
+            .zip(&y[core..])
+        {
+            *v += (s * d - target) / price;
         }
         let (mut alpha, mut beta) = direction(corrected, step)?;
 
@@ -836,9 +999,12 @@ impl<'a> NewtonSystem<'a> {
             x[j] += fraction * alpha * dx[j];
         }
 
-        for i in 0..m {
-            slack[i] += fraction * alpha * ds[i];
-            y[i] += fraction * beta * dy[i];
+        for (s, d) in slack.iter_mut().zip(ds) {
+            *s += fraction * alpha * d;
+        }
+
+        for (v, d) in y.iter_mut().zip(dy) {
+            *v += fraction * beta * d;
         }
 
         Some(mu)
@@ -956,6 +1122,81 @@ mod tests {
         let phase = NewtonSystem::for_trial(&qp, limit).unwrap();
         assert_eq!(phase.centering_floor, 0.);
         assert_eq!(phase.refinement_threshold, 1e-3);
+    }
+
+    #[test]
+    fn signed_bound_elimination_matches_full_newton_steps() {
+        const N: usize = 512;
+        let entries = [(0, 0, 1.), (0, 1, 1.)]
+            .into_iter()
+            .chain((0..N).map(|j| (j + 1, j, if j % 2 == 0 { 1. } else { -1. })));
+
+        let mut qp = Inequalities {
+            matrix: Csr::from_triplets(N + 1, N, entries).unwrap(),
+            bounds: vec![-1.; N + 1],
+            hessian: Some(
+                Csr::from_triplets(N, N, [(0, 0, 2.), (0, 1, 1.), (1, 0, 1.), (1, 1, 2.)]).unwrap(),
+            ),
+            prices: (0..=N).map(|i| (i, 1.)).collect(),
+            fixed: vec![false; N + 1],
+            phase_one: false,
+        };
+        qp.fixed[0] = true;
+        qp.bounds[0] = 0.25;
+
+        let limit = super::super::TRIAL_VALUES;
+        let mut reduced = NewtonSystem::for_trial(&qp, limit).unwrap();
+        let mut full = NewtonSystem::build(&qp, 1e-10, 1e-15, limit, None).unwrap();
+        assert_eq!(reduced.upper.ncols(), N + 1);
+        assert_eq!(full.upper.ncols(), 2 * N + 1);
+        // Every finite mu lies below this threshold, enabling refinement.
+        reduced.refinement_threshold = f64::INFINITY;
+        full.refinement_threshold = f64::INFINITY;
+
+        let start = || qp.warm_start(vec![0.1; N], &[0.5; N + 1], 0.1);
+        let mut a = start();
+        let mut b = start();
+        let cost: Vec<_> = (0..N)
+            .map(|j| if j % 2 == 0 { 0.4 } else { -0.3 })
+            .collect();
+
+        for _ in 0..2 {
+            reduced.step(&mut a, &cost).unwrap();
+            full.step(&mut b, &cost).unwrap();
+            assert_eq!(reduced.bound_weights.len(), N);
+
+            for (u, v) in [(&a.x, &b.x), (&a.slack, &b.slack), (&a.y, &b.y)] {
+                for (x, y) in u.iter().zip(v) {
+                    assert!((x - y).abs() <= 1e-9 * (1. + y.abs()), "{x} {y}");
+                }
+            }
+        }
+
+        // Near an active bound, use the signed pivot floor and recover
+        // the slack step through complementarity.
+        let mut active = start();
+        active.x[4] = -1.;
+        active.slack[5] = 1e-16;
+        reduced.step(&mut active, &cost).unwrap();
+        assert_eq!(reduced.bound_weights[4], super::super::PIVOT_DELTA.recip());
+        assert!(active.slack[5] > 0. && active.y[5] > 0.);
+
+        // A failed compressed factor must rebuild from the unchanged problem.
+        reduced.curvature[0] = f64::NAN;
+        let mut retry = start();
+        reduced.step(&mut retry, &cost).unwrap();
+        assert!(reduced.bound_weights.is_empty());
+        let mut expected = start();
+        full.step(&mut expected, &cost).unwrap();
+        assert_eq!(retry.x, expected.x);
+        assert_eq!(retry.slack, expected.slack);
+        assert_eq!(retry.y, expected.y);
+
+        qp.phase_one = true;
+        assert_eq!(NewtonSystem::bound_start(&qp, limit), None);
+        qp.phase_one = false;
+        qp.fixed[N] = true;
+        assert_eq!(NewtonSystem::bound_start(&qp, limit), None);
     }
 
     #[test]

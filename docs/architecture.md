@@ -189,6 +189,40 @@ retains a successful point and checks it again after edits. If the trial
 fails, simplex gets the remaining budget on the original LP and retains
 its basis for subsequent solves. Certificates always refer to that LP.
 
+### Eliminate a signed identity block in sparse QP trials
+
+For a coupled Hessian with few nonzeros, the
+[Newton solver](../src/pdlp/direct/interior.rs) can remove one
+inequality per variable before ordering the matrix. The trailing
+rows must be a signed identity in variable order, with no equalities.
+An upper bound contributes a sign of −1 and a lower bound +1.
+Writing the sign matrix as `D` and the positive regularized bound
+pivots as `R`, the Newton equations are
+
+```text
+ H dx − Aᵀ dy − D dz = p
+−A dx − B dy        = q
+−D dx          − R dz = b
+```
+
+Since `D R⁻¹ D = R⁻¹`, substituting the last equation adds only
+`R⁻¹` to the primal diagonal and subtracts `D R⁻¹ b` from the primal
+right-hand side. Every predictor, corrector and refinement solve
+recovers `dz = −R⁻¹ (b + D dx)` before working with the full direction.
+The bound pivots use the same signed regularization rule as the full
+factor. The algebra is exact for those pivots. Changing the elimination
+order can change rounding and the pivots that require regularization.
+
+The selection rule is empirical. It applies to ordinary QP trials
+with 512–4,096 variables, at least one off-diagonal Hessian entry
+and fewer than half as many stored Hessian entries as variables.
+Phase I, diagonal Hessians and larger trial budgets keep their
+existing paths. If setup fails or the reduced step returns no
+direction, the solver tries the full system. A failed step leaves
+the iterate untouched. Finite directions may still lose accuracy
+through cancellation. The existing original-unit KKT checks govern
+acceptance.
+
 ### Repeated sparse Newton factorizations
 
 For a fixed sparsity pattern, only the diagonal of the augmented
