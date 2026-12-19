@@ -5,9 +5,12 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
+
 import bench_binary
 import cbf
-from compare_cblib import ADAPTERS, model, run_jkopt, score, solve
+import trace_cases
+from compare_cblib import ADAPTERS, check, model, run_jkopt, score, solve
 
 # max x0 + x1 - x2 - x5 with x0 free, x1 >= 0, (x2, x3, x4) in Q and (x5, x6, x7) in QR,
 # x3 = 1, x7 = 2, x4 >= 0.5, x6 <= 1, (3 - x0, x1, x0) in Q, (x0 + 1, 1, x1) in QR and a
@@ -85,6 +88,27 @@ class CblibTest(unittest.TestCase):
     def check(self, name, flip=False):
         status, ok, seconds, x, y = solve(name, self.model, 1e-9, 10.0)
         return score(self.model, CASE, (status, ok, seconds, x, -y if flip else y), OPTIONS)
+
+    def test_nested_reference_has_a_primal_and_dual_witness(self):
+        for case, raw in trace_cases.nested(None):
+            m = model(raw)
+            x, y = np.zeros(raw.n), np.zeros(raw.m)
+            count = raw.n // 10
+            for i in range(count):
+                j, r = 10 * i, 7 * i
+                a, b = -m.b[r + 2 : r + 4]
+                weight = m.c[j + 2]
+                value = max((a + b) / 2, -m.b[7 * count + i])
+                e, f = value - a, value - b
+                t = e * e + f * f
+                x[j : j + 10] = [value, t, t * t, 0.5, t, e, f, 0.5, t * t, t]
+                # The outer square prices the inner loss at 2*w*t.
+                q = 2 * weight * t
+                y[r : r + 7] = [2 * q * t, q, -2 * e * q, -2 * f * q, q * t, weight, -q]
+                y[7 * count + i] = 2 * q * (e + f)
+            *errors, obj = check(m, x, y)
+            self.assertLess(max(errors), 1e-12, case["name"])
+            self.assertEqual(obj, case["objective"], case["name"])
 
     def test_every_solver_point_passes_the_shared_check(self):
         objectives = []

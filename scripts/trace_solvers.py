@@ -52,16 +52,17 @@ SUITES = {
 }
 
 
-GENERATED_QPS = {
+GENERATED_SUITES = {
     "budgets": trace_cases.budgets,
     "portfolios": trace_cases.portfolios,
     "coupled": trace_cases.coupled,
+    "nested": trace_cases.nested,
 }
 
 
 def cases(suite, tmp):
-    if suite in GENERATED_QPS:
-        yield from GENERATED_QPS[suite](tmp)
+    if suite in GENERATED_SUITES:
+        yield from GENERATED_SUITES[suite](tmp)
         return
     if suite == "ipm":
         for case, path in cases("netlib", tmp):
@@ -113,7 +114,7 @@ def prepare(case, source, tmp, cap):
             raise ValueError("previous step digest mismatch")
         (tmp / "previous.mps").write_bytes(verify_maros.disambiguate_rhs(data))
     if case["kind"] == "socp":
-        m = cones.load(case)
+        m = cones.model(source) if case.get("planted") else cones.load(case)
         data, transform = cones.jkopt_input(m)
         path = tmp / "cone.txt"
         path.write_text(data)
@@ -215,7 +216,7 @@ def verify(case, row, path, point, cone, tol):
         m, transform = cone
         values = np.loadtxt(point)
         x = values[: m.c.size]
-        return check_cone(row, m, x, transform(values[m.c.size :]), tol)
+        return check_cone(row, m, x, transform(values[m.c.size :]), tol, case)
     h = highspy.Highs()
     h.silent()
     if h.readModel(str(path)) == highspy.HighsStatus.kError:
@@ -252,20 +253,25 @@ def verify(case, row, path, point, cone, tol):
     )
 
 
-def check_cone(row, model, x, y, tol):
+def check_cone(row, model, x, y, tol, case):
     p, c, d, g, obj = cones.check(model, x, y)
     row.update(primal=max(p, c), dual=d, gap=g, objective=obj)
+    if case.get("planted"):
+        ref = case["objective"]
+        row["ref_error"] = abs(obj - ref) / max(1, abs(ref))
+        if not math.isfinite(row["ref_error"]) or row["ref_error"] > tol:
+            return False
     return all(math.isfinite(v) and v <= tol for v in (p, c, d, g))
 
 
-def clarabel(model, limit, tol):
+def clarabel(model, limit, tol, case):
     run, point = cones.clarabel_solver(model, tol, limit)
     start = perf_counter()
     result = run()
     elapsed = perf_counter() - start
     status, ok, x, y = point(result)
     row = {"status": status, "seconds": elapsed, "iterations": result.iterations}
-    row["checked"] = ok and check_cone(row, model, x, y, tol)
+    row["checked"] = ok and check_cone(row, model, x, y, tol, case)
     return row
 
 
@@ -285,7 +291,7 @@ def trial(case, path, cone, tmp, args, index):
     }
     for name in solvers:
         if name == "clarabel":
-            result[name] = clarabel(cone[0], args.limit, tol)
+            result[name] = clarabel(cone[0], args.limit, tol, case)
             continue
         row = native(name, case, path, tmp, args, tol, 0)
         result[name] = row
@@ -312,7 +318,7 @@ def trial(case, path, cone, tmp, args, index):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--suite", nargs="+", choices=[*SUITES, *GENERATED_QPS], default=list(SUITES))
+    parser.add_argument("--suite", nargs="+", choices=[*SUITES, *GENERATED_SUITES], default=list(SUITES))
     parser.add_argument("--name", nargs="+")
     parser.add_argument(
         "--clarabel-timers", action="store_true",

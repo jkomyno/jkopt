@@ -163,7 +163,7 @@ def compare(case, source, limit, runs, index, peer, *, tolerance=None):
             solvers = order[::-1] if (trial + index) % 2 else order
             for solver in solvers:
                 if solver == "clarabel":
-                    row = trace.clarabel(cone[0], limit, tol)
+                    row = trace.clarabel(cone[0], limit, tol, case)
                 else:
                     row = trace.native(solver, case, path, tmp, limits, tol, 0)
                     row["checked"] = False
@@ -233,13 +233,15 @@ def main():
             "lp-recheck",
             "large-cones",
             "large-cones-tight",
+            "cones",
             "cones-tight",
+            "nested-tight",
             "assignments",
             "screen",
             "continuous",
             "continuous-screen",
             "recheck",
-            *trace.GENERATED_QPS,
+            *trace.GENERATED_SUITES,
             "projection",
             "permuted",
             "tight",
@@ -277,6 +279,7 @@ def main():
                 "cblib": FOCUS["cblib"],
                 "controls": FOCUS["controls"],
             },
+            "cones": {"cblib": FOCUS["cblib"]},
             "cones-tight": {"cblib": FOCUS["cblib"]},
             "large-cones": LARGE_CONES,
             "large-cones-tight": LARGE_CONES,
@@ -301,7 +304,8 @@ def main():
         }.get(args.group)
         generated = {
             "assignments": assignments,
-            **trace.GENERATED_QPS,
+            **trace.GENERATED_SUITES,
+            "nested-tight": trace.GENERATED_SUITES["nested"],
             "permuted": permutations,
             "tight": permutations,
         }
@@ -321,6 +325,7 @@ def main():
             "tight": 1e-11,
             "cones-tight": 1e-7,
             "large-cones-tight": 1e-7,
+            "nested-tight": 1e-8,
         }.get(args.group)
         for suite in suites:
             cases = (

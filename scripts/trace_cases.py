@@ -216,3 +216,52 @@ def coupled(directory):
                     "planted": True,
                     "sha256": sha256(data).hexdigest(),
                 }, path
+
+
+def nested(_directory):
+    """Independent quartic losses with a known constrained minimizer per block."""
+    import random
+
+    import cbf
+
+    for count in (32, 256, 1024):
+        # Seeds 185 and 186 exposed the curvature error. The other
+        # two seeds were reserved for evaluation after the fix.
+        for seed in (185, 186, 817, 818):
+            rng = random.Random(seed)
+            variables, cost, matrix, offsets = [], [], [], []
+            optimum = 0.0
+            for i in range(count):
+                # min w*u, u >= t^2, t >= (x-a)^2 + (x-b)^2, x >= l.
+                # All data and the exact optimum are small binary fractions.
+                a = rng.randrange(-8, 9) / 8
+                b = a + rng.randrange(2, 10) / 8
+                lower = (a + b) / 2 + rng.choice((-3, -1, 1, 3)) / 8
+                weight = rng.randrange(1, 9) / 4
+                x = max(lower, (a + b) / 2)
+                optimum += weight * ((x - a) ** 2 + (x - b) ** 2) ** 2
+
+                # Free x, t and u, followed by two rotated cones.
+                variables.extend([("F", 3), ("QR", 4), ("QR", 3)])
+                j, r = 10 * i, 7 * i
+                cost.append((j + 2, weight))
+                for k, shift in enumerate((0.5, 0, -a, -b, 0.5, 0, 0)):
+                    if shift:
+                        offsets.append((r + k, shift))
+                    matrix.append((r + k, j + 3 + k, -1.0))
+                for k, col in ((1, 1), (2, 0), (3, 0), (5, 2), (6, 1)):
+                    matrix.append((r + k, j + col, 1.0))
+                matrix.append((7 * count + i, j, 1.0))
+                offsets.append((7 * count + i, -lower))
+            case = {
+                "name": f"nested-{count}-{seed}",
+                "kind": "socp",
+                "status": "opt",
+                "planted": True,
+                "objective": optimum,
+                "tolerance": 1e-6,
+            }
+            yield case, cbf.Cbf(
+                "MIN", 10 * count, 8 * count, variables,
+                [("L=", 7 * count), ("L+", count)], cost, 0., matrix, offsets,
+            )
