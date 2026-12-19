@@ -99,6 +99,28 @@ impl<T: Real> ConicEngine<T> {
             for row in cursor..block.start {
                 self.candidate_y[row] = self.box_dual(row, sigma, inverse_sigma);
             }
+
+            // Keep the head and both tail coordinates of a three-dimensional
+            // cone local until projection and recentering are complete.
+            if block.len() == 3 {
+                let mut values = [T::ZERO; 3];
+
+                for (i, value) in values.iter_mut().enumerate() {
+                    let row = block.start + i;
+                    let activity =
+                        self.matrix.row_dot(row, &self.extrapolated) + self.cone_shift[row];
+                    *value = self.y[row] + self.dual_center[row] - sigma * activity;
+                }
+                project_cone(&mut values);
+
+                for (i, value) in values.iter().enumerate() {
+                    let row = block.start + i;
+                    self.candidate_y[row] = *value - self.dual_center[row];
+                }
+
+                cursor = block.end;
+                continue;
+            }
             for row in block.clone() {
                 let activity = self.matrix.row_dot(row, &self.extrapolated) + self.cone_shift[row];
                 self.candidate_y[row] = self.y[row] + self.dual_center[row] - sigma * activity;
@@ -562,6 +584,7 @@ pub(super) fn cone_distance(mut values: impl Iterator<Item = f64> + Clone) -> f6
     }
 }
 
+#[inline]
 fn project_cone<T: Real>(values: &mut [T]) {
     let (head, tail) = values.split_first_mut().expect("cone dimension validated");
     let t = head.to_f64();
@@ -645,6 +668,37 @@ mod tests {
             }
             assert!(projected_plus_remainder <= distance + 1e-14);
         }
+    }
+
+    #[test]
+    fn short_and_long_cones_recenter_between_box_rows() {
+        let a = Csr::from_triplets(9, 1, [(1, 0, 1.), (4, 0, 1.)]).unwrap();
+        let cones = [
+            SecondOrderCone::new(1, vec![0.; 3]).unwrap(),
+            SecondOrderCone::new(4, vec![0.; 4]).unwrap(),
+        ];
+        let mut engine = ConicEngine::<f64>::new(&a, None, &cones);
+        engine.recenter(&Centered {
+            objective: &[-1.],
+            row_lower: &[0.; 9],
+            row_upper: &[0.; 9],
+            var_lower: &[0.],
+            var_upper: &[1.],
+            dual_center: &[1.; 9],
+            cone_shift: &[0., -1., -2., -3., -1., -2., -3., 1., 0.],
+        });
+        engine.step(
+            Steps {
+                primal: 1.,
+                dual: 1.,
+            },
+            true,
+        );
+        // Both translated vectors have head 0 and tail norm 5.
+        assert_eq!(
+            engine.candidate_y,
+            [0., 1.5, 0.5, 1., 1.5, 0.5, 1., -1., 0.]
+        );
     }
 
     #[test]
