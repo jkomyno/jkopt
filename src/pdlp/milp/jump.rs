@@ -4,6 +4,7 @@
 use super::{Incumbent, Problem, candidate};
 use crate::Csr;
 
+mod choices;
 mod propagate;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -376,6 +377,14 @@ pub(super) fn trial(
     found: impl FnOnce(),
 ) -> Option<Incumbent> {
     let mut walk = start(p, ids, lo, hi, None, &stop)?;
+
+    if p.objective().iter().all(|&c| c == 0.)
+        && let Some(point) = choices::trial(&walk, ids, &stop)
+    {
+        found();
+        return Some(point);
+    }
+
     let repaired = walk
         .repair(&[], &stop)
         .and_then(|()| candidate(p, walk.x.clone(), ids, 0.));
