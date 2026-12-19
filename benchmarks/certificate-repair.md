@@ -411,3 +411,83 @@ combines fractions by Bezout. Verification needs neither step. The parity
 script finds a separate 190-equation proof for 10teams with RHS sum 65.
 The tests remove nontrivial weights and double both numerator and scale while
 preserving the optimum. The checker rejects both corruptions where applicable.
+
+## Coordinate projections on the 16 remaining faces
+
+Exploratory follow-up on the same working tree. This is postprocessing of
+jkopt seeds with HiGHS 1.16.1 via Python. It changes no production solver
+path. The Rust example exports the starting pair when JKOPT_DUMP_SEED=1.
+Use that flag in place of JKOPT_DUMP_GRID above and retain the 16 models
+with status ok and face_divisor distinct from both dx and grid. The archive
+slab-seeds.txt freezes the inputs. All methods share exact seed validation,
+face construction and objective gcd reduction outside the timed region.
+
+Run from the jkopt root. The independent checks need Python 3.10+ and the
+pinned MPS cache. Only generation requires highspy.
+
+```sh
+python3 -B scripts/compare_slabs.py
+python3 -B scripts/slab_certificate.py
+python3 -B scripts/test_slabs.py
+out=$(mktemp -d)
+seeds=benchmarks/results/slab-seeds.txt
+for order in forward reverse; do
+  flag=
+  if [ "$order" = reverse ]; then flag=--reverse; fi
+  uv run --no-project --with highspy==1.16.1 python -B scripts/run_slabs.py "$out/$order.jsonl" $flag < "$seeds" > "$out/$order.tsv"
+  uv run --no-project --with highspy==1.16.1 python -B scripts/slab_direct.py $flag < "$seeds" > "$out/direct-$order.tsv" 2> "$out/direct-$order.jsonl"
+done
+uv run --no-project --with highspy==1.16.1 python -B scripts/slab_block.py > "$out/block.jsonl"
+```
+
+The block generator uses archived minima. The direct script exports exact
+hits at the objective divisor on stderr. The archive slab-proofs.jsonl
+contains the six distinct paired hits plus bppc8-02 from direct recovery.
+Its projection entry gives a zero-based column and two lists of triples
+(row index, numerator, denominator). Append nonsingleton forced equations
+and nonintegral singleton equations to the original rows in checker order.
+Integral singleton equations tighten boxes. Signed multipliers select
+endpoints, and exact residual costs use the variable bounds. An unsupported
+residual rejects that direction. There is no trust in numerical LP status.
+
+The objective equation after clearing fractions is a*x=b. Use
+g=gcd(a)/gcd(gcd(a),b), or 1 for the zero objective. Base tries the grid g.
+Project ranks coordinates by distance of the seed times the previous face
+divisor to the nearest integer. This previously computed divisor guides
+ranking only. For example, nu120-pr9 ranks with 48 but both arms start at
+g=2. Up to 32 warm-started pairs of objectives give coordinate intervals.
+Use at most one second for projections. Choose the largest individual lower
+bound, then search that grid. Direct minimizes k with integer z,k, 1 ≤ k ≤
+seed scale/g, and scaled constraints for z/(gk). It can return upper bounds
+without a checkable proof of minimality. HiGHS uses one thread, default seed
+and a cap of 128 MIP nodes. The two-second deadline per arm is cooperative.
+Late results count as misses, and totals include overruns. Candidate replay
+is timed, separate offline certificate checking and file I/O are excluded.
+Reverse swaps paired method order and reverses the model sequence. The
+direct controls ran separately. These are exploratory order checks, with
+no independent sampling or statistical speed claim.
+
+Across 16 models, base returned 2 certified minima in 11.00–11.28 seconds,
+project 6 in 15.99–16.08 seconds. Direct returned 10 checked feasible scales
+in 19.60–19.84 seconds, including all six projection-arm scales and one
+additional objective-divisor hit. Its numerical solver reported optimality
+on seven. A numerical lower bound alone is insufficient. The archive proves
+seven minima across methods. Both orders matched on all returned scales.
+
+| Model | Seed | Minimum | Evidence beyond checked attainment |
+| --- | ---: | ---: | --- |
+| air03 | 8 | 8 | Objective gcd |
+| bppc8-02 | 42644304 | 2 | Objective gcd, direct control |
+| nursesched-sprint-late03 | 209736 | 11652 | Objective gcd |
+| neos-820879 | 4200 | 4200 | g=56 and x[21]=286/525 |
+| nu120-pr9 | 480 | 96 | g=2 and x[7320]=41/96 |
+| supportcase14 | 6 | 3 | 1/6 ≤ x[299] ≤ 1/3 |
+| supportcase16 | 16 | 3 | 1/6 ≤ x[314] ≤ 1/3 |
+
+On the last two models, slab-block.jsonl adds checked scales 4 and 5,
+obtained in separate searches outside the timing comparison. The selected
+numerator is one at all three scales. Closure under addition proves all
+scales ≥3 feasible. In particular these projections vary across optima.
+The direct control found thirds in 14–19 ms compared with 63–87 ms for
+projection. The contribution here is independently checkable exclusion.
+No end-to-end speed improvement is established.
