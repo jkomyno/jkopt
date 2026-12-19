@@ -311,8 +311,20 @@ pub(super) fn cold_qp(p: &Problem) -> bool {
         && p.num_rows() > 0
         && p.constraints().nnz() <= MAX_RELAX_NONZEROS
         && p.quadratic().is_some_and(|q| {
-            q.nnz() <= MAX_RELAX_NONZEROS && ((n >= 256 && q.nnz() > n) || mixed_rows(p))
+            q.nnz() <= MAX_RELAX_NONZEROS
+                && ((n >= 256 && q.nnz() > n) || small_equalities(p) || mixed_rows(p))
         })
+}
+
+// With many equalities, an ADMM warmup can cost more than a complete
+// Newton solve. Keep the small-model exception sparse and coupled.
+fn small_equalities(p: &Problem) -> bool {
+    let n = p.num_vars();
+    (32..256).contains(&n)
+        && p.num_rows() >= n.div_ceil(2)
+        && p.row_bounds().lower() == p.row_bounds().upper()
+        && p.quadratic()
+            .is_some_and(|q| q.nnz() > n && q.nnz() <= 16 * n)
 }
 
 struct Trial<'a> {
@@ -444,7 +456,26 @@ fn relax_face(
         }
     });
 
-    let mut iterate = system.warm_start(x, &prices, initial_margin.unwrap_or(floor));
+    // When scaling down large curvature on a small fraction of variables,
+    // a unit price floor overwhelms the scaled costs of the linear variables.
+    // Keep a wider primal margin and preserve fixed and warm prices.
+    let sparse_start = trial.is_some()
+        && !normalize
+        && problem.num_vars() < 512
+        && magnitude > 1.
+        && mixed_rows(problem)
+        && system
+            .hessian
+            .as_ref()
+            .is_some_and(|q| q.nnz() > 0 && q.nnz() < q.nrows().div_ceil(2));
+
+    let polish = sparse_start || (trial.is_some() && !normalize && small_equalities(problem));
+    let mut iterate = if sparse_start {
+        system.start_with_margins(x, &prices, COLD_MARGIN, 1e-4)
+    } else {
+        system.warm_start(x, &prices, initial_margin.unwrap_or(floor))
+    };
+
     // Optional PDHG polishing retains its smaller budget.
     let extended = trial
         .as_ref()
@@ -455,6 +486,8 @@ fn relax_face(
     } else {
         NewtonSystem::new(&system, 1e-7, 1e-9)?
     };
+
+    newton.refine_corrector_only = polish;
 
     let mut scratch = Products::default();
     // A loose early iterate can mask a small inconsistency before the
@@ -542,7 +575,11 @@ fn relax_face(
         // Sparse QPs that delayed refinement can spend one saved step
         // improving a loose result within the original trial budget.
         let extra = if trial.is_some() {
-            if error > target * 0.01 && newton.sparse_polish() {
+            if polish && error > 1e-13 {
+                // A few more predictor-corrector steps close the gap on
+                // nearly degenerate faces without fixing an active set.
+                4
+            } else if error > target * 0.01 && newton.sparse_polish() {
                 2
             } else {
                 1
@@ -586,7 +623,7 @@ fn relax_face(
             best_error = trial.0;
             spare = best.replace(trial.1);
 
-            if best_error <= 2.0 * f64::EPSILON {
+            if best_error <= 2.0 * f64::EPSILON || (polish && best_error <= 1e-13) {
                 break;
             }
         } else {
@@ -721,6 +758,55 @@ mod tests {
             assert!(point.x.iter().all(|v| (v - 0.5).abs() < 1e-6));
             assert!(point.y.iter().all(|v| (v - 2.5).abs() < 1e-5));
         }
+    }
+
+    #[test]
+    fn coupled_qp_polishes_active_bounds_within_the_trial_budget() {
+        // Each pair sums to one. The even column's cost pushes it to
+        // its lower bound, leaving a row price of four.
+        let n = 32;
+        let p = Problem::minimize(
+            (0..n)
+                .map(|j| if j % 2 == 0 { 4. + j as f64 } else { 0. })
+                .collect(),
+            Csr::from_triplets(n / 2, n, (0..n).map(|j| (j / 2, j, 1.))).unwrap(),
+            Bounds::equal_to(vec![1.; n / 2]).unwrap(),
+            Bounds::nonnegative(n),
+        )
+        .unwrap()
+        .with_quadratic(
+            Csr::from_triplets(n, n, (0..n).flat_map(|j| [(j, j, 4.), (j, j ^ 1, 1.)])).unwrap(),
+        )
+        .unwrap();
+        assert!(cold_qp(&p));
+
+        let run = |iteration_limit| {
+            let settings = Settings {
+                tolerance: 1e-6,
+                iteration_limit,
+                ..Settings::default()
+            };
+
+            let mut steps = 0;
+            let point = interior(
+                &p,
+                &Point::zero(&p),
+                &settings,
+                Instant::now(),
+                &mut steps,
+                crate::pdlp::direct::TRIAL_VALUES,
+            )?;
+            assert!(steps <= iteration_limit);
+            let error = kkt::evaluate(&p, &point.x, &point.y, &mut Products::default()).worst();
+            Some((steps, error))
+        };
+        let (first, error) = (1..=MAX_RELAX_STEPS as u64).find_map(run).unwrap();
+        let (steps, polished) = run(u64::MAX).unwrap();
+        assert!(steps <= first + 3);
+        assert!(
+            polished <= error && polished < 1e-12,
+            "{error:e} {polished:e}"
+        );
     }
 
     #[test]

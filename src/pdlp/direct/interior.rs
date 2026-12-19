@@ -265,6 +265,16 @@ impl Inequalities {
 
         let (slack_floor, price_floor) = if skew { (0.05, 0.15) } else { (floor, floor) };
 
+        self.start_with_margins(x, prices, slack_floor, price_floor)
+    }
+
+    pub(in crate::pdlp) fn start_with_margins(
+        &self,
+        x: Vec<f64>,
+        prices: &[f64],
+        slack_floor: f64,
+        price_floor: f64,
+    ) -> Iterate {
         // Start each inequality strictly inside the positive orthant.
         let slack = self
             .bounds
@@ -319,6 +329,7 @@ pub(in crate::pdlp) struct NewtonSystem<'a> {
     dual_shift: f64,
     inequalities: usize,
     centering_floor: f64,
+    pub(in crate::pdlp) refine_corrector_only: bool,
     refinement_threshold: f64,
     work: Work,
 }
@@ -562,6 +573,7 @@ impl<'a> NewtonSystem<'a> {
                 signs
             }),
             inequalities,
+            refine_corrector_only: false,
             refinement_threshold: 1e-3,
             centering_floor: if problem.phase_one { 0. } else { 0.02 },
             work: Work {
@@ -791,12 +803,12 @@ impl<'a> NewtonSystem<'a> {
             }
         };
 
-        let mut direction = |base: &[f64], output: &mut [f64]| {
+        let mut direction = |base: &[f64], output: &mut [f64], passes: usize| {
             let (delta, ds) = output.split_at_mut(n + m);
             delta.copy_from_slice(base);
             solve(delta)?;
 
-            for _ in 0..refinements {
+            for _ in 0..passes {
                 residual.clear();
                 residual.extend_from_slice(base);
 
@@ -892,7 +904,16 @@ impl<'a> NewtonSystem<'a> {
             Some((alpha, beta))
         };
 
-        let (alpha, beta) = direction(rhs, step)?;
+        // For small cold QPs with spare polishing steps, the predictor only
+        // estimates centering. Spend a single residual solve on the direction
+        // that actually updates the iterate, using the same numeric factor.
+        let (predictor, corrector) = if self.refine_corrector_only && self.inequalities > 0 {
+            (0, refinements.min(1))
+        } else {
+            (refinements, refinements)
+        };
+
+        let (alpha, beta) = direction(rhs, step, predictor)?;
         let (affine, ds) = step.split_at(n + m);
 
         if self.inequalities == 0 {
@@ -941,7 +962,7 @@ impl<'a> NewtonSystem<'a> {
         {
             *v += (s * d - target) / price;
         }
-        let (mut alpha, mut beta) = direction(corrected, step)?;
+        let (mut alpha, mut beta) = direction(corrected, step, corrector)?;
 
         // Project the predicted complementarity products into a neighborhood
         // of the central path just beyond the feasible step. Keep a correction
@@ -964,7 +985,7 @@ impl<'a> NewtonSystem<'a> {
                 }
 
                 extra.resize(step.len(), 0.);
-                let next = direction(corrected, extra)?;
+                let next = direction(corrected, extra, refinements)?;
 
                 if next.0 + next.1 < alpha + beta + 0.02 || !extra.iter().all(|v| v.is_finite()) {
                     break;
@@ -1057,6 +1078,10 @@ mod tests {
         };
 
         let prices = [-2., 0.];
+        let sparse = qp.start_with_margins(vec![0., 0.], &prices, 0.1, 1e-4);
+        assert_eq!(sparse.slack, [0., 0.1]);
+        assert_eq!(sparse.y, [-2., 1e-4]);
+
         let cold = qp.warm_start(vec![0., 0.], &prices, 0.1);
         assert_eq!(cold.slack, [0., 0.05]);
         assert_eq!(cold.y, [-2., 0.15]);
