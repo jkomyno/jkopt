@@ -278,22 +278,44 @@ enum Step {
 // Build the support in input order. Include NaNs and infinities so
 // the incremental finite checks see every exceptional value.
 fn nonzeros(values: &[f64], out: &mut Vec<usize>) {
+    visit_dense(values, |v| v != 0., |j, _| out.push(j));
+}
+
+// Compare eight entries together, then visit only the selected lanes.
+// Low bits first preserves the scalar scan order for tied pivot ratios.
+fn visit_dense(values: &[f64], select: impl Fn(f64) -> bool, mut visit: impl FnMut(usize, f64)) {
     let (chunks, tail) = values.as_chunks::<8>();
 
     for (i, chunk) in chunks.iter().enumerate() {
-        let mut bits = 0_u8;
+        let mut bits = 0u8;
 
-        for (k, v) in chunk.iter().enumerate() {
-            bits |= u8::from(*v != 0.) << k;
+        for (k, &v) in chunk.iter().enumerate() {
+            bits |= u8::from(select(v)) << k;
         }
         while bits != 0 {
-            out.push(i * 8 + bits.trailing_zeros() as usize);
+            let k = bits.trailing_zeros() as usize;
+            visit(8 * i + k, chunk[k]);
+
             bits &= bits - 1;
         }
     }
-    for (i, v) in tail.iter().enumerate() {
-        if *v != 0. {
-            out.push(8 * chunks.len() + i);
+    for (k, &a) in tail.iter().enumerate() {
+        if select(a) {
+            visit(8 * chunks.len() + k, a);
+        }
+    }
+}
+
+fn visit_prices(prices: &[f64], support: &[usize], limit: f64, mut visit: impl FnMut(usize, f64)) {
+    if support.is_empty() {
+        visit_dense(prices, |v| v.abs() > limit, visit);
+    } else {
+        for &j in support {
+            let a = prices[j];
+
+            if a.abs() > limit {
+                visit(j, a);
+            }
         }
     }
 }
@@ -1350,28 +1372,6 @@ impl Simplex {
             support.iter().map(|&j| prices[j].abs()).fold(1., f64::max)
         };
 
-        let candidates = |limit: f64| {
-            let dense = if support.is_empty() { prices.len() } else { 0 };
-            prices[..dense]
-                .iter()
-                .copied()
-                .enumerate()
-                .chain(support.iter().map(|&j| (j, prices[j])))
-                .filter(move |&(j, a)| {
-                    a.abs() > limit && state.bounds[j].allows(self.status[j], -sign * a)
-                })
-                .map(|(j, a)| {
-                    (
-                        j,
-                        if pivot.dual_feasible {
-                            (-sign * state.reduced[j] / a).max(0.0)
-                        } else {
-                            0.0
-                        },
-                    )
-                })
-        };
-
         let to = if sign > 0.0 { Lower } else { Upper };
         let leaving = self.basic[row];
         let mut gap = (state.z[leaving] - state.bounds[leaving].endpoint(to)).abs();
@@ -1384,8 +1384,19 @@ impl Simplex {
             PIVOT_TOLERANCE * max
         };
 
-        for (j, step) in candidates(limit) {
-            let a = prices[j];
+        let allowed = |j: usize, a: f64| state.bounds[j].allows(self.status[j], -sign * a);
+        let price_step = |j: usize, a: f64| {
+            if pivot.dual_feasible {
+                (-sign * state.reduced[j] / a).max(0.0)
+            } else {
+                0.
+            }
+        };
+        visit_prices(prices, support, limit, |j, a| {
+            if !allowed(j, a) {
+                return;
+            }
+            let step = price_step(j, a);
 
             if step < ratio
                 || (!bland
@@ -1395,14 +1406,19 @@ impl Simplex {
                 ratio = step;
                 best = Some(j);
             }
-        }
+        });
 
         // Columns that cannot absorb the violation together leave the row
         // blocked. Pivoting on their small entries would only amplify error.
         if relaxed {
             // The basic value can round across an endpoint even when
             // exhausting the entering column reaches it exactly.
-            let available = candidates(limit).map(|(j, _)| capacity(j)).sum::<f64>();
+            let mut available = 0.;
+            visit_prices(prices, support, limit, |j, a| {
+                if allowed(j, a) {
+                    available += capacity(j);
+                }
+            });
             let rounding = 8. * f64::EPSILON * state.z[leaving].abs();
 
             if gap - available > rounding {
@@ -1419,7 +1435,11 @@ impl Simplex {
         // is dual feasible beyond that price. Stop at the first breakpoint
         // that can absorb the remaining violation, reserving one pivot.
         if pivot.dual_feasible && !bland && pivot.remaining > 1 && capacity(column) < gap {
-            pivot.flips.extend(candidates(limit));
+            visit_prices(prices, support, limit, |j, a| {
+                if allowed(j, a) {
+                    pivot.flips.push((j, price_step(j, a)));
+                }
+            });
             let rank = |&(j, r): &(usize, f64), &(k, t): &(usize, f64)| {
                 r.total_cmp(&t)
                     .then_with(|| prices[k].abs().total_cmp(&prices[j].abs()))
@@ -2783,6 +2803,46 @@ mod tests {
             assert_eq!(sol.x[0], 3.);
             assert_eq!(sol.y, [-0.5]);
             assert_eq!(simplex.weights, [weight]);
+        }
+    }
+
+    #[test]
+    fn ratio_scan_matches_strict_scalar_threshold_in_both_layouts() {
+        let prices = [
+            0.,
+            1.,
+            -2.,
+            f64::NAN,
+            -1.,
+            3.,
+            1.,
+            -4.,
+            -5.,
+            0.,
+            1.,
+            2.,
+            -3.,
+            0.,
+            0.,
+            7.,
+            8.,
+            -9.,
+            1.,
+        ];
+        let support: Vec<_> = (0..prices.len()).collect();
+
+        for n in 0..=prices.len() {
+            for indices in [&[][..], &support[..n]] {
+                let mut selected = Vec::new();
+                visit_prices(&prices[..n], indices, 1., |j, a| selected.push((j, a)));
+                let expected: Vec<_> = prices[..n]
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .filter(|(_, a)| a.abs() > 1.)
+                    .collect();
+                assert_eq!(selected, expected);
+            }
         }
     }
 
