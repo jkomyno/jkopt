@@ -743,11 +743,10 @@ pub unsafe extern "C" fn jkopt_solver_new(
         };
         let problem = problem.0.get()?;
         let solver = match raw.method {
-            // Only the first-order method handles cones.
             m if m == JkoptMethod::Auto as u32 && problem.cones().is_empty() => {
                 Solver::new_auto(problem, settings)
             }
-            m if m == JkoptMethod::Auto as u32 => Solver::new(problem, settings),
+            m if m == JkoptMethod::Auto as u32 => Solver::new_socp(problem, settings),
             m if m == JkoptMethod::Pdhg as u32 => Solver::new(problem, settings),
             m if m == JkoptMethod::Simplex as u32 => Solver::new_simplex(problem, settings),
             m if m == JkoptMethod::Direct as u32 => Solver::new_direct(problem, settings),

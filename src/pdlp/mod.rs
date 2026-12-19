@@ -1004,11 +1004,18 @@ impl Solver {
 
     async fn run(&mut self) -> Solution {
         match &mut self.backend {
+            Backend::Auto if !self.problem.cones().is_empty() => self.solve_socp().await,
             Backend::Auto => self.solve_auto(),
             Backend::Simplex(simplex) => simplex.solve(&self.problem, &self.settings),
             Backend::Pdhg(pdhg) => {
-                pdhg.solve(&self.problem, &self.settings, &mut self.center)
-                    .await
+                pdhg.solve(
+                    &self.problem,
+                    &self.settings,
+                    &mut self.center,
+                    Instant::now(),
+                    0,
+                )
+                .await
             }
             #[cfg(feature = "direct")]
             Backend::Direct(direct) => {
@@ -1184,8 +1191,9 @@ impl Pdhg {
         problem: &Problem,
         settings: &Settings,
         center: &mut Point,
+        start: Instant,
+        mut iterations: u64,
     ) -> Solution {
-        let start = Instant::now();
         let (rows, cols) = (problem.num_rows(), problem.num_vars());
         // The candidate in original units, the engine's correction, and the
         // products `A x` and `Aᵀ y` at the candidate.
@@ -1202,7 +1210,6 @@ impl Pdhg {
         correction_x.resize(cols, 0.0);
         correction_y.resize(rows, 0.0);
 
-        let mut iterations = 0_u64;
         let mut restarts = 0_u32;
         let mut epoch_iterations = 0_u64;
         // Fixed-point error at the start of the epoch and at the previous

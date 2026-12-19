@@ -134,13 +134,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             r.iterations,
             r.objective,
             r.dual_objective,
-            if warm.is_some() {
-                "update"
-            } else if model.is_some() {
-                "auto"
-            } else {
-                "pdhg"
-            }
+            if warm.is_some() { "update" } else { "auto" }
         );
 
         if repeat.is_zero() {

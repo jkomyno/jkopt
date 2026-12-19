@@ -1,5 +1,7 @@
 //! Centered Condat–Vũ steps for a smooth quadratic and affine cone blocks.
 
+pub(super) mod epigraph;
+
 use core::ops::Range;
 
 use super::Scaling;

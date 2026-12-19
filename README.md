@@ -78,7 +78,8 @@ If you know the family, call `Solver::new_lp`, `Solver::new_qp` or
 `Solver::new_socp` with the same arguments. They check the stored Hessian
 and cone blocks before setup. A zero Hessian counts as linear. On one CPU
 thread in `f64`, LPs and QPs (with `direct` for QPs) use automatic method
-selection. Other configurations and conic models use PDHG. For integer
+selection. Linear-objective SOCPs can try a checked square epigraph
+reduction before PDHG setup. Other configurations use PDHG. For integer
 columns, use `solve_milp` or `MpsModel::solve_milp` to enforce integrality.
 
 For automatic LP selection use `Solver::new_auto(&problem, settings)` or

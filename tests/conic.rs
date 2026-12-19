@@ -618,6 +618,7 @@ fn family_constructors_check_the_model_before_device_setup() {
         .clone()
         .with_cones(vec![SecondOrderCone::new(0, vec![1., 0.]).unwrap()])
         .unwrap();
+
     let options = settings(Precision::F32);
 
     for result in [

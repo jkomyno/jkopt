@@ -434,7 +434,11 @@ impl Solver {
     }
 
     /// Prepare a second-order cone program, optionally with a convex
-    /// quadratic objective. Uses [`Self::new`]. See [`Self::new_lp`] for an example.
+    /// quadratic objective. On one CPU thread in double precision, a linear
+    /// objective with at least 64 iterations available can try eliminating
+    /// square epigraphs before setting up PDHG. Each Newton or refinement
+    /// step counts against the same budget. Failed trials fall back to
+    /// [`Self::new`]'s method. See [`Self::new_lp`] for an example.
     ///
     /// # Errors
     ///
@@ -448,7 +452,77 @@ impl Solver {
         if problem.cones().is_empty() {
             return Err(SettingsError::ProblemMismatch);
         }
+        if single_cpu_f64(&settings)
+            && problem.quadratic().is_none()
+            && settings.iteration_limit >= 64
+        {
+            validate_settings(&settings)?;
+            return Ok(Self {
+                problem: problem.clone(),
+                center: Point::zero(problem),
+                settings,
+                backend: Backend::Auto,
+            });
+        }
         Self::new(problem, settings)
+    }
+
+    pub(super) async fn solve_socp(&mut self) -> Solution {
+        let start = Instant::now();
+
+        // A nonzero row bound can reject the all-zero primal before a full
+        // cone and dual scan. This is the rowwise test in kkt::evaluate at
+        // x = 0. Cone rows are free. Every accepted point gets the full check.
+        let rows = self.problem.row_bounds();
+        let zero_infeasible = self.center.x.iter().all(|&x| x == 0.)
+            && rows.lower().iter().zip(rows.upper()).any(|(&l, &u)| {
+                let miss = 0_f64.clamp(l, u).abs();
+                miss / (1. + miss) > self.settings.tolerance
+            });
+
+        if !zero_infeasible && let Some(result) = self.accept(&self.center, 0, start) {
+            return result;
+        }
+
+        let mut iterations = 0;
+
+        if let Some(point) =
+            super::conic::epigraph::solve(&self.problem, &self.settings, start, &mut iterations)
+            && let Some(result) = self.accept(&point, iterations, start)
+        {
+            self.center = point;
+            return result;
+        }
+
+        // Include scaling, power iteration and any rejected trial in the budget.
+        // On fallback the session keeps the PDHG engine and warm starts as usual.
+        let status = if self.settings.expired(start) {
+            Status::TimeLimit
+        } else if let Ok(mut pdhg) =
+            super::Pdhg::new(&self.problem, &self.settings, Vec::new()).await
+        {
+            let result = pdhg
+                .solve(
+                    &self.problem,
+                    &self.settings,
+                    &mut self.center,
+                    start,
+                    iterations,
+                )
+                .await;
+            self.backend = Backend::Pdhg(pdhg);
+            return result;
+        } else {
+            Status::NumericalError
+        };
+
+        let check = kkt::evaluate(
+            &self.problem,
+            &self.center.x,
+            &self.center.y,
+            &mut kkt::Products::default(),
+        );
+        self.solution_at(&self.center, check, iterations, start, status)
     }
 
     #[cfg(feature = "direct")]
