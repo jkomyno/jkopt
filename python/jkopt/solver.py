@@ -434,6 +434,35 @@ class Problem:
         obj._inner = inner
         return obj
 
+    @classmethod
+    def from_scipy(
+        cls,
+        c: object,
+        A: object,
+        row_lower: object,
+        row_upper: object,
+        var_lower: object | None = None,
+        var_upper: object | None = None,
+        *,
+        sense: Sense | str = Sense.MINIMIZE,
+        offset: float = 0.0,
+        P: object | None = None,
+        cones: Sequence[SecondOrderCone] | None = None,
+    ) -> Problem:
+        """Construct a :class:`Problem` using SciPy-style ``(c, A, P)`` naming."""
+        return cls(
+            objective=c,
+            constraints=A,
+            row_lower=row_lower,
+            row_upper=row_upper,
+            var_lower=var_lower,
+            var_upper=var_upper,
+            sense=sense,
+            offset=offset,
+            quadratic=P,
+            cones=cones,
+        )
+
     @property
     def num_vars(self) -> int:
         return self._inner.num_vars

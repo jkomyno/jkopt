@@ -93,6 +93,10 @@ def __getattr__(name: str) -> object:
         from .layer import QuadraticLayer
 
         return QuadraticLayer
+    if name == "QpLayer":
+        from .qp_layer import QpLayer
+
+        return QpLayer
     if name == "JKOPT":
         from .cvxpy import JKOPT
 

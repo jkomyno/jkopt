@@ -47,6 +47,10 @@ class JKOPT(ConicSolver):
     def import_solver(self) -> None:
         return None
 
+    def supports_quad_obj(self) -> bool:
+        """jkopt natively supports convex quadratic objectives."""
+        return True
+
     def cite(self, data: dict[str, Any]) -> str:
         """Return citation text for jkopt."""
         return "jkopt: https://github.com/jkomyno/jkopt"
@@ -121,6 +125,12 @@ class JKOPT(ConicSolver):
                 cones.append(SecondOrderCone(soc_row, offset))
                 soc_row += d
 
+        p_csr = None
+        if s.P in data and data[s.P] is not None:
+            p_csr = sparse.csr_matrix(data[s.P], dtype=np.float64).copy()
+            p_csr.sum_duplicates()
+            p_csr.sort_indices()
+
         problem = Problem(
             objective=c,
             constraints=a_csr,
@@ -128,6 +138,7 @@ class JKOPT(ConicSolver):
             row_upper=row_hi,
             var_lower=np.full(n, -math.inf, dtype=np.float64),
             var_upper=np.full(n, math.inf, dtype=np.float64),
+            quadratic=p_csr,
             cones=cones or None,
         )
 
