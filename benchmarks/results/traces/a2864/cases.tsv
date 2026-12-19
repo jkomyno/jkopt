@@ -1,0 +1,2 @@
+kind	suite	family	name	peer	rounds	limit	sample_window	tolerance	jk_pass	jk_status	jk_ms	jk_samples	jk_hotspots	ref_pass	ref_status	ref_ms	ref_samples	ref_hotspots	faster	time_and_residuals	jk_over_ref	jk_excess_ms	separated
+lp	stress	lpfeas+lpopt	a2864	highs	1	0.05	0.03	1e-08	0	TimeLimit	447.189	1654	37.4% jkopt::sparse::Csr<f64>::transpose | 28.5% kkt::evaluate | 11.1% _platform_memmove	0	TimeLimit	14948.997916	55899	74.6% presolve::HPresolve::unlink | 4.2% HighsLinearSumBounds::add | 3.3% presolve::HPresolve::getRowPositions	-	-	-	-	-

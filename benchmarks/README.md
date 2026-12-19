@@ -3,6 +3,10 @@
 Rust benchmarks use the public interface of the crate. Downloaded inputs
 live in the untracked `.cache/` directory.
 
+[CPU traces](tracing.md) pair each model with its native hotspots,
+peer timings and accuracy checks. Use the per-case table to find losses
+and the repeated runs to check whether the timing ranges overlap.
+
 [Structured solves](structured-solves.md) compares compact control QPs,
 independent quotas and long cones. It also checks local feasibility on
 Maros QPs and reports the limits of each comparison.

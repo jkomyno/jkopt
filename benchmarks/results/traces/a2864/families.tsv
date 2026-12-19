@@ -1,0 +1,2 @@
+kind	suite	family	peer	cases	jk_traced	peer_traced	jk_pass	peer_pass	jk_faster	peer_faster	jk_dominates	peer_dominates	peer_only	lost_ms	jk_hotspots	peer_hotspots	jk_when_slower	peer_when_faster
+lp	stress	lpfeas+lpopt	highs	1	1	1	0	0	0	0	0	0	0	0	37.4% jkopt::sparse::Csr<f64>::transpose | 28.5% kkt::evaluate | 11.1% _platform_memmove	74.6% presolve::HPresolve::unlink | 4.2% HighsLinearSumBounds::add | 3.3% presolve::HPresolve::getRowPositions	-	-

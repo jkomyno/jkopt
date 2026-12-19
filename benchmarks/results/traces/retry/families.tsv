@@ -1,0 +1,4 @@
+kind	suite	family	peer	cases	jk_traced	peer_traced	jk_pass	peer_pass	jk_faster	peer_faster	jk_dominates	peer_dominates	peer_only	lost_ms	jk_hotspots	peer_hotspots	jk_when_slower	peer_when_faster
+lp	stress	lpfeas+lpopt	highs	1	1	0	0	0	0	0	0	0	0	0	34.8% jkopt::sparse::Csr<f64>::transpose | 24.5% kkt::evaluate | 17.1% _platform_memmove	-	-	-
+milp	miplib	miplib	highs	2	2	2	0	0	0	0	0	0	0	0	40.8% presolve::propagate | 25.0% milp::reduce::compress | 17.0% milp::reduce::activity	16.4% HighsLinearSumBounds::add | 13.3% presolve::HPresolve::setupSubstitutionOpportunities | 12.2% bool HighsHashTable::insert	-	-
+qp	maros	maros	highs	1	1	0	1	0	0	0	0	0	0	0	34.9% kkt::evaluate | 29.2% direct::regression::fit_bounded | 21.7% direct::regression::interpolate	-	-	-

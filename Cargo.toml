@@ -124,3 +124,8 @@ required-features = ["cuda"]
 name = "layer"
 path = "benchmarks/harnesses/layer.rs"
 harness = false
+
+[[bench]]
+name = "trace"
+path = "benchmarks/harnesses/trace/main.rs"
+harness = false
