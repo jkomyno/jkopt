@@ -12,10 +12,15 @@ struct Entry {
     input: f64,
 }
 
+#[derive(Clone, Default)]
+struct Row {
+    end: u32,
+    diagonal: u32,
+}
+
 pub(super) struct Pattern {
-    starts: Vec<usize>,
+    plan: Vec<Row>,
     entries: Vec<Entry>,
-    scratch: Vec<f64>,
 }
 
 impl Pattern {
@@ -32,9 +37,9 @@ impl Pattern {
         let fill = factor.values.len();
 
         // Bound extra storage for the transpose. Dense fronts use faer.
-        // Each off-diagonal entry costs two f64 slots. Row offsets and
-        // scratch together cost at most 2n + 1 slots on 64-bit targets.
-        if fill > 262_144 || fill > 16 * n || spare < 2 * fill + 1 {
+        // Each off-diagonal entry costs two f64 slots and each row one.
+        // The fill cap also bounds all factor offsets well below u32::MAX.
+        if fill > 262_144 || fill > 16 * n || spare < 2 * fill - n {
             return None;
         }
 
@@ -42,44 +47,51 @@ impl Pattern {
         let rows = l.row_idx();
         let ptr = l.col_ptr();
 
-        let mut starts = vec![0; n + 1];
+        let mut plan = vec![Row::default(); n];
 
         for j in 0..n {
-            for &i in &rows[ptr[j] + 1..ptr[j + 1]] {
-                starts[i + 1] += 1;
+            for &r in &rows[ptr[j] + 1..ptr[j + 1]] {
+                plan[r].end += 1;
             }
         }
-        for j in 0..n {
-            starts[j + 1] += starts[j];
-        }
 
-        // A row needs its predecessors in increasing elimination order.
-        let mut next = starts[..n].to_vec();
+        // Turn counts into write cursors. Inserting in elimination order
+        // leaves sorted predecessors and the exclusive end of every row.
+        let mut total = 0;
+
+        for row in &mut plan {
+            let count = row.end;
+            row.end = total;
+            total += count;
+        }
 
         let mut entries = vec![Entry::default(); fill - n];
 
         for j in 0..n {
             for (slot, &i) in rows.iter().enumerate().take(ptr[j + 1]).skip(ptr[j] + 1) {
-                entries[next[i]] = Entry {
+                let row = &mut plan[i];
+                entries[row.end as usize] = Entry {
                     column: j as u32,
                     slot: slot as u32,
                     input: 0.,
                 };
 
-                next[i] += 1;
+                row.end += 1;
             }
         }
 
-        drop(next);
-
         // Assemble constant inputs in factor order. Fill entries start at zero.
         for (j, &b) in inverse.iter().enumerate() {
-            for k in matrix.col_range(j) {
+            let column = matrix.col_range(j);
+            plan[b].diagonal = u32::try_from(column.end - 1).ok()?;
+
+            for k in column {
                 let a = inverse[matrix.row_idx()[k]];
 
                 if a != b {
+                    // The larger of two distinct indices is at least one.
                     let i = a.max(b);
-                    let row = &mut entries[starts[i]..starts[i + 1]];
+                    let row = &mut entries[plan[i - 1].end as usize..plan[i].end as usize];
                     let pos = row
                         .binary_search_by_key(&(a.min(b) as u32), |e| e.column)
                         .ok()?;
@@ -88,18 +100,15 @@ impl Pattern {
             }
         }
 
-        Some(Self {
-            starts,
-            entries,
-            scratch: vec![0.; n],
-        })
+        Some(Self { plan, entries })
     }
 
     pub(super) fn factor(
-        &mut self,
+        &self,
         factor: &mut Factorization,
         matrix: &SparseColMat<usize, f64>,
         primal: usize,
+        x: &mut [f64],
     ) -> Option<()> {
         let SymbolicCholeskyRaw::Simplicial(l) = factor.symbolic.raw() else {
             return None;
@@ -109,11 +118,15 @@ impl Pattern {
         let ptr = l.col_ptr();
         let rows = l.row_idx();
         let values = &mut factor.values;
-        let x = &mut self.scratch;
 
-        for (i, &original) in order.iter().enumerate() {
-            let mut d = matrix.val()[matrix.col_range(original).end - 1];
-            let row = &self.entries[self.starts[i]..self.starts[i + 1]];
+        debug_assert_eq!(x.len(), order.len());
+
+        let mut begin = 0;
+
+        for (i, (&original, info)) in order.iter().zip(&self.plan).enumerate() {
+            let mut d = matrix.val()[info.diagonal as usize];
+            let row = &self.entries[begin..info.end as usize];
+            begin = info.end as usize;
 
             for e in row {
                 x[e.column as usize] = e.input;
@@ -163,8 +176,10 @@ mod tests {
         }
         let a = upper.finish();
         let mut factor = Factorization::analyze(&a, usize::MAX).unwrap();
-        let mut plan = Pattern::new(&factor, &a, 65).unwrap();
-        plan.factor(&mut factor, &a, 16).unwrap();
+        assert!(Pattern::new(&factor, &a, 31).is_none());
+        let plan = Pattern::new(&factor, &a, 32).unwrap();
+        plan.factor(&mut factor, &a, 16, &mut [f64::NAN; 32])
+            .unwrap();
 
         let mut x = [PIVOT_DELTA; 32];
         factor.solve_in_place(&mut x);
@@ -196,9 +211,9 @@ mod tests {
         }
         let mut a = upper.finish();
         let mut factor = Factorization::analyze(&a, usize::MAX).unwrap();
-        let storage = 2 * factor.values.len() + 1;
+        let storage = 2 * factor.values.len() - a.ncols();
         assert!(Pattern::new(&factor, &a, storage - 1).is_none());
-        let mut plan = Pattern::new(&factor, &a, storage).unwrap();
+        let plan = Pattern::new(&factor, &a, storage).unwrap();
 
         let mut signs = vec![1; 2 * n];
         signs[n..].fill(-1);
@@ -220,8 +235,8 @@ mod tests {
             factor.refactor(&a, Some(&signs)).unwrap();
             factor.solve_in_place(&mut reference);
             factor.values.fill(f64::NAN);
-            plan.scratch.fill(f64::NAN);
-            plan.factor(&mut factor, &a, n).unwrap();
+            let mut work = vec![f64::NAN; 2 * n];
+            plan.factor(&mut factor, &a, n, &mut work).unwrap();
             assert!(factor.values.iter().all(|v| v.is_finite()));
             factor.solve_in_place(&mut result);
 

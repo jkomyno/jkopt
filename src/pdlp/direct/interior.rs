@@ -616,8 +616,12 @@ impl<'a> NewtonSystem<'a> {
             s.prepare(matrix, &self.upper)?;
         } else if self
             .pattern
-            .as_mut()
-            .is_none_or(|plan| plan.factor(factor, &self.upper, n).is_none())
+            .as_ref()
+            // The predictor overwrites the entire direction after factorization.
+            .is_none_or(|plan| {
+                plan.factor(factor, &self.upper, n, &mut step[..n + m])
+                    .is_none()
+            })
             && factor.refactor(&self.upper, signs).is_err()
         {
             // Retry an unstable relative step with the original uniform shift.

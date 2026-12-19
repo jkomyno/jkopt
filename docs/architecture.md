@@ -189,6 +189,24 @@ retains a successful point and checks it again after edits. If the trial
 fails, simplex gets the remaining budget on the original LP and retains
 its basis for subsequent solves. Certificates always refer to that LP.
 
+### Repeated sparse Newton factorizations
+
+For a fixed sparsity pattern, only the diagonal of the augmented
+Newton matrix changes between steps. The [simplicial LDLᵀ
+routine](../src/pdlp/direct/interior/sparse.rs) records each row's
+exclusive end and its original diagonal's position in the upper
+triangle. During setup the row counts become write cursors. Inserting
+predecessors in elimination order advances each cursor to the end of
+its row, preserving the order of the numerical updates.
+
+With dimension `d` and `f` stored factor entries including the diagonal,
+the plan uses `d` eight-byte rows and `f - d` sixteen-byte entries.
+The extra storage budget is therefore `2f - d` double-precision values.
+The first `d` elements of the Newton direction serve as scratch. Each
+row initializes its predecessors before applying updates. After
+factorization the predictor copies its right-hand side over those same
+elements before solving. Larger or supernodal factors use faer directly.
+
 ### Reduced Newton steps
 
 For a scaled inequality matrix `[A; I]` with at least twice as many
