@@ -1,7 +1,7 @@
 # Where the CPU solvers spend time
 
-See [relative time and error on 79 QPs](relative-qp.md) for the latest
-CPU comparison. The [archived case deltas](results/traces/relative/archive-cases.tsv)
+See the [LP, QP and SOCP experiments](solver-families.md) and the earlier
+[relative time and error on 79 QPs](relative-qp.md). The [archived case deltas](results/traces/relative/archive-cases.tsv)
 and [family deltas](results/traces/relative/archive-families.tsv) use the
 original measurements from eight earlier runs. Filter by run to keep
 different budgets and repeated cases separate. Negative percentages favor

@@ -1,0 +1,91 @@
+cblib chainsing-1000-1 0
+Clarabel profile chainsing-1000-1
+post-process : 29.75µs
+setup : 6.043042ms
+    presolve : 96.833µs
+    kktinit : 3.596625ms
+    equilibration : 2.091917ms
+solve : 47.915956ms
+    IP iteration : 43.675833ms
+        kkt update : 15.606457ms
+        kkt solve : 20.840084ms
+        scale cones : 932.918µs
+    default start : 4.237833ms
+cblib chainsing-1000-2 0
+Clarabel profile chainsing-1000-2
+solve : 94.885792ms
+    default start : 4.064459ms
+    IP iteration : 90.821165ms
+        kkt update : 35.208041ms
+        kkt solve : 42.103627ms
+        scale cones : 1.953083ms
+post-process : 48.334µs
+setup : 12.333709ms
+    equilibration : 1.734375ms
+    kktinit : 10.214667ms
+    presolve : 167.667µs
+cblib chainsing-1000-3 0
+Clarabel profile chainsing-1000-3
+setup : 19.353291ms
+    equilibration : 1.228625ms
+    kktinit : 17.974084ms
+    presolve : 52.334µs
+post-process : 17.458µs
+solve : 48.190747ms
+    IP iteration : 45.285919ms
+        kkt update : 18.010414ms
+        scale cones : 704.417µs
+        kkt solve : 21.380292ms
+    default start : 2.9035ms
+cblib chainsing-10000-1 0
+Clarabel profile chainsing-10000-1
+setup : 87.693667ms
+    equilibration : 24.074ms
+    kktinit : 59.056375ms
+    presolve : 2.053958ms
+solve : 624.127542ms
+    IP iteration : 572.934042ms
+        scale cones : 9.936624ms
+        kkt solve : 270.358004ms
+        kkt update : 213.760459ms
+    default start : 51.192333ms
+post-process : 1.165916ms
+cblib chainsing-10000-2 0
+Clarabel profile chainsing-10000-2
+post-process : 285.166µs
+solve : 1.226708376s
+    default start : 49.387167ms
+    IP iteration : 1.177323084s
+        kkt solve : 535.964287ms
+        scale cones : 18.646418ms
+        kkt update : 494.53846ms
+setup : 79.8345ms
+    equilibration : 28.621291ms
+    kktinit : 48.801709ms
+    presolve : 800.875µs
+cblib chainsing-10000-3 0
+Clarabel profile chainsing-10000-3
+post-process : 226µs
+setup : 56.161917ms
+    presolve : 1.875583ms
+    kktinit : 37.61325ms
+    equilibration : 15.443166ms
+solve : 1.92803996s
+    default start : 370.237833ms
+    IP iteration : 1.557802541s
+        scale cones : 17.949999ms
+        kkt update : 833.974291ms
+        kkt solve : 601.860711ms
+cblib sambal 0
+Clarabel profile sambal
+post-process : 958ns
+solve : 544.666µs
+    default start : 37.625µs
+    IP iteration : 505.792µs
+        kkt solve : 85.084µs
+        kkt update : 362.958µs
+        scale cones : 9.543µs
+setup : 163.042µs
+    presolve : 4.25µs
+    equilibration : 8.833µs
+    kktinit : 140.875µs

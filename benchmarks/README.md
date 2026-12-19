@@ -3,6 +3,10 @@
 Rust benchmarks use the public interface of the crate. Downloaded inputs
 live in the untracked `.cache/` directory.
 
+[Solver family experiments](solver-families.md) compare simplex pricing,
+sparse QP refinement and square epigraph elimination with HiGHS and Clarabel.
+The [H100 experiment](#h100-paired-layer-runs) compares CUDA and CPU layers.
+
 [CPU traces](tracing.md) pair each model with its native hotspots,
 peer timings and accuracy checks. Use the per-case table to find losses
 and the repeated runs to check whether the timing ranges overlap.
