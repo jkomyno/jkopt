@@ -732,3 +732,30 @@ fn cancellation_cannot_hide_a_profitable_move() {
     assert_eq!(result.x, vec![1.; 3]);
     assert_eq!(result.objective, -1.);
 }
+
+#[cfg(feature = "direct")]
+#[test]
+fn compact_walking_updates_meet_tight_tolerance_within_a_control_step() {
+    let options = Settings {
+        tolerance: 1e-10,
+        iteration_limit: 64,
+        ..Settings::default()
+    };
+    let mut solver = Solver::new_auto(&walking_step(0), options).unwrap();
+
+    for step in 0..=8 {
+        let p = walking_step(step);
+        solver.set_objective(p.objective().to_vec()).unwrap();
+        solver.set_row_bounds(p.row_bounds().clone()).unwrap();
+        let r = solver.solve();
+        assert_eq!(r.status, Status::Optimal, "step {step}: {r:?}");
+        assert!(
+            r.residuals
+                .primal
+                .max(r.residuals.dual)
+                .max(r.residuals.gap)
+                <= 1e-10
+        );
+        assert_eq!(solver.solve().iterations, 0);
+    }
+}

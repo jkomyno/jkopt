@@ -1,6 +1,7 @@
-//! Measure the cost of a fresh direct solve and a warm update on each LIPMWALK step.
+//! Measure the cost of a fresh solve and a warm update on each LIPMWALK step.
 //! Fetch the models with `uv run scripts/fetch_convex.py --suite mpc`, then run
 //! `mise exec -- cargo run --locked --release --features direct --example lipmwalk`.
+//! Append `-- --auto` to benchmark automatic selection.
 
 use std::time::{Duration, Instant};
 
@@ -8,16 +9,22 @@ use jkopt::{Problem, Settings, Solver, Status};
 
 type Error = Box<dyn std::error::Error>;
 
-fn fresh(problem: &Problem) -> Result<Solver, Error> {
+fn fresh(problem: &Problem, auto: bool) -> Result<Solver, Error> {
     let settings = Settings {
         time_limit: Some(Duration::from_secs(1)),
         ..Settings::default()
     };
 
-    Ok(Solver::new_direct(problem, settings)?)
+    let build = if auto {
+        Solver::new_auto
+    } else {
+        Solver::new_direct
+    };
+    Ok(build(problem, settings)?)
 }
 
 fn main() -> Result<(), Error> {
+    let auto = std::env::args().skip(1).any(|arg| arg == "--auto");
     let mut steps = Vec::new();
 
     for i in 0..=6 {
@@ -30,7 +37,7 @@ fn main() -> Result<(), Error> {
     println!("trial\tstep\tmode\tsetup_ms\ttotal_ms\tstatus\titerations\tobjective\tworst");
 
     for trial in 0..6 {
-        let mut session = fresh(&steps[0])?;
+        let mut session = fresh(&steps[0], auto)?;
 
         if session.solve().status != Status::Optimal {
             return Err("initial LIPMWALK solve failed".into());
@@ -46,7 +53,7 @@ fn main() -> Result<(), Error> {
                     session.set_row_bounds(problem.row_bounds().clone())?;
                     &mut session
                 } else {
-                    cold = fresh(problem)?;
+                    cold = fresh(problem, auto)?;
                     &mut cold
                 };
 

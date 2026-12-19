@@ -1,4 +1,4 @@
-//! Dual active-set trial for tall convex QPs.
+//! Dual active-set trial for tall or compact dense convex QPs.
 //!
 //! With signed Hessian H = LLᵀ, z = Lᵀx turns the objective into
 //! squared distance from -L⁻¹c. Only transform normals entering the
@@ -10,9 +10,11 @@ use crate::pdlp::Point;
 pub(in crate::pdlp) fn candidate(p: &Problem) -> bool {
     let n = p.num_vars();
     (1..=64).contains(&n)
-        && p.num_rows() >= 8 * n
         && p.constraints().nnz() <= 1 << 20
-        && p.constraints().nnz() / p.num_rows() >= n.div_ceil(2)
+        && ((p.num_rows() >= 8 * n && p.constraints().nnz() / p.num_rows() >= n.div_ceil(2))
+            || (n > 8
+                && p.num_rows() <= 8 * n
+                && p.quadratic().is_some_and(|q| q.nnz() * 2 >= n * n)))
 }
 
 fn dot(x: &[f64], y: &[f64]) -> f64 {
@@ -300,6 +302,11 @@ pub(in crate::pdlp) fn solve(
 
         for (i, (&lo, &hi)) in box_bounds(p).enumerate() {
             let (v, scale) = if i < p.num_rows() {
+                // No move can change a constant row. The original KKT
+                // check still judges it at the requested tolerance.
+                if a.row(i).0.is_empty() {
+                    continue;
+                }
                 (a.row_dot(i, &x), scales[i])
             } else {
                 (x[i - p.num_rows()], 1.)
