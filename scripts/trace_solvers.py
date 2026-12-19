@@ -52,7 +52,13 @@ SUITES = {
 }
 
 
+GENERATED_QPS = {"budgets": trace_cases.budgets, "portfolios": trace_cases.portfolios}
+
+
 def cases(suite, tmp):
+    if suite in GENERATED_QPS:
+        yield from GENERATED_QPS[suite](tmp)
+        return
     if suite == "ipm":
         for case, path in cases("netlib", tmp):
             case["ipm"] = True
@@ -227,6 +233,10 @@ def verify(case, row, path, point, cone, tol):
     qx = verify_maros.product(h.getModel().hessian_, np.asarray(x))
     p, d, g, obj = measure(lp, x, y, qx)
     row.update(primal=p, dual=d, gap=g)
+    if "budget_data" in case and all(map(math.isfinite, (p, d, g))):
+        row["rational_gap"] = trace_cases.budget_gap(case["budget_data"], x, y)
+        if row["rational_gap"] > tol:
+            return False
     if case["objective"]:
         ref = float(case["objective"])
         row["ref_error"] = abs(obj - ref) / max(1, abs(ref))
@@ -234,6 +244,7 @@ def verify(case, row, path, point, cone, tol):
         math.isclose(obj, row["objective"], rel_tol=tol, abs_tol=tol)
         and all(math.isfinite(v) and v <= tol for v in (p, d, g))
         and (case["kind"] != "lp" or row.get("ref_error", 0) <= tol)
+        and (not case.get("planted") or row["ref_error"] <= tol)
     )
 
 
@@ -255,7 +266,7 @@ def clarabel(model, limit, tol):
 
 
 def trial(case, path, cone, tmp, args, index):
-    tol = 1e-6 if case["kind"] in ("qp", "socp") else 1e-8
+    tol = 1e-6 if case["kind"] in ("qp", "socp") and not case.get("planted") else 1e-8
     solvers = ["jkopt", "clarabel" if cone else "highs-run"]
     if index % 2:
         solvers.reverse()
@@ -290,7 +301,7 @@ def trial(case, path, cone, tmp, args, index):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--suite", nargs="+", choices=SUITES, default=list(SUITES))
+    parser.add_argument("--suite", nargs="+", choices=[*SUITES, *GENERATED_QPS], default=list(SUITES))
     parser.add_argument("--name", nargs="+")
     parser.add_argument("--limit", type=float, default=0.05)
     parser.add_argument(

@@ -70,6 +70,44 @@ def passed(row, limit):
     return bool(row.get("checked") and 0 < row["seconds"] <= limit)
 
 
+def delta_pct(value, reference):
+    """Signed change in percent. A zero reference has no relative scale."""
+    if reference == 0:
+        return "-"
+    change = 100 * (value / reference - 1)
+    return change if math.isfinite(change) else "-"
+
+
+def checked_error(run, kind):
+    """Use the worst scaled KKT residual or a MILP's relative bound gap."""
+    if kind == "milp":
+        if "bound" not in run:
+            return None
+        return abs(run["objective"] - run["bound"]) / max(1, abs(run["objective"]))
+    return max(run["primal"], run["dual"], run["gap"])
+
+
+def deltas(local, peer, kind):
+    """Compare equally weighted, matched successful trials, after objective checks."""
+    result = {}
+    for key in ("seconds", "primal", "dual", "gap"):
+        if key != "seconds" and kind == "milp":
+            continue
+        a, b = (median(r[key] for r in runs) for runs in (local, peer))
+        label = "time" if key == "seconds" else key
+        result[label + "_delta_pct"] = delta_pct(a, b)
+    if all("rational_gap" in r for r in (*local, *peer)):
+        a, b = (median(r["rational_gap"] for r in runs) for runs in (local, peer))
+        result["rational_gap_delta_pct"] = delta_pct(a, b)
+    for label, runs in (("jk", local), ("peer", peer)):
+        errors = [checked_error(r, kind) for r in runs]
+        if None in errors:
+            return result
+        result[label + "_error"] = median(errors)
+    result["error_delta_pct"] = delta_pct(result["jk_error"], result["peer_error"])
+    return result
+
+
 def summary(group, labels):
     first = group[0]
     peer = "clarabel" if first["kind"] == "socp" else "highs-run"
@@ -85,6 +123,7 @@ def summary(group, labels):
         "tolerance": first.get("tolerance", "-"),
     }
     trials, answer = [], dict(common)
+    paired = []
     times, metrics = [], []
     for key, solver in (("jk", "jkopt"), ("ref", peer)):
         runs, samples = [], Counter()
@@ -116,6 +155,7 @@ def summary(group, labels):
                 "primal",
                 "dual",
                 "gap",
+                "rational_gap",
                 "ref_error",
                 "feasible",
                 "checked",
@@ -133,12 +173,16 @@ def summary(group, labels):
         answer[key + "_samples"] = samples.total()
         answer[key + "_hotspots"] = hotspots(samples, labels) or "-"
         if passed_all:
+            paired.append(runs)
             axes = ["seconds"]
             if first["kind"] != "milp":
                 axes.extend(["primal", "dual", "gap"])
             metrics.append(tuple(median(r[k] for r in runs) for k in axes))
     answer.update(
-        faster="-", time_and_residuals="-", jk_over_ref="-", jk_excess_ms="-", separated="-"
+        faster="-", time_and_residuals="-", jk_over_ref="-", jk_excess_ms="-", separated="-",
+        time_delta_pct="-", jk_error="-", peer_error="-", error_delta_pct="-",
+        primal_delta_pct="-", dual_delta_pct="-", gap_delta_pct="-",
+        rational_gap_delta_pct="-",
     )
     if len(metrics) == 2:
         tol = first["tolerance"]
@@ -150,6 +194,7 @@ def summary(group, labels):
         ):
             answer["faster"] = "objective mismatch"
         else:
+            answer.update(deltas(*paired, first["kind"]))
             a, b = metrics
             answer.update(
                 faster="jkopt" if a[0] < b[0] else common["peer"] if a[0] > b[0] else "tie",
@@ -194,12 +239,20 @@ def families(rows, profiles, losses):
         groups[row["kind"], row["suite"], row["family"]].append(row)
     for (kind, suite, name), items in sorted(groups.items()):
         peer = items[0]["peer"]
+        # Equal weight per model. Missing pairs and zero denominators
+        # are excluded from that metric only, with the counts exposed.
+        times = [r["time_delta_pct"] for r in items if r["time_delta_pct"] != "-"]
+        errors = [r["error_delta_pct"] for r in items if r["error_delta_pct"] != "-"]
         yield {
             "kind": kind,
             "suite": suite,
             "family": name,
             "peer": peer,
             "cases": len(items),
+            "time_pairs": len(times),
+            "median_time_delta_pct": median(times) if times else "-",
+            "error_pairs": len(errors),
+            "median_error_delta_pct": median(errors) if errors else "-",
             "jk_traced": sum(r["jk_samples"] > 0 for r in items),
             "peer_traced": sum(r["ref_samples"] > 0 for r in items),
             "jk_pass": sum(r["jk_pass"] for r in items),

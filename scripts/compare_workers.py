@@ -8,14 +8,16 @@ import argparse
 import csv
 import hashlib
 import itertools
+import math
 import random
 import sys
 import tempfile
 from pathlib import Path
+from statistics import median
 from types import SimpleNamespace
 
 import compare_assignment
-import trace_cases
+import report_traces
 import trace_solvers as trace
 
 FIELDS = [
@@ -36,9 +38,35 @@ FIELDS = [
     "primal",
     "dual",
     "gap",
+    "rational_gap",
     "ref_error",
     "feasible",
     "error",
+]
+DELTA_FIELDS = [
+    "peer",
+    "time_delta_pct",
+    "error_delta_pct",
+    "primal_delta_pct",
+    "dual_delta_pct",
+    "gap_delta_pct",
+    "rational_gap_delta_pct",
+]
+SUMMARY_FIELDS = [
+    "suite",
+    "name",
+    "solver",
+    "rounds",
+    "checked_pairs",
+    *DELTA_FIELDS,
+    "jk_error",
+    "peer_error",
+    "min_ms",
+    "median_ms",
+    "max_ms",
+    "peer_min_ms",
+    "peer_median_ms",
+    "peer_max_ms",
 ]
 FOCUS = {
     "netlib": {"woodw", "greenbeb", "stocfor2", "80bau3b", "sc105", "stair", "nesm"},
@@ -156,6 +184,40 @@ def compare(case, source, limit, runs, index, peer, *, tolerance=None):
                 )
 
 
+def comparisons(rows, kind):
+    """Compare both builds to the same peer, then compare the builds directly."""
+    workers = {}
+    for row in rows:
+        workers.setdefault(row["solver"], []).append(row)
+    pairs = [("after", "before")]
+    for solver in workers.keys() - {"before", "after"}:
+        pairs.extend([("before", solver), ("after", solver)])
+    for label, peer in pairs:
+        local, reference = workers[label], workers[peer]
+        first = local[0]
+        tol, limit = first["tolerance"], first["limit"]
+        passed = sum(
+            report_traces.passed(a, limit)
+            and report_traces.passed(b, limit)
+            and math.isclose(a["objective"], b["objective"], rel_tol=tol, abs_tol=tol)
+            for a, b in zip(local, reference, strict=True)
+        )
+        result = {
+            "name": first["name"],
+            "solver": label,
+            "peer": peer,
+            "rounds": len(local),
+            "checked_pairs": passed,
+        }
+        if passed == len(local):
+            result.update(report_traces.deltas(local, reference, kind))
+            for prefix, runs in (("", local), ("peer_", reference)):
+                times = [r["seconds"] * 1000 for r in runs]
+                for fn in (min, median, max):
+                    result[prefix + fn.__name__ + "_ms"] = fn(times)
+        yield result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
@@ -170,20 +232,26 @@ def main():
             "continuous-screen",
             "recheck",
             "portfolios",
+            "budgets",
+            "projection",
             "permuted",
             "tight",
         ),
     )
+    parser.add_argument(
+        "--summary", type=Path, help="write one comparison per model and worker pair"
+    )
     args = parser.parse_args()
     writer = csv.DictWriter(
         sys.stdout,
-        FIELDS,
+        FIELDS + DELTA_FIELDS,
         delimiter="\t",
         lineterminator="\n",
         extrasaction="ignore",
         restval="-",
     )
     writer.writeheader()
+    summaries = []
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         for label, path in (
@@ -196,6 +264,19 @@ def main():
         selection = {
             "focus": FOCUS,
             "continuous": CONTINUOUS,
+            "projection": {
+                "maros": {
+                    f"{prefix}{i}"
+                    for prefix, ids in (
+                        ("dual", "1234"),
+                        ("dualc", "1258"),
+                        ("primal", "1234"),
+                        ("primalc", "1258"),
+                    )
+                    for i in ids
+                },
+                "warm": {"lipmwalk1", "lipmwalk6"},
+            },
             "recheck": {
                 "netlib": {"greenbeb", "woodw", "stocfor2"},
                 "maros": {"cont-200"},
@@ -203,7 +284,7 @@ def main():
         }.get(args.group)
         generated = {
             "assignments": assignments,
-            "portfolios": trace_cases.portfolios,
+            **trace.GENERATED_QPS,
             "permuted": permutations,
             "tight": permutations,
         }
@@ -217,7 +298,9 @@ def main():
         runs = 1 if screen or args.group == "assignments" else 5
         if args.group == "recheck":
             runs = 10
-        tolerance = {"portfolios": 1e-8, "tight": 1e-11}.get(args.group)
+        tolerance = {"portfolios": 1e-8, "budgets": 1e-8, "tight": 1e-11}.get(
+            args.group
+        )
         for suite in suites:
             cases = (
                 generated[suite](root)
@@ -228,20 +311,42 @@ def main():
                 if selection and case["name"] not in selection[suite]:
                     continue
                 short = runs == 1 or (args.group == "recheck" and suite == "maros")
-                for row in compare(
-                    case,
-                    source,
-                    0.25 if short else 1.0,
-                    runs,
-                    i,
-                    peer,
-                    tolerance=tolerance,
-                ):
-                    # The generated optimizer gives a full-precision objective.
-                    if suite == "portfolios" and row["checked"]:
-                        row["checked"] = row["ref_error"] <= row["tolerance"]
-                    writer.writerow(dict(row, suite=suite))
+                rows = list(
+                    compare(
+                        case,
+                        source,
+                        0.25 if short else 1.0,
+                        runs,
+                        i,
+                        peer,
+                        tolerance=tolerance,
+                    )
+                )
+                summaries.extend(
+                    dict(r, suite=suite) for r in comparisons(rows, case["kind"])
+                )
+                for _, trial in itertools.groupby(rows, key=lambda r: r["trial"]):
+                    group = list(trial)
+                    by_solver = {
+                        r["solver"]: r for r in comparisons(group, case["kind"])
+                    }
+                    for row in group:
+                        match = by_solver.get(row["solver"], {})
+                        writer.writerow(
+                            dict(
+                                row,
+                                suite=suite,
+                                **{k: match.get(k, "-") for k in DELTA_FIELDS},
+                            )
+                        )
                 sys.stdout.flush()
+    if args.summary:
+        with args.summary.open("w", newline="") as out:
+            summary = csv.DictWriter(
+                out, SUMMARY_FIELDS, delimiter="\t", lineterminator="\n", restval="-"
+            )
+            summary.writeheader()
+            summary.writerows(summaries)
 
 
 if __name__ == "__main__":

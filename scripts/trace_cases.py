@@ -1,12 +1,7 @@
 """Small structured controls using the same generators as the focused comparisons."""
 
+from fractions import Fraction
 from hashlib import sha256
-
-import check_flow
-import compare_assignment
-import compare_blocks
-import compare_capacity
-import compare_logic
 
 
 def quotas(teams, size, binary):
@@ -25,6 +20,12 @@ def quotas(teams, size, binary):
 
 
 def controls(directory):
+    import check_flow
+    import compare_assignment
+    import compare_blocks
+    import compare_capacity
+    import compare_logic
+
     path = directory / "control.mps"
 
     def record(name, optimum, kind="milp"):
@@ -95,8 +96,77 @@ def portfolios(directory):
                     {
                         "name": f"portfolio-{n}-{active}-{seed}",
                         "kind": "qp",
+                        "planted": True,
                         "objective": str(cost @ x + 0.5 * x @ q @ x),
                         "sha256": sha256(data).hexdigest(),
                     },
                     path,
                 )
+
+
+def budgets(root):
+    """Plant a dual price for a weighted sum of box-constrained variables."""
+    import numpy as np
+
+    path = root / "budget.qps"
+    for n in (32, 96, 256, 512, 1024):
+        for seed in range(100, 105):
+            rng = np.random.default_rng(seed)
+            q = rng.uniform(0.5, 3.0, n)
+            a = rng.uniform(0.5, 1.5, n)
+            cost = rng.normal(size=n)
+            caps = rng.uniform(0.25, 2.0, n)
+            price = rng.uniform(-0.2, 1.5)
+            x = np.clip((price * a - cost) / q, 0.0, caps)
+            b = a @ x
+            data = "\n".join(
+                [
+                    "NAME budget",
+                    "ROWS",
+                    " N cost",
+                    " E budget",
+                    "COLUMNS",
+                    *(f" x{i} cost {cost[i]} budget {a[i]}" for i in range(n)),
+                    "RHS",
+                    f" rhs budget {b}",
+                    "BOUNDS",
+                    *(f" UP b x{i} {caps[i]}" for i in range(n)),
+                    "QUADOBJ",
+                    *(f" x{i} x{i} {q[i]}" for i in range(n)),
+                    "ENDATA",
+                    "",
+                ]
+            ).encode()
+            path.write_bytes(data)
+            yield (
+                {
+                    "name": f"budget-{n}-{seed}",
+                    "kind": "qp",
+                    "planted": True,
+                    "objective": str(cost @ x + 0.5 * (q * x) @ x),
+                    "budget_data": (a, b, q, cost, caps),
+                    "sha256": sha256(data).hexdigest(),
+                },
+                path,
+            )
+
+
+def budget_gap(data, x, y):
+    """Recompute the normalized complementarity gap on the binary64 inputs exactly."""
+    a, b, q, cost, caps = data
+    price = Fraction(y[0])
+    rhs = Fraction(float(b))
+    activity = linear = quadratic = bound = slack = 0
+    for terms in zip(a, q, cost, caps, x, strict=True):
+        weight, d, c, cap, value = (Fraction(float(t)) for t in terms)
+        activity += weight * value
+        linear += c * value
+        quadratic += d * value * value
+        reduced = c + d * value - price * weight
+        endpoint = 0 if reduced > 0 else cap
+        bound += reduced * endpoint
+        slack += abs(reduced * (value - endpoint))
+    objective = linear + quadratic / 2
+    bound += price * rhs - quadratic / 2
+    numerator = slack + abs(price * (activity - rhs))
+    return float(numerator / (1 + abs(objective) + abs(bound)))
