@@ -54,7 +54,7 @@ SUITES = {
 }
 
 
-def permutations(root, model="stocfor2", label="forest", count=10):
+def permutations(root, model="stocfor2", label="forest", count=10, *, start_seed=0):
     """Shuffle constraint rows and whole columns, fixing the objective in place."""
     case, source = next(
         pair for pair in cases("netlib", root) if pair[0]["name"] == model
@@ -71,7 +71,7 @@ def permutations(root, model="stocfor2", label="forest", count=10):
         )
     ]
     path = root / f"{label}.mps"
-    for seed in range(count):
+    for seed in range(start_seed, start_seed + count):
         rng = random.Random(seed)
         rng.shuffle(rows)
         for i, row in zip(positions, rows, strict=True):
@@ -88,13 +88,14 @@ def permutations(root, model="stocfor2", label="forest", count=10):
         )
 
 
-def reordered(root):
+def reordered(root, start_seed=0):
     for model in ("woodw", "greenbeb"):
-        yield from permutations(root, model, model, 3)
+        yield from permutations(root, model, model, 3, start_seed=start_seed)
 
 
 GENERATED_SUITES = {
     "reordered": reordered,
+    "reordered-extra": lambda root: reordered(root, start_seed=100),
     "budgets": trace_cases.budgets,
     "portfolios": trace_cases.portfolios,
     "coupled": trace_cases.coupled,

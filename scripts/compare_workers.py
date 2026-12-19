@@ -311,7 +311,9 @@ def main():
             for i, (case, source) in enumerate(cases):
                 if selection and case["name"] not in selection[suite]:
                     continue
-                if args.group in ("lp-recheck", "lp-ipm", "lp-controls", "reordered"):
+                if args.group in (
+                    "lp-recheck", "lp-ipm", "lp-controls", "reordered", "reordered-extra"
+                ):
                     case = dict(case, audit_primal=True)
                 short = runs == 1 or (args.group == "recheck" and suite == "maros")
                 limit = 3.0 if args.group.startswith("large-cones") else 1.0
