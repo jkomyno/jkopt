@@ -3,10 +3,39 @@ name = "jkopt"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
-description = "A multi-backend first-order solver for linear and conic programs."
+description = "A multi-backend solver for linear, mixed-integer linear, convex quadratic, and second-order cone programs."
 repository = "https://github.com/jkomyno/jkopt"
+readme = "README.md"
 license = "MIT"
-publish = false
+keywords = ["optimization", "lp", "milp", "qp", "socp"]
+categories = ["mathematics", "algorithms", "science"]
+exclude = [
+    ".agents/",
+    ".audit/",
+    ".claude/",
+    ".fuzz/",
+    ".github/",
+    "bench/",
+    "benchmarks/corpora/",
+    "benchmarks/report/",
+    "benchmarks/results/",
+    "benchmarks/runs/",
+    "benchmarks/*.md",
+    "benchmarks/*.tsv",
+    "capi/",
+    "docs/",
+    "examples/notebooks/",
+    "examples/*.py",
+    "packaging/",
+    "python/",
+    "references/",
+    "scripts/",
+    "verification/",
+]
+
+[package.metadata.docs.rs]
+features = ["direct", "threads"]
+rustdoc-args = ["--cfg", "docsrs"]
 
 [package.metadata.dist]
 dist = true
