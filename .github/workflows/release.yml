@@ -60,7 +60,14 @@ jobs:
           if [[ -n "$RELEASE_TAG" ]]; then
             args+=(--tag "$RELEASE_TAG")
           fi
-          mise exec -- dist build --artifacts=local --target "$BUILD_TARGET" "${args[@]}" --output-format=json > dist-manifest.json
+          if [[ "${RUNNER_OS:-}" == "Windows" && -n "${CARGO_HOME:-}" ]]; then
+            # Bypass mbx's Cargo wrapper on Windows, which intercepts build scripts (e.g. libm).
+            export PATH="$CARGO_HOME/bin:$PATH"
+            export CARGO="$CARGO_HOME/bin/cargo.exe"
+            dist build --artifacts=local --target "$BUILD_TARGET" "${args[@]}" --output-format=json > dist-manifest.json
+          else
+            mise exec -- dist build --artifacts=local --target "$BUILD_TARGET" "${args[@]}" --output-format=json > dist-manifest.json
+          fi
           cp dist-manifest.json "target/distrib/$BUILD_TARGET-dist-manifest.json"
           {
             echo 'paths<<EOF'

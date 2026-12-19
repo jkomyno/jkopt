@@ -42,7 +42,9 @@ jobs:
           CUDARC_CUDA_VERSION: "12060"
         with:
           command: build
-          args: --release --out dist --locked --manifest-path ../../Cargo.toml --features python,direct,wgpu,cuda
+          manylinux: auto
+          docker-options: "-e CUDARC_CUDA_VERSION=12060"
+          args: --release --out dist --locked --features python,direct,wgpu,cuda
           working-directory: packaging/jkopt-cuda
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
