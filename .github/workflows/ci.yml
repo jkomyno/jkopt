@@ -30,6 +30,14 @@ jobs:
       - run: mise run check
       - run: mise run check-c
       - run: mise run check-python
+      - name: Check NumPy-only install and CVXPY backend
+        run: |
+          mise exec -- uv venv --clear --python 3.12 .cache/numpy-only
+          mise exec -- uv pip install --python .cache/numpy-only .
+          mise exec -- .cache/numpy-only/bin/python -B -c "import sys; ns = {}; exec('from jkopt import *', ns); assert 'torch' not in sys.modules"
+          mise exec -- .cache/numpy-only/bin/python -B -m unittest discover -s python/tests -p test_solver.py -v
+          mise exec -- uv pip install --python .cache/numpy-only ".[cvxpy]"
+          mise exec -- .cache/numpy-only/bin/python -B -m unittest discover -s python/tests -p test_cvxpy.py -v
       - run: mise run check-release
       - run: mise run check-web
       - run: mise run bench-test

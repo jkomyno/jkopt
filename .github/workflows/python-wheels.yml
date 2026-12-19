@@ -20,11 +20,17 @@ jobs:
           - os: ubuntu-latest
             target: x86_64
             args: --release --out dist --locked --features python,direct
+          - os: ubuntu-24.04-arm
+            target: aarch64
+            args: --release --out dist --locked --features python,direct
           - os: macos-14
             target: aarch64
             args: --release --out dist --locked --features python,direct
           - os: windows-latest
             target: x86_64
+            args: --release --out dist --locked --features python,direct
+          - os: windows-11-arm
+            target: aarch64
             args: --release --out dist --locked --features python,direct
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5

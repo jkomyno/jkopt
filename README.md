@@ -296,6 +296,19 @@ packing, refinement, final checks and gradient assembly. See the
 [equations](docs/architecture.md#differentiable-quadratic-layers) and
 [batch timings](benchmarks/README.md#quadratic-layer).
 
+### Python
+
+See the [Python API guide](docs/python.md) for the matrix/session API,
+high-level `Model` builder, `JKOPT` CVXPY backend, and `diffcp`-style LP/QP
+sensitivities (`solve_and_derivative`). For course setup and runnable notebooks,
+see [docs/teaching.md](docs/teaching.md) and
+[`examples/notebooks/`](examples/notebooks/). Academic citations are in
+[CITATION.cff](CITATION.cff).
+
+Core `jkopt` depends only on NumPy (`pip install jkopt`). Install optional
+integrations with `pip install "jkopt[cvxpy]"`, `pip install "jkopt[torch]"`,
+or `pip install "jkopt[scipy]"`. The default wheel enables `direct`.
+
 ### PyTorch
 
 Start with the [research walkthrough](docs/research.md). It trains a layer
@@ -306,7 +319,7 @@ Run `mise run check-python` to build the native wheel, install it with CPU
 PyTorch in `.cache/pytorch`, check gradients and train the
 [same predictor in Python](examples/train_layer.py). To install from this
 checkout into an existing Python 3.11+ virtual environment, run
-`mise exec -- python -m pip install .` with the environment active.
+`mise exec -- python -m pip install ".[torch]"` with the environment active.
 
 ```python
 import torch
