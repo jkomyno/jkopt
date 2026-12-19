@@ -1,0 +1,3 @@
+# Keep searches out of third-party checkouts. Git still tracks them as submodules.
+/references/
+/benchmarks/corpora/

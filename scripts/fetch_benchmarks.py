@@ -21,6 +21,8 @@ NETLIB_SOURCE = (
     "https://raw.githubusercontent.com/coin-or-tools/Data-Netlib/"
     "f1cc423067407d55d579c9c35fb01edf860dbc24/{name}.mps.gz"
 )
+# The same commit is a submodule, read when checked out.
+NETLIB_SUBMODULE = ROOT / "benchmarks" / "corpora" / "netlib"
 NETLIB_LP = "https://netlib.org/lp"
 EMPS_SHA256 = "fee41f544f6873a5e12bc598947828dc9964ef0676162e4df55e915760e2be22"
 # Original distribution at https://www.doc.ic.ac.uk/~im/#DATA.
@@ -45,8 +47,12 @@ def fetch_netlib(max_tier: int) -> int:
             archive = cache / f"{name}.mps.gz"
             if not archive.exists() or sha256(archive.read_bytes()) != row["sha256"]:
                 url = NETLIB_SOURCE.format(name=name)
-                with urllib.request.urlopen(url, timeout=60) as response:
-                    data = response.read()
+                local = NETLIB_SUBMODULE / f"{name}.mps.gz"
+                if local.exists():
+                    url, data = str(local), local.read_bytes()
+                else:
+                    with urllib.request.urlopen(url, timeout=60) as response:
+                        data = response.read()
                 if sha256(data) != row["sha256"]:
                     print(f"{name}: checksum mismatch for {url}", file=sys.stderr)
                     failures += 1

@@ -16,6 +16,8 @@ from fetch_benchmarks import ROOT, download, fetch_maros, sha256
 CACHE = ROOT / ".cache/benchmarks/convex"
 MPC = "https://raw.githubusercontent.com/qpsolvers/mpc_qpbenchmark/954906ac1f48b77e84a5bc314b7c2f00fb0d4ebc/data"
 QPLIB = "https://qplib.zib.de/qplib"
+# The same commit is a submodule, read when checked out.
+MPC_SUBMODULE = ROOT / "benchmarks/corpora/mpc_qpbenchmark/data"
 
 
 @dataclass
@@ -134,7 +136,14 @@ def fetch(row):
             url, convert = f"{MPC}/{name.upper()}.npz", read_mpc
         else:
             url, convert = f"{QPLIB}/{name.upper()}.qplib", read_qplib
-        data = qps(name, convert(name, download(url, digest)))
+        local = MPC_SUBMODULE / f"{name.upper()}.npz"
+        if row["suite"] == "mpc" and local.exists():
+            raw = local.read_bytes()
+            if sha256(raw) != digest:
+                raise ValueError(f"{local}: checksum mismatch")
+        else:
+            raw = download(url, digest)
+        data = qps(name, convert(name, raw))
     if sha256(data) != row["sha256"]:
         raise ValueError(f"{name}: QPS checksum mismatch")
     path.write_bytes(data)

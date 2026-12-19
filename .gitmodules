@@ -1,0 +1,87 @@
+[submodule "benchmarks/corpora/netlib"]
+	path = benchmarks/corpora/netlib
+	url = https://github.com/coin-or-tools/Data-Netlib
+	shallow = true
+[submodule "benchmarks/corpora/mpc_qpbenchmark"]
+	path = benchmarks/corpora/mpc_qpbenchmark
+	url = https://github.com/qpsolvers/mpc_qpbenchmark
+	shallow = true
+[submodule "benchmarks/corpora/cblib-base"]
+	path = benchmarks/corpora/cblib-base
+	url = https://github.com/HFriberg/cblib-base
+	shallow = true
+[submodule "references/burn"]
+	path = references/burn
+	url = https://github.com/tracel-ai/burn
+	shallow = true
+	update = none
+[submodule "references/Clarabel.rs"]
+	path = references/Clarabel.rs
+	url = https://github.com/oxfordcontrol/Clarabel.rs
+	shallow = true
+	update = none
+[submodule "references/cubecl"]
+	path = references/cubecl
+	url = https://github.com/tracel-ai/cubecl
+	shallow = true
+	update = none
+[submodule "references/cubek"]
+	path = references/cubek
+	url = https://github.com/tracel-ai/cubek
+	shallow = true
+	update = none
+[submodule "references/cuopt"]
+	path = references/cuopt
+	url = https://github.com/NVIDIA/cuopt
+	shallow = true
+	update = none
+[submodule "references/cuPDLPx"]
+	path = references/cuPDLPx
+	url = https://github.com/MIT-Lu-Lab/cuPDLPx
+	shallow = true
+	update = none
+[submodule "references/D-PDLP"]
+	path = references/D-PDLP
+	url = https://github.com/HongpeiLi/D-PDLP
+	shallow = true
+	update = none
+[submodule "references/einheit"]
+	path = references/einheit
+	url = https://github.com/einheit-solver/einheit
+	shallow = true
+	update = none
+[submodule "references/faer"]
+	path = references/faer
+	url = https://github.com/sarah-quinones/faer-rs
+	shallow = true
+	update = none
+[submodule "references/HiGHS"]
+	path = references/HiGHS
+	url = https://github.com/ERGO-Code/HiGHS
+	shallow = true
+	update = none
+[submodule "references/microlp"]
+	path = references/microlp
+	url = https://github.com/specy/microlp
+	shallow = true
+	update = none
+[submodule "references/mlx-rs"]
+	path = references/mlx-rs
+	url = https://github.com/oxiglade/mlx-rs
+	shallow = true
+	update = none
+[submodule "references/ripsolve"]
+	path = references/ripsolve
+	url = https://github.com/ripsolve/ripsolve
+	shallow = true
+	update = none
+[submodule "references/Sundial"]
+	path = references/Sundial
+	url = https://github.com/NMitchem/Sundial
+	shallow = true
+	update = none
+[submodule "references/wgpu"]
+	path = references/wgpu
+	url = https://github.com/gfx-rs/wgpu
+	shallow = true
+	update = none

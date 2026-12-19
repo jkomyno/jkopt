@@ -602,6 +602,18 @@ identical on 71. Wall-clock numbers, inputs, and how to reproduce are in
 mise installs Rust, rustup, rustfmt, Clippy, Mr Boxington, and the pinned release
 and workflow tools. The first installation needs network access. Nix is not used.
 
+A fresh clone needs one command after cloning. `mise run setup` checks out the
+benchmark corpora pinned as submodules and fetches
+or generates the small benchmark inputs into `.cache/`. Every download is
+checked against a SHA-256 in a tracked manifest. Nothing else has to be copied
+from another machine.
+
+```sh
+git clone --recurse-submodules https://github.com/jkomyno/jkopt
+cd jkopt
+mise run setup
+```
+
 On Windows, enable Developer Mode and clone with `git -c core.symlinks=true clone <repository-url>`
 to preserve the shared agent-skill links.
 
@@ -613,6 +625,9 @@ to preserve the shared agent-skill links.
 | `mise run check-python` | Build and test the PyTorch wheel and run the training example. |
 | `mise run check-release` | Validate workflows and release packaging. |
 | `mise exec -- cargo run --release -- solve <FILE.mps>` | Solve a model. |
+| `mise run setup` | Prepare a fresh clone: submodules and benchmark inputs. |
+| `mise run bench-fetch -- --large` | Also fetch MIPLIB 2017, its subsets and the stress set. |
+| `mise run references` | Check out the reference solver sources under `references/`. |
 | `python3 -I scripts/fetch_benchmarks.py --tier 2` | Download and verify the Netlib models. |
 | `mise exec -- cargo bench --bench netlib -- --tier 1` | Run the Netlib benchmark. |
 | `mise exec -- cargo bench --bench mpc` | Run the receding-horizon warm-start benchmark. |

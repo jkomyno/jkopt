@@ -85,7 +85,8 @@ def inspect(name):
 
 def references():
     """Primal objectives of CBLIB 2014 instances whose primal and dual are both feasible."""
-    data = get(STATS)
+    local = Path(__file__).resolve().parents[1] / "benchmarks/corpora/cblib-base" / STATS.split("/", 6)[-1]
+    data = local.read_bytes() if local.exists() else get(STATS)
     objectives = {}
     for row in csv.reader(io.StringIO(data.decode()), delimiter=";"):
         if len(row) > 8 and row[3] == "FEASIBILITY" and row[6] == "FEASIBILITY":

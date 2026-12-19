@@ -48,7 +48,7 @@ cargo clippy --locked --all-targets --all-features -- -D warnings
 # first: the mbx wrapper would mix it with the pinned stable compiler.
 export PATH="$CARGO_HOME/bin:$PATH"
 rustup toolchain install nightly-2026-08-20 --profile minimal --component llvm-tools-preview,rustc-dev,rustfmt --no-self-update
-cargo statement-spacing check --all-features --snapshot-exclude .claude/skills --snapshot-exclude mise.toml
+cargo statement-spacing check --all-features --snapshot-exclude .claude/skills --snapshot-exclude mise.toml --snapshot-exclude references --snapshot-exclude benchmarks/corpora
 """
 
 [tasks.fix-spacing]
@@ -59,7 +59,7 @@ run = """
 # first: the mbx wrapper would mix it with the pinned stable compiler.
 export PATH="$CARGO_HOME/bin:$PATH"
 rustup toolchain install nightly-2026-08-20 --profile minimal --component llvm-tools-preview,rustc-dev,rustfmt --no-self-update
-cargo statement-spacing fix --format-first --all-features --snapshot-exclude .claude/skills --snapshot-exclude mise.toml
+cargo statement-spacing fix --format-first --all-features --snapshot-exclude .claude/skills --snapshot-exclude mise.toml --snapshot-exclude references --snapshot-exclude benchmarks/corpora
 """
 
 [tasks.check-release]
@@ -123,4 +123,40 @@ set -eu
 cargo build --locked --release --bin jkopt --example lean_cone --example lean_rays --example lean_rows
 python3 -B verification/test_certificate.py
 python3 -B verification/replay.py target/release/jkopt --strict
+"""
+
+[tasks.setup]
+description = "Prepare a fresh clone: benchmark submodules and the small inputs"
+tools = { uv = "0.13.13" }
+run = [
+    "git submodule update --init",
+    { task = "bench-fetch" },
+]
+
+[tasks.references]
+description = "Check out the reference solver sources under references/"
+run = "git submodule update --init --checkout --depth 1 references"
+
+[tasks.bench-fetch]
+description = "Fetch and generate benchmark inputs into .cache/benchmarks; --large adds MIPLIB and the stress set"
+usage = 'flag "--large" help="Also fetch MIPLIB 2017 (330 MB), the MIPLIB subsets and the stress set (1.7 GB)"'
+tools = { uv = "0.13.13" }
+run = """
+set -eu
+py="uv run --quiet --python 3.12"
+$py scripts/fetch_benchmarks.py --tier 2
+$py scripts/fetch_benchmarks.py --suite infeasible
+$py scripts/fetch_benchmarks.py --suite maros
+$py scripts/fetch_convex.py --tier 3
+$py scripts/fetch_cblib.py
+$py scripts/generate_lots.py
+$py scripts/generated_allocations.py
+$py scripts/generated_paths.py
+if [ "${usage_large:-false}" = true ]; then
+    $py scripts/fetch_miplib.py
+    $py scripts/fetch_stress.py --tier 3
+    for manifest in holdout difficult transfer unseen; do
+        $py scripts/select_holdout.py --restore "benchmarks/$manifest.tsv"
+    done
+fi
 """
