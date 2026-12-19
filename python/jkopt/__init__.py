@@ -93,4 +93,8 @@ def __getattr__(name: str) -> object:
         from .layer import QuadraticLayer
 
         return QuadraticLayer
+    if name == "JKOPT":
+        from .cvxpy import JKOPT
+
+        return JKOPT
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

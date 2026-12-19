@@ -12,9 +12,11 @@ dependencies = ["numpy>=1.26"]
 [project.optional-dependencies]
 torch = ["torch>=2.2"]
 scipy = ["scipy>=1.11"]
+cvxpy = ["cvxpy>=1.4", "scipy>=1.11"]
+direct = []
 
 [tool.maturin]
-features = ["python"]
+features = ["python", "direct"]
 python-source = "python"
 module-name = "jkopt._native"
 locked = true
