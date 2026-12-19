@@ -18,7 +18,9 @@ def quotas(teams, size, binary):
     lines.append("RHS")
     lines.extend(f" rhs g{i} {size // 2}" for i in range(teams))
     lines.append("BOUNDS")
-    lines.extend(f" BV b x{j}" if binary else f" UP b x{j} 1" for j in range(teams * size))
+    lines.extend(
+        f" BV b x{j}" if binary else f" UP b x{j} 1" for j in range(teams * size)
+    )
     return "\n".join([*lines, "ENDATA", ""]).encode()
 
 
@@ -60,3 +62,41 @@ def controls(directory):
         yield record(f"packing-{links}", None)
         compare_blocks.cycles(path, 8, links, 0)
         yield record(f"cycles-{links}", compare_blocks.cycle_optimum(8, links))
+
+
+def portfolios(directory):
+    """Plant primal and dual solutions for dense, strictly convex budget QPs."""
+    import numpy as np
+
+    path = directory / "portfolio.qps"
+    for n in (65, 96, 128):
+        for active in (0, n // 8, n // 3, 3 * n // 4):
+            for seed in range(100, 103):
+                rng = np.random.default_rng(seed)
+                factors = rng.integers(-4, 5, size=(n, 8)).astype(float)
+                q = factors @ factors.T + np.diag(rng.integers(10, 31, size=n))
+                x = rng.random(n)
+                x[rng.choice(n, active, replace=False)] = 0
+                x /= x.sum()
+                # Gradient 1 on free coordinates, strictly higher at zero.
+                cost = 1 - q @ x + (x == 0) * rng.uniform(0.01, 1, size=n)
+                lines = ["NAME portfolio", "ROWS", " N cost", " E budget", "COLUMNS"]
+                lines.extend(f" x{i} cost {v} budget 1" for i, v in enumerate(cost))
+                lines.extend(["RHS", " rhs budget 1", "BOUNDS"])
+                lines.extend(f" UP b x{i} 1" for i in range(n))
+                lines.append("QUADOBJ")
+                for i in range(n):
+                    lines.extend(
+                        f" x{i} x{j} {q[i, j]}" for j in range(i, n) if q[i, j]
+                    )
+                data = "\n".join([*lines, "ENDATA", ""]).encode()
+                path.write_bytes(data)
+                yield (
+                    {
+                        "name": f"portfolio-{n}-{active}-{seed}",
+                        "kind": "qp",
+                        "objective": str(cost @ x + 0.5 * x @ q @ x),
+                        "sha256": sha256(data).hexdigest(),
+                    },
+                    path,
+                )

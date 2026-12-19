@@ -7,12 +7,15 @@
 import argparse
 import csv
 import hashlib
+import itertools
+import random
 import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
 import compare_assignment
+import trace_cases
 import trace_solvers as trace
 
 FIELDS = [
@@ -47,6 +50,25 @@ FOCUS = {
 }
 
 
+CONTINUOUS = {
+    "netlib": {"stocfor1", "stocfor2", "woodw", "greenbeb"},
+    "maros": {
+        "dual1",
+        "dual2",
+        "dual3",
+        "dual4",
+        "primal1",
+        "primal2",
+        "primal3",
+        "primal4",
+        "cont-200",
+        "qbeaconf",
+        "cvxqp3_s",
+    },
+    "warm": {"lipmwalk1", "lipmwalk6"},
+}
+
+
 def assignments(root):
     path = root / "assignment.mps"
     for start in (0, 100):
@@ -66,8 +88,39 @@ def assignments(root):
                 )
 
 
-def compare(case, source, limit, runs, index, peer):
-    tol = 1e-6 if case["kind"] in ("qp", "socp") else 1e-8
+def permutations(root):
+    """Shuffle the same forest LP ten times, keeping each column intact."""
+    case, source = next(
+        pair for pair in trace.cases("netlib", root) if pair[0]["name"] == "stocfor2"
+    )
+    original, _ = trace.prepare(case, source, root, 128 << 20)
+    lines = original.read_text().splitlines()
+    start, end = lines.index("COLUMNS"), lines.index("RHS")
+    rows = lines[3:start]  # Keep NAME, ROWS and the objective in place.
+    columns = [
+        list(group)
+        for _, group in itertools.groupby(
+            lines[start + 1 : end], key=lambda v: v.split()[0]
+        )
+    ]
+    path = root / "forest.mps"
+    for seed in range(10):
+        rng = random.Random(seed)
+        rng.shuffle(rows)
+        rng.shuffle(columns)
+        entries = itertools.chain.from_iterable(columns)
+        data = "\n".join(
+            [*lines[:3], *rows, "COLUMNS", *entries, *lines[end:], ""]
+        ).encode()
+        path.write_bytes(data)
+        yield (
+            dict(case, name=f"forest-{seed}", sha256=hashlib.sha256(data).hexdigest()),
+            path,
+        )
+
+
+def compare(case, source, limit, runs, index, peer, *, tolerance=None):
+    tol = tolerance or (1e-6 if case["kind"] in ("qp", "socp") else 1e-8)
     limits = SimpleNamespace(limit=limit, wall=None)
     order = ["before", "after"]
     if peer:
@@ -107,7 +160,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
-    parser.add_argument("group", choices=("focus", "assignments", "screen"))
+    parser.add_argument(
+        "group",
+        choices=(
+            "focus",
+            "assignments",
+            "screen",
+            "continuous",
+            "continuous-screen",
+            "recheck",
+            "portfolios",
+            "permuted",
+            "tight",
+        ),
+    )
     args = parser.parse_args()
     writer = csv.DictWriter(
         sys.stdout,
@@ -127,29 +193,53 @@ def main():
         ):
             (root / label).symlink_to(path.resolve(strict=True))
         trace.BIN = root
-        focus = args.group == "focus"
-        suites = (
-            FOCUS if focus else ("netlib", "holdout", "unseen", "transfer", "controls")
-        )
-        if args.group == "assignments":
-            suites = ("assignments",)
+        selection = {
+            "focus": FOCUS,
+            "continuous": CONTINUOUS,
+            "recheck": {
+                "netlib": {"greenbeb", "woodw", "stocfor2"},
+                "maros": {"cont-200"},
+            },
+        }.get(args.group)
+        generated = {
+            "assignments": assignments,
+            "portfolios": trace_cases.portfolios,
+            "permuted": permutations,
+            "tight": permutations,
+        }
+        suites = selection or ("netlib", "holdout", "unseen", "transfer", "controls")
+        if args.group == "continuous-screen":
+            suites = ("netlib", "maros")
+        if args.group in generated:
+            suites = (args.group,)
+        screen = args.group in ("screen", "continuous-screen")
+        peer = not screen and args.group not in ("tight", "recheck")
+        runs = 1 if screen or args.group == "assignments" else 5
+        if args.group == "recheck":
+            runs = 10
+        tolerance = {"portfolios": 1e-8, "tight": 1e-11}.get(args.group)
         for suite in suites:
             cases = (
-                assignments(root)
-                if suite == "assignments"
+                generated[suite](root)
+                if suite in generated
                 else trace.cases(suite, root)
             )
             for i, (case, source) in enumerate(cases):
-                if focus and case["name"] not in FOCUS[suite]:
+                if selection and case["name"] not in selection[suite]:
                     continue
+                short = runs == 1 or (args.group == "recheck" and suite == "maros")
                 for row in compare(
                     case,
                     source,
-                    1.0 if focus else 0.25,
-                    5 if focus else 1,
+                    0.25 if short else 1.0,
+                    runs,
                     i,
-                    args.group != "screen",
+                    peer,
+                    tolerance=tolerance,
                 ):
+                    # The generated optimizer gives a full-precision objective.
+                    if suite == "portfolios" and row["checked"]:
+                        row["checked"] = row["ref_error"] <= row["tolerance"]
                     writer.writerow(dict(row, suite=suite))
                 sys.stdout.flush()
 

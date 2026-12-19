@@ -9,7 +9,8 @@ and the [expanded retest](results/traces/quiet/cases.tsv) each use five
 rounds at one second per solve. [Long LP runs](results/traces/long/cases.tsv)
 give the methods time to reach later iterations.
 
-See [the measured changes](#what-changed-after-tracing) for the follow-up.
+See [the first measured changes](#what-changed-after-tracing) and the
+[next round on dense QPs and tall LPs](continuous-replay.md).
 
 ## Initial targets
 
