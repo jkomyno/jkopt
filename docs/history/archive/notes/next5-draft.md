@@ -1,4 +1,4 @@
-Archived from .cache/next5/draft.md (2026-12-19).
+Archived from an untracked scratch note, `next5/draft.md` (2026-12-19).
 
 # Checked LP, QP and SOCP experiments
 
@@ -68,16 +68,16 @@ All four integer controls had zero bound gap on both sides, so their
 error percentages are undefined. On `cvxqp2_s` the unchanged solver error
 was 3.31e-11 against 2.63e-14. On `qbeaconf` timing ranges overlap, and
 the smaller maximum error hides a **+178.28%** primal residual delta.
-The [full table](results/traces/families/families.tsv) gives each component
-and timing range. The [individual trials](results/traces/families/families-trials.tsv)
+The [full table](../../../../benchmarks/results/traces/families/families.tsv) gives each component
+and timing range. The [individual trials](../../../../benchmarks/results/traces/families/families-trials.tsv)
 include iterations and solver order.
 
-For the [coupled controls](results/traces/families/coupled.tsv) we froze
+For the [coupled controls](../../../../benchmarks/results/traces/families/coupled.tsv) we froze
 the solver policy before drawing the extra cases. We planted optima and
 multipliers with active box bounds on cyclic, strictly convex QPs with
 40, 96, 176 or 224 variables and one equality per two variables or three
 per four. Seeds 840–842 give 24 instances. All
-[360 solver results](results/traces/families/coupled-trials.tsv) passed.
+[360 solver results](../../../../benchmarks/results/traces/families/coupled-trials.tsv) passed.
 The prior build had −34.59% time and +68,374,756.07% error against HiGHS.
 The new build was better on both measures on 23 of 24. The exception
 `coupled-96-48-841` measured −64.03% time and +2.52% error.
@@ -99,17 +99,17 @@ for both solvers. It also tightens the agreement test.
 | `sambal` | — | — | −80.90% | −99.999846% |
 
 All dashes above are objective mismatches despite passing residual checks.
-A separate [untimed reference check](results/traces/families/cone-reference.tsv)
+A separate [untimed reference check](../../../../benchmarks/results/traces/families/cone-reference.tsv)
 asked Clarabel for 1e-8 and 1e-10 with a ten-second limit. At 1e-8 it
 verified all seven and agreed with every jkopt objective to within 6.25e-8
 relative to the larger of one and the reference magnitude. At 1e-10 it
 verified three and returned `AlmostSolved` on four. These diagnostics
 leave the timed comparisons unchanged.
 
-The [smaller models](results/traces/families/families.tsv) and
-[larger controls](results/traces/families/large-cones.tsv) have separate
-budgets. See the [small](results/traces/families/cones-tight.tsv)
-and [large](results/traces/families/large-cones-tight.tsv) tighter runs.
+The [smaller models](../../../../benchmarks/results/traces/families/families.tsv) and
+[larger controls](../../../../benchmarks/results/traces/families/large-cones.tsv) have separate
+budgets. See the [small](../../../../benchmarks/results/traces/families/cones-tight.tsv)
+and [large](../../../../benchmarks/results/traces/families/large-cones-tight.tsv) tighter runs.
 The 100× goal requires both deltas at or below −99% on the same case.
 No comparison with an external solver reached both thresholds. At 1e-6,
 three models reached both against the previous jkopt build.
@@ -126,8 +126,8 @@ do not establish improvement in every component.
 
 ## What the profiles show
 
-[Before](results/traces/families/profiles-before/cases.tsv) and
-[after](results/traces/families/profiles-final/cases.tsv) samples cover
+[Before](../../../../benchmarks/results/traces/families/profiles-before/cases.tsv) and
+[after](../../../../benchmarks/results/traces/families/profiles-final/cases.tsv) samples cover
 all 45 models. On `woodw`, the share in the dual step fell from 30.1% to
 14.2%. Pricing now accounts for 17.6%. On `greenbeb`, forward basis solves
 still account for 17.8%. On `cvxqp3_s` the largest share moved from the
@@ -135,7 +135,7 @@ linear solve to the Newton step. The new `chainsing` path spends 44.6%
 on the reduction and 25.5% on checking optimality, averaged over the six
 models. The earlier cone step alone accounted for 57.0%.
 
-The [Clarabel replay](results/traces/families/clarabel.txt) reports nested
+The [Clarabel replay](../../../../benchmarks/results/traces/families/clarabel.txt) reports nested
 phase timers separately. For example, on `chainsing-1000-1` updating and
 solving KKT systems together accounted for 83.4% of interior iteration
 time. These are shares within each solver. Profiles ran separately from
@@ -143,13 +143,13 @@ the five timing rounds and could overlap verification.
 
 @SCREEN@
 
-For the GPU experiment see [paired H100 layer results](README.md#h100-paired-layer-runs).
+For the GPU experiment see [paired H100 layer results](../../../../benchmarks/README.md#h100-paired-layer-runs).
 The layer comparison measures complete forward and adjoint passes against
 a CPU reference with planted answers.
 
 ## Reproduction
 
-Use the [trace setup](tracing.md#reproduce) to build `direct` workers at
+Use the [trace setup](../../../../benchmarks/tracing.md#reproduce) to build `direct` workers at
 `7827c0e` and `6266025`. The timing runs used an Apple M1 Pro and one
 solver thread. Construction, accepted and failed attempts, verification
 inside the solver and fallback count toward time. Parsing, process startup,

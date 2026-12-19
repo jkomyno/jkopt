@@ -1,4 +1,4 @@
-Archived from .cache/m103/notes (2026-12-16).
+Archived from an untracked scratch note, `m103/notes` (2026-12-16).
 
 # Adaptive neighborhood effort and paired relaxations
 
@@ -14,11 +14,11 @@ halves. An improvement doubles it again, up to 500. A local connected
 search still gets at most 48 nodes. Every subproblem is also limited to
 one twentieth of the remaining node and time budgets.
 
-The [longer runs](results/neighborhood-work.tsv) compare solver sources
+The [longer runs](../../../../benchmarks/results/neighborhood-work.tsv) compare solver sources
 at `3ffb028` and `0651e58`. The two builds reached identical incumbent costs
 on eight models. Six bounds tightened and two tied in the first run.
 With a shorter cap of 5,000 nodes and 15,000 iterations, all 70
-[compact cases](results/neighborhood-short.tsv) tied on both quantities.
+[compact cases](../../../../benchmarks/results/neighborhood-short.tsv) tied on both quantities.
 The short set omits `supportcase26` because of a prior checker discrepancy
 and `cod105` because it reached the time cap in the pilot.
 Comparisons use absolute and relative tolerances of 1e-8.
@@ -39,7 +39,7 @@ lower caps above and one repetition.
 
 ## Early crossover
 
-[Four Netlib LPs](results/early-crossover.tsv) each ran three times per
+[Four Netlib LPs](../../../../benchmarks/results/early-crossover.tsv) each ran three times per
 method with rotating order, a one-second soft deadline and tolerance 1e-8.
 The early route asks PDHG for 1e-4 accuracy with up to 200 ms, then hands
 its current iterate to crossover and simplex. The race starts the early

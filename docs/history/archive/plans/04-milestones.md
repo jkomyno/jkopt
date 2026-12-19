@@ -1,4 +1,4 @@
-Archived from docs/plans/04-milestones.md (2026-12-13).
+Archived from the untracked design notes, `04-milestones.md` (2026-12-13).
 
 # Milestones
 
@@ -53,7 +53,7 @@ Scope:
 
 - `CubeclEngine<R, T>` behind optional `wgpu` and `cuda` features: fused
   primal and dual updates, CSR SpMV, chunked reductions. Start from the
-  prototype in the session scratchpad, `cubecl-proto/`.
+  CubeCL prototype (a session scratch project, not preserved).
 - A `Device` setting that picks the engine.
 - The async interface for `wasm32`, decided with a browser prototype.
 - Optional CPU threads, needed for an honest comparison.

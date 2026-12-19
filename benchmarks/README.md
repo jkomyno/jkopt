@@ -1338,4 +1338,5 @@ a Linux ARM64 container with `--cpus=2 --memory=2g --memory-swap=2g` and run
   not depend on machine load.
 - Record the commit, the machine, the limit, and the number of runs next to
   every number.
-- Keep raw outputs under `.cache/runs/`.
+- Work in `.cache/runs/`, then commit every raw output a recorded number
+  cites under `benchmarks/results/`.

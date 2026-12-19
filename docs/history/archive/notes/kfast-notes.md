@@ -1,4 +1,4 @@
-Archived from .cache/kfast/notes (2026-12-18).
+Archived from an untracked scratch note, `kfast/notes` (2026-12-18).
 
 ## Tall dense QPs at `c9a306e`
 
@@ -23,8 +23,8 @@ This describes the trial workspace. Peak process memory was not measured.
 
 ### Seven rounds with a two-second limit
 
-The [first run](results/pareto/maros-projection-focus.tsv) overlapped
-the end of the Rust checks. The [repeat](results/pareto/maros-projection-repeat.tsv)
+The [first run](../../../../benchmarks/results/pareto/maros-projection-focus.tsv) overlapped
+the end of the Rust checks. The [repeat](../../../../benchmarks/results/pareto/maros-projection-repeat.tsv)
 ran after the full sweep with those checks finished. The table gives
 median milliseconds including setup. The first two columns are jkopt
 on each run. All other columns use the repeat. Baseline is `47a6aab`.
@@ -47,7 +47,7 @@ one model, `ksip`. The other four had tradeoffs.
 
 ### All 138 QPs, two rounds with a 0.5-second limit
 
-The [full sweep](results/pareto/maros-projection-full.tsv) verified the
+The [full sweep](../../../../benchmarks/results/pareto/maros-projection-full.tsv) verified the
 same 127 models on both jkopt builds in both rounds. On 122 of those,
 the reported objectives and all three residual measures matched exactly.
 The other five are the models above. A time win requires a lower median
@@ -65,11 +65,11 @@ Gurobi was faster on `qpcboei2`, `qrecipe` and `qshare2b`.
 Its license excluded 102 models. The remaining six failed verification.
 The runs used Python 3.14.6, PIQP 0.8.1, Clarabel 0.11.1, OSQP 1.1.3
 and Gurobi 14.0.0 with one thread per solver. See the
-[audit](cross-solver-audit.md) for timer boundaries.
+[audit](../../../../benchmarks/cross-solver-audit.md) for timer boundaries.
 
 ### Reproduce the comparison
 
-Use the [audit setup](cross-solver-audit.md) and a checkout of `c9a306e`
+Use the [audit setup](../../../../benchmarks/cross-solver-audit.md) and a checkout of `c9a306e`
 with the same benchmark cache. Build the baseline in a separate worktree.
 Use the report commands from a checkout containing the archived runs.
 

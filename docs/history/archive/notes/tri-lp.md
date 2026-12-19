@@ -1,4 +1,4 @@
-Archived from .cache/tri/lp.md (2026-12-18).
+Archived from an untracked scratch note, `tri/lp.md` (2026-12-18).
 
 ### Netlib trials
 
@@ -7,7 +7,7 @@ deadline for Newton steps. More sparse mixed LPs can eliminate variables
 while preserving bounds as rows. Some large bases with free columns
 also reuse simplex pricing weights during the auxiliary solve.
 
-The [91-model sweep](results/pareto/netlib-trials.tsv) used one second,
+The [91-model sweep](../../../../benchmarks/results/pareto/netlib-trials.tsv) used one second,
 `1e-8` residual and relative objective error checks and three rounds.
 jkopt times solver construction and solve. HiGHS times `run` and
 Gurobi times `optimize` after model construction. Gurobi excluded 27
@@ -38,7 +38,7 @@ milliseconds. A timeout means at least one trial missed the limit.
 | dfl001 | Timeout | Timeout | Timeout | Timeout |
 | maros-r7 | 416.753 (389.561–512.378) | 397.323 (395.030–401.099) | 513.387 (510.694–515.756) | 346.150 (344.776–358.374) |
 
-In a [seven-round follow-up](results/pareto/netlib-green.tsv) on
+In a [seven-round follow-up](../../../../benchmarks/results/pareto/netlib-green.tsv) on
 `greenbeb`, median time fell from 648.583 ms (634.409–762.312) to
 606.245 ms (600.446–634.824). The ranges overlap. The exploratory run
 took 6,770 pivots with sparse auxiliary pricing and 7,672 with exact

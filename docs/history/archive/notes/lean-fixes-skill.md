@@ -1,4 +1,4 @@
-Archived from .cache/lean-fixes/skill.md (2026-12-15).
+Archived from an untracked scratch note, `lean-fixes/skill.md` (2026-12-15).
 
 ---
 name: formal-verification
@@ -10,7 +10,7 @@ description: Replay jkopt's Lean LP, convex QP, SOCP and MILP proofs when changi
 Run `mise run check-lean` at the repository root. It builds the release CLI
 and Rust examples, checks the controls and audits the CPU replay. Lean and
 mathlib are pinned to 4.36.0. Run `mise run check` for the Rust suite.
-See the [guide](../../../verification/README.md) for prerequisites and examples.
+See the [guide](../../../../verification/README.md) for prerequisites and examples.
 
 ## Read the result
 
@@ -25,8 +25,8 @@ See the [guide](../../../verification/README.md) for prerequisites and examples.
   before classifying a failure as a solver bug.
 * CI runs `python3 -B verification/replay.py target/release/jkopt --strict`.
   It requires exact optima on seeds 16037, 20985, 21254 and 26752, checks
-  the historical refutations and replays the [37 further exceptions](../../../benchmarks/results/lean-lp-exceptions.tsv).
-  See the [million-case audit](../../../benchmarks/lean-certificates.md)
+  the historical refutations and replays the [37 further exceptions](../../../../benchmarks/results/lean-lp-exceptions.tsv).
+  See the [million-case audit](../../../../benchmarks/lean-certificates.md)
   for numerical sweeps. Count unresolved rows as well as wrong objectives.
 
 ## Check changes

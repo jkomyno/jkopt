@@ -1,4 +1,4 @@
-Archived from docs/plans/07-operator-theory.md (2026-12-11).
+Archived from the untracked design notes, `07-operator-theory.md` (2026-12-11).
 
 # Operator theory: what it offers jkopt
 

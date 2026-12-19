@@ -1,4 +1,4 @@
-Archived from docs/plans/03-benchmarks.md (2026-12-11).
+Archived from the untracked design notes, `03-benchmarks.md` (2026-12-11).
 
 # Benchmark suite and harness
 
@@ -14,8 +14,8 @@ below it is recorded.
 | L2 | Synthetic LPs: receding-horizon control, assignment, planted random | 200 to 10M nonzeros | LP, warm starts | Control LP done. Assignment generator not written. Planted LPs live in `tests/solver.rs`. |
 | L3 | Maros-Mészáros, 138 convex QPs, smallest first | filter at 50k nonzeros first | QP, QPS reader | Not started. |
 | L4 | Synthetic conic: quadrotor MPC QP, keep-out SOCP, SCP evasion sequences | tiny to medium tiers | QP, SOCP, direct engine | Not started. |
-| L5 | Mittelmann LP feasibility sets | 100k to 100M nonzeros | Presolve, infeasibility detection, threads or GPU | Instance lists saved in the session scratchpad under `bench/`. |
-| L6 | MIPLIB 2017 root relaxations, "easy" set, low nonzero count first | filtered from the collection CSV | Same as L5 | Collection CSV saved in the scratchpad. |
+| L5 | Mittelmann LP feasibility sets | 100k to 100M nonzeros | Presolve, infeasibility detection, threads or GPU | Instance lists were kept in a session scratchpad and are not preserved. |
+| L6 | MIPLIB 2017 root relaxations, "easy" set, low nonzero count first | filtered from the collection CSV | Same as L5 | The collection CSV was not preserved. |
 | L7 | MIPLIB 2017 as MILP | | Tree search | Far. |
 
 The synthetic families are the ones that matter for the embedded goal. Each
@@ -44,7 +44,7 @@ Already in place and to be kept:
   commit, verifies hashes, and writes to `.cache/benchmarks/`.
 - One bench target per family under `benchmarks/harnesses/`, using only the
   public interface, printing one TSV row per instance and a summary.
-- Raw outputs in `.cache/runs/`. Recorded numbers in `benchmarks/README.md`
+- Raw outputs kept locally. Recorded numbers in `benchmarks/README.md`
   with commit, machine, limit and run count.
 
 Metrics:

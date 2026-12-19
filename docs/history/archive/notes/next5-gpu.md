@@ -1,4 +1,4 @@
-Archived from .cache/next5/gpu.md (2026-12-19).
+Archived from an untracked scratch note, `next5/gpu.md` (2026-12-19).
 
 ### H100 paired layer runs
 
@@ -21,9 +21,9 @@ pass is the largest absolute difference from the planted primal, dual,
 cost gradient or target gradient. Both devices used tolerance 1e-8 and
 128 iterations at most. Each matrix has three columns per row on average
 in its dimensions (3m columns for m rows) and 9m nonzeros before merging
-duplicates. The largest has 393,216 variables. The [120 raw passes](results/traces/families/layer-trials.tsv)
+duplicates. The largest has 393,216 variables. The [120 raw passes](../../../../benchmarks/results/traces/families/layer-trials.tsv)
 include round zero for each device and shape, which is excluded from
-the [seven-round medians and ranges](results/traces/families/layer.tsv).
+the [seven-round medians and ranges](../../../../benchmarks/results/traces/families/layer.tsv).
 Only the first shape necessarily includes cold kernel compilation.
 The harness rotates method order, changes the sine phase by 0.13 per
 round and resets warm starts. The timer includes host transfers and gradient

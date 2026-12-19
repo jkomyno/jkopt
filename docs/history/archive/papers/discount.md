@@ -74,4 +74,4 @@ awk -f "$src/summary.awk" trials.txt
 - [Lu, Peng and Yang, sections 3 and 4](https://arxiv.org/html/2507.14051v2) describe cuPDLPx and the H100 comparison. The CPU measurements here do not replicate that experiment.
 - [Grohe, Kersting, Mladenov and Selman](https://arxiv.org/abs/1307.5697) already establish LP compression through colour refinement. The contribution worth investigating is when a coarser guess can be certified by repairing equality multipliers. Novelty is open.
 
-See the [refinement study](refinement.md) for the later coverage results and Pareto guarantees.
+See the refinement study (in the papers repository, not archived) for the later coverage results and Pareto guarantees.

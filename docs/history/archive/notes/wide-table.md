@@ -1,4 +1,4 @@
-Archived from .cache/wide/table.md (2026-12-17).
+Archived from an untracked scratch note, `wide/table.md` (2026-12-17).
 
 | perold | 48.390 | 36.705 | 38.980 | 12/12 |
 | stair | 10.462 | 6.775 | 7.223 | 12/12 |

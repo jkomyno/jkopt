@@ -1,4 +1,4 @@
-Archived from .cache/tri/qp.md (2026-12-18).
+Archived from an untracked scratch note, `tri/qp.md` (2026-12-18).
 
 ## Sparse refinement, LP trials and integer costs
 
@@ -17,10 +17,10 @@ delay checking the unshifted Newton directions. The pilot showed that
 early checks often produced no correction. Delaying all the way to
 the square root of machine epsilon hurt `qrecipe` and `powell20`
 in exploratory runs. The selected rule uses mean complementarity
-below `1e-6` on [eligible trials](../docs/architecture.md).
+below `1e-6` on [eligible trials](../../../architecture.md).
 Acceptance still uses the original problem.
 
-The [full QP sweep](results/pareto/maros-refinement.tsv) used 0.5 s
+The [full QP sweep](../../../../benchmarks/results/pareto/maros-refinement.tsv) used 0.5 s
 and `1e-6`. The timer includes solver setup, including PIQP setup and
 Gurobi model construction after environment startup. The table counts
 strict median wins among models that both solvers verified every round.
@@ -52,7 +52,7 @@ residual. On `qscsd8` the primal residual increased from 2.50e-14 to
 | qgrow15 | 7.705 (7.424–7.738) | 7.312 (6.974–9.528) | 8.588 (8.195–9.930) |
 | qgrow22 | 14.957 (14.661–15.802) | 13.352 (13.134–13.443) | 15.444 (13.798–16.159) |
 
-The [nine-round retest](results/pareto/maros-refinement-focus.tsv)
+The [nine-round retest](../../../../benchmarks/results/pareto/maros-refinement-focus.tsv)
 included the four disjoint regressions from the full sweep and both
 slower cases with changed scores. The candidate improved 15 of 18
 medians. All four original timing losses now had overlapping ranges.

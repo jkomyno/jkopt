@@ -1,4 +1,4 @@
-Archived from docs/plans/01-architecture.md (2026-12-11).
+Archived from the untracked design notes, `01-architecture.md` (2026-12-11).
 
 # Architecture: verdict and refinements
 
@@ -17,8 +17,8 @@ partition across devices. Seven refinements follow. Each changed a decision.
 - **Guess.** A direct method solves problems of this size in tens of
   iterations on a cached factorization, and a small ARM core is several times
   slower than an M1 core. No direct solver has been timed here.
-- **Inferred** from the literature review (cuPDLPx, cuOpt, HPR-LP papers under
-  the session scratchpad `lit/`). GPU first-order methods lose to CPU solvers
+- **Inferred** from the literature review (cuPDLPx, cuOpt, HPR-LP papers; the
+  downloaded copies are not preserved). GPU first-order methods lose to CPU solvers
   below roughly 100k nonzeros.
 - **Decision.** The tiny and small tiers get a CPU direct engine in milestone
   3: ADMM or an interior-point method on a cached sparse LDLᵀ from `faer`.
@@ -29,7 +29,7 @@ partition across devices. Seven refinements follow. Each changed a decision.
 
 ### 2. Metal is reached through wgpu. MLX is not a backend
 
-- **Measured** by a prototype (scratchpad `cubecl-proto/`). CubeCL kernels run
+- **Measured** by a prototype (a session scratch project, not preserved). CubeCL kernels run
   on wgpu over Metal in `f32` with `#![forbid(unsafe_code)]` in the calling
   crate.
 - **Inferred** from `references/mlx-rs`. MLX has no sparse operations, needs

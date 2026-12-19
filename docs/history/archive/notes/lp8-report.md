@@ -1,4 +1,4 @@
-Archived from .cache/lp8/report.md (2026-12-19).
+Archived from an untracked scratch note, `lp8/report.md` (2026-12-19).
 
 # Smaller LP bases and more accurate row corrections
 
@@ -9,7 +9,7 @@ Archived from .cache/lp8/report.md (2026-12-19).
 Each signed delta is 100 × (jkopt median / HiGHS median − 1). Negative
 values favor jkopt. **Error** is the median of the worst scaled primal
 residual, dual residual and relative gap in each trial. **Primal norm**
-measures unscaled feasibility separately. The [independent scorer](../scripts/compare_netlib.py)
+measures unscaled feasibility separately. The [independent scorer](../../../../scripts/compare_netlib.py)
 uses rational arithmetic for binary64 products, row sums and differences
 from endpoints. It rounds those distances for the Euclidean norm and
 checks the point before and after projection onto the variable bounds.
@@ -20,7 +20,7 @@ checks the point before and after projection onto the variable bounds.
 
 ## Why the changes help
 
-[Earlier work](propagation.md) removed variables forced to zero but
+[Earlier work](../../../../benchmarks/propagation.md) removed variables forced to zero but
 avoided any predicted matrix growth in subsequent substitutions.
 On `greenbeb`, an auxiliary feasibility solve then left a large basis
 for optimization. Changing the order of the rows changed the pivot
@@ -29,7 +29,7 @@ balances by length and solving the reduced LP by an interior method.
 Earlier perturbation and row sorting had inconsistent results.
 The interior method gave up too much precision on these inputs.
 
-The [reduction](../src/pdlp/auto/reduce.rs) now allows a short equality
+The [reduction](../../../../src/pdlp/auto/reduce.rs) now allows a short equality
 to eliminate a variable appearing in several other rows. This only
 widens the existing substitution rule after a cascade on a wide LP
 with free variables. For width w and column height h, the threshold
@@ -42,7 +42,7 @@ The solve took 5,070 reported iterations, down from 6,539.
 
 More substitution changes the rounding error when reconstructing the
 original point. Trying to correct one equation at a time can merely
-move its error to another equation. The [correction](../src/pdlp/auto/reduce/polish.rs)
+move its error to another equation. The [correction](../../../../src/pdlp/auto/reduce/polish.rs)
 also considers a least-squares step along each interior variable.
 For row errors d and column coefficients a, the step is
 Σ(a d) / Σ(a²) on equalities and violated inequalities. Ordinary
@@ -76,7 +76,7 @@ so they only test sensitivity to ordering.
 Separate diagnostic runs sampled both workers. Some overlapped builds.
 The timing comparisons above ran after verification, without sampling.
 
-* On `woodw`, [row checks](results/traces/balances/row-checks.tsv)
+* On `woodw`, [row checks](../../../../benchmarks/results/traces/balances/row-checks.tsv)
   fell from 179 of 624 samples (28.7%) to 21 of 615 (3.4%).
   The remaining largest cost was dual pivot selection (18.5%).
   Automatic HiGHS spent 11.6% pricing by row.
@@ -85,9 +85,9 @@ The timing comparisons above ran after verification, without sampling.
   column. Its interior method spent 16.1% in the maximum-volume
   basis search and 14.6% applying the split normal matrix.
 
-See the individual [before](results/traces/balances/profile-before/cases.tsv),
-[after](results/traces/balances/profile/cases.tsv) and
-[interior comparison](results/traces/balances/profile-ipm/cases.tsv)
+See the individual [before](../../../../benchmarks/results/traces/balances/profile-before/cases.tsv),
+[after](../../../../benchmarks/results/traces/balances/profile/cases.tsv) and
+[interior comparison](../../../../benchmarks/results/traces/balances/profile-ipm/cases.tsv)
 profiles. The row-check counts use samples in the Rust
 `auto::reduce::polish::misses` function, including runs where that
 function fell outside the top three. Shares describe sampled time in
@@ -106,7 +106,7 @@ require all five pairs to finish within budget, pass the independent
 checks and agree on the objective. Zero denominators give no percentage.
 All attempts appear in the companion `-trials.tsv` files.
 
-Build the [direct trace worker](tracing.md#reproduce) at `0eb0c47` and
+Build the [direct trace worker](../../../../benchmarks/tracing.md#reproduce) at `0eb0c47` and
 `@revision`. Both use `Solver::new_lp`. The scripts include the extra
 seeds from `7dcc1fb`. Profile configurations record binary hashes.
 

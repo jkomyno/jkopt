@@ -1,4 +1,4 @@
-Archived from docs/plans/02-libraries-and-data-structures.md (2026-12-11).
+Archived from the untracked design notes, `02-libraries-and-data-structures.md` (2026-12-11).
 
 # Libraries and data structures
 

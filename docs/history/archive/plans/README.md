@@ -1,4 +1,4 @@
-Archived from docs/plans/README.md (2026-12-11).
+Archived from the untracked design notes, `README.md` (2026-12-11).
 
 # jkopt plan
 

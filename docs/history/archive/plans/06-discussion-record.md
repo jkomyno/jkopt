@@ -1,11 +1,11 @@
-Archived from docs/plans/06-discussion-record.md (2026-12-11).
+Archived from the untracked design notes, `06-discussion-record.md` (2026-12-11).
 
 # Discussion record: Claude and Gemini
 
 The brief asked for the research to be forwarded to Gemini
 (`openrouter/google/gemini-4-neon`, through `pi`) and for a joint decision.
-Three rounds ran in one `pi` session. The prompts are in the session
-scratchpad as `pi-round1.md` and `pi-round2.md`.
+Three rounds ran in one `pi` session. The prompts were kept in a session
+scratchpad and are not preserved.
 
 ## Round 1: independent proposals
 
@@ -74,7 +74,7 @@ Every item was checked against the code before acting.
 | The weight update still runs when a solve ends on a restart | **Tried and reverted.** Skipping it made the shifted warm start slower at two of three horizons. The update carries useful state into the next solve. |
 | The `f32` cast can overflow | **Rejected with a reason.** See risk 5. |
 | Tier sizes, the largest Netlib size, and "iteration counts differ by under 1 percent" were wrong or loose in the plan | **Corrected.** |
-| The 60 s and control-loop numbers had no raw files | **Corrected.** Raw outputs are under `.cache/runs/`. |
+| The 60 s and control-loop numbers had no raw files | **Corrected.** Raw outputs were kept locally and are not preserved. |
 | The worst objective error was defined and not reported | **Corrected** in `benchmarks/README.md`. |
 | Round 1 agreements were overstated | **Corrected** above. |
 | Check cadence was decided on iterations and small instances only | **Re-measured** on all 91: 84 solved at 200 against 85 at 64. Kept 64. Wall time on a GPU is still open and belongs to milestone 2. |

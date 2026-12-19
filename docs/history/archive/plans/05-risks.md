@@ -1,4 +1,4 @@
-Archived from docs/plans/05-risks.md (2026-12-11).
+Archived from the untracked design notes, `05-risks.md` (2026-12-11).
 
 # Risks and mitigations
 

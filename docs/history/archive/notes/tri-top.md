@@ -1,4 +1,4 @@
-Archived from .cache/tri/top.md (2026-12-18).
+Archived from an untracked scratch note, `tri/top.md` (2026-12-18).
 
 ## Next three priorities
 
@@ -15,9 +15,9 @@ Archived from .cache/tri/top.md (2026-12-18).
    cost per pivot. HiGHS IPM took 177 ms against 616 ms for jkopt.
 3. **Strengthen MILP bounds and recover the missing proof.** The
    [integer cost bound](#mandatory-integer-costs) improved one of 19
-   losses from the [ten-second project replay](holdout.md#project-replay).
+   losses from the [ten-second project replay](../../../../benchmarks/holdout.md#project-replay).
    Compare root and final bounds on the other 18. Trace the search
    on `neos-2626858-aoos`, which both builds missed at ten seconds.
-   Keep the separate [reference dispute](milp-23.md#why-the-official-audit-fails)
+   Keep the separate [reference dispute](../../../../benchmarks/milp-23.md#why-the-official-audit-fails)
    out of the win count until it is resolved.
 

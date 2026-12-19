@@ -1,4 +1,4 @@
-Archived from .cache/tri/micro.md (2026-12-18).
+Archived from an untracked scratch note, `tri/micro.md` (2026-12-18).
 
 ### Transpose storage
 
@@ -8,7 +8,7 @@ the position is the final end offset. This removes one allocation
 of `4 × (columns + 1)` bytes. The inner loop traverses paired slices
 of indices and values.
 
-The [isolated timings](results/transpose-cursors.tsv) include allocation
+The [isolated timings](../../../../benchmarks/results/transpose-cursors.tsv) include allocation
 and dropping the result. Three runs alternated order on each of ten
 rounds, dropping the first two rounds of each run from the summary.
 The table reports median and range in microseconds per transpose.

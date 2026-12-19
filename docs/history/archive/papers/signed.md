@@ -127,7 +127,7 @@ dual scales, and total time in ns. No new blind evaluation has been run.
 
 ## Dual recovery and refinement
 
-[Dual.lean](Dual.lean) checks supporting endpoints, the real LP lower bound,
+Dual.lean (in the papers repository, not archived) checks supporting endpoints, the real LP lower bound,
 preservation of every old price assignment by a split, monotonicity when the
 refined maximum is attained and the exact aggregate slack argument. Run
 `lake env lean -DwarningAsError=true experiments/throwaway/signed/Dual.lean`
@@ -147,11 +147,11 @@ The cross-check tests the implementation but does not formally verify Rust.
 The dual benchmark, exclusions and timings are in jkopt's
 `benchmarks/certificate-repair.md`.
 
-[Minimum common denominators on optimal faces](denominator.md) studies a
+Minimum common denominators on optimal faces (in the papers repository, not archived) studies a
 separate objective and records the limits of equality-based recovery.
 
-[Local rational arithmetic](bits.md) covers certificate cost, adaptive rounding,
+Local rational arithmetic (in the papers repository, not archived) covers certificate cost, adaptive rounding,
 checked Rust replay and the limits of global denominator minimization.
 
-[Learning dual prices for intermediate correction budgets](curve.md)
+Learning dual prices for intermediate correction budgets (in the papers repository, not archived)
 develops the network-flow result for an exploratory NeurIPS submission.

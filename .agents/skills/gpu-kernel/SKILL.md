@@ -6,7 +6,7 @@ description: Optimize or validate jkopt CUDA and Triton kernels with local compi
 # GPU experiments in jkopt
 
 1. Record the baseline revision, proposed mechanism, shapes, seeds, tolerance,
-   metric and compute budget under `.cache/runs/`. Keep the benchmark and
+   metric and compute budget with the results you commit. Keep the benchmark and
    numerical oracle fixed. Count host scalar reads and dynamic indexing as well
    as matrix work. Dispatch counts alone cannot establish GPU time.
 2. Keep imports lazy on CPU. Specify device, dtype, strides and workspace limits,

@@ -1,4 +1,4 @@
-Archived from .cache/tri/repro.md (2026-12-18).
+Archived from an untracked scratch note, `tri/repro.md` (2026-12-18).
 
 ### Reproduce the three solver comparisons
 
@@ -35,5 +35,5 @@ uv run --python 3.14.6 --with gurobipy==14.0.0 scripts/compare_maros.py --rounds
 ```
 
 From the revision containing the archives, use the commands in
-[the benchmark guide](README.md) to summarize the recorded results.
+[the benchmark guide](../../../../benchmarks/README.md) to summarize the recorded results.
 
