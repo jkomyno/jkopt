@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+title: jkopt
+message: "If you use jkopt in academic work, please cite it using this metadata."
+type: software
+authors:
+  - alias: jkomyno
+repository-code: "https://github.com/jkomyno/jkopt"
+license: MIT
+keywords:
+  - optimization
+  - linear programming
+  - mixed-integer linear programming
+  - quadratic programming
+  - second-order cone programming
+  - differentiable optimization
+  - rust

@@ -1,0 +1,103 @@
+# Python API
+
+The core `jkopt` package depends only on NumPy (`numpy>=1.26`). PyTorch and
+CVXPY are optional extras.
+
+## Install
+
+```sh
+pip install jkopt
+pip install "jkopt[cvxpy]"   # CVXPY backend (JKOPT)
+pip install "jkopt[torch]"   # PyTorch QuadraticLayer
+pip install "jkopt[scipy]"   # SciPy sparse helpers
+```
+
+The default wheel includes the `direct` feature (`jkopt.has_direct() == True`),
+providing `Solver(..., method="direct")` and LP/QP sensitivities.
+
+## Matrix and session API
+
+```python
+import math
+import numpy as np
+import jkopt
+
+problem = jkopt.Problem(
+    objective=[-1.0, -2.0],
+    constraints=np.array([[1.0, 1.0], [1.0, 3.0]]),
+    row_lower=[-math.inf, -math.inf],
+    row_upper=[4.0, 6.0],
+    var_lower=[0.0, 0.0],
+    var_upper=[math.inf, math.inf],
+)
+
+solver = jkopt.Solver(problem, jkopt.Settings(tolerance=1e-8), method="simplex")
+sol = solver.solve()
+assert sol.status == jkopt.Status.OPTIMAL
+print(sol.x, sol.objective, solver.basis())
+```
+
+`constraints` accepts a 2D NumPy array, a `(row_ptr, col_idx, values)` CSR
+tuple, or any `scipy.sparse` matrix (copied without mutating caller inputs,
+with duplicates summed and indices sorted).
+
+Returned solution arrays (`sol.x`, `sol.y`, `milp.incumbent.x`) are cached,
+read-only NumPy arrays backed directly by the Rust `Vec<f64>` allocation (zero
+copy on transfer and repeated access).
+
+## High-level `Model` API
+
+```python
+import jkopt
+
+m = jkopt.Model("diet")
+x = m.add_var(lb=0.0, ub=4.0, name="x")
+y = m.add_var(lb=1.0, ub=7.0, name="y")
+m.add_range(5.0, x + 2 * y, 15.0, name="r1")
+m.add_constr(3 * x + 2 * y >= 6.0, name="c2")
+sol = m.minimize(x + y, method="simplex")
+print(m.val(x), m.val(y))
+```
+
+`Model` also supports quadratic objectives (`QuadExpr`), binary/integer
+variables (`vtype="B"` / `"I"`), `add_indicator(bin_var, value, constr)`, and
+`add_soc(upper, vector)`.
+
+Variables and expressions track their owning model; mixing variables from two
+different models raises `InvalidProblemError`. Cached `var.x` and `constr.dual`
+values are cleared whenever the model changes or a solve is not optimal.
+
+## CVXPY backend
+
+```python
+import cvxpy as cp
+from jkopt.cvxpy import JKOPT
+
+x = cp.Variable(2, nonneg=True)
+prob = cp.Problem(cp.Minimize(-x[0] - 2 * x[1]), [x[0] + x[1] <= 4, x[0] + 3 * x[1] <= 6])
+prob.solve(solver=JKOPT(), eps=1e-8)
+print(prob.status, x.value)
+```
+
+Pass `jkopt_method="simplex"` (not `method=`, which CVXPY reserves) to select
+a specific solver method.
+
+## Differentiable LP/QP sensitivities (`diffcp`-style)
+
+```python
+import numpy as np
+import jkopt
+
+sol, jvp, vjp = jkopt.solve_and_derivative(problem, jkopt.Settings(tolerance=1e-10))
+dp = jkopt.ProblemTangent.zeros(problem)
+ds = jvp(dp)
+grad = vjp(jkopt.SolutionTangent.zeros(problem))
+```
+
+Raises `NonDifferentiableError` when the solution is not optimal, not unique,
+or degenerate. Malformed tangent shapes raise `InvalidProblemError`.
+
+## PyTorch differentiable layer
+
+See [docs/research.md](research.md) for `QuadraticLayer`, `torch.compile`,
+inequality projections, and GPU usage.
