@@ -1,19 +1,60 @@
 # Contributing
 
+## Prerequisites
+
+- [Git](https://git-scm.com/downloads)
+- [mise](https://mise.jdx.dev/getting-started.html) **2026.9.2 or newer** on `PATH`
+- A native C compiler and linker:
+
+| Platform | Native build tools |
+| --- | --- |
+| macOS | Xcode Command Line Tools (`xcode-select --install`) |
+| Debian / Ubuntu | `sudo apt install build-essential` |
+| Other Linux | Distribution C compiler, linker, and development headers |
+| Windows | Visual Studio Build Tools with **Desktop development with C++** and Windows SDK |
+
+On Windows, enable Developer Mode and clone with `git -c core.symlinks=true clone <url>`
+to preserve the shared agent-skill links.
+
 ## Set up development
 
-Install the [prerequisites listed in the README](README.md#prerequisites), then
-run these commands from the repository root:
+Clone the repository and run:
 
 ```sh
+git clone --recurse-submodules https://github.com/jkomyno/jkopt
+cd jkopt
 mise trust
-mise install rust mr-boxington
+mise run setup
 mise run check
 ```
 
-Use mise for both development and CI. Nix is not part of the toolchain.
-`mise.toml` pins Rust 1.100.0 and a specific Mr Boxington release.
-`Cargo.toml` declares the minimum supported Rust version, currently 1.100.
+`mise run setup` checks out benchmark submodules, installs the pinned tools
+(Rust 1.100.0, rustfmt, Clippy, Mr Boxington, release tools), and fetches or
+generates the small benchmark inputs into `.cache/` (verified by SHA-256).
+Nix is not used. `Cargo.toml` declares the minimum supported Rust version (1.100).
+
+## Available commands
+
+| Command | Purpose |
+| --- | --- |
+| `mise run check` | Run all required stable-Rust checks (fmt, lint, tests, docs). |
+| `mise run check-c` | Lint, verify `jkopt.h`, and run C and C++ smoke tests. |
+| `mise run check-python` | Build and test the Python/PyTorch wheel and training examples. |
+| `mise run check-lean` | Replay Lean 4 LP, QP, SOCP, and MILP certificates. |
+| `mise run check-release` | Validate GitHub Actions workflows and `dist` packaging. |
+| `mise run setup` | Prepare a fresh clone: submodules, benchmark tools, and small inputs. |
+| `mise run bench-fetch -- --large` | Also fetch MIPLIB 2017, its subsets, and the stress set. |
+| `mise run bench -- --profile smoke` | Compare solvers on a profile and record rows in `benchmarks/runs/`. |
+| `mise run bench-render` | Render recorded runs into [benchmarks/report](benchmarks/report/README.md). |
+| `mise run bench-site` | Build and serve the benchmark page with in-browser WebGPU. |
+| `mise run references` | Check out reference solver sources under `references/`. |
+| `mise run build-web` | Build the WebGPU browser example into `examples/web/pkg`. |
+| `mise exec -- cargo run --release -- solve <FILE.mps>` | Solve a model from the CLI. |
+| `mise exec -- cargo test --features wgpu` | Run tests that require a GPU. |
+| `mise exec -- cargo doc --locked --no-deps --open` | Build and open API documentation. |
+
+Use `mise exec -- cargo ...` in terminals, editors, and agent sessions so tools
+and the Mr Boxington Cargo wrapper come from `mise.toml`.
 
 ## Make a change
 
@@ -126,7 +167,20 @@ for a bug fix. Note any checks you could not run and any public API or MSRV chan
 Use small Conventional Commits, such as `fix: preserve empty input`.
 
 Measure representative workloads before claiming a performance improvement.
-crates.io publishing remains disabled by `publish = false`.
+
+## Coding agents
+
+[`AGENTS.md`](AGENTS.md) holds repository instructions. Canonical skills live
+in [`.agents/skills/`](.agents/skills/).
+
+| Agent | Instructions | Skills |
+| --- | --- | --- |
+| Codex | `AGENTS.md` | Discovers `.agents/skills/`. |
+| Claude Code | `CLAUDE.md` imports `AGENTS.md`. | `.claude/skills/` links to canonical skill directories. |
+| Pi | `AGENTS.md` | Discovers `.agents/skills/`. |
+
+Edit skills only in `.agents/skills/`. Vendored revisions and licenses are
+recorded in [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
 
 ## Release workflow
 
@@ -146,8 +200,12 @@ do not install the controller. Its pinned release has no Intel macOS binary.
 The Intel macOS archive is cross-compiled on Apple Silicon because Mr Boxington
 also has no Intel macOS release asset. The build installs the requested Rust target.
 
-`release-plz.toml` enables git-only version detection and releases only after
-merging a release PR. Its `[workspace]` section also applies to a single package.
+`release-plz.toml` publishes `jkopt` to crates.io via OIDC and tags `v<version>`
+after a release PR merges. `release-plz.yml` then dispatches `release.yml`
+(GitHub Release + CLI binaries), `python-wheels.yml` (`jkopt` on PyPI), and
+`python-cuda-wheels.yml` (`jkopt-cuda` on PyPI). You can also run
+`release-all.yml` manually for an existing tag with per-target toggles.
+`jkopt-capi` keeps `publish = false` and is built from source.
 Conventional Commit subjects determine version bumps and changelog categories;
 review the generated release PR before merging. The first release is `0.1.0`.
 Later releases compare against matching `v<version>` tags.
