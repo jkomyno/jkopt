@@ -2592,9 +2592,11 @@ impl Simplex {
         let mut kkt = kkt::evaluate(problem, &x, &y, &mut products);
 
         // A tiny relative residual can still mean a full ulp outside
-        // a large active bound. Refine before rounding the final point.
+        // a large active bound. Substitution can amplify such a miss
+        // when an energy-scaled trial returns to original coordinates.
         if status == Status::Optimal
-            && (kkt.worst() > 1e-13 || (kkt.primal > 0. && self.large_rows(settings.tolerance)))
+            && (kkt.worst() > 1e-13
+                || (kkt.primal > 0. && (self.energy_scaled || self.large_rows(settings.tolerance))))
             && !settings.expired(start)
         {
             let (mut trial_x, mut trial_y) = (x.clone(), y.clone());

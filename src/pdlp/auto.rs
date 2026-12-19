@@ -135,6 +135,7 @@ enum ReductionPlan {
     MixedInterior,
     Compact,
     Boxed,
+    Propagate,
 }
 
 fn many_singletons(p: &Problem) -> bool {
@@ -143,6 +144,39 @@ fn many_singletons(p: &Problem) -> bool {
         .count()
         * 16
         >= p.num_rows()
+}
+
+// On wide sparse LPs a one-sided row at zero can fix a whole group
+// of variables and expose more such rows. Preserve the boxed simplex
+// start when finite upper bounds are available and no column is free.
+fn many_forcing_rows(p: &Problem) -> bool {
+    let vars = p.var_bounds();
+    let lower = vars.lower();
+    let upper = vars.upper();
+    let nonnegative = lower.iter().all(|&l| l == 0.) && upper.iter().all(|u| u.is_infinite());
+    let free = lower
+        .iter()
+        .zip(upper)
+        .any(|(l, u)| l.is_infinite() && u.is_infinite());
+
+    if !nonnegative && !free {
+        return false;
+    }
+
+    let rows = p.row_bounds();
+    let threshold = p.num_rows().div_ceil(32);
+
+    (0..p.num_rows())
+        .filter(|&i| {
+            let (cols, values) = p.constraints().row(i);
+            !cols.is_empty()
+                && ((rows.upper()[i] == 0. && values.iter().all(|&v| v > 0.))
+                    || (rows.lower()[i] == 0. && values.iter().all(|&v| v < 0.)))
+                && cols.iter().all(|&j| lower[j as usize] == 0.)
+        })
+        .take(threshold)
+        .count()
+        == threshold
 }
 
 fn reduction_plan(p: &Problem, iterations: u64) -> Option<ReductionPlan> {
@@ -198,6 +232,16 @@ fn reduction_plan(p: &Problem, iterations: u64) -> Option<ReductionPlan> {
         .zip(rows.upper())
         .filter(|(l, u)| l == u)
         .count();
+
+    if m >= 512
+        && n >= 2 * m
+        && 4 * equalities >= 3 * m
+        && nnz <= 8 * n
+        && p.objective().iter().filter(|&&c| c != 0.).count() * 4 <= n
+        && many_forcing_rows(p)
+    {
+        return Some(ReductionPlan::Propagate);
+    }
 
     // A tall sparse system can keep its short pivot rows as bounds.
     // Wide systems also benefit when most rows are equations and
@@ -806,7 +850,10 @@ impl Solver {
             if let Some(plan) = reduction_plan(&self.problem, self.settings.iteration_limit) {
                 if matches!(
                     plan,
-                    ReductionPlan::Simplex | ReductionPlan::Compact | ReductionPlan::Boxed
+                    ReductionPlan::Simplex
+                        | ReductionPlan::Compact
+                        | ReductionPlan::Boxed
+                        | ReductionPlan::Propagate
                 ) {
                     return reduce::simplex_trial(&self.problem, &opts, start, iterations, plan);
                 }
@@ -1057,6 +1104,45 @@ mod tests {
             assert!((result.y[0] / (5.5e5 * rhs) - 1.).abs() < 1e-5);
             assert_eq!(solver.solve().iterations, 0);
         }
+    }
+
+    #[test]
+    fn forcing_rows_and_a_long_total_restore_both_prices() {
+        // The first 64 rows fix pairs at zero without any fixed bounds.
+        // The final equality prices a sum with 129 nonnegative terms.
+        let (m, n) = (512, 1152);
+        let entries = (0..m)
+            .flat_map(|i| [(i, i, 1.), (i, i + m, if i < 64 { 1. } else { -1. })])
+            .chain((2 * m..n).map(|j| (m - 1, j, -1.)));
+
+        let mut cost = vec![0.; n];
+        cost[0] = -2.;
+        cost[m - 1] = 3.;
+
+        let mut lo = vec![1.; m];
+        let mut hi = lo.clone();
+        lo[..64].fill(f64::NEG_INFINITY);
+        hi[..64].fill(0.);
+        let p = Problem::minimize(
+            cost,
+            Csr::from_triplets(m, n, entries).unwrap(),
+            Bounds::new(lo, hi).unwrap(),
+            Bounds::nonnegative(n),
+        )
+        .unwrap();
+
+        assert!(reduction_plan(&p, 4095).is_none());
+        let plan = reduction_plan(&p, 4096).unwrap();
+        assert!(plan == ReductionPlan::Propagate);
+        let reduction = Reduction::new(&p, || false, plan).unwrap();
+        assert_eq!(reduction.problem.num_rows(), 0);
+        let point = reduction.recover(Point::zero(&reduction.problem));
+        assert_eq!(point.y[0], -2.);
+        assert_eq!(point.y[m - 1], 3.);
+        assert_eq!(
+            kkt::evaluate(&p, &point.x, &point.y, &mut Default::default()).worst(),
+            0.
+        );
     }
 
     #[test]

@@ -6,6 +6,8 @@ use super::{Instant, Point, Problem, Settings, Status, simplex};
 use crate::{Bounds, Csr};
 use simplex::{DualPricing, Scaling};
 
+mod polish;
+
 type Sparse = Vec<(usize, f64)>;
 
 fn remove_entry(row: &mut Sparse, j: usize) -> Option<f64> {
@@ -148,7 +150,12 @@ pub(super) fn simplex_trial(
             )
         })?;
 
-    Some(reduction.recover(point))
+    let mut point = reduction.recover(point);
+
+    if plan == ReductionPlan::Propagate {
+        polish::polish(p, &mut point, opts, start, iterations);
+    }
+    Some(point)
 }
 
 // Only an optimal candidate may leave presolve. The original problem
@@ -333,18 +340,19 @@ impl Reduction {
         // variable between distinct finite endpoints. Propagation also
         // changes the scaling and pivot order on these models.
         let vars = p.var_bounds();
-        let propagate = plan == ReductionPlan::Simplex
-            && p.row_bounds().lower() != p.row_bounds().upper()
-            && vars
-                .lower()
-                .iter()
-                .zip(vars.upper())
-                .any(|(&l, &u)| l == 0. && u == 0.)
-            && vars
-                .lower()
-                .iter()
-                .zip(vars.upper())
-                .all(|(&l, &u)| l == u || u.is_infinite());
+        let propagate = plan == ReductionPlan::Propagate
+            || (plan == ReductionPlan::Simplex
+                && p.row_bounds().lower() != p.row_bounds().upper()
+                && vars
+                    .lower()
+                    .iter()
+                    .zip(vars.upper())
+                    .any(|(&l, &u)| l == 0. && u == 0.)
+                && vars
+                    .lower()
+                    .iter()
+                    .zip(vars.upper())
+                    .all(|(&l, &u)| l == u || u.is_infinite()));
 
         let remove_fixed = propagate || compact || plan == ReductionPlan::MixedInterior;
         let boxed = plan == ReductionPlan::Boxed;
@@ -505,6 +513,17 @@ impl Reduction {
             2
         };
 
+        // Long singleton totals can be charged directly to the
+        // objective on nonnegative models. On boxed models limit
+        // substitution to short rows to keep reduced costs sparse.
+        let max_width = if plan != ReductionPlan::Propagate {
+            128
+        } else if vars.lower().iter().all(|&v| v == 0.) {
+            n
+        } else {
+            16
+        };
+
         let mut order: Vec<_> = (0..m).collect();
         order.sort_by_key(|&i| rows[i].len());
 
@@ -537,7 +556,7 @@ impl Reduction {
                 let inequality = rhs[i] != upper[i];
                 let b = upper[i];
 
-                if !(1..=128).contains(&width)
+                if !(1..=max_width).contains(&width)
                     || (inequality && !(monotone && rhs[i] == f64::NEG_INFINITY && b.is_finite()))
                 {
                     continue;
@@ -551,6 +570,10 @@ impl Reduction {
                     .copied()
                     .filter(|&(j, pivot)| {
                         let height = cols[j].len();
+
+                        if width > 128 && height != 1 {
+                            return false;
+                        }
 
                         // For a*x + t <= b with a>0, raising x to
                         // (b-t)/a must preserve every other row, its
@@ -587,6 +610,8 @@ impl Reduction {
                                     || (sparse || short_boxes) && width <= 16))
                                 || implied(row, j, pivot, b, p.var_bounds()))
                     })
+                    // Each implied-bound check scans the whole row.
+                    .take(if width > 128 { 1 } else { usize::MAX })
                     .min_by_key(|&(j, pivot)| {
                         (
                             mixed && !implied(row, j, pivot, b, p.var_bounds()),
