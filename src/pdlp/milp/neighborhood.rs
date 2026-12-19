@@ -430,7 +430,7 @@ impl Search<'_, '_> {
             return None;
         }
 
-        let start = std::time::Instant::now();
+        let start = Instant::now();
 
         let limits = solver.settings.clone();
         let stop = || limits.expired(start);
