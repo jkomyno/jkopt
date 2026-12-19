@@ -1,0 +1,160 @@
+{
+  "schema": 1,
+  "run": "202612191917-smoke",
+  "created": "2026-12-19T19:19:26.238Z",
+  "profile": "smoke",
+  "git": {
+    "rev": "f8cbba93afdac13d5642dbf5bb73c24360298a9f",
+    "dirty": false
+  },
+  "machine": {
+    "os": "darwin 27.2.0",
+    "arch": "arm64",
+    "cpu": "Apple M1 Pro",
+    "cores": 10,
+    "memory_gib": 32,
+    "gpu": "Apple M1 Pro"
+  },
+  "solvers": {
+    "jkopt": "0.1.0+f8cbba9",
+    "highs": "1.16.1",
+    "pdlp": "10.0.0rc1",
+    "clarabel": "0.11.1",
+    "osqp": "1.1.3",
+    "scip": "6.3.0",
+    "gurobi": "14.0.0"
+  },
+  "config": {
+    "description": "A few seconds per solver on one instance of each family, to check the setup",
+    "suites": [
+      "netlib",
+      "maros",
+      "cblib",
+      "lots",
+      "infeasible"
+    ],
+    "instances": {
+      "netlib": [
+        "afiro",
+        "sc50a",
+        "kb2"
+      ],
+      "maros": [
+        "hs21",
+        "hs35"
+      ],
+      "cblib": [
+        "chainsing-1000-1"
+      ],
+      "lots": [
+        "lots-4",
+        "lots-8"
+      ],
+      "infeasible": [
+        "itest6"
+      ]
+    },
+    "solvers": [
+      {
+        "solver": "jkopt",
+        "variant": "cpu-f64",
+        "families": [
+          "lp",
+          "qp",
+          "socp",
+          "milp"
+        ]
+      },
+      {
+        "solver": "highs",
+        "variant": "default",
+        "families": [
+          "lp",
+          "qp",
+          "milp"
+        ]
+      },
+      {
+        "solver": "highs",
+        "variant": "ipm",
+        "families": [
+          "lp"
+        ]
+      },
+      {
+        "solver": "pdlp",
+        "variant": "default",
+        "families": [
+          "lp"
+        ]
+      },
+      {
+        "solver": "clarabel",
+        "variant": "default",
+        "families": [
+          "lp",
+          "qp",
+          "socp"
+        ]
+      },
+      {
+        "solver": "osqp",
+        "variant": "default",
+        "families": [
+          "qp"
+        ]
+      },
+      {
+        "solver": "scip",
+        "variant": "default",
+        "families": [
+          "milp"
+        ],
+        "with": [
+          "pyscipopt==6.3.0"
+        ]
+      },
+      {
+        "solver": "gurobi",
+        "variant": "default",
+        "families": [
+          "lp",
+          "qp",
+          "milp"
+        ],
+        "with": [
+          "gurobipy==14.0.0"
+        ]
+      }
+    ],
+    "trials": 1,
+    "tolerances": {
+      "lp": [
+        0.000001
+      ],
+      "qp": [
+        0.000001
+      ],
+      "socp": [
+        0.000001
+      ],
+      "milp": [
+        0.000001
+      ]
+    },
+    "limits_s": {
+      "lp": [
+        10
+      ],
+      "qp": [
+        10
+      ],
+      "socp": [
+        10
+      ],
+      "milp": [
+        10
+      ]
+    }
+  }
+}

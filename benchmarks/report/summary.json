@@ -1,0 +1,1659 @@
+{
+ "generated": "2026-12-19T19:19:40.169Z",
+ "groups": [
+  {
+   "machine": "Apple M1 Pro, 10 cores, 32 GiB, darwin 27.2.0 arm64, Apple M1 Pro",
+   "manifests": [
+    {
+     "schema": 1,
+     "run": "202612191917-smoke",
+     "created": "2026-12-19T19:19:26.238Z",
+     "profile": "smoke",
+     "git": {
+      "rev": "f8cbba93afdac13d5642dbf5bb73c24360298a9f",
+      "dirty": false
+     },
+     "machine": {
+      "os": "darwin 27.2.0",
+      "arch": "arm64",
+      "cpu": "Apple M1 Pro",
+      "cores": 10,
+      "memory_gib": 32,
+      "gpu": "Apple M1 Pro"
+     },
+     "solvers": {
+      "jkopt": "0.1.0+f8cbba9",
+      "highs": "1.16.1",
+      "pdlp": "10.0.0rc1",
+      "clarabel": "0.11.1",
+      "osqp": "1.1.3",
+      "scip": "6.3.0",
+      "gurobi": "14.0.0"
+     },
+     "config": {
+      "description": "A few seconds per solver on one instance of each family, to check the setup",
+      "suites": [
+       "netlib",
+       "maros",
+       "cblib",
+       "lots",
+       "infeasible"
+      ],
+      "instances": {
+       "netlib": [
+        "afiro",
+        "sc50a",
+        "kb2"
+       ],
+       "maros": [
+        "hs21",
+        "hs35"
+       ],
+       "cblib": [
+        "chainsing-1000-1"
+       ],
+       "lots": [
+        "lots-4",
+        "lots-8"
+       ],
+       "infeasible": [
+        "itest6"
+       ]
+      },
+      "solvers": [
+       {
+        "solver": "jkopt",
+        "variant": "cpu-f64",
+        "families": [
+         "lp",
+         "qp",
+         "socp",
+         "milp"
+        ]
+       },
+       {
+        "solver": "highs",
+        "variant": "default",
+        "families": [
+         "lp",
+         "qp",
+         "milp"
+        ]
+       },
+       {
+        "solver": "highs",
+        "variant": "ipm",
+        "families": [
+         "lp"
+        ]
+       },
+       {
+        "solver": "pdlp",
+        "variant": "default",
+        "families": [
+         "lp"
+        ]
+       },
+       {
+        "solver": "clarabel",
+        "variant": "default",
+        "families": [
+         "lp",
+         "qp",
+         "socp"
+        ]
+       },
+       {
+        "solver": "osqp",
+        "variant": "default",
+        "families": [
+         "qp"
+        ]
+       },
+       {
+        "solver": "scip",
+        "variant": "default",
+        "families": [
+         "milp"
+        ],
+        "with": [
+         "pyscipopt==6.3.0"
+        ]
+       },
+       {
+        "solver": "gurobi",
+        "variant": "default",
+        "families": [
+         "lp",
+         "qp",
+         "milp"
+        ],
+        "with": [
+         "gurobipy==14.0.0"
+        ]
+       }
+      ],
+      "trials": 1,
+      "tolerances": {
+       "lp": [
+        0.000001
+       ],
+       "qp": [
+        0.000001
+       ],
+       "socp": [
+        0.000001
+       ],
+       "milp": [
+        0.000001
+       ]
+      },
+      "limits_s": {
+       "lp": [
+        10
+       ],
+       "qp": [
+        10
+       ],
+       "socp": [
+        10
+       ],
+       "milp": [
+        10
+       ]
+      }
+     }
+    }
+   ],
+   "settings": [
+    {
+     "family": "lp",
+     "suite": "infeasible",
+     "tolerance": 0.000001,
+     "limit_s": 10,
+     "instances": [
+      "itest6"
+     ],
+     "references": {
+      "itest6": null
+     },
+     "outcomes": {
+      "jkopt/cpu-f64": {
+       "itest6": {
+        "solved": true,
+        "times": {
+         "min": 0.043416,
+         "median": 0.043416,
+         "max": 0.043416
+        },
+        "ref_error": null,
+        "gap": null,
+        "iterations": 3,
+        "nodes": null,
+        "status": "infeasible"
+       }
+      },
+      "highs/default": {
+       "itest6": {
+        "solved": true,
+        "times": {
+         "min": 0.06791693158447742,
+         "median": 0.06791693158447742,
+         "max": 0.06791693158447742
+        },
+        "ref_error": null,
+        "gap": null,
+        "iterations": 0,
+        "nodes": null,
+        "status": "infeasible"
+       }
+      },
+      "highs/ipm": {
+       "itest6": {
+        "solved": true,
+        "times": {
+         "min": 0.06566604133695364,
+         "median": 0.06566604133695364,
+         "max": 0.06566604133695364
+        },
+        "ref_error": null,
+        "gap": null,
+        "iterations": 0,
+        "nodes": null,
+        "status": "infeasible"
+       }
+      },
+      "pdlp/default": {
+       "itest6": {
+        "solved": true,
+        "times": {
+         "min": 1.218667021021247,
+         "median": 1.218667021021247,
+         "max": 1.218667021021247
+        },
+        "ref_error": null,
+        "gap": null,
+        "iterations": 64,
+        "nodes": null,
+        "status": "infeasible"
+       }
+      },
+      "clarabel/default": {
+       "itest6": {
+        "solved": false,
+        "times": null,
+        "ref_error": null,
+        "gap": null,
+        "iterations": null,
+        "nodes": null,
+        "status": "infeasible"
+       }
+      },
+      "gurobi/default": {
+       "itest6": {
+        "solved": false,
+        "times": null,
+        "ref_error": null,
+        "gap": null,
+        "iterations": null,
+        "nodes": null,
+        "status": "infeasible"
+       }
+      }
+     },
+     "summary": [
+      {
+       "series": "jkopt/cpu-f64",
+       "solver": "jkopt",
+       "variant": "cpu-f64",
+       "version": "0.1.0+f8cbba9",
+       "instances": 1,
+       "solved": 1,
+       "sgm_ms": 0.04341599999999879,
+       "ratio": 1,
+       "paired_ratio": 1,
+       "paired": 1,
+       "jkopt_faster": 0,
+       "ties": 1,
+       "jkopt_slower": 0,
+       "median_ref_error": null,
+       "median_gap": null,
+       "median_iterations": 3,
+       "median_nodes": null
+      },
+      {
+       "series": "highs/ipm",
+       "solver": "highs",
+       "variant": "ipm",
+       "version": "1.16.1",
+       "instances": 1,
+       "solved": 1,
+       "sgm_ms": 0.06566604133695186,
+       "ratio": 1.512484829025099,
+       "paired_ratio": 1.5124848290250976,
+       "paired": 1,
+       "jkopt_faster": 1,
+       "ties": 0,
+       "jkopt_slower": 0,
+       "median_ref_error": null,
+       "median_gap": null,
+       "median_iterations": 0,
+       "median_nodes": null
+      },
+      {
+       "series": "highs/default",
+       "solver": "highs",
+       "variant": "default",
+       "version": "1.16.1",
+       "instances": 1,
+       "solved": 1,
+       "sgm_ms": 0.06791693158447565,
+       "ratio": 1.5643295463533615,
+       "paired_ratio": 1.5643295463533586,
+       "paired": 1,
+       "jkopt_faster": 1,
+       "ties": 0,
+       "jkopt_slower": 0,
+       "median_ref_error": null,
+       "median_gap": null,
+       "median_iterations": 0,
+       "median_nodes": null
+      },
+      {
+       "series": "pdlp/default",
+       "solver": "pdlp",
+       "variant": "default",
+       "version": "10.0.0rc1",
+       "instances": 1,
+       "solved": 1,
+       "sgm_ms": 1.2186670210212451,
+       "ratio": 28.06953706056014,
+       "paired_ratio": 28.069537060559405,
+       "paired": 1,
+       "jkopt_faster": 1,
+       "ties": 0,
+       "jkopt_slower": 0,
+       "median_ref_error": null,
+       "median_gap": null,
+       "median_iterations": 64,
+       "median_nodes": null
+      },
+      {
+       "series": "clarabel/default",
+       "solver": "clarabel",
+       "variant": "default",
+       "version": "0.11.1",
+       "instances": 1,
+       "solved": 0,
+       "sgm_ms": 9999.99999999999,
+       "ratio": 230329.8323198883,
+       "paired_ratio": null,
+       "paired": 0,
+       "jkopt_faster": 0,
+       "ties": 0,
+       "jkopt_slower": 0,
+       "median_ref_error": null,
+       "median_gap": null,
+       "median_iterations": null,
+       "median_nodes": null
+      },
+      {
+       "series": "gurobi/default",
+       "solver": "gurobi",
+       "variant": "default",
+       "version": "14.0.0",
+       "instances": 1,
+       "solved": 0,
+       "sgm_ms": 9999.99999999999,
+       "ratio": 230329.8323198883,
+       "paired_ratio": null,
+       "paired": 0,
+       "jkopt_faster": 0,
+       "ties": 0,
+       "jkopt_slower": 0,
+       "median_ref_error": null,
+       "median_gap": null,
+       "median_iterations": null,
+       "median_nodes": null
+      }
+     ],
+     "profile": {
+      "taus": [
+       1,
+       1.25,
+       1.5,
+       2,
+       3,
+       5,
+       10,
+       20,
+       50,
+       100
+      ],
+      "curves": {
+       "jkopt/cpu-f64": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+       ],
+       "highs/default": [
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+       ],
+       "highs/ipm": [
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+       ],
+       "pdlp/default": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1
+       ],
+       "clarabel/default": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+       ],
+       "gurobi/default": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+       ]
+      }
+     }
+    },
+    {
+     "family": "lp",
+     "suite": "netlib",
+     "tolerance": 0.000001,
+     "limit_s": 10,
+     "instances": [
+      "afiro",
+      "kb2",
+      "sc50a"
+     ],
+     "references": {
+      "afiro": -464.75314285714285,
+      "kb2": -1749.9001299062056,
+      "sc50a": -64.5750770585645
+     },
+     "outcomes": {
+      "jkopt/cpu-f64": {
+       "afiro": {
+        "solved": true,
+        "times": {
+         "min": 0.329417,
+         "median": 0.329417,
+         "max": 0.329417
+        },
+        "ref_error": 0,
+        "gap": 6.108869948919607e-17,
+        "iterations": 22,
+        "nodes": null,
+        "status": "optimal"
+       },
+       "kb2": {
+        "solved": true,
+        "times": {
+         "min": 0.24441700000000002,
+         "median": 0.24441700000000002,
+         "max": 0.24441700000000002
+        },
+        "ref_error": 1.2993522976389474e-16,
+        "gap": 6.494905694945755e-17,
+        "iterations": 60,
+        "nodes": null,
+        "status": "optimal"
+       },
+       "sc50a": {
+        "solved": true,
+        "times": {
+         "min": 1.164291,
+         "median": 1.164291,
+         "max": 1.164291
+        },
+        "ref_error": 2.2006717393947326e-16,
+        "gap": 0,
+        "iterations": 46,
+        "nodes": null,
+        "status": "optimal"
+       }
+      },
+      "highs/default": {
+       "afiro": {
+        "solved": true,
+        "times": {
+         "min": 3.5076249623671174,
+         "median": 3.5076249623671174,
+         "max": 3.5076249623671174
+        },
+        "ref_error": 0,
+        "gap": 6.108869948919607e-17,
+        "iterations": 6,
+        "nodes": null,
+        "status": "optimal"
+       },
+       "kb2": {
+        "solved": true,
+        "times": {
+         "min": 0.6084579508751631,
+         "median": 0.6084579508751631,
+         "max": 0.6084579508751631
+        },
+        "ref_error": 0,
+        "gap": 6.494905694945755e-17,
+        "iterations": 32,
+        "nodes": null,
+        "status": "optimal"
+       },
+       "sc50a": {
+        "solved": true,
+        "times": {
+         "min": 0.44766697101294994,
+         "median": 0.44766697101294994,
+         "max": 0.44766697101294994
+        },
+        "ref_error": 0,
+        "gap": 0,
+        "iterations": 23,
+        "nodes": null,
+        "status": "optimal"
+       }
+      },
+      "highs/ipm": {
+       "afiro": {
+        "solved": true,
+        "times": {
+         "min": 1.6467500245198607,
+         "median": 1.6467500245198607,
+         "max": 1.6467500245198607
+        },
+        "ref_error": 0,
+        "gap": 6.108869948919607e-17,
+        "iterations": 7,
+        "nodes": null,
+        "status": "optimal"
+       },
+       "kb2": {
+        "solved": true,
+        "times": {
+         "min": 1.5859169652685523,
+         "median": 1.5859169652685523,
+         "max": 1.5859169652685523
+        },
+        "ref_error": 0,
+        "gap": 6.494905694945755e-17,
+        "iterations": 18,
+        "nodes": null,
+        "status": "optimal"
+       },
+       "sc50a": {
+        "solved": true,
+        "times": {
+         "min": 0.7277079857885838,
+         "median": 0.7277079857885838,
+         "max": 0.7277079857885838
+        },
+        "ref_error": 0,
+        "gap": 0,
+        "iterations": 8,
+        "nodes": null,
+        "status": "optimal"
+       }
+      },
+      "pdlp/default": {
+       "afiro": {
+        "solved": true,
+        "times": {
+         "min": 1.5375419752672315,
+         "median": 1.5375419752672315,
+         "max": 1.5375419752672315
+        },
+        "ref_error": 3.017668422051968e-8,
+        "gap": 1.72483225758748e-7,
+        "iterations": 384,
+        "nodes": null,
+        "status": "optimal"
+       },
+       "kb2": {
+        "solved": true,
+        "times": {
+         "min": 30.989499995484948,
+         "median": 30.989499995484948,
+         "max": 30.989499995484948
+        },
+        "ref_error": 1.4740813985116472e-10,
+        "gap": 2.0234768966659923e-9,
+        "iterations": 20288,
+        "nodes": null,
+        "status": "optimal"
+       },
+       "sc50a": {
+        "solved": false,
+        "times": null,
+        "ref_error": 0.0000021256060385234957,
+        "gap": 6.675969328848915e-7,
+        "iterations": 1088,
+        "nodes": null,
+        "status": "optimal"
+       }
+      },
+      "clarabel/default": {
+       "afiro": {
+        "solved": true,
+        "times": {
+         "min": 0.8715420262888074,
+         "median": 0.8715420262888074,
+         "max": 0.8715420262888074
+        },
+        "ref_error": 8.981872143563797e-12,
+        "gap": 2.2471722461595374e-11,
+        "iterations": 9,
+        "nodes": null,
+        "status": "optimal"
+       },
+       "kb2": {
+        "solved": true,
+        "times": {
+         "min": 0.7283329032361507,
+         "median": 0.7283329032361507,
+         "max": 0.7283329032361507
+        },
+        "ref_error": 1.7481028960166547e-8,
+        "gap": 3.925011430774685e-9,
+        "iterations": 18,
+        "nodes": null,
+        "status": "optimal"
+       },
+       "sc50a": {
+        "solved": true,
+        "times": {
+         "min": 0.39937510155141354,
+         "median": 0.39937510155141354,
+         "max": 0.39937510155141354
+        },
+        "ref_error": 1.3379360154517713e-9,
+        "gap": 5.665209762711055e-10,
+        "iterations": 10,
+        "nodes": null,
+        "status": "optimal"
+       }
+      },
+      "gurobi/default": {
+       "afiro": {
+        "solved": true,
+        "times": {
+         "min": 3.0570420203730464,
+         "median": 3.0570420203730464,
+         "max": 3.0570420203730464
+        },
+        "ref_error": 0,
+        "gap": 6.108869948919607e-17,
+        "iterations": null,
+        "nodes": null,
+        "status": "optimal"
+       },
+       "kb2": {
+        "solved": true,
+        "times": {
+         "min": 0.5670830141752958,
+         "median": 0.5670830141752958,
+         "max": 0.5670830141752958
+        },
+        "ref_error": 1.2993522976389474e-16,
+        "gap": 0,
+        "iterations": null,
+        "nodes": null,
+        "status": "optimal"
+       },
+       "sc50a": {
+        "solved": true,
+        "times": {
+         "min": 0.6292089819908142,
+         "median": 0.6292089819908142,
+         "max": 0.6292089819908142
+        },
+        "ref_error": 0,
+        "gap": 0,
+        "iterations": null,
+        "nodes": null,
+        "status": "optimal"
+       }
+      }
+     },
+     "summary": [
+      {
+       "series": "jkopt/cpu-f64",
+       "solver": "jkopt",
+       "variant": "cpu-f64",
+       "version": "0.1.0+f8cbba9",
+       "instances": 3,
+       "solved": 3,
+       "sgm_ms": 0.5713731316771931,
+       "ratio": 1,
+       "paired_ratio": 1,
+       "paired": 3,
+       "jkopt_faster": 0,
+       "ties": 3,
+       "jkopt_slower": 0,
+       "median_ref_error": 1.2993522976389474e-16,
+       "median_gap": 6.108869948919607e-17,
+       "median_iterations": 46,
+       "median_nodes": null
+      },
+      {
+       "series": "clarabel/default",
+       "solver": "clarabel",
+       "variant": "default",
+       "version": "0.11.1",
+       "instances": 3,
+       "solved": 3,
+       "sgm_ms": 0.6645747975764547,
+       "ratio": 1.1631187410329917,
+       "paired_ratio": 1.3932212745709827,
+       "paired": 3,
+       "jkopt_faster": 2,
+       "ties": 0,
+       "jkopt_slower": 1,
+       "median_ref_error": 1.3379360154517713e-9,
+       "median_gap": 5.665209762711055e-10,
+       "median_iterations": 10,
+       "median_nodes": null
+      },
+      {
+       "series": "highs/ipm",
+       "solver": "highs",
+       "variant": "ipm",
+       "version": "1.16.1",
+       "instances": 3,
+       "solved": 3,
+       "sgm_ms": 1.312207680426841,
+       "ratio": 2.296586254546171,
+       "paired_ratio": 2.7267297865167937,
+       "paired": 3,
+       "jkopt_faster": 2,
+       "ties": 0,
+       "jkopt_slower": 1,
+       "median_ref_error": 0,
+       "median_gap": 6.108869948919607e-17,
+       "median_iterations": 8,
+       "median_nodes": null
+      },
+      {
+       "series": "gurobi/default",
+       "solver": "gurobi",
+       "variant": "default",
+       "version": "14.0.0",
+       "instances": 3,
+       "solved": 3,
+       "sgm_ms": 1.36144635649398,
+       "ratio": 2.3827622984259476,
+       "paired_ratio": 2.266042240905548,
+       "paired": 3,
+       "jkopt_faster": 2,
+       "ties": 0,
+       "jkopt_slower": 1,
+       "median_ref_error": 0,
+       "median_gap": 0,
+       "median_iterations": null,
+       "median_nodes": null
+      },
+      {
+       "series": "highs/default",
+       "solver": "highs",
+       "variant": "default",
+       "version": "1.16.1",
+       "instances": 3,
+       "solved": 3,
+       "sgm_ms": 1.4397585428017283,
+       "ratio": 2.5198219219295463,
+       "paired_ratio": 2.168136427284516,
+       "paired": 3,
+       "jkopt_faster": 2,
+       "ties": 0,
+       "jkopt_slower": 1,
+       "median_ref_error": 0,
+       "median_gap": 6.108869948919607e-17,
+       "median_iterations": 23,
+       "median_nodes": null
+      },
+      {
+       "series": "pdlp/default",
+       "solver": "pdlp",
+       "variant": "default",
+       "version": "10.0.0rc1",
+       "instances": 3,
+       "solved": 2,
+       "sgm_ms": 157.9087508556505,
+       "ratio": 276.3671270158075,
+       "paired_ratio": 24.326636544260772,
+       "paired": 2,
+       "jkopt_faster": 2,
+       "ties": 0,
+       "jkopt_slower": 0,
+       "median_ref_error": 1.5162046180185423e-8,
+       "median_gap": 8.7253351327707e-8,
+       "median_iterations": 10336,
+       "median_nodes": null
+      }
+     ],
+     "profile": {
+      "taus": [
+       1,
+       1.25,
+       1.5,
+       2,
+       3,
+       5,
+       10,
+       20,
+       50,
+       100
+      ],
+      "curves": {
+       "jkopt/cpu-f64": [
+        0.6666666666666666,
+        0.6666666666666666,
+        0.6666666666666666,
+        0.6666666666666666,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+       ],
+       "highs/default": [
+        0,
+        0.3333333333333333,
+        0.3333333333333333,
+        0.3333333333333333,
+        0.6666666666666666,
+        0.6666666666666666,
+        0.6666666666666666,
+        1,
+        1,
+        1
+       ],
+       "highs/ipm": [
+        0,
+        0,
+        0,
+        0.3333333333333333,
+        0.3333333333333333,
+        0.6666666666666666,
+        1,
+        1,
+        1,
+        1
+       ],
+       "pdlp/default": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0.3333333333333333,
+        0.3333333333333333,
+        0.3333333333333333,
+        0.3333333333333333,
+        0.3333333333333333
+       ],
+       "clarabel/default": [
+        0.3333333333333333,
+        0.3333333333333333,
+        0.3333333333333333,
+        0.3333333333333333,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+       ],
+       "gurobi/default": [
+        0,
+        0,
+        0,
+        0.3333333333333333,
+        0.6666666666666666,
+        0.6666666666666666,
+        1,
+        1,
+        1,
+        1
+       ]
+      }
+     }
+    },
+    {
+     "family": "qp",
+     "suite": "maros",
+     "tolerance": 0.000001,
+     "limit_s": 10,
+     "instances": [
+      "hs21",
+      "hs35"
+     ],
+     "references": {
+      "hs21": -99.96,
+      "hs35": 0.11111111
+     },
+     "outcomes": {
+      "jkopt/cpu-f64": {
+       "hs21": {
+        "solved": true,
+        "times": {
+         "min": 0.45250000000000007,
+         "median": 0.45250000000000007,
+         "max": 0.45250000000000007
+        },
+        "ref_error": 0,
+        "gap": 0,
+        "iterations": 4,
+        "nodes": null,
+        "status": "optimal"
+       },
+       "hs35": {
+        "solved": true,
+        "times": {
+         "min": 0.028416,
+         "median": 0.028416,
+         "max": 0.028416
+        },
+        "ref_error": 1.1111111614114932e-9,
+        "gap": 4.087639317938073e-16,
+        "iterations": 2,
+        "nodes": null,
+        "status": "optimal"
+       }
+      },
+      "highs/default": {
+       "hs21": {
+        "solved": true,
+        "times": {
+         "min": 0.25279202964156866,
+         "median": 0.25279202964156866,
+         "max": 0.25279202964156866
+        },
+        "ref_error": 0,
+        "gap": 3.53644602707594e-15,
+        "iterations": 4,
+        "nodes": null,
+        "status": "optimal"
+       },
+       "hs35": {
+        "solved": true,
+        "times": {
+         "min": 0.24404190480709076,
+         "median": 0.24404190480709076,
+         "max": 0.24404190480709076
+        },
+        "ref_error": 1.1111124936791228e-9,
+        "gap": 2.1111105875962067e-7,
+        "iterations": 7,
+        "nodes": null,
+        "status": "optimal"
+       }
+      },
+      "clarabel/default": {
+       "hs21": {
+        "solved": true,
+        "times": {
+         "min": 0.7432500133290887,
+         "median": 0.7432500133290887,
+         "max": 0.7432500133290887
+        },
+        "ref_error": 8.866080605446219e-10,
+        "gap": 1.7097298414929292e-9,
+        "iterations": 8,
+        "nodes": null,
+        "status": "optimal"
+       },
+       "hs35": {
+        "solved": true,
+        "times": {
+         "min": 0.10570907033979893,
+         "median": 0.10570907033979893,
+         "max": 0.10570907033979893
+        },
+        "ref_error": 8.285956323850208e-9,
+        "gap": 9.511467295095276e-9,
+        "iterations": 7,
+        "nodes": null,
+        "status": "optimal"
+       }
+      },
+      "osqp/default": {
+       "hs21": {
+        "solved": true,
+        "times": {
+         "min": 0.4784999182447791,
+         "median": 0.4784999182447791,
+         "max": 0.4784999182447791
+        },
+        "ref_error": 3.0498077941527856e-10,
+        "gap": 6.507437680954505e-10,
+        "iterations": 75,
+        "nodes": null,
+        "status": "optimal"
+       },
+       "hs35": {
+        "solved": true,
+        "times": {
+         "min": 0.27529196813702583,
+         "median": 0.27529196813702583,
+         "max": 0.27529196813702583
+        },
+        "ref_error": 1.1302918184741273e-9,
+        "gap": 4.050211176629832e-11,
+        "iterations": 50,
+        "nodes": null,
+        "status": "optimal"
+       }
+      },
+      "gurobi/default": {
+       "hs21": {
+        "solved": true,
+        "times": {
+         "min": 12.074833968654275,
+         "median": 12.074833968654275,
+         "max": 12.074833968654275
+        },
+        "ref_error": 6.927720590954319e-13,
+        "gap": 1.5612819478731025e-11,
+        "iterations": 9,
+        "nodes": null,
+        "status": "optimal"
+       },
+       "hs35": {
+        "solved": true,
+        "times": {
+         "min": 1.9470829283818603,
+         "median": 1.9470829283818603,
+         "max": 1.9470829283818603
+        },
+        "ref_error": 7.105327395895422e-9,
+        "gap": 5.137596826064747e-7,
+        "iterations": 9,
+        "nodes": null,
+        "status": "optimal"
+       }
+      }
+     },
+     "summary": [
+      {
+       "series": "jkopt/cpu-f64",
+       "solver": "jkopt",
+       "variant": "cpu-f64",
+       "version": "0.1.0+f8cbba9",
+       "instances": 2,
+       "solved": 2,
+       "sgm_ms": 0.23826246196101586,
+       "ratio": 1,
+       "paired_ratio": 1,
+       "paired": 2,
+       "jkopt_faster": 0,
+       "ties": 2,
+       "jkopt_slower": 0,
+       "median_ref_error": 5.555555807057466e-10,
+       "median_gap": 2.0438196589690366e-16,
+       "median_iterations": 3,
+       "median_nodes": null
+      },
+      {
+       "series": "highs/default",
+       "solver": "highs",
+       "variant": "default",
+       "version": "1.16.1",
+       "instances": 2,
+       "solved": 2,
+       "sgm_ms": 0.24841603336439455,
+       "ratio": 1.0426150696161278,
+       "paired_ratio": 2.1903984710633617,
+       "paired": 2,
+       "jkopt_faster": 1,
+       "ties": 0,
+       "jkopt_slower": 1,
+       "median_ref_error": 5.555562468395614e-10,
+       "median_gap": 1.0555553114803334e-7,
+       "median_iterations": 5.5,
+       "median_nodes": null
+      },
+      {
+       "series": "osqp/default",
+       "solver": "osqp",
+       "variant": "default",
+       "version": "1.1.3",
+       "instances": 2,
+       "solved": 2,
+       "sgm_ms": 0.3763985104690857,
+       "ratio": 1.579764212000258,
+       "paired_ratio": 3.200714523361073,
+       "paired": 2,
+       "jkopt_faster": 2,
+       "ties": 0,
+       "jkopt_slower": 0,
+       "median_ref_error": 7.176362989447029e-10,
+       "median_gap": 3.456229399308744e-10,
+       "median_iterations": 62.5,
+       "median_nodes": null
+      },
+      {
+       "series": "clarabel/default",
+       "solver": "clarabel",
+       "variant": "default",
+       "version": "0.11.1",
+       "instances": 2,
+       "solved": 2,
+       "sgm_ms": 0.4196045560581574,
+       "ratio": 1.7611022424791885,
+       "paired_ratio": 2.47191097496231,
+       "paired": 2,
+       "jkopt_faster": 2,
+       "ties": 0,
+       "jkopt_slower": 0,
+       "median_ref_error": 4.586282192197415e-9,
+       "median_gap": 5.610598568294103e-9,
+       "median_iterations": 7.5,
+       "median_nodes": null
+      },
+      {
+       "series": "gurobi/default",
+       "solver": "gurobi",
+       "variant": "default",
+       "version": "14.0.0",
+       "instances": 2,
+       "solved": 2,
+       "sgm_ms": 6.23976206887815,
+       "ratio": 26.188607376595858,
+       "paired_ratio": 42.76042810506238,
+       "paired": 2,
+       "jkopt_faster": 2,
+       "ties": 0,
+       "jkopt_slower": 0,
+       "median_ref_error": 3.5530100839772588e-9,
+       "median_gap": 2.568876477129767e-7,
+       "median_iterations": 9,
+       "median_nodes": null
+      }
+     ],
+     "profile": {
+      "taus": [
+       1,
+       1.25,
+       1.5,
+       2,
+       3,
+       5,
+       10,
+       20,
+       50,
+       100
+      ],
+      "curves": {
+       "jkopt/cpu-f64": [
+        0.5,
+        0.5,
+        0.5,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+       ],
+       "highs/default": [
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        1,
+        1,
+        1,
+        1
+       ],
+       "clarabel/default": [
+        0,
+        0,
+        0,
+        0,
+        0.5,
+        1,
+        1,
+        1,
+        1,
+        1
+       ],
+       "osqp/default": [
+        0,
+        0,
+        0,
+        0.5,
+        0.5,
+        0.5,
+        1,
+        1,
+        1,
+        1
+       ],
+       "gurobi/default": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0.5,
+        1
+       ]
+      }
+     }
+    },
+    {
+     "family": "socp",
+     "suite": "cblib",
+     "tolerance": 0.000001,
+     "limit_s": 10,
+     "instances": [
+      "chainsing-1000-1"
+     ],
+     "references": {
+      "chainsing-1000-1": 30.18015748754364
+     },
+     "outcomes": {
+      "jkopt/cpu-f64": {
+       "chainsing-1000-1": {
+        "solved": true,
+        "times": {
+         "min": 1.420791,
+         "median": 1.420791,
+         "max": 1.420791
+        },
+        "ref_error": 2.829885305347767e-10,
+        "gap": 5.78992086535397e-16,
+        "iterations": 7,
+        "nodes": null,
+        "status": "optimal"
+       }
+      },
+      "clarabel/default": {
+       "chainsing-1000-1": {
+        "solved": true,
+        "times": {
+         "min": 56.7057499429211,
+         "median": 56.7057499429211,
+         "max": 56.7057499429211
+        },
+        "ref_error": 1.6177247937605667e-8,
+        "gap": 3.104897346841547e-8,
+        "iterations": 8,
+        "nodes": null,
+        "status": "optimal"
+       }
+      }
+     },
+     "summary": [
+      {
+       "series": "jkopt/cpu-f64",
+       "solver": "jkopt",
+       "variant": "cpu-f64",
+       "version": "0.1.0+f8cbba9",
+       "instances": 1,
+       "solved": 1,
+       "sgm_ms": 1.4207909999999977,
+       "ratio": 1,
+       "paired_ratio": 1,
+       "paired": 1,
+       "jkopt_faster": 0,
+       "ties": 1,
+       "jkopt_slower": 0,
+       "median_ref_error": 2.829885305347767e-10,
+       "median_gap": 5.78992086535397e-16,
+       "median_iterations": 7,
+       "median_nodes": null
+      },
+      {
+       "series": "clarabel/default",
+       "solver": "clarabel",
+       "variant": "default",
+       "version": "0.11.1",
+       "instances": 1,
+       "solved": 1,
+       "sgm_ms": 56.70574994292113,
+       "ratio": 39.91139438729639,
+       "paired_ratio": 39.91139438729631,
+       "paired": 1,
+       "jkopt_faster": 1,
+       "ties": 0,
+       "jkopt_slower": 0,
+       "median_ref_error": 1.6177247937605667e-8,
+       "median_gap": 3.104897346841547e-8,
+       "median_iterations": 8,
+       "median_nodes": null
+      }
+     ],
+     "profile": {
+      "taus": [
+       1,
+       1.25,
+       1.5,
+       2,
+       3,
+       5,
+       10,
+       20,
+       50,
+       100
+      ],
+      "curves": {
+       "jkopt/cpu-f64": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+       ],
+       "clarabel/default": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1
+       ]
+      }
+     }
+    },
+    {
+     "family": "milp",
+     "suite": "lots",
+     "tolerance": 0.000001,
+     "limit_s": 10,
+     "instances": [
+      "lots-4",
+      "lots-8"
+     ],
+     "references": {
+      "lots-4": 391,
+      "lots-8": 777
+     },
+     "outcomes": {
+      "jkopt/cpu-f64": {
+       "lots-4": {
+        "solved": true,
+        "times": {
+         "min": 0.5683750000000001,
+         "median": 0.5683750000000001,
+         "max": 0.5683750000000001
+        },
+        "ref_error": 0,
+        "gap": 0,
+        "iterations": 0,
+        "nodes": 0,
+        "status": "optimal"
+       },
+       "lots-8": {
+        "solved": true,
+        "times": {
+         "min": 0.022125000000000002,
+         "median": 0.022125000000000002,
+         "max": 0.022125000000000002
+        },
+        "ref_error": 0,
+        "gap": 0,
+        "iterations": 0,
+        "nodes": 0,
+        "status": "optimal"
+       }
+      },
+      "highs/default": {
+       "lots-4": {
+        "solved": true,
+        "times": {
+         "min": 8.527375000000001,
+         "median": 8.527375000000001,
+         "max": 8.527375000000001
+        },
+        "ref_error": 0,
+        "gap": 0,
+        "iterations": null,
+        "nodes": 1,
+        "status": "optimal"
+       },
+       "lots-8": {
+        "solved": true,
+        "times": {
+         "min": 13.125708,
+         "median": 13.125708,
+         "max": 13.125708
+        },
+        "ref_error": 0,
+        "gap": 0,
+        "iterations": null,
+        "nodes": 1,
+        "status": "optimal"
+       }
+      },
+      "scip/default": {
+       "lots-4": {
+        "solved": true,
+        "times": {
+         "min": 7.183208,
+         "median": 7.183208,
+         "max": 7.183208
+        },
+        "ref_error": 0,
+        "gap": 0,
+        "iterations": null,
+        "nodes": 1,
+        "status": "optimal"
+       },
+       "lots-8": {
+        "solved": true,
+        "times": {
+         "min": 1.676125,
+         "median": 1.676125,
+         "max": 1.676125
+        },
+        "ref_error": 0,
+        "gap": 0,
+        "iterations": null,
+        "nodes": 1,
+        "status": "optimal"
+       }
+      },
+      "gurobi/default": {
+       "lots-4": {
+        "solved": true,
+        "times": {
+         "min": 6.8158330000000005,
+         "median": 6.8158330000000005,
+         "max": 6.8158330000000005
+        },
+        "ref_error": 0,
+        "gap": 0,
+        "iterations": null,
+        "nodes": 1,
+        "status": "optimal"
+       },
+       "lots-8": {
+        "solved": true,
+        "times": {
+         "min": 1.127583,
+         "median": 1.127583,
+         "max": 1.127583
+        },
+        "ref_error": 0,
+        "gap": 0,
+        "iterations": null,
+        "nodes": 1,
+        "status": "optimal"
+       }
+      }
+     },
+     "summary": [
+      {
+       "series": "jkopt/cpu-f64",
+       "solver": "jkopt",
+       "variant": "cpu-f64",
+       "version": "0.1.0+f8cbba9",
+       "instances": 2,
+       "solved": 2,
+       "sgm_ms": 0.2952127123749051,
+       "ratio": 1,
+       "paired_ratio": 1,
+       "paired": 2,
+       "jkopt_faster": 0,
+       "ties": 2,
+       "jkopt_slower": 0,
+       "median_ref_error": 0,
+       "median_gap": 0,
+       "median_iterations": 0,
+       "median_nodes": 0
+      },
+      {
+       "series": "gurobi/default",
+       "solver": "gurobi",
+       "variant": "default",
+       "version": "14.0.0",
+       "instances": 2,
+       "solved": 2,
+       "sgm_ms": 3.96767946852799,
+       "ratio": 13.440069828325141,
+       "paired_ratio": 24.721487962286677,
+       "paired": 2,
+       "jkopt_faster": 2,
+       "ties": 0,
+       "jkopt_slower": 0,
+       "median_ref_error": 0,
+       "median_gap": 0,
+       "median_iterations": null,
+       "median_nodes": 1
+      },
+      {
+       "series": "scip/default",
+       "solver": "scip",
+       "variant": "default",
+       "version": "6.3.0",
+       "instances": 2,
+       "solved": 2,
+       "sgm_ms": 4.425892216299189,
+       "ratio": 14.992214192587113,
+       "paired_ratio": 30.942350387376052,
+       "paired": 2,
+       "jkopt_faster": 2,
+       "ties": 0,
+       "jkopt_slower": 0,
+       "median_ref_error": 0,
+       "median_gap": 0,
+       "median_iterations": null,
+       "median_nodes": 1
+      },
+      {
+       "series": "highs/default",
+       "solver": "highs",
+       "variant": "default",
+       "version": "1.16.1",
+       "instances": 2,
+       "solved": 2,
+       "sgm_ms": 10.823926722283545,
+       "ratio": 36.664839515913904,
+       "paired_ratio": 94.34305316718941,
+       "paired": 2,
+       "jkopt_faster": 2,
+       "ties": 0,
+       "jkopt_slower": 0,
+       "median_ref_error": 0,
+       "median_gap": 0,
+       "median_iterations": null,
+       "median_nodes": 1
+      }
+     ],
+     "profile": {
+      "taus": [
+       1,
+       1.25,
+       1.5,
+       2,
+       3,
+       5,
+       10,
+       20,
+       50,
+       100
+      ],
+      "curves": {
+       "jkopt/cpu-f64": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+       ],
+       "highs/default": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0.5,
+        0.5,
+        0.5
+       ],
+       "scip/default": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0.5,
+        0.5,
+        1
+       ],
+       "gurobi/default": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0.5,
+        0.5,
+        1
+       ]
+      }
+     }
+    }
+   ]
+  }
+ ]
+}
