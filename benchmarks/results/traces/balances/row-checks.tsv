@@ -1,0 +1,16 @@
+suite	model	before_samples	before_row_checks	before_share_pct	after_samples	after_row_checks	after_share_pct
+netlib	greenbea	1086	0	0.0	1031	0	0.0
+netlib	greenbeb	978	27	2.761	694	11	1.585
+netlib	woodw	624	179	28.686	615	21	3.415
+reordered-extra	greenbeb-100	1543	24	1.555	1011	9	0.89
+reordered-extra	greenbeb-101	2012	26	1.292	732	7	0.956
+reordered-extra	greenbeb-102	1521	28	1.841	977	8	0.819
+reordered-extra	woodw-100	544	141	25.919	531	16	3.013
+reordered-extra	woodw-101	618	170	27.508	569	18	3.163
+reordered-extra	woodw-102	624	172	27.564	575	18	3.13
+reordered	greenbeb-0	1645	24	1.459	906	13	1.435
+reordered	greenbeb-1	1205	30	2.49	707	8	1.132
+reordered	greenbeb-2	1464	31	2.117	1012	8	0.791
+reordered	woodw-0	670	175	26.119	588	16	2.721
+reordered	woodw-1	608	135	22.204	539	15	2.783
+reordered	woodw-2	547	142	25.96	629	18	2.862

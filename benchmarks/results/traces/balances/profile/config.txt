@@ -1,0 +1,1 @@
+{"binaries": {"highs-run": "b6d5a7fea116a6a2c210143d0839907edafb9cfc75ffb0fe62c9c34ed4e9098d", "jkopt": "13565da476b766d49fd46efe83985a2b3e989ea5982b3fd4958ec49540340549", "sample.dylib": "88a9385552092530e410819fc635d7a168ebb9e2c08c2393cea7d00a91d5c687"}, "cap": 128, "limit": 1.5, "window": 0.15}

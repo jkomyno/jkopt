@@ -1,5 +1,8 @@
 # Forced zeros in wide LPs
 
+The [follow-up on smaller bases and row corrections](lp-balances.md)
+repeats these comparisons and checks six additional orderings.
+
 Two Netlib LPs that [previously lagged HiGHS](nested-socp.md#lp-experiments)
 now have lower median solve time and lower worst checked error. With HiGHS
 1.16.1 in automatic mode, `woodw` measured **−35.33% time and −38.84% error**
