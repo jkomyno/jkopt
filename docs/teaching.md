@@ -19,12 +19,14 @@ pip install "jkopt[torch]"   # Differentiable PyTorch QuadraticLayer
 pip install "jkopt[scipy]"   # SciPy sparse matrix interoperability
 ```
 
-`direct` (sparse factorization and LP/QP `Sensitivity`) is compiled into the
-default wheel. Confirm with:
+`direct` (sparse factorization and LP/QP `Sensitivity`) and `wgpu` (Apple
+Silicon Metal, Vulkan, and DirectX 12 GPU acceleration) are compiled into the
+default wheel. For NVIDIA CUDA GPUs, install `jkopt-cuda` instead of `jkopt`.
+Confirm available backends with:
 
 ```python
 import jkopt
-print(jkopt.has_direct())  # True
+print(jkopt.has_direct(), jkopt.has_wgpu(), jkopt.has_cuda())
 ```
 
 ## Syllabus snippet

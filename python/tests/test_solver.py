@@ -414,6 +414,23 @@ ENDATA"""
         with self.assertRaises(jkopt.InvalidProblemError):
             jvp(bad)
 
+    def test_wgpu_solve_when_enabled(self) -> None:
+        if not jkopt.has_wgpu():
+            self.skipTest("built without wgpu feature")
+        problem = self._small_lp()
+        try:
+            solver = jkopt.Solver(
+                problem,
+                jkopt.Settings(device="wgpu", precision="f32", tolerance=1e-4),
+                method="pdhg",
+            )
+        except jkopt.InvalidProblemError as exc:
+            self.skipTest(f"no wgpu adapter available in this environment: {exc}")
+        sol = solver.solve()
+        self.assertEqual(sol.status, jkopt.Status.OPTIMAL)
+        np.testing.assert_allclose(sol.x, [3.0, 1.0], atol=1e-2)
+        self.assertAlmostEqual(sol.objective, -5.0, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

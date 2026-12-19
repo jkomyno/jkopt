@@ -615,6 +615,16 @@ class MpsModel:
         )
 
 
+def has_wgpu() -> bool:
+    """Return True when the native extension was compiled with ``wgpu`` (Metal/Vulkan/DX12)."""
+    return _native.has_wgpu()
+
+
+def has_cuda() -> bool:
+    """Return True when the native extension was compiled with ``cuda``."""
+    return _native.has_cuda()
+
+
 def parse_mps(text: str) -> MpsModel:
     """Parse MPS text into an :class:`MpsModel`."""
     return MpsModel(_call(_native.parse_mps, text))

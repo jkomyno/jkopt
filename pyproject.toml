@@ -16,7 +16,7 @@ cvxpy = ["cvxpy>=1.4", "scipy>=1.11"]
 direct = []
 
 [tool.maturin]
-features = ["python", "direct"]
+features = ["python", "direct", "wgpu"]
 python-source = "python"
 module-name = "jkopt._native"
 locked = true

@@ -12,8 +12,17 @@ pip install "jkopt[torch]"   # PyTorch QuadraticLayer
 pip install "jkopt[scipy]"   # SciPy sparse helpers
 ```
 
-The default wheel includes the `direct` feature (`jkopt.has_direct() == True`),
-providing `Solver(..., method="direct")` and LP/QP sensitivities.
+The default wheel includes the `direct` and `wgpu` features
+(`jkopt.has_direct() == True`, `jkopt.has_wgpu() == True`), providing
+`Solver(..., method="direct")`, LP/QP sensitivities, and GPU execution on Apple
+Silicon (Metal), Vulkan, and DirectX 12 (`Settings(device="wgpu", precision="f32")`).
+
+For NVIDIA CUDA GPUs, install the separate `jkopt-cuda` wheel instead of
+`jkopt`:
+
+```sh
+pip install jkopt-cuda
+```
 
 ## Matrix and session API
 

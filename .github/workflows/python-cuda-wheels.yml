@@ -1,0 +1,52 @@
+name: Python CUDA wheels
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-cuda-wheel:
+    name: jkopt-cuda (ubuntu-latest / x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3
+      - name: Install CUDA toolkit
+        uses: Jimver/cuda-toolkit@v0.2.21
+        with:
+          cuda: "12.6.0"
+      - name: Build abi3 CUDA wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          args: --release --out dist --locked --manifest-path ../../Cargo.toml --features python,direct,wgpu,cuda
+          working-directory: packaging/jkopt-cuda
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-jkopt-cuda-linux-x86_64
+          path: packaging/jkopt-cuda/dist/*.whl
+
+  publish-cuda:
+    name: Publish jkopt-cuda to PyPI
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-cuda-wheel]
+    runs-on: ubuntu-latest
+    environment: pypi-cuda
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish with Trusted Publishing
+        uses: pypa/gh-action-publish-pypi@release/v1
+        with:
+          packages-dir: dist

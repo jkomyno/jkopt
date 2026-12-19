@@ -19,19 +19,19 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64
-            args: --release --out dist --locked --features python,direct
+            args: --release --out dist --locked --features python,direct,wgpu
           - os: ubuntu-24.04-arm
             target: aarch64
-            args: --release --out dist --locked --features python,direct
+            args: --release --out dist --locked --features python,direct,wgpu
           - os: macos-14
             target: aarch64
-            args: --release --out dist --locked --features python,direct
+            args: --release --out dist --locked --features python,direct,wgpu
           - os: windows-latest
             target: x86_64
-            args: --release --out dist --locked --features python,direct
+            args: --release --out dist --locked --features python,direct,wgpu
           - os: windows-11-arm
             target: aarch64
-            args: --release --out dist --locked --features python,direct
+            args: --release --out dist --locked --features python,direct,wgpu
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:

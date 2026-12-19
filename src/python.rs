@@ -40,6 +40,8 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.add_class::<PySensitivity>()?;
     }
     module.add_function(wrap_pyfunction!(has_direct, module)?)?;
+    module.add_function(wrap_pyfunction!(has_wgpu, module)?)?;
+    module.add_function(wrap_pyfunction!(has_cuda, module)?)?;
     module.add_function(wrap_pyfunction!(parse_mps, module)?)?;
     module.add_function(wrap_pyfunction!(parse_qps, module)?)?;
     module.add_function(wrap_pyfunction!(solve_milp, module)?)?;
@@ -52,6 +54,16 @@ type Array<'py> = Bound<'py, PyArray1<f64>>;
 #[pyfunction]
 fn has_direct() -> bool {
     cfg!(feature = "direct")
+}
+
+#[pyfunction]
+fn has_wgpu() -> bool {
+    cfg!(feature = "wgpu")
+}
+
+#[pyfunction]
+fn has_cuda() -> bool {
+    cfg!(feature = "cuda")
 }
 
 #[pyclass(frozen, module = "jkopt._native")]
