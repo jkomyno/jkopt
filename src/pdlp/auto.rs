@@ -300,6 +300,8 @@ impl Solver {
     /// No step starts after a quarter of either budget is spent.
     /// Separable equality QPs with positive curvature on movable
     /// coordinates can solve for row prices and adjust active bounds.
+    /// A single dense equality with finite variable bounds can use
+    /// scalar price updates, counting each evaluation as one iteration.
     /// If the movable coordinates are free, fixed coordinates can have
     /// zero curvature. Each attempted face or
     /// single-bound update counts as one iteration, including refinement.

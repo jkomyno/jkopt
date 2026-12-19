@@ -10,7 +10,7 @@ pub(super) fn candidate(p: &Problem) -> bool {
     let rows = p.row_bounds();
     let vars = p.var_bounds();
 
-    (128..=50_000).contains(&n)
+    ((128..=50_000).contains(&n) || ((9..128).contains(&n) && budget_row(p)))
         && m > 0
         && m < n
         && p.constraints().nnz() <= 8 * n
@@ -42,6 +42,102 @@ pub(super) fn candidate(p: &Problem) -> bool {
                 }
             })
         })
+}
+
+fn budget_row(p: &Problem) -> bool {
+    p.num_rows() == 1
+        && p.constraints().nnz() == p.num_vars()
+        && p.quadratic().is_some_and(|q| q.nnz() == p.num_vars())
+        && p.var_bounds()
+            .lower()
+            .iter()
+            .chain(p.var_bounds().upper())
+            .all(|v| v.is_finite())
+}
+
+// For a price y each variable independently minimizes its bounded
+// quadratic. Row activity is continuous, nondecreasing and piecewise
+// linear. Its slope on a face is the sum of a²/d over free variables.
+fn budget(
+    p: &Problem,
+    inverse: &[f64],
+    mut x: Vec<f64>,
+    mut tick: impl FnMut() -> Option<()>,
+) -> Option<Point> {
+    let a = p.constraints().row(0).1;
+    let c = p.objective();
+    let sign = p.sense().sign();
+    let b = p.row_bounds().lower()[0];
+    let lo = p.var_bounds().lower();
+    let hi = p.var_bounds().upper();
+
+    // The two endpoint prices bracket every feasible budget, including
+    // mixed-sign coefficients and plateaus where the slope vanishes.
+    let mut rhs = b;
+    let mut curvature = 0.;
+    let mut left = f64::INFINITY;
+    let mut right = f64::NEG_INFINITY;
+
+    for (j, &v) in a.iter().enumerate() {
+        rhs += v * sign * c[j] * inverse[j];
+        curvature += v * v * inverse[j];
+        let l = (lo[j] / inverse[j] + sign * c[j]) / v;
+        let h = (hi[j] / inverse[j] + sign * c[j]) / v;
+        left = left.min(l.min(h));
+        right = right.max(l.max(h));
+    }
+    if !left.is_finite() || !right.is_finite() {
+        return None;
+    }
+    // Start at the unconstrained price, exact if no box binds.
+    let mut price = (rhs / curvature).clamp(left, right);
+
+    if !price.is_finite() {
+        return None;
+    }
+
+    for _ in 0..8 {
+        tick()?;
+
+        let mut gap = crate::scalar::Dot { sum: b, error: 0. };
+        let mut slope = 0.;
+
+        for (j, &v) in a.iter().enumerate() {
+            let raw = price.mul_add(v, -sign * c[j]) * inverse[j];
+            let value = raw.clamp(lo[j], hi[j]);
+            x[j] = value;
+            gap.accumulate(-v, value);
+
+            if raw > lo[j] && raw < hi[j] {
+                slope += v * v * inverse[j];
+            }
+        }
+        let gap = gap.value();
+
+        if !gap.is_finite() {
+            return None;
+        }
+        let next = if slope > 0. {
+            price + gap / slope
+        } else {
+            f64::INFINITY
+        };
+
+        if gap.abs() <= f64::EPSILON * (1. + b.abs()) || next == price {
+            return Some(Point { x, y: vec![price] });
+        }
+        if gap > 0. {
+            left = price;
+        } else {
+            right = price;
+        }
+        price = if next >= left && next <= right {
+            next
+        } else {
+            left.midpoint(right)
+        };
+    }
+    None
 }
 
 pub(super) fn solve(
@@ -77,6 +173,25 @@ pub(super) fn solve(
         inverse.push(w);
     }
 
+    let mut tick = || {
+        if *used >= settings.iteration_limit / 4
+            || settings.expired(start)
+            || settings
+                .time_limit
+                .is_some_and(|t| start.elapsed() >= t / 2)
+        {
+            return None;
+        }
+
+        *used += 1;
+        settings.report(*used);
+        Some(())
+    };
+
+    if budget_row(p) {
+        return budget(p, &inverse, x, tick);
+    }
+
     let a = p.constraints().transpose();
 
     if (0..n).any(|j| !fixed[j] && a.row(j).0.len() > 8) {
@@ -98,19 +213,9 @@ pub(super) fn solve(
     let mut entries = Vec::with_capacity(capacity);
 
     let mut gram = vec![0.; if m <= 8 { m * m } else { 0 }];
-    let available = |used: u64| {
-        used < settings.iteration_limit / 4
-            && !settings.expired(start)
-            && settings.time_limit.is_none_or(|t| start.elapsed() < t / 2)
-    };
 
     for _ in 0..8 {
-        if !available(*used) {
-            return None;
-        }
-
-        *used += 1;
-        settings.report(*used);
+        tick()?;
 
         entries.clear();
         gram.fill(0.);
@@ -199,12 +304,7 @@ pub(super) fn solve(
 
         let mut correction = vec![0.; m];
         let update = if worst > 0. {
-            if !available(*used) {
-                return None;
-            }
-
-            *used += 1;
-            settings.report(*used);
+            tick()?;
             // Enforce the most violated side with one additional solve
             // against its column, reusing the original factorization.
             let mut direction = vec![0.; m];
@@ -280,6 +380,55 @@ pub(super) fn solve(
 mod tests {
     use super::*;
     use crate::{Bounds, Csr, Solver, Status};
+
+    #[test]
+    fn bounded_budget_crosses_a_flat_price_interval_and_reprices_after_edits() {
+        // The unconstrained price puts all coordinates at their caps.
+        // Bisection must reach the interval (2, 3) where the even
+        // coordinates are free before Newton can finish.
+        let n = 12;
+        let mut p = Problem::maximize(
+            [-2., 10.].repeat(n / 2),
+            Csr::from_triplets(
+                1,
+                n,
+                (0..n).map(|i| (0, i, if i % 2 == 0 { 1. } else { -1. })),
+            )
+            .unwrap(),
+            Bounds::equal_to(vec![-3.]).unwrap(),
+            Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+        )
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(n, n, (0..n).map(|j| (j, j, -1.))).unwrap())
+        .unwrap();
+        assert!(candidate(&p));
+        let short = Settings {
+            iteration_limit: 4,
+            ..Settings::default()
+        };
+
+        let mut used = 0;
+        assert!(solve(&p, &short, Instant::now(), &mut used).is_none());
+        assert_eq!(used, 1);
+
+        let mut solver = Solver::new_auto(&p, Settings::default()).unwrap();
+
+        for (rhs, free) in [(-3., 0.5), (-1.5, 0.75)] {
+            solver
+                .set_row_bounds(Bounds::equal_to(vec![rhs]).unwrap())
+                .unwrap();
+            let result = solver.solve();
+            assert_eq!(result.status, Status::Optimal);
+            assert_eq!(result.x, [free, 1.].repeat(n / 2));
+            assert_eq!(result.y, [-2. - free]);
+            assert!((1..=8).contains(&result.iterations));
+            assert_eq!(solver.solve().iterations, 0);
+        }
+
+        p.set_row_bounds(Bounds::at_most(vec![-3.]).unwrap())
+            .unwrap();
+        assert!(!candidate(&p));
+    }
 
     #[test]
     fn fixed_endpoints_shift_the_equality_rhs_without_inverting_zero_curvature() {
