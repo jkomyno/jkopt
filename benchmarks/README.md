@@ -3,6 +3,10 @@
 Rust benchmarks use the public interface of the crate. Downloaded inputs
 live in the untracked `.cache/` directory.
 
+[Structured solves](structured-solves.md) compares compact control QPs,
+independent quotas and long cones. It also checks local feasibility on
+Maros QPs and reports the limits of each comparison.
+
 The [cross-suite comparison](pareto.md) reports checked coverage and paired
 solve times for LPs, MILPs, quadratic programs and conic problems.
 Start with the [remaining gaps](pareto.md#next-three-priorities) and
