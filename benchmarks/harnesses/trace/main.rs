@@ -1,5 +1,7 @@
-//! Worker for scripts/trace_solvers.py. Only repeat solves in the sampling
-//! process. An optional previous QP seeds a warm cost and row bound update.
+//! Worker for scripts/trace_solvers.py and bench/solve.py. Only repeat solves
+//! in the sampling process. An optional previous QP seeds a warm cost and row
+//! bound update. `JKOPT_DEVICE`, `JKOPT_PRECISION` and `JKOPT_THREADS`
+//! override the default settings.
 
 #[path = "../cone_input.rs"]
 mod cone_input;
@@ -10,7 +12,7 @@ use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use jkopt::{Settings, Solver, Status};
+use jkopt::{Certificate, Device, Precision, Settings, Solver, Status};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -22,6 +24,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let settings = Settings {
         tolerance: tolerance.parse()?,
         time_limit: Some(Duration::try_from_secs_f64(limit.parse()?)?),
+        device: match std::env::var("JKOPT_DEVICE").as_deref() {
+            Err(_) | Ok("cpu") => Device::Cpu,
+            Ok("wgpu") => Device::Wgpu,
+            Ok("cuda") => Device::Cuda,
+            Ok(other) => return Err(format!("unknown device {other}").into()),
+        },
+        precision: match std::env::var("JKOPT_PRECISION").as_deref() {
+            Err(_) | Ok("f64") => Precision::F64,
+            Ok("f32") => Precision::F32,
+            Ok(other) => return Err(format!("unknown precision {other}").into()),
+        },
+        threads: match std::env::var("JKOPT_THREADS") {
+            Ok(value) => value.parse()?,
+            Err(_) => 1,
+        },
         ..Settings::default()
     };
 
@@ -145,7 +162,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
 
             if let Some(m) = &model {
-                point::export_point(out, m, &r, elapsed.as_secs_f64())?;
+                let mut shown = r.clone();
+
+                // Rows carry the Farkas ray so an infeasible answer can be checked too.
+                if let Some(Certificate::Infeasible { y }) = &r.certificate {
+                    shown.y.clone_from(y);
+                }
+
+                point::export_point(out, m, &shown, elapsed.as_secs_f64())?;
             } else {
                 let mut file = BufWriter::new(std::fs::File::create_new(out)?);
 

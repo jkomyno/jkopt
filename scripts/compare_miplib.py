@@ -52,7 +52,16 @@ FIELDS = [
 ]
 
 
-def highs_worker(path, seconds):
+def export(point, columns):
+    """Write (name, value, integer) columns, snapping integers within TOL for the audit."""
+    with open(point, "x") as output:
+        for name, value, integer in columns:
+            if integer and abs(value - round(value)) <= TOL:
+                value = round(value)
+            print(name, value, sep="\t", file=output)
+
+
+def highs_worker(path, seconds, point=None):
     """Solve in this process and print the fields that `measure` reads."""
     model = highspy.Highs()
     model.silent()
@@ -84,6 +93,11 @@ def highs_worker(path, seconds):
         info.objective_function_value
     ):
         print(f"objective {info.objective_function_value!r}")
+        if point:
+            lp = model.getLp()
+            integer = [kind == highspy.HighsVarType.kInteger for kind in lp.integrality_]
+            export(point, zip(lp.col_names_, model.getSolution().col_value,
+                              integer or [False] * lp.num_col_, strict=True))
     # Other statuses can leave the bound at a default value.
     if status in ("Optimal", "TimeLimit"):
         print(f"best bound {info.mip_dual_bound!r}")
@@ -122,12 +136,8 @@ def gurobi_worker(path, seconds, point):
                 print(f"status {status}")
                 if model.SolCount:
                     print(f"objective {model.ObjVal!r}")
-                    with open(point, "x") as output:
-                        for v in model.getVars():
-                            value = v.X
-                            if v.VType in ("I", "B") and abs(value - round(value)) <= TOL:
-                                value = round(value)
-                            print(v.VarName, value, sep="\t", file=output)
+                    export(point, ((v.VarName, v.X, v.VType in ("I", "B"))
+                                   for v in model.getVars()))
                 if status in ("Optimal", "TimeLimit") and abs(model.ObjBound) < gp.GRB.INFINITY:
                     print(f"best bound {model.ObjBound!r}")
                 print(f"nodes {int(model.NodeCount)}")
@@ -143,7 +153,7 @@ def gurobi_worker(path, seconds, point):
         return 2
 
 
-def scip_worker(path, seconds):
+def scip_worker(path, seconds, point=None):
     """Solve with SCIP in this process and print the fields that `measure` reads."""
     import pyscipopt
 
@@ -173,6 +183,9 @@ def scip_worker(path, seconds):
     print(f"status {status}")
     if model.getNSols() > 0:
         print(f"objective {model.getObjVal()!r}")
+        if point:
+            export(point, ((v.name, model.getVal(v), v.vtype() in ("BINARY", "INTEGER"))
+                           for v in model.getVars()))
     # SCIP reports an infinite bound as ±1e20. Omit it like HiGHS does.
     bound = model.getDualbound()
     if status in ("Optimal", "TimeLimit") and abs(bound) < model.infinity():
@@ -472,12 +485,12 @@ def main():
 
 if __name__ == "__main__":
     match sys.argv[1:]:
-        case ["--worker-highs", model_path, limit]:
-            sys.exit(highs_worker(model_path, limit))
+        case ["--worker-highs", model_path, limit, *point]:
+            sys.exit(highs_worker(model_path, limit, *point))
         case ["--worker-gurobi", model_path, limit, point_path]:
             sys.exit(gurobi_worker(model_path, limit, point_path))
-        case ["--worker-scip", model_path, limit]:
-            sys.exit(scip_worker(model_path, limit))
+        case ["--worker-scip", model_path, limit, *point]:
+            sys.exit(scip_worker(model_path, limit, *point))
         case ["--worker-verify", model_path, point_path, value]:
             verify(Path(model_path), Path(point_path), float(value))
         case _:

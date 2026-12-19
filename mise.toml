@@ -126,10 +126,11 @@ python3 -B verification/replay.py target/release/jkopt --strict
 """
 
 [tasks.setup]
-description = "Prepare a fresh clone: benchmark submodules and the small inputs"
-tools = { uv = "0.13.13" }
+description = "Prepare a fresh clone: benchmark submodules, bench dependencies and the small inputs"
+tools = { bun = "1.5.0", uv = "0.13.13" }
 run = [
     "git submodule update --init",
+    "bun install --cwd bench --frozen-lockfile",
     { task = "bench-fetch" },
 ]
 
@@ -160,3 +161,19 @@ if [ "${usage_large:-false}" = true ]; then
     done
 fi
 """
+
+[tasks.bench]
+description = "Run a benchmark profile into benchmarks/runs (see --list, --profile, --resume)"
+tools = { bun = "1.5.0", uv = "0.13.13" }
+run = "bun bench/src/run.ts"
+
+[tasks.bench-render]
+description = "Render benchmarks/runs into markdown tables in benchmarks/report"
+tools = { bun = "1.5.0" }
+run = "bun bench/src/render.ts"
+
+[tasks.bench-test]
+description = "Type-check and test the benchmark runner, renderer and page"
+tools = { bun = "1.5.0" }
+dir = "bench"
+run = ["bun install --frozen-lockfile", "bunx tsc --noEmit -p .", "bun test src"]

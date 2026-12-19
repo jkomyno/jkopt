@@ -2,6 +2,8 @@
 .DS_Store
 /.cache/
 /examples/web/pkg/
+/bench/node_modules/
+/python/jkopt/*.so
 /examples/web/*.mps
 
 __pycache__/

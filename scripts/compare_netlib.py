@@ -207,9 +207,10 @@ def solve_gurobi(lp, options):
             return "Optimal", elapsed, x, y
 
 
-def solve_pdlp(lp, options):
+def run_pdlp(lp, options):
+    """Return PDLP's full result and the seconds spent in the solve call."""
     from ortools.linear_solver import linear_solver_pb2
-    from ortools.pdlp import solve_log_pb2, solvers_pb2
+    from ortools.pdlp import solvers_pb2
     from ortools.pdlp.python import pdlp
 
     model = linear_solver_pb2.MPModelProto(objective_offset=lp.offset_)
@@ -229,7 +230,13 @@ def solve_pdlp(lp, options):
     stop.simple_optimality_criteria.eps_optimal_relative = options.tolerance
     start = perf_counter()
     result = pdlp.primal_dual_hybrid_gradient(qp, params)
-    elapsed = perf_counter() - start
+    return result, perf_counter() - start
+
+
+def solve_pdlp(lp, options):
+    from ortools.pdlp import solve_log_pb2
+
+    result, elapsed = run_pdlp(lp, options)
     reason = solve_log_pb2.TerminationReason.Name(result.solve_log.termination_reason)
     status = reason.removeprefix("TERMINATION_REASON_").title()
     return status, elapsed, result.primal_solution, result.dual_solution

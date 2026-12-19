@@ -472,6 +472,15 @@ WebGPU or `?model=example.qps` for another file served from the same directory.
 
 ## Benchmarks
 
+`mise run bench` compares jkopt with HiGHS, Gurobi, SCIP, Clarabel, OSQP and
+OR-Tools PDLP on LP, QP, SOCP and MILP suites. It records each solve as one JSON
+row in `benchmarks/runs/` with its solve time, status, an independent check,
+error to the known optimum, duality or MIP gap, and iterations or nodes.
+`mise run bench-render` turns those rows into the tables in
+[benchmarks/report](benchmarks/report/README.md). [bench/README.md](bench/README.md)
+describes the profiles, the schema and the method. The record of approaches
+that were tried, including those that failed, is in [docs/history](docs/history/README.md).
+
 The [progressive stress suite](benchmarks/stress.md) covers large
 Mittelmann LPs, MIPLIB relaxations and integer searches, production
 planning, MPC, Maros and QPLIB. It includes raw timings, gaps, memory
@@ -603,7 +612,7 @@ mise installs Rust, rustup, rustfmt, Clippy, Mr Boxington, and the pinned releas
 and workflow tools. The first installation needs network access. Nix is not used.
 
 A fresh clone needs one command after cloning. `mise run setup` checks out the
-benchmark corpora pinned as submodules and fetches
+benchmark corpora pinned as submodules, installs the benchmark tools and fetches
 or generates the small benchmark inputs into `.cache/`. Every download is
 checked against a SHA-256 in a tracked manifest. Nothing else has to be copied
 from another machine.
@@ -625,8 +634,10 @@ to preserve the shared agent-skill links.
 | `mise run check-python` | Build and test the PyTorch wheel and run the training example. |
 | `mise run check-release` | Validate workflows and release packaging. |
 | `mise exec -- cargo run --release -- solve <FILE.mps>` | Solve a model. |
-| `mise run setup` | Prepare a fresh clone: submodules and benchmark inputs. |
+| `mise run setup` | Prepare a fresh clone: submodules, benchmark tools and inputs. |
 | `mise run bench-fetch -- --large` | Also fetch MIPLIB 2017, its subsets and the stress set. |
+| `mise run bench -- --profile smoke` | Compare solvers on a profile and record rows in `benchmarks/runs/`. |
+| `mise run bench-render` | Render the recorded runs into [benchmarks/report](benchmarks/report/README.md). |
 | `mise run references` | Check out the reference solver sources under `references/`. |
 | `python3 -I scripts/fetch_benchmarks.py --tier 2` | Download and verify the Netlib models. |
 | `mise exec -- cargo bench --bench netlib -- --tier 1` | Run the Netlib benchmark. |
