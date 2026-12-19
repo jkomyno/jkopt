@@ -26,8 +26,8 @@ concurrency:
 
 jobs:
   build-cuda-wheel:
-    name: jkopt-cuda (ubuntu-22.04 / x86_64)
-    runs-on: ubuntu-22.04
+    name: jkopt-cuda (ubuntu-24.04 / x86_64)
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -42,7 +42,7 @@ jobs:
           CUDARC_CUDA_VERSION: "12060"
         with:
           command: build
-          args: --release --out dist --locked --compatibility manylinux_2_35 --features python,direct,wgpu,cuda
+          args: --release --out dist --locked --compatibility manylinux_2_39 --features python,direct,wgpu,cuda
           working-directory: packaging/jkopt-cuda
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
