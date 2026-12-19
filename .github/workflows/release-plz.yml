@@ -20,6 +20,7 @@ jobs:
       contents: write
       pull-requests: read
       actions: write
+      id-token: write
     env:
       GH_TOKEN: ${{ github.token }}
       GIT_TOKEN: ${{ github.token }}
