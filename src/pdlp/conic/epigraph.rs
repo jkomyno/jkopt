@@ -1,6 +1,6 @@
 //! Diagonal Newton trial for squared affine losses in rotated cone form.
 //! Eliminate equality-linked cone variables, differentiate through nested
-//! losses and recover the original duals by the same reverse pass. Only
+//! losses and recover the duals from the final reverse pass. Only
 //! the original conic KKT check can accept the resulting point.
 
 use super::super::{Instant, Point, Problem, Settings};
@@ -29,12 +29,48 @@ struct Reduction {
 }
 
 impl Reduction {
+    fn defining_rows(p: &Problem, used: &mut [bool]) -> Vec<usize> {
+        let a = p.constraints();
+        let rows = p.row_bounds();
+
+        // A cone coordinate can have just one occurrence outside the
+        // cones. Index its defining equality without transposing the
+        // matrix. The link check below also forbids sharing coordinates
+        // between cones.
+        for cone in p.cones() {
+            used[cone.rows()].fill(true);
+        }
+        // usize::MAX denotes unseen columns and num_rows() marks
+        // repeated or ineligible ones.
+        let mut defining = vec![usize::MAX; p.num_vars()];
+
+        for (i, &in_cone) in used.iter().enumerate() {
+            if in_cone {
+                continue;
+            }
+
+            let (cols, values) = a.row(i);
+
+            for (&j, &v) in cols.iter().zip(values) {
+                let slot = &mut defining[j as usize];
+                *slot = if *slot == usize::MAX && v == -1. && rows.lower()[i] == rows.upper()[i] {
+                    i
+                } else {
+                    p.num_rows()
+                };
+            }
+        }
+
+        defining
+    }
+
     fn new(p: &Problem) -> Option<Self> {
         let a = p.constraints();
-        let mut transpose = None;
         let rows = p.row_bounds();
 
         let mut used = vec![false; p.num_rows()];
+
+        let mut defining = None;
 
         let mut auxiliary = vec![false; p.num_vars()];
         let mut losses = Vec::with_capacity(p.cones().len());
@@ -56,8 +92,8 @@ impl Reduction {
             {
                 return None;
             }
-            used[block.clone()].fill(true);
-            let at = transpose.get_or_insert_with(|| a.transpose());
+
+            let defining = defining.get_or_insert_with(|| Self::defining_rows(p, &mut used));
 
             // Each cone coordinate has a defining row a'x - z = b.
             let mut link = |column: u32| -> Option<usize> {
@@ -66,19 +102,9 @@ impl Reduction {
                 if core::mem::replace(&mut auxiliary[column], true) {
                     return None;
                 }
-                let (indices, coefficients) = at.row(column);
-                let mut other = indices
-                    .iter()
-                    .zip(coefficients)
-                    .filter(|&(&r, _)| !block.contains(&(r as usize)));
-                let (&i, &v) = other.next()?;
-                let row = i as usize;
+                let row = defining[column];
 
-                if other.next().is_some()
-                    || v != -1.
-                    || rows.lower()[row] != rows.upper()[row]
-                    || core::mem::replace(&mut used[row], true)
-                {
+                if row >= used.len() || core::mem::replace(&mut used[row], true) {
                     return None;
                 }
 
@@ -178,16 +204,37 @@ impl Reduction {
         let Point { x, y } = point;
 
         for loss in self.losses.iter().rev() {
-            let head = loss.cone;
             // For t = ||r||²/(2s), the tail multiplier is -g_t r/s.
             // Propagate the diagonal Hessian approximation through t.
             let price = g[loss.value];
             let curvature = h[loss.value];
+            y[self.links[loss.output].row] = price;
+
+            for link in &self.links[loss.tails.clone()] {
+                let d = x[link.column] / loss.scale;
+                let slope = price * d;
+                let weight = price / loss.scale + curvature * d * d;
+                let (indices, coefficients) = a.row(link.row);
+
+                for (&col, &v) in indices.iter().zip(coefficients) {
+                    g[col as usize] += slope * v;
+                    h[col as usize] += weight * v * v;
+                }
+            }
+        }
+    }
+
+    // Intermediate steps need only the derivatives. Recover the cone
+    // and equality multipliers once, using the final propagated prices.
+    fn recover(&self, a: &Csr<f64>, point: &mut Point) {
+        let Point { x, y } = point;
+
+        for loss in &self.losses {
+            let head = loss.cone;
+            let price = y[self.links[loss.output].row];
             let fixed = &self.links[loss.fixed];
-            let out = &self.links[loss.output];
 
             y[fixed.row] = price * x[loss.value] / loss.scale;
-            y[out.row] = price;
             let k = a.row(head).1[0];
             y[head] = (y[fixed.row] + price) / (2. * k);
             y[head + 1] = (y[fixed.row] - price) / (2. * k);
@@ -197,17 +244,9 @@ impl Reduction {
             }
 
             for (i, link) in self.links[loss.tails.clone()].iter().enumerate() {
-                let d = x[link.column] / loss.scale;
-                let slope = price * d;
-                let weight = price / loss.scale + curvature * d * d;
+                let slope = price * (x[link.column] / loss.scale);
                 y[head + 2 + i] = -slope;
                 y[link.row] = -slope;
-                let (indices, coefficients) = a.row(link.row);
-
-                for (&col, &v) in indices.iter().zip(coefficients) {
-                    g[col as usize] += slope * v;
-                    h[col as usize] += weight * v * v;
-                }
             }
         }
     }
@@ -292,6 +331,8 @@ pub(in crate::pdlp) fn solve(
             }
         }
         if !changed {
+            reduction.recover(p.constraints(), &mut point);
+
             for &(i, j, v) in &reduction.bounds {
                 let price = g[j] / v;
                 let side = if price > 0. {
@@ -453,6 +494,78 @@ mod tests {
     use super::*;
     use crate::{Bounds, SecondOrderCone, Solver, Status};
     use core::f64::consts::FRAC_1_SQRT_2 as K;
+
+    #[test]
+    fn nested_squares_price_the_final_residuals_and_reject_shared_coordinates() {
+        // min u >= t², t >= x² + (x+1)², x >= -1/4. The first
+        // Newton step stays inside the box. Later steps hit the bound.
+        let make = |bound_column| {
+            let inf = f64::INFINITY;
+            let mut cost = vec![0.; 10];
+            cost[2] = 1.;
+            let mut lower = vec![-0.5, 0., 0., -1., -0.5, 0., 0., -0.25];
+            let mut upper = lower.clone();
+            upper[7] = inf;
+            lower.resize(15, -inf);
+            upper.resize(15, inf);
+
+            Problem::minimize(
+                cost,
+                Csr::from_triplets(
+                    15,
+                    10,
+                    [
+                        (0, 3, -1.),
+                        (1, 1, 1.),
+                        (1, 4, -1.),
+                        (2, 0, 1.),
+                        (2, 5, -1.),
+                        (3, 0, 1.),
+                        (3, 6, -1.),
+                        (4, 7, -1.),
+                        (5, 2, 1.),
+                        (5, 8, -1.),
+                        (6, 1, 1.),
+                        (6, 9, -1.),
+                        (7, bound_column, 1.),
+                        (8, 3, K),
+                        (8, 4, K),
+                        (9, 3, K),
+                        (9, 4, -K),
+                        (10, 5, 1.),
+                        (11, 6, 1.),
+                        (12, 7, K),
+                        (12, 8, K),
+                        (13, 7, K),
+                        (13, 8, -K),
+                        (14, 9, 1.),
+                    ],
+                )
+                .unwrap(),
+                Bounds::new(lower, upper).unwrap(),
+                Bounds::free(10),
+            )
+            .unwrap()
+            .with_cones(vec![
+                SecondOrderCone::new(8, vec![0.; 4]).unwrap(),
+                SecondOrderCone::new(12, vec![0.; 3]).unwrap(),
+            ])
+            .unwrap()
+        };
+        let p = make(0);
+        let mut used = 0;
+        let point = solve(&p, &Settings::default(), Instant::now(), &mut used).unwrap();
+        assert!(used > 1);
+        assert_eq!(&point.x[..3], &[-0.25, 0.625, 0.390625]);
+        assert_eq!(point.y[7], 1.25);
+        assert_eq!(&point.y[10..12], &[0.625, -1.875]);
+        assert_eq!(point.y[14], -1.25);
+        let mut products = crate::pdlp::kkt::Products::default();
+        assert!(crate::pdlp::kkt::evaluate(&p, &point.x, &point.y, &mut products).worst() < 1e-14);
+
+        // A bound on the cone coordinate itself is a second use.
+        assert!(Reduction::new(&make(5)).is_none());
+    }
 
     #[test]
     fn linked_square_recovers_duals_and_rejects_an_invalid_trial() {

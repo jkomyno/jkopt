@@ -92,6 +92,7 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
     let (mut cone_primal, mut cone_dual) = (0.0_f64, 0.0_f64);
     let mut rowwise = 0.0_f64;
     // The gap's terms in magnitude: one per priced row and column, one per cone.
+    let quadratic = problem.quadratic().is_some();
     let mut terms = 0.0_f64;
     // Outside its bounds a column can satisfy a row only through the
     // violation, which a large coefficient multiplies. Judge the rows at the
@@ -132,25 +133,40 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
                 if let Some(projected) = &projected {
                     miss = worse(miss, distance(&projected[block.rows()]));
                 }
-                cone_primal = cone_primal.hypot(miss);
-
-                // A large inactive cone must not dilute another block's violation.
-                let block_norm = cone_norm(block.offset().iter().copied());
-                rowwise = rowwise.max(miss / (1.0 + block_norm));
-                offset_norm = offset_norm.hypot(block_norm);
-                cone_dual = cone_dual.hypot(cone_distance(multipliers.iter().copied()));
-
-                for (&y, &offset) in multipliers.iter().zip(block.offset()) {
-                    dual_objective.accumulate(-y, offset);
+                if miss != 0. {
+                    cone_primal = cone_primal.hypot(miss);
                 }
 
-                let term: f64 = multipliers
-                    .iter()
-                    .zip(&activity[block.rows()])
-                    .zip(block.offset())
-                    .map(|((y, activity), offset)| y * (activity + offset))
-                    .sum();
-                terms += term.abs();
+                let dual_miss = cone_distance(multipliers.iter().copied());
+
+                if dual_miss != 0. {
+                    cone_dual = cone_dual.hypot(dual_miss);
+                }
+
+                // At a zero offset the block scale is one and its
+                // contribution to the dual objective vanishes. Keep
+                // nonfinite multipliers on the full arithmetic path.
+                if dual_miss.is_finite() && block.offset().iter().all(|&b| b == 0.) {
+                    rowwise = rowwise.max(miss);
+                } else {
+                    let block_norm = cone_norm(block.offset().iter().copied());
+                    rowwise = rowwise.max(miss / (1.0 + block_norm));
+                    offset_norm = offset_norm.hypot(block_norm);
+
+                    for (&y, &offset) in multipliers.iter().zip(block.offset()) {
+                        dual_objective.accumulate(-y, offset);
+                    }
+                }
+
+                if quadratic {
+                    let term: f64 = multipliers
+                        .iter()
+                        .zip(&activity[block.rows()])
+                        .zip(block.offset())
+                        .map(|((y, activity), offset)| y * (activity + offset))
+                        .sum();
+                    terms += term.abs();
+                }
 
                 cone = cones.next();
             }
@@ -236,7 +252,6 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
     let dual_objective = dual_objective.value();
     let b_norm = bound_norm(rows.lower(), rows.upper()).hypot(offset_norm);
     let mut dual_scale = norm(problem.objective());
-    let quadratic = problem.quadratic().is_some();
 
     if quadratic {
         // A quadratic or constraint term may dominate a small linear cost.
@@ -317,6 +332,35 @@ mod tests {
             Bounds::new(vec![0.0, 0.0], vec![3.0, 3.0]).unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn zero_offset_cone_keeps_its_local_error_and_rejects_nonfinite_prices() {
+        // The large, satisfied first cone must not dilute the second.
+        let p = Problem::minimize(
+            vec![0.],
+            Csr::from_triplets(4, 1, [(2, 0, 1.)]).unwrap(),
+            Bounds::free(4),
+            Bounds::free(1),
+        )
+        .unwrap()
+        .with_cones(vec![
+            crate::SecondOrderCone::new(0, vec![1e8, 0.]).unwrap(),
+            crate::SecondOrderCone::new(2, vec![0., 0.]).unwrap(),
+        ])
+        .unwrap();
+
+        let mut products = Products::default();
+        let mut y = [1., 0., 0., 0.];
+        let check = evaluate(&p, &[-1.], &y, &mut products);
+        assert!(check.global_primal < 1e-8);
+        assert_eq!(check.primal, 1.);
+        assert_eq!(check.dual_objective, -1e8);
+
+        y[3] = f64::NAN;
+        let check = evaluate(&p, &[1.], &y, &mut products);
+        assert!(check.dual_objective.is_nan());
+        assert!(check.worst().is_nan());
     }
 
     #[test]
