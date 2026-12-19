@@ -491,3 +491,126 @@ scales ≥3 feasible. In particular these projections vary across optima.
 The direct control found thirds in 14–19 ms compared with 63–87 ms for
 projection. The contribution here is independently checkable exclusion.
 No end-to-end speed improvement is established.
+
+## Local arithmetic and recovery from floating-point solutions
+
+This exploratory CPU example uses working tree 0bf1c7f plus the example
+changes. It leaves the production solver unchanged. The archive freezes the
+65 inputs used by the earlier denominator experiment after an automatic
+floating-point solve. Each record contains model name, proposed dual scale
+(zero for no proposal), primal floats, proposed row numerators and row
+floats. No saved primal certificate enters recovery.
+
+### Reproduce
+
+Run from the jkopt root with the pinned MPS cache and Python 3.10+.
+The example uses a one-second cooperative solve budget. To regenerate
+floating inputs, set JKOPT_DUMP_FLOAT=1 on the three forward commands
+from the denominator study and collect stderr lines containing a space
+followed by an opening square bracket. The following uses archived inputs.
+
+```sh
+mise exec -- cargo build --locked --release --example cert_repair
+mise exec -- cargo test --locked --example cert_repair
+out=$(mktemp -d)
+gzip -dc benchmarks/results/bits-input.txt.gz > "$out/raw"
+python3 -B scripts/bit_recovery.py "$out/pairs" < "$out/raw" > "$out/recovery.tsv"
+python3 -B scripts/run_bit_cost.py "$out/selected" < "$out/pairs" > "$out/cost.tsv"
+python3 -B scripts/bit_value.py < "$out/pairs" > "$out/value.tsv"
+python3 -B scripts/run_local.py < "$out/selected" > "$out/forward.tsv"
+python3 -B scripts/run_local.py --reverse < "$out/selected" > "$out/reverse.tsv"
+python3 -B scripts/bit_cascade.py "$out/cascade" < "$out/raw" > "$out/cascade.tsv"
+python3 -B scripts/test_bits.py
+python3 -B scripts/compare_bits.py
+python3 -B scripts/check_cascade.py > "$out/narrow"
+python3 -B scripts/run_local.py < "$out/narrow" > "$out/cascade-local.tsv"
+```
+
+The last three commands audit archived results and retest the representable
+subset. The cache reader follows jkopt's first N row convention, accepts
+explicit MIN and PL, and checks manifest hashes. Its scope is this pinned
+linear MPS cohort. All times exclude loading the MPS and floating-point
+discovery. Solver time, new proposal time and replay must be measured
+together before claiming overall acceleration.
+
+### Discovery and verification are separate measurements
+
+The initial experiment runs three one-second postprocessing arms, taking
+the first success in the specified order. Per-coordinate rational
+approximation succeeded on 35 models, guessed active equations with sparse
+elimination on 29, and the variant allowing fitted prices on 30. The
+overlap left 40 distinct accepted pairs. Errors or budget exhaustion
+produce no proof. Every accepted pair is checked for feasibility and exact
+support on the original rows and boxes. The combined three-arm Python
+search spent 13.54 seconds across 65 inputs.
+
+The subsequent cascade tries independent coordinate reconstruction first.
+It then removes singleton equations in bulk, propagates substitutions,
+eliminates remaining active rows, and uses the dual-supported face alone
+if necessary. It also tries fitted prices from the non-bound columns.
+All stages share one second per input after parsing. There were 44 exact
+pairs in 7.57 seconds across all 65 inputs, including all 34 models from
+the prior denominator study. Those earlier results used a different time
+boundary. All 44 passed arbitrary-precision Python replay. Of these, 42 fit
+the local Rust input types and all 42 passed. The primal of
+neos-5182409-nasivi and the dual of neos-1445743 exceeded signed 64-bit
+input range. The remaining 21 recovery misses are unresolved.
+
+### Cost study on the initial 40
+
+For each checked pair, try uniform powers of two, a simultaneous slack
+budget, adaptive correlated moves on odd factors 1,3,5,7 times powers of
+two, a size-reduced basis and a four-iteration spectral ordering. Directions
+come from up to 48 fractional free columns. Fill and width guards can stop
+elimination. Every accepted move preserves the forced equations, and
+the checker repeats feasibility on the changed point. The cumulative
+two-second generation limit includes prior candidate scoring. These
+heuristics share work and are not independent equal-time solvers.
+
+For every emitted point compare common and local primal denominators.
+Choose the lexicographically least vector of encoded bytes, maximum
+conservative signed row width, number of nonzero products, number of rows
+above 64 bits and primal nonzeros. The archive records all undominated ties.
+This is Pareto optimal only among generated options for these five metrics.
+Measured preparation and replay times are reported separately. The binary
+codec chooses dense or delta-indexed sparse varints and uses zigzag signed
+values. Local denominators use a dictionary. Dual prices use a common scale.
+The paired payload excludes external model order, dimensions and MPS files.
+The audit encodes and decodes each selected pair and checks exact equality.
+
+| Choice | Payload bytes | Primal rows and boxes with conservative width above 64 |
+| --- | ---: | ---: |
+| Original point, global scales | 121052 | 23992 |
+| Original point, better encoding per model | 99206 | 0 |
+| Full candidate pool | 99057 | 0 |
+
+The selected points came from 26 original, eight adaptive, four reduced and
+two spectral candidates. The uniform and simultaneous arms won no selection.
+The width estimate bounds absolute term sums and scaled endpoints on the
+tightened primal system, excluding dual arithmetic and preparation. The
+Rust checker validates actual checked arithmetic independently.
+
+The Rust example compares the original checked i128 replay with checked
+i64 row-local replay on the same 40 selected points. Each kernel runs once
+to warm up and 11 times for its median. Reversing both model and kernel
+order gives a second measurement. Input conversion, I/O, LP parsing and
+discovery are excluded. Both runs accepted 40 local pairs. The global
+format could represent 39. In rococoC12-010001 the common primal scale has
+120 bits and a numerator needs 135 bits. A global time of zero means the
+input could not be represented. Across the 39 matched cases the sums of
+medians were 10.64 vs 8.50 ms and 10.65 vs 8.37 ms, local faster on 31
+in each run. These figures compare two whole replay kernels, including
+the switch to complementarity, and do not isolate the effect of integer
+width. They give no estimate of speedup for complete LP solves.
+
+### Additional controls
+
+The widest raw dot on each of the 40 points was reconstructed by modular
+arithmetic and checked against direct evaluation. The CRT controller and
+bounds use arbitrary precision. The dyadic residual enclosure uses signed
+integer endpoints and abstains if a needed bound is infinite. At 8 through
+256 fractional bits, 34 models gave a finite bound and 24 gave equality.
+The isolate_k column is a retrospective diagnostic using the known optimal
+primal denominator as a cap. Its 33 hits cannot be used for independent
+discovery. The matrix-only Hadamard cap in bits-value.tsv certified 24,
+all by equality. Neither diagnostic guarantees a 64-bit accumulator.

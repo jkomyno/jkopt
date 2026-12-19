@@ -6,6 +6,7 @@ mod dual;
 mod exact;
 mod fold;
 mod fractions;
+mod local;
 mod moves;
 mod prices;
 
@@ -307,6 +308,10 @@ fn run(name: &str, text: &str, arm: &str) -> Result<(), Box<dyn std::error::Erro
                 .all(|&v| v.is_infinite() || integer(v).is_some())
         });
 
+    if arm == "local" {
+        return local::run(name, p);
+    }
+
     if arm == "denominator" {
         return denominator::run(name, p, integral, start);
     }
@@ -390,6 +395,7 @@ fn run(name: &str, text: &str, arm: &str) -> Result<(), Box<dyn std::error::Erro
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let diagnostic = match std::env::args().nth(1).as_deref() {
+        Some("--local") => Some(("local", "name\tglobal_ok\tlocal_ok\tglobal_ns\tlocal_ns")),
         Some("--denominator") => Some(("denominator", denominator::HEADER)),
         Some("--dual") => Some(("dual", dual::HEADER)),
         Some("--fractions") => Some(("fractions", fractions::HEADER)),
