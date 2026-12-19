@@ -6,6 +6,7 @@ mr-boxington = "1.26.0"
 rust = { version = "1.100.0", profile = "minimal", components = ["clippy", "rustfmt"], mr_boxington = true }
 cargo-dist = "0.34.0"
 actionlint = "1.7.12"
+uv = "0.13.13"
 
 [tasks.check]
 description = "Check formatting, lints, tests, and documentation"
