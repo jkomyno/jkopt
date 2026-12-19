@@ -200,8 +200,12 @@ def clarabel_solver(m, tol, limit):
     settings.tol_feas = settings.tol_gap_abs = settings.tol_gap_rel = tol
     n = m.c.size
 
-    def run():
-        return clarabel.DefaultSolver(sparse.csc_matrix((n, n)), m.c, g, h, cones, settings).solve()
+    def run(*, timers=False):
+        solver = clarabel.DefaultSolver(sparse.csc_matrix((n, n)), m.c, g, h, cones, settings)
+        solution = solver.solve()
+        if timers:
+            solver.print_timers()
+        return solution
 
     def point(solution):
         y = (p.T @ np.asarray(solution.z))[:m.b.size]

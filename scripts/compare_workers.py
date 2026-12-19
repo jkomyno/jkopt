@@ -78,6 +78,9 @@ FOCUS = {
 }
 
 
+LARGE_CONES = {"cblib": {f"chainsing-10000-{i}" for i in (1, 2, 3)}}
+
+
 CONTINUOUS = {
     "netlib": {"stocfor1", "stocfor2", "woodw", "greenbeb"},
     "maros": {
@@ -148,7 +151,7 @@ def permutations(root):
 
 
 def compare(case, source, limit, runs, index, peer, *, tolerance=None):
-    tol = tolerance or (1e-6 if case["kind"] in ("qp", "socp") else 1e-8)
+    tol = tolerance or case.get("tolerance") or (1e-6 if case["kind"] in ("qp", "socp") else 1e-8)
     limits = SimpleNamespace(limit=limit, wall=None)
     order = ["before", "after"]
     if peer:
@@ -226,13 +229,16 @@ def main():
         "group",
         choices=(
             "focus",
+            "families",
+            "large-cones",
+            "large-cones-tight",
+            "cones-tight",
             "assignments",
             "screen",
             "continuous",
             "continuous-screen",
             "recheck",
-            "portfolios",
-            "budgets",
+            *trace.GENERATED_QPS,
             "projection",
             "permuted",
             "tight",
@@ -263,6 +269,15 @@ def main():
         trace.BIN = root
         selection = {
             "focus": FOCUS,
+            "families": {
+                "netlib": {"greenbeb", "woodw", "stocfor2", "stair"},
+                "maros": {"cvxqp1_s", "cvxqp2_s", "cvxqp3_s", "dual3", "qbeaconf", "qsc205"},
+                "cblib": FOCUS["cblib"],
+                "controls": FOCUS["controls"],
+            },
+            "cones-tight": {"cblib": FOCUS["cblib"]},
+            "large-cones": LARGE_CONES,
+            "large-cones-tight": LARGE_CONES,
             "continuous": CONTINUOUS,
             "projection": {
                 "maros": {
@@ -298,9 +313,13 @@ def main():
         runs = 1 if screen or args.group == "assignments" else 5
         if args.group == "recheck":
             runs = 10
-        tolerance = {"portfolios": 1e-8, "budgets": 1e-8, "tight": 1e-11}.get(
-            args.group
-        )
+        tolerance = {
+            "portfolios": 1e-8,
+            "budgets": 1e-8,
+            "tight": 1e-11,
+            "cones-tight": 1e-7,
+            "large-cones-tight": 1e-7,
+        }.get(args.group)
         for suite in suites:
             cases = (
                 generated[suite](root)
@@ -311,11 +330,12 @@ def main():
                 if selection and case["name"] not in selection[suite]:
                     continue
                 short = runs == 1 or (args.group == "recheck" and suite == "maros")
+                limit = 3.0 if args.group.startswith("large-cones") else 1.0
                 rows = list(
                     compare(
                         case,
                         source,
-                        0.25 if short else 1.0,
+                        0.25 if short else limit,
                         runs,
                         i,
                         peer,

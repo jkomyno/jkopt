@@ -52,7 +52,11 @@ SUITES = {
 }
 
 
-GENERATED_QPS = {"budgets": trace_cases.budgets, "portfolios": trace_cases.portfolios}
+GENERATED_QPS = {
+    "budgets": trace_cases.budgets,
+    "portfolios": trace_cases.portfolios,
+    "coupled": trace_cases.coupled,
+}
 
 
 def cases(suite, tmp):
@@ -267,6 +271,7 @@ def clarabel(model, limit, tol):
 
 def trial(case, path, cone, tmp, args, index):
     tol = 1e-6 if case["kind"] in ("qp", "socp") and not case.get("planted") else 1e-8
+    tol = case.get("tolerance", tol)
     solvers = ["jkopt", "clarabel" if cone else "highs-run"]
     if index % 2:
         solvers.reverse()
@@ -292,6 +297,12 @@ def trial(case, path, cone, tmp, args, index):
                 row["checked"] = bool(verify(case, row, path, tmp / f"{name}.point", cone, tol))
             except (ValueError, OSError, KeyError) as error:
                 row.update(checked=False, error=str(error)[:160])
+    if cone and args.clarabel_timers:
+        # Clarabel reports nested phase durations, unlike the native PC counts.
+        # Keep this extra construction and solve outside all timed comparisons.
+        print(f"Clarabel profile {case['name']}", flush=True)
+        run, _ = cones.clarabel_solver(cone[0], tol, args.limit)
+        run(timers=True)
     for name in solvers:
         if name != "clarabel" and "seconds" in result[name]:
             result[name]["profile"] = native(name, case, path, tmp, args, tol, args.window)
@@ -303,6 +314,10 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--suite", nargs="+", choices=[*SUITES, *GENERATED_QPS], default=list(SUITES))
     parser.add_argument("--name", nargs="+")
+    parser.add_argument(
+        "--clarabel-timers", action="store_true",
+        help="print Clarabel's phase timers during a separate replay of each SOCP",
+    )
     parser.add_argument("--limit", type=float, default=0.05)
     parser.add_argument(
         "--wall", type=float, help="override the external native process timeout in seconds"

@@ -170,3 +170,49 @@ def budget_gap(data, x, y):
     bound += price * rhs - quadratic / 2
     numerator = slack + abs(price * (activity - rhs))
     return float(numerator / (1 + abs(objective) + abs(bound)))
+
+
+def coupled(directory):
+    """Plant active box bounds and equality prices on a cyclic, strictly convex QP."""
+    import numpy as np
+
+    path = directory / "coupled.qps"
+    for n in (40, 96, 176, 224):
+        for m in (n // 2, 3 * n // 4):
+            for seed in range(840, 843):
+                rng = np.random.default_rng(seed)
+                q = np.eye(n) * 4
+                for i in range(n):
+                    j = (i + 1) % n
+                    q[i, j] = q[j, i] = rng.integers(1, 5) / 8
+                a = np.eye(m, n)
+                for i in range(m):
+                    indices = rng.choice(n, 5, replace=False)
+                    a[i, indices] += rng.integers(-4, 5, size=5) / 8
+                x = rng.integers(0, 9, size=n) / 8
+                y = rng.integers(-12, 13, size=m) / 8
+                # Positive gradient at zero, negative at one, zero in the interior.
+                c = -q @ x + a.T @ y + np.where(x == 0, 1, np.where(x == 1, -1, 0))
+                lines = ["NAME coupled", "ROWS", " N OBJ"]
+                lines.extend(f" E R{i}" for i in range(m))
+                lines.append("COLUMNS")
+                for j in range(n):
+                    lines.append(f" X{j} OBJ {c[j]}")
+                    lines.extend(f" X{j} R{i} {a[i, j]}" for i in np.flatnonzero(a[:, j]))
+                lines.append("RHS")
+                lines.extend(f" RHS1 R{i} {v}" for i, v in enumerate(a @ x))
+                lines.append("BOUNDS")
+                lines.extend(f" UP BND1 X{i} 1" for i in range(n))
+                lines.append("QUADOBJ")
+                for i in range(n):
+                    lines.extend(f" X{i} X{j} {q[i, j]}" for j in range(i, n) if q[i, j])
+                data = "\n".join([*lines, "ENDATA", ""]).encode()
+                path.write_bytes(data)
+                yield {
+                    "name": f"coupled-{n}-{m}-{seed}",
+                    "tolerance": 1e-6,
+                    "kind": "qp",
+                    "objective": str((q @ x / 2 + c) @ x),
+                    "planted": True,
+                    "sha256": sha256(data).hexdigest(),
+                }, path
