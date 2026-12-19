@@ -68,28 +68,15 @@ impl Certificate {
 
 // At an infinite endpoint the sign of a dot product matters even after
 // cancellation. Retain both the multiplication and addition remainders.
-#[derive(Clone, Copy, Default)]
-pub(super) struct Dot {
-    sum: f64,
-    error: f64,
-}
+pub(super) use crate::scalar::Dot;
 
 impl Dot {
     pub(super) fn add(&mut self, a: f64, b: f64) {
-        let product = a * b;
-
-        if a != 0.0 && b != 0.0 && !product.is_normal() {
+        if a != 0.0 && b != 0.0 && !(a * b).is_normal() {
             self.error = f64::NAN;
             return;
         }
-        let next = self.sum + product;
-        let rounded = next - self.sum;
-        self.error += (self.sum - (next - rounded)) + (product - rounded) + a.mul_add(b, -product);
-        self.sum = next;
-    }
-
-    pub(super) fn value(self) -> f64 {
-        self.sum + self.error
+        self.accumulate(a, b);
     }
 
     fn minus(mut self, rhs: f64) -> f64 {

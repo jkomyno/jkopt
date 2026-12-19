@@ -8,6 +8,28 @@
 use core::fmt::{Debug, Display};
 use core::ops::{Add, AddAssign, Div, Mul, MulAssign, Neg, Sub, SubAssign};
 
+/// Retain the rounding remainders of products and additions when
+/// large, opposite objective terms cancel.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Dot {
+    pub(crate) sum: f64,
+    pub(crate) error: f64,
+}
+
+impl Dot {
+    pub(crate) fn accumulate(&mut self, a: f64, b: f64) {
+        let product = a * b;
+        let next = self.sum + product;
+        let rounded = next - self.sum;
+        self.error += (self.sum - (next - rounded)) + (product - rounded) + a.mul_add(b, -product);
+        self.sum = next;
+    }
+
+    pub(crate) fn value(self) -> f64 {
+        self.sum + self.error
+    }
+}
+
 mod sealed {
     pub trait Sealed {}
 

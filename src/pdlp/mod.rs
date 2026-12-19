@@ -164,6 +164,7 @@ pub struct Settings {
     /// objective gap. Defaults to `1e-4`.
     pub tolerance: f64,
     /// Stop after this many iterations. Defaults to no limit.
+    /// Each CPU PDHG sweep to repair a quadratic point counts as one step.
     /// MILP search shares this budget across nodes and pricing passes.
     /// Root activation skips propagation and demand pricing when at most
     /// one iteration remains, reserving it for the relaxation.
@@ -307,9 +308,10 @@ pub struct Residuals {
     /// Constraint and bound violation, relative to `1 + ‖bounds‖`. Rows are
     /// measured at `x` and at `x` clamped to its variable bounds, so a bound
     /// violation cannot satisfy a row through a large coefficient.
-    /// Each row counts once at its larger violation. For LPs the result
+    /// Each row counts once at its larger violation. The result
     /// also includes the maximum individual violation divided by
     /// `1 + |bound| + Σⱼ |aᵢⱼ xⱼ|`, including variable bounds as unit rows.
+    /// Cone distances also count relative to one plus the block offset norm.
     pub primal: f64,
     /// Dual infeasibility relative to `1 + ‖c‖` for linear objectives, or
     /// `1 + max(‖c‖, ‖Qx‖, ‖Aᵀy‖)` for quadratic objectives.
@@ -1217,6 +1219,8 @@ impl Pdhg {
         #[cfg(feature = "direct")]
         let mut tried_phase_one = false;
         let mut certificate = if linear {
+            self.scaling
+                .scale_lp_costs(problem.objective(), problem.var_bounds());
             presolve::inspect(problem, center, settings, start)
         } else {
             None
@@ -1240,6 +1244,7 @@ impl Pdhg {
         // relative to the larger objective alone. Keep the verified fallback.
         let mut fallback = None;
         let mut stop = settings.iteration_limit;
+        let mut tried_repair = false;
         let status = loop {
             if lost {
                 break Status::DeviceError;
@@ -1277,6 +1282,29 @@ impl Pdhg {
 
             if settings.expired(start) {
                 break Status::TimeLimit;
+            }
+
+            if !tried_repair
+                && iterations >= 4
+                && settings.device == Device::Cpu
+                && problem.quadratic().is_some()
+                && problem.cones().is_empty()
+                && kkt.global_primal <= settings.tolerance
+                && kkt.primal > settings.tolerance
+                && kkt.dual <= settings.tolerance
+                && kkt.gap <= settings.tolerance
+            {
+                tried_repair = true;
+
+                if let Some((x, measured)) =
+                    simplex::repair_qp(problem, &candidate, settings, start, &mut iterations)
+                {
+                    candidate.x = x;
+                    kkt = measured;
+                    break Status::Optimal;
+                }
+
+                continue;
             }
 
             if epoch_iterations == 0 {
@@ -1599,7 +1627,13 @@ impl Pdhg {
             .iter()
             .zip(&products.aty)
             .enumerate()
-            .map(|(col, (c, aty))| sign * c + products.qx.get(col).copied().unwrap_or(0.0) - aty);
+            .map(|(col, (c, aty))| {
+                if vars.lower()[col] == vars.upper()[col] {
+                    0.
+                } else {
+                    sign * c + products.qx.get(col).copied().unwrap_or(0.0) - aty
+                }
+            });
 
         fn shift<'a>(bounds: &'a [f64], by: &'a [f64]) -> impl Iterator<Item = f64> + 'a {
             bounds.iter().zip(by).map(|(bound, by)| bound - by)

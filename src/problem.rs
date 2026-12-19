@@ -668,21 +668,18 @@ impl Problem {
             self.num_vars(),
             "x must have one entry per variable"
         );
-        let quadratic = self.quadratic().map_or(0.0, |q| {
-            0.5 * x
-                .iter()
-                .enumerate()
-                .map(|(row, value)| value * q.row_dot(row, x))
-                .sum::<f64>()
-        });
-        self.offset
-            + quadratic
-            + self
-                .objective
-                .iter()
-                .zip(x)
-                .map(|(c, x)| c * x)
-                .sum::<f64>()
+        let mut value = crate::scalar::Dot::default();
+        value.accumulate(1., self.offset);
+
+        if let Some(q) = self.quadratic() {
+            for (row, &v) in x.iter().enumerate() {
+                value.accumulate(0.5 * v, q.row_dot(row, x));
+            }
+        }
+        for (&c, &v) in self.objective.iter().zip(x) {
+            value.accumulate(c, v);
+        }
+        value.value()
     }
 }
 

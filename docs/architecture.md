@@ -2404,9 +2404,14 @@ the host.
 - A `Solution` always carries residuals computed in `f64` by
   [`kkt::evaluate`](../src/pdlp/kkt.rs), whatever engine produced the point.
   Each row contributes the larger of its violations at `x` and at `x`
-  clamped to the variable bounds. LPs also require each row and variable
+  clamped to the variable bounds. All models require each scalar row and variable
   bound to pass on its own scale, `1 + |bound| + Σⱼ |aᵢⱼ xⱼ|`. This keeps
   an unrelated large right-hand side from hiding an infeasible row.
+  Each cone also contributes its distance divided by one plus its offset norm.
+  When only the local feasibility test fails on a CPU QP, PDHG can try a
+  single repair with the current prices. It spends up to 256 row sweeps,
+  capped at a quarter of the iterations already spent and the remaining budget.
+  Each sweep counts as one iteration. Only a full KKT check can accept the repair.
   For a QP, the gap numerator sums absolute complementarity terms.
   A multiplier on an absent bound contributes its absolute product with
   the priced activity.

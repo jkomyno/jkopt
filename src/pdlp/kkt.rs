@@ -5,9 +5,10 @@
 //! a positive multiplier pushes against a row's lower bound and a negative
 //! one against its upper bound, and the reduced costs are `c − Aᵀy`.
 
-use super::conic::cone_distance;
+use super::conic::{cone_distance, cone_norm};
 use super::scaling::{bound_norm, norm};
 use crate::problem::Problem;
+use crate::scalar::Dot;
 
 /// Objective values and relative residuals of a primal-dual candidate.
 #[derive(Debug, Clone, Copy)]
@@ -17,9 +18,10 @@ pub(crate) struct Kkt {
     /// The dual bound certified by `y`, in minimization form.
     pub(crate) dual_objective: f64,
     /// Bound violation and constraint violation over `1 + ‖b‖`. Rows count
-    /// once at the worse of the point and its projection. LPs also
-    /// enforce the largest violation relative to the individual row.
+    /// once at the worse of the point and its projection. Also enforce
+    /// the largest violation relative to each row, column or cone.
     pub(crate) primal: f64,
+    pub(crate) global_primal: f64,
     /// Relative dual infeasibility, scaled by the stationarity terms for QP.
     pub(crate) dual: f64,
     /// Objective gap over `1 + |primal| + |dual|`. For quadratic objectives
@@ -77,7 +79,9 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
 
     let mut primal_sq = 0.0;
     let mut dual_sq = 0.0;
-    let mut dual_objective = sign * problem.offset();
+    let mut primal_objective = Dot::default();
+    primal_objective.accumulate(sign, problem.offset());
+    let mut dual_objective = primal_objective;
     let Products { activity, aty, qx } = products;
     activity.clear();
     aty.clear();
@@ -86,7 +90,6 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
     let mut cone = cones.next();
     let mut offset_norm = 0.0_f64;
     let (mut cone_primal, mut cone_dual) = (0.0_f64, 0.0_f64);
-    let linear = problem.quadratic().is_none() && problem.cones().is_empty();
     let mut rowwise = 0.0_f64;
     // The gap's terms in magnitude: one per priced row and column, one per cone.
     let mut terms = 0.0_f64;
@@ -131,11 +134,14 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
                 }
                 cone_primal = cone_primal.hypot(miss);
 
+                // A large inactive cone must not dilute another block's violation.
+                let block_norm = cone_norm(block.offset().iter().copied());
+                rowwise = rowwise.max(miss / (1.0 + block_norm));
+                offset_norm = offset_norm.hypot(block_norm);
                 cone_dual = cone_dual.hypot(cone_distance(multipliers.iter().copied()));
 
                 for (&y, &offset) in multipliers.iter().zip(block.offset()) {
-                    dual_objective -= y * offset;
-                    offset_norm = offset_norm.hypot(offset);
+                    dual_objective.accumulate(-y, offset);
                 }
 
                 let term: f64 = multipliers
@@ -156,7 +162,7 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
 
                 // Most rows are satisfied. Pay for the extra reduction only
                 // on violations that could increase the rowwise maximum.
-                if linear && miss > rowwise * (1. + bound.abs()) {
+                if miss > rowwise * (1. + bound.abs()) {
                     let size: f64 = indices
                         .iter()
                         .zip(values)
@@ -193,25 +199,25 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
         }
     }
 
-    let mut primal_objective = sign * problem.offset();
-
     qx.clear();
 
     if let Some(q) = problem.quadratic() {
         qx.extend((0..x.len()).map(|row| sign * q.row_dot(row, x)));
-        let quadratic = 0.5 * x.iter().zip(qx.iter()).map(|(x, qx)| x * qx).sum::<f64>();
-        primal_objective += quadratic;
-        dual_objective -= quadratic;
+
+        for (&v, &qv) in x.iter().zip(qx.iter()) {
+            primal_objective.accumulate(0.5 * v, qv);
+            dual_objective.accumulate(-0.5 * v, qv);
+        }
     }
     for col in 0..problem.num_vars() {
         let cost = sign * problem.objective()[col];
         let (lower, upper) = (vars.lower()[col], vars.upper()[col]);
-        primal_objective += cost * x[col];
+        primal_objective.accumulate(cost, x[col]);
         let bound = x[col].clamp(lower, upper);
         let miss = (x[col] - bound).abs();
         primal_sq += miss * miss;
 
-        if linear && miss > 0. {
+        if miss > 0. {
             rowwise = rowwise.max(miss / (1. + bound.abs() + x[col].abs()));
         }
 
@@ -226,6 +232,8 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
         );
     }
 
+    let primal_objective = primal_objective.value();
+    let dual_objective = dual_objective.value();
     let b_norm = bound_norm(rows.lower(), rows.upper()).hypot(offset_norm);
     let mut dual_scale = norm(problem.objective());
     let quadratic = problem.quadratic().is_some();
@@ -244,17 +252,16 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
     } else {
         (primal_objective - dual_objective).abs()
     };
+    let global_primal = if b_norm.is_finite() && cone_primal.is_finite() {
+        primal_sq.sqrt().hypot(cone_primal) / (1.0 + b_norm)
+    } else {
+        f64::NAN
+    };
     Kkt {
         primal_objective,
         dual_objective,
-        primal: if b_norm.is_finite() && cone_primal.is_finite() {
-            worse(
-                primal_sq.sqrt().hypot(cone_primal) / (1.0 + b_norm),
-                rowwise,
-            )
-        } else {
-            f64::NAN
-        },
+        global_primal,
+        primal: worse(global_primal, rowwise),
         dual: if dual_scale.is_finite() && cone_dual.is_finite() {
             dual_sq.sqrt().hypot(cone_dual) / (1.0 + dual_scale)
         } else {
@@ -278,7 +285,7 @@ fn price(
     value: f64,
     lower: f64,
     upper: f64,
-    objective: &mut f64,
+    objective: &mut Dot,
     residual_sq: &mut f64,
     terms: &mut f64,
 ) {
@@ -286,7 +293,7 @@ fn price(
 
     if multiplier == 0.0 {
     } else if bound.is_finite() {
-        *objective += bound * multiplier;
+        objective.accumulate(bound, multiplier);
         *terms += (multiplier * (value - bound)).abs();
     } else {
         *residual_sq += multiplier * multiplier;
@@ -404,6 +411,7 @@ mod tests {
             primal_objective: 0.0,
             dual_objective: 0.0,
             primal: 0.0,
+            global_primal: 0.0,
             dual: f64::NAN,
             gap: 0.0,
             #[cfg(feature = "direct")]

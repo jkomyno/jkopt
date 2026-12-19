@@ -229,6 +229,57 @@ fn large_cone_values_cannot_hide_an_infeasible_point() {
 }
 
 #[test]
+fn a_large_inactive_cone_cannot_mask_a_violated_block() {
+    let problem = Problem::minimize(
+        vec![0.0],
+        Csr::from_triplets(4, 1, [(1, 0, 1.0)]).unwrap(),
+        Bounds::free(4),
+        Bounds::free(1),
+    )
+    .unwrap()
+    .with_cones(vec![
+        SecondOrderCone::new(0, vec![0.0, 1.0]).unwrap(),
+        SecondOrderCone::new(2, vec![1e12, 0.0]).unwrap(),
+    ])
+    .unwrap();
+
+    for precision in [Precision::F32, Precision::F64] {
+        let options = Settings {
+            iteration_limit: 0,
+            ..settings(precision)
+        };
+        let initial = Solver::new(&problem, options).unwrap().solve();
+        assert_eq!(initial.status, Status::IterationLimit, "{initial:?}");
+        assert!(initial.residuals.primal > 0.3);
+
+        let answer = Solver::new(&problem, settings(precision)).unwrap().solve();
+        assert_eq!(answer.status, Status::Optimal, "{answer:?}");
+        assert!((answer.x[0] + 1.0).abs() < 3e-8);
+    }
+}
+
+#[test]
+fn a_remote_row_cannot_mask_a_quadratic_constraint_violation() {
+    let problem = Problem::minimize(
+        vec![0.0],
+        Csr::from_triplets(2, 1, [(0, 0, 1.0), (1, 0, 1.0)]).unwrap(),
+        Bounds::at_most(vec![-1.0, 1e12]).unwrap(),
+        Bounds::free(1),
+    )
+    .unwrap()
+    .with_quadratic(Csr::from_triplets(1, 1, [(0, 0, 1.0)]).unwrap())
+    .unwrap();
+
+    let options = Settings {
+        iteration_limit: 0,
+        ..Settings::default()
+    };
+    let initial = Solver::new(&problem, options).unwrap().solve();
+    assert_eq!(initial.status, Status::IterationLimit, "{initial:?}");
+    assert_eq!(initial.residuals.primal, 0.5);
+}
+
+#[test]
 fn quadratic_dual_residual_uses_original_stationarity_scale() {
     let problem = Problem::minimize(
         vec![0.0],

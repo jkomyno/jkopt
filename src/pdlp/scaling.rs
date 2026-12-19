@@ -106,6 +106,19 @@ impl Scaling {
         (scaling, scaled)
     }
 
+    /// Fixed LP columns contribute a constant. Including their costs can
+    /// shrink every movable coordinate's step below working precision.
+    pub(super) fn scale_lp_costs(&mut self, costs: &[f64], vars: &Bounds) {
+        let squared = costs
+            .iter()
+            .zip(&self.col)
+            .enumerate()
+            .filter(|(j, _)| vars.lower()[*j] != vars.upper()[*j])
+            .map(|(_, (c, d))| (c * d).powi(2))
+            .sum::<f64>();
+        self.objective = 1. / (1. + squared.sqrt());
+    }
+
     /// Rebuilds the scaled operator only if an f64 correction is needed.
     pub(super) fn constraints(&self, mut scaled: Csr<f64>) -> Csr<f64> {
         scaled.scale(&self.row, &self.col);

@@ -1,7 +1,8 @@
 //! Cyclic projections for feasibility trials and basis repair before a
 //! terminal check. Only the original-model verifiers can accept a point.
 
-use super::{Basic, Certificate, Problem, Simplex, certificate};
+use super::{Basic, Certificate, Instant, Problem, Settings, Simplex, certificate, kkt};
+use crate::pdlp::Point;
 
 const SWEEPS: usize = 256;
 
@@ -41,6 +42,97 @@ pub(in crate::pdlp) fn project_rows(problem: &Problem, trial: &mut [f64], inv: &
     }
 }
 
+fn inverse_norms(problem: &Problem, movable: impl Fn(usize) -> bool) -> Vec<f64> {
+    let matrix = problem.constraints();
+
+    let mut inv = vec![0.0; problem.num_vars()];
+
+    for i in 0..problem.num_rows() {
+        let (indices, values) = matrix.row(i);
+
+        for (&j, &v) in indices.iter().zip(values) {
+            inv[j as usize] += v * v;
+        }
+    }
+
+    for (j, v) in inv.iter_mut().enumerate() {
+        *v = if *v > 0.0 && movable(j) {
+            v.recip()
+        } else {
+            0.0
+        };
+    }
+
+    inv
+}
+
+// Extrapolate consecutive sweep outputs, never extrapolated inputs.
+fn accelerated_sweep(
+    problem: &Problem,
+    trial: &mut [f64],
+    inv: &[f64],
+    previous: &mut [f64],
+    k: usize,
+) {
+    let vars = problem.var_bounds();
+    project_rows(problem, trial, inv);
+
+    let beta = k as f64 / (k + 3) as f64;
+
+    for (j, value) in trial.iter_mut().enumerate() {
+        if inv[j] == 0.0 {
+            continue;
+        }
+
+        let projected = *value;
+
+        if k > 0 {
+            *value = (projected + beta * (projected - previous[j]))
+                .clamp(vars.lower()[j], vars.upper()[j]);
+        }
+
+        previous[j] = projected;
+    }
+}
+
+// A globally small residual can still leave individual rows far outside
+// tolerance. Keep the prices and accept a repair only against the full QP.
+pub(in crate::pdlp) fn repair_qp(
+    problem: &Problem,
+    point: &Point,
+    settings: &Settings,
+    start: Instant,
+    iterations: &mut u64,
+) -> Option<(Vec<f64>, kkt::Kkt)> {
+    let vars = problem.var_bounds();
+    let inv = inverse_norms(problem, |j| vars.lower()[j] < vars.upper()[j]);
+    let mut x = point.x.clone();
+    let mut previous = x.clone();
+    let mut products = kkt::Products::default();
+    let limit = (*iterations / 4)
+        .min(settings.iteration_limit - *iterations)
+        .min(SWEEPS as u64);
+
+    for k in 0..limit {
+        if settings.expired(start) {
+            return None;
+        }
+
+        accelerated_sweep(problem, &mut x, &inv, &mut previous, k as usize % 64);
+        *iterations += 1;
+
+        if (k + 1).is_power_of_two() || k + 1 == limit {
+            let measured = kkt::evaluate(problem, &x, &point.y, &mut products);
+
+            if measured.worst() <= settings.tolerance {
+                return Some((x, measured));
+            }
+        }
+    }
+
+    None
+}
+
 impl Simplex {
     // Cyclic projections onto the row intervals with nonbasic variables
     // fixed. In the diagonal metric D_jj = ||A_j||², the projection
@@ -51,28 +143,8 @@ impl Simplex {
         trial: &mut [f64],
         mut done: impl FnMut(&[f64]) -> bool,
     ) {
-        let matrix = problem.constraints();
-        let vars = problem.var_bounds();
+        let inv = inverse_norms(problem, |j| self.status[j] == Basic);
 
-        let mut inv = vec![0.0; trial.len()];
-
-        for i in 0..problem.num_rows() {
-            let (indices, values) = matrix.row(i);
-
-            for (&j, &v) in indices.iter().zip(values) {
-                inv[j as usize] += v * v;
-            }
-        }
-
-        for (j, v) in inv.iter_mut().enumerate() {
-            *v = if *v > 0.0 && self.status[j] == Basic {
-                v.recip()
-            } else {
-                0.0
-            };
-        }
-
-        // Extrapolate consecutive sweep outputs, never extrapolated inputs.
         // On a poorly identified face momentum can oscillate. Replay plain
         // projections from the original point if the first pass fails.
         let initial = trial.to_vec();
@@ -83,25 +155,10 @@ impl Simplex {
                 trial.copy_from_slice(&initial);
             }
 
-            project_rows(problem, trial, &inv);
-
             if k < SWEEPS {
-                let beta = k as f64 / (k + 3) as f64;
-
-                for (j, value) in trial.iter_mut().enumerate() {
-                    if inv[j] == 0.0 {
-                        continue;
-                    }
-
-                    let projected = *value;
-
-                    if k > 0 {
-                        *value = (projected + beta * (projected - previous[j]))
-                            .clamp(vars.lower()[j], vars.upper()[j]);
-                    }
-
-                    previous[j] = projected;
-                }
+                accelerated_sweep(problem, trial, &inv, &mut previous, k);
+            } else {
+                project_rows(problem, trial, &inv);
             }
 
             if done(trial) {
@@ -225,6 +282,36 @@ mod tests {
         let mut point = [1., 0.5];
         project_rows(&p, &mut point, &[0., 1.]);
         assert_eq!(point, [1., 0.5]);
+    }
+
+    #[test]
+    fn quadratic_repair_respects_the_budget_and_rechecks_stationarity() {
+        let p = Problem::minimize(
+            vec![0.],
+            Csr::from_triplets(1, 1, [(0, 0, 1.)]).unwrap(),
+            Bounds::equal_to(vec![2.]).unwrap(),
+            Bounds::free(1),
+        )
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(1, 1, [(0, 0, 1.)]).unwrap())
+        .unwrap();
+
+        let options = Settings {
+            iteration_limit: 9,
+            ..Settings::default()
+        };
+
+        let mut point = Point::zero(&p);
+        let mut used = 8;
+        assert!(repair_qp(&p, &point, &options, Instant::now(), &mut used).is_none());
+        assert_eq!(used, 9);
+        point.y[0] = 2.;
+        assert!(repair_qp(&p, &point, &options, Instant::now(), &mut used).is_none());
+        used = 8;
+        let (x, checked) = repair_qp(&p, &point, &options, Instant::now(), &mut used).unwrap();
+        assert_eq!(x, [2.]);
+        assert_eq!(checked.worst(), 0.);
+        assert_eq!(used, 9);
     }
 
     #[test]

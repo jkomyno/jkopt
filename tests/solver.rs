@@ -701,3 +701,34 @@ fn simplex_recovers_planted_optima_and_matching_row_prices() {
         assert_eq!(solver.solve().iterations, 0);
     }
 }
+
+#[test]
+fn cancellation_cannot_hide_a_profitable_move() {
+    let p = Problem::minimize(
+        vec![1e16, -1., -1e16],
+        Csr::from_triplets(1, 3, [(0, 1, 1.)]).unwrap(),
+        Bounds::at_most(vec![1.]).unwrap(),
+        Bounds::new(vec![1., 0., 1.], vec![1.; 3]).unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(p.objective_value(&[1.; 3]), -1.);
+    let solve = |iteration_limit| {
+        Solver::new(
+            &p,
+            Settings {
+                iteration_limit,
+                ..Settings::default()
+            },
+        )
+        .unwrap()
+        .solve()
+    };
+    let start = solve(0);
+    assert_eq!(start.status, Status::IterationLimit);
+    assert_eq!(start.dual_objective, -1.);
+    let result = solve(10000);
+    assert_eq!(result.status, Status::Optimal, "{result:?}");
+    assert_eq!(result.x, vec![1.; 3]);
+    assert_eq!(result.objective, -1.);
+}

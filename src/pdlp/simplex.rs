@@ -9,7 +9,7 @@ mod crossover;
 mod factor;
 mod projection;
 
-pub(super) use projection::project_rows;
+pub(super) use projection::{project_rows, repair_qp};
 
 use super::{
     Certificate, Instant, Problem, Residuals, Settings, SettingsError, Solution, Status,

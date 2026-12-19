@@ -535,9 +535,21 @@ fn product(a: [[f64; 2]; 2], b: [[f64; 2]; 2]) -> [[f64; 2]; 2] {
     core::array::from_fn(|i| core::array::from_fn(|j| a[i][0] * b[0][j] + a[i][1] * b[1][j]))
 }
 
-pub(super) fn cone_distance(mut values: impl Iterator<Item = f64>) -> f64 {
+pub(super) fn cone_norm(values: impl Iterator<Item = f64> + Clone) -> f64 {
+    // Use one square root at ordinary magnitudes. Recompute with scaled
+    // hypot if squaring overflows or loses the tail to underflow.
+    let squared = values.clone().map(|x| x * x).sum::<f64>();
+
+    if squared.is_normal() {
+        squared.sqrt()
+    } else {
+        values.filter(|&x| x != 0.0).fold(0.0_f64, f64::hypot)
+    }
+}
+
+pub(super) fn cone_distance(mut values: impl Iterator<Item = f64> + Clone) -> f64 {
     let head = values.next().expect("cone dimension validated");
-    let tail = values.fold(0.0_f64, f64::hypot);
+    let tail = cone_norm(values);
 
     if !head.is_finite() || !tail.is_finite() {
         f64::NAN
@@ -553,14 +565,7 @@ pub(super) fn cone_distance(mut values: impl Iterator<Item = f64>) -> f64 {
 fn project_cone<T: Real>(values: &mut [T]) {
     let (head, tail) = values.split_first_mut().expect("cone dimension validated");
     let t = head.to_f64();
-    // A single square root suffices at ordinary magnitudes. Recompute
-    // with scaled hypot if squaring overflows or loses the tail to underflow.
-    let squared = tail.iter().map(|x| x.to_f64().powi(2)).sum::<f64>();
-    let norm = if squared.is_normal() {
-        squared.sqrt()
-    } else {
-        tail.iter().map(|x| x.to_f64()).fold(0.0_f64, f64::hypot)
-    };
+    let norm = cone_norm(tail.iter().map(|x| x.to_f64()));
 
     if !t.is_finite() || !norm.is_finite() {
         *head = T::from_f64(f64::NAN);
