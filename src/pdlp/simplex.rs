@@ -230,6 +230,7 @@ struct Pivot {
     support: Vec<usize>,
     // Scratch bits for indexed pricing. Clear all bits before returning.
     priced: Vec<u64>,
+    moves: Moves,
     cross: Vec<f64>,
     cross_support: Vec<usize>,
     // Basic row positions outside their bounds, in original scan order.
@@ -306,14 +307,80 @@ fn visit_dense(values: &[f64], select: impl Fn(f64) -> bool, mut visit: impl FnM
     }
 }
 
-fn visit_prices(prices: &[f64], support: &[usize], limit: f64, mut visit: impl FnMut(usize, f64)) {
-    if support.is_empty() {
-        visit_dense(prices, |v| v.abs() > limit, visit);
-    } else {
-        for &j in support {
-            let a = prices[j];
+// A dual ratio test can discard fixed and basic columns and all
+// directions pointing out of the box before reading a reduced cost.
+// Each block holds the columns which can increase and those which can
+// decrease. The bounds stay fixed throughout a phase. Only an exchange
+// or a bound flip changes these bits.
+struct Moves(Vec<[u8; 2]>);
 
-            if a.abs() > limit {
+impl Moves {
+    fn new(bounds: &[Interval], status: &[BasisStatus]) -> Self {
+        let mut moves = Self(vec![[0; 2]; status.len().div_ceil(8)]);
+
+        for (j, (&b, &s)) in bounds.iter().zip(status).enumerate() {
+            moves.set(j, b, s);
+        }
+        moves
+    }
+
+    fn set(&mut self, j: usize, b: Interval, side: BasisStatus) {
+        let mask = &mut self.0[j / 8];
+        let bit = 1 << (j % 8);
+        mask[0] = (mask[0] & !bit) | (u8::from(b.allows(side, 1.)) * bit);
+        mask[1] = (mask[1] & !bit) | (u8::from(b.allows(side, -1.)) * bit);
+    }
+
+    fn visit(
+        &self,
+        prices: &[f64],
+        support: &[usize],
+        sign: f64,
+        limit: f64,
+        mut visit: impl FnMut(usize, f64),
+    ) {
+        // A price a moves the column along -sign * a.
+        let pos = usize::from(sign > 0.);
+        let neg = 1 - pos;
+        let allows = |j: usize, a: f64| {
+            let direction = if a > 0. { pos } else { neg };
+            a.abs() > limit && self.0[j / 8][direction] & (1 << (j % 8)) != 0
+        };
+
+        if !support.is_empty() {
+            for &j in support {
+                if allows(j, prices[j]) {
+                    visit(j, prices[j]);
+                }
+            }
+
+            return;
+        }
+
+        let (chunks, tail) = prices.as_chunks::<8>();
+
+        for (i, (chunk, mask)) in chunks.iter().zip(&self.0).enumerate() {
+            let mut up = 0u8;
+            let mut down = 0u8;
+
+            for (k, &a) in chunk.iter().enumerate() {
+                up |= u8::from(a > limit) << k;
+                down |= u8::from(a < -limit) << k;
+            }
+            let mut bits = (up & mask[pos]) | (down & mask[neg]);
+
+            while bits != 0 {
+                let k = bits.trailing_zeros() as usize;
+                visit(8 * i + k, chunk[k]);
+
+                bits &= bits - 1;
+            }
+        }
+
+        for (k, &a) in tail.iter().enumerate() {
+            let j = 8 * chunks.len() + k;
+
+            if allows(j, a) {
                 visit(j, a);
             }
         }
@@ -1384,7 +1451,6 @@ impl Simplex {
             PIVOT_TOLERANCE * max
         };
 
-        let allowed = |j: usize, a: f64| state.bounds[j].allows(self.status[j], -sign * a);
         let price_step = |j: usize, a: f64| {
             if pivot.dual_feasible {
                 (-sign * state.reduced[j] / a).max(0.0)
@@ -1392,10 +1458,7 @@ impl Simplex {
                 0.
             }
         };
-        visit_prices(prices, support, limit, |j, a| {
-            if !allowed(j, a) {
-                return;
-            }
+        pivot.moves.visit(prices, support, sign, limit, |j, a| {
             let step = price_step(j, a);
 
             if step < ratio
@@ -1414,10 +1477,8 @@ impl Simplex {
             // The basic value can round across an endpoint even when
             // exhausting the entering column reaches it exactly.
             let mut available = 0.;
-            visit_prices(prices, support, limit, |j, a| {
-                if allowed(j, a) {
-                    available += capacity(j);
-                }
+            pivot.moves.visit(prices, support, sign, limit, |j, _| {
+                available += capacity(j);
             });
             let rounding = 8. * f64::EPSILON * state.z[leaving].abs();
 
@@ -1435,10 +1496,8 @@ impl Simplex {
         // is dual feasible beyond that price. Stop at the first breakpoint
         // that can absorb the remaining violation, reserving one pivot.
         if pivot.dual_feasible && !bland && pivot.remaining > 1 && capacity(column) < gap {
-            visit_prices(prices, support, limit, |j, a| {
-                if allowed(j, a) {
-                    pivot.flips.push((j, price_step(j, a)));
-                }
+            pivot.moves.visit(prices, support, sign, limit, |j, a| {
+                pivot.flips.push((j, price_step(j, a)));
             });
             let rank = |&(j, r): &(usize, f64), &(k, t): &(usize, f64)| {
                 r.total_cmp(&t)
@@ -1528,6 +1587,7 @@ impl Simplex {
             }
             state.z[j] = value;
             self.status[j] = to;
+            pivot.moves.set(j, state.bounds[j], to);
         }
 
         if !indexed {
@@ -1748,6 +1808,8 @@ impl Simplex {
 
         self.factor.update(row, &pivot.direction, &pivot.affected);
         self.basic[row] = column;
+        pivot.moves.set(leaving, state.bounds[leaving], to);
+        pivot.moves.set(column, state.bounds[column], Basic);
         self.status[leaving] = to;
         self.status[column] = Basic;
         true
@@ -1995,6 +2057,7 @@ impl Simplex {
         let dual_eps = eps * cost_scale;
         let strict_dual_eps = target * cost_scale;
         let mut pivot = Pivot {
+            moves: Moves::new(&state.bounds, &self.status),
             direction: vec![0.0; self.basic.len()],
             affected: Vec::new(),
             prices: vec![0.0; self.status.len()],
@@ -2171,6 +2234,7 @@ impl Simplex {
                     self.move_column(state, &pivot, column, target - state.z[column]);
                     state.z[column] = target;
                     self.status[column] = to;
+                    pivot.moves.set(column, state.bounds[column], to);
                     *iterations += 1;
 
                     continue;
@@ -2807,7 +2871,7 @@ mod tests {
     }
 
     #[test]
-    fn ratio_scan_matches_strict_scalar_threshold_in_both_layouts() {
+    fn ratio_scan_matches_scalar_bound_and_threshold_checks_in_both_layouts() {
         let prices = [
             0.,
             1.,
@@ -2831,17 +2895,39 @@ mod tests {
         ];
         let support: Vec<_> = (0..prices.len()).collect();
 
+        let bounds: Vec<_> = (0..prices.len())
+            .map(|j| Interval {
+                lo: 0.,
+                hi: f64::from(j % 5 != 0),
+            })
+            .collect();
+
         for n in 0..=prices.len() {
-            for indices in [&[][..], &support[..n]] {
-                let mut selected = Vec::new();
-                visit_prices(&prices[..n], indices, 1., |j, a| selected.push((j, a)));
-                let expected: Vec<_> = prices[..n]
-                    .iter()
-                    .copied()
-                    .enumerate()
-                    .filter(|(_, a)| a.abs() > 1.)
-                    .collect();
-                assert_eq!(selected, expected);
+            let mut sides = vec![Free; n];
+            let mut moves = Moves::new(&bounds[..n], &sides);
+
+            for offset in 0..=4 {
+                for sign in [-1., 1.] {
+                    for indices in [&[][..], &support[..n]] {
+                        let mut selected = Vec::new();
+                        moves.visit(&prices[..n], indices, sign, 1., |j, a| {
+                            selected.push((j, a))
+                        });
+
+                        let expected: Vec<_> = prices[..n]
+                            .iter()
+                            .copied()
+                            .enumerate()
+                            .filter(|&(j, a)| a.abs() > 1. && bounds[j].allows(sides[j], -sign * a))
+                            .collect();
+                        assert_eq!(selected, expected);
+                    }
+                }
+
+                for (j, side) in sides.iter_mut().enumerate() {
+                    *side = [Basic, Lower, Upper, Free][(j + offset) % 4];
+                    moves.set(j, bounds[j], *side);
+                }
             }
         }
     }
