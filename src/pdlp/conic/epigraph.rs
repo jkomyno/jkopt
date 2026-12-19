@@ -200,7 +200,14 @@ impl Reduction {
         }
     }
 
-    fn reverse(&self, a: &Csr<f64>, point: &mut Point, g: &mut [f64], h: &mut [f64]) {
+    fn reverse(
+        &self,
+        a: &Csr<f64>,
+        point: &mut Point,
+        g: &mut [f64],
+        h: &mut [f64],
+        partial: &mut Vec<f64>,
+    ) {
         let Point { x, y } = point;
 
         for loss in self.losses.iter().rev() {
@@ -210,15 +217,43 @@ impl Reduction {
             let curvature = h[loss.value];
             y[self.links[loss.output].row] = price;
 
-            for link in &self.links[loss.tails.clone()] {
+            let tails = &self.links[loss.tails.clone()];
+            let shared = curvature != 0. && tails.len() > 1;
+
+            if shared && partial.is_empty() {
+                partial.resize(x.len(), 0.);
+            }
+
+            for link in tails {
                 let d = x[link.column] / loss.scale;
                 let slope = price * d;
-                let weight = price / loss.scale + curvature * d * d;
+                let weight = if shared {
+                    price / loss.scale
+                } else {
+                    price / loss.scale + curvature * d * d
+                };
+
                 let (indices, coefficients) = a.row(link.row);
 
                 for (&col, &v) in indices.iter().zip(coefficients) {
                     g[col as usize] += slope * v;
                     h[col as usize] += weight * v * v;
+
+                    if shared {
+                        partial[col as usize] += d * v;
+                    }
+                }
+            }
+
+            // The outer curvature multiplies (∂t/∂x_j)². Sum the
+            // contributions of all residuals before squaring, since
+            // they may reinforce or cancel. Take each sum only once.
+            if shared {
+                for link in tails {
+                    for &col in a.row(link.row).0 {
+                        let dt = core::mem::take(&mut partial[col as usize]);
+                        h[col as usize] += curvature * dt * dt;
+                    }
                 }
             }
         }
@@ -299,6 +334,7 @@ pub(in crate::pdlp) fn solve(
 
     let mut g = vec![0.; p.num_vars()];
     let mut h = g.clone();
+    let mut partial = Vec::new();
 
     // A diagonal step can cycle on coupled residuals. Cap the trial
     // and let PDHG take over if the coordinates fail to settle.
@@ -316,7 +352,7 @@ pub(in crate::pdlp) fn solve(
         for (v, c) in g.iter_mut().zip(p.objective()) {
             *v = p.sense().sign() * c;
         }
-        reduction.reverse(p.constraints(), &mut point, &mut g, &mut h);
+        reduction.reverse(p.constraints(), &mut point, &mut g, &mut h, &mut partial);
 
         let mut changed = false;
 
@@ -497,13 +533,13 @@ mod tests {
 
     #[test]
     fn nested_squares_price_the_final_residuals_and_reject_shared_coordinates() {
-        // min u >= t², t >= x² + (x+1)², x >= -1/4. The first
-        // Newton step stays inside the box. Later steps hit the bound.
-        let make = |bound_column| {
+        // min u >= t², t >= x² + (x+1)², x >= l.
+        let make = |bound_column, l| {
             let inf = f64::INFINITY;
             let mut cost = vec![0.; 10];
             cost[2] = 1.;
-            let mut lower = vec![-0.5, 0., 0., -1., -0.5, 0., 0., -0.25];
+
+            let mut lower = vec![-0.5, 0., 0., -1., -0.5, 0., 0., l];
             let mut upper = lower.clone();
             upper[7] = inf;
             lower.resize(15, -inf);
@@ -552,7 +588,7 @@ mod tests {
             ])
             .unwrap()
         };
-        let p = make(0);
+        let p = make(0, -0.25);
         let mut used = 0;
         let point = solve(&p, &Settings::default(), Instant::now(), &mut used).unwrap();
         assert!(used > 1);
@@ -563,8 +599,18 @@ mod tests {
         let mut products = crate::pdlp::kkt::Products::default();
         assert!(crate::pdlp::kkt::evaluate(&p, &point.x, &point.y, &mut products).worst() < 1e-14);
 
+        // At the interior minimizer the two residuals have opposite
+        // derivatives of their squares. Missing their cancellation
+        // exhausts the Newton budget.
+        let p = make(0, -1.);
+        let mut used = 0;
+        let point = solve(&p, &Settings::default(), Instant::now(), &mut used).unwrap();
+        assert!((point.x[0] + 0.5).abs() < 1e-14);
+        assert_eq!(point.y[7], 0.);
+        assert!(crate::pdlp::kkt::evaluate(&p, &point.x, &point.y, &mut products).worst() < 1e-14);
+
         // A bound on the cone coordinate itself is a second use.
-        assert!(Reduction::new(&make(5)).is_none());
+        assert!(Reduction::new(&make(5, -0.25)).is_none());
     }
 
     #[test]
