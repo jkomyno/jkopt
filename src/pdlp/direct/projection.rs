@@ -9,7 +9,11 @@ use crate::pdlp::Point;
 
 pub(in crate::pdlp) fn candidate(p: &Problem) -> bool {
     let n = p.num_vars();
-    (1..=64).contains(&n)
+    // A single equality adds at most one row normal to the active
+    // bounds. Keep the smaller workspace limit for general row sets.
+    let budget_row = p.num_rows() == 1 && p.row_bounds().lower() == p.row_bounds().upper();
+    let limit = if budget_row { 128 } else { 64 };
+    (1..=limit).contains(&n)
         && p.constraints().nnz() <= 1 << 20
         && ((p.num_rows() >= 8 * n && p.constraints().nnz() / p.num_rows() >= n.div_ceil(2))
             || (n > 8
@@ -18,7 +22,23 @@ pub(in crate::pdlp) fn candidate(p: &Problem) -> bool {
 }
 
 fn dot(x: &[f64], y: &[f64]) -> f64 {
-    x.iter().zip(y).map(|(a, b)| a * b).sum()
+    debug_assert_eq!(x.len(), y.len());
+    // Preserve the scalar order on small projections. Long normals
+    // and Cholesky rows benefit from independent partial sums.
+    if x.len() <= 64 {
+        return x.iter().zip(y).map(|(a, b)| a * b).sum();
+    }
+    let (a, tail) = x.as_chunks::<8>();
+    let (b, rest) = y.as_chunks::<8>();
+    let mut lanes = [0.; 8];
+
+    for (xs, ys) in a.iter().zip(b) {
+        for k in 0..8 {
+            lanes[k] += xs[k] * ys[k];
+        }
+    }
+
+    lanes.into_iter().sum::<f64>() + tail.iter().zip(rest).map(|(x, y)| x * y).sum::<f64>()
 }
 
 fn subtract(x: &mut [f64], factor: f64, y: &[f64]) {
@@ -378,6 +398,51 @@ mod tests {
         assert_eq!(edited.status, Status::Optimal);
         assert!((edited.objective + 12.).abs() < 1e-10);
         assert!((edited.y.iter().sum::<f64>() - 6.).abs() < 1e-10);
+    }
+
+    #[test]
+    fn dense_budget_recovers_bound_prices_and_reuses_the_solution() {
+        // Q = I + 11ᵀ. The last 64 positions split the budget equally.
+        // On the first positions the extra linear cost forces x = 0.
+        for n in [65, 111, 128] {
+            let entries =
+                (0..n).flat_map(|i| (0..n).map(move |j| (i, j, if i == j { 2. } else { 1. })));
+
+            let mut cost = vec![0.; n];
+            cost[..n - 64].fill(1.);
+            let p = Problem::minimize(
+                cost,
+                Csr::from_triplets(1, n, (0..n).map(|j| (0, j, 1.))).unwrap(),
+                Bounds::equal_to(vec![1.]).unwrap(),
+                Bounds::nonnegative(n),
+            )
+            .unwrap()
+            .with_quadratic(Csr::from_triplets(n, n, entries).unwrap())
+            .unwrap();
+
+            let settings = Settings {
+                tolerance: 1e-11,
+                iteration_limit: 160,
+                ..Settings::default()
+            };
+            let mut solver = Solver::new_auto(&p, settings).unwrap();
+
+            for budget in [1., 2.] {
+                solver
+                    .set_row_bounds(Bounds::equal_to(vec![budget]).unwrap())
+                    .unwrap();
+                let result = solver.solve();
+                assert_eq!(result.status, Status::Optimal);
+                assert!(result.x[..n - 64].iter().all(|v| v.abs() < 1e-11));
+                assert!(
+                    result.x[n - 64..]
+                        .iter()
+                        .all(|v| (v - budget / 64.).abs() < 1e-11)
+                );
+                assert!((result.y[0] - budget * (1. + 1. / 64.)).abs() < 1e-11);
+                assert_eq!(solver.solve().iterations, 0);
+            }
+        }
     }
 
     #[test]

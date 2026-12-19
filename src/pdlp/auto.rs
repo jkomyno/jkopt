@@ -277,9 +277,10 @@ impl Solver {
     /// Selects a method for an LP or convex QP on one CPU thread in `f64`.
     ///
     /// With `direct`, tall dense QPs and compact QPs with dense Hessians
-    /// can first try a dual active-set
-    /// projection. Setup and each face addition or removal count as one
-    /// iteration. The time limit includes any deferred fallback factorization.
+    /// can first try a dual active-set projection. For dense Hessians
+    /// this includes up to 128 variables with a single equality, or 64
+    /// with other row sets. Setup and each face addition or removal count
+    /// as one iteration. The time limit includes deferred fallback setup.
     /// Convex regression with uniform slope limits can instead fit a
     /// piecewise linear curve, counting each knot update as an iteration.
     /// With two fixed final observations, convex regression can try
