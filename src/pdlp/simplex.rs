@@ -2733,6 +2733,13 @@ impl Simplex {
             if status != Status::Optimal {
                 break (status, certificate, x, y, kkt);
             }
+
+            // The scaled basis can pass even when the original point needs
+            // correction. If the deadline precluded refinement, retain the
+            // basis for a later solve. Nonfinite results still fail below.
+            if kkt.worst() > settings.tolerance && settings.expired(start) {
+                break (Status::TimeLimit, None, x, y, kkt);
+            }
             if let Some(target) = retry {
                 eps = target.min(settings.tolerance);
             } else if kkt.worst() > settings.tolerance && eps > settings.tolerance / 1e3 {
@@ -2785,6 +2792,36 @@ mod tests {
     use super::super::{Backend, Solver};
     use super::*;
     use crate::Bounds;
+
+    #[test]
+    fn expired_budget_stops_before_refining_a_retained_basis() {
+        // 49 * (1 / 49) rounds just below 1. The basis is optimal at
+        // ordinary tolerances, but a stricter check needs refinement.
+        let p = Problem::minimize(
+            vec![1.],
+            Csr::from_triplets(1, 1, [(0, 0, 49.)]).unwrap(),
+            Bounds::equal_to(vec![1.]).unwrap(),
+            Bounds::nonnegative(1),
+        )
+        .unwrap();
+        let mut simplex = Simplex::new(&p).unwrap();
+        let ordinary = Settings::default();
+        let first = simplex.solve(&p, &ordinary);
+        assert_eq!(first.status, Status::Optimal);
+        assert!(first.residuals.primal > 1e-20);
+
+        let expired = Settings {
+            tolerance: 1e-20,
+            time_limit: Some(std::time::Duration::ZERO),
+            ..Settings::default()
+        };
+        let stopped = simplex.solve(&p, &expired);
+        assert_eq!(stopped.status, Status::TimeLimit);
+        assert_eq!(stopped.iterations, 0);
+        let resumed = simplex.solve(&p, &ordinary);
+        assert_eq!(resumed.status, Status::Optimal);
+        assert_eq!(resumed.iterations, 0);
+    }
 
     #[test]
     fn box_minimum_repairs_prices_only_when_the_initial_rows_are_infeasible() {

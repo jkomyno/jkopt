@@ -230,6 +230,7 @@ def main():
         choices=(
             "focus",
             "families",
+            "lp-recheck",
             "large-cones",
             "large-cones-tight",
             "cones-tight",
@@ -269,6 +270,7 @@ def main():
         trace.BIN = root
         selection = {
             "focus": FOCUS,
+            "lp-recheck": {"netlib": {"greenbea", "greenbeb", "woodw"}},
             "families": {
                 "netlib": {"greenbeb", "woodw", "stocfor2", "stair"},
                 "maros": {"cvxqp1_s", "cvxqp2_s", "cvxqp3_s", "dual3", "qbeaconf", "qsc205"},
