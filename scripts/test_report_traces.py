@@ -3,6 +3,7 @@
 import unittest
 from copy import deepcopy
 
+from report_layer import comparisons as compare_layer
 from report_traces import compact, families, family_profiles, summary
 from trace_cases import budget_gap
 
@@ -34,6 +35,22 @@ def case():
 class TraceTest(unittest.TestCase):
     def setUp(self):
         self.labels = {"a": "solve", "b": "setup"}
+
+    def test_layer_comparison_excludes_cold_round_and_requires_unique_pairs(self):
+        rows = [
+            dict(
+                rows=256, batch=33, device=device, precision="f64", round=i,
+                ms=100 if i == 0 else ms + i,
+                max_abs_error=error,
+            )
+            for i in range(8)
+            for device, ms, error in (("cuda", 1, 1e-10), ("cpu", 6, 4e-10))
+        ]
+        (pair,) = compare_layer(rows)
+        self.assertEqual(pair[5:7], (-50., -75.))
+        for bad in (rows[:-1], [*rows, rows[0]], [dict(rows[0], max_abs_error="nan"), *rows[1:]]):
+            with self.assertRaises(ValueError):
+                list(compare_layer(bad))
 
     def test_relative_changes_use_peer_and_worst_error_per_trial(self):
         group = [case() for _ in range(3)]
