@@ -1,8 +1,11 @@
 //! CPU-only LP experiment. Run without features. Each arm gets the same
 //! deadline from parsing an in-memory MPS through exact replay and fallback.
 
+mod denominator;
+mod dual;
 mod exact;
 mod fold;
+mod fractions;
 mod moves;
 mod prices;
 
@@ -304,6 +307,18 @@ fn run(name: &str, text: &str, arm: &str) -> Result<(), Box<dyn std::error::Erro
                 .all(|&v| v.is_infinite() || integer(v).is_some())
         });
 
+    if arm == "denominator" {
+        return denominator::run(name, p, integral, start);
+    }
+
+    if arm == "dual" {
+        return dual::run(name, p, integral, start);
+    }
+
+    if arm == "fractions" {
+        return fractions::run(name, p, integral, start);
+    }
+
     let mut log = Log {
         setup: start.elapsed(),
         ..Default::default()
@@ -374,6 +389,26 @@ fn run(name: &str, text: &str, arm: &str) -> Result<(), Box<dyn std::error::Erro
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let diagnostic = match std::env::args().nth(1).as_deref() {
+        Some("--denominator") => Some(("denominator", denominator::HEADER)),
+        Some("--dual") => Some(("dual", dual::HEADER)),
+        Some("--fractions") => Some(("fractions", fractions::HEADER)),
+        _ => None,
+    };
+
+    if let Some((arm, header)) = diagnostic {
+        println!("{header}");
+        for path in std::env::args().skip(2) {
+            let text = std::fs::read_to_string(&path)?;
+            let name = std::path::Path::new(&path)
+                .file_stem()
+                .and_then(|v| v.to_str())
+                .ok_or("invalid path")?;
+            run(name, &text, arm)?;
+        }
+        return Ok(());
+    }
+
     println!(
         "name\tarm\tstatus\tvia\tobjective_num\tdx\tdy\tedits\tunsigned\tsigned\tminimum\titerations\tattempts\trejected\tsearches\tpdhg_status\tfallback_status\tsetup_ns\tsearch_ns\treplay_ns\tfallback_ns\ttotal_ns\tverified_ns\tintegral\tfirst_end_ns"
     );
