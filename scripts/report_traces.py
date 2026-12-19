@@ -96,9 +96,10 @@ def deltas(local, peer, kind):
         a, b = (median(r[key] for r in runs) for runs in (local, peer))
         label = "time" if key == "seconds" else key
         result[label + "_delta_pct"] = delta_pct(a, b)
-    if all("rational_gap" in r for r in (*local, *peer)):
-        a, b = (median(r["rational_gap"] for r in runs) for runs in (local, peer))
-        result["rational_gap_delta_pct"] = delta_pct(a, b)
+    for key in ("rational_gap", "rational_primal"):
+        if all(key in r for r in (*local, *peer)):
+            a, b = (median(r[key] for r in runs) for runs in (local, peer))
+            result[key + "_delta_pct"] = delta_pct(a, b)
     for label, runs in (("jk", local), ("peer", peer)):
         errors = [checked_error(r, kind) for r in runs]
         if None in errors:
@@ -156,6 +157,7 @@ def summary(group, labels):
                 "dual",
                 "gap",
                 "rational_gap",
+                "rational_primal",
                 "ref_error",
                 "feasible",
                 "checked",
@@ -183,6 +185,7 @@ def summary(group, labels):
         time_delta_pct="-", jk_error="-", peer_error="-", error_delta_pct="-",
         primal_delta_pct="-", dual_delta_pct="-", gap_delta_pct="-",
         rational_gap_delta_pct="-",
+        rational_primal_delta_pct="-",
     )
     if len(metrics) == 2:
         tol = first["tolerance"]

@@ -18,6 +18,7 @@ from compare_netlib import (
     jointly_accurate,
     load,
     measure,
+    rational_primal,
     residual_medians,
     run_jkopt,
     score,
@@ -57,6 +58,18 @@ class ComparisonTest(unittest.TestCase):
 
     def check_point(self, x, y, seconds=1.0, status="Optimal"):
         return score(self.lp, {"objective": "1"}, (status, seconds, [x], [y]), self.options)
+
+    def test_exact_row_misses_survive_cancellation_and_projection(self):
+        lp = SimpleNamespace(
+            row_lower_=[1e16], row_upper_=[1e16],
+            col_lower_=[0., 0.], col_upper_=[1., 3.],
+            a_matrix_=SimpleNamespace(start_=[0, 2], index_=[0, 1], value_=[1e16, 1.]),
+        )
+        self.assertEqual(rational_primal(lp, [1., 1.]), 1.)
+        # A negative column exactly cancels the other term before clipping.
+        lp.row_lower_ = lp.row_upper_ = [0.]
+        lp.a_matrix_.value_ = [3., 1.]
+        self.assertEqual(rational_primal(lp, [-1., 3.]), math.hypot(1., 3.))
 
     def test_frozen_builds_use_the_same_auto_arguments(self):
         opts = SimpleNamespace(

@@ -9,9 +9,11 @@ import csv
 import gzip
 import hashlib
 import io
+import itertools
 import json
 import math
 import os
+import random
 import subprocess
 import tempfile
 from collections import Counter
@@ -26,7 +28,7 @@ import highspy
 import numpy as np
 import trace_cases
 import verify_maros
-from compare_netlib import ROOT, measure, read_point
+from compare_netlib import ROOT, measure, rational_primal, read_point
 
 CACHE = ROOT / ".cache/benchmarks"
 BIN = ROOT / ".cache/trace/bin"
@@ -52,7 +54,47 @@ SUITES = {
 }
 
 
+def permutations(root, model="stocfor2", label="forest", count=10):
+    """Shuffle constraint rows and whole columns, fixing the objective in place."""
+    case, source = next(
+        pair for pair in cases("netlib", root) if pair[0]["name"] == model
+    )
+    original, _ = prepare(case, source, root, 128 << 20)
+    lines = original.read_text().splitlines()
+    start, end = lines.index("COLUMNS"), lines.index("RHS")
+    positions = [i for i in range(lines.index("ROWS") + 1, start) if lines[i].split()[0] != "N"]
+    rows = [lines[i] for i in positions]
+    columns = [
+        list(group)
+        for _, group in itertools.groupby(
+            lines[start + 1 : end], key=lambda v: v.split()[0]
+        )
+    ]
+    path = root / f"{label}.mps"
+    for seed in range(count):
+        rng = random.Random(seed)
+        rng.shuffle(rows)
+        for i, row in zip(positions, rows, strict=True):
+            lines[i] = row
+        rng.shuffle(columns)
+        entries = itertools.chain.from_iterable(columns)
+        data = "\n".join(
+            [*lines[:start + 1], *entries, *lines[end:], ""]
+        ).encode()
+        path.write_bytes(data)
+        yield (
+            dict(case, name=f"{label}-{seed}", sha256=hashlib.sha256(data).hexdigest()),
+            path,
+        )
+
+
+def reordered(root):
+    for model in ("woodw", "greenbeb"):
+        yield from permutations(root, model, model, 3)
+
+
 GENERATED_SUITES = {
+    "reordered": reordered,
     "budgets": trace_cases.budgets,
     "portfolios": trace_cases.portfolios,
     "coupled": trace_cases.coupled,
@@ -238,6 +280,8 @@ def verify(case, row, path, point, cone, tol):
     qx = verify_maros.product(h.getModel().hessian_, np.asarray(x))
     p, d, g, obj = measure(lp, x, y, qx)
     row.update(primal=p, dual=d, gap=g)
+    if case.get("audit_primal") and math.isfinite(p):
+        row["rational_primal"] = rational_primal(lp, x)
     if "budget_data" in case and all(map(math.isfinite, (p, d, g))):
         row["rational_gap"] = trace_cases.budget_gap(case["budget_data"], x, y)
         if row["rational_gap"] > tol:

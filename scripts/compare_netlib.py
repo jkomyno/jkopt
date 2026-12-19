@@ -10,6 +10,7 @@ import math
 import subprocess
 import sys
 import tempfile
+from fractions import Fraction
 from pathlib import Path
 from statistics import median
 from time import perf_counter
@@ -37,6 +38,39 @@ def load(case, directory):
         raise ValueError(f"{name}: expected a continuous minimization LP")
     solver.ensureColwise()
     return solver, lp
+
+
+def rational_primal(lp, x):
+    """Unscaled feasibility norm with exact binary64 products and differences.
+
+    As in measure(), use the larger miss before and after box projection
+    on each row. Round only the final distances for the Euclidean norm.
+    """
+    def miss(value, lo, hi):
+        if value < lo:
+            return Fraction(float(lo)) - value
+        if value > hi:
+            return value - Fraction(float(hi))
+        return 0
+
+    point = list(map(Fraction, x))
+    inside = [
+        Fraction(float(min(hi, max(lo, v))))
+        for v, lo, hi in zip(x, lp.col_lower_, lp.col_upper_, strict=True)
+    ]
+    distances = [abs(v - w) for v, w in zip(point, inside, strict=True)]
+    points = [point, inside] if any(distances) else [point]
+    a = lp.a_matrix_
+    indices = a.index_
+    values = list(map(Fraction, a.value_))
+    starts = a.start_
+    for i, (lo, hi) in enumerate(zip(lp.row_lower_, lp.row_upper_, strict=True)):
+        entries = range(starts[i], starts[i + 1])
+        distances.append(max(
+            miss(sum(values[k] * z[indices[k]] for k in entries), lo, hi)
+            for z in points
+        ))
+    return math.hypot(*distances)
 
 
 def measure(lp, x, y, qx=None):

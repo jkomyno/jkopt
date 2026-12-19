@@ -64,6 +64,17 @@ class TraceTest(unittest.TestCase):
         self.assertEqual(result["jk_error"], 4e-10)
         self.assertEqual(result["peer_error"], 8e-10)
 
+    def test_rational_primal_requires_both_exports_in_every_round(self):
+        group = [case(), case()]
+        for row in group:
+            row["jkopt"]["rational_primal"] = 1e-12
+            row["highs-run"]["rational_primal"] = 4e-12
+        result, _ = summary(group, self.labels)
+        self.assertEqual(result["rational_primal_delta_pct"], -75)
+        del group[1]["jkopt"]["rational_primal"]
+        result, _ = summary(group, self.labels)
+        self.assertEqual(result["rational_primal_delta_pct"], "-")
+
     def test_zero_reference_has_no_percentage_and_family_counts_are_separate(self):
         d = case()
         ok, _ = summary([d], self.labels)

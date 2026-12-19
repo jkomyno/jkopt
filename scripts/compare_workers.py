@@ -9,7 +9,6 @@ import csv
 import hashlib
 import itertools
 import math
-import random
 import sys
 import tempfile
 from pathlib import Path
@@ -39,6 +38,7 @@ FIELDS = [
     "dual",
     "gap",
     "rational_gap",
+    "rational_primal",
     "ref_error",
     "feasible",
     "error",
@@ -51,6 +51,7 @@ DELTA_FIELDS = [
     "dual_delta_pct",
     "gap_delta_pct",
     "rational_gap_delta_pct",
+    "rational_primal_delta_pct",
 ]
 SUMMARY_FIELDS = [
     "suite",
@@ -78,6 +79,7 @@ FOCUS = {
 }
 
 
+LP_RECHECK = {"greenbea", "greenbeb", "woodw"}
 LARGE_CONES = {"cblib": {f"chainsing-10000-{i}" for i in (1, 2, 3)}}
 
 
@@ -117,37 +119,6 @@ def assignments(root):
                     },
                     path,
                 )
-
-
-def permutations(root):
-    """Shuffle the same forest LP ten times, keeping each column intact."""
-    case, source = next(
-        pair for pair in trace.cases("netlib", root) if pair[0]["name"] == "stocfor2"
-    )
-    original, _ = trace.prepare(case, source, root, 128 << 20)
-    lines = original.read_text().splitlines()
-    start, end = lines.index("COLUMNS"), lines.index("RHS")
-    rows = lines[3:start]  # Keep NAME, ROWS and the objective in place.
-    columns = [
-        list(group)
-        for _, group in itertools.groupby(
-            lines[start + 1 : end], key=lambda v: v.split()[0]
-        )
-    ]
-    path = root / "forest.mps"
-    for seed in range(10):
-        rng = random.Random(seed)
-        rng.shuffle(rows)
-        rng.shuffle(columns)
-        entries = itertools.chain.from_iterable(columns)
-        data = "\n".join(
-            [*lines[:3], *rows, "COLUMNS", *entries, *lines[end:], ""]
-        ).encode()
-        path.write_bytes(data)
-        yield (
-            dict(case, name=f"forest-{seed}", sha256=hashlib.sha256(data).hexdigest()),
-            path,
-        )
 
 
 def compare(case, source, limit, runs, index, peer, *, tolerance=None):
@@ -231,6 +202,7 @@ def main():
             "focus",
             "families",
             "lp-recheck",
+            "lp-ipm",
             "large-cones",
             "large-cones-tight",
             "cones",
@@ -272,7 +244,8 @@ def main():
         trace.BIN = root
         selection = {
             "focus": FOCUS,
-            "lp-recheck": {"netlib": {"greenbea", "greenbeb", "woodw"}},
+            "lp-recheck": {"netlib": LP_RECHECK},
+            "lp-ipm": {"ipm": LP_RECHECK},
             "families": {
                 "netlib": {"greenbeb", "woodw", "stocfor2", "stair"},
                 "maros": {"cvxqp1_s", "cvxqp2_s", "cvxqp3_s", "dual3", "qbeaconf", "qsc205"},
@@ -306,8 +279,8 @@ def main():
             "assignments": assignments,
             **trace.GENERATED_SUITES,
             "nested-tight": trace.GENERATED_SUITES["nested"],
-            "permuted": permutations,
-            "tight": permutations,
+            "permuted": trace.permutations,
+            "tight": trace.permutations,
         }
         suites = selection or ("netlib", "holdout", "unseen", "transfer", "controls")
         if args.group == "continuous-screen":
@@ -336,6 +309,8 @@ def main():
             for i, (case, source) in enumerate(cases):
                 if selection and case["name"] not in selection[suite]:
                     continue
+                if args.group in ("lp-recheck", "lp-ipm", "reordered"):
+                    case = dict(case, audit_primal=True)
                 short = runs == 1 or (args.group == "recheck" and suite == "maros")
                 limit = 3.0 if args.group.startswith("large-cones") else 1.0
                 rows = list(
