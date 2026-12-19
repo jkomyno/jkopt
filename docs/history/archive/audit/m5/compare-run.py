@@ -1,0 +1,231 @@
+Archived from .audit/m5/compare-run.py (2026-12-11).
+
+#!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["highspy==1.16.1", "numpy==2.5.5", "ortools==10.0.0rc1"]
+# ///
+"""Compare fresh one-thread Netlib LP solves with one independent KKT check."""
+
+import argparse
+import csv
+import math
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from statistics import median
+from time import perf_counter
+
+import highspy
+import numpy as np
+from ortools.linear_solver import linear_solver_pb2
+from ortools.pdlp import solve_log_pb2, solvers_pb2
+from ortools.pdlp.python import pdlp
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load(case):
+    name = case["name"]
+    solver = highspy.Highs()
+    solver.silent()
+    path = ROOT / ".cache" / "benchmarks" / "netlib" / f"{name}.mps"
+    if solver.readModel(str(path)) == highspy.HighsStatus.kError:
+        raise ValueError(f"could not read {path}")
+    solver.ensureRowwise()
+    lp = solver.getLp()
+    shape = (lp.num_row_, lp.num_col_, len(lp.a_matrix_.value_))
+    if shape != tuple(int(case[key]) for key in ("rows", "cols", "nnz")):
+        raise ValueError(f"{name}: dimensions differ from manifest")
+    if lp.integrality_ or lp.sense_ != highspy.ObjSense.kMinimize:
+        raise ValueError(f"{name}: expected a continuous minimization LP")
+    solver.ensureColwise()
+    return solver, lp
+
+
+def measure(lp, x, y):
+    """Rebuild primal feasibility, dual feasibility and gap in original units."""
+    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+    if x.shape != (lp.num_col_,) or y.shape != (lp.num_row_,):
+        raise ValueError("wrong point dimensions")
+    if not (np.isfinite(x).all() and np.isfinite(y).all()):
+        return (math.inf,) * 4
+    a = lp.a_matrix_
+    row = np.repeat(np.arange(lp.num_row_), np.diff(a.start_))
+    col = np.asarray(a.index_, dtype=int)
+    values = np.asarray(a.value_)
+    ax = np.bincount(row, values * x[col], minlength=len(y))
+    aty = np.bincount(col, values * y[row], minlength=len(x))
+    cost = np.asarray(lp.col_cost_)
+    lower = np.r_[lp.row_lower_, lp.col_lower_]
+    upper = np.r_[lp.row_upper_, lp.col_upper_]
+    activities = np.r_[ax, x]
+    violation = activities - np.clip(activities, lower, upper)
+    row_lo, row_hi = lower[:len(y)], upper[:len(y)]
+    rhs = np.r_[row_lo[row_lo != row_hi], row_hi]
+    norm = np.linalg.norm
+    primal = norm(violation) / (1 + norm(rhs[np.isfinite(rhs)]))
+
+    prices = np.r_[y, cost - aty]
+    ends = np.where(prices > 0, lower, upper)
+    finite = np.isfinite(ends)
+    dual = norm(prices[~finite]) / (1 + norm(cost))
+    objective = cost @ x + lp.offset_
+    bound = ends[finite] @ prices[finite] + lp.offset_
+    gap = abs(objective - bound) / (1 + abs(objective) + abs(bound))
+    return primal, dual, gap, objective
+
+
+def solve_highs(solver, options, defaults):
+    settings = {"threads": 1, "time_limit": options.time_limit}
+    if not defaults:
+        for key in ("primal_feasibility_tolerance", "dual_feasibility_tolerance",
+                    "optimality_tolerance", "ipm_optimality_tolerance"):
+            settings[key] = options.tolerance
+    for key, value in settings.items():
+        if solver.setOptionValue(key, value) != highspy.HighsStatus.kOk:
+            raise ValueError(f"HiGHS rejected {key}={value}")
+    start = perf_counter()
+    solver.run()
+    elapsed = perf_counter() - start
+    sol = solver.getSolution()
+    status = solver.modelStatusToString(solver.getModelStatus())
+    return status, elapsed, sol.col_value, sol.row_dual
+
+
+def solve_pdlp(lp, options):
+    model = linear_solver_pb2.MPModelProto(objective_offset=lp.offset_)
+    for lo, hi, cost in zip(lp.col_lower_, lp.col_upper_, lp.col_cost_, strict=True):
+        model.variable.add(lower_bound=lo, upper_bound=hi, objective_coefficient=cost)
+    a = lp.a_matrix_
+    indices, values, starts = a.index_, a.value_, a.start_
+    for i, (lo, hi) in enumerate(zip(lp.row_lower_, lp.row_upper_, strict=True)):
+        entries = slice(starts[i], starts[i + 1])
+        model.constraint.add(lower_bound=lo, upper_bound=hi, var_index=indices[entries],
+                             coefficient=values[entries])
+    qp = pdlp.qp_from_mpmodel_proto(model, False)
+    params = solvers_pb2.PrimalDualHybridGradientParams(num_threads=1)
+    stop = params.termination_criteria
+    stop.time_sec_limit = options.time_limit
+    stop.simple_optimality_criteria.eps_optimal_absolute = options.tolerance
+    stop.simple_optimality_criteria.eps_optimal_relative = options.tolerance
+    start = perf_counter()
+    result = pdlp.primal_dual_hybrid_gradient(qp, params)
+    elapsed = perf_counter() - start
+    reason = solve_log_pb2.TerminationReason.Name(result.solve_log.termination_reason)
+    status = reason.removeprefix("TERMINATION_REASON_").title()
+    return status, elapsed, result.primal_solution, result.dual_solution
+
+
+def run_jkopt(directory, options):
+    features = "direct,wgpu" if options.device == "wgpu" else "direct"
+    command = [
+        "mise", "exec", "--", "cargo", "bench", "--locked", "--bench", "netlib",
+        "--features", features, "--", "--tier", str(options.tier),
+        "--points", str(directory), "--time-limit", str(options.time_limit),
+        "--tolerance", str(options.tolerance), "--device", options.device,
+        "--precision", "f32" if options.device == "wgpu" else "f64",
+    ]
+    if options.only:
+        command.extend(["--only", options.only])
+    result = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)
+    return {r["name"]: r["status"] for r in csv.DictReader(result.stdout.splitlines(), delimiter="\t")}
+
+
+def read_point(path, lp):
+    with path.open() as f:
+        seconds = float(next(f))
+        rows = csv.reader(f, delimiter="\t", quoting=csv.QUOTE_NONE)
+        point = []
+        for expected, (name, value) in zip(lp.col_names_ + lp.row_names_, rows, strict=True):
+            if name != expected:
+                raise ValueError(f"{path}: expected {expected!r}, got {name!r}")
+            point.append(float(value))
+    return seconds, point[:lp.num_col_], point[lp.num_col_:]
+
+
+def score(lp, case, result, options):
+    status, seconds, x, y = result
+    primal, dual, gap, objective = measure(lp, x, y)
+    ref = float(case["objective"])
+    error = abs(objective - ref) / max(1, abs(ref))
+    passed = (status == "Optimal" and 0 <= seconds <= options.time_limit
+              and all(math.isfinite(v) and v <= options.tolerance for v in (primal, dual, gap)))
+    return status, seconds, primal, dual, gap, objective, error, passed
+
+
+def compare(options, cases, writer):
+    times = {name: [] for name in options.solvers}
+    samples = {name: {case["name"]: [] for case in cases} for name in options.solvers}
+    for trial in range(options.rounds):
+        order = options.solvers if trial % 2 == 0 else reversed(options.solvers)
+        for name in order:
+            with tempfile.TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                if name == "jkopt":
+                    statuses = run_jkopt(directory, options)
+                solved, total = 0, 0.0
+                for case in cases:
+                    solver, lp = load(case)
+                    key = case["name"]
+                    if name == "jkopt":
+                        result = statuses[key], *read_point(directory / f"{key}.tsv", lp)
+                    elif name in ("highs", "highs-default"):
+                        result = solve_highs(solver, options, name == "highs-default")
+                    else:
+                        result = solve_pdlp(lp, options)
+                    row = score(lp, case, result, options)
+                    passed = row[-1]
+                    solved += passed
+                    charged = row[1] if passed else options.time_limit
+                    samples[name][key].append(charged)
+                    total += math.log1p(charged / 10)
+                    device = options.device if name == "jkopt" else "cpu"
+                    writer.writerow([trial + 1, name, device, key, options.tolerance,
+                                     options.time_limit, *row])
+                    sys.stdout.flush()
+                sgm = 10 * math.expm1(total / len(cases))
+                times[name].append(sgm)
+                print(f"round {trial + 1} {name}: {solved}/{len(cases)} verified, "
+                      f"SGM10 {sgm:.6f} s", file=sys.stderr)
+    first = options.solvers[0]
+    for other in options.solvers[1:]:
+        ratio = median(a / b for a, b in zip(times[first], times[other], strict=True))
+        differences = [median(samples[first][k]) - median(samples[other][k])
+                       for k in samples[first]]
+        wins = sum(d < 0 for d in differences)
+        losses = sum(d > 0 for d in differences)
+        print(f"median paired SGM10 ratio {first}/{other} = {ratio:.3f}, "
+              f"{first} faster on {wins}, slower on {losses}, "
+              f"tied on {len(cases) - wins - losses}", file=sys.stderr)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--tier", type=int, choices=(0, 1, 2), default=0)
+    parser.add_argument("--only")
+    parser.add_argument("--rounds", type=int, default=1)
+    parser.add_argument("--time-limit", type=float, default=10.0)
+    parser.add_argument("--tolerance", type=float, default=1e-4)
+    parser.add_argument("--device", choices=("cpu", "wgpu"), default="cpu")
+    parser.add_argument("--solvers", choices=("jkopt", "highs", "highs-default", "pdlp"), nargs="+",
+                        default=["jkopt", "highs", "pdlp"])
+    options = parser.parse_args()
+    if options.rounds < 1 or not all(math.isfinite(v) and v > 0
+                                     for v in (options.time_limit, options.tolerance)):
+        parser.error("rounds, time limit and tolerance must be positive and finite")
+    if len(set(options.solvers)) != len(options.solvers):
+        parser.error("duplicate solver")
+    with (ROOT / "benchmarks/netlib.tsv").open() as f:
+        cases = [r for r in csv.DictReader(f, delimiter="\t") if int(r["tier"]) <= options.tier
+                 and (options.only is None or r["name"] == options.only)]
+    if not cases:
+        parser.error("no matching case in the selected tier")
+    writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
+    writer.writerow("round solver device name tolerance limit status seconds primal dual gap objective objective_error verified".split())
+    compare(options, cases, writer)
+
+
+if __name__ == "__main__":
+    main()

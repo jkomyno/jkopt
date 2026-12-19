@@ -1,0 +1,335 @@
+From 7f9a3a9906a04044f77087104536bd246ab122a2 Mon Sep 17 00:00:00 2001
+From: jkomyno <12381818+jkomyno@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 22:59:37 +0400
+Subject: [PATCH] perf: probe an alternate dual edge after repeated zero-price
+ pivots
+
+Keep this trial isolated. It improves dfl001 but regresses the full Netlib suite at 5e-9.
+---
+ src/pdlp/simplex.rs | 132 +++++++++++++++++++++++++++++++++-----------
+ tests/simplex.rs    |  35 ++++++++++++
+ 2 files changed, 136 insertions(+), 31 deletions(-)
+
+diff --git a/src/pdlp/simplex.rs b/src/pdlp/simplex.rs
+index 3442878..6638471 100644
+--- a/src/pdlp/simplex.rs
++++ b/src/pdlp/simplex.rs
+@@ -118,14 +118,24 @@ struct State {
+     reference: Vec<bool>,
+ }
+ 
++// After repeated degenerate steps, price at most one additional row.
++const STALL_LIMIT: u64 = 3;
++
++#[derive(Default)]
++struct PricedRow {
++    prices: Vec<f64>,
++    flips: Vec<(usize, f64)>,
++}
++
+ // Only the entering column and leaving row of B⁻¹ M are needed.
+ struct Pivot {
+     direction: Vec<f64>,
+-    prices: Vec<f64>,
++    row: PricedRow,
++    spare: PricedRow,
++    stalls: u64,
+     cross: Vec<f64>,
+     // A dual-feasible pivot preserves reduced-cost signs in exact arithmetic.
+     dual_feasible: bool,
+-    flips: Vec<(usize, f64)>,
+     remaining: u64,
+ }
+ 
+@@ -336,19 +346,19 @@ impl Simplex {
+         }
+     }
+ 
+-    fn next(&self, state: &State, pivot: &mut Pivot, eps: f64, dual_eps: f64, bland: bool) -> Step {
+-        let State {
+-            bounds,
+-            z,
+-            reduced,
+-            edge,
+-            ..
+-        } = state;
++    fn leaving(
++        &self,
++        state: &State,
++        eps: f64,
++        bland: bool,
++        exclude: Option<usize>,
++    ) -> Option<(usize, f64)> {
+         let mut leaving = None;
+         let mut largest = 0.0;
+         for (i, &j) in self.basic.iter().enumerate() {
+-            let violation = z[j].clamp(bounds[j].lo, bounds[j].hi) - z[j];
+-            if violation.abs() <= eps {
++            let b = state.bounds[j];
++            let violation = state.z[j].clamp(b.lo, b.hi) - state.z[j];
++            if violation.abs() <= eps || Some(i) == exclude {
+                 continue;
+             }
+             let score = violation.powi(2) / self.weights[i];
+@@ -363,6 +373,17 @@ impl Simplex {
+                 largest = score;
+             }
+         }
++        leaving
++    }
++
++    fn next(&self, state: &State, pivot: &mut Pivot, eps: f64, dual_eps: f64, bland: bool) -> Step {
++        let State {
++            bounds,
++            reduced,
++            edge,
++            ..
++        } = state;
++        let leaving = self.leaving(state, eps, bland, None);
+         // Skip repricing during a dual-feasible run. Check all reduced
+         // costs again after each refactorization and before optimality.
+         let mut entering = None;
+@@ -381,12 +402,20 @@ impl Simplex {
+             }
+         }
+         pivot.dual_feasible = leaving.is_some() && entering.is_none();
++        if !pivot.dual_feasible || bland {
++            pivot.stalls = 0;
++        }
+         if let Some((row, sign)) = leaving {
+             // If both sides are infeasible, dual simplex with a temporary
+             // zero objective finds a feasible point. Continue tracking the
+             // real reduced costs for phase II.
+-            self.pivot_row(row, &mut pivot.prices);
++            self.pivot_row(row, &mut pivot.row.prices);
+             let step = self.dual_step(state, pivot, row, sign, bland);
++            let step = if pivot.dual_feasible && !bland {
++                self.prefer_gain(state, pivot, step, eps)
++            } else {
++                step
++            };
+             if let Step::Pivot { column, .. } = step {
+                 self.pivot_column(column, &mut pivot.direction);
+             }
+@@ -401,7 +430,7 @@ impl Simplex {
+                 if bland { 0.0 } else { eps * 0.5 },
+             );
+             if let Step::Pivot { row, .. } = step {
+-                self.pivot_row(row, &mut pivot.prices);
++                self.pivot_row(row, &mut pivot.row.prices);
+             }
+             step
+         } else {
+@@ -414,7 +443,7 @@ impl Simplex {
+                         if let step @ Step::Pivot { row, .. } =
+                             self.primal_step(state, &pivot.direction, j, sign, 0.0)
+                         {
+-                            self.pivot_row(row, &mut pivot.prices);
++                            self.pivot_row(row, &mut pivot.row.prices);
+                             return step;
+                         }
+                     }
+@@ -424,6 +453,43 @@ impl Simplex {
+         }
+     }
+ 
++    // Along a dual edge the objective slope is the violation minus the
++    // capacities already flipped. The ratio test flips only while that
++    // slope stays positive. Thus a positive final breakpoint suffices
++    // to beat an edge blocked at zero, even after several zero-cost flips.
++    fn prefer_gain(&self, state: &State, pivot: &mut Pivot, step: Step, eps: f64) -> Step {
++        let Step::Pivot { row, column, to } = step else {
++            return step;
++        };
++        let positive = |j: usize, sign: f64, price: f64| -sign * state.reduced[j] / price > 0.0;
++        let sign = if to == Lower { 1.0 } else { -1.0 };
++        if positive(column, sign, pivot.row.prices[column]) {
++            pivot.stalls = 0;
++            return step;
++        }
++        pivot.stalls += 1;
++        if pivot.stalls < STALL_LIMIT {
++            return step;
++        }
++        let Some((other, sign)) = self.leaving(state, eps, false, Some(row)) else {
++            return step;
++        };
++        std::mem::swap(&mut pivot.row, &mut pivot.spare);
++        pivot.row.prices.resize(self.status.len(), 0.);
++        pivot.row.flips.clear();
++        self.pivot_row(other, &mut pivot.row.prices);
++        let alternative = self.dual_step(state, pivot, other, sign, false);
++        if let Step::Pivot { column, .. } = alternative
++            && positive(column, sign, pivot.row.prices[column])
++        {
++            pivot.stalls = 0;
++            alternative
++        } else {
++            std::mem::swap(&mut pivot.row, &mut pivot.spare);
++            step
++        }
++    }
++
+     fn dual_step(
+         &self,
+         state: &State,
+@@ -434,7 +500,7 @@ impl Simplex {
+     ) -> Step {
+         // Moving column j by d moves the violated basic variable by -T_ij d.
+         // Limit the price change to keep all reduced costs dual feasible.
+-        let prices = &pivot.prices;
++        let prices = &pivot.row.prices;
+         let mut best = None;
+         let mut ratio = f64::INFINITY;
+         // Avoid magnifying errors from an ill-conditioned inverse row.
+@@ -494,23 +560,23 @@ impl Simplex {
+         let mut gap = (state.z[leaving] - state.bounds[leaving].endpoint(to)).abs();
+         let capacity = |j: usize| prices[j].abs() * (state.bounds[j].hi - state.bounds[j].lo);
+         if pivot.dual_feasible && !bland && pivot.remaining > 1 && capacity(column) < gap {
+-            pivot.flips.extend(candidates());
+-            pivot.flips.sort_unstable_by(|&(j, r), &(k, t)| {
++            pivot.row.flips.extend(candidates());
++            pivot.row.flips.sort_unstable_by(|&(j, r), &(k, t)| {
+                 r.total_cmp(&t)
+                     .then_with(|| prices[k].abs().total_cmp(&prices[j].abs()))
+                     .then(j.cmp(&k))
+             });
+             let mut count = 0;
+-            while count + 1 < pivot.flips.len() && count as u64 + 1 < pivot.remaining {
+-                let width = capacity(pivot.flips[count].0);
++            while count + 1 < pivot.row.flips.len() && count as u64 + 1 < pivot.remaining {
++                let width = capacity(pivot.row.flips[count].0);
+                 if width >= gap {
+                     break;
+                 }
+                 gap -= width;
+                 count += 1;
+             }
+-            column = pivot.flips[count].0;
+-            pivot.flips.truncate(count);
++            column = pivot.row.flips[count].0;
++            pivot.row.flips.truncate(count);
+         }
+         Step::Pivot { row, column, to }
+     }
+@@ -521,7 +587,7 @@ impl Simplex {
+         let rhs = &mut pivot.cross;
+         let n = self.rows.ncols();
+         rhs.fill(0.0);
+-        for (j, _) in pivot.flips.drain(..) {
++        for (j, _) in pivot.row.flips.drain(..) {
+             let to = if self.status[j] == Lower {
+                 Upper
+             } else {
+@@ -633,7 +699,7 @@ impl Simplex {
+         state.z[leaving] = bound;
+         let price = state.reduced[column] / d;
+         if pivot.dual_feasible {
+-            for (v, &a) in state.reduced.iter_mut().zip(&pivot.prices) {
++            for (v, &a) in state.reduced.iter_mut().zip(&pivot.row.prices) {
+                 *v -= price * a;
+             }
+         } else {
+@@ -652,7 +718,7 @@ impl Simplex {
+             for ((v, &a), w) in state
+                 .reduced
+                 .iter_mut()
+-                .zip(&pivot.prices)
++                .zip(&pivot.row.prices)
+                 .zip(&mut state.edge)
+             {
+                 *w = w.max(a * a * norm);
+@@ -669,7 +735,7 @@ impl Simplex {
+         // Dual steepest edge. After the exchange, inverse row i becomes
+         // r_i - (direction[i] / d) r_row. One forward solve supplies all
+         // cross terms <r_i, r_row> for the squared norms.
+-        let inverse_row = &pivot.prices[self.rows.ncols()..];
++        let inverse_row = &pivot.row.prices[self.rows.ncols()..];
+         let norm = inverse_row.iter().map(|a| a * a).sum::<f64>();
+         pivot.cross.copy_from_slice(inverse_row);
+         self.factor.solve(&mut pivot.cross);
+@@ -711,9 +777,13 @@ impl Simplex {
+                 .min(1.0);
+         let mut pivot = Pivot {
+             direction: vec![0.0; self.basic.len()],
+-            prices: vec![0.0; self.status.len()],
++            row: PricedRow {
++                prices: vec![0.0; self.status.len()],
++                flips: Vec::new(),
++            },
++            spare: PricedRow::default(),
++            stalls: 0,
+             dual_feasible: false,
+-            flips: Vec::new(),
+             remaining: 0,
+             cross: vec![0.0; self.basic.len()],
+         };
+@@ -772,8 +842,8 @@ impl Simplex {
+                     continue;
+                 }
+                 Step::Pivot { row, column, to } => {
+-                    if !pivot.flips.is_empty() {
+-                        *iterations += pivot.flips.len() as u64;
++                    if !pivot.row.flips.is_empty() {
++                        *iterations += pivot.row.flips.len() as u64;
+                         self.apply_flips(state, &mut pivot);
+                     }
+                     if !self.pivot(state, &mut pivot, row, column, to) {
+@@ -797,7 +867,7 @@ impl Simplex {
+                     settings,
+                     start,
+                     state,
+-                    &pivot.prices[n..],
++                    &pivot.row.prices[n..],
+                     (row, sign),
+                 ),
+                 Step::Unbounded { column, sign } => {
+diff --git a/tests/simplex.rs b/tests/simplex.rs
+index eacb1b4..544de14 100644
+--- a/tests/simplex.rs
++++ b/tests/simplex.rs
+@@ -157,6 +157,41 @@ fn dual_ratio_test_crosses_boxed_variables_and_respects_the_budget() {
+     }
+ }
+ 
++#[test]
++fn stalled_dual_steps_prefer_an_edge_with_positive_gain_after_flips() {
++    // Rows 0, 1 and 2 can only exchange columns at zero price.
++    // Row 3 can flip a boxed column at zero, then make positive progress.
++    let lp = Problem::minimize(
++        vec![0., 0., 0., 0., 1.],
++        Csr::from_triplets(
++            4,
++            5,
++            [(0, 0, 1.), (1, 1, 1.), (2, 2, 1.), (3, 3, 1.), (3, 4, 1.)],
++        )
++        .unwrap(),
++        Bounds::at_least(vec![5., 4., 3., 2.]).unwrap(),
++        Bounds::new(vec![0.; 5], vec![10., 10., 10., 1., 10.]).unwrap(),
++    )
++    .unwrap();
++    let mut solver = Solver::new_simplex(
++        &lp,
++        Settings {
++            iteration_limit: 4,
++            ..settings()
++        },
++    )
++    .unwrap();
++    let point = solver.solve();
++    assert_eq!(
++        (point.status, point.iterations),
++        (Status::IterationLimit, 4)
++    );
++    assert_eq!(point.x, [5., 4., 0., 1., 1.]);
++    let next = solver.solve();
++    assert_eq!(next.status, Status::Optimal);
++    assert_eq!(next.x, [5., 4., 3., 1., 1.]);
++}
++
+ #[test]
+ fn dual_initialization_restores_original_bounds_before_returning() {
+     // The objective points to infinity on the box. The equality bounds y.
+-- 
+2.54.0 (Apple Git-157)
+
