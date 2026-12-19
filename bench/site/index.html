@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>jkopt benchmarks</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>jkopt benchmarks</h1>
+        <p>
+          jkopt is a linear, quadratic, conic and mixed-integer solver in safe Rust that runs on the CPU, on GPUs and
+          in the browser. This page shows recorded comparisons with other solvers and lets you time jkopt on your own
+          GPU through WebGPU.
+        </p>
+        <p class="note">
+          Recorded results come from <code>mise run bench</code> on the machine named above each table. Every solved
+          instance passed an independent check outside the timed region. Your browser run below is not checked
+          independently and uses single precision.
+        </p>
+      </header>
+
+      <section id="results">
+        <h2>Recorded results</h2>
+        <nav id="families" role="tablist"></nav>
+        <div id="tables"><p class="muted">Loading results…</p></div>
+      </section>
+
+      <section id="live">
+        <h2>Run it in your browser</h2>
+        <form id="controls">
+          <fieldset>
+            <legend>Device</legend>
+            <label><input type="radio" name="device" value="wgpu" checked /> WebGPU</label>
+            <label><input type="radio" name="device" value="cpu" /> CPU (WebAssembly)</label>
+          </fieldset>
+          <fieldset>
+            <legend>Repeats</legend>
+            <select name="repeats">
+              <option selected>3</option>
+              <option>5</option>
+              <option>10</option>
+            </select>
+          </fieldset>
+          <fieldset id="models">
+            <legend>Models</legend>
+          </fieldset>
+          <div class="actions">
+            <button type="submit" id="run">Run benchmark</button>
+            <button type="button" id="download" disabled>Download results (JSONL)</button>
+          </div>
+        </form>
+        <p id="environment" class="muted"></p>
+        <p id="progress" class="muted">Ready.</p>
+        <table id="live-results" hidden>
+          <thead>
+            <tr>
+              <th>Model</th>
+              <th>Device</th>
+              <th class="num">Prepare median (ms)</th>
+              <th class="num">Solve median, wall (ms)</th>
+              <th class="num">Range (ms)</th>
+              <th class="num">Iterations</th>
+              <th class="num">Error to optimum</th>
+              <th class="num">Duality gap</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </section>
+
+      <section id="solvers">
+        <h2>What is compared</h2>
+        <div id="solver-cards" class="cards"></div>
+      </section>
+
+      <section id="method">
+        <h2>Methodology</h2>
+        <h3>What is measured</h3>
+        <ul>
+          <li><strong>Solve time</strong> is the solver call alone, after the model is read, as the median over trials.</li>
+          <li>
+            <strong>Solved</strong> means every trial passed an independent feasibility, optimality and status check at
+            the stated tolerance. A fast wrong answer counts as unsolved.
+          </li>
+          <li><strong>Error to optimum</strong> is |objective − reference| / max(1, |reference|) against published optima.</li>
+          <li>
+            <strong>Duality gap</strong> is recomputed from the returned primal and dual points for continuous problems.
+            For MILP it is the solver's final gap between incumbent and bound.
+          </li>
+          <li><strong>Iterations and nodes</strong> are as each solver reports them, so they compare across trials, not across solvers.</li>
+        </ul>
+        <h3>How to read it</h3>
+        <p>
+          The shifted geometric mean counts unsolved instances at the time limit. <em>Time / jkopt</em> above 1 means
+          slower than jkopt. <em>Paired / jkopt</em> uses only instances both solved. The performance profile shows the
+          share of instances each solver finishes within a factor τ of the fastest.
+        </p>
+        <h3>Fairness notes</h3>
+        <ul>
+          <li>Each solver runs single-threaded with its default settings unless the variant says otherwise.</li>
+          <li>Solvers run one at a time, in an order that rotates per instance and trial.</li>
+          <li>
+            First-order methods such as jkopt and PDLP are compared at the tolerance in each table heading. Simplex and
+            interior-point solvers usually reach higher accuracy at the same setting.
+          </li>
+          <li>Commercial solvers appear only when a license was available on the benchmark machine.</li>
+        </ul>
+      </section>
+
+      <section id="reproduce">
+        <h2>Reproduce these numbers</h2>
+        <pre><code>git clone --recurse-submodules https://github.com/jkomyno/jkopt
+cd jkopt
+mise run setup
+mise run bench -- --profile lp
+mise run bench-render</code></pre>
+        <div id="runs"></div>
+      </section>
+    </main>
+    <script type="module" src="./app.ts"></script>
+  </body>
+</html>

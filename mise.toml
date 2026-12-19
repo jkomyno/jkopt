@@ -177,3 +177,21 @@ description = "Type-check and test the benchmark runner, renderer and page"
 tools = { bun = "1.5.0" }
 dir = "bench"
 run = ["bun install --frozen-lockfile", "bunx tsc --noEmit -p .", "bun test src"]
+
+[tasks.check-web]
+description = "Lint the browser example for wasm32 with WebGPU"
+run = [
+    "rustup target add wasm32-unknown-unknown",
+    "cargo clippy --locked --target wasm32-unknown-unknown --features wgpu --example web -- -D warnings",
+]
+
+[tasks.build-web]
+description = "Build the browser example into examples/web/pkg"
+tools = { "cargo:wasm-bindgen-cli" = "0.2.130" }
+run = ["rustup target add wasm32-unknown-unknown", "sh scripts/build_web.sh"]
+
+[tasks.bench-site]
+description = "Build the benchmark page into dist/bench-site and serve it through portless"
+tools = { bun = "1.5.0" }
+depends = ["build-web"]
+run = ["bun bench/site/build.ts", "portless jkopt-bench bun bench/site/serve.ts"]

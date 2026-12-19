@@ -638,13 +638,14 @@ to preserve the shared agent-skill links.
 | `mise run bench-fetch -- --large` | Also fetch MIPLIB 2017, its subsets and the stress set. |
 | `mise run bench -- --profile smoke` | Compare solvers on a profile and record rows in `benchmarks/runs/`. |
 | `mise run bench-render` | Render the recorded runs into [benchmarks/report](benchmarks/report/README.md). |
+| `mise run bench-site` | Build and serve the benchmark page with the in-browser WebGPU run. |
 | `mise run references` | Check out the reference solver sources under `references/`. |
 | `python3 -I scripts/fetch_benchmarks.py --tier 2` | Download and verify the Netlib models. |
 | `mise exec -- cargo bench --bench netlib -- --tier 1` | Run the Netlib benchmark. |
 | `mise exec -- cargo bench --bench mpc` | Run the receding-horizon warm-start benchmark. |
 | `mise exec -- cargo bench --bench assignment --features wgpu,threads -- --devices cpu,cpu:8,wgpu` | Time devices against each other on a large problem. |
 | `mise exec -- cargo test --features wgpu` | Run the tests that need a GPU. |
-| `scripts/build_web.sh` | Build the browser example. |
+| `mise run build-web` | Build the browser example. |
 | `mise exec -- cargo doc --locked --no-deps --open` | Build and open API documentation. |
 
 Use `mise exec -- cargo ...` in terminals, editors, and agent sessions to select

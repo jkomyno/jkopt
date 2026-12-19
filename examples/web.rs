@@ -13,6 +13,8 @@ pub struct Session {
     solver: Solver,
     name: String,
     device: Device,
+    precision: Precision,
+    tolerance: f64,
     objective: Vec<f64>,
 }
 
@@ -32,6 +34,37 @@ impl Session {
     pub fn set_objective(&mut self, costs: Vec<f64>) -> Result<(), JsError> {
         self.solver.set_objective(costs)?;
         Ok(())
+    }
+
+    /// Solves the current model and returns the result as a JSON object with
+    /// `status`, `objective`, `dual_objective`, `iterations`, `restarts`,
+    /// `solve_ms`, `tolerance`, `precision` and the residuals `primal`, `dual`
+    /// and `gap`. Nonfinite numbers become `null`.
+    #[wasm_bindgen(js_name = runJson)]
+    pub async fn run_json(&mut self) -> String {
+        let (tolerance, precision) = (self.tolerance, self.precision);
+        let r = self.solver.solve_async().await;
+        let number = |v: f64| {
+            if v.is_finite() {
+                format!("{v:e}")
+            } else {
+                "null".to_owned()
+            }
+        };
+
+        format!(
+            r#"{{"status":"{:?}","objective":{},"dual_objective":{},"iterations":{},"restarts":{},"solve_ms":{},"tolerance":{},"precision":"{precision}","primal":{},"dual":{},"gap":{}}}"#,
+            r.status,
+            number(r.objective),
+            number(r.dual_objective),
+            r.iterations,
+            r.restarts,
+            number(r.solve_time.as_secs_f64() * 1e3),
+            number(tolerance),
+            number(r.residuals.primal),
+            number(r.residuals.dual),
+            number(r.residuals.gap),
+        )
     }
 
     /// Solves the current model and returns a one-line report.
@@ -69,10 +102,13 @@ pub async fn prepare(mps: String, device: String) -> Result<Session, JsError> {
         precision: Precision::F32,
         ..Settings::default()
     };
+    let (precision, tolerance) = (settings.precision, settings.tolerance);
     let solver = Solver::new_async(&model.problem, settings).await?;
     Ok(Session {
         solver,
         device,
+        precision,
+        tolerance,
         objective: model.problem.objective().to_vec(),
         name: model.name,
     })
