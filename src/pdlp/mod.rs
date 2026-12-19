@@ -228,6 +228,8 @@ pub enum SettingsError {
     },
     /// The requested quadratic or conic engine is unavailable on this grid or thread count.
     ConicDeviceUnsupported,
+    /// The objective or cone blocks disagree with the requested problem family.
+    ProblemMismatch,
     /// Simplex needs a linear program on one CPU thread in double precision.
     UnsupportedSimplexProblem,
     /// The quadratic layer cannot run on this device, thread count or precision.
@@ -266,6 +268,7 @@ impl fmt::Display for SettingsError {
                 f.write_str("unsupported quadratic or conic PDHG device or thread count")
             }
             Self::UnsupportedLayer => f.write_str("unsupported quadratic layer device, thread count or precision"),
+            Self::ProblemMismatch => f.write_str("objective or cones disagree with the requested problem family"),
             Self::UnsupportedSimplexProblem => f.write_str("simplex needs a linear program, one CPU thread and f64"),
             Self::SimplexTooLarge => f.write_str("simplex dimensions overflow the index type"),
             Self::DirectUnavailable => f.write_str("the direct solver needs the `direct` feature"),

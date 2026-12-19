@@ -598,3 +598,45 @@ fn weighted_convex_regression_recovers_multiple_linear_segments() {
         );
     }
 }
+
+#[test]
+fn family_constructors_check_the_model_before_device_setup() {
+    use jkopt::SettingsError;
+
+    let lp = Problem::minimize(
+        vec![-1.],
+        Csr::from_triplets(2, 1, [(1, 0, 1.)]).unwrap(),
+        Bounds::free(2),
+        Bounds::new(vec![0.], vec![2.]).unwrap(),
+    )
+    .unwrap();
+    let qp = lp
+        .clone()
+        .with_quadratic(Csr::from_triplets(1, 1, [(0, 0, 1.)]).unwrap())
+        .unwrap();
+    let cone = qp
+        .clone()
+        .with_cones(vec![SecondOrderCone::new(0, vec![1., 0.]).unwrap()])
+        .unwrap();
+    let options = settings(Precision::F32);
+
+    for result in [
+        Solver::new_lp(&qp, options.clone()),
+        Solver::new_lp(&cone, options.clone()),
+        Solver::new_qp(&lp, options.clone()),
+        Solver::new_qp(&cone, options.clone()),
+        Solver::new_socp(&qp, options.clone()),
+    ] {
+        assert!(matches!(result, Err(SettingsError::ProblemMismatch)));
+    }
+
+    for (mut solver, expected) in [
+        (Solver::new_lp(&lp, options.clone()).unwrap(), 2.),
+        (Solver::new_qp(&qp, options.clone()).unwrap(), 1.),
+        (Solver::new_socp(&cone, options).unwrap(), 1.),
+    ] {
+        let solution = solver.solve();
+        assert_eq!(solution.status, Status::Optimal);
+        assert!((solution.x[0] - expected).abs() < 1e-6);
+    }
+}

@@ -74,6 +74,13 @@ A `Solver` is a session. Update it with `set_objective`, `set_row_bounds`
 or `set_var_bounds` between solves. The default `Solver::new` uses PDHG
 and keeps the last point for the next solve.
 
+If you know the family, call `Solver::new_lp`, `Solver::new_qp` or
+`Solver::new_socp` with the same arguments. They check the stored Hessian
+and cone blocks before setup. A zero Hessian counts as linear. On one CPU
+thread in `f64`, LPs and QPs (with `direct` for QPs) use automatic method
+selection. Other configurations and conic models use PDHG. For integer
+columns, use `solve_milp` or `MpsModel::solve_milp` to enforce integrality.
+
 For automatic LP selection use `Solver::new_auto(&problem, settings)` or
 `--method auto` on one CPU thread in `f64`. Unit assignment LPs can use
 sparse minimum-cost matching, including fixed supplies in balance rows.

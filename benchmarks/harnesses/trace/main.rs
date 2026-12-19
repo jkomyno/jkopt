@@ -31,7 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [] => None,
         [previous] if kind == "qp" => {
             let first = jkopt::parse_qps(&std::fs::read_to_string(previous)?)?;
-            let mut session = Solver::new_auto(&first.problem, settings.clone())?;
+            let mut session = Solver::new_qp(&first.problem, settings.clone())?;
 
             if session.solve().status != Status::Optimal {
                 return Err("failed to seed warm solve".into());
@@ -111,10 +111,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             forward = !forward;
 
             session.solve()
-        } else if model.is_some() {
-            Solver::new_auto(problem, settings.clone())?.solve()
         } else {
-            Solver::new(problem, settings.clone())?.solve()
+            let constructor = match kind.as_str() {
+                "lp" => Solver::new_lp,
+                "qp" => Solver::new_qp,
+                "socp" => Solver::new_socp,
+                _ => unreachable!(),
+            };
+            constructor(problem, settings.clone())?.solve()
         };
 
         let elapsed = start.elapsed();

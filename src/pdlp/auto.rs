@@ -29,15 +29,14 @@ use super::{
 #[cfg(feature = "direct")]
 use reduce::Reduction;
 
+fn single_cpu_f64(settings: &Settings) -> bool {
+    settings.device == Device::Cpu && settings.precision == Precision::F64 && settings.threads == 1
+}
+
 pub(super) fn validate_lp(problem: &Problem, settings: &Settings) -> Result<(), SettingsError> {
     validate_settings(settings)?;
 
-    if settings.device != Device::Cpu
-        || settings.precision != Precision::F64
-        || settings.threads != 1
-        || problem.quadratic().is_some()
-        || !problem.cones().is_empty()
-    {
+    if !single_cpu_f64(settings) || problem.quadratic().is_some() || !problem.cones().is_empty() {
         return Err(SettingsError::UnsupportedSimplexProblem);
     }
     problem
@@ -367,34 +366,123 @@ impl Solver {
     pub fn new_auto(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
         #[cfg(feature = "direct")]
         if problem.quadratic().is_some() {
-            if super::direct::projection::candidate(problem)
-                || super::direct::regression::bounded(problem).is_some()
-                || super::direct::regression::anchored(problem)
-                || (settings.iteration_limit >= 128 && tiny::candidate(problem))
-                || (settings.iteration_limit >= 128 && flow::candidate(problem))
-                || (settings.iteration_limit >= 128 && equality::candidate(problem))
-                || (settings.iteration_limit >= 128 && states::candidate(problem))
-                || (settings.iteration_limit >= 128 && margin::candidate(problem))
-                || (settings.iteration_limit >= 128 && wide::candidate(problem))
-                || (settings.iteration_limit >= 128 && super::boost::cold_qp(problem))
-            {
-                validate_settings(&settings)?;
-                super::validate_direct(problem, &settings)?;
-                return Ok(Self {
-                    problem: problem.clone(),
-                    center: Point::zero(problem),
-                    settings,
-                    backend: Backend::Auto,
-                });
-            }
-
-            let mut solver = Self::new_direct(problem, settings)?;
-
-            if let Backend::Direct(direct) = &mut solver.backend {
-                direct.enable_interior(problem);
-            }
-            return Ok(solver);
+            return Self::auto_qp(problem, settings);
         }
+        Self::auto_lp(problem, settings)
+    }
+
+    /// Prepare a linear program. A single CPU thread in double precision
+    /// uses [automatic LP selection](Self::new_auto). Other settings use
+    /// [PDHG](Self::new), including its browser GPU restrictions.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::ProblemMismatch`] for a Hessian or cones,
+    /// or the error of the selected constructor.
+    ///
+    /// # Panics
+    ///
+    /// Like [`Self::new`] on a GPU in a browser. Use [`Self::new_async`] there.
+    ///
+    /// ```
+    /// use jkopt::{Bounds, Csr, Problem, SecondOrderCone, Settings, Solver, Status};
+    /// let lp = Problem::minimize(vec![-1.], Csr::from_triplets(2, 1, [(1, 0, 1.)])?,
+    ///     Bounds::free(2), Bounds::new(vec![0.], vec![2.])?)?;
+    /// let mut linear = Solver::new_lp(&lp, Settings::default())?;
+    /// assert_eq!(linear.solve().status, Status::Optimal);
+    /// let qp = lp.clone().with_quadratic(Csr::from_triplets(1, 1, [(0, 0, 1.)])?)?;
+    /// let mut quadratic = Solver::new_qp(&qp, Settings::default())?;
+    /// assert!((quadratic.solve().x[0] - 1.).abs() < 1e-3);
+    /// let cone = lp.with_cones(vec![SecondOrderCone::new(0, vec![1., 0.])?])?;
+    /// let mut conic = Solver::new_socp(&cone, Settings::default())?;
+    /// assert!((conic.solve().x[0] - 1.).abs() < 1e-3);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn new_lp(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
+        if problem.quadratic().is_some() || !problem.cones().is_empty() {
+            return Err(SettingsError::ProblemMismatch);
+        }
+        if single_cpu_f64(&settings) {
+            Self::auto_lp(problem, settings)
+        } else {
+            Self::new(problem, settings)
+        }
+    }
+
+    /// Prepare a convex quadratic program without cones. With the `direct`
+    /// feature, one CPU thread in double precision uses [`Self::new_auto`].
+    /// Other builds and configurations use [`Self::new`]. See [`Self::new_lp`]
+    /// for a complete example. A zero Hessian is stored as a linear model.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::ProblemMismatch`] for a missing Hessian or
+    /// any cones, or the error of the selected constructor.
+    ///
+    /// # Panics
+    ///
+    /// Like [`Self::new`] on a GPU in a browser. Use [`Self::new_async`] there.
+    pub fn new_qp(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
+        if problem.quadratic().is_none() || !problem.cones().is_empty() {
+            return Err(SettingsError::ProblemMismatch);
+        }
+        #[cfg(feature = "direct")]
+        if single_cpu_f64(&settings) {
+            return Self::auto_qp(problem, settings);
+        }
+        Self::new(problem, settings)
+    }
+
+    /// Prepare a second-order cone program, optionally with a convex
+    /// quadratic objective. Uses [`Self::new`]. See [`Self::new_lp`] for an example.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::ProblemMismatch`] if no cone is present,
+    /// or the error of [`Self::new`].
+    ///
+    /// # Panics
+    ///
+    /// Like [`Self::new`] on a GPU in a browser. Use [`Self::new_async`] there.
+    pub fn new_socp(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
+        if problem.cones().is_empty() {
+            return Err(SettingsError::ProblemMismatch);
+        }
+        Self::new(problem, settings)
+    }
+
+    #[cfg(feature = "direct")]
+    fn auto_qp(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
+        if super::direct::projection::candidate(problem)
+            || super::direct::regression::bounded(problem).is_some()
+            || super::direct::regression::anchored(problem)
+            || (settings.iteration_limit >= 128 && tiny::candidate(problem))
+            || (settings.iteration_limit >= 128 && flow::candidate(problem))
+            || (settings.iteration_limit >= 128 && equality::candidate(problem))
+            || (settings.iteration_limit >= 128 && states::candidate(problem))
+            || (settings.iteration_limit >= 128 && margin::candidate(problem))
+            || (settings.iteration_limit >= 128 && wide::candidate(problem))
+            || (settings.iteration_limit >= 128 && super::boost::cold_qp(problem))
+        {
+            validate_settings(&settings)?;
+            super::validate_direct(problem, &settings)?;
+            return Ok(Self {
+                problem: problem.clone(),
+                center: Point::zero(problem),
+                settings,
+                backend: Backend::Auto,
+            });
+        }
+
+        let mut solver = Self::new_direct(problem, settings)?;
+
+        if let Backend::Direct(direct) = &mut solver.backend {
+            direct.enable_interior(problem);
+        }
+        Ok(solver)
+    }
+
+    fn auto_lp(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
         validate_lp(problem, &settings)?;
 
         if settings.iteration_limit < 128
