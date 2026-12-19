@@ -2,12 +2,27 @@ name: Python wheels
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional release tag to build (for example v0.1.0; defaults to current ref)
+        required: false
+        type: string
+        default: ""
+      publish:
+        description: Publish built wheels to PyPI
+        required: false
+        type: boolean
+        default: false
   push:
     tags:
       - "v*"
 
 permissions:
   contents: read
+
+concurrency:
+  group: python-wheels-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-wheels:
@@ -35,6 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           persist-credentials: false
       - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3
       - name: Build abi3 wheel
@@ -53,6 +69,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           persist-credentials: false
       - uses: PyO3/maturin-action@v1
         with:
@@ -65,7 +82,7 @@ jobs:
 
   publish:
     name: Publish to PyPI
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
     needs: [build-wheels, build-sdist]
     runs-on: ubuntu-latest
     environment: pypi

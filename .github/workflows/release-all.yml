@@ -1,0 +1,65 @@
+name: Release orchestrator
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (for example v0.1.0)
+        required: true
+        type: string
+      binaries:
+        description: Build and publish GitHub Release + CLI binaries (release.yml)
+        required: false
+        type: boolean
+        default: true
+      pypi:
+        description: Build Python wheels for jkopt (python-wheels.yml)
+        required: false
+        type: boolean
+        default: true
+      pypi_cuda:
+        description: Build Python CUDA wheel for jkopt-cuda (python-cuda-wheels.yml)
+        required: false
+        type: boolean
+        default: true
+      publish:
+        description: Actually publish Python wheels to PyPI (false = build-only dry run)
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  dispatch:
+    name: Dispatch selected release workflows
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      RUN_BINARIES: ${{ inputs.binaries }}
+      RUN_PYPI: ${{ inputs.pypi }}
+      RUN_PYPI_CUDA: ${{ inputs.pypi_cuda }}
+      DO_PUBLISH: ${{ inputs.publish }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tag exists
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git rev-parse --verify "refs/tags/$RELEASE_TAG" >/dev/null
+      - name: Dispatch workflows
+        run: |
+          if [[ "$RUN_BINARIES" == "true" ]]; then
+            gh workflow run release.yml --ref main -f "tag=$RELEASE_TAG"
+          fi
+          if [[ "$RUN_PYPI" == "true" ]]; then
+            gh workflow run python-wheels.yml --ref main -f "tag=$RELEASE_TAG" -f "publish=$DO_PUBLISH"
+          fi
+          if [[ "$RUN_PYPI_CUDA" == "true" ]]; then
+            gh workflow run python-cuda-wheels.yml --ref main -f "tag=$RELEASE_TAG" -f "publish=$DO_PUBLISH"
+          fi

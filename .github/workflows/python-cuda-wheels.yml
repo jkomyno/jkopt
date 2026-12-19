@@ -2,12 +2,27 @@ name: Python CUDA wheels
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional release tag to build (for example v0.1.0; defaults to current ref)
+        required: false
+        type: string
+        default: ""
+      publish:
+        description: Publish built wheel to PyPI (jkopt-cuda)
+        required: false
+        type: boolean
+        default: false
   push:
     tags:
       - "v*"
 
 permissions:
   contents: read
+
+concurrency:
+  group: python-cuda-wheels-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-cuda-wheel:
@@ -16,6 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           persist-credentials: false
       - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3
       - name: Install CUDA toolkit
@@ -35,7 +51,7 @@ jobs:
 
   publish-cuda:
     name: Publish jkopt-cuda to PyPI
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
     needs: [build-cuda-wheel]
     runs-on: ubuntu-latest
     environment: pypi-cuda
