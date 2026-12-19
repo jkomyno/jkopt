@@ -89,12 +89,14 @@ assert!((solution.objective + 5.0).abs() < 1e-3);
 Install the binary with `mise use -g github:jkomyno/jkopt@latest`, or run from source:
 
 ```sh
-jkopt solve model.mps --method auto
-jkopt solve model.mps --method milp --node-limit 100000 --time-limit 5
+jkopt solve examples/demo.mps --relax --method simplex
+jkopt solve examples/demo.mps --method milp
 jkopt solve model.qps --method direct
 ```
 
-Exit status is `0` for optimal, `1` for any other stop reason, and `2` for invalid input.
+![CLI demo: inspecting examples/demo.mps, solving its LP relaxation with simplex (-14.8), and solving the MILP (-14.0)](docs/media/cli-demo.svg)
+
+Exit status is `0` for optimal, `1` for any other stop reason, and `2` for invalid input. Regenerate the SVG with `vhs docs/media/cli-demo.tape`.
 
 ## Choose your interface
 
