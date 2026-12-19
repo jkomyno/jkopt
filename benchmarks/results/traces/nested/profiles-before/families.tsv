@@ -1,0 +1,4 @@
+kind	suite	family	peer	cases	time_pairs	median_time_delta_pct	error_pairs	median_error_delta_pct	jk_traced	peer_traced	jk_pass	peer_pass	jk_faster	peer_faster	jk_dominates	peer_dominates	peer_only	lost_ms	jk_hotspots	peer_hotspots	jk_when_slower	peer_when_faster
+socp	cblib	chainsing	clarabel	6	5	-98.89854286966697	5	-99.99998037987974	6	0	6	6	5	0	4	0	0	0	43.3% conic::epigraph::solve | 30.0% kkt::evaluate | 6.7% jkopt::sparse::Csr<f64>::transpose	-	-	-
+socp	cblib	sambal	clarabel	1	0	-	0	-	1	0	1	1	0	0	0	0	0	0	15.7% faer::sparse::linalg::amd::amd_1 | 14.9% kkt::evaluate | 9.9% direct::Factorization::analyze	-	-	-
+socp	nested	nested	clarabel	12	2	566.9079768966172	2	723.753567777073	12	0	7	5	0	2	0	1	2	22.87338	56.3% conic::ConicEngine<f64>::step | 16.1% conic::ConicEngine<f64>::box_dual | 9.6% jkopt::sparse::Csr<f64>::mul_vec	-	36.5% conic::ConicEngine<f64>::step | 27.2% jkopt::sparse::Csr<f64>::mul_vec | 16.0% scaling::power_iteration	-

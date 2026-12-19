@@ -1,0 +1,156 @@
+nested nested-32-185 0
+Clarabel profile nested-32-185
+solve : 1.167208ms
+    default start : 87.375µs
+    IP iteration : 1.079623ms
+        scale cones : 26.125µs
+        kkt update : 370.79µs
+        kkt solve : 484.291µs
+setup : 153.125µs
+    equilibration : 44.834µs
+    presolve : 5µs
+    kktinit : 91.083µs
+post-process : 833ns
+nested nested-32-186 0
+Clarabel profile nested-32-186
+post-process : 833ns
+setup : 190.958µs
+    kktinit : 116.208µs
+    equilibration : 46.75µs
+    presolve : 8.042µs
+solve : 1.461414ms
+    default start : 91.25µs
+    IP iteration : 1.36975ms
+        scale cones : 32.706µs
+        kkt solve : 610.167µs
+        kkt update : 481.167µs
+nested nested-32-817 0
+Clarabel profile nested-32-817
+setup : 158.584µs
+    kktinit : 92.959µs
+    equilibration : 44.416µs
+    presolve : 5.416µs
+solve : 1.294044ms
+    IP iteration : 1.204792ms
+        scale cones : 28.877µs
+        kkt update : 415.79µs
+        kkt solve : 540.752µs
+    default start : 89.125µs
+post-process : 1µs
+nested nested-32-818 0
+Clarabel profile nested-32-818
+solve : 1.205333ms
+    default start : 92.125µs
+    IP iteration : 1.113168ms
+        scale cones : 27.333µs
+        kkt solve : 503.248µs
+        kkt update : 375.252µs
+post-process : 1.083µs
+setup : 200.25µs
+    presolve : 10.5µs
+    equilibration : 46.5µs
+    kktinit : 122µs
+nested nested-256-185 0
+Clarabel profile nested-256-185
+solve : 11.257749ms
+    default start : 761.542µs
+    IP iteration : 10.495833ms
+        kkt update : 3.487251ms
+        scale cones : 224.416µs
+        kkt solve : 4.817582ms
+post-process : 7.583µs
+setup : 1.418292ms
+    presolve : 27.875µs
+    equilibration : 502.375µs
+    kktinit : 820.5µs
+nested nested-256-186 0
+Clarabel profile nested-256-186
+post-process : 6.167µs
+setup : 2.633791ms
+    equilibration : 474.667µs
+    presolve : 39.833µs
+    kktinit : 2.019625ms
+solve : 10.77954ms
+    default start : 825.417µs
+    IP iteration : 9.953543ms
+        kkt solve : 4.517416ms
+        kkt update : 3.440751ms
+        scale cones : 222.5µs
+nested nested-256-817 0
+Clarabel profile nested-256-817
+setup : 1.296917ms
+    kktinit : 859.459µs
+    presolve : 18.375µs
+    equilibration : 374.75µs
+solve : 10.405542ms
+    default start : 746.167µs
+    IP iteration : 9.658998ms
+        kkt solve : 4.368667ms
+        scale cones : 215.041µs
+        kkt update : 3.356666ms
+post-process : 7.375µs
+nested nested-256-818 0
+Clarabel profile nested-256-818
+setup : 1.535666ms
+    kktinit : 1.028375ms
+    presolve : 32.833µs
+    equilibration : 379.458µs
+solve : 10.309293ms
+    default start : 763.916µs
+    IP iteration : 9.545082ms
+        scale cones : 212.501µs
+        kkt update : 3.312458ms
+        kkt solve : 4.362044ms
+post-process : 7.959µs
+nested nested-1024-185 0
+Clarabel profile nested-1024-185
+post-process : 21.708µs
+solve : 45.75542ms
+    default start : 2.907334ms
+    IP iteration : 42.847375ms
+        kkt update : 15.2325ms
+        kkt solve : 19.418336ms
+        scale cones : 973.707µs
+setup : 4.548541ms
+    equilibration : 1.516958ms
+    presolve : 74.958µs
+    kktinit : 2.826709ms
+nested nested-1024-186 0
+Clarabel profile nested-1024-186
+setup : 5.505792ms
+    presolve : 165.917µs
+    equilibration : 1.53925ms
+    kktinit : 3.598416ms
+post-process : 54.917µs
+solve : 42.321752ms
+    default start : 2.907667ms
+    IP iteration : 39.417084ms
+        scale cones : 875.626µs
+        kkt update : 13.780127ms
+        kkt solve : 17.915251ms
+nested nested-1024-817 0
+Clarabel profile nested-1024-817
+setup : 4.651209ms
+    kktinit : 2.979708ms
+    equilibration : 1.463292ms
+    presolve : 70.584µs
+solve : 42.490334ms
+    default start : 2.827292ms
+    IP iteration : 39.662833ms
+        scale cones : 871.169µs
+        kkt solve : 17.843331ms
+        kkt update : 14.085416ms
+post-process : 58.417µs
+nested nested-1024-818 0
+Clarabel profile nested-1024-818
+setup : 5.196791ms
+    presolve : 151.625µs
+    equilibration : 1.482375ms
+    kktinit : 3.354958ms
+solve : 42.206414ms
+    default start : 2.907625ms
+    IP iteration : 39.298709ms
+        kkt update : 13.70004ms
+        scale cones : 883.709µs
+        kkt solve : 18.073082ms
+post-process : 23.5µs

@@ -1,5 +1,8 @@
 # Checked LP, QP and SOCP experiments
 
+The [follow-up on nested SOCP losses](nested-socp.md) includes the
+curvature fix, fresh analytic controls and a new LP recheck.
+
 The clearest improvements came from avoiding an iterative solve that the
 model structure made unnecessary. On `chainsing-1000-2` the new SOCP
 constructor took seven steps and measured **−98.97% time and −99.999980%
