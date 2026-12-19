@@ -203,6 +203,7 @@ def main():
             "families",
             "lp-recheck",
             "lp-ipm",
+            "lp-controls",
             "large-cones",
             "large-cones-tight",
             "cones",
@@ -246,6 +247,7 @@ def main():
             "focus": FOCUS,
             "lp-recheck": {"netlib": LP_RECHECK},
             "lp-ipm": {"ipm": LP_RECHECK},
+            "lp-controls": {"netlib": {"boeing1", "finnis", "fit2p"}},
             "families": {
                 "netlib": {"greenbeb", "woodw", "stocfor2", "stair"},
                 "maros": {"cvxqp1_s", "cvxqp2_s", "cvxqp3_s", "dual3", "qbeaconf", "qsc205"},
@@ -309,7 +311,7 @@ def main():
             for i, (case, source) in enumerate(cases):
                 if selection and case["name"] not in selection[suite]:
                     continue
-                if args.group in ("lp-recheck", "lp-ipm", "reordered"):
+                if args.group in ("lp-recheck", "lp-ipm", "lp-controls", "reordered"):
                     case = dict(case, audit_primal=True)
                 short = runs == 1 or (args.group == "recheck" and suite == "maros")
                 limit = 3.0 if args.group.startswith("large-cones") else 1.0

@@ -1,0 +1,2 @@
+kind	suite	family	peer	cases	time_pairs	median_time_delta_pct	error_pairs	median_error_delta_pct	jk_traced	peer_traced	jk_pass	peer_pass	jk_faster	peer_faster	jk_dominates	peer_dominates	peer_only	lost_ms	jk_hotspots	peer_hotspots	jk_when_slower	peer_when_faster
+lp	netlib	netlib	highs	3	3	-63.71394063212074	3	-41.49494701742535	3	3	3	3	3	0	1	0	0	0	9.8% simplex::Simplex::run | 8.4% simplex::Simplex::dual_step | 7.5% direct::Factorization::refactor	20.6% HFactor::ftranU | 7.7% HVectorBase::reIndex | 4.3% solveHyper	-	-

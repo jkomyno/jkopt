@@ -130,6 +130,9 @@ The full comparisons include timing ranges and individual error components in [n
 
 ## LP experiments
 
+The [follow-up on forced zeros](propagation.md) revisits both LP losses
+with automatic HiGHS and its interior-point method.
+
 The [basis profiles](results/traces/families/profiles-deadline/cases.tsv)
 suggested sharing the forward solve between the entering column and the
 steepest-edge update. I discarded three experiments. In the
