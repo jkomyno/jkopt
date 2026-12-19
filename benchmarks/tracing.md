@@ -1,5 +1,13 @@
 # Where the CPU solvers spend time
 
+See [relative time and error on 79 QPs](relative-qp.md) for the latest
+CPU comparison. The [archived case deltas](results/traces/relative/archive-cases.tsv)
+and [family deltas](results/traces/relative/archive-families.tsv) use the
+original measurements from eight earlier runs. Filter by run to keep
+different budgets and repeated cases separate. Negative percentages favor
+jkopt. A zero peer error makes its relative change undefined. Family
+medians show the usable pair count for each metric.
+
 Start with the [individual models](results/traces/screen/cases.tsv),
 [family profiles](results/traces/screen/families.tsv) or
 [solver records](results/traces/screen/trials.tsv).
