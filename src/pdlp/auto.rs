@@ -216,6 +216,14 @@ fn reduction_plan(p: &Problem, iterations: u64) -> Option<ReductionPlan> {
                 * 2
                 >= n;
 
+        // On nonnegative variables, equality substitution can leave
+        // a small Newton system without retaining upper-bound rows.
+        if tall
+            && p.var_bounds().lower().iter().all(|&l| l == 0.)
+            && p.var_bounds().upper().iter().all(|&u| u == f64::INFINITY)
+        {
+            return Some(ReductionPlan::MixedInterior);
+        }
         if tall || wide_box {
             return Some(ReductionPlan::Boxed);
         }
@@ -908,13 +916,18 @@ mod tests {
     }
 
     #[test]
-    fn mixed_boxed_reduction_requires_equations_and_pivot_budget() {
+    fn mixed_reduction_requires_equations_and_pivot_budget() {
         for (m, n) in [(2048, 2000), (512, 2048)] {
             let entries = (0..n).flat_map(|j| [(j % m, j, 1.), ((j + 1) % m, j, -1.)]);
             let a = Csr::from_triplets(m, n, entries).unwrap();
             let budget = 8 * m as u64;
 
-            for (ranged, finite) in [(m / 2, n / 2), (m / 2 + 1, n), (m / 2, n / 2 - 1)] {
+            for (ranged, finite) in [
+                (m / 2, n / 2),
+                (m / 2 + 1, n),
+                (m / 2, n / 2 - 1),
+                (m / 2, 0),
+            ] {
                 let mut upper = vec![0.; m];
                 upper[..ranged].fill(1.);
                 let mut caps = vec![f64::INFINITY; n];
@@ -927,9 +940,14 @@ mod tests {
                 )
                 .unwrap();
 
+                let plan = reduction_plan(&p, budget);
                 assert_eq!(
-                    reduction_plan(&p, budget) == Some(ReductionPlan::Boxed),
-                    ranged == m / 2 && (n < m || finite >= n / 2)
+                    plan == Some(ReductionPlan::Boxed),
+                    ranged == m / 2 && (n < m && finite > 0 || finite >= n / 2)
+                );
+                assert_eq!(
+                    plan == Some(ReductionPlan::MixedInterior),
+                    n < m && finite == 0
                 );
                 assert!(reduction_plan(&p, budget - 1).is_none());
             }
