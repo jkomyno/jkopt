@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1](https://github.com/jkomyno/jkopt/compare/v0.1.0...v0.1.1) - 2026-12-19
+
+### Fixed
+
+- *(ci)* fix PyPI action name, uv shim, CUDA dynamic build, and mise-action v5.6.2
+
+### Other
+
+- add self-contained VHS CLI demo recording to README
+- streamline README in STE80 style and move contributor setup to CONTRIBUTING.md
+
 ### Added
 
 - cancel solves and read their progress through `Control`
