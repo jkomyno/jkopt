@@ -84,6 +84,9 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
     {
         return None;
     }
+    if let Some(point) = crate::pdlp::quota::solve(p, &expired) {
+        return candidate(p, point.x, ids, 0.);
+    }
     let sign = p.sense().sign();
     let mut x: Vec<_> = p
         .objective()

@@ -36,6 +36,7 @@ mod pcg;
 #[cfg(feature = "direct")]
 mod phase1;
 mod presolve;
+mod quota;
 mod scaling;
 #[cfg(feature = "direct")]
 mod sensitivity;

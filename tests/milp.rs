@@ -1904,3 +1904,45 @@ fn scaled_continuous_endpoint_must_pass_the_original_row() {
     assert_ne!(equality.status, MilpStatus::Infeasible);
     assert!(equality.incumbent.is_none_or(|point| point.x == [0., 1.]));
 }
+
+#[test]
+fn signed_quotas_support_both_binary_and_continuous_prices() {
+    let a = Csr::from_triplets(
+        2,
+        7,
+        [
+            (0, 0, 1.),
+            (0, 1, -1.),
+            (0, 2, 1.),
+            (1, 3, 1.),
+            (1, 4, 1.),
+            (1, 5, -1.),
+        ],
+    )
+    .unwrap();
+
+    let rows = Bounds::new(vec![1., -1.], vec![2., 0.]).unwrap();
+    let p = Problem::maximize(
+        vec![-5., 2., -2., 4., 7., -3., 9.],
+        a,
+        rows,
+        Bounds::new(vec![0.; 7], vec![1.; 7]).unwrap(),
+    )
+    .unwrap();
+    let binary = solve_milp(&p, &[6, 5, 4, 3, 2, 1, 0], Settings::default(), 1).unwrap();
+    assert_eq!(binary.status, MilpStatus::Optimal);
+    assert_eq!(binary.best_bound, Some(11.));
+    let mut solver = jkopt::Solver::new_auto(&p, Settings::default()).unwrap();
+    let r = solver.solve();
+    assert_eq!(r.status, jkopt::Status::Optimal);
+    assert_eq!((r.objective, r.dual_objective), (11., 11.));
+    assert_eq!(r.x, binary.incumbent.unwrap().x);
+    assert_eq!(solver.solve().iterations, 0);
+
+    solver
+        .set_row_bounds(Bounds::equal_to(vec![0.5, 0.]).unwrap())
+        .unwrap();
+    let fractional = solver.solve();
+    assert_eq!(fractional.status, jkopt::Status::Optimal);
+    assert_eq!(fractional.objective, 12.);
+}

@@ -324,6 +324,8 @@ impl Solver {
     /// Unit assignment problems can use sparse minimum-cost matching.
     /// Packing LPs with a dominant resource in each column can use
     /// fixed-point iterations for prices and quantities.
+    /// On disjoint signed unit rows with unit boxes, integral load
+    /// adjustments take one selection pass, charged as one iteration.
     /// Disjoint sum constraints can be reduced before simplex.
     /// Other small models use revised simplex. With the `direct` feature,
     /// larger models may start with a bounded predictor-corrector interior
@@ -384,6 +386,7 @@ impl Solver {
 
         if settings.iteration_limit < 128
             || !(assignment::candidate(problem)
+                || super::quota::candidate(problem)
                 || active::candidate(problem)
                 || packing::candidate(problem)
                 || try_interior(problem, settings.iteration_limit)
@@ -587,6 +590,11 @@ impl Solver {
         if let Some(point) =
             assignment::solve(&self.problem, iterations, opts.iteration_limit, expired)
         {
+            return Some(point);
+        }
+
+        if let Some(point) = super::quota::solve(&self.problem, expired) {
+            *iterations += 1;
             return Some(point);
         }
         if !expired()
