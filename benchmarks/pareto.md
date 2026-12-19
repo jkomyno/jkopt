@@ -15,7 +15,7 @@ The earlier PIQP lead on `ksip` reversed in the projection runs below.
 ## Next three priorities
 
 1. **Improve QP accuracy and time together.** PIQP still won
-   32 of 120 shared timings in the [sparse row sweep](#sparse-hessian-rows-and-single-variable-constraints).
+   30 of 121 shared timings in the [factor storage sweep](#storage-for-repeated-sparse-factorizations).
    Profile ordering and factorization on `qship04l`, `qship04s` and
    `qscrs8` while tracking the duality gap.
 2. **Reduce LP factorization cost.** On [dfl001](#dfl001-factorization)
@@ -31,6 +31,71 @@ The earlier PIQP lead on `ksip` reversed in the projection runs below.
    improvement](#mandatory-integer-costs). Keep the separate
    [reference dispute](milp-23.md#why-the-official-audit-fails) out of
    the win count until it is resolved.
+
+## Storage for repeated sparse factorizations
+
+The [sparse factorization](../src/pdlp/direct/interior/sparse.rs)
+now caches diagonal locations and uses the row offsets as write
+cursors during setup. It borrows the Newton direction for scratch
+before the predictor copies in the right-hand side. This removes
+two vector allocations for a nonempty plan. For dimension `d` and
+`f` stored factor values, the [plan](../docs/architecture.md#repeated-sparse-newton-factorizations)
+retains `2f − d` doubles' worth of storage, down from `2f + 1` on
+64-bit targets. The savings below count vector elements alone.
+They exclude allocator overhead and make no claim about process
+peak memory. The ordering, pivot policy and arithmetic are unchanged
+for systems using the plan in both builds.
+
+| Model | Dimension | Factor values | Retained bytes saved |
+| --- | ---: | ---: | ---: |
+| qship04l | 4,638 | 17,486 | 37,112 |
+| qship04s | 3,318 | 12,138 | 26,552 |
+| qscrs8 | 2,828 | 11,437 | 22,632 |
+
+The [17-round development run](results/pareto/maros-ldlt-focus.tsv)
+overlapped with validation. Eight of ten medians improved but the median
+prior/new ratio was only 1.002× and all ranges overlapped. A separate
+experiment that skipped scratch updates for a prefix of each factor
+row gave 1.003× in 13 rounds, also with all ranges overlapping.
+We dropped the extra branch and retained the simpler storage change.
+
+After validation, the [five-round comparison](results/pareto/maros-ldlt.tsv)
+verified the same 130 of 138 cases in both builds at 1e-6 and 0.5 seconds.
+Median residuals and objective errors matched for each case. The new
+build improved 85 medians and lost 45. The median prior/new ratio was
+1.004× and the sum of medians fell from 1.662 to 1.653 seconds. Just
+one gain and one loss (`stadat1`) had disjoint ranges. On 121 shared
+cases, the previous build beat PIQP 0.8.2 on 90 timings and the new
+build on 91. PIQP retained a lower median gap, 8.01e-11 against 8.30e-10.
+
+The [25-round repeat](results/pareto/maros-ldlt-repeat.tsv) included
+five slower cases with disjoint ranges after three rounds, the largest
+relative loss after five rounds (`yao`) and the three target QPs.
+Three medians improved and six worsened. All nine ranges overlapped.
+The new build was 0.4–1.0% slower on the three targets. These timings
+do not establish a consistent speedup.
+
+During validation the [first export check](results/maros-ldlt-points.tsv)
+matched iterations and solution digests on 129 cases. Only the baseline
+timed out on `cont-101`. A [second check](results/maros-ldlt-points-repeat.tsv)
+after the sweep matched all 130 solved cases. Both checks ran all 138
+problems. Both builds timed out on the remaining eight in both checks.
+
+### Reproduce the factor storage runs
+
+Use the [build helper](#reproduce-the-three-solver-comparisons)
+to save the direct-feature Maros benchmark at `30489e2` in
+`$d/base`. Run at `3488006`. The trials used saved release binaries
+and the same comparison script, with downstream changes limited to
+whitespace, tests and documentation. Run the [export comparison](#reproduce-the-scaling-runs)
+with both binaries to check solution digests separately.
+
+```sh
+set -- qship04l qship04s qscrs8 qsierra qscsd1 qsctap3 qscfxm1 qgrow7 qrecipe qstandat
+uv run --python 3.14.6 scripts/compare_maros.py --rounds 17 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt piqp --only "$@"
+uv run --python 3.14.6 scripts/compare_maros.py --rounds 5 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt piqp
+uv run --python 3.14.6 scripts/compare_maros.py --rounds 25 --time-limit .5 --baseline "$d/base/maros" --solvers jkopt piqp --only hs35mod stadat2 qstandat laser stadat1 qship04l qship04s qscrs8 yao
+```
 
 ## Sparse Hessian rows and single-variable constraints
 
@@ -63,7 +128,8 @@ round. All four quality measures matched on those cases. The new
 build improved 89 medians, lost 39 and tied one. The median per-model
 speedup was 1.011×. The sum of medians fell from 1.367 to 1.361 seconds.
 Only three gains and no losses had disjoint timing ranges. Both builds
-beat PIQP 0.8.2 on 88 of 120 shared timings. PIQP retained the lower
+beat PIQP 0.8.2 on 88 of 120 shared timings each. Against the new
+build PIQP won the other 32. PIQP retained the lower
 median gap, 7.96e-11 against 8.64e-10.
 
 In round one, both builds exceeded the budget on `cont-101`. Both
@@ -78,8 +144,10 @@ budget concerns during the sweep. Both builds passed `cont-101` in
 every repeat. The candidate improved 14 of 15 medians, with a median
 speedup of 1.015×. Only `dtoc3` was slower, by less than a microsecond.
 All ranges overlapped. A [second export check](results/maros-rows-points-repeat.tsv)
-matched iteration counts and solution digests on all 130 solved cases.
-Neither repeat replaces the original trials.
+ran both builds on all 138 cases again and matched iteration counts
+and solution digests on all 130 solved cases.
+Neither repeat replaces the original trials. The table shows medians
+from the 21-round repeat.
 
 | Model | Prior ms | New ms | PIQP ms |
 | --- | ---: | ---: | ---: |

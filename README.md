@@ -473,11 +473,17 @@ The [cross-solver report](benchmarks/pareto.md) separates verified
 coverage, speed and solution quality. It also lists the
 [next three priorities](benchmarks/pareto.md#next-three-priorities).
 
+The [sparse factor storage change](benchmarks/pareto.md#storage-for-repeated-sparse-factorizations)
+removed two allocations and saved 22–37 KB of retained storage on
+three target QPs. Timings were mixed. Both builds verified 130 of
+138 cases in all five rounds. The new build beat PIQP 0.8.2 on 91 of
+121 shared timings, up from 90 in the same run.
+
 The [sparse Hessian and constraint changes](benchmarks/pareto.md#sparse-hessian-rows-and-single-variable-constraints)
 improved 89 of 129 shared QP medians, with a median speedup of 1.011×.
 Only three gains had disjoint timing ranges. Both builds beat PIQP
-on 88 of 120 shared timings. Both missed the half-second budget on
-`cont-101` in one of five rounds.
+on 88 of 120 shared timings. The 129 exclude `cont-101`, where both
+builds missed the half-second budget in one of five rounds.
 
 In the [scaling and row-access comparison](benchmarks/pareto.md#scaling-and-sparse-row-access),
 jkopt improved 115 of 130 verified median times with a median speedup
