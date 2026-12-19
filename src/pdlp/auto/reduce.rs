@@ -503,7 +503,15 @@ impl Reduction {
         let cascade = !forced.is_empty();
         let monotone = cascade || thin && mixed && n <= m && m <= 256;
         let short_boxes = compact && m < 256 && !fixed.is_empty();
-        let fill_limit = if cascade {
+        // On wide LPs with free columns, accepting limited fill in
+        // short implied equalities can substantially shrink the basis.
+        // Leave the nonnegative case free of fill on its long totals.
+        let short_balances =
+            plan == ReductionPlan::Propagate && vars.lower().iter().any(|&v| v != 0.);
+
+        let fill_limit = if cascade && short_balances {
+            20
+        } else if cascade {
             0
         } else if monotone || (thin && !mixed) {
             12
@@ -518,10 +526,10 @@ impl Reduction {
         // substitution to short rows to keep reduced costs sparse.
         let max_width = if plan != ReductionPlan::Propagate {
             128
-        } else if vars.lower().iter().all(|&v| v == 0.) {
-            n
-        } else {
+        } else if short_balances {
             16
+        } else {
+            n
         };
 
         let mut order: Vec<_> = (0..m).collect();
@@ -844,6 +852,39 @@ impl Reduction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_balance_substitutes_a_free_column_in_multiple_rows() {
+        // w <= 0 fixes w. All three columns of x - y - z = 1 also
+        // occur in both inequalities, so every pivot allows some fill.
+        let rows = [(0, 0, 1.), (0, 1, -1.), (0, 2, -1.), (3, 3, 1.)];
+        let entries = rows
+            .into_iter()
+            .chain((1..3).flat_map(|i| (0..3).map(move |j| (i, j, 1.))));
+
+        let p = Problem::minimize(
+            vec![1., 0., 0., -1.],
+            Csr::from_triplets(4, 4, entries).unwrap(),
+            Bounds::new(
+                vec![1., 0., 0., f64::NEG_INFINITY],
+                vec![1., f64::INFINITY, f64::INFINITY, 0.],
+            )
+            .unwrap(),
+            Bounds::new(vec![f64::NEG_INFINITY, 0., 0., 0.], vec![f64::INFINITY; 4]).unwrap(),
+        )
+        .unwrap();
+
+        let reduction = Reduction::new(&p, || false, ReductionPlan::Propagate).unwrap();
+        assert_eq!(reduction.problem.num_rows(), 2);
+        assert_eq!(reduction.problem.objective(), [1., 1.]);
+        let point = reduction.recover(Point::zero(&reduction.problem));
+        assert_eq!(point.x, [1., 0., 0., 0.]);
+        assert_eq!(point.y, [1., 0., 0., -1.]);
+        assert_eq!(
+            super::super::kkt::evaluate(&p, &point.x, &point.y, &mut Default::default()).worst(),
+            0.
+        );
+    }
 
     #[test]
     fn cascading_zero_bounds_restore_both_price_signs() {

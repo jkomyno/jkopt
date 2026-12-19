@@ -3,11 +3,38 @@
 use super::{Csr, Instant, Point, Problem, Settings};
 use crate::{pdlp::kkt, scalar::Dot};
 
+// Only interior coordinates can move. A zero at a bound therefore
+// contributes nothing on any sweep. Keep interior zeros and preserve
+// the original accumulation order of every remaining entry.
+fn active_rows(p: &Problem, x: &[f64]) -> Option<Csr<f64>> {
+    let vars = p.var_bounds();
+    let mut offsets = Vec::with_capacity(p.num_rows() + 1);
+    let mut indices = Vec::new();
+    let mut values = Vec::new();
+
+    offsets.push(0);
+
+    for i in 0..p.num_rows() {
+        let (cols, row) = p.constraints().row(i);
+
+        for (&j, &v) in cols.iter().zip(row) {
+            let k = j as usize;
+
+            if x[k] != 0. || (vars.lower()[k] < 0. && vars.upper()[k] > 0.) {
+                indices.push(j);
+                values.push(v);
+            }
+        }
+        offsets.push(u32::try_from(indices.len()).ok()?);
+    }
+    Csr::from_raw_parts(p.num_rows(), p.num_vars(), offsets, indices, values).ok()
+}
+
 // The ordinary check and a compensated sum can disagree after cancellation.
 // Subtract the endpoint before combining the two parts of the sum, so a
 // remainder smaller than one ulp of the endpoint can still drive a correction.
-fn misses(p: &Problem, i: usize, x: &[f64]) -> [f64; 2] {
-    let (cols, values) = p.constraints().row(i);
+fn misses(p: &Problem, active: &Csr<f64>, i: usize, x: &[f64]) -> [f64; 2] {
+    let (cols, values) = active.row(i);
     let mut dot = Dot::default();
 
     for (&j, &v) in cols.iter().zip(values) {
@@ -32,10 +59,40 @@ fn loss([plain, compensated]: [f64; 2]) -> f64 {
     plain * plain + compensated * compensated
 }
 
-// Try both corrections on each interior variable. Recompute all incident
+// Least-squares step along a single column. For signed row misses d,
+// minimize sum (d - a * step)^2 on equalities and violated inequalities.
+// The joint step gives ordinary and compensated sums equal weight.
+fn corrections(p: &Problem, column: (&[u32], &[f64]), residual: &[[f64; 2]]) -> [f64; 3] {
+    let rows = p.row_bounds();
+    let mut plain = 0.;
+    let mut compensated = 0.;
+    let mut norm = 0.;
+
+    for (&r, &a) in column.0.iter().zip(column.1) {
+        let i = r as usize;
+
+        if rows.lower()[i] == rows.upper()[i] || residual[i] != [0., 0.] {
+            plain += a * residual[i][0];
+            compensated += a * residual[i][1];
+            norm += a * a;
+        }
+    }
+    if norm == 0. || !norm.is_finite() {
+        return [0.; 3];
+    }
+
+    [
+        (plain + compensated) / (2. * norm),
+        plain / norm,
+        compensated / norm,
+    ]
+}
+
+// Try both single-row and least-squares corrections. Recompute all incident
 // rows in their original order, including currently satisfied inequalities.
 fn best_move(
     p: &Problem,
+    active: &Csr<f64>,
     columns: &Csr<f64>,
     x: &mut [f64],
     residual: &[[f64; 2]],
@@ -43,7 +100,7 @@ fn best_move(
     work: &mut usize,
 ) -> Option<(usize, f64)> {
     let vars = p.var_bounds();
-    let (cols, values) = p.constraints().row(i);
+    let (cols, values) = active.row(i);
     let mut best = None;
     let mut gain = 0.;
 
@@ -55,19 +112,38 @@ fn best_move(
         if old <= lo || old >= hi || v == 0. {
             continue;
         }
-        let mut last = old;
 
-        for delta in residual[i] {
-            let next = old + delta / v;
+        // Even when every candidate rounds back to old, repeated scans
+        // of a linking column must stay within the sweep budget.
+        let column = columns.row(j);
+        *work = work.saturating_sub(column.0.len());
 
-            if next == last || next == old || !next.is_finite() || next < lo || next > hi {
+        if *work == 0 {
+            return best;
+        }
+
+        let [joint, plain, compensated] = corrections(p, column, residual);
+        let candidates = [
+            old + residual[i][0] / v,
+            old + residual[i][1] / v,
+            old + joint,
+            old + plain,
+            old + compensated,
+        ];
+
+        for (k, &next) in candidates.iter().enumerate() {
+            if next == old
+                || !next.is_finite()
+                || next < lo
+                || next > hi
+                || candidates[..k].contains(&next)
+            {
                 continue;
             }
-            last = next;
             x[j] = next;
             let mut improvement = 0.;
 
-            for &r in columns.row(j).0 {
+            for &r in column.0 {
                 let r = r as usize;
                 let width = p.constraints().row(r).0.len();
 
@@ -78,8 +154,9 @@ fn best_move(
                 }
 
                 *work -= width;
-                improvement += loss(residual[r]) - loss(misses(p, r, x));
+                improvement += loss(residual[r]) - loss(misses(p, active, r, x));
             }
+
             x[j] = old;
 
             if improvement > gain {
@@ -110,7 +187,6 @@ pub(super) fn polish(
         return;
     }
 
-    let columns = p.constraints().transpose();
     let vars = p.var_bounds();
     let mut x = point.x.clone();
 
@@ -118,9 +194,16 @@ pub(super) fn polish(
         *v = v.clamp(vars.lower()[j], vars.upper()[j]);
     }
 
+    let Some(active) = active_rows(p, &x) else {
+        return;
+    };
+    let columns = active.transpose();
     let mut score = check.worst();
     let mut order = Vec::with_capacity(p.num_rows());
-    let mut residual: Vec<_> = (0..p.num_rows()).map(|i| misses(p, i, &x)).collect();
+    let mut residual: Vec<_> = (0..p.num_rows())
+        .map(|i| misses(p, &active, i, &x))
+        .collect();
+
     let total = |rows: &[[f64; 2]]| rows.iter().copied().map(loss).sum::<f64>();
     let mut norm = total(&residual);
 
@@ -151,13 +234,15 @@ pub(super) fn polish(
             if loss(residual[i]) == 0. {
                 continue;
             }
-            if let Some((j, next)) = best_move(p, &columns, &mut x, &residual, i, &mut work) {
+            if let Some((j, next)) =
+                best_move(p, &active, &columns, &mut x, &residual, i, &mut work)
+            {
                 changed = true;
                 x[j] = next;
 
                 for &r in columns.row(j).0 {
                     let r = r as usize;
-                    residual[r] = misses(p, r, &x);
+                    residual[r] = misses(p, &active, r, &x);
                 }
             }
         }
@@ -199,8 +284,31 @@ mod tests {
             Bounds::nonnegative(3),
         )
         .unwrap();
-        assert_eq!(misses(&p, 0, &[1.; 3]), [0., -1.]);
-        assert_eq!(misses(&p, 1, &[1.; 3]), [0., 0.]);
+        assert_eq!(misses(&p, p.constraints(), 0, &[1.; 3]), [0., -1.]);
+        assert_eq!(misses(&p, p.constraints(), 1, &[1.; 3]), [0., 0.]);
+    }
+
+    #[test]
+    fn interior_zero_can_split_a_miss_between_coupled_rows() {
+        // x = 1 and x - y = 0. With y at its lower bound only x may
+        // move. A full step merely transfers the miss to the second row.
+        let p = Problem::minimize(
+            vec![0.; 2],
+            Csr::from_triplets(2, 2, [(0, 0, 1.), (1, 0, 1.), (1, 1, -1.)]).unwrap(),
+            Bounds::equal_to(vec![1., 0.]).unwrap(),
+            Bounds::new(vec![-1., 0.], vec![2., 2.]).unwrap(),
+        )
+        .unwrap();
+        let mut point = Point::zero(&p);
+        let mut used = 0;
+        polish(
+            &p,
+            &mut point,
+            &Settings::default(),
+            Instant::now(),
+            &mut used,
+        );
+        assert_eq!(point.x, [0.5, 0.]);
     }
 
     #[test]
