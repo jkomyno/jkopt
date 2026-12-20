@@ -2503,6 +2503,9 @@ dependencies = [
 [[package]]
 name = "jkopt-embedded"
 version = "0.1.0"
+dependencies = [
+ "jkopt",
+]
 
 [[package]]
 name = "jni-sys"

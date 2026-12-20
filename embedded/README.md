@@ -26,9 +26,63 @@ checks the CSR layout and Hessian symmetry and constructs the transpose.
 The emitter converts maximization to minimization and omits the constant
 objective offset. It rejects integer and indicator models, f32 overflow,
 nonzero values that round to zero, and intervals that collapse on conversion.
-The file format covers LPs and QPs with box rows. Construct cone plans
-directly in Rust. Check convexity, step stability and rounding error for
-each new model.
+MPS and QPS cover LPs and QPs with box rows. For affine Lorentz cones,
+use the [conic input format](#regenerate-the-cone-plan). Check convexity,
+step stability and rounding error for each new model.
+
+## Verify waypoint guidance on the host
+
+```sh
+mise exec -- cargo run --locked --release -p jkopt-embedded --example guidance
+```
+
+[The guidance example](examples/guidance/main.rs) prints one JSON record per
+case. It chooses a planar displacement (x, y) toward (4, 3) and minimizes
+the remaining distance t. Three Lorentz cones encode the problem.
+
+| Constraint | Meaning |
+| --- | --- |
+| t ≥ ‖(x − 4, y − 3)‖₂ | Distance to the waypoint |
+| 2 ≥ ‖(x, y)‖₂ | Actuator limit |
+| x − clearance ≥ ‖y‖ | Stay inside the allowed approach cone |
+
+The allowed cone conservatively excludes directions outside the corridor.
+It models one displacement with ideal actuation. It does not check a
+continuous trajectory around arbitrary obstacles.
+
+With clearance 0.25, the optimum is (1.6, 1.2, 3). The static f32 solve
+uses tolerance 1e-6 and a 1,024-step cap. Before publishing, the host
+checks the raw primal and dual residuals against the original f64 data,
+compares each coordinate with an independent f64 solve, and constructs
+a dual witness from the two distance prices. Opposite prices cancel the
+x and y coefficients. The verifier checks primal and dual cone membership
+and Aᵀy = c without tolerance for the final witness, then requires an
+objective interval of width at most 1e-4. These are numerical checks
+specific to this model. The Lean suite covers other CPU examples.
+
+With clearance 3, the last two cones require both x ≤ 2 and x ≥ 3.
+The iteration limit alone leaves feasibility unknown. The host checks a
+separate analytic ray in the dual cones with Aᵀy = 0 and −bᵀy = 1 for
+the affine map Ax + b. The session retains its previous point. The demo
+withholds the command because the new constraints exclude that point.
+
+[Recorded output](../benchmarks/results/embedded-guidance.jsonl) includes
+the dual vector, objective bounds and separating ray. The checker rejects
+mutated points, dual prices and rays in the example tests.
+
+### Regenerate the cone plan
+
+```sh
+mise exec -- cargo run --locked --example emit_plan -- embedded/examples/guidance/waypoint.cone 0.4 0.4 > /tmp/guidance.rs
+diff -u embedded/examples/guidance/plan.rs /tmp/guidance.rs
+```
+
+The `.cone` extension selects the existing [benchmark input format](../benchmarks/harnesses/cblib.rs).
+Write the variable, row, nonzero and cone counts on the first line.
+Then give one line per variable (`cost lower upper`), row (`lower upper`),
+nonzero (`row column value`) and cone (`first_row offset...`), in that order.
+Indices start at zero. Use `-inf inf` for cone row bounds. The offset count
+sets the block length. See [waypoint.cone](examples/guidance/waypoint.cone).
 
 ## Stopping and fallback
 
