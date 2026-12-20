@@ -42,71 +42,75 @@ impl<S: Scalar, const R: usize, const C: usize, const Z: usize> Matrix<S, R, C, 
         Ok((start, end))
     }
 
-    fn validate(&self) -> Result<(), PlanError> {
-        let row_limit = u32::try_from(Z).map_err(|_| PlanError::MalformedRows)?;
-        let column_limit = u32::try_from(C).map_err(|_| PlanError::MalformedColumns)?;
-        let mut previous_end = 0_u32;
+    const fn layout_error(&self) -> Option<PlanError> {
+        if Z > u32::MAX as usize || R > u32::MAX as usize {
+            return Some(PlanError::MalformedRows);
+        }
 
-        for row in 0..R {
-            let end = *self.row_end.get(row).ok_or(PlanError::MalformedRows)?;
+        if C > u32::MAX as usize {
+            return Some(PlanError::MalformedColumns);
+        }
 
-            if end < previous_end || end > row_limit {
-                return Err(PlanError::MalformedRows);
+        let mut start = 0;
+        let mut row = 0;
+
+        while row < R {
+            let end = self.row_end[row];
+
+            if end < start || end > Z as u32 {
+                return Some(PlanError::MalformedRows);
             }
 
-            let start = usize::try_from(previous_end).map_err(|_| PlanError::MalformedRows)?;
-            let stop = usize::try_from(end).map_err(|_| PlanError::MalformedRows)?;
-            let mut previous_column = None;
+            let mut index = start as usize;
 
-            for index in start..stop {
-                let column = *self.column.get(index).ok_or(PlanError::MalformedColumns)?;
+            while index < end as usize {
+                let column = self.column[index];
 
-                if column >= column_limit {
-                    return Err(PlanError::MalformedColumns);
-                }
-
-                if let Some(previous) = previous_column
-                    && column <= previous
+                if column >= C as u32
+                    || (index > start as usize && column <= self.column[index - 1])
                 {
-                    return Err(PlanError::MalformedColumns);
+                    return Some(PlanError::MalformedColumns);
                 }
 
-                previous_column = Some(column);
-                let value = *self.value.get(index).ok_or(PlanError::MalformedRows)?;
-
-                if value.validate().is_err() {
-                    return Err(PlanError::NonFiniteCoefficient);
-                }
+                index += 1;
             }
 
-            previous_end = end;
+            start = end;
+            row += 1;
         }
 
-        if previous_end != row_limit {
-            return Err(PlanError::MalformedRows);
+        if start != Z as u32 {
+            return Some(PlanError::MalformedRows);
         }
 
-        Ok(())
+        None
     }
 
-    fn value_at(&self, row: usize, column: usize) -> Result<S, PlanError> {
-        let (start, end) = self.row_range(row)?;
+    // Only called on a validated layout, with row and column in range.
+    const fn value_at(&self, row: usize, column: usize) -> S {
+        let mut index = if row == 0 {
+            0
+        } else {
+            self.row_end[row - 1] as usize
+        };
 
-        for index in start..end {
-            let stored_column = *self.column.get(index).ok_or(PlanError::MalformedColumns)?;
-            let stored_column =
-                usize::try_from(stored_column).map_err(|_| PlanError::MalformedColumns)?;
+        let end = self.row_end[row] as usize;
 
-            if stored_column == column {
-                return Ok(*self.value.get(index).ok_or(PlanError::MalformedRows)?);
+        while index < end {
+            let stored = self.column[index] as usize;
+
+            if stored == column {
+                return self.value[index];
             }
 
-            if stored_column > column {
+            if stored > column {
                 break;
             }
+
+            index += 1;
         }
 
-        Ok(S::ZERO)
+        S::ZERO
     }
 
     /// Computes one row dot product with a dense vector.
@@ -193,6 +197,31 @@ impl fmt::Display for PlanError {
 impl core::error::Error for PlanError {}
 
 /// Validated static cone-program data for a fixed embedded kernel.
+///
+/// Use [`Plan::try_new`] for generic code. For `f32` and `f64`, use
+/// `try_new_const` with an explicit plan type to check the data and build
+/// the transpose at compile time. Borrow the resulting `static` in [`crate::Mcu`].
+/// The caller is responsible for a positive semidefinite Hessian and stable steps.
+///
+/// # Examples
+///
+/// ```
+/// use jkopt_embedded::{Mcu, Plan, Workspace};
+///
+/// // Two variables, one row x + y, diagonal Hessian 2I, no cones.
+/// type Qp = Plan<f32, 2, 1, 2, 2, 0>;
+/// static PLAN: Qp = match Qp::try_new_const(
+///     [2], [0, 1], [1.0, 1.0],
+///     [1, 2], [0, 1], [2.0, 2.0],
+///     [], 0.25, 0.25,
+/// ) {
+///     Ok(plan) => plan,
+///     Err(_) => panic!("invalid static QP"),
+/// };
+///
+/// let mut work = Workspace::new();
+/// let kernel = Mcu::<_, 2, 1, 2, 2, 0, 100>::new(&PLAN, &mut work);
+/// ```
 #[derive(Debug)]
 pub struct Plan<S, const N: usize, const M: usize, const A: usize, const Q: usize, const B: usize> {
     constraints: Matrix<S, M, N, A>,
@@ -203,58 +232,127 @@ pub struct Plan<S, const N: usize, const M: usize, const A: usize, const Q: usiz
     dual_step: S,
 }
 
+// Scalar trait methods and comparisons cannot be called generically in
+// const functions. Use the same constructor with native float operations
+// for static plans, and Scalar validation for the generic runtime API.
+macro_rules! plan_constructor {
+    ($word:ty, $finite:path, $($signature:tt)+) => {
+        /// Validates the matrices, cone blocks and steps and builds the transpose.
+        ///
+        /// Each matrix uses cumulative row ends (omit the initial zero),
+        /// strictly increasing zero-based columns per row and matching values.
+        /// Supply both triangles of the symmetric Hessian. See [`Plan`] for a
+        /// static initializer.
+        ///
+        /// # Errors
+        ///
+        /// Returns [`PlanError`] for malformed rows or columns, non-finite
+        /// coefficients, an asymmetric Hessian, invalid cone blocks or steps
+        /// that are non-finite or non-positive.
+        #[allow(clippy::too_many_arguments)]
+        pub $($signature)+(
+            row_end: [u32; M],
+            column: [u32; A],
+            value: [$word; A],
+            quadratic_row_end: [u32; N],
+            quadratic_column: [u32; Q],
+            quadratic_value: [$word; Q],
+            cones: [Cone; B],
+            primal_step: $word,
+            dual_step: $word,
+        ) -> Result<Self, PlanError> {
+            let constraints = Matrix { row_end, column, value };
+            let quadratic = Matrix {
+                row_end: quadratic_row_end,
+                column: quadratic_column,
+                value: quadratic_value,
+            };
+
+            if let Some(error) = constraints.layout_error() {
+                return Err(error);
+            }
+
+            let mut index = 0;
+
+            while index < A {
+                if !$finite(constraints.value[index]) {
+                    return Err(PlanError::NonFiniteCoefficient);
+                }
+
+                index += 1;
+            }
+
+            if let Some(error) = quadratic.layout_error() {
+                return Err(error);
+            }
+
+            let mut row = 0;
+            let mut index = 0;
+
+            while row < N {
+                while index < quadratic.row_end[row] as usize {
+                    let value = quadratic.value[index];
+                    let column = quadratic.column[index] as usize;
+                    let mirror = quadratic.value_at(column, row);
+
+                    if !$finite(value) || !$finite(mirror) {
+                        return Err(PlanError::NonFiniteCoefficient);
+                    }
+
+                    if value != mirror {
+                        return Err(PlanError::AsymmetricHessian);
+                    }
+
+                    index += 1;
+                }
+
+                row += 1;
+            }
+
+            if let Some(error) = cone_error::<M, B>(&cones) {
+                return Err(error);
+            }
+
+            if !$finite(primal_step) || primal_step <= <$word>::ZERO {
+                return Err(PlanError::InvalidPrimalStep);
+            }
+
+            if !$finite(dual_step) || dual_step <= <$word>::ZERO {
+                return Err(PlanError::InvalidDualStep);
+            }
+
+            Ok(Self {
+                transpose: transpose_matrix(&constraints),
+                constraints,
+                quadratic,
+                cones,
+                primal_step,
+                dual_step,
+            })
+        }
+    };
+}
+
+impl<const N: usize, const M: usize, const A: usize, const Q: usize, const B: usize>
+    Plan<f32, N, M, A, Q, B>
+{
+    plan_constructor!(f32, f32::is_finite, const fn try_new_const);
+}
+
+impl<const N: usize, const M: usize, const A: usize, const Q: usize, const B: usize>
+    Plan<f64, N, M, A, Q, B>
+{
+    plan_constructor!(f64, f64::is_finite, const fn try_new_const);
+}
+
+fn finite<S: Scalar>(value: S) -> bool {
+    value.validate().is_ok()
+}
+
 impl<S: Scalar, const N: usize, const M: usize, const A: usize, const Q: usize, const B: usize>
     Plan<S, N, M, A, Q, B>
 {
-    /// Validates raw sparse data and builds a static plan.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`PlanError`] when a compressed matrix is malformed or has a
-    /// non-finite coefficient, when the stored Hessian is not symmetric, when
-    /// a step is not finite and strictly positive, or when the cone blocks are
-    /// not disjoint ordered blocks of at least two in-range rows.
-    #[allow(clippy::too_many_arguments)]
-    pub fn try_new(
-        row_end: [u32; M],
-        column: [u32; A],
-        value: [S; A],
-        quadratic_row_end: [u32; N],
-        quadratic_column: [u32; Q],
-        quadratic_value: [S; Q],
-        cones: [Cone; B],
-        primal_step: S,
-        dual_step: S,
-    ) -> Result<Self, PlanError> {
-        let constraints = Matrix {
-            row_end,
-            column,
-            value,
-        };
-        constraints.validate()?;
-        let transpose = transpose_matrix(&constraints)?;
-        let quadratic = Matrix {
-            row_end: quadratic_row_end,
-            column: quadratic_column,
-            value: quadratic_value,
-        };
-        quadratic.validate()?;
-        check_symmetric(&quadratic)?;
-
-        validate_cones::<M, B>(&cones)?;
-
-        let primal_step = validate_step(primal_step, PlanError::InvalidPrimalStep)?;
-        let dual_step = validate_step(dual_step, PlanError::InvalidDualStep)?;
-
-        Ok(Self {
-            constraints,
-            transpose,
-            quadratic,
-            cones,
-            primal_step,
-            dual_step,
-        })
-    }
+    plan_constructor!(S, finite, fn try_new);
 
     /// Returns the cone blocks in plan order.
     pub fn cones(&self) -> &[Cone] {
@@ -309,142 +407,83 @@ impl<S: Scalar, const N: usize, const M: usize, const A: usize, const Q: usize, 
     }
 }
 
-fn validate_step<S: Scalar>(step: S, error: PlanError) -> Result<S, PlanError> {
-    let step = step.validate().map_err(|_| error)?;
+const fn cone_error<const M: usize, const B: usize>(cones: &[Cone; B]) -> Option<PlanError> {
+    let mut previous_end = 0;
+    let mut index = 0;
 
-    if step > S::ZERO { Ok(step) } else { Err(error) }
-}
+    while index < B {
+        let cone = cones[index];
 
-fn validate_cones<const M: usize, const B: usize>(cones: &[Cone; B]) -> Result<(), PlanError> {
-    let row_limit = u32::try_from(M).map_err(|_| PlanError::ConeOutOfRange)?;
-    let mut previous_end = 0_u32;
-
-    for cone in cones {
         if cone.len < 2 {
-            return Err(PlanError::ConeTooShort);
+            return Some(PlanError::ConeTooShort);
         }
 
-        let end = cone
-            .first
-            .checked_add(cone.len)
-            .ok_or(PlanError::ConeOutOfRange)?;
+        let Some(end) = cone.first.checked_add(cone.len) else {
+            return Some(PlanError::ConeOutOfRange);
+        };
 
-        if cone.first >= row_limit || end > row_limit {
-            return Err(PlanError::ConeOutOfRange);
+        if end > M as u32 {
+            return Some(PlanError::ConeOutOfRange);
         }
 
         if cone.first < previous_end {
-            return Err(PlanError::OverlappingCone);
+            return Some(PlanError::OverlappingCone);
         }
 
         previous_end = end;
+        index += 1;
     }
 
-    Ok(())
+    None
 }
 
-fn check_symmetric<S: Scalar, const N: usize, const Z: usize>(
-    matrix: &Matrix<S, N, N, Z>,
-) -> Result<(), PlanError> {
-    for row in 0..N {
-        let (start, end) = matrix.row_range(row)?;
-
-        for index in start..end {
-            let column = *matrix
-                .column
-                .get(index)
-                .ok_or(PlanError::MalformedColumns)?;
-            let column = usize::try_from(column).map_err(|_| PlanError::MalformedColumns)?;
-            let value = *matrix.value.get(index).ok_or(PlanError::MalformedRows)?;
-            let mirror = matrix.value_at(column, row)?;
-
-            if value != mirror {
-                return Err(PlanError::AsymmetricHessian);
-            }
-        }
-    }
-
-    Ok(())
-}
-
-fn transpose_matrix<S: Scalar, const R: usize, const C: usize, const Z: usize>(
+// The validated CSR layout guarantees all indices and prefix sums fit in
+// u32 and usize. Each source row contributes at most once per column.
+const fn transpose_matrix<S: Scalar, const R: usize, const C: usize, const Z: usize>(
     source: &Matrix<S, R, C, Z>,
-) -> Result<Matrix<S, C, R, Z>, PlanError> {
-    let mut counts = [0_u32; C];
+) -> Matrix<S, C, R, Z> {
+    let mut transpose = Matrix {
+        row_end: [0; C],
+        column: [0; Z],
+        value: [S::ZERO; Z],
+    };
 
-    for index in 0..Z {
-        let column = *source
-            .column
-            .get(index)
-            .ok_or(PlanError::MalformedColumns)?;
-        let column = usize::try_from(column).map_err(|_| PlanError::MalformedColumns)?;
-        let count = counts.get_mut(column).ok_or(PlanError::MalformedColumns)?;
-        *count = count.checked_add(1).ok_or(PlanError::MalformedRows)?;
+    let mut index = 0;
+
+    while index < Z {
+        transpose.row_end[source.column[index] as usize] += 1;
+        index += 1;
     }
 
-    let mut row_end = [0_u32; C];
-    let mut running = 0_u32;
+    // Turn counts into write cursors. Inserting the entries advances
+    // each cursor from its row start to the final exclusive row end.
+    let mut offset = 0;
+    let mut column = 0;
 
-    for column in 0..C {
-        let count = *counts.get(column).ok_or(PlanError::MalformedRows)?;
-        running = running.checked_add(count).ok_or(PlanError::MalformedRows)?;
-        *row_end.get_mut(column).ok_or(PlanError::MalformedRows)? = running;
+    while column < C {
+        let count = transpose.row_end[column];
+        transpose.row_end[column] = offset;
+        offset += count;
+        column += 1;
     }
 
-    let mut next = [0_u32; C];
+    let mut row = 0;
+    let mut index = 0;
 
-    for column in 0..C {
-        let start = if column == 0 {
-            0
-        } else {
-            *row_end.get(column - 1).ok_or(PlanError::MalformedRows)?
-        };
-        *next.get_mut(column).ok_or(PlanError::MalformedRows)? = start;
-    }
-
-    let mut storage_column = [0_u32; Z];
-    let mut storage_value = [S::ZERO; Z];
-    let mut source_start = 0_u32;
-
-    for row in 0..R {
-        let source_end = *source.row_end.get(row).ok_or(PlanError::MalformedRows)?;
-        let start = usize::try_from(source_start).map_err(|_| PlanError::MalformedRows)?;
-        let stop = usize::try_from(source_end).map_err(|_| PlanError::MalformedRows)?;
-
-        for index in start..stop {
-            let column = *source
-                .column
-                .get(index)
-                .ok_or(PlanError::MalformedColumns)?;
-            let column = usize::try_from(column).map_err(|_| PlanError::MalformedColumns)?;
-            let position = *next.get(column).ok_or(PlanError::MalformedRows)?;
-            let position = usize::try_from(position).map_err(|_| PlanError::MalformedRows)?;
-            let row_u32 = u32::try_from(row).map_err(|_| PlanError::MalformedRows)?;
-            *storage_column
-                .get_mut(position)
-                .ok_or(PlanError::MalformedRows)? = row_u32;
-
-            *storage_value
-                .get_mut(position)
-                .ok_or(PlanError::MalformedRows)? =
-                *source.value.get(index).ok_or(PlanError::MalformedRows)?;
-
-            let slot = next.get_mut(column).ok_or(PlanError::MalformedRows)?;
-            *slot = position
-                .checked_add(1)
-                .ok_or(PlanError::MalformedRows)?
-                .try_into()
-                .map_err(|_| PlanError::MalformedRows)?;
+    while row < R {
+        while index < source.row_end[row] as usize {
+            let column = source.column[index] as usize;
+            let position = transpose.row_end[column] as usize;
+            transpose.column[position] = row as u32;
+            transpose.value[position] = source.value[index];
+            transpose.row_end[column] += 1;
+            index += 1;
         }
 
-        source_start = source_end;
+        row += 1;
     }
 
-    Ok(Matrix {
-        row_end,
-        column: storage_column,
-        value: storage_value,
-    })
+    transpose
 }
 
 /// Problem vectors and bounds passed to a kernel run.
