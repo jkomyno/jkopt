@@ -9,6 +9,9 @@ use jkopt_embedded::{Inputs, Interval, Mcu, State, StaticSolver, Stop, Workspace
 const PERIOD: Duration = Duration::from_millis(5);
 const DT: f32 = PERIOD.as_secs_f32();
 const BLOCK: f32 = 0.2;
+const MAX_ACCEL: f32 = 2.0;
+const MAX_SPEED: f32 = 1.5;
+const FENCE: f32 = 2.0;
 const LIMIT: u32 = 256;
 const TOLERANCE: f32 = 1e-4;
 const FRAMES: usize = 2400;
@@ -23,6 +26,22 @@ impl Axis {
     fn advance(&mut self, acceleration: f32) {
         self.position += DT * (self.velocity + 0.5 * DT * acceleration);
         self.velocity += DT * acceleration;
+    }
+
+    fn brake(self) -> f32 {
+        (-self.velocity / DT).clamp(-MAX_ACCEL, MAX_ACCEL)
+    }
+
+    fn can_stop_after(mut self, acceleration: f32) -> bool {
+        if acceleration.abs() > MAX_ACCEL {
+            return false;
+        }
+
+        self.advance(acceleration);
+        // Reserve 1 mm for rounding and the final partial braking step.
+        let stop = self.position + self.velocity * self.velocity.abs() / (2.0 * MAX_ACCEL);
+
+        self.velocity.abs() <= MAX_SPEED && self.position.abs().max(stop.abs()) <= FENCE - 0.001
     }
 
     fn problem(self, target: f32) -> ([f32; axis::N], [Interval<f32>; axis::M]) {
@@ -66,8 +85,8 @@ impl Flight {
     fn observe(&mut self, plant: [Axis; 3], target: [f32; 3], [x, y, z]: [f32; 3]) {
         for (axis, goal) in plant.into_iter().zip(target) {
             self.squared_error += (axis.position - goal).powi(2);
-            self.position_excess = self.position_excess.max(axis.position.abs() - 2.0);
-            self.speed_excess = self.speed_excess.max(axis.velocity.abs() - 1.5);
+            self.position_excess = self.position_excess.max(axis.position.abs() - FENCE);
+            self.speed_excess = self.speed_excess.max(axis.velocity.abs() - MAX_SPEED);
         }
 
         let lateral = x.hypot(y);
@@ -94,7 +113,6 @@ fn simulate(
     });
 
     let mut plant = [Axis::default(); 3];
-    let mut command = [0.0; 3];
     let mut flight = Flight::default();
 
     for (frame, time) in times.iter_mut().enumerate() {
@@ -138,14 +156,16 @@ fn simulate(
             }
         }
 
+        let safe = complete && (0..3).all(|i| plant[i].can_stop_after(proposed[i]));
         *time = elapsed(frame, start);
         flight.misses += usize::from(*time >= PERIOD);
 
-        if complete && *time < PERIOD {
-            command = proposed;
+        let command = if safe && *time < PERIOD {
+            proposed
         } else {
             flight.fallbacks += 1;
-        }
+            plant.map(Axis::brake)
+        };
 
         for (axis, acceleration) in plant.iter_mut().zip(command) {
             axis.advance(acceleration);
@@ -214,13 +234,64 @@ fn expired_frames_hold_hover() {
 }
 
 #[test]
-fn sustained_outage_holds_the_last_acceleration() {
+fn sustained_outage_brakes_in_both_directions() {
+    for cutoff in [1, 150, 1000, 1700] {
+        let flight = simulate(
+            |frame, _| {
+                if frame < cutoff {
+                    Duration::ZERO
+                } else {
+                    PERIOD
+                }
+            },
+            &mut [Duration::ZERO; FRAMES],
+        );
+
+        assert_eq!(flight.misses, FRAMES - cutoff);
+        assert_eq!(flight.fallbacks, FRAMES - cutoff);
+        assert_eq!(flight.position_excess, 0.0);
+        assert_eq!(flight.speed_excess, 0.0);
+        assert_eq!(flight.thrust_excess, 0.0);
+        assert_eq!(flight.tilt_excess, 0.0);
+    }
+}
+
+#[test]
+fn rejects_commands_that_leave_too_little_braking_distance() {
+    for sign in [-1.0, 1.0] {
+        let mut axis = Axis {
+            position: sign * 1.748,
+            velocity: sign,
+        };
+        assert!(!axis.can_stop_after(sign * MAX_ACCEL));
+        assert!(axis.can_stop_after(axis.brake()));
+
+        for _ in 0..110 {
+            axis.advance(axis.brake());
+            assert!(axis.position.abs() <= FENCE);
+        }
+
+        assert!(axis.velocity.abs() < 1e-6);
+    }
+}
+
+#[test]
+fn resumes_tracking_after_a_dropout() {
     let flight = simulate(
-        |frame, _| if frame == 0 { Duration::ZERO } else { PERIOD },
+        |frame, _| {
+            if (120..200).contains(&frame) {
+                PERIOD
+            } else {
+                Duration::ZERO
+            }
+        },
         &mut [Duration::ZERO; FRAMES],
     );
-    assert_eq!(flight.misses, FRAMES - 1);
-    assert_eq!(flight.fallbacks, FRAMES - 1);
-    assert!(flight.position_excess > 0.0);
-    assert!(flight.speed_excess > 0.0);
+
+    assert_eq!(flight.misses, 80);
+    assert_eq!(flight.fallbacks, flight.misses + flight.capped);
+    assert!(flight.fallbacks < 120, "{flight:?}");
+    assert_eq!(flight.position_excess, 0.0);
+    assert_eq!(flight.speed_excess, 0.0);
+    assert!(flight.rms() < 0.8);
 }

@@ -43,9 +43,14 @@ A zero tick budget interrupts the solve. The session checks the clock again
 after the acceptance callback. A failed solve preserves the previous accepted
 point, which may be infeasible under new inputs. The example applies a new
 command only when all three axes finish within one shared 5 ms budget.
-Otherwise it holds the previous command, initially hover. Sustained dropouts
-can violate the geofence. This simulation assumes ideal attitude control
-and provides no flight safety guarantee.
+The controller also checks the next velocity and reserves room to stop
+before the fence. On a timeout, iteration cap or failed stopping check,
+it brakes each axis at up to 2 m/s² until stationary. The last step cancels
+the remaining velocity in one frame. A 1 mm margin covers rounding and
+the extra distance of that partial step (at most 2 × DT² / 8, or 6.25 µm).
+This assumes the initial state is stoppable, ideal attitude control and
+a working 200 Hz fallback loop even when the solver misses its deadline.
+It provides no flight safety guarantee.
 
 ## Model and measurement
 
@@ -75,7 +80,7 @@ observed constraint violations, and 3D position RMS below 0.8 m over all
 2,400 frames including waypoint changes. Use the spread across five fresh
 processes to judge timing variation.
 
-## Host measurements
+## Host measurements before the braking check
 
 [Five release runs](../benchmarks/results/embedded-mpc-m1-pro.jsonl) on an
 Apple M1 Pro with macOS 27.2.1 and Rust 1.100.0 produced the following results.
