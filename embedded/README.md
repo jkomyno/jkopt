@@ -10,10 +10,13 @@ The example prints one JSON record per flight. Only the host harness uses
 `std`. The solver keeps its plan, workspace and persistent state in fixed
 arrays. Each axis has its own warm start and shares the same static plan.
 
+See [robust MPC](../benchmarks/robust-mpc.md) for disturbance sweeps,
+deadline measurements and replay against OSQP and Clarabel.
+
 ## Generate a plan offline
 
 ```sh
-mise exec -- cargo run --locked --example emit_plan -- embedded/examples/mpc/axis.qps 0.4 4.0 > /tmp/axis.rs
+mise exec -- cargo run --locked --example emit_plan -- embedded/examples/mpc/axis.qps 0.24 10.0 > /tmp/axis.rs
 diff -u embedded/examples/mpc/axis.rs /tmp/axis.rs
 ```
 
@@ -120,9 +123,9 @@ three constrain velocity to ±1.5 m/s. Bounding each acceleration by
 ±2 m/s² keeps total thrust below 12.2 N and tilt below 20 degrees at
 9.81 m/s² gravity. The harness independently measures all four limits
 on the simulated trajectory. For these matrices the Condat-Vu step
-condition holds because 1/0.4 = 2.5 exceeds half the largest absolute
-Hessian row sum plus 4 times the squared Frobenius norm of the constraint
-matrix (1.204 + 4 × 0.2584).
+condition holds because 1/0.24 ≈ 4.167 exceeds half the largest absolute
+Hessian row sum plus 10 times the squared Frobenius norm of the constraint
+matrix (1.204 + 10 × 0.2584).
 
 Each sample starts before the first axis updates its objective and bounds
 and ends after command extraction. It includes clock polling and residual

@@ -176,7 +176,7 @@ mod tests {
         let text = fs::read_to_string("embedded/examples/mpc/axis.qps").unwrap();
         let generated = fs::read_to_string("embedded/examples/mpc/axis.rs").unwrap();
 
-        assert_eq!(emit(&text, 0.4, 4.0).unwrap(), generated);
+        assert_eq!(emit(&text, 0.24, 10.0).unwrap(), generated);
 
         let text = fs::read_to_string("embedded/examples/guidance/waypoint.cone").unwrap();
         let problem = cone_input::read(&text).unwrap();

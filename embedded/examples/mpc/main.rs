@@ -1,6 +1,9 @@
 //! Closed-loop translational quadrotor MPC. See embedded/README.md for the model.
 
 mod axis;
+mod stress;
+
+use stress::{Controller, Experiment, Trace};
 
 use std::time::{Duration, Instant};
 
@@ -44,16 +47,23 @@ impl Axis {
         self.velocity.abs() <= MAX_SPEED && self.position.abs().max(stop.abs()) <= FENCE - 0.001
     }
 
-    fn problem(self, target: f32) -> ([f32; axis::N], [Interval<f32>; axis::M]) {
+    fn problem(
+        self,
+        target: f32,
+        controller: Controller,
+    ) -> ([f32; axis::N], [Interval<f32>; axis::M]) {
         let mut rows = *axis::INPUTS.rows;
         let mut objective = *axis::INPUTS.objective;
 
         for k in 0..axis::N {
             let drift = self.position + (k + 1) as f32 * BLOCK * self.velocity;
 
-            for (row, shift) in [(k, drift), (k + axis::N, self.velocity)] {
-                rows[row].lower = rows[row].lower.map(|v| v - shift);
-                rows[row].upper = rows[row].upper.map(|v| v - shift);
+            let (position, speed) = controller.margins(k);
+
+            for (row, shift, margin) in [(k, drift, position), (k + axis::N, self.velocity, speed)]
+            {
+                rows[row].lower = rows[row].lower.map(|v| v - shift + margin);
+                rows[row].upper = rows[row].upper.map(|v| v - shift - margin);
             }
 
             for (j, cost) in objective[..=k].iter_mut().enumerate() {
@@ -79,6 +89,8 @@ struct Flight {
     iterations: u32,
     peak_iterations: u32,
     max_residual: f32,
+    settled: usize,
+    recovery_ms: Option<usize>,
 }
 
 impl Flight {
@@ -103,8 +115,18 @@ impl Flight {
 }
 
 fn simulate(
+    elapsed: impl FnMut(usize, Instant) -> Duration,
+    times: &mut [Duration; FRAMES],
+) -> Flight {
+    simulate_case(elapsed, times, Controller::Nominal, Trace::default(), false)
+}
+
+fn simulate_case(
     mut elapsed: impl FnMut(usize, Instant) -> Duration,
     times: &mut [Duration; FRAMES],
+    controller: Controller,
+    trace: Trace,
+    export: bool,
 ) -> Flight {
     let mut storage = [const { (Workspace::new(), State::new()) }; 3];
     let mut solvers = storage.each_mut().map(|(scratch, state)| {
@@ -112,17 +134,39 @@ fn simulate(
         StaticSolver::new(kernel, state, TOLERANCE).expect("positive tolerance")
     });
 
+    let mut queue = [[0.0; 3]; stress::MAX_DELAY];
     let mut plant = [Axis::default(); 3];
     let mut flight = Flight::default();
 
+    let mut last = [Axis::default(); 3];
+    let targets = [[1.0, -0.5, 0.75], [-0.75, 1.0, 0.25], [0.0; 3]];
+
     for (frame, time) in times.iter_mut().enumerate() {
-        let target = [[1.0, -0.5, 0.75], [-0.75, 1.0, 0.25], [0.0; 3]][frame / 800];
+        let target = targets[frame / 800];
         let start = Instant::now();
+        let mut measured = trace.measure(frame, plant);
+        let mut goal = target;
+
+        if controller != Controller::Nominal {
+            // The route is known 100 ms ahead. Tracking and recovery are
+            // always scored against the current, unshifted target.
+            goal = targets[((frame + 20) / 800).min(targets.len() - 1)];
+
+            if frame > 0 {
+                // Position is noise-free here. The difference measures mean
+                // speed over the previous frame, independent of velocity bias.
+                for (now, before) in measured.iter_mut().zip(last) {
+                    now.velocity = (now.position - before.position) / DT;
+                }
+            }
+            last = measured;
+        }
+
         let mut proposed = [0.0; 3];
         let mut complete = true;
 
         for i in 0..3 {
-            let (objective, rows) = plant[i].problem(target[i]);
+            let (objective, rows) = measured[i].problem(goal[i], controller);
             let inputs = Inputs {
                 objective: &objective,
                 rows: &rows,
@@ -135,6 +179,22 @@ fn simulate(
             );
             flight.iterations += report.iterations;
             flight.peak_iterations = flight.peak_iterations.max(report.iterations);
+
+            if export && i == 0 && !trace.missed(frame) {
+                let lower = rows.map(|row| row.lower.unwrap());
+                let upper = rows.map(|row| row.upper.unwrap());
+                let answer = match (report.stop, solvers[i].certified()) {
+                    (Stop::Converged, Some(point)) => {
+                        format!(r#""x":{:?},"y":{:?}"#, point.x, point.y)
+                    }
+                    _ => r#""x":null,"y":null"#.to_owned(),
+                };
+
+                println!(
+                    r#"{{"controller":"{controller:?}","frame":{frame},"q":{objective:?},"l":{lower:?},"u":{upper:?},"stop":"{:?}",{answer}}}"#,
+                    report.stop
+                );
+            }
 
             match report.stop {
                 Stop::Converged => {
@@ -156,7 +216,7 @@ fn simulate(
             }
         }
 
-        let safe = complete && (0..3).all(|i| plant[i].can_stop_after(proposed[i]));
+        let safe = complete && (0..3).all(|i| measured[i].can_stop_after(proposed[i]));
         *time = elapsed(frame, start);
         flight.misses += usize::from(*time >= PERIOD);
 
@@ -164,20 +224,39 @@ fn simulate(
             proposed
         } else {
             flight.fallbacks += 1;
-            plant.map(Axis::brake)
+            measured.map(Axis::brake)
         };
 
-        for (axis, acceleration) in plant.iter_mut().zip(command) {
+        let applied = if trace.delay == 0 {
+            command
+        } else {
+            std::mem::replace(&mut queue[frame % trace.delay], command)
+        };
+
+        let mut acceleration = applied;
+        acceleration[0] += trace.wind(frame);
+
+        for (axis, acceleration) in plant.iter_mut().zip(acceleration) {
             axis.advance(acceleration);
         }
 
-        flight.observe(plant, target, command);
+        flight.observe(plant, target, applied);
+        stress::recovery(frame, plant, target, &mut flight);
     }
 
     flight
 }
 
 fn main() {
+    match std::env::args().nth(1).as_deref() {
+        Some("--stress") => return stress::sweep(Experiment::Timed),
+        Some("--ablation") => return stress::sweep(Experiment::Ablation),
+        Some("--grid") => return stress::sweep(Experiment::Grid),
+        Some("--export") => return stress::sweep(Experiment::Export),
+        Some(arg) => panic!("unknown option {arg}"),
+        None => (),
+    }
+
     let mut times = [Duration::ZERO; FRAMES];
     let flight = simulate(|_, start| start.elapsed(), &mut times);
     let cold_ns = times[0].as_nanos();

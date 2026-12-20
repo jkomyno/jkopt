@@ -15,8 +15,8 @@ pub static PLAN: Model = match Model::try_new_const(
     [0, 1, 2, 0, 1, 2, 0, 1, 2],
     [1.8, 0.448, 0.16, 0.448, 1.32, 0.128, 0.16, 0.128, 1.096],
     [],
-    0.4,
-    4.0,
+    0.24,
+    10.0,
 ) {
     Ok(plan) => plan,
     Err(_) => panic!("invalid generated plan"),
