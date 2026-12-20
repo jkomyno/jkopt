@@ -122,6 +122,11 @@ path = "benchmarks/harnesses/netlib.rs"
 harness = false
 
 [[bench]]
+name = "infeas"
+path = "benchmarks/harnesses/infeas.rs"
+harness = false
+
+[[bench]]
 name = "assignment"
 path = "benchmarks/harnesses/assignment.rs"
 harness = false
