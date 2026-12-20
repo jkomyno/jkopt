@@ -180,6 +180,7 @@ fn root(
             previous = newton - s;
             newton
         };
+
         let converged = (next - s).abs() <= NEWTON_TOLERANCE * next.abs() + 1e-14 * reference.abs();
         s = next;
 
@@ -329,6 +330,7 @@ impl Embedding {
         for ((out, y), ax) in out.y.iter_mut().zip(&z.y).zip(&work.ax) {
             *out = y - sigma * ax;
         }
+
         let alpha_tilde = z.alpha - sigma * z.tau;
         // (α⁺, y⁺) = (α̃, ỹ) + Π_K(−α̃, −ỹ), with v = −ỹ held in out.y meanwhile.
         out.y.iter_mut().for_each(|v| *v = -*v);
@@ -345,6 +347,7 @@ impl Embedding {
             let (lo, hi) = scaled_box(lower, upper, s);
             *v = v.clamp(lo, hi) - *v;
         }
+
         out.alpha = alpha_tilde + s;
 
         // x̃ = x + ηAᵀ(2y⁺ − y), written to out.x, and τ̃ = τ + μ(2α⁺ − α).
@@ -357,6 +360,7 @@ impl Embedding {
         for ((out, x), aty) in out.x.iter_mut().zip(&z.x).zip(aty.iter()) {
             *out = x + eta * aty;
         }
+
         let tau_tilde = z.tau + mu * (2.0 * out.alpha - z.alpha);
         let (tau, primal_evaluations) =
             self.primal_scale(&out.x, steps, tau_tilde, histories[1].start());
@@ -372,6 +376,7 @@ impl Embedding {
             let (lo, hi) = scaled_box(lower, upper, tau);
             *x = (*x - eta * c * tau).clamp(lo, hi);
         }
+
         out.tau = tau;
 
         dual_evaluations + primal_evaluations
@@ -465,6 +470,7 @@ impl Weight {
             self.integral = 0.0;
             return;
         }
+
         let (primal, dual, gap) = residuals.map_or((f64::NAN, f64::NAN, f64::NAN), |k| {
             (k.primal, k.dual, k.gap)
         });
@@ -493,6 +499,7 @@ impl Weight {
         let ratio = primal.max(gap) / dual.max(gap);
         let trusted =
             in_range(primal_distance) && in_range(dual_distance) && ratio > 1e-7 && ratio < 1e7;
+
         let error = dual_distance.ln() - primal_distance.ln() - self.value.ln();
 
         if !error.is_finite() {
@@ -583,9 +590,11 @@ fn recession_residual(problem: &Problem, x: &[f64], ax: &[f64]) -> f64 {
         .map(|(c, x)| c * x)
         .sum::<f64>()
         * problem.sense().sign();
+
     let off = |v: f64, bounds: &Bounds, i: usize| {
         (v - recession(v, bounds.lower()[i], bounds.upper()[i])).abs()
     };
+
     let residual = x
         .iter()
         .enumerate()
@@ -634,6 +643,7 @@ impl Session {
         let (rows, vars) = (problem.row_bounds(), problem.var_bounds());
         let (mut scaling, a) = Scaling::new(problem.constraints(), rows, problem.objective(), &[]);
         scaling.scale_lp_costs(problem.objective(), vars);
+
         let norm = scaling::scaled_norm(&a);
         let base = if norm > 0.0 { STEP_SAFETY / norm } else { 1.0 };
         let embedding = Embedding::new(
@@ -661,11 +671,13 @@ impl Session {
         let mut x: Vec<f64> = z.x.iter().map(|v| v / z.tau).collect();
         let mut y: Vec<f64> = z.y.iter().map(|v| v / z.tau).collect();
         self.scaling.to_original(&mut x, &mut y);
+
         let vars = problem.var_bounds();
 
         for ((x, &lower), &upper) in x.iter_mut().zip(vars.lower()).zip(vars.upper()) {
             *x = x.clamp(lower, upper);
         }
+
         (x, y)
     }
 
@@ -702,6 +714,7 @@ impl Session {
             if let Some(proof) = proof.take() {
                 break (proof.status(), Some(proof));
             }
+
             settings.report(iterations);
 
             if iterations >= settings.iteration_limit {
@@ -735,9 +748,11 @@ impl Session {
                 for ((z, &t), &a) in z.x.iter_mut().zip(&image.x).zip(&anchor.x) {
                     halpern(z, t, a);
                 }
+
                 for ((z, &t), &a) in z.y.iter_mut().zip(&image.y).zip(&anchor.y) {
                     halpern(z, t, a);
                 }
+
                 epoch += 1;
             }
             iterations += batch;
@@ -759,11 +774,13 @@ impl Session {
             if let Some(proof) = evaluation.certificate {
                 break (proof.status(), Some(proof));
             }
+
             if let (Some((x, y)), Some(kkt)) = (evaluation.candidate, evaluation.kkt) {
                 if kkt.worst() <= settings.tolerance {
                     best = Some((x, y, kkt));
                     break (Status::Optimal, None);
                 }
+
                 if best
                     .as_ref()
                     .is_none_or(|(_, _, b)| kkt.worst() < b.worst())
@@ -777,6 +794,7 @@ impl Session {
                 || error <= SUFFICIENT_DECAY * initial_error
                 || (error <= NECESSARY_DECAY * initial_error && error > last_error)
                 || epoch as f64 >= ARTIFICIAL_RESTART * iterations as f64;
+
             last_error = error;
 
             if restart {
@@ -787,6 +805,7 @@ impl Session {
                     .map(|(a, b)| (a - b).powi(2))
                     .sum::<f64>()
                     + self.base * self.base / STEP_SAFETY * (image.tau - anchor.tau).powi(2);
+
                 let dual = image
                     .y
                     .iter()
@@ -807,6 +826,7 @@ impl Session {
                 for history in &mut histories {
                     history.0.iter_mut().for_each(|s| *s *= factor);
                 }
+
                 anchor.clone_from(&image);
                 z.clone_from(&image);
                 steps = Steps::new(self.base, weight.value);
@@ -827,6 +847,7 @@ impl Session {
                     .zip(problem.var_bounds().upper())
                     .map(|(&l, &u)| 0.0_f64.clamp(l, u))
                     .collect();
+
                 let y = vec![0.0; rows];
                 let kkt = kkt::evaluate(problem, &x, &y, &mut products);
                 (x, y, kkt)
@@ -907,6 +928,7 @@ impl Session {
         if ratio > CERTIFICATE_GATE || normalized < 1e-10 {
             rays.push((image.x.clone(), image.y.clone()));
         }
+
         rays.push((
             (0..cols)
                 .map(|j| recession(image.x[j] - anchor.x[j], var_lower[j], var_upper[j]))
@@ -917,7 +939,9 @@ impl Session {
         ));
 
         let mut certificate = None;
+
         let mut scaled_ax = vec![0.0; rows];
+
         let mut scaled_aty = vec![0.0; cols];
 
         for (x, y) in rays {
@@ -931,11 +955,13 @@ impl Session {
             if farkas_residual(problem, &y, aty) <= RAY_SCREEN {
                 certificate = certificate::farkas(problem, problem.var_bounds(), y);
             }
+
             if certificate.is_none() && recession_residual(problem, &x, ax) <= RAY_SCREEN {
                 let points = best
                     .iter()
                     .map(|(x, _, _)| x.clone())
                     .chain(candidate.iter().map(|(x, _)| x.clone()));
+
                 let origin = problem
                     .var_bounds()
                     .lower()
@@ -943,6 +969,7 @@ impl Session {
                     .zip(problem.var_bounds().upper())
                     .map(|(&l, &u)| 0.0_f64.clamp(l, u))
                     .collect();
+
                 let direction = certificate::checked_ray(x, |d| certificate::improves(problem, d));
                 certificate = direction.and_then(|d| {
                     certificate::unbounded(
@@ -953,6 +980,7 @@ impl Session {
                     )
                 });
             }
+
             if certificate.is_some() {
                 break;
             }
@@ -1115,6 +1143,7 @@ mod tests {
                 .sum();
             (s - t).powi(2) + tail
         };
+
         let (mut low, mut high) = (0.0, t.hypot(scaling::norm(v)) + 1.0);
 
         for _ in 0..400 {
@@ -1154,6 +1183,7 @@ mod tests {
                     v.clamp(lo, hi)
                 })
                 .collect();
+
             let orthogonal = s * (t - s)
                 + projected
                     .iter()
@@ -1174,6 +1204,7 @@ mod tests {
             let kinks: Vec<(f64, f64)> = (0..6)
                 .map(|_| (rng.range(0.0, 4.0), rng.range(0.0, 3.0)))
                 .collect();
+
             let f = |s: f64| t - s - kinks.iter().map(|(k, w)| w * (s - k).max(0.0)).sum::<f64>();
             let slope = |s: f64| {
                 1.0 + kinks
@@ -1182,6 +1213,7 @@ mod tests {
                     .map(|(_, w)| w)
                     .sum::<f64>()
             };
+
             let (s, evaluations) = root(rng.range(0.0, 6.0), 1.0, t, |s| (f(s), slope(s)));
 
             let (mut low, mut high) = (0.0, t.abs() + 1.0);
@@ -1262,6 +1294,7 @@ mod tests {
             Bounds::new(vec![0.0; 2], vec![1.0; 2]).unwrap(),
         )
         .unwrap();
+
         // x0 + x1 = 1 and 2 x0 + 2 x1 = 3 with free variables: the ray
         // needs exact cancellation on both columns.
         let free = Problem::maximize(
@@ -1293,6 +1326,7 @@ mod tests {
             Bounds::nonnegative(2),
         )
         .unwrap();
+
         // max x0 subject to x0 − x1 = 0 with free variables.
         let maximize = Problem::maximize(
             vec![1.0, 0.0],
@@ -1318,6 +1352,7 @@ mod tests {
         // minimize −x − 2y subject to x + y <= 4, x + 3y <= 6, x, y >= 0.
         let a =
             Csr::from_triplets(2, 2, [(0, 0, 1.0), (0, 1, 1.0), (1, 0, 1.0), (1, 1, 3.0)]).unwrap();
+
         let rows = Bounds::at_most(vec![4.0, 6.0]).unwrap();
         let minimize = Problem::minimize(
             vec![-1.0, -2.0],
@@ -1326,6 +1361,7 @@ mod tests {
             Bounds::nonnegative(2),
         )
         .unwrap();
+
         let maximize = Problem::maximize(vec![1.0, 2.0], a, rows, Bounds::nonnegative(2)).unwrap();
 
         for (problem, objective) in [(minimize, -5.0), (maximize, 5.0)] {
@@ -1391,6 +1427,7 @@ mod tests {
             .clone()
             .with_quadratic(Csr::from_triplets(1, 1, [(0, 0, 1.0)]).unwrap())
             .unwrap();
+
         let f32 = Settings {
             precision: Precision::F32,
             ..Settings::default()

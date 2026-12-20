@@ -25,6 +25,7 @@ fn main() -> Result<(), String> {
             files.push(arg);
             continue;
         }
+
         let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
         let bad = |error: &dyn std::fmt::Display| format!("{arg} {value:?}: {error}");
 
@@ -60,6 +61,7 @@ fn main() -> Result<(), String> {
             (Status::Optimal, _) => r.primal.max(r.dual).max(r.gap) <= settings.tolerance,
             _ => false,
         };
+
         let name = std::path::Path::new(path)
             .file_name()
             .and_then(|name| name.to_str())

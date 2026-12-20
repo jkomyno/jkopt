@@ -786,6 +786,7 @@ impl Solver {
         if problem.quadratic().is_some() || !problem.cones().is_empty() {
             return Err(SettingsError::ProblemMismatch);
         }
+
         if settings.device != Device::Cpu {
             return Err(SettingsError::DeviceUnavailable {
                 device: settings.device,
@@ -797,6 +798,7 @@ impl Solver {
                 precision: settings.precision,
             });
         }
+
         if settings.threads != 1 {
             return Err(SettingsError::ThreadsUnavailable);
         }
