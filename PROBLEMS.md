@@ -3,18 +3,45 @@
 See [benchmarks](benchmarks/README.md) for run history and
 [embedded examples](embedded/README.md) for working demos.
 
-## Next three priorities
+## High priorities
 
-1. **Prove more [MIPLIB infeasibility and unboundedness cases](benchmarks/miplib-infeas.md#local-hsd-follow-up-on-apple-m1-pro).**
+1. **Choose the [algorithm and device](#algorithm-and-device-selection) together.**
+   On `assignment-708`, CPU auto used specialized matching and beat Metal
+   PDHG by 140×. With both devices running PDHG, Metal beat one CPU thread by 3.49×.
+2. **Prove more [MIPLIB infeasibility and unboundedness cases](benchmarks/miplib-infeas.md#local-hsd-follow-up-on-apple-m1-pro).**
    On the M1 Pro, HSD verified 36/60 LPs. The 24 timeouts alone put a
    7.41 s floor under SGM10. The 100× target requires about 0.14 s,
    down from the 14.13 s baseline and 12.13 s in the latest sweep.
-2. **Generalize [exact SOCP recovery](benchmarks/socp-certificates.md#exact-replay).**
+3. **Generalize [exact SOCP recovery](benchmarks/socp-certificates.md#exact-replay).**
    Recognize balance and scheduling structures without pinned column layouts
    and test unseen CBLIB instances. Keep verification on original rows.
-3. **Close the [larger fleet](benchmarks/fleet.md#root-repair) search gap.**
+4. **Close the [larger fleet](benchmarks/fleet.md#root-repair) search gap.**
    Root schedules improved, but only 5/30 searches finished optimally on
    time under load. Isolate cut quality and node throughput on fresh seeds.
+
+## Algorithm and device selection
+
+On Apple M1 Pro at `2d4951d`, all nine solves of the [501,264-variable
+assignment LP](benchmarks/assignment.tsv) passed independent checks at
+`1e-4`. Median times over three trials included session setup and solve.
+
+| Device and method | Median time | Relative objective error |
+| --- | ---: | ---: |
+| CPU auto, minimum-cost matching, f64 | 30.7 ms | 0 |
+| Metal PDHG, f32 | 4.30 s | 1.80e-6 |
+| Single-threaded CPU PDHG, f32 | 15.01 s | 1.80e-6 |
+
+- [ ] **Make automatic dispatch hardware-aware.** Recognize exploitable
+  structure before choosing a device. Compare total time and accuracy across
+  problem sizes while preserving explicit device requests.
+- [ ] **Test parallel auction algorithms on GPU.** Compare against
+  [CPU matching](src/pdlp/auto/assignment.rs) and GPU PDHG on the same
+  assignments. Verify feasibility and objective error on the original LP.
+- [ ] **Reuse GPU sessions.** Retain device state and buffers across solves.
+  Measure first-solve latency and repeated solves separately.
+- [ ] **Report both comparisons in the [benchmark tables](bench/README.md).**
+  Show the best verified method on each device alongside runs matched by
+  algorithm, precision and tolerance. Include CPU, Metal and CUDA when available.
 
 ## MILP scorecard
 
