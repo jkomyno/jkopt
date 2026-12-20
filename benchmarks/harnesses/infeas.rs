@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use jkopt::{Settings, Solver, SettingsError, Status};
+use jkopt::{Settings, SettingsError, Solver, Status};
 
 type Method = fn(&jkopt::Problem, Settings) -> Result<Solver, SettingsError>;
 
@@ -34,7 +34,8 @@ fn main() -> Result<(), String> {
                     "pdhg" => Solver::new,
                     "auto" => Solver::new_auto,
                     "simplex" => Solver::new_simplex,
-                    _ => return Err(bad(&"expected pdhg, auto or simplex")),
+                    "hsd" => Solver::new_hsd,
+                    _ => return Err(bad(&"expected pdhg, auto, simplex or hsd")),
                 }
             }
             "--time-limit" => {

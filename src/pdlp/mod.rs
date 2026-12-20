@@ -25,6 +25,7 @@ mod engine;
 mod face;
 #[cfg(any(feature = "wgpu", feature = "cuda"))]
 mod gpu;
+mod hsd;
 mod kkt;
 mod layer;
 pub mod milp;
@@ -462,6 +463,8 @@ enum Backend {
     Simplex(simplex::Simplex),
     #[cfg(feature = "direct")]
     Direct(Box<direct::Direct>),
+    /// Homogeneous self-dual PDHG; each solve starts from the anchor.
+    Hsd,
 }
 
 /// A point in original units with multipliers in minimization form.
@@ -742,6 +745,68 @@ impl Solver {
             let _ = problem;
             Err(SettingsError::DirectUnavailable)
         }
+    }
+
+    /// Prepares homogeneous self-dual PDHG for an LP, after H-PDLP (Lu and
+    /// Tang, 2026).
+    ///
+    /// The method embeds the LP and its dual in one self-dual system with
+    /// two extra scalars and runs restarted Halpern PDHG on it. The same
+    /// iteration converges to an optimum, a Farkas ray or an improving
+    /// recession direction, so it needs no separate infeasibility phase.
+    /// Each step costs one product with `A` and one with `Aᵀ`, plus two
+    /// scalar root finds. Infeasible and unbounded outcomes carry a
+    /// [`Certificate`] that passes [`Certificate::verify`]; an unbounded
+    /// one also needs an exactly feasible point, which this method does not
+    /// search for beyond its own iterates and the origin. Every solve starts
+    /// from the embedding's anchor, so warm starts are ignored.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use jkopt::{Bounds, Csr, Problem, Settings, Solver, Status};
+    ///
+    /// // x0 + x1 >= 3 cannot hold with 0 <= x <= 1.
+    /// let a = Csr::from_triplets(1, 2, [(0, 0, 1.0), (0, 1, 1.0)])?;
+    /// let p = Problem::minimize(vec![1.0, 1.0], a, Bounds::at_least(vec![3.0])?,
+    ///     Bounds::new(vec![0.0; 2], vec![1.0; 2])?)?;
+    /// let solution = Solver::new_hsd(&p, Settings::default())?.solve();
+    /// assert_eq!(solution.status, Status::Infeasible);
+    /// assert!(solution.certificate.is_some_and(|ray| ray.verify(&p)));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid settings, quadratic or conic models, devices other
+    /// than the CPU, more than one thread and `f32`.
+    pub fn new_hsd(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
+        validate_settings(&settings)?;
+
+        if problem.quadratic().is_some() || !problem.cones().is_empty() {
+            return Err(SettingsError::ProblemMismatch);
+        }
+        if settings.device != Device::Cpu {
+            return Err(SettingsError::DeviceUnavailable {
+                device: settings.device,
+            });
+        }
+        if settings.precision != Precision::F64 {
+            return Err(SettingsError::PrecisionUnsupported {
+                device: settings.device,
+                precision: settings.precision,
+            });
+        }
+        if settings.threads != 1 {
+            return Err(SettingsError::ThreadsUnavailable);
+        }
+
+        Ok(Self {
+            problem: problem.clone(),
+            settings,
+            center: Point::zero(problem),
+            backend: Backend::Hsd,
+        })
     }
 
     /// The problem as currently held by the session.
@@ -1107,6 +1172,7 @@ impl Solver {
                 self.keep_point(&solution);
                 solution
             }
+            Backend::Hsd => hsd::solve(&self.problem, &self.settings, Instant::now()),
         }
     }
 }

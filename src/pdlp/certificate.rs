@@ -365,7 +365,7 @@ fn recedes(bounds: &Bounds, i: usize, d: f64) -> bool {
         && (d <= 0.0 || bounds.upper()[i].is_infinite())
 }
 
-fn improves(problem: &Problem, direction: &[f64]) -> bool {
+pub(super) fn improves(problem: &Problem, direction: &[f64]) -> bool {
     if direction.len() != problem.num_vars() {
         return false;
     }

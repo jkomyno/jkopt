@@ -169,6 +169,19 @@ impl Scaling {
             .collect()
     }
 
+    /// Maps the products `A'x'` and `A'ᵀy'` with the scaled matrix to `Ax`
+    /// and `Aᵀy` for the points that [`Self::to_original`] maps `x'` and
+    /// `y'` to, in place.
+    pub(super) fn original_products(&self, ax: &mut [f64], aty: &mut [f64]) {
+        for (v, r) in ax.iter_mut().zip(&self.row) {
+            *v /= self.bound * r;
+        }
+
+        for (v, d) in aty.iter_mut().zip(&self.col) {
+            *v /= self.objective * d;
+        }
+    }
+
     /// Maps scaled primal and dual points back to original units, in place.
     pub(crate) fn to_original(&self, x: &mut [f64], y: &mut [f64]) {
         for (x, d) in x.iter_mut().zip(&self.col) {

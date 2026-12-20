@@ -1,0 +1,1396 @@
+//! Homogeneous self-dual PDHG for linear programs.
+//!
+//! This follows H-PDLP (Lu and Tang, arXiv:2610.17695). The LP
+//! `min cᵀx` subject to `ℓc ≤ Ax ≤ uc` and `ℓv ≤ x ≤ uv` is embedded with
+//! two extra scalars in the self-dual system `z ∈ K`, `Qz ∈ K*`, where
+//! `z = (τ, x, α, y)`, `K = K[ℓv, uv] × K[ℓc, uc]*` and the box cone
+//! `K[ℓ, u]` is the closure of `{(τ, x) : τ > 0, ℓτ ≤ x ≤ uτ}`. A solution
+//! with `τ > 0` scales to a primal-dual optimum. One with `τ = 0` and a
+//! positive relaxed gap `κ` holds a Farkas ray or an improving recession
+//! direction. PDHG on this system converges whatever the LP's outcome.
+//!
+//! A step costs one product with `A`, one with `Aᵀ` and two scalar root
+//! finds. The dual step projects onto the dual box cone through the Moreau
+//! identity, and the primal step is implicit in `τ`. Restarts, the primal
+//! weight and the stopping tests follow the reference implementation at
+//! <https://github.com/MIT-Lu-Lab/H-PDLP>. A reported certificate passes
+//! [`Certificate::verify`] and an optimal point passes the residual checks
+//! of the PDHG path.
+
+#[cfg(not(target_family = "wasm"))]
+use std::time::Instant;
+
+#[cfg(target_family = "wasm")]
+use web_time::Instant;
+
+use super::certificate::{self, Certificate};
+use super::kkt::{self, Kkt, Products};
+use super::scaling::{self, Scaling};
+use super::{Residuals, STEP_SAFETY, Settings, Solution, Status};
+use crate::problem::{Bounds, Problem};
+use crate::sparse::Csr;
+
+/// Fraction of `1/σ` used as the step `μ` of `τ`, as in the reference code.
+const HOMOGENEOUS_STEP: f64 = 0.99;
+/// Steps between restart and termination checks.
+const CHECK_EVERY: u64 = 200;
+/// Relative tolerance and iteration cap of the scalar root finds.
+const NEWTON_TOLERANCE: f64 = 1e-6;
+const NEWTON_ITERATIONS: u32 = 100;
+const SUFFICIENT_DECAY: f64 = 0.2;
+const NECESSARY_DECAY: f64 = 0.5;
+const ARTIFICIAL_RESTART: f64 = 0.36;
+const PID_PROPORTIONAL: f64 = 0.97;
+const PID_INTEGRAL: f64 = 0.05;
+const PID_SMOOTHING: f64 = 0.3;
+/// Suspend weight updates once this share of `τ + κ` is the gap `κ`.
+const CERTIFICATE_GATE: f64 = 0.9;
+/// Optimality is only tested while `κ` is below this share.
+const OPTIMALITY_GATE: f64 = 0.5;
+/// A candidate ray goes to the exact check when its relative residual,
+/// measured as in the paper's eq. 67, is at most this. The paper accepts
+/// at 1e-9 or 1e-10; here the f64 check in [`Certificate::verify`] decides.
+const RAY_SCREEN: f64 = 1e-6;
+
+/// A point of the embedding: `(τ, x)` in the primal box cone and `(α, y)` in
+/// the dual cone of the row box cone.
+#[derive(Debug, Clone, PartialEq)]
+struct Homogeneous {
+    tau: f64,
+    x: Vec<f64>,
+    alpha: f64,
+    y: Vec<f64>,
+}
+
+impl Homogeneous {
+    /// The paper's practical anchor `(1, 0, 1, 0)`.
+    fn anchor(cols: usize, rows: usize) -> Self {
+        Self {
+            tau: 1.0,
+            x: vec![0.0; cols],
+            alpha: 1.0,
+            y: vec![0.0; rows],
+        }
+    }
+
+    fn scale(&mut self, factor: f64) {
+        self.tau *= factor;
+        self.alpha *= factor;
+        self.x.iter_mut().for_each(|v| *v *= factor);
+        self.y.iter_mut().for_each(|v| *v *= factor);
+    }
+
+    fn largest_block(&self) -> f64 {
+        scaling::norm(&self.x)
+            .max(scaling::norm(&self.y))
+            .max(self.tau.abs())
+            .max(self.alpha.abs())
+    }
+}
+
+/// Primal step `η`, dual step `σ` and the step `μ` of `τ`. With
+/// `ησ‖A‖² < 1` and `μσ < 1` the PDHG metric is positive definite.
+#[derive(Debug, Clone, Copy)]
+struct Steps {
+    primal: f64,
+    dual: f64,
+    homogeneous: f64,
+}
+
+impl Steps {
+    fn new(base: f64, weight: f64) -> Self {
+        let dual = base * weight;
+
+        Self {
+            primal: base / weight,
+            dual,
+            homogeneous: HOMOGENEOUS_STEP * STEP_SAFETY / dual,
+        }
+    }
+}
+
+/// The last three roots of one scalar subproblem, oldest first.
+#[derive(Debug, Clone, Copy)]
+struct History([f64; 3]);
+
+impl History {
+    /// Continues a steady trend, else repeats the latest root.
+    fn start(&self) -> f64 {
+        let [oldest, previous, latest] = self.0;
+        let (step, before) = (latest - previous, previous - oldest);
+        let steady = step * before > 0.0
+            && step.abs() <= 2.0 * before.abs()
+            && before.abs() <= 2.0 * step.abs();
+
+        if steady {
+            (latest + step).max(0.0)
+        } else {
+            latest
+        }
+    }
+
+    fn push(&mut self, root: f64) {
+        self.0 = [self.0[1], self.0[2], root];
+    }
+}
+
+/// Finds the root `s ≥ 0` of a nonincreasing piecewise affine `f`, or 0 if
+/// `f(0) ≤ 0`. `evaluate(s)` returns `(f(s), −f'(s))`, and `−f' ≥ slope > 0`
+/// everywhere. This is safeguarded Newton (Algorithm 1 of the paper, with
+/// the reference code's bracket and stopping rule): the Newton point is
+/// kept while it stays inside the bracket and at most halves the previous
+/// move, and bisection is used otherwise. Returns the root and the number
+/// of evaluations.
+fn root(
+    start: f64,
+    slope: f64,
+    reference: f64,
+    mut evaluate: impl FnMut(f64) -> (f64, f64),
+) -> (f64, u32) {
+    let mut s = start.max(0.0);
+    let (mut low, mut high, mut previous) = (0.0, f64::INFINITY, f64::INFINITY);
+
+    for iteration in 0..NEWTON_ITERATIONS {
+        let (value, derivative) = evaluate(s);
+
+        if iteration == 0 {
+            // The slope bound brackets the root on the side f points to.
+            let bound = (s + value / slope).max(0.0);
+
+            if value > 0.0 {
+                high = bound;
+            } else {
+                low = bound;
+            }
+        }
+
+        if value > 0.0 {
+            low = s;
+        } else {
+            high = s;
+        }
+
+        let newton = (s + value / derivative).max(0.0);
+        let next = if high.is_finite()
+            && (!(low..=high).contains(&newton) || (newton - s).abs() > 0.5 * previous.abs())
+        {
+            previous = 0.5 * (high - low);
+            low + previous
+        } else {
+            previous = newton - s;
+            newton
+        };
+        let converged = (next - s).abs() <= NEWTON_TOLERANCE * next.abs() + 1e-14 * reference.abs();
+        s = next;
+
+        if converged || !s.is_finite() {
+            return (s, iteration + 1);
+        }
+    }
+    (s, NEWTON_ITERATIONS)
+}
+
+/// The finite part of the box `[ℓs, us]`, which is `[ℓ, u]` scaled by `s ≥ 0`.
+fn scaled_box(lower: f64, upper: f64, s: f64) -> (f64, f64) {
+    let lo = if lower.is_finite() {
+        lower * s
+    } else {
+        f64::NEG_INFINITY
+    };
+    let hi = if upper.is_finite() {
+        upper * s
+    } else {
+        f64::INFINITY
+    };
+    (lo, hi)
+}
+
+/// The scale `s` of the Euclidean projection of `(t, v)` onto `K[ℓ, u]`,
+/// which is `(s, clamp(v, ℓs, us))`, and the root find's evaluations. The
+/// squared distance is 1-strongly convex in `s` with slope `1 + Σ b²` in
+/// between kinks, where `b` is the bound a coordinate meets (eq. 37).
+fn box_cone_scale(t: f64, v: &[f64], lower: &[f64], upper: &[f64], start: f64) -> (f64, u32) {
+    root(start, 1.0, t, |s| {
+        let (mut value, mut slope) = (t, 1.0);
+
+        for ((&v, &lower), &upper) in v.iter().zip(lower).zip(upper) {
+            let (lo, hi) = scaled_box(lower, upper, s);
+            let bound = if lower == upper || v > hi {
+                upper
+            } else if v < lo {
+                lower
+            } else {
+                0.0
+            };
+            value += bound * v;
+            slope += bound * bound;
+        }
+        (value - s * slope, slope)
+    })
+}
+
+/// The scaled LP that the embedding iterates on, in minimization form.
+struct Embedding {
+    a: Csr<f64>,
+    at: Csr<f64>,
+    cost: Vec<f64>,
+    var_lower: Vec<f64>,
+    var_upper: Vec<f64>,
+    row_lower: Vec<f64>,
+    row_upper: Vec<f64>,
+}
+
+/// Scratch vectors of one step.
+struct Work {
+    ax: Vec<f64>,
+    aty: Vec<f64>,
+}
+
+impl Embedding {
+    fn new(
+        a: Csr<f64>,
+        cost: Vec<f64>,
+        vars: (Vec<f64>, Vec<f64>),
+        rows: (Vec<f64>, Vec<f64>),
+    ) -> Self {
+        Self {
+            at: a.transpose(),
+            a,
+            cost,
+            var_lower: vars.0,
+            var_upper: vars.1,
+            row_lower: rows.0,
+            row_upper: rows.1,
+        }
+    }
+
+    fn work(&self) -> Work {
+        Work {
+            ax: vec![0.0; self.a.nrows()],
+            aty: vec![0.0; self.a.ncols()],
+        }
+    }
+
+    /// Solves the implicit primal step for `τ⁺ ≥ 0` given `x̃` and `τ̃`: the
+    /// complementarity condition of eq. 42, where `x(τ) = clamp(x̃ − ηcτ, ℓτ, uτ)`.
+    fn primal_scale(&self, xt: &[f64], steps: Steps, tau_tilde: f64, start: f64) -> (f64, u32) {
+        let (eta, mu) = (steps.primal, steps.homogeneous);
+
+        root(start, 1.0 / mu, tau_tilde, |s| {
+            let (mut value, mut slope) = ((tau_tilde - s) / mu, 1.0 / mu);
+
+            for (((&xt, &c), &lower), &upper) in xt
+                .iter()
+                .zip(&self.cost)
+                .zip(&self.var_lower)
+                .zip(&self.var_upper)
+            {
+                let shifted = xt - eta * c * s;
+                let (lo, hi) = scaled_box(lower, upper, s);
+
+                if lower == upper || shifted > hi {
+                    value += upper * (xt - hi) / eta;
+                    slope += upper * upper / eta;
+                } else if shifted < lo {
+                    value += lower * (xt - lo) / eta;
+                    slope += lower * lower / eta;
+                } else {
+                    value += c * shifted;
+                    slope += c * c * eta;
+                }
+            }
+            (value, slope)
+        })
+    }
+
+    /// Writes `T(z)` to `out`, the PDHG step on the embedding (eqs. 38-42).
+    /// The dual block is explicit:
+    /// `(α⁺, y⁺) = v + Π_K(−v)` with `v = (α − στ, y − σAx)`. The primal
+    /// block solves `(τ⁺, x⁺) = Π_K^H(τ̃ + μcᵀx⁺, x̃ − ηcτ⁺)`, where
+    /// `τ̃ = τ + μ(2α⁺ − α)` and `x̃ = x + ηAᵀ(2y⁺ − y)`, by a root find in `τ⁺`.
+    /// Returns the Newton evaluations of both root finds.
+    fn step(
+        &self,
+        z: &Homogeneous,
+        steps: Steps,
+        histories: &mut [History; 2],
+        work: &mut Work,
+        out: &mut Homogeneous,
+    ) -> u32 {
+        let Steps {
+            primal: eta,
+            dual: sigma,
+            homogeneous: mu,
+        } = steps;
+
+        self.a.mul_vec(&z.x, &mut work.ax);
+
+        // ỹ = y − σAx, written to out.y, and α̃ = α − στ.
+        for ((out, y), ax) in out.y.iter_mut().zip(&z.y).zip(&work.ax) {
+            *out = y - sigma * ax;
+        }
+        let alpha_tilde = z.alpha - sigma * z.tau;
+        // (α⁺, y⁺) = (α̃, ỹ) + Π_K(−α̃, −ỹ), with v = −ỹ held in out.y meanwhile.
+        out.y.iter_mut().for_each(|v| *v = -*v);
+        let (s, dual_evaluations) = box_cone_scale(
+            -alpha_tilde,
+            &out.y,
+            &self.row_lower,
+            &self.row_upper,
+            histories[0].start(),
+        );
+        histories[0].push(s);
+
+        for ((v, &lower), &upper) in out.y.iter_mut().zip(&self.row_lower).zip(&self.row_upper) {
+            let (lo, hi) = scaled_box(lower, upper, s);
+            *v = v.clamp(lo, hi) - *v;
+        }
+        out.alpha = alpha_tilde + s;
+
+        // x̃ = x + ηAᵀ(2y⁺ − y), written to out.x, and τ̃ = τ + μ(2α⁺ − α).
+        for ((reflected, next), y) in work.ax.iter_mut().zip(&out.y).zip(&z.y) {
+            *reflected = 2.0 * next - y;
+        }
+        let (ax, aty) = (&work.ax[..self.a.nrows()], &mut work.aty);
+        self.at.mul_vec(ax, aty);
+
+        for ((out, x), aty) in out.x.iter_mut().zip(&z.x).zip(aty.iter()) {
+            *out = x + eta * aty;
+        }
+        let tau_tilde = z.tau + mu * (2.0 * out.alpha - z.alpha);
+        let (tau, primal_evaluations) =
+            self.primal_scale(&out.x, steps, tau_tilde, histories[1].start());
+        histories[1].push(tau);
+
+        for (((x, &c), &lower), &upper) in out
+            .x
+            .iter_mut()
+            .zip(&self.cost)
+            .zip(&self.var_lower)
+            .zip(&self.var_upper)
+        {
+            let (lo, hi) = scaled_box(lower, upper, tau);
+            *x = (*x - eta * c * tau).clamp(lo, hi);
+        }
+        out.tau = tau;
+
+        dual_evaluations + primal_evaluations
+    }
+
+    /// `‖z − T(z)‖` in the PDHG metric `P` of eq. 28, given `T(z)`.
+    fn fixed_point_error(
+        &self,
+        z: &Homogeneous,
+        image: &Homogeneous,
+        steps: Steps,
+        work: &mut Work,
+    ) -> f64 {
+        let dx: Vec<f64> = image.x.iter().zip(&z.x).map(|(a, b)| a - b).collect();
+        let dy: Vec<f64> = image.y.iter().zip(&z.y).map(|(a, b)| a - b).collect();
+        let (dtau, dalpha) = (image.tau - z.tau, image.alpha - z.alpha);
+
+        self.a.mul_vec(&dx, &mut work.ax);
+        let cross: f64 = dy.iter().zip(&work.ax).map(|(a, b)| a * b).sum();
+        let squared = dx.iter().map(|v| v * v).sum::<f64>() / steps.primal
+            + (dy.iter().map(|v| v * v).sum::<f64>() + dalpha * dalpha) / steps.dual
+            + dtau * dtau / steps.homogeneous
+            - 2.0 * (dtau * dalpha + cross);
+
+        if squared.is_finite() {
+            squared.max(0.0).sqrt()
+        } else {
+            f64::INFINITY
+        }
+    }
+
+    /// The relaxed gap `κ = −cᵀx − p(−y) − p(−r)` with `r = Π_R(cτ − Aᵀy)`,
+    /// given `Aᵀy`.
+    fn relaxed_gap(&self, z: &Homogeneous, aty: &[f64]) -> f64 {
+        let mut kappa = 0.0;
+
+        for ((((&x, &c), &aty), &lower), &upper) in
+            z.x.iter()
+                .zip(&self.cost)
+                .zip(aty)
+                .zip(&self.var_lower)
+                .zip(&self.var_upper)
+        {
+            let r = c * z.tau - aty;
+            kappa += support(r, lower, upper) - c * x;
+        }
+        for ((&y, &lower), &upper) in z.y.iter().zip(&self.row_lower).zip(&self.row_upper) {
+            kappa += support(y, lower, upper);
+        }
+        kappa
+    }
+}
+
+/// `min { v w : ℓ ≤ w ≤ u }` over the finite part of the box; a sign that
+/// meets an infinite endpoint contributes nothing, as in `Π_R`.
+fn support(v: f64, lower: f64, upper: f64) -> f64 {
+    if v > 0.0 && lower.is_finite() {
+        v * lower
+    } else if v < 0.0 && upper.is_finite() {
+        v * upper
+    } else {
+        0.0
+    }
+}
+
+/// The PID primal weight of the reference code, with certificate gating
+/// (eq. 62) and its fallback to the most balanced weight seen.
+#[derive(Debug, Clone, Copy)]
+struct Weight {
+    value: f64,
+    integral: f64,
+    best_kkt: f64,
+    best_balance: f64,
+    balanced: f64,
+}
+
+impl Weight {
+    const INITIAL: Self = Self {
+        value: 1.0,
+        integral: 0.0,
+        best_kkt: f64::INFINITY,
+        best_balance: 0.0,
+        balanced: 0.0,
+    };
+
+    /// `residuals` are the relative primal and dual residuals and the gap at
+    /// the restart point, when `τ > 0`. `scale` is its `τ` and `ratio` its
+    /// share `κ/(τ + κ)`.
+    fn update(&mut self, distances: (f64, f64), residuals: Option<Kkt>, scale: f64, ratio: f64) {
+        if ratio > CERTIFICATE_GATE {
+            self.integral = 0.0;
+            return;
+        }
+        let (primal, dual, gap) = residuals.map_or((f64::NAN, f64::NAN, f64::NAN), |k| {
+            (k.primal, k.dual, k.gap)
+        });
+        let kkt = primal.max(dual).max(gap);
+
+        if self.best_kkt < 1e-5 && self.balanced > 0.0 && kkt >= 100.0 * self.best_kkt {
+            self.value = self.balanced;
+            self.integral = 0.0;
+            return;
+        }
+        if kkt < self.best_kkt {
+            self.best_kkt = kkt;
+        }
+        if self.best_kkt < 1e-2 && primal > 0.0 && dual > 0.0 {
+            let balance = primal.min(dual) / primal.max(dual);
+
+            if balance > self.best_balance {
+                self.best_balance = balance;
+                self.balanced = self.value;
+            }
+        }
+
+        let (primal_distance, dual_distance) = distances;
+        let reference = scale.max(1e-300);
+        let in_range = |d: f64| d > 1e-16 * reference && d < 1e16 * reference;
+        let ratio = primal.max(gap) / dual.max(gap);
+        let trusted =
+            in_range(primal_distance) && in_range(dual_distance) && ratio > 1e-7 && ratio < 1e7;
+        let error = dual_distance.ln() - primal_distance.ln() - self.value.ln();
+
+        if !error.is_finite() {
+            return;
+        }
+        self.integral = PID_SMOOTHING * self.integral + error;
+        let mut step = PID_PROPORTIONAL * error + PID_INTEGRAL * self.integral;
+
+        if !trusted && step * error > 0.0 {
+            step = step.clamp(-core::f64::consts::LN_10, core::f64::consts::LN_10);
+        }
+        self.value *= step.exp();
+    }
+}
+
+/// The factor that rescales a restart point (eqs. 55-56, in the form of the
+/// reference code): keep `τ` near one, and every block within `[1e-12, 1e12]`.
+fn gauge(point: &Homogeneous) -> f64 {
+    let tau = point.tau;
+    let largest = point.largest_block();
+
+    if (0.1..=10.0).contains(&tau) && (1e-12..=1e12).contains(&largest) {
+        1.0
+    } else if tau > 1e-3 && largest <= 1e12 * tau {
+        1.0 / tau
+    } else {
+        1.0 / largest.max(1e-300)
+    }
+}
+
+/// Projects `v` onto the recession cone of a box: a coordinate may not move
+/// toward a finite endpoint.
+fn recession(v: f64, lower: f64, upper: f64) -> f64 {
+    if (v < 0.0 && lower.is_finite()) || (v > 0.0 && upper.is_finite()) {
+        0.0
+    } else {
+        v
+    }
+}
+
+/// Projects `y` onto the multipliers a box admits: a sign that would price an
+/// infinite endpoint is dropped.
+fn multiplier(y: f64, lower: f64, upper: f64) -> f64 {
+    if (y > 0.0 && lower.is_infinite()) || (y < 0.0 && upper.is_infinite()) {
+        0.0
+    } else {
+        y
+    }
+}
+
+/// The paper's relative residual of a Farkas ray in original units (eq. 67),
+/// given `Aᵀy`, or infinity when the support margin is not positive.
+fn farkas_residual(problem: &Problem, y: &[f64], aty: &[f64]) -> f64 {
+    let (rows, vars) = (problem.row_bounds(), problem.var_bounds());
+    let mut margin = 0.0;
+    let mut residual = 0.0_f64;
+
+    for (i, &y) in y.iter().enumerate() {
+        margin += support(y, rows.lower()[i], rows.upper()[i]);
+    }
+    for (j, &aty) in aty.iter().enumerate() {
+        let (lower, upper) = (vars.lower()[j], vars.upper()[j]);
+        // r = Π_R(−Aᵀy): the reduced cost the variable box can absorb.
+        let r = if (-aty > 0.0 && lower.is_finite()) || (-aty < 0.0 && upper.is_finite()) {
+            -aty
+        } else {
+            0.0
+        };
+        margin += support(r, lower, upper);
+        residual = residual.max((aty + r).abs());
+    }
+
+    if margin > 0.0 {
+        residual / margin
+    } else {
+        f64::INFINITY
+    }
+}
+
+/// The paper's relative residual of a recession direction in original
+/// units (eq. 67), given `Ax`, or infinity when `cᵀx` does not improve.
+fn recession_residual(problem: &Problem, x: &[f64], ax: &[f64]) -> f64 {
+    let (rows, vars) = (problem.row_bounds(), problem.var_bounds());
+    let slope: f64 = problem
+        .objective()
+        .iter()
+        .zip(x)
+        .map(|(c, x)| c * x)
+        .sum::<f64>()
+        * problem.sense().sign();
+    let off = |v: f64, bounds: &Bounds, i: usize| {
+        (v - recession(v, bounds.lower()[i], bounds.upper()[i])).abs()
+    };
+    let residual = x
+        .iter()
+        .enumerate()
+        .map(|(j, &v)| off(v, vars, j))
+        .chain(ax.iter().enumerate().map(|(i, &v)| off(v, rows, i)))
+        .fold(0.0, f64::max);
+
+    if slope < 0.0 {
+        residual / -slope
+    } else {
+        f64::INFINITY
+    }
+}
+
+/// Solves an LP with the homogeneous self-dual embedding, on one CPU thread
+/// in `f64`. The settings' tolerance, limits and control apply as on the PDHG
+/// path; the device, precision and thread count are ignored.
+pub(super) fn solve(problem: &Problem, settings: &Settings, start: Instant) -> Solution {
+    let mut session = Session::new(problem);
+    session.run(problem, settings, start)
+}
+
+/// The state of one solve.
+struct Session {
+    scaling: Scaling,
+    embedding: Embedding,
+    /// The base step `λ = ν/‖A‖`.
+    base: f64,
+}
+
+/// Outcome of one evaluation of a restart point.
+struct Evaluation {
+    /// The share `κ/(τ + κ)` of eq. 62.
+    ratio: f64,
+    kkt: Option<Kkt>,
+    candidate: Option<(Vec<f64>, Vec<f64>)>,
+    certificate: Option<Certificate>,
+}
+
+impl Session {
+    fn new(problem: &Problem) -> Self {
+        let sign = problem.sense().sign();
+        let (rows, vars) = (problem.row_bounds(), problem.var_bounds());
+        let (mut scaling, a) = Scaling::new(problem.constraints(), rows, problem.objective(), &[]);
+        scaling.scale_lp_costs(problem.objective(), vars);
+        let norm = scaling::scaled_norm(&a);
+        let base = if norm > 0.0 { STEP_SAFETY / norm } else { 1.0 };
+        let embedding = Embedding::new(
+            a,
+            scaling.objective(problem.objective().iter().map(|c| sign * c)),
+            (
+                scaling.vars(vars.lower().iter().copied()),
+                scaling.vars(vars.upper().iter().copied()),
+            ),
+            (
+                scaling.rows(rows.lower().iter().copied()),
+                scaling.rows(rows.upper().iter().copied()),
+            ),
+        );
+
+        Self {
+            scaling,
+            embedding,
+            base,
+        }
+    }
+
+    /// Maps `(x/τ, y/τ)` to original units, clamping `x` to its bounds.
+    fn point(&self, problem: &Problem, z: &Homogeneous) -> (Vec<f64>, Vec<f64>) {
+        let mut x: Vec<f64> = z.x.iter().map(|v| v / z.tau).collect();
+        let mut y: Vec<f64> = z.y.iter().map(|v| v / z.tau).collect();
+        self.scaling.to_original(&mut x, &mut y);
+        let vars = problem.var_bounds();
+
+        for ((x, &lower), &upper) in x.iter_mut().zip(vars.lower()).zip(vars.upper()) {
+            *x = x.clamp(lower, upper);
+        }
+        (x, y)
+    }
+
+    /// Maps a scaled ray to original units; only its direction matters.
+    fn ray(&self, x: &[f64], y: &[f64]) -> (Vec<f64>, Vec<f64>) {
+        let (mut x, mut y) = (x.to_vec(), y.to_vec());
+        self.scaling.to_original(&mut x, &mut y);
+        (x, y)
+    }
+
+    fn run(&mut self, problem: &Problem, settings: &Settings, start: Instant) -> Solution {
+        let (rows, cols) = (problem.num_rows(), problem.num_vars());
+        let embedding = &self.embedding;
+        let mut work = embedding.work();
+        let mut weight = Weight::INITIAL;
+        let mut steps = Steps::new(self.base, weight.value);
+        let mut histories = [History([1.0; 3]); 2];
+        let mut anchor = Homogeneous::anchor(cols, rows);
+        let mut z = anchor.clone();
+        let mut image = anchor.clone();
+        let (mut iterations, mut epoch, mut restarts) = (0_u64, 0_u64, 0_u32);
+        let (mut initial_error, mut last_error) = (f64::INFINITY, f64::INFINITY);
+        let mut measure_initial = false;
+        let mut best: Option<(Vec<f64>, Vec<f64>, Kkt)> = None;
+        let mut products = Products::default();
+
+        let (status, certificate) = loop {
+            settings.report(iterations);
+
+            if iterations >= settings.iteration_limit {
+                break (Status::IterationLimit, None);
+            }
+            if settings.expired(start) {
+                break (Status::TimeLimit, None);
+            }
+
+            let batch = CHECK_EVERY.min(settings.iteration_limit - iterations);
+            let mut error = f64::INFINITY;
+
+            for k in 0..batch {
+                embedding.step(&z, steps, &mut histories, &mut work, &mut image);
+
+                if measure_initial && k == 0 {
+                    initial_error = embedding.fixed_point_error(&z, &image, steps, &mut work);
+                    measure_initial = false;
+                }
+                if k + 1 == batch {
+                    error = embedding.fixed_point_error(&z, &image, steps, &mut work);
+                }
+
+                // Reflected Halpern: z ← w(2T(z) − z) + (1 − w)z⁰.
+                #[allow(clippy::cast_precision_loss)]
+                let w = (epoch + 1) as f64 / (epoch + 2) as f64;
+                let halpern = |z: &mut f64, t: f64, a: f64| *z = w * (2.0 * t - *z) + (1.0 - w) * a;
+                halpern(&mut z.tau, image.tau, anchor.tau);
+                halpern(&mut z.alpha, image.alpha, anchor.alpha);
+
+                for ((z, &t), &a) in z.x.iter_mut().zip(&image.x).zip(&anchor.x) {
+                    halpern(z, t, a);
+                }
+                for ((z, &t), &a) in z.y.iter_mut().zip(&image.y).zip(&anchor.y) {
+                    halpern(z, t, a);
+                }
+                epoch += 1;
+            }
+            iterations += batch;
+
+            if !error.is_finite() || !image.largest_block().is_finite() {
+                break (Status::NumericalError, None);
+            }
+
+            let evaluation = self.evaluate(
+                problem,
+                settings,
+                &image,
+                &anchor,
+                &mut products,
+                &best,
+                start,
+            );
+
+            if let Some(proof) = evaluation.certificate {
+                break (proof.status(), Some(proof));
+            }
+            if let (Some((x, y)), Some(kkt)) = (evaluation.candidate, evaluation.kkt) {
+                if kkt.worst() <= settings.tolerance {
+                    best = Some((x, y, kkt));
+                    break (Status::Optimal, None);
+                }
+                if best
+                    .as_ref()
+                    .is_none_or(|(_, _, b)| kkt.worst() < b.worst())
+                {
+                    best = Some((x, y, kkt));
+                }
+            }
+
+            #[allow(clippy::cast_precision_loss)]
+            let restart = iterations == CHECK_EVERY
+                || error <= SUFFICIENT_DECAY * initial_error
+                || (error <= NECESSARY_DECAY * initial_error && error > last_error)
+                || epoch as f64 >= ARTIFICIAL_RESTART * iterations as f64;
+            last_error = error;
+
+            if restart {
+                let primal = image
+                    .x
+                    .iter()
+                    .zip(&anchor.x)
+                    .map(|(a, b)| (a - b).powi(2))
+                    .sum::<f64>()
+                    + self.base * self.base / STEP_SAFETY * (image.tau - anchor.tau).powi(2);
+                let dual = image
+                    .y
+                    .iter()
+                    .zip(&anchor.y)
+                    .map(|(a, b)| (a - b).powi(2))
+                    .sum::<f64>()
+                    + (image.alpha - anchor.alpha).powi(2);
+                weight.update(
+                    (primal.sqrt(), dual.sqrt()),
+                    evaluation.kkt,
+                    image.tau,
+                    evaluation.ratio,
+                );
+
+                let factor = gauge(&image);
+                image.scale(factor);
+
+                for history in &mut histories {
+                    history.0.iter_mut().for_each(|s| *s *= factor);
+                }
+                anchor.clone_from(&image);
+                z.clone_from(&image);
+                steps = Steps::new(self.base, weight.value);
+                epoch = 0;
+                restarts += 1;
+                last_error = f64::INFINITY;
+                measure_initial = true;
+            }
+        };
+
+        let sign = problem.sense().sign();
+        let (x, mut y, kkt) = match (status, best) {
+            (Status::Infeasible | Status::Unbounded, _) | (_, None) => {
+                let x: Vec<f64> = problem
+                    .var_bounds()
+                    .lower()
+                    .iter()
+                    .zip(problem.var_bounds().upper())
+                    .map(|(&l, &u)| 0.0_f64.clamp(l, u))
+                    .collect();
+                let y = vec![0.0; rows];
+                let kkt = kkt::evaluate(problem, &x, &y, &mut products);
+                (x, y, kkt)
+            }
+            (_, Some(best)) => best,
+        };
+
+        for multiplier in &mut y {
+            *multiplier *= sign;
+        }
+
+        Solution {
+            status,
+            certificate,
+            x,
+            y,
+            objective: sign * kkt.primal_objective,
+            dual_objective: sign * kkt.dual_objective,
+            residuals: Residuals {
+                primal: kkt.primal,
+                dual: kkt.dual,
+                gap: kkt.gap,
+            },
+            iterations,
+            restarts,
+            solve_time: start.elapsed(),
+        }
+    }
+
+    /// Measures the restart point `T(z)`: optimality while `τ > 0`, and the
+    /// direct and displacement rays of eq. 66 whenever the paper's tests
+    /// suggest one. Rays are checked in original units by the same f64
+    /// tests as [`Certificate::verify`].
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate(
+        &self,
+        problem: &Problem,
+        settings: &Settings,
+        image: &Homogeneous,
+        anchor: &Homogeneous,
+        products: &mut Products,
+        best: &Option<(Vec<f64>, Vec<f64>, Kkt)>,
+        start: Instant,
+    ) -> Evaluation {
+        let embedding = &self.embedding;
+        let (rows, cols) = (problem.num_rows(), problem.num_vars());
+        let mut aty = vec![0.0; cols];
+        embedding.at.mul_vec(&image.y, &mut aty);
+        let kappa = embedding.relaxed_gap(image, &aty).max(0.0);
+        let ratio = if kappa + image.tau > 0.0 {
+            kappa / (kappa + image.tau)
+        } else {
+            0.0
+        };
+
+        let (candidate, kkt) = if image.tau > 0.0 && ratio < OPTIMALITY_GATE {
+            let (x, y) = self.point(problem, image);
+            let kkt = kkt::evaluate(problem, &x, &y, products);
+            (Some((x, y)), Some(kkt))
+        } else {
+            (None, None)
+        };
+
+        if kkt.is_some_and(|k| k.worst() <= settings.tolerance) {
+            return Evaluation {
+                ratio,
+                kkt,
+                candidate,
+                certificate: None,
+            };
+        }
+
+        let (var_lower, var_upper) = (&embedding.var_lower, &embedding.var_upper);
+        let (row_lower, row_upper) = (&embedding.row_lower, &embedding.row_upper);
+        let mut rays: Vec<(Vec<f64>, Vec<f64>)> = Vec::with_capacity(2);
+        let normalized = image.tau / scaling::norm(&image.x).max(scaling::norm(&image.y));
+
+        if ratio > CERTIFICATE_GATE || normalized < 1e-10 {
+            rays.push((image.x.clone(), image.y.clone()));
+        }
+        rays.push((
+            (0..cols)
+                .map(|j| recession(image.x[j] - anchor.x[j], var_lower[j], var_upper[j]))
+                .collect(),
+            (0..rows)
+                .map(|i| multiplier(image.y[i] - anchor.y[i], row_lower[i], row_upper[i]))
+                .collect(),
+        ));
+
+        let mut certificate = None;
+        let mut scaled_ax = vec![0.0; rows];
+        let mut scaled_aty = vec![0.0; cols];
+
+        for (x, y) in rays {
+            embedding.at.mul_vec(&y, &mut scaled_aty);
+            embedding.a.mul_vec(&x, &mut scaled_ax);
+            let (x, y) = self.ray(&x, &y);
+            self.scaling
+                .original_products(&mut scaled_ax, &mut scaled_aty);
+            let (ax, aty) = (&scaled_ax, &scaled_aty);
+
+            if farkas_residual(problem, &y, aty) <= RAY_SCREEN {
+                certificate = certificate::farkas(problem, problem.var_bounds(), y);
+            }
+            if certificate.is_none() && recession_residual(problem, &x, ax) <= RAY_SCREEN {
+                let points = best
+                    .iter()
+                    .map(|(x, _, _)| x.clone())
+                    .chain(candidate.iter().map(|(x, _)| x.clone()));
+                let origin = problem
+                    .var_bounds()
+                    .lower()
+                    .iter()
+                    .zip(problem.var_bounds().upper())
+                    .map(|(&l, &u)| 0.0_f64.clamp(l, u))
+                    .collect();
+                let direction = certificate::checked_ray(x, |d| certificate::improves(problem, d));
+                certificate = direction.and_then(|d| {
+                    certificate::unbounded(
+                        problem,
+                        points.chain([origin]).collect::<Vec<_>>(),
+                        d,
+                        || settings.expired(start),
+                    )
+                });
+            }
+            if certificate.is_some() {
+                break;
+            }
+        }
+
+        Evaluation {
+            ratio,
+            kkt,
+            candidate,
+            certificate,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Precision, Solver};
+
+    /// SplitMix64, enough for reproducible random instances.
+    struct Rng(u64);
+
+    impl Rng {
+        fn unit(&mut self) -> f64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            #[allow(clippy::cast_precision_loss)]
+            let unit = ((z ^ (z >> 31)) >> 11) as f64 / (1_u64 << 53) as f64;
+            unit
+        }
+
+        fn range(&mut self, lo: f64, hi: f64) -> f64 {
+            lo + (hi - lo) * self.unit()
+        }
+
+        fn vector(&mut self, len: usize, magnitude: f64) -> Vec<f64> {
+            (0..len)
+                .map(|_| self.range(-magnitude, magnitude))
+                .collect()
+        }
+
+        /// Free, one-sided, boxed and fixed endpoints in equal measure.
+        fn bounds(&mut self, len: usize) -> (Vec<f64>, Vec<f64>) {
+            (0..len)
+                .map(|_| {
+                    let (a, b) = (self.range(-2.0, 1.0), self.range(0.0, 2.0));
+
+                    match (self.unit() * 5.0) as u32 {
+                        0 => (f64::NEG_INFINITY, f64::INFINITY),
+                        1 => (a, f64::INFINITY),
+                        2 => (f64::NEG_INFINITY, b),
+                        3 => (a, a + b),
+                        _ => (a, a),
+                    }
+                })
+                .unzip()
+        }
+
+        fn embedding(&mut self, rows: usize, cols: usize) -> Embedding {
+            let mut entries = Vec::new();
+
+            for i in 0..rows {
+                for j in 0..cols {
+                    if self.unit() < 0.6 {
+                        entries.push((i, j, self.range(-2.0, 2.0)));
+                    }
+                }
+            }
+            let a = Csr::from_triplets(rows, cols, entries).expect("valid triplets");
+            let cost = self.vector(cols, 1.0);
+            Embedding::new(a, cost, self.bounds(cols), self.bounds(rows))
+        }
+
+        fn point(&mut self, rows: usize, cols: usize) -> Homogeneous {
+            Homogeneous {
+                tau: self.range(-1.0, 2.0),
+                x: self.vector(cols, 3.0),
+                alpha: self.range(-1.0, 2.0),
+                y: self.vector(rows, 3.0),
+            }
+        }
+    }
+
+    fn difference(u: &Homogeneous, v: &Homogeneous) -> Homogeneous {
+        let minus = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a - b).collect();
+
+        Homogeneous {
+            tau: u.tau - v.tau,
+            x: minus(&u.x, &v.x),
+            alpha: u.alpha - v.alpha,
+            y: minus(&u.y, &v.y),
+        }
+    }
+
+    /// The inner product of the PDHG metric `P` (eq. 28).
+    fn metric(e: &Embedding, steps: Steps, u: &Homogeneous, v: &Homogeneous) -> f64 {
+        let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+        let (mut au, mut av) = (vec![0.0; e.a.nrows()], vec![0.0; e.a.nrows()]);
+        e.a.mul_vec(&u.x, &mut au);
+        e.a.mul_vec(&v.x, &mut av);
+
+        u.tau * v.tau / steps.homogeneous
+            + dot(&u.x, &v.x) / steps.primal
+            + (u.alpha * v.alpha + dot(&u.y, &v.y)) / steps.dual
+            - (u.tau * v.alpha + u.alpha * v.tau)
+            - (dot(&u.y, &av) + dot(&v.y, &au))
+    }
+
+    fn image(e: &Embedding, steps: Steps, z: &Homogeneous) -> Homogeneous {
+        let mut out = z.clone();
+        e.step(
+            z,
+            steps,
+            &mut [History([1.0; 3]); 2],
+            &mut e.work(),
+            &mut out,
+        );
+        out
+    }
+
+    #[test]
+    fn the_step_is_firmly_nonexpansive_in_the_pdhg_metric() {
+        let mut rng = Rng(7);
+
+        for _ in 0..300 {
+            let (rows, cols) = (
+                1 + (rng.unit() * 5.0) as usize,
+                1 + (rng.unit() * 5.0) as usize,
+            );
+            let e = rng.embedding(rows, cols);
+            let norm = scaling::spectral_bound(&e.a).max(1e-3);
+            let steps = Steps::new(STEP_SAFETY / norm, rng.range(-2.0, 2.0).exp());
+            let (z, w) = (rng.point(rows, cols), rng.point(rows, cols));
+            let (tz, tw) = (image(&e, steps, &z), image(&e, steps, &w));
+
+            let moved = difference(&z, &w);
+            let images = difference(&tz, &tw);
+            let residuals = difference(&moved, &images);
+            let before = metric(&e, steps, &moved, &moved);
+            let after =
+                metric(&e, steps, &images, &images) + metric(&e, steps, &residuals, &residuals);
+
+            assert!(before > 0.0, "the metric must be positive definite");
+            assert!(after <= before * (1.0 + 1e-6) + 1e-9, "{after} > {before}");
+        }
+    }
+
+    /// Ternary search on the convex squared distance to `K[ℓ, u]`.
+    fn brute_force_scale(t: f64, v: &[f64], lower: &[f64], upper: &[f64]) -> f64 {
+        let distance = |s: f64| {
+            let tail: f64 = v
+                .iter()
+                .zip(lower.iter().zip(upper))
+                .map(|(&v, (&l, &u))| {
+                    let (lo, hi) = scaled_box(l, u, s);
+                    (v.clamp(lo, hi) - v).powi(2)
+                })
+                .sum();
+            (s - t).powi(2) + tail
+        };
+        let (mut low, mut high) = (0.0, t.hypot(scaling::norm(v)) + 1.0);
+
+        for _ in 0..400 {
+            let (a, b) = (low + (high - low) / 3.0, high - (high - low) / 3.0);
+
+            if distance(a) <= distance(b) {
+                high = b;
+            } else {
+                low = a;
+            }
+        }
+        0.5 * (low + high)
+    }
+
+    #[test]
+    fn the_box_cone_projection_matches_a_brute_force_minimizer() {
+        let mut rng = Rng(11);
+
+        for _ in 0..500 {
+            let len = 1 + (rng.unit() * 8.0) as usize;
+            let (lower, upper) = rng.bounds(len);
+            let (t, v) = (rng.range(-3.0, 3.0), rng.vector(len, 4.0));
+            let (s, _) = box_cone_scale(t, &v, &lower, &upper, rng.range(0.0, 3.0));
+            let expected = brute_force_scale(t, &v, &lower, &upper);
+
+            assert!(
+                (s - expected).abs() <= 1e-6 * (1.0 + expected),
+                "{s} vs {expected}"
+            );
+
+            // Moreau: the residual (t, v) − Π(t, v) is orthogonal to the projection.
+            let projected: Vec<f64> = v
+                .iter()
+                .zip(lower.iter().zip(&upper))
+                .map(|(&v, (&l, &u))| {
+                    let (lo, hi) = scaled_box(l, u, s);
+                    v.clamp(lo, hi)
+                })
+                .collect();
+            let orthogonal = s * (t - s)
+                + projected
+                    .iter()
+                    .zip(&v)
+                    .map(|(p, v)| p * (v - p))
+                    .sum::<f64>();
+            assert!(orthogonal.abs() <= 1e-6 * (1.0 + t.abs() + scaling::norm(&v)).powi(2));
+        }
+    }
+
+    #[test]
+    fn safeguarded_newton_matches_bisection() {
+        let mut rng = Rng(13);
+
+        for _ in 0..500 {
+            // f(s) = t − s − Σ wₖ max(0, s − kₖ) decreases with slope at least 1.
+            let t = rng.range(-2.0, 5.0);
+            let kinks: Vec<(f64, f64)> = (0..6)
+                .map(|_| (rng.range(0.0, 4.0), rng.range(0.0, 3.0)))
+                .collect();
+            let f = |s: f64| t - s - kinks.iter().map(|(k, w)| w * (s - k).max(0.0)).sum::<f64>();
+            let slope = |s: f64| {
+                1.0 + kinks
+                    .iter()
+                    .filter(|(k, _)| s > *k)
+                    .map(|(_, w)| w)
+                    .sum::<f64>()
+            };
+            let (s, evaluations) = root(rng.range(0.0, 6.0), 1.0, t, |s| (f(s), slope(s)));
+
+            let (mut low, mut high) = (0.0, t.abs() + 1.0);
+
+            for _ in 0..200 {
+                let middle = 0.5 * (low + high);
+
+                if f(middle) > 0.0 {
+                    low = middle;
+                } else {
+                    high = middle;
+                }
+            }
+            let expected = if f(0.0) <= 0.0 { 0.0 } else { low };
+
+            assert!(evaluations <= NEWTON_ITERATIONS);
+            assert!(
+                (s - expected).abs() <= 1e-6 * (1.0 + expected),
+                "{s} vs {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_implicit_primal_step_satisfies_its_complementarity_condition() {
+        let mut rng = Rng(17);
+
+        for _ in 0..500 {
+            let cols = 1 + (rng.unit() * 8.0) as usize;
+            let e = rng.embedding(1, cols);
+            let steps = Steps::new(rng.range(0.1, 1.0), rng.range(-1.0, 1.0).exp());
+            let (eta, mu) = (steps.primal, steps.homogeneous);
+            let xt = rng.vector(cols, 3.0);
+            let tau_tilde = rng.range(-2.0, 3.0);
+            let (tau, _) = e.primal_scale(&xt, steps, tau_tilde, rng.range(0.0, 3.0));
+
+            // ψ(τ) from eq. 42 of the paper, written out independently.
+            let mut psi = (tau - tau_tilde) / mu;
+
+            for j in 0..cols {
+                let (c, l, u) = (e.cost[j], e.var_lower[j], e.var_upper[j]);
+                let shifted = xt[j] - eta * c * tau;
+                let (lo, hi) = scaled_box(l, u, tau);
+                let x = shifted.clamp(lo, hi);
+                psi -= c * x;
+
+                if shifted < lo || (l == u && shifted <= lo) {
+                    psi += l * ((x - xt[j]) / eta + c * tau);
+                } else if shifted > hi {
+                    psi += u * ((x - xt[j]) / eta + c * tau);
+                }
+            }
+
+            let scale = 1.0 + tau_tilde.abs() / mu + scaling::norm(&xt) / eta;
+            assert!(tau >= 0.0);
+            assert!(psi >= -1e-6 * scale, "ψ(τ) = {psi}");
+            assert!(
+                tau * psi <= 1e-6 * scale * (1.0 + tau),
+                "τψ = {}",
+                tau * psi
+            );
+        }
+    }
+
+    fn solve(problem: &Problem) -> Solution {
+        Solver::new_hsd(problem, Settings::default())
+            .expect("an LP on one CPU thread")
+            .solve()
+    }
+
+    #[test]
+    fn infeasible_lps_end_with_a_verified_farkas_ray() {
+        // x0 + x1 >= 3 with 0 <= x <= 1.
+        let boxed = Problem::minimize(
+            vec![1.0, 1.0],
+            Csr::from_triplets(1, 2, [(0, 0, 1.0), (0, 1, 1.0)]).unwrap(),
+            Bounds::at_least(vec![3.0]).unwrap(),
+            Bounds::new(vec![0.0; 2], vec![1.0; 2]).unwrap(),
+        )
+        .unwrap();
+        // x0 + x1 = 1 and 2 x0 + 2 x1 = 3 with free variables: the ray
+        // needs exact cancellation on both columns.
+        let free = Problem::maximize(
+            vec![1.0, -1.0],
+            Csr::from_triplets(2, 2, [(0, 0, 1.0), (0, 1, 1.0), (1, 0, 2.0), (1, 1, 2.0)]).unwrap(),
+            Bounds::equal_to(vec![1.0, 3.0]).unwrap(),
+            Bounds::free(2),
+        )
+        .unwrap();
+
+        for problem in [boxed, free] {
+            let solution = solve(&problem);
+            assert_eq!(solution.status, Status::Infeasible);
+            assert!(
+                solution
+                    .certificate
+                    .is_some_and(|proof| proof.verify(&problem))
+            );
+        }
+    }
+
+    #[test]
+    fn unbounded_lps_end_with_a_verified_direction() {
+        // min −x0 − x1 subject to x0 − x1 <= 1, x >= 0.
+        let minimize = Problem::minimize(
+            vec![-1.0, -1.0],
+            Csr::from_triplets(1, 2, [(0, 0, 1.0), (0, 1, -1.0)]).unwrap(),
+            Bounds::at_most(vec![1.0]).unwrap(),
+            Bounds::nonnegative(2),
+        )
+        .unwrap();
+        // max x0 subject to x0 − x1 = 0 with free variables.
+        let maximize = Problem::maximize(
+            vec![1.0, 0.0],
+            Csr::from_triplets(1, 2, [(0, 0, 1.0), (0, 1, -1.0)]).unwrap(),
+            Bounds::equal_to(vec![0.0]).unwrap(),
+            Bounds::free(2),
+        )
+        .unwrap();
+
+        for problem in [minimize, maximize] {
+            let solution = solve(&problem);
+            assert_eq!(solution.status, Status::Unbounded);
+            assert!(
+                solution
+                    .certificate
+                    .is_some_and(|proof| proof.verify(&problem))
+            );
+        }
+    }
+
+    #[test]
+    fn optimal_points_pass_the_residual_checks() {
+        // minimize −x − 2y subject to x + y <= 4, x + 3y <= 6, x, y >= 0.
+        let a =
+            Csr::from_triplets(2, 2, [(0, 0, 1.0), (0, 1, 1.0), (1, 0, 1.0), (1, 1, 3.0)]).unwrap();
+        let rows = Bounds::at_most(vec![4.0, 6.0]).unwrap();
+        let minimize = Problem::minimize(
+            vec![-1.0, -2.0],
+            a.clone(),
+            rows.clone(),
+            Bounds::nonnegative(2),
+        )
+        .unwrap();
+        let maximize = Problem::maximize(vec![1.0, 2.0], a, rows, Bounds::nonnegative(2)).unwrap();
+
+        for (problem, objective) in [(minimize, -5.0), (maximize, 5.0)] {
+            let settings = Settings {
+                tolerance: 1e-8,
+                ..Settings::default()
+            };
+            let solution = Solver::new_hsd(&problem, settings).unwrap().solve();
+            let r = solution.residuals;
+
+            assert_eq!(solution.status, Status::Optimal);
+            assert!(r.primal.max(r.dual).max(r.gap) <= 1e-8);
+            assert!((solution.objective - objective).abs() <= 1e-6);
+            // The returned point is judged by the same evaluation as PDHG.
+            let sign = problem.sense().sign();
+            let y: Vec<f64> = solution.y.iter().map(|y| sign * y).collect();
+            let measured = kkt::evaluate(&problem, &solution.x, &y, &mut Products::default());
+            assert!(measured.worst() <= 1e-8);
+        }
+    }
+
+    #[test]
+    fn restart_points_are_rescaled_into_range() {
+        let point = |tau: f64, x: f64| Homogeneous {
+            tau,
+            x: vec![x],
+            alpha: 0.0,
+            y: vec![0.0],
+        };
+
+        assert_eq!(gauge(&point(2.0, 5.0)), 1.0);
+        assert_eq!(gauge(&point(50.0, 5.0)), 1.0 / 50.0);
+        assert_eq!(gauge(&point(0.01, 5.0)), 1.0 / 0.01);
+        // A vanishing τ with a large ray normalizes the largest block.
+        assert_eq!(gauge(&point(0.0, 1e13)), 1e-13);
+        assert_eq!(gauge(&point(1e-6, 4.0)), 0.25);
+    }
+
+    #[test]
+    fn weight_updates_pause_while_a_certificate_dominates() {
+        let mut weight = Weight::INITIAL;
+        weight.integral = 3.0;
+        weight.update((1.0, 10.0), None, 1.0, 0.95);
+        assert_eq!(weight.value, 1.0);
+        assert_eq!(weight.integral, 0.0);
+
+        // Below the gate the weight moves toward the distance ratio. Without
+        // residuals to compare, one update moves it at most a decade.
+        weight.update((1.0, 10.0), None, 1.0, 0.1);
+        assert!((weight.value - 10.0).abs() <= 1e-9);
+    }
+
+    #[test]
+    fn rejects_models_and_settings_it_cannot_run() {
+        let lp = Problem::minimize(
+            vec![1.0],
+            Csr::from_triplets(1, 1, [(0, 0, 1.0)]).unwrap(),
+            Bounds::at_least(vec![1.0]).unwrap(),
+            Bounds::nonnegative(1),
+        )
+        .unwrap();
+        let qp = lp
+            .clone()
+            .with_quadratic(Csr::from_triplets(1, 1, [(0, 0, 1.0)]).unwrap())
+            .unwrap();
+        let f32 = Settings {
+            precision: Precision::F32,
+            ..Settings::default()
+        };
+
+        assert!(matches!(
+            Solver::new_hsd(&qp, Settings::default()),
+            Err(crate::SettingsError::ProblemMismatch)
+        ));
+        assert!(matches!(
+            Solver::new_hsd(&lp, f32),
+            Err(crate::SettingsError::PrecisionUnsupported { .. })
+        ));
+    }
+}
