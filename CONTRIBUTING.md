@@ -44,7 +44,7 @@ Nix is not used. `Cargo.toml` declares the minimum supported Rust version (1.100
 | `mise run check-release` | Validate GitHub Actions workflows and `dist` packaging. |
 | `mise run setup` | Prepare a fresh clone: submodules, benchmark tools, and small inputs. |
 | `mise run bench-fetch -- --large` | Also fetch MIPLIB 2017, its subsets, and the stress set. |
-| `mise run bench` | Fetch the sample, benchmark jkopt locally and render a report in `benchmarks/runs/`. See the [runner guide](bench/README.md). |
+| `mise run bench` | Run or resume all native solver comparisons and render reports in `benchmarks/runs/`. See the [runner guide](bench/README.md). |
 | `mise run bench-render` | Render recorded runs into [benchmarks/report](benchmarks/report/README.md). |
 | `mise run bench-site` | Build and serve the benchmark page with in-browser WebGPU. |
 | `mise run references` | Check out reference solver sources under `references/`. |

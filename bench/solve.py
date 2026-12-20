@@ -159,7 +159,8 @@ def lp_adapter(solve):
     """compare_netlib's PDLP and Gurobi functions take the row-wise LP."""
     def run(job):
         h, lp = read_lp(job)
-        raw = solve(lp, SimpleNamespace(time_limit=job.limit, tolerance=job.tol))
+        raw = solve(lp, SimpleNamespace(time_limit=job.limit, tolerance=job.tol,
+                                        certificate=job.suite == "infeasible"))
         return {**raw, "lp": lp, "h": h}
     return run
 
@@ -177,7 +178,7 @@ def pdlp(lp, options):
 
 
 def gurobi_lp(lp, options):
-    status, seconds, x, y = netlib.solve_gurobi(lp, options)
+    status, seconds, x, y = netlib.solve_gurobi(lp, options, certificate=options.certificate)
     return {"status": status, "seconds": seconds, "x": x, "y": y}
 
 
@@ -259,7 +260,7 @@ def ray_checked(job, row):
         try:
             verify_rays.check(job.case, rays)
             return True
-        except ValueError:
+        except (ValueError, OverflowError):
             continue
     return False
 
@@ -457,7 +458,37 @@ def finite(value, kind=float):
     return kind(value) if math.isfinite(value) else None
 
 
+def assignment(size, path):
+    """Match the Rust assignment benchmark's seed and variable order."""
+    from scipy.optimize import linear_sum_assignment
+
+    state = 1
+    costs = np.empty((size, size))
+    with path.open("w") as out:
+        out.write("NAME assignment\nROWS\n N cost\n")
+        for i in range(2 * size):
+            out.write(f" E r{i}\n")
+        out.write("COLUMNS\n")
+        for k in range(size * size):
+            state = (state * 6364136223846793005 + 1442695040888963407) % (1 << 64)
+            i, j = divmod(k, size)
+            cost = costs[i, j] = (state >> 11) / (1 << 53)
+            out.write(f" x{k} cost {cost} r{i} 1\n x{k} r{size+j} 1\n")
+        out.write("RHS\n")
+        for i in range(2 * size):
+            out.write(f" b r{i} 1\n")
+        out.write("ENDATA\n")
+    return costs[linear_sum_assignment(costs)].sum()
+
+
 def cases(suite, tmp):
+    if suite == "assignment":
+        with (ROOT / "benchmarks/assignment.tsv").open() as manifest:
+            for case in csv.DictReader(manifest, delimiter="\t"):
+                yield dict(case, kind="lp"), ts.CACHE / suite / (case["name"] + ".mps")
+        return
+    if suite in ("allocations", "timing") and not (ROOT / ".cache" / f"{suite}.tsv").exists():
+        fetch(suite, [])
     if suite != "miplib-infeas":
         yield from ts.cases(suite, tmp)
         return
@@ -498,7 +529,7 @@ def measure(args, case, source, tmp):
         out["error"] = row.get("error")
         try:
             ok, claim = checked(job, row, out["status"])
-        except (ValueError, OSError, KeyError) as error:
+        except (ValueError, OSError, KeyError, ArithmeticError) as error:
             ok, claim = False, row
             out["error"] = f"check: {error}"
         meaningful = out["status"] not in ("infeasible", "unbounded")
@@ -534,6 +565,12 @@ def listing(suite):
     def number(case, *keys):
         return next((int(case[k]) for k in keys if case.get(k) not in (None, "")), None)
 
+    if suite in ("reordered", "reordered-extra"):
+        # Plan from the manifest. Shuffling happens only after both inputs are verified.
+        models = {case["instance"]: case for case in listing("netlib")}
+        start = 100 if suite == "reordered-extra" else 0
+        return [dict(models[name], instance=f"{name}-{seed}")
+                for name in ("woodw", "greenbeb") for seed in range(start, start + 3)]
     with tempfile.TemporaryDirectory() as tmp:
         return [{"instance": case["name"], "family": case["kind"],
                  "ref_objective": finite(case.get("objective") or None),
@@ -544,7 +581,21 @@ def listing(suite):
 
 
 def fetch(suite, names):
+    if suite == "assignment":
+        for case, path in cases(suite, None):
+            if case["name"] in names:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                cost = assignment(int(case["rows"]) // 2, path)
+                if not digest_ok(case, path) or not math.isclose(cost, float(case["objective"]), rel_tol=1e-14):
+                    raise ValueError(f"{path}: assignment data or optimum mismatch")
+        return
+    if suite in ("reordered", "reordered-extra"):
+        return fetch("netlib", ["woodw", "greenbeb"])
     scripts = {
+        "allocations": ["generated_allocations.py"],
+        "timing": ["generated_paths.py"],
+        **{name: ["select_holdout.py", "--restore", f"benchmarks/{name}.tsv"]
+           for name in ("holdout", "transfer", "unseen", "difficult")},
         "netlib": ["fetch_benchmarks.py", "--suite", "netlib", "--only", *names],
         "infeasible": ["fetch_benchmarks.py", "--suite", "infeasible", "--only", *names],
         "maros": ["fetch_benchmarks.py", "--suite", "maros", "--only", *names],
@@ -596,8 +647,8 @@ def emit(value):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("versions")
-    suites = ["miplib-infeas", *ts.SUITES, *ts.GENERATED_SUITES]
+    commands.add_parser("versions").add_argument("--solver", choices=SOLVERS)
+    suites = ["assignment", "miplib-infeas", *ts.SUITES, *ts.GENERATED_SUITES]
     commands.add_parser("list").add_argument("--suite", required=True, choices=suites)
     download = commands.add_parser("fetch")
     download.add_argument("--suite", required=True, choices=suites)
@@ -638,7 +689,7 @@ def main():
 def run(parser, args):
     if args.command == "versions":
         versions = {}
-        for name in SOLVERS:
+        for name in ([args.solver] if args.solver else SOLVERS):
             try:
                 require(name)
                 versions[name] = version(name)

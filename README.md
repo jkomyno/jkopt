@@ -129,11 +129,13 @@ With [mise](https://mise.jdx.dev/) and a C compiler installed, run `mise trust` 
 mise run bench
 ```
 
-This downloads and checks the sample inputs, builds jkopt, runs nine LP, QP, SOCP and MILP problems, and writes [a report](bench/README.md) under `benchmarks/runs/<run>/report/README.md`. The first build can take several minutes. Later runs reuse the cache.
+This runs the full native comparison against **HiGHS, Gurobi and other solvers** across linear, quadratic, conic and mixed-integer problems. It fetches inputs as needed. Allow several GB of disk space and hours to days for a full run. For a nine-problem check, use `mise run bench -- --quick`.
 
-The runner keeps a CPU baseline and probes for one local GPU. It uses Metal on Apple Silicon, prefers CUDA on NVIDIA, and tries Vulkan through wgpu on Linux with AMD or Intel graphics. If no probe succeeds, it runs on CPU. Add `-- --cpu` to skip GPU detection.
+**To resume, run the same command again.** Each measurement is saved immediately. After each batch, open `benchmarks/runs/<run>/report/README.md` for paired speedups, verified solve counts and precision, with links to the per-instance tables.
 
-Use `mise run bench -- --list` for larger profiles, including `hsd` for the [60 MIPLIB relaxations](benchmarks/miplib-infeas.md). Only `mise run bench -- --modal` requests a paid remote CUDA run. Local GPU failures never trigger Modal.
+The runner keeps a CPU baseline and probes for a native GPU. Apple Silicon uses Metal, NVIDIA prefers CUDA, and Linux can use Vulkan on AMD or Intel. Missing devices leave empty cells. Browser WebGPU is separate. Only an explicit `--modal` can start a paid remote GPU run.
+
+See the [runner guide](bench/README.md) for individual categories, time limits, licensing and how to interpret the tables.
 
 ## Benchmarks at a glance
 

@@ -4,6 +4,7 @@
 /examples/web/pkg/
 /dist/
 /bench/node_modules/
+/benchmarks/runs/*/
 /python/jkopt/*.so
 /examples/web/*.mps
 

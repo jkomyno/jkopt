@@ -1,8 +1,13 @@
 import { describe, expect, test } from "bun:test";
 
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { publish, resumeOffset, unfinished } from "./checkpoint.ts";
+import { duration, PROFILES, settings, SOLVERS } from "./profiles.ts";
 import { candidates, detect } from "./device.ts";
-import { renderFamily, renderIndex, summarize } from "./render.ts";
-import { SCHEMA_VERSION, parseMeasurement, parseRow, type Row } from "./schema.ts";
+import { comparisons, load, renderFamily, renderIndex, summarize } from "./render.ts";
+import { cellKey, type Manifest, SCHEMA_VERSION, parseMeasurement, parseRow, type Row } from "./schema.ts";
 import { compare, median, performanceProfile, shiftedGeomean } from "./stats.ts";
 
 function row(over: Partial<Row>): Row {
@@ -60,7 +65,7 @@ describe("render", () => {
     row({ instance: "sc50a", solve_ms: 20 }),
     row({ instance: "afiro", solver: "highs", variant: "default", solve_ms: 5 }),
     row({ instance: "sc50a", solver: "highs", variant: "default", status: "time_limit", checked: false, solve_ms: null }),
-    row({ instance: "afiro", solver: "gurobi", variant: "default", status: "unavailable", checked: false }),
+    row({ instance: "afiro", solver: "gurobi", variant: "default", status: "unavailable", raw_status: "LicenseLimit", checked: false }),
   ];
 
   test("relative numbers divide by the jkopt baseline and count unsolved at the limit", () => {
@@ -80,6 +85,7 @@ describe("render", () => {
   test("markdown marks limits and keeps the baseline first", () => {
     const groups = [{ machine: "m", manifests: [], settings: summarize(rows) }];
     const index = renderIndex(groups);
+    expect(index).toContain("gurobi/default (1 of 2, LicenseLimit)");
     expect(index).toContain("| jkopt/cpu-f64 0.1.0 | 2/2 |");
     const lp = renderFamily(groups, "lp")!;
     expect(lp).toContain("| sc50a | -64.575077 |".replace("-64.575077", "-464.75"));
@@ -119,4 +125,67 @@ test("rejects remote CPU, resume and HSD combinations before preparing any work"
     expect(result.exitCode).not.toBe(0);
     expect(result.stderr.toString()).toContain("--modal runs only new jkopt CUDA jobs");
   }
+});
+
+describe("native comparisons", () => {
+  test("the default includes competitors and preserves per-category settings", () => {
+    const all = PROFILES.all!;
+    const lp = settings(all, "netlib", "lp");
+    expect(all.solvers.filter(lp.eligible).map((s) => s.solver)).toContain("gurobi");
+    expect(lp.eligible(SOLVERS.highs)).toBe(true);
+    expect(lp.eligible(SOLVERS.jkoptWgpu)).toBe(true);
+    expect(settings(all, "miplib", "milp").trials).toBe(1);
+    const hsd = settings(all, "miplib-infeas", "lp");
+    expect(hsd.trials).toBe(2);
+    expect(all.solvers.filter(hsd.eligible)).toEqual([SOLVERS.jkopt, SOLVERS.pdhg, SOLVERS.hsd]);
+    expect(hsd.eligible(SOLVERS.jkoptCuda)).toBe(false);
+  });
+
+  test("compares only paired verified inputs and leaves absent CUDA blank", () => {
+    const [s] = summarize([
+      row({ solve_ms: 2 }), row({ variant: "wgpu-f32", solve_ms: 8 }),
+      row({ solver: "highs", variant: "default", solve_ms: 4 }),
+      row({ instance: "b" }),
+      row({ instance: "b", solver: "highs", variant: "default", checked: false, status: "unavailable" }),
+    ]);
+    expect(comparisons(s!, "Metal Apple")).toContain("| HiGHS | 2.00× (1) | 0.50× (1) |  |");
+    const hi = s!.summary.find((m) => m.solver === "highs")!;
+    expect(hi.sgm_ms).toBeNull();
+    expect(hi.available).toBe(1);
+    expect(hi.median_dual).toBe(1e-9);
+  });
+
+  test("scales durations without rounding short solves to zero", () => {
+    expect([0.00042, 0.016, 43.1, 3540].map(duration)).toEqual(["420 ns", "16 µs", "43.1 ms", "3.54 s"]);
+  });
+
+  test("reports only saved batches and resumes all complete rows after a torn write", async () => {
+    const root = await mkdtemp(join(tmpdir(), "jkopt-test-"));
+    try {
+      const dir = await mkdtemp(join(root, "run-"));
+      const id = dir.slice(root.length + 1);
+      const manifest: Manifest = {
+        schema: SCHEMA_VERSION, run: id, profile: "all", created: "", git: { rev: "a", dirty: false },
+        machine: { cpu: "cpu", gpu: null, memory_gib: 8, cores: 4, os: "linux", arch: "arm64" },
+        solvers: { jkopt: "1" }, config: { schedule: "a" },
+      };
+      const path = join(dir, "rows.jsonl");
+      const checkpoint = join(dir, "checkpoint.json");
+      await publish(join(dir, "manifest.json"), JSON.stringify(manifest));
+      await publish(checkpoint, JSON.stringify({ completed: 1, total: 3 }));
+      const rows = [row({ run: id }), row({ run: id, instance: "b" })];
+      const saved = rows.map((r) => JSON.stringify(r) + "\n").join("");
+      await publish(path, saved + '{"partial"');
+      expect((await load([dir]))[0]!.settings[0]!.instances).toEqual(["afiro"]);
+      expect(await unfinished(root, manifest)).toBe(id);
+      expect(await unfinished(root, { ...manifest, config: { schedule: "b" } })).toBeUndefined();
+      expect(await resumeOffset(path, id, rows.map(cellKey))).toBe(2);
+      expect(await Bun.file(path).text()).toBe(saved);
+      await expect(resumeOffset(path, id, [])).rejects.toThrow("Unexpected measurement");
+      await publish(checkpoint, JSON.stringify({ completed: 3, total: 3, finished: true }));
+      expect(await unfinished(root, manifest)).toBeUndefined();
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  });
 });

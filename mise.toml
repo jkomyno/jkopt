@@ -172,7 +172,7 @@ fi
 """
 
 [tasks.bench]
-description = "Fetch inputs and benchmark locally (--list, --cpu, --profile, --resume, --modal for paid CUDA)"
+description = "Run or resume native solver comparisons (--quick for a sample, --modal for paid CUDA)"
 tools = { bun = "1.5.0", uv = "0.13.13" }
 run = "bun bench/src/run.ts"
 

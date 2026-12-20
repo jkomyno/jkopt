@@ -4,14 +4,15 @@
  *
  *   bun bench/src/render.ts benchmarks/runs/<run> [more runs] [--out benchmarks/report]
  *
- * With no run given it renders every run under benchmarks/runs. Runs from the
- * same machine are merged; different machines get separate sections.
+ * With no run given it renders every run under benchmarks/runs. Runs
+ * are kept separate to avoid mixing revisions and settings.
  */
 import { mkdir, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
-import { BASELINE } from "./profiles.ts";
+import { publish, type Progress } from "./checkpoint.ts";
+import { BASELINE, duration } from "./profiles.ts";
 import { FAMILIES, parseRow, type Family, type Manifest, type Row } from "./schema.ts";
 import { compare, median, performanceProfile, range, shiftedGeomean, type Range } from "./stats.ts";
 
@@ -34,6 +35,8 @@ const BASE = series(BASELINE);
 export interface Outcome {
   solved: boolean;
   times: Range | null;
+  primal: number | null;
+  dual: number | null;
   ref_error: number | null;
   gap: number | null;
   iterations: number | null;
@@ -48,6 +51,7 @@ export interface SeriesSummary {
   version: string | null;
   instances: number;
   solved: number;
+  available: number;
   sgm_ms: number | null;
   ratio: number | null;
   paired_ratio: number | null;
@@ -56,6 +60,8 @@ export interface SeriesSummary {
   jkopt_faster: number;
   ties: number;
   jkopt_slower: number;
+  median_primal: number | null;
+  median_dual: number | null;
   median_ref_error: number | null;
   median_gap: number | null;
   median_iterations: number | null;
@@ -70,23 +76,26 @@ export interface Setting {
   instances: string[];
   references: Record<string, number | null>;
   outcomes: Record<string, Record<string, Outcome>>;
+  unavailable: string[];
   summary: SeriesSummary[];
   profile: { taus: number[]; curves: Record<string, number[]> };
 }
 
 function outcome(rows: Row[]): Outcome {
-  const solved = rows.every((r) => r.checked);
+  const solved = rows.every((r) => r.checked && r.solve_ms != null);
   const pick = (f: (r: Row) => number | null) =>
     median(rows.map(f).filter((v): v is number => v != null));
   const statuses = rows.map((r) => r.status);
   return {
     solved,
-    times: solved ? range(rows.map((r) => r.solve_ms ?? r.wall_ms)) : null,
+    times: solved ? range(rows.map((r) => r.solve_ms!)) : null,
+    primal: pick((r) => r.primal),
+    dual: pick((r) => r.dual),
     ref_error: pick((r) => r.ref_error),
     gap: pick((r) => r.gap),
     iterations: pick((r) => r.iterations),
     nodes: pick((r) => r.nodes),
-    status: statuses.find((s) => s !== "optimal") ?? statuses[0]!,
+    status: statuses.includes("unavailable") ? "unavailable" : statuses.find((s) => s !== "optimal") ?? statuses[0]!,
   };
 }
 
@@ -100,15 +109,25 @@ export function summarize(rows: Row[]): Setting[] {
     const references = Object.fromEntries(group.map((r) => [r.instance, r.ref_objective]));
     const bySeries = Map.groupBy(group, series);
     const outcomes: Setting["outcomes"] = {};
+    const unavailable: string[] = [];
     for (const [name, list] of bySeries) {
-      if (list.every((r) => r.status === "unavailable")) continue;
+      const excluded = list.filter((r) => r.status === "unavailable");
+      if (excluded.length) {
+        const reasons = [...new Set(excluded.map((r) => r.raw_status))].join(", ");
+        unavailable.push(`${name} (${new Set(excluded.map((r) => r.instance)).size} of ${instances.length}, ${reasons})`);
+      }
+      if (excluded.length === list.length) continue;
       const byInstance = Map.groupBy(list, (r) => r.instance);
       outcomes[name] = Object.fromEntries([...byInstance].map(([i, rs]) => [i, outcome(rs)]));
     }
     const limit = first.limit_s * 1000;
     const shift = SHIFT_MS[first.family];
     const effective = (o: Outcome | undefined) => (o?.solved && o.times ? o.times.median : limit);
-    const sgm = (name: string) => shiftedGeomean(instances.map((i) => effective(outcomes[name]?.[i])), shift);
+    const sgm = (name: string) => {
+      const results = instances.map((i) => outcomes[name]?.[i]);
+      if (results.some((o) => !o || o.status === "unavailable")) return null;
+      return shiftedGeomean(results.map(effective), shift);
+    };
     const base = outcomes[BASE];
     const baseSgm = base ? sgm(BASE) : null;
     const summary = Object.keys(outcomes).map((name): SeriesSummary => {
@@ -128,6 +147,7 @@ export function summarize(rows: Row[]): Setting[] {
         version: group.find((r) => series(r) === name)?.version ?? null,
         instances: instances.length,
         solved: solvedHere.length,
+        available: Object.values(mine).filter((o) => o.status !== "unavailable").length,
         sgm_ms: own,
         ratio: own != null && baseSgm ? own / baseSgm : null,
         paired_ratio: ratios.length ? Math.exp(ratios.reduce((a, r) => a + Math.log(r), 0) / ratios.length) : null,
@@ -135,6 +155,8 @@ export function summarize(rows: Row[]): Setting[] {
         jkopt_faster: verdicts.filter((v) => v === "loss").length,
         ties: verdicts.filter((v) => v === "tie").length,
         jkopt_slower: verdicts.filter((v) => v === "win").length,
+        median_primal: med((o) => o.primal),
+        median_dual: med((o) => o.dual),
         median_ref_error: med((o) => o.ref_error),
         median_gap: med((o) => o.gap),
         median_iterations: med((o) => o.iterations),
@@ -143,7 +165,7 @@ export function summarize(rows: Row[]): Setting[] {
     });
     summary.sort((a, b) => (a.series === BASE ? -1 : b.series === BASE ? 1 : (a.sgm_ms ?? Infinity) - (b.sgm_ms ?? Infinity)));
     const times = new Map(
-      Object.entries(outcomes).map(([name, perInstance]) => [
+      Object.entries(outcomes).filter(([name]) => sgm(name) != null).map(([name, perInstance]) => [
         name,
         new Map(instances.map((i) => [i, perInstance[i]?.solved ? perInstance[i]!.times!.median : null])),
       ]),
@@ -157,6 +179,7 @@ export function summarize(rows: Row[]): Setting[] {
       instances,
       references,
       outcomes,
+      unavailable,
       summary,
       profile: { taus: TAUS, curves },
     };
@@ -167,7 +190,7 @@ export function summarize(rows: Row[]): Setting[] {
 
 const sig = (v: number | null, digits = 3) => (v == null ? "-" : v >= 1000 ? Math.round(v).toLocaleString("en-US") : Number(v.toPrecision(digits)).toString());
 const sci = (v: number | null) => (v == null ? "-" : v === 0 ? "0" : v.toExponential(1));
-const times = (v: number | null) => (v == null ? "-" : v >= 100 ? `${sig(v)}×` : `${v.toFixed(2)}×`);
+const times = (v: number | null) => (v == null ? "-" : v >= 100 || v < 0.1 ? `${sig(v)}×` : `${v.toFixed(2)}×`);
 const STATUS_MARK: Partial<Record<Row["status"], string>> = {
   time_limit: "TL",
   iteration_limit: "IL",
@@ -183,28 +206,61 @@ function table(head: string[], align: ("l" | "r")[], rows: string[][]): string {
 }
 
 const title = (s: Setting) =>
-  `${s.suite}, tolerance ${s.tolerance.toExponential(0)}, ${s.limit_s} s limit, ${s.instances.length} instances`;
+  `${s.suite}, tolerance ${s.tolerance.toExponential(0)}, ${s.limit_s} s limit, ${s.instances.length} instance${s.instances.length === 1 ? "" : "s"}`;
 
 export function overview(s: Setting): string {
   const milp = s.family === "milp";
   const head = [
-    "Solver", "Solved", "Time SGM (ms)", "Time / jkopt", "Paired / jkopt",
+    "Solver", "Solved / available", "Time SGM", "Time / jkopt", "Paired / jkopt",
     "jkopt faster · tie · slower", "Median error to optimum", milp ? "Median MIP gap" : "Median duality gap",
-    "Median iterations", ...(milp ? ["Median nodes"] : []),
+    "Median primal residual", ...(milp ? [] : ["Median dual residual"]), "Median iterations", ...(milp ? ["Median nodes"] : []),
   ];
   const rows = s.summary.map((m) => [
     `${m.series}${m.version ? ` ${m.version}` : ""}`,
-    `${m.solved}/${m.instances}`,
-    sig(m.sgm_ms),
+    `${m.solved}/${m.available}`,
+    duration(m.sgm_ms),
     m.series === BASE ? "1.00×" : times(m.ratio),
     m.series === BASE ? "-" : m.paired ? `${times(m.paired_ratio)} (${m.paired})` : "-",
     m.series === BASE ? "-" : `${m.jkopt_faster} · ${m.ties} · ${m.jkopt_slower}`,
     sci(m.median_ref_error),
     sci(m.median_gap),
+    sci(m.median_primal), ...(milp ? [] : [sci(m.median_dual)]),
     sig(m.median_iterations),
     ...(milp ? [sig(m.median_nodes)] : []),
   ]);
-  return table(head, ["l", "r", "r", "r", "r", "r", "r", "r", "r", "r"], rows);
+  const note = s.unavailable.length ? `\n\nUnavailable for some or all inputs — ${s.unavailable.join(", ")}.` : "";
+  return table(head, head.map((_, i) => i ? "r" : "l"), rows) + note;
+}
+
+const labels: Record<string, string> = {
+  highs: "HiGHS", gurobi: "Gurobi", scip: "SCIP", clarabel: "Clarabel", osqp: "OSQP",
+  pdlp: "PDLP", piqp: "PIQP", proxqp: "ProxQP", scs: "SCS", ecos: "ECOS",
+};
+
+/** Pair each native jkopt backend with the same competitor on common checked inputs. */
+export function comparisons(s: Setting, gpu: string | null) {
+  const others = s.summary.filter((m) => m.solver !== "jkopt");
+  if (!others.length || !s.summary.some((m) => m.solver === "jkopt")) return "";
+  const devices: [string, string][] = [[BASE, "CPU f64"]];
+  if (s.family !== "milp") devices.push(
+    ["jkopt/wgpu-f32", gpu?.startsWith("Vulkan") ? "Vulkan f32" : "Metal f32"],
+    ["jkopt/cuda-f64", "CUDA f64"],
+  );
+  const rows = others.map((other) => {
+    const name = labels[other.solver] ?? other.solver;
+    const label = other.variant === "default" ? name : `${name} ${other.variant}`;
+    return [label, ...devices.map(([key]) => {
+      const ours = s.outcomes[key];
+      const theirs = s.outcomes[other.series]!;
+      if (!ours) return "";
+      const pairs = s.instances.filter((i) => ours[i]?.solved && theirs[i]?.solved &&
+        ours[i]!.times!.median > 0 && theirs[i]!.times!.median > 0);
+      if (!pairs.length) return "—";
+      const logs = pairs.map((i) => Math.log(theirs[i]!.times!.median / ours[i]!.times!.median));
+      return `${times(Math.exp(logs.reduce((a, b) => a + b) / pairs.length))} (${pairs.length})`;
+    })];
+  });
+  return table(["Against", ...devices.map(([, label]) => label)], ["l", "r", "r", "r"], rows);
 }
 
 function perInstance(s: Setting, cell: (o: Outcome) => string, best?: (o: Outcome) => number | null): string {
@@ -218,6 +274,7 @@ function perInstance(s: Setting, cell: (o: Outcome) => string, best?: (o: Outcom
       sig(s.references[i] ?? null, 8),
       ...values.map((o, k) => {
         if (!o) return "-";
+        if (!o.solved && (o.status === "optimal" || o.status === "infeasible" || o.status === "unbounded")) return `${o.status} (unchecked)`;
         const text = o.solved ? cell(o) : (STATUS_MARK[o.status] ?? o.status);
         return scores[k] === top && Number.isFinite(top) ? `**${text}**` : text;
       }),
@@ -231,18 +288,26 @@ function details(s: Setting): string {
   return [
     `### ${title(s)}`,
     overview(s),
-    "#### Solve time (ms, median over trials)",
-    perInstance(s, (o) => sig(o.times?.median ?? null), (o) => o.times?.median ?? null),
+    "#### Solve time (median over trials)",
+    perInstance(s, (o) => duration(o.times?.median ?? null), (o) => o.times?.median ?? null),
     "#### Relative error to the known optimum",
     perInstance(s, (o) => sci(o.ref_error)),
     milp ? "#### Final MIP gap" : "#### Relative duality gap (independent check)",
     perInstance(s, (o) => sci(o.gap)),
+    "#### Primal residual",
+    perInstance(s, (o) => sci(o.primal)),
+    ...(milp ? [] : ["#### Dual residual", perInstance(s, (o) => sci(o.dual))]),
     milp ? "#### Nodes" : "#### Iterations",
     perInstance(s, (o) => sig(milp ? o.nodes : o.iterations)),
   ].join("\n\n");
 }
 
-const LEGEND = `Solved means every trial passed an independent check of feasibility,
+const LEGEND = `**jkopt speedup** is competitor time divided by jkopt time. Above 1× favors jkopt.
+Parentheses show how many inputs both verified. Empty device cells mean no measurement.
+Native wgpu uses Metal on macOS and Vulkan on Linux. No browser timing is included.
+
+Solved / available excludes unavailable licenses and packages. Time SGM is omitted
+when coverage is incomplete. Solved means every trial passed an independent check of feasibility,
 optimality and the claimed status at the stated tolerance, outside the timed region.
 Time SGM is the shifted geometric mean of the median solve time, shift ${SHIFT_MS.lp} ms for
 continuous families and ${SHIFT_MS.milp} ms for MILP, counting unsolved instances at the time
@@ -275,6 +340,7 @@ function runsTable(manifests: Manifest[]) {
 export interface Group {
   machine: string;
   manifests: Manifest[];
+  progress?: Progress;
   settings: Setting[];
 }
 
@@ -282,16 +348,21 @@ export async function load(dirs: string[]): Promise<Group[]> {
   const loaded = await Promise.all(
     dirs.map(async (dir) => {
       const manifest = (await Bun.file(join(dir, "manifest.json")).json()) as Manifest;
-      const text = await Bun.file(join(dir, "rows.jsonl")).text();
-      const rows = text.split("\n").filter(Boolean).map((l, n) => parseRow(JSON.parse(l), `${dir}:${n + 1}`));
-      return { manifest, rows };
+      const state = Bun.file(join(dir, "checkpoint.json"));
+      const progress: Progress | undefined = await state.exists() ? await state.json() : undefined;
+      const file = Bun.file(join(dir, "rows.jsonl"));
+      const text = await file.exists() ? await file.text() : "";
+      const lines = text.split("\n").filter(Boolean).slice(0, progress?.completed);
+      if (progress && lines.length !== progress.completed) throw new Error(`Incomplete checkpoint in ${dir}`);
+      const rows = lines.map((l, n) => parseRow(JSON.parse(l), `${dir}:${n + 1}`));
+      return { manifest, rows, progress };
     }),
   );
-  const byMachine = Map.groupBy(loaded, (r) => machineLine(r.manifest));
-  return [...byMachine].map(([machine, runs]) => ({
-    machine,
-    manifests: runs.map((r) => r.manifest),
-    settings: summarize(runs.flatMap((r) => r.rows)),
+  return loaded.map(({ manifest, rows, progress }) => ({
+    machine: machineLine(manifest),
+    manifests: [manifest],
+    progress,
+    settings: summarize(rows),
   }));
 }
 
@@ -305,11 +376,17 @@ export function renderIndex(groups: Group[]): string {
   ];
   for (const g of groups) {
     parts.push(`## ${g.machine}`, runsTable(g.manifests));
+    if (g.progress) parts.push(`**${g.progress.completed} / ${g.progress.total} measurements saved**`);
     for (const family of FAMILIES) {
       const settings = g.settings.filter((s) => s.family === family);
       if (!settings.length) continue;
       parts.push(`### ${FAMILY_NAMES[family]}`, `Per-instance tables: [${family}.md](${family}.md).`);
-      for (const s of settings) parts.push(`#### ${title(s)}`, overview(s));
+      for (const s of settings) {
+        parts.push(`#### ${title(s)}`);
+        const paired = comparisons(s, g.manifests[0]?.machine.gpu ?? null);
+        if (paired) parts.push(paired);
+        parts.push(overview(s));
+      }
     }
   }
   return parts.join("\n\n") + "\n";
@@ -342,11 +419,11 @@ if (import.meta.main) {
   const groups = await load(dirs);
   const out = resolve(values.out!);
   await mkdir(out, { recursive: true });
-  await Bun.write(join(out, "README.md"), renderIndex(groups));
+  await publish(join(out, "README.md"), renderIndex(groups));
   for (const family of FAMILIES) {
     const text = renderFamily(groups, family);
-    if (text) await Bun.write(join(out, `${family}.md`), text);
+    if (text) await publish(join(out, `${family}.md`), text);
   }
-  await Bun.write(join(out, "summary.json"), JSON.stringify({ generated: new Date().toISOString(), groups }, null, 1) + "\n");
+  await publish(join(out, "summary.json"), JSON.stringify({ generated: new Date().toISOString(), groups }, null, 1) + "\n");
   console.error(`rendered ${dirs.length} runs into ${out}`);
 }

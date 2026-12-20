@@ -18,7 +18,7 @@ from pathlib import Path
 import modal
 
 ROOT = Path(__file__).resolve().parents[1]
-SUFFIX = {"netlib": ".mps.gz", "maros": ".qps", "cblib": ".cbf.gz", "infeasible": ".mps"}
+SUFFIX = {"assignment": ".mps", "netlib": ".mps.gz", "maros": ".qps", "cblib": ".cbf.gz", "infeasible": ".mps"}
 
 
 def stage(directory, cells):

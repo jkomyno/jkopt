@@ -152,7 +152,7 @@ def solve_highs(solver, options, name):
     return status, elapsed, sol.col_value, sol.row_dual
 
 
-def solve_gurobi(lp, options):
+def solve_gurobi(lp, options, *, certificate=False):
     """Time optimization only, using the exact row-wise LP scored by measure()."""
     import gurobipy as gp
 
@@ -186,6 +186,9 @@ def solve_gurobi(lp, options):
                     row = None
                 rows.append(row)
             model.update()
+            if certificate:
+                model.Params.InfUnbdInfo = 1
+                model.Params.DualReductions = 0
             model.Params.TimeLimit = options.time_limit
             model.Params.FeasibilityTol = options.tolerance
             model.Params.OptimalityTol = options.tolerance
@@ -199,6 +202,9 @@ def solve_gurobi(lp, options):
                 return ("LicenseLimit", elapsed, np.full(lp.num_col_, np.nan),
                         np.full(lp.num_row_, np.nan))
             elapsed = perf_counter() - start
+            if certificate and model.Status == gp.GRB.INFEASIBLE:
+                ray = [row.FarkasDual if row is not None else 0. for row in rows]
+                return "Infeasible", elapsed, None, ray
             if model.Status != gp.GRB.OPTIMAL:
                 status = "TimeLimit" if model.Status == gp.GRB.TIME_LIMIT else str(model.Status)
                 return status, elapsed, np.full(lp.num_col_, np.nan), np.full(lp.num_row_, np.nan)

@@ -15,35 +15,60 @@ solve as a JSON row, and render the rows into markdown tables and a web page.
 ## Run
 
 ```sh
-mise run bench                         # local jkopt sample and report
-mise run bench -- --list                # profiles
-mise run bench -- --cpu                 # skip GPU builds and probes
-mise run bench -- --profile hsd        # 60 LP relaxations, two trials per method
-mise run bench -- --profile qp --solver jkopt
-mise run bench -- --profile lp --solver jkopt --solver highs
-mise run bench-render                   # combine recorded runs by machine
-mise run bench-site                     # build and serve the page
+mise run bench
 ```
 
-After `mise trust`, the runner fetches missing inputs, checks their hashes and
-builds the workers. The default `local` profile runs nine problems. The CPU
-uses automatic selection plus explicit HSD for LPs and PDHG for LPs and QPs.
-The `smoke` profile also exercises external solvers. For a longer GPU comparison
-use `--profile gpu`. The `hsd` profile fetches about 128 MB and checks each
-certificate against the expected status. The `milp` profile can download
-over 2 GB. Both are CPU-only.
+The same command starts or resumes the full native solver comparison. First
+run `mise trust` in a new clone. Inputs are fetched and verified as each suite
+starts. Allow several GB for datasets and hours to days for a full run.
+Use `mise run bench -- --quick` to test the setup on nine problems. Use
+`--dry-run` to preview CPU counts without downloading datasets or starting jobs.
 
-Narrow a run with `--suite`, `--solver`, `--instance` or `--trials`. Add
-`--dry-run` to preview the plan without fetching datasets, probing hardware or
-starting jobs. Local previews show the CPU plan. The runner writes machine
-details, versions and settings to `benchmarks/runs/<run>/manifest.json`, appends
-one measurement per solve to `rows.jsonl` and renders `report/README.md`.
-Repeat the original local command with `--resume <run>` to skip completed rows
-on the same machine, revision, solver versions and settings.
+## Categories
+
+The default includes all four categories and the HSD experiment. For a single
+category, append a profile such as `-- --profile qp`.
+
+| Profile | Problems | Trials per tolerance | Limit per trial |
+| --- | --- | ---: | ---: |
+| `lp` | Netlib, infeasible LPs, assignment, generated and reordered models, controls and stress LPs | 3 at 1e-4 and 1e-8 | 60 s |
+| `qp` | Maros–Mészáros, MPC, QPLIB, budgets, portfolios and coupled QPs | 3 at 1e-4 and 1e-6 | 60 s |
+| `socp` | CBLIB and nested cones | 3 at 1e-4 and 1e-6 | 60 s |
+| `milp` | MIPLIB and its subsets, lot sizing, stress models, allocations, timing and controls | 1 at 1e-6 | 60 s |
+| `hsd` | 60 MIPLIB LP relaxations, also included in `lp` | 2 at 1e-4 | 30 s |
+
+The comparison includes HiGHS, Gurobi, SCIP, Clarabel, PDLP, OSQP, PIQP,
+ProxQP, SCS and ECOS where supported. The assignment suite reproduces the
+Rust harness's costs at 64, 256 and 708 workers. SciPy independently checks
+the pinned optima. The HSD experiment compares CPU auto, HSD and PDHG with
+verified certificates. Browser WebGPU, framework-specific training benchmarks,
+solution replay and warm-update experiments have separate protocols.
+
+## Checkpoints and reports
+
+`benchmarks/runs/<run>/` contains the following files.
+
+| File | Contents |
+| --- | --- |
+| `manifest.json` | Machine, revision, solver versions and settings |
+| `rows.jsonl` | One unrounded measurement per completed solve, including failures |
+| `checkpoint.json` | Progress through the last reported batch |
+| `report/README.md` | Speedups, accuracy and coverage by suite and tolerance |
+| `report/{lp,qp,socp,milp}.md` | Per-instance times, errors, gaps, residuals and iterations or nodes |
+| `report/summary.json` | Machine-readable summaries |
+
+A batch ends at the first complete instance after 50 measurements, or at a
+suite boundary. All solvers and trials for that instance finish before it
+appears in a table. After interruption the runner reuses every complete row,
+including work since the last batch. Repeat the command with the same options,
+revision, machine and solver versions. A finished run stays intact and the next
+invocation starts a fresh one. For a custom `--out` directory also supply
+`--resume <run>`. Use `mise run bench-render` to regenerate the combined report.
+Each run has its own tables so revisions and machines stay separate.
 
 ## GPU selection
 
-Local runs keep CPU results for comparison. On macOS, the runner probes Metal
+Local runs keep CPU results for comparison. Add `--cpu` to skip GPU probing. On macOS, the runner probes Metal
 through wgpu. On Linux it tries CUDA first when NVIDIA devices or tools are
 present, then wgpu for Vulkan-capable GPUs including AMD and Intel. Software
 renderers are excluded. CUDA uses `f64` and wgpu uses `f32`. If initialization
@@ -74,6 +99,14 @@ and an explicit `--modal` each time. No other flag enables remote execution.
 | `primal`, `dual` | Independent residuals in original units. |
 | `iterations`, `nodes` | As the solver reports them. |
 | `first_incumbent_ms`, `peak_mib` | Time to the first integer point and peak memory, where measurable. |
+
+Timings use milliseconds internally. Markdown and terminal output use ns, µs,
+ms, seconds or longer units according to size. The speedup table divides each
+competitor’s median by jkopt’s median on each jointly verified instance and
+reports the geometric mean and pair count. Values above 1× favor jkopt.
+Precision medians use each solver’s verified results. Read the coverage counts
+alongside them. Unavailable packages and license limits are excluded from
+coverage and suppress the full-suite time aggregate for that solver.
 
 The renderer counts an instance as solved only if every trial was checked.
 It reports the shifted geometric mean of the median solve time, counting unsolved
