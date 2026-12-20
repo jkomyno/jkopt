@@ -117,7 +117,7 @@ impl Control {
         }
     }
 
-    pub(super) fn report(&self, progress: Progress) {
+    pub(crate) fn report(&self, progress: Progress) {
         let bits = |value: Option<f64>| value.map_or(UNKNOWN, f64::to_bits);
         self.shared.iterations.store(progress.iterations, Relaxed);
         self.shared.nodes.store(progress.nodes, Relaxed);
@@ -131,7 +131,7 @@ impl Control {
 
     /// A handle for the solves inside a search. It stops them without
     /// replacing the progress of the search or the status they report to it.
-    pub(super) fn nested(&self) -> Self {
+    pub(crate) fn nested(&self) -> Self {
         Self {
             nested: true,
             ..self.clone()

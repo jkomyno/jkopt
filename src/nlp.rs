@@ -1,0 +1,664 @@
+//! Dense damped BFGS with sparse linearizations for small smooth problems.
+
+#![forbid(unsafe_code)]
+
+use core::fmt;
+use core::time::Duration;
+#[cfg(not(target_family = "wasm"))]
+use std::time::Instant;
+#[cfg(target_family = "wasm")]
+use web_time::Instant;
+
+use crate::{
+    Bounds, Control, Csr, Problem, Progress, Settings, Solution, Solver, SparseError, Status,
+};
+
+/// Smooth objective and optional nonlinear rows for [`solve_nlp`].
+///
+/// Both callbacks receive the same variable ordering. The bounds passed to
+/// [`solve_nlp`] determine the lengths of the output slices. For a problem
+/// without rows, ignore the empty row slice and leave the Jacobian empty.
+pub trait Nlp {
+    /// Return the objective and write every constraint value into `rows`.
+    /// Nonfinite trial values cause backtracking.
+    fn values(&self, x: &[f64], rows: &mut [f64]) -> f64;
+
+    /// Write every component of the objective gradient and append nonzero
+    /// Jacobian entries as zero-based `(row, variable, derivative)` triplets.
+    /// The vector starts empty. Repeated entries are summed.
+    fn derivatives(&self, x: &[f64], gradient: &mut [f64], jacobian: &mut Vec<(usize, usize, f64)>);
+}
+
+/// Options for [`solve_nlp`]. Both tolerances must be finite and positive.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SqpSettings {
+    /// Absolute KKT tolerance, defaulting to 1e-6.
+    pub tolerance: f64,
+    /// Stop when the infinity norm of the step is at most this value times
+    /// one plus the infinity norm of the iterate. Defaults to 1e-10.
+    pub step_tolerance: f64,
+    /// Maximum number of accepted steps, defaulting to 100.
+    pub iteration_limit: u64,
+    /// Wall-clock budget shared by the search and all QPs. Defaults to none.
+    pub time_limit: Option<Duration>,
+    /// Optional cancellation handle. Progress counts accepted SQP steps.
+    pub control: Option<Control>,
+}
+
+impl Default for SqpSettings {
+    fn default() -> Self {
+        Self {
+            tolerance: 1e-6,
+            step_tolerance: 1e-10,
+            iteration_limit: 100,
+            time_limit: None,
+            control: None,
+        }
+    }
+}
+
+/// Why [`solve_nlp`] stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SqpStatus {
+    /// First-order KKT conditions hold to tolerance. A local minimum is not guaranteed.
+    Converged,
+    /// The step is too small to continue and the KKT check failed.
+    StepTooSmall,
+    /// No descent direction or acceptable Armijo step was found.
+    LineSearchFailed,
+    /// The QP solver stopped without a usable direction.
+    SubproblemFailed(Status),
+    /// The accepted step budget was exhausted.
+    IterationLimit,
+    /// The wall-clock budget expired.
+    TimeLimit,
+    /// The caller cancelled the search.
+    Interrupted,
+}
+
+/// Last accepted point (or projected starting point) from [`solve_nlp`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SqpSolution {
+    /// Reason for termination.
+    pub status: SqpStatus,
+    /// Variable values within their bounds.
+    pub x: Vec<f64>,
+    /// Row multiplier estimates, positive for lower bounds as in [`Solution::y`].
+    pub y: Vec<f64>,
+    /// Objective at `x`.
+    pub objective: f64,
+    /// Maximum absolute row violation at `x`.
+    pub violation: f64,
+    /// Maximum of violation, row complementarity and box-projected
+    /// Lagrangian gradient norms at the returned point.
+    pub kkt_residual: f64,
+    /// Number of accepted steps.
+    pub iterations: u64,
+}
+
+/// Invalid input or model data encountered by [`solve_nlp`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SqpError {
+    /// Empty, incorrectly sized or nonfinite starting vector.
+    InvalidStart,
+    /// Invalid KKT or step tolerance.
+    InvalidTolerance,
+    /// A required callback output was missing or nonfinite.
+    NonFiniteEvaluation,
+    /// An invalid Jacobian triplet.
+    Jacobian(SparseError),
+    /// The local quadratic model could not be represented.
+    InvalidSubproblem,
+}
+
+impl fmt::Display for SqpError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidStart => {
+                f.write_str("expected a nonempty finite start matching the variable bounds")
+            }
+            Self::InvalidTolerance => f.write_str("SQP tolerances must be positive and finite"),
+            Self::NonFiniteEvaluation => f.write_str("nonfinite nonlinear function or derivative"),
+            Self::Jacobian(error) => write!(f, "invalid Jacobian ({error})"),
+            Self::InvalidSubproblem => f.write_str("cannot construct the quadratic subproblem"),
+        }
+    }
+}
+
+impl std::error::Error for SqpError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Jacobian(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+struct Model<'a> {
+    nlp: &'a dyn Nlp,
+    rows: &'a Bounds,
+    vars: &'a Bounds,
+    settings: SqpSettings,
+    start: Instant,
+}
+
+struct Point {
+    x: Vec<f64>,
+    objective: f64,
+    g: Vec<f64>,
+    violation: f64,
+    l1: f64,
+}
+
+struct Derivatives {
+    gradient: Vec<f64>,
+    jacobian: Csr<f64>,
+}
+
+fn dot(x: &[f64], y: &[f64]) -> f64 {
+    x.iter().zip(y).map(|(a, b)| a * b).sum()
+}
+
+fn norm(x: &[f64]) -> f64 {
+    x.iter().fold(0., |max, v| max.max(v.abs()))
+}
+
+fn project(bounds: &Bounds, i: usize, v: f64) -> f64 {
+    v.clamp(bounds.lower()[i], bounds.upper()[i])
+}
+
+impl Derivatives {
+    fn lagrangian_gradient(&self, y: &[f64]) -> Vec<f64> {
+        let mut grad = self.gradient.clone();
+
+        for (i, price) in y.iter().enumerate() {
+            let (cols, values) = self.jacobian.row(i);
+
+            for (&j, a) in cols.iter().zip(values) {
+                grad[j as usize] -= price * a;
+            }
+        }
+        grad
+    }
+}
+
+impl Model<'_> {
+    fn stopped(&self) -> Option<SqpStatus> {
+        if self
+            .settings
+            .control
+            .as_ref()
+            .is_some_and(Control::is_cancelled)
+        {
+            Some(SqpStatus::Interrupted)
+        } else if self
+            .settings
+            .time_limit
+            .is_some_and(|t| self.start.elapsed() >= t)
+        {
+            Some(SqpStatus::TimeLimit)
+        } else {
+            None
+        }
+    }
+
+    fn evaluate(&self, x: Vec<f64>) -> Option<Point> {
+        if !x.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+
+        let mut g = vec![f64::NAN; self.rows.len()];
+        let objective = self.nlp.values(&x, &mut g);
+        let mut violation = 0_f64;
+        let mut l1 = 0.;
+
+        for (i, &v) in g.iter().enumerate() {
+            let distance = (v - project(self.rows, i, v)).abs();
+            violation = violation.max(distance);
+            l1 += distance;
+        }
+        (objective.is_finite() && l1.is_finite()).then_some(Point {
+            x,
+            objective,
+            g,
+            violation,
+            l1,
+        })
+    }
+
+    fn derivatives(&self, x: &[f64]) -> Result<Derivatives, SqpError> {
+        let mut gradient = vec![f64::NAN; x.len()];
+        let mut entries = Vec::new();
+        self.nlp.derivatives(x, &mut gradient, &mut entries);
+        let jacobian =
+            Csr::from_triplets(self.rows.len(), x.len(), entries).map_err(SqpError::Jacobian)?;
+
+        if !gradient
+            .iter()
+            .chain(jacobian.values())
+            .all(|v| v.is_finite())
+        {
+            return Err(SqpError::NonFiniteEvaluation);
+        }
+
+        Ok(Derivatives { gradient, jacobian })
+    }
+
+    fn kkt(&self, p: &Point, grad: &[f64], y: &[f64]) -> f64 {
+        let mut residual = p.violation;
+
+        // |x - project(x - grad)| without losing small gradients at large x.
+        for (i, &v) in grad.iter().enumerate() {
+            if !v.is_finite() {
+                return f64::INFINITY;
+            }
+            let distance = if v > 0. {
+                p.x[i] - self.vars.lower()[i]
+            } else {
+                self.vars.upper()[i] - p.x[i]
+            };
+            residual = residual.max(v.abs().min(distance));
+        }
+        for (i, &price) in y.iter().enumerate() {
+            if !price.is_finite() {
+                return f64::INFINITY;
+            }
+            let bound = if price > 0. {
+                self.rows.lower()[i]
+            } else {
+                self.rows.upper()[i]
+            };
+            // A multiplier on a missing side must itself vanish.
+            let error = if bound.is_finite() {
+                price * (p.g[i] - bound)
+            } else {
+                price
+            };
+            residual = residual.max(error.abs());
+        }
+        residual
+    }
+}
+
+fn identity(n: usize) -> Vec<f64> {
+    let mut b = vec![0.; n * n];
+
+    for i in 0..n {
+        b[i * n + i] = 1.;
+    }
+    b
+}
+
+// Check the Cholesky pivots before passing a rounded update to the convex solver.
+fn positive_definite(b: &[f64], n: usize) -> bool {
+    let mut l = b.to_vec();
+
+    for i in 0..n {
+        for j in 0..=i {
+            let v = b[i * n + j] - dot(&l[i * n..i * n + j], &l[j * n..j * n + j]);
+
+            if !v.is_finite() || (i == j && v <= 0.) {
+                return false;
+            }
+            l[i * n + j] = if i == j { v.sqrt() } else { v / l[j * n + j] };
+        }
+    }
+    true
+}
+
+fn damped_bfgs(b: &mut Vec<f64>, s: &[f64], mut change: Vec<f64>) {
+    let n = s.len();
+    let bs: Vec<_> = b.chunks_exact(n).map(|row| dot(row, s)).collect();
+    let curvature = dot(s, &bs);
+    let observed = dot(s, &change);
+
+    if curvature <= 0. || !curvature.is_finite() || !observed.is_finite() {
+        return;
+    }
+
+    // Powell damping ensures sᵀr ≥ 0.2 sᵀBs even with negative observed curvature.
+    if observed < 0.2 * curvature {
+        let theta = 0.8 * curvature / (curvature - observed);
+
+        for (r, &v) in change.iter_mut().zip(&bs) {
+            *r = theta * *r + (1. - theta) * v;
+        }
+    }
+
+    let sr = dot(s, &change);
+
+    if sr <= 0. || !sr.is_finite() {
+        return;
+    }
+    for i in 0..n {
+        for j in 0..=i {
+            let v = b[i * n + j] - bs[i] * bs[j] / curvature + change[i] * change[j] / sr;
+            b[i * n + j] = v;
+            b[j * n + i] = v;
+        }
+    }
+
+    if !positive_definite(b, n) {
+        *b = identity(n);
+    }
+}
+
+fn shifted(bounds: &Bounds, at: &[f64], extra: usize) -> Result<Bounds, SqpError> {
+    let shift = |side: &[f64], fill| {
+        side.iter()
+            .zip(at)
+            .map(|(a, b)| a - b)
+            .chain(std::iter::repeat_n(fill, extra))
+            .collect()
+    };
+    Bounds::new(
+        shift(bounds.lower(), 0.),
+        shift(bounds.upper(), f64::INFINITY),
+    )
+    .map_err(|_| SqpError::InvalidSubproblem)
+}
+
+impl Model<'_> {
+    fn qp(
+        &self,
+        p: &Point,
+        d: &Derivatives,
+        b: &[f64],
+        elastic: Option<f64>,
+    ) -> Result<Solution, SqpError> {
+        let n = p.x.len();
+        let m = p.g.len();
+        let extra = if elastic.is_some() { 2 * m } else { 0 };
+        let size = n + extra;
+        let mut cost = d.gradient.clone();
+        let a = if let Some(weight) = elastic {
+            // Each pair of nonnegative slacks relaxes both sides of one row.
+            cost.resize(size, weight);
+
+            let mut entries = Vec::new();
+
+            for i in 0..m {
+                let (cols, values) = d.jacobian.row(i);
+                entries.extend(cols.iter().zip(values).map(|(&j, &v)| (i, j as usize, v)));
+                entries.extend([(i, n + 2 * i, 1.), (i, n + 2 * i + 1, -1.)]);
+            }
+
+            Csr::from_triplets(m, size, entries).map_err(|_| SqpError::InvalidSubproblem)?
+        } else {
+            d.jacobian.clone()
+        };
+
+        let entries = b
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| **v != 0.)
+            .map(|(i, &v)| (i / n, i % n, v));
+        let hessian = Csr::from_triplets(size, size, entries.chain((n..size).map(|i| (i, i, 1.))))
+            .map_err(|_| SqpError::InvalidSubproblem)?;
+
+        let problem = Problem::minimize(
+            cost,
+            a,
+            shifted(self.rows, &p.g, 0)?,
+            shifted(self.vars, &p.x, extra)?,
+        )
+        .and_then(|problem| problem.with_quadratic(hessian))
+        .map_err(|_| SqpError::InvalidSubproblem)?;
+
+        // Tight inner solves keep linearization errors below the outer
+        // tolerance. Bound the work even when PDHG cannot certify infeasibility.
+        let settings = Settings {
+            tolerance: (self.settings.tolerance * 0.001).clamp(1e-12, 1e-8),
+            iteration_limit: 250_000,
+            check_every: 8,
+            time_limit: self
+                .settings
+                .time_limit
+                .map(|t| t.saturating_sub(self.start.elapsed())),
+            control: self.settings.control.as_ref().map(Control::nested),
+            ..Settings::default()
+        };
+        let mut solver =
+            Solver::new_qp(&problem, settings).map_err(|_| SqpError::InvalidSubproblem)?;
+
+        Ok(solver.solve())
+    }
+
+    fn search(
+        &self,
+        p: &Point,
+        d: &Derivatives,
+        step: &[f64],
+        penalty: f64,
+    ) -> Result<Point, SqpStatus> {
+        // Convexity of distance to an interval makes the linearized change
+        // an upper bound on the directional derivative of the L1 penalty.
+        let linear_l1: f64 =
+            p.g.iter()
+                .enumerate()
+                .map(|(i, g)| {
+                    let v = g + d.jacobian.row_dot(i, step);
+                    (v - project(self.rows, i, v)).abs()
+                })
+                .sum();
+
+        let slope = dot(&d.gradient, step) + penalty * (linear_l1 - p.l1);
+
+        if !slope.is_finite() || slope >= 0. {
+            return Err(SqpStatus::LineSearchFailed);
+        }
+
+        let mut alpha = 1.;
+
+        for _ in 0..40 {
+            if let Some(status) = self.stopped() {
+                return Err(status);
+            }
+
+            let x =
+                p.x.iter()
+                    .zip(step)
+                    .enumerate()
+                    .map(|(i, (v, s))| project(self.vars, i, v + alpha * s))
+                    .collect();
+            let trial = self.evaluate(x);
+
+            if let Some(status) = self.stopped() {
+                return Err(status);
+            }
+
+            if let Some(next) = trial
+                && next.objective - p.objective + penalty * (next.l1 - p.l1) <= 1e-4 * alpha * slope
+            {
+                return Ok(next);
+            }
+            alpha *= 0.5;
+        }
+        Err(SqpStatus::LineSearchFailed)
+    }
+}
+
+/// Minimize a smooth objective with two-sided row and variable bounds by SQP.
+///
+/// Intended for small problems. The Hessian takes quadratic space and its
+/// definiteness check takes cubic time. The starting point is projected onto the
+/// variable box. Each iteration calls [`Solver::new_qp`] with a dense damped
+/// BFGS Hessian and sparse Jacobian. If a constrained QP fails, the search
+/// retries with penalized row slacks. Armijo backtracking uses the objective
+/// plus a multiple of the sum of absolute row violations. Inspect
+/// [`SqpSolution::status`] before using the result. Limits are cooperative,
+/// and the initial point and its derivatives are always evaluated.
+///
+/// # Examples
+///
+/// ```
+/// use jkopt::{Bounds, Nlp, SqpSettings, SqpStatus, solve_nlp};
+///
+/// struct Parabola;
+/// impl Nlp for Parabola {
+///     fn values(&self, x: &[f64], rows: &mut [f64]) -> f64 {
+///         rows[0] = x[0];
+///         x[0].powi(2)
+///     }
+///     fn derivatives(&self, x: &[f64], grad: &mut [f64], jac: &mut Vec<(usize, usize, f64)>) {
+///         grad[0] = 2. * x[0];
+///         jac.push((0, 0, 1.));
+///     }
+/// }
+/// let rows = Bounds::at_least(vec![1.])?;
+/// let result = solve_nlp(&Parabola, &[0.], &rows, &Bounds::free(1), SqpSettings::default())?;
+/// assert_eq!(result.status, SqpStatus::Converged);
+/// assert!((result.x[0] - 1.).abs() < 1e-6);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// # Errors
+///
+/// Returns [`SqpError`] for an empty, mismatched or nonfinite start, invalid
+/// tolerances, invalid callback data at an iterate, or a model that cannot
+/// be represented as a QP.
+pub fn solve_nlp(
+    nlp: &dyn Nlp,
+    initial: &[f64],
+    rows: &Bounds,
+    vars: &Bounds,
+    settings: SqpSettings,
+) -> Result<SqpSolution, SqpError> {
+    let start = Instant::now();
+
+    if initial.is_empty() || initial.len() != vars.len() || !initial.iter().all(|v| v.is_finite()) {
+        return Err(SqpError::InvalidStart);
+    }
+    // Both the dense storage and the corresponding CSR entry count must fit.
+    let entries = vars.len().saturating_mul(vars.len());
+
+    if u32::try_from(entries).is_err() || entries > isize::MAX as usize / size_of::<f64>() {
+        return Err(SqpError::InvalidSubproblem);
+    }
+
+    if ![settings.tolerance, settings.step_tolerance]
+        .iter()
+        .all(|&v| v.is_finite() && v > 0.)
+    {
+        return Err(SqpError::InvalidTolerance);
+    }
+    let model = Model {
+        nlp,
+        rows,
+        vars,
+        settings,
+        start,
+    };
+    let settings = &model.settings;
+    let x = initial
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| project(vars, i, v))
+        .collect();
+    let mut p = model.evaluate(x).ok_or(SqpError::NonFiniteEvaluation)?;
+    let mut d = model.derivatives(&p.x)?;
+    let mut b = identity(vars.len());
+
+    let mut y = vec![0.; rows.len()];
+    let mut penalty = 1_f64;
+    let mut iterations = 0;
+    let mut small = false;
+    let status = loop {
+        if let Some(control) = &settings.control {
+            control.report(Progress {
+                iterations,
+                ..Progress::default()
+            });
+        }
+
+        if let Some(status) = model.stopped() {
+            break status;
+        }
+        if model.kkt(&p, &d.lagrangian_gradient(&y), &y) <= settings.tolerance {
+            break SqpStatus::Converged;
+        }
+
+        if small {
+            break SqpStatus::StepTooSmall;
+        }
+
+        if iterations >= settings.iteration_limit {
+            break SqpStatus::IterationLimit;
+        }
+
+        let mut qp = model.qp(&p, &d, &b, None)?;
+
+        if qp.status != Status::Optimal && !rows.is_empty() && model.stopped().is_none() {
+            qp = model.qp(&p, &d, &b, Some(penalty.max(10.)))?;
+        }
+        if let Some(status) = model.stopped() {
+            break status;
+        }
+
+        if qp.status != Status::Optimal {
+            break SqpStatus::SubproblemFailed(qp.status);
+        }
+
+        // A zero direction can carry the first accurate multiplier estimate.
+        y = qp.y;
+        let grad = d.lagrangian_gradient(&y);
+
+        if model.kkt(&p, &grad, &y) <= settings.tolerance {
+            break SqpStatus::Converged;
+        }
+
+        let step = &qp.x[..vars.len()];
+        let threshold = settings.step_tolerance * (1. + norm(&p.x));
+
+        if norm(step) <= threshold {
+            break SqpStatus::StepTooSmall;
+        }
+
+        penalty = penalty.max(1.5 * norm(&y));
+        let next = match model.search(&p, &d, step, penalty) {
+            Ok(next) => next,
+            Err(status) => break status,
+        };
+
+        let s: Vec<_> = next.x.iter().zip(&p.x).map(|(a, b)| a - b).collect();
+        small = norm(&s) <= threshold;
+        let next_d = model.derivatives(&next.x)?;
+        // Both gradients use the same multipliers to isolate curvature in x.
+        let change = next_d
+            .lagrangian_gradient(&y)
+            .iter()
+            .zip(grad)
+            .map(|(a, b)| a - b)
+            .collect();
+        damped_bfgs(&mut b, &s, change);
+        p = next;
+        d = next_d;
+        iterations += 1;
+    };
+
+    Ok(SqpSolution {
+        status,
+        kkt_residual: model.kkt(&p, &d.lagrangian_gradient(&y), &y),
+        x: p.x,
+        y,
+        objective: p.objective,
+        violation: p.violation,
+        iterations,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn negative_curvature_is_damped() {
+        let mut b = identity(2);
+        damped_bfgs(&mut b, &[1., 0.], vec![-3., 2.]);
+        assert!((b[0] - 0.2).abs() < 1e-14);
+        assert_eq!(b[1], b[2]);
+        assert!(b[0] * b[3] > b[1] * b[2]);
+    }
+}

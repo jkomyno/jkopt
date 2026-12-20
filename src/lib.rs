@@ -8,6 +8,8 @@
 //! The iteration runs on the [`Device`] and in the [`Precision`] chosen in
 //! [`Settings`]; residuals are always measured in `f64` on the original problem.
 //!
+//! For small smooth nonlinear problems, see [`solve_nlp`] and [`Nlp`].
+//!
 //! # Features
 //!
 //! The default build iterates on one CPU thread and has no dependencies.
@@ -45,6 +47,7 @@
 //! ```
 
 mod mps;
+mod nlp;
 mod pdlp;
 mod problem;
 #[cfg(feature = "python")]
@@ -53,6 +56,7 @@ mod scalar;
 mod sparse;
 
 pub use mps::{MpsError, MpsErrorKind, MpsModel, parse_mps, parse_qps};
+pub use nlp::{Nlp, SqpError, SqpSettings, SqpSolution, SqpStatus, solve_nlp};
 pub use pdlp::milp::{
     BatchError, Incumbent, Indicator, MilpError, MilpMethod, MilpSolution, MilpStatus,
     relaxation_batch, solve_milp, solve_milp_with_indicators,
