@@ -116,10 +116,18 @@ impl Session {
 ///
 /// # Errors
 ///
-/// Fails on malformed models, unknown devices and unavailable backends.
+/// Fails on malformed models, integer columns, indicator rows, unknown
+/// devices and unavailable backends. Only continuous models are supported.
 #[wasm_bindgen]
 pub async fn prepare(mps: String, device: String) -> Result<Session, JsError> {
     let model = jkopt::parse_qps(&mps)?;
+    // MpsModel stores both restrictions outside the continuous problem.
+    if !model.integer_columns.is_empty() || !model.indicators.is_empty() {
+        return Err(JsError::new(
+            "integer columns and indicator rows require the CLI with --method milp",
+        ));
+    }
+
     let device = match device.as_str() {
         "cpu" => Device::Cpu,
         "wgpu" => Device::Wgpu,
