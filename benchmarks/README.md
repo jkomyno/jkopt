@@ -8,6 +8,9 @@ Clarabel and SCS. [Robust MPC](robust-mpc.md) tests disturbances and
 replays control QPs with OSQP and Clarabel. [Fleet scheduling](fleet.md)
 compares initial schedules and search with HiGHS and SCIP.
 
+[Exact and split quadratic steps](qp-splitting.md) measure the cuPDQPx
+primal steps for QPs on all 138 Maros QPs, and a rejected PDHCG-II step.
+
 [Solver family experiments](solver-families.md) compare simplex pricing,
 sparse QP refinement and square epigraph elimination with HiGHS and Clarabel.
 The [H100 experiment](#h100-paired-layer-runs) compares CUDA and CPU layers.
