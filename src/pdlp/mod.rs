@@ -31,6 +31,7 @@ pub mod milp;
 
 pub use layer::{LayerError, LayerGradients, LayerOutput, QuadraticLayer};
 
+mod inexact;
 mod partition;
 mod pcg;
 #[cfg(feature = "direct")]
@@ -1176,14 +1177,18 @@ impl Pdhg {
         let quadratic = quadratic.filter(|_| diagonal.is_none());
         // Any other Q without cones is split with an auxiliary variable on
         // the CPU. Cones and accelerators keep the linearized step.
+        let general_cpu = problem.cones().is_empty() && settings.device == Device::Cpu;
+        let inexact = quadratic.as_ref().filter(|_| {
+            general_cpu && std::env::var_os("JKOPT_QP_PRIMAL").is_some_and(|v| v == "pdhcg")
+        });
         let split = quadratic
             .as_ref()
-            .filter(|_| problem.cones().is_empty() && settings.device == Device::Cpu)
+            .filter(|_| general_cpu && inexact.is_none())
             .map(|q| Box::new(split::QuadraticWeight::new(&matrix, q)));
 
         let norm = if split.is_some() {
             0.0
-        } else if diagonal.is_some() {
+        } else if diagonal.is_some() || inexact.is_some() {
             // Bound the setup a diagonal QP adds to the solve time. The
             // row and column sum bound is safe when the iteration stalls.
             scaling::power_iteration(&matrix, DIAGONAL_NORM_PASSES)
@@ -1200,7 +1205,7 @@ impl Pdhg {
 
         let quadratic_norm = quadratic
             .as_ref()
-            .filter(|_| split.is_none())
+            .filter(|_| split.is_none() && inexact.is_none())
             .map_or(0.0, |q| {
                 // The maximum absolute row sum bounds the norm of a symmetric Q.
                 (0..q.nrows())
@@ -1208,7 +1213,7 @@ impl Pdhg {
                     .fold(0.0, f64::max)
             });
 
-        let safety = if quadratic.is_some() {
+        let safety = if quadratic.is_some() && inexact.is_none() {
             QUADRATIC_STEP_SAFETY
         } else {
             STEP_SAFETY
@@ -1220,6 +1225,9 @@ impl Pdhg {
         };
 
         let engine: Box<dyn Engine> = match (general, settings.device, settings.precision) {
+            (true, Device::Cpu, _) if let Some(q) = inexact => {
+                Box::new(inexact::InexactEngine::<f64>::new(&matrix, q))
+            }
             (true, Device::Cpu, Precision::F32)
                 if let Some(q) = &quadratic
                     && split.is_some() =>
