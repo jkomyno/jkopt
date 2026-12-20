@@ -90,3 +90,12 @@
 	url = https://github.com/MIT-Lu-Lab/PDFP
 	shallow = true
 	update = none
+[submodule "references/H-PDLP"]
+	path = references/H-PDLP
+	url = https://github.com/MIT-Lu-Lab/H-PDLP
+	shallow = true
+	update = none
+[submodule "benchmarks/corpora/miplib2017-infeas"]
+	path = benchmarks/corpora/miplib2017-infeas
+	url = https://github.com/MIT-Lu-Lab/MIPLIB2017-Infeas
+	shallow = true
