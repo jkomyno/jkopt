@@ -3,6 +3,11 @@
 Rust benchmarks use the public interface of the crate. Downloaded inputs
 live in the untracked `.cache/` directory.
 
+[SOCP certificates](socp-certificates.md) compare verified witnesses with
+Clarabel and SCS. [Robust MPC](robust-mpc.md) tests disturbances and
+replays control QPs with OSQP and Clarabel. [Fleet scheduling](fleet.md)
+compares initial schedules and search with HiGHS and SCIP.
+
 [Solver family experiments](solver-families.md) compare simplex pricing,
 sparse QP refinement and square epigraph elimination with HiGHS and Clarabel.
 The [H100 experiment](#h100-paired-layer-runs) compares CUDA and CPU layers.
