@@ -1,0 +1,226 @@
+//! Closed-loop translational quadrotor MPC. See embedded/README.md for the model.
+
+mod axis;
+
+use std::time::{Duration, Instant};
+
+use jkopt_embedded::{Inputs, Interval, Mcu, State, StaticSolver, Stop, Workspace};
+
+const PERIOD: Duration = Duration::from_millis(5);
+const DT: f32 = PERIOD.as_secs_f32();
+const BLOCK: f32 = 0.2;
+const LIMIT: u32 = 256;
+const TOLERANCE: f32 = 1e-4;
+const FRAMES: usize = 2400;
+
+#[derive(Clone, Copy, Default)]
+struct Axis {
+    position: f32,
+    velocity: f32,
+}
+
+impl Axis {
+    fn advance(&mut self, acceleration: f32) {
+        self.position += DT * (self.velocity + 0.5 * DT * acceleration);
+        self.velocity += DT * acceleration;
+    }
+
+    fn problem(self, target: f32) -> ([f32; axis::N], [Interval<f32>; axis::M]) {
+        let mut rows = *axis::INPUTS.rows;
+        let mut objective = *axis::INPUTS.objective;
+
+        for k in 0..axis::N {
+            let drift = self.position + (k + 1) as f32 * BLOCK * self.velocity;
+
+            for (row, shift) in [(k, drift), (k + axis::N, self.velocity)] {
+                rows[row].lower = rows[row].lower.map(|v| v - shift);
+                rows[row].upper = rows[row].upper.map(|v| v - shift);
+            }
+
+            for (j, cost) in objective[..=k].iter_mut().enumerate() {
+                let influence = BLOCK * BLOCK * ((k - j) as f32 + 0.5);
+                *cost += 40.0 * influence * (drift - target) + 2.0 * BLOCK * self.velocity;
+            }
+        }
+
+        (objective, rows)
+    }
+}
+
+#[derive(Default, Debug)]
+struct Flight {
+    squared_error: f32,
+    position_excess: f32,
+    speed_excess: f32,
+    thrust_excess: f32,
+    tilt_excess: f32,
+    misses: usize,
+    fallbacks: usize,
+    capped: usize,
+    iterations: u32,
+    peak_iterations: u32,
+    max_residual: f32,
+}
+
+impl Flight {
+    fn observe(&mut self, plant: [Axis; 3], target: [f32; 3], [x, y, z]: [f32; 3]) {
+        for (axis, goal) in plant.into_iter().zip(target) {
+            self.squared_error += (axis.position - goal).powi(2);
+            self.position_excess = self.position_excess.max(axis.position.abs() - 2.0);
+            self.speed_excess = self.speed_excess.max(axis.velocity.abs() - 1.5);
+        }
+
+        let lateral = x.hypot(y);
+        let vertical = z + 9.81;
+        self.thrust_excess = self.thrust_excess.max(lateral.hypot(vertical) - 12.2);
+        self.tilt_excess = self
+            .tilt_excess
+            .max(lateral.atan2(vertical).to_degrees() - 20.0);
+    }
+
+    fn rms(&self) -> f32 {
+        (self.squared_error / FRAMES as f32).sqrt()
+    }
+}
+
+fn simulate(
+    mut elapsed: impl FnMut(usize, Instant) -> Duration,
+    times: &mut [Duration; FRAMES],
+) -> Flight {
+    let mut storage = [const { (Workspace::new(), State::new()) }; 3];
+    let mut solvers = storage.each_mut().map(|(scratch, state)| {
+        let kernel = Mcu::<_, _, _, _, _, _, LIMIT>::new(&axis::PLAN, scratch);
+        StaticSolver::new(kernel, state, TOLERANCE).expect("positive tolerance")
+    });
+
+    let mut plant = [Axis::default(); 3];
+    let mut command = [0.0; 3];
+    let mut flight = Flight::default();
+
+    for (frame, time) in times.iter_mut().enumerate() {
+        let target = [[1.0, -0.5, 0.75], [-0.75, 1.0, 0.25], [0.0; 3]][frame / 800];
+        let start = Instant::now();
+        let mut proposed = [0.0; 3];
+        let mut complete = true;
+
+        for i in 0..3 {
+            let (objective, rows) = plant[i].problem(target[i]);
+            let inputs = Inputs {
+                objective: &objective,
+                rows: &rows,
+                ..axis::INPUTS
+            };
+            let report = solvers[i].solve(
+                &inputs,
+                &mut || u32::from(elapsed(frame, start) < PERIOD),
+                |_, _| true,
+            );
+            flight.iterations += report.iterations;
+            flight.peak_iterations = flight.peak_iterations.max(report.iterations);
+
+            match report.stop {
+                Stop::Converged => {
+                    let measures = report.residuals.expect("converged residuals");
+                    flight.max_residual = flight
+                        .max_residual
+                        .max(measures.primal)
+                        .max(measures.dual)
+                        .max(measures.gap);
+
+                    proposed[i] = solvers[i].certified().expect("converged point").x[0];
+                }
+                Stop::Deadline | Stop::IterationLimit => {
+                    flight.capped += usize::from(report.stop == Stop::IterationLimit);
+                    complete = false;
+                    break;
+                }
+                _ => panic!("frame {frame}, axis {i}: {report:?}"),
+            }
+        }
+
+        *time = elapsed(frame, start);
+        flight.misses += usize::from(*time >= PERIOD);
+
+        if complete && *time < PERIOD {
+            command = proposed;
+        } else {
+            flight.fallbacks += 1;
+        }
+
+        for (axis, acceleration) in plant.iter_mut().zip(command) {
+            axis.advance(acceleration);
+        }
+
+        flight.observe(plant, target, command);
+    }
+
+    flight
+}
+
+fn main() {
+    let mut times = [Duration::ZERO; FRAMES];
+    let flight = simulate(|_, start| start.elapsed(), &mut times);
+    let cold_ns = times[0].as_nanos();
+    times.sort_unstable();
+    println!(
+        concat!(
+            r#"{{"model":"quadrotor","hz":200,"frames":{},"cap":{},"tolerance":{},"#,
+            r#""iterations":{},"peak_axis_iterations":{},"max_residual":{},"#,
+            r#""cold_ns":{},"median_ns":{},"max_ns":{},"deadline_misses":{},"#,
+            r#""miss_rate":{},"capped":{},"fallbacks":{},"position_rms_m":{},"#,
+            r#""max_position_excess_m":{},"max_speed_excess_m_s":{},"#,
+            r#""max_thrust_excess_n":{},"max_tilt_excess_deg":{}}}"#
+        ),
+        FRAMES,
+        LIMIT,
+        TOLERANCE,
+        flight.iterations,
+        flight.peak_iterations,
+        flight.max_residual,
+        cold_ns,
+        times[FRAMES / 2].as_nanos(),
+        times[FRAMES - 1].as_nanos(),
+        flight.misses,
+        flight.misses as f32 / FRAMES as f32,
+        flight.capped,
+        flight.fallbacks,
+        flight.rms(),
+        flight.position_excess,
+        flight.speed_excess,
+        flight.thrust_excess,
+        flight.tilt_excess
+    );
+}
+
+#[test]
+fn tracks_waypoints_within_limits() {
+    let flight = simulate(|_, _| Duration::ZERO, &mut [Duration::ZERO; FRAMES]);
+    assert_eq!(flight.fallbacks, 0, "{flight:?}");
+    assert!(flight.max_residual <= TOLERANCE);
+    assert!(flight.rms() < 0.8, "{flight:?}");
+    assert_eq!(flight.position_excess, 0.0);
+    assert_eq!(flight.speed_excess, 0.0);
+    assert_eq!(flight.thrust_excess, 0.0);
+    assert_eq!(flight.tilt_excess, 0.0);
+}
+
+#[test]
+fn expired_frames_hold_hover() {
+    let flight = simulate(|_, _| PERIOD, &mut [Duration::ZERO; FRAMES]);
+    assert_eq!(flight.misses, FRAMES);
+    assert_eq!(flight.fallbacks, FRAMES);
+    assert_eq!(flight.iterations, 0);
+    assert!((flight.squared_error - 2750.0).abs() < 0.01);
+}
+
+#[test]
+fn sustained_outage_holds_the_last_acceleration() {
+    let flight = simulate(
+        |frame, _| if frame == 0 { Duration::ZERO } else { PERIOD },
+        &mut [Duration::ZERO; FRAMES],
+    );
+    assert_eq!(flight.misses, FRAMES - 1);
+    assert_eq!(flight.fallbacks, FRAMES - 1);
+    assert!(flight.position_excess > 0.0);
+    assert!(flight.speed_excess > 0.0);
+}

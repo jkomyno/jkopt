@@ -1,0 +1,37 @@
+NAME axis
+ROWS
+ N cost
+ L p1
+ L p2
+ L p3
+ L v1
+ L v2
+ L v3
+COLUMNS
+ a0 p1 0.02 p2 0.06
+ a0 p3 0.10 v1 0.2
+ a0 v2 0.2 v3 0.2
+ a1 p2 0.02 p3 0.06
+ a1 v2 0.2 v3 0.2
+ a2 p3 0.02 v3 0.2
+RHS
+ rhs p1 2 p2 2
+ rhs p3 2 v1 1.5
+ rhs v2 1.5 v3 1.5
+RANGES
+ rng p1 4 p2 4
+ rng p3 4 v1 3
+ rng v2 3 v3 3
+BOUNDS
+ LO box a0 -2
+ UP box a0 2
+ LO box a1 -2
+ UP box a1 2
+ LO box a2 -2
+ UP box a2 2
+QUADOBJ
+ a0 a0 1.8 a1 0.448
+ a0 a2 0.16
+ a1 a1 1.32 a2 0.128
+ a2 a2 1.096
+ENDATA

@@ -59,6 +59,12 @@ pub struct Measures<S> {
     pub gap: S,
 }
 
+impl<S: PartialOrd> Measures<S> {
+    pub(crate) fn within(&self, tolerance: S) -> bool {
+        self.primal <= tolerance && self.dual <= tolerance && self.gap <= tolerance
+    }
+}
+
 /// A reusable optimization kernel over fixed problem dimensions.
 pub trait Kernel<const N: usize, const M: usize> {
     /// The scalar word used by the kernel.
@@ -81,6 +87,29 @@ pub trait Kernel<const N: usize, const M: usize> {
         candidate: &mut Point<Self::Word, N, M>,
         remaining_ticks: &mut C,
     ) -> Result<Progress, KernelError>;
+
+    /// Runs at most [`Self::MAX_ITERATIONS`] steps and measures the final candidate.
+    ///
+    /// The default runs a fixed batch. [`Mcu`] checks the warm start and each
+    /// subsequent point against the positive, finite session tolerance.
+    /// `progress` records completed steps, including on interruption when known.
+    ///
+    /// # Errors
+    ///
+    /// Propagates [`Self::run`] and [`Self::residuals`] errors.
+    fn run_until<C: FnMut() -> u32>(
+        &mut self,
+        inputs: &Inputs<'_, Self::Word, N, M>,
+        start: &Point<Self::Word, N, M>,
+        candidate: &mut Point<Self::Word, N, M>,
+        _tolerance: Self::Word,
+        remaining_ticks: &mut C,
+        progress: &mut Progress,
+    ) -> Result<Measures<Self::Word>, KernelError> {
+        progress.iterations = 0;
+        *progress = self.run(inputs, start, candidate, remaining_ticks)?;
+        self.residuals(inputs, candidate)
+    }
 
     /// Evaluates independent residual measures at `point`.
     ///
@@ -143,27 +172,33 @@ impl<
         candidate: &mut Point<S, N, M>,
         remaining_ticks: &mut C,
     ) -> Result<Progress, KernelError> {
-        let plan = self.plan;
-        let work = &mut *self.work;
-        work.current.x = start.x;
-        work.current.y = start.y;
-        let tau = plan.primal_step();
-        let sigma = plan.dual_step();
-        let two = S::ONE.add(S::ONE)?;
+        self.work.current.x = start.x;
+        self.work.current.y = start.y;
 
         for _ in 0..LIMIT {
             if remaining_ticks() == 0 {
                 return Err(KernelError::Deadline);
             }
 
-            primal_step(plan, inputs, work, candidate, tau, two)?;
-            update_dual(plan, inputs, work, sigma)?;
+            self.step(inputs, candidate)?;
         }
 
-        candidate.x = work.current.x;
-        candidate.y = work.current.y;
+        candidate.x = self.work.current.x;
+        candidate.y = self.work.current.y;
 
         Ok(Progress { iterations: LIMIT })
+    }
+
+    fn step(
+        &mut self,
+        inputs: &Inputs<'_, S, N, M>,
+        candidate: &mut Point<S, N, M>,
+    ) -> Result<(), ArithmeticError> {
+        let plan = self.plan;
+        let two = S::ONE.add(S::ONE)?;
+
+        primal_step(plan, inputs, self.work, candidate, plan.primal_step(), two)?;
+        update_dual(plan, inputs, self.work, plan.dual_step())
     }
 
     /// Evaluates independent residual measures at `point`.
@@ -210,6 +245,41 @@ impl<
         remaining_ticks: &mut C,
     ) -> Result<Progress, KernelError> {
         Mcu::run(self, inputs, start, candidate, remaining_ticks)
+    }
+
+    fn run_until<C: FnMut() -> u32>(
+        &mut self,
+        inputs: &Inputs<'_, S, N, M>,
+        start: &Point<S, N, M>,
+        candidate: &mut Point<S, N, M>,
+        tolerance: S,
+        remaining_ticks: &mut C,
+        progress: &mut Progress,
+    ) -> Result<Measures<S>, KernelError> {
+        progress.iterations = 0;
+        self.work.current.x = start.x;
+        self.work.current.y = start.y;
+        candidate.x = start.x;
+
+        loop {
+            if remaining_ticks() == 0 {
+                return Err(KernelError::Deadline);
+            }
+
+            candidate.y = self.work.current.y;
+            let measures = self.residuals(inputs, candidate)?;
+
+            if progress.iterations == LIMIT || measures.within(tolerance) {
+                return Ok(measures);
+            }
+
+            if remaining_ticks() == 0 {
+                return Err(KernelError::Deadline);
+            }
+
+            self.step(inputs, candidate)?;
+            progress.iterations += 1;
+        }
     }
 
     fn residuals(

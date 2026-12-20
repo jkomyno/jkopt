@@ -10,7 +10,7 @@ Solve linear, mixed-integer linear, convex quadratic, and second-order cone
 programs in Python, Rust, C, or a browser. Safe Rust core, MIT license, no
 license server.
 
-[Python API](docs/python.md) · [Teaching & Notebooks](docs/teaching.md) · [PyTorch Layers](docs/research.md) · [C/C++](capi/README.md) · [Benchmarks](benchmarks/README.md) · [Lean Proofs](verification/README.md) · [Architecture](docs/architecture.md)
+[Python API](docs/python.md) · [Teaching & Notebooks](docs/teaching.md) · [PyTorch Layers](docs/research.md) · [C/C++](capi/README.md) · [Benchmarks](benchmarks/README.md) · [Embedded MPC](embedded/README.md) · [Lean Proofs](verification/README.md) · [Architecture](docs/architecture.md)
 
 ## Why jkopt?
 

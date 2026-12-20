@@ -1,6 +1,6 @@
 //! Persistent session control around a reusable embedded kernel.
 
-use crate::kernel::{Kernel, KernelError, Measures};
+use crate::kernel::{Kernel, KernelError, Measures, Progress};
 use crate::plan::{Inputs, Interval, Point, State};
 use crate::scalar::{ArithmeticError, Scalar};
 
@@ -95,6 +95,11 @@ where
 
     /// Runs the kernel and publishes a converged candidate when accepted.
     ///
+    /// [`crate::Mcu`] checks the normalized primal, dual and gap measures
+    /// before the first step and after each step through the iteration cap.
+    /// A warm point can therefore converge with zero iterations. The deadline
+    /// is polled before and after acceptance, so the callback should be bounded.
+    ///
     /// The closure receives a candidate and the inputs, returning whether the
     /// candidate may be published. On every non-fresh result the previously
     /// certified point, if any, remains unchanged.
@@ -114,28 +119,26 @@ where
 
         let tolerance = self.tolerance;
         let state = &mut *self.state;
-        let progress =
-            match self
-                .kernel
-                .run(inputs, &state.warm, &mut state.candidate, remaining_ticks)
-            {
-                Ok(progress) => progress,
-                Err(error) => {
-                    return failure(state, map_error(error), 0, None);
-                }
-            };
-
-        let measures = match self.kernel.residuals(inputs, &state.candidate) {
+        let mut progress = Progress { iterations: 0 };
+        let measures = match self.kernel.run_until(
+            inputs,
+            &state.warm,
+            &mut state.candidate,
+            tolerance,
+            remaining_ticks,
+            &mut progress,
+        ) {
             Ok(measures) => measures,
             Err(error) => {
                 return failure(state, map_error(error), progress.iterations, None);
             }
         };
 
-        let converged =
-            measures.primal <= tolerance && measures.dual <= tolerance && measures.gap <= tolerance;
+        if remaining_ticks() == 0 {
+            return failure(state, Stop::Deadline, progress.iterations, Some(measures));
+        }
 
-        if !converged {
+        if !measures.within(tolerance) {
             return failure(
                 state,
                 Stop::IterationLimit,
@@ -144,11 +147,13 @@ where
             );
         }
 
+        let accepted = accept(&state.candidate, inputs);
+
         if remaining_ticks() == 0 {
             return failure(state, Stop::Deadline, progress.iterations, Some(measures));
         }
 
-        if !accept(&state.candidate, inputs) {
+        if !accepted {
             return failure(state, Stop::Rejected, progress.iterations, Some(measures));
         }
 

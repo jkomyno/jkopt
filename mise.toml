@@ -15,6 +15,8 @@ run = [
     "cargo fmt --all --check",
     { task = "lint" },
     "cargo test --locked",
+    "cargo test --locked --example emit_plan",
+    "cargo test --locked -p jkopt-embedded --all-targets",
     "cargo test --locked --features threads",
     "cargo test --locked --features direct,threads",
     "cargo doc --locked --no-deps",
@@ -45,6 +47,7 @@ description = "Run Clippy, then check blank lines between statements"
 tools = { "cargo:cargo-dylint" = "6.3.1", "cargo:dylint-link" = "6.3.1", "cargo:https://github.com/zigai/rust-statement-spacing" = { version = "rev:343087646dd7140c4e6736dfdad8d181b5a76add", crate = "cargo-statement-spacing" } }
 run = """
 cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo clippy --locked -p jkopt-embedded --all-targets -- -D warnings
 # The lint library links against this compiler's internals. Put rustup's Cargo
 # first: the mbx wrapper would mix it with the pinned stable compiler.
 export PATH="$CARGO_HOME/bin:$PATH"

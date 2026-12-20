@@ -1,7 +1,7 @@
 //! Integration tests for embedded solve kernels and session fallback.
 
 use jkopt_embedded::{
-    Cone, Inputs, Interval, Mcu, Plan, Selection, State, StaticSolver, Stop, Workspace,
+    Cone, Inputs, Interval, Mcu, Plan, Point, Selection, State, StaticSolver, Stop, Workspace,
 };
 
 fn lp_plan() -> Plan<f32, 2, 2, 4, 0, 0> {
@@ -79,15 +79,16 @@ fn linear_program_reaches_its_vertex() {
     };
 
     let kernel = Mcu::<_, 2, 2, 4, 0, 0, 20_000>::new(&plan, &mut workspace);
-    let mut solver = StaticSolver::new(kernel, &mut state, 1e-2).expect("valid solver");
+    let mut solver = StaticSolver::new(kernel, &mut state, 1e-4).expect("valid solver");
     let mut ticks = unlimited;
     let report = solver.solve(&inputs, &mut ticks, |_, _| true);
     assert_eq!(report.stop, Stop::Converged);
     assert_eq!(report.selection, Selection::Fresh);
+    assert!((1..20_000).contains(&report.iterations));
     let measures = report.residuals.expect("residual measures");
-    assert!(measures.primal <= 1e-2);
-    assert!(measures.dual <= 1e-2);
-    assert!(measures.gap <= 1e-2);
+    assert!(measures.primal <= 1e-4);
+    assert!(measures.dual <= 1e-4);
+    assert!(measures.gap <= 1e-4);
     let point = solver.certified().expect("certified point");
     assert!((point.x[0] - 3.0).abs() < 1e-2, "x0 = {}", point.x[0]);
     assert!((point.x[1] - 1.0).abs() < 1e-2, "x1 = {}", point.x[1]);
@@ -122,11 +123,12 @@ fn quadratic_program_reaches_unconstrained_minimum() {
     let mut workspace = Workspace::<f32, 2, 0>::new();
     let mut state = State::<f32, 2, 0>::new();
     let kernel = Mcu::<_, 2, 0, 0, 2, 0, 2_000>::new(&plan, &mut workspace);
-    let mut solver = StaticSolver::new(kernel, &mut state, 1e-2).expect("valid solver");
+    let mut solver = StaticSolver::new(kernel, &mut state, 1e-4).expect("valid solver");
     let mut ticks = unlimited;
     let report = solver.solve(&inputs, &mut ticks, |_, _| true);
     assert_eq!(report.stop, Stop::Converged);
     assert_eq!(report.selection, Selection::Fresh);
+    assert!((1..2_000).contains(&report.iterations));
     let point = solver.certified().expect("certified point");
     assert!((point.x[0] - 1.0).abs() < 1e-3, "x0 = {}", point.x[0]);
     assert!((point.x[1] - 2.0).abs() < 1e-3, "x1 = {}", point.x[1]);
@@ -163,15 +165,16 @@ fn second_order_cone_program_reaches_tail_bound() {
     let mut workspace = Workspace::<f32, 1, 2>::new();
     let mut state = State::<f32, 1, 2>::new();
     let kernel = Mcu::<_, 1, 2, 1, 0, 1, 20_000>::new(&plan, &mut workspace);
-    let mut solver = StaticSolver::new(kernel, &mut state, 1e-2).expect("valid solver");
+    let mut solver = StaticSolver::new(kernel, &mut state, 1e-4).expect("valid solver");
     let mut ticks = unlimited;
     let report = solver.solve(&inputs, &mut ticks, |_, _| true);
     assert_eq!(report.stop, Stop::Converged);
     assert_eq!(report.selection, Selection::Fresh);
+    assert!((1..20_000).contains(&report.iterations));
     let measures = report.residuals.expect("residual measures");
-    assert!(measures.primal <= 1e-2);
-    assert!(measures.dual <= 1e-2);
-    assert!(measures.gap <= 1e-2);
+    assert!(measures.primal <= 1e-4);
+    assert!(measures.dual <= 1e-4);
+    assert!(measures.gap <= 1e-4);
     let point = solver.certified().expect("certified point");
     assert!((point.x[0] - 1.0).abs() < 1e-2, "x = {}", point.x[0]);
     assert!((point.y[0] - 1.0).abs() < 1e-2, "y0 = {}", point.y[0]);
@@ -304,5 +307,96 @@ fn fresh_invalid_input_selects_unavailable() {
     let report = solver.solve(&inputs, &mut ticks, |_, _| true);
     assert_eq!(report.stop, Stop::InvalidInput);
     assert_eq!(report.selection, Selection::Unavailable);
+    assert!(solver.certified().is_none());
+}
+
+#[test]
+fn tolerance_and_cap_select_the_first_acceptable_point() {
+    let plan = qp_plan();
+    let mut workspace = Workspace::new();
+    let mut state = State::new();
+    let inputs = Inputs {
+        objective: &[-1.0, -2.0],
+        variables: &[Interval {
+            lower: None,
+            upper: None,
+        }; 2],
+        rows: &[],
+        cone_offset: &[],
+    };
+
+    let zero = Mcu::<_, 2, 0, 0, 2, 0, 0>::new(&plan, &mut workspace);
+    let mut solver = StaticSolver::new(zero, &mut state, 1e-5).expect("positive tolerance");
+    let empty = solver.solve(&inputs, &mut unlimited, |_, _| panic!("over tolerance"));
+    assert_eq!(empty.stop, Stop::IterationLimit);
+    assert_eq!(empty.iterations, 0);
+    assert_eq!(empty.selection, Selection::Unavailable);
+
+    let mut kernel = Mcu::<_, 2, 0, 0, 2, 0, 2>::new(&plan, &mut workspace);
+    let start = Point { x: [0.0; 2], y: [] };
+    let mut candidate = Point { x: [0.0; 2], y: [] };
+    let fixed = kernel
+        .run(&inputs, &start, &mut candidate, &mut unlimited)
+        .expect("fixed batch");
+    assert_eq!(fixed.iterations, 2);
+    assert_eq!(candidate.x, [0.375, 0.75]);
+
+    let mut solver = StaticSolver::new(kernel, &mut state, 3.0 / 11.0).expect("positive tolerance");
+    let report = solver.solve(&inputs, &mut unlimited, |_, _| true);
+    assert_eq!(report.stop, Stop::Converged);
+    assert_eq!(report.iterations, 2);
+    assert_eq!(report.residuals.unwrap().gap, 3.0 / 11.0);
+
+    let warm = solver.solve(&inputs, &mut unlimited, |_, _| true);
+    assert_eq!(warm.stop, Stop::Converged);
+    assert_eq!(warm.iterations, 0);
+
+    let changed = Inputs {
+        objective: &[2.0, 4.0],
+        ..inputs
+    };
+    let capped = solver.solve(&changed, &mut unlimited, |_, _| panic!("over tolerance"));
+    assert_eq!(capped.stop, Stop::IterationLimit);
+    assert_eq!(capped.iterations, 2);
+    assert_eq!(capped.selection, Selection::Previous);
+    assert_eq!(solver.certified(), Some(&candidate));
+}
+
+#[test]
+fn deadline_interrupts_iterations_and_acceptance() {
+    let plan = qp_plan();
+    let mut workspace = Workspace::new();
+    let mut state = State::new();
+    let inputs = Inputs {
+        objective: &[-2.0, -4.0],
+        variables: &[Interval {
+            lower: None,
+            upper: None,
+        }; 2],
+        rows: &[],
+        cone_offset: &[],
+    };
+
+    let kernel = Mcu::<_, 2, 0, 0, 2, 0, 100>::new(&plan, &mut workspace);
+    let mut solver = StaticSolver::new(kernel, &mut state, 1e-5).expect("positive tolerance");
+    let mut polls = 0;
+    let interrupted = solver.solve(
+        &inputs,
+        &mut || {
+            polls += 1;
+            u32::from(polls <= 5)
+        },
+        |_, _| panic!("deadline expired"),
+    );
+    assert_eq!(interrupted.stop, Stop::Deadline);
+    assert!((1..100).contains(&interrupted.iterations));
+
+    let ticks = std::cell::Cell::new(1);
+    let late = solver.solve(&inputs, &mut || ticks.get(), |_, _| {
+        ticks.set(0);
+        true
+    });
+    assert_eq!(late.stop, Stop::Deadline);
+    assert_eq!(late.selection, Selection::Unavailable);
     assert!(solver.certified().is_none());
 }
