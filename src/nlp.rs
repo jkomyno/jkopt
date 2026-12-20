@@ -559,7 +559,7 @@ pub fn solve_nlp(
         .collect();
     let mut p = model.evaluate(x).ok_or(SqpError::NonFiniteEvaluation)?;
     let mut d = model.derivatives(&p.x)?;
-    let mut b = identity(vars.len());
+    let mut hessian = None;
 
     let mut y = vec![0.; rows.len()];
     let mut penalty = 1_f64;
@@ -588,10 +588,12 @@ pub fn solve_nlp(
             break SqpStatus::IterationLimit;
         }
 
-        let mut qp = model.qp(&p, &d, &b, None)?;
+        // Initial stops need only the point and first derivatives.
+        let b = hessian.get_or_insert_with(|| identity(vars.len()));
+        let mut qp = model.qp(&p, &d, b, None)?;
 
         if qp.status != Status::Optimal && !rows.is_empty() && model.stopped().is_none() {
-            qp = model.qp(&p, &d, &b, Some(penalty.max(10.)))?;
+            qp = model.qp(&p, &d, b, Some(penalty.max(10.)))?;
         }
         if let Some(status) = model.stopped() {
             break status;
@@ -632,7 +634,8 @@ pub fn solve_nlp(
             .zip(grad)
             .map(|(a, b)| a - b)
             .collect();
-        damped_bfgs(&mut b, &s, change);
+        damped_bfgs(b, &s, change);
+
         p = next;
         d = next_d;
         iterations += 1;

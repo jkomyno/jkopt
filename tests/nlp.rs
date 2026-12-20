@@ -27,9 +27,20 @@ impl Nlp for Rosenbrock {
     }
 
     fn derivatives(&self, x: &[f64], grad: &mut [f64], _: &mut Jacobian) {
+        grad[2..].fill(0.);
         grad[1] = 200. * (x[1] - x[0].powi(2));
         grad[0] = 2. * (x[0] - 1.) - 2. * x[0] * grad[1];
     }
+}
+
+#[test]
+fn stationary_start_needs_no_dense_sqp_matrix() {
+    // Rosenbrock is constant in the extra coordinates. Materializing
+    // the initial dense approximation here would request 20 GB.
+    let x = vec![1.; 50_000];
+    let r = converged(&Rosenbrock, &x, Bounds::free(0), Bounds::free(x.len()));
+    assert_eq!(r.iterations, 0);
+    assert_eq!(r.x, x);
 }
 
 #[test]
