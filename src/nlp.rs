@@ -409,8 +409,11 @@ impl Model<'_> {
 
         // Tight inner solves keep linearization errors below the outer
         // tolerance. Bound the work even when PDHG cannot certify infeasibility.
+        // The line search charges the penalty times the step's linearized
+        // violation, so near convergence that violation must stay below the
+        // model decrease, which shrinks with the square of the KKT error.
         let settings = Settings {
-            tolerance: (self.settings.tolerance * 0.001).clamp(1e-12, 1e-8),
+            tolerance: (self.settings.tolerance * 1e-4).clamp(1e-12, 1e-8),
             iteration_limit: 250_000,
             check_every: 8,
             time_limit: self
