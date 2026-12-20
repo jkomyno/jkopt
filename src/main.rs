@@ -9,7 +9,7 @@ const USAGE: &str = "\
 Usage: jkopt solve <FILE.mps|FILE.qps> [OPTIONS]
 
 Options:
-  --method <auto|pdhg|direct|simplex|milp>  Solver method [default: pdhg]
+  --method <auto|pdhg|hsd|direct|simplex|milp>  Solver method [default: pdhg]
   --relax                   Explicitly ignore integer restrictions and indicator rows
   --node-limit <N>          MILP relaxation limit [default: 10000]
   --solution <FILE>         Write named primal values to a new TSV file
@@ -193,6 +193,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
         "direct" => Solver::new_direct(problem, settings),
         "simplex" => Solver::new_simplex(problem, settings),
         "auto" => Solver::new_auto(problem, settings),
+        "hsd" => Solver::new_hsd(problem, settings),
         other => return Err(format!("unknown method {other:?}")),
     }
     .map_err(|error| error.to_string())?;
