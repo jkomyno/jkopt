@@ -173,10 +173,201 @@ pub(super) fn continuous(
     candidate(p, x, ids, tolerance)
 }
 
+// Round disjoint choice rows under packing constraints. Start with all
+// capacities available and close unused switches before checking the point.
+// Only the independent candidate check can change the incumbent.
+pub(super) fn choices(
+    p: &Problem,
+    ids: &[usize],
+    lp: &[f64],
+    stop: impl Fn() -> bool,
+) -> Option<Incumbent> {
+    let n = p.num_vars();
+    let a = p.constraints();
+    let b = p.row_bounds();
+
+    if n > 2048 || p.num_rows() > 512 || a.nnz() > 16384 || !super::binary(p, ids) || stop() {
+        return None;
+    }
+
+    let mut groups = Vec::new();
+
+    let mut used = vec![false; n];
+
+    for i in 0..p.num_rows() {
+        let (cols, values) = a.row(i);
+
+        if b.lower()[i] == 1. && b.upper()[i] == 1. {
+            if cols.is_empty()
+                || values.iter().any(|&v| v != 1.)
+                || cols
+                    .iter()
+                    .any(|&j| std::mem::replace(&mut used[j as usize], true))
+            {
+                return None;
+            }
+
+            let mut options: Vec<_> = cols.iter().map(|&j| j as usize).collect();
+            options.sort_by(|&j, &k| {
+                lp[k]
+                    .total_cmp(&lp[j])
+                    .then_with(|| cost(p, j).total_cmp(&cost(p, k)))
+            });
+            groups.push(options);
+        } else if b.lower()[i].is_finite() || b.upper()[i] < 0. {
+            return None;
+        }
+    }
+
+    if groups.is_empty() || used.iter().all(|&u| u) {
+        return None;
+    }
+
+    let columns = a.transpose();
+    let mut gates = Vec::new();
+    let mut capacity = b.upper().to_vec();
+
+    for (j, &chosen) in used.iter().enumerate() {
+        let (rows, vals) = columns.row(j);
+
+        if chosen {
+            if vals.iter().any(|&v| v < 0.) {
+                return None;
+            }
+        } else if let ([i], [v]) = (rows, vals)
+            && *v < 0.
+            && cost(p, j) >= 0.
+        {
+            capacity[*i as usize] -= v;
+            gates.push((j, *i as usize, *v));
+        } else {
+            return None;
+        }
+    }
+
+    let mut best: Option<Incumbent> = None;
+    // Process required groups first. A singleton column in a choice
+    // row gives the group a private fallback that uses no capacity.
+    let optional = |g: &Vec<usize>| g.iter().any(|&j| columns.row(j).0.len() == 1);
+    groups.sort_by(|a, b| {
+        optional(a)
+            .cmp(&optional(b))
+            .then_with(|| lp[b[0]].total_cmp(&lp[a[0]]))
+    });
+    let required = groups.partition_point(|g| !optional(g));
+    let update = |slack: &mut [f64], j: usize, sign: f64| {
+        let (rows, vals) = columns.row(j);
+
+        for (&i, &v) in rows.iter().zip(vals) {
+            slack[i as usize] += sign * v;
+        }
+    };
+
+    let fits = |slack: &[f64], j: usize| {
+        let (rows, vals) = columns.row(j);
+        rows.iter().zip(vals).all(|(&i, &v)| slack[i as usize] >= v)
+    };
+
+    for pass in 0..groups.len().min(32) {
+        if stop() {
+            break;
+        }
+
+        let mut slack = capacity.clone();
+
+        let mut x = vec![0.; n];
+        let mut complete = true;
+
+        for group in &groups {
+            let Some(&j) = group.iter().find(|&&j| fits(&slack, j)) else {
+                complete = false;
+                break;
+            };
+            x[j] = 1.;
+            update(&mut slack, j, -1.);
+        }
+
+        if complete {
+            // Free one choice at a time and reinsert its cheapest feasible
+            // alternative, including a job initially skipped by rounding.
+            for group in &groups {
+                let old = *group.iter().find(|&&j| x[j] == 1.)?;
+                update(&mut slack, old, 1.);
+                let new = group
+                    .iter()
+                    .copied()
+                    .filter(|&j| fits(&slack, j))
+                    .min_by(|&j, &k| cost(p, j).total_cmp(&cost(p, k)))
+                    .unwrap_or(old);
+                update(&mut slack, new, -1.);
+                x[old] = 0.;
+                x[new] = 1.;
+            }
+
+            for &(j, i, v) in &gates {
+                if slack[i] + v >= 0. {
+                    slack[i] += v;
+                } else {
+                    x[j] = 1.;
+                }
+            }
+
+            if let Some(point) = candidate(p, x, ids, 0.)
+                && best
+                    .as_ref()
+                    .is_none_or(|old| p.sense().sign() * (point.objective - old.objective) < 0.)
+            {
+                best = Some(point);
+            }
+        }
+
+        // Change which group wins ties for scarce capacity.
+        let index = groups.len() - 1 - pass;
+        groups.swap(if index < required { 0 } else { required }, index);
+    }
+
+    best
+}
+
+fn cost(p: &Problem, j: usize) -> f64 {
+    p.sense().sign() * p.objective()[j]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Bounds, Csr, MilpStatus, Settings, solve_milp};
+
+    #[test]
+    fn rounding_reserves_capacity_for_required_choices() {
+        // One required job and one optional job share an activation.
+        let p = Problem::minimize(
+            vec![3., 1., 2., 10.],
+            Csr::from_triplets(
+                3,
+                4,
+                [
+                    (0, 0, -2.),
+                    (0, 1, 1.),
+                    (0, 2, 1.),
+                    (1, 1, 1.),
+                    (2, 2, 1.),
+                    (2, 3, 1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(vec![f64::NEG_INFINITY, 1., 1.], vec![0., 1., 1.]).unwrap(),
+            Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
+        )
+        .unwrap();
+
+        let ids = [0, 1, 2, 3];
+        let lp = [0.6, 1., 0.2, 0.8];
+        assert!(choices(&p, &ids, &lp, || true).is_none());
+        let point = choices(&p, &ids, &lp, || false).unwrap();
+        assert_eq!(point.x, [1., 1., 1., 0.]);
+        assert_eq!(point.objective, 6.);
+    }
 
     #[test]
     fn positive_cost_cutoff_bounds_a_cover_with_mixed_signs() {

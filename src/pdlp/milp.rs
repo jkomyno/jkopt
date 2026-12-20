@@ -1942,6 +1942,21 @@ fn search(
                         result.incumbent = Some(point);
                     }
 
+                    if result.nodes == 1
+                        && split.is_some()
+                        && !dominated(bound, best)
+                        && let Some(point) =
+                            repair::choices(original, integer_columns, &lp.x, expired)
+                        && sign * point.objective < best
+                        && sign * point.objective >= bound
+                    {
+                        result
+                            .first_incumbent_time
+                            .get_or_insert_with(|| start.elapsed());
+                        best = sign * point.objective;
+                        result.incumbent = Some(point);
+                    }
+
                     // Only retry models eligible for the initial sparse dive.
                     if result.nodes == 1
                         && sparse_dive
