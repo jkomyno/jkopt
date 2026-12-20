@@ -203,13 +203,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
     }
 
     println!("objective   {:.16e}", solution.objective);
-    let dual_label = if problem.quadratic().is_some() || solution.certificate.is_some() {
-        "dual estimate"
-    } else {
-        "dual bound"
-    };
-
-    println!("{dual_label}  {:.10e}", solution.dual_objective);
+    println!("dual estimate  {:.10e}", solution.dual_objective);
     println!(
         "residuals   primal {:.8e}, dual {:.8e}, gap {:.8e}",
         solution.residuals.primal, solution.residuals.dual, solution.residuals.gap

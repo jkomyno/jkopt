@@ -35,8 +35,36 @@ fn require_a_deliberate_relaxation() {
     };
     assert_eq!(objective(&lp), -0.5);
     assert_eq!(objective(&mip), 0.);
+    assert!(lp.contains("dual estimate"));
+    assert!(mip.contains("best bound"));
     let (code, report) = solve(&["--method", "milp", "--node-limit", "1"]);
     assert_eq!(code, 1);
     assert!(report.contains("NodeLimit"));
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn stopped_lp_reports_an_estimate_even_with_zero_gap() {
+    // At the initial point the dual objective is zero, above the true
+    // minimum of -1. The nonzero stationarity residual rules out a bound.
+    let path = std::env::temp_dir().join(format!("jkopt-dual-{}.mps", std::process::id()));
+    std::fs::write(
+        &path,
+        "NAME LP\nROWS\n N cost\n L cap\nCOLUMNS\n x cost -1 cap 1\nRHS\n rhs cap 1\nENDATA\n",
+    )
+    .unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_jkopt"))
+        .arg("solve")
+        .arg(&path)
+        .args(["--method", "pdhg", "--iteration-limit", "0"])
+        .output()
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
+
+    let report = String::from_utf8(run.stdout).unwrap();
+    assert_eq!(run.status.code(), Some(1));
+    assert!(report.contains("IterationLimit"));
+    assert!(report.contains("dual 5.00000000e-1, gap 0.00000000e0"));
+    assert!(report.contains("dual estimate  0.0000000000e0"));
+    assert!(!report.contains("dual bound"));
 }
