@@ -769,6 +769,7 @@ fn hooks_observe_each_projected_step_without_changing_restarts() {
         let options = Settings {
             iteration_limit: 37,
             check_every: 8,
+            threads: if cfg!(feature = "threads") { 3 } else { 1 },
             ..settings(precision, 1e-9)
         };
 
@@ -785,9 +786,11 @@ fn hooks_observe_each_projected_step_without_changing_restarts() {
         };
         let plain = solve(37);
         let mut trace = vec![];
+        let caller = std::thread::current().id();
         let observed = Solver::new(&p, options.clone())
             .unwrap()
             .solve_with_hook(|step, x| {
+                assert_eq!(std::thread::current().id(), caller);
                 assert_eq!(step, trace.len() as u64 + 1);
                 trace.push(x.to_vec());
                 true

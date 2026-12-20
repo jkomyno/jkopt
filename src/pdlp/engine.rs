@@ -193,7 +193,7 @@ struct PrimalPass<'a, T, M> {
 impl<T: Real, M: RowProduct<T>> PrimalPass<'_, T, M> {
     /// Updates the variables starting at `first`, one per element of the
     /// slices, and returns their share of `‖Δx‖²`.
-    fn run(
+    fn run<const CAPTURE: bool>(
         &self,
         first: usize,
         x: &mut [T],
@@ -216,9 +216,12 @@ impl<T: Real, M: RowProduct<T>> PrimalPass<'_, T, M> {
             reflected[offset] = mirrored;
             *x = self.weight * mirrored;
 
+            if CAPTURE || self.record {
+                candidate[offset] = proximal;
+            }
+
             if self.record {
                 let moved = proximal - old;
-                candidate[offset] = proximal;
                 delta[offset] = moved;
                 primal_sq += moved.to_f64() * moved.to_f64();
             }
@@ -305,7 +308,11 @@ enum Workers {
     /// A pool that splits each pass into one contiguous block per thread.
     /// The split is fixed, so a solve is reproducible for a given count.
     #[cfg(feature = "threads")]
-    Pool(rayon::ThreadPool),
+    Pool {
+        pool: std::sync::Arc<rayon::ThreadPool>,
+        primal: Vec<f64>,
+        dual: Vec<(f64, f64)>,
+    },
 }
 
 /// The reference engine: safe Rust on the host.
@@ -366,12 +373,16 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
         let workers = match threads {
             1 => Workers::One,
             #[cfg(feature = "threads")]
-            threads => Workers::Pool(
-                rayon::ThreadPoolBuilder::new()
-                    .num_threads(threads)
-                    .build()
-                    .map_err(|_| SettingsError::ThreadsUnavailable)?,
-            ),
+            threads => Workers::Pool {
+                pool: std::sync::Arc::new(
+                    rayon::ThreadPoolBuilder::new()
+                        .num_threads(threads)
+                        .build()
+                        .map_err(|_| SettingsError::ThreadsUnavailable)?,
+                ),
+                primal: Vec::new(),
+                dual: Vec::new(),
+            },
             #[cfg(not(feature = "threads"))]
             _ => return Err(SettingsError::ThreadsUnavailable),
         };
@@ -410,10 +421,10 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
             upper: &self.var_upper,
             tau: T::from_f64(steps.primal),
             weight,
-            record: record || CAPTURE,
+            record,
         };
-        let primal_sq = match &self.workers {
-            Workers::One => primal.run(
+        let primal_sq = match &mut self.workers {
+            Workers::One => primal.run::<CAPTURE>(
                 0,
                 &mut self.x,
                 &mut self.reflected,
@@ -421,20 +432,28 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
                 &mut self.delta_x,
             ),
             #[cfg(feature = "threads")]
-            Workers::Pool(pool) => {
+            Workers::Pool {
+                pool, primal: sums, ..
+            } => {
                 let block = block_len(pool, self.x.len());
-                let sums: Vec<f64> = pool.install(|| {
-                    self.x
-                        .par_chunks_mut(block)
-                        .zip(self.reflected.par_chunks_mut(block))
-                        .zip(self.candidate_x.par_chunks_mut(block))
-                        .zip(self.delta_x.par_chunks_mut(block))
-                        .enumerate()
-                        .map(|(index, (((x, reflected), candidate), delta))| {
-                            primal.run(index * block, x, reflected, candidate, delta)
-                        })
-                        .collect()
-                });
+                let parts = self
+                    .x
+                    .par_chunks_mut(block)
+                    .zip(self.reflected.par_chunks_mut(block))
+                    .zip(self.candidate_x.par_chunks_mut(block))
+                    .zip(self.delta_x.par_chunks_mut(block))
+                    .enumerate()
+                    .map(|(index, (((x, reflected), candidate), delta))| {
+                        primal.run::<CAPTURE>(index * block, x, reflected, candidate, delta)
+                    });
+
+                if record {
+                    parts.collect_into_vec(sums);
+                } else {
+                    parts.for_each(drop);
+
+                    sums.clear();
+                }
                 sums.iter().sum()
             }
         };
@@ -451,19 +470,28 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
             weight,
             record,
         };
-        let (dual_sq, cross) = match &self.workers {
+        let (dual_sq, cross) = match &mut self.workers {
             Workers::One => dual.run(0, &mut self.y, &mut self.candidate_y),
             #[cfg(feature = "threads")]
-            Workers::Pool(pool) => {
+            Workers::Pool {
+                pool, dual: sums, ..
+            } => {
                 let block = block_len(pool, self.y.len());
-                let sums: Vec<(f64, f64)> = pool.install(|| {
-                    self.y
-                        .par_chunks_mut(block)
-                        .zip(self.candidate_y.par_chunks_mut(block))
-                        .enumerate()
-                        .map(|(index, (y, candidate))| dual.run(index * block, y, candidate))
-                        .collect()
-                });
+                let parts = self
+                    .y
+                    .par_chunks_mut(block)
+                    .zip(self.candidate_y.par_chunks_mut(block))
+                    .enumerate()
+                    .map(|(index, (y, candidate))| dual.run(index * block, y, candidate));
+
+                if record {
+                    parts.collect_into_vec(sums);
+                } else {
+                    parts.for_each(drop);
+
+                    sums.clear();
+                }
+
                 sums.iter()
                     .fold((0.0, 0.0), |sum, part| (sum.0 + part.0, sum.1 + part.1))
             }
@@ -479,7 +507,32 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
     }
 }
 
-impl<T: Real, M: RowProduct<T>> Engine for CpuEngine<T, M> {
+impl<T: Real, M: RowProduct<T> + Send> CpuEngine<T, M> {
+    // Enter the session pool once per batch. A hook observes a single step
+    // at a time and runs on the caller after both passes have joined.
+    fn batch<const CAPTURE: bool>(
+        &mut self,
+        steps: Steps,
+        iterations: u32,
+        record: bool,
+    ) -> Movement {
+        let run = |engine: &mut Self| {
+            for _ in 1..iterations {
+                engine.step::<false>(steps, false);
+            }
+            engine.step::<CAPTURE>(steps, record)
+        };
+
+        #[cfg(feature = "threads")]
+        if let Workers::Pool { pool, .. } = &self.workers {
+            let pool = pool.clone();
+            return pool.install(|| run(self));
+        }
+        run(self)
+    }
+}
+
+impl<T: Real, M: RowProduct<T> + Send> Engine for CpuEngine<T, M> {
     fn recenter(&mut self, problem: &Centered<'_>) {
         self.objective = cast(problem.objective);
         self.row_lower = cast(problem.row_lower);
@@ -497,15 +550,14 @@ impl<T: Real, M: RowProduct<T>> Engine for CpuEngine<T, M> {
         steps: Steps,
         iterations: u32,
     ) -> Pending<'_, Result<Movement, DeviceFailure>> {
-        for _ in 1..iterations {
-            self.step::<false>(steps, false);
-        }
-        Box::pin(core::future::ready(Ok(self.step::<false>(steps, true))))
+        Box::pin(core::future::ready(Ok(
+            self.batch::<false>(steps, iterations, true)
+        )))
     }
 
     #[cfg(feature = "hooks")]
     fn observed_step(&mut self, steps: Steps, record: bool, x: &mut [f64]) -> Option<Movement> {
-        let movement = self.step::<true>(steps, record);
+        let movement = self.batch::<true>(steps, 1, record);
 
         for (out, value) in x.iter_mut().zip(&self.candidate_x) {
             *out = value.to_f64();
@@ -748,7 +800,7 @@ mod tests {
             one.recenter(&vectors.centered());
             many.recenter(&vectors.centered());
 
-            for iterations in [1, 1, 6] {
+            for iterations in [1, 1, 6, 100] {
                 let expected = block_on(one.advance(steps, iterations)).expect("the host answers");
                 let found = block_on(many.advance(steps, iterations)).expect("the host answers");
 
@@ -763,6 +815,37 @@ mod tests {
                 assert_eq!(many.candidate_x, one.candidate_x, "{threads} threads");
                 assert_eq!(many.candidate_y, one.candidate_y, "{threads} threads");
             }
+        }
+    }
+
+    #[cfg(feature = "threads")]
+    #[test]
+    fn reductions_reuse_storage_and_skip_unrecorded_steps() {
+        let mut random = Random(53);
+        let steps = Steps {
+            primal: 0.11,
+            dual: 0.07,
+        };
+
+        for (rows, cols) in [(0, 0), (0, 7), (9, 0), (17, 11)] {
+            let matrix = random.matrix(rows, cols, cols.min(3));
+            let mut engine = CpuEngine::<f32>::new(&matrix, 3).unwrap();
+            let vectors = Vectors::random(&mut random, rows, cols);
+            engine.recenter(&vectors.centered());
+            let buffers = |engine: &CpuEngine<f32>, recorded: bool| {
+                let Workers::Pool { primal, dual, .. } = &engine.workers else {
+                    unreachable!()
+                };
+                assert_eq!(primal.is_empty(), !recorded || cols == 0);
+                assert_eq!(dual.is_empty(), !recorded || rows == 0);
+                (primal.as_ptr(), dual.as_ptr())
+            };
+            engine.batch::<false>(steps, 1, true);
+            let first = buffers(&engine, true);
+            engine.batch::<false>(steps, 5, false);
+            assert_eq!(buffers(&engine, false), first);
+            engine.batch::<false>(steps, 6, true);
+            assert_eq!(buffers(&engine, true), first);
         }
     }
 }
