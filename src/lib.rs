@@ -64,7 +64,7 @@ pub use pdlp::milp::{
 };
 pub use pdlp::{
     BasisStatus, Certificate, Control, Device, LayerError, LayerGradients, LayerOutput, Progress,
-    QuadraticLayer, Residuals, Settings, SettingsError, Solution, Solver, Status,
+    QuadraticLayer, Residuals, Settings, SettingsError, SocpCertificate, Solution, Solver, Status,
 };
 #[cfg(feature = "direct")]
 pub use pdlp::{ProblemTangent, Sensitivity, SensitivityError, SolutionTangent};

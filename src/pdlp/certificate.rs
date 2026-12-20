@@ -1,8 +1,8 @@
-//! LP termination witnesses, always checked in the original coordinates.
+//! LP and SOCP termination witnesses, always checked in the original coordinates.
 
 use super::{Bounds, Point, Problem, Status, presolve};
 
-/// A numerical certificate for a linear program in its original units.
+/// A numerical certificate for a linear or second-order cone program in its original units.
 ///
 /// # Examples
 ///
@@ -43,13 +43,17 @@ impl Certificate {
         }
     }
 
-    /// Checks the witness in `f64` against the supplied LP, independently of
-    /// the solver's optimality tolerance. Rejects other problem classes,
+    /// Checks the witness in `f64` against the original model, independently of
+    /// the solver's optimality tolerance. Rejects quadratic objectives,
     /// dimension mismatches and non-finite entries.
     #[must_use]
     pub fn verify(&self, problem: &Problem) -> bool {
-        if problem.quadratic().is_some() || !problem.cones().is_empty() {
+        if problem.quadratic().is_some() {
             return false;
+        }
+
+        if !problem.cones().is_empty() {
+            return matches!(self, Self::Infeasible { y } if super::socp_certificate::separates(problem, y));
         }
 
         match self {
@@ -421,7 +425,7 @@ fn displacement(before: &[f64], after: &[f64], bounds: &Bounds) -> Vec<f64> {
 
 /// Try simpler representatives of a noisy ray. Even a tiny coefficient
 /// with the wrong sign on an unbounded variable invalidates a certificate.
-fn checked_ray(mut ray: Vec<f64>, valid: impl Fn(&[f64]) -> bool) -> Option<Vec<f64>> {
+pub(super) fn checked_ray(mut ray: Vec<f64>, valid: impl Fn(&[f64]) -> bool) -> Option<Vec<f64>> {
     let norm = ray.iter().map(|v| v.abs()).fold(0.0, f64::max);
 
     if norm == 0.0 || ray.iter().any(|v| !v.is_finite()) {

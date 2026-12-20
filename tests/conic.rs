@@ -642,6 +642,121 @@ fn family_constructors_check_the_model_before_device_setup() {
     }
 }
 
+// min t + v/4 + 7, with u + v >= demand, (t + 1, u) in K,
+// 0 <= v <= 1 and t <= 2. At demand 3 the optimum is (1, 2, 1).
+fn mixed_cone(demand: f64, maximize: bool) -> Problem {
+    let a = Csr::from_triplets(
+        4,
+        3,
+        [(0, 1, 1.), (0, 2, 1.), (1, 0, 1.), (2, 1, 1.), (3, 0, 1.)],
+    )
+    .unwrap();
+
+    let inf = f64::INFINITY;
+    let rows = Bounds::new(vec![demand, -inf, -inf, -inf], vec![inf, inf, inf, 2.]).unwrap();
+    let vars = Bounds::new(vec![-inf, -inf, 0.], vec![inf, inf, 1.]).unwrap();
+
+    if maximize {
+        Problem::maximize(vec![-1., 0., -0.25], a, rows, vars)
+    } else {
+        Problem::minimize(vec![1., 0., 0.25], a, rows, vars)
+    }
+    .unwrap()
+    .with_offset(7.)
+    .unwrap()
+    .with_cones(vec![SecondOrderCone::new(1, vec![1., 0.]).unwrap()])
+    .unwrap()
+}
+
+#[test]
+fn conic_bounds_replay_in_original_units_for_both_senses() {
+    for maximize in [false, true] {
+        let p = mixed_cone(3., maximize);
+        let result = Solver::new(&p, settings(Precision::F64)).unwrap().solve();
+        assert_eq!(result.status, Status::Optimal);
+        let proof = jkopt::SocpCertificate::recover(&p, &result.x, &result.y, 1e-6).unwrap();
+        let value = if maximize { 5.75 } else { 8.25 };
+        let (lo, hi) = proof.verify(&p, 1e-6).unwrap();
+        assert!(lo <= value && hi >= value);
+
+        for tolerance in [f64::NAN, -1., f64::INFINITY] {
+            assert!(proof.verify(&p, tolerance).is_none());
+        }
+
+        for (index, bad) in [(0, 3.), (1, 0.), (2, 2.), (2, f64::NAN)] {
+            let mut corrupted = proof.clone();
+            corrupted.x[index] = bad;
+            assert!(corrupted.verify(&p, 10.).is_none());
+        }
+
+        let mut bad_price = proof.clone();
+        bad_price.y[1] = 0.;
+        assert!(bad_price.verify(&p, 1e-6).is_none());
+        bad_price.y.clear();
+        assert!(bad_price.verify(&p, 1e-6).is_none());
+        assert!(proof.verify(&mixed_cone(4., maximize), 1e-6).is_none());
+    }
+}
+
+#[test]
+fn only_a_verified_ray_establishes_conic_infeasibility() {
+    let p = mixed_cone(5., false);
+    let limited = Settings {
+        iteration_limit: 0,
+        ..settings(Precision::F64)
+    };
+    let stopped = Solver::new(&p, limited).unwrap().solve();
+    assert_eq!(stopped.status, Status::IterationLimit);
+    assert!(stopped.certificate.is_none());
+    let result = Solver::new(&p, settings(Precision::F64)).unwrap().solve();
+    assert_eq!(result.status, Status::Infeasible, "{result:?}");
+    let proof = result.certificate.unwrap();
+    assert!(proof.verify(&p));
+    assert!(!proof.verify(&mixed_cone(4., false)));
+
+    let valid = jkopt::Certificate::Infeasible {
+        y: vec![1., 1., -1., -1.],
+    };
+    assert!(valid.verify(&p));
+
+    for y in [
+        vec![1., 1., -1., -1.0_f64.next_up()],
+        vec![1., 0., -1., 0.],
+        vec![f64::NAN; 4],
+        vec![],
+    ] {
+        assert!(!jkopt::Certificate::Infeasible { y }.verify(&p));
+    }
+}
+
+#[test]
+fn conic_replay_rejects_sub_ulp_violations_and_overflow() {
+    let model = |tail| {
+        Problem::minimize(
+            vec![0.],
+            Csr::from_triplets(3, 1, [(1, 0, 1.)]).unwrap(),
+            Bounds::free(3),
+            Bounds::free(1),
+        )
+        .unwrap()
+        .with_cones(vec![SecondOrderCone::new(0, vec![1., 0., tail]).unwrap()])
+        .unwrap()
+    };
+
+    let mut proof = jkopt::SocpCertificate {
+        x: vec![1.],
+        y: vec![0.; 3],
+    };
+    assert_eq!(proof.verify(&model(0.), 0.), Some((0., 0.)));
+
+    for tail in [1e-10, f64::MIN_POSITIVE, f64::MAX] {
+        assert!(proof.verify(&model(tail), 1.).is_none());
+    }
+
+    proof.x.clear();
+    assert!(proof.verify(&model(0.), 0.).is_none());
+}
+
 #[cfg(feature = "hooks")]
 #[test]
 fn hook_tracks_original_cone_coordinates() {

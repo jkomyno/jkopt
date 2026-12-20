@@ -17,7 +17,7 @@ license server.
 - **Four problem families in one solver.** Solve LPs, MILPs (with indicator constraints), convex QPs, and SOCPs in bounded form.
 - **Runs where you work.** Default Python wheels ship with sparse direct factorization (`direct`) and GPU support for Apple Silicon (Metal), Vulkan, and DirectX 12 (`wgpu`). Install `jkopt-cuda` for NVIDIA GPUs, or compile to WebGPU (`wasm32`) for the browser.
 - **Differentiable out of the box.** Compute exact LP and QP implicit derivatives (`solve_and_derivative` JVP/VJP), embed arbitrary sparse LP/QP layers (`QpLayer`), or run batched GPU quadratic projections (`QuadraticLayer`) in PyTorch.
-- **Independently verifiable.** Every reported residual is measured in `f64` on the original problem. Infeasible and unbounded LPs return checkable certificates (`certificate.verify(problem)`), and [`verification/`](verification/README.md) replays LP, QP, SOCP, and MILP proofs in Lean 4.
+- **Independently verifiable.** Every reported residual is measured in `f64` on the original problem. Rust checks LP certificates and [SOCP objective bounds and infeasibility rays](benchmarks/socp-certificates.md). [`verification/`](verification/README.md) replays LP, QP, SOCP, and MILP proofs in Lean 4.
 - **Safe Rust core, zero-copy Python outputs.** The solver crate sets `#![forbid(unsafe_code)]` (`capi/` isolates C FFI). Python solution arrays are read-only NumPy views over the Rust allocation.
 
 ## Problem formulation

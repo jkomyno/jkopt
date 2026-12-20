@@ -37,10 +37,12 @@ mod pcg;
 mod phase1;
 mod presolve;
 mod quota;
+mod rounding;
 mod scaling;
 #[cfg(feature = "direct")]
 mod sensitivity;
 mod simplex;
+mod socp_certificate;
 
 use core::fmt;
 use core::time::Duration;
@@ -56,6 +58,7 @@ use scaling::Scaling;
 #[cfg(feature = "direct")]
 pub use sensitivity::{ProblemTangent, Sensitivity, SensitivityError, SolutionTangent};
 pub use simplex::BasisStatus;
+pub use socp_certificate::SocpCertificate;
 #[cfg(target_family = "wasm")]
 use web_time::Instant;
 
@@ -293,7 +296,7 @@ impl std::error::Error for SettingsError {}
 pub enum Status {
     /// Every residual is within the tolerance.
     Optimal,
-    /// A verified Farkas ray separates the LP's row and variable bounds.
+    /// A verified Farkas ray excludes every feasible point.
     Infeasible,
     /// The LP admits a feasible point and an improving recession direction.
     Unbounded,
@@ -815,7 +818,7 @@ impl Solver {
         Ok(())
     }
 
-    /// Stops at optimality to the requested tolerance, a verified LP certificate,
+    /// Stops at optimality to the requested tolerance, a verified infeasibility or unboundedness certificate,
     /// a limit or an error. See [`Status`] for the possible outcomes.
     ///
     /// For LPs with at most 256 rows and columns, a large coefficient or
@@ -1325,6 +1328,7 @@ impl Pdhg {
         let warm = self.restarted;
         #[cfg(feature = "direct")]
         let mut tried_phase_one = false;
+        let mut next_ray_check = 64;
         let mut certificate = if linear {
             self.scaling
                 .scale_lp_costs(problem.objective(), problem.var_bounds());
@@ -1606,6 +1610,25 @@ impl Pdhg {
                 || epoch_iterations as f64 >= ARTIFICIAL_RESTART * iterations as f64;
 
             if restart {
+                if !problem.cones().is_empty()
+                    && problem.quadratic().is_none()
+                    && iterations >= next_ray_check
+                    && kkt.primal > settings.tolerance
+                {
+                    next_ray_check = iterations.saturating_mul(2);
+                    let drift: Vec<_> = candidate
+                        .y
+                        .iter()
+                        .zip(&center.y)
+                        .map(|(a, b)| a - b)
+                        .collect();
+                    certificate = Certificate::recover_conic_ray(problem, &drift);
+
+                    if certificate.is_some() {
+                        continue;
+                    }
+                }
+
                 if linear {
                     certificate = certificate::detect(problem, center, &candidate.x, &candidate.y);
 

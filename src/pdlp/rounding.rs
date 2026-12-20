@@ -1,4 +1,4 @@
-//! Directed arithmetic for valid inequalities and indicator bounds.
+//! Directed arithmetic for valid inequalities, indicator bounds and conic certificates.
 
 // Error-free transformations are exact only well above the subnormal range.
 const TINY: f64 = 1e-250;

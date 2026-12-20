@@ -52,23 +52,22 @@ continuous trajectory around arbitrary obstacles.
 
 With clearance 0.25, the optimum is (1.6, 1.2, 3). The static f32 solve
 uses tolerance 1e-6 and a 1,024-step cap. Before publishing, the host
-checks the raw primal and dual residuals against the original f64 data,
-compares each coordinate with an independent f64 solve, and constructs
-a dual witness from the two distance prices. Opposite prices cancel the
-x and y coefficients. The verifier checks primal and dual cone membership
-and Aᵀy = c without tolerance for the final witness, then requires an
-objective interval of width at most 1e-4. These are numerical checks
-specific to this model. The Lean suite covers other CPU examples.
+compares the command with an independent f64 solve and recovers prices
+from the static iterate using [SocpCertificate](../src/pdlp/socp_certificate.rs).
+It requires the original command to pass unchanged. The verifier checks
+primal and dual feasibility with outward rounding on the f64 model and
+requires an objective interval of width at most 1e-4.
 
 With clearance 3, the last two cones require both x ≤ 2 and x ≥ 3.
-The iteration limit alone leaves feasibility unknown. The host checks a
-separate analytic ray in the dual cones with Aᵀy = 0 and −bᵀy = 1 for
-the affine map Ax + b. The session retains its previous point. The demo
-withholds the command because the new constraints exclude that point.
+The iteration limit alone leaves feasibility unknown. A separate f64
+solve recovers a separating ray from changes in dual iterates. The host
+checks it on the blocked model and rejects it on the original model.
+The session retains its previous point. The demo withholds the command
+because the new constraints exclude that point.
 
 [Recorded output](../benchmarks/results/embedded-guidance.jsonl) includes
-the dual vector, objective bounds and separating ray. The checker rejects
-mutated points, dual prices and rays in the example tests.
+the dual vector, objective bounds and separating ray. The [conic tests](../tests/conic.rs)
+cover corrupted witnesses and mixed box and cone rows.
 
 ### Regenerate the cone plan
 

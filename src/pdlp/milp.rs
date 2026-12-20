@@ -2,7 +2,7 @@
 
 use super::{
     Bounds, Control, Device, Duration, Instant, Problem, Progress, Settings, SettingsError, Solver,
-    Status, auto, certificate, presolve,
+    Status, auto, certificate, presolve, rounding,
 };
 use core::fmt;
 
@@ -70,7 +70,6 @@ mod reduce;
 mod repair;
 mod rins;
 mod roster;
-mod rounding;
 mod schedule;
 mod set_cover;
 mod siblings;
