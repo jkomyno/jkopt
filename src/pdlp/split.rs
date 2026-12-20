@@ -307,15 +307,19 @@ impl QuadraticWeight {
         };
 
         let mut vector = start(matrix.ncols());
-        weight.a_norm = largest_eigenvalue(|v, out| weight.gram(v, out), &mut vector, FINAL_PASSES)
-            .map_or_else(|_| super::scaling::spectral_bound(matrix), f64::sqrt);
+        // These two only place the search and the weight target, so a
+        // short iteration's estimate is enough.
+        weight.a_norm =
+            largest_eigenvalue(|v, out| weight.gram(v, out), &mut vector, SEARCH_PASSES)
+                .unwrap_or_else(|last| last)
+                .sqrt();
         vector = start(matrix.ncols());
         weight.q_norm = largest_eigenvalue(
             |v, out| weight.quadratic.mul_vec(v, out),
             &mut vector,
-            FINAL_PASSES,
+            SEARCH_PASSES,
         )
-        .unwrap_or_else(|_| row_sum_bound(quadratic));
+        .unwrap_or_else(|last| last);
 
         if weight.a_norm > 0.0 && weight.q_norm > 0.0 {
             let center = (weight.a_norm / weight.q_norm.sqrt()).ln();

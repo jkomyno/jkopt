@@ -70,6 +70,8 @@ use crate::scalar::Precision;
 const STEP_SAFETY: f64 = 0.998;
 /// Leaves room for the smooth gradient in the Condat–Vũ step condition.
 const QUADRATIC_STEP_SAFETY: f64 = 0.8;
+/// Power iterations for `‖A‖` of a QP with a diagonal Q.
+const DIAGONAL_NORM_PASSES: usize = 200;
 /// Restart when the fixed-point error fell to this fraction of its value at the anchor.
 const SUFFICIENT_DECAY: f64 = 0.2;
 /// Restart at this weaker decay if the error has started to grow again.
@@ -1181,6 +1183,11 @@ impl Pdhg {
 
         let norm = if split.is_some() {
             0.0
+        } else if diagonal.is_some() {
+            // Bound the setup a diagonal QP adds to the solve time. The
+            // row and column sum bound is safe when the iteration stalls.
+            scaling::power_iteration(&matrix, DIAGONAL_NORM_PASSES)
+                .unwrap_or_else(|| scaling::spectral_bound(&matrix))
         } else if quadratic.is_some() {
             scaling::spectral_bound(&matrix)
         } else if !problem.cones().is_empty() && matrix.nnz() >= 4096 {
