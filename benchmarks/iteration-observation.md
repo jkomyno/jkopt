@@ -13,11 +13,19 @@ Observation preserves check and restart cadence, and consumes wall time.
 
 ```sh
 JKOPT_HOOKS=1 mise run build-web
-portless run --name jkopt-trace sh -c 'python3 -m http.server "$PORT" --directory examples/web'
+portless run --name jkopt-trace sh -c 'python3 -m http.server "$PORT" --bind 127.0.0.1 --directory examples/web'
 ```
 
-Open `/trace.html` at the printed address. The [example](../examples/web/trace.html)
-buffers two coordinates during a solve and paints on slider input. For a
+Open `/trace.html` at the printed HTTP address. Chrome blocks module
+imports on `file://`. The [production example](../examples/web/trace.html)
+compares the Wasm trace against plain PDHG, its running mean and Halpern
+PDHG. The references use equations 3 and 4 from
+[Lu and Yang](https://arxiv.org/html/2407.16144v2#S2) adapted to inequality
+constraints. The plot counts updates, with different scaling and stopping
+rules. Run `mise exec -- bun test examples/web/production.test.js` to check
+the three optima. The original QP is at [budget.html](../examples/web/budget.html).
+
+Each tutorial buffers two coordinates during a solve. For a
 prepared session, pass two zero-based column indices and a synchronous
 function. A thrown exception rejects the promise. Do not call the same
 session from its callback. The plain build omits this method.
@@ -45,7 +53,7 @@ warmups and measures 25 trials with fresh sessions. Every status, objective,
 residual, iteration and restart count must match. It tests cancellation,
 exceptions, reentry, session reuse and a zero-step warm solve. Rust tests
 compare the trace to independently truncated solves. The two workloads
-are the tutorial QP and a generated sparse LP with 300 columns.
+are the budget tutorial QP and a generated sparse LP with 300 columns.
 
 | CPU Wasm, median µs | Steps | Feature absent | Enabled, idle | Counter | Preallocated playback |
 | --- | ---: | ---: | ---: | ---: | ---: |

@@ -1,77 +1,388 @@
 <!doctype html>
 <html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Follow a PDHG solve · jkopt</title>
-<style>
-  body { max-width: 34rem; margin: 4vh auto; padding: 1rem; font: 1rem/1.5 system-ui; color: #173a35 }
-  h1 { line-height: 1.15; margin: .25em 0 }
-  header { letter-spacing: .12em; font-size: .8rem; font-weight: bold; color: #007768 }
-  canvas { width: 100%; background: #f2f7f6; border-radius: .6rem }
-  input { width: 100%; accent-color: #007768 }
-  output { display: block; font: 1rem monospace; margin: 1rem 0 }
-</style>
-<header>JKOPT / QUADRATIC PROGRAMMING</header>
-<h1>How does the budget split?</h1>
-<p>Minimize x² + y² − x − 2y with x, y ≥ 0 and x + y = 1.
-The diagonal marks the budget. The solution is (0.25, 0.75).</p>
-<canvas width="840" height="840" aria-label="Projected iterates with x horizontal and y vertical"></canvas>
-<output id="report" aria-live="polite">Solving…</output>
-<input aria-label="Iteration" id="step" type="range" min="1" disabled>
-<p>Drag to inspect each CPU step. A projected point can still violate the budget.
-The solver checks convergence separately.</p>
-<script type="module">
-import init, {prepare} from "./pkg/web.js";
-const report = document.querySelector("#report");
-const slider = document.querySelector("#step");
-const ctx = document.querySelector("canvas").getContext("2d");
-const points = new Float64Array(2 * 1024);
-function draw() {
-  const end = Number(slider.value);
-  const x = i => 60 + 720 * points[2*i];
-  const y = i => 780 - 720 * points[2*i+1];
-  ctx.clearRect(0,0,840,840);
-  ctx.strokeStyle = "#98b3ae";
-  ctx.lineWidth = 3;
-  ctx.strokeRect(60,60,720,720);
-  ctx.beginPath();
-  ctx.moveTo(60,60);
-  ctx.lineTo(780,780);
-  ctx.stroke();
-  ctx.font = "26px system-ui";
-  ctx.fillStyle = "#173a35";
-  ctx.fillText("0", 30, 810);
-  ctx.fillText("x = 1", 722, 816);
-  ctx.fillText("y = 1", 52, 42);
-  ctx.strokeStyle = "#007768";
-  ctx.beginPath();
-  for (let i=0; i<end; i++) ctx.lineTo(x(i),y(i));
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(x(end-1), y(end-1), 11, 0, 2*Math.PI);
-  ctx.fillStyle = "#c84921";
-  ctx.fill();
-  report.textContent = `Step ${end} / ${slider.max}   x = ${points[2*end-2].toFixed(5)}   y = ${points[2*end-1].toFixed(5)}`;
-}
-try {
-  await init();
-  const response = await fetch("allocation.qps");
-  if (!response.ok) throw Error(response.statusText);
-  const session = await prepare(await response.text(),"cpu");
-  try {
-    if (!session.runWithHook) throw Error("Rebuild with JKOPT_HOOKS=1 mise run build-web");
-    const result = JSON.parse(await session.runWithHook(0,1,(k,x,y) => {
-      if (2*k > points.length) throw Error("Trace buffer full");
-      points[2*k-2] = x;
-      points[2*k-1] = y;
-    }));
-    if (result.status !== "Optimal" || !result.iterations) throw Error(result.status);
-    slider.max = result.iterations;
-    slider.value = slider.max;
-    slider.disabled = false;
-    slider.oninput = draw;
-    draw();
-  } finally { session.free(); }
-} catch (error) { report.textContent = error.message; }
-</script>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Four paths to the optimum · jkopt</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0 auto;
+      padding: 24px clamp(14px, 4vw, 60px);
+      max-width: 1260px;
+      background: #f8f8f4;
+      color: #172e32;
+      font:
+        15px/1.5 system-ui,
+        sans-serif;
+    }
+    header,
+    .row,
+    .controls,
+    footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    header {
+      border-bottom: 1px solid #bec9c6;
+      padding-bottom: 14px;
+    }
+    header strong {
+      font: bold 22px monospace;
+      letter-spacing: -1px;
+    }
+    .small,
+    header span,
+    .tag {
+      font:
+        600 11px/1.5 ui-monospace,
+        monospace;
+      text-transform: uppercase;
+      letter-spacing: 1.3px;
+      color: #49615f;
+    }
+    h1 {
+      font:
+        normal clamp(32px, 4vw, 51px)/1.1 Georgia,
+        serif;
+      letter-spacing: -1.5px;
+      margin: 26px 0 8px;
+    }
+    p {
+      margin: 6px 0 16px;
+    }
+    .intro {
+      align-items: flex-end;
+      margin-bottom: 20px;
+      flex-wrap: wrap;
+    }
+    .intro p {
+      margin: 0;
+      color: #465b5c;
+    }
+    button,
+    select {
+      background: white;
+      border: 1px solid #bec9c6;
+      border-radius: 6px;
+      padding: 8px 12px;
+      color: inherit;
+      font: 600 14px system-ui;
+      cursor: pointer;
+    }
+    button:hover,
+    select:hover {
+      border-color: #008373;
+    }
+    select {
+      display: block;
+      margin-top: 5px;
+    }
+    main {
+      background: white;
+      border: 1px solid #cfdbd6;
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 48% 52%;
+    }
+    section {
+      padding: 18px 22px;
+      min-width: 0;
+    }
+    section + section {
+      border-left: 1px solid #dae1de;
+    }
+    h2 {
+      font-size: 17px;
+      font-weight: 630;
+      letter-spacing: -0.4px;
+      margin: 0;
+    }
+    svg {
+      display: block;
+      width: 100%;
+      font: 13px system-ui;
+      overflow: visible;
+    }
+    #plane {
+      max-height: 490px;
+    }
+    #zoom {
+      font-size: 12px;
+      padding: 5px 10px;
+    }
+    #target {
+      font-size: 13px;
+      color: #425b5c;
+      text-align: center;
+    }
+    #chart {
+      margin: 10px 0;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font:
+        13px ui-monospace,
+        monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    td,
+    th {
+      padding: 10px 0;
+      text-align: right;
+      border-bottom: 1px solid #e3e8e5;
+    }
+    th {
+      font: 500 12px system-ui;
+      color: #5a6e6c;
+    }
+    td:first-child,
+    th:first-child {
+      text-align: left;
+      font-family: system-ui;
+    }
+    td label {
+      cursor: pointer;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    input[type="checkbox"] {
+      vertical-align: middle;
+      margin: 0 6px 2px 0;
+      width: 14px;
+      height: 14px;
+    }
+    .note,
+    footer {
+      color: #516767;
+      font-size: 13px;
+    }
+    .note {
+      margin: 12px 0 0;
+    }
+    .controls {
+      border-top: 1px solid #d6dfdb;
+      background: #f1f5f2;
+      padding: 16px 22px;
+    }
+    #play {
+      background: #173d3a;
+      color: white;
+      width: 94px;
+    }
+    input[type="range"] {
+      accent-color: #14766c;
+      flex: 1;
+      min-width: 30px;
+      cursor: pointer;
+    }
+    output {
+      font: 600 14px monospace;
+      min-width: 104px;
+    }
+    details {
+      margin: 18px 0;
+      padding: 14px 0;
+      border-block: 1px solid #cdd7d3;
+    }
+    summary {
+      cursor: pointer;
+      font-weight: 600;
+    }
+    details p {
+      max-width: 88ch;
+    }
+    a {
+      color: #18625d;
+    }
+    #error {
+      color: #a73516;
+    }
+    @media (max-width: 850px) {
+      .grid {
+        grid-template-columns: 100%;
+      }
+      section + section {
+        border: 0;
+        border-top: 1px solid #dae1de;
+      }
+      section {
+        padding: 16px;
+      }
+      main {
+        max-width: 620px;
+        margin: auto;
+      }
+      .controls {
+        position: sticky;
+        bottom: 0;
+        padding: 12px;
+        gap: 6px;
+      }
+      main {
+        overflow: visible;
+      }
+      .controls button {
+        padding: 7px;
+      }
+      #play {
+        width: 62px;
+      }
+      output {
+        min-width: auto;
+        font-size: 12px;
+      }
+      td {
+        font-size: 11px;
+      }
+      th {
+        font-size: 10px;
+      }
+      header span {
+        font-size: 9px;
+      }
+      footer {
+        flex-wrap: wrap;
+      }
+    }
+  </style>
+  <header>
+    <strong>jkopt</strong
+    ><span>Linear programming &nbsp; / &nbsp; Interactive lab</span>
+  </header>
+  <div class="row intro">
+    <div>
+      <h1>Four paths to the optimum</h1>
+      <p>
+        Choose a mix of two products to maximize profit under four capacity
+        limits.
+      </p>
+    </div>
+    <label
+      ><span class="small">Profit per batch</span>
+      <select id="scenario" disabled>
+        <option>Balanced · $5 A + $4 B</option>
+        <option>Premium A · $9 A + $4 B</option>
+        <option>Premium B · $3 A + $8 B</option>
+      </select></label
+    >
+  </div>
+  <p id="error" role="alert"></p>
+  <main>
+    <div class="grid">
+      <section>
+        <div class="row">
+          <h2>Production mix</h2>
+          <button id="zoom" disabled>Zoom to optimum</button>
+        </div>
+        <svg
+          id="plane"
+          viewBox="0 0 484 464"
+          role="img"
+          aria-label="Product A and B trajectories over the feasible polygon"
+        ></svg>
+        <div id="target" aria-live="polite">Loading the Wasm solver…</div>
+      </section>
+      <section>
+        <div class="row">
+          <h2>Distance to optimum</h2>
+          <span class="tag">Log scale</span>
+        </div>
+        <svg
+          id="chart"
+          viewBox="0 0 508 220"
+          role="img"
+          aria-label="Euclidean distance in batches against iteration on a logarithmic vertical scale"
+        ></svg>
+        <table>
+          <thead>
+            <tr>
+              <th>Show path</th>
+              <th>A</th>
+              <th>B</th>
+              <th>Profit</th>
+              <th>Excess</th>
+            </tr>
+          </thead>
+          <tbody id="metrics"></tbody>
+        </table>
+        <p class="note">
+          Shading marks feasible plans. Excess is the largest capacity overrun.
+          A point outside the region can appear more profitable than the
+          optimum.
+        </p>
+        <p class="note" id="status"></p>
+      </section>
+    </div>
+    <div class="controls">
+      <button id="play" disabled>Replay</button>
+      <button id="back" aria-label="Previous step" disabled>−</button>
+      <input
+        aria-label="Iteration"
+        id="step"
+        type="range"
+        min="0"
+        max="1"
+        value="0"
+        disabled
+      />
+      <button id="next" aria-label="Next step" disabled>+</button>
+      <output id="report" for="step">Step 0</output>
+    </div>
+  </main>
+  <details>
+    <summary>Model, update rules and stopping criteria</summary>
+    <p>
+      Maximize the selected profit over continuous batch quantities A, B ≥ 0.
+      The four resources allow 2A + B ≤ 100, A + 2B ≤ 110, 4A + B ≤ 180 and A +
+      4B ≤ 200. The diamond is the best feasible vertex, computed independently
+      by intersecting pairs of boundaries. The dashed line shows equal profit
+      through that vertex.
+    </p>
+    <p>
+      All paths start at zero. Plain PDHG alternates a projected production step
+      and a price update for each scarce resource. Average PDHG plots the mean
+      of plain iterates from step zero. Halpern mixes each new update with the
+      starting point, giving the start weight 1/(k + 1) at step k. These
+      JavaScript references use double precision, primal step 1 and dual step
+      0.02, with nonnegative resource prices for upper bounds. They run for at
+      least 160 updates without restarts.
+    </p>
+    <p>
+      jkopt minimizes negative profit using its CPU Wasm solver in single
+      precision with scaling, reflection and adaptive restarts. Its hook records
+      projected primal candidates up to the solver’s own stopping test. After
+      that the marker holds at the last point and its distance curve ends.
+      Distance measures primal error in batches, independently of solver
+      tolerances. The plots compare trajectories by update count. Each algorithm
+      can have different costs per update.
+    </p>
+    <p>
+      Inspired by
+      <a href="https://arxiv.org/html/2407.16144v2#S2"
+        >Lu and Yang, Restarted Halpern PDHG for Linear Programming, §2 and
+        Figure 1</a
+      >. This example uses a different LP and plots two primal coordinates.
+    </p>
+  </details>
+  <footer>
+    <span>CPU · WebAssembly · jkopt</span
+    ><a href="budget.html">Try the quadratic budget example →</a>
+  </footer>
+  <script type="module">
+    const error = document.querySelector("#error");
+    if (location.protocol === "file:") {
+      error.textContent =
+        "This demo loads Wasm over HTTP. From the repository root run portless run --name jkopt-trace sh -c 'python3 -m http.server \"$PORT\" --bind 127.0.0.1 --directory examples/web' and open /trace.html on the printed URL.";
+    } else {
+      import("./trace.js").catch((e) => (error.textContent = e.message));
+    }
+  </script>
 </html>
