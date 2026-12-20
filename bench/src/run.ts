@@ -4,12 +4,14 @@
  * benchmarks/runs/<run>/rows.jsonl. Rerunning with --resume skips finished
  * cells. Solves run serially so that timings do not compete for cores.
  */
+import { existsSync } from "node:fs";
 import { appendFile, mkdir } from "node:fs/promises";
 import { cpus, totalmem, arch, platform, release } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
-import { PROFILES, type Profile, type SolverSpec } from "./profiles.ts";
+import { candidates, detect } from "./device.ts";
+import { SOLVERS, PROFILES, type Profile, type SolverSpec } from "./profiles.ts";
 import {
   SCHEMA_VERSION,
   cellKey,
@@ -45,7 +47,9 @@ interface Cell {
 
 const { values: args } = parseArgs({
   options: {
-    profile: { type: "string", default: "smoke" },
+    profile: { type: "string", default: "local" },
+    cpu: { type: "boolean" },
+    modal: { type: "boolean" },
     resume: { type: "string" },
     out: { type: "string" },
     suite: { type: "string", multiple: true },
@@ -53,11 +57,28 @@ const { values: args } = parseArgs({
     instance: { type: "string", multiple: true },
     trials: { type: "string" },
     "dry-run": { type: "boolean", default: false },
+    help: { type: "boolean", short: "h" },
     list: { type: "boolean", default: false },
   },
 });
 
-if (args.list) {
+if (args.help) {
+  console.log(`mise run bench [-- OPTIONS]
+
+  --profile NAME       Select a profile (default local)
+  --cpu                Skip local GPU probing
+  --modal              Request a paid CUDA run on Modal (local or gpu profile)
+  --dry-run            Preview without dataset downloads, probes or remote jobs
+  --suite NAME         Filter by suite, solver or instance. Repeat to include more.
+  --solver NAME
+  --instance NAME
+  --trials N           Override the trial count
+  --resume RUN         Continue a local run with the same options
+  --out DIRECTORY      Override the run directory
+
+Profiles`);
+}
+if (args.list || args.help) {
   for (const [name, p] of Object.entries(PROFILES)) console.log(`${name.padEnd(8)} ${p.description}`);
   process.exit(0);
 }
@@ -69,9 +90,16 @@ const profile: Profile = chosen;
 const pick = <T,>(items: readonly T[], keep: string[] | undefined, key: (t: T) => string) =>
   keep ? items.filter((t) => keep.includes(key(t))) : items;
 
-const suites = pick(profile.suites, args.suite, (s) => s);
-const solvers = pick(profile.solvers, args.solver, (s) => s.solver);
+const suites = pick(profile.suites, args.suite, (s) => s).filter((s) => !args.modal || s !== "lots");
+let solvers: SolverSpec[] = [...pick(profile.solvers, args.solver, (s) => s.solver)];
+if (args.modal && (args.cpu || args.resume || args.solver || !["local", "gpu"].includes(args.profile!))) {
+  throw new Error("--modal runs only new jkopt CUDA jobs with the local or gpu profile");
+}
+if (args.modal) solvers = [SOLVERS.jkoptCuda];
+if (!solvers.length || !suites.length) throw new Error("No matching suites or solvers");
 const trials = args.trials ? Number(args.trials) : profile.trials;
+
+if (!Number.isSafeInteger(trials) || trials < 1) throw new Error("expected positive integer trials");
 
 function adapter(spec: Pick<SolverSpec, "with"> | null, ...rest: string[]): string[] {
   const extra = (spec?.with ?? []).flatMap((p) => ["--with", p]);
@@ -109,7 +137,7 @@ async function machine(): Promise<Machine> {
     cpu: cpus()[0]?.model ?? "unknown",
     cores: cpus().length,
     memory_gib: Math.round(totalmem() / 2 ** 30),
-    gpu,
+    gpu: gpuName ?? gpu,
   };
 }
 
@@ -205,22 +233,61 @@ async function solve(cell: Cell): Promise<Omit<Row, "schema" | "run">> {
   return { ...m, trial: cell.trial, position: cell.position, wall_ms: r.wall_ms };
 }
 
-const runId = args.resume ?? `${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "")}-${args.profile}`;
+const runId = args.resume ?? `${new Date().toISOString().replace(/\D/g, "")}-${args.profile}${args.modal ? "-modal" : ""}`;
 const dir = resolve(args.out ?? join(ROOT, "benchmarks/runs", runId.split("/").at(-1)!));
 const rowsPath = join(dir, "rows.jsonl");
 const manifestPath = join(dir, "manifest.json");
 
 const instances = new Map<string, Instance[]>();
 for (const suite of suites) {
-  const listed = (await json(adapter(null, "list", "--suite", suite))) as Instance[];
   const keep = args.instance ?? profile.instances?.[suite];
-  const chosen = listed.filter((i) => !keep || keep.includes(i.instance));
-  const missing = chosen.filter((i) => !i.available).map((i) => i.instance);
-  if (missing.length) console.error(`${suite}: ${missing.length} inputs missing, run mise run bench-fetch (${missing.slice(0, 5).join(", ")})`);
-  instances.set(suite, chosen.filter((i) => i.available));
+  const list = async () => {
+    const listed = (await json(adapter(null, "list", "--suite", suite))) as Instance[];
+    return listed.filter((i) => !keep || keep.includes(i.instance));
+  };
+  let selected = await list();
+  const missing = selected.filter((i) => !i.available).map((i) => i.instance);
+  if (missing.length && !args["dry-run"]) {
+    console.error(`Preparing ${missing.length} missing or invalid inputs for ${suite}…`);
+    const r = await exec(adapter(null, "fetch", "--suite", suite, ...missing));
+    if (r.code !== 0) throw new Error(r.stderr.slice(-1000));
+    selected = await list();
+    if (selected.some((i) => !i.available)) throw new Error(`${suite}: inputs still missing or invalid`);
+  }
+  instances.set(suite, selected);
+}
+
+async function prepare(spec: SolverSpec) {
+  const options = Object.entries(spec.options ?? {}).flatMap(([k, v]) => ["--option", `${k}=${v}`]);
+  return exec(adapter(spec, "prepare", "--solver", spec.solver, "--variant", spec.variant, ...options));
+}
+
+let gpuName: string | null = null;
+const continuous = [...instances.values()].some((items) => items.some((i) => i.family !== "milp"));
+if (!args.cpu && !args.modal && continuous && !["hsd", "milp"].includes(args.profile!) &&
+    solvers.some((s) => s.solver === "jkopt")) {
+  const devices = candidates(platform(), Boolean(Bun.which("nvidia-smi")) || existsSync("/dev/nvidiactl") ||
+    existsSync("/dev/dxg"), existsSync("/dev/dri") || Boolean(process.env.VK_ICD_FILENAMES));
+  if (args["dry-run"]) {
+    console.error("CPU plan only. Live runs also probe:", devices.map((s) => s.variant).join(", ") || "none");
+  } else {
+    const gpu = await detect(devices, async (spec) => {
+      console.error(`Building and probing ${spec.variant}…`);
+      const r = await prepare(spec);
+      if (r.code === 0) return JSON.parse(lastLine(r.stdout)) as string;
+      console.error(`${spec.variant} unavailable: ${r.stderr.slice(-600)}`);
+      return null;
+    });
+    if (gpu) {
+      solvers.push(gpu.spec);
+      gpuName = gpu.name === "CUDA" ? null : gpu.name;
+      console.error(`Using ${gpu.name} alongside CPU`);
+    } else console.error("No usable GPU found, running on CPU");
+  }
 }
 
 const plan = cells(instances);
+if (!plan.length) throw new Error("No matching benchmark cells");
 if (args["dry-run"]) {
   console.log(`${plan.length} cells in ${dir}`);
   for (const c of plan.slice(0, 50)) {
@@ -233,10 +300,11 @@ await mkdir(dir, { recursive: true });
 const done = new Set<string>();
 const rowsFile = Bun.file(rowsPath);
 if (await rowsFile.exists()) {
+  if (!args.resume) throw new Error(`${dir} already has results. Use --resume or choose another output directory.`);
   for (const line of (await rowsFile.text()).split("\n").filter(Boolean)) done.add(cellKey(parseRow(JSON.parse(line))));
 }
 
-const used = [...new Map(solvers.map((s) => [s.solver, s])).values()];
+const used = [...new Map(plan.map(({ spec }) => [spec.solver, spec])).values()];
 const versions: Record<string, string | null> = {};
 for (const spec of used) {
   const reported = (await json(adapter(spec, "versions"))) as Record<string, string | null>;
@@ -251,20 +319,33 @@ const manifest: Manifest = {
   git: await git(),
   machine: await machine(),
   solvers: versions,
-  config: { ...profile, suites, solvers, trials },
+  config: { ...profile, suites, solvers, trials, filter: args.instance, modal: Boolean(args.modal) },
 };
 const manifestFile = Bun.file(manifestPath);
 if (await manifestFile.exists()) {
   const previous = (await manifestFile.json()) as Manifest;
-  if (previous.git.rev !== manifest.git.rev || JSON.stringify(previous.solvers) !== JSON.stringify(versions)) {
-    throw new Error(`${dir} was recorded with another revision or solver versions; start a new run`);
+  if (!args.resume || previous.run !== manifest.run || previous.git.rev !== manifest.git.rev ||
+      JSON.stringify(previous.machine) !== JSON.stringify(manifest.machine) ||
+      JSON.stringify(previous.config) !== JSON.stringify(manifest.config) ||
+      JSON.stringify(previous.solvers) !== JSON.stringify(versions)) {
+    throw new Error(`${dir} was recorded with different settings, machine, revision or versions; start a new run`);
   }
-} else await Bun.write(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+} else {
+  if (args.resume) throw new Error(`No manifest to resume in ${dir}`);
+  await Bun.write(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+}
 
-for (const spec of solvers) {
-  const options = Object.entries(spec.options ?? {}).flatMap(([k, v]) => ["--option", `${k}=${v}`]);
-  const r = await exec(adapter(spec, "prepare", "--solver", spec.solver, "--variant", spec.variant, ...options));
-  if (r.code !== 0) console.error(`${spec.solver}/${spec.variant} unavailable: ${r.stderr.trim().slice(-300)}`);
+for (const spec of used) {
+  if (args.modal) continue;
+  // GPU binaries were already built and probed. CPU methods share one worker.
+  const worker = spec.solver === "jkopt" ? SOLVERS.jkopt : spec;
+  console.error(`Preparing ${worker.solver}…`);
+  const r = await prepare(worker);
+  if (r.code !== 0) {
+    const message = `${worker.solver} unavailable: ${r.stderr.trim().slice(-800)}`;
+    if (worker.solver === "jkopt") throw new Error(message);
+    console.error(message);
+  }
 }
 
 const todo = plan.filter((c) =>
@@ -272,12 +353,24 @@ const todo = plan.filter((c) =>
 );
 console.error(`${dir}: ${todo.length} of ${plan.length} cells to run`);
 
-let index = 0;
-for (const cell of todo) {
-  const row: Row = { schema: SCHEMA_VERSION, run: manifest.run, ...(await solve(cell)) };
-  await appendFile(rowsPath, JSON.stringify(row) + "\n");
-  const time = row.solve_ms == null ? "-" : `${row.solve_ms.toFixed(1)} ms`;
-  console.error(
-    `[${++index}/${todo.length}] ${row.suite}/${row.instance} ${row.solver}/${row.variant} ${row.status}${row.checked ? " checked" : ""} ${time}`,
-  );
+if (args.modal) {
+  const remote = Bun.spawn(["uv", "run", "--script", "bench/modal_gpu.py", dir, "--modal"], {
+    cwd: ROOT, stdin: new Blob([JSON.stringify(todo)]), stdout: "inherit", stderr: "inherit",
+  });
+  if (await remote.exited !== 0) throw new Error("Modal benchmark failed");
+} else {
+  let index = 0;
+  for (const cell of todo) {
+    const row: Row = { schema: SCHEMA_VERSION, run: manifest.run, ...(await solve(cell)) };
+    await appendFile(rowsPath, JSON.stringify(row) + "\n");
+    const time = row.solve_ms == null ? "-" : `${row.solve_ms.toFixed(1)} ms`;
+    console.error(
+      `[${++index}/${todo.length}] ${row.suite}/${row.instance} ${row.solver}/${row.variant} ${row.status}${row.checked ? " checked" : ""} ${time}`,
+    );
+  }
 }
+
+const report = join(dir, "report");
+const rendered = await exec(["bun", "bench/src/render.ts", dir, "--out", report]);
+if (rendered.code !== 0) throw new Error(rendered.stderr);
+console.error(`Report: ${join(report, "README.md")}`);

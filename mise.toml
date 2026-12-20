@@ -162,6 +162,7 @@ $py scripts/generate_lots.py
 $py scripts/generated_allocations.py
 $py scripts/generated_paths.py
 if [ "${usage_large:-false}" = true ]; then
+    $py scripts/fetch_infeas.py
     $py scripts/fetch_miplib.py
     $py scripts/fetch_stress.py --tier 3
     for manifest in holdout difficult transfer unseen; do
@@ -171,7 +172,7 @@ fi
 """
 
 [tasks.bench]
-description = "Run a benchmark profile into benchmarks/runs (see --list, --profile, --resume)"
+description = "Fetch inputs and benchmark locally (--list, --cpu, --profile, --resume, --modal for paid CUDA)"
 tools = { bun = "1.5.0", uv = "0.13.13" }
 run = "bun bench/src/run.ts"
 

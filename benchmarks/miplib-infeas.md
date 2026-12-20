@@ -8,6 +8,14 @@ when `Certificate::verify` accepts the returned Farkas ray or unbounded
 certificate in exact `f64` arithmetic, or, for feasible LPs, when the worst
 relative KKT residual is at most the tolerance.
 
+## Run on this machine
+
+`mise run bench -- --profile hsd` fetches the 60 pinned relaxations and runs
+the current CPU auto, HSD and PDHG methods twice each. It records checked
+statuses and timings in `benchmarks/runs/<run>/report/`. The runner measures
+construction and solve together, excluding parsing and proof verification.
+The historical comparisons below use the standalone harness and its solve timer.
+
 ## Inputs
 
 [`miplib-infeas.tsv`](miplib-infeas.tsv) lists a seeded sample of the LP

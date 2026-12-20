@@ -15,27 +15,51 @@ solve as a JSON row, and render the rows into markdown tables and a web page.
 ## Run
 
 ```sh
-mise run setup                            # once per clone
-mise run bench -- --list                  # profiles
-mise run bench -- --profile smoke         # a few minutes
+mise run bench                         # local jkopt sample and report
+mise run bench -- --list                # profiles
+mise run bench -- --cpu                 # skip GPU builds and probes
+mise run bench -- --profile hsd        # 60 LP relaxations, two trials per method
+mise run bench -- --profile qp --solver jkopt
 mise run bench -- --profile lp --solver jkopt --solver highs
-mise run bench -- --resume 202612191900-lp   # continue an interrupted run
-mise run bench-render                     # every run under benchmarks/runs
-mise run bench-site                       # build and serve the page
+mise run bench-render                   # combine recorded runs by machine
+mise run bench-site                     # build and serve the page
 ```
 
-Add `--dry-run` to print the cells without solving. `--suite`, `--solver` and
-`--instance` narrow a profile. A run writes `benchmarks/runs/<run>/manifest.json`
-with the commit, machine and solver versions, and appends one line per solve to
-`rows.jsonl`. Resuming skips cells that already have a row and refuses a run
-recorded at another commit or with other solver versions.
+After `mise trust`, the runner fetches missing inputs, checks their hashes and
+builds the workers. The default `local` profile runs nine problems. The CPU
+uses automatic selection plus explicit HSD for LPs and PDHG for LPs and QPs.
+The `smoke` profile also exercises external solvers. For a longer GPU comparison
+use `--profile gpu`. The `hsd` profile fetches about 128 MB and checks each
+certificate against the expected status. The `milp` profile can download
+over 2 GB. Both are CPU-only.
 
-## Axes
+Narrow a run with `--suite`, `--solver`, `--instance` or `--trials`. Add
+`--dry-run` to preview the plan without fetching datasets, probing hardware or
+starting jobs. Local previews show the CPU plan. The runner writes machine
+details, versions and settings to `benchmarks/runs/<run>/manifest.json`, appends
+one measurement per solve to `rows.jsonl` and renders `report/README.md`.
+Repeat the original local command with `--resume <run>` to skip completed rows
+on the same machine, revision, solver versions and settings.
 
-A cell is one family, suite, instance, solver configuration, tolerance, time limit and
-trial. Solver configurations carry the device (CPU, WebGPU through wgpu, CUDA),
-precision and thread count in their variant name. Profiles choose the grid.
-The `gpu` profile adds jkopt on the GPU, the others compare CPU solvers.
+## GPU selection
+
+Local runs keep CPU results for comparison. On macOS, the runner probes Metal
+through wgpu. On Linux it tries CUDA first when NVIDIA devices or tools are
+present, then wgpu for Vulkan-capable GPUs including AMD and Intel. Software
+renderers are excluded. CUDA uses `f64` and wgpu uses `f32`. If initialization
+fails, the CPU still runs. Individual failures after a successful probe stay
+in the report. Solve times include device initialization in a fresh process.
+
+### Optional paid GPU run
+
+With Modal credentials configured, `mise run bench -- --modal` sends the
+tracked build and adapter sources plus the selected public inputs to Modal.
+It runs only the seven continuous sample cases on one A100, with a 30-minute
+container timeout. Use `--modal --dry-run` to preview without contacting Modal.
+For other cases use a filtered GPU profile, for example
+`mise run bench -- --modal --profile gpu --suite netlib --instance afiro`.
+Remote runs stream rows back locally. They require a new output directory
+and an explicit `--modal` each time. No other flag enables remote execution.
 
 ## Metrics
 

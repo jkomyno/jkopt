@@ -64,6 +64,7 @@ def main() -> int:
                         help="rebuild the manifest from the live catalogue instead of downloading")
     parser.add_argument("--max-nonzeros", type=int, default=MAX_NONZEROS)
     parser.add_argument("--seed", type=int, default=SEED)
+    parser.add_argument("--only", nargs="+", help="fetch only these pinned instances")
     parser.add_argument("--cache", type=Path,
                         default=ROOT / ".cache" / "benchmarks" / "miplib2017-infeas")
     args = parser.parse_args()
@@ -82,6 +83,8 @@ def main() -> int:
     with MANIFEST.open(newline="") as f:
         rows = list(csv.DictReader(f, delimiter="\t"))
     for row in rows:
+        if args.only and row["name"] not in args.only:
+            continue
         path = args.cache / f"{row['name']}.mps.gz"
         if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == row["sha256"]:
             continue

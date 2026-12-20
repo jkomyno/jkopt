@@ -1,6 +1,6 @@
 //! Worker for scripts/trace_solvers.py and bench/solve.py. Only repeat solves
 //! in the sampling process. An optional previous QP seeds a warm cost and row
-//! bound update. `JKOPT_DEVICE`, `JKOPT_PRECISION` and `JKOPT_THREADS`
+//! bound update. `JKOPT_DEVICE`, `JKOPT_PRECISION`, `JKOPT_METHOD` and `JKOPT_THREADS`
 //! override the default settings.
 
 #[path = "../cone_input.rs"]
@@ -16,6 +16,43 @@ use jkopt::{Certificate, Device, Precision, Settings, Solver, Status};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
+
+    if let [flag, device] = args.as_slice()
+        && flag == "--probe"
+    {
+        match device.as_str() {
+            #[cfg(feature = "wgpu")]
+            "wgpu" => {
+                use cubecl::wgpu::wgpu::DeviceType;
+                use cubecl::wgpu::{AutoGraphicsApi, WgpuDevice, WgpuDeviceKind, init_setup};
+
+                let device = WgpuDevice::new(WgpuDeviceKind::DefaultDevice);
+                let setup = init_setup::<AutoGraphicsApi>(&device, Default::default());
+                let info = setup.adapter.get_info();
+
+                if !matches!(
+                    info.device_type,
+                    DeviceType::DiscreteGpu | DeviceType::IntegratedGpu | DeviceType::VirtualGpu
+                ) {
+                    return Err("no hardware GPU".into());
+                }
+
+                println!("{:?} {}", info.backend, info.name);
+                return Ok(());
+            }
+            #[cfg(feature = "cuda")]
+            "cuda" => {
+                let _client = cubecl::Device::cuda(0)
+                    .map_err(|_| "CUDA unavailable")?
+                    .client();
+
+                println!("CUDA");
+                return Ok(());
+            }
+            _ => return Err("unsupported probe".into()),
+        }
+    }
+
     let [kind, path, limit, tolerance, repeat, out, prior @ ..] = args.as_slice() else {
         return Err("expected kind, path, seconds, tolerance, sampling seconds, point".into());
     };
@@ -66,10 +103,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             model = None;
             &cone
         }
-        "lp" | "qp" | "milp" => {
+        "lp" | "qp" | "milp" | "relaxation" => {
             let parsed = jkopt::parse_qps(&text)?;
 
-            if kind != "milp" && !parsed.integer_columns.is_empty() {
+            if matches!(kind.as_str(), "lp" | "qp") && !parsed.integer_columns.is_empty() {
                 return Err("unexpected integer columns".into());
             }
 
@@ -79,6 +116,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => return Err("unknown problem kind".into()),
     };
 
+    let method = std::env::var("JKOPT_METHOD").unwrap_or_else(|_| "auto".into());
     let mut forward = true;
 
     // Wall timestamps align samples. All elapsed times use a monotonic clock.
@@ -129,11 +167,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             session.solve()
         } else {
-            let constructor = match kind.as_str() {
-                "lp" => Solver::new_lp,
-                "qp" => Solver::new_qp,
-                "socp" => Solver::new_socp,
-                _ => unreachable!(),
+            let constructor = match (kind.as_str(), method.as_str()) {
+                ("lp" | "relaxation", "hsd") => Solver::new_hsd,
+                ("lp" | "relaxation" | "qp", "pdhg") => Solver::new,
+                ("relaxation", "auto") => Solver::new_auto,
+                ("lp", "auto") => Solver::new_lp,
+                ("qp", "auto") => Solver::new_qp,
+                ("socp", "auto") => Solver::new_socp,
+                _ => return Err("unsupported solver method".into()),
             };
             constructor(problem, settings.clone())?.solve()
         };
@@ -151,7 +192,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             r.iterations,
             r.objective,
             r.dual_objective,
-            if warm.is_some() { "update" } else { "auto" }
+            if warm.is_some() { "update" } else { &method }
         );
 
         if repeat.is_zero() {
@@ -161,7 +202,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Err("warm update changed other model data".into());
             }
 
-            if let Some(m) = &model {
+            if kind == "relaxation" {
+                // Record the verified claim outside the timer. The adapter checks
+                // it against both the reported status and the dataset label.
+                if let Some(proof) = &r.certificate
+                    && proof.verify(problem)
+                {
+                    let claim = match proof {
+                        Certificate::Infeasible { .. } => "infeasible",
+                        Certificate::Unbounded { .. } => "unbounded",
+                        _ => return Err("unsupported certificate".into()),
+                    };
+
+                    std::fs::File::create_new(out)?.write_all(claim.as_bytes())?;
+                }
+            } else if let Some(m) = &model {
                 let mut shown = r.clone();
 
                 // Rows carry the Farkas ray so an infeasible answer can be checked too.

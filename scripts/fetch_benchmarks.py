@@ -34,7 +34,7 @@ MAROS_ARCHIVES = {
 }
 
 
-def fetch_netlib(max_tier: int) -> int:
+def fetch_netlib(max_tier: int, only=None) -> int:
     manifest = ROOT / "benchmarks" / "netlib.tsv"
     cache = ROOT / ".cache" / "benchmarks" / "netlib"
     cache.mkdir(parents=True, exist_ok=True)
@@ -44,6 +44,8 @@ def fetch_netlib(max_tier: int) -> int:
             if int(row["tier"]) > max_tier:
                 continue
             name = row["name"]
+            if only and name not in only:
+                continue
             archive = cache / f"{name}.mps.gz"
             if not archive.exists() or sha256(archive.read_bytes()) != row["sha256"]:
                 url = NETLIB_SOURCE.format(name=name)
@@ -70,7 +72,7 @@ def download(url: str, expected: str) -> bytes:
     return data
 
 
-def fetch_infeasible() -> int:
+def fetch_infeasible(only=None) -> int:
     manifest = ROOT / "benchmarks" / "infeasible.tsv"
     cache = ROOT / ".cache" / "benchmarks" / "infeasible"
     cache.mkdir(parents=True, exist_ok=True)
@@ -78,6 +80,8 @@ def fetch_infeasible() -> int:
         emps = pathlib.Path(tmp) / "emps"
         for row in csv.DictReader(handle, delimiter="\t"):
             name = row["name"]
+            if only and name not in only:
+                continue
             path = cache / f"{name}.mps"
             if path.exists() and sha256(path.read_bytes()) == row["mps_sha256"]:
                 continue
@@ -95,7 +99,7 @@ def fetch_infeasible() -> int:
     return 0
 
 
-def fetch_maros() -> int:
+def fetch_maros(only=None) -> int:
     manifest = ROOT / "benchmarks" / "maros.tsv"
     cache = ROOT / ".cache" / "benchmarks" / "maros"
     cache.mkdir(parents=True, exist_ok=True)
@@ -104,6 +108,8 @@ def fetch_maros() -> int:
 
     failures = 0
     for name, expected in MAROS_ARCHIVES.items():
+        if only and not any(r["archive"] == name and r["name"] in only for r in rows):
+            continue
         archive = cache / name
         if not archive.exists() or sha256(archive.read_bytes()) != expected:
             with urllib.request.urlopen(MAROS_SOURCE + name, timeout=60) as response:
@@ -115,7 +121,7 @@ def fetch_maros() -> int:
             archive.write_bytes(data)
         with zipfile.ZipFile(archive) as files:
             for row in rows:
-                if row["archive"] != name:
+                if row["archive"] != name or (only and row["name"] not in only):
                     continue
                 path = cache / f"{row['name']}.qps"
                 if path.exists() and sha256(path.read_bytes()) == row["sha256"]:
@@ -137,10 +143,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", choices=("netlib", "infeasible", "maros"), default="netlib")
     parser.add_argument("--tier", type=int, default=2, help="highest Netlib tier to fetch")
+    parser.add_argument("--only", nargs="+")
     args = parser.parse_args()
     if args.suite == "infeasible":
-        return fetch_infeasible()
-    failures = fetch_netlib(args.tier) if args.suite == "netlib" else fetch_maros()
+        return fetch_infeasible(args.only)
+    failures = fetch_netlib(args.tier, args.only) if args.suite == "netlib" else fetch_maros(args.only)
     return 1 if failures else 0
 
 

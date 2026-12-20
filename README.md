@@ -121,6 +121,20 @@ Exit status is `0` for optimal, `1` for any other stop reason, and `2` for inval
 
 Iterative solves run in `f32` or `f64`, keep the iterate in `f64`, and always check residuals in `f64` on the original problem. Asking for an unavailable device returns an error instead of falling back silently. See [docs/architecture.md](docs/architecture.md) for device crossover guidance and browser WebGPU builds.
 
+## Run benchmarks locally
+
+With [mise](https://mise.jdx.dev/) and a C compiler installed, run `mise trust` once in a fresh clone. Then run one command from the repository root.
+
+```sh
+mise run bench
+```
+
+This downloads and checks the sample inputs, builds jkopt, runs nine LP, QP, SOCP and MILP problems, and writes [a report](bench/README.md) under `benchmarks/runs/<run>/report/README.md`. The first build can take several minutes. Later runs reuse the cache.
+
+The runner keeps a CPU baseline and probes for one local GPU. It uses Metal on Apple Silicon, prefers CUDA on NVIDIA, and tries Vulkan through wgpu on Linux with AMD or Intel graphics. If no probe succeeds, it runs on CPU. Add `-- --cpu` to skip GPU detection.
+
+Use `mise run bench -- --list` for larger profiles, including `hsd` for the [60 MIPLIB relaxations](benchmarks/miplib-infeas.md). Only `mise run bench -- --modal` requests a paid remote CUDA run. Local GPU failures never trigger Modal.
+
 ## Benchmarks at a glance
 
 All runs check residuals independently on the original problem and record per-instance JSON rows.

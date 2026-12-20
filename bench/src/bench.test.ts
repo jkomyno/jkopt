@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { candidates, detect } from "./device.ts";
 import { renderFamily, renderIndex, summarize } from "./render.ts";
 import { SCHEMA_VERSION, parseMeasurement, parseRow, type Row } from "./schema.ts";
 import { compare, median, performanceProfile, shiftedGeomean } from "./stats.ts";
@@ -85,4 +86,37 @@ describe("render", () => {
     expect(lp).toContain("TL");
     expect(renderFamily(groups, "milp")).toBeNull();
   });
+});
+
+describe("local GPU selection", () => {
+  test("prefers CUDA and stops after the first successful probe", async () => {
+    const attempts: string[] = [];
+    const gpu = await detect(candidates("linux", true, true), async (spec) => {
+      attempts.push(spec.variant);
+      return "CUDA";
+    });
+    expect(gpu?.spec.variant).toBe("cuda-f64");
+    expect(attempts).toEqual(["cuda-f64"]);
+  });
+
+  test("uses hardware wgpu on macOS and Linux, including after CUDA fails", async () => {
+    for (const devices of [candidates("darwin", false, false), candidates("linux", false, true),
+      candidates("linux", true, true)]) {
+      const gpu = await detect(devices, async (spec) => spec.options?.device === "wgpu" ? "GPU" : null);
+      expect(gpu?.spec.variant).toBe("wgpu-f32");
+    }
+  });
+
+  test("falls back to CPU when no GPU works", async () => {
+    expect(candidates("linux", false, false)).toEqual([]);
+    expect(await detect(candidates("linux", true, true), async () => null)).toBeNull();
+  });
+});
+
+test("rejects remote CPU, resume and HSD combinations before preparing any work", () => {
+  for (const flags of [["--cpu"], ["--resume", "old"], ["--profile", "hsd"]]) {
+    const result = Bun.spawnSync([process.execPath, import.meta.dir + "/run.ts", "--modal", "--dry-run", ...flags]);
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr.toString()).toContain("--modal runs only new jkopt CUDA jobs");
+  }
 });

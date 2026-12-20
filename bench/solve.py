@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
 # dependencies = [
-#     "clarabel==0.11.1", "highspy==1.16.1", "numpy==2.5.5", "ortools==10.0.0rc1",
+#     "certifi==2026.11.20", "clarabel==0.11.1", "highspy==1.16.1", "numpy==2.5.5", "ortools==10.0.0rc1",
 #     "osqp==1.1.3", "scipy==1.18.1",
 # ]
 # ///
@@ -12,6 +12,7 @@ Optional solvers (gurobipy, pyscipopt, piqp, proxsuite, scs, ecos) come from `uv
 """
 
 import argparse
+import csv
 import hashlib
 import io
 import json
@@ -36,6 +37,7 @@ import compare_cblib as cones  # noqa: E402
 import compare_maros as maros  # noqa: E402
 import compare_miplib as mip  # noqa: E402
 import compare_netlib as netlib  # noqa: E402
+import certifi  # noqa: E402
 import highspy  # noqa: E402
 import numpy as np  # noqa: E402
 import trace_solvers as ts  # noqa: E402
@@ -119,9 +121,11 @@ def jkopt(job):
     if not (directory / "trace").is_file():
         raise ValueError(f"missing {directory / 'trace'}, run prepare first")
     ts.BIN = directory
-    os.environ.update(JKOPT_DEVICE=job.options["device"], JKOPT_PRECISION=job.options["precision"],
+    method = {"cpu-f64-hsd": "hsd", "cpu-f64-pdhg": "pdhg"}.get(job.variant, "auto")
+    os.environ.update(JKOPT_METHOD=method, JKOPT_DEVICE=job.options["device"], JKOPT_PRECISION=job.options["precision"],
                       JKOPT_THREADS=str(job.options["threads"]))
-    row = ts.native("trace", job.case, job.path, job.tmp, SimpleNamespace(limit=job.limit, wall=None),
+    case = dict(job.case, kind="relaxation") if job.suite == "miplib-infeas" else job.case
+    row = ts.native("trace", case, job.path, job.tmp, SimpleNamespace(limit=job.limit, wall=None),
                     job.tol, 0)
     scale = 1 if sys.platform == "darwin" else 1024
     row["peak_mib"] = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * scale / 2**20
@@ -290,7 +294,10 @@ def checked(job, row, status):
     """Run the existing independent check; it fills residuals and objective into the claim."""
     claim = {key: v for key, v in row.items() if v is not None}
     claim["status"] = CLAIM.get(status, row["status"])
-    if job.family == "milp":
+    if job.suite == "miplib-infeas":
+        # The relaxation worker creates the marker only after Certificate::verify.
+        ok = status == job.case["status"] and job.point.is_file() and job.point.read_text() == status
+    elif job.family == "milp":
         ok = milp_checked(job, claim)
     elif status == "infeasible" and job.suite == "infeasible":
         ok = ray_checked(job, row)
@@ -331,7 +338,8 @@ SOLVERS = {
               error=["DeviceError"], other=["Interrupted"]),
         dict.fromkeys(FAMILIES, jkopt),
         # The variant names the configuration; --option sets the device and precision.
-        {"cpu-f64": FAMILIES, "cpu-f32": CONTINUOUS, "wgpu-f32": CONTINUOUS, "cuda-f64": CONTINUOUS},
+        {"cpu-f64-hsd": ("lp",), "cpu-f64-pdhg": ("lp", "qp"),
+         "cpu-f64": FAMILIES, "cpu-f32": CONTINUOUS, "wgpu-f32": CONTINUOUS, "cuda-f64": CONTINUOUS},
         ("device", "precision", "threads")),
     "highs": Solver(
         "highspy",
@@ -449,8 +457,19 @@ def finite(value, kind=float):
     return kind(value) if math.isfinite(value) else None
 
 
+def cases(suite, tmp):
+    if suite != "miplib-infeas":
+        yield from ts.cases(suite, tmp)
+        return
+    with (ROOT / "benchmarks/miplib-infeas.tsv").open() as manifest:
+        for case in csv.DictReader(manifest, delimiter="\t"):
+            status = {"primal": "infeasible", "dual": "unbounded"}[case["subset"]]
+            yield (dict(case, kind="lp", status=status, rows=case["n_cons"], cols=case["n_vars"]),
+                   ts.CACHE / "miplib2017-infeas" / (case["name"] + ".mps.gz"))
+
+
 def find(suite, instance, tmp):
-    for case, source in ts.cases(suite, tmp):
+    for case, source in cases(suite, tmp):
         if case["name"] == instance:
             return case, source
     return None
@@ -521,15 +540,35 @@ def listing(suite):
                  "ref_status": reference_status(case, suite),
                  "rows": number(case, "rows", "cons"), "cols": number(case, "cols", "vars"),
                  "nnz": number(case, "nnz", "nnz_a"), "available": digest_ok(case, source)}
-                for case, source in ts.cases(suite, Path(tmp))]
+                for case, source in cases(suite, Path(tmp))]
+
+
+def fetch(suite, names):
+    scripts = {
+        "netlib": ["fetch_benchmarks.py", "--suite", "netlib", "--only", *names],
+        "infeasible": ["fetch_benchmarks.py", "--suite", "infeasible", "--only", *names],
+        "maros": ["fetch_benchmarks.py", "--suite", "maros", "--only", *names],
+        "convex": ["fetch_convex.py", "--tier", "3"],
+        "cblib": ["fetch_cblib.py", "--only", *names],
+        "lots": ["generate_lots.py"],
+        "miplib-infeas": ["fetch_infeas.py", "--only", *names],
+        "miplib": ["fetch_miplib.py"],
+        "stress": ["fetch_stress.py", "--names", *names],
+    }
+    script, *args = scripts[suite]
+    subprocess.run([sys.executable, ROOT / "scripts" / script, *args], check=True,
+                   env={**os.environ, "SSL_CERT_FILE": certifi.where()})
 
 
 def prepare(solver, options):
     if solver == "jkopt":
         directory, features = worker_dir(options)
         directory.mkdir(parents=True, exist_ok=True)
-        bench_binary.build(directory, "trace", features)
-        return
+        binary = bench_binary.build(directory, "trace", features)
+        if options["device"] != "cpu":
+            return subprocess.check_output([binary, "--probe", options["device"]],
+                                           text=True, timeout=30).strip()
+        return None
     require(solver)
 
 
@@ -558,8 +597,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("versions")
-    suites = [*ts.SUITES, *ts.GENERATED_SUITES]
+    suites = ["miplib-infeas", *ts.SUITES, *ts.GENERATED_SUITES]
     commands.add_parser("list").add_argument("--suite", required=True, choices=suites)
+    download = commands.add_parser("fetch")
+    download.add_argument("--suite", required=True, choices=suites)
+    download.add_argument("names", nargs="+")
     cell = commands.add_parser("prepare")
     solve = commands.add_parser("solve")
     for command in (cell, solve):
@@ -603,11 +645,13 @@ def run(parser, args):
             except Unavailable:
                 versions[name] = None
         return versions
+    if args.command == "fetch":
+        return fetch(args.suite, args.names)
     if args.command == "list":
         return listing(args.suite)
     if args.command == "prepare":
         try:
-            prepare(args.solver, args.options)
+            return prepare(args.solver, args.options)
         except Unavailable as error:
             print(error, file=sys.stderr)
             sys.exit(3)
