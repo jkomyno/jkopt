@@ -159,6 +159,7 @@ mod tests {
         let steps = Steps {
             primal: 0.11,
             dual: 0.07,
+            auxiliary: 0.0,
         };
 
         for precision in [Precision::F32, Precision::F64] {

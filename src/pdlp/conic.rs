@@ -142,6 +142,8 @@ impl<T: Real> ConicEngine<T> {
             primal_sq: 0.0,
             dual_sq: 0.0,
             cross: 0.0,
+            auxiliary_sq: 0.0,
+            auxiliary_cross: 0.0,
         };
 
         for (x, &delta) in self.x.iter_mut().zip(&self.delta_x) {
@@ -704,6 +706,7 @@ mod tests {
             Steps {
                 primal: 1.,
                 dual: 1.,
+                auxiliary: 0.0,
             },
             true,
         );
@@ -723,6 +726,7 @@ mod tests {
         let steps = Steps {
             primal: 0.2,
             dual: 0.8,
+            auxiliary: 0.0,
         };
 
         let mut engine = ConicEngine::<f64>::new(&matrix, Some(&hessian), &[]);

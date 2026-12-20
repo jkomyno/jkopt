@@ -216,6 +216,8 @@ impl<T: GpuReal> Engine for CudaGrid<T> {
                 primal_sq: 0.,
                 dual_sq: 0.,
                 cross: 0.,
+                auxiliary_sq: 0.0,
+                auxiliary_cross: 0.0,
             };
 
             for tile in &mut self.tiles {

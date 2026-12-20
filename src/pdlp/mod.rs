@@ -43,6 +43,7 @@ mod scaling;
 mod sensitivity;
 mod simplex;
 mod socp_certificate;
+mod split;
 
 use core::fmt;
 use core::time::Duration;
@@ -497,6 +498,8 @@ struct Pdhg {
     /// The step size `η`; the primal and dual steps are `η/ω` and `ηω`.
     step: f64,
     quadratic_norm: f64,
+    /// The quadratic weight of a split quadratic objective.
+    split: Option<Box<split::QuadraticWeight>>,
     cone_offsets: Vec<f64>,
     /// Boosts of the cones the engine iterates on.
     boosts: Vec<LorentzBoost>,
@@ -1160,8 +1163,25 @@ impl Pdhg {
         let quadratic = problem
             .quadratic()
             .map(|q| scaling.quadratic(q, problem.sense().sign()));
+        // A diagonal Q without cones takes the exact proximal step on the
+        // CPU, which needs neither the linearization's step cap nor its
+        // weaker averagedness, so it runs as an LP would.
+        let diagonal = quadratic
+            .as_ref()
+            .filter(|_| problem.cones().is_empty() && settings.device == Device::Cpu)
+            .and_then(diagonal_curvature);
+        let general = general && diagonal.is_none();
+        let quadratic = quadratic.filter(|_| diagonal.is_none());
+        // Any other Q without cones is split with an auxiliary variable on
+        // the CPU. Cones and accelerators keep the linearized step.
+        let split = quadratic
+            .as_ref()
+            .filter(|_| problem.cones().is_empty() && settings.device == Device::Cpu)
+            .map(|q| Box::new(split::QuadraticWeight::new(&matrix, q)));
 
-        let norm = if quadratic.is_some() {
+        let norm = if split.is_some() {
+            0.0
+        } else if quadratic.is_some() {
             scaling::spectral_bound(&matrix)
         } else if !problem.cones().is_empty() && matrix.nnz() >= 4096 {
             // Cone rebalancing can repeat setup. Bound the work on clustered
@@ -1171,20 +1191,40 @@ impl Pdhg {
             scaling::scaled_norm(&matrix)
         };
 
-        let quadratic_norm = quadratic.as_ref().map_or(0.0, |q| {
-            // The maximum absolute row sum bounds the norm of a symmetric Q.
-            (0..q.nrows())
-                .map(|row| q.row(row).1.iter().map(|value| value.abs()).sum::<f64>())
-                .fold(0.0, f64::max)
-        });
+        let quadratic_norm = quadratic
+            .as_ref()
+            .filter(|_| split.is_none())
+            .map_or(0.0, |q| {
+                // The maximum absolute row sum bounds the norm of a symmetric Q.
+                (0..q.nrows())
+                    .map(|row| q.row(row).1.iter().map(|value| value.abs()).sum::<f64>())
+                    .fold(0.0, f64::max)
+            });
 
         let safety = if quadratic.is_some() {
             QUADRATIC_STEP_SAFETY
         } else {
             STEP_SAFETY
         };
-        let step = if norm > 0.0 { safety / norm } else { 1.0 };
+        let step = match &split {
+            Some(split) => split.step(),
+            None if norm > 0.0 => safety / norm,
+            None => 1.0,
+        };
+
         let engine: Box<dyn Engine> = match (general, settings.device, settings.precision) {
+            (true, Device::Cpu, Precision::F32)
+                if let Some(q) = &quadratic
+                    && split.is_some() =>
+            {
+                Box::new(split::SplitEngine::<f32>::new(&matrix, q))
+            }
+            (true, Device::Cpu, Precision::F64)
+                if let Some(q) = &quadratic
+                    && split.is_some() =>
+            {
+                Box::new(split::SplitEngine::<f64>::new(&matrix, q))
+            }
             (true, Device::Cpu, Precision::F32) => Box::new(ConicEngine::<f32>::new(
                 &matrix,
                 quadratic.as_ref(),
@@ -1196,10 +1236,18 @@ impl Pdhg {
                 problem.cones(),
             )),
             (false, Device::Cpu, Precision::F32) => {
-                Box::new(CpuEngine::<f32>::new(&matrix, settings.threads)?)
+                let engine = CpuEngine::<f32>::new(&matrix, settings.threads)?;
+                Box::new(match &diagonal {
+                    Some(q) => engine.with_curvature(q),
+                    None => engine,
+                })
             }
             (false, Device::Cpu, Precision::F64) => {
-                Box::new(CpuEngine::<f64>::new(&matrix, settings.threads)?)
+                let engine = CpuEngine::<f64>::new(&matrix, settings.threads)?;
+                Box::new(match &diagonal {
+                    Some(q) => engine.with_curvature(q),
+                    None => engine,
+                })
             }
             (false, device @ (Device::CpuGrid { .. } | Device::CudaGrid { .. }), precision) => {
                 if settings.threads != 1 {
@@ -1238,6 +1286,7 @@ impl Pdhg {
             engine,
             step,
             quadratic_norm,
+            split,
             cone_offsets,
             boosts,
             setup: start.elapsed(),
@@ -1667,11 +1716,21 @@ impl Pdhg {
                         }
                     }
                 }
-                self.weight.update(
-                    scaling::norm(&correction_x),
-                    scaling::norm(&correction_y),
-                    &kkt,
-                );
+
+                let (primal_drift, mut dual_drift) =
+                    (scaling::norm(&correction_x), scaling::norm(&correction_y));
+
+                if let Some(split) = &mut self.split {
+                    // Balance x against (w, y) in the split metric: the
+                    // quadratic weight first, then ω at the new weight
+                    // (eq. 29), then the step size that weight allows.
+                    let auxiliary_sq = self.engine.auxiliary_drift_sq();
+                    split.update(primal_drift, auxiliary_sq.sqrt(), dual_drift);
+                    let delta = split.delta();
+                    dual_drift = (auxiliary_sq / delta + delta * dual_drift.powi(2)).sqrt();
+                    self.step = split.step();
+                }
+                self.weight.update(primal_drift, dual_drift, &kkt);
                 self.restarted = true;
                 restarts += 1;
                 epoch_iterations = 0;
@@ -1893,7 +1952,20 @@ impl Pdhg {
         } else {
             primal
         };
-        Steps { primal, dual }
+
+        // τ = η/ω, σ = ηω/δ and β = ηδω keep η²‖δQ + δ⁻¹AᵀA‖ ≤ 0.99².
+        let (dual, auxiliary) = match &self.split {
+            Some(split) => (
+                dual / split.delta(),
+                self.step * split.delta() * self.weight.value,
+            ),
+            None => (dual, 0.0),
+        };
+        Steps {
+            primal,
+            dual,
+            auxiliary,
+        }
     }
 
     /// The norm of `T(z) − z` in the PDHG metric, scaled by `η`.
@@ -1904,9 +1976,17 @@ impl Pdhg {
             self.weight.value
         };
 
-        let squared = primal * movement.primal_sq
+        let mut squared = primal * movement.primal_sq
             + movement.dual_sq / self.weight.value
             + 2.0 * self.step * movement.cross;
+
+        if let Some(split) = &self.split {
+            // η‖T(z) − z‖²_P with σ = ηω/δ and β = ηδω, as in cuPDQPx §3.3.
+            let delta = split.delta();
+            squared += (delta - 1.0) * movement.dual_sq / self.weight.value
+                + movement.auxiliary_sq / (delta * self.weight.value)
+                - 2.0 * self.step * movement.auxiliary_cross;
+        }
 
         if squared.is_finite() {
             squared.max(0.0).sqrt()
@@ -1914,6 +1994,22 @@ impl Pdhg {
             f64::NAN
         }
     }
+}
+
+/// The diagonal of a scaled Hessian with no off-diagonal entries and no
+/// negative diagonal entry, or `None`.
+fn diagonal_curvature(q: &crate::sparse::Csr<f64>) -> Option<Vec<f64>> {
+    (0..q.nrows())
+        .map(|row| {
+            let (cols, values) = q.row(row);
+            cols.iter()
+                .zip(values)
+                .try_fold(0.0, |sum, (&col, &value)| {
+                    (col as usize == row).then_some(sum + value)
+                })
+                .filter(|q| *q >= 0.0)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -2024,5 +2120,69 @@ mod tests {
         assert_eq!(resumed.status, Status::Optimal);
         assert_eq!(resumed.iterations, fresh.iterations);
         assert_eq!(resumed.objective.to_bits(), fresh.objective.to_bits());
+    }
+
+    /// A diagonal Q, here with a zero diagonal entry, takes the exact
+    /// proximal step without the curvature cap; any other Q without cones
+    /// takes the split step. Both reach the known optimum.
+    #[test]
+    fn quadratics_without_cones_route_to_the_exact_or_the_split_step() {
+        let cases = [
+            // x² − x − 2y: optimal at (1/6, 35/18) on x + 3y = 6.
+            (
+                vec![(0, 0, 2.0)],
+                false,
+                [1.0 / 6.0, 35.0 / 18.0],
+                -4.0 - 1.0 / 36.0,
+            ),
+            // x² + xy + y² − x − 2y: the unconstrained minimizer (0, 1).
+            (
+                vec![(0, 0, 2.0), (0, 1, 1.0), (1, 0, 1.0), (1, 1, 2.0)],
+                true,
+                [0.0, 1.0],
+                -1.0,
+            ),
+        ];
+
+        for (entries, split, x, objective) in cases {
+            let hessian = Csr::from_triplets(2, 2, entries).expect("a valid matrix");
+            let qp = problem()
+                .with_quadratic(hessian)
+                .expect("a convex quadratic");
+            let mut solver = Solver::new(&qp, Settings::default()).expect("valid settings");
+
+            match &solver.backend {
+                Backend::Pdhg(pdhg) => {
+                    assert_eq!(pdhg.split.is_some(), split);
+                    assert_eq!(pdhg.quadratic_norm, 0.0, "no curvature cap");
+                }
+                _ => unreachable!("constructed with PDHG"),
+            }
+            let solution = solver.solve();
+            assert_eq!(solution.status, Status::Optimal);
+            assert!(
+                (solution.objective - objective).abs() < 1e-3,
+                "{}",
+                solution.objective
+            );
+
+            for (found, expected) in solution.x.iter().zip(x) {
+                assert!((found - expected).abs() < 1e-2, "{found} vs {expected}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_nonnegative_diagonal_counts_as_diagonal_curvature() {
+        let matrix = |entries: Vec<(usize, usize, f64)>| Csr::from_triplets(3, 3, entries).unwrap();
+        assert_eq!(
+            diagonal_curvature(&matrix(vec![(0, 0, 2.0), (2, 2, 0.5)])),
+            Some(vec![2.0, 0.0, 0.5])
+        );
+        assert_eq!(
+            diagonal_curvature(&matrix(vec![(0, 0, 1.0), (0, 1, 1e-9), (1, 0, 1e-9)])),
+            None
+        );
+        assert_eq!(diagonal_curvature(&matrix(vec![(1, 1, -1.0)])), None);
     }
 }

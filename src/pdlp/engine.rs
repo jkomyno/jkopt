@@ -42,11 +42,14 @@ pub(crate) struct Centered<'a> {
     pub(crate) cone_shift: &'a [f64],
 }
 
-/// Primal and dual step sizes `τ` and `σ`.
+/// Primal and dual step sizes `τ` and `σ`, and the step `β` of the
+/// auxiliary variable of a split quadratic objective.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Steps {
     pub(crate) primal: f64,
     pub(crate) dual: f64,
+    /// `β`; zero, and unused, unless the engine splits a quadratic.
+    pub(crate) auxiliary: f64,
 }
 
 /// How far one PDHG application moved the current iterate `z = (x, y)`.
@@ -61,6 +64,10 @@ pub(crate) struct Movement {
     pub(crate) dual_sq: f64,
     /// `Δyᵀ A Δx`.
     pub(crate) cross: f64,
+    /// `ΔwᵀQΔw` for the auxiliary variable `w` of a split quadratic, else zero.
+    pub(crate) auxiliary_sq: f64,
+    /// `ΔxᵀQΔw` for a split quadratic, else zero.
+    pub(crate) auxiliary_cross: f64,
 }
 
 /// The device an engine runs on stopped answering, or rejected a kernel.
@@ -163,6 +170,13 @@ pub(crate) trait Engine: MaybeSend {
 
     /// Copies the candidate correction out, in scaled coordinates.
     fn read_candidate(&self, x: &mut [f64], y: &mut [f64]);
+
+    /// `ΔwᵀQΔw` for the movement `Δw` of the auxiliary variable of a split
+    /// quadratic from the last recentering to the candidate; zero for an
+    /// engine without one.
+    fn auxiliary_drift_sq(&self) -> f64 {
+        0.0
+    }
 }
 
 /// A row can span several devices. Its partial products must be added
@@ -182,6 +196,8 @@ struct PrimalPass<'a, T, M> {
     transpose: &'a M,
     y: &'a [T],
     objective: &'a [T],
+    /// The diagonal `q` of a separable quadratic `½ Σ q_j x_j²`, if any.
+    curvature: Option<&'a [T]>,
     lower: &'a [T],
     upper: &'a [T],
     tau: T,
@@ -208,9 +224,15 @@ impl<T: Real, M: RowProduct<T>> PrimalPass<'_, T, M> {
             let col = first + offset;
             let old = *x;
             let gradient = self.objective[col] - self.transpose.row_dot(col, self.y);
-            let proximal = (old - self.tau * gradient)
-                .max(self.lower[col])
-                .min(self.upper[col]);
+            let mut free = old - self.tau * gradient;
+
+            // The proximal map of `½ q x² + g x` over a box: the
+            // unconstrained minimizer `(x − τ g) / (1 + τ q)`, clamped,
+            // since the function is separable and convex in each coordinate.
+            if let Some(curvature) = self.curvature {
+                free = free / (T::ONE + self.tau * curvature[col]);
+            }
+            let proximal = free.max(self.lower[col]).min(self.upper[col]);
 
             let mirrored = two * proximal - old;
             reflected[offset] = mirrored;
@@ -232,25 +254,25 @@ impl<T: Real, M: RowProduct<T>> PrimalPass<'_, T, M> {
 }
 
 /// The dual half of a step: what it reads and the sizes it steps by.
-struct DualPass<'a, T, M> {
-    matrix: &'a M,
+pub(super) struct DualPass<'a, T, M> {
+    pub(super) matrix: &'a M,
     /// The reflected primal point `2x̂ − x`.
-    reflected: &'a [T],
-    delta_x: &'a [T],
-    lower: &'a [T],
-    upper: &'a [T],
-    center: &'a [T],
-    sigma: T,
-    inv_sigma: T,
+    pub(super) reflected: &'a [T],
+    pub(super) delta_x: &'a [T],
+    pub(super) lower: &'a [T],
+    pub(super) upper: &'a [T],
+    pub(super) center: &'a [T],
+    pub(super) sigma: T,
+    pub(super) inv_sigma: T,
     /// The Halpern weight of this step.
-    weight: T,
-    record: bool,
+    pub(super) weight: T,
+    pub(super) record: bool,
 }
 
 impl<T: Real, M: RowProduct<T>> DualPass<'_, T, M> {
     /// Updates the rows starting at `first`, one per element of the slices,
     /// and returns their shares of `‖Δy‖²` and `Δyᵀ A Δx`.
-    fn run(&self, first: usize, y: &mut [T], candidate: &mut [T]) -> (f64, f64) {
+    pub(super) fn run(&self, first: usize, y: &mut [T], candidate: &mut [T]) -> (f64, f64) {
         let two = T::ONE + T::ONE;
         let (mut dual_sq, mut cross) = (0.0, 0.0);
 
@@ -326,6 +348,8 @@ pub(crate) struct CpuEngine<T, M = Csr<T>> {
     matrix: M,
     transpose: M,
     objective: Vec<T>,
+    /// The diagonal of a separable quadratic objective, stepped exactly.
+    curvature: Option<Vec<T>>,
     row_lower: Vec<T>,
     row_upper: Vec<T>,
     var_lower: Vec<T>,
@@ -361,6 +385,17 @@ impl<T: Real> CpuEngine<T> {
         let transpose = matrix.transpose();
         Self::with_matrices(scaled_matrix, matrix, transpose, threads)
     }
+
+    /// Adds the separable quadratic `½ Σ q_j x_j²`, given by its scaled
+    /// diagonal `q ≥ 0`, to the objective.
+    ///
+    /// The primal step becomes the exact proximal step of the quadratic
+    /// and the variable bounds together, so the operator keeps the LP
+    /// metric and step condition `τσ‖A‖² < 1`, whatever `‖Q‖` is.
+    pub(crate) fn with_curvature(mut self, diagonal: &[f64]) -> Self {
+        self.curvature = Some(cast(diagonal));
+        self
+    }
 }
 
 impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
@@ -392,6 +427,7 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
             transpose,
             matrix,
             objective: vec![T::ZERO; cols],
+            curvature: None,
             row_lower: vec![T::ZERO; rows],
             row_upper: vec![T::ZERO; rows],
             var_lower: vec![T::ZERO; cols],
@@ -417,6 +453,7 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
             transpose: &self.transpose,
             y: &self.y,
             objective: &self.objective,
+            curvature: self.curvature.as_deref(),
             lower: &self.var_lower,
             upper: &self.var_upper,
             tau: T::from_f64(steps.primal),
@@ -503,6 +540,8 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
             primal_sq,
             dual_sq,
             cross,
+            auxiliary_sq: 0.0,
+            auxiliary_cross: 0.0,
         }
     }
 }
@@ -677,6 +716,13 @@ pub(crate) mod testing {
             }
         }
 
+        /// Adds `gradient` to the objective, as a quadratic's `Q x̄`.
+        pub(crate) fn add_to_objective(&mut self, gradient: &[f64]) {
+            for (c, g) in self.objective.iter_mut().zip(gradient) {
+                *c += g;
+            }
+        }
+
         pub(crate) fn centered(&self) -> Centered<'_> {
             Centered {
                 objective: &self.objective,
@@ -729,6 +775,7 @@ mod tests {
         let steps = Steps {
             primal: size / weight,
             dual: size * weight,
+            auxiliary: 0.0,
         };
 
         let metric_sq = |x: &[f64], y: &[f64]| {
@@ -780,6 +827,128 @@ mod tests {
         }
     }
 
+    /// A diagonal quadratic `½ Σ q_j x_j²` enters the primal step through its
+    /// proximal map, so the step keeps the LP metric and stays firmly
+    /// nonexpansive there with `τσ‖A‖² < 1` alone, even when `τ q_j` is far
+    /// above the `τ‖Q‖ ≤ 1/2` that a linearized gradient step would need.
+    #[test]
+    fn a_diagonal_quadratic_step_is_firmly_nonexpansive_without_a_curvature_cap() {
+        let (rows, cols) = (23, 31);
+        let mut random = Random(0x5EED_D1A6);
+        let matrix = random.matrix(rows, cols, 3);
+        let curvature: Vec<f64> = (0..cols)
+            .map(|col| {
+                if col % 4 == 0 {
+                    0.0
+                } else {
+                    50.0 * random.unit()
+                }
+            })
+            .collect();
+
+        let size = 0.95 / power_iteration(&matrix, 5000).unwrap();
+        let steps = Steps {
+            primal: 8.0 * size,
+            dual: size / 8.0,
+            auxiliary: 0.0,
+        };
+
+        let largest = curvature.iter().copied().fold(0.0, f64::max);
+        assert!(
+            steps.primal * largest > 10.0,
+            "the test must exceed the old cap"
+        );
+
+        let mut engine = CpuEngine::<f64>::new(&matrix, 1)
+            .expect("one thread")
+            .with_curvature(&curvature);
+
+        let metric_sq = |x: &[f64], y: &[f64]| {
+            let mut ax = vec![0.0; rows];
+            matrix.mul_vec(x, &mut ax);
+            let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+            dot(x, x) / steps.primal + dot(y, y) / steps.dual + 2.0 * dot(y, &ax)
+        };
+
+        for pair in 0..200 {
+            let vectors = Vectors::random(&mut random, rows, cols);
+            engine.recenter(&vectors.centered());
+            let mut apply = |x: &[f64], y: &[f64]| {
+                engine.x.copy_from_slice(x);
+                engine.y.copy_from_slice(y);
+                engine.inner = 0;
+                engine.step::<false>(steps, true);
+                (engine.candidate_x.clone(), engine.candidate_y.clone())
+            };
+
+            let spread = if pair % 2 == 0 { 2.0 } else { 1e-3 };
+            let ux: Vec<f64> = (0..cols).map(|_| 2.0 * random.symmetric()).collect();
+            let uy: Vec<f64> = (0..rows).map(|_| 2.0 * random.symmetric()).collect();
+            let vx: Vec<f64> = ux.iter().map(|u| u + spread * random.symmetric()).collect();
+            let vy: Vec<f64> = uy.iter().map(|u| u + spread * random.symmetric()).collect();
+            let (tux, tuy) = apply(&ux, &uy);
+            let (tvx, tvy) = apply(&vx, &vy);
+
+            let less = |a: &[f64], b: &[f64]| -> Vec<f64> {
+                a.iter().zip(b).map(|(a, b)| a - b).collect()
+            };
+            let (dx, dy) = (less(&ux, &vx), less(&uy, &vy));
+            let (ex, ey) = (less(&tux, &tvx), less(&tuy, &tvy));
+            let (rx, ry) = (less(&dx, &ex), less(&dy, &ey));
+            let apart = metric_sq(&dx, &dy);
+            assert!(apart > 0.0, "the metric must be positive definite");
+            assert!(
+                metric_sq(&ex, &ey) + metric_sq(&rx, &ry) <= apart * (1.0 + 1e-10),
+                "pair {pair}"
+            );
+        }
+    }
+
+    /// The diagonal step is the exact minimizer of its one-dimensional
+    /// proximal problem: a clamped point, or the stationary point inside.
+    #[test]
+    fn a_diagonal_quadratic_step_solves_its_proximal_problem() {
+        let matrix = Csr::from_triplets(1, 3, [(0, 0, 1.0), (0, 1, -1.0), (0, 2, 2.0)]).unwrap();
+        let curvature = [0.0, 3.0, 10.0];
+        let mut engine = CpuEngine::<f64>::new(&matrix, 1)
+            .expect("one thread")
+            .with_curvature(&curvature);
+
+        let objective = [1.0, -2.0, 4.0];
+        let (lower, upper) = ([-1.0, -1.0, 0.0], [1.0, 1.0, 1.0]);
+        engine.recenter(&Centered {
+            objective: &objective,
+            row_lower: &[0.0],
+            row_upper: &[0.0],
+            var_lower: &lower,
+            var_upper: &upper,
+            dual_center: &[0.0],
+            cone_shift: &[],
+        });
+
+        let (x, y, tau) = ([0.3, 0.2, 0.5], [0.7], 0.25);
+        engine.x.copy_from_slice(&x);
+        engine.y.copy_from_slice(&y);
+        engine.step::<false>(
+            Steps {
+                primal: tau,
+                dual: 0.1,
+                auxiliary: 0.0,
+            },
+            true,
+        );
+
+        for col in 0..3 {
+            let gradient = objective[col] - matrix.transpose().row_dot(col, &y);
+            let stationary = (x[col] - tau * gradient) / (1.0 + tau * curvature[col]);
+            let expected = stationary.clamp(lower[col], upper[col]);
+            assert!((engine.candidate_x[col] - expected).abs() < 1e-15, "{col}");
+        }
+
+        // Column 2 hits its lower bound, the others stay inside.
+        assert_eq!(engine.candidate_x[2], 0.0);
+    }
+
     /// Splitting a pass changes the order of its sums and nothing else, so
     /// the candidate must be identical and the movement equal to rounding.
     #[cfg(feature = "threads")]
@@ -791,6 +960,7 @@ mod tests {
         let steps = Steps {
             primal: 0.11,
             dual: 0.07,
+            auxiliary: 0.0,
         };
 
         for threads in [2, 3, 8, 200] {
@@ -825,6 +995,7 @@ mod tests {
         let steps = Steps {
             primal: 0.11,
             dual: 0.07,
+            auxiliary: 0.0,
         };
 
         for (rows, cols) in [(0, 0), (0, 7), (9, 0), (17, 11)] {

@@ -884,6 +884,8 @@ impl<T: GpuReal> GpuEngine<T> {
             primal_sq: self.primal_sum.sum(primal, 0),
             dual_sq: self.dual_sums.sum(dual, 0),
             cross: self.dual_sums.sum(dual, 1),
+            auxiliary_sq: 0.0,
+            auxiliary_cross: 0.0,
         }
     }
 
@@ -1121,6 +1123,7 @@ mod tests {
         let steps = Steps {
             primal: 0.11,
             dual: 0.07,
+            auxiliary: 0.0,
         };
         let on_device = block_on(gpu.advance(steps, iterations)).expect("the device answers");
         let on_host = block_on(cpu.advance(steps, iterations)).expect("the host answers");
@@ -1181,6 +1184,7 @@ mod tests {
                 let steps = Steps {
                     primal: 0.11,
                     dual: 0.07,
+                    auxiliary: 0.0,
                 };
                 let pair = block_on(gpu.advance_epoch(steps, 8).expect("combined check"))
                     .expect("the device answers");
