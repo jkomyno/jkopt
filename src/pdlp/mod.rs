@@ -757,9 +757,16 @@ impl Solver {
     /// Each step costs one product with `A` and one with `Aᵀ`, plus two
     /// scalar root finds. Infeasible and unbounded outcomes carry a
     /// [`Certificate`] that passes [`Certificate::verify`]; an unbounded
-    /// one also needs an exactly feasible point, which this method does not
-    /// search for beyond its own iterates and the origin. Every solve starts
-    /// from the embedding's anchor, so warm starts are ignored.
+    /// one also needs an exactly feasible point. When the origin clamped
+    /// to the variable bounds is feasible, the solver can first search a
+    /// smaller recession cone. It uses simplex for at most two remaining
+    /// columns and the embedding otherwise.
+    ///
+    /// If the dual residual is tiny but the primal point still violates
+    /// rows within tolerance, a bounded simplex solve can replace the
+    /// candidate with a more accurate optimum or a verified certificate.
+    /// These searches share the iteration and time limits. Every solve
+    /// starts from scratch and ignores warm starts.
     ///
     /// # Examples
     ///

@@ -393,7 +393,7 @@ pub(super) fn improves(problem: &Problem, direction: &[f64]) -> bool {
         })
 }
 
-fn is_feasible(problem: &Problem, x: &[f64]) -> bool {
+pub(super) fn is_feasible(problem: &Problem, x: &[f64]) -> bool {
     let inside = |bounds: &Bounds, i: usize, value: f64| {
         value.is_finite() && value >= bounds.lower()[i] && value <= bounds.upper()[i]
     };

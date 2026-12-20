@@ -186,3 +186,71 @@ neos-885086_ub (28 s plus 1.8 s), while 14 `_ub` instances that now fail in
 0.1 to 5 s would run to the time limit, and runs without a time limit would
 need an iteration cap. Whether that trade is worth a new switch in automatic
 selection is left open.
+
+## Local HSD follow-up on Apple M1 Pro
+
+The revised HSD solver verified 36 of 60 MIPLIB instances. The baseline at
+`2b8ccb9` verified 32. Across all 60, SGM10 fell from 14.13 s to 12.13 s
+(1.17×). The 100× target remains unmet. The 24 timeouts alone contribute
+a floor of 7.41 s even if every successful solve takes zero time.
+
+[Full sweep](results/miplib-infeas-m1-sweep.tsv), one run per build, used
+the release harness with `direct`, one thread per solve, four workers,
+a 30 s limit and tolerance 1e-4. Builds ran separately under varying load,
+including concurrent compilation. These times include setup inside
+`solve()` and exclude MPS parsing, solver construction and the harness's
+independent verification.
+
+| Suite | Verified before | Verified after | False Optimal before / after | SGM10 before / after (s) |
+| --- | ---: | ---: | ---: | ---: |
+| MIPLIB primal | 30/40 | 32/40 | 2 / 0 | 9.99 / 8.88 |
+| MIPLIB dual | 2/20 | 4/20 | 0 / 0 | 25.16 / 20.40 |
+| Netlib infeasible | 26/29 | 27/29 | 1 / 0 | 2.03 / 1.50 |
+| Netlib feasible | 20/20 | 20/20 | n/a | 0.28 / 0.32 |
+
+HSD skips embedding setup after a presolve proof and tries rounded Farkas
+multipliers earlier. When the clamped origin is feasible, HSD can search
+a smaller recession cone. It lifts the direction and verifies the entire
+half-line on the original LP. This proved `pb-grow22_ub` and
+`ns1690781_ub`, both previously unresolved.
+
+A bounded simplex check caught inconsistent rows on `neos-1354092_if`,
+`satellites2-25_if` and Netlib `cplex2`. All three now return verified
+Farkas certificates. The check runs when a candidate passes KKT with a
+primal residual above 1% of tolerance and a dual residual below tolerance
+squared. This heuristic can still miss infeasibility. Automatic method
+selection and certificate verification are unchanged.
+
+[Five interleaved repeats per build](results/miplib-infeas-m1-repeats.tsv)
+covered six selected MIPLIB cases, four infeasible Netlib cases and the
+20 feasible controls. The selection tests the changed paths. It does not
+estimate the full-suite speedup. Median times include a 30 s charge for
+one baseline timeout on `blp-ar98_if`. All other MIPLIB repeats verified.
+
+| MIPLIB | Baseline median (range), s | Revised median (range), s | Ratio |
+| --- | ---: | ---: | ---: |
+| neos-1122047_if | 0.0511 (0.0498 to 0.0522) | 0.0031 (0.0030 to 0.0034) | 16.5× |
+| blp-ar98_if | 27.923 (27.728 to 30) | 2.920 (2.798 to 6.139) | 9.6× |
+| neos-1171448_ub | 0.449 (0.439 to 0.884) | 0.073 (0.069 to 0.095) | 6.2× |
+| neos-885086_ub | 1.668 (1.635 to 2.915) | 0.402 (0.353 to 0.575) | 4.2× |
+| neos-578379_if | 1.605 (1.557 to 1.911) | 0.550 (0.529 to 0.607) | 2.9× |
+| shipsched_if | 5.984 (5.881 to 6.985) | 2.756 (2.698 to 3.084) | 2.2× |
+
+The feasible Netlib repeats cost more. SGM10 rose from 0.291 to 0.305 s.
+The worst KKT residual fell on `fit1d`, `grow7`, `grow22` and `recipe`.
+The other 16 were unchanged at harness precision. The median across
+instances stayed at 5.73e-5. On Netlib `pilot4i`, presolve already proved
+infeasibility at iteration zero. Skipping setup reduced its median from
+10.9 ms to 0.1 ms, at the harness's 0.1 ms reporting resolution.
+
+To compare saved rows or repeat the MIPLIB subset with the two release
+harnesses from the protocol above, run
+
+```sh
+python3 scripts/summarize_infeas.py benchmarks/results/miplib-infeas-m1-sweep.tsv
+python3 scripts/run_infeas.py --suite infeas --method hsd \
+    --build 2b8ccb9=BASE_HARNESS --build revised=REVISED_HARNESS \
+    --time-limit 30 --repeats 5 --jobs 2 --work WORKDIR --out repeats.tsv \
+    --only neos-1122047_if --only blp-ar98_if --only neos-1171448_ub \
+    --only neos-885086_ub --only neos-578379_if --only shipsched_if
+```

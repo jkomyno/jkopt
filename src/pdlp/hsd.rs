@@ -466,6 +466,8 @@ impl Weight {
     /// the restart point, when `τ > 0`. `scale` is its `τ` and `ratio` its
     /// share `κ/(τ + κ)`.
     fn update(&mut self, distances: (f64, f64), residuals: Option<Kkt>, scale: f64, ratio: f64) {
+        // Rounding can already separate the boxes before the homogeneous
+        // gap dominates, even when the unrounded ray fails the screen.
         if ratio > CERTIFICATE_GATE {
             self.integral = 0.0;
             return;
@@ -609,15 +611,231 @@ fn recession_residual(problem: &Problem, x: &[f64], ax: &[f64]) -> f64 {
     }
 }
 
+/// A finite endpoint of the LP box becomes zero for directions. If all
+/// terms in a row can only move toward its finite side, none can move.
+/// Keep free columns intact so opposite directions can cancel exactly.
+fn movable_columns(problem: &Problem) -> Vec<usize> {
+    let vars = problem.var_bounds();
+    let rows = problem.row_bounds();
+    let mut movable: Vec<_> = (0..problem.num_vars())
+        .map(|j| vars.lower()[j].is_infinite() || vars.upper()[j].is_infinite())
+        .collect();
+
+    for _ in 0..2 {
+        for i in 0..problem.num_rows() {
+            let (cols, values) = problem.constraints().row(i);
+            let terms = || {
+                cols.iter()
+                    .zip(values)
+                    .filter(|&(_, a)| *a != 0.0)
+                    .map(|(&j, &a)| (j as usize, a))
+            };
+
+            let blocked = |sign: f64| {
+                terms().all(|(j, a)| {
+                    !movable[j]
+                        || if sign * a > 0.0 {
+                            vars.lower()[j].is_finite()
+                        } else {
+                            vars.upper()[j].is_finite()
+                        }
+                })
+            };
+
+            if (rows.upper()[i].is_finite() && blocked(1.0))
+                || (rows.lower()[i].is_finite() && blocked(-1.0))
+            {
+                for (j, _) in terms() {
+                    movable[j] = false;
+                }
+            }
+        }
+    }
+
+    (0..problem.num_vars()).filter(|&j| movable[j]).collect()
+}
+
+fn cone_bounds(bounds: &Bounds, indices: &[usize]) -> Bounds {
+    let endpoints = |values: &[f64]| {
+        indices
+            .iter()
+            .map(|&i| {
+                if values[i].is_finite() {
+                    0.0
+                } else {
+                    values[i]
+                }
+            })
+            .collect()
+    };
+    Bounds::new(endpoints(bounds.lower()), endpoints(bounds.upper()))
+        .expect("zero belongs to the cone")
+}
+
+fn recession_proof(
+    problem: &Problem,
+    settings: &Settings,
+    start: Instant,
+    spent: &mut (u64, u32),
+) -> Option<Certificate> {
+    let vars = problem.var_bounds();
+    let sign = problem.sense().sign();
+    let costs = problem.objective();
+
+    if settings.iteration_limit < 2 * CHECK_EVERY
+        || settings.expired(start)
+        || !(0..problem.num_vars())
+            .any(|j| recession(-sign * costs[j], vars.lower()[j], vars.upper()[j]) != 0.0)
+    {
+        return None;
+    }
+    let feasible = origin(problem);
+
+    if !certificate::is_feasible(problem, &feasible) {
+        return None;
+    }
+
+    let active = movable_columns(problem);
+
+    if active.is_empty() || active.len() > problem.num_vars() / 2 || settings.expired(start) {
+        return None;
+    }
+    let mut index = vec![None; problem.num_vars()];
+
+    for (k, &j) in active.iter().enumerate() {
+        index[j] = Some(k);
+    }
+
+    let mut entries = Vec::new();
+    let mut rows = Vec::new();
+
+    for i in 0..problem.num_rows() {
+        if i % 256 == 0 && settings.expired(start) {
+            return None;
+        }
+        let (cols, values) = problem.constraints().row(i);
+        let before = entries.len();
+
+        for (&j, &v) in cols.iter().zip(values) {
+            if let Some(k) = index[j as usize] {
+                entries.push((rows.len(), k, v));
+            }
+        }
+        if entries.len() > before {
+            rows.push(i);
+        }
+    }
+
+    let reduced = Problem::minimize(
+        active.iter().map(|&j| sign * costs[j]).collect(),
+        Csr::from_triplets(rows.len(), active.len(), entries).ok()?,
+        cone_bounds(problem.row_bounds(), &rows),
+        cone_bounds(vars, &active),
+    )
+    .ok()?;
+
+    // Reserve at least half the iteration budget for the original LP.
+    let mut budget = settings.clone();
+    budget.iteration_limit = (budget.iteration_limit / 2).min(5 * CHECK_EVERY);
+    let result = if active.len() <= 2 {
+        super::simplex::Simplex::new(&reduced)
+            .ok()?
+            .solve_after(&reduced, &budget, start, 0)
+    } else {
+        Session::new(&reduced).run(&reduced, &budget, start, (0, 0))
+    };
+    *spent = (result.iterations, result.restarts);
+    let Certificate::Unbounded { direction: ray, .. } = result.certificate? else {
+        return None;
+    };
+
+    let mut direction = vec![0.0; problem.num_vars()];
+
+    for (&j, value) in active.iter().zip(ray) {
+        direction[j] = value;
+    }
+    let proof = Certificate::Unbounded {
+        feasible,
+        direction,
+    };
+    proof.verify(problem).then_some(proof)
+}
+
+fn origin(problem: &Problem) -> Vec<f64> {
+    let vars = problem.var_bounds();
+    vars.lower()
+        .iter()
+        .zip(vars.upper())
+        .map(|(&l, &u)| 0.0_f64.clamp(l, u))
+        .collect()
+}
+
 /// Solves an LP with the homogeneous self-dual embedding, on one CPU thread
 /// in `f64`. The settings' tolerance, limits and control apply as on the PDHG
 /// path; the device, precision and thread count are ignored.
 pub(super) fn solve(problem: &Problem, settings: &Settings, start: Instant) -> Solution {
     // Bound propagation proves some LPs infeasible before any step. The PDHG
     // path runs the same check, and the paper presolves with PSLP.
-    let proof = presolve::inspect(problem, &mut Point::zero(problem), settings, start);
-    let mut session = Session::new(problem);
-    session.run(problem, settings, start, proof)
+    let mut spent = (0, 0);
+
+    let proof = presolve::inspect(problem, &mut Point::zero(problem), settings, start)
+        .or_else(|| recession_proof(problem, settings, start, &mut spent));
+    if let Some(proof) = proof {
+        return finish(
+            problem,
+            start,
+            proof.status(),
+            Some(proof),
+            None,
+            spent.0,
+            spent.1,
+        );
+    }
+
+    Session::new(problem).run(problem, settings, start, spent)
+}
+
+fn finish(
+    problem: &Problem,
+    start: Instant,
+    status: Status,
+    certificate: Option<Certificate>,
+    best: Option<(Vec<f64>, Vec<f64>, Kkt)>,
+    iterations: u64,
+    restarts: u32,
+) -> Solution {
+    let sign = problem.sense().sign();
+    let (x, mut y, kkt) = match (status, best) {
+        (Status::Infeasible | Status::Unbounded, _) | (_, None) => {
+            let x = origin(problem);
+
+            let y = vec![0.0; problem.num_rows()];
+            let kkt = kkt::evaluate(problem, &x, &y, &mut Products::default());
+            (x, y, kkt)
+        }
+        (_, Some(best)) => best,
+    };
+
+    for multiplier in &mut y {
+        *multiplier *= sign;
+    }
+
+    Solution {
+        status,
+        certificate,
+        x,
+        y,
+        objective: sign * kkt.primal_objective,
+        dual_objective: sign * kkt.dual_objective,
+        residuals: Residuals {
+            primal: kkt.primal,
+            dual: kkt.dual,
+            gap: kkt.gap,
+        },
+        iterations,
+        restarts,
+        solve_time: start.elapsed(),
+    }
 }
 
 /// The state of one solve.
@@ -693,7 +911,7 @@ impl Session {
         problem: &Problem,
         settings: &Settings,
         start: Instant,
-        mut proof: Option<Certificate>,
+        spent: (u64, u32),
     ) -> Solution {
         let (rows, cols) = (problem.num_rows(), problem.num_vars());
         let embedding = &self.embedding;
@@ -704,17 +922,13 @@ impl Session {
         let mut anchor = Homogeneous::anchor(cols, rows);
         let mut z = anchor.clone();
         let mut image = anchor.clone();
-        let (mut iterations, mut epoch, mut restarts) = (0_u64, 0_u64, 0_u32);
+        let (mut iterations, mut epoch, mut restarts) = (spent.0, 0_u64, spent.1);
         let (mut initial_error, mut last_error) = (f64::INFINITY, f64::INFINITY);
         let mut measure_initial = false;
         let mut best: Option<(Vec<f64>, Vec<f64>, Kkt)> = None;
         let mut products = Products::default();
 
         let (status, certificate) = loop {
-            if let Some(proof) = proof.take() {
-                break (proof.status(), Some(proof));
-            }
-
             settings.report(iterations);
 
             if iterations >= settings.iteration_limit {
@@ -777,6 +991,42 @@ impl Session {
 
             if let (Some((x, y)), Some(kkt)) = (evaluation.candidate, evaluation.kkt) {
                 if kkt.worst() <= settings.tolerance {
+                    // A tiny dual residual can coexist with inconsistent rows.
+                    // Check the basis before accepting that primal violation.
+                    if kkt.primal > settings.tolerance * 0.01
+                        && kkt.dual < settings.tolerance.powi(2)
+                        && iterations < settings.iteration_limit
+                        && !settings.expired(start)
+                        && let Ok(mut basis) = super::simplex::Simplex::automatic(
+                            problem,
+                            settings.iteration_limit - iterations,
+                        )
+                    {
+                        let mut budget = settings.clone();
+                        let pivots = 4 * (problem.num_rows() as u64 + problem.num_vars() as u64);
+                        budget.iteration_limit = budget
+                            .iteration_limit
+                            .min(iterations.saturating_add(pivots));
+                        let mut polished = basis.solve_after(problem, &budget, start, iterations);
+                        iterations = polished.iterations;
+
+                        if polished
+                            .certificate
+                            .as_ref()
+                            .is_some_and(|c| c.verify(problem))
+                            || (polished.status == Status::Optimal
+                                && polished
+                                    .residuals
+                                    .primal
+                                    .max(polished.residuals.dual)
+                                    .max(polished.residuals.gap)
+                                    < kkt.worst())
+                        {
+                            polished.restarts = restarts;
+                            polished.solve_time = start.elapsed();
+                            return polished;
+                        }
+                    }
                     best = Some((x, y, kkt));
                     break (Status::Optimal, None);
                 }
@@ -790,10 +1040,10 @@ impl Session {
             }
 
             #[allow(clippy::cast_precision_loss)]
-            let restart = iterations == CHECK_EVERY
+            let restart = iterations - spent.0 == CHECK_EVERY
                 || error <= SUFFICIENT_DECAY * initial_error
                 || (error <= NECESSARY_DECAY * initial_error && error > last_error)
-                || epoch as f64 >= ARTIFICIAL_RESTART * iterations as f64;
+                || epoch as f64 >= ARTIFICIAL_RESTART * (iterations - spent.0) as f64;
 
             last_error = error;
 
@@ -837,44 +1087,15 @@ impl Session {
             }
         };
 
-        let sign = problem.sense().sign();
-        let (x, mut y, kkt) = match (status, best) {
-            (Status::Infeasible | Status::Unbounded, _) | (_, None) => {
-                let x: Vec<f64> = problem
-                    .var_bounds()
-                    .lower()
-                    .iter()
-                    .zip(problem.var_bounds().upper())
-                    .map(|(&l, &u)| 0.0_f64.clamp(l, u))
-                    .collect();
-
-                let y = vec![0.0; rows];
-                let kkt = kkt::evaluate(problem, &x, &y, &mut products);
-                (x, y, kkt)
-            }
-            (_, Some(best)) => best,
-        };
-
-        for multiplier in &mut y {
-            *multiplier *= sign;
-        }
-
-        Solution {
+        finish(
+            problem,
+            start,
             status,
             certificate,
-            x,
-            y,
-            objective: sign * kkt.primal_objective,
-            dual_objective: sign * kkt.dual_objective,
-            residuals: Residuals {
-                primal: kkt.primal,
-                dual: kkt.dual,
-                gap: kkt.gap,
-            },
+            best,
             iterations,
             restarts,
-            solve_time: start.elapsed(),
-        }
+        )
     }
 
     /// Measures the restart point `T(z)`: optimality while `τ > 0`, and the
@@ -925,7 +1146,9 @@ impl Session {
         let mut rays: Vec<(Vec<f64>, Vec<f64>)> = Vec::with_capacity(2);
         let normalized = image.tau / scaling::norm(&image.x).max(scaling::norm(&image.y));
 
-        if ratio > CERTIFICATE_GATE || normalized < 1e-10 {
+        // Rounding can already separate the boxes before the homogeneous
+        // gap dominates, even when the unrounded ray fails the screen.
+        if ratio > CERTIFICATE_GATE || normalized < 1e-10 || candidate.is_some() {
             rays.push((image.x.clone(), image.y.clone()));
         }
 
@@ -952,7 +1175,7 @@ impl Session {
                 .original_products(&mut scaled_ax, &mut scaled_aty);
             let (ax, aty) = (&scaled_ax, &scaled_aty);
 
-            if farkas_residual(problem, &y, aty) <= RAY_SCREEN {
+            if candidate.is_some() || farkas_residual(problem, &y, aty) <= RAY_SCREEN {
                 certificate = certificate::farkas(problem, problem.var_bounds(), y);
             }
 
@@ -962,13 +1185,7 @@ impl Session {
                     .map(|(x, _, _)| x.clone())
                     .chain(candidate.iter().map(|(x, _)| x.clone()));
 
-                let origin = problem
-                    .var_bounds()
-                    .lower()
-                    .iter()
-                    .zip(problem.var_bounds().upper())
-                    .map(|(&l, &u)| 0.0_f64.clamp(l, u))
-                    .collect();
+                let origin = origin(problem);
 
                 let direction = certificate::checked_ray(x, |d| certificate::improves(problem, d));
                 certificate = direction.and_then(|d| {
@@ -1345,6 +1562,74 @@ mod tests {
                     .is_some_and(|proof| proof.verify(&problem))
             );
         }
+    }
+
+    #[test]
+    fn inconsistent_equalities_inside_the_kkt_tolerance_are_separated() {
+        let problem = Problem::minimize(
+            vec![0.0; 2],
+            Csr::from_triplets(2, 2, [(0, 0, 1.0), (0, 1, 1.0), (1, 0, 1.0), (1, 1, 1.0)]).unwrap(),
+            Bounds::equal_to(vec![1.0, 1.00001]).unwrap(),
+            Bounds::new(vec![0.0; 2], vec![1.0; 2]).unwrap(),
+        )
+        .unwrap();
+        let solution = solve(&problem);
+        assert_eq!(solution.status, Status::Infeasible);
+        assert!(solution.certificate.unwrap().verify(&problem));
+    }
+
+    #[test]
+    fn lifted_ray_keeps_fixed_columns_and_a_nonzero_feasible_start() {
+        let problem = Problem::maximize(
+            vec![0.0, 1.0, 0.0, 0.0],
+            Csr::from_triplets(2, 4, [(0, 0, 1.0), (1, 1, 3.0), (1, 3, 7.0)]).unwrap(),
+            Bounds::equal_to(vec![2.0, 0.0]).unwrap(),
+            Bounds::new(
+                vec![2.0, 0.0, 0.0, f64::NEG_INFINITY],
+                vec![2.0, f64::INFINITY, 1.0, 0.0],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+
+        let settings = Settings {
+            iteration_limit: 400,
+            ..Settings::default()
+        };
+        let solution = Solver::new_hsd(&problem, settings).unwrap().solve();
+        assert_eq!(solution.status, Status::Unbounded);
+        assert!(solution.iterations <= 400);
+        assert!(solution.certificate.unwrap().verify(&problem));
+    }
+
+    #[test]
+    fn failed_recession_search_shares_the_iteration_budget() {
+        // The cone forces x = y = z. Its objective is constant even though
+        // increasing x alone would improve it.
+        let problem = Problem::minimize(
+            vec![-1.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+            Csr::from_triplets(2, 6, [(0, 0, 1.0), (0, 1, -1.0), (1, 1, 1.0), (1, 2, -1.0)])
+                .unwrap(),
+            Bounds::equal_to(vec![0.0; 2]).unwrap(),
+            Bounds::new(
+                vec![0.0; 6],
+                vec![f64::INFINITY, f64::INFINITY, f64::INFINITY, 1.0, 1.0, 1.0],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+
+        let settings = Settings {
+            iteration_limit: 401,
+            ..Settings::default()
+        };
+        let solution = Solver::new_hsd(&problem, settings).unwrap().solve();
+        assert!(matches!(
+            solution.status,
+            Status::Optimal | Status::IterationLimit
+        ));
+        assert!(solution.iterations <= 401);
+        assert!(solution.certificate.is_none());
     }
 
     #[test]
