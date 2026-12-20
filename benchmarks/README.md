@@ -4,7 +4,9 @@ Rust benchmarks use the public interface of the crate. Downloaded inputs
 live in the untracked `.cache/` directory.
 
 [SOCP certificates](socp-certificates.md) compare verified witnesses with
-Clarabel and SCS. [Robust MPC](robust-mpc.md) tests disturbances and
+Clarabel and SCS. [MIPLIB 2017 Infeas](miplib-infeas.md) measures verified
+infeasibility and unboundedness certificates from PDHG, automatic selection
+and the homogeneous self-dual method of H-PDLP. [Robust MPC](robust-mpc.md) tests disturbances and
 replays control QPs with OSQP and Clarabel. [Fleet scheduling](fleet.md)
 compares initial schedules and search with HiGHS and SCIP.
 

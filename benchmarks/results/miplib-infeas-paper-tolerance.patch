@@ -1,0 +1,28 @@
+diff --git a/src/pdlp/hsd.rs b/src/pdlp/hsd.rs
+index dad609d..1263e7a 100644
+--- a/src/pdlp/hsd.rs
++++ b/src/pdlp/hsd.rs
+@@ -920,13 +920,22 @@ impl Session {
+         let mut scaled_ax = vec![0.0; rows];
+         let mut scaled_aty = vec![0.0; cols];
+ 
+-        for (x, y) in rays {
++        let direct_count = usize::from(rays.len() == 2);
++        for (index, (x, y)) in rays.into_iter().enumerate() {
+             embedding.at.mul_vec(&y, &mut scaled_aty);
+             embedding.a.mul_vec(&x, &mut scaled_ax);
+             let (x, y) = self.ray(&x, &y);
+             self.scaling
+                 .original_products(&mut scaled_ax, &mut scaled_aty);
+             let (ax, aty) = (&scaled_ax, &scaled_aty);
++            {
++                static SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++                let threshold = if index < direct_count { 1e-9 } else { 1e-10 };
++                let (f, r) = (farkas_residual(problem, &y, aty), recession_residual(problem, &x, ax));
++                if (f <= threshold || r <= threshold) && !SEEN.swap(true, std::sync::atomic::Ordering::Relaxed) {
++                    eprintln!("PAPER {} {} {:.4}", if f <= threshold { "primal" } else { "dual" }, if index < direct_count { "direct" } else { "displacement" }, start.elapsed().as_secs_f64());
++                }
++            }
+ 
+             if farkas_residual(problem, &y, aty) <= RAY_SCREEN {
+                 certificate = certificate::farkas(problem, problem.var_bounds(), y);
