@@ -38,17 +38,13 @@ print(jkopt.has_direct(), jkopt.has_wgpu(), jkopt.has_cuda())
 
 ## Ready-to-run notebooks
 
-Short, self-contained notebooks live under `examples/notebooks/`:
+Short, self-contained notebooks live under `examples/notebooks/` and run directly in Google Colab (no license key required):
 
-1. `01_lp_certificates.ipynb` — Solve an LP, inspect an infeasible/unbounded
-   certificate, and verify it independently against the original problem.
-   See [verification/README.md](../verification/README.md) for Lean 4 proof
-   replay.
-2. `02_cvxpy_and_sensitivity.ipynb` — Model in CVXPY with `JKOPT`, then compute
-   analytical JVP/VJP sensitivities with `solve_and_derivative` and check them
-   against finite differences.
-3. `03_milp_scheduling.ipynb` — Build a mixed-integer problem with indicator
-   constraints using `jkopt.Model` and cancel/poll progress with `Control`.
+| Notebook | Topic | Colab |
+| --- | --- | --- |
+| [`01_lp_certificates.ipynb`](../examples/notebooks/01_lp_certificates.ipynb) | Solve an LP, inspect infeasible/unbounded certificates, verify against the original problem (see [verification/README.md](../verification/README.md) for Lean 4 replay). | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jkomyno/jkopt/blob/main/examples/notebooks/01_lp_certificates.ipynb) |
+| [`02_cvxpy_and_sensitivity.ipynb`](../examples/notebooks/02_cvxpy_and_sensitivity.ipynb) | Model in CVXPY with `JKOPT`, then compute analytical JVP/VJP sensitivities with `solve_and_derivative` and check against finite differences. | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jkomyno/jkopt/blob/main/examples/notebooks/02_cvxpy_and_sensitivity.ipynb) |
+| [`03_milp_scheduling.ipynb`](../examples/notebooks/03_milp_scheduling.ipynb) | Build a MILP with indicator constraints using `jkopt.Model` and cancel/poll progress with `Control`. | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jkomyno/jkopt/blob/main/examples/notebooks/03_milp_scheduling.ipynb) |
 
 ## Citing
 
