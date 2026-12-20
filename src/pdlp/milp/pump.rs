@@ -12,9 +12,10 @@
 //! Only points that pass the original-row check leave the pump. A failure
 //! says nothing about feasibility, so it never prunes or bounds the search.
 
+use super::propagator::{Domain, Propagator};
 use super::{
     Bounds, Control, Duration, Incumbent, Instant, Problem, Settings, Solver, Status, candidate,
-    certificate, relaxation_batch, repair,
+    certificate, jump, relaxation_batch, repair,
 };
 use crate::Csr;
 use std::collections::HashSet;
@@ -42,6 +43,9 @@ const MAX_NONZEROS: usize = 2_000_000;
 // sizes the neighborhood search accepts.
 const COMPLETION_SIZE: usize = 20_000;
 const COMPLETION_ITERATIONS: u64 = 4096;
+// Nonzero visits of one rounding, as in the first propagation dive of the
+// feasibility jump.
+const PROPAGATION_BUDGET: usize = 4_000_000;
 
 /// What the pump may spend and how strictly it checks its points.
 pub(super) struct Limits {
@@ -237,6 +241,9 @@ struct Pump<'a> {
     tolerance: f64,
     // Rows with integer columns only, checked before a completion LP.
     pure: Vec<usize>,
+    integer: Vec<bool>,
+    // The transpose for propagation, absent when a bound is infinite.
+    columns: Option<Csr<f64>>,
     completion: Option<Solver>,
     checked: HashSet<u64>,
 }
@@ -347,7 +354,8 @@ impl<'a> Pump<'a> {
             control: limits.control.clone(),
             ..Settings::default()
         };
-        let mut pump = Self {
+
+        Some(Self {
             p,
             ids,
             lo,
@@ -360,29 +368,60 @@ impl<'a> Pump<'a> {
             trajectories,
             tolerance: START_TOLERANCE,
             pure,
+            integer,
+            columns: lo
+                .iter()
+                .chain(hi)
+                .all(|v| v.is_finite())
+                .then(|| a.transpose()),
             completion,
             checked: HashSet::new(),
-        };
-        pump.load();
+        })
+    }
 
-        // Start every lane at the root with the auxiliary columns at their
-        // distances and zero prices.
-        let mut start = vec![0.; width * TRAJECTORIES];
+    // Loads the targets and starts every lane at the root, with the
+    // auxiliary columns at their distances and zero prices.
+    fn start(&mut self, root: &[f64]) -> Option<()> {
+        self.load();
 
-        for (lane, t) in pump.trajectories.iter().enumerate() {
-            for j in 0..n {
-                start[j * TRAJECTORIES + lane] = root[j];
+        let k = TRAJECTORIES;
+        let mut start = vec![0.; self.width * k];
+
+        for (lane, t) in self.trajectories.iter().enumerate() {
+            for (j, &v) in root.iter().enumerate() {
+                start[j * k + lane] = v;
             }
-            for (i, &col) in pump.aux.iter().enumerate() {
+
+            for (i, &col) in self.aux.iter().enumerate() {
                 if let Some(col) = col {
-                    start[col * TRAJECTORIES + lane] = (root[ids[i]] - t.target[i]).abs();
+                    start[col * k + lane] = (root[self.ids[i]] - t.target[i]).abs();
                 }
             }
         }
+        let duals = vec![0.; self.solver.problem().num_rows()];
 
-        let duals = vec![0.; pump.solver.problem().num_rows()];
-        pump.solver.warm_start(&start, &duals).ok()?;
-        Some(pump)
+        self.solver.warm_start(&start, &duals).ok()
+    }
+
+    // cuOpt hands the rounded point to a local search for a fifth of the
+    // rounding time. Without a time limit the walk's own budget bounds it.
+    fn jump(
+        &self,
+        target: &[f64],
+        x: &[f64],
+        rounding: Duration,
+        stop: &impl Fn() -> bool,
+    ) -> Option<Incumbent> {
+        let deadline = self.limits.deadline.map(|_| Instant::now() + rounding / 5);
+        let mut hint = x.to_vec();
+
+        for (&j, &v) in self.ids.iter().zip(target) {
+            hint[j] = v;
+        }
+
+        jump::from_root(self.p, self.ids, self.lo, self.hi, &hint, || {
+            stop() || deadline.is_some_and(|t| Instant::now() >= t)
+        })
     }
 
     // Writes every trajectory's ℓ1 distance into the projection: the
@@ -542,14 +581,110 @@ impl<'a> Pump<'a> {
         candidate(self.p, lp.x, self.ids, tolerance)
     }
 
-    fn run(&mut self, root: &[f64], stop: &impl Fn() -> bool) -> Option<Incumbent> {
-        for lane in 0..TRAJECTORIES {
-            let target = self.trajectories[lane].target.clone();
+    // PDFP §6, guarded two-phase constraint-propagation rounding: fix every
+    // integer column the projection left integral in one propagation, then
+    // round the rest one at a time, binaries first and the most fractional
+    // last, each to the nearest value its propagated domain still allows. A
+    // batch that propagation refutes is discarded for a sequential pass from
+    // the node box. Columns left after a refuted fixing, or every column
+    // when a bound is infinite, take the nearest rounding.
+    fn round(&self, x: &[f64], stop: &impl Fn() -> bool) -> Vec<f64> {
+        let d = &self.domains;
+        let integers: Vec<_> = self.ids.iter().map(|&j| x[j]).collect();
+        let mut out = d.nearest(&integers);
 
-            if let Some(point) = self.complete(&target, root) {
-                return Some(point);
+        let Some(columns) = &self.columns else {
+            return out;
+        };
+
+        let order: Vec<_> = (0..self.p.num_rows() as u32).collect();
+        let fresh = || {
+            let mut state = Propagator::new(
+                self.p,
+                columns,
+                &self.integer,
+                self.lo,
+                self.hi,
+                &order,
+                PROPAGATION_BUDGET,
+            );
+            state.propagate(stop).then_some(state)
+        };
+
+        let Some(mut state) = fresh() else {
+            return out;
+        };
+
+        let key = |i: usize| {
+            let binary = if d.hi[i] - d.lo[i] == 1. { 10. } else { 0. };
+            (integers[i] - integers[i].round()).abs() - binary
+        };
+
+        let mut ranked: Vec<_> = (0..integers.len()).collect();
+        ranked.sort_by(|&a, &b| key(a).total_cmp(&key(b)));
+        let (batch, rest): (Vec<_>, Vec<_>) = ranked
+            .iter()
+            .copied()
+            .partition(|&i| integers[i] == integers[i].round());
+
+        for &i in &batch {
+            let j = self.ids[i];
+            let v = state.vars[j];
+            out[i] = out[i].clamp(v.lo, v.hi);
+            state.set(
+                j,
+                Domain {
+                    lo: out[i],
+                    hi: out[i],
+                },
+                true,
+            );
+        }
+
+        let rest = if state.propagate(stop) {
+            rest
+        } else if let Some(again) = fresh() {
+            state = again;
+            out = d.nearest(&integers);
+            ranked
+        } else {
+            return d.nearest(&integers);
+        };
+
+        for i in rest {
+            let j = self.ids[i];
+            let v = state.vars[j];
+            out[i] = integers[i].round().clamp(v.lo, v.hi);
+
+            if v.lo < v.hi {
+                state.set(
+                    j,
+                    Domain {
+                        lo: out[i],
+                        hi: out[i],
+                    },
+                    true,
+                );
+
+                if !state.propagate(stop) {
+                    break;
+                }
             }
         }
+        out
+    }
+
+    fn run(&mut self, root: &[f64], stop: &impl Fn() -> bool) -> Option<Incumbent> {
+        let first = self.round(root, stop);
+
+        if let Some(point) = self.complete(&first, root) {
+            return Some(point);
+        }
+
+        for t in &mut self.trajectories {
+            t.target.clone_from(&first);
+        }
+        self.start(root)?;
 
         let mut rounds = 0;
 
@@ -566,10 +701,19 @@ impl<'a> Pump<'a> {
                 if let Some(point) = self.complete(&nearest, x) {
                     return Some(point);
                 }
-                self.trajectories[lane].step(&self.domains, &integers, nearest);
+
+                let started = Instant::now();
+                let next = self.round(x, stop);
+                let rounding = started.elapsed();
+
+                self.trajectories[lane].step(&self.domains, &integers, next);
                 let target = self.trajectories[lane].target.clone();
 
                 if let Some(point) = self.complete(&target, x) {
+                    return Some(point);
+                }
+
+                if let Some(point) = self.jump(&target, x, rounding, stop) {
                     return Some(point);
                 }
             }
@@ -703,5 +847,45 @@ mod tests {
         let mut t = Trajectory::new(0, vec![1.; 3]);
         t.step(&d, &[0.6, 0.9, 1.], vec![1.; 3]);
         assert_eq!(t.target, [0., 0., 1.]);
+    }
+
+    fn binaries(rows: Bounds, entries: &[(usize, usize, f64)]) -> Problem {
+        Problem::minimize(
+            vec![0.; 3],
+            Csr::from_triplets(rows.len(), 3, entries.iter().copied()).unwrap(),
+            rows,
+            Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn rounded(p: &Problem, x: &[f64]) -> Vec<f64> {
+        let b = p.var_bounds();
+        let mut limits = limits();
+        let pump = Pump::new(p, &[0, 1, 2], b.lower(), b.upper(), x, &mut limits).unwrap();
+        pump.round(x, &|| false)
+    }
+
+    #[test]
+    fn a_refuted_batch_falls_back_to_sequential_rounding() {
+        // Both integral coordinates sit at one, which x0 + x1 <= 1 refutes.
+        let p = binaries(
+            Bounds::at_most(vec![1.]).unwrap(),
+            &[(0, 0, 1.), (0, 1, 1.)],
+        );
+        let t = rounded(&p, &[1., 1., 0.5]);
+        assert_eq!(t[0] + t[1], 1.);
+        assert_eq!(t[2], 1.);
+    }
+
+    #[test]
+    fn sequential_rounding_takes_the_value_left_by_propagation() {
+        // After x0 = 1 and x1 = 0, the equality leaves only x2 = 1,
+        // although x2 itself is nearer to zero.
+        let p = binaries(
+            Bounds::equal_to(vec![2.]).unwrap(),
+            &[(0, 0, 1.), (0, 1, 1.), (0, 2, 1.)],
+        );
+        assert_eq!(rounded(&p, &[1., 0.4, 0.4]), [1., 0., 1.]);
     }
 }

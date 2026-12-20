@@ -63,6 +63,7 @@ mod pool;
 mod precedence;
 mod prices;
 mod pricing;
+mod propagator;
 mod pump;
 mod quota;
 mod reduce;
