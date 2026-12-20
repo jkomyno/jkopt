@@ -85,3 +85,8 @@
 	url = https://github.com/gfx-rs/wgpu
 	shallow = true
 	update = none
+[submodule "references/PDFP"]
+	path = references/PDFP
+	url = https://github.com/MIT-Lu-Lab/PDFP
+	shallow = true
+	update = none
