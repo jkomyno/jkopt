@@ -7,8 +7,18 @@ import torch
 from torch import Tensor, nn
 
 from .sensitivity import ProblemTangent, Sensitivity, SolutionTangent, has_direct
-from .solver import Problem, Solver
+from .solver import Problem, Solver, _i64
 from .types import Settings
+
+
+def _pattern(values: object, name: str) -> np.ndarray:
+    if isinstance(values, Tensor):
+        values = values.detach().cpu().numpy()
+    # An empty Python sequence has no index dtype to preserve.
+    if isinstance(values, (list, tuple)) and not values:
+        return np.empty(0, dtype=np.int64)
+    # A contiguous CPU tensor or array may otherwise alias the caller.
+    return _i64(values, name=name).copy()
 
 
 def _to_numpy_f64(tensor: Tensor) -> np.ndarray:
@@ -135,7 +145,7 @@ class QpLayer(nn.Module):
     """Differentiable general sparse LP/QP layer for PyTorch (CPU).
 
     Wraps :class:`jkopt.Sensitivity` for arbitrary sparse constraint matrices
-    ``A`` and optional symmetric Hessians ``Q``. The sparsity patterns are fixed
+    ``A`` and optional symmetric Hessians ``Q``. Integer sparsity patterns are copied
     at construction; values, linear objectives, and bounds are differentiable
     tensors.
 
@@ -154,30 +164,10 @@ class QpLayer(nn.Module):
         method: str = "auto",
     ) -> None:
         super().__init__()
-        self.a_row_ptr = np.ascontiguousarray(
-            a_row_ptr.detach().cpu().numpy() if isinstance(a_row_ptr, Tensor) else a_row_ptr,
-            dtype=np.int64,
-        )
-        self.a_col_idx = np.ascontiguousarray(
-            a_col_idx.detach().cpu().numpy() if isinstance(a_col_idx, Tensor) else a_col_idx,
-            dtype=np.int64,
-        )
-        self.q_row_ptr = (
-            None
-            if q_row_ptr is None
-            else np.ascontiguousarray(
-                q_row_ptr.detach().cpu().numpy() if isinstance(q_row_ptr, Tensor) else q_row_ptr,
-                dtype=np.int64,
-            )
-        )
-        self.q_col_idx = (
-            None
-            if q_col_idx is None
-            else np.ascontiguousarray(
-                q_col_idx.detach().cpu().numpy() if isinstance(q_col_idx, Tensor) else q_col_idx,
-                dtype=np.int64,
-            )
-        )
+        self.a_row_ptr = _pattern(a_row_ptr, "a_row_ptr")
+        self.a_col_idx = _pattern(a_col_idx, "a_col_idx")
+        self.q_row_ptr = None if q_row_ptr is None else _pattern(q_row_ptr, "q_row_ptr")
+        self.q_col_idx = None if q_col_idx is None else _pattern(q_col_idx, "q_col_idx")
         self.settings = Settings(tolerance=1e-10) if settings is None else settings
         self.method = method
 
