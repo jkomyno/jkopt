@@ -9,6 +9,14 @@
 //! auxiliary column `d ≥ |x − t|` with two rows. The structure is built once.
 //! Each target changes only the objective and the bounds of those rows.
 //!
+//! Several trajectories pump at once, as in the multi-trajectory pump of
+//! arXiv 2612.07691. Their projections are lanes of one problem in the
+//! `relaxation_batch` layout, so one PDHG solve advances all of them over a
+//! shared matrix. That solve has one stopping test for every lane, where
+//! MT-FP stops each column on its own. After the first feasible point the
+//! pump keeps going with an objective cutoff row, as cuOpt's improvement
+//! mode does, and returns the best point found.
+//!
 //! Only points that pass the original-row check leave the pump. A failure
 //! says nothing about feasibility, so it never prunes or bounds the search.
 
@@ -18,7 +26,7 @@ use super::{
     certificate, jump, relaxation_batch, repair,
 };
 use crate::Csr;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 
 // PDFP Table 1: the projection tolerance starts loose and tightens by 2%
 // per projection down to a floor.
@@ -35,7 +43,16 @@ const UNTIMED_ROUNDS: usize = 50;
 const FLIPS: u64 = 20;
 const RESTART: u32 = 100;
 const RETRIES: usize = 10;
-const TRAJECTORIES: usize = 1;
+// MT-FP: four trajectories, each remembering its last eight targets. A
+// repeat flips up to ten random columns, and every trajectory is redrawn
+// every twenty rounds.
+const TRAJECTORIES: usize = 4;
+const RECENT: usize = 8;
+const KICKS: usize = 10;
+const REDRAW: usize = 20;
+// Improvements below the default relative gap of 1e-4 rarely change when
+// the search can stop.
+const IMPROVEMENT: f64 = 1e-4;
 const SEED: u64 = 0x5eed_f1ea_5b1e_0001;
 // The projection copies the matrix once per trajectory.
 const MAX_NONZEROS: usize = 2_000_000;
@@ -60,8 +77,8 @@ pub(super) struct Limits {
 
 /// Pumps from the root relaxation point `root` inside the node box `lo`, `hi`.
 ///
-/// Returns the first point that passes the original rows, or `None` when
-/// the budget, `stop` or the projection gives out first.
+/// Pumps until the budget, `stop` or the projection gives out. Returns the
+/// best point that passed the original rows and when the first one did.
 pub(super) fn trial(
     p: &Problem,
     ids: &[usize],
@@ -70,7 +87,7 @@ pub(super) fn trial(
     root: &[f64],
     limits: &mut Limits,
     stop: impl Fn() -> bool,
-) -> Option<Incumbent> {
+) -> Option<(Incumbent, Instant)> {
     if stop() {
         return None;
     }
@@ -153,6 +170,8 @@ struct Trajectory {
     // One integer value per integer column, by position in `ids`.
     target: Vec<f64>,
     visited: HashSet<u64>,
+    // The fingerprints of the last `RECENT` targets, oldest first.
+    recent: VecDeque<u64>,
     rounds_since_perturb: u32,
     rng: Rng,
 }
@@ -162,6 +181,7 @@ impl Trajectory {
         Self {
             target,
             visited: HashSet::new(),
+            recent: VecDeque::with_capacity(RECENT),
             rounds_since_perturb: 0,
             rng: Rng(SEED ^ (index as u64).wrapping_mul(0xd6e8_feb8_6659_fd93)),
         }
@@ -179,8 +199,12 @@ impl Trajectory {
             }
         }
         self.rounds_since_perturb += 1;
+        let h = fingerprint(&next);
 
-        if self.visited.contains(&fingerprint(&next)) || self.rounds_since_perturb >= RESTART {
+        if self.recent.contains(&h) {
+            self.rounds_since_perturb = 0;
+            self.kick(d, &mut next);
+        } else if self.visited.contains(&h) || self.rounds_since_perturb >= RESTART {
             self.rounds_since_perturb = 0;
 
             for _ in 0..RETRIES {
@@ -192,8 +216,43 @@ impl Trajectory {
                 }
             }
         }
-        self.visited.insert(fingerprint(&self.target));
+        let old = fingerprint(&self.target);
+        self.visited.insert(old);
+
+        if self.recent.len() == RECENT {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(old);
         self.target = next;
+    }
+
+    // MT-FP: flip ν distinct random unfixed columns, with ν uniform on
+    // 1..=min(10, unfixed).
+    fn kick(&mut self, d: &Domains, target: &mut [f64]) {
+        let mut open: Vec<_> = (0..target.len()).filter(|&i| d.lo[i] < d.hi[i]).collect();
+
+        if open.is_empty() {
+            return;
+        }
+        let count = 1 + self.rng.below(open.len().min(KICKS) as u64) as usize;
+
+        for k in 0..count {
+            let pick = k + self.rng.below((open.len() - k) as u64) as usize;
+            open.swap(k, pick);
+            let i = open[k];
+            let toward = if self.rng.unit() < 0.5 { -1. } else { 1. };
+            d.shift(target, i, target[i] + toward);
+        }
+    }
+
+    // Draws every binary target, as one with the given probability.
+    fn draw(&mut self, d: &Domains, probability: impl Fn(usize) -> f64) {
+        for i in 0..self.target.len() {
+            if d.hi[i] - d.lo[i] == 1. {
+                self.target[i] = d.lo[i] + f64::from(u8::from(self.rng.unit() < probability(i)));
+            }
+        }
+        self.rounds_since_perturb = 0;
     }
 
     // Fischetti, Glover and Lodi: a binary moves when its distance plus
@@ -246,6 +305,10 @@ struct Pump<'a> {
     columns: Option<Csr<f64>>,
     completion: Option<Solver>,
     checked: HashSet<u64>,
+    best: Option<Incumbent>,
+    first: Option<Instant>,
+    // Upper bound of every lane's objective row.
+    cutoff: f64,
 }
 
 impl<'a> Pump<'a> {
@@ -299,9 +362,21 @@ impl<'a> Pump<'a> {
                 ptr.push(u32::try_from(val.len()).ok()?);
             }
         }
-        let matrix = Csr::from_raw_parts(m + 2 * g, width, ptr, idx, val).ok()?;
 
-        let free = vec![f64::INFINITY; 2 * g];
+        // The last row bounds the objective in minimization form once a
+        // point is known.
+        let sign = p.sense().sign();
+
+        for (j, &c) in p.objective().iter().enumerate() {
+            if c != 0. {
+                idx.push(j as u32);
+                val.push(sign * c);
+            }
+        }
+        ptr.push(u32::try_from(val.len()).ok()?);
+        let matrix = Csr::from_raw_parts(m + 2 * g + 1, width, ptr, idx, val).ok()?;
+
+        let free = vec![f64::INFINITY; 2 * g + 1];
         let rows = Bounds::new(
             [
                 p.row_bounds().lower(),
@@ -376,6 +451,9 @@ impl<'a> Pump<'a> {
                 .then(|| a.transpose()),
             completion,
             checked: HashSet::new(),
+            best: None,
+            first: None,
+            cutoff: f64::INFINITY,
         })
     }
 
@@ -468,6 +546,8 @@ impl<'a> Pump<'a> {
             }
         }
 
+        let objective = (m + 2 * self.domains.general.len()) * k;
+        upper[objective..objective + k].fill(self.cutoff);
         let rows = Bounds::new(lower, upper).expect("auxiliary rows keep valid bounds");
         self.solver
             .set_row_bounds(rows)
@@ -674,53 +754,107 @@ impl<'a> Pump<'a> {
         out
     }
 
-    fn run(&mut self, root: &[f64], stop: &impl Fn() -> bool) -> Option<Incumbent> {
+    // cuOpt's improvement mode: keep a point only if it strictly improves
+    // the best one, then cut every later projection off below it.
+    fn offer(&mut self, point: Option<Incumbent>) -> bool {
+        let Some(point) = point else {
+            return false;
+        };
+
+        let sign = self.p.sense().sign();
+
+        if self
+            .best
+            .as_ref()
+            .is_some_and(|b| sign * point.objective >= sign * b.objective)
+        {
+            return false;
+        }
+
+        let delta = (IMPROVEMENT * point.objective.abs()).max(1e-6);
+        self.cutoff = sign * (point.objective - self.p.offset()) - delta;
+        self.first.get_or_insert_with(Instant::now);
+        self.best = Some(point);
+        true
+    }
+
+    fn run(&mut self, root: &[f64], stop: &impl Fn() -> bool) -> Option<(Incumbent, Instant)> {
+        let constant = self.p.objective().iter().all(|&c| c == 0.);
         let first = self.round(root, stop);
+        let found = self.complete(&first, root);
 
-        if let Some(point) = self.complete(&first, root) {
-            return Some(point);
+        if self.offer(found) && constant {
+            return self.best();
         }
 
-        for t in &mut self.trajectories {
+        // MT-FP rounds the root at random in every lane but the first,
+        // which keeps the propagated rounding.
+        let (d, ids, lo) = (&self.domains, self.ids, &self.domains.lo);
+
+        for (lane, t) in self.trajectories.iter_mut().enumerate() {
             t.target.clone_from(&first);
+
+            if lane > 0 {
+                t.draw(d, |i| (root[ids[i]] - lo[i]).clamp(0., 1.));
+            }
         }
-        self.start(root)?;
+
+        if self.start(root).is_none() {
+            return self.best();
+        }
 
         let mut rounds = 0;
 
         while !stop() && (self.limits.deadline.is_some() || rounds < UNTIMED_ROUNDS) {
             rounds += 1;
-            let projected = self.project()?;
+            let Some(projected) = self.project() else {
+                break;
+            };
 
             for (lane, x) in projected.iter().enumerate() {
                 let integers: Vec<_> = self.ids.iter().map(|&j| x[j]).collect();
                 // PDFP §7.3: the nearest rounding of the projection itself
                 // is often feasible before the targets converge.
                 let nearest = self.domains.nearest(&integers);
+                let mut found = self.complete(&nearest, x);
 
-                if let Some(point) = self.complete(&nearest, x) {
-                    return Some(point);
+                if found.is_none() {
+                    let started = Instant::now();
+                    let next = self.round(x, stop);
+                    let rounding = started.elapsed();
+
+                    self.trajectories[lane].step(&self.domains, &integers, next);
+                    let target = self.trajectories[lane].target.clone();
+                    found = self.complete(&target, x);
+
+                    if found.is_none() {
+                        found = self.jump(&target, x, rounding, stop);
+                    }
                 }
 
-                let started = Instant::now();
-                let next = self.round(x, stop);
-                let rounding = started.elapsed();
+                if self.offer(found) {
+                    if constant {
+                        return self.best();
+                    }
 
-                self.trajectories[lane].step(&self.domains, &integers, next);
-                let target = self.trajectories[lane].target.clone();
-
-                if let Some(point) = self.complete(&target, x) {
-                    return Some(point);
+                    self.trajectories[lane].draw(&self.domains, |_| 0.5);
                 }
+            }
 
-                if let Some(point) = self.jump(&target, x, rounding, stop) {
-                    return Some(point);
+            if rounds % REDRAW == 0 {
+                for t in &mut self.trajectories {
+                    t.draw(&self.domains, |_| 0.5);
                 }
             }
 
             self.load();
         }
-        None
+
+        self.best()
+    }
+
+    fn best(&mut self) -> Option<(Incumbent, Instant)> {
+        Some((self.best.take()?, self.first?))
     }
 }
 
@@ -767,7 +901,7 @@ mod tests {
     fn pump_a_fractional_root_to_a_verified_packing() {
         let p = triangle();
         let b = p.var_bounds();
-        let point = trial(
+        let (point, _) = trial(
             &p,
             &[0, 1, 2],
             b.lower(),
@@ -787,7 +921,7 @@ mod tests {
     }
 
     #[test]
-    fn project_a_general_integer_onto_an_interior_target() {
+    fn project_each_lane_onto_its_own_interior_target() {
         // x in [0, 10] with 2.5 <= x + y <= 8 and a continuous y in [0, 1].
         let p = Problem::minimize(
             vec![0.; 2],
@@ -800,12 +934,16 @@ mod tests {
         let mut limits = limits();
         let mut pump = Pump::new(&p, &[0], b.lower(), b.upper(), &[2.5, 0.], &mut limits).unwrap();
 
-        // Without the distance to an interior target the warm start at
-        // the root would already be optimal.
-        pump.trajectories[0].target = vec![5.];
-        pump.load();
-        let x = &pump.project().unwrap()[0];
-        assert!((x[0] - 5.).abs() < 0.05, "{x:?}");
+        // Without the distance to an interior target the start at the root
+        // would already be optimal.
+        for (lane, t) in pump.trajectories.iter_mut().enumerate() {
+            t.target = vec![3. + lane as f64];
+        }
+        pump.start(&[2.5, 0.]).unwrap();
+
+        for (lane, x) in pump.project().unwrap().iter().enumerate() {
+            assert!((x[0] - 3. - lane as f64).abs() < 0.05, "{lane}: {x:?}");
+        }
     }
 
     #[test]
@@ -887,5 +1025,34 @@ mod tests {
             &[(0, 0, 1.), (0, 1, 1.), (0, 2, 1.)],
         );
         assert_eq!(rounded(&p, &[1., 0.4, 0.4]), [1., 0., 1.]);
+    }
+
+    #[test]
+    fn improvement_only_replaces_a_point_with_a_better_one() {
+        // The root itself is feasible with value zero. Every later point
+        // must beat it and stay within the capacity.
+        let w = [3., 4., 5., 6., 7., 8.];
+        let p = Problem::maximize(
+            w.to_vec(),
+            Csr::from_triplets(1, 6, w.iter().enumerate().map(|(j, &v)| (0, j, v))).unwrap(),
+            Bounds::at_most(vec![10.]).unwrap(),
+            Bounds::new(vec![0.; 6], vec![1.; 6]).unwrap(),
+        )
+        .unwrap();
+        let b = p.var_bounds();
+        let ids = [0, 1, 2, 3, 4, 5];
+        let (point, _) = trial(
+            &p,
+            &ids,
+            b.lower(),
+            b.upper(),
+            &[0.; 6],
+            &mut limits(),
+            || false,
+        )
+        .expect("the root is feasible");
+
+        assert!(point.objective > 0. && point.objective <= 10.);
+        assert!(candidate(&p, point.x, &ids, 0.).is_some());
     }
 }

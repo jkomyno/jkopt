@@ -2001,10 +2001,12 @@ fn search(
                         );
                         result.iterations += spendable / 10 - limits.iterations;
 
-                        if let Some(point) = found
+                        if let Some((point, first)) = found
                             && sign * point.objective >= bound
                         {
-                            result.first_incumbent_time = Some(start.elapsed());
+                            result.first_incumbent_time =
+                                Some(first.saturating_duration_since(start));
+
                             best = sign * point.objective;
                             result.incumbent = Some(point);
                         }
