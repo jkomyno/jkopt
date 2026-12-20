@@ -44,6 +44,8 @@ dist = true
 crate-type = ["rlib", "cdylib"]
 
 [features]
+# Borrow projected PDHG iterates from CPU steps or GPU checkpoints.
+hooks = []
 # Build the native extension for the Python package.
 python = ["dep:numpy", "dep:pyo3"]
 # Iterate on a GPU through wgpu: Metal, Vulkan, DirectX 12 or WebGPU.
@@ -77,6 +79,7 @@ faer = { version = "0.24", default-features = false, features = ["std"], optiona
 web-time = "1.1"
 
 [target.'cfg(target_family = "wasm")'.dev-dependencies]
+js-sys = "0.3.107"
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4"
 

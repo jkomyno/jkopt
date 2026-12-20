@@ -759,3 +759,82 @@ fn compact_walking_updates_meet_tight_tolerance_within_a_control_step() {
         assert_eq!(solver.solve().iterations, 0);
     }
 }
+
+#[cfg(feature = "hooks")]
+#[test]
+fn hooks_observe_each_projected_step_without_changing_restarts() {
+    let (p, _) = planted(2, 20, 30);
+
+    for precision in [Precision::F32, Precision::F64] {
+        let options = Settings {
+            iteration_limit: 37,
+            check_every: 8,
+            ..settings(precision, 1e-9)
+        };
+
+        let solve = |limit| {
+            Solver::new(
+                &p,
+                Settings {
+                    iteration_limit: limit,
+                    ..options.clone()
+                },
+            )
+            .unwrap()
+            .solve()
+        };
+        let plain = solve(37);
+        let mut trace = vec![];
+        let observed = Solver::new(&p, options.clone())
+            .unwrap()
+            .solve_with_hook(|step, x| {
+                assert_eq!(step, trace.len() as u64 + 1);
+                trace.push(x.to_vec());
+                true
+            })
+            .unwrap();
+        assert_eq!(observed.iterations, 37);
+        assert_eq!(trace.len(), 37);
+        assert_eq!(
+            (observed.status, observed.restarts, observed.x, observed.y),
+            (plain.status, plain.restarts, plain.x, plain.y)
+        );
+
+        for (i, x) in trace.iter().enumerate() {
+            assert_eq!(*x, solve(i as u64 + 1).x);
+        }
+
+        let mut session = Solver::new(&p, options).unwrap();
+        let stopped = session.solve_with_hook(|step, _| step != 3).unwrap();
+        assert_eq!(
+            (stopped.status, stopped.iterations),
+            (Status::Interrupted, 3)
+        );
+        assert_ne!(session.solve().status, Status::Interrupted);
+    }
+}
+
+#[cfg(feature = "hooks")]
+#[test]
+fn warm_optimum_emits_no_steps_and_simplex_rejects_hooks() {
+    let p = Problem::minimize(
+        vec![1.],
+        Csr::from_triplets(1, 1, [(0, 0, 1.)]).unwrap(),
+        Bounds::at_least(vec![0.]).unwrap(),
+        Bounds::nonnegative(1),
+    )
+    .unwrap();
+    let mut solver = Solver::new(&p, Settings::default()).unwrap();
+    assert_eq!(
+        solver
+            .solve_with_hook(|_, _| panic!("no step"))
+            .unwrap()
+            .iterations,
+        0
+    );
+    let mut simplex = Solver::new_simplex(&p, Settings::default()).unwrap();
+    assert_eq!(
+        simplex.solve_with_hook(|_, _| true).unwrap_err(),
+        SettingsError::UnsupportedHook
+    );
+}

@@ -14,6 +14,7 @@
 //!
 //! The default build iterates on one CPU thread and has no dependencies.
 //!
+//! - `hooks`: observe original-unit PDHG candidates with a solve-local callback.
 //! - `python`: build the native extension for the PyTorch quadratic layer.
 //! - `threads`: let [`Settings::threads`] spread the iteration over a pool.
 //! - `wgpu`: enable [`Device::Wgpu`], a GPU through Metal, Vulkan, DirectX 12

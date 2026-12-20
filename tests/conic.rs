@@ -641,3 +641,31 @@ fn family_constructors_check_the_model_before_device_setup() {
         assert!((solution.x[0] - expected).abs() < 1e-6);
     }
 }
+
+#[cfg(feature = "hooks")]
+#[test]
+fn hook_tracks_original_cone_coordinates() {
+    let p = Problem::minimize(
+        vec![1.],
+        Csr::from_triplets(2, 1, [(0, 0, 1.)]).unwrap(),
+        Bounds::free(2),
+        Bounds::free(1),
+    )
+    .unwrap()
+    .with_cones(vec![SecondOrderCone::new(0, vec![1., 5.]).unwrap()])
+    .unwrap();
+
+    let options = settings(Precision::F64);
+    let plain = Solver::new(&p, options.clone()).unwrap().solve();
+    let mut trace = Vec::new();
+    let result = Solver::new(&p, options)
+        .unwrap()
+        .solve_with_hook(|_, x| {
+            trace.push(x[0]);
+            true
+        })
+        .unwrap();
+    assert_eq!(trace.len() as u64, plain.iterations);
+    assert_eq!(trace.last(), Some(&plain.x[0]));
+    assert_eq!(result.x, plain.x);
+}

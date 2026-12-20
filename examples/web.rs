@@ -7,6 +7,15 @@
 use jkopt::{Device, Precision, Settings, Solver};
 use wasm_bindgen::prelude::*;
 
+// Keep each sample numeric across the Wasm boundary. Boxing three
+// JsValues per update also requires releasing them on the hot path.
+#[cfg(feature = "hooks")]
+#[wasm_bindgen(inline_js = "export function observe(f, k, x, y) { return f(k, x, y) !== false; }")]
+extern "C" {
+    #[wasm_bindgen(catch)]
+    fn observe(f: &js_sys::Function, step: f64, x: f64, y: f64) -> Result<bool, JsValue>;
+}
+
 /// A reusable model, its CPU or GPU workspace and the latest warm start.
 #[wasm_bindgen]
 pub struct Session {
@@ -42,29 +51,48 @@ impl Session {
     /// and `gap`. Nonfinite numbers become `null`.
     #[wasm_bindgen(js_name = runJson)]
     pub async fn run_json(&mut self) -> String {
-        let (tolerance, precision) = (self.tolerance, self.precision);
-        let r = self.solver.solve_async().await;
-        let number = |v: f64| {
-            if v.is_finite() {
-                format!("{v:e}")
-            } else {
-                "null".to_owned()
-            }
-        };
+        let result = self.solver.solve_async().await;
+        self.json(&result)
+    }
 
-        format!(
-            r#"{{"status":"{:?}","objective":{},"dual_objective":{},"iterations":{},"restarts":{},"solve_ms":{},"tolerance":{},"precision":"{precision}","primal":{},"dual":{},"gap":{}}}"#,
-            r.status,
-            number(r.objective),
-            number(r.dual_objective),
-            r.iterations,
-            r.restarts,
-            number(r.solve_time.as_secs_f64() * 1e3),
-            number(tolerance),
-            number(r.residuals.primal),
-            number(r.residuals.dual),
-            number(r.residuals.gap),
-        )
+    /// Calls callback(step, x[first], x[second]) synchronously on each CPU
+    /// update or downloaded GPU batch. Return false to interrupt. Thrown
+    /// exceptions reject the promise. Do not reenter this session.
+    ///
+    /// # Errors
+    ///
+    /// Rejects out-of-range columns or a callback exception.
+    #[cfg(feature = "hooks")]
+    #[wasm_bindgen(js_name = runWithHook)]
+    pub async fn run_with_hook(
+        &mut self,
+        first: usize,
+        second: usize,
+        callback: js_sys::Function,
+    ) -> Result<String, JsValue> {
+        if first.max(second) >= self.objective.len() {
+            return Err(JsError::new("hook column outside the model").into());
+        }
+
+        let mut failure = None;
+        let result = self
+            .solver
+            .solve_with_hook_async(|step, x| {
+                match observe(&callback, step as f64, x[first], x[second]) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        failure = Some(error);
+                        false
+                    }
+                }
+            })
+            .await
+            .map_err(JsError::from)?;
+
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        Ok(self.json(&result))
     }
 
     /// Solves the current model and returns a one-line report.
@@ -122,4 +150,31 @@ pub async fn prepare(mps: String, device: String) -> Result<Session, JsError> {
 #[wasm_bindgen]
 pub async fn solve(mps: String, device: String) -> Result<String, JsError> {
     Ok(prepare(mps, device).await?.run().await)
+}
+
+impl Session {
+    fn json(&self, r: &jkopt::Solution) -> String {
+        let (tolerance, precision) = (self.tolerance, self.precision);
+        let number = |v: f64| {
+            if v.is_finite() {
+                format!("{v:e}")
+            } else {
+                "null".to_owned()
+            }
+        };
+
+        format!(
+            r#"{{"status":"{:?}","objective":{},"dual_objective":{},"iterations":{},"restarts":{},"solve_ms":{},"tolerance":{},"precision":"{precision}","primal":{},"dual":{},"gap":{}}}"#,
+            r.status,
+            number(r.objective),
+            number(r.dual_objective),
+            r.iterations,
+            r.restarts,
+            number(r.solve_time.as_secs_f64() * 1e3),
+            number(tolerance),
+            number(r.residuals.primal),
+            number(r.residuals.dual),
+            number(r.residuals.gap),
+        )
+    }
 }

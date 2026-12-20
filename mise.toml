@@ -17,6 +17,7 @@ run = [
     "cargo test --locked",
     "cargo test --locked --example emit_plan",
     "cargo test --locked -p jkopt-embedded --all-targets",
+    "cargo test --locked --features hooks --test solver --test conic",
     "cargo test --locked --features threads",
     "cargo test --locked --features direct,threads",
     "cargo doc --locked --no-deps",
@@ -190,12 +191,16 @@ description = "Lint the browser example for wasm32 with WebGPU"
 run = [
     "rustup target add wasm32-unknown-unknown",
     "cargo clippy --locked --target wasm32-unknown-unknown --features wgpu --example web -- -D warnings",
+    "cargo clippy --locked --target wasm32-unknown-unknown --features wgpu,hooks --example web -- -D warnings",
 ]
 
 [tasks.build-web]
 description = "Build the browser example into examples/web/pkg"
 tools = { "cargo:wasm-bindgen-cli" = "0.2.130" }
-run = ["rustup target add wasm32-unknown-unknown", "sh scripts/build_web.sh"]
+run = [
+    "rustup target add wasm32-unknown-unknown",
+    'WASM_BINDGEN="${WASM_BINDGEN:-$(mise where cargo:wasm-bindgen-cli@0.2.130)/bin/wasm-bindgen}" sh scripts/build_web.sh',
+]
 
 [tasks.bench-site]
 description = "Build the benchmark page into dist/bench-site and serve it through portless"

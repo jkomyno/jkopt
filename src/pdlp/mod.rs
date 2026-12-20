@@ -232,6 +232,9 @@ pub enum SettingsError {
     ProblemMismatch,
     /// Simplex needs a linear program on one CPU thread in double precision.
     UnsupportedSimplexProblem,
+    /// Iteration hooks require a PDHG session.
+    #[cfg(feature = "hooks")]
+    UnsupportedHook,
     /// The quadratic layer cannot run on this device, thread count or precision.
     UnsupportedLayer,
     /// The combined variable and row count overflows the index type.
@@ -267,6 +270,8 @@ impl fmt::Display for SettingsError {
             Self::ConicDeviceUnsupported => {
                 f.write_str("unsupported quadratic or conic PDHG device or thread count")
             }
+            #[cfg(feature = "hooks")]
+            Self::UnsupportedHook => f.write_str("iteration hooks require a PDHG session"),
             Self::UnsupportedLayer => f.write_str("unsupported quadratic layer device, thread count or precision"),
             Self::ProblemMismatch => f.write_str("objective or cones disagree with the requested problem family"),
             Self::UnsupportedSimplexProblem => f.write_str("simplex needs a linear program, one CPU thread and f64"),
@@ -867,7 +872,77 @@ impl Solver {
     /// ```
     pub async fn solve_async(&mut self) -> Solution {
         let start = Instant::now();
-        let mut solution = self.run().await;
+        let solution = self.run().await;
+        self.finish(solution, start)
+    }
+
+    /// Observes projected primal points during a PDHG solve.
+    ///
+    /// The callback borrows the original-unit coordinates and receives the
+    /// one-based step number. CPU engines call once per step. Accelerators
+    /// report the final step of each downloaded batch. A warm optimum emits
+    /// nothing. Candidates can be infeasible. Polishing and simplex fallback
+    /// are outside the trace. Callback time counts against the solve budget.
+    ///
+    /// Return false to interrupt and retain the last evaluated point.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::UnsupportedHook`] for other backends.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use jkopt::{Bounds, Csr, Problem, Settings, Solver};
+    /// let p = Problem::minimize(vec![1.], Csr::from_triplets(1,1,[(0,0,1.)])?,
+    ///     Bounds::at_least(vec![2.])?, Bounds::nonnegative(1))?;
+    /// let mut solver = Solver::new(&p, Settings::default())?;
+    /// let mut trace = Vec::new();
+    /// solver.solve_with_hook(|step, x| { trace.push((step, x[0])); true })?;
+    /// assert_eq!(trace[0].0, 1);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// A browser GPU cannot block. Use [`Self::solve_with_hook_async`] there.
+    #[cfg(feature = "hooks")]
+    pub fn solve_with_hook(
+        &mut self,
+        hook: impl FnMut(u64, &[f64]) -> bool,
+    ) -> Result<Solution, SettingsError> {
+        block_on(self.solve_with_hook_async(hook))
+    }
+
+    /// Async form of [`Self::solve_with_hook`], including browser GPU sessions.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::UnsupportedHook`] for non-PDHG sessions.
+    #[cfg(feature = "hooks")]
+    pub async fn solve_with_hook_async(
+        &mut self,
+        mut hook: impl FnMut(u64, &[f64]) -> bool,
+    ) -> Result<Solution, SettingsError> {
+        let Backend::Pdhg(pdhg) = &mut self.backend else {
+            return Err(SettingsError::UnsupportedHook);
+        };
+
+        let start = Instant::now();
+        let solution = pdhg
+            .solve_inner(
+                &self.problem,
+                &self.settings,
+                &mut self.center,
+                start,
+                0,
+                Some(&mut hook),
+            )
+            .await;
+        Ok(self.finish(solution, start))
+    }
+
+    fn finish(&mut self, mut solution: Solution, start: Instant) -> Solution {
         self.check_scaled_lp(&mut solution, start);
 
         // Methods treat a cancellation as an expired time limit.
@@ -1192,7 +1267,28 @@ impl Pdhg {
         settings: &Settings,
         center: &mut Point,
         start: Instant,
+        iterations: u64,
+    ) -> Solution {
+        self.solve_inner(
+            problem,
+            settings,
+            center,
+            start,
+            iterations,
+            #[cfg(feature = "hooks")]
+            None::<fn(u64, &[f64]) -> bool>,
+        )
+        .await
+    }
+
+    async fn solve_inner(
+        &mut self,
+        problem: &Problem,
+        settings: &Settings,
+        center: &mut Point,
+        start: Instant,
         mut iterations: u64,
+        #[cfg(feature = "hooks")] mut hook: Option<impl FnMut(u64, &[f64]) -> bool>,
     ) -> Solution {
         let (rows, cols) = (problem.num_rows(), problem.num_vars());
         // The candidate in original units, the engine's correction, and the
@@ -1256,7 +1352,8 @@ impl Pdhg {
         let mut fallback = None;
         let mut stop = settings.iteration_limit;
         let mut tried_repair = false;
-        let status = loop {
+        #[cfg_attr(not(feature = "hooks"), allow(unused_labels))]
+        let status = 'solve: loop {
             if lost {
                 break Status::DeviceError;
             }
@@ -1388,32 +1485,79 @@ impl Pdhg {
                 None
             };
 
-            let (batch, movement) = if let Some((count, result)) = paired {
-                let Ok([initial, last]) = result else {
-                    break Status::DeviceError;
-                };
-                let error = self.fixed_point_error(steps, initial);
+            let (batch, movement) = match paired {
+                Some((count, result)) => {
+                    let Ok([initial, last]) = result else {
+                        break Status::DeviceError;
+                    };
+                    let error = self.fixed_point_error(steps, initial);
 
-                if !error.is_finite() {
-                    break Status::NumericalError;
+                    if !error.is_finite() {
+                        break Status::NumericalError;
+                    }
+                    epoch_error = Some((error, error));
+
+                    (count, last)
                 }
-                epoch_error = Some((error, error));
+                #[cfg(feature = "hooks")]
+                None if hook.is_some()
+                    && matches!(settings.device, Device::Cpu | Device::CpuGrid { .. }) =>
+                {
+                    let observe = hook.as_mut().expect("checked above");
+                    let mut step = 0;
+                    let last = loop {
+                        step += 1;
+                        let Some(movement) = refinement
+                            .as_mut()
+                            .unwrap_or(&mut self.engine)
+                            .observed_step(steps, step == batch, &mut correction_x)
+                        else {
+                            break 'solve Status::DeviceError;
+                        };
+                        self.restore_primal(problem, center, &mut correction_x);
 
-                (count, last)
-            } else {
-                #[allow(clippy::cast_possible_truncation)]
-                let Ok(last) = refinement
-                    .as_mut()
-                    .unwrap_or(&mut self.engine)
-                    .advance(steps, batch as u32)
-                    .await
-                else {
-                    break Status::DeviceError;
-                };
-                (batch, last)
+                        if !observe(iterations + step, &correction_x) {
+                            iterations += step;
+                            break 'solve Status::Interrupted;
+                        }
+
+                        if step == batch {
+                            break movement;
+                        }
+                    };
+                    (batch, last)
+                }
+                None => {
+                    #[allow(clippy::cast_possible_truncation)]
+                    let Ok(last) = refinement
+                        .as_mut()
+                        .unwrap_or(&mut self.engine)
+                        .advance(steps, batch as u32)
+                        .await
+                    else {
+                        break Status::DeviceError;
+                    };
+                    (batch, last)
+                }
             };
 
             iterations += batch;
+
+            #[cfg(feature = "hooks")]
+            if let Some(observe) = &mut hook
+                && !matches!(settings.device, Device::Cpu | Device::CpuGrid { .. })
+            {
+                refinement
+                    .as_ref()
+                    .unwrap_or(&self.engine)
+                    .read_candidate(&mut correction_x, &mut correction_y);
+                self.restore_primal(problem, center, &mut correction_x);
+
+                if !observe(iterations, &correction_x) {
+                    break Status::Interrupted;
+                }
+            }
+
             epoch_iterations += batch;
             let error = self.fixed_point_error(steps, movement);
 
@@ -1595,9 +1739,21 @@ impl Pdhg {
         let Point { x, y } = candidate;
         x.copy_from_slice(correction_x);
         y.copy_from_slice(correction_y);
-        self.scaling.to_original(x, y);
-        LorentzBoost::columns(&self.boosts, x, false);
+
+        self.restore_primal(problem, center, x);
+        self.scaling.to_original(&mut [], y);
         LorentzBoost::rows(&self.boosts, y, false);
+
+        for (y, center) in y.iter_mut().zip(&center.y) {
+            *y += center;
+        }
+
+        kkt::evaluate(problem, x, y, products)
+    }
+
+    fn restore_primal(&self, problem: &Problem, center: &Point, x: &mut [f64]) {
+        self.scaling.to_original(x, &mut []);
+        LorentzBoost::columns(&self.boosts, x, false);
 
         let vars = problem.var_bounds();
 
@@ -1609,12 +1765,6 @@ impl Pdhg {
         {
             *x = (*x + center).clamp(lower, upper);
         }
-
-        for (y, center) in y.iter_mut().zip(&center.y) {
-            *y += center;
-        }
-
-        kkt::evaluate(problem, x, y, products)
     }
 
     /// Moves the center to `(x, y)`, given in original units with their

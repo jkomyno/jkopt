@@ -206,6 +206,17 @@ impl<T: Real> Engine for ConicEngine<T> {
         Box::pin(core::future::ready(Ok(self.step(steps, true))))
     }
 
+    #[cfg(feature = "hooks")]
+    fn observed_step(&mut self, steps: Steps, record: bool, x: &mut [f64]) -> Option<Movement> {
+        let movement = self.step(steps, record);
+
+        for (out, value) in x.iter_mut().zip(&self.candidate_x) {
+            *out = value.to_f64();
+        }
+
+        Some(movement)
+    }
+
     fn read_candidate(&self, x: &mut [f64], y: &mut [f64]) {
         for (out, value) in x.iter_mut().zip(&self.candidate_x) {
             *out = value.to_f64();

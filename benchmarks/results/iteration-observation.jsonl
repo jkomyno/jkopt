@@ -1,0 +1,8 @@
+{"model":"allocation","mode":"disabled","iterations":68,"solve_us":29.625,"median_us":1763.749999999959,"p95_us":2453.91699999999}
+{"model":"allocation","mode":"idle","iterations":68,"solve_us":22.708,"median_us":1527.2919999999885,"p95_us":2034.2089999999757}
+{"model":"allocation","mode":"counter","iterations":68,"solve_us":30.209000000000003,"median_us":1796.2500000000432,"p95_us":2409.7080000000233}
+{"model":"allocation","mode":"buffer","iterations":68,"solve_us":27.042,"median_us":1766.8329999999628,"p95_us":2257.791999999995}
+{"model":"ring","mode":"disabled","iterations":27,"solve_us":251.87499999999997,"median_us":1897.5830000001679,"p95_us":2305.8750000000146}
+{"model":"ring","mode":"idle","iterations":27,"solve_us":221,"median_us":1715.624999999818,"p95_us":2122.0840000000862}
+{"model":"ring","mode":"counter","iterations":27,"solve_us":237.083,"median_us":1987.0840000000953,"p95_us":2134.5830000000205}
+{"model":"ring","mode":"buffer","iterations":27,"solve_us":232.58299999999997,"median_us":1959.0830000001915,"p95_us":2206.5410000000156}

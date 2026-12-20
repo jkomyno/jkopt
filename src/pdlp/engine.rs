@@ -154,6 +154,13 @@ pub(crate) trait Engine: MaybeSend {
         None
     }
 
+    /// Capture the projected primal on a CPU step without scheduling a
+    /// residual check. Accelerators retain their normal batched readback.
+    #[cfg(feature = "hooks")]
+    fn observed_step(&mut self, _steps: Steps, _record: bool, _x: &mut [f64]) -> Option<Movement> {
+        None
+    }
+
     /// Copies the candidate correction out, in scaled coordinates.
     fn read_candidate(&self, x: &mut [f64], y: &mut [f64]);
 }
@@ -392,7 +399,7 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
 
     /// One step. When `record` is set, the PDHG output is stored as the
     /// candidate and its movement is measured.
-    fn step(&mut self, steps: Steps, record: bool) -> Movement {
+    fn step<const CAPTURE: bool>(&mut self, steps: Steps, record: bool) -> Movement {
         let weight = halpern_weight(self.inner + 1);
 
         let primal = PrimalPass {
@@ -403,7 +410,7 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
             upper: &self.var_upper,
             tau: T::from_f64(steps.primal),
             weight,
-            record,
+            record: record || CAPTURE,
         };
         let primal_sq = match &self.workers {
             Workers::One => primal.run(
@@ -491,9 +498,20 @@ impl<T: Real, M: RowProduct<T>> Engine for CpuEngine<T, M> {
         iterations: u32,
     ) -> Pending<'_, Result<Movement, DeviceFailure>> {
         for _ in 1..iterations {
-            self.step(steps, false);
+            self.step::<false>(steps, false);
         }
-        Box::pin(core::future::ready(Ok(self.step(steps, true))))
+        Box::pin(core::future::ready(Ok(self.step::<false>(steps, true))))
+    }
+
+    #[cfg(feature = "hooks")]
+    fn observed_step(&mut self, steps: Steps, record: bool, x: &mut [f64]) -> Option<Movement> {
+        let movement = self.step::<true>(steps, record);
+
+        for (out, value) in x.iter_mut().zip(&self.candidate_x) {
+            *out = value.to_f64();
+        }
+
+        Some(movement)
     }
 
     fn read_candidate(&self, x: &mut [f64], y: &mut [f64]) {

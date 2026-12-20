@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Follow a PDHG solve · jkopt</title>
+<style>
+  body { max-width: 34rem; margin: 4vh auto; padding: 1rem; font: 1rem/1.5 system-ui; color: #173a35 }
+  h1 { line-height: 1.15; margin: .25em 0 }
+  header { letter-spacing: .12em; font-size: .8rem; font-weight: bold; color: #007768 }
+  canvas { width: 100%; background: #f2f7f6; border-radius: .6rem }
+  input { width: 100%; accent-color: #007768 }
+  output { display: block; font: 1rem monospace; margin: 1rem 0 }
+</style>
+<header>JKOPT / QUADRATIC PROGRAMMING</header>
+<h1>How does the budget split?</h1>
+<p>Minimize x² + y² − x − 2y with x, y ≥ 0 and x + y = 1.
+The diagonal marks the budget. The solution is (0.25, 0.75).</p>
+<canvas width="840" height="840" aria-label="Projected iterates with x horizontal and y vertical"></canvas>
+<output id="report" aria-live="polite">Solving…</output>
+<input aria-label="Iteration" id="step" type="range" min="1" disabled>
+<p>Drag to inspect each CPU step. A projected point can still violate the budget.
+The solver checks convergence separately.</p>
+<script type="module">
+import init, {prepare} from "./pkg/web.js";
+const report = document.querySelector("#report");
+const slider = document.querySelector("#step");
+const ctx = document.querySelector("canvas").getContext("2d");
+const points = new Float64Array(2 * 1024);
+function draw() {
+  const end = Number(slider.value);
+  const x = i => 60 + 720 * points[2*i];
+  const y = i => 780 - 720 * points[2*i+1];
+  ctx.clearRect(0,0,840,840);
+  ctx.strokeStyle = "#98b3ae";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(60,60,720,720);
+  ctx.beginPath();
+  ctx.moveTo(60,60);
+  ctx.lineTo(780,780);
+  ctx.stroke();
+  ctx.font = "26px system-ui";
+  ctx.fillStyle = "#173a35";
+  ctx.fillText("0", 30, 810);
+  ctx.fillText("x = 1", 722, 816);
+  ctx.fillText("y = 1", 52, 42);
+  ctx.strokeStyle = "#007768";
+  ctx.beginPath();
+  for (let i=0; i<end; i++) ctx.lineTo(x(i),y(i));
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(x(end-1), y(end-1), 11, 0, 2*Math.PI);
+  ctx.fillStyle = "#c84921";
+  ctx.fill();
+  report.textContent = `Step ${end} / ${slider.max}   x = ${points[2*end-2].toFixed(5)}   y = ${points[2*end-1].toFixed(5)}`;
+}
+try {
+  await init();
+  const response = await fetch("allocation.qps");
+  if (!response.ok) throw Error(response.statusText);
+  const session = await prepare(await response.text(),"cpu");
+  try {
+    if (!session.runWithHook) throw Error("Rebuild with JKOPT_HOOKS=1 mise run build-web");
+    const result = JSON.parse(await session.runWithHook(0,1,(k,x,y) => {
+      if (2*k > points.length) throw Error("Trace buffer full");
+      points[2*k-2] = x;
+      points[2*k-1] = y;
+    }));
+    if (result.status !== "Optimal" || !result.iterations) throw Error(result.status);
+    slider.max = result.iterations;
+    slider.value = slider.max;
+    slider.disabled = false;
+    slider.oninput = draw;
+    draw();
+  } finally { session.free(); }
+} catch (error) { report.textContent = error.message; }
+</script>
+</html>
