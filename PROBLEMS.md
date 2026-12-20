@@ -5,12 +5,13 @@ See [benchmarks](benchmarks/README.md) for run history and
 
 ## Next three priorities
 
-1. **Generalize [exact SOCP recovery](benchmarks/socp-certificates.md#exact-replay).**
+1. **Prove more [MIPLIB infeasibility and unboundedness cases](benchmarks/miplib-infeas.md#local-hsd-follow-up-on-apple-m1-pro).**
+   On the M1 Pro, HSD verified 36/60 LPs. The 24 timeouts alone put a
+   7.41 s floor under SGM10. The 100× target requires about 0.14 s,
+   down from the 14.13 s baseline and 12.13 s in the latest sweep.
+2. **Generalize [exact SOCP recovery](benchmarks/socp-certificates.md#exact-replay).**
    Recognize balance and scheduling structures without pinned column layouts
    and test unseen CBLIB instances. Keep verification on original rows.
-2. **Test [MPC](benchmarks/robust-mpc.md) with noisy positions and unknown routes.**
-   The new controller uses 100 ms of preview and finite differences.
-   Bound estimator noise and measure extreme gust failures.
 3. **Close the [larger fleet](benchmarks/fleet.md#root-repair) search gap.**
    Root schedules improved, but only 5/30 searches finished optimally on
    time under load. Isolate cut quality and node throughput on fresh seeds.
@@ -35,6 +36,18 @@ See [benchmarks](benchmarks/README.md) for run history and
 
 ## Continuous solvers
 
+- [ ] **Recover missing HSD certificates.** For the 16 unbounded LPs that
+  timed out, measure separately how often HSD finds an improving direction
+  and an exactly feasible starting point. For the eight infeasible LPs,
+  distinguish slow convergence from rejected Farkas multipliers. Verify
+  every certificate on the original LP. Keep `Solver::new_hsd` public
+  and opt-in so callers can request proofs that automatic selection misses.
+- [ ] **Check HSD accuracy and cost on fresh LPs.** The simplex check
+  corrected all three false `Optimal` reports in the MIPLIB and Netlib
+  samples. On [repeated feasible Netlib runs](benchmarks/results/miplib-infeas-m1-repeats.tsv),
+  four of 20 models had smaller residuals, but SGM10 rose from 0.291 to
+  0.305 s. Test when to trigger refinement and count missed proofs,
+  false optima and timeouts under the same budget.
 - [ ] **Improve general SOCP coverage.** In the [0.5 s CBLIB audit](benchmarks/cross-solver-audit.md#second-order-cone-programs),
   jkopt passed 4 of 41 models, Clarabel 8 and ECOS 9 at `1e-6`.
   [Later results on nested losses](benchmarks/nested-socp.md) cover
@@ -45,9 +58,21 @@ See [benchmarks](benchmarks/README.md) for run history and
   Repeat the full Netlib comparison against HiGHS IPM. Use
   [reordered LPs](benchmarks/lp-balances.md#sensitivity-to-ordering) to
   check that speed and accuracy survive changes in row and column order.
-- [ ] **Close the remaining QP gaps to PIQP.** PIQP won 28 of 121 shared
+- [ ] **Fix the [diagonal QP regression](benchmarks/qp-splitting.md#regressions-measured).**
+  At `1e-6`, `qpcboei2` went from about 0.65 s to 2.7 s. Test the
+  curvature cap and suspension rule separately. Preserve the iteration
+  savings at `1e-4`.
+- [ ] **Reduce [split PDHG](benchmarks/qp-splitting.md#open-decisions) setup and iteration costs.**
+  At `1e-6`, verified nondiagonal Maros solves rose from 50/83 to 80/83.
+  Test a cheaper initial δ search on small models. Count setup time.
+  Measure the effects of including Q in Ruiz and L2 scaling and replacing
+  PID with the paper's proportional weight rule and initial weight.
+  Keep [automatic selection](benchmarks/qp-splitting.md#default-method-measured)
+  unchanged unless a routing rule wins on unseen QPs including fallback time.
+- [ ] **Recheck the QP gaps to PIQP.** PIQP won 28 of 121 shared
   timings in the [signed bound study](benchmarks/pareto.md#signed-bound-elimination).
-  Recheck the losses after [local feasibility changes](benchmarks/structured-solves.md#accuracy-controls).
+  Repeat those comparisons after the [local feasibility changes](benchmarks/structured-solves.md#accuracy-controls)
+  and [exact and split QP steps](benchmarks/qp-splitting.md).
   Compare time, objective error and all three residuals on the same inputs.
 - [ ] **Recover two missing LP reproducers.** The original reports of
   wrong optimal objectives lack replayable inputs. Retrieve the models
@@ -57,8 +82,10 @@ See [benchmarks](benchmarks/README.md) for run history and
 
 ## Further experiments
 
-- Compare moving-horizon state estimation with direct noisy measurements
-  in the MPC loop. Measure tracking error and the time left for control.
+- **Test [MPC](benchmarks/robust-mpc.md) with noisy positions and unknown routes.**
+  Hold preview at 100 ms and compare moving-horizon estimation with finite
+  differences on noisy measurements. Measure tracking error, extreme gust
+  failures and the time left for control.
 - Tune controller weights with [differentiable QP layers](docs/research.md).
   Evaluate on held-out trajectories and check whether tuning increases
   constraint violations.

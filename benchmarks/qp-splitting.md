@@ -185,6 +185,20 @@ limit in both. Auto sends these QPs to the direct backend
 (`src/pdlp/auto.rs`, inferred from the code and the unchanged counts),
 so the default path does not move.
 
+Keep automatic selection unchanged. Of the 138 QPs in [`maros.tsv`](maros.tsv),
+31 have at least 10,000 columns. In the `new` rows of the
+[auto](results/qp-splitting-auto-1e-6.tsv) and
+[PDHG](results/qp-splitting-final-1e-6.tsv) runs, auto verified 29 of
+those and PDHG verified seven. PDHG recovered neither
+auto timeout. On the three large nondiagonal QPs, both verified all
+three and PDHG was faster on two. Test any narrower routing rule on
+unseen models and charge failed attempts against the same 10 s budget.
+
+Keep the tighter SQP subproblem tolerance from `744b5ac`. It restores
+the [pendulum line search](#regressions-measured) while preserving the
+descent test. Revisit the line search if an accurate subproblem step
+still fails that test.
+
 ## PDHCG-II as an alternative for nondiagonal Q (measured, rejected)
 
 Commit `15c58ef` added an inexact proximal primal step behind the
@@ -220,5 +234,3 @@ split step needs one.
 - Test the paper's proportional-only ω rule and its ω₀ against the PID.
 - The diagonal suspension rule, and the `qpcboei2` regression at 1e-6.
 - A cheaper `δ₀` search for small instances, where setup dominates.
-- Whether `--method auto` should try PDHG for large QPs now that the
-  split step solves most nondiagonal Maros instances in under a second.
