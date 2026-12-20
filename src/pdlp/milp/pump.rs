@@ -1,0 +1,707 @@
+//! A feasibility pump whose projections run on warm-started PDHG.
+//!
+//! PDFP (arXiv 2611.03629, Alg. 1) alternates rounding a relaxation point to
+//! an integer target with projecting the target back onto the relaxation in
+//! ℓ1 distance over the integer columns. PDFP solves the projection in a
+//! saddle form with a box on extra multipliers, which `Problem` cannot
+//! express. Here a column whose target is at an end of its domain contributes
+//! a linear term, and only a general integer with an interior target uses an
+//! auxiliary column `d ≥ |x − t|` with two rows. The structure is built once.
+//! Each target changes only the objective and the bounds of those rows.
+//!
+//! Only points that pass the original-row check leave the pump. A failure
+//! says nothing about feasibility, so it never prunes or bounds the search.
+
+use super::{
+    Bounds, Control, Duration, Incumbent, Instant, Problem, Settings, Solver, Status, candidate,
+    certificate, relaxation_batch, repair,
+};
+use crate::Csr;
+use std::collections::HashSet;
+
+// PDFP Table 1: the projection tolerance starts loose and tightens by 2%
+// per projection down to a floor.
+const START_TOLERANCE: f64 = 1e-2;
+const DECAY: f64 = 0.98;
+const FLOOR: f64 = 1e-4;
+// cuOpt caps every projection at one second of the remaining budget.
+const PROJECTION_TIME: Duration = Duration::from_secs(1);
+// Without a time limit, these caps keep the pump deterministic.
+const PROJECTION_ITERATIONS: u64 = 20_000;
+const UNTIMED_ROUNDS: usize = 50;
+// Fischetti, Glover and Lodi's T and R: a stalled round flips between T/2
+// and 3T/2 columns, and a perturbation is forced after R quiet rounds.
+const FLIPS: u64 = 20;
+const RESTART: u32 = 100;
+const RETRIES: usize = 10;
+const TRAJECTORIES: usize = 1;
+const SEED: u64 = 0x5eed_f1ea_5b1e_0001;
+// The projection copies the matrix once per trajectory.
+const MAX_NONZEROS: usize = 2_000_000;
+// Completing the continuous columns builds a simplex session. Keep it to the
+// sizes the neighborhood search accepts.
+const COMPLETION_SIZE: usize = 20_000;
+const COMPLETION_ITERATIONS: u64 = 4096;
+
+/// What the pump may spend and how strictly it checks its points.
+pub(super) struct Limits {
+    /// End of the pump's share of the time limit.
+    pub(super) deadline: Option<Instant>,
+    /// Iterations left to spend. Every projection and completion LP draws on it.
+    pub(super) iterations: u64,
+    pub(super) control: Option<Control>,
+    /// Absolute feasibility tolerance of an accepted point.
+    pub(super) tolerance: f64,
+}
+
+/// Pumps from the root relaxation point `root` inside the node box `lo`, `hi`.
+///
+/// Returns the first point that passes the original rows, or `None` when
+/// the budget, `stop` or the projection gives out first.
+pub(super) fn trial(
+    p: &Problem,
+    ids: &[usize],
+    lo: &[f64],
+    hi: &[f64],
+    root: &[f64],
+    limits: &mut Limits,
+    stop: impl Fn() -> bool,
+) -> Option<Incumbent> {
+    if stop() {
+        return None;
+    }
+
+    let mut pump = Pump::new(p, ids, lo, hi, root, limits)?;
+    pump.run(root, &stop)
+}
+
+// A small deterministic generator (SplitMix64).
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    fn unit(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / (1_u64 << 53) as f64
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+fn fingerprint(values: &[f64]) -> u64 {
+    // Adding zero maps -0 to +0, which compares equal.
+    values
+        .iter()
+        .fold(SEED, |h, &v| Rng(h ^ (v + 0.).to_bits()).next())
+}
+
+// Integer columns, by position in `ids`, with their node domains.
+struct Domains {
+    lo: Vec<f64>,
+    hi: Vec<f64>,
+    general: Vec<usize>,
+}
+
+impl Domains {
+    fn new(ids: &[usize], lo: &[f64], hi: &[f64]) -> Option<Self> {
+        let lo: Vec<_> = ids.iter().map(|&j| lo[j]).collect();
+        let hi: Vec<_> = ids.iter().map(|&j| hi[j]).collect();
+
+        if !lo.iter().zip(&hi).all(|(l, h)| l <= h) {
+            return None;
+        }
+
+        let general = (0..lo.len()).filter(|&i| hi[i] - lo[i] >= 2.).collect();
+
+        Some(Self { lo, hi, general })
+    }
+
+    fn nearest(&self, x: &[f64]) -> Vec<f64> {
+        x.iter()
+            .enumerate()
+            .map(|(i, v)| v.round().clamp(self.lo[i], self.hi[i]))
+            .collect()
+    }
+
+    // One unit toward `x`, or away from it at the end of the domain.
+    fn shift(&self, target: &mut [f64], i: usize, x: f64) {
+        let t = target[i];
+        let step = if x >= t { 1. } else { -1. };
+
+        if let Some(v) = [t + step, t - step]
+            .into_iter()
+            .find(|v| (self.lo[i]..=self.hi[i]).contains(v))
+        {
+            target[i] = v;
+        }
+    }
+}
+
+struct Trajectory {
+    // One integer value per integer column, by position in `ids`.
+    target: Vec<f64>,
+    visited: HashSet<u64>,
+    rounds_since_perturb: u32,
+    rng: Rng,
+}
+
+impl Trajectory {
+    fn new(index: usize, target: Vec<f64>) -> Self {
+        Self {
+            target,
+            visited: HashSet::new(),
+            rounds_since_perturb: 0,
+            rng: Rng(SEED ^ (index as u64).wrapping_mul(0xd6e8_feb8_6659_fd93)),
+        }
+    }
+
+    // FP's next target from the rounding `next` of the projection `x`.
+    fn step(&mut self, d: &Domains, x: &[f64], mut next: Vec<f64>) {
+        if next == self.target {
+            let flips = FLIPS / 2 + self.rng.below(FLIPS + 1);
+            let mut far: Vec<_> = (0..x.len()).filter(|&i| x[i] != next[i]).collect();
+            far.sort_by(|&a, &b| (x[b] - next[b]).abs().total_cmp(&(x[a] - next[a]).abs()));
+
+            for &i in far.iter().take(flips as usize) {
+                d.shift(&mut next, i, x[i]);
+            }
+        }
+        self.rounds_since_perturb += 1;
+
+        if self.visited.contains(&fingerprint(&next)) || self.rounds_since_perturb >= RESTART {
+            self.rounds_since_perturb = 0;
+
+            for _ in 0..RETRIES {
+                self.perturb(d, x, &mut next);
+                let h = fingerprint(&next);
+
+                if next != self.target && !self.visited.contains(&h) {
+                    break;
+                }
+            }
+        }
+        self.visited.insert(fingerprint(&self.target));
+        self.target = next;
+    }
+
+    // Fischetti, Glover and Lodi: a binary moves when its distance plus
+    // max(r, 0) exceeds one half, with r uniform on [-0.3, 0.7]. Up to a
+    // tenth of the general integers are redrawn over their domains.
+    fn perturb(&mut self, d: &Domains, x: &[f64], target: &mut [f64]) {
+        let draws = d.general.len().min((d.general.len() / 10).max(10));
+
+        for _ in 0..draws {
+            let i = d.general[self.rng.below(d.general.len() as u64) as usize];
+            let t = target[i];
+            // Infinite or huge domains are redrawn near the current target.
+            let (lo, hi) = if d.hi[i] - d.lo[i] < 1e9 {
+                (d.lo[i], d.hi[i])
+            } else {
+                let w = FLIPS as f64;
+                ((t - w).max(d.lo[i]), (t + w).min(d.hi[i]))
+            };
+            target[i] = (lo + (self.rng.unit() * (hi - lo + 1.)).floor()).min(hi);
+        }
+
+        for i in 0..target.len() {
+            if d.hi[i] - d.lo[i] == 1.
+                && (x[i] - target[i]).abs() + (self.rng.unit() - 0.3).max(0.) > 0.5
+            {
+                d.shift(target, i, x[i]);
+            }
+        }
+    }
+}
+
+struct Pump<'a> {
+    p: &'a Problem,
+    ids: &'a [usize],
+    lo: &'a [f64],
+    hi: &'a [f64],
+    limits: &'a mut Limits,
+    domains: Domains,
+    // The auxiliary column of each integer position that has one.
+    aux: Vec<Option<usize>>,
+    // Columns and rows of one trajectory's projection.
+    width: usize,
+    solver: Solver,
+    trajectories: Vec<Trajectory>,
+    tolerance: f64,
+    // Rows with integer columns only, checked before a completion LP.
+    pure: Vec<usize>,
+    completion: Option<Solver>,
+    checked: HashSet<u64>,
+}
+
+impl<'a> Pump<'a> {
+    fn new(
+        p: &'a Problem,
+        ids: &'a [usize],
+        lo: &'a [f64],
+        hi: &'a [f64],
+        root: &[f64],
+        limits: &'a mut Limits,
+    ) -> Option<Self> {
+        let (n, m) = (p.num_vars(), p.num_rows());
+        let a = p.constraints();
+
+        if ids.is_empty()
+            || a.nnz() > MAX_NONZEROS
+            || root.len() != n
+            || root.iter().any(|v| !v.is_finite())
+        {
+            return None;
+        }
+        let domains = Domains::new(ids, lo, hi)?;
+
+        let mut aux = vec![None; ids.len()];
+
+        for (k, &i) in domains.general.iter().enumerate() {
+            aux[i] = Some(n + k);
+        }
+        let g = domains.general.len();
+        let width = n + g;
+
+        // Row m + 2k bounds x - d from above and row m + 2k + 1 bounds x + d
+        // from below, both at the target.
+        let mut ptr = Vec::with_capacity(m + 2 * g + 1);
+        let mut idx = Vec::with_capacity(a.nnz() + 4 * g);
+        let mut val = Vec::with_capacity(a.nnz() + 4 * g);
+
+        ptr.push(0);
+
+        for i in 0..m {
+            let (cols, values) = a.row(i);
+            idx.extend_from_slice(cols);
+            val.extend_from_slice(values);
+            ptr.push(u32::try_from(val.len()).ok()?);
+        }
+
+        for (k, &i) in domains.general.iter().enumerate() {
+            for sign in [-1., 1.] {
+                idx.extend([ids[i] as u32, (n + k) as u32]);
+                val.extend([1., sign]);
+                ptr.push(u32::try_from(val.len()).ok()?);
+            }
+        }
+        let matrix = Csr::from_raw_parts(m + 2 * g, width, ptr, idx, val).ok()?;
+
+        let free = vec![f64::INFINITY; 2 * g];
+        let rows = Bounds::new(
+            [
+                p.row_bounds().lower(),
+                &free.iter().map(|v| -v).collect::<Vec<_>>(),
+            ]
+            .concat(),
+            [p.row_bounds().upper(), &free].concat(),
+        )
+        .ok()?;
+
+        let vars = Bounds::new(
+            [lo, &vec![0.; g]].concat(),
+            [hi, &vec![f64::INFINITY; g]].concat(),
+        )
+        .ok()?;
+        let single = Problem::minimize(vec![0.; width], matrix, rows, vars).ok()?;
+        let projection =
+            relaxation_batch(&single, &vec![single.var_bounds().clone(); TRAJECTORIES]).ok()?;
+
+        let mut integer = vec![false; n];
+
+        for &j in ids {
+            integer[j] = true;
+        }
+
+        let pure = (0..m)
+            .filter(|&i| a.row(i).0.iter().all(|&j| integer[j as usize]))
+            .collect();
+
+        let mixed = ids.len() < n;
+        let completion = (mixed && n <= COMPLETION_SIZE && m <= COMPLETION_SIZE)
+            .then(|| {
+                let settings = Settings {
+                    tolerance: limits.tolerance,
+                    control: limits.control.clone(),
+                    ..Settings::default()
+                };
+                Solver::new_simplex(p, settings).ok()
+            })
+            .flatten();
+
+        let x: Vec<_> = ids.iter().map(|&j| root[j]).collect();
+        let first = domains.nearest(&x);
+        let trajectories = (0..TRAJECTORIES)
+            .map(|k| Trajectory::new(k, first.clone()))
+            .collect();
+
+        let settings = Settings {
+            tolerance: START_TOLERANCE,
+            control: limits.control.clone(),
+            ..Settings::default()
+        };
+        let mut pump = Self {
+            p,
+            ids,
+            lo,
+            hi,
+            limits,
+            domains,
+            aux,
+            width,
+            solver: Solver::new(&projection, settings).ok()?,
+            trajectories,
+            tolerance: START_TOLERANCE,
+            pure,
+            completion,
+            checked: HashSet::new(),
+        };
+        pump.load();
+
+        // Start every lane at the root with the auxiliary columns at their
+        // distances and zero prices.
+        let mut start = vec![0.; width * TRAJECTORIES];
+
+        for (lane, t) in pump.trajectories.iter().enumerate() {
+            for j in 0..n {
+                start[j * TRAJECTORIES + lane] = root[j];
+            }
+            for (i, &col) in pump.aux.iter().enumerate() {
+                if let Some(col) = col {
+                    start[col * TRAJECTORIES + lane] = (root[ids[i]] - t.target[i]).abs();
+                }
+            }
+        }
+
+        let duals = vec![0.; pump.solver.problem().num_rows()];
+        pump.solver.warm_start(&start, &duals).ok()?;
+        Some(pump)
+    }
+
+    // Writes every trajectory's ℓ1 distance into the projection: the
+    // objective, the constant that makes it the distance itself, and the
+    // auxiliary rows of interior targets.
+    fn load(&mut self) {
+        let k = TRAJECTORIES;
+        let m = self.p.num_rows();
+
+        let mut cost = vec![0.; self.width * k];
+        let rows = self.solver.problem().row_bounds();
+        let (mut lower, mut upper) = (rows.lower().to_vec(), rows.upper().to_vec());
+        let mut offset = 0.;
+
+        for (lane, t) in self.trajectories.iter().enumerate() {
+            for (i, &j) in self.ids.iter().enumerate() {
+                let (lo, hi, v) = (self.domains.lo[i], self.domains.hi[i], t.target[i]);
+                let interior = v > lo && v < hi;
+
+                if let Some((col, aux)) = self.aux[i].map(|c| (c - self.p.num_vars(), c)) {
+                    let (below, above) = ((m + 2 * col) * k + lane, (m + 2 * col + 1) * k + lane);
+                    (lower[below], upper[below]) = (f64::NEG_INFINITY, f64::INFINITY);
+                    (lower[above], upper[above]) = (f64::NEG_INFINITY, f64::INFINITY);
+
+                    if interior {
+                        cost[aux * k + lane] = 1.;
+                        upper[below] = v;
+                        lower[above] = v;
+                        continue;
+                    }
+                }
+
+                if lo == hi {
+                    continue;
+                }
+
+                if v == lo {
+                    cost[j * k + lane] = 1.;
+                    offset -= v;
+                } else {
+                    cost[j * k + lane] = -1.;
+                    offset += v;
+                }
+            }
+        }
+
+        let rows = Bounds::new(lower, upper).expect("auxiliary rows keep valid bounds");
+        self.solver
+            .set_row_bounds(rows)
+            .expect("same number of rows");
+        self.solver.set_objective(cost).expect("finite unit costs");
+        self.solver
+            .problem
+            .set_offset(offset)
+            .expect("finite integer targets");
+    }
+
+    // Solves the projections of all trajectories together. Returns each
+    // lane's original columns, or `None` once the relaxation is infeasible,
+    // the iterate breaks down or nothing is left to spend.
+    fn project(&mut self) -> Option<Vec<Vec<f64>>> {
+        let time = self.limits.deadline.map(|t| {
+            t.saturating_duration_since(Instant::now())
+                .min(PROJECTION_TIME)
+        });
+
+        if self.limits.iterations == 0 || time == Some(Duration::ZERO) {
+            return None;
+        }
+        let settings = &mut self.solver.settings;
+        settings.tolerance = self.tolerance;
+        settings.time_limit = time;
+        settings.iteration_limit = self.limits.iterations.min(PROJECTION_ITERATIONS);
+        self.tolerance = (self.tolerance * DECAY).max(FLOOR);
+
+        let lp = self.solver.solve();
+        self.limits.iterations = self.limits.iterations.saturating_sub(lp.iterations);
+
+        if matches!(
+            lp.status,
+            Status::Infeasible | Status::Unbounded | Status::NumericalError | Status::DeviceError
+        ) {
+            return None;
+        }
+
+        let k = TRAJECTORIES;
+
+        Some(
+            (0..k)
+                .map(|lane| (0..self.p.num_vars()).map(|j| lp.x[j * k + lane]).collect())
+                .collect(),
+        )
+    }
+
+    // Checks the integer assignment `target` once, keeping the continuous
+    // columns of `x` or reoptimizing them with the integers fixed.
+    fn complete(&mut self, target: &[f64], x: &[f64]) -> Option<Incumbent> {
+        if !self.checked.insert(fingerprint(target)) {
+            return None;
+        }
+
+        let mut point = x.to_vec();
+
+        for (&j, &v) in self.ids.iter().zip(target) {
+            point[j] = v;
+        }
+
+        let rows = self.p.row_bounds();
+
+        if self
+            .pure
+            .iter()
+            .any(|&i| certificate::row_violation(self.p, rows, i, &point) > 1e-6)
+        {
+            return None;
+        }
+
+        let tolerance = self.limits.tolerance;
+
+        if let Some(found) = candidate(self.p, point.clone(), self.ids, tolerance) {
+            return Some(found);
+        }
+
+        if self.ids.len() == self.p.num_vars() {
+            return None;
+        }
+
+        if let Some(found) = repair::continuous(self.p, self.ids, point, tolerance) {
+            return Some(found);
+        }
+
+        let solver = self.completion.as_mut()?;
+        let (mut lo, mut hi) = (self.lo.to_vec(), self.hi.to_vec());
+
+        for (&j, &v) in self.ids.iter().zip(target) {
+            (lo[j], hi[j]) = (v, v);
+        }
+        solver.set_var_bounds(Bounds::new(lo, hi).ok()?).ok()?;
+        solver.settings.iteration_limit = self.limits.iterations.min(COMPLETION_ITERATIONS);
+        solver.settings.time_limit = self.limits.deadline.map(|t| {
+            t.saturating_duration_since(Instant::now())
+                .min(PROJECTION_TIME)
+        });
+
+        if solver.settings.iteration_limit == 0
+            || solver.settings.time_limit == Some(Duration::ZERO)
+        {
+            return None;
+        }
+        let lp = solver.solve();
+        self.limits.iterations = self.limits.iterations.saturating_sub(lp.iterations);
+
+        if lp.status != Status::Optimal {
+            return None;
+        }
+
+        candidate(self.p, lp.x, self.ids, tolerance)
+    }
+
+    fn run(&mut self, root: &[f64], stop: &impl Fn() -> bool) -> Option<Incumbent> {
+        for lane in 0..TRAJECTORIES {
+            let target = self.trajectories[lane].target.clone();
+
+            if let Some(point) = self.complete(&target, root) {
+                return Some(point);
+            }
+        }
+
+        let mut rounds = 0;
+
+        while !stop() && (self.limits.deadline.is_some() || rounds < UNTIMED_ROUNDS) {
+            rounds += 1;
+            let projected = self.project()?;
+
+            for (lane, x) in projected.iter().enumerate() {
+                let integers: Vec<_> = self.ids.iter().map(|&j| x[j]).collect();
+                // PDFP §7.3: the nearest rounding of the projection itself
+                // is often feasible before the targets converge.
+                let nearest = self.domains.nearest(&integers);
+
+                if let Some(point) = self.complete(&nearest, x) {
+                    return Some(point);
+                }
+                self.trajectories[lane].step(&self.domains, &integers, nearest);
+                let target = self.trajectories[lane].target.clone();
+
+                if let Some(point) = self.complete(&target, x) {
+                    return Some(point);
+                }
+            }
+
+            self.load();
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn limits() -> Limits {
+        Limits {
+            deadline: None,
+            iterations: u64::MAX,
+            control: None,
+            tolerance: 1e-8,
+        }
+    }
+
+    // max x0 + x1 + x2 subject to xi + xj <= 1 on a triangle. The LP
+    // optimum puts every column at one half, and rounding it up breaks
+    // every row.
+    fn triangle() -> Problem {
+        let a = Csr::from_triplets(
+            3,
+            3,
+            [
+                (0, 0, 1.),
+                (0, 1, 1.),
+                (1, 1, 1.),
+                (1, 2, 1.),
+                (2, 0, 1.),
+                (2, 2, 1.),
+            ],
+        )
+        .unwrap();
+        Problem::maximize(
+            vec![1.; 3],
+            a,
+            Bounds::at_most(vec![1.; 3]).unwrap(),
+            Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn pump_a_fractional_root_to_a_verified_packing() {
+        let p = triangle();
+        let b = p.var_bounds();
+        let point = trial(
+            &p,
+            &[0, 1, 2],
+            b.lower(),
+            b.upper(),
+            &[0.5; 3],
+            &mut limits(),
+            || false,
+        )
+        .expect("a feasible packing");
+
+        assert!(point.x.iter().all(|&v| v == 0. || v == 1.));
+        assert!(
+            [(0, 1), (1, 2), (0, 2)]
+                .iter()
+                .all(|&(i, j)| point.x[i] + point.x[j] <= 1.)
+        );
+    }
+
+    #[test]
+    fn project_a_general_integer_onto_an_interior_target() {
+        // x in [0, 10] with 2.5 <= x + y <= 8 and a continuous y in [0, 1].
+        let p = Problem::minimize(
+            vec![0.; 2],
+            Csr::from_triplets(1, 2, [(0, 0, 1.), (0, 1, 1.)]).unwrap(),
+            Bounds::new(vec![2.5], vec![8.]).unwrap(),
+            Bounds::new(vec![0.; 2], vec![10., 1.]).unwrap(),
+        )
+        .unwrap();
+        let b = p.var_bounds();
+        let mut limits = limits();
+        let mut pump = Pump::new(&p, &[0], b.lower(), b.upper(), &[2.5, 0.], &mut limits).unwrap();
+
+        // Without the distance to an interior target the warm start at
+        // the root would already be optimal.
+        pump.trajectories[0].target = vec![5.];
+        pump.load();
+        let x = &pump.project().unwrap()[0];
+        assert!((x[0] - 5.).abs() < 0.05, "{x:?}");
+    }
+
+    #[test]
+    fn a_stopped_pump_returns_nothing() {
+        let p = triangle();
+        let b = p.var_bounds();
+        let mut limits = limits();
+        assert!(
+            trial(
+                &p,
+                &[0, 1, 2],
+                b.lower(),
+                b.upper(),
+                &[0.5; 3],
+                &mut limits,
+                || true
+            )
+            .is_none()
+        );
+        assert_eq!(limits.iterations, u64::MAX);
+    }
+
+    #[test]
+    fn a_repeated_target_is_perturbed_to_an_unvisited_one() {
+        let d = Domains::new(&[0, 1, 2, 3, 4, 5], &[0.; 6], &[1.; 6]).unwrap();
+        let mut t = Trajectory::new(0, vec![0.; 6]);
+        let cycle = vec![1., 0., 1., 0., 1., 0.];
+        t.visited.insert(fingerprint(&cycle));
+        t.step(&d, &[0.5; 6], cycle.clone());
+
+        assert_ne!(t.target, cycle);
+        assert_ne!(t.target, vec![0.; 6]);
+        assert!(!t.visited.contains(&fingerprint(&t.target)));
+    }
+
+    #[test]
+    fn a_stalled_target_flips_its_farthest_columns() {
+        let d = Domains::new(&[0, 1, 2], &[0.; 3], &[1.; 3]).unwrap();
+        let mut t = Trajectory::new(0, vec![1.; 3]);
+        t.step(&d, &[0.6, 0.9, 1.], vec![1.; 3]);
+        assert_eq!(t.target, [0., 0., 1.]);
+    }
+}

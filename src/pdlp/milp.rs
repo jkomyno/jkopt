@@ -63,6 +63,7 @@ mod pool;
 mod precedence;
 mod prices;
 mod pricing;
+mod pump;
 mod quota;
 mod reduce;
 mod repair;
@@ -1959,6 +1960,47 @@ fn search(
 
                         if let Some(point) =
                             jump::from_root(original, integer_columns, &lo, &hi, &lp.x, stop)
+                            && sign * point.objective >= bound
+                        {
+                            result.first_incumbent_time = Some(start.elapsed());
+                            best = sign * point.objective;
+                            result.incumbent = Some(point);
+                        }
+                    }
+
+                    if result.nodes == 1
+                        && sparse_dive
+                        && split.is_some()
+                        && result.incumbent.is_none()
+                        && !expired()
+                    {
+                        let remaining = settings
+                            .time_limit
+                            .map(|t| t.saturating_sub(start.elapsed()));
+                        let deadline = remaining.map(|t| Instant::now() + t / 10);
+                        let spendable = settings.iteration_limit.saturating_sub(result.iterations);
+                        let mut limits = pump::Limits {
+                            deadline,
+                            iterations: spendable / 10,
+                            control: settings.control.clone(),
+                            tolerance: settings.tolerance.min(1e-8),
+                        };
+
+                        let stop = || {
+                            settings.cancelled() || deadline.is_some_and(|t| Instant::now() >= t)
+                        };
+                        let found = pump::trial(
+                            original,
+                            integer_columns,
+                            &lo,
+                            &hi,
+                            &lp.x,
+                            &mut limits,
+                            stop,
+                        );
+                        result.iterations += spendable / 10 - limits.iterations;
+
+                        if let Some(point) = found
                             && sign * point.objective >= bound
                         {
                             result.first_incumbent_time = Some(start.elapsed());
