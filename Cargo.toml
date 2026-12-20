@@ -82,7 +82,7 @@ wasm-bindgen-futures = "0.4"
 
 # Commands act on the solver alone unless they select the C interface.
 [workspace]
-members = ["capi"]
+members = ["capi", "embedded"]
 exclude = [".fuzz"]
 
 # Blank-line lints, run by `mise run lint`. Keep the revision aligned with mise.toml.
