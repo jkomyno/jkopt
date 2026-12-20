@@ -26,7 +26,7 @@ use web_time::Instant;
 use super::certificate::{self, Certificate};
 use super::kkt::{self, Kkt, Products};
 use super::scaling::{self, Scaling};
-use super::{Residuals, STEP_SAFETY, Settings, Solution, Status};
+use super::{Point, Residuals, STEP_SAFETY, Settings, Solution, Status, presolve};
 use crate::problem::{Bounds, Problem};
 use crate::sparse::Csr;
 
@@ -604,8 +604,11 @@ fn recession_residual(problem: &Problem, x: &[f64], ax: &[f64]) -> f64 {
 /// in `f64`. The settings' tolerance, limits and control apply as on the PDHG
 /// path; the device, precision and thread count are ignored.
 pub(super) fn solve(problem: &Problem, settings: &Settings, start: Instant) -> Solution {
+    // Bound propagation proves some LPs infeasible before any step. The PDHG
+    // path runs the same check, and the paper presolves with PSLP.
+    let proof = presolve::inspect(problem, &mut Point::zero(problem), settings, start);
     let mut session = Session::new(problem);
-    session.run(problem, settings, start)
+    session.run(problem, settings, start, proof)
 }
 
 /// The state of one solve.
@@ -673,7 +676,13 @@ impl Session {
         (x, y)
     }
 
-    fn run(&mut self, problem: &Problem, settings: &Settings, start: Instant) -> Solution {
+    fn run(
+        &mut self,
+        problem: &Problem,
+        settings: &Settings,
+        start: Instant,
+        mut proof: Option<Certificate>,
+    ) -> Solution {
         let (rows, cols) = (problem.num_rows(), problem.num_vars());
         let embedding = &self.embedding;
         let mut work = embedding.work();
@@ -690,6 +699,9 @@ impl Session {
         let mut products = Products::default();
 
         let (status, certificate) = loop {
+            if let Some(proof) = proof.take() {
+                break (proof.status(), Some(proof));
+            }
             settings.report(iterations);
 
             if iterations >= settings.iteration_limit {
