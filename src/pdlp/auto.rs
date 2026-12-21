@@ -85,7 +85,29 @@ fn try_interior(problem: &Problem, iterations: u64) -> bool {
             * 8
             >= 7 * n;
     }
+
     if m < 512 {
+        if n >= 4 * m && problem.row_bounds().lower() == problem.row_bounds().upper() {
+            // Column j contributes at most d_j choose 2 off-diagonal
+            // pairs to the normal matrix. Counting repeats gives a cheap
+            // upper bound independent of row and column order. Reserve
+            // the Newton trial for at most a sixth of all possible pairs.
+            let mut degrees = vec![0_u16; n];
+            let mut remaining = m * (m - 1) / 12;
+
+            for &j in a.col_idx() {
+                let degree = &mut degrees[j as usize];
+
+                if usize::from(*degree) > remaining {
+                    return false;
+                }
+                remaining -= usize::from(*degree);
+                *degree += 1;
+            }
+
+            return true;
+        }
+
         // The matrix-free step is available on wide, one-sided systems.
         return n >= 2 * m && a.nnz() / n >= 4 && one_sided(problem);
     }
@@ -1203,6 +1225,27 @@ mod tests {
                 );
                 assert!(reduction_plan(&p, budget - 1).is_none());
             }
+        }
+    }
+
+    #[test]
+    fn wide_equalities_count_pairs_independently_of_row_order() {
+        let m = 384;
+        let n = 4 * m;
+
+        for (degree, stride) in [(4, 1), (4, 101), (6, 1), (6, 101)] {
+            let entries =
+                (0..n).flat_map(|j| (0..degree).map(move |d| ((j + d * stride) % m, j, 1.)));
+
+            let p = Problem::minimize(
+                vec![1.; n],
+                Csr::from_triplets(m, n, entries).unwrap(),
+                Bounds::equal_to(vec![1.; m]).unwrap(),
+                Bounds::nonnegative(n),
+            )
+            .unwrap();
+
+            assert_eq!(try_interior(&p, u64::MAX), degree == 4);
         }
     }
 
