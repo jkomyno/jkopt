@@ -103,6 +103,14 @@ dbg_macro = "warn"
 todo = "warn"
 unimplemented = "warn"
 
+# Opt in to whole-program optimization for long CPU runs. Keep unwind
+# support for library users and leave portable distribution builds alone.
+[profile.speed]
+inherits = "release"
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
 # The profile that 'dist' will build with
 [profile.dist]
 inherits = "release"

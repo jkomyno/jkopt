@@ -56,6 +56,21 @@ Nix is not used. `Cargo.toml` declares the minimum supported Rust version (1.100
 Use `mise exec -- cargo ...` in terminals, editors, and agent sessions so tools
 and the Mr Boxington Cargo wrapper come from `mise.toml`.
 
+### Build for the local CPU
+
+For long CPU runs, the optional `speed` profile uses optimization level 3,
+one code generation unit and whole-program LTO. To also use the build
+host's instruction set, run
+
+```sh
+RUSTFLAGS="-C target-cpu=native" mise exec -- cargo build --locked --profile speed --features direct --bin jkopt
+target/speed/jkopt --help
+```
+
+Keep native artifacts on compatible CPUs. The [paired measurements](benchmarks/speed.md#cargo)
+show mixed results, so measure the intended workload before paying for the longer link.
+Portable releases and distribution settings are unchanged.
+
 ## Make a change
 
 Keep each change focused on one problem. Put reusable behavior in `src/lib.rs`
