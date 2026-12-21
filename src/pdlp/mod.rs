@@ -419,6 +419,16 @@ impl PrimalWeight {
             self.best = (self.value, imbalance);
         }
     }
+
+    // On a cone face the dual drift can vanish while equality rows
+    // still need work. A collapsing weight then shrinks every dual
+    // step. Once residuals have agreed within a factor of two, keep
+    // at least a quarter of that weight while primal error dominates.
+    fn protect_feasibility(&mut self, kkt: &Kkt) {
+        if self.best.1 <= std::f64::consts::LOG10_2 && kkt.primal > kkt.dual {
+            self.value = self.value.max(0.25 * self.best.0);
+        }
+    }
 }
 
 /// A warm-startable solver session for one linear program.
@@ -1820,6 +1830,10 @@ impl Pdhg {
                 }
                 self.weight
                     .update(primal_drift, dual_drift, &kkt, self.exact_diagonal);
+
+                if !problem.cones().is_empty() && problem.quadratic().is_none() {
+                    self.weight.protect_feasibility(&kkt);
+                }
                 self.restarted = true;
                 restarts += 1;
                 epoch_iterations = 0;
@@ -2106,6 +2120,27 @@ mod tests {
     use super::engine::{DeviceFailure, Pending};
     use super::*;
     use crate::sparse::Csr;
+
+    #[test]
+    fn cone_weight_floor_requires_observed_balance_and_primal_dominance() {
+        let mut residuals = kkt::evaluate(&problem(), &[0.; 2], &[0.; 2], &mut Products::default());
+        residuals.primal = 1e-4;
+        residuals.dual = 1e-8;
+        let mut weight = PrimalWeight::INITIAL;
+        weight.value = 1e-3;
+        weight.protect_feasibility(&residuals);
+        assert_eq!(weight.value, 1e-3);
+
+        residuals.dual = residuals.primal;
+        weight.update(1., 1., &residuals, false);
+        let balanced = weight.value;
+        weight.value = balanced / 100.;
+        weight.protect_feasibility(&residuals);
+        assert_eq!(weight.value, balanced / 100.);
+        residuals.dual = 1e-10;
+        weight.protect_feasibility(&residuals);
+        assert_eq!(weight.value, balanced / 4.);
+    }
 
     #[test]
     fn exact_diagonal_uses_drift_even_when_stationarity_is_nearly_exact() {
