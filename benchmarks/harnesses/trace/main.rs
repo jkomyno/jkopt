@@ -134,14 +134,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
 
             println!(
-                "{epoch}\t{}\t{:?}\t{}\t{}\t{}\t{}\t{:?}",
+                "{epoch}\t{}\t{:?}\t{}\t{}\t{}\t{}\t{:?}\t{}",
                 elapsed.as_nanos(),
                 r.status,
                 r.iterations,
                 r.nodes,
                 r.incumbent.as_ref().map_or(f64::NAN, |v| v.objective),
                 r.best_bound.unwrap_or(f64::NAN),
-                r.method
+                r.method,
+                r.first_incumbent_time
+                    .map_or_else(|| "-".to_owned(), |t| t.as_nanos().to_string())
             );
 
             if repeat.is_zero()

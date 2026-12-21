@@ -164,28 +164,166 @@ describe("native comparisons", () => {
     try {
       const dir = await mkdtemp(join(root, "run-"));
       const id = dir.slice(root.length + 1);
+      const config = { ...PROFILES.all!, overrideTrials: 2, schedule: "a", scheduledByFamily: { lp: 2, qp: 2 } };
       const manifest: Manifest = {
         schema: SCHEMA_VERSION, run: id, profile: "all", created: "", git: { rev: "a", dirty: false },
         machine: { cpu: "cpu", gpu: null, memory_gib: 8, cores: 4, os: "linux", arch: "arm64" },
-        solvers: { jkopt: "1" }, config: { schedule: "a" },
+        solvers: { jkopt: "1" }, config,
       };
       const path = join(dir, "rows.jsonl");
       const checkpoint = join(dir, "checkpoint.json");
       await publish(join(dir, "manifest.json"), JSON.stringify(manifest));
-      await publish(checkpoint, JSON.stringify({ completed: 1, total: 3 }));
-      const rows = [row({ run: id }), row({ run: id, instance: "b" })];
-      const saved = rows.map((r) => JSON.stringify(r) + "\n").join("");
-      await publish(path, saved + '{"partial"');
-      expect((await load([dir]))[0]!.settings[0]!.instances).toEqual(["afiro"]);
+      await publish(checkpoint, JSON.stringify({ completed: 2, total: 4 }));
+      const qp = row({ run: id, instance: "hs35", suite: "maros", family: "qp" });
+      const rows = [row({ run: id }), row({ run: id, trial: 1 }), qp, { ...qp, trial: 1 }];
+      const keys = rows.map(cellKey);
+      const prefix = (n: number) => rows.slice(0, n).map((r) => JSON.stringify(r) + "\n").join("");
+      await publish(path, prefix(2));
+      expect(await resumeOffset(path, id, keys)).toBe(2);
+      await publish(path, prefix(3) + '{"partial"');
+      const report = (await load([dir]))[0]!;
+      expect(report.settings.map((s) => s.family)).toEqual(["lp"]);
+      expect(report.coverage).toEqual([
+        { family: "lp", scheduled: 2, completed: 2, available: 2, checked: 2 },
+        { family: "qp", scheduled: 2, completed: 0, available: 0, checked: 0 },
+      ]);
       expect(await unfinished(root, manifest)).toBe(id);
-      expect(await unfinished(root, { ...manifest, config: { schedule: "b" } })).toBeUndefined();
-      expect(await resumeOffset(path, id, rows.map(cellKey))).toBe(2);
-      expect(await Bun.file(path).text()).toBe(saved);
-      await expect(resumeOffset(path, id, [])).rejects.toThrow("Unexpected measurement");
-      await publish(checkpoint, JSON.stringify({ completed: 3, total: 3, finished: true }));
+      for (const change of [{ schema: 1 as const }, { config: { ...config, schedule: "b" } },
+        { git: { rev: "b", dirty: false } }, { solvers: { highs: "2" } }]) {
+        expect(await unfinished(root, { ...manifest, ...change })).toBeUndefined();
+      }
+      expect(await resumeOffset(path, id, keys)).toBe(3);
+      expect(await Bun.file(path).text()).toBe(prefix(3));
+      await expect(resumeOffset(path, id, keys.toReversed())).rejects.toThrow("Unexpected measurement");
+      await publish(checkpoint, JSON.stringify({ completed: 3, total: 4 }));
+      const partial = (await load([dir]))[0]!;
+      expect(partial.settings[1]!.summary[0]!).toMatchObject({ solved: 0, available: 0, sgm_ms: null });
+      await publish(path, prefix(3) + JSON.stringify({ ...rows[3], schema: 1 }) + "\n");
+      await expect(resumeOffset(path, id, keys)).rejects.toThrow("Unexpected measurement");
+      await publish(checkpoint, JSON.stringify({ completed: 4, total: 4, finished: true }));
+      await expect(load([dir])).rejects.toThrow("does not match manifest");
+      await publish(path, prefix(4));
+      expect((await load([dir]))[0]!.settings[1]!.summary[0]!.solved).toBe(1);
       expect(await unfinished(root, manifest)).toBeUndefined();
     } finally {
       await rm(root, { recursive: true });
     }
   });
+});
+
+describe("MILP scorecard", () => {
+  const valid = { sense: "min", point_checked: true, bound_consistent: true,
+    reference_agrees: false, proof_verified: false } as const;
+  const mip = (over: Partial<Row> = {}) => row({
+    family: "milp", suite: "miplib", instance: "supportcase22", limit_s: 1, objective: 109, bound: 109,
+    ref_status: "best_known", ref_objective: 110, gap: 0, milp: valid, ...over,
+  });
+  const inf = mip({
+    status: "infeasible", objective: null, bound: null, gap: null, ref_status: "infeasible", ref_objective: null,
+    milp: { ...valid, point_checked: false, bound_consistent: false, reference_agrees: true },
+  });
+
+  test("legacy claims remain readable but cannot provide new evidence", () => {
+    const old = parseRow(mip({ schema: 1, milp: undefined }));
+    expect(summarize([old])[0]!.summary[0]!.milp).toBeUndefined();
+    const unknown = parseRow({ ...old, status: "infeasible", objective: null, ref_status: null });
+    expect(summarize([unknown])[0]!.summary[0]!.solved).toBe(0);
+    expect(summarize([row({ schema: 1, ref_status: null })])[0]!.summary[0]!.median_ref_error).toBe(1e-9);
+    expect(() => parseRow({ ...old, schema: SCHEMA_VERSION })).toThrow(/milp/);
+    expect(() => parseRow({ ...old, schema: 3 })).toThrow(/schema/);
+    expect(parseMeasurement(mip({ status: "unavailable", checked: false, milp: null })).checked).toBe(false);
+  });
+
+  test("requires supporting evidence and validates first-incumbent time including zero", () => {
+    expect(parseRow(mip({ first_incumbent_ms: 0 })).first_incumbent_ms).toBe(0);
+    for (const t of [-1, 10.1]) expect(() => parseRow(mip({ first_incumbent_ms: t }))).toThrow(/first_incumbent/);
+    for (const invalid of [
+      mip({ gap: 1.1e-6 }), mip({ gap: -1 }), mip({ objective: null }), mip({ bound: null }),
+      mip({ checked: false, status: "time_limit", milp: null }),
+      mip({ milp: { ...valid, reference_agrees: true } }),
+      { ...inf, ref_status: "unknown" }, { ...inf, objective: 1 },
+      { ...inf, ref_status: "best_known", milp: { ...inf.milp!, reference_agrees: false, proof_verified: true } },
+      mip({ ref_status: "infeasible" }),
+      { ...inf, milp: { ...inf.milp!, reference_agrees: false } },
+    ]) expect(() => parseRow(invalid)).toThrow(/milp/);
+    expect(parseRow(mip({ raw_status: "gaplimit", gap: 1e-6 })).checked).toBe(true);
+  });
+
+  test("distinguishes reference agreement, replay, numerical completion and unsupported claims", () => {
+    const rows = [
+      parseRow(inf),
+      parseRow({ ...inf, instance: "unsupported", ref_status: null, checked: false,
+        milp: { ...inf.milp!, reference_agrees: false }, error: "check: unsupported" }),
+      parseRow({ ...inf, instance: "proof", ref_status: null,
+        milp: { ...inf.milp!, reference_agrees: false, proof_verified: true } }),
+      parseRow(mip({ instance: "completed" })),
+    ];
+    const result = summarize(rows)[0]!.summary[0]!;
+    expect(result.solved).toBe(3);
+    expect(result.milp).toMatchObject({ reference: 1, infeasible_reference: 1, proofs: 1, numerical: 1, points: 1 });
+  });
+
+  test("requires every planned trial with a valid time and includes the exact deadline", () => {
+    const profile = { ...PROFILES.all!, overrideTrials: 2 };
+    const exact = mip({ solve_ms: 1000 });
+    const check = (rows: Row[]) => summarize(rows, profile)[0]!.summary[0]!;
+    expect(check([exact])).toMatchObject({ solved: 0, available: 0, sgm_ms: null });
+    expect(check([exact, exact]).solved).toBe(0);
+    expect(check([exact, mip({ trial: 1 })]).solved).toBe(1);
+    expect(check([exact, mip({ trial: 1, checked: false })]).solved).toBe(0);
+    for (const solve_ms of [1000.001, -1, null]) {
+      const result = check([exact, mip({ trial: 1, solve_ms })]);
+      expect(result).toMatchObject({ solved: 0, checked: 1, late: solve_ms === 1000.001 ? 1 : 0 });
+      expect(result.sgm_ms).toBeCloseTo(1000);
+      expect(result.milp!.points).toBe(0);
+    }
+  });
+
+  test("retains final values on limits without inferring an optimum or a deadline point", () => {
+    const rows = [
+      mip({ status: "time_limit", checked: false, first_incumbent_ms: 0, gap: 1 / 109, bound: 108 }),
+      mip({ instance: "late", solve_ms: 1000.001 }),
+    ];
+    const setting = summarize(rows)[0]!;
+    const ours = setting.outcomes["jkopt/cpu-f64"]!.supportcase22!;
+    expect(ours.ref_error).toBeNull();
+    expect(ours.milp).toMatchObject({ objective: 109, bound: 108, improvement: 1, first_incumbent_ms: 0 });
+    expect(setting.summary[0]!.milp!.points).toBe(1);
+    const text = renderFamily([{ machine: "m", settings: [setting], manifests: [] }], "milp")!;
+    expect(text).toContain("110 best known | 109 (TL)");
+    expect(text).toContain("109 (late)");
+    expect(text).toContain("0 ms (TL)");
+  });
+
+  test("compares each usable metric separately with sense-aware ties and one-sided coverage", () => {
+    const timeout = (over: Partial<Row>) => mip({ status: "time_limit", checked: false, ...over });
+    const peer = (over: Partial<Row>) => timeout({ solver: "highs", variant: "default", ...over });
+    const max = { ...valid, sense: "max" } as const;
+    const rows = [
+      timeout({ objective: 109, bound: 100, gap: 9 / 109 }),
+      peer({ objective: 110, bound: 101, gap: 9 / 110 }),
+      timeout({ instance: "max", milp: max, objective: 111, bound: 112, gap: 1 / 111 }),
+      peer({ instance: "max", milp: max, objective: 110, bound: 113, gap: 3 / 110 }),
+      timeout({ instance: "noPoint", objective: null, gap: null, milp: { ...valid, point_checked: false } }),
+      peer({ instance: "noPoint", bound: 109 - 1e-7 }),
+      timeout({ instance: "flag" }), peer({ instance: "flag", error: "check: crossed bound" }),
+      timeout({ instance: "slow", solve_ms: 1001 }), peer({ instance: "slow" }),
+      timeout({ instance: "failed", status: "numerical" }), peer({ instance: "failed", status: "error" }),
+      timeout({ instance: "disputed", status: "optimal" }), peer({ instance: "disputed", status: "optimal" }),
+    ];
+    const m = summarize(rows)[0]!.summary[1]!.milp!;
+    expect(m.objective).toEqual({ wins: 2, ties: 0, losses: 0, jkopt_only: 1, peer_only: 2 });
+    expect(m.bound).toEqual({ wins: 1, ties: 1, losses: 1, jkopt_only: 1, peer_only: 1 });
+    expect(m.gap).toEqual({ wins: 1, ties: 0, losses: 1, jkopt_only: 1, peer_only: 2 });
+  });
+});
+
+test("license restrictions leave 61 solved among 63 available of 77 scheduled", () => {
+  const rows = Array.from({ length: 77 }, (_, i) => row({ instance: String(i), solver: "gurobi",
+    checked: i < 61, status: i < 61 ? "optimal" : i < 63 ? "error" : "unavailable" }));
+  const settings = summarize(rows);
+  expect(settings[0]!.summary[0]!).toMatchObject({ solved: 61, available: 63, instances: 77, sgm_ms: null });
+  const index = renderIndex([{ machine: "m", settings, manifests: [] }]);
+  expect(index).toContain("61/63");
+  expect(index).toContain("77 instances");
 });

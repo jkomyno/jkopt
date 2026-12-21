@@ -1,6 +1,6 @@
 import { mkdir, readdir, rename, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { cellKey, parseRow, type Manifest } from "./schema.ts";
+import { cellKey, parseRow, SCHEMA_VERSION, type Manifest } from "./schema.ts";
 
 export interface Progress {
   completed: number;
@@ -43,7 +43,7 @@ export async function resumeOffset(path: string, run: string, keys: string[]) {
   const lines = text.slice(0, end).split("\n").slice(0, -1);
   lines.forEach((line, i) => {
     const row = parseRow(JSON.parse(line));
-    if (row.run !== run || cellKey(row) !== keys[i]) throw new Error(`Unexpected measurement at ${path}:${i + 1}`);
+    if (row.schema !== SCHEMA_VERSION || row.run !== run || cellKey(row) !== keys[i]) throw new Error(`Unexpected measurement at ${path}:${i + 1}`);
   });
   if (end < text.length) await truncate(path, Buffer.byteLength(text.slice(0, end)));
   return lines.length;

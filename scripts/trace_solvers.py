@@ -219,7 +219,9 @@ def native(binary, case, path, tmp, limits, tol, window):
                     return {"status": "MemoryLimit"}
     if proc.returncode:
         return {"status": f"Exit{proc.returncode}", "error": err.strip()[:160]}
-    epoch, ns, status, iters, nodes, cost, bound, method = output.strip().split("\t")
+    fields = output.strip().split("\t")
+    first = fields.pop() if kind == "milp" and len(fields) == 9 else "-"
+    epoch, ns, status, iters, nodes, cost, bound, method = fields
     if window:
         counts = Counter()
         start = int(epoch)
@@ -236,6 +238,8 @@ def native(binary, case, path, tmp, limits, tol, window):
         "nodes": int(nodes),
         "method": method,
     }
+    if first != "-":
+        row["first_incumbent_ms"] = int(first) / 1e6
     for key, value in (("objective", cost), ("bound", bound)):
         if math.isfinite(float(value)):
             row[key] = float(value)

@@ -1,4 +1,4 @@
-import type { Family } from "./schema.ts";
+import { cellKey, FAMILIES, type Family } from "./schema.ts";
 
 /** One solver configuration. The variant names the settings in results. */
 export interface SolverSpec {
@@ -170,6 +170,88 @@ export function settings(profile: Profile, suite: string, family: Family, overri
     eligible: (s: SolverSpec) => s.families.includes(family) &&
       (suite !== "miplib-infeas" || grid.solvers.includes(s)),
   };
+}
+
+export interface Instance {
+  instance: string;
+  family: Family;
+  ref_objective: number | null;
+  ref_status: string | null;
+  available: boolean;
+}
+
+export interface Cell {
+  suite: string;
+  instance: Instance;
+  spec: SolverSpec;
+  tolerance: number;
+  limit_s: number;
+  trial: number;
+  position: number;
+}
+
+export function key(c: Cell) {
+  return cellKey({ ...c, instance: c.instance.instance, solver: c.spec.solver, variant: c.spec.variant });
+}
+
+export const BALANCED_ORDER = "balanced-v1";
+
+// Keep the first pass cheap. The second pass adds larger inputs, known
+// infeasibility, a control without an optimum and a best-known objective.
+const FIRST: Record<Family, string> = {
+  lp: "netlib/afiro", qp: "maros/hs35", socp: "cblib/chainsing-1000-1", milp: "lots/lots-4",
+};
+const NEXT = [
+  "netlib/scsd8", "maros/qpcboei2", "lots/lots-8", "stress/enlight4",
+  "netlib/pilot87", "controls/packing-1", "difficult/neos-3009394-lami",
+];
+
+/** Reorder only complete model blocks after filters and solver rotation. */
+export function schedule(
+  profile: Profile, instances: Map<string, Instance[]>, solvers: readonly SolverSpec[],
+  trials?: number, balanced = false,
+) {
+  const blocks: Cell[][] = [];
+  const scheduledByFamily: Partial<Record<Family, number>> = {};
+  for (const [suite, models] of instances) {
+    models.forEach((instance, index) => {
+      const out: Cell[] = [];
+      const grid = settings(profile, suite, instance.family, trials);
+      const eligible = solvers.filter(grid.eligible);
+      for (const tolerance of grid.tolerances) {
+        for (const limit_s of grid.limits) {
+          for (let trial = 0; trial < grid.trials; trial++) {
+            const shift = (trial + index) % Math.max(eligible.length, 1);
+            const order = [...eligible.slice(shift), ...eligible.slice(0, shift)];
+            order.forEach((spec, position) =>
+              out.push({ suite, instance, spec, tolerance, limit_s, trial, position }),
+            );
+          }
+        }
+      }
+      if (out.length) {
+        blocks.push(out);
+        scheduledByFamily[instance.family] = (scheduledByFamily[instance.family] ?? 0) + out.length;
+      }
+    });
+  }
+
+  const panel = new Set<Cell[]>();
+  if (balanced) {
+    const byName = new Map(blocks.map((b) => [b[0]!.suite + "/" + b[0]!.instance.instance, b]));
+    for (const family of FAMILIES) {
+      const block = byName.get(FIRST[family]) ?? blocks.find((b) => b[0]!.instance.family === family);
+      if (block) panel.add(block);
+    }
+    for (const name of NEXT) {
+      const block = byName.get(name);
+      if (block) panel.add(block);
+    }
+  }
+  const plan = [...panel].flat();
+  const panelSize = plan.length;
+  for (const block of blocks) if (!panel.has(block)) plan.push(...block);
+  return { plan, panelSize, scheduledByFamily };
 }
 
 export function duration(ms: number | null): string {

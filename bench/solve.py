@@ -232,7 +232,7 @@ def cone_adapter(name):
 def mip_worker(task):
     """compare_miplib workers run in a child process and export their incumbent."""
     def run(job):
-        command = mip.worker(task, job.path, str(job.limit), job.point)
+        command = mip.worker(task, job.path, str(job.limit), job.point, "--gap", str(job.tol))
         result = mip.solve(command, job.path, job.limit + 30)
         row = {"status": result["status"], "error": result.get("detail") or None}
         for key, field, kind in (("seconds", "solve_s", float), ("nodes", "nodes", int),
@@ -266,18 +266,40 @@ def ray_checked(job, row):
 
 
 def milp_checked(job, claim):
-    """trace_solvers.verify for MILP, keeping the checker's violation and accepting proven infeasibility."""
+    """Distinguish a checked point, an uncontradicted bound and reference agreement."""
     sign = -1 if mip.maximizes(job.path) else 1
-    if error := mip.audit(job.case, claim, sign):
+    evidence = claim["milp"] = dict(sense="max" if sign < 0 else "min", point_checked=False,
+                                    bound_consistent=False, reference_agrees=False, proof_verified=False)
+    status, known = claim["status"], job.case["status"]
+    first = claim.pop("first_incumbent_ms", None)
+    if status == "Infeasible" and job.point.exists():
+        raise ValueError("infeasible status with a solution")
+    if "objective" in claim:
+        with redirect_stdout(io.StringIO()) as out:
+            mip.verify(job.path, job.point, claim["objective"])
+        claim["primal"] = float(out.getvalue().split()[-1])
+        evidence["point_checked"] = True
+    if first is not None:
+        seconds = finite(claim.get("seconds"))
+        if not evidence["point_checked"] or seconds is None or not 0 <= first <= seconds * 1e3:
+            raise ValueError("invalid first incumbent time")
+        claim["first_incumbent_ms"] = first
+    if error := mip.audit(job.case, claim, sign, gap=job.tol):
         raise ValueError(error)
-    if "objective" not in claim:
-        return claim["status"] == "Infeasible"
-    with redirect_stdout(io.StringIO()) as out:
-        mip.verify(job.path, job.point, claim["objective"])
-    claim["primal"] = float(out.getvalue().split()[-1])
-    if "bound" in claim:
-        claim["gap"] = abs(claim["objective"] - claim["bound"]) / max(1, abs(claim["objective"]))
-    return claim["status"] == "Optimal"
+    if status == "Infeasible":
+        if known != "inf":
+            raise ValueError("unsupported infeasibility claim")
+        evidence["reference_agrees"] = True
+        return True
+    if "bound" in claim and math.isfinite(claim["bound"]):
+        evidence["bound_consistent"] = True
+        if evidence["point_checked"]:
+            cost = claim["objective"]
+            claim["gap"] = max(0.0, sign * (cost - claim["bound"])) / max(1, abs(cost))
+    if status == "Optimal" and known == "opt" and job.case["objective"]:
+        ref = job.case["objective"]
+        evidence["reference_agrees"] = abs(claim["objective"] - float(ref)) <= mip.slack(ref)
+    return status == "Optimal"
 
 
 def cone_checked(job, claim):
@@ -299,7 +321,11 @@ def checked(job, row, status):
         # The relaxation worker creates the marker only after Certificate::verify.
         ok = status == job.case["status"] and job.point.is_file() and job.point.read_text() == status
     elif job.family == "milp":
-        ok = milp_checked(job, claim)
+        try:
+            ok = milp_checked(job, claim)
+        except (ValueError, OSError, KeyError, ArithmeticError) as error:
+            claim["error"] = f"check: {error}"
+            ok = False
     elif status == "infeasible" and job.suite == "infeasible":
         ok = ray_checked(job, row)
     elif status != "optimal":
@@ -357,7 +383,7 @@ SOLVERS = {
         {"default": ("lp", "qp", "milp")}),
     "scip": Solver(
         "pyscipopt",
-        table(optimal=["Optimal"], infeasible=["Infeasible"], unbounded=["Unbounded"],
+        table(optimal=["Optimal", "gaplimit"], infeasible=["Infeasible"], unbounded=["Unbounded"],
               time_limit=["TimeLimit"], node_limit=["nodelimit", "totalnodelimit", "stallnodelimit"],
               memory_limit=["memlimit"]),
         {"milp": mip_worker("scip")}, {"default": ("milp",)}),
@@ -532,7 +558,12 @@ def measure(args, case, source, tmp):
         except (ValueError, OSError, KeyError, ArithmeticError) as error:
             ok, claim = False, row
             out["error"] = f"check: {error}"
-        meaningful = out["status"] not in ("infeasible", "unbounded")
+        if family == "milp":
+            out["milp"] = claim.get("milp")
+            out["error"] = claim.get("error") or out["error"]
+            out["first_incumbent_ms"] = finite(claim.get("first_incumbent_ms"))
+            ok = ok and not out["error"]
+        meaningful = family == "milp" or out["status"] not in ("infeasible", "unbounded")
         out.update(checked=bool(ok), objective=finite(claim.get("objective")) if meaningful else None,
                    bound=finite(claim.get("bound")) if meaningful else None, gap=finite(claim.get("gap")),
                    primal=finite(claim.get("primal")), dual=finite(claim.get("dual")),
@@ -544,7 +575,7 @@ def measure(args, case, source, tmp):
         out.update(status="unavailable", error=str(error))
     except Exception as error:  # noqa: BLE001 - every failure is a measured outcome
         out["error"] = f"{type(error).__name__}: {error}"[:500]
-    if out.get("objective") is not None and ref is not None:
+    if out.get("objective") is not None and ref is not None and (family != "milp" or out["ref_status"] == "optimal"):
         out["ref_error"] = abs(out["objective"] - ref) / max(1, abs(ref))
     keys = ("solve_ms", "iterations", "nodes", "objective", "bound", "ref_error", "gap", "primal",
             "dual", "first_incumbent_ms", "peak_mib")

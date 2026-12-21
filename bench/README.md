@@ -24,6 +24,34 @@ starts. Allow several GB for datasets and hours to days for a full run.
 Use `mise run bench -- --quick` to test the setup on nine problems. Use
 `--dry-run` to preview CPU counts without downloading datasets or starting jobs.
 
+### Cover every family early
+
+Use `--balanced` for a new run that may be interrupted. Preview a small CPU panel with
+
+```sh
+mise run bench -- --quick --balanced --cpu --dry-run \
+  --instance afiro --instance hs35 --instance chainsing-1000-1 --instance lots-4
+```
+
+Remove `--dry-run` to collect 22 trials at ten seconds each. One trial per
+solver checks collection. It gives little evidence about performance variation.
+To collect the full grid use `mise run bench -- --balanced --cpu`.
+
+The `balanced-v1` schedule starts with one whole model for each selected family
+in LP, QP, SOCP and MILP order. If a preferred model is filtered out, the first
+eligible one in that family takes its place. The next blocks include a larger
+LP, a second QP and lot size, an infeasible MILP, a control with no reference
+and a difficult best-known case when selected. The rest keep their original
+suite order. Within each model the solver rotation, trials, limits and
+tolerances are unchanged. Each early model gets its own checkpoint.
+Local runs prepare only that model when the data source permits it. Some
+generators and archive downloads prepare the entire suite in one step.
+
+New manifests record planned trial counts in `config.scheduledByFamily`.
+Balanced runs also record `config.order`. The schedule hash covers every
+ordered trial key. Use the same options when resuming. Keep the original
+checkout and manifest for an older run.
+
 ## Categories
 
 The default includes all four categories and the HSD experiment. For a single
@@ -66,6 +94,13 @@ invocation starts a fresh one. For a custom `--out` directory also supply
 `--resume <run>`. Use `mise run bench-render` to regenerate the combined report.
 Each run has its own tables so revisions and machines stay separate.
 
+Counts by family refer to trials, including each scheduled appearance of an
+input. Suite comparisons stay separate. Thirteen stress inputs repeat an
+archive digest from another suite. Even their metadata can differ. For
+example, `stress/supportcase22` lacks the best-known value 110 listed for
+`miplib/supportcase22`. Neither entry establishes an optimum. Preserve both
+sources and avoid pooling their results across suites.
+
 ## GPU selection
 
 Local runs keep CPU results for comparison. Add `--cpu` to skip GPU probing. On macOS, the runner probes Metal
@@ -90,10 +125,10 @@ and an explicit `--modal` each time. No other flag enables remote execution.
 
 | Field | Meaning |
 | --- | --- |
-| `solve_ms` | The solver call alone, after the model is read. |
+| `solve_ms` | Elapsed solver time after model reading. The native jkopt and Clarabel timers include solver construction. |
 | `wall_ms` | The adapter process, including start-up, reading and checking. |
 | `status`, `raw_status` | The normalized termination and what the solver said. |
-| `checked` | An independent check, outside the timed region, accepted the answer at the cell's tolerance. |
+| `checked` | The family checker accepted the result outside the timed region. Deadline compliance is recorded separately. |
 | `ref_error` | \|objective − reference\| / max(1, \|reference\|) against the manifest's known optimum. |
 | `gap` | The relative duality gap recomputed from the returned points, or the MILP gap between incumbent and bound. |
 | `primal`, `dual` | Independent residuals in original units. |
@@ -102,18 +137,40 @@ and an explicit `--modal` each time. No other flag enables remote execution.
 
 Timings use milliseconds internally. Markdown and terminal output use ns, µs,
 ms, seconds or longer units according to size. The speedup table divides each
-competitor’s median by jkopt’s median on each jointly verified instance and
+competitor’s median by jkopt’s median on each instance both solved on time and
 reports the geometric mean and pair count. Values above 1× favor jkopt.
-Precision medians use each solver’s verified results. Read the coverage counts
+Accuracy medians use each solver’s on-time successes. Read the coverage counts
 alongside them. Unavailable packages and license limits are excluded from
 coverage and suppress the full-suite time aggregate for that solver.
 
-The renderer counts an instance as solved only if every trial was checked.
-It reports the shifted geometric mean of the median solve time, counting unsolved
+An instance counts as solved only when all planned trials passed the family
+check and each solver time was between zero and the time limit, inclusive.
+Missing times and late returns count as unsolved.
+The renderer reports the shifted geometric mean of the median solve time, counting unsolved
 instances at the time limit, with a 10 ms shift for continuous families and 1 s
 for MILP. Relative columns divide by `jkopt/cpu-f64`. *Paired / jkopt* is the
 geometric mean of per-instance ratios over instances both solvers solved. With
 several trials, only nonoverlapping timing ranges count as faster or slower.
+
+### MILP evidence
+
+New comparisons use a relative gap target of `1e-6` for all solvers and the
+audit. Feasibility, bound direction and agreement with known optima have
+separate checks. Legacy comparison scripts retain their `1e-8` study default.
+Schema 1 remains readable. Start a fresh run for schema 2.
+
+A numerical completion needs a checked point and a consistent reported bound
+within the gap target. Infeasibility needs a matching reference or an
+independently replayed proof. The checker records these separately in `milp`.
+The adapters currently provide no general MILP tree replay. Counts overlap.
+A valid point can count on a timeout. Best-known values get signed improvement
+(positive is better) and no error-to-optimum statistic.
+
+The evidence counts cover on-time results. A late point describes the final
+return only. Unavailable trials and incomplete blocks exclude that instance
+from the available denominator. Objective, bound and gap rankings use
+separate sets of on-time, unflagged pairs. Parentheses show how often only
+jkopt or only its peer supplied a usable value among available pairs.
 
 ## Fairness
 

@@ -57,20 +57,24 @@ const ratio = (v: number | null | undefined) => (v == null ? "-" : v >= 100 ? `$
 
 function overview(setting: Setting) {
   const milp = setting.family === "milp";
-  const head = ["Solver", "Solved", "Time SGM (ms)", "Time / jkopt", "Paired / jkopt", "Error to optimum", milp ? "MIP gap" : "Duality gap", milp ? "Nodes" : "Iterations"];
+  const evidence = milp && setting.summary.some((s) => s.milp);
+  const head = ["Solver", "Solved / available", "Time SGM (ms)", "Time / jkopt", "Paired / jkopt", "Error to optimum", milp ? "MIP gap" : "Duality gap", milp ? "Nodes" : "Iterations",
+    ...(evidence ? ["Gap closed", "Valid points", "Reference matches", "Of which infeasible", "Proofs replayed", "Late returns"] : [])];
   const fastest = Math.min(...setting.summary.map((s) => s.sgm_ms ?? Infinity));
   const row = (s: SeriesSummary) =>
     el(
       "tr",
       {},
       el("td", {}, `${s.series}${s.version ? ` ${s.version}` : ""}`),
-      el("td", { className: "num" }, `${s.solved}/${s.instances}`),
+      el("td", { className: "num" }, `${s.solved}/${s.available ?? s.instances}`),
       el("td", { className: s.sgm_ms === fastest ? "num best" : "num" }, sig(s.sgm_ms)),
       el("td", { className: "num" }, s.solver === "jkopt" && s.variant === "cpu-f64" ? "1.00×" : ratio(s.ratio)),
       el("td", { className: "num" }, s.paired ? `${ratio(s.paired_ratio)} (${s.paired})` : "-"),
       el("td", { className: "num" }, sci(s.median_ref_error)),
       el("td", { className: "num" }, sci(s.median_gap)),
       el("td", { className: "num" }, sig(milp ? s.median_nodes : s.median_iterations)),
+      ...(evidence ? [s.milp?.numerical, s.milp?.points, s.milp?.reference, s.milp?.infeasible_reference,
+        s.milp?.proofs, s.late].map((n) => el("td", { className: "num" }, String(n ?? "-"))) : []),
     );
   return el(
     "table",
@@ -126,8 +130,11 @@ function renderResults(groups: Group[]) {
       ...groups.flatMap((g) => {
         const settings = g.settings.filter((s) => s.family === family);
         if (!settings.length) return [];
+        const c = g.coverage?.find((item) => item.family === family);
         return [
           el("h3", {}, g.machine),
+          ...(c ? [el("p", {}, `Raw trials · ${c.scheduled ?? "?"} scheduled · ${c.completed} saved · ${c.available} available · ${c.checked} checked including late`)] : []),
+          ...(family === "milp" && g.manifests[0]?.schema === 1 ? [el("p", {}, "Legacy run. Separate MILP evidence is unavailable.")] : []),
           ...settings.flatMap((s) => [
             el("h4", {}, `${s.suite}, tolerance ${s.tolerance.toExponential(0)}, ${s.limit_s} s limit, ${s.instances.length} instances`),
             overview(s),

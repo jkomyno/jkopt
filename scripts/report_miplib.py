@@ -17,7 +17,7 @@ def read(path):
 
 def usable(row, field):
     return (
-        not row["check"] and bool(row.get(field)) and math.isfinite(float(row[field]))
+        not row["check"] and row.get(field) not in (None, "") and math.isfinite(float(row[field]))
     )
 
 
@@ -44,7 +44,7 @@ def validate(rows, manifest):
             not r["check"]
             and r["status"]
             == {"opt": "Optimal", "best": "Optimal", "inf": "Infeasible"}[m["status"]]
-            and 0 <= float(r["solve_s"]) <= float(r["limit_s"])
+            and on_time(r)
         )
         if int(r["accepted"]) != passed:
             raise ValueError(f"inconsistent acceptance for {r['name']} {r['solver']}")
@@ -72,6 +72,7 @@ def summarize(rows):
         "models": len(rows),
         "accepted": sum(int(r["accepted"]) for r in rows),
         "points": sum(usable(r, "objective") for r in rows),
+        "on_time_points": sum(usable(r, "objective") and on_time(r) for r in rows),
         "bounds": sum(usable(r, "bound") for r in rows),
         "gap_samples": len(gaps),
         "median_gap": median(gaps) if gaps else "-",
@@ -86,7 +87,10 @@ def summarize(rows):
 
 
 def shared_coverage(rows):
-    """Count proofs and feasible objectives on mutually supported, unflagged inputs."""
+    """Count accepted returns and feasible objectives on shared unflagged inputs.
+
+    The legacy " proofs" keys count acceptances, including reference agreement.
+    """
     by_name = {}
     for r in rows:
         if not r["check"] and r["status"] not in {
@@ -128,7 +132,7 @@ def pairs(rows, field):
 
 
 def paired_speedups(rows, field="solve_s"):
-    """Reference time divided by jkopt time on jointly accepted proofs."""
+    """Reference time divided by jkopt time on jointly accepted returns."""
     if field not in ("solve_s", "wall_s"):
         raise ValueError(f"unsupported time field {field}")
     samples = {}
@@ -149,6 +153,15 @@ def paired_speedups(rows, field="solve_s"):
     }
 
 
+def verdict(ours, other, field):
+    a, b = float(ours[field]), float(other[field])
+    if math.isclose(a, b, rel_tol=1e-8, abs_tol=1e-8):
+        return "tie"
+    # A maximization problem has an upper bound. Gaps are already normalized.
+    smaller = field == "gap" or ours["sense"] == ("max" if field == "bound" else "min")
+    return "win" if (a < b) == smaller else "loss"
+
+
 def paired_wins(rows, field):
     """Compare finite, unflagged results on the common support of each pair."""
     if field not in ("objective", "bound", "gap"):
@@ -156,20 +169,28 @@ def paired_wins(rows, field):
     wins = {}
     for ours, other in pairs(rows, field):
         solver = other["solver"]
-        a, b = float(ours[field]), float(other[field])
-        # A maximization problem has an upper bound. Gaps are already
-        # normalized to the same orientation in compare_miplib.py.
-        smaller = field == "gap" or (
-            ours["sense"] == ("max" if field == "bound" else "min")
-        )
         tally = wins.setdefault(f"jkopt vs {solver}", Counter())
-        if math.isclose(a, b, rel_tol=1e-8, abs_tol=1e-8):
-            tally["tie"] += 1
-        elif (a < b) == smaller:
-            tally["jkopt"] += 1
-        else:
-            tally[solver] += 1
+        result = verdict(ours, other, field)
+        tally[{"win": "jkopt", "loss": solver, "tie": "tie"}[result]] += 1
     return {k: dict(v) for k, v in wins.items()}
+
+
+def paired_joint(rows):
+    """Count objective and bound outcomes jointly on pairs with two usable gaps."""
+    wins = {}
+    for ours, other in pairs(rows, "gap"):
+        if all(usable(r, k) for r in (ours, other) for k in ("objective", "bound")):
+            outcome = (verdict(ours, other, "objective"), verdict(ours, other, "bound"))
+            wins.setdefault(other["solver"], Counter())[outcome] += 1
+    return wins
+
+
+def on_time(row):
+    try:
+        elapsed, limit = float(row.get("solve_s")), float(row.get("limit_s"))
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(limit) and 0 <= elapsed <= limit
 
 
 def paired_costs(rows):
@@ -191,6 +212,7 @@ def main():
         if len(manifest) != len(names):
             parser.error("unknown input in --names")
     solvers = validate(rows, manifest)
+    print("Legacy acceptances include reference agreement on infeasibility. No general MILP tree replay was performed.")
     for label, dev in [("all", None), ("development", "1"), ("other", "0")]:
         cohort = [r for r in rows if dev is None or r["development"] == dev]
         if not cohort:
@@ -200,13 +222,18 @@ def main():
             print(label, s, *(f"{k}={v}" for k, v in summarize(runs).items()))
             print(" ", dict(sorted(Counter(r["status"] for r in runs).items())))
         for s, coverage in sorted(shared_coverage(cohort).items()):
-            print(label, "shared inputs with", s, coverage)
-        for field in ("objective", "bound", "gap"):
-            if wins := paired_wins(cohort, field):
-                print(label, f"paired {field} wins", wins)
+            labels = {k.replace(" proofs", " accepted"): v for k, v in coverage.items()}
+            print(label, "shared inputs with", s, labels)
+        timely = [r for r in cohort if on_time(r)]
+        for scope, results in (("final", cohort), ("on-time", timely)):
+            for field in ("objective", "bound", "gap"):
+                if wins := paired_wins(results, field):
+                    print(label, scope, f"paired {field} wins", wins)
+            for solver, counts in sorted(paired_joint(results).items()):
+                print(label, scope, solver, "objective/bound", counts.total(), dict(counts))
         for field in ("solve_s", "wall_s"):
             if speedups := paired_speedups(cohort, field):
-                print(label, f"paired proof speedups ({field})", speedups)
+                print(label, f"paired accepted speedups ({field})", speedups)
     failures = [r for r in rows if r["check"]]
     for r in failures:
         print(r["name"], r["solver"], r["check"])

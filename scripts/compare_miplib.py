@@ -61,20 +61,23 @@ def export(point, columns):
             print(name, value, sep="\t", file=output)
 
 
-def highs_worker(path, seconds, point=None):
+def highs_worker(path, seconds, point=None, gap=TOL):
     """Solve in this process and print the fields that `measure` reads."""
     model = highspy.Highs()
     model.silent()
     for key, value in (
         ("threads", 1),
-        ("mip_rel_gap", TOL),
-        ("mip_abs_gap", TOL),
+        ("mip_rel_gap", gap),
+        ("mip_abs_gap", gap),
         ("mip_feasibility_tolerance", TOL),
         ("primal_feasibility_tolerance", TOL),
         ("dual_feasibility_tolerance", TOL),
     ):
         if model.setOptionValue(key, value) != highspy.HighsStatus.kOk:
             raise ValueError(f"HiGHS rejected option {key}")
+    if any(model.getOptionValue(key) != (highspy.HighsStatus.kOk, gap)
+           for key in ("mip_rel_gap", "mip_abs_gap")):
+        raise ValueError("HiGHS did not apply the requested MIP gap")
     if model.readModel(path) == highspy.HighsStatus.kError:
         print(f"HiGHS could not read {path}", file=sys.stderr)
         return 2
@@ -106,7 +109,7 @@ def highs_worker(path, seconds, point=None):
     return 0 if status == "Optimal" else 1
 
 
-def gurobi_worker(path, seconds, point):
+def gurobi_worker(path, seconds, point, gap=TOL):
     """Run the optional local optimizer and export the incumbent for independent audit."""
     import gurobipy as gp
 
@@ -116,8 +119,10 @@ def gurobi_worker(path, seconds, point):
             env.start()
             with gp.read(path, env=env) as model:
                 model.Params.Threads = 1
-                model.Params.MIPGap = TOL
-                model.Params.MIPGapAbs = TOL
+                model.Params.MIPGap = gap
+                model.Params.MIPGapAbs = gap
+                if model.Params.MIPGap != gap or model.Params.MIPGapAbs != gap:
+                    raise ValueError("Gurobi did not apply the requested MIP gap")
                 model.Params.IntFeasTol = TOL
                 model.Params.FeasibilityTol = TOL
                 model.Params.OptimalityTol = TOL
@@ -153,7 +158,7 @@ def gurobi_worker(path, seconds, point):
         return 2
 
 
-def scip_worker(path, seconds, point=None):
+def scip_worker(path, seconds, point=None, gap=TOL):
     """Solve with SCIP in this process and print the fields that `measure` reads."""
     import pyscipopt
 
@@ -162,14 +167,16 @@ def scip_worker(path, seconds, point=None):
     model.readProblem(path)
     # SCIP's default feasibility tolerance is 1e-6. Match the other solvers.
     for key, value in (
-        ("limits/gap", TOL),
-        ("limits/absgap", TOL),
+        ("limits/gap", gap),
+        ("limits/absgap", gap),
         ("numerics/feastol", TOL),
         ("parallel/maxnthreads", 1),
         ("lp/threads", 1),
         ("limits/time", float(seconds)),
     ):
         model.setParam(key, value)
+    if any(model.getParam(key) != gap for key in ("limits/gap", "limits/absgap")):
+        raise ValueError("SCIP did not apply the requested MIP gap")
     start = perf_counter()
     model.optimize()
     elapsed = perf_counter() - start
@@ -188,7 +195,7 @@ def scip_worker(path, seconds, point=None):
                            for v in model.getVars()))
     # SCIP reports an infinite bound as ±1e20. Omit it like HiGHS does.
     bound = model.getDualbound()
-    if status in ("Optimal", "TimeLimit") and abs(bound) < model.infinity():
+    if status in ("Optimal", "TimeLimit", "gaplimit") and abs(bound) < model.infinity():
         print(f"best bound {bound!r}")
     print(f"nodes {model.getNNodes()}")
     print(f"time {elapsed:.9f}")
@@ -242,7 +249,7 @@ def slack(reference):
     return max(TOL * max(1.0, abs(float(value))), rounding)
 
 
-def audit(row, run, sign=1):
+def audit(row, run, sign=1, *, gap=None):
     """Describe the first false claim in a run, or return an empty string.
 
     Use sign -1 for maximization, so that bounds are always lower bounds here.
@@ -255,8 +262,11 @@ def audit(row, run, sign=1):
     scale = TOL * max(1.0, abs(cost)) if math.isfinite(cost) else 0.0
     if bound > cost + scale:
         return "bound crosses the objective"
+    # Legacy studies allow rounding at their 1e-8 gap. The comparison target
+    # affects only gap closure, never the bound or reference checks.
+    allowed = scale * (1 + 1e-6) if gap is None else gap * max(1.0, abs(cost))
     if status == "Optimal" and not (
-        math.isfinite(cost) and cost - bound <= scale * (1 + 1e-6)
+        math.isfinite(cost) and math.isfinite(bound) and cost - bound <= allowed
     ):
         return "optimal status without a closed gap"
     if status == "Infeasible" and math.isfinite(cost):
@@ -274,7 +284,7 @@ def audit(row, run, sign=1):
         return "bound excludes the reference"
     if known == "opt" and cost < reference - margin:
         return "objective beats the known optimum"
-    if status == "Optimal" and cost > reference + margin:
+    if gap is None and status == "Optimal" and cost > reference + margin:
         return "optimal status above the reference"
     return ""
 
@@ -484,13 +494,20 @@ def main():
 
 
 if __name__ == "__main__":
-    match sys.argv[1:]:
+    args = sys.argv[1:]
+    target = TOL
+    if len(args) >= 2 and args[-2] == "--gap":
+        target = float(args[-1])
+        if not 0 < target < 1:
+            raise ValueError("invalid MIP gap")
+        args = args[:-2]
+    match args:
         case ["--worker-highs", model_path, limit, *point]:
-            sys.exit(highs_worker(model_path, limit, *point))
+            sys.exit(highs_worker(model_path, limit, *point, gap=target))
         case ["--worker-gurobi", model_path, limit, point_path]:
-            sys.exit(gurobi_worker(model_path, limit, point_path))
+            sys.exit(gurobi_worker(model_path, limit, point_path, gap=target))
         case ["--worker-scip", model_path, limit, *point]:
-            sys.exit(scip_worker(model_path, limit, *point))
+            sys.exit(scip_worker(model_path, limit, *point, gap=target))
         case ["--worker-verify", model_path, point_path, value]:
             verify(Path(model_path), Path(point_path), float(value))
         case _:

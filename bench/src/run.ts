@@ -12,12 +12,13 @@ import { parseArgs } from "node:util";
 
 import { compatible, publish, resumeOffset, unfinished } from "./checkpoint.ts";
 import { candidates, detect } from "./device.ts";
-import { duration, settings, SOLVERS, PROFILES, type Profile, type SolverSpec } from "./profiles.ts";
+import {
+  BALANCED_ORDER, duration, key, schedule, settings, SOLVERS, PROFILES,
+  type Cell, type Instance, type Profile, type SolverSpec,
+} from "./profiles.ts";
 import {
   SCHEMA_VERSION,
-  cellKey,
   parseMeasurement,
-  type Family,
   type Machine,
   type Manifest,
   type Measurement,
@@ -27,28 +28,11 @@ import {
 const ROOT = resolve(import.meta.dir, "../..");
 const ADAPTER = join(ROOT, "bench/solve.py");
 
-interface Instance {
-  instance: string;
-  family: Family;
-  ref_objective: number | null;
-  ref_status: string | null;
-  available: boolean;
-}
-
-interface Cell {
-  suite: string;
-  instance: Instance;
-  spec: SolverSpec;
-  tolerance: number;
-  limit_s: number;
-  trial: number;
-  position: number;
-}
-
 const { values: args } = parseArgs({
   options: {
     profile: { type: "string" },
     quick: { type: "boolean" },
+    balanced: { type: "boolean" },
     cpu: { type: "boolean" },
     modal: { type: "boolean" },
     resume: { type: "string" },
@@ -68,6 +52,7 @@ if (args.help) {
 
   --quick              Compare solvers on nine small problems
   --profile NAME       Select a category (default all)
+  --balanced           Start with one complete model per selected family
   --cpu                Skip local GPU probing
   --modal              Request a paid CUDA run on Modal (local or gpu profile)
   --dry-run            Preview without dataset downloads, probes or remote jobs
@@ -153,28 +138,6 @@ async function git() {
   return { rev, dirty, diff: dirty ? Bun.hash(diff).toString() : undefined };
 }
 
-function cells(instances: Map<string, Instance[]>): Cell[] {
-  const out: Cell[] = [];
-  for (const suite of suites) {
-    (instances.get(suite) ?? []).forEach((instance, index) => {
-      const grid = settings(profile, suite, instance.family, trials);
-      const eligible = solvers.filter(grid.eligible);
-      for (const tolerance of grid.tolerances) {
-        for (const limit_s of grid.limits) {
-          for (let trial = 0; trial < grid.trials; trial++) {
-            const shift = (trial + index) % Math.max(eligible.length, 1);
-            const order = [...eligible.slice(shift), ...eligible.slice(0, shift)];
-            order.forEach((spec, position) =>
-              out.push({ suite, instance, spec, tolerance, limit_s, trial, position }),
-            );
-          }
-        }
-      }
-    });
-  }
-  return out;
-}
-
 function failure(cell: Cell, status: Measurement["status"], error: string): Measurement {
   const { spec, instance } = cell;
   return {
@@ -247,8 +210,8 @@ for (const suite of suites) {
     (!keep || keep.includes(i.instance)) && (profile.tolerances[i.family]?.length ?? 0) > 0));
 }
 
-async function ensureInputs(suite: string) {
-  const missing = instances.get(suite)!.filter((i) => !i.available).map((i) => i.instance);
+async function ensureInputs(suite: string, models = instances.get(suite)!) {
+  const missing = models.filter((i) => !i.available).map((i) => i.instance);
   if (!missing.length) return;
   console.error(`Preparing ${missing.length} missing or invalid inputs for ${suite}…`);
   const r = await exec(adapter(null, "fetch", "--suite", suite, ...missing));
@@ -256,6 +219,8 @@ async function ensureInputs(suite: string) {
   const checked = (await json(adapter(null, "list", "--suite", suite))) as Instance[];
   const valid = new Set(checked.filter((i) => i.available).map((i) => i.instance));
   if (missing.some((name) => !valid.has(name))) throw new Error(`${suite}: inputs still missing or invalid`);
+  // Some generators materialize the entire suite in one call.
+  for (const model of instances.get(suite)!) model.available = valid.has(model.instance);
 }
 
 async function prepare(spec: SolverSpec) {
@@ -288,8 +253,12 @@ if (!args.cpu && !args.modal && continuous &&
   }
 }
 
-const plan = cells(instances);
+const { plan, panelSize, scheduledByFamily } = schedule(profile, instances, solvers, trials, args.balanced);
 if (!plan.length) throw new Error("No matching benchmark cells");
+if (args.balanced) {
+  const names = new Set(plan.slice(0, panelSize).map((c) => c.suite + "/" + c.instance.instance));
+  console.error(BALANCED_ORDER, ...names);
+}
 if (args["dry-run"]) {
   console.log(`${plan.length} cells in ${args.out ?? root}`);
   for (const [suite, group] of Map.groupBy(plan, (c) => c.suite)) console.log(`${suite}  ${group.length}`);
@@ -321,12 +290,9 @@ const manifest: Manifest = {
   machine: await machine(),
   solvers: versions,
   config: { ...profile, suites, solvers, overrideTrials: trials, filter: args.instance, modal: Boolean(args.modal),
+    scheduledByFamily, ...(args.balanced && { order: BALANCED_ORDER }),
     schedule: Bun.hash(JSON.stringify(plan.map(key))).toString() },
 };
-function key(c: Cell) {
-  return cellKey({ ...c, instance: c.instance.instance, solver: c.spec.solver, variant: c.spec.variant });
-}
-
 const resume = args.resume ?? (!args.modal && !args.out ? await unfinished(root, manifest) : undefined);
 manifest.run = resume ?? `${new Date().toISOString().replace(/\D/g, "")}-${args.profile}${args.modal ? "-modal" : ""}`;
 const dir = resolve(args.out ?? join(root, manifest.run));
@@ -389,10 +355,11 @@ if (args.modal) {
   let batch = offset;
   for (let i = offset; i < plan.length; i++) {
     const cell = plan[i]!;
-    if (suite !== cell.suite) {
+    const panel = i < panelSize;
+    if (suite !== cell.suite || i === panelSize || (panel && plan[i - 1]?.instance !== cell.instance)) {
       suite = cell.suite;
-      console.error(`\n${suite} · ${plan.filter((c) => c.suite === suite).length} measurements`);
-      await ensureInputs(suite);
+      console.error(`\n${suite} · ${plan.filter((c) => c.suite === suite).length} measurements in suite`);
+      await ensureInputs(suite, panel ? [cell.instance] : instances.get(suite)!);
     }
     const result = versions[cell.spec.solver] == null
       ? { ...failure(cell, "unavailable", "Package or license unavailable"), trial: cell.trial,
@@ -402,7 +369,7 @@ if (args.modal) {
     await appendFile(rowsPath, JSON.stringify(row) + "\n");
     console.error(`[${i + 1}/${plan.length}] ${suite}/${row.instance} ${row.solver}/${row.variant} ${row.status}${row.checked ? " checked" : ""} ${duration(row.solve_ms)}`);
     const next = plan[i + 1];
-    if (next?.suite !== suite || (next.instance !== cell.instance && i + 1 - batch >= 50)) {
+    if (next?.suite !== suite || (next.instance !== cell.instance && (panel || i + 1 - batch >= 50))) {
       batch = i + 1;
       await save(batch, suite);
       await render();

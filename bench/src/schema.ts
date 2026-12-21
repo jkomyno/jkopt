@@ -1,6 +1,14 @@
 /** One benchmark result per solver, instance, settings variant and trial. */
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
+
+export interface MilpEvidence {
+  sense: "min" | "max";
+  point_checked: boolean;
+  bound_consistent: boolean;
+  reference_agrees: boolean;
+  proof_verified: boolean;
+}
 
 export const FAMILIES = ["lp", "qp", "socp", "milp"] as const;
 export type Family = (typeof FAMILIES)[number];
@@ -24,6 +32,7 @@ export type Status = (typeof STATUSES)[number];
 /** What the adapter reports for one solve. Times are milliseconds. */
 export interface Measurement {
   family: Family;
+  milp?: MilpEvidence | null;
   suite: string;
   instance: string;
   solver: string;
@@ -36,9 +45,9 @@ export interface Measurement {
   tolerance: number;
   status: Status;
   raw_status: string;
-  /** An independent check, outside the timed region, accepted the answer. */
+  /** Accepted by the family checker, independently of the time limit. See milp for the evidence. */
   checked: boolean;
-  /** The solver call alone, excluding process start and model reading. */
+  /** Solver time after model reading, including setup when timed by the adapter. */
   solve_ms: number | null;
   iterations: number | null;
   nodes: number | null;
@@ -61,7 +70,7 @@ export interface Measurement {
 
 /** A measurement placed in a run. */
 export interface Row extends Measurement {
-  schema: typeof SCHEMA_VERSION;
+  schema: 1 | typeof SCHEMA_VERSION;
   run: string;
   trial: number;
   /** Order of this solver among the solvers timed on the instance in this trial. */
@@ -80,7 +89,7 @@ export interface Machine {
 }
 
 export interface Manifest {
-  schema: typeof SCHEMA_VERSION;
+  schema: 1 | typeof SCHEMA_VERSION;
   run: string;
   created: string;
   profile: string;
@@ -102,6 +111,13 @@ const oneOf =
 
 const MEASUREMENT: Record<keyof Measurement, Check> = {
   family: oneOf(FAMILIES),
+  milp: (v) => {
+    if (v === null) return true;
+    if (typeof v !== "object") return false;
+    const e = v as MilpEvidence;
+    return (e.sense === "min" || e.sense === "max") &&
+      [e.point_checked, e.bound_consistent, e.reference_agrees, e.proof_verified].every((x) => typeof x === "boolean");
+  },
   suite: str,
   instance: str,
   solver: str,
@@ -133,7 +149,7 @@ const MEASUREMENT: Record<keyof Measurement, Check> = {
 
 const ROW: Record<keyof Row, Check> = {
   ...MEASUREMENT,
-  schema: (v) => v === SCHEMA_VERSION,
+  schema: (v) => v === 1 || v === SCHEMA_VERSION,
   run: str,
   trial: num,
   position: num,
@@ -152,11 +168,40 @@ function parseWith<T>(fields: Record<string, Check>, value: unknown, what: strin
   return value as T;
 }
 
-/** Validates adapter output. Missing optional numbers must be null, never NaN. */
-export const parseMeasurement = (value: unknown, what = "measurement") =>
-  parseWith<Measurement>(MEASUREMENT, value, what);
+function validate<T extends Measurement>(r: T, what: string): T {
+  const first = r.first_incumbent_ms;
+  if (first != null && (first < 0 || r.solve_ms == null || first > r.solve_ms || r.objective == null)) {
+    throw new TypeError(`${what}: invalid first_incumbent_ms`);
+  }
+  if (r.family !== "milp") return r;
+  const e = r.milp;
+  const knownFeasible = ["optimal", "opt", "best_known", "best"].includes(r.ref_status ?? "");
+  const referenceMatchesClaim = r.status === "infeasible"
+    ? r.ref_status === "infeasible"
+    : e?.point_checked && (r.ref_status === "optimal" || r.ref_status === "opt") && r.ref_objective != null;
+  if ((!e && !r.error && r.status !== "unavailable" && r.status !== "error") ||
+      (e?.point_checked && r.objective == null) || (e?.bound_consistent && r.bound == null) ||
+      (first != null && !e?.point_checked) ||
+      (e?.reference_agrees && !referenceMatchesClaim)) {
+    throw new TypeError(`${what}: invalid milp evidence`);
+  }
+  if (r.checked) {
+    const supported = r.status === "infeasible"
+      ? !knownFeasible && r.objective == null && (e?.proof_verified || e?.reference_agrees)
+      : r.status === "optimal" && r.ref_status !== "infeasible" && e?.point_checked && e.bound_consistent &&
+        r.objective != null && r.bound != null && r.gap != null && r.gap >= 0 && r.gap <= r.tolerance;
+    if (!supported || r.error) throw new TypeError(`${what}: incomplete milp evidence`);
+  }
+  return r;
+}
 
-export const parseRow = (value: unknown, what = "row") => parseWith<Row>(ROW, value, what);
+export const parseMeasurement = (value: unknown, what = "measurement") =>
+  validate(parseWith<Measurement>(MEASUREMENT, value, what), what);
+
+export function parseRow(value: unknown, what = "row"): Row {
+  const r = parseWith<Row>(ROW, value, what);
+  return r.schema === 1 ? r : validate(r, what);
+}
 
 /** Identity of a cell in the matrix, used to resume interrupted runs. */
 export const cellKey = (
