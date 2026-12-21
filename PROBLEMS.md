@@ -5,35 +5,32 @@ See [benchmarks](benchmarks/README.md) for run history and
 
 ## High priorities
 
-The [M5 Pro follow-up](benchmarks/solver-follow-up.md) records the current
-measurements and limitations. The balanced panel covers eight selected inputs.
+The [M5 Pro speed and accuracy study](benchmarks/speed.md) records
+the latest comparisons, including failed attempts. The earlier
+[balanced panel](benchmarks/solver-follow-up.md) covers eight selected inputs.
 
-1. **Reduce MILP search cost.** [Replaying the 29 timeouts](benchmarks/milp-reoptimization.md)
-   cut the sum of median times from 36.27 s to 25.17 s at matching node
-   and iteration counts. Four cases saved 9.82 s. First, trace incumbents
-   and bounds on `neos-3754480-nidda` and `timtab1` as the feasibility
-   pump budget changes. Compare a fixed number of projection iterations
-   with the current time share while respecting the global deadline.
-   Then profile sparse basis solves on `assign1-5-8` and rebuilds on
-   `cod105` before changing pricing again.
-   Keep the weighted branching rule until an alternative improves both
-   incumbent and bound quality on unseen inputs.
-2. **Recover more [HSD proofs](benchmarks/solver-follow-up.md#hsd-proof-recovery-and-refinement).**
-   Original-model replay improved from 38 to 41 of 60 on this host.
-   Six infeasible and thirteen unbounded cases still timed out.
-   Separate direction recovery from failures to obtain a feasible start.
-3. **Expand [SOCP coverage](benchmarks/solver-follow-up.md#cone-programs).**
+1. **Reduce MILP search cost.** The [fixed pump budgets](benchmarks/speed.md#mixed-integer-programs)
+   weakened both final bounds. Keep the time share. Profile update density
+   in sparse solves on `assign1-5-8` and fill during rebuilds on `cod105`.
+   Keep weighted branching until a change improves both incumbent and
+   bound quality on unseen inputs.
+2. **Recover more [HSD proofs](benchmarks/speed.md#certificates-and-cones).**
+   Seven of thirteen unbounded timeouts yielded verified directions.
+   Start with the six where phase I reported optimal but recovery failed.
+   Trace multiplier rejection on the six infeasible timeouts.
+3. **Expand [SOCP coverage](benchmarks/speed.md#certificates-and-cones).**
    [Native assignments](benchmarks/conic-assignments.md) took automatic
-   selection from 10/41 to 18/41 at 0.5 s. On the 23 timeouts, start with
-   `nql30` and `nql60`. Trace primal feasibility and gap decay separately
-   before changing scaling or restarts.
+   selection from 10/41 to 18/41 at 0.5 s. On `nql30`, reduce primal
+   error after the gap passes. On `nql60`, address both.
 4. **Choose the [algorithm and device](#algorithm-and-device-selection) on unseen inputs.**
-   Measured routes cover repeats. Test whether structure and setup costs
-   predict the best checked configuration on new inputs and devices.
-5. **Improve [fleet packing](benchmarks/solver-follow-up.md#milp-search).**
-   The conflict check closed 424/436 ordered inputs before any LP and
-   recovered the 327 optimum on seed 3004. Study the full-search timeouts
-   on seeds 5048, 5078 and 6031. Reserve new seeds for confirmation.
+   CPU matching wins cold on the three measured sizes. Validate the
+   crossover for repeated assignments across seeds and devices before
+   routing automatically.
+5. **Improve [fleet packing](benchmarks/speed.md#mixed-integer-programs).**
+   Slot pricing took the historical panel from 424 to 428 zero-node
+   solves out of 436 and closed seed 5048 in both orders. Recover better
+   placements on reversed 5078 and original 7427. Original 6031 needs
+   both a stronger bound and a better point. Reserve new confirmation seeds.
 
 ## Algorithm and device selection
 
@@ -50,11 +47,12 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
 - [ ] **Make automatic dispatch hardware-aware.** Recognize exploitable
   structure before choosing a device. Compare total time and accuracy across
   problem sizes while preserving explicit device requests.
-- [ ] **Test parallel auction algorithms on GPU.** Compare against
-  [CPU matching](src/pdlp/auto/assignment.rs) and GPU PDHG on the same
-  assignments. Verify feasibility and objective error on the original LP.
-- [ ] **Reuse GPU sessions.** Retain device state and buffers across solves.
-  Measure first-solve latency and repeated solves separately.
+- [x] **Test parallel auction algorithms on GPU.** The [Metal experiment](benchmarks/speed.md#gpu-assignment)
+  passed all 65 original-cost checks. On 708×708, the first checked
+  solve took 33.2 ms and repeats took 10.3 ms including the host audit.
+- [ ] **Reuse GPU sessions.** The standalone auction reuses its pipeline
+  and buffers. Measure reuse in the library across changed models and
+  preserve explicit device requests. Test larger assignments and batches.
 - [x] **Report both comparisons in the [benchmark tables](bench/README.md#reuse-a-measured-route).**
   Show checked device times and matched PDHG ratios when measured.
   The local runner can reuse a validated route on the same input.
@@ -65,6 +63,8 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   found points on 30 of 88 difficult development inputs and proved two
   results. All three gains came from one scheduling family. Test whether
   the repair generalizes to other mixed models on fresh inputs.
+  [32 new signed assignments](benchmarks/results/speed/assign.tsv) passed
+  on both builds. Include harder cases with nonconstant objectives.
 - [ ] **Improve incumbent quality and bounds.** On [72 compact models](benchmarks/choices.md#four-solvers-on-72-compact-models),
   Gurobi won 31 paired objective comparisons to jkopt's six and 35 bound
   comparisons to 11. HiGHS and SCIP each won 27 bound comparisons.
@@ -75,7 +75,9 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   1745.123813. The [independent checker](scripts/check_chain_schedule.py)
   gives about 1745.124182346033. Reconcile the input, reference solution
   and objective conventions. Keep the [rejected bound](benchmarks/milp-23.md#why-the-official-audit-fails)
-  outside proof counts until the discrepancy is explained.
+  outside proof counts until the discrepancy is explained. The
+  [decimal replay](benchmarks/speed.md#mixed-integer-programs) still differs.
+  A matching reference point is missing.
 
 ## Continuous solvers
 
@@ -86,49 +88,48 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   [Netlib repeat](benchmarks/results/hsd-progress.tsv) verified 154/154.
   Tight-tolerance total time dropped from 110.9 to 44.1 s, while the
   loose run rose from 28.2 to 28.9 s. Check the loose-target regressions
-  on an isolated machine and keep HSD opt-in.
+  on an isolated machine and keep HSD opt-in. The [generated screen](benchmarks/speed.md#certificates-and-cones)
+  also found four loose-target objective misses on unit-pair models.
 - [ ] **Improve general SOCP coverage.** The [paired audit](benchmarks/results/conic-assignments.tsv)
   at 1e-6 and 0.5 s added eight schedules and retained nine chainsing
   models and sambal. Test assignment recovery on unseen inputs and
   investigate the remaining families without relaxing the original checks.
-- [ ] **Reduce LP factorization cost.** Profile numerical factorization
-  and Newton step counts on [dfl001](benchmarks/pareto.md#dfl001-factorization).
-  Repeat the full Netlib comparison against HiGHS IPM. Use
-  [reordered LPs](benchmarks/lp-balances.md#sensitivity-to-ordering) to
-  check that speed and accuracy survive changes in row and column order.
-- [ ] **Fix the [diagonal QP regression](benchmarks/qp-splitting.md#regressions-measured).**
-  At `1e-6`, `qpcboei2` went from about 0.65 s to 2.7 s. Test the
-  curvature cap and suspension rule separately. Preserve the iteration
-  savings at `1e-4`.
-- [ ] **Reduce [split PDHG](benchmarks/qp-splitting.md#open-decisions) setup and iteration costs.**
-  At `1e-6`, verified nondiagonal Maros solves rose from 50/83 to 80/83.
-  Test a cheaper initial δ search on small models. Count setup time.
-  Measure the effects of including Q in Ruiz and L2 scaling and replacing
-  PID with the paper's proportional weight rule and initial weight.
-  Keep [automatic selection](benchmarks/qp-splitting.md#default-method-measured)
-  unchanged unless a routing rule wins on unseen QPs including fallback time.
-- [ ] **Recheck the QP gaps to PIQP.** PIQP won 28 of 121 shared
-  timings in the [signed bound study](benchmarks/pareto.md#signed-bound-elimination).
-  Repeat those comparisons after the [local feasibility changes](benchmarks/structured-solves.md#accuracy-controls)
-  and [exact and split QP steps](benchmarks/qp-splitting.md).
-  Compare time, objective error and all three residuals on the same inputs.
+- [ ] **Reduce LP factorization cost.** [Instrumentation](benchmarks/speed.md#competitor-comparisons)
+  measured 32 Newton steps on `dfl001` with 1.02 of 1.37 s in numerical
+  factorization. Reduce fill and recheck all 91 Netlib LPs and permutations.
+- [x] **Fix the [diagonal QP regression](benchmarks/speed.md#quadratic-programs).**
+  At 1e-6, `qpcboei2` took 18,509 iterations instead of 1,063,566.
+  The 1e-4 iteration count held. The gap and reference error rose at
+  1e-6, so keep tighter targets in the regression panel.
+- [ ] **Reduce [split PDHG](benchmarks/speed.md#quadratic-programs) setup and iteration costs.**
+  Workspace reuse lowered peak live bytes. Shorter δ search lost checked
+  cases. Q-aware scaling, alternative initialization and proportional
+  updates failed to improve coverage on the 83-case screen. Keep automatic
+  selection unchanged until an unseen QP panel includes all fallback time.
+- [x] **Recheck the [QP gaps to PIQP](benchmarks/speed.md#competitor-comparisons).**
+  PIQP won 34 of 121 shared timings and 71 objective comparisons. The
+  [per-model results](benchmarks/results/speed/piqp.tsv) include primal
+  and dual residuals, gaps and failed attempts.
 - [ ] **Recover two missing LP reproducers.** The original reports of
   wrong optimal objectives lack replayable inputs. Retrieve the models
   or seeds and exact oracle outputs before diagnosing them. The separate
   [two-million-case audit](benchmarks/lean-certificates.md) cannot resolve
-  those reports.
+  those reports. A further [50,000 fresh exact checks](benchmarks/speed.md#certificates-and-cones) passed.
 
 ## Further experiments
 
-- **Test [MPC](benchmarks/robust-mpc.md) with noisy positions and unknown routes.**
-  Hold preview at 100 ms and compare moving-horizon estimation with finite
-  differences on noisy measurements. Measure tracking error, extreme gust
-  failures and the time left for control.
-- Tune controller weights with [differentiable QP layers](docs/research.md).
-  Evaluate on held-out trajectories and check whether tuning increases
-  constraint violations.
-- Extend single-step guidance to a trajectory with velocity limits and
-  obstacle clearance between samples. Check the entire path independently.
+The [control experiments](benchmarks/speed.md#control) cover the three
+host studies. The remaining work is to test their limits.
+
+- With noisy positions and 100 ms preview, a nine-sample fit removed
+  904 fallback frames in mild conditions. Reduce the extreme-gust speed
+  violations that remained on six of sixteen flights per estimator.
+- Differentiable tuning improved RMS error but produced five violating
+  development steps before calibration. Test constrained closed-loop tuning
+  on the actual embedded plan before changing controller weights.
+- The [host route](embedded/examples/guidance/trajectory.rs) checks
+  clearance over complete segments. Add finite acceleration at the turns
+  and test multiple corridors.
 
 ## Hardware-dependent work
 

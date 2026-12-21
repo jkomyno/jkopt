@@ -1,0 +1,4 @@
+trial	status	steps	seconds	calls	numeric_s	normal	reduced	primal	dual	gap
+1	Optimal	32	1.3997	32	1.031948044	0	0	3.91e-13	2.35e-11	6.96e-10
+2	Optimal	32	1.3695	32	1.020620165	0	0	3.91e-13	2.35e-11	6.96e-10
+3	Optimal	32	1.3692	32	1.019181953	0	0	3.91e-13	2.35e-11	6.96e-10

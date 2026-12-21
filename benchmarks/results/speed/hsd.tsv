@@ -1,0 +1,20 @@
+model	status	iterations	certificate	stage
+30n20b8_ub	TimeLimit	14862	-	negative-cost movable=51/18380 origin=false reduced=NumericalError
+atlanta-ip_if	TimeLimit	4600	-	-
+atlanta-ip_ub	TimeLimit	10804	-	negative-cost movable=2/48738 origin=false reduced=Unbounded direction=verified anchor=TimeLimit
+bppc6-02_ub	TimeLimit	13418	-	negative-cost movable=17/4784 origin=false reduced=NumericalError
+dws012-02_ub	TimeLimit	5006	-	negative-cost movable=6/51108 origin=false reduced=NumericalError
+eva1aprime6x6opt_if	TimeLimit	10800	-	negative-cost movable=2580/3514 origin=false
+fhnw-schedule-paira200_ub	TimeLimit	9600	-	negative-cost movable=201/20300 origin=false reduced=NumericalError
+graphdraw-opmanager_ub	TimeLimit	7068	-	negative-cost movable=159/4812 origin=false reduced=NumericalError
+lr1dr04vc05v17a-t360_ub	TimeLimit	19099	-	negative-cost movable=4/36912 origin=false reduced=Unbounded direction=verified anchor=Optimal
+neos-4408804-prosna_if	TimeLimit	4200	-	-
+neos-5266653-tugela_ub	TimeLimit	10712	-	negative-cost movable=2/23310 origin=false reduced=Unbounded direction=verified anchor=Optimal
+neos-662469_if	TimeLimit	10600	-	-
+neos-662469_ub	TimeLimit	16731	-	negative-cost movable=25/18235 origin=false reduced=Unbounded direction=verified anchor=Optimal
+neos6_ub	TimeLimit	16506	-	negative-cost movable=512/8786 origin=false reduced=Unbounded direction=verified anchor=Optimal
+ns1456591_if	TimeLimit	13400	-	-
+ns1456591_ub	TimeLimit	12602	-	negative-cost movable=382/8399 origin=false reduced=Optimal
+piperout-d20_if	TimeLimit	10200	-	-
+shipsched_ub	TimeLimit	15861	-	negative-cost movable=2074/13594 origin=false reduced=Unbounded direction=verified anchor=Optimal
+t1722_ub	TimeLimit	13655	-	negative-cost movable=3/36630 origin=false reduced=Unbounded direction=verified anchor=Optimal
