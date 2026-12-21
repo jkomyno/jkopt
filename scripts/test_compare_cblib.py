@@ -122,8 +122,12 @@ class CblibTest(unittest.TestCase):
     def test_jkopt_point_passes_the_shared_check(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
-            result = run_jkopt(bench_binary.build(directory, "cblib"), self.model, OPTIONS, directory)
-        self.assertTrue(score(self.model, CASE, result, OPTIONS).verified, result[:3])
+            binary = bench_binary.build(directory, "cblib")
+            for method in ("pdhg", "auto"):
+                options = SimpleNamespace(**vars(OPTIONS), method=method)
+                with tempfile.TemporaryDirectory() as work:
+                    result = run_jkopt(binary, self.model, options, Path(work))
+                self.assertTrue(score(self.model, CASE, result, options).verified, result[:3])
 
     def test_flipped_duals_fail_the_shared_check(self):
         result = self.check("clarabel", flip=True)

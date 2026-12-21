@@ -18,12 +18,14 @@ mod cone_input;
 use jkopt::{Device, Precision, Settings, Solver};
 
 struct Options {
+    automatic: bool,
     input: PathBuf,
     point: Option<PathBuf>,
     settings: Settings,
 }
 
 fn options() -> Result<Options, String> {
+    let mut automatic = false;
     let mut input = None;
     let mut point = None;
     let mut settings = Settings::default();
@@ -39,6 +41,13 @@ fn options() -> Result<Options, String> {
         let bad = |error: &dyn std::fmt::Display| format!("{arg} {value:?}: {error}");
 
         match arg.as_str() {
+            "--method" => {
+                automatic = match value.as_str() {
+                    "auto" => true,
+                    "pdhg" => false,
+                    _ => return Err(bad(&"expected auto or pdhg")),
+                };
+            }
             "--point" => point = Some(PathBuf::from(value)),
             "--tolerance" => settings.tolerance = value.parse().map_err(|error| bad(&error))?,
             "--time-limit" => {
@@ -66,6 +75,7 @@ fn options() -> Result<Options, String> {
     }
 
     Ok(Options {
+        automatic,
         input: input.ok_or("missing input path")?,
         point,
         settings,
@@ -80,7 +90,12 @@ fn main() -> Result<(), String> {
 
     println!("status\titerations\tsetup_seconds\tseconds\tprimal\tdual\tgap\tobjective");
     let start = Instant::now();
-    let solver = Solver::new(&problem, options.settings);
+    let solver = if options.automatic {
+        Solver::new_socp(&problem, options.settings)
+    } else {
+        Solver::new(&problem, options.settings)
+    };
+
     let setup = start.elapsed().as_secs_f64();
     let solution = match solver {
         Ok(mut solver) => solver.solve(),
