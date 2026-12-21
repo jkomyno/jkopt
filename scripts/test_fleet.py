@@ -47,6 +47,16 @@ class PairedTest(unittest.TestCase):
 
 
 class FleetTest(unittest.TestCase):
+    def test_shared_slots_span_two_independent_batteries(self):
+        case = fleet.Fleet([fleet.Vehicle(2, 1, 1)] * 2, [fleet.Job(0, 3, 2, 2, None)] * 2)
+        shared = case._replace(share_first_pair=True)
+        self.assertEqual(fleet.exhaustive(case), 6)
+        self.assertEqual(fleet.exhaustive(shared), float("inf"))
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "shared.mps"
+            path.write_text(fleet.mps(shared))
+            self.assertEqual(fleet.highs(path, 3, 1000).status, "Infeasible")
+
     def test_legacy_replay(self):
         with redirect_stdout(io.StringIO()) as out:
             fleet.replay(RESULTS / "fleet-larger.jsonl", larger=True)

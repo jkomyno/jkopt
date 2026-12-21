@@ -40,6 +40,7 @@ class Vehicle(NamedTuple):
 class Fleet(NamedTuple):
     vehicles: list[Vehicle]
     jobs: list[Job]
+    share_first_pair: bool = False
 
     def options(self, j):
         job = self.jobs[j]
@@ -83,7 +84,8 @@ def mps(fleet):
             col["cost"] = fleet.vehicles[v].rate * job.energy
             col[f"b{v}"] = job.energy
             for slot in range(t, t + job.duration):
-                key = f"s{v}_{slot}"
+                resource = 0 if fleet.share_first_pair and v == 1 else v
+                key = f"s{resource}_{slot}"
                 rows[key] = ("L", 1)
                 col[key] = 1
     lines = ["NAME fleet", "ROWS", " N cost"]
@@ -124,7 +126,9 @@ def cost(fleet, schedule, active):
         if battery[v] < 0:
             return None
         for slot in range(t, t + job.duration):
-            if (v, slot) in occupied:
+            if (v, slot) in occupied or (
+                fleet.share_first_pair and v < 2 and (1 - v, slot) in occupied
+            ):
                 return None
             occupied.add((v, slot))
         total += fleet.vehicles[v].rate * job.energy

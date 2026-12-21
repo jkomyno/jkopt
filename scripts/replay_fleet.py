@@ -54,12 +54,17 @@ def main():
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
     parser.add_argument("--fresh", type=int, nargs="+", default=[7401],
-                        help="first seeds of additional 100-seed blocks")
+                        help="first seeds of additional seed blocks")
+    parser.add_argument("--count", type=int, default=100, help="size of each fresh block")
+    parser.add_argument("--share-first-pair", action="store_true",
+                        help="vehicles 0 and 1 cannot run jobs at the same time")
     parser.add_argument("--shape", type=int, nargs=3, metavar=("VEHICLES", "JOBS", "SLOTS"),
                         default=(5, 24, 12), help="fleet size, job count and schedule horizon")
     parser.add_argument("--fresh-only", action="store_true", help="omit the historical panel")
     args = parser.parse_args()
     vehicles, jobs, slots = args.shape
+    if args.count < 1 or (args.share_first_pair and vehicles < 2):
+        parser.error("require positive block size and two vehicles for shared slots")
     if vehicles < 1 or jobs < vehicles or slots < 3:
         parser.error("require at least one vehicle, one job per vehicle and three slots")
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
@@ -70,13 +75,15 @@ def main():
         *range(5001, 5101), *range(6001, 6101),
     ]
     for start in args.fresh:
-        seeds.extend(range(start, start + 100))
+        seeds.extend(range(start, start + args.count))
     if len(set(seeds)) != len(seeds):
         parser.error("seed blocks must be disjoint from one another and the historical panel")
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "problem.mps"
         for seed in seeds:
             case = fleet.generate(seed, vehicles, jobs, slots)
+            if args.share_first_pair:
+                case = case._replace(share_first_pair=True)
             model = fleet.mps(case)
             path.write_text(model)
             ref = fleet.highs(path, 3, 1000000)
