@@ -14,7 +14,7 @@ pub(super) struct Schur {
 }
 
 impl Schur {
-    pub(super) fn new(a: &Csr<f64>, limit: usize) -> Option<Self> {
+    pub(super) fn new(a: &Csr<f64>, limit: usize, separate: bool) -> Option<Self> {
         let n = a.ncols();
         let m = (0..a.nrows()).rfind(|&i| !matches!(a.row(i).1, [1.] | [-1.]))? + 1;
 
@@ -79,7 +79,23 @@ impl Schur {
         let values = vec![0.; indices.len()];
         let pattern = SymbolicSparseColMat::new_checked(m, m, ptr, None, indices);
         let reduced = SparseColMat::new(pattern, values);
-        let factor = Factorization::analyze(&reduced, limit).ok()?;
+        let factor = if separate && let Some(order) = super::separator::order(&reduced) {
+            let mut inv = vec![0; m];
+
+            for (i, &j) in order.iter().enumerate() {
+                inv[j] = i;
+            }
+            let perm = faer::perm::PermRef::new_checked(&order, &inv, m);
+            let symbolic = Factorization::symbolic(
+                &reduced,
+                limit,
+                faer::sparse::linalg::cholesky::SymmetricOrdering::Custom(perm),
+            )
+            .ok()?;
+            Factorization::allocate(symbolic)
+        } else {
+            Factorization::analyze(&reduced, limit).ok()?
+        };
 
         Some(Self {
             transpose,
@@ -211,7 +227,7 @@ mod tests {
             matrix: Csr::from_triplets(n + 1, n, entries).unwrap(),
             bounds: vec![0.; n + 1],
             hessian: None,
-            prices: Vec::new(),
+            prices: (0..=n).map(|i| (i, 1.)).collect(),
             fixed: vec![false; n + 1],
             phase_one: false,
         };
@@ -223,9 +239,64 @@ mod tests {
                 q.extend([(0, 1, 0.5), (1, 0, 0.5)]);
             }
             system.hessian = Some(Csr::from_triplets(n, n, q).unwrap());
-            let trial =
+            let mut trial =
                 NewtonSystem::for_trial(&system, super::super::super::TRIAL_VALUES).unwrap();
             assert_eq!(trial.reduced.is_some(), !coupled);
+            assert_eq!(trial.factor.is_some(), coupled);
+
+            if let Some((step, _)) = &mut trial.reduced {
+                // Invalidate only the reduced equations. The original matrix
+                // must still give a usable direction on the same step.
+                step.transpose.scale(&vec![f64::NAN; n], &[1.]);
+                let mut state = system.warm_start(vec![0.1; n], &vec![0.5; n + 1], 0.1);
+                trial.step(&mut state, &vec![1.; n]).unwrap();
+                assert!(trial.reduced.is_none());
+                assert!(trial.factor.is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn dissection_solves_a_grid_in_original_coordinates() {
+        let n = 32 * 32;
+        let mut rows = Vec::new();
+
+        for i in 0..n {
+            rows.push((i, i, 2.));
+
+            if i % 32 != 0 {
+                rows.push((i, i - 1, -0.5));
+            }
+            if i >= 32 {
+                rows.push((i, i - 32, -0.5));
+            }
+            rows.push((n + i, i, 1.));
+        }
+        let a = Csr::from_triplets(2 * n, n, rows).unwrap();
+        let mut step = Schur::new(&a, n * n, true).unwrap();
+        assert!(super::super::separator::order(&step.reduced).is_some());
+        let diag = (0..3 * n)
+            .map(|i| Triplet::new(i, i, if i < n { 1. } else { -1. }))
+            .collect::<Vec<_>>();
+        let upper = SparseColMat::try_new_from_triplets(3 * n, 3 * n, &diag).unwrap();
+        step.prepare(&a, &upper).unwrap();
+        // Multiply a known vector by [I -Aᵀ; -A -I].
+        let expected: Vec<_> = (0..3 * n).map(|i| (i % 11) as f64 - 5.).collect();
+        let mut rhs = expected.clone();
+
+        for i in 0..2 * n {
+            let (cols, values) = a.row(i);
+            rhs[n + i] = -expected[n + i];
+
+            for (&j, &v) in cols.iter().zip(values) {
+                rhs[n + i] -= v * expected[j as usize];
+                rhs[j as usize] -= v * expected[n + i];
+            }
+        }
+        step.solve(&a, &mut rhs).unwrap();
+
+        for (actual, expected) in rhs.into_iter().zip(expected) {
+            assert!((actual - expected).abs() < 1e-10);
         }
     }
 
@@ -238,7 +309,7 @@ mod tests {
             [(0, 0, 2.), (0, 1, -3.), (1, 0, 4.), (2, 0, 1.), (3, 0, -1.)],
         )
         .unwrap();
-        let mut step = Schur::new(&a, 100).unwrap();
+        let mut step = Schur::new(&a, 100, false).unwrap();
 
         for diagonal in [
             [1., 2., -1., -2., -3., -4.],

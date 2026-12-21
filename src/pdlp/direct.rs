@@ -10,7 +10,8 @@ pub(super) mod regression;
 use faer::dyn_stack::{MemBuffer, MemStack};
 use faer::linalg::cholesky::ldlt::factor::LdltRegularization;
 use faer::sparse::linalg::cholesky::{
-    LdltRef, SymbolicCholesky, SymmetricOrdering, factorize_symbolic_cholesky,
+    CholeskySymbolicParams, LdltRef, SymbolicCholesky, SymmetricOrdering,
+    factorize_symbolic_cholesky,
 };
 use faer::sparse::{SparseColMat, SymbolicSparseColMat, Triplet};
 use faer::{Conj, MatMut, Par, Side};
@@ -242,28 +243,45 @@ impl Factorization {
         matrix: &SparseColMat<usize, f64>,
         max_values: usize,
     ) -> Result<Self, SettingsError> {
-        let symbolic = factorize_symbolic_cholesky(
-            matrix.symbolic(),
-            Side::Upper,
-            SymmetricOrdering::Amd,
-            Default::default(),
-        )
-        .map_err(|_| SettingsError::DirectFactorization)?;
+        Self::symbolic(matrix, max_values, SymmetricOrdering::Amd).map(Self::allocate)
+    }
+
+    fn symbolic(
+        matrix: &SparseColMat<usize, f64>,
+        max_values: usize,
+        ordering: SymmetricOrdering<'_, usize>,
+    ) -> Result<SymbolicCholesky<usize>, SettingsError> {
+        let mut params = CholeskySymbolicParams::default();
+
+        if matches!(ordering, SymmetricOrdering::Custom(_)) {
+            // The dissection leaves many small dense blocks. Allow extra
+            // fill when merging these to reduce the number of GEMM calls.
+            params.supernodal_params.relax = Some(&[(16, 1.), (32, 0.5), (usize::MAX, 0.25)]);
+        }
+
+        let symbolic =
+            factorize_symbolic_cholesky(matrix.symbolic(), Side::Upper, ordering, params)
+                .map_err(|_| SettingsError::DirectFactorization)?;
 
         if symbolic.len_val() > max_values {
             return Err(SettingsError::DirectFactorization);
         }
+
+        Ok(symbolic)
+    }
+
+    fn allocate(symbolic: SymbolicCholesky<usize>) -> Self {
         let values = vec![0.0; symbolic.len_val()];
         // Numeric factorization and triangular solves never overlap.
         // Reserve the larger scratch requirement once per symbolic pattern.
         let solve = symbolic.solve_in_place_scratch::<f64>(1, Par::Seq);
         let numeric = symbolic.factorize_numeric_ldlt_scratch::<f64>(Par::Seq, Default::default());
         let workspace = MemBuffer::new(solve.or(numeric));
-        Ok(Self {
+        Self {
             symbolic,
             values,
             workspace,
-        })
+        }
     }
 
     fn refactor(

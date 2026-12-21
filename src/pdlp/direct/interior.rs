@@ -4,9 +4,10 @@ use faer::sparse::SparseColMat;
 
 mod normal;
 mod schur;
+mod separator;
 mod sparse;
 
-use super::{Factorization, Upper};
+use super::{Factorization, SymmetricOrdering, Upper};
 use crate::pdlp::Scaling;
 use crate::{Csr, Problem};
 use normal::Normal;
@@ -316,9 +317,11 @@ pub(in crate::pdlp) struct Iterate {
 /// Retain the sparse ordering, symbolic factorization and storage.
 pub(in crate::pdlp) struct NewtonSystem<'a> {
     problem: &'a Inequalities,
-    reduced: Option<schur::Schur>,
+    // A reduced solve needs only the fallback pattern until it fails.
+    reduced: Option<(schur::Schur, super::SymbolicCholesky<usize>)>,
     upper: SparseColMat<usize, f64>,
-    factor: Factorization,
+    factor: Option<Factorization>,
+    augmented_fill: usize,
     pattern: Option<sparse::Pattern>,
     normal: Option<Normal>,
     signs: Option<Vec<i8>>,
@@ -511,11 +514,11 @@ impl<'a> NewtonSystem<'a> {
         }
 
         let upper = upper.finish();
-        let factor = Factorization::analyze(&upper, limit).ok()?;
+        let symbolic = Factorization::symbolic(&upper, limit, SymmetricOrdering::Amd).ok()?;
 
         // The inverse primal block stays diagonal exactly when the first
         // n columns contain only the n mandatory diagonal entries.
-        let fill = factor.values.len();
+        let fill = symbolic.len_val();
         let diagonal = n > 0 && upper.col_range(n - 1).end == n;
         let threshold = if problem.hessian.is_some() {
             8192
@@ -523,8 +526,8 @@ impl<'a> NewtonSystem<'a> {
             200_000
         };
 
-        // Keep the full factor available for a failed residual check.
-        // Count both factors against the storage budget.
+        // Only one numeric factor lives at a time. For a large LP try
+        // a graph separator ordering if AMD left a very dense factor.
         let reduced = if !problem.phase_one
             && limit > super::MAX_POLISH_VALUES
             && core == m
@@ -532,15 +535,27 @@ impl<'a> NewtonSystem<'a> {
             && diagonal
             && normal.is_none()
         {
-            schur::Schur::new(matrix, (limit - fill).min(fill * 9 / 10))
+            let separate = problem.hessian.is_none() && fill > super::MAX_POLISH_VALUES;
+            let cap = if separate {
+                fill * 9 / 10
+            } else {
+                (limit - fill).min(fill * 9 / 10)
+            };
+            schur::Schur::new(matrix, cap, separate)
         } else {
             None
         };
 
-        let pattern = if problem.hessian.is_some() && reduced.is_none() && !problem.phase_one {
-            sparse::Pattern::new(&factor, &upper, limit - fill)
+        let (reduced, factor, pattern) = if let Some(step) = reduced {
+            (Some((step, symbolic)), None, None)
         } else {
-            None
+            let factor = Factorization::allocate(symbolic);
+            let pattern = if problem.hessian.is_some() && !problem.phase_one {
+                sparse::Pattern::new(&factor, &upper, limit - fill)
+            } else {
+                None
+            };
+            (None, Some(factor), pattern)
         };
 
         Some(Self {
@@ -564,6 +579,7 @@ impl<'a> NewtonSystem<'a> {
                 }),
             reduced,
             factor,
+            augmented_fill: fill,
             normal,
             primal_shift,
             dual_shift,
@@ -610,7 +626,12 @@ impl<'a> NewtonSystem<'a> {
             }
             // Failed directions leave the iterate unchanged.
             self.normal = None;
-            self.reduced = None;
+
+            if let Some((reduced, symbolic)) = self.reduced.take() {
+                drop(reduced);
+
+                self.factor = Some(Factorization::allocate(symbolic));
+            }
         }
         self.try_step(state, objective)
     }
@@ -718,38 +739,42 @@ impl<'a> NewtonSystem<'a> {
             return None;
         }
 
-        let factor = &mut self.factor;
+        let fill = self.augmented_fill;
         let signs = self.signs.as_deref();
 
         if let Some(normal) = &mut self.normal {
             normal.prepare(matrix, &self.upper);
-        } else if let Some(s) = &mut self.reduced {
+        } else if let Some((s, _)) = &mut self.reduced {
             s.prepare(matrix, &self.upper)?;
-        } else if self
-            .pattern
-            .as_ref()
-            // The predictor overwrites the entire direction after factorization.
-            .is_none_or(|plan| {
-                plan.factor(factor, &self.upper, n, &mut step[..n + core])
-                    .is_none()
-            })
-            && factor.refactor(&self.upper, signs).is_err()
-        {
-            // Retry an unstable relative step with the original uniform shift.
-            signs?;
+        } else {
+            let factor = self.factor.as_mut()?;
 
-            if core < m {
-                // A uniform shift would overwrite the bound contributions.
-                return None;
+            if self
+                .pattern
+                .as_ref()
+                // The predictor overwrites the entire direction after factorization.
+                .is_none_or(|plan| {
+                    plan.factor(factor, &self.upper, n, &mut step[..n + core])
+                        .is_none()
+                })
+                && factor.refactor(&self.upper, signs).is_err()
+            {
+                // Retry an unstable relative step with the original uniform shift.
+                signs?;
+
+                if core < m {
+                    // A uniform shift would overwrite the bound contributions.
+                    return None;
+                }
+
+                for j in 0..n {
+                    let diagonal = self.upper.col_range(j).end - 1;
+                    self.upper.val_mut()[diagonal] =
+                        self.curvature.get(j).copied().unwrap_or(0.0) + self.primal_shift;
+                }
+
+                factor.refactor(&self.upper, signs).ok()?;
             }
-
-            for j in 0..n {
-                let diagonal = self.upper.col_range(j).end - 1;
-                self.upper.val_mut()[diagonal] =
-                    self.curvature.get(j).copied().unwrap_or(0.0) + self.primal_shift;
-            }
-
-            factor.refactor(&self.upper, signs).ok()?;
         }
         // Early polishing steps only need to identify the active set.
         // Refine the unshifted equations near complementarity and throughout
@@ -757,7 +782,7 @@ impl<'a> NewtonSystem<'a> {
         // On QPs with affordable factors, start refinement earlier to
         // resolve small changes in the quadratic gradient.
         let refinements = if (self.problem.hessian.is_some()
-            && factor.values.len() <= super::TRIAL_VALUES
+            && fill <= super::TRIAL_VALUES
             && mu < self.refinement_threshold)
             || self.problem.phase_one
             || mu <= f64::EPSILON.sqrt()
@@ -769,11 +794,11 @@ impl<'a> NewtonSystem<'a> {
 
         // Reuse particularly expensive factors for extra triangular solves.
         // Both Phase I and ordinary polishing retain their original directions.
-        let correct = !self.problem.phase_one && factor.values.len() > super::MAX_POLISH_VALUES;
+        let correct = !self.problem.phase_one && fill > super::MAX_POLISH_VALUES;
         let mut solve = |rhs: &mut [f64]| {
             if let Some(normal) = &mut self.normal {
                 normal.solve(matrix, rhs, (0.01 * mu.sqrt()).clamp(1e-11, 1e-4))
-            } else if let Some(s) = &mut self.reduced {
+            } else if let Some((s, _)) = &mut self.reduced {
                 s.solve(matrix, rhs)
             } else {
                 // Eliminate -a dx - r dy = b for every predictor, corrector
@@ -789,6 +814,7 @@ impl<'a> NewtonSystem<'a> {
                     *v -= (a * w) * b;
                 }
 
+                let factor = self.factor.as_mut()?;
                 factor.solve_in_place(main);
 
                 for (((b, v), a), w) in tail
