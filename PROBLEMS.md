@@ -23,9 +23,10 @@ measurements and limitations. The balanced panel covers eight selected inputs.
    Six infeasible and thirteen unbounded cases still timed out.
    Separate direction recovery from failures to obtain a feasible start.
 3. **Expand [SOCP coverage](benchmarks/solver-follow-up.md#cone-programs).**
-   Automatic selection passed 10/41 at 0.5 s. The separate exact replay
-   handles five models in both orders. Reduce the 200×100 schedule cost
-   and test native recovery before including it in solver counts.
+   [Native assignments](benchmarks/conic-assignments.md) took automatic
+   selection from 10/41 to 18/41 at 0.5 s. On the 23 timeouts, start with
+   `nql30` and `nql60`. Trace primal feasibility and gap decay separately
+   before changing scaling or restarts.
 4. **Choose the [algorithm and device](#algorithm-and-device-selection) on unseen inputs.**
    Measured routes cover repeats. Test whether structure and setup costs
    predict the best checked configuration on new inputs and devices.
@@ -86,10 +87,10 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   Tight-tolerance total time dropped from 110.9 to 44.1 s, while the
   loose run rose from 28.2 to 28.9 s. Check the loose-target regressions
   on an isolated machine and keep HSD opt-in.
-- [ ] **Improve general SOCP coverage.** In the [full audit](benchmarks/results/cblib-routing.tsv)
-  at 1e-6 and 0.5 s, explicit PDHG passed four, automatic selection ten
-  and Clarabel nine. Nine automatic wins used one family. Identify the
-  scaling and convergence failures on the other 31 inputs.
+- [ ] **Improve general SOCP coverage.** The [paired audit](benchmarks/results/conic-assignments.tsv)
+  at 1e-6 and 0.5 s added eight schedules and retained nine chainsing
+  models and sambal. Test assignment recovery on unseen inputs and
+  investigate the remaining families without relaxing the original checks.
 - [ ] **Reduce LP factorization cost.** Profile numerical factorization
   and Newton step counts on [dfl001](benchmarks/pareto.md#dfl001-factorization).
   Repeat the full Netlib comparison against HiGHS IPM. Use

@@ -119,7 +119,11 @@ passed the full panel. Keep HSD opt-in.
 
 ## Cone programs
 
-The [41-case audit](results/cblib-routing.tsv) used 0.5 s and 1e-6.
+A [later paired comparison](conic-assignments.md) on the same panel
+raised automatic selection from 10 to 18 verified solves. All eight
+schedules passed in both orders. The 23 remaining cases timed out.
+
+The [original 41-case audit](results/cblib-routing.tsv) used 0.5 s and 1e-6.
 Explicit PDHG verified four and automatic structural selection verified ten,
 including nine chainsing models. Clarabel claimed 21 and verified nine.
 One run is insufficient to rank the methods by a one-case difference.
