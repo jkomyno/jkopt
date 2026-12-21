@@ -502,8 +502,10 @@ impl Solver {
     /// Prepare a second-order cone program, optionally with a convex
     /// quadratic objective. On one CPU thread in double precision, a linear
     /// objective with at least 64 iterations available can try eliminating
-    /// square epigraphs before setting up PDHG. Each Newton or refinement
-    /// step counts against the same budget. Failed trials fall back to
+    /// square epigraphs or reducing conic assignments before setting up
+    /// PDHG. Each Newton step, refinement step or full assignment pass
+    /// (including up to 32 sweeps over active choices) counts against the
+    /// same iteration budget. Failed trials fall back to
     /// [`Self::new`]'s method. See [`Self::new_lp`] for an example.
     ///
     /// # Errors
@@ -552,8 +554,10 @@ impl Solver {
 
         let mut iterations = 0;
 
-        if let Some(point) =
-            super::conic::epigraph::solve(&self.problem, &self.settings, start, &mut iterations)
+        let (p, settings) = (&self.problem, &self.settings);
+
+        if let Some(point) = super::conic::epigraph::solve(p, settings, start, &mut iterations)
+            .or_else(|| super::conic::assignment::solve(p, settings, start, &mut iterations))
             && let Some(result) = self.accept(&point, iterations, start)
         {
             self.center = point;
