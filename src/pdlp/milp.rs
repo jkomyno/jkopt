@@ -322,6 +322,46 @@ fn candidate_on_rows(
     })
 }
 
+// In uniform set packing, the first primal step can hit many identical
+// Harris ratios. Give rows a reproducible order before pricing so that
+// later factorization and summation ties use the same order as well.
+fn ordered_packing(p: &Problem, integers: &[usize]) -> Option<Problem> {
+    let a = p.constraints();
+    let m = a.nrows();
+    let b = p.row_bounds();
+
+    if m < 128 || integers.len() != p.num_vars() || a.nnz() > 2_000_000 {
+        return None;
+    }
+    let width = a.row(0).0.len();
+    let cost = p.objective().first().copied()?;
+
+    if width < 2
+        || cost * p.sense().sign() >= 0.
+        || !p.objective().iter().all(|&c| c == cost)
+        || !b.lower().iter().all(|&v| v == f64::NEG_INFINITY)
+        || !b.upper().iter().all(|&v| v == 1.)
+        || !(0..m).all(|i| a.row(i).0.len() == width)
+        || !a.values().iter().all(|&v| v == 1.)
+        || a.col_idx().chunks_exact(width).is_sorted()
+        || !binary(p, integers)
+    {
+        return None;
+    }
+    // Equal row lengths and unit values leave only column indices to move.
+    let mut rows: Vec<_> = a.col_idx().chunks_exact(width).collect();
+    rows.sort_unstable();
+    let matrix = crate::Csr::from_raw_parts(
+        m,
+        a.ncols(),
+        a.row_ptr().to_vec(),
+        rows.concat(),
+        a.values().to_vec(),
+    )
+    .ok()?;
+    with_rows(p, matrix, b.clone())
+}
+
 // Simplex limits its internal scaling. Normalize extreme rows first, but
 // only when every stored coefficient and endpoint round-trips exactly.
 fn equilibrate(problem: &Problem) -> Option<Problem> {
@@ -791,6 +831,14 @@ fn search(
         result.first_incumbent_time = Some(result.solve_time);
         return Ok(result);
     }
+
+    let ordered = if original_search && indicators.is_none() {
+        ordered_packing(problem, integer_columns)
+    } else {
+        None
+    };
+
+    let problem = ordered.as_ref().unwrap_or(problem);
 
     let mut pooled = f64::NEG_INFINITY;
 
@@ -2609,6 +2657,51 @@ fn search(
 mod tests {
     use super::*;
     use crate::sparse::Csr;
+
+    #[test]
+    fn packing_order_preserves_columns_offset_and_row_restrictions() {
+        let n = 128;
+        let columns = (0..n).collect::<Vec<_>>();
+        let matrix = Csr::from_triplets(
+            n,
+            n,
+            (0..n).flat_map(|i| {
+                let j = n - i - 1;
+                [(i, j, 1.), (i, (j + 1) % n, 1.)]
+            }),
+        )
+        .unwrap();
+
+        let mut p = Problem::maximize(
+            vec![1.; n],
+            matrix,
+            Bounds::at_most(vec![1.; n]).unwrap(),
+            Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(7.)
+        .unwrap();
+        let sorted = ordered_packing(&p, &columns).unwrap();
+        assert_eq!(sorted.offset(), 7.);
+        assert_eq!(sorted.sense(), p.sense());
+        assert_eq!(sorted.constraints().row(0).0, &[0, 1]);
+        assert!(ordered_packing(&sorted, &columns).is_none());
+        let x = columns
+            .iter()
+            .map(|&j| f64::from(j % 2 == 0))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            candidate(&sorted, x.clone(), &columns, 0.)
+                .unwrap()
+                .objective,
+            71.
+        );
+        assert_eq!(candidate(&p, x, &columns, 0.).unwrap().objective, 71.);
+        let mut rhs = vec![1.; n];
+        rhs[0] = 0.;
+        p.set_row_bounds(Bounds::at_most(rhs).unwrap()).unwrap();
+        assert!(ordered_packing(&p, &columns).is_none());
+    }
 
     #[test]
     fn a_large_row_side_does_not_hide_a_small_violation() {
