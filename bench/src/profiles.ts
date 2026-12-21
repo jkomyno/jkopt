@@ -31,6 +31,7 @@ export const SOLVERS = {
   jkopt: { solver: "jkopt", variant: "cpu-f64", families: [...CONTINUOUS, "milp"] },
   hsd: { solver: "jkopt", variant: "cpu-f64-hsd", families: ["lp"] },
   pdhg: { solver: "jkopt", variant: "cpu-f64-pdhg", families: ["lp", "qp"] },
+  pdhgF32: { solver: "jkopt", variant: "cpu-f32", families: ["lp", "qp"], options: { precision: "f32" } },
   jkoptWgpu: {
     solver: "jkopt",
     variant: "wgpu-f32",
@@ -153,7 +154,7 @@ export const PROFILES: Record<string, Profile> = {
   gpu: {
     description: "jkopt on the GPU against the CPU solvers on continuous suites",
     suites: ["assignment", "netlib", "maros", "cblib"],
-    solvers: [SOLVERS.jkopt, SOLVERS.highs, SOLVERS.highsPdlp, SOLVERS.gurobi, SOLVERS.clarabel],
+    solvers: [SOLVERS.jkopt, SOLVERS.pdhgF32, SOLVERS.pdhg, SOLVERS.highs, SOLVERS.highsPdlp, SOLVERS.gurobi, SOLVERS.clarabel],
     trials: 3,
     tolerances: { lp: [1e-4], qp: [1e-4], socp: [1e-4] },
     limits_s: { lp: [60], qp: [60], socp: [60] },
