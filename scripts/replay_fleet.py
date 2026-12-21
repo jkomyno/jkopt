@@ -87,6 +87,10 @@ def main():
             model = fleet.mps(case)
             path.write_text(model)
             ref = fleet.highs(path, 3, 1000000)
+            if ref.status == "TimeLimit":
+                # The reference runs outside both timed trials. Allow
+                # harder shared-slot schedules a longer proof attempt.
+                ref = fleet.highs(path, 30, 1000000)
             if ref.status != "Optimal":
                 raise ValueError((seed, ref.status))
             cost = fleet.audit(case, ref.point, ref.objective)[0]
