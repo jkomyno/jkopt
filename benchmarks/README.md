@@ -17,6 +17,9 @@ primal steps for QPs on all 138 Maros QPs, and a rejected PDHCG-II step.
 sparse QP refinement and square epigraph elimination with HiGHS and Clarabel.
 The [H100 experiment](#h100-paired-layer-runs) compares CUDA and CPU layers.
 
+[Netlib follow-up](netlib-follow-up.md) covers automatic LP selection on
+wide equalities and HSD refinement across 154 model and tolerance pairs.
+
 [CPU traces](tracing.md) pair each model with its native hotspots,
 peer timings and accuracy checks. Use the per-case table to find losses
 and the repeated runs to check whether the timing ranges overlap.

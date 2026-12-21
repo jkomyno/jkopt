@@ -762,9 +762,9 @@ impl Solver {
     /// smaller recession cone. It uses simplex for at most two remaining
     /// columns and the embedding otherwise.
     ///
-    /// If the dual residual is tiny but the primal point still violates
-    /// rows within tolerance, a bounded simplex solve can replace the
-    /// candidate with a more accurate optimum or a verified certificate.
+    /// Near convergence, or when tiny dual residuals accompany primal
+    /// violations, a bounded simplex trial can return a more accurate
+    /// optimum within tolerance or a verified certificate.
     /// These searches share the iteration and time limits. Every solve
     /// starts from scratch and ignores warm starts.
     ///
