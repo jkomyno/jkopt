@@ -104,6 +104,10 @@ pub(super) struct Factor {
     factor_nnz: usize,
     elimination: Elimination,
     spare: Vec<Entries>,
+    // Rebuild scratch. Keep the buffers across basis changes.
+    active: Vec<bool>,
+    pivots: Entries,
+    upper: Vec<Eta>,
 }
 
 impl Factor {
@@ -291,7 +295,9 @@ impl Factor {
         let m = basic.len();
         let n = columns.nrows();
 
-        let mut active = vec![true; m];
+        let active = &mut self.active;
+        active.clear();
+        active.resize(m, true);
 
         for &j in basic.iter() {
             if j >= n {
@@ -315,14 +321,16 @@ impl Factor {
             .reserve_exact(active.iter().filter(|&&a| a).count());
         // Unit activity columns can be eliminated immediately. Their
         // rows contribute only to the upper triangular factor.
-        let mut pivots: Vec<_> = basic.iter().copied().zip(weights.iter().copied()).collect();
+        let pivots = &mut self.pivots;
+        pivots.clear();
+        pivots.extend(basic.iter().copied().zip(weights.iter().copied()));
 
         for (j, weight) in pivots.drain(..) {
             if j >= n {
                 basic[j - n] = j;
                 weights[j - n] = weight;
             } else {
-                matrix.add_column(columns, j, weight, &active, workspace);
+                matrix.add_column(columns, j, weight, active, workspace);
             }
         }
 
@@ -333,15 +341,36 @@ impl Factor {
                 .filter_map(|(i, &v)| (!v).then_some((i, 1.0))),
         );
 
-        let mut upper = Vec::with_capacity(matrix.columns.len());
+        let upper = &mut self.upper;
+        upper.clear();
+        upper.reserve(matrix.columns.len());
 
         self.updates.clear();
         self.readers.clear();
 
-        for _ in 0..matrix.columns.len() {
+        // The previous transpose is dead. Reuse its row storage for one
+        // scratch column until fill justifies indexing every active column.
+        let slots = &mut self.transpose.rows;
+        slots.clear();
+
+        let mut stride = 0;
+
+        for left in (1..=matrix.columns.len()).rev() {
             let Some((k, p)) = matrix.choose() else {
                 return false;
             };
+
+            // The chosen column is shortest. At 25% density the index
+            // costs at most as much as the active (row, value) pairs.
+            // Cap it at 4 MiB and skip short tails.
+            if stride == 0
+                && (128..=1024).contains(&left)
+                && matrix.columns[k].entries.len() * 4 >= left
+            {
+                stride = left;
+                matrix.index_columns(slots, stride);
+            }
+
             let col = &mut matrix.columns[k];
             let (row, diagonal) = col.entries.swap_remove(p);
             matrix.buckets.remove(k, col.entries.len() + 1);
@@ -363,12 +392,21 @@ impl Factor {
                 *a /= diagonal;
                 remove_index(&mut matrix.rows[*i], k);
             }
+            if slots.is_empty() && !below.is_empty() {
+                slots.resize(m, u32::MAX);
+            }
             // Elimination only writes rows below the pivot.
             for index in 0..matrix.rows[row].len() {
-                let t = matrix.rows[row][index];
+                let t = matrix.rows[row][index] as usize;
 
-                if t != k {
-                    matrix.eliminate(t, row, &below);
+                if t == k {
+                    continue;
+                }
+                if stride == 0 {
+                    matrix.eliminate::<false>(t, row, &below, slots);
+                } else {
+                    let start = matrix.columns[t].offset;
+                    matrix.eliminate::<true>(t, row, &below, &mut slots[start..start + stride]);
                 }
             }
 
@@ -397,7 +435,7 @@ impl Factor {
 
         self.transpose.clear();
         transpose_into(
-            &upper,
+            upper,
             pivots.iter().copied(),
             &mut self.transpose,
             &mut matrix.positions,
@@ -420,7 +458,7 @@ impl Factor {
                 self.first[e.row] = i;
             }
         }
-        self.factors.extend(upper.into_iter().rev());
+        self.factors.extend(upper.drain(..).rev());
         self.factor_nnz = self.factors.iter().map(|e| e.entries.len()).sum();
         true
     }
@@ -474,6 +512,7 @@ fn transpose_into(
 type Entries = Vec<(usize, f64)>;
 
 struct Column {
+    offset: usize,
     variable: usize,
     weight: f64,
     entries: Entries,
@@ -485,8 +524,10 @@ struct Column {
 #[derive(Default)]
 struct Elimination {
     columns: Vec<Column>,
-    rows: Vec<Vec<usize>>,
+    // Active column numbers fit the CSR dimensions.
+    rows: Vec<Vec<u32>>,
     buckets: Buckets,
+    // Dense row numbering during elimination, then transpose cursors.
     positions: Vec<usize>,
 }
 
@@ -498,13 +539,12 @@ impl Elimination {
         self.rows.resize_with(m, Vec::new);
 
         for row in &mut self.rows {
-            row.clear();
-
-            // Avoid accumulating a dense high-water mark on every row
-            // when successive bases concentrate fill in different rows.
-            if row.capacity() > 64 {
+            // Reuse busy rows across similar bases. Drop large buffers
+            // once less than half full so fill cannot accumulate.
+            if row.capacity() > 64 && row.len() < row.capacity() / 2 {
                 *row = Vec::new();
             }
+            row.clear();
         }
         self.buckets.reset(m);
         self.positions.clear();
@@ -521,6 +561,7 @@ impl Elimination {
     ) {
         let (ids, values) = matrix.row(variable);
         let mut col = Column {
+            offset: 0,
             variable,
             weight,
             entries: workspace.pop().unwrap_or_default(),
@@ -536,7 +577,7 @@ impl Elimination {
                 continue;
             }
             if active[i] {
-                self.rows[i].push(k);
+                self.rows[i].push(k as u32);
                 col.entries.push((i, a));
             } else {
                 col.upper.push((i, a));
@@ -577,58 +618,110 @@ impl Elimination {
         best
     }
 
-    fn eliminate(&mut self, k: usize, row: usize, below: &[(usize, f64)]) {
+    // Assign a compact row number on first encounter. Elimination
+    // can create entries only in rows still present at this point.
+    fn index_columns(&mut self, slots: &mut Vec<u32>, stride: usize) {
+        slots.clear();
+        slots.reserve_exact(stride * stride);
+        slots.resize(stride * stride, u32::MAX);
+
+        let mut next = 0;
+
+        for (k, col) in self
+            .columns
+            .iter_mut()
+            .filter(|c| !c.entries.is_empty())
+            .enumerate()
+        {
+            col.offset = k * stride;
+
+            for (s, &(i, _)) in col.entries.iter().enumerate() {
+                if self.positions[i] == usize::MAX {
+                    self.positions[i] = next;
+                    next += 1;
+                }
+                slots[col.offset + self.positions[i]] = s as u32;
+            }
+        }
+        debug_assert!(next <= stride);
+    }
+
+    // Both paths make the same swaps, including after cancellation.
+    // Preserving entry order keeps pivot ties and rounding identical.
+    fn eliminate<const INDEXED: bool>(
+        &mut self,
+        k: usize,
+        row: usize,
+        below: &[(usize, f64)],
+        pos: &mut [u32],
+    ) {
         let col = &mut self.columns[k];
         let v = &mut col.entries;
         self.buckets.remove(k, v.len());
-        let slot = v
-            .iter()
-            .position(|&(i, _)| i == row)
-            .expect("active row points to a column containing it");
-        let (_, a) = v.swap_remove(slot);
+        let index = |i: usize| if INDEXED { self.positions[i] } else { i };
+
+        if !INDEXED && below.is_empty() {
+            let slot = v
+                .iter()
+                .position(|&(i, _)| i == row)
+                .expect("active row points to a column containing it");
+            col.upper.push(v.swap_remove(slot));
+            self.buckets.insert(k, v.len());
+            return;
+        }
+
+        if !INDEXED {
+            for (s, &(i, _)) in v.iter().enumerate() {
+                pos[i] = s as u32;
+            }
+        }
+        let slot = pos[index(row)];
+        pos[index(v.last().unwrap().0)] = slot;
+        let (_, a) = v.swap_remove(slot as usize);
         col.upper.push((row, a));
 
-        if !below.is_empty() {
-            let pos = &mut self.positions;
+        for &(i, l) in below {
+            let r = index(i);
+            let slot = pos[r];
 
-            for (s, &(i, _)) in v.iter().enumerate() {
-                pos[i] = s;
-            }
-            // Each index of the pivot column occurs once. Appended
-            // entries therefore need no lookup until the next column.
-            for &(i, l) in below {
-                let s = pos[i];
+            if slot == u32::MAX {
+                let value = -a * l;
 
-                if s == usize::MAX {
-                    let value = -a * l;
+                if value != 0.0 {
+                    self.rows[i].push(k as u32);
 
-                    if value != 0.0 {
-                        self.rows[i].push(k);
-                        v.push((i, value));
+                    if INDEXED {
+                        pos[r] = v.len() as u32;
                     }
-                } else {
-                    v[s].1 -= a * l;
+                    v.push((i, value));
+                }
+            } else {
+                let idx = slot as usize;
+                v[idx].1 -= a * l;
 
-                    if v[s].1 == 0.0 {
-                        pos[v[v.len() - 1].0] = s;
-                        v.swap_remove(s);
-                        pos[i] = usize::MAX;
-                        remove_index(&mut self.rows[i], k);
-                    }
+                if v[idx].1 == 0.0 {
+                    pos[index(v.last().unwrap().0)] = slot;
+                    v.swap_remove(idx);
+                    pos[r] = u32::MAX;
+                    remove_index(&mut self.rows[i], k);
                 }
             }
+        }
+        pos[index(row)] = u32::MAX;
+
+        if !INDEXED {
             for &(i, _) in v.iter() {
-                pos[i] = usize::MAX;
+                pos[i] = u32::MAX;
             }
         }
         self.buckets.insert(k, v.len());
     }
 }
 
-fn remove_index(row: &mut Vec<usize>, k: usize) {
+fn remove_index(row: &mut Vec<u32>, k: usize) {
     let slot = row
         .iter()
-        .position(|&j| j == k)
+        .position(|&j| j as usize == k)
         .expect("active column has a matching row entry");
     row.swap_remove(slot);
 }
@@ -679,6 +772,58 @@ impl Buckets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn indexed_and_sparse_columns_agree_after_cancellation_and_refill() {
+        // Four active rows interleaved with unit activities. Cancel row
+        // 3, move row 5 into its slot, then recreate row 3 as fill.
+        let columns = Csr::from_triplets(
+            4,
+            8,
+            [
+                (0, 1, 2.),
+                (0, 3, 4.),
+                (0, 5, 6.),
+                (0, 7, 8.),
+                (1, 3, 1.),
+                (2, 5, 1.),
+                (3, 7, 1.),
+            ],
+        )
+        .unwrap();
+
+        let make = || {
+            let mut matrix = Elimination::default();
+            matrix.reset(8);
+
+            for j in 0..4 {
+                matrix.add_column(&columns, j, 1., &[true; 8], &mut Vec::new());
+            }
+            matrix
+        };
+        let mut sparse = make();
+        let mut indexed = make();
+        let mut slots = vec![42; 32];
+        indexed.index_columns(&mut slots, 4);
+
+        let mut scratch = [u32::MAX; 8];
+
+        for (row, below) in [
+            (1, &[(3, 2.), (5, 1.)][..]),
+            (7, &[(3, 0.5)][..]),
+            (5, &[(3, -1.)][..]),
+        ] {
+            sparse.eliminate::<false>(0, row, below, &mut scratch);
+            indexed.eliminate::<true>(0, row, below, &mut slots[..4]);
+            assert_eq!(sparse.rows, indexed.rows);
+            assert_eq!(sparse.columns[0].entries, indexed.columns[0].entries);
+            assert_eq!(sparse.columns[0].upper, indexed.columns[0].upper);
+            assert_eq!(sparse.choose(), indexed.choose());
+            assert_eq!(scratch, [u32::MAX; 8]);
+        }
+        assert!(indexed.columns[0].entries.is_empty());
+        assert_eq!(slots[..4], [u32::MAX; 4]);
+    }
 
     #[test]
     fn rebuild_after_singular_basis_discards_old_indices_and_updates() {
