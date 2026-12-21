@@ -5,8 +5,8 @@ See [benchmarks](benchmarks/README.md) for run history and
 
 ## High priorities
 
-The [M5 Pro speed and accuracy study](benchmarks/speed.md) records
-the latest comparisons, including failed attempts. The earlier
+The [solver replay](benchmarks/solver-replay.md) updates the
+[M5 Pro speed and accuracy study](benchmarks/speed.md). The earlier
 [balanced panel](benchmarks/solver-follow-up.md) covers eight selected inputs.
 
 1. **Reduce MILP search cost.** The [fixed pump budgets](benchmarks/speed.md#mixed-integer-programs)
@@ -14,9 +14,10 @@ the latest comparisons, including failed attempts. The earlier
    in sparse solves on `assign1-5-8` and fill during rebuilds on `cod105`.
    Keep weighted branching until a change improves both incumbent and
    bound quality on unseen inputs.
-2. **Recover more [HSD proofs](benchmarks/speed.md#certificates-and-cones).**
-   Seven of thirteen unbounded timeouts yielded verified directions.
-   Start with the six where phase I reported optimal but recovery failed.
+2. **Recover more [HSD proofs](benchmarks/solver-replay.md#unbounded-lps).**
+   Shared-column repair and a finer grid closed `shipsched_ub` and
+   `neos6_ub`. Four more phase-I optima still failed original equality
+   checks. Start with `neos-662469_ub` and `neos-5266653-tugela_ub`.
    Trace multiplier rejection on the six infeasible timeouts.
 3. **Expand [SOCP coverage](benchmarks/speed.md#certificates-and-cones).**
    [Native assignments](benchmarks/conic-assignments.md) took automatic
@@ -26,11 +27,11 @@ the latest comparisons, including failed attempts. The earlier
    CPU matching wins cold on the three measured sizes. Validate the
    crossover for repeated assignments across seeds and devices before
    routing automatically.
-5. **Improve [fleet packing](benchmarks/speed.md#mixed-integer-programs).**
-   Slot pricing took the historical panel from 424 to 428 zero-node
-   solves out of 436 and closed seed 5048 in both orders. Recover better
-   placements on reversed 5078 and original 7427. Original 6031 needs
-   both a stronger bound and a better point. Reserve new confirmation seeds.
+5. **Stress [fleet packing](benchmarks/solver-replay.md#fleet-scheduling) beyond six vehicles.**
+   All 2,636 replays met the limit, including 5078, 6031 and 7427 in
+   both orders. Measure fallback time on larger instances where machine
+   subset enumeration exceeds its cap. Include schedules with shared
+   slot constraints across machines. Reserve fresh seeds above 8500.
 
 ## Algorithm and device selection
 
@@ -94,9 +95,12 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   at 1e-6 and 0.5 s added eight schedules and retained nine chainsing
   models and sambal. Test assignment recovery on unseen inputs and
   investigate the remaining families without relaxing the original checks.
-- [ ] **Reduce LP factorization cost.** [Instrumentation](benchmarks/speed.md#competitor-comparisons)
-  measured 32 Newton steps on `dfl001` with 1.02 of 1.37 s in numerical
-  factorization. Reduce fill and recheck all 91 Netlib LPs and permutations.
+- [x] **Reduce LP factorization cost.** [Nested dissection](benchmarks/solver-replay.md#sparse-lps)
+  took `dfl001` from 1.388 to 0.811 s and peak live solver heap from
+  46.34 to 35.23 MB. All 91 Netlib cases and five permutations passed.
+- [ ] **Reduce scratch allocations in dense block updates.** On
+  `dfl001`, HiGHS-IPM still leads at 0.624 s. Track allocation volume
+  inside numerical factorization separately from peak live storage.
 - [x] **Fix the [diagonal QP regression](benchmarks/speed.md#quadratic-programs).**
   At 1e-6, `qpcboei2` took 18,509 iterations instead of 1,063,566.
   The 1e-4 iteration count held. The gap and reference error rose at

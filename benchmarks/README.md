@@ -3,6 +3,9 @@
 Rust benchmarks use the public interface of the crate. Downloaded inputs
 live in the untracked `.cache/` directory.
 
+[Sparse LPs, schedule packing and unbounded LPs](solver-replay.md)
+reports the latest paired timings, allocation traces and certificate replays.
+
 [M5 Pro speed, accuracy and memory](speed.md) compares Netlib, Maros,
 MILP search, dense Metal auctions and host control experiments.
 
