@@ -1,14 +1,23 @@
 //! Centered Condat–Vũ steps for a smooth quadratic and affine cone blocks.
 
+pub(super) mod assignment;
 pub(super) mod epigraph;
 
 use core::ops::Range;
 
-use super::Scaling;
 use super::engine::{
     Centered, DeviceFailure, Engine, Movement, Pending, Steps, cast, halpern_weight,
 };
+use super::{Instant, Scaling, Settings};
 use crate::{Csr, Problem, Real, SecondOrderCone};
+
+fn exhausted(settings: &Settings, start: Instant, used: u64) -> bool {
+    used >= settings.iteration_limit / 2
+        || settings.cancelled()
+        || settings
+            .time_limit
+            .is_some_and(|limit| start.elapsed() >= limit / 2)
+}
 
 /// A slack or multiplier whose `h ± p` falls below this fraction of its norm
 /// is too close to the boundary to estimate a boost from.

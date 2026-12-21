@@ -4,6 +4,7 @@
 //! the original conic KKT check can accept the resulting point.
 
 use super::super::{Instant, Point, Problem, Settings};
+use super::exhausted;
 use crate::Csr;
 use core::ops::Range;
 
@@ -289,14 +290,6 @@ impl Reduction {
 
 // Reserve at least half the iteration budget for PDHG and stop trying
 // Newton steps once half the wall-clock budget has elapsed.
-fn exhausted(settings: &Settings, start: Instant, used: u64) -> bool {
-    used >= settings.iteration_limit / 2
-        || settings.cancelled()
-        || settings
-            .time_limit
-            .is_some_and(|limit| start.elapsed() >= limit / 2)
-}
-
 pub(in crate::pdlp) fn solve(
     p: &Problem,
     settings: &Settings,
