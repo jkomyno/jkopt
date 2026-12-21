@@ -3,6 +3,9 @@
 Rust benchmarks use the public interface of the crate. Downloaded inputs
 live in the untracked `.cache/` directory.
 
+[M5 Pro speed, accuracy and memory](speed.md) compares Netlib, Maros,
+MILP search, dense Metal auctions and host control experiments.
+
 [SOCP certificates](socp-certificates.md) compare verified witnesses with
 Clarabel and SCS. [MIPLIB 2017 Infeas](miplib-infeas.md) measures verified
 infeasibility and unboundedness certificates from PDHG, automatic selection
