@@ -8,9 +8,14 @@ See [benchmarks](benchmarks/README.md) for run history and
 The [M5 Pro follow-up](benchmarks/solver-follow-up.md) records the current
 measurements and limitations. The balanced panel covers eight selected inputs.
 
-1. **Reduce MILP reoptimization cost.** [Search counters](benchmarks/solver-follow-up.md#milp-search)
-   measured 20.71 s in main LP calls and 0.64 s separating mixed-integer
-   rounding cuts. Profile basis reuse and pricing on the 29 timeouts.
+1. **Reduce MILP search cost.** [Replaying the 29 timeouts](benchmarks/milp-reoptimization.md)
+   cut the sum of median times from 36.27 s to 25.17 s at matching node
+   and iteration counts. Four cases saved 9.82 s. First, trace incumbents
+   and bounds on `neos-3754480-nidda` and `timtab1` as the feasibility
+   pump budget changes. Compare a fixed number of projection iterations
+   with the current time share while respecting the global deadline.
+   Then profile sparse basis solves on `assign1-5-8` and rebuilds on
+   `cod105` before changing pricing again.
    Keep the weighted branching rule until an alternative improves both
    incumbent and bound quality on unseen inputs.
 2. **Recover more [HSD proofs](benchmarks/solver-follow-up.md#hsd-proof-recovery-and-refinement).**
