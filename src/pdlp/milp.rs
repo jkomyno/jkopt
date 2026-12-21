@@ -797,11 +797,14 @@ fn search(
     if original_search
         && indicators.is_none()
         && let Some(point) = allocation::solve(problem, integer_columns, expired).or_else(|| {
+            // Only recognized fixed-charge models run this search. Give
+            // difficult schedules a short burst while reserving at least
+            // a third of the deadline for the general solver.
+            let budget = settings
+                .time_limit
+                .map(|t| (t / 10).max((t - t / 3).min(Duration::from_millis(175))));
             load::solve(problem, integer_columns, &mut pooled, || {
-                settings.cancelled()
-                    || settings
-                        .time_limit
-                        .is_some_and(|t| start.elapsed() >= t / 10)
+                settings.cancelled() || budget.is_some_and(|t| start.elapsed() >= t)
             })
         })
     {

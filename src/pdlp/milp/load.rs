@@ -3,6 +3,8 @@
 //! linear in its load once opened. Match the cheapest demand and supply
 //! of the same total, then try to realize both in the original model.
 
+mod patterns;
+
 use super::{Incumbent, Problem, binary, candidate};
 
 struct Machine {
@@ -160,7 +162,10 @@ fn cost(p: &Problem, j: usize) -> i64 {
     (p.sense().sign() * p.objective()[j]) as i64
 }
 
-const WORK: usize = 16_384;
+// Cheap DP transitions share a budget with placements, but no single
+// exact packing attempt can consume more than the original DFS limit.
+const PLACEMENTS: usize = 16_384;
+const WORK: usize = 262_144;
 const PROBE: usize = 128;
 const INF: i64 = i64::MAX / 2;
 
@@ -196,6 +201,7 @@ fn place(
     jobs: &mut [&Job],
     loads: &mut [usize],
     used: u128,
+    turn: usize,
     x: &mut [f64],
     budget: &mut usize,
     stop: &impl Fn() -> bool,
@@ -253,11 +259,13 @@ fn place(
     jobs.swap(0, index);
     let (job, rest) = jobs.split_first_mut().unwrap();
 
-    for opt in &job.options {
+    let offset = (turn * rest.len()) % job.options.len();
+
+    for opt in job.options[offset..].iter().chain(&job.options[..offset]) {
         if loads[opt.machine] >= job.load && opt.conflicts & used == 0 {
             loads[opt.machine] -= job.load;
 
-            if place(rest, loads, used | opt.conflicts, x, budget, stop) {
+            if place(rest, loads, used | opt.conflicts, turn, x, budget, stop) {
                 x[opt.column] = 1.;
                 return true;
             }
@@ -303,15 +311,16 @@ pub(super) fn solve(
 // depending on column order, slot labels or even a time axis.
 fn overloaded(jobs: &[&Job], loads: &[usize]) -> bool {
     let fits = |job: &Job, opt: &Placement| loads[opt.machine] >= job.load;
-    let masks: Vec<_> = jobs
-        .iter()
-        .map(|job| {
-            job.options
-                .iter()
-                .filter(|o| fits(job, o))
-                .fold(0, |mask, o| mask | o.conflicts)
-        })
-        .collect();
+    let mut storage = [0_u128; 64];
+    let masks = &mut storage[..jobs.len()];
+
+    for (mask, job) in masks.iter_mut().zip(jobs) {
+        *mask = job
+            .options
+            .iter()
+            .filter(|o| fits(job, o))
+            .fold(0, |mask, o| mask | o.conflicts);
+    }
 
     for (i, &first) in masks.iter().enumerate() {
         for &second in &masks[..=i] {
@@ -417,6 +426,7 @@ struct Profiles<'a> {
     x: Vec<f64>,
     budget: usize,
     next: i64,
+    prices: [i32; 64],
 }
 
 impl Profiles<'_> {
@@ -431,6 +441,12 @@ impl Profiles<'_> {
         allowance: i64,
         stop: &impl Fn() -> bool,
     ) -> bool {
+        // A cheaper leaf was exhausted in an earlier price band.
+        // Partial profiles still need traversal to discover the next band.
+        if depth == 0 && allowance > 0 {
+            return false;
+        }
+
         if self.budget == 0 || stop() {
             self.budget = 0;
             return false;
@@ -469,27 +485,47 @@ impl Profiles<'_> {
                     jobs.push(job);
                 }
             }
-            // Avoid the more expensive occupancy check on easy profiles.
-            let mut probe = self.budget.min(PROBE);
-            let before = probe;
+            // Rotations visit the same options in different orders.
+            // A completed probe proves infeasibility. A cutoff proves
+            // nothing, so after the final cutoff abort the entire band.
+            const ROTATIONS: usize = 12;
+            for attempt in 0..=ROTATIONS + 1 {
+                let last = attempt > ROTATIONS;
 
-            if place(&mut jobs, loads, 0, &mut self.x, &mut probe, stop) {
-                return true;
-            }
-            self.budget -= before - probe;
+                if attempt == 4
+                    && let Some(solved) =
+                        patterns::solve(&jobs, loads, &mut self.x, &mut self.prices, stop)
+                {
+                    return solved;
+                }
+                let (turn, cap) = if last {
+                    (0, PLACEMENTS)
+                } else if attempt == 0 {
+                    (0, PROBE)
+                } else {
+                    (attempt, 2 * PROBE)
+                };
 
-            if stop() {
-                self.budget = 0;
-            }
-            if probe > 0
-                || self.budget == 0
-                || overloaded(&jobs, loads)
-                || priced_out(&jobs, loads, stop)
-            {
-                return false;
-            }
+                let before = self.budget.min(cap);
+                let mut probe = before;
 
-            return place(&mut jobs, loads, 0, &mut self.x, &mut self.budget, stop);
+                if place(&mut jobs, loads, 0, turn, &mut self.x, &mut probe, stop) {
+                    return true;
+                }
+                self.budget -= before - probe;
+
+                if stop() || (last && probe == 0) {
+                    self.budget = 0;
+                }
+                if probe > 0 || self.budget == 0 {
+                    return false;
+                }
+
+                if attempt == 0 && (overloaded(&jobs, loads) || priced_out(&jobs, loads, stop)) {
+                    return false;
+                }
+            }
+            return false;
         }
 
         for k in 0..self.layers[depth].choices.len() {
@@ -577,6 +613,7 @@ fn realize(
         x: vec![0.; p.num_vars()],
         budget: WORK,
         next: INF,
+        prices: [0; 64],
     };
 
     while price < INF && profiles.budget > 0 {
@@ -719,6 +756,52 @@ mod tests {
                 assert_eq!(point.objective, 29.);
             }
         }
+    }
+
+    #[test]
+    fn rotated_probe_recovers_after_a_cutoff() {
+        let job = |start, masks: [u128; 2]| Job {
+            load: 1,
+            skip: None,
+            options: masks
+                .into_iter()
+                .enumerate()
+                .map(|(i, conflicts)| Placement {
+                    column: start + i,
+                    machine: 0,
+                    conflicts,
+                })
+                .collect(),
+        };
+        let a = job(0, [1, 2]);
+        let b = job(2, [1, 5]);
+        let mut jobs = [&a, &b];
+        let mut loads = [2];
+        let mut x = [0.; 4];
+        let mut budget = 2;
+        assert!(!place(
+            &mut jobs,
+            &mut loads,
+            0,
+            0,
+            &mut x,
+            &mut budget,
+            &|| false
+        ));
+        assert_eq!(budget, 0);
+        assert_eq!(loads, [2]);
+        assert_eq!(x, [0.; 4]);
+        budget = 2;
+        assert!(place(
+            &mut jobs,
+            &mut loads,
+            0,
+            1,
+            &mut x,
+            &mut budget,
+            &|| false
+        ));
+        assert_eq!(x, [0., 1., 1., 0.]);
     }
 
     #[test]

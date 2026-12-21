@@ -1,0 +1,361 @@
+//! Necessary packing conditions for a single balanced load profile.
+
+use super::{Job, slots};
+use std::ops::Range;
+
+// Keep each job set once even if it admits many distinct schedules.
+// Incomplete enumeration cannot establish a lower bound.
+struct Choices {
+    load: usize,
+    masks: Range<usize>,
+}
+
+fn pack(jobs: &[Choices], masks: &[u128], set: u64, used: u128, work: &mut usize) -> Option<bool> {
+    if set == 0 {
+        return Some(true);
+    }
+
+    *work = work.checked_sub(1)?;
+    let job = &jobs[set.trailing_zeros() as usize];
+
+    for &mask in &masks[job.masks.clone()] {
+        if mask & used == 0 && pack(jobs, masks, set & (set - 1), used | mask, work)? {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+fn subsets(
+    jobs: &[Choices],
+    masks: &[u128],
+    start: usize,
+    remaining: usize,
+    set: u64,
+    out: &mut Vec<u64>,
+    work: &mut usize,
+) -> Option<()> {
+    *work = work.checked_sub(1)?;
+
+    if remaining == 0 {
+        if pack(jobs, masks, set, 0, work)? {
+            if out.len() == 32_768 {
+                return None;
+            }
+            out.push(set);
+        }
+        return Some(());
+    }
+    for i in start..jobs.len() {
+        let job = &jobs[i];
+
+        if !job.masks.is_empty() && job.load <= remaining {
+            subsets(
+                jobs,
+                masks,
+                i + 1,
+                remaining - job.load,
+                set | (1 << i),
+                out,
+                work,
+            )?;
+        }
+    }
+    Some(())
+}
+
+// Prefer high-price subsets, since their jobs were hard to cover.
+// Disjoint subsets may still contend for slots across machines.
+fn cover(
+    patterns: &[u64],
+    sets: &[(usize, Range<usize>)],
+    remaining: u64,
+    out: &mut [u64],
+    work: &mut usize,
+) -> bool {
+    let Some(((machine, head), tail)) = sets.split_first() else {
+        return remaining == 0;
+    };
+
+    if tail.is_empty() {
+        out[*machine] = remaining;
+        return patterns[head.clone()].binary_search(&remaining).is_ok();
+    }
+
+    for &mask in &patterns[head.clone()] {
+        if *work == 0 {
+            return false;
+        }
+
+        *work -= 1;
+
+        if mask & remaining == mask && cover(patterns, tail, remaining ^ mask, out, work) {
+            out[*machine] = mask;
+            return true;
+        }
+    }
+    false
+}
+
+// Replay the cover using one shared slot mask. Write the solution
+// only while unwinding a complete placement.
+fn schedule(jobs: &[&Job], sets: &[u64], used: u128, x: &mut [f64], work: &mut usize) -> bool {
+    let Some((job, tail)) = jobs.split_last() else {
+        return true;
+    };
+
+    let Some(machine) = sets.iter().position(|set| set & (1 << tail.len()) != 0) else {
+        return false;
+    };
+
+    for opt in &job.options {
+        if *work == 0 {
+            return false;
+        }
+
+        *work -= 1;
+
+        if opt.machine == machine
+            && opt.conflicts & used == 0
+            && schedule(tail, sets, used | opt.conflicts, x, work)
+        {
+            x[opt.column] = 1.;
+            return true;
+        }
+    }
+    false
+}
+
+// Price the job equalities. For any signed prices, every feasible
+// assignment earns exactly their sum. Each machine's maximum earnings
+// on the relaxed subsets give an upper bound on what it can contribute.
+// Return None on any inconclusive search. Only an exhaustive list can
+// prove a profile impossible, and only a replayed cover can accept it.
+pub(super) fn solve(
+    jobs: &[&Job],
+    loads: &[usize],
+    x: &mut [f64],
+    prices: &mut [i32; 64],
+    stop: &impl Fn() -> bool,
+) -> Option<bool> {
+    // Check cancellation between machines. Charge both the outer
+    // subset tree and inner placement trees against the same visit cap.
+    let mut work = 2_097_152;
+    let mut patterns = Vec::new();
+    let mut groups = Vec::with_capacity(loads.len());
+    let mut choices = Vec::with_capacity(jobs.len());
+    let mut masks = Vec::new();
+
+    for (m, &load) in loads.iter().enumerate() {
+        if stop() {
+            return None;
+        }
+
+        choices.clear();
+        masks.clear();
+
+        for job in jobs {
+            let start = masks.len();
+            masks.extend(
+                job.options
+                    .iter()
+                    .filter(|o| o.machine == m)
+                    .map(|o| o.conflicts),
+            );
+            choices.push(Choices {
+                load: job.load,
+                masks: start..masks.len(),
+            });
+        }
+
+        let start = patterns.len();
+        subsets(&choices, &masks, 0, load, 0, &mut patterns, &mut work)?;
+
+        if start == patterns.len() {
+            return Some(false);
+        }
+
+        groups.push((m, start..patterns.len()));
+    }
+
+    // A neighboring profile's prices are only a starting guess. Even
+    // if its jobs changed, every inequality is recomputed below.
+    // With at most 16 machines, |price| <= 512 + 160 * 15. Even summing
+    // 160 rounds across all 64 jobs for ranking fits in i32.
+    for p in &mut prices[..] {
+        *p = (*p).clamp(-512, 512);
+    }
+
+    let mut total = [0i32; 64];
+
+    for _ in 0..160 {
+        if stop() {
+            return None;
+        }
+
+        let mut missing = [1_i32; 64];
+        let mut slack = prices[..jobs.len()].iter().sum::<i32>();
+
+        for (_, group) in &groups {
+            let mut best = (i32::MIN, 0);
+
+            for &set in &patterns[group.clone()] {
+                let mut score = 0;
+                let mut bits = set;
+
+                while bits != 0 {
+                    score += prices[bits.trailing_zeros() as usize];
+                    bits &= bits - 1;
+                }
+
+                best = best.max((score, set));
+            }
+            slack -= best.0;
+
+            for i in slots(best.1.into()) {
+                missing[i] -= 1;
+            }
+        }
+        if slack > 0 {
+            return Some(false);
+        }
+
+        for (t, p) in total.iter_mut().zip(prices.iter()) {
+            *t += p;
+        }
+
+        for (price, change) in prices.iter_mut().zip(missing) {
+            *price += change;
+        }
+    }
+
+    // Try the largest lists first. On the final machine the remaining
+    // jobs determine a unique set, so a binary search suffices.
+    groups.sort_by_key(|(_, r)| std::cmp::Reverse(r.len()));
+    let ((_, last), others) = groups.split_last()?;
+    patterns[last.clone()].sort_unstable();
+
+    for (_, group) in others {
+        patterns[group.clone()]
+            .sort_unstable_by_key(|&set| -slots(set.into()).map(|i| total[i]).sum::<i32>());
+    }
+
+    let mut solution = [0u64; 16];
+    let mut fuel = 4_194_304;
+    let all = u64::MAX.checked_shr((64 - jobs.len()) as u32).unwrap_or(0);
+
+    if stop() || !cover(&patterns, &groups, all, &mut solution, &mut fuel) || stop() {
+        return None;
+    }
+    schedule(jobs, &solution[..groups.len()], 0, x, &mut fuel).then_some(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Placement;
+    use super::*;
+
+    fn incompatible(jobs: &[&Job], loads: &[usize], stop: &impl Fn() -> bool) -> bool {
+        solve(jobs, loads, &mut [0.; 1], &mut [0; 64], stop) == Some(false)
+    }
+
+    #[test]
+    fn changing_membership_does_not_invalidate_price_reuse() {
+        let heavy = job(2, &[0, 1]);
+        let light = job(1, &[0, 1]);
+        let pinned = job(1, &[2]);
+        let mut prices = [0; 64];
+        let mut x = [0.; 1];
+        assert_eq!(
+            solve(
+                &[&heavy, &heavy, &light, &pinned],
+                &[3, 3, 0],
+                &mut x,
+                &mut prices,
+                &|| false
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            solve(
+                &[&pinned, &light, &heavy],
+                &[2, 1, 1],
+                &mut x,
+                &mut prices,
+                &|| false
+            ),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn disjoint_sets_still_need_global_slot_replay() {
+        let mut a = job(1, &[0]);
+        let mut b = job(1, &[1]);
+        a.options[0].conflicts = 1;
+        b.options[0].conflicts = 1;
+        b.options[0].column = 1;
+        let mut x = [0.; 2];
+        assert_eq!(
+            solve(&[&a, &b], &[1, 1], &mut x, &mut [0; 64], &|| false),
+            None
+        );
+        assert_eq!(x, [0.; 2]);
+        b.options[0].conflicts = 2;
+        assert_eq!(
+            solve(&[&a, &b], &[1, 1], &mut x, &mut [0; 64], &|| false),
+            Some(true)
+        );
+        assert_eq!(x, [1.; 2]);
+    }
+
+    fn job(load: usize, machines: &[usize]) -> Job {
+        Job {
+            load,
+            skip: None,
+            options: machines
+                .iter()
+                .map(|&machine| Placement {
+                    column: 0,
+                    machine,
+                    conflicts: 0,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn individually_reachable_loads_can_require_the_same_job() {
+        let heavy = job(2, &[0, 1]);
+        let light = job(1, &[0, 1]);
+        // Each machine can reach three, but both require the same
+        // flexible unit job. The other unit job is pinned to machine 2.
+        let pinned = job(1, &[2]);
+        let jobs = [&heavy, &heavy, &light, &pinned];
+        assert!(incompatible(&jobs, &[3, 3, 0], &|| false));
+        assert!(!incompatible(&jobs, &[2, 3, 1], &|| false));
+        assert!(!incompatible(&jobs, &[3, 3, 0], &|| true));
+        assert!(!incompatible(&[&light; 32], &[16, 16], &|| false));
+    }
+
+    #[test]
+    fn pairwise_compatibility_does_not_guarantee_a_schedule() {
+        let mut a = job(1, &[0, 0]);
+        a.options[0].conflicts = 1;
+        a.options[1].conflicts = 2;
+        assert!(!incompatible(&[&a; 2], &[2], &|| false));
+        assert!(incompatible(&[&a; 3], &[3], &|| false));
+    }
+
+    #[test]
+    fn any_compatible_pair_of_options_keeps_the_subset() {
+        let mut a = job(1, &[0, 0]);
+        let mut b = job(1, &[0]);
+        a.options[0].conflicts = 1;
+        a.options[1].conflicts = 2;
+        b.options[0].conflicts = 3;
+        assert!(incompatible(&[&a, &b], &[2], &|| false));
+        b.options[0].conflicts = 1;
+        assert!(!incompatible(&[&a, &b], &[2], &|| false));
+    }
+}

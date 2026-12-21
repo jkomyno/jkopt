@@ -53,17 +53,30 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
-    parser.add_argument("--fresh", type=int, default=7401, help="first of 100 additional seeds")
+    parser.add_argument("--fresh", type=int, nargs="+", default=[7401],
+                        help="first seeds of additional 100-seed blocks")
+    parser.add_argument("--shape", type=int, nargs=3, metavar=("VEHICLES", "JOBS", "SLOTS"),
+                        default=(5, 24, 12), help="fleet size, job count and schedule horizon")
+    parser.add_argument("--fresh-only", action="store_true", help="omit the historical panel")
     args = parser.parse_args()
+    vehicles, jobs, slots = args.shape
+    if vehicles < 1 or jobs < vehicles or slots < 3:
+        parser.error("require at least one vehicle, one job per vehicle and three slots")
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     stats = ["status", "cost", "bound", "nodes", "seconds"]
     writer.writerow(["seed", "reversed", "reference", *["previous_" + k for k in stats], *stats])
-    seeds = [*range(2001, 2007), *range(3001, 3007), *range(4001, 4007),
-             *range(5001, 5101), *range(6001, 6101), *range(args.fresh, args.fresh + 100)]
+    seeds = [] if args.fresh_only else [
+        *range(2001, 2007), *range(3001, 3007), *range(4001, 4007),
+        *range(5001, 5101), *range(6001, 6101),
+    ]
+    for start in args.fresh:
+        seeds.extend(range(start, start + 100))
+    if len(set(seeds)) != len(seeds):
+        parser.error("seed blocks must be disjoint from one another and the historical panel")
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "problem.mps"
         for seed in seeds:
-            case = fleet.generate(seed, 5, 24, 12)
+            case = fleet.generate(seed, vehicles, jobs, slots)
             model = fleet.mps(case)
             path.write_text(model)
             ref = fleet.highs(path, 3, 1000000)
