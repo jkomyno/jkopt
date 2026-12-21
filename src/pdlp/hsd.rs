@@ -779,7 +779,6 @@ fn recover_anchor(
     spent: &mut (u64, u32),
     direction: Vec<f64>,
 ) -> Option<Certificate> {
-    let vars = problem.var_bounds();
     let mut budget = settings.clone();
 
     // A recession direction alone says nothing about feasibility. Solve
@@ -811,48 +810,82 @@ fn recover_anchor(
         return certificate::unbounded(problem, [x], direction, || budget.expired(start));
     }
 
-    // With only inequalities, try for an interior anchor. Tightening is
-    // for recovery only. Infeasibility here proves nothing about the LP.
+    let columns = problem.constraints().transpose();
+    let recover = |x: &[f64]| snap_anchor(problem, &columns, x, || budget.expired(start));
+    let mut anchor = recover(&x);
     let rows = problem.row_bounds();
 
-    if rows
-        .lower()
-        .iter()
-        .zip(rows.upper())
-        .all(|(l, u)| u - l > 2e-6)
-        && spent.0 < budget.iteration_limit
-        && !budget.expired(start)
-    {
-        let lower = rows.lower().iter().map(|l| l + 1e-6).collect();
-        let upper = rows.upper().iter().map(|u| u - 1e-6).collect();
-        phase.set_row_bounds(Bounds::new(lower, upper).ok()?).ok()?;
-        let trial = super::simplex::Simplex::new(&phase)
-            .ok()?
-            .solve_after(&phase, &budget, start, spent.0);
-        spent.0 = trial.iterations;
+    // Leave equalities and narrow intervals alone. An interior margin
+    // on the other rows can absorb the final binary rounding. Failure
+    // of this auxiliary problem says nothing about original feasibility.
+    if anchor.is_none() && spent.0 < budget.iteration_limit && !budget.expired(start) {
+        let mut lower = rows.lower().to_vec();
+        let mut upper = rows.upper().to_vec();
+        let mut changed = false;
 
-        if trial.status == Status::Optimal {
-            x = trial.x;
+        for (lo, hi) in lower.iter_mut().zip(&mut upper) {
+            if *hi - *lo > 2e-6 {
+                *lo += 1e-6;
+                *hi -= 1e-6;
+                changed = true;
+            }
+        }
+
+        if changed {
+            phase.set_row_bounds(Bounds::new(lower, upper).ok()?).ok()?;
+            let trial = super::simplex::Simplex::new(&phase)
+                .ok()?
+                .solve_after(&phase, &budget, start, spent.0);
+            spent.0 = trial.iterations;
+
+            if trial.status == Status::Optimal {
+                x = trial.x;
+                anchor = recover(&x);
+            }
         }
     }
 
-    let columns = problem.constraints().transpose();
+    certificate::unbounded(problem, anchor.into_iter().chain([x]), direction, || {
+        budget.expired(start)
+    })
+}
 
-    for scale in [0., 1., 2., 4., 8., 16., 256., 65536., 1048576.] {
-        if budget.expired(start) {
+fn snap_anchor(
+    problem: &Problem,
+    columns: &Csr<f64>,
+    x: &[f64],
+    expired: impl Fn() -> bool,
+) -> Option<Vec<f64>> {
+    let vars = problem.var_bounds();
+    // A fine binary grid can preserve exact sums of unit coefficients
+    // without exhausting the interior margin on neighboring rows.
+    let mut point = Vec::with_capacity(x.len());
+
+    for scale in [
+        0.,
+        (1u64 << 32) as f64,
+        1.,
+        2.,
+        4.,
+        8.,
+        16.,
+        256.,
+        65536.,
+        1048576.,
+    ] {
+        if expired() {
             break;
         }
 
-        let mut point = if scale == 0. {
-            x.clone()
+        point.clear();
+
+        if scale == 0. {
+            point.extend_from_slice(x);
         } else {
-            x.iter()
-                .enumerate()
-                .map(|(j, &v)| {
-                    ((v * scale).round() / scale).clamp(vars.lower()[j], vars.upper()[j])
-                })
-                .collect()
-        };
+            point.extend(x.iter().enumerate().map(|(j, &v)| {
+                ((v * scale).round() / scale).clamp(vars.lower()[j], vars.upper()[j])
+            }));
+        }
 
         // Snap the activity back using columns private to a violated
         // row. The independent replay rejects residual roundoff.
@@ -878,16 +911,84 @@ fn recover_anchor(
                 }
             }
         }
+        if scale == 0. {
+            repair_shared(problem, columns, &mut point, &expired);
+        }
         if certificate::is_feasible(problem, &point) {
-            let proof = Certificate::Unbounded {
-                feasible: point,
-                direction,
-            };
-            return proof.verify(problem).then_some(proof);
+            return Some(point);
         }
     }
+    None
+}
 
-    certificate::unbounded(problem, [x], direction, || budget.expired(start))
+// A short column can serve as a slack even when it touches several
+// rows. Accept a change only if every affected row is feasible.
+fn repair_shared(
+    problem: &Problem,
+    columns: &Csr<f64>,
+    point: &mut [f64],
+    expired: impl Fn() -> bool,
+) {
+    let rows = problem.row_bounds();
+    let vars = problem.var_bounds();
+    let mut work = 32_768usize;
+
+    for i in 0..problem.num_rows() {
+        if i % 256 == 0 && expired() {
+            return;
+        }
+        if rows.lower()[i] == rows.upper()[i] {
+            continue;
+        }
+        let residual = certificate::row_residual(problem, rows, i, point);
+
+        if residual == 0. {
+            continue;
+        }
+
+        let (js, vs) = problem.constraints().row(i);
+
+        for (&j, &a) in js.iter().zip(vs) {
+            let j = j as usize;
+            let affected = columns.row(j).0;
+
+            if a == 0. || affected.len() > 16 {
+                continue;
+            }
+
+            if work == 0 || (work.is_multiple_of(256) && expired()) {
+                return;
+            }
+            work -= 1;
+            let old = point[j];
+            let delta = -residual / a;
+            let trial = old + delta;
+            // Round one representable value toward the interior.
+            let trial = if delta > 0. {
+                trial.next_up().min(vars.upper()[j])
+            } else {
+                trial.next_down().max(vars.lower()[j])
+            };
+
+            if !trial.is_finite()
+                || trial == old
+                || trial < vars.lower()[j]
+                || trial > vars.upper()[j]
+            {
+                continue;
+            }
+            point[j] = trial;
+
+            if affected
+                .iter()
+                .all(|&k| certificate::row_violation(problem, rows, k as usize, point) == 0.)
+            {
+                break;
+            }
+
+            point[j] = old;
+        }
+    }
 }
 
 fn origin(problem: &Problem) -> Vec<f64> {
@@ -1361,6 +1462,32 @@ impl Session {
 mod tests {
     use super::*;
     use crate::{Precision, Solver};
+
+    #[test]
+    fn shared_slack_repairs_must_preserve_neighboring_rows() {
+        for lower in [0., 1.] {
+            let a = Csr::from_triplets(2, 1, [(0, 0, 3.), (1, 0, 3.)]).unwrap();
+            let columns = a.transpose();
+            let p = Problem::minimize(
+                vec![0.],
+                a,
+                Bounds::new(vec![f64::NEG_INFINITY, lower], vec![1., f64::INFINITY]).unwrap(),
+                Bounds::new(vec![0.], vec![1.]).unwrap(),
+            )
+            .unwrap();
+
+            let initial = (1_f64 / 3.).next_up();
+            let mut point = [initial];
+            assert!(!certificate::is_feasible(&p, &point));
+            repair_shared(&p, &columns, &mut point, || false);
+
+            if lower == 0. {
+                assert!(certificate::is_feasible(&p, &point));
+            } else {
+                assert_eq!(point, [initial]);
+            }
+        }
+    }
 
     #[test]
     fn recession_ray_needs_an_anchor_on_the_original_rows() {
