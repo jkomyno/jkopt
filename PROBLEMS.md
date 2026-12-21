@@ -5,20 +5,29 @@ See [benchmarks](benchmarks/README.md) for run history and
 
 ## High priorities
 
-1. **Choose the [algorithm and device](#algorithm-and-device-selection) together.**
-   On `assignment-708`, CPU auto used specialized matching and beat Metal
-   PDHG by 140×. With both devices running PDHG, Metal beat one CPU thread by 3.49×.
-2. **Prove more [MIPLIB infeasibility and unboundedness cases](benchmarks/miplib-infeas.md#local-hsd-follow-up-on-apple-m1-pro).**
-   On the M1 Pro, HSD verified 36/60 LPs. The 24 timeouts alone put a
-   7.41 s floor under SGM10. The 100× target requires about 0.14 s,
-   down from the 14.13 s baseline and 12.13 s in the latest sweep.
-3. **Generalize [exact SOCP recovery](benchmarks/socp-certificates.md#exact-replay).**
-   Recognize balance and scheduling structures without pinned column layouts
-   and test unseen CBLIB instances. Keep verification on original rows.
-4. **Strengthen the [fleet relaxation](benchmarks/fleet.md#pooling-fixed-charge-loads) when jobs compete for slots.**
-   Pooling proved 85/90 optima before an LP solve. On seed 3004 its price
-   of 314 missed the optimum of 327. Reversed input still timed out in
-   three of three searches. Test stronger conflict bounds on fresh seeds.
+The [M5 Pro follow-up](benchmarks/solver-follow-up.md) records the current
+measurements and limitations. The balanced panel covers eight selected inputs.
+
+1. **Reduce MILP reoptimization cost.** [Search counters](benchmarks/solver-follow-up.md#milp-search)
+   measured 20.71 s in main LP calls and 0.64 s separating mixed-integer
+   rounding cuts. Profile basis reuse and pricing on the 29 timeouts.
+   Keep the weighted branching rule until an alternative improves both
+   incumbent and bound quality on unseen inputs.
+2. **Recover more [HSD proofs](benchmarks/solver-follow-up.md#hsd-proof-recovery-and-refinement).**
+   Original-model replay improved from 38 to 41 of 60 on this host.
+   Six infeasible and thirteen unbounded cases still timed out.
+   Separate direction recovery from failures to obtain a feasible start.
+3. **Expand [SOCP coverage](benchmarks/solver-follow-up.md#cone-programs).**
+   Automatic selection passed 10/41 at 0.5 s. The separate exact replay
+   handles five models in both orders. Reduce the 200×100 schedule cost
+   and test native recovery before including it in solver counts.
+4. **Choose the [algorithm and device](#algorithm-and-device-selection) on unseen inputs.**
+   Measured routes cover repeats. Test whether structure and setup costs
+   predict the best checked configuration on new inputs and devices.
+5. **Improve [fleet packing](benchmarks/solver-follow-up.md#milp-search).**
+   The conflict check closed 424/436 ordered inputs before any LP and
+   recovered the 327 optimum on seed 3004. Study the full-search timeouts
+   on seeds 5048, 5078 and 6031. Reserve new seeds for confirmation.
 
 ## Algorithm and device selection
 
@@ -40,9 +49,9 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   assignments. Verify feasibility and objective error on the original LP.
 - [ ] **Reuse GPU sessions.** Retain device state and buffers across solves.
   Measure first-solve latency and repeated solves separately.
-- [ ] **Report both comparisons in the [benchmark tables](bench/README.md).**
-  Show the best verified method on each device alongside runs matched by
-  algorithm, precision and tolerance. Include CPU, Metal and CUDA when available.
+- [x] **Report both comparisons in the [benchmark tables](bench/README.md#reuse-a-measured-route).**
+  Show checked device times and matched PDHG ratios when measured.
+  The local runner can reuse a validated route on the same input.
 
 ## MILP scorecard
 
@@ -64,26 +73,18 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
 
 ## Continuous solvers
 
-- [ ] **Recover missing HSD certificates.** For the 16 unbounded LPs that
-  timed out, measure separately how often HSD finds an improving direction
-  and an exactly feasible starting point. For the eight infeasible LPs,
-  distinguish slow convergence from rejected Farkas multipliers. Verify
-  every certificate on the original LP. Keep `Solver::new_hsd` public
-  and opt-in so callers can request proofs that automatic selection misses.
-- [ ] **Check HSD accuracy and cost on fresh LPs.** The [expanded simplex
-  trial](benchmarks/netlib-follow-up.md#explicit-hsd) passed 154/154
-  feasible Netlib checks, up from 144. Repeat the MIPLIB proof panel and
-  measure the extra pivot cost on already accurate solves. The earlier simplex check
-  corrected all three false `Optimal` reports in the MIPLIB and Netlib
-  samples. On [repeated feasible Netlib runs](benchmarks/results/miplib-infeas-m1-repeats.tsv),
-  four of 20 models had smaller residuals, but SGM10 rose from 0.291 to
-  0.305 s. Test when to trigger refinement and count missed proofs,
-  false optima and timeouts under the same budget.
-- [ ] **Improve general SOCP coverage.** In the [0.5 s CBLIB audit](benchmarks/cross-solver-audit.md#second-order-cone-programs),
-  jkopt passed 4 of 41 models, Clarabel 8 and ECOS 9 at `1e-6`.
-  [Later results on nested losses](benchmarks/nested-socp.md) cover
-  selected structures. Repeat the full audit and isolate the remaining
-  scaling and convergence failures before choosing a new algorithm.
+- [ ] **Recover missing HSD certificates.** On the remaining timeouts
+  distinguish slow convergence, rejected Farkas multipliers, inaccurate
+  rays and infeasible starting points. Keep verification on original rows.
+- [ ] **Measure the cost of HSD refinement on unseen LPs.** The
+  [Netlib repeat](benchmarks/results/hsd-progress.tsv) verified 154/154.
+  Tight-tolerance total time dropped from 110.9 to 44.1 s, while the
+  loose run rose from 28.2 to 28.9 s. Check the loose-target regressions
+  on an isolated machine and keep HSD opt-in.
+- [ ] **Improve general SOCP coverage.** In the [full audit](benchmarks/results/cblib-routing.tsv)
+  at 1e-6 and 0.5 s, explicit PDHG passed four, automatic selection ten
+  and Clarabel nine. Nine automatic wins used one family. Identify the
+  scaling and convergence failures on the other 31 inputs.
 - [ ] **Reduce LP factorization cost.** Profile numerical factorization
   and Newton step counts on [dfl001](benchmarks/pareto.md#dfl001-factorization).
   Repeat the full Netlib comparison against HiGHS IPM. Use
