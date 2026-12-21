@@ -183,11 +183,77 @@ pub(crate) trait Engine: MaybeSend {
 /// before the nonlinear projection in either pass.
 pub(super) trait RowProduct<T>: Sync + MaybeSend {
     fn row_dot(&self, row: usize, vector: &[T]) -> T;
+
+    /// Called only on complete groups of four verified interleaved rows.
+    fn interleaved_dot(&self, row: usize, vector: &[T]) -> [T; 4] {
+        std::array::from_fn(|lane| self.row_dot(row + lane, vector))
+    }
 }
 
 impl<T: Real> RowProduct<T> for Csr<T> {
     fn row_dot(&self, row: usize, vector: &[T]) -> T {
         Csr::row_dot(self, row, vector)
+    }
+
+    // Only called for verified copies of the same scaled row. Iterate
+    // over the first copy in CSR order, advancing four independent sums.
+    fn interleaved_dot(&self, row: usize, vector: &[T]) -> [T; 4] {
+        let (cols, values) = self.row(row);
+        let mut sums = [T::ZERO; 4];
+
+        for (&j, &a) in cols.iter().zip(values) {
+            let start = j as usize;
+            let block = &vector[start..start + 4];
+
+            for lane in 0..4 {
+                sums[lane] += a * block[lane];
+            }
+        }
+        sums
+    }
+}
+
+// relaxation_batch interleaves independent copies by column and row.
+// Check the actual working coefficients after scaling and conversion.
+fn interleaved<T: Real>(matrix: &Csr<T>) -> bool {
+    matrix.nnz() > 0
+        && matrix.nrows().is_multiple_of(4)
+        && matrix.ncols().is_multiple_of(4)
+        && (0..matrix.nrows()).step_by(4).all(|row| {
+            let (cols, values) = matrix.row(row);
+            cols.iter().all(|j| j % 4 == 0)
+                && (1..4).all(|lane| {
+                    let (shifted, other) = matrix.row(row + lane);
+                    values == other
+                        && cols
+                            .iter()
+                            .zip(shifted)
+                            .all(|(&j, &k)| k == j + lane as u32)
+                })
+        })
+}
+
+fn apply_rows<const FOUR: bool, T: Real>(
+    matrix: &impl RowProduct<T>,
+    first: usize,
+    vector: &[T],
+    values: &mut [T],
+    mut apply: impl FnMut(usize, &mut T, T),
+) {
+    if FOUR {
+        let (groups, rest) = values.as_chunks_mut::<4>();
+        debug_assert!(rest.is_empty());
+        for (i, group) in groups.iter_mut().enumerate() {
+            let dots = matrix.interleaved_dot(first + 4 * i, vector);
+
+            for lane in 0..4 {
+                apply(4 * i + lane, &mut group[lane], dots[lane]);
+            }
+        }
+    } else {
+        for (offset, value) in values.iter_mut().enumerate() {
+            apply(offset, value, matrix.row_dot(first + offset, vector));
+        }
     }
 }
 
@@ -209,7 +275,7 @@ struct PrimalPass<'a, T, M> {
 impl<T: Real, M: RowProduct<T>> PrimalPass<'_, T, M> {
     /// Updates the variables starting at `first`, one per element of the
     /// slices, and returns their share of `‖Δx‖²`.
-    fn run<const CAPTURE: bool>(
+    fn run<const CAPTURE: bool, const FOUR: bool>(
         &self,
         first: usize,
         x: &mut [T],
@@ -220,10 +286,10 @@ impl<T: Real, M: RowProduct<T>> PrimalPass<'_, T, M> {
         let two = T::ONE + T::ONE;
         let mut primal_sq = 0.0;
 
-        for (offset, x) in x.iter_mut().enumerate() {
+        apply_rows::<FOUR, _>(self.transpose, first, self.y, x, |offset, x, dot| {
             let col = first + offset;
             let old = *x;
-            let gradient = self.objective[col] - self.transpose.row_dot(col, self.y);
+            let gradient = self.objective[col] - dot;
             let mut free = old - self.tau * gradient;
 
             // The proximal map of `½ q x² + g x` over a box: the
@@ -247,7 +313,7 @@ impl<T: Real, M: RowProduct<T>> PrimalPass<'_, T, M> {
                 delta[offset] = moved;
                 primal_sq += moved.to_f64() * moved.to_f64();
             }
-        }
+        });
 
         primal_sq
     }
@@ -272,38 +338,48 @@ pub(super) struct DualPass<'a, T, M> {
 impl<T: Real, M: RowProduct<T>> DualPass<'_, T, M> {
     /// Updates the rows starting at `first`, one per element of the slices,
     /// and returns their shares of `‖Δy‖²` and `Δyᵀ A Δx`.
-    pub(super) fn run(&self, first: usize, y: &mut [T], candidate: &mut [T]) -> (f64, f64) {
+    pub(super) fn run<const FOUR: bool>(
+        &self,
+        first: usize,
+        y: &mut [T],
+        candidate: &mut [T],
+    ) -> (f64, f64) {
         let two = T::ONE + T::ONE;
         let (mut dual_sq, mut cross) = (0.0, 0.0);
 
-        for (offset, y) in y.iter_mut().enumerate() {
-            let row = first + offset;
-            let old = *y;
-            let center = self.center[row];
-            let activity = self.matrix.row_dot(row, self.reflected);
-            // The dual proximal step, written for the full multiplier
-            // `center + y`. A row whose target lies within its bounds gets a
-            // full multiplier of exactly zero, so a row with no bound on one
-            // side can never get a multiplier of the matching sign. Otherwise
-            // the multiplier moves by the violation of the bound it hit;
-            // forming `activity − bound` directly keeps that violation
-            // accurate when `y/σ` dwarfs it.
-            let target = activity - (center + old) * self.inv_sigma;
-            let projected = target.max(self.lower[row]).min(self.upper[row]);
-            let proximal = if projected == target {
-                -center
-            } else {
-                old - self.sigma * (activity - projected)
-            };
-            *y = self.weight * (two * proximal - old);
+        apply_rows::<FOUR, _>(
+            self.matrix,
+            first,
+            self.reflected,
+            y,
+            |offset, y, activity| {
+                let row = first + offset;
+                let old = *y;
+                let center = self.center[row];
+                // The dual proximal step, written for the full multiplier
+                // `center + y`. A row whose target lies within its bounds gets a
+                // full multiplier of exactly zero, so a row with no bound on one
+                // side can never get a multiplier of the matching sign. Otherwise
+                // the multiplier moves by the violation of the bound it hit;
+                // forming `activity − bound` directly keeps that violation
+                // accurate when `y/σ` dwarfs it.
+                let target = activity - (center + old) * self.inv_sigma;
+                let projected = target.max(self.lower[row]).min(self.upper[row]);
+                let proximal = if projected == target {
+                    -center
+                } else {
+                    old - self.sigma * (activity - projected)
+                };
+                *y = self.weight * (two * proximal - old);
 
-            if self.record {
-                let moved = (proximal - old).to_f64();
-                candidate[offset] = proximal;
-                dual_sq += moved * moved;
-                cross += moved * self.matrix.row_dot(row, self.delta_x).to_f64();
-            }
-        }
+                if self.record {
+                    let moved = (proximal - old).to_f64();
+                    candidate[offset] = proximal;
+                    dual_sq += moved * moved;
+                    cross += moved * self.matrix.row_dot(row, self.delta_x).to_f64();
+                }
+            },
+        );
 
         (dual_sq, cross)
     }
@@ -363,6 +439,7 @@ pub(crate) struct CpuEngine<T, M = Csr<T>> {
     reflected: Vec<T>,
     delta_x: Vec<T>,
     workers: Workers,
+    interleaved: bool,
     /// Steps taken since the last recentering.
     inner: u32,
 }
@@ -383,7 +460,10 @@ impl<T: Real> CpuEngine<T> {
     pub(crate) fn new(scaled_matrix: &Csr<f64>, threads: usize) -> Result<Self, SettingsError> {
         let matrix: Csr<T> = scaled_matrix.cast();
         let transpose = matrix.transpose();
-        Self::with_matrices(scaled_matrix, matrix, transpose, threads)
+        let lanes = threads == 1 && interleaved(&matrix) && interleaved(&transpose);
+        let mut engine = Self::with_matrices(scaled_matrix, matrix, transpose, threads)?;
+        engine.interleaved = lanes;
+        Ok(engine)
     }
 
     /// Adds the separable quadratic `½ Σ q_j x_j²`, given by its scaled
@@ -440,6 +520,7 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
             reflected: vec![T::ZERO; cols],
             delta_x: vec![T::ZERO; cols],
             workers,
+            interleaved: false,
             inner: 0,
         })
     }
@@ -461,7 +542,14 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
             record,
         };
         let primal_sq = match &mut self.workers {
-            Workers::One => primal.run::<CAPTURE>(
+            Workers::One if self.interleaved && !record => primal.run::<CAPTURE, true>(
+                0,
+                &mut self.x,
+                &mut self.reflected,
+                &mut self.candidate_x,
+                &mut self.delta_x,
+            ),
+            Workers::One => primal.run::<CAPTURE, false>(
                 0,
                 &mut self.x,
                 &mut self.reflected,
@@ -481,7 +569,7 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
                     .zip(self.delta_x.par_chunks_mut(block))
                     .enumerate()
                     .map(|(index, (((x, reflected), candidate), delta))| {
-                        primal.run::<CAPTURE>(index * block, x, reflected, candidate, delta)
+                        primal.run::<CAPTURE, false>(index * block, x, reflected, candidate, delta)
                     });
 
                 if record {
@@ -508,7 +596,10 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
             record,
         };
         let (dual_sq, cross) = match &mut self.workers {
-            Workers::One => dual.run(0, &mut self.y, &mut self.candidate_y),
+            Workers::One if self.interleaved && !record => {
+                dual.run::<true>(0, &mut self.y, &mut self.candidate_y)
+            }
+            Workers::One => dual.run::<false>(0, &mut self.y, &mut self.candidate_y),
             #[cfg(feature = "threads")]
             Workers::Pool {
                 pool, dual: sums, ..
@@ -519,7 +610,7 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
                     .par_chunks_mut(block)
                     .zip(self.candidate_y.par_chunks_mut(block))
                     .enumerate()
-                    .map(|(index, (y, candidate))| dual.run(index * block, y, candidate));
+                    .map(|(index, (y, candidate))| dual.run::<false>(index * block, y, candidate));
 
                 if record {
                     parts.collect_into_vec(sums);
@@ -753,6 +844,63 @@ mod tests {
     use super::testing::{Random, Vectors};
     use super::*;
     use crate::pdlp::scaling::power_iteration;
+
+    #[test]
+    fn interleaved_steps_match_scalar_products_across_recentering() {
+        fn compare<T: Real>(matrix: &Csr<f64>) {
+            let mut fast = CpuEngine::<T>::new(matrix, 1).unwrap();
+            let mut scalar = CpuEngine::<T>::new(matrix, 1).unwrap();
+            assert!(fast.interleaved);
+            scalar.interleaved = false;
+
+            let mut random = Random(31);
+            let steps = Steps {
+                primal: 0.11,
+                dual: 0.07,
+                auxiliary: 0.0,
+            };
+
+            for _ in 0..3 {
+                let vectors = Vectors::random(&mut random, matrix.nrows(), matrix.ncols());
+                fast.recenter(&vectors.centered());
+                scalar.recenter(&vectors.centered());
+
+                for i in 1..=64 {
+                    let a = fast.step::<true>(steps, i % 8 == 0);
+                    let b = scalar.step::<true>(steps, i % 8 == 0);
+                    assert_eq!(
+                        (a.primal_sq, a.dual_sq, a.cross),
+                        (b.primal_sq, b.dual_sq, b.cross)
+                    );
+                    assert_eq!(fast.x, scalar.x);
+                    assert_eq!(fast.y, scalar.y);
+                    assert_eq!(fast.candidate_x, scalar.candidate_x);
+                    assert_eq!(fast.candidate_y, scalar.candidate_y);
+                }
+            }
+        }
+
+        // Include an empty group, a shared column and an unused column.
+        let entries = [
+            (0, 0, 1.3),
+            (0, 1, -2.),
+            (0, 3, 0.2),
+            (2, 1, 1.4),
+            (2, 3, -0.5),
+        ];
+        let copies = entries
+            .into_iter()
+            .flat_map(|(i, j, a)| (0..4).map(move |lane| (4 * i + lane, 4 * j + lane, a)));
+        let mut matrix = Csr::from_triplets(12, 16, copies).unwrap();
+        compare::<f64>(&matrix);
+        compare::<f32>(&matrix);
+
+        matrix.row_mut(11).1[1] = -0.5 + f64::EPSILON;
+        assert!(!interleaved(&matrix));
+        let coupled =
+            Csr::from_triplets(4, 8, [(0, 0, 1.), (1, 1, 1.), (2, 2, 1.), (3, 4, 1.)]).unwrap();
+        assert!(!interleaved(&coupled));
+    }
 
     /// One PDHG application `T` is a proximal-point step in the metric
     /// `M = [[I/τ, Aᵀ], [A, I/σ]]`, so when `τσ‖A‖² < 1` it is firmly

@@ -188,7 +188,8 @@ impl<T: Real> SplitEngine<T> {
             weight,
             record,
         };
-        (movement.dual_sq, movement.cross) = dual.run(0, &mut self.y, &mut self.candidate_y);
+        (movement.dual_sq, movement.cross) =
+            dual.run::<false>(0, &mut self.y, &mut self.candidate_y);
         self.inner += 1;
 
         movement
