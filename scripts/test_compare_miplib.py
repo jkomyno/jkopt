@@ -449,6 +449,8 @@ class RunTest(unittest.TestCase):
             "--manifest",
             str(manifest),
             "--jkopt-only",
+            "--search-stats",
+            "--gap", "1e-6",
         ]
         with (
             patch("sys.argv", args),
@@ -458,6 +460,8 @@ class RunTest(unittest.TestCase):
             compare_miplib.main()
         rows = list(csv.DictReader(io.StringIO(output.getvalue()), delimiter="\t"))
         self.assertEqual([row["solver"] for row in rows], ["jkopt"])
+        self.assertEqual(float(rows[0]["target_gap"]), 1e-6)
+        self.assertEqual(rows[0]["root_bound"], "")
         self.assertEqual(rows[0]["check"], "solution file is missing")
         self.assertEqual(rows[0]["accepted"], "0")
 

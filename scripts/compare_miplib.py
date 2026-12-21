@@ -50,6 +50,7 @@ FIELDS = [
     "first_incumbent_s",
     "detail",
 ]
+SEARCH_FIELDS = ["root_bound", "strengthened_bound", "tree_lps", "tree_lp_s", "mir_rounds", "mir_s"]
 
 
 def export(point, columns):
@@ -327,7 +328,7 @@ def solve(command, path, wall):
     return run
 
 
-def compare(row, index, binary, seconds, wall, cap, cache=None, *, others=None, baseline=None):
+def compare(row, index, binary, seconds, wall, cap, cache=None, *, others=None, baseline=None, gap=None, search_stats=False):
     """Yield one result per solver. The manifest index rotates the order."""
     if others is None:
         others = ["baseline"] if baseline else [HIGHS]
@@ -363,7 +364,7 @@ def compare(row, index, binary, seconds, wall, cap, cache=None, *, others=None, 
                     "--threads",
                     "1",
                     "--tolerance",
-                    str(TOL),
+                    str(TOL if gap is None else gap),
                     "--time-limit",
                     str(seconds),
                     "--node-limit",
@@ -371,9 +372,13 @@ def compare(row, index, binary, seconds, wall, cap, cache=None, *, others=None, 
                     "--solution",
                     point,
                 ]
+                if search_stats and label == "jkopt":
+                    command.append("--search-stats")
+            if gap is not None and label not in ("jkopt", "baseline"):
+                command.extend(["--gap", str(gap)])
             run = dict(failure) if failure else solve(command, path, wall)
             if not failure:
-                run["check"] = audit(row, run, sign)
+                run["check"] = audit(row, run, sign, gap=gap)
                 if (label in ("jkopt", "baseline") or label.startswith("Gurobi-")) and "objective" in run and not run["check"]:
                     run["check"] = check_point(path, point, run["objective"], wall)
             if "objective" in run and "bound" in run:
@@ -398,7 +403,12 @@ def compare(row, index, binary, seconds, wall, cap, cache=None, *, others=None, 
                 wall_limit_s=wall,
             )
             run["detail"] = run.get("detail") or "-"
-            yield {key: run.get(key, "") for key in FIELDS}
+            result = {key: run.get(key, "") for key in FIELDS}
+            if gap is not None:
+                result["target_gap"] = gap
+            if search_stats:
+                result.update({k: run.get(k, "") for k in SEARCH_FIELDS})
+            yield result
 
 
 def main():
@@ -412,6 +422,8 @@ def main():
         help="audit jkopt against the manifest and check exported points without a second solve",
     )
     parser.add_argument("--names", nargs="+")
+    parser.add_argument("--gap", type=float, help="shared MIP gap target (default legacy 1e-8)")
+    parser.add_argument("--search-stats", action="store_true", help="profile the candidate tree search")
     parser.add_argument(
         "--manifest",
         type=Path,
@@ -439,6 +451,8 @@ def main():
         help="report larger expanded inputs as TooLarge without solving (default 256)",
     )
     args = parser.parse_args()
+    if args.gap is not None and not 0 < args.gap < 1:
+        parser.error("expected a gap between 0 and 1")
     wall = args.seconds + 30 if args.wall is None else args.wall
     if not 0 < args.seconds <= wall < math.inf:
         parser.error("expected positive finite limits and wall >= seconds")
@@ -480,13 +494,16 @@ def main():
             parser.error(f"unknown inputs {sorted(missing)}")
         rows = [(i, row) for i, row in rows if row["name"] in args.names]
     end = None if args.count is None else args.offset + args.count
-    writer = csv.DictWriter(sys.stdout, FIELDS, delimiter="\t", lineterminator="\n")
+    fields = FIELDS + (["target_gap"] if args.gap is not None else [])
+    if args.search_stats:
+        fields += SEARCH_FIELDS
+    writer = csv.DictWriter(sys.stdout, fields, delimiter="\t", lineterminator="\n")
     writer.writeheader()
     sys.stdout.flush()
     for index, row in rows[args.offset : end]:
         for result in compare(
             row, index, args.binary.resolve(), args.seconds, wall, args.max_mib << 20,
-            cache, others=others,
+            cache, others=others, gap=args.gap, search_stats=args.search_stats,
             baseline=args.baseline.resolve() if args.baseline else None,
         ):
             writer.writerow(result)
@@ -496,7 +513,7 @@ def main():
 if __name__ == "__main__":
     args = sys.argv[1:]
     target = TOL
-    if len(args) >= 2 and args[-2] == "--gap":
+    if len(args) >= 3 and args[0].startswith("--worker-") and args[-2] == "--gap":
         target = float(args[-1])
         if not 0 < target < 1:
             raise ValueError("invalid MIP gap")

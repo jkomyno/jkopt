@@ -122,6 +122,7 @@ def measure(command, timeout):
         elif key in (
             "objective",
             "first_incumbent_s",
+            "tree_lps", "tree_lp_s", "mir_rounds", "mir_s", "root_bound", "strengthened_bound",
             "iterations",
             "status",
             "nodes",
