@@ -95,6 +95,31 @@ class OracleTest(unittest.TestCase):
 
 
 class AuditTest(unittest.TestCase):
+    def test_gap_target_is_independent_of_reference_and_bound_checks(self):
+        for cost in (0, 1, -2, 1e8):
+            for sign in (-1, 1):
+                scale = sign * max(1, abs(cost))
+                row = reference(objective=str(cost))
+                near = result("Optimal", cost, cost - 5e-7 * scale)
+                self.assertTrue(audit(row, near, sign))
+                self.assertEqual(audit(row, near, sign, gap=1e-6), "")
+                for bad in (cost - 1.01e-6 * scale, cost + 5e-7 * scale, None):
+                    self.assertTrue(audit(row, result("Optimal", cost, bad), sign, gap=1e-6))
+        disputed = result("Optimal", 1745.1241823460352, 1745.1241823460266)
+        self.assertIn("excludes", audit(reference(objective="1745.123813"), disputed, gap=1e-6))
+
+    def test_highs_gap_options(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            model = Path(tmp) / "tiny.mps"
+            model.write_bytes(MODEL)
+            for args, gap in (({}, 1e-8), ({"gap": 1e-6}, 1e-6)):
+                solver = compare_miplib.highspy.Highs()
+                with patch.object(compare_miplib.highspy, "Highs", return_value=solver):
+                    self.assertEqual(compare_miplib.highs_worker(str(model), 1, **args), 0)
+                for key in ("mip_rel_gap", "mip_abs_gap"):
+                    self.assertEqual(solver.getOptionValue(key)[1], gap)
+                self.assertEqual(solver.getOptionValue("mip_feasibility_tolerance")[1], 1e-8)
+
     def test_accepts_consistent_claims(self):
         for row, run, sign in [
             (reference(), result("Optimal", "10", "10"), 1),

@@ -16,8 +16,8 @@
           GPU through WebGPU.
         </p>
         <p class="note">
-          Recorded results come from <code>mise run bench</code> on the machine named above each table. Every solved
-          instance passed an independent check outside the timed region. Your browser run below is not checked
+          Recorded results come from <code>mise run bench</code> on the machine named above each table. The family checker
+          runs outside the timed region. Your browser run below is not checked
           independently and uses single precision.
         </p>
       </header>
@@ -81,15 +81,23 @@
         <h2>Methodology</h2>
         <h3>What is measured</h3>
         <ul>
-          <li><strong>Solve time</strong> is the solver call alone, after the model is read, as the median over trials.</li>
           <li>
-            <strong>Solved</strong> means every trial passed an independent feasibility, optimality and status check at
-            the stated tolerance. A fast wrong answer counts as unsolved.
+            <strong>Solve time</strong> is the median elapsed solver time over trials after model reading.
+            The native jkopt and Clarabel timers include solver construction.
+          </li>
+          <li>
+            <strong>Solved</strong> means all planned trials passed the family check and returned within budget.
+            Available instances have complete trials with no unavailable solver or license.
+          </li>
+          <li>
+            <strong>MILP</strong> counts a checked point with a closed reported gap or corroborated infeasibility.
+            Reference matches and independently replayed proofs have separate counts. Evidence counts can overlap.
+            Late results appear separately and are excluded from on-time evidence counts.
           </li>
           <li><strong>Error to optimum</strong> is |objective − reference| / max(1, |reference|) against published optima.</li>
           <li>
             <strong>Duality gap</strong> is recomputed from the returned primal and dual points for continuous problems.
-            For MILP it is the solver's final gap between incumbent and bound.
+            For MILP the checker recomputes the signed difference between the incumbent and reported bound, divided by max(1, |objective|).
           </li>
           <li><strong>Iterations and nodes</strong> are as each solver reports them, so they compare across trials, not across solvers.</li>
         </ul>
