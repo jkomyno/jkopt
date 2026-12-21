@@ -210,7 +210,18 @@ def assignments(linear, cost, b, ids, groups):
     raise ValueError("support did not stabilize")
 
 
-def schedule(m):
+def rounded_choices(m, choices, groups, values):
+    x = [0] * len(m.c)
+    for group in groups:
+        columns = choices[group]
+        for k in group:
+            if values[k] > 0:
+                x[choices[k]] = Q(round(values[k] * 2**40), 2**40)
+        x[max(columns, key=x.__getitem__)] += 1 - sum(x[k] for k in columns)
+    return x
+
+
+def schedule(m, proposal=None):
     (t_col,) = np.flatnonzero(m.c)
     (cone,) = [block for kind, block in cb.blocks(m.var_cones) if kind == "Q"]
     cone_cols = np.arange(cone.start, cone.stop)
@@ -238,34 +249,43 @@ def schedule(m):
     d = Q(float(m.a[price, t_col]))
     scale = Q(float(-links.data[2]))
     a = m.a[:, choices].tocsr()
-    values, rho = assignments(
-        -a[price].toarray()[0] / float(d),
-        -a[head].toarray()[0],
-        a[tails] / float(scale),
-        ids,
-        groups,
-    )
-    x = [0] * len(m.c)
-    for group in groups:
-        columns = choices[group]
-        for k in group:
-            if values[k] > 0:
-                x[choices[k]] = Q(round(values[k] * 2**40), 2**40)
-        x[max(columns, key=x.__getitem__)] += 1 - sum(x[k] for k in columns)
+    if proposal is None:
+        values, rho = assignments(
+            -a[price].toarray()[0] / float(d),
+            -a[head].toarray()[0],
+            a[tails] / float(scale),
+            ids,
+            groups,
+        )
+        eta = 1 / (1 + Q(float(rho)))
+    else:
+        primal, dual = proposal
+        values = primal[choices]
+        eta = min(Q(1), max(Q(0), 1 - d * Q(float(dual[price]))))
+    x = rounded_choices(m, choices, groups, values)
     activity = list(mul(a, [x[k] for k in choices]))
     z = [activity[i] / scale for i in tails]
     norm = dot_exact(z, z) / 4
     t = max(-activity[price] / d, norm - activity[head])
     x[t_col], x[slack] = t, activity[price] + d * t
     x[cone] = [1 + t + activity[head], 1 - t + activity[second], *z]
-    # A supporting hyperplane at z prices the Lorentz block. Each
-    # assignment equality takes the minimum remaining price in its job.
-    eta = 1 / (1 + Q(float(rho)))
+    # The dual tail can be chosen independently of the rounded primal.
+    # Its squared norm fixes the sum of the first two cone prices,
+    # whose difference must equal eta.
     y = [0] * len(m.b)
     y[price] = (1 - eta) / d
-    y[head], y[second] = eta * (1 + norm) / 2, eta * (norm - 1) / 2
-    for i, v in zip(tails, z, strict=True):
-        y[i] = -eta * v / (2 * scale)
+    if proposal is None:
+        for i, v in zip(tails, z, strict=True):
+            y[i] = -eta * v / (2 * scale)
+        total = eta * norm
+    elif eta:
+        prices = [Q(float(dual[i])) for i in tails]
+        for i, v in zip(tails, prices, strict=True):
+            y[i] = v
+        total = scale**2 * dot_exact(prices, prices) / eta
+    else:
+        total = Q(0)
+    y[head], y[second] = (total + eta) / 2, (total - eta) / 2
     prices = list(mul(a.T.tocsr(), y))
     for i, group in zip(rows, groups, strict=True):
         y[i] = -max(prices[k] for k in group)
