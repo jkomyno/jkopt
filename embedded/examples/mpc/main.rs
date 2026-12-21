@@ -1,6 +1,7 @@
 //! Closed-loop translational quadrotor MPC. See embedded/README.md for the model.
 
 mod axis;
+mod noise;
 mod stress;
 
 use stress::{Controller, Experiment, Trace};
@@ -122,11 +123,22 @@ fn simulate(
 }
 
 fn simulate_case(
+    elapsed: impl FnMut(usize, Instant) -> Duration,
+    times: &mut [Duration; FRAMES],
+    controller: Controller,
+    trace: Trace,
+    export: bool,
+) -> Flight {
+    simulate_route(elapsed, times, controller, trace, export, None)
+}
+
+fn simulate_route(
     mut elapsed: impl FnMut(usize, Instant) -> Duration,
     times: &mut [Duration; FRAMES],
     controller: Controller,
     trace: Trace,
     export: bool,
+    mut experiment: Option<noise::Trial>,
 ) -> Flight {
     let mut storage = [const { (Workspace::new(), State::new()) }; 3];
     let mut solvers = storage.each_mut().map(|(scratch, state)| {
@@ -138,8 +150,12 @@ fn simulate_case(
     let mut plant = [Axis::default(); 3];
     let mut flight = Flight::default();
 
-    let mut last = [Axis::default(); 3];
-    let targets = [[1.0, -0.5, 0.75], [-0.75, 1.0, 0.25], [0.0; 3]];
+    let mut estimator = noise::Estimator::default();
+    let targets = experiment
+        .as_ref()
+        .map_or([[1.0, -0.5, 0.75], [-0.75, 1.0, 0.25], [0.0; 3]], |trial| {
+            trial.targets
+        });
 
     for (frame, time) in times.iter_mut().enumerate() {
         let target = targets[frame / 800];
@@ -152,14 +168,13 @@ fn simulate_case(
             // always scored against the current, unshifted target.
             goal = targets[((frame + 20) / 800).min(targets.len() - 1)];
 
-            if frame > 0 {
-                // Position is noise-free here. The difference measures mean
-                // speed over the previous frame, independent of velocity bias.
-                for (now, before) in measured.iter_mut().zip(last) {
-                    now.velocity = (now.position - before.position) / DT;
-                }
-            }
-            last = measured;
+            let window = if let Some(trial) = &mut experiment {
+                trial.observe(&mut measured);
+                trial.window
+            } else {
+                2
+            };
+            estimator.update(&mut measured, window);
         }
 
         let mut proposed = [0.0; 3];
@@ -249,6 +264,7 @@ fn simulate_case(
 
 fn main() {
     match std::env::args().nth(1).as_deref() {
+        Some("--noise") => return noise::sweep(),
         Some("--stress") => return stress::sweep(Experiment::Timed),
         Some("--ablation") => return stress::sweep(Experiment::Ablation),
         Some("--grid") => return stress::sweep(Experiment::Grid),

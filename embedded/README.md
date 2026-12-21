@@ -165,3 +165,34 @@ To collect another five records after building the release example, run
 ```sh
 for run in 1 2 3 4 5; do target/release/examples/mpc; done > /tmp/embedded-mpc.jsonl
 ```
+
+## Host trajectory and control experiments
+
+```sh
+mise exec -- cargo run --locked --release -p jkopt-embedded --example guidance -- --trajectory
+mise exec -- cargo run --locked --release -p jkopt-embedded --example mpc -- --noise
+mise exec -- cargo run --locked --release --example tune_tracking
+```
+
+The [trajectory](examples/guidance/trajectory.rs) minimizes total length
+over four straight one-second segments through a fixed convex corridor.
+Each segment has a speed limit of 1.5 m/s. A separate calculation projects
+the center of the disk onto each closed segment, including its endpoints,
+and subtracts the radius. The path assumes instantaneous turns at the knots.
+
+The [noise sweep](examples/mpc/noise.rs) runs the existing robust plan on
+eight generated routes. The controller receives only the goal 100 ms ahead.
+Both estimators use the same positions and start at rest. The two-sample
+difference estimates velocity. The nine-sample moving horizon fits position
+and velocity by least squares over up to 40 ms of observations. Tracking
+and limits use the true simulated state. Timing includes estimation.
+
+The [training example](../examples/tune_tracking.rs) uses a separate f64
+open-loop model with one axis, 20 acceleration commands and soft position
+targets. It checks the gradient against a centered difference, learns
+one shared penalty and tries a more conservative penalty calibrated on
+the largest amplitude and highest frequency together. Each result includes
+the count of steps over the speed or acceleration limit. The embedded
+controller weights are unchanged.
+
+See [measurements and failure cases](../benchmarks/speed.md#control).

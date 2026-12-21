@@ -3,6 +3,7 @@
 #[path = "../../../benchmarks/harnesses/cone_input.rs"]
 mod cone_input;
 mod plan;
+mod trajectory;
 
 use jkopt::{
     Certificate, Precision, Problem, SecondOrderCone, Settings, SocpCertificate, Solver, Status,
@@ -23,6 +24,10 @@ fn blocked(problem: &Problem) -> Problem {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--trajectory") {
+        return trajectory::run();
+    }
+
     let model = waypoint();
     let settings = Settings {
         precision: Precision::F64,
