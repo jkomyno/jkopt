@@ -42,6 +42,7 @@ mod jump;
 mod kernel;
 mod league;
 mod links;
+mod load;
 mod margins;
 mod matching;
 mod mir;
@@ -789,7 +790,14 @@ fn search(
 
     if original_search
         && indicators.is_none()
-        && let Some(point) = allocation::solve(problem, integer_columns, expired)
+        && let Some(point) = allocation::solve(problem, integer_columns, expired).or_else(|| {
+            load::solve(problem, integer_columns, || {
+                settings.cancelled()
+                    || settings
+                        .time_limit
+                        .is_some_and(|t| start.elapsed() >= t / 10)
+            })
+        })
     {
         result.status = Optimal;
         result.best_bound = Some(point.objective);

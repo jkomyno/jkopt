@@ -1,5 +1,7 @@
 # Where fleet search loses time
 
+The [pooled-load follow-up](fleet.md#pooling-fixed-charge-loads) tests the two losses together. The measurements below describe the earlier solver.
+
 **Investigate bound progress on the older models and incumbent improvement
 on the new models separately.** The first feasible schedule already arrives
 in less than 0.21 ms in all 60 full jkopt searches. On three older models
