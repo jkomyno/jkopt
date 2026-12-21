@@ -791,6 +791,10 @@ fn recover_anchor(
         return None;
     }
 
+    if let Some(point) = unit_cover(problem, || budget.expired(start)) {
+        return certificate::unbounded(problem, [point], direction, || budget.expired(start));
+    }
+
     let mut phase = problem.clone();
     phase.set_objective(vec![0.; problem.num_vars()]).ok()?;
     let result = super::simplex::Simplex::new(&phase)
@@ -845,9 +849,151 @@ fn recover_anchor(
         }
     }
 
+    if anchor.is_none() {
+        anchor = correct_anchor(problem, &mut phase, &x, &budget, start, &mut spent.0);
+    }
+
     certificate::unbounded(problem, anchor.into_iter().chain([x]), direction, || {
         budget.expired(start)
     })
+}
+
+// A disjoint cover is already an exact feasible point for a unit
+// partition. A greedy miss leaves phase I available.
+fn unit_cover(problem: &Problem, expired: impl Fn() -> bool) -> Option<Vec<f64>> {
+    let rows = problem.row_bounds();
+
+    if !rows.lower().iter().chain(rows.upper()).all(|&b| b == 1.)
+        || !problem.constraints().values().iter().all(|&a| a == 1.)
+    {
+        return None;
+    }
+    let columns = problem.constraints().transpose();
+
+    let mut covered = vec![false; problem.num_rows()];
+
+    let mut point = vec![0.; problem.num_vars()];
+
+    for (j, v) in point.iter_mut().enumerate() {
+        if j % 256 == 0 && expired() {
+            return None;
+        }
+        let ids = columns.row(j).0;
+
+        if !ids.is_empty()
+            && problem.var_bounds().upper()[j] >= 1.
+            && ids.iter().all(|&i| !covered[i as usize])
+        {
+            *v = 1.;
+
+            for &i in ids {
+                covered[i as usize] = true;
+            }
+        }
+    }
+
+    certificate::is_feasible(problem, &point).then_some(point)
+}
+
+const GRID: f64 = (1u64 << 32) as f64;
+
+// Rounding one variable may break several equalities. Center the
+// zero-cost LP at a rounded point p and solve for all corrections d
+// together, in grid units. Each finite row side b becomes
+// GRID * (b - A p). Keep the low bits of this subtraction.
+// Neither infeasibility nor optimality of the auxiliary LP is a proof.
+fn correct_anchor(
+    problem: &Problem,
+    phase: &mut Problem,
+    x: &[f64],
+    budget: &Settings,
+    start: Instant,
+    iterations: &mut u64,
+) -> Option<Vec<f64>> {
+    if x.len() != problem.num_vars()
+        || *iterations >= budget.iteration_limit
+        || budget.expired(start)
+    {
+        return None;
+    }
+    let vars = problem.var_bounds();
+    let mut point: Vec<_> = x
+        .iter()
+        .enumerate()
+        .map(|(j, &v)| ((v * GRID).round() / GRID).clamp(vars.lower()[j], vars.upper()[j]))
+        .collect();
+
+    if point.iter().any(|v| !v.is_finite()) {
+        return None;
+    }
+
+    let lower = point
+        .iter()
+        .zip(vars.lower())
+        .map(|(&v, &b)| ((b - v) * GRID).ceil().max(-1.))
+        .collect();
+
+    let upper = point
+        .iter()
+        .zip(vars.upper())
+        .map(|(&v, &b)| ((b - v) * GRID).floor().min(1.))
+        .collect();
+    phase.set_var_bounds(Bounds::new(lower, upper).ok()?).ok()?;
+
+    let rows = problem.row_bounds();
+    let mut lower = rows.lower().to_vec();
+    let mut upper = rows.upper().to_vec();
+
+    for (i, (lo, hi)) in lower.iter_mut().zip(&mut upper).enumerate() {
+        if i % 256 == 0 && budget.expired(start) {
+            return None;
+        }
+
+        for side in [&mut *lo, &mut *hi] {
+            if side.is_finite() {
+                *side = -GRID * certificate::activity_minus(problem, i, &point, *side);
+
+                if !side.is_finite() {
+                    return None;
+                }
+            }
+        }
+
+        // A unit correction in each coordinate moves this row by
+        // at most the sum of absolute coefficients.
+        if *lo > 0. || *hi < 0. {
+            let reach = problem
+                .constraints()
+                .row(i)
+                .1
+                .iter()
+                .map(|a| a.abs())
+                .sum::<f64>();
+
+            if *lo > reach || *hi < -reach {
+                return None;
+            }
+        }
+    }
+    phase.set_row_bounds(Bounds::new(lower, upper).ok()?).ok()?;
+
+    let mut budget = budget.clone();
+    budget.iteration_limit = budget.iteration_limit.min(iterations.saturating_add(8192));
+    let correction =
+        super::simplex::Simplex::new(phase)
+            .ok()?
+            .solve_after(phase, &budget, start, *iterations);
+    *iterations = correction.iterations;
+
+    if correction.status != Status::Optimal || budget.expired(start) {
+        return None;
+    }
+
+    for (v, d) in point.iter_mut().zip(correction.x) {
+        *v += d / GRID;
+    }
+
+    certificate::is_feasible(problem, &point).then_some(point)
 }
 
 fn snap_anchor(
@@ -861,18 +1007,7 @@ fn snap_anchor(
     // without exhausting the interior margin on neighboring rows.
     let mut point = Vec::with_capacity(x.len());
 
-    for scale in [
-        0.,
-        (1u64 << 32) as f64,
-        1.,
-        2.,
-        4.,
-        8.,
-        16.,
-        256.,
-        65536.,
-        1048576.,
-    ] {
+    for scale in [0., GRID, 1., 2., 4., 8., 16., 256., 65536., 1048576.] {
         if expired() {
             break;
         }
@@ -998,6 +1133,38 @@ fn origin(problem: &Problem) -> Vec<f64> {
         .zip(vars.upper())
         .map(|(&l, &u)| 0.0_f64.clamp(l, u))
         .collect()
+}
+
+// A zero objective keeps the original feasible set. Reserve at least
+// half the remaining iterations and one third of the remaining time
+// for HSD. Never use a point or bound from the zero-cost objective.
+fn phase_one_proof(
+    problem: &Problem,
+    settings: &Settings,
+    start: Instant,
+    iterations: &mut u64,
+) -> Option<Certificate> {
+    let mut budget = settings.clone();
+    budget.iteration_limit =
+        *iterations + ((settings.iteration_limit - *iterations) / 2).min(32768);
+
+    budget.time_limit = settings.time_limit.map(|t| {
+        let elapsed = start.elapsed().min(t);
+        elapsed + ((t - elapsed) / 3 * 2).min(std::time::Duration::from_secs(2))
+    });
+
+    let mut phase = problem.clone();
+    phase.set_objective(vec![0.; problem.num_vars()]).ok()?;
+    let result =
+        super::simplex::Simplex::new(&phase)
+            .ok()?
+            .solve_after(&phase, &budget, start, *iterations);
+    *iterations = result.iterations;
+
+    match result.certificate {
+        Some(proof @ Certificate::Infeasible { .. }) if proof.verify(problem) => Some(proof),
+        _ => None,
+    }
 }
 
 /// Solves an LP with the homogeneous self-dual embedding, on one CPU thread
@@ -1141,7 +1308,7 @@ impl Session {
         problem: &Problem,
         settings: &Settings,
         start: Instant,
-        spent: (u64, u32),
+        mut spent: (u64, u32),
     ) -> Solution {
         let (rows, cols) = (problem.num_rows(), problem.num_vars());
         let embedding = &self.embedding;
@@ -1222,6 +1389,37 @@ impl Session {
 
             if let (Some((x, y)), Some(kkt)) = (evaluation.candidate, evaluation.kkt) {
                 let converged = kkt.worst() <= settings.tolerance;
+
+                // A finite box rules out recession. When two checks
+                // still miss primal feasibility and the embedding gives
+                // little evidence for a ray, remove the cost once to
+                // look for a separating multiplier.
+                if spent.0 == 0
+                    && iterations == 2 * CHECK_EVERY
+                    && !converged
+                    && kkt.primal > settings.tolerance
+                    && evaluation.ratio < 0.1
+                    && best
+                        .as_ref()
+                        .is_some_and(|(_, _, previous)| previous.primal > settings.tolerance)
+                    && settings.iteration_limit - iterations >= 2 * CHECK_EVERY
+                    && problem
+                        .var_bounds()
+                        .lower()
+                        .iter()
+                        .chain(problem.var_bounds().upper())
+                        .all(|v| v.is_finite())
+                    && !settings.expired(start)
+                {
+                    let before = iterations;
+
+                    if let Some(proof) = phase_one_proof(problem, settings, start, &mut iterations)
+                    {
+                        break (Status::Infeasible, Some(proof));
+                    }
+                    spent.0 += iterations - before;
+                }
+
                 let pivots = 4 * (rows as u64 + cols as u64);
                 // Tiny dual residuals can hide inconsistent rows. Once the
                 // embedding has spent at least one pivot budget, also try
@@ -1462,6 +1660,101 @@ impl Session {
 mod tests {
     use super::*;
     use crate::{Precision, Solver};
+
+    #[test]
+    fn grid_repair_moves_shared_columns_and_replays_original_rows() {
+        let p = Problem::minimize(
+            vec![0.; 3],
+            Csr::from_triplets(2, 3, [(0, 0, 1.), (0, 1, 1.), (1, 1, 1.), (1, 2, 1.)]).unwrap(),
+            Bounds::equal_to(vec![1.; 2]).unwrap(),
+            Bounds::new(vec![0., 0., 0.], vec![0., 1., 0.]).unwrap(),
+        )
+        .unwrap();
+
+        let mut iterations = 0;
+        let mut repair = |v, settings: &Settings| {
+            correct_anchor(
+                &p,
+                &mut p.clone(),
+                &[0., v, 0.],
+                settings,
+                Instant::now(),
+                &mut iterations,
+            )
+        };
+
+        let settings = Settings::default();
+        assert!(repair(1. - 4. / GRID, &settings).is_none());
+        assert!(
+            repair(
+                1. - 1. / GRID,
+                &Settings {
+                    iteration_limit: 0,
+                    ..Settings::default()
+                }
+            )
+            .is_none()
+        );
+        assert_eq!(repair(1. - 1. / GRID, &settings).unwrap(), [0., 1., 0.]);
+        assert!(iterations > 0);
+
+        // The shifted LP can return a numerically optimal correction,
+        // but no binary64 value satisfies 3x = 1 exactly.
+        let third = Problem::minimize(
+            vec![0.],
+            Csr::from_triplets(1, 1, [(0, 0, 3.)]).unwrap(),
+            Bounds::equal_to(vec![1.]).unwrap(),
+            Bounds::new(vec![0.], vec![1.]).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            correct_anchor(
+                &third,
+                &mut third.clone(),
+                &[1. / 3.],
+                &settings,
+                Instant::now(),
+                &mut 0
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn unit_cover_rejects_missed_rows_and_respects_cancellation() {
+        let mut p = Problem::minimize(
+            vec![0.; 2],
+            Csr::from_triplets(2, 2, [(0, 0, 1.), (1, 0, 1.), (1, 1, 1.)]).unwrap(),
+            Bounds::equal_to(vec![1.; 2]).unwrap(),
+            Bounds::new(vec![0.; 2], vec![1.; 2]).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(unit_cover(&p, || false).unwrap(), [1., 0.]);
+        assert!(unit_cover(&p, || true).is_none());
+        p.set_var_bounds(Bounds::new(vec![0.; 2], vec![0., 1.]).unwrap())
+            .unwrap();
+        assert!(unit_cover(&p, || false).is_none());
+    }
+
+    #[test]
+    fn phase_one_returns_only_separating_original_multipliers() {
+        let mut p = Problem::minimize(
+            vec![-1.],
+            Csr::from_triplets(2, 1, [(0, 0, 1.), (1, 0, 1.)]).unwrap(),
+            Bounds::equal_to(vec![0., 1.]).unwrap(),
+            Bounds::new(vec![0.], vec![2.]).unwrap(),
+        )
+        .unwrap();
+
+        let settings = Settings::default();
+        let mut iterations = 400;
+        let proof = phase_one_proof(&p, &settings, Instant::now(), &mut iterations).unwrap();
+        assert!(proof.verify(&p));
+        p.set_row_bounds(Bounds::equal_to(vec![1., 1.]).unwrap())
+            .unwrap();
+        assert!(!proof.verify(&p));
+        assert!(phase_one_proof(&p, &settings, Instant::now(), &mut iterations).is_none());
+    }
 
     #[test]
     fn shared_slack_repairs_must_preserve_neighboring_rows() {
