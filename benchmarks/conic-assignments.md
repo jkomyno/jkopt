@@ -96,6 +96,42 @@ All four unscaled reference objectives exceed feasible upper bounds by
 discrepancies are below `1.3e-10` relative. We keep the published values
 as a separate comparison and leave the manifest unchanged.
 
+## Recovering a split assignment at a tie
+
+A later change keeps assignments on both sides of the price interval.
+For example, minimizing `max(x, 1-x)` on the unit interval requires an
+equal split. Weighted minimization away from the tie picks an endpoint.
+Once the price interval is narrow, interpolate the two assignments
+where the linear cost meets the chord of the quadratic. Convexity makes
+that value an upper bound. Use the existing supporting prices for the
+lower bound and check the whole point in original units.
+
+The [crossing check](../scripts/check_socp_crossings.py) compares a
+two-choice problem with the best of the endpoints, quadratic stationary
+point and real crossings. In addition to checking CBF residuals, it
+requires `|objective - optimum| / (1 + |optimum|) ≤ 1e-8` and a 100 ms
+solve budget. We developed the fix on 120 cases with seed 3109 and
+then used seed 942371 for a fresh sample.
+
+| Two-choice sample | Verified | Median iterations | Over 4,096 iterations |
+| --- | ---: | ---: | ---: |
+| Initial reduction (`0ee1899`) | 998/1,000 | 25 | 94 |
+| With interpolation | 1,000/1,000 | 25 | 0 |
+
+Initially case 857 timed out. Case 204 met the residual targets but
+missed the separate objective check at `1.55e-8`. They now pass in 50
+and 52 iterations respectively. The maximum over all 1,000 cases was
+56. Iterations count both structural passes and fallback steps, which
+have different costs.
+
+A second panel with seed 42 puts 3 to 40 choices in each of 2 to 100
+groups. The two costs sum to twice the number of groups and each group
+can split its weight to equalize the costs. All 20 cases passed in 29
+iterations. These generated checks exercise a specific degeneracy.
+They do not measure performance on arbitrary conic models. Repeating
+the 144 public scheduling runs after interpolation reproduced all
+non-timing fields, including the exact bounds.
+
 ## Next experiments
 
 The closest misses by largest checked error were `nql30` and `nql60`.
@@ -119,4 +155,7 @@ mise exec -- uv run scripts/compare_cblib.py --time-limit .5 --solvers clarabel 
 mise exec -- uv run scripts/replay_socp.py --both-orders --tolerance 1e-6 --rounds 6
 mise exec -- uv run scripts/replay_socp.py --both-orders --tolerance 1e-8 --rounds 2
 mise exec -- uv run scripts/replay_socp.py --both-orders --tolerance 1e-11 --exact
+mise exec -- uv run scripts/check_socp_crossings.py --seed 3109 --count 120
+mise exec -- uv run scripts/check_socp_crossings.py
+mise exec -- uv run scripts/check_socp_crossings.py --ties --seed 42
 ```

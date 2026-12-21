@@ -507,6 +507,37 @@ impl Group {
     }
 }
 
+// A minimizer of the weighted cost can jump as eta crosses a tie.
+// Keep a primal assignment on each side so we can mix across the jump.
+#[derive(Default)]
+struct Endpoint {
+    x: Vec<f64>,
+    linear: f64,
+    difference: f64,
+}
+
+impl Endpoint {
+    fn save(&mut self, x: &[f64], linear: f64, loss: f64) {
+        self.x.clear();
+        self.x.extend_from_slice(x);
+        self.linear = linear;
+        self.difference = linear - loss;
+    }
+
+    fn crossing(&self, linear: f64, loss: f64, target: f64) -> Option<f64> {
+        if self.x.is_empty() {
+            return None;
+        }
+
+        // L and the chord of Q agree here. Convexity puts Q below
+        // that chord, so L bounds both costs of the mixed assignment.
+        let difference = linear - loss;
+        let weight = difference / (difference - self.difference);
+        let upper = (1. - weight) * linear + weight * self.linear;
+        (upper <= target).then_some(weight)
+    }
+}
+
 pub(in crate::pdlp) fn solve(
     p: &Problem,
     settings: &Settings,
@@ -538,6 +569,8 @@ pub(in crate::pdlp) fn solve(
     // eta=1 the quadratic may already dominate. Otherwise bisect
     // towards the crossing, where the two epigraph prices can mix.
     let (mut low, mut high, mut eta) = (0., 1., 1.);
+    let mut left = Endpoint::default();
+    let mut right = Endpoint::default();
 
     for _ in 0..4096 {
         if super::exhausted(settings, start, *used) {
@@ -591,13 +624,42 @@ pub(in crate::pdlp) fn solve(
             }
             return Some(answer);
         }
+
         if eta * loss + (1. - eta) * linear - lower <= tol * 0.25 {
-            if linear > loss {
+            let opposite = if linear > loss {
                 high = eta;
+                right.save(x, linear, loss);
+                &left
             } else {
                 low = eta;
+                left.save(x, linear, loss);
+                &right
+            };
+
+            // First localize the price. A tight objective gap alone can
+            // still leave a poorly determined multiplier at a smooth crossing.
+            if high - low <= settings.tolerance
+                && let Some(weight) = opposite.crossing(linear, loss, lower + tol)
+            {
+                // Keep the supporting prices that produced the lower
+                // bound. Only the primal assignment is interpolated.
+                let mut mixed = Point::zero(p);
+
+                for ((v, &a), &b) in mixed.x.iter_mut().zip(x.iter()).zip(&opposite.x) {
+                    *v = (1. - weight) * a + weight * b;
+                }
+
+                let mut answer = model.recover(p, point, eta);
+                answer.x = model.recover(p, mixed, eta).x;
+                return Some(answer);
             }
+
             eta = (low + high) / 2.;
+
+            if eta == low || eta == high {
+                return None;
+            }
+
             continue;
         }
 
@@ -621,12 +683,19 @@ mod tests {
     use super::*;
     use crate::{Bounds, SecondOrderCone, Solver, Status};
 
+    enum Shape {
+        Nested,
+        Direct,
+        Close,
+        Tied,
+    }
+
     // min max(x0, (x1-x0)^2) over x0+x1=1, x>=0. The pieces meet
     // at x0=1/4, with derivatives 1 and -2, hence prices 2/3 and 1/3.
-    fn example(nested: bool, mass: f64, close: bool) -> Problem {
+    fn example(shape: Shape, mass: f64) -> Problem {
         let inf = f64::INFINITY;
         let mut entries = vec![(0, 0, 1.), (0, 1, 1.), (1, 0, 1.), (1, 2, -1.), (1, 3, 1.)];
-        let (mut lower, coordinates) = if nested {
+        let (mut lower, coordinates) = if matches!(shape, Shape::Nested) {
             entries.extend([
                 (2, 0, -1.),
                 (2, 1, 1.),
@@ -649,13 +718,16 @@ mod tests {
                 (2, 4, -1.),
                 (3, 2, -1.),
                 (3, 5, -1.),
-                (4, 0, if close { 1000. } else { -2. }),
-                (4, 1, if close { 999. } else { 2. }),
                 (4, 6, -1.),
             ]);
 
-            if close {
-                entries.extend([(2, 0, 499.75), (3, 0, -499.75)]);
+            match shape {
+                Shape::Close => {
+                    entries.extend([(4, 0, 1000.), (4, 1, 999.), (2, 0, 499.75), (3, 0, -499.75)])
+                }
+                Shape::Tied => entries.extend([(2, 1, -1.), (3, 1, 1.)]),
+                Shape::Direct => entries.extend([(4, 0, -2.), (4, 1, 2.)]),
+                Shape::Nested => unreachable!(),
             }
 
             (vec![mass, 0., -1., -1., 0.], vec![4, 5, 6])
@@ -702,8 +774,8 @@ mod tests {
             ..Settings::default()
         };
 
-        for nested in [false, true] {
-            let p = example(nested, 1., false);
+        for shape in [Shape::Direct, Shape::Nested] {
+            let p = example(shape, 1.);
             let mut used = 0;
             let point = solve(&p, &settings, Instant::now(), &mut used).unwrap();
             assert!((point.y[1] + 2. / 3.).abs() < 1e-6);
@@ -720,7 +792,7 @@ mod tests {
     #[test]
     fn almost_equal_loads_have_small_directional_curvature() {
         // Q = (999+x0)^2/4 - 499.75 x0, minimized at x0=1/2.
-        let p = example(false, 1., true);
+        let p = example(Shape::Close, 1.);
         let settings = Settings {
             tolerance: 1e-11,
             iteration_limit: 64,
@@ -733,9 +805,26 @@ mod tests {
     }
 
     #[test]
+    fn mix_tied_assignments_instead_of_oscillating_between_vertices() {
+        // min max(x0,x1). Every weighted subproblem away from eta=1/2
+        // picks a vertex, but the primal optimum is the midpoint.
+        let p = example(Shape::Tied, 1.);
+        let settings = Settings {
+            tolerance: 1e-8,
+            iteration_limit: 128,
+            ..Settings::default()
+        };
+        let answer = Solver::new_socp(&p, settings).unwrap().solve();
+        assert_eq!(answer.status, Status::Optimal);
+        assert!(answer.iterations < 64);
+        assert_eq!(&answer.x[..3], &[0.5; 3]);
+        assert!((answer.y[1] + 0.5).abs() < 2e-8);
+    }
+
+    #[test]
     fn reject_other_domains_and_leave_budget_for_fallback() {
-        assert!(Assignment::new(&example(true, 2., false)).is_none());
-        let p = example(false, 1., false);
+        assert!(Assignment::new(&example(Shape::Nested, 2.)).is_none());
+        let p = example(Shape::Direct, 1.);
         let settings = Settings {
             iteration_limit: 2,
             ..Settings::default()
