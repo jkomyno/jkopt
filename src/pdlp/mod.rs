@@ -757,14 +757,14 @@ impl Solver {
     /// Each step costs one product with `A` and one with `Aᵀ`, plus two
     /// scalar root finds. Infeasible and unbounded outcomes carry a
     /// [`Certificate`] that passes [`Certificate::verify`]; an unbounded
-    /// one also needs an exactly feasible point. When the origin clamped
-    /// to the variable bounds is feasible, the solver can first search a
-    /// smaller recession cone. It uses simplex for at most two remaining
-    /// columns and the embedding otherwise.
+    /// one also needs an exactly feasible point. The solver can first
+    /// search a smaller recession cone. If the origin projected onto
+    /// variable bounds is infeasible, a bounded phase I search tries
+    /// to recover a feasible point for a verified improving direction.
     ///
-    /// Near convergence, or when tiny dual residuals accompany primal
-    /// violations, a bounded simplex trial can return a more accurate
-    /// optimum within tolerance or a verified certificate.
+    /// Near convergence, after prolonged moderate residuals, or when
+    /// tiny dual residuals accompany primal violations, a bounded simplex
+    /// trial can return a more accurate optimum or a verified certificate.
     /// These searches share the iteration and time limits. Every solve
     /// starts from scratch and ignores warm starts.
     ///

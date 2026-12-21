@@ -691,13 +691,16 @@ fn recession_proof(
     }
     let feasible = origin(problem);
 
-    if !certificate::is_feasible(problem, &feasible) {
-        return None;
-    }
-
+    let anchored = certificate::is_feasible(problem, &feasible);
     let active = movable_columns(problem);
 
-    if active.is_empty() || active.len() > problem.num_vars() / 2 || settings.expired(start) {
+    if active.is_empty()
+        || active.len() > problem.num_vars() / 2
+        || !active
+            .iter()
+            .any(|&j| recession(-sign * costs[j], vars.lower()[j], vars.upper()[j]) != 0.)
+        || settings.expired(start)
+    {
         return None;
     }
     let mut index = vec![None; problem.num_vars()];
@@ -737,7 +740,7 @@ fn recession_proof(
     // Reserve at least half the iteration budget for the original LP.
     let mut budget = settings.clone();
     budget.iteration_limit = (budget.iteration_limit / 2).min(5 * CHECK_EVERY);
-    let result = if active.len() <= 2 {
+    let result = if active.len() <= 2 || !anchored {
         super::simplex::Simplex::new(&reduced)
             .ok()?
             .solve_after(&reduced, &budget, start, 0)
@@ -754,11 +757,137 @@ fn recession_proof(
     for (&j, value) in active.iter().zip(ray) {
         direction[j] = value;
     }
-    let proof = Certificate::Unbounded {
-        feasible,
-        direction,
-    };
-    proof.verify(problem).then_some(proof)
+    if anchored {
+        let proof = Certificate::Unbounded {
+            feasible,
+            direction,
+        };
+        return proof.verify(problem).then_some(proof);
+    }
+
+    if !certificate::improves(problem, &direction) {
+        return None;
+    }
+
+    recover_anchor(problem, settings, start, spent, direction)
+}
+
+fn recover_anchor(
+    problem: &Problem,
+    settings: &Settings,
+    start: Instant,
+    spent: &mut (u64, u32),
+    direction: Vec<f64>,
+) -> Option<Certificate> {
+    let vars = problem.var_bounds();
+    let mut budget = settings.clone();
+
+    // A recession direction alone says nothing about feasibility. Solve
+    // phase I without the improving cost, then replay both witnesses on
+    // the original model. Limit this extra work to half the total budget.
+    budget.iteration_limit = (settings.iteration_limit / 2).min(spent.0.saturating_add(32_768));
+    budget.time_limit = settings.time_limit.map(|t| t / 2);
+
+    if spent.0 >= budget.iteration_limit || budget.expired(start) {
+        return None;
+    }
+
+    let mut phase = problem.clone();
+    phase.set_objective(vec![0.; problem.num_vars()]).ok()?;
+    let result = super::simplex::Simplex::new(&phase)
+        .ok()?
+        .solve_after(&phase, &budget, start, spent.0);
+    spent.0 = result.iterations;
+
+    if let Some(proof @ Certificate::Infeasible { .. }) = result.certificate
+        && proof.verify(problem)
+    {
+        return Some(proof);
+    }
+
+    let mut x = result.x;
+
+    if certificate::is_feasible(problem, &x) {
+        return certificate::unbounded(problem, [x], direction, || budget.expired(start));
+    }
+
+    // With only inequalities, try for an interior anchor. Tightening is
+    // for recovery only. Infeasibility here proves nothing about the LP.
+    let rows = problem.row_bounds();
+
+    if rows
+        .lower()
+        .iter()
+        .zip(rows.upper())
+        .all(|(l, u)| u - l > 2e-6)
+        && spent.0 < budget.iteration_limit
+        && !budget.expired(start)
+    {
+        let lower = rows.lower().iter().map(|l| l + 1e-6).collect();
+        let upper = rows.upper().iter().map(|u| u - 1e-6).collect();
+        phase.set_row_bounds(Bounds::new(lower, upper).ok()?).ok()?;
+        let trial = super::simplex::Simplex::new(&phase)
+            .ok()?
+            .solve_after(&phase, &budget, start, spent.0);
+        spent.0 = trial.iterations;
+
+        if trial.status == Status::Optimal {
+            x = trial.x;
+        }
+    }
+
+    let columns = problem.constraints().transpose();
+
+    for scale in [0., 1., 2., 4., 8., 16., 256., 65536., 1048576.] {
+        if budget.expired(start) {
+            break;
+        }
+
+        let mut point = if scale == 0. {
+            x.clone()
+        } else {
+            x.iter()
+                .enumerate()
+                .map(|(j, &v)| {
+                    ((v * scale).round() / scale).clamp(vars.lower()[j], vars.upper()[j])
+                })
+                .collect()
+        };
+
+        // Snap the activity back using columns private to a violated
+        // row. The independent replay rejects residual roundoff.
+        for i in 0..problem.num_rows() {
+            let b = problem.row_bounds();
+            let activity = problem.constraints().row_dot(i, &point);
+            let residual = activity.clamp(b.lower()[i], b.upper()[i]) - activity;
+
+            if residual != 0. {
+                let (js, vs) = problem.constraints().row(i);
+
+                for (&j, &a) in js.iter().zip(vs) {
+                    let j = j as usize;
+
+                    if columns.row(j).0.len() == 1 && a != 0. {
+                        let trial = point[j] + residual / a;
+
+                        if trial >= vars.lower()[j] && trial <= vars.upper()[j] {
+                            point[j] = trial;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if certificate::is_feasible(problem, &point) {
+            let proof = Certificate::Unbounded {
+                feasible: point,
+                direction,
+            };
+            return proof.verify(problem).then_some(proof);
+        }
+    }
+
+    certificate::unbounded(problem, [x], direction, || budget.expired(start))
 }
 
 fn origin(problem: &Problem) -> Vec<f64> {
@@ -1003,7 +1132,9 @@ impl Session {
 
                 let near = iterations - spent.0 >= pivots
                     && kkt.worst() > settings.tolerance * 0.01
-                    && kkt.worst() <= 8. * settings.tolerance
+                    && (kkt.worst() <= 8. * settings.tolerance
+                        || (iterations - spent.0 >= (4 * pivots).max(2 * CHECK_EVERY)
+                            && kkt.worst() <= 0.01))
                     && (converged || settings.iteration_limit - iterations >= 2 * pivots);
 
                 if !tried_basis
@@ -1230,6 +1361,38 @@ impl Session {
 mod tests {
     use super::*;
     use crate::{Precision, Solver};
+
+    #[test]
+    fn recession_ray_needs_an_anchor_on_the_original_rows() {
+        let a = Csr::from_triplets(2, 4, [(0, 0, 1.), (1, 1, 1.), (1, 2, 1.)]).unwrap();
+        let p = Problem::minimize(
+            vec![-1., 0., 0., 0.],
+            a,
+            Bounds::new(vec![0., 1.], vec![f64::INFINITY, 1.]).unwrap(),
+            Bounds::new(vec![0.; 4], vec![f64::INFINITY, 1., 1., 1.]).unwrap(),
+        )
+        .unwrap();
+        assert!(!certificate::is_feasible(&p, &origin(&p)));
+        let mut spent = (0, 0);
+        let proof = recession_proof(&p, &Settings::default(), Instant::now(), &mut spent).unwrap();
+        assert!(matches!(proof, Certificate::Unbounded { .. }) && proof.verify(&p));
+        let mut impossible = p.clone();
+        impossible
+            .set_row_bounds(Bounds::at_least(vec![0., 3.]).unwrap())
+            .unwrap();
+        assert!(!proof.verify(&impossible));
+        let trial = recession_proof(
+            &impossible,
+            &Settings::default(),
+            Instant::now(),
+            &mut (0, 0),
+        );
+        assert!(
+            trial.is_none_or(
+                |c| matches!(c, Certificate::Infeasible { .. }) && c.verify(&impossible)
+            )
+        );
+    }
 
     /// SplitMix64, enough for reproducible random instances.
     struct Rng(u64);
