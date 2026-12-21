@@ -280,6 +280,9 @@ pub(super) struct QuadraticWeight {
     quadratic: Csr<f64>,
     /// The power iteration's vector, reused as the next start.
     vector: Vec<f64>,
+    // Both products are overwritten on every pass and reused across restarts.
+    image: Vec<f64>,
+    activity: Vec<f64>,
     /// `‖A‖₂` and `‖Q‖₂`.
     a_norm: f64,
     q_norm: f64,
@@ -301,6 +304,8 @@ impl QuadraticWeight {
             matrix: matrix.clone(),
             quadratic: quadratic.clone(),
             vector: start(matrix.ncols()),
+            image: vec![0.; matrix.ncols()],
+            activity: vec![0.; matrix.nrows()],
             a_norm: 0.0,
             q_norm: 0.0,
             delta: 1.0,
@@ -310,14 +315,22 @@ impl QuadraticWeight {
         let mut vector = start(matrix.ncols());
         // These two only place the search and the weight target, so a
         // short iteration's estimate is enough.
-        weight.a_norm =
-            largest_eigenvalue(|v, out| weight.gram(v, out), &mut vector, SEARCH_PASSES)
-                .unwrap_or_else(|last| last)
-                .sqrt();
-        vector = start(matrix.ncols());
-        weight.q_norm = largest_eigenvalue(
-            |v, out| weight.quadratic.mul_vec(v, out),
+        weight.a_norm = largest_eigenvalue(
+            |v, out| {
+                matrix.mul_vec(v, &mut weight.activity);
+                weight.transpose.mul_vec(&weight.activity, out);
+            },
             &mut vector,
+            &mut weight.image,
+            SEARCH_PASSES,
+        )
+        .unwrap_or_else(|last| last)
+        .sqrt();
+        vector.copy_from_slice(&weight.vector);
+        weight.q_norm = largest_eigenvalue(
+            |v, out| quadratic.mul_vec(v, out),
+            &mut vector,
+            &mut weight.image,
             SEARCH_PASSES,
         )
         .unwrap_or_else(|last| last);
@@ -396,30 +409,11 @@ impl QuadraticWeight {
         // `δ'Q + AᵀA/δ' ⪯ max(r, 1/r) (δQ + AᵀA/δ)` for `r = δ'/δ`: a safe
         // estimate when a short power iteration does not settle.
         let ratio = (moved / self.delta).max(self.delta / moved);
-        let fallback = (ratio * self.norm).min(self.bound(moved));
-        self.norm = self.exact(moved, SEARCH_PASSES).unwrap_or(fallback);
+        self.norm = self
+            .exact(moved, SEARCH_PASSES)
+            .unwrap_or_else(|_| (ratio * self.norm).min(self.bound(moved)));
         self.delta = moved;
         true
-    }
-
-    /// `(δQ + δ⁻¹AᵀA) v`.
-    fn apply(&self, delta: f64, v: &[f64], out: &mut [f64], scratch: &mut Vec<f64>) {
-        scratch.resize(self.matrix.nrows(), 0.0);
-        self.matrix.mul_vec(v, scratch);
-        self.transpose.mul_vec(scratch, out);
-        let mut curvature = vec![0.0; v.len()];
-        self.quadratic.mul_vec(v, &mut curvature);
-
-        for (out, q) in out.iter_mut().zip(curvature) {
-            *out = delta * q + *out / delta;
-        }
-    }
-
-    /// `AᵀA v`.
-    fn gram(&self, v: &[f64], out: &mut [f64]) {
-        let mut av = vec![0.0; self.matrix.nrows()];
-        self.matrix.mul_vec(v, &mut av);
-        self.transpose.mul_vec(&av, out);
     }
 
     /// The power iteration's estimate at `δ`, warm started, converged or not.
@@ -430,16 +424,20 @@ impl QuadraticWeight {
     /// The norm at `δ` when the power iteration converges, else its last
     /// Rayleigh quotient as the error.
     fn exact(&mut self, delta: f64, passes: usize) -> Result<f64, f64> {
-        let mut vector = core::mem::take(&mut self.vector);
-        let mut scratch = Vec::new();
-        let result = largest_eigenvalue(
-            |v, out| self.apply(delta, v, out, &mut scratch),
-            &mut vector,
-            passes,
-        );
-        self.vector = vector;
+        largest_eigenvalue(
+            |v, out| {
+                self.matrix.mul_vec(v, &mut self.activity);
+                self.transpose.mul_vec(&self.activity, out);
 
-        result
+                // Fold Qv into the image one row at a time.
+                for (i, value) in out.iter_mut().enumerate() {
+                    *value = delta * self.quadratic.row_dot(i, v) + *value / delta;
+                }
+            },
+            &mut self.vector,
+            &mut self.image,
+            passes,
+        )
     }
 
     /// A bound on `‖δQ + δ⁻¹AᵀA‖₂` that needs no iteration.
@@ -478,9 +476,9 @@ fn start(len: usize) -> Vec<f64> {
 fn largest_eigenvalue(
     mut apply: impl FnMut(&[f64], &mut [f64]),
     vector: &mut [f64],
+    image: &mut [f64],
     passes: usize,
 ) -> Result<f64, f64> {
-    let mut image = vec![0.0; vector.len()];
     let mut estimate = 0.0;
 
     for _ in 0..passes {
@@ -493,15 +491,20 @@ fn largest_eigenvalue(
         for value in vector.iter_mut() {
             *value /= length;
         }
-        apply(vector, &mut image);
-        estimate = vector.iter().zip(&image).map(|(v, u)| v * u).sum::<f64>();
+        apply(vector, image);
+        estimate = vector
+            .iter()
+            .zip(image.iter())
+            .map(|(v, u)| v * u)
+            .sum::<f64>();
+
         let residual = vector
             .iter()
-            .zip(&image)
+            .zip(image.iter())
             .map(|(v, u)| (u - estimate * v).powi(2))
             .sum::<f64>()
             .sqrt();
-        vector.copy_from_slice(&image);
+        vector.copy_from_slice(image);
 
         if residual <= POWER_TOLERANCE * estimate {
             return Ok(estimate.max(0.0));
