@@ -70,7 +70,10 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   distinguish slow convergence from rejected Farkas multipliers. Verify
   every certificate on the original LP. Keep `Solver::new_hsd` public
   and opt-in so callers can request proofs that automatic selection misses.
-- [ ] **Check HSD accuracy and cost on fresh LPs.** The simplex check
+- [ ] **Check HSD accuracy and cost on fresh LPs.** The [expanded simplex
+  trial](benchmarks/netlib-follow-up.md#explicit-hsd) passed 154/154
+  feasible Netlib checks, up from 144. Repeat the MIPLIB proof panel and
+  measure the extra pivot cost on already accurate solves. The earlier simplex check
   corrected all three false `Optimal` reports in the MIPLIB and Netlib
   samples. On [repeated feasible Netlib runs](benchmarks/results/miplib-infeas-m1-repeats.tsv),
   four of 20 models had smaller residuals, but SGM10 rose from 0.291 to

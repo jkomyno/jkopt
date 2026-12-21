@@ -925,6 +925,7 @@ impl Session {
         let (mut iterations, mut epoch, mut restarts) = (spent.0, 0_u64, spent.1);
         let (mut initial_error, mut last_error) = (f64::INFINITY, f64::INFINITY);
         let mut measure_initial = false;
+        let mut tried_basis = false;
         let mut best: Option<(Vec<f64>, Vec<f64>, Kkt)> = None;
         let mut products = Products::default();
 
@@ -990,43 +991,56 @@ impl Session {
             }
 
             if let (Some((x, y)), Some(kkt)) = (evaluation.candidate, evaluation.kkt) {
-                if kkt.worst() <= settings.tolerance {
-                    // A tiny dual residual can coexist with inconsistent rows.
-                    // Check the basis before accepting that primal violation.
-                    if kkt.primal > settings.tolerance * 0.01
-                        && kkt.dual < settings.tolerance.powi(2)
-                        && iterations < settings.iteration_limit
-                        && !settings.expired(start)
-                        && let Ok(mut basis) = super::simplex::Simplex::automatic(
-                            problem,
-                            settings.iteration_limit - iterations,
-                        )
-                    {
-                        let mut budget = settings.clone();
-                        let pivots = 4 * (problem.num_rows() as u64 + problem.num_vars() as u64);
-                        budget.iteration_limit = budget
-                            .iteration_limit
-                            .min(iterations.saturating_add(pivots));
-                        let mut polished = basis.solve_after(problem, &budget, start, iterations);
-                        iterations = polished.iterations;
+                let converged = kkt.worst() <= settings.tolerance;
+                let pivots = 4 * (rows as u64 + cols as u64);
+                // Tiny dual residuals can hide inconsistent rows. Once the
+                // embedding has spent at least one pivot budget, also try
+                // simplex near convergence. Leave another such budget for
+                // HSD if the point still needs work and simplex fails.
+                let suspect = converged
+                    && kkt.primal > settings.tolerance * 0.01
+                    && kkt.dual < settings.tolerance.powi(2);
 
-                        if polished
-                            .certificate
-                            .as_ref()
-                            .is_some_and(|c| c.verify(problem))
-                            || (polished.status == Status::Optimal
-                                && polished
-                                    .residuals
-                                    .primal
-                                    .max(polished.residuals.dual)
-                                    .max(polished.residuals.gap)
-                                    < kkt.worst())
-                        {
-                            polished.restarts = restarts;
-                            polished.solve_time = start.elapsed();
-                            return polished;
-                        }
+                let near = iterations - spent.0 >= pivots
+                    && kkt.worst() > settings.tolerance * 0.01
+                    && kkt.worst() <= 8. * settings.tolerance
+                    && (converged || settings.iteration_limit - iterations >= 2 * pivots);
+
+                if !tried_basis
+                    && (suspect || near)
+                    && iterations < settings.iteration_limit
+                    && !settings.expired(start)
+                    && let Ok(mut basis) = super::simplex::Simplex::automatic(
+                        problem,
+                        settings.iteration_limit - iterations,
+                    )
+                {
+                    let mut budget = settings.clone();
+                    tried_basis = true;
+                    budget.iteration_limit = budget
+                        .iteration_limit
+                        .min(iterations.saturating_add(pivots));
+                    let mut polished = basis.solve_after(problem, &budget, start, iterations);
+                    iterations = polished.iterations;
+
+                    let residuals = polished.residuals;
+                    let improved = [residuals.primal, residuals.dual, residuals.gap]
+                        .into_iter()
+                        .all(|v| v <= settings.tolerance && v < kkt.worst());
+
+                    if polished
+                        .certificate
+                        .as_ref()
+                        .is_some_and(|c| c.verify(problem))
+                        || (polished.status == Status::Optimal && improved)
+                    {
+                        polished.restarts = restarts;
+                        polished.solve_time = start.elapsed();
+                        return polished;
                     }
+                }
+
+                if converged {
                     best = Some((x, y, kkt));
                     break (Status::Optimal, None);
                 }
@@ -1646,6 +1660,27 @@ mod tests {
             Bounds::nonnegative(2),
         )
         .unwrap();
+
+        // The second HSD check is just outside 1e-5. A basis trial
+        // needs room in the shared budget and must pay for its pivots.
+        for limit in [400, 440] {
+            let settings = Settings {
+                tolerance: 1e-5,
+                iteration_limit: limit,
+                ..Settings::default()
+            };
+            let result = Solver::new_hsd(&minimize, settings).unwrap().solve();
+
+            assert!(result.iterations <= limit);
+
+            if limit == 400 {
+                assert_eq!(result.status, Status::IterationLimit);
+            } else {
+                assert_eq!(result.status, Status::Optimal);
+                assert!((401..=416).contains(&result.iterations));
+                assert!((result.objective + 5.).abs() <= 1e-12);
+            }
+        }
 
         let maximize = Problem::maximize(vec![1.0, 2.0], a, rows, Bounds::nonnegative(2)).unwrap();
 
