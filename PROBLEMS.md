@@ -15,9 +15,10 @@ See [benchmarks](benchmarks/README.md) for run history and
 3. **Generalize [exact SOCP recovery](benchmarks/socp-certificates.md#exact-replay).**
    Recognize balance and scheduling structures without pinned column layouts
    and test unseen CBLIB instances. Keep verification on original rows.
-4. **Close the [larger fleet](benchmarks/fleet.md#root-repair) search gap.**
-   Root schedules improved, but only 5/30 searches finished optimally on
-   time under load. Isolate cut quality and node throughput on fresh seeds.
+4. **Strengthen the [fleet relaxation](benchmarks/fleet.md#pooling-fixed-charge-loads) when jobs compete for slots.**
+   Pooling proved 85/90 optima before an LP solve. On seed 3004 its price
+   of 314 missed the optimum of 327. Reversed input still timed out in
+   three of three searches. Test stronger conflict bounds on fresh seeds.
 
 ## Algorithm and device selection
 

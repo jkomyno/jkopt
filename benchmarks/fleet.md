@@ -1,5 +1,71 @@
 # Fleet scheduling under a 250 ms budget
 
+## Pooling fixed-charge loads
+
+On 18 five-vehicle models, jkopt and HiGHS reported optimal schedules
+within 250 ms in all 90 searches. SCIP did so in 72. The fleet checker
+recomputed every schedule and cost. The three solvers agreed on optimal
+costs. Only the tiny cases have an exhaustive oracle in this comparison.
+
+The [pooling pass](../src/pdlp/milp/load.rs) recognizes binary choices
+with a common integer load for each job and a cost per unit for each
+machine. Skipping a job may incur a penalty. A machine may have a fixed
+opening cost. The pass reads coefficients, independently of names.
+
+For each possible total load, one dynamic program minimizes the cost of
+skipping jobs and another minimizes the cost of supplying that load.
+Every feasible schedule has the same total on both sides. Dropping slot
+conflicts and allowing the total to be distributed freely can only reduce
+the minimum cost. The opening costs must be nonnegative so that closing
+an idle machine cannot raise this lower bound. Small integral coefficients
+keep all objective arithmetic exact, including the offset.
+
+The solver tries to place the chosen jobs at the selected machine loads,
+starting with the job with fewest legal placements. It tries at most
+2,048 search states per ordering, with one retry in reverse order, within
+the first tenth of the time budget. Only a point that passes all original
+rows and bounds at zero tolerance and matches the minimum over **all**
+totals establishes optimality. Otherwise the ordinary solver takes over.
+
+### Full searches
+
+The [558 saved rows](results/fleet-load.jsonl) cover three tiny controls,
+18 evaluation models, five rotations per evaluation model, two node limits
+and three solvers. Each cell below gives on-time optima out of 30 and
+median solve time in milliseconds. These legacy comparisons use one thread,
+the default release CLI and tolerance 1e-8. Timers exclude model parsing.
+
+| Seeds | jkopt | HiGHS | SCIP |
+| --- | ---: | ---: | ---: |
+| 2001–2006 | 30 / 0.042 | 30 / 109.68 | 30 / 66.79 |
+| 3001–3006 | 30 / 0.059 | 30 / 136.98 | 15 / 149.12 |
+| 4001–4006, held out | 30 / 0.042 | 30 / 74.89 | 27 / 43.44 |
+
+The median hides the fallback cost. In 85 searches jkopt finished before
+solving an LP. On seed 3004 the relaxed price was 314 and the optimal
+schedule cost 327. The slowest search took 195.4 ms.
+
+A separate paired check alternated the previous and new default release
+CLIs, with three trials for each model and each input order. Reversal
+reorders constraint declarations and whole column groups. The original
+order improved from 30/54 to 54/54 on-time optima. Reversed inputs
+improved from 41/54 to 51/54. All three remaining timeouts were on 3004.
+In a separate one-LP probe on seeds 5001–5100, 87/100 finished optimally
+in each order. All returned schedules passed the fleet checker.
+These measurements concern a structured family. General MIPLIB search
+and the 1e-6 MILP comparison need separate evaluation.
+
+To replay the saved comparison, run the following command. Omit
+`--replay` and its path to repeat the measurement after a release build.
+
+```sh
+mise exec -- uv run scripts/fleet.py --larger \
+  --seeds 2001 2002 2003 2004 2005 2006 3001 3002 3003 3004 3005 3006 \
+          4001 4002 4003 4004 4005 4006 --replay benchmarks/results/fleet-load.jsonl
+```
+
+## Earlier root measurements
+
 All three solvers found feasible schedules in all 30 larger search runs.
 **The largest opportunity for jkopt was the quality of its root schedule.**
 On seed 1001, after one node, its cost was 448 and bound was 276.
