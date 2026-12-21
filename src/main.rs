@@ -11,6 +11,7 @@ Usage: jkopt solve <FILE.mps|FILE.qps> [OPTIONS]
 Options:
   --method <auto|pdhg|hsd|direct|simplex|milp>  Solver method [default: pdhg]
   --relax                   Explicitly ignore integer restrictions and indicator rows
+  --search-stats            Report root bounds and MILP search timings
   --node-limit <N>          MILP relaxation limit [default: 10000]
   --solution <FILE>         Write named primal values to a new TSV file
   --device <cpu|wgpu|cuda>  Where the iteration runs [default: cpu]
@@ -48,6 +49,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
     let mut path = None;
     let mut method = String::from("pdhg");
     let mut relax = false;
+    let mut search_stats = false;
     let mut node_limit = None;
     let mut output = None;
     let mut grid = None;
@@ -61,6 +63,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
 
         match arg.as_str() {
             "--method" => method = value()?,
+            "--search-stats" => search_stats = true,
             "--relax" => relax = true,
             "--node-limit" => node_limit = Some(parse(&arg, &value()?)?),
             "--solution" => output = Some(value()?),
@@ -134,6 +137,8 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
             return Err("--relax conflicts with --method milp".into());
         }
 
+        let observer = search_stats.then(jkopt::Control::new);
+        settings.control = observer.clone();
         let result = model
             .solve_milp(settings, node_limit.unwrap_or(10000))
             .map_err(|error| match error {
@@ -165,11 +170,32 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
             println!("gap         {gap:.8e}");
         }
 
+        if let Some(observer) = observer {
+            let work = observer.progress();
+
+            if let Some(value) = work.root_bound {
+                println!("root_bound {value:.16e}");
+            }
+
+            if let Some(value) = work.strengthened_bound {
+                println!("strengthened_bound {value:.16e}");
+            }
+
+            println!("tree_lps {}", work.tree_lps);
+            println!("tree_lp_s {:.9}", work.tree_lp_time.as_secs_f64());
+            println!("mir_rounds {}", work.mir_rounds);
+            println!("mir_s {:.9}", work.mir_time.as_secs_f64());
+        }
+
         println!("nodes       {}", result.nodes);
         println!("iterations  {}", result.iterations);
         println!("time        {:.9} s", result.solve_time.as_secs_f64());
 
         return Ok(result.status == MilpStatus::Optimal);
+    }
+
+    if search_stats {
+        return Err("--search-stats requires --method milp".into());
     }
 
     if node_limit.is_some() {

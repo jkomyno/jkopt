@@ -141,11 +141,19 @@ fn watching_a_search_does_not_change_it() {
     assert_eq!(watched.nodes, plain.nodes);
     assert_eq!(watched.iterations, plain.iterations);
     assert_eq!(watched.best_bound, plain.best_bound);
+    let work = control.progress();
+    assert!(work.tree_lps > 0 && work.tree_lps <= watched.nodes);
+    assert!(work.tree_lp_time + work.mir_time <= watched.solve_time);
+    assert!(work.root_bound.is_some());
+    assert!(work.strengthened_bound >= work.root_bound);
+    assert!(work.mir_rounds <= work.tree_lps);
 
     control.cancel();
     let stopped = solve_milp(&problem, &integers, controlled(&control), 500).unwrap();
     assert_eq!(stopped.status, MilpStatus::Interrupted);
     assert_eq!(control.progress().nodes, 0);
+    assert_eq!(control.progress().tree_lps, 0);
+    assert_eq!(control.progress().root_bound, None);
 }
 
 #[test]

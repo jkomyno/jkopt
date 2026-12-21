@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::time::Duration;
 
 use super::{Instant, Settings};
 
@@ -45,6 +46,12 @@ struct Shared {
     nodes: AtomicU64,
     // Bits of an `f64`, NaN while unknown.
     incumbent: AtomicU64,
+    root_bound: AtomicU64,
+    strengthened_bound: AtomicU64,
+    tree_lps: AtomicU64,
+    tree_lp_time: AtomicU64,
+    mir_rounds: AtomicU64,
+    mir_time: AtomicU64,
     best_bound: AtomicU64,
 }
 
@@ -57,6 +64,12 @@ impl Default for Shared {
             iterations: AtomicU64::new(0),
             nodes: AtomicU64::new(0),
             incumbent: AtomicU64::new(UNKNOWN),
+            root_bound: AtomicU64::new(UNKNOWN),
+            strengthened_bound: AtomicU64::new(UNKNOWN),
+            tree_lps: AtomicU64::new(0),
+            tree_lp_time: AtomicU64::new(0),
+            mir_rounds: AtomicU64::new(0),
+            mir_time: AtomicU64::new(0),
             best_bound: AtomicU64::new(UNKNOWN),
         }
     }
@@ -75,6 +88,18 @@ pub struct Progress {
     pub incumbent: Option<f64>,
     /// Global bound on the optimal objective of a mixed-integer search.
     pub best_bound: Option<f64>,
+    /// Time spent looking for mixed-integer rounding cuts, including failed rounds.
+    pub mir_time: Duration,
+    /// Rounds that added mixed-integer rounding cuts.
+    pub mir_rounds: u64,
+    /// Time in the main search LP calls, including root reoptimizations.
+    pub tree_lp_time: Duration,
+    /// Completed LP calls in the main search, excluding probes and nested solves.
+    pub tree_lps: u64,
+    /// Latest certified root bound before branching, including root cuts.
+    pub strengthened_bound: Option<f64>,
+    /// Certified bound after the first optimal root relaxation, including presolve.
+    pub root_bound: Option<f64>,
 }
 
 impl Control {
@@ -113,11 +138,26 @@ impl Control {
             iterations: self.shared.iterations.load(Relaxed),
             nodes: self.shared.nodes.load(Relaxed),
             incumbent: known(&self.shared.incumbent),
+            root_bound: known(&self.shared.root_bound),
+            strengthened_bound: known(&self.shared.strengthened_bound),
+            tree_lps: self.shared.tree_lps.load(Relaxed),
+            tree_lp_time: Duration::from_nanos(self.shared.tree_lp_time.load(Relaxed)),
+            mir_rounds: self.shared.mir_rounds.load(Relaxed),
+            mir_time: Duration::from_nanos(self.shared.mir_time.load(Relaxed)),
             best_bound: known(&self.shared.best_bound),
         }
     }
 
     pub(crate) fn report(&self, progress: Progress) {
+        if progress.nodes == 0 {
+            self.shared.root_bound.store(UNKNOWN, Relaxed);
+            self.shared.strengthened_bound.store(UNKNOWN, Relaxed);
+            self.shared.tree_lps.store(0, Relaxed);
+            self.shared.tree_lp_time.store(0, Relaxed);
+            self.shared.mir_rounds.store(0, Relaxed);
+            self.shared.mir_time.store(0, Relaxed);
+        }
+
         let bits = |value: Option<f64>| value.map_or(UNKNOWN, f64::to_bits);
         self.shared.iterations.store(progress.iterations, Relaxed);
         self.shared.nodes.store(progress.nodes, Relaxed);
@@ -127,6 +167,34 @@ impl Control {
         self.shared
             .best_bound
             .store(bits(progress.best_bound), Relaxed);
+    }
+
+    // Node reports publish incumbent and global bound. Update these
+    // counters independently so nested probes cannot replace root work.
+    pub(super) fn record_root(&self, bound: f64) {
+        if bound.is_finite() {
+            let _ =
+                self.shared
+                    .root_bound
+                    .compare_exchange(UNKNOWN, bound.to_bits(), Relaxed, Relaxed);
+            self.shared
+                .strengthened_bound
+                .store(bound.to_bits(), Relaxed);
+        }
+    }
+
+    pub(super) fn record_lp(&self, elapsed: Duration) {
+        self.shared.tree_lps.fetch_add(1, Relaxed);
+        self.shared
+            .tree_lp_time
+            .fetch_add(elapsed.as_nanos() as u64, Relaxed);
+    }
+
+    pub(super) fn record_mir(&self, elapsed: Duration, added: bool) {
+        self.shared.mir_rounds.fetch_add(u64::from(added), Relaxed);
+        self.shared
+            .mir_time
+            .fetch_add(elapsed.as_nanos() as u64, Relaxed);
     }
 
     /// A handle for the solves inside a search. It stops them without

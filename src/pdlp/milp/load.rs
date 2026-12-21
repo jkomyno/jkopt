@@ -47,10 +47,23 @@ impl Model {
             return None;
         }
 
-        let mut jobs = Vec::new();
-        let mut machines = Vec::new();
+        let choices = super::repair::disjoint(p)?;
 
-        let mut group = vec![None; n];
+        if choices.groups.len() > 64 {
+            return None;
+        }
+
+        let mut jobs: Vec<_> = choices
+            .groups
+            .into_iter()
+            .map(|group| Job {
+                load: 0,
+                skip: None,
+                options: Vec::with_capacity(group.len()),
+            })
+            .collect();
+
+        let mut machines = Vec::new();
 
         let mut resource = vec![None; n];
 
@@ -61,18 +74,7 @@ impl Model {
             let (js, vs) = p.constraints().row(i);
 
             match (b.lower()[i], b.upper()[i]) {
-                (1., 1.) if jobs.len() < 64 => {
-                    for (&j, &v) in js.iter().zip(vs) {
-                        if v != 1. || group[j as usize].replace(jobs.len()).is_some() {
-                            return None;
-                        }
-                    }
-                    jobs.push(Job {
-                        load: 0,
-                        skip: None,
-                        options: Vec::new(),
-                    });
-                }
+                (1., 1.) => continue,
                 (f64::NEG_INFINITY, 1.) if bit != 0 => {
                     for (&j, &v) in js.iter().zip(vs) {
                         if v != 1. {
@@ -126,7 +128,7 @@ impl Model {
         }
 
         for j in 0..n {
-            match (group[j], resource[j]) {
+            match (choices.owner[j], resource[j]) {
                 (None, Some((_, v))) if v < 0 => {}
                 (Some(i), None) if jobs[i].skip.replace(j).is_none() => {}
                 (Some(i), Some((machine, v))) if v > 0 => {
@@ -158,51 +160,33 @@ fn cost(p: &Problem, j: usize) -> i64 {
     (p.sense().sign() * p.objective()[j]) as i64
 }
 
+const WORK: usize = 16_384;
+const PROBE: usize = 128;
 const INF: i64 = i64::MAX / 2;
 
-struct Table {
+// A layer buys a machine load or consumes a job load. Prices are
+// indexed by the unused supply after this layer. Only paths ending at
+// zero unused supply describe a balanced assignment.
+struct Layer {
+    choices: Vec<(isize, i64)>,
     price: Vec<i64>,
-    choice: Vec<Vec<usize>>,
 }
 
-impl Table {
-    fn new(total: usize) -> Self {
-        let mut price = vec![INF; total + 1];
-        price[0] = 0;
-        Self {
-            price,
-            choice: Vec::new(),
-        }
-    }
+impl Layer {
+    fn extend(previous: &[i64], choices: Vec<(isize, i64)>) -> Self {
+        let mut price = vec![INF; previous.len()];
 
-    fn extend(&mut self, options: impl Iterator<Item = (usize, i64)>) {
-        let mut next = vec![INF; self.price.len()];
-
-        let mut choice = vec![0; self.price.len()];
-
-        for (load, cost) in options {
-            for (i, &prev) in self
-                .price
-                .iter()
-                .enumerate()
-                .take(self.price.len().saturating_sub(load))
-            {
-                if prev != INF && prev + cost < next[i + load] {
-                    next[i + load] = prev + cost;
-                    choice[i + load] = load;
+        for &(change, cost) in &choices {
+            for (i, &prev) in previous.iter().enumerate() {
+                if prev != INF
+                    && let Some(j) = i.checked_add_signed(change)
+                    && let Some(entry) = price.get_mut(j)
+                {
+                    *entry = (*entry).min(prev + cost);
                 }
             }
         }
-        self.price = next;
-        self.choice.push(choice);
-    }
-
-    fn recover(&self, mut total: usize) -> impl Iterator<Item = usize> {
-        self.choice.iter().rev().map(move |row| {
-            let load = row[total];
-            total -= load;
-            load
-        })
+        Self { choices, price }
     }
 }
 
@@ -221,6 +205,7 @@ fn place(
     }
 
     if *budget == 0 || stop() {
+        *budget = 0;
         return false;
     }
 
@@ -284,15 +269,20 @@ fn place(
     false
 }
 
-pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Incumbent> {
+pub(super) fn solve(
+    p: &Problem,
+    ids: &[usize],
+    lower: &mut f64,
+    stop: impl Fn() -> bool,
+) -> Option<Incumbent> {
     let mut model = Model::read(p, ids)?;
 
-    if let Some(point) = realize(&model, p, ids, &stop) {
+    if let Some(point) = realize(&model, p, ids, lower, &stop) {
         return Some(point);
     }
 
-    // Equal-price load profiles can have very different packing difficulty.
-    // Retry once with opposite tie breaking in both tables and the search.
+    // Equal-price profiles can have very different packing difficulty.
+    // Retry once with the reverse traversal if the first search ran out of work.
     model.machines.reverse();
     model.jobs.reverse();
 
@@ -304,79 +294,252 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         }
     }
 
-    realize(&model, p, ids, &stop)
+    realize(&model, p, ids, lower, &stop)
+}
+
+// For any set of unit packing rows, the sum of the minimum occupancies
+// of the selected jobs cannot exceed the number of rows. Intersections
+// of two jobs' possible rows expose contested time windows without
+// depending on column order, slot labels or even a time axis.
+fn overloaded(jobs: &[&Job], loads: &[usize]) -> bool {
+    let fits = |job: &Job, opt: &Placement| loads[opt.machine] >= job.load;
+    let masks: Vec<_> = jobs
+        .iter()
+        .map(|job| {
+            job.options
+                .iter()
+                .filter(|o| fits(job, o))
+                .fold(0, |mask, o| mask | o.conflicts)
+        })
+        .collect();
+
+    for (i, &first) in masks.iter().enumerate() {
+        for &second in &masks[..=i] {
+            let mask = first & second;
+
+            if mask == 0 {
+                continue;
+            }
+
+            let mut available = mask.count_ones();
+
+            for job in jobs {
+                let need = job
+                    .options
+                    .iter()
+                    .filter(|o| fits(job, o))
+                    .map(|o| (o.conflicts & mask).count_ones())
+                    .min()
+                    .unwrap_or(u32::MAX);
+
+                if need > available {
+                    return true;
+                }
+                available -= need;
+            }
+        }
+    }
+    false
+}
+
+struct Profiles<'a> {
+    model: &'a Model,
+    layers: Vec<Layer>,
+    selected: Vec<usize>,
+    x: Vec<f64>,
+    budget: usize,
+    next: i64,
+}
+
+impl Profiles<'_> {
+    // Enumerate all balanced profiles in increasing price bands.
+    // The DP minimum of every unexplored subtree is a lower bound.
+    // A cut-off placement does NOT exclude its profile, so exhaustion
+    // of either budget aborts the whole proof, including this band.
+    fn search(
+        &mut self,
+        depth: usize,
+        supply: usize,
+        allowance: i64,
+        stop: &impl Fn() -> bool,
+    ) -> bool {
+        if self.budget == 0 || stop() {
+            self.budget = 0;
+            return false;
+        }
+        self.budget -= 1;
+
+        if depth == self.model.machines.len() && self.budget < WORK - PROBE {
+            let jobs: Vec<_> = self
+                .model
+                .jobs
+                .iter()
+                .zip(&self.selected[depth..])
+                .filter_map(|(job, &load)| (load != 0).then_some(job))
+                .collect();
+
+            if overloaded(&jobs, &[usize::MAX; 16]) {
+                return false;
+            }
+        }
+
+        if depth == 0 {
+            let (loads, selected) = self.selected.split_at_mut(self.model.machines.len());
+            let mut jobs = Vec::new();
+
+            self.x.fill(0.);
+
+            for (machine, &load) in self.model.machines.iter().zip(loads.iter()) {
+                if load > 0 {
+                    self.x[machine.switch] = 1.;
+                }
+            }
+            for (job, &load) in self.model.jobs.iter().zip(selected.iter()).rev() {
+                if load == 0 {
+                    self.x[job.skip.expect("skip option")] = 1.;
+                } else {
+                    jobs.push(job);
+                }
+            }
+            // Avoid the more expensive occupancy check on easy profiles.
+            let mut probe = self.budget.min(PROBE);
+            let before = probe;
+
+            if place(&mut jobs, loads, 0, &mut self.x, &mut probe, stop) {
+                return true;
+            }
+            self.budget -= before - probe;
+
+            if stop() {
+                self.budget = 0;
+            }
+            if probe > 0 || self.budget == 0 || overloaded(&jobs, loads) {
+                return false;
+            }
+
+            return place(&mut jobs, loads, 0, &mut self.x, &mut self.budget, stop);
+        }
+
+        for k in 0..self.layers[depth].choices.len() {
+            let (change, cost) = self.layers[depth].choices[k];
+            let Some(before) = supply.checked_add_signed(-change) else {
+                continue;
+            };
+            let Some(&price) = self.layers[depth - 1].price.get(before) else {
+                continue;
+            };
+
+            if price == INF {
+                continue;
+            }
+            let excess = price + cost - allowance;
+
+            if excess > 0 {
+                self.next = self.next.min(excess);
+                continue;
+            }
+
+            self.selected[depth - 1] = change.unsigned_abs();
+
+            if self.search(depth - 1, before, allowance - cost, stop) {
+                return true;
+            }
+            if self.budget == 0 {
+                break;
+            }
+        }
+        false
+    }
 }
 
 fn realize(
     model: &Model,
     p: &Problem,
     ids: &[usize],
+    lower: &mut f64,
     stop: &impl Fn() -> bool,
 ) -> Option<Incumbent> {
-    let total = model.machines.iter().map(|m| m.capacity).sum();
-    let mut demand = Table::new(total);
-    let mut supply = Table::new(total);
+    let total: usize = model.machines.iter().map(|m| m.capacity).sum();
+    let mut price = vec![INF; total + 1];
+    price[0] = 0;
 
-    for job in &model.jobs {
-        if stop() {
-            return None;
-        }
+    let mut layers = vec![Layer {
+        choices: vec![],
+        price,
+    }];
 
-        let skip = job.skip.map(|j| (0, cost(p, j)));
-        demand.extend(std::iter::once((job.load, 0)).chain(skip));
-    }
-
-    for m in &model.machines {
-        if stop() {
-            return None;
-        }
-
-        supply.extend((0..=m.capacity).map(|t| {
-            (
-                t,
-                if t == 0 {
+    let supply = model.machines.iter().map(|m| {
+        (0..=m.capacity)
+            .map(|t| {
+                let price = if t == 0 {
                     0
                 } else {
                     cost(p, m.switch) + t as i64 * m.rate
-                },
-            )
-        }));
-    }
+                };
+                (t as isize, price)
+            })
+            .collect()
+    });
 
-    let (price, target) = (0..=total)
-        .map(|t| (demand.price[t] + supply.price[t], t))
-        .min()
-        .filter(|&(c, _)| c < INF / 2)?;
+    let demand = model.jobs.iter().map(|job| {
+        let skip = job.skip.map(|j| (0, cost(p, j)));
+        std::iter::once((-(job.load as isize), 0))
+            .chain(skip)
+            .collect()
+    });
 
-    let mut x = vec![0.; p.num_vars()];
-    let mut jobs = Vec::new();
-
-    for (job, load) in model.jobs.iter().rev().zip(demand.recover(target)) {
-        if load == 0 {
-            x[job.skip?] = 1.;
-        } else {
-            jobs.push(job);
+    for choices in supply.chain(demand) {
+        if stop() {
+            return None;
         }
-    }
-    let mut loads: Vec<_> = supply.recover(target).collect();
-    loads.reverse();
 
-    for (m, &t) in model.machines.iter().zip(&loads) {
-        if t > 0 {
-            x[m.switch] = 1.;
+        layers.push(Layer::extend(&layers.last()?.price, choices));
+    }
+
+    let mut price = layers.last()?.price[0];
+    let depth = layers.len() - 1;
+    let mut profiles = Profiles {
+        model,
+        layers,
+        selected: vec![0; depth],
+        x: vec![0.; p.num_vars()],
+        budget: WORK,
+        next: INF,
+    };
+
+    while price < INF && profiles.budget > 0 {
+        // Only fully excluded bands can raise the bound inherited by
+        // branch and bound. A cutoff leaves the current band possible.
+        *lower = lower.max(p.sense().sign() * p.offset() + price as f64);
+        profiles.next = INF;
+
+        if profiles.search(depth, 0, price, stop) {
+            let point = candidate(p, profiles.x, ids, 0.)?;
+            return (point.objective == p.offset() + p.sense().sign() * price as f64)
+                .then_some(point);
         }
+        if profiles.next == INF {
+            break;
+        }
+        price += profiles.next;
     }
-    if !place(&mut jobs, &mut loads, 0, &mut x, &mut 2048, stop) {
-        return None;
-    }
-    let point = candidate(p, x, ids, 0.)?;
-    (point.objective == p.offset() + p.sense().sign() * price as f64).then_some(point)
+    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Bounds, Csr, MilpStatus, Settings, solve_milp};
+
+    fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Incumbent> {
+        let mut lower = f64::NEG_INFINITY;
+        let result = super::solve(p, ids, &mut lower, stop);
+
+        if let Some(point) = &result {
+            assert_eq!(lower, point.objective * p.sense().sign());
+        }
+        result
+    }
 
     // Two jobs of load 2 and 3. Either can use either machine, but
     // they compete for a slot on the first. Only the second may skip.
@@ -453,17 +616,60 @@ mod tests {
                 }
             }
         }
-        assert!(solved >= 12);
+        assert_eq!(solved, 30);
     }
 
     #[test]
-    fn a_conflicting_load_profile_falls_back_to_search() {
+    fn a_conflicting_load_profile_requires_a_more_expensive_assignment() {
         let ids = [0, 1, 2, 3, 4, 5, 6];
         let p = example(5., 20., false);
-        assert!(solve(&p, &ids, || false).is_none());
+        assert_eq!(solve(&p, &ids, || false).unwrap().objective, 29.);
         let result = solve_milp(&p, &ids, Settings::default(), 1000).unwrap();
         assert_eq!(result.status, MilpStatus::Optimal);
         assert_eq!(result.incumbent.unwrap().objective, 29.);
+    }
+
+    #[test]
+    fn interrupted_profiles_do_not_exclude_a_feasible_price() {
+        let ids = [0, 1, 2, 3, 4, 5, 6];
+        let p = example(5., 20., false);
+
+        for at in 0..50 {
+            let count = std::cell::Cell::new(0);
+            let mut lower = f64::NEG_INFINITY;
+            let result = super::solve(&p, &ids, &mut lower, || {
+                count.set(count.get() + 1);
+                count.get() > at
+            });
+            assert!(lower <= 29.);
+
+            if let Some(point) = result {
+                assert_eq!(point.objective, 29.);
+            }
+        }
+    }
+
+    #[test]
+    fn collective_slot_shortage_survives_individual_alternatives() {
+        let job = Job {
+            load: 1,
+            skip: None,
+            options: vec![
+                Placement {
+                    column: 0,
+                    machine: 0,
+                    conflicts: 1,
+                },
+                Placement {
+                    column: 1,
+                    machine: 1,
+                    conflicts: 2,
+                },
+            ],
+        };
+        assert!(!overloaded(&[&job, &job], &[1, 1]));
+        assert!(overloaded(&[&job, &job, &job], &[2, 2]));
+        assert!(overloaded(&[&job, &job], &[0, 2]));
     }
 
     #[test]

@@ -173,6 +173,41 @@ pub(super) fn continuous(
     candidate(p, x, ids, tolerance)
 }
 
+pub(super) struct ChoiceRows {
+    pub(super) groups: Vec<Vec<usize>>,
+    pub(super) owner: Vec<Option<usize>>,
+}
+
+// Both LP rounding and pooled pricing require disjoint unit equalities
+// with all remaining rows upper bounded and at least one switch column.
+pub(super) fn disjoint(p: &Problem) -> Option<ChoiceRows> {
+    let mut groups = Vec::new();
+
+    let mut owner = vec![None; p.num_vars()];
+    let b = p.row_bounds();
+
+    for i in 0..p.num_rows() {
+        if b.lower()[i] == 1. && b.upper()[i] == 1. {
+            let (cols, values) = p.constraints().row(i);
+
+            if cols.is_empty()
+                || values.iter().any(|&v| v != 1.)
+                || cols
+                    .iter()
+                    .any(|&j| owner[j as usize].replace(groups.len()).is_some())
+            {
+                return None;
+            }
+
+            groups.push(cols.iter().map(|&j| j as usize).collect());
+        } else if b.lower()[i].is_finite() || b.upper()[i] < 0. {
+            return None;
+        }
+    }
+
+    (!groups.is_empty() && owner.contains(&None)).then_some(ChoiceRows { groups, owner })
+}
+
 // Round disjoint choice rows under packing constraints. Start with all
 // capacities available and close unused switches before checking the point.
 // Only the independent candidate check can change the incumbent.
@@ -190,47 +225,24 @@ pub(super) fn choices(
         return None;
     }
 
-    let mut groups = Vec::new();
+    let ChoiceRows { mut groups, owner } = disjoint(p)?;
 
-    let mut used = vec![false; n];
-
-    for i in 0..p.num_rows() {
-        let (cols, values) = a.row(i);
-
-        if b.lower()[i] == 1. && b.upper()[i] == 1. {
-            if cols.is_empty()
-                || values.iter().any(|&v| v != 1.)
-                || cols
-                    .iter()
-                    .any(|&j| std::mem::replace(&mut used[j as usize], true))
-            {
-                return None;
-            }
-
-            let mut options: Vec<_> = cols.iter().map(|&j| j as usize).collect();
-            options.sort_by(|&j, &k| {
-                lp[k]
-                    .total_cmp(&lp[j])
-                    .then_with(|| cost(p, j).total_cmp(&cost(p, k)))
-            });
-            groups.push(options);
-        } else if b.lower()[i].is_finite() || b.upper()[i] < 0. {
-            return None;
-        }
-    }
-
-    if groups.is_empty() || used.iter().all(|&u| u) {
-        return None;
+    for options in &mut groups {
+        options.sort_by(|&j, &k| {
+            lp[k]
+                .total_cmp(&lp[j])
+                .then_with(|| cost(p, j).total_cmp(&cost(p, k)))
+        });
     }
 
     let columns = a.transpose();
     let mut gates = Vec::new();
     let mut capacity = b.upper().to_vec();
 
-    for (j, &chosen) in used.iter().enumerate() {
+    for (j, chosen) in owner.iter().enumerate() {
         let (rows, vals) = columns.row(j);
 
-        if chosen {
+        if chosen.is_some() {
             if vals.iter().any(|&v| v < 0.) {
                 return None;
             }

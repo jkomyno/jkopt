@@ -623,6 +623,7 @@ impl MilpSolution {
             nodes: self.nodes,
             incumbent: self.incumbent.as_ref().map(|p| p.objective),
             best_bound: self.best_bound,
+            ..Progress::default()
         }
     }
 }
@@ -630,6 +631,7 @@ impl MilpSolution {
 enum Origin<'a> {
     Original(Option<(&'a Problem, &'a [Indicator])>),
     Reduced,
+    Projection,
     Neighborhood(Incumbent),
 }
 
@@ -707,6 +709,8 @@ fn search(
     if settings.tolerance >= 1.0 {
         return Err(MilpError::InvalidTolerance);
     }
+
+    let main_tree = matches!(origin, Origin::Original(_) | Origin::Reduced);
 
     let original_search = matches!(origin, Origin::Original(_));
     let indicators = match &origin {
@@ -788,10 +792,12 @@ fn search(
         return Ok(result);
     }
 
+    let mut pooled = f64::NEG_INFINITY;
+
     if original_search
         && indicators.is_none()
         && let Some(point) = allocation::solve(problem, integer_columns, expired).or_else(|| {
-            load::solve(problem, integer_columns, || {
+            load::solve(problem, integer_columns, &mut pooled, || {
                 settings.cancelled()
                     || settings
                         .time_limit
@@ -841,7 +847,7 @@ fn search(
             trial,
             node_limit,
             drop::<Progress>,
-            Origin::Reduced,
+            Origin::Projection,
         )?;
 
         if answer.status == Optimal
@@ -1199,6 +1205,7 @@ fn search(
         return Ok(result);
     }
 
+    bound = bound.max(pooled);
     let original = problem;
     let scaled = equilibrate(problem);
     let problem = scaled.as_ref().unwrap_or(original);
@@ -1704,6 +1711,8 @@ fn search(
     };
 
     let watched = settings.control.is_some();
+    let observer = settings.control.as_ref().filter(|_| main_tree);
+    let mut at_root = true;
     let mut rins = (!nested).then(|| rins::Rins::new(&lo, &hi, start, node_limit));
 
     result.method = MilpMethod::BranchAndBound;
@@ -1818,6 +1827,7 @@ fn search(
             }
 
             result.nodes += 1;
+            let lp_start = observer.map(|_| Instant::now());
             let mut lp = if feasibility
                 && !stop()
                 && let Some(lp) = feasible_node(
@@ -1839,6 +1849,11 @@ fn search(
                 solver.settings.iteration_limit = settings.iteration_limit - result.iterations;
                 solver.solve()
             };
+
+            if let (Some(control), Some(begin)) = (observer, lp_start) {
+                control.record_lp(begin.elapsed());
+            }
+
             result.iterations += lp.iterations;
 
             // A cold root can repeat the same unstable pivots after a reset.
@@ -1921,6 +1936,10 @@ fn search(
                         })
                     {
                         bound = bound.max(b);
+                    }
+
+                    if at_root && let Some(control) = observer {
+                        control.record_root(sign * bound);
                     }
 
                     let split = cuts
@@ -2086,11 +2105,19 @@ fn search(
                         && result.nodes < node_limit
                         && result.iterations < settings.iteration_limit
                         && !dominated(bound, best)
-                        && let Some(next) =
-                            mir::separate(&solver, integer_columns, &lp.x, original_rows, cut_stop)
                     {
-                        solver = next;
-                        continue;
+                        let begin = observer.map(|_| Instant::now());
+                        let next =
+                            mir::separate(&solver, integer_columns, &lp.x, original_rows, cut_stop);
+
+                        if let (Some(control), Some(begin)) = (observer, begin) {
+                            control.record_mir(begin.elapsed(), next.is_some());
+                        }
+
+                        if let Some(next) = next {
+                            solver = next;
+                            continue;
+                        }
                     }
 
                     if rounds.stop()
@@ -2133,6 +2160,11 @@ fn search(
                         continue;
                     }
                     separating = false;
+
+                    if at_root && let Some(control) = observer {
+                        control.record_root(sign * bound);
+                    }
+                    at_root = false;
 
                     if root_hint.is_none()
                         && !nested
