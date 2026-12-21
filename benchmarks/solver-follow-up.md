@@ -77,9 +77,11 @@ Keep the weighted rule and test switching only after an incumbent is found.
 
 Only the weighted build recorded search timings. Of 28 measured initial
 root bounds, 15 improved before branching. Main LP calls took 20.71 s in
-aggregate and mixed-integer rounding separation took 0.64 s. The next
-profiling target is LP reoptimization. Probes, neighborhoods and specialized
-solvers are outside these counters. The first root bound includes presolve.
+aggregate and mixed-integer rounding separation took 0.64 s.
+The [fixed-work replay](milp-reoptimization.md) found the largest savings
+in feasibility pump projections outside those LP counters. Probes,
+neighborhoods and specialized solvers also sit outside the counters.
+The first root bound includes presolve.
 Use `--search-stats` with `jkopt solve --method milp` or run the comparison
 with `scripts/compare_miplib.py BINARY --gap 1e-6 --search-stats --seconds 1`.
 Omitting the gap preserves legacy studies. The feasibility audit stays at 1e-8.
