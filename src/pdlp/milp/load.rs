@@ -342,6 +342,74 @@ fn overloaded(jobs: &[&Job], loads: &[usize]) -> bool {
     false
 }
 
+fn slots(mut mask: u128) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        if mask == 0 {
+            return None;
+        }
+        let index = mask.trailing_zeros() as usize;
+        mask &= mask - 1;
+        Some(index)
+    })
+}
+
+// Any nonnegative slot prices give an exact necessary condition:
+// the sum of each job's cheapest placement cannot exceed the price
+// of all available slots. Search for a separating vector by raising
+// prices on overloaded slots. Only the exact inequality can prune.
+fn priced_out(jobs: &[&Job], loads: &[usize], stop: &impl Fn() -> bool) -> bool {
+    // At most 64 jobs contribute UNIT each to any one slot per round.
+    // Even the sum over all 128 slots after 64 rounds fits in i32.
+    const UNIT: i32 = 256;
+    let mut prices = [0_i32; 128];
+
+    for _ in 0..64 {
+        if stop() {
+            return false;
+        }
+
+        let mut slack = prices.iter().sum::<i32>();
+        let mut excess = [-UNIT; 128];
+
+        for job in jobs {
+            let options = job.options.iter().filter(|o| loads[o.machine] >= job.load);
+            let cost = |opt: &Placement| slots(opt.conflicts).map(|i| prices[i]).sum::<i32>();
+            let mut best = i32::MAX;
+            let mut ties = 0;
+
+            for opt in options.clone() {
+                let price = cost(opt);
+
+                if price < best {
+                    best = price;
+                    ties = 0;
+                }
+                ties += i32::from(price == best);
+            }
+            // Also covers the case of no eligible option. All remaining
+            // minima are nonnegative, so we never accumulate a negative sum.
+            if best > slack {
+                return true;
+            }
+            slack -= best;
+
+            // Rounding affects the search direction only.
+            let share = UNIT / ties;
+
+            for opt in options.filter(|opt| cost(opt) == best) {
+                for i in slots(opt.conflicts) {
+                    excess[i] += share;
+                }
+            }
+        }
+
+        for (price, change) in prices.iter_mut().zip(excess) {
+            *price = (*price + change).max(0);
+        }
+    }
+    false
+}
+
 struct Profiles<'a> {
     model: &'a Model,
     layers: Vec<Layer>,
@@ -413,7 +481,11 @@ impl Profiles<'_> {
             if stop() {
                 self.budget = 0;
             }
-            if probe > 0 || self.budget == 0 || overloaded(&jobs, loads) {
+            if probe > 0
+                || self.budget == 0
+                || overloaded(&jobs, loads)
+                || priced_out(&jobs, loads, stop)
+            {
                 return false;
             }
 
@@ -670,6 +742,30 @@ mod tests {
         assert!(!overloaded(&[&job, &job], &[1, 1]));
         assert!(overloaded(&[&job, &job, &job], &[2, 2]));
         assert!(overloaded(&[&job, &job], &[0, 2]));
+    }
+
+    #[test]
+    fn prices_expose_a_shortage_hidden_by_uncontested_slots() {
+        let job = Job {
+            load: 1,
+            skip: None,
+            options: [1 | 4, 2 | 8, 1 | 16, 2 | 32]
+                .into_iter()
+                .enumerate()
+                .map(|(column, conflicts)| Placement {
+                    column,
+                    machine: 0,
+                    conflicts,
+                })
+                .collect(),
+        };
+        // All six slots are reachable. Each job needs one of the
+        // first two, even though no single slot is compulsory.
+        let jobs = [&job; 3];
+        assert!(!overloaded(&jobs, &[3]));
+        assert!(priced_out(&jobs, &[3], &|| false));
+        assert!(!priced_out(&jobs[..2], &[2], &|| false));
+        assert!(!priced_out(&jobs, &[3], &|| true));
     }
 
     #[test]
