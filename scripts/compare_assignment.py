@@ -8,6 +8,7 @@ import argparse
 import csv
 import gzip
 import hashlib
+import math
 import random
 import sys
 from pathlib import Path
@@ -51,13 +52,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
+    parser.add_argument("--start", type=int, default=0, help="first generated seed")
+    parser.add_argument("--count", type=int, default=24, help="seeds per slack value")
+    parser.add_argument("--gap", type=float, help="shared MIP gap target (default legacy 1e-8)")
     args = parser.parse_args()
-    output = csv.DictWriter(sys.stdout, FIELDS, delimiter="\t", lineterminator="\n")
+    if args.start < 0 or args.count < 1:
+        parser.error("expected a nonnegative start and a positive count")
+    if args.gap is not None and not (math.isfinite(args.gap) and args.gap > 0):
+        parser.error("expected a positive finite gap")
+    fields = FIELDS + (["target_gap"] if args.gap is not None else [])
+    output = csv.DictWriter(sys.stdout, fields, delimiter="\t", lineterminator="\n")
     output.writeheader()
     with TemporaryDirectory() as tmp:
         cache = Path(tmp)
         for slack in range(3, 7):
-            for seed in range(24):
+            for seed in range(args.start, args.start + args.count):
                 name = f"assignment-{slack}-{seed}"
                 data = gzip.compress(generate(seed, slack), mtime=0)
                 (cache / f"{name}.mps.gz").write_bytes(data)
@@ -77,6 +86,7 @@ def main():
                     1 << 20,
                     cache,
                     baseline=args.before.resolve(),
+                    gap=args.gap,
                 ):
                     output.writerow(run)
                     if run["check"] or run["status"] not in ("TimeLimit", "Optimal"):
