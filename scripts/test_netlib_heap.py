@@ -2,10 +2,21 @@
 
 import unittest
 
-from netlib_heap import summarize
+from netlib_heap import node_limit_iterations, summarize
 
 
 class HeapTest(unittest.TestCase):
+    def test_fixed_work_requires_requested_node_limit(self):
+        report = "status  NodeLimit\nnodes  2\niterations  31\n"
+        self.assertEqual(node_limit_iterations(report, 2), 31)
+        for bad in (
+            report.replace("NodeLimit", "Optimal"),
+            report.replace("nodes  2", "nodes  1"),
+            report.split("iterations")[0],
+        ):
+            with self.assertRaises(ValueError):
+                node_limit_iterations(bad, 2)
+
     def test_counts_only_solve_allocations_and_tracks_reused_addresses(self):
         events = [
             "ALLOC 0x10-0x1f [size=16]: parse",

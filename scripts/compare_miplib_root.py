@@ -55,6 +55,7 @@ def compare(
     repeat=1,
     cache=None,
     row_order=None,
+    gap=None,
 ):
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / f"{row['name']}.mps"
@@ -80,7 +81,7 @@ def compare(
                         "--threads",
                         "1",
                         "--tolerance",
-                        str(TOL),
+                        str(TOL if gap is None else gap),
                         "--time-limit",
                         str(seconds),
                         "--node-limit",
@@ -93,7 +94,7 @@ def compare(
                     path,
                     max(6, seconds + 5),
                 )
-                error = audit(row, run, sign)
+                error = audit(row, run, sign, gap=gap)
                 if error or "solve_s" not in run:
                     raise ValueError((row["name"], label, error or run))
                 if "objective" in run:
@@ -116,6 +117,7 @@ def compare(
                     ],
                     trial,
                     *([row_order] if row_order is not None else []),
+                    *([gap] if gap is not None else []),
                 ]
 
 
@@ -130,7 +132,10 @@ def main():
     parser.add_argument("--iterations", type=int, default=1)
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--row-order", help="reverse or an integer shuffle seed")
+    parser.add_argument("--gap", type=float, help="shared MIP gap target (default legacy 1e-8)")
     args = parser.parse_args()
+    if args.gap is not None and not 0 < args.gap < 1:
+        parser.error("--gap must be between zero and one")
     if args.row_order not in (None, "reverse"):
         try:
             int(args.row_order)
@@ -160,6 +165,7 @@ def main():
             "wall_s",
             "trial",
             *(["row_order"] if args.row_order is not None else []),
+            *(["target_gap"] if args.gap is not None else []),
         ]
     )
     for name, row in rows.items():
@@ -174,6 +180,7 @@ def main():
                     seconds=args.seconds,
                     repeat=args.repeat,
                     row_order=args.row_order,
+                    gap=args.gap,
                     cache=ROOT / ".cache" / "benchmarks" / args.manifest.stem,
                 )
             )
