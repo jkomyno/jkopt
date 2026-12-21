@@ -1,0 +1,7 @@
+name	mode	calls	triangular_ns	updates_ns
+assign1-5-8	forward	62527	92075562	56005408
+assign1-5-8	transpose	3270	3261372	4276669
+assign1-5-8	unit_transpose	27911	24340858	43023702
+cod105	forward	8111	698485534	98339402
+cod105	transpose	81	3925003	449376
+cod105	unit_transpose	5491	286522802	151066808
