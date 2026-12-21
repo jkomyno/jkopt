@@ -167,6 +167,7 @@ fn cost(p: &Problem, j: usize) -> i64 {
 const PLACEMENTS: usize = 16_384;
 const WORK: usize = 262_144;
 const PROBE: usize = 128;
+const ROTATIONS: usize = 12;
 const INF: i64 = i64::MAX / 2;
 
 // A layer buys a machine load or consumes a job load. Prices are
@@ -259,7 +260,18 @@ fn place(
     jobs.swap(0, index);
     let (job, rest) = jobs.split_first_mut().unwrap();
 
-    let offset = (turn * rest.len()) % job.options.len();
+    // When the number of options divides the remaining depth, every
+    // regular rotation starts at the same column. Mix depth and probe
+    // number for the short retries, keeping 20 high bits of a 32-bit
+    // multiplicative hash so the order is identical on 32/64-bit hosts.
+    let start = if turn <= ROTATIONS {
+        turn * rest.len()
+    } else {
+        let key = turn * 64 + rest.len();
+        (key.wrapping_mul(0x9e37_79b9) & 0xffff_ffff) >> 12
+    };
+
+    let offset = start % job.options.len();
 
     for opt in job.options[offset..].iter().chain(&job.options[..offset]) {
         if loads[opt.machine] >= job.load && opt.conflicts & used == 0 {
@@ -485,27 +497,24 @@ impl Profiles<'_> {
                     jobs.push(job);
                 }
             }
+
             // Rotations visit the same options in different orders.
             // A completed probe proves infeasibility. A cutoff proves
             // nothing, so after the final cutoff abort the entire band.
-            const ROTATIONS: usize = 12;
-            for attempt in 0..=ROTATIONS + 1 {
-                let last = attempt > ROTATIONS;
+            // If the deep search also hits its limit, try new prefixes
+            // with enough visits for one path through all 64 jobs.
+            let probes = std::iter::once((0, PROBE))
+                .chain((1..=ROTATIONS).map(|turn| (turn, 2 * PROBE)))
+                .chain([(0, PLACEMENTS)])
+                .chain((1..=128).map(|retry| (ROTATIONS + retry, 64)));
 
+            for (attempt, (turn, cap)) in probes.enumerate() {
                 if attempt == 4
                     && let Some(solved) =
                         patterns::solve(&jobs, loads, &mut self.x, &mut self.prices, stop)
                 {
                     return solved;
                 }
-                let (turn, cap) = if last {
-                    (0, PLACEMENTS)
-                } else if attempt == 0 {
-                    (0, PROBE)
-                } else {
-                    (attempt, 2 * PROBE)
-                };
-
                 let before = self.budget.min(cap);
                 let mut probe = before;
 
@@ -514,7 +523,7 @@ impl Profiles<'_> {
                 }
                 self.budget -= before - probe;
 
-                if stop() || (last && probe == 0) {
+                if stop() {
                     self.budget = 0;
                 }
                 if probe > 0 || self.budget == 0 {
@@ -525,6 +534,7 @@ impl Profiles<'_> {
                     return false;
                 }
             }
+            self.budget = 0;
             return false;
         }
 
@@ -802,6 +812,25 @@ mod tests {
             &|| false
         ));
         assert_eq!(x, [0., 1., 1., 0.]);
+
+        // A third job makes the depth a multiple of the option count.
+        // Regular rotations now all pick the blocked prefix.
+        let c = job(4, [8, 16]);
+        let mut jobs = [&a, &b, &c];
+        let mut loads = [3];
+        let mut x = [0.; 6];
+        let mut probe = |turn| {
+            let mut visits = 3;
+            place(&mut jobs, &mut loads, 0, turn, &mut x, &mut visits, &|| {
+                false
+            })
+        };
+        assert!(!(0..=ROTATIONS).any(&mut probe));
+        assert!((ROTATIONS + 1..=ROTATIONS + 128).any(probe));
+        assert_eq!(loads, [0]);
+        assert_eq!(x[1], 1.);
+        assert_eq!(x[2] + x[3], 1.);
+        assert_eq!(x[4] + x[5], 1.);
     }
 
     #[test]
