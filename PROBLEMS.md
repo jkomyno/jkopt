@@ -9,10 +9,13 @@ The [solver replay](benchmarks/solver-replay.md) updates the
 [M5 Pro speed and accuracy study](benchmarks/speed.md). The earlier
 [balanced panel](benchmarks/solver-follow-up.md) covers eight selected inputs.
 
-1. **Reduce MILP search cost.** The [fixed pump budgets](benchmarks/speed.md#mixed-integer-programs)
-   weakened both final bounds. Keep the time share. Profile update density
-   in sparse solves on `assign1-5-8` and fill during rebuilds on `cod105`.
-   Keep weighted branching until a change improves both incumbent and
+1. **Reduce MILP search cost.** [Indexing dense fill](benchmarks/pivots.md)
+   cut two-node time on `cod105` by 15%. Reversing the rows raised
+   iterations by 42% on both builds. Trace where pivot choices first
+   diverge. On `assign1-5-8` time stayed flat and forward solves averaged
+   156 nonzeros in 167 rows. Measure the cost of applying basis updates
+   separately from triangular solves. Keep the [pump time share](benchmarks/speed.md#mixed-integer-programs)
+   and weighted branching until a change improves both incumbent and
    bound quality on unseen inputs.
 2. **Recover more [HSD proofs](benchmarks/solver-replay.md#unbounded-lps).**
    Shared-column repair and a finer grid closed `shipsched_ub` and
