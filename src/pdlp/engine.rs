@@ -191,6 +191,10 @@ pub(super) trait RowProduct<T>: Sync + MaybeSend {
 }
 
 impl<T: Real> RowProduct<T> for Csr<T> {
+    // Keep the CSR loop in the caller through the trait wrapper too.
+    // An extra call per row is expensive on narrow, unbatched LPs.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     fn row_dot(&self, row: usize, vector: &[T]) -> T {
         Csr::row_dot(self, row, vector)
     }
