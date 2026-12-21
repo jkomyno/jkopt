@@ -392,7 +392,7 @@ impl PrimalWeight {
     /// Moves the weight toward balancing primal and dual progress, given how
     /// far each side travelled during the epoch that just ended and the
     /// residuals where it ended.
-    fn update(&mut self, primal_drift: f64, dual_drift: f64, kkt: &Kkt) {
+    fn update(&mut self, primal_drift: f64, dual_drift: f64, kkt: &Kkt, exact_diagonal: bool) {
         let in_range = |d: f64| d > 1e-16 && d < 1e12;
         // A residual at rounding level says nothing about balance: with every
         // variable boxed, for example, the dual residual is always zero.
@@ -400,7 +400,11 @@ impl PrimalWeight {
         let comparable = kkt.dual > RESIDUAL_NOISE && kkt.primal > RESIDUAL_NOISE;
         let balanced = !comparable || (ratio > 1e-8 && ratio < 1e8);
 
-        if in_range(primal_drift) && in_range(dual_drift) && balanced {
+        // An exact diagonal proximal step can satisfy stationarity
+        // while the row residual is still large. Reverting to the best
+        // balanced weight on every such restart freezes feasibility
+        // progress. Use the measured drifts when both are reliable.
+        if in_range(primal_drift) && in_range(dual_drift) && (balanced || exact_diagonal) {
             let error = dual_drift.ln() - primal_drift.ln() - self.value.ln();
             self.integral = PID_SMOOTHING * self.integral + error;
             self.value *= (PID_PROPORTIONAL * error + PID_INTEGRAL * self.integral).exp();
@@ -503,6 +507,7 @@ struct Pdhg {
     /// The step size `η`; the primal and dual steps are `η/ω` and `ηω`.
     step: f64,
     quadratic_norm: f64,
+    exact_diagonal: bool,
     /// The quadratic weight of a split quadratic objective.
     split: Option<Box<split::QuadraticWeight>>,
     cone_offsets: Vec<f64>,
@@ -1368,6 +1373,7 @@ impl Pdhg {
             engine,
             step,
             quadratic_norm,
+            exact_diagonal: diagonal.is_some(),
             split,
             cone_offsets,
             boosts,
@@ -1812,7 +1818,8 @@ impl Pdhg {
                     dual_drift = (auxiliary_sq / delta + delta * dual_drift.powi(2)).sqrt();
                     self.step = split.step();
                 }
-                self.weight.update(primal_drift, dual_drift, &kkt);
+                self.weight
+                    .update(primal_drift, dual_drift, &kkt, self.exact_diagonal);
                 self.restarted = true;
                 restarts += 1;
                 epoch_iterations = 0;
@@ -2099,6 +2106,21 @@ mod tests {
     use super::engine::{DeviceFailure, Pending};
     use super::*;
     use crate::sparse::Csr;
+
+    #[test]
+    fn exact_diagonal_uses_drift_even_when_stationarity_is_nearly_exact() {
+        let p = problem();
+        let mut residuals = kkt::evaluate(&p, &[0.; 2], &[0.; 2], &mut Products::default());
+        residuals.primal = 1e-4;
+        residuals.dual = 1e-13;
+        let mut weight = PrimalWeight::INITIAL;
+        weight.update(1., 10., &residuals, false);
+        assert_eq!(weight.value, 1.);
+        weight.update(1., 10., &residuals, true);
+        assert!(weight.value > 1.);
+        weight.update(0., 10., &residuals, true);
+        assert_eq!(weight.value, weight.best.0);
+    }
 
     /// A device that answers nothing.
     struct Unplugged;

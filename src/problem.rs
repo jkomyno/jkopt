@@ -16,6 +16,7 @@
 //! precision of a solve is chosen separately.
 
 use core::fmt;
+use std::sync::Arc;
 
 use crate::sparse::Csr;
 
@@ -240,10 +241,12 @@ pub struct Problem {
     sense: Sense,
     objective: Vec<f64>,
     offset: f64,
-    constraints: Csr<f64>,
+    // Sessions and feasibility phases replace costs and bounds but
+    // can share the immutable sparse operators of the original model.
+    constraints: Arc<Csr<f64>>,
     rows: Bounds,
     vars: Bounds,
-    quadratic: Option<Csr<f64>>,
+    quadratic: Option<Arc<Csr<f64>>>,
     cones: Vec<SecondOrderCone>,
 }
 
@@ -387,7 +390,7 @@ impl Problem {
             sense,
             objective,
             offset: 0.0,
-            constraints,
+            constraints: Arc::new(constraints),
             rows,
             vars,
             quadratic: None,
@@ -459,7 +462,8 @@ impl Problem {
                 }
             }
         }
-        self.quadratic = (hessian.nnz() > 0).then_some(hessian);
+
+        self.quadratic = (hessian.nnz() > 0).then(|| Arc::new(hessian));
         Ok(())
     }
 
@@ -514,7 +518,7 @@ impl Problem {
     /// The full symmetric Hessian in the objective's original sense, if any.
     #[must_use]
     pub fn quadratic(&self) -> Option<&Csr<f64>> {
-        self.quadratic.as_ref()
+        self.quadratic.as_deref()
     }
 
     /// Affine second-order cone blocks in constraint row order.
