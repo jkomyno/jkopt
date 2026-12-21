@@ -2,10 +2,11 @@
 # requires-python = ">=3.14,<3.15"
 # dependencies = ["numpy==2.5.5", "scipy==1.18.1"]
 # ///
-"""Exact certificates for two CBLIB reductions. All claims replay on original rows."""
+"""Exact certificates for balance and scheduling reductions. All claims replay on original rows."""
 
 import csv
 import json
+import math
 from fractions import Fraction as Q
 from time import perf_counter_ns
 
@@ -36,10 +37,19 @@ def dot(a, x):
 
 
 def mul(a, x):
+    # Accumulate products as integers, normalizing once per output row.
+    # All input coefficients are binary floats, so their denominators
+    # divide the largest one. Witnesses may have non-dyadic denominators.
+    denominator = math.lcm(*(v.denominator for v in x))
+    scaled = [v.numerator * (denominator // v.denominator) for v in x]
+    entries = [float(v).as_integer_ratio() for v in a.data]
+    scale = max((d for _, d in entries), default=1)
+    products = [
+        n * (scale // d) * scaled[k]
+        for (n, d), k in zip(entries, a.indices, strict=True)
+    ]
     for i, j in zip(a.indptr[:-1], a.indptr[1:], strict=True):
-        yield sum(
-            Q(float(c)) * x[k] for k, c in zip(a.indices[i:j], a.data[i:j]) if x[k]
-        )
+        yield Q(sum(products[i:j]), scale * denominator)
 
 
 def verify(m, x, y):
@@ -87,45 +97,74 @@ def linear_system(matrix, rhs):
 def balances(m):
     # Each cone (1+t,1-t,2(d-u)) represents t >= (d-u)^2.
     # Eliminate t, then solve the balance-constrained least squares KKT system.
-    idx = list(range(1, 26, 2)) + list(range(27, 31))
-    a = m.a[53:, idx].toarray().astype(int).tolist()
-    weights = [Q(float(w)) for w in m.a[52, :26:2].toarray()[0]]
-    demand = [Q(float(d)) / 2 for d in m.b[2:52:4]]
+    # Label the variable and row roles through the incidence matrix.
+    # Only the coordinates *within* a Lorentz cone have a fixed order.
+    (objective,) = np.flatnonzero(m.c)
+    columns = m.a.tocsc()
+    (account,) = columns[:, objective].indices
+    terms, weights, demand, equations = [], [], [], []
+    for kind, block in cb.blocks(m.con_cones):
+        if kind == "L=":
+            equations.extend(i for i in range(block.start, block.stop) if i != account)
+        elif kind == "Q":
+            i = block.start
+            (t,) = m.a[i].indices
+            (u,) = m.a[i + 2].indices
+            if (
+                block.stop - i != 3
+                or tuple(m.b[i : i + 2]) != (1, 1)
+                or m.a[i, t] != 1
+                or m.a[i + 1, t] != -1
+                or m.a[i + 2, u] != -2
+            ):
+                raise ValueError("unsupported squared term")
+            terms.append((i, t, u))
+            weights.append(Q(float(m.a[account, t])))
+            demand.append(Q(float(m.b[i + 2])) / 2)
+    used = {objective, *(j for _, t, u in terms for j in (t, u))}
+    if not terms or len(used) != 2 * len(terms) + 1:
+        raise ValueError("overlapping or missing terms")
+    idx = [u for _, _, u in terms] + sorted(set(range(len(m.c))) - used)
+    a = [[Q(float(v)) for v in row] for row in m.a[equations][:, idx].toarray()]
     n = len(idx)
-    h = [2 * w for w in weights] + [Q(0)] * 4
+    h = [2 * w for w in weights] + [Q(0)] * (n - len(terms))
     mat = [
         [h[i] if i == j else 0 for j in range(n)] + [-row[i] for row in a]
         for i in range(n)
     ]
     mat.extend(row + [0] * len(a) for row in a)
-    solution = linear_system(
-        mat, [k * d for k, d in zip(h, demand)] + [0] * (len(mat) - len(demand))
-    )
-    x, y = [], []
-    for w, d, u in zip(weights, demand, solution):
-        e = d - u
-        x.extend([e * e, u])
-        y.extend([w * (1 + e * e) / 2, w * (e * e - 1) / 2, -w * e, 0])
-    x.extend([dot_exact(weights, x[::2]), *solution[len(weights) : n]])
-    return x, y + [-1] + solution[n:]
+    rhs = [k * d for k, d in zip(h, demand)] + [0] * (n - len(terms))
+    solution = linear_system(mat, rhs + [-Q(float(m.b[i])) for i in equations])
+    x, y = [0] * len(m.c), [0] * len(m.b)
+    for j, value in zip(idx, solution[:n], strict=True):
+        x[j] = value
+    for (i, t, u), w, d in zip(terms, weights, demand, strict=True):
+        e = d - x[u]
+        x[t] = e * e
+        y[i : i + 3] = [w * (1 + e * e) / 2, w * (e * e - 1) / 2, -w * e]
+        x[objective] += w * x[t]
+    y[account] = -1
+    for i, value in zip(equations, solution[n:], strict=True):
+        y[i] = value
+    return x, y
 
 
 def dot_exact(a, b):
     return sum(u * v for u, v in zip(a, b, strict=True))
 
 
-def assignments(linear, cost, b):
+def assignments(linear, cost, b, ids, groups):
     # Minimize max(linear @ x, cost @ x + ||Bx||²/4) over product simplices.
     # For a multiplier rho >= 0 minimize quadratic + rho * linear. On
     # a fixed support the KKT solution is affine in rho.
-    jobs = 50
-    ids = np.arange(len(cost)) % jobs
-    active = np.argmin(cost.reshape(-1, jobs), axis=0) * jobs + np.arange(jobs)
+    jobs = len(groups)
+    columns = b.tocsc()
+    active = np.array([group[cost[group].argmin()] for group in groups])
     x = np.zeros(len(cost))
     x[active] = 1.0
     rho = 0.0
-    for _ in range(500):
-        subset = b[:, active]
+    for step in range(1200):
+        subset = columns[:, active]
         assignment = (ids[active, None] == np.arange(jobs)).astype(float)
         kkt = np.block(
             [
@@ -156,11 +195,13 @@ def assignments(linear, cost, b):
         prices = np.full(jobs, np.inf)
         np.minimum.at(prices, ids[active], gradient[active])
         reduced = gradient - prices[ids]
+        reduced[active] = 0.0
         if reduced.min() < -1e-10:
-            active = np.append(active, reduced.argmin())
+            enter = np.array([group[reduced[group].argmin()] for group in groups])
+            active = np.concatenate([active, enter[reduced[enter] < -1e-10]])
             continue
         residual = (linear - cost) @ x - z @ z / 4
-        if abs(residual) < 1e-11 or (rho == 0 and residual < 0):
+        if abs(residual) < 1e-9 or (rho == 0 and residual < 0):
             return x, rho
         slope = (1 + rho) * linear[active] @ direction
         if slope >= 0:
@@ -170,37 +211,88 @@ def assignments(linear, cost, b):
 
 
 def schedule(m):
-    n = 2500
-    d = Q(float(m.a[0, n]))
-    a = m.a[:, :n].tocsr()
-    scale = Q(float(-m.a[53, n + 4]))
+    (t_col,) = np.flatnonzero(m.c)
+    (cone,) = [block for kind, block in cb.blocks(m.var_cones) if kind == "Q"]
+    cone_cols = np.arange(cone.start, cone.stop)
+    links = m.a[:, cone_cols].tocsc()
+    if not np.all(np.diff(links.indptr) == 1) or len(links.indices) < 3:
+        raise ValueError("expected one defining row per cone coordinate")
+    head, second, *tails = links.indices.tolist()
+    remaining = set(range(len(m.b))) - set(links.indices)
+    (price,) = remaining.intersection(m.a[:, t_col].nonzero()[0])
+    rows = sorted(remaining - {price})
+    groups = [m.a[i].indices for i in rows]
+    if any(m.b[i] != -1 or not np.all(m.a[i].data == 1) for i in rows):
+        raise ValueError("expected unit assignment rows")
+    choices = np.concatenate(groups)
+    ids = np.repeat(np.arange(len(groups)), [len(g) for g in groups])
+    groups = np.split(np.arange(len(choices)), np.cumsum([len(g) for g in groups])[:-1])
+    (slack,) = set(range(len(m.c))) - {t_col, *choices, *cone_cols}
+    if (
+        len(set(choices)) != len(choices)
+        or m.a[price, slack] != -1
+        or not np.all(links.data[:2] == -1)
+        or not np.all(links.data[2:] == links.data[2])
+    ):
+        raise ValueError("unsupported assignment or cone scaling")
+    d = Q(float(m.a[price, t_col]))
+    scale = Q(float(-links.data[2]))
+    a = m.a[:, choices].tocsr()
     values, rho = assignments(
-        -a[0].toarray()[0] / float(d), -a[51].toarray()[0], a[53:] / float(scale)
+        -a[price].toarray()[0] / float(d),
+        -a[head].toarray()[0],
+        a[tails] / float(scale),
+        ids,
+        groups,
     )
-    x = [0] * n
-    for j in range(50):
-        group = range(j, n, 50)
+    x = [0] * len(m.c)
+    for group in groups:
+        columns = choices[group]
         for k in group:
-            x[k] = Q(max(0, round(values[k] * 2**40)), 2**40)
-        x[max(group, key=x.__getitem__)] += 1 - sum(x[k] for k in group)
-    rows = list(mul(a, x))
-    z = [v / scale for v in rows[53:]]
+            if values[k] > 0:
+                x[choices[k]] = Q(round(values[k] * 2**40), 2**40)
+        x[max(columns, key=x.__getitem__)] += 1 - sum(x[k] for k in columns)
+    activity = list(mul(a, [x[k] for k in choices]))
+    z = [activity[i] / scale for i in tails]
     norm = dot_exact(z, z) / 4
-    t = max(-rows[0] / d, norm - rows[51])
-    x.extend([t, rows[0] + d * t, 1 + t + rows[51], 1 - t + rows[52], *z])
+    t = max(-activity[price] / d, norm - activity[head])
+    x[t_col], x[slack] = t, activity[price] + d * t
+    x[cone] = [1 + t + activity[head], 1 - t + activity[second], *z]
     # A supporting hyperplane at z prices the Lorentz block. Each
     # assignment equality takes the minimum remaining price in its job.
     eta = 1 / (1 + Q(float(rho)))
-    y = (
-        [(1 - eta) / d]
-        + [0] * 50
-        + [eta * (1 + norm) / 2, eta * (norm - 1) / 2]
-        + [-eta * v / (2 * scale) for v in z]
-    )
+    y = [0] * len(m.b)
+    y[price] = (1 - eta) / d
+    y[head], y[second] = eta * (1 + norm) / 2, eta * (norm - 1) / 2
+    for i, v in zip(tails, z, strict=True):
+        y[i] = -eta * v / (2 * scale)
     prices = list(mul(a.T.tocsr(), y))
-    for j in range(50):
-        y[j + 1] = -max(prices[j::50])
+    for i, group in zip(rows, groups, strict=True):
+        y[i] = -max(prices[k] for k in group)
     return x, y
+
+
+def reordered(m):
+    # Change block order and linear coordinates without moving a cone head.
+    def reverse(cones):
+        return [
+            j
+            for kind, block in reversed(list(cb.blocks(cones)))
+            for j in (
+                range(block.start, block.stop)
+                if kind == "Q"
+                else range(block.stop - 1, block.start - 1, -1)
+            )
+        ]
+
+    cols, rows = reverse(m.var_cones), reverse(m.con_cones)
+    return m._replace(
+        a=m.a[rows][:, cols],
+        b=m.b[rows],
+        c=m.c[cols],
+        con_cones=m.con_cones[::-1],
+        var_cones=m.var_cones[::-1],
+    )
 
 
 if __name__ == "__main__":
@@ -212,7 +304,14 @@ if __name__ == "__main__":
             )
         }
     for trial in range(5):
-        for name, solve in [("sambal", balances), ("sched_50_50_scaled", schedule)]:
+        for name, solve in [
+            ("sambal", balances),
+            *(
+                (key, schedule)
+                for key in cases
+                if key.startswith("sched_") and key.endswith("_scaled")
+            ),
+        ]:
             m = cb.load(cases[name])
             start = perf_counter_ns()
             x, y = solve(m)
@@ -223,6 +322,9 @@ if __name__ == "__main__":
                 raise ValueError(name)
             lo, hi = result
             if trial == 0:
+                other = reordered(m)
+                if verify(other, *solve(other)) is None:
+                    raise ValueError(f"{name} failed after reordering")
                 bad = x.copy()
                 bad[0] += Q(1, 2**100)
                 if (

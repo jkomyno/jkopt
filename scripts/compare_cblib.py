@@ -389,6 +389,8 @@ def run_jkopt(binary, m, options, directory):
     command = [binary, problem, "--tolerance", str(options.tolerance), "--time-limit",
                str(options.time_limit), "--precision", options.precision,
                "--device", options.device, "--point", point]
+    if options.method == "auto":
+        command.extend(["--method", "auto"])
     try:  # The harness enforces the limit; this only guards against a hang.
         result = subprocess.run(command, capture_output=True, text=True, check=False,
                                 timeout=3 * options.time_limit + 30)
@@ -435,6 +437,7 @@ def summarize(samples, options):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", nargs="+", help="instance names")
+    parser.add_argument("--method", choices=("pdhg", "auto"), default="pdhg", help="jkopt only")
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--time-limit", type=float, default=10.0)
     parser.add_argument("--tolerance", type=float, default=1e-6)
@@ -477,6 +480,8 @@ def main():
     features = [] if options.device == "cpu" else [options.device]
     label = {"jkopt": "-".join(["jkopt", *features, options.precision]) if features
              else "jkopt-f32" if options.precision == "f32" else "jkopt"}
+    if options.method == "auto":
+        label["jkopt"] += "-auto"
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         if "jkopt" in options.solvers:
