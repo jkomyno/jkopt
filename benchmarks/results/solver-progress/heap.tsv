@@ -1,0 +1,5 @@
+name	build	iterations	allocations	total_bytes	peak_live_bytes
+orig	before	11033	171413	186379290	37694534
+orig	after	11033	171413	186379290	37694534
+reverse	before	15684	220026	202134830	38507918
+reverse	after	11033	171423	187128966	38427826

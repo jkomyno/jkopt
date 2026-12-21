@@ -5,36 +5,43 @@ See [benchmarks](benchmarks/README.md) for run history and
 
 ## High priorities
 
-The [solver replay](benchmarks/solver-replay.md) updates the
+The [latest replay](benchmarks/solver-progress.md) follows the
+[solver replay](benchmarks/solver-replay.md) and the
 [M5 Pro speed and accuracy study](benchmarks/speed.md). The earlier
 [balanced panel](benchmarks/solver-follow-up.md) covers eight selected inputs.
 
-1. **Reduce MILP search cost.** [Indexing dense fill](benchmarks/pivots.md)
-   cut two-node time on `cod105` by 15%. Reversing the rows raised
-   iterations by 42% on both builds. Trace where pivot choices first
-   diverge. On `assign1-5-8` time stayed flat and forward solves averaged
-   156 nonzeros in 167 rows. Measure the cost of applying basis updates
-   separately from triangular solves. Keep the [pump time share](benchmarks/speed.md#mixed-integer-programs)
+1. **Reduce MILP search cost.** A first-pivot tie among 56 rows explained
+   the order sensitivity on `cod105`. [Seven orders](benchmarks/solver-progress.md#pivot-selection)
+   now take 11,033 iterations at two nodes. The bound is still −18
+   against −12. Test other uniform packings and column permutations.
+   Target the 698 ms of forward triangular solves on `cod105` and
+   the 103 ms of update applications on `assign1-5-8`. Keep the
+   [pump time share](benchmarks/speed.md#mixed-integer-programs)
    and weighted branching until a change improves both incumbent and
    bound quality on unseen inputs.
-2. **Recover more [HSD proofs](benchmarks/solver-replay.md#unbounded-lps).**
-   Shared-column repair and a finer grid closed `shipsched_ub` and
-   `neos6_ub`. Four more phase-I optima still failed original equality
-   checks. Start with `neos-662469_ub` and `neos-5266653-tugela_ub`.
-   Trace multiplier rejection on the six infeasible timeouts.
-3. **Expand [SOCP coverage](benchmarks/speed.md#certificates-and-cones).**
-   [Native assignments](benchmarks/conic-assignments.md) took automatic
-   selection from 10/41 to 18/41 at 0.5 s. On `nql30`, reduce primal
-   error after the gap passes. On `nql60`, address both.
+2. **Recover more [HSD proofs](benchmarks/solver-progress.md#lp-certificates).**
+   Original-model verification rose from 43/60 to 50/60. Eight
+   unbounded cases remain. Separate missing rays from missing feasible
+   points after joint correction. For `neos-4408804-prosna_if` and
+   `eva1aprime6x6opt_if` the screen found no positive margin.
+   Investigate stronger phase-I separation and its time cost.
+3. **Expand [SOCP coverage](benchmarks/solver-progress.md#conic-convergence).**
+   Automatic selection reached 19/41 at 0.5 s. Both `nql30` and
+   `nql60` passed twice at four seconds. At 12 s `nql90` and `qssp30`
+   passed, but `qssp60` still had a gap of 0.00286. Check original
+   units under rescaling and investigate the `nql` reference objectives
+   before tuning for smaller deviations from them.
 4. **Choose the [algorithm and device](#algorithm-and-device-selection) on unseen inputs.**
-   CPU matching wins cold on the three measured sizes. Validate the
-   crossover for repeated assignments across seeds and devices before
-   routing automatically.
-5. **Stress [fleet packing](benchmarks/solver-replay.md#fleet-scheduling) beyond six vehicles.**
-   All 2,636 replays met the limit, including 5078, 6031 and 7427 in
-   both orders. Measure fallback time on larger instances where machine
-   subset enumeration exceeds its cap. Include schedules with shared
-   slot constraints across machines. Reserve fresh seeds above 8500.
+   CPU matching won cold. With [changing costs](benchmarks/solver-progress.md#changing-assignment-batches),
+   standalone Metal pulled ahead after six or seven solves at 708
+   and two or three at 768. Validate library session reuse and repeat
+   on another device before changing automatic selection.
+5. **Improve [shared-slot fleet packing](benchmarks/solver-progress.md#fleet-scheduling).**
+   On seven to nine vehicles, 128 short retries raised on-time optima
+   from 259 to 273 out of 300 fresh runs. Reversed 9243 regressed
+   consistently. Preserve time for general search and prune the subset
+   enumeration before its visit cap. Keep the 2,636 earlier replays
+   and reserve seeds above 9350 for new fleet tests.
 
 ## Algorithm and device selection
 
