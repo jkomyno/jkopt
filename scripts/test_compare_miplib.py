@@ -536,6 +536,12 @@ class RunTest(unittest.TestCase):
         binary = self.stub(report)
         runs = list(compare_miplib_root.compare(self.row, binary, binary))
         self.assertEqual([r[1] for r in runs], ["before", "after"])
+        close = self.stub(
+            'case "$*" in *"--tolerance 1e-06 "*) ;; *) exit 2;; esac\n'
+            + report.replace("IterationLimit", "Optimal").replace("bound -3", "bound -2.000001")
+        )
+        matched = list(compare_miplib_root.compare(self.row, close, close, gap=1e-6))
+        self.assertEqual([r[-1] for r in matched], [1e-6, 1e-6])
         checked = self.stub(
             'case "$*" in *"--time-limit 2 --node-limit 8 --iteration-limit 10"*) ;; *) exit 2;; esac\n'
             + report

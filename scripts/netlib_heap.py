@@ -1,7 +1,9 @@
-"""Measure solve-time heap traffic in two unstripped Netlib or Maros binaries on macOS.
+"""Measure heap traffic in paired Netlib, Maros or MILP binaries on macOS.
 
 Run from the repository root with Python 3.12 or later. Each solve runs
-alone. Count malloc events under Solver::solve by default. The pdlp scope
+alone. Use --milp-nodes with two jkopt executables and uncompressed MPS
+files in --only to trace the pdlp scope at a fixed node limit.
+Count malloc events under Solver::solve by default. The pdlp scope
 also captures setup and other calls into the solver module. Frees
 are matched by address regardless of the freeing stack. Excludes parsing,
 preexisting buffers, anonymous VM regions and allocator overhead.
@@ -42,32 +44,53 @@ def summarize(events, frame="6Solver5solve"):
     return count, total, peak
 
 
-def profile(binary, name, *, maros=False, method="auto", tolerance=None, scope="solve"):
-    if maros:
+def profile(binary, name, *, maros=False, method="auto", tolerance=None, scope="solve", milp_nodes=None):
+    if milp_nodes is not None:
+        options = ["solve", name, "--method", "milp", "--node-limit", str(milp_nodes),
+                   "--tolerance", tolerance or "1e-6"]
+    elif maros:
         options = ["--max-nnz", "1000000", "--tolerance", tolerance or "1e-6"]
         status = 5
     else:
         options = ["--tier", "2", "--precision", "f64", "--tolerance", tolerance or "1e-8"]
         status = 4
+    if milp_nodes is None:
+        options.extend(["--method", method, "--time-limit", "5", "--only", name])
     with tempfile.TemporaryDirectory() as tmp:
         graph = Path(tmp) / "solve.memgraph"
         result = subprocess.run(
             ["leaks", "--noContent", "--fullStackHistory", f"--outputGraph={graph}",
-             "--atExit", "--", binary.resolve(), *options, "--method", method, "--time-limit", "5",
-             "--only", name],
+             "--atExit", "--", binary.resolve(), *options],
             env=dict(os.environ, MallocStackLogging="full", MallocStackLoggingNoCompact="1"),
-            stdout=subprocess.PIPE, text=True, check=True,
+            stdout=subprocess.PIPE, text=True, check=milp_nodes is None,
         )
-        rows = [line.split("\t") for line in result.stdout.splitlines()
-                if line.startswith(name + "\t")]
-        if len(rows) != 1 or rows[0][status] != "Optimal":
-            raise ValueError(f"expected one optimal solve for {name}")
+        if milp_nodes is not None:
+            if result.returncode not in (0, 1):
+                result.check_returncode()
+            iterations = node_limit_iterations(result.stdout, milp_nodes)
+        else:
+            rows = [line.split("\t") for line in result.stdout.splitlines()
+                    if line.startswith(name + "\t")]
+            if len(rows) != 1 or rows[0][status] != "Optimal":
+                raise ValueError(f"expected one optimal solve for {name}")
+            iterations = int(rows[0][status + 1])
         with subprocess.Popen(["malloc_history", graph, "-allEvents"],
                               stdout=subprocess.PIPE, text=True) as history:
             stats = summarize(history.stdout, "pdlp" if scope == "pdlp" else "6Solver5solve")
             if history.wait():
                 raise RuntimeError("malloc_history failed")
-        return int(rows[0][status + 1]), *stats
+        return iterations, *stats
+
+
+def node_limit_iterations(output, nodes):
+    """Reject an early stop or truncated output in a fixed-work comparison."""
+    fields = dict(parts for line in output.splitlines() if len(parts := line.split()) == 2)
+    if fields.get("status") != "NodeLimit" or fields.get("nodes") != str(nodes):
+        raise ValueError(f"expected a MILP solve stopped at {nodes} nodes")
+    iterations = int(fields.get("iterations", "-1"))
+    if iterations < 0:
+        raise ValueError("missing or negative MILP iteration count")
+    return iterations
 
 
 def main():
@@ -75,11 +98,16 @@ def main():
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
     parser.add_argument("--maros", action="store_true", help="profile the Maros QP harness")
+    parser.add_argument("--milp-nodes", type=int, help="profile jkopt solve on MPS paths in --only")
     parser.add_argument("--only", nargs="+")
     parser.add_argument("--method", choices=("auto", "pdhg"), default="auto")
     parser.add_argument("--tolerance")
     parser.add_argument("--scope", choices=("solve", "pdlp"), default="solve")
     args = parser.parse_args()
+    if args.milp_nodes is not None:
+        if args.milp_nodes <= 0 or args.maros or not args.only or args.method != "auto":
+            parser.error("--milp-nodes needs a positive limit and --only MPS paths without --maros or --method")
+        args.scope = "pdlp"
     if sys.platform != "darwin":
         parser.error("requires macOS leaks and malloc_history")
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
@@ -89,8 +117,9 @@ def main():
     for name in args.only or defaults:
         for label in ("before", "after"):
             stats = profile(getattr(args, label), name, maros=args.maros,
-                            method=args.method, tolerance=args.tolerance, scope=args.scope)
-            writer.writerow([name, label, *stats])
+                            method=args.method, tolerance=args.tolerance, scope=args.scope,
+                            milp_nodes=args.milp_nodes)
+            writer.writerow([Path(name).stem if args.milp_nodes else name, label, *stats])
 
 
 if __name__ == "__main__":
