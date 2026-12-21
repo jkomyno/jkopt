@@ -11,7 +11,8 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { compatible, publish, resumeOffset, unfinished } from "./checkpoint.ts";
-import { candidates, detect } from "./device.ts";
+import { load } from "./render.ts";
+import { candidates, detect, route } from "./device.ts";
 import {
   BALANCED_ORDER, duration, key, schedule, settings, SOLVERS, PROFILES,
   type Cell, type Instance, type Profile, type SolverSpec,
@@ -31,6 +32,7 @@ const ADAPTER = join(ROOT, "bench/solve.py");
 const { values: args } = parseArgs({
   options: {
     profile: { type: "string" },
+    "route-from": { type: "string" },
     quick: { type: "boolean" },
     balanced: { type: "boolean" },
     cpu: { type: "boolean" },
@@ -53,6 +55,7 @@ if (args.help) {
   --quick              Compare solvers on nine small problems
   --profile NAME       Select a category (default all)
   --balanced           Start with one complete model per selected family
+  --route-from DIR     Reuse checked local routes from a completed gpu profile
   --cpu                Skip local GPU probing
   --modal              Request a paid CUDA run on Modal (local or gpu profile)
   --dry-run            Preview without dataset downloads, probes or remote jobs
@@ -73,6 +76,10 @@ if (args.list || args.help) {
 if (args.resume && !/^[a-zA-Z0-9_-]+$/.test(args.resume)) throw new Error("Expected a run ID");
 if (args.quick && args.profile) throw new Error("Choose either --quick or --profile");
 args.profile ??= args.modal ? "local" : args.quick ? "smoke" : "all";
+const calibration = args["route-from"];
+if (calibration && (args.modal || args.profile !== "gpu" || args.cpu)) {
+  throw new Error("--route-from requires a local --profile gpu run");
+}
 const chosen: Profile | undefined = PROFILES[args.profile!];
 if (!chosen) throw new Error(`unknown profile ${args.profile}; try --list`);
 const profile: Profile = chosen;
@@ -253,7 +260,24 @@ if (!args.cpu && !args.modal && continuous &&
   }
 }
 
-const { plan, panelSize, scheduledByFamily } = schedule(profile, instances, solvers, trials, args.balanced);
+const scheduled = schedule(profile, instances, solvers, trials, args.balanced);
+let { plan, panelSize } = scheduled;
+const { scheduledByFamily } = scheduled;
+const revision = args["dry-run"] && !calibration ? undefined : await git();
+const host = args["dry-run"] ? undefined : await machine();
+if (calibration) {
+  const [prior] = await load([resolve(calibration)]);
+  const source = prior?.manifests[0];
+  if (!prior?.progress?.finished || !source || source.profile !== "gpu" ||
+      source.schema !== SCHEMA_VERSION || JSON.stringify(source.git) !== JSON.stringify(revision) ||
+      (!args["dry-run"] && JSON.stringify(source.machine) !== JSON.stringify(host))) {
+    throw new Error("Calibration requires a completed gpu profile on this revision and machine");
+  }
+  ({ plan, panelSize } = route(plan, panelSize, prior.settings));
+  for (const family of Object.keys(scheduledByFamily) as (keyof typeof scheduledByFamily)[]) {
+    scheduledByFamily[family] = plan.filter((c) => c.instance.family === family).length;
+  }
+}
 if (!plan.length) throw new Error("No matching benchmark cells");
 if (args.balanced) {
   const names = new Set(plan.slice(0, panelSize).map((c) => c.suite + "/" + c.instance.instance));
@@ -286,11 +310,11 @@ const manifest: Manifest = {
   run: "",
   created: new Date().toISOString(),
   profile: args.profile!,
-  git: await git(),
-  machine: await machine(),
+  git: revision!,
+  machine: host!,
   solvers: versions,
   config: { ...profile, suites, solvers, overrideTrials: trials, filter: args.instance, modal: Boolean(args.modal),
-    scheduledByFamily, ...(args.balanced && { order: BALANCED_ORDER }),
+    scheduledByFamily, ...(calibration && { calibration }), ...(args.balanced && { order: BALANCED_ORDER }),
     schedule: Bun.hash(JSON.stringify(plan.map(key))).toString() },
 };
 const resume = args.resume ?? (!args.modal && !args.out ? await unfinished(root, manifest) : undefined);

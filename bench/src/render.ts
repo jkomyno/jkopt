@@ -95,7 +95,14 @@ export interface SeriesSummary {
   median_nodes: number | null;
 }
 
+interface Route {
+  instance: string;
+  variant: string;
+  heldOutMs: number | null;
+}
+
 export interface Setting {
+  routes?: Route[];
   family: Family;
   suite: string;
   tolerance: number;
@@ -204,6 +211,27 @@ function milpSummary(instances: string[], mine: Record<string, Outcome>, base?: 
 
 const TAUS = [1, 1.25, 1.5, 2, 3, 5, 10, 20, 50, 100];
 
+// Calibrate only on earlier trials of this input, machine and setting.
+// Keep a failed final trial visible even when another device succeeded.
+function calibrate(group: Row[], trials: number): Route[] {
+  if (trials < 3 || !group.some((r) => r.solver === "jkopt" && r.device !== "cpu")) return [];
+  const routes: Route[] = [];
+  const native = group.filter((r) => r.solver === "jkopt");
+  for (const [instance, rows] of Map.groupBy(native, (r) => r.instance)) {
+    const choices = [];
+    for (const [variant, runs] of Map.groupBy(rows, (r) => r.variant)) {
+      const earlier = outcome(runs.filter((r) => r.trial < trials - 1), trials - 1);
+      if (earlier.times) choices.push({ variant, time: earlier.times.median });
+    }
+    const best = choices.sort((a, b) => a.time - b.time || a.variant.localeCompare(b.variant))[0];
+    if (!best) continue;
+    const final = rows.filter((r) => r.variant === best.variant && r.trial === trials - 1);
+    const heldOut = final.length === 1 ? outcome([{ ...final[0]!, trial: 0 }], 1) : null;
+    routes.push({ instance, variant: best.variant, heldOutMs: heldOut?.times?.median ?? null });
+  }
+  return routes;
+}
+
 export function summarize(rows: Row[], config?: PlanConfig): Setting[] {
   const groups = Map.groupBy(rows, (r) => [r.family, r.suite, r.tolerance, r.limit_s].join("\t"));
   return [...groups.values()].map((group) => {
@@ -281,6 +309,7 @@ export function summarize(rows: Row[], config?: PlanConfig): Setting[] {
     );
     const curves = Object.fromEntries(performanceProfile(times, TAUS));
     return {
+      routes: calibrate(group, trials),
       family: first.family,
       suite: first.suite,
       tolerance: first.tolerance,
@@ -421,11 +450,45 @@ function perInstance(s: Setting, cell: (o: Outcome) => string, best?: (o: Outcom
   return table(["Instance", "Reference", ...names], ["l", "r", ...names.map(() => "r" as const)], rows);
 }
 
+/** Show the fastest checked configuration separately from like-for-like PDHG. */
+export function deviceTable(s: Setting): string {
+  if (s.family === "milp") return "";
+  const variants = s.summary.filter((m) => m.solver === "jkopt").map((m) => m.variant);
+  const gpu = variants.filter((v) => v === "wgpu-f32" || v === "cuda-f64");
+  if (!gpu.length) return "";
+  const cpu = variants.filter((v) => v.startsWith("cpu-"));
+  const routes = new Map(s.routes?.map((r) => [r.instance, r]));
+  const rows = s.instances.map((i) => {
+    const ms = (variant: string) => s.outcomes["jkopt/" + variant]?.[i]?.times?.median;
+    const best = (list: string[]) => {
+      const v = list.filter((v) => ms(v) != null).sort((a, b) => ms(a)! - ms(b)!)[0];
+      return v ? v + " " + duration(ms(v)!) : "—";
+    };
+    const cells = [i, best(cpu), ...gpu.map((v) => best([v]))];
+    if (s.family !== "socp") for (const v of gpu) {
+      const host = ms(v === "wgpu-f32" ? "cpu-f32" : "cpu-f64-pdhg");
+      const device = ms(v);
+      cells.push(host && device ? times(host / device) : "—");
+    }
+    if (routes.size) {
+      const r = routes.get(i);
+      cells.push(r ? r.variant + " " + (r.heldOutMs == null ? "miss" : duration(r.heldOutMs)) : "—");
+    }
+    return cells;
+  });
+  const head = ["Instance", "Best CPU", ...gpu,
+    ...(s.family === "socp" ? [] : gpu.map((v) => "PDHG CPU / " + v)),
+    ...(routes.size ? ["Earlier choice on final trial"] : [])];
+  return table(head, head.map((_, i) => i ? "r" : "l"), rows);
+}
+
 function details(s: Setting): string {
   const milp = s.family === "milp";
+  const devices = deviceTable(s);
   return [
     `### ${title(s)}`,
     overview(s),
+    ...(devices ? ["#### Checked device comparisons", devices] : []),
     "#### Solve time (median over trials)",
     perInstance(s, (o) => duration(o.times?.median ?? null), (o) => o.times?.median ?? null),
     "#### Relative error to the known optimum",

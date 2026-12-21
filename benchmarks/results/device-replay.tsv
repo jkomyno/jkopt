@@ -1,0 +1,5 @@
+suite	instance	tolerance	limit_s	solver	variant	trials	checked_on_time	median_ms	min_ms	max_ms	max_ref_error	statuses
+assignment	assignment-256	0.0001	60	jkopt	cpu-f64	1	1	2.6060000000000003	2.6060000000000003	2.6060000000000003	0	optimal
+assignment	assignment-64	0.0001	60	jkopt	cpu-f64	1	1	0.251209	0.251209	0.251209	0	optimal
+netlib	scsd6	0.0001	60	jkopt	cpu-f64	1	1	1.694125	1.694125	1.694125	2.213713477521372e-11	optimal
+netlib	scsd8	0.0001	60	jkopt	cpu-f64	1	1	5.474875000000001	5.474875000000001	5.474875000000001	1.2562081517235276e-16	optimal

@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { publish, resumeOffset, unfinished } from "./checkpoint.ts";
 import { duration, PROFILES, settings, SOLVERS } from "./profiles.ts";
-import { candidates, detect } from "./device.ts";
-import { comparisons, load, renderFamily, renderIndex, summarize } from "./render.ts";
+import { candidates, detect, route } from "./device.ts";
+import { deviceTable, comparisons, load, renderFamily, renderIndex, summarize } from "./render.ts";
 import { cellKey, type Manifest, SCHEMA_VERSION, parseMeasurement, parseRow, type Row } from "./schema.ts";
 import { compare, median, performanceProfile, shiftedGeomean } from "./stats.ts";
 
@@ -326,4 +326,28 @@ test("license restrictions leave 61 solved among 63 available of 77 scheduled", 
   const index = renderIndex([{ machine: "m", settings, manifests: [] }]);
   expect(index).toContain("61/63");
   expect(index).toContain("77 instances");
+});
+
+test("device comparison matches precision and keeps a failed held-out choice", () => {
+  const rows = [0, 1, 2].flatMap((trial) => [
+    row({ trial, solve_ms: 10 }),
+    row({ trial, precision: "f32", variant: "cpu-f32", solve_ms: 20 }),
+    row({ trial, device: "wgpu", precision: "f32", variant: "wgpu-f32", solve_ms: 2, checked: trial !== 2 }),
+  ]);
+  const result = summarize(rows)[0]!;
+  expect(deviceTable(result)).toContain("wgpu-f32 miss");
+  expect(deviceTable(result)).not.toContain("10.00×");
+  const cell = { suite: "netlib", instance: { instance: "afiro", family: "lp" as const, ref_status: "opt", ref_objective: -1, available: true },
+    tolerance: 1e-6, limit_s: 10, trial: 0, position: 0, spec: SOLVERS.jkopt };
+  const plan = [cell, { ...cell, position: 1, spec: SOLVERS.jkoptWgpu }, { ...cell, position: 2, spec: SOLVERS.highs }];
+  expect(route(plan, 3, [result]).plan[0]!.spec).toBe(SOLVERS.jkopt);
+  rows.at(-1)!.checked = true;
+  const measured = summarize(rows);
+  expect(route(plan, 3, measured)).toEqual({
+    plan: [{ ...cell, spec: SOLVERS.jkoptWgpu }, { ...cell, position: 1, spec: SOLVERS.highs }], panelSize: 2,
+  });
+  expect(route([cell], 1, measured).plan[0]!.spec).toBe(SOLVERS.jkopt);
+  expect(route([{ ...cell, tolerance: 1e-8 }, plan[1]!], 0, measured).plan[0]!.spec).toBe(SOLVERS.jkopt);
+  expect(deviceTable(summarize(rows)[0]!)).toContain("10.00×");
+  expect(deviceTable(summarize(rows.filter((r) => r.variant !== "cpu-f32"))[0]!)).not.toContain("5.00×");
 });

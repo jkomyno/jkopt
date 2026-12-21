@@ -110,6 +110,30 @@ renderers are excluded. CUDA uses `f64` and wgpu uses `f32`. If initialization
 fails, the CPU still runs. Individual failures after a successful probe stay
 in the report. Solve times include device initialization in a fresh process.
 
+### Reuse a measured route
+
+The local `gpu` profile includes CPU PDHG in both precisions for LPs and
+QPs. The family tables show the best checked CPU method and the device
+times. The PDHG ratio divides CPU time by GPU time at matching precision,
+tolerance and time limit. A dash means a complete checked pair was unavailable.
+
+With at least three trials, the runner picks the lowest checked median on
+all but the last trial of each model and shows how that choice did on the
+last trial. A miss remains visible. To apply those choices to a fresh run,
+set `RUN_ID` to the first run's ID.
+
+```sh
+mise run bench -- --profile gpu --solver jkopt --suite assignment --instance assignment-256 --trials 3
+mise run bench -- --profile gpu --solver jkopt --suite assignment --instance assignment-256 --trials 1 --route-from "benchmarks/runs/$RUN_ID"
+```
+
+The runner requires a finished local GPU profile with the same machine,
+revision, tracked changes and schema. It uses only available configurations
+from the current plan. A missing match or failed validation keeps CPU auto.
+The measurements still name the selected backend. Routing never changes a
+competitor or an explicit solver device. Dry runs preview CPU options only.
+This measures repeated inputs. It cannot predict performance on new models.
+
 ### Optional paid GPU run
 
 With Modal credentials configured, `mise run bench -- --modal` sends the
