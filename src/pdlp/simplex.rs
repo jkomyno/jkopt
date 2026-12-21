@@ -90,15 +90,15 @@ impl Interval {
 }
 
 fn intervals(problem: &Problem) -> impl Iterator<Item = Interval> {
-    [problem.var_bounds(), problem.row_bounds()]
-        .into_iter()
-        .flat_map(|bounds| {
-            bounds
-                .lower()
-                .iter()
-                .zip(bounds.upper())
-                .map(|(&lo, &hi)| Interval { lo, hi })
-        })
+    fn from_bounds(bounds: &crate::Bounds) -> impl Iterator<Item = Interval> {
+        bounds
+            .lower()
+            .iter()
+            .zip(bounds.upper())
+            .map(|(&lo, &hi)| Interval { lo, hi })
+    }
+
+    from_bounds(problem.var_bounds()).chain(from_bounds(problem.row_bounds()))
 }
 
 // Unit equalities imply the upper bounds on free structural columns.
@@ -149,9 +149,40 @@ pub(super) enum Scaling {
     Energy,
 }
 
+// Short rows rarely recover the setup and slice checks in price().
+const MIN_RUN: usize = 12;
+
+// Row structure is fixed across all descendants. The longest span of
+// adjacent columns can update one slice, in the same order as CSR.
+fn pricing_runs(rows: &Csr<f64>) -> Vec<(usize, usize)> {
+    let m = rows.nrows();
+
+    if rows.nnz() >= m.saturating_mul(MIN_RUN) {
+        (0..m)
+            .map(|i| {
+                let (ids, _) = rows.row(i);
+                let mut start = 0;
+                let mut longest = (0, 0);
+
+                for (j, pair) in ids.windows(2).enumerate() {
+                    if pair[1] != pair[0] + 1 {
+                        start = j + 1;
+                    } else if j + 2 - start > longest.1 {
+                        longest = (start, j + 2 - start);
+                    }
+                }
+                longest
+            })
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
 pub(super) struct Simplex {
     rows: Csr<f64>,
     columns: Csr<f64>,
+    runs: Vec<(usize, usize)>,
     factor: Box<Factor>,
     weights: Vec<f64>,
     scale: Vec<f64>,
@@ -160,6 +191,19 @@ pub(super) struct Simplex {
     cold: bool,
     energy_scaled: bool,
     pricing: DualPricing,
+    work: Box<Workspace>,
+}
+
+// Reuse allocations between node LPs. Only the basis and pricing
+// weights in Simplex carry mathematical state across solves.
+#[derive(Default)]
+struct Workspace {
+    pivot: Option<Box<Pivot>>,
+    products: kkt::Products,
+    bounds: Vec<Interval>,
+    reduced: Vec<f64>,
+    edge: Vec<f64>,
+    reference: Vec<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -223,6 +267,7 @@ impl State {
 
 // Only the entering column and leaving row of B⁻¹ M are needed.
 struct Pivot {
+    checkpoint: Vec<BasisStatus>,
     direction: Vec<f64>,
     affected: Vec<usize>,
     prices: Vec<f64>,
@@ -315,13 +360,23 @@ fn visit_dense(values: &[f64], select: impl Fn(f64) -> bool, mut visit: impl FnM
 struct Moves(Vec<[u8; 2]>);
 
 impl Moves {
-    fn new(bounds: &[Interval], status: &[BasisStatus]) -> Self {
-        let mut moves = Self(vec![[0; 2]; status.len().div_ceil(8)]);
+    fn reset(&mut self, bounds: &[Interval], status: &[BasisStatus]) {
+        self.0.clear();
+        self.0.extend(
+            bounds
+                .chunks(8)
+                .zip(status.chunks(8))
+                .map(|(bounds, sides)| {
+                    let mut up = 0;
+                    let mut down = 0;
 
-        for (j, (&b, &s)) in bounds.iter().zip(status).enumerate() {
-            moves.set(j, b, s);
-        }
-        moves
+                    for (i, (&b, &side)) in bounds.iter().zip(sides).enumerate() {
+                        up |= u8::from(b.allows(side, 1.)) << i;
+                        down |= u8::from(b.allows(side, -1.)) << i;
+                    }
+                    [up, down]
+                }),
+        );
     }
 
     fn set(&mut self, j: usize, b: Interval, side: BasisStatus) {
@@ -733,6 +788,7 @@ impl Simplex {
         let row_scale: Vec<_> = scale[n..].iter().map(|&d| -1.0 / d).collect();
         rows.scale(&row_scale, &scale[..n]);
         let mut simplex = Self {
+            runs: pricing_runs(&rows),
             columns: rows.transpose(),
             rows,
             factor: Box::default(),
@@ -743,6 +799,7 @@ impl Simplex {
             cold: true,
             energy_scaled: false,
             pricing: DualPricing::Exact,
+            work: Box::default(),
         };
         simplex.reset(problem);
         simplex
@@ -993,7 +1050,27 @@ impl Simplex {
             if value != 0.0 {
                 let (indices, entries) = self.rows.row(i);
 
-                for (&j, &a) in indices.iter().zip(entries) {
+                let mut end = 0;
+
+                if let Some(&(start, len)) = self.runs.get(i)
+                    && len >= MIN_RUN
+                {
+                    end = start + len;
+                    let first = indices[start] as usize;
+
+                    for (&j, &a) in indices[..start].iter().zip(entries) {
+                        structural[j as usize] += value * a;
+                    }
+
+                    for (dst, &a) in structural[first..first + len]
+                        .iter_mut()
+                        .zip(&entries[start..end])
+                    {
+                        *dst += value * a;
+                    }
+                }
+
+                for (&j, &a) in indices[end..].iter().zip(&entries[end..]) {
                     structural[j as usize] += value * a;
                 }
             }
@@ -1142,43 +1219,48 @@ impl Simplex {
             && (self.energy_scaled || n.saturating_mul(4) >= m.saturating_mul(7))
             && self.rows.nnz() / m >= 6;
 
-        let bounds: Vec<_> = intervals(problem)
-            .zip(&self.scale)
-            .enumerate()
-            .map(|(j, (b, &d))| {
-                if phase == Phase::DualFeasibility {
-                    // Any positive finite box intersects every recession
-                    // ray near zero. On wide bases temper variable scaling
-                    // and allow more activity in heavily scaled rows.
-                    let radius = if !balance {
-                        1.
-                    } else if j < n {
-                        1. / d.sqrt()
+        let mut bounds = std::mem::take(&mut self.work.bounds);
+        bounds.clear();
+        bounds.extend(
+            intervals(problem)
+                .zip(&self.scale)
+                .enumerate()
+                .map(|(j, (b, &d))| {
+                    if phase == Phase::DualFeasibility {
+                        // Any positive finite box intersects every recession
+                        // ray near zero. On wide bases temper variable scaling
+                        // and allow more activity in heavily scaled rows.
+                        let radius = if !balance {
+                            1.
+                        } else if j < n {
+                            1. / d.sqrt()
+                        } else {
+                            d.sqrt()
+                        };
+                        Interval {
+                            lo: if b.lo.is_finite() { 0.0 } else { -radius },
+                            hi: if b.hi.is_finite() { 0.0 } else { radius },
+                        }
                     } else {
-                        d.sqrt()
-                    };
-                    Interval {
-                        lo: if b.lo.is_finite() { 0.0 } else { -radius },
-                        hi: if b.hi.is_finite() { 0.0 } else { radius },
+                        Interval {
+                            lo: b.lo / d,
+                            hi: b.hi / d,
+                        }
                     }
-                } else {
-                    Interval {
-                        lo: b.lo / d,
-                        hi: b.hi / d,
-                    }
-                }
-            })
-            .collect();
-
+                }),
+        );
         let width = self.status.len();
+        let mut edge = std::mem::take(&mut self.work.edge);
+        edge.clear();
+        edge.resize(width, 1.);
         let mut state = State {
             phase,
             bounds,
             z: vec![0.; width],
-            reduced: Vec::with_capacity(width),
+            reduced: std::mem::take(&mut self.work.reduced),
             shifts: Vec::new(),
-            edge: vec![1.; width],
-            reference: Vec::with_capacity(width),
+            edge,
+            reference: std::mem::take(&mut self.work.reference),
         };
         self.refresh_basis(problem, &mut state);
         state
@@ -2056,29 +2138,42 @@ impl Simplex {
 
         let dual_eps = eps * cost_scale;
         let strict_dual_eps = target * cost_scale;
-        let mut pivot = Pivot {
-            moves: Moves::new(&state.bounds, &self.status),
-            direction: vec![0.0; self.basic.len()],
-            affected: Vec::new(),
-            prices: vec![0.0; self.status.len()],
-            support: Vec::new(),
-            // Recover sparse prices when the transpose solve returns a
-            // dense vector. Keep its existing index list on tall systems.
-            priced: if self.status.len() >= 128
-                && (Factor::index_limit(self.basic.len()) == 0 || n >= 8 * self.basic.len())
-            {
-                vec![0; n.div_ceil(64)]
-            } else {
-                Vec::new()
-            },
-            dual_feasible: false,
-            primal: false,
-            flips: Vec::new(),
-            remaining: 0,
-            cross: vec![0.0; self.basic.len()],
-            cross_support: Vec::new(),
-            violations: Vec::new(),
-        };
+        let mut pivot = self.work.pivot.take().unwrap_or_else(|| {
+            Box::new(Pivot {
+                checkpoint: Vec::new(),
+                moves: Moves(Vec::new()),
+                direction: vec![0.0; self.basic.len()],
+                affected: Vec::new(),
+                prices: vec![0.0; self.status.len()],
+                support: Vec::new(),
+                // Recover sparse prices when the transpose solve returns a
+                // dense vector. Keep its existing index list on tall systems.
+                priced: if self.status.len() >= 128
+                    && (Factor::index_limit(self.basic.len()) == 0 || n >= 8 * self.basic.len())
+                {
+                    vec![0; n.div_ceil(64)]
+                } else {
+                    Vec::new()
+                },
+                dual_feasible: false,
+                primal: false,
+                flips: Vec::new(),
+                remaining: 0,
+                cross: vec![0.0; self.basic.len()],
+                cross_support: Vec::new(),
+                violations: Vec::new(),
+            })
+        });
+
+        // Preserve the sparse supports with their vectors. clear_work
+        // uses them to erase every write before the next row or column.
+        // Rebuild feasibility and move masks even after an interrupted LP.
+        debug_assert!(pivot.priced.iter().all(|&word| word == 0));
+        pivot.moves.reset(&state.bounds, &self.status);
+        pivot.checkpoint.clear();
+        pivot.violations.clear();
+        pivot.flips.clear();
+        pivot.dual_feasible = false;
 
         // A zero dual step can still repair a basic violation. Keep
         // the original costs while the infeasible set is shrinking.
@@ -2089,28 +2184,27 @@ impl Simplex {
         // Check for a repeated basis at doubling intervals, independent
         // of how many bounds a single pivot crosses. Switch to least
         // index pivots only on repetition, keeping long runs productive.
-        let mut checkpoint = Vec::new();
         let mut refreshed = false;
         let mut bland = false;
         let mut interval = 1u64;
         let mut remaining = 0;
 
-        loop {
+        let result = loop {
             if !self.check_state(state, &mut pivot, eps) {
-                return (Status::NumericalError, None);
+                break (Status::NumericalError, None);
             }
 
             // Rechecking the same basis once after a rebuild does not
             // count as cycling. Keep the checkpoint across that check.
-            if !std::mem::take(&mut refreshed) && self.status == checkpoint {
+            if !std::mem::take(&mut refreshed) && self.status == pivot.checkpoint {
                 if bland {
-                    return (Status::NumericalError, None);
+                    break (Status::NumericalError, None);
                 }
                 bland = true;
                 remaining = 0;
             }
             if remaining == 0 {
-                checkpoint.clone_from(&self.status);
+                pivot.checkpoint.clone_from(&self.status);
                 remaining = interval;
                 interval = interval.saturating_mul(2);
             }
@@ -2128,7 +2222,7 @@ impl Simplex {
                 pivot.flips.clear();
 
                 if !self.refactor(problem, state, &mut pivot, false) {
-                    return (Status::NumericalError, None);
+                    break (Status::NumericalError, None);
                 }
 
                 remaining = 0;
@@ -2150,17 +2244,17 @@ impl Simplex {
 
             if repair {
                 if state.phase != Phase::Optimize {
-                    return (Status::Optimal, None);
+                    break (Status::Optimal, None);
                 }
                 let Some((row, sign)) = self.hidden_violation(problem, state, target) else {
-                    return (Status::Optimal, None);
+                    break (Status::Optimal, None);
                 };
 
                 // Recheck on a fresh factor first. An update can lose the
                 // sign of a tiny pivot or create a spurious basic miss.
                 if self.factor.has_updates() {
                     if !self.refactor(problem, state, &mut pivot, false) {
-                        return (Status::NumericalError, None);
+                        break (Status::NumericalError, None);
                     }
 
                     refreshed = true;
@@ -2182,11 +2276,11 @@ impl Simplex {
             settings.report(*iterations);
 
             if *iterations >= settings.iteration_limit {
-                return (Status::IterationLimit, None);
+                break (Status::IterationLimit, None);
             }
 
             if settings.expired(start) {
-                return (Status::TimeLimit, None);
+                break (Status::TimeLimit, None);
             }
 
             // The auxiliary box always contains zero and is bounded.
@@ -2194,7 +2288,7 @@ impl Simplex {
             if state.phase == Phase::DualFeasibility
                 && matches!(step, Step::Unbounded { .. } | Step::Infeasible { .. })
             {
-                return (Status::NumericalError, None);
+                break (Status::NumericalError, None);
             }
 
             // One large entry can push every column that could repair the
@@ -2206,13 +2300,13 @@ impl Simplex {
                 if let Some(proof) =
                     self.separate(problem, settings, start, state, inverse, (row, sign))
                 {
-                    return (proof.status(), Some(proof));
+                    break (proof.status(), Some(proof));
                 }
                 // A rounded update can block a row even though a fresh
                 // factor exposes an admissible column or a feasible basis.
                 if scaled && self.factor.has_updates() {
                     if !self.refactor(problem, state, &mut pivot, true) {
-                        return (Status::NumericalError, None);
+                        break (Status::NumericalError, None);
                     }
 
                     refreshed = true;
@@ -2256,7 +2350,7 @@ impl Simplex {
                         previous = None;
                     }
                     if !self.pivot(state, &mut pivot, row, column, to) {
-                        return (Status::NumericalError, None);
+                        break (Status::NumericalError, None);
                     }
 
                     *iterations += 1;
@@ -2281,7 +2375,7 @@ impl Simplex {
                     if (delicate || self.factor.needs_rebuild(n))
                         && !self.refactor(problem, state, &mut pivot, delicate)
                     {
-                        return (Status::NumericalError, None);
+                        break (Status::NumericalError, None);
                     }
 
                     continue;
@@ -2290,7 +2384,7 @@ impl Simplex {
                 // infeasible by less than the tolerance in original units.
                 // Let the original-unit check in `solve` judge this basis.
                 // It tightens eps if the basis fails.
-                Step::Infeasible { .. } => return (Status::Optimal, None),
+                Step::Infeasible { .. } => break (Status::Optimal, None),
                 Step::Unbounded { column, sign } => {
                     let mut direction = vec![0.0; self.status.len()];
                     direction[column] = sign;
@@ -2320,16 +2414,19 @@ impl Simplex {
             // means the tighter test stalled, not that the LP failed. Let
             // the original-unit check in `solve` judge this basis.
             if proof.is_none() && eps < settings.tolerance {
-                return (Status::Optimal, None);
+                break (Status::Optimal, None);
             }
 
-            return (
+            break (
                 proof
                     .as_ref()
                     .map_or(Status::NumericalError, Certificate::status),
                 proof,
             );
-        }
+        };
+        self.work.pivot = Some(pivot);
+
+        result
     }
 
     // A blocked dual pivot supplies a combination of rows whose minimum
@@ -2569,15 +2666,17 @@ impl Simplex {
     // Convert the scaled basis solution to original units before deciding
     // whether to accept it, refine it or resume pricing.
     fn candidate(
-        &self,
+        &mut self,
         problem: &Problem,
         settings: &Settings,
         start: Instant,
         mut state: State,
         status: Status,
     ) -> (Vec<f64>, Vec<f64>, kkt::Kkt) {
-        let mut x = state.z;
-        let activity = x.split_off(problem.num_vars());
+        self.work.bounds = state.bounds;
+        self.work.edge = state.edge;
+        self.work.reference = state.reference;
+        let (x, activity) = state.z.split_at_mut(problem.num_vars());
         let mut y = state.reduced.split_off(problem.num_vars());
 
         for (v, d) in x.iter_mut().zip(&self.scale) {
@@ -2588,8 +2687,9 @@ impl Simplex {
             *v /= d;
         }
 
-        let mut products = kkt::Products::default();
-        let mut kkt = kkt::evaluate(problem, &x, &y, &mut products);
+        self.work.reduced = state.reduced;
+        let mut products = std::mem::take(&mut self.work.products);
+        let mut kkt = kkt::evaluate(problem, x, &y, &mut products);
 
         // A tiny relative residual can still mean a full ulp outside
         // a large active bound. Substitution can amplify such a miss
@@ -2599,8 +2699,8 @@ impl Simplex {
                 || (kkt.primal > 0. && (self.energy_scaled || self.large_rows(settings.tolerance))))
             && !settings.expired(start)
         {
-            let (mut trial_x, mut trial_y) = (x.clone(), y.clone());
-            let tail = self.correct(problem, &activity, &products, &mut trial_x, &mut trial_y);
+            let (mut trial_x, mut trial_y) = (x.to_vec(), y.clone());
+            let tail = self.correct(problem, activity, &products, &mut trial_x, &mut trial_y);
             let mut refined = kkt::evaluate(problem, &trial_x, &trial_y, &mut products);
 
             // Compare both points with compensated dual objectives before
@@ -2620,7 +2720,9 @@ impl Simplex {
                     && refined.dual <= kkt.dual
                     && refined.worst() <= settings.tolerance)
             {
-                (x, y, kkt) = (trial_x, trial_y, refined);
+                x.copy_from_slice(&trial_x);
+                y = trial_y;
+                kkt = refined;
             }
         }
 
@@ -2630,7 +2732,7 @@ impl Simplex {
             && !settings.expired(start)
         {
             let expired = || settings.expired(start);
-            let mut trial = x.clone();
+            let mut trial = x.to_vec();
             self.project_basic(problem, &mut trial, |point| {
                 let refined = kkt::evaluate(problem, point, &y, &mut products);
 
@@ -2642,7 +2744,9 @@ impl Simplex {
             });
         }
 
-        (x, y, kkt)
+        self.work.products = products;
+        state.z.truncate(problem.num_vars());
+        (state.z, y, kkt)
     }
 
     fn reprice(problem: &Problem, y: &[f64], tail: &[f64], kkt: &mut kkt::Kkt) {
@@ -2943,7 +3047,8 @@ mod tests {
 
         for n in 0..=prices.len() {
             let mut sides = vec![Free; n];
-            let mut moves = Moves::new(&bounds[..n], &sides);
+            let mut moves = Moves(Vec::new());
+            moves.reset(&bounds[..n], &sides);
 
             for offset in 0..=4 {
                 for sign in [-1., 1.] {
@@ -3157,6 +3262,67 @@ mod tests {
         assert_eq!(solution.status, Status::Optimal);
         assert_eq!(solution.x, [2.5]);
         assert_eq!(simplex.weights, [0.25]);
+    }
+
+    #[test]
+    fn interrupted_reoptimization_matches_fresh_scratch_and_scalar_pricing() {
+        // Gaps on either side of dense spans exercise all three parts of
+        // a price update. Use enough columns to enable indexed pricing too.
+        let n = 130;
+        let matrix = Csr::from_triplets(
+            4,
+            n,
+            (0..4).flat_map(|i| {
+                (0..n)
+                    .filter(move |&j| j != i + 1 && j != n - 2 - i)
+                    .map(move |j| (i, j, 1. + ((j * 7 + i * 5) % 17) as f64))
+            }),
+        )
+        .unwrap();
+
+        let mut p = Problem::maximize(
+            vec![1.; n],
+            matrix,
+            Bounds::at_most(vec![400.; 4]).unwrap(),
+            Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+        )
+        .unwrap();
+        let mut reused = Simplex::unscaled(&p).unwrap();
+        let mut fresh = Simplex::unscaled(&p).unwrap();
+        fresh.runs.clear();
+
+        for (k, limit) in [1, 0, 1000, 2, 1000].into_iter().enumerate() {
+            p.set_objective((0..n).map(|j| 1. + ((j + 3 * k) % 19) as f64).collect())
+                .unwrap();
+            p.set_row_bounds(Bounds::at_most(vec![400. - 50. * k as f64; 4]).unwrap())
+                .unwrap();
+            let mut hi = vec![1.; n];
+            hi[k..k + 9].fill(0.);
+            p.set_var_bounds(Bounds::new(vec![0.; n], hi).unwrap())
+                .unwrap();
+            let settings = Settings {
+                iteration_limit: limit,
+                ..Settings::default()
+            };
+
+            *fresh.work = Workspace::default();
+            let a = reused.solve(&p, &settings);
+            let b = fresh.solve(&p, &settings);
+            assert_eq!(
+                a.status,
+                if limit == 1000 {
+                    Status::Optimal
+                } else {
+                    Status::IterationLimit
+                }
+            );
+            assert_eq!(
+                (a.status, a.iterations, a.x, a.y),
+                (b.status, b.iterations, b.x, b.y)
+            );
+            assert_eq!(reused.status, fresh.status);
+            assert_eq!(reused.basic, fresh.basic);
+        }
     }
 
     #[test]
