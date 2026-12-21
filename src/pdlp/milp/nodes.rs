@@ -71,6 +71,14 @@ pub(super) struct Pool {
     stored: usize,
 }
 
+// Exchange a decision with the box on its other side. Walk towards
+// the root to undo a path and towards the leaf to replay it. A column
+// can occur several times, each with a different parent interval.
+fn swap_bounds(branch: &mut Branch, lo: &mut [f64], hi: &mut [f64]) {
+    std::mem::swap(&mut branch.original.0, &mut lo[branch.col]);
+    std::mem::swap(&mut branch.original.1, &mut hi[branch.col]);
+}
+
 impl Pool {
     /// Whether another park could exceed the node budget.
     pub fn full(&self) -> bool {
@@ -89,13 +97,8 @@ impl Pool {
 
     /// Restores the root box and parks every open sibling on the path.
     pub fn park(&mut self, path: &mut Vec<Branch>, lo: &mut [f64], hi: &mut [f64]) {
-        let mut taken = Vec::with_capacity(path.len());
-
-        while let Some(branch) = path.pop() {
-            let j = branch.col;
-            let original = branch.original;
-            taken.push(((lo[j], hi[j]), branch));
-            (lo[j], hi[j]) = original;
+        for branch in path.iter_mut().rev() {
+            swap_bounds(branch, lo, hi);
         }
 
         let (mut prefix, shared) = self
@@ -103,13 +106,15 @@ impl Pool {
             .take()
             .map_or((None, 0), |(chain, len)| (Some(chain), len));
 
-        debug_assert!(
-            taken[taken.len() - shared..]
-                .iter()
-                .all(|(_, b)| b.sibling.is_none())
-        );
+        debug_assert!(path[..shared].iter().all(|b| b.sibling.is_none()));
 
-        for (bounds, branch) in taken.into_iter().rev().skip(shared) {
+        // Only ancestors of a pending sibling need a new shared link.
+        let Some(last) = path.iter().rposition(|b| b.sibling.is_some()) else {
+            path.clear();
+            return;
+        };
+
+        for (i, branch) in path.drain(..).enumerate().take(last + 1).skip(shared) {
             let link = |bounds, parent: &Option<Rc<Change>>| {
                 Rc::new(Change {
                     col: branch.col,
@@ -130,7 +135,9 @@ impl Pool {
                 });
             }
 
-            prefix = Some(link(bounds, &prefix));
+            if i < last {
+                prefix = Some(link(branch.original, &prefix));
+            }
         }
     }
 
@@ -145,31 +152,77 @@ impl Pool {
     ) -> Option<(f64, Option<PackedBasis>)> {
         debug_assert!(path.is_empty());
         let node = self.heap.pop()?;
-        let mut chain = Vec::new();
+
         let mut link = Some(&node.last);
         while let Some(change) = link {
-            chain.push(change);
-            link = change.parent.as_ref();
-        }
-
-        for change in chain.into_iter().rev() {
-            let j = change.col;
             path.push(Branch {
-                col: j,
+                col: change.col,
                 value: change.value,
-                original: (lo[j], hi[j]),
+                original: change.bounds,
                 sibling: None,
                 saved: None,
                 packed: None,
                 parent_objective: change.parent_objective,
                 bound: node.bound,
             });
-            (lo[j], hi[j]) = change.bounds;
+            link = change.parent.as_ref();
         }
 
-        self.resumed = Some((Rc::clone(&node.last), path.len()));
+        path.reverse();
+
+        for branch in path.iter_mut() {
+            swap_bounds(branch, lo, hi);
+        }
+
+        self.resumed = Some((node.last, path.len()));
         self.stored -= node.basis.as_ref().map_or(0, PackedBasis::bytes);
 
         Some((node.bound, node.basis))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_repeated_column_and_park_again_with_shared_prefix() {
+        let branch = |original, sibling, bound| Branch {
+            col: 0,
+            value: 0.5,
+            original,
+            sibling: Some(sibling),
+            saved: None,
+            packed: None,
+            parent_objective: 0.,
+            bound,
+        };
+
+        let mut path = vec![
+            branch((0., 9.), (6., 9.), 4.),
+            branch((0., 5.), (0., 2.), 1.),
+        ];
+
+        let mut lo = [3.];
+        let mut hi = [5.];
+        let mut pool = Pool::default();
+        pool.park(&mut path, &mut lo, &mut hi);
+        assert!(path.is_empty());
+        assert_eq!((lo, hi), ([0.], [9.]));
+        assert_eq!(pool.resume(&mut path, &mut lo, &mut hi).unwrap().0, 1.);
+        assert_eq!((lo, hi), ([0.], [2.]));
+        assert_eq!(path[1].original, (0., 5.));
+
+        path.push(branch((0., 2.), (2., 2.), 2.));
+        hi[0] = 1.;
+        pool.park(&mut path, &mut lo, &mut hi);
+        assert_eq!(pool.resume(&mut path, &mut lo, &mut hi).unwrap().0, 2.);
+        assert_eq!((lo, hi), ([2.], [2.]));
+        assert_eq!(path[2].original, (0., 2.));
+        pool.park(&mut path, &mut lo, &mut hi);
+        assert_eq!(pool.resume(&mut path, &mut lo, &mut hi).unwrap().0, 4.);
+        assert_eq!((lo, hi), ([6.], [9.]));
+        assert_eq!(path[0].original, (0., 9.));
+        assert_eq!(path.len(), 1);
     }
 }
