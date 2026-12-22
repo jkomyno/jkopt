@@ -855,9 +855,21 @@ fn search(
                 let budget = settings
                     .time_limit
                     .map(|t| (t / 10).max((t - t / 3).min(Duration::from_millis(175))));
-                load::solve(problem, integer_columns, &mut pooled, || {
+
+                let mut probes = load::Probes {
+                    settings: Settings {
+                        time_limit: budget,
+                        ..settings.clone()
+                    },
+                    start,
+                    iterations: 0,
+                };
+                let point = load::solve(problem, integer_columns, &mut pooled, &mut probes, || {
                     settings.cancelled() || budget.is_some_and(|t| start.elapsed() >= t)
-                })
+                });
+                result.iterations += probes.iterations;
+
+                point
             })
     {
         result.status = Optimal;
@@ -893,6 +905,7 @@ fn search(
 
         let ids = (0..integer_columns.len()).collect::<Vec<_>>();
         let mut trial = settings.clone();
+        trial.iteration_limit -= result.iterations;
         trial.time_limit = settings
             .time_limit
             .map(|t| t.saturating_sub(start.elapsed()) / 2);
@@ -904,6 +917,8 @@ fn search(
             drop::<Progress>,
             Origin::Projection,
         )?;
+
+        answer.iterations += result.iterations;
 
         if answer.status == Optimal
             && let Some(point) = answer.incumbent.take()
@@ -942,7 +957,8 @@ fn search(
         settings.threads = threads;
         let setup = start.elapsed();
         settings.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
-        let answer = search(
+        settings.iteration_limit -= result.iterations;
+        let mut answer = search(
             &master.problem,
             &ids,
             settings,
@@ -950,6 +966,8 @@ fn search(
             report,
             Origin::Reduced,
         )?;
+
+        answer.iterations += result.iterations;
 
         return Ok(answer.postsolve(start, setup, |point| {
             master.expand(problem, integer_columns, point)
@@ -1245,7 +1263,8 @@ fn search(
 
         settings.threads = threads;
         settings.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
-        let answer = search(
+        settings.iteration_limit -= result.iterations;
+        let mut answer = search(
             &smaller.problem,
             &smaller.integers,
             settings,
@@ -1257,6 +1276,8 @@ fn search(
             MilpError::InvalidDomain(j) => MilpError::InvalidDomain(smaller.original(j)),
             other => other,
         })?;
+
+        answer.iterations += result.iterations;
 
         return Ok(answer.postsolve(start, setup, |point| {
             candidate(problem, smaller.expand(point.x), integer_columns, tolerance)

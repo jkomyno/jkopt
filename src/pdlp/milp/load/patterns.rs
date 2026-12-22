@@ -103,27 +103,41 @@ fn cover(
 
 // Replay the cover using one shared slot mask. Write the solution
 // only while unwinding a complete placement.
-fn schedule(jobs: &[&Job], sets: &[u64], used: u128, x: &mut [f64], work: &mut usize) -> bool {
-    let Some((job, tail)) = jobs.split_last() else {
+fn schedule(
+    jobs: &[&Job],
+    sets: &[u64],
+    remaining: u64,
+    used: u128,
+    mut x: Option<&mut [f64]>,
+    work: &mut usize,
+) -> bool {
+    if remaining == 0 {
         return true;
-    };
+    }
 
-    let Some(machine) = sets.iter().position(|set| set & (1 << tail.len()) != 0) else {
-        return false;
-    };
+    let i = remaining.trailing_zeros() as usize;
 
-    for opt in &job.options {
+    for opt in &jobs[i].options {
         if *work == 0 {
             return false;
         }
 
         *work -= 1;
 
-        if opt.machine == machine
+        if sets[opt.machine] & (1 << i) != 0
             && opt.conflicts & used == 0
-            && schedule(tail, sets, used | opt.conflicts, x, work)
+            && schedule(
+                jobs,
+                sets,
+                remaining & (remaining - 1),
+                used | opt.conflicts,
+                x.as_deref_mut(),
+                work,
+            )
         {
-            x[opt.column] = 1.;
+            if let Some(x) = x {
+                x[opt.column] = 1.;
+            }
             return true;
         }
     }
@@ -149,6 +163,7 @@ pub(super) fn solve(
     let mut groups = Vec::with_capacity(loads.len());
     let mut choices = Vec::with_capacity(jobs.len());
     let mut masks = Vec::new();
+    let mut slots_used = [0u128; 16];
 
     for (m, &load) in loads.iter().enumerate() {
         if stop() {
@@ -172,6 +187,8 @@ pub(super) fn solve(
                 suffix: 0,
             });
         }
+
+        slots_used[m] = masks.iter().fold(0, |a, b| a | b);
 
         // Bit k records whether the jobs strictly after this one can
         // supply k units on this machine, ignoring slot conflicts.
@@ -248,7 +265,17 @@ pub(super) fn solve(
 
     // Try the largest lists first. On the final machine the remaining
     // jobs determine a unique set, so a binary search suffices.
-    groups.sort_by_key(|(_, r)| std::cmp::Reverse(r.len()));
+    // When just two machines share slots, check their joint schedule
+    // before committing the remaining jobs to the independent machines.
+    let shared = |i: usize| {
+        slots_used[..loads.len()]
+            .iter()
+            .enumerate()
+            .any(|(j, mask)| i != j && slots_used[i] & mask != 0)
+    };
+
+    let pair = groups.iter().filter(|(i, _)| shared(*i)).count() == 2;
+    groups.sort_by_key(|(i, r)| (pair && !shared(*i), std::cmp::Reverse(r.len())));
     let ((_, last), others) = groups.split_last()?;
     patterns[last.clone()].sort_unstable();
 
@@ -261,10 +288,48 @@ pub(super) fn solve(
     let mut fuel = 4_194_304;
     let all = u64::MAX.checked_shr((64 - jobs.len()) as u32).unwrap_or(0);
 
+    if pair {
+        let ((a, left), (b, right)) = (&groups[0], &groups[1]);
+        let mut joint = [0; 16];
+
+        for &u in &patterns[left.clone()] {
+            joint[*a] = u;
+
+            for &v in &patterns[right.clone()] {
+                if fuel == 0 || (fuel & 1023 == 0 && stop()) {
+                    return None;
+                }
+                fuel -= 1;
+
+                if u & v != 0 {
+                    continue;
+                }
+
+                joint[*b] = v;
+
+                if schedule(jobs, &joint, u | v, 0, None, &mut fuel)
+                    && cover(
+                        &patterns,
+                        &groups[2..],
+                        all ^ (u | v),
+                        &mut solution,
+                        &mut fuel,
+                    )
+                {
+                    solution[*a] = u;
+                    solution[*b] = v;
+                    return (!stop() && schedule(jobs, &solution, all, 0, Some(x), &mut fuel))
+                        .then_some(true);
+                }
+            }
+        }
+        return None;
+    }
+
     if stop() || !cover(&patterns, &groups, all, &mut solution, &mut fuel) || stop() {
         return None;
     }
-    schedule(jobs, &solution[..groups.len()], 0, x, &mut fuel).then_some(true)
+    schedule(jobs, &solution, all, 0, Some(x), &mut fuel).then_some(true)
 }
 
 #[cfg(test)]
@@ -324,6 +389,31 @@ mod tests {
             Some(true)
         );
         assert_eq!(x, [1.; 2]);
+    }
+
+    #[test]
+    fn try_another_cover_when_the_first_pair_conflicts() {
+        for first in 0..2 {
+            let mut a = job(1, &[0, 1]);
+            let mut b = job(1, &[0, 1]);
+            let mut c = job(1, &[2]);
+            c.options[0].column = 4;
+            a.options[1].column = 1;
+            b.options[0].column = 2;
+            b.options[1].column = 3;
+            a.options[first].conflicts = 1;
+            b.options[1 - first].conflicts = 1;
+            let mut x = [0.; 5];
+            assert_eq!(
+                solve(&[&a, &b, &c], &[1, 1, 1], &mut x, &mut [0; 64], &|| false),
+                Some(true)
+            );
+            assert_eq!(x[first], 0.);
+            assert_eq!(x[1 - first], 1.);
+            assert_eq!(x[2 + first], 1.);
+            assert_eq!(x[3 - first], 0.);
+            assert_eq!(x[4], 1.);
+        }
     }
 
     fn job(load: usize, machines: &[usize]) -> Job {

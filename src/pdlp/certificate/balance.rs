@@ -65,7 +65,7 @@ impl Sum {
     }
 }
 
-pub(super) fn verifies(p: &Problem, y: &[f64]) -> bool {
+pub(in crate::pdlp) fn verifies(p: &Problem, y: &[f64]) -> bool {
     exact_gap(p, y).is_some_and(|gap| gap.value > 0)
 }
 

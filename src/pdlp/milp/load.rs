@@ -5,7 +5,7 @@
 
 mod patterns;
 
-use super::{Incumbent, Problem, binary, candidate};
+use super::{Incumbent, Instant, Problem, Settings, binary, candidate};
 
 struct Machine {
     switch: usize,
@@ -165,7 +165,7 @@ fn cost(p: &Problem, j: usize) -> i64 {
 // Cheap DP transitions share a budget with placements, but no single
 // exact packing attempt can consume more than the original DFS limit.
 const PLACEMENTS: usize = 16_384;
-const WORK: usize = 262_144;
+const WORK: usize = 1_048_576;
 const PROBE: usize = 128;
 const ROTATIONS: usize = 12;
 const RETRIES: usize = 128;
@@ -339,11 +339,12 @@ pub(super) fn solve(
     p: &Problem,
     ids: &[usize],
     lower: &mut f64,
+    probes: &mut Probes,
     stop: impl Fn() -> bool,
 ) -> Option<Incumbent> {
     let mut model = Model::read(p, ids)?;
 
-    if let Some(point) = realize(&model, p, ids, lower, &stop) {
+    if let Some(point) = realize(&model, p, ids, lower, probes, &stop) {
         return Some(point);
     }
 
@@ -360,7 +361,7 @@ pub(super) fn solve(
         }
     }
 
-    realize(&model, p, ids, lower, &stop)
+    realize(&model, p, ids, lower, probes, &stop)
 }
 
 // For any set of unit packing rows, the sum of the minimum occupancies
@@ -530,6 +531,7 @@ impl Profiles<'_> {
         depth: usize,
         supply: usize,
         allowance: i64,
+        probes: &mut Probes,
         stop: &impl Fn() -> bool,
     ) -> bool {
         // A cheaper leaf was exhausted in an earlier price band.
@@ -591,13 +593,18 @@ impl Profiles<'_> {
                     i => (i - 1, 64),
                 };
 
-                if !shared
-                    && attempt == 4
-                    && let Some(solved) =
+                if attempt == 4 {
+                    if probes.excludes(&jobs, loads) {
+                        return false;
+                    }
+
+                    if let Some(solved) =
                         patterns::solve(&jobs, loads, &mut self.x, &mut self.prices, stop)
-                {
-                    return solved;
+                    {
+                        return solved;
+                    }
                 }
+
                 let before = self.budget.min(cap);
                 let mut probe = before;
 
@@ -656,7 +663,7 @@ impl Profiles<'_> {
 
             self.selected[depth - 1] = change.unsigned_abs();
 
-            if self.search(depth - 1, before, allowance - cost, stop) {
+            if self.search(depth - 1, before, allowance - cost, probes, stop) {
                 return true;
             }
             if self.budget == 0 {
@@ -672,6 +679,7 @@ fn realize(
     p: &Problem,
     ids: &[usize],
     lower: &mut f64,
+    probes: &mut Probes,
     stop: &impl Fn() -> bool,
 ) -> Option<Incumbent> {
     let total: usize = model.machines.iter().map(|m| m.capacity).sum();
@@ -730,7 +738,7 @@ fn realize(
         *lower = lower.max(p.sense().sign() * p.offset() + price as f64);
         profiles.next = INF;
 
-        if profiles.search(depth, 0, price, stop) {
+        if profiles.search(depth, 0, price, probes, stop) {
             let point = candidate(p, profiles.x, ids, 0.)?;
             return (point.objective == p.offset() + p.sense().sign() * price as f64)
                 .then_some(point);
@@ -743,14 +751,126 @@ fn realize(
     None
 }
 
+pub(super) struct Probes {
+    pub(super) settings: Settings,
+    pub(super) start: Instant,
+    pub(super) iterations: u64,
+}
+
+impl Probes {
+    // Every schedule must satisfy the job equalities, prescribed loads
+    // and shared slot limits simultaneously. Only a verified separator
+    // rules out a profile. Leave at least half the pivots for the tree.
+    fn excludes(&mut self, jobs: &[&Job], loads: &[usize]) -> bool {
+        let limit = self.settings.iteration_limit / 2;
+
+        if self.iterations >= limit || self.settings.expired(self.start) {
+            return false;
+        }
+
+        let Some(p) = relaxation(jobs, loads) else {
+            return false;
+        };
+        let Ok(mut simplex) = super::super::simplex::Simplex::new(&p) else {
+            return false;
+        };
+
+        let mut settings = self.settings.clone();
+        settings.iteration_limit = limit.min(self.iterations + 512);
+
+        let result = simplex.solve_after(&p, &settings, self.start, self.iterations);
+        self.iterations = result.iterations;
+
+        // The exclusion can raise an integer lower bound. Require a
+        // strictly positive margin under exact dyadic arithmetic.
+        matches!(result.certificate, Some(crate::Certificate::Infeasible { y })
+            if super::super::certificate::balance::verifies(&p, &y))
+    }
+}
+
+fn relaxation(jobs: &[&Job], loads: &[usize]) -> Option<Problem> {
+    use crate::{Bounds, Csr};
+
+    let equalities = jobs.len() + loads.len();
+    let mut entries = Vec::new();
+    let mut n = 0;
+    let mut rows = equalities;
+
+    for (i, job) in jobs.iter().enumerate() {
+        for o in &job.options {
+            if loads[o.machine] < job.load {
+                continue;
+            }
+
+            entries.push((i, n, 1.));
+            entries.push((jobs.len() + o.machine, n, job.load as f64));
+
+            for k in slots(o.conflicts) {
+                rows = rows.max(equalities + k + 1);
+                entries.push((equalities + k, n, 1.));
+            }
+
+            n += 1;
+        }
+    }
+
+    let mut rhs = vec![1.; jobs.len()];
+    rhs.extend(loads.iter().map(|&t| t as f64));
+    let mut lo = rhs.clone();
+    lo.resize(rows, f64::NEG_INFINITY);
+    rhs.resize(rows, 1.);
+
+    Problem::minimize(
+        vec![0.; n],
+        Csr::from_triplets(rows, n, entries).ok()?,
+        Bounds::new(lo, rhs).ok()?,
+        Bounds::nonnegative(n),
+    )
+    .ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Bounds, Csr, MilpStatus, Settings, solve_milp};
 
+    fn probes() -> Probes {
+        Probes {
+            settings: Settings::default(),
+            start: Instant::now(),
+            iterations: 0,
+        }
+    }
+
+    #[test]
+    fn relaxation_checks_loads_and_shared_slots_within_the_pivot_budget() {
+        let job = Job {
+            load: 1,
+            skip: None,
+            options: (0..3)
+                .map(|machine| Placement {
+                    machine,
+                    column: machine,
+                    conflicts: if machine < 2 { 1 << 127 } else { 1 },
+                })
+                .collect(),
+        };
+        let jobs = [&job, &job];
+        let mut trial = probes();
+        trial.settings.iteration_limit = 1;
+        assert!(!trial.excludes(&jobs, &[1, 1, 0]));
+        assert_eq!(trial.iterations, 0);
+        trial.settings.iteration_limit = 100;
+        assert!(trial.excludes(&jobs, &[1, 1, 0]));
+        let first = trial.iterations;
+        assert!(first > 0);
+        assert!(!trial.excludes(&jobs, &[1, 0, 1]));
+        assert!(trial.iterations > first && trial.iterations <= 50);
+    }
+
     fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Incumbent> {
         let mut lower = f64::NEG_INFINITY;
-        let result = super::solve(p, ids, &mut lower, stop);
+        let result = super::solve(p, ids, &mut lower, &mut probes(), stop);
 
         if let Some(point) = &result {
             assert_eq!(lower, point.objective * p.sense().sign());
@@ -876,7 +996,7 @@ mod tests {
         for at in 0..50 {
             let count = std::cell::Cell::new(0);
             let mut lower = f64::NEG_INFINITY;
-            let result = super::solve(&p, &ids, &mut lower, || {
+            let result = super::solve(&p, &ids, &mut lower, &mut probes(), || {
                 count.set(count.get() + 1);
                 count.get() > at
             });
