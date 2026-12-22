@@ -59,6 +59,7 @@ mod partition;
 mod paths;
 mod patterns;
 mod peak;
+mod peak_partition;
 mod periodic;
 mod planning;
 mod pool;
@@ -1110,6 +1111,15 @@ fn search(
         }
     } else if !expired()
         && let Some((point, lower)) = activation::trial(problem, integer_columns, expired)
+            .or_else(|| {
+                if !original_search || indicators.is_some() {
+                    return None;
+                }
+
+                peak_partition::trial(problem, integer_columns, expired, || {
+                    first = Some(start.elapsed())
+                })
+            })
             .or_else(|| chains::trial(problem, integer_columns, expired))
             .or_else(|| {
                 bundles::trial(
