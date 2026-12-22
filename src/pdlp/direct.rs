@@ -3,6 +3,7 @@
 //! The step uses the quasi-definite system from the [OSQP algorithm](https://osqp.org/docs/solver/).
 //! The identity block makes variable bounds part of the same projection as row bounds.
 
+pub(super) mod balls;
 pub(super) mod interior;
 pub(super) mod projection;
 pub(super) mod regression;
