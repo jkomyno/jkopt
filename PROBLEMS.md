@@ -47,11 +47,12 @@ builds on the [plate study](benchmarks/plates.md),
    and two or three at 768. Validate library session reuse and repeat
    on another device before changing automatic selection.
 5. **Improve [shared-slot fleet packing](benchmarks/peak-and-grid.md#fleet-scheduling).**
-   Both orders of 9702, 9705 and 9902 close at the reference. On
-   the repeat 4,062 of 4,136 archived runs and 290 of the next 300
-   passed. Watch the time budget on 8740. Both fresh runs proved
-   294 of 300. Improve returned costs on 10110, 10145 and 10206.
-   Keep the reference check on 10244 and reserve seeds above 10250.
+   Both orders of 9702, 9705 and 9902 close at the reference.
+   [Two-job exchanges](benchmarks/peak-and-grid.md#two-job-exchanges)
+   reduced total excess from 2,373 to 976 with 4,938/5,036 proofs
+   on a paired replay. Improve reversed 8804 and the bound on 10110.
+   Recheck 8824 and 10445 under load, keep the 10244 reference
+   control and reserve seeds above 10550.
 
 ## Algorithm and device selection
 

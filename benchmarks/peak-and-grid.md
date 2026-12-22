@@ -14,6 +14,14 @@ search reports zero branch-and-bound nodes and zero simplex iterations.
 It does its own enumeration, capped at 2²⁷ visits. This is a gain in
 proof quality at higher elapsed cost.
 
+A [paired heap profile](results/peak-and-grid/assign-heap.tsv) at the
+same node cap counted 276,409 allocations and 2,370,293 peak live
+bytes before, versus 52 allocations and 18,780 bytes after. These
+are macOS malloc events with a pdlp stack frame. They exclude parsing,
+preexisting buffers, anonymous VM, stack space and allocator overhead.
+The two solvers did different work, including 34,197 simplex iterations
+on the baseline and zero in the specialized proof.
+
 Each resource pays for the maximum group load over an allowance. Once
 the exceptional group has been chosen, identical group sizes and weights
 allow fixing a representative of each permutation of the other groups.
@@ -102,6 +110,54 @@ Both orders of 10110, 10145 and 10206 timed out. Aggregate incumbent
 quality varied with timing. The reference checks were outside both
 timed trials.
 
+## Two-job exchanges
+
+The follow-up in `1f47126` improves feasible schedules when the price
+search hands control to branch and bound. It releases two jobs, tries
+their placements together and charges each active vehicle once.
+Equal-cost moves can make room for a later improvement. A deterministic
+tie break and a cap of 8,192 pairs bound the search per new incumbent.
+Only points that strictly improve cost and pass the original rows can
+replace the incumbent. This heuristic supplies no lower bound.
+
+Starting exchanges immediately changed which nodes the tree explored.
+On short timed runs we now reserve the first seven eighths for the tree
+unless it reaches the node limit. Longer runs wait at most 250 ms.
+A machine with no fee or conflicts represents a skipped job. The parsed
+model is reused. A [10-node heap sample](results/peak-and-grid/heap-polish.tsv)
+on 10145 in original order had 13,210 versus 13,212 allocations and
+2,107,974 versus 2,132,870 peak live bytes. An earlier prototype that
+parsed the model again used 13,302 allocations. Both final builds used
+10,291 simplex iterations. The heap comparison omits the time limit.
+
+The [paired replay](results/peak-and-grid/exchange-paired.tsv) compares
+the solver in `f997dbc` with `1f47126`. It alternates order by seed and
+input order, with fresh processes and no concurrent build. It adds
+300 cases starting at seeds 10301, 10401 and 10501. Each build ran
+both orders under the same limits as above.
+
+| Panel | Cases | On-time optima | Excess cost | Bound shortfall | Total seconds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Archive | 4,136 | 4,062 → 4,064 | 1,751 → 705 | 21 → 21 | 29.809 → 29.752 |
+| 9701–9950 | 300 | 290 → 291 | 204 → 106 | 0 → 0 | 4.598 → 4.569 |
+| 10001–10250 | 300 | 294 → 295 | 144 → 60 | 33 → 34 | 3.392 → 3.365 |
+| 10301–10550 | 300 | 288 → 288 | 274 → 105 | 0 → 0 | 5.341 → 5.346 |
+| Total | 5,036 | 4,934 → 4,938 | 2,373 → 976 | 54 → 55 | 43.141 → 43.032 |
+
+The four additional proofs were on 8666 and 8737 in the original order
+and 9809 and 10145 in reverse. No prior proof was lost. Costs improved
+on 92 cases. On the only regression, reversed 8804, cost rose from
+529 to 538. The lower bound fell from 678 to 677 on 10110 in original
+order. Timing and the sequence of incumbents affect both measures.
+
+The [initial run](results/peak-and-grid/exchange-initial.tsv) overlapped
+compilation. It reused stored baseline rows for the first 4,736 cases
+and timed both builds on the new 300. Both sides reported 4,932 optima,
+with three gains and three losses. Both orders of 8824 and reversed
+10445 timed out on the new build. Excess fell from 2,400 to 1,092.
+The two runs support lower aggregate cost. The difference in proof
+counts is sensitive to the deadline.
+
 ## Reproduction
 
 Use the [release build commands](packing-and-plates.md#reproduction).
@@ -117,6 +173,7 @@ for both column sections. Replay with scripts/check_milp.py.
 ```sh
 mise exec -- uv run scripts/compare_miplib_root.py "$before" "$peak" \
   --names assign1-5-8 --nodes 2500 --iterations 10000000 --gap 1e-6 --seconds 60 --repeat 5
+mise exec -- python3 scripts/netlib_heap.py "$before" "$peak" --allow-optimal --milp-nodes 2500 --only "$models/assign1-5-8.mps"
 mise exec -- uv run scripts/audit_plate_bounds.py "$new" --controls "$old"
 compare_grids() {
   mise exec -- uv run scripts/compare_cblib.py --method auto --jkopt-pair "$old" "$new" "$@"
@@ -135,3 +192,15 @@ done
 
 For the older seeds use the [archived commands](recovery.md#reproduction).
 Use the same 1e-6 target for both CLIs and a one-million-node cap.
+
+For the exchange comparison substitute the two exchange builds and
+use `9601+100*v` for the fresh seed starts. For the paired pass, read
+`vehicles`, `seed`, `reversed` and `reference` from the initial TSV.
+Call `fleet.generate(seed, vehicles, jobs, 12)` with 18 jobs on four
+vehicles, 24 on five and five times the vehicle count otherwise.
+Enable shared slots on vehicles 0 and 1 for fleets of seven or more.
+Generate the text with `fleet.mps`, applying `replay_fleet.reverse`
+when indicated. Call `replay_fleet.solve` for each CLI with the stored
+reference. Run the new binary first when seed plus order is odd.
+For the heap sample use scripts/netlib_heap.py with `--milp-nodes 10
+--allow-optimal` on the generated MPS for 10145.
