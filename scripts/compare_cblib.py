@@ -438,6 +438,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", nargs="+", help="instance names")
     parser.add_argument("--method", choices=("pdhg", "auto"), default="pdhg", help="jkopt only")
+    parser.add_argument("--direct", action="store_true",
+                        help="build jkopt with the sparse solver for --method auto on CPU f64")
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--time-limit", type=float, default=10.0)
     parser.add_argument("--tolerance", type=float, default=1e-6)
@@ -455,6 +457,10 @@ def main():
         options.solvers = list(binaries)
     elif options.solvers is None:
         options.solvers = list(SOLVERS)
+    if options.direct and (options.jkopt_pair or "jkopt" not in options.solvers
+                           or options.device != "cpu" or options.precision != "f64"
+                           or options.method != "auto"):
+        parser.error("--direct requires a local jkopt build with --method auto on CPU f64")
     if options.rounds < 1 or not all(math.isfinite(v) and v > 0
                                      for v in (options.time_limit, options.tolerance)):
         parser.error("rounds, time limit and tolerance must be positive and finite")
@@ -478,6 +484,8 @@ def main():
     samples = {name: {case["name"]: [] for case in cases} for name in options.solvers}
     workers = {name: Worker(name) for name in versions}
     features = [] if options.device == "cpu" else [options.device]
+    if options.direct:
+        features.append("direct")
     label = {"jkopt": "-".join(["jkopt", *features, options.precision]) if features
              else "jkopt-f32" if options.precision == "f32" else "jkopt"}
     if options.method == "auto":

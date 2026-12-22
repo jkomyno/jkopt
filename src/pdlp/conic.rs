@@ -11,7 +11,7 @@ use super::engine::{
 use super::{Instant, Scaling, Settings};
 use crate::{Csr, Problem, Real, SecondOrderCone};
 
-fn exhausted(settings: &Settings, start: Instant, used: u64) -> bool {
+pub(super) fn exhausted(settings: &Settings, start: Instant, used: u64) -> bool {
     used >= settings.iteration_limit / 2
         || settings.cancelled()
         || settings
