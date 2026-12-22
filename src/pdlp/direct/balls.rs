@@ -143,7 +143,7 @@ impl System {
                     }
                     balance_scale.push(scale);
                 }
-                bound => {
+                _ => {
                     let (&[j], &[value]) = a.row(i) else {
                         return None;
                     };
