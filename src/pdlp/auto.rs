@@ -559,11 +559,24 @@ impl Solver {
         let (p, settings) = (&self.problem, &self.settings);
 
         #[cfg(feature = "direct")]
-        if let Some(point) = super::direct::balls::solve(p, settings, start, &mut iterations)
-            && let Some(result) = self.accept(&point, iterations, start)
+        if let Some((point, check)) =
+            super::direct::balls::solve(p, settings, start, &mut iterations)
         {
+            // An exact row dependency can determine the load even when
+            // its multipliers cannot be represented accurately enough.
+            // Never replace that point with a contradictory fallback.
+            let status = if settings.cancelled() {
+                Status::Interrupted
+            } else if settings.expired(start) {
+                Status::TimeLimit
+            } else if check.worst() <= settings.tolerance {
+                Status::Optimal
+            } else {
+                Status::NumericalError
+            };
+
             self.center = point;
-            return result;
+            return self.solution_at(&self.center, check, iterations, start, status);
         }
 
         if let Some(point) = super::conic::epigraph::solve(p, settings, start, &mut iterations)
