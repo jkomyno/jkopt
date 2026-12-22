@@ -954,6 +954,20 @@ mod tests {
         dense.solve_transpose(&mut x);
         sparse.solve_transpose(&mut y);
         assert_eq!(x, y);
+
+        // At the rebuild threshold, padding must never count as fill.
+        for _ in 4..24 {
+            dense.update(4, &d, &[]);
+            sparse.update(4, &d, &all);
+        }
+        let limit = sparse.updates.rows.len() / 2;
+
+        for f in [&mut dense, &mut sparse] {
+            f.factor_nnz = limit;
+            assert!(!f.needs_rebuild(n));
+            f.factor_nnz -= 1;
+            assert!(f.needs_rebuild(n));
+        }
     }
 
     #[test]

@@ -221,6 +221,13 @@ mod tests {
     }
 
     #[test]
+    fn even_label_length_cannot_use_the_odd_length_bound() {
+        let p = balls(7);
+        let ids: Vec<_> = (0..p.num_vars()).collect();
+        assert!(solve(&p, &ids, || false).is_none());
+    }
+
+    #[test]
     fn the_orbit_must_respect_all_original_rows() {
         let mut p = balls(6);
         let ids: Vec<_> = (0..64).collect();
