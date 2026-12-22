@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3](https://github.com/jkomyno/jkopt/compare/v0.1.2...v0.1.3) - 2026-12-22
+
+### Added
+
+- *(milp)* exclude infeasible load profiles exactly and schedule shared slots jointly
+- *(bench)* distinguish LP replay from agreement and verified input rounding
+- *(milp)* prove balanced peak assignments by symmetry and residual load bounds
+- *(hsd)* recover exact half-lines and replay flow and paired-row contradictions
+
+### Other
+
+- shorten cold builds of disposable lint and header tools
+- parallelize proof checks and isolate compiled tool cache keys
+- *(release)* recover queued macOS architectures independently
+- split feature builds and cache Cargo targets with Mr Boxington
+- *(python)* compile only the native library for Python wheels
+- *(release)* reject invalid tags and incomplete build results promptly
+- *(release)* stage exact archive builds and switch queued macOS jobs to Intel
+- parallelize validation and reuse checked release trees on main
+- *(release)* allow Intel macOS hosts when Apple Silicon runners are unavailable
+- *(bench)* report two-job exchanges and solver heap measurements
+- *(milp)* improve feasible schedules with bounded two-job exchanges
+- *(bench)* publish peak assignment, plate and fleet comparisons
+- *(hsd)* prove both disputed decimal LPs unbounded with exact half-lines
+- *(socp)* reduce centering work on large independent ball factors
+- *(bench)* separate HSD replay from archive agreement and publish four witnesses
+
 ## [0.1.2](https://github.com/jkomyno/jkopt/compare/v0.1.1...v0.1.2) - 2026-12-22
 
 ### Added
