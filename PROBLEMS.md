@@ -5,7 +5,8 @@ See [benchmarks](benchmarks/README.md) for run history and
 
 ## High priorities
 
-The [latest replay](benchmarks/solver-progress.md) follows the
+The [latest replay](benchmarks/recovery.md) follows the
+[pivot and conic study](benchmarks/solver-progress.md), the
 [solver replay](benchmarks/solver-replay.md) and the
 [M5 Pro speed and accuracy study](benchmarks/speed.md). The earlier
 [balanced panel](benchmarks/solver-follow-up.md) covers eight selected inputs.
@@ -19,29 +20,30 @@ The [latest replay](benchmarks/solver-progress.md) follows the
    [pump time share](benchmarks/speed.md#mixed-integer-programs)
    and weighted branching until a change improves both incumbent and
    bound quality on unseen inputs.
-2. **Recover more [HSD proofs](benchmarks/solver-progress.md#lp-certificates).**
-   Original-model verification rose from 43/60 to 50/60. Eight
-   unbounded cases remain. Separate missing rays from missing feasible
-   points after joint correction. For `neos-4408804-prosna_if` and
-   `eva1aprime6x6opt_if` the screen found no positive margin.
-   Investigate stronger phase-I separation and its time cost.
-3. **Expand [SOCP coverage](benchmarks/solver-progress.md#conic-convergence).**
-   Automatic selection reached 19/41 at 0.5 s. Both `nql30` and
-   `nql60` passed twice at four seconds. At 12 s `nql90` and `qssp30`
-   passed, but `qssp60` still had a gap of 0.00286. Check original
-   units under rescaling and investigate the `nql` reference objectives
-   before tuning for smaller deviations from them.
+2. **Recover more [HSD proofs](benchmarks/recovery.md#lp-certificates).**
+   Verification rose from 50/60 to 55/60 without concurrent builds.
+   Recover directions on `30n20b8_ub` and `dws012-02_ub`, feasible
+   points on `ns1456591_ub` and `atlanta-ip_ub`, and separating
+   multipliers on `eva1aprime6x6opt_if`. Keep `atlanta-ip_if` as a
+   three-second timing control.
+3. **Expand [SOCP coverage](benchmarks/recovery.md#conic-loads).**
+   With `direct`, automatic selection reached 21/41 at 0.5 s and
+   solved `qssp60` in 0.13 s at 1e-6. Reduce sparse factor storage,
+   particularly on `nql60`. Keep the 35-second `nql180` miss at 1e-8
+   alongside the successful extended run. Seek rigorous bounds for
+   disputed archive objectives and test scaled equivalents.
 4. **Choose the [algorithm and device](#algorithm-and-device-selection) on unseen inputs.**
    CPU matching won cold. With [changing costs](benchmarks/solver-progress.md#changing-assignment-batches),
    standalone Metal pulled ahead after six or seven solves at 708
    and two or three at 768. Validate library session reuse and repeat
    on another device before changing automatic selection.
-5. **Improve [shared-slot fleet packing](benchmarks/solver-progress.md#fleet-scheduling).**
-   On seven to nine vehicles, 128 short retries raised on-time optima
-   from 259 to 273 out of 300 fresh runs. Reversed 9243 regressed
-   consistently. Preserve time for general search and prune the subset
-   enumeration before its visit cap. Keep the 2,636 earlier replays
-   and reserve seeds above 9350 for new fleet tests.
+5. **Improve [shared-slot fleet packing](benchmarks/recovery.md#fleet-scheduling).**
+   Both orders of seed 9243 now reach 571. On the first fresh comparison
+   on-time optima rose from 270 to 272 out of 300, but total excess cost
+   rose from 522 to 526. The repeat gained the same two optima and
+   reduced excess from 522 to 519. Stabilize the handoff on 9702,
+   9705 and 9902. Keep the 4,136 archived controls and reserve seeds
+   above 9950 for fresh tests.
 
 ## Algorithm and device selection
 
