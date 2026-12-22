@@ -772,6 +772,154 @@ fn recession_proof(
     recover_anchor(problem, settings, start, spent, direction)
 }
 
+// In a forward flow balance, a column first appearing here can carry
+// supply to a later equation without disturbing earlier ones. Prefer
+// singletons. Spread transfers with large downstream coefficients over
+// several rows in dyadic increments, carrying the rest on a short column.
+fn forward_anchor(problem: &Problem, expired: impl Fn() -> bool) -> Option<Vec<f64>> {
+    let rows = problem.row_bounds();
+    let vars = problem.var_bounds();
+    let a = problem.constraints();
+
+    if problem.num_vars() < problem.num_rows()
+        || !a.values().iter().any(|v| v.abs() > 1.)
+        || expired()
+    {
+        return None;
+    }
+    let columns = a.transpose();
+    let mut point = origin(problem);
+
+    for i in 0..problem.num_rows() {
+        if i % 256 == 0 && expired() {
+            return None;
+        }
+        if rows.lower()[i] != rows.upper()[i] {
+            continue;
+        }
+        let mut residual = certificate::row_residual(problem, rows, i, &point);
+
+        if residual == 0. {
+            continue;
+        }
+
+        let (js, values) = a.row(i);
+        let mut choices = [None; 3];
+
+        for (&j, &coef) in js.iter().zip(values) {
+            let j = j as usize;
+            let (idx, vals) = columns.row(j);
+
+            if idx.first().copied() != Some(i as u32) || coef == 0. {
+                continue;
+            }
+            let delta = -residual / coef;
+
+            if (delta > 0. && point[j] >= vars.upper()[j])
+                || (delta < 0. && point[j] <= vars.lower()[j])
+            {
+                continue;
+            }
+
+            let rank = if idx.len() == 1 {
+                0
+            } else if vals[1..].iter().any(|v| v.abs() > 1.) {
+                1
+            } else {
+                2
+            };
+
+            let choice = &mut choices[rank];
+
+            if choice.is_none_or(|(len, _, _)| idx.len() < len) {
+                *choice = Some((idx.len(), j, coef));
+            }
+        }
+
+        for (rank, choice) in choices.into_iter().enumerate() {
+            let Some((_, j, coef)) = choice else {
+                continue;
+            };
+            let mut delta = -residual / coef;
+
+            if rank == 1 {
+                delta = delta.clamp(-1. / 16., 1. / 16.);
+            }
+            point[j] = (point[j] + delta).clamp(vars.lower()[j], vars.upper()[j]);
+            residual = certificate::row_residual(problem, rows, i, &point);
+
+            if residual == 0. {
+                break;
+            }
+        }
+        if residual != 0. {
+            return None;
+        }
+    }
+
+    certificate::is_feasible(problem, &point).then_some(point)
+}
+
+// Unit intervals admit dyadic half assignments. On tall systems
+// containing unit partitions, first try a more central vertex. A
+// contradiction on this restricted box says nothing about the LP.
+fn half_anchor(
+    problem: &Problem,
+    budget: &Settings,
+    start: Instant,
+    iterations: &mut u64,
+) -> Option<Vec<f64>> {
+    if problem.num_rows() / 4 < problem.num_vars() || budget.expired(start) {
+        return None;
+    }
+    let vars = problem.var_bounds();
+    let rows = problem.row_bounds();
+
+    if !(0..problem.num_rows()).any(|i| {
+        let (cols, a) = problem.constraints().row(i);
+        rows.lower()[i] == 1.
+            && rows.upper()[i] == 1.
+            && cols.len() >= 2
+            && a.iter().all(|&v| v == 1.)
+            && cols
+                .iter()
+                .all(|&j| vars.lower()[j as usize] == 0. && vars.upper()[j as usize] == 1.)
+    }) {
+        return None;
+    }
+
+    let upper = vars
+        .upper()
+        .iter()
+        .zip(vars.lower())
+        .map(|(&u, &l)| if u == 1. && l == 0. { 0.5 } else { u })
+        .collect();
+
+    let mut phase = problem.clone();
+    phase.set_objective(vec![0.; problem.num_vars()]).ok()?;
+    phase
+        .set_var_bounds(Bounds::new(vars.lower().to_vec(), upper).ok()?)
+        .ok()?;
+
+    let mut trial = budget.clone();
+    trial.iteration_limit = trial.iteration_limit.min(iterations.saturating_add(4096));
+    let result =
+        super::simplex::Simplex::new(&phase)
+            .ok()?
+            .solve_after(&phase, &trial, start, *iterations);
+    *iterations = result.iterations;
+
+    if result.status != Status::Optimal || trial.expired(start) {
+        return None;
+    }
+
+    if certificate::is_feasible(problem, &result.x) {
+        return Some(result.x);
+    }
+
+    correct_anchor(problem, &mut phase, &result.x, &trial, start, iterations)
+}
+
 fn recover_anchor(
     problem: &Problem,
     settings: &Settings,
@@ -791,8 +939,15 @@ fn recover_anchor(
         return None;
     }
 
-    if let Some(point) = unit_cover(problem, || budget.expired(start)) {
+    if let Some(point) = unit_cover(problem, || budget.expired(start))
+        .or_else(|| forward_anchor(problem, || budget.expired(start)))
+        .or_else(|| half_anchor(problem, &budget, start, &mut spent.0))
+    {
         return certificate::unbounded(problem, [point], direction, || budget.expired(start));
+    }
+
+    if spent.0 >= budget.iteration_limit || budget.expired(start) {
+        return None;
     }
 
     let mut phase = problem.clone();
@@ -993,6 +1148,19 @@ fn correct_anchor(
         *v += d / GRID;
     }
 
+    if certificate::is_feasible(problem, &point) {
+        return Some(point);
+    }
+
+    if budget.expired(start) {
+        return None;
+    }
+
+    // Rounding the joint correction can leave a final equality off by
+    // one ulp. Accept the repair only against the original constraints.
+    let cols = problem.constraints().transpose();
+    repair_shared(problem, &cols, &mut point, || budget.expired(start));
+
     certificate::is_feasible(problem, &point).then_some(point)
 }
 
@@ -1072,9 +1240,7 @@ fn repair_shared(
         if i % 256 == 0 && expired() {
             return;
         }
-        if rows.lower()[i] == rows.upper()[i] {
-            continue;
-        }
+
         let residual = certificate::row_residual(problem, rows, i, point);
 
         if residual == 0. {
@@ -1087,19 +1253,21 @@ fn repair_shared(
             let j = j as usize;
             let affected = columns.row(j).0;
 
-            if a == 0. || affected.len() > 16 {
+            if a == 0. || affected.len() > 512 {
                 continue;
             }
 
-            if work == 0 || (work.is_multiple_of(256) && expired()) {
+            if work == 0 || expired() {
                 return;
             }
-            work -= 1;
+            work = work.saturating_sub(affected.len().div_ceil(16));
             let old = point[j];
             let delta = -residual / a;
             let trial = old + delta;
             // Round one representable value toward the interior.
-            let trial = if delta > 0. {
+            let trial = if rows.lower()[i] == rows.upper()[i] {
+                trial
+            } else if delta > 0. {
                 trial.next_up().min(vars.upper()[j])
             } else {
                 trial.next_down().max(vars.lower()[j])
@@ -1135,7 +1303,75 @@ fn origin(problem: &Problem) -> Vec<f64> {
         .collect()
 }
 
-// A zero objective keeps the original feasible set. Reserve at least
+// On a heavily fixed box, propagation can make most rows redundant.
+// Use ordinary sums to select rows for a cheaper search. Dropping even
+// a necessary row is safe here because this LP only proposes multipliers
+// and each proposal must separate the original model.
+fn reduced_phase(problem: &Problem, expired: impl Fn() -> bool) -> Option<(Problem, Vec<usize>)> {
+    if problem.num_rows() < 1024 {
+        return None;
+    }
+    let presolve::Reduction::Tightened(vars) = presolve::propagate(problem, None, &expired) else {
+        return None;
+    };
+
+    let b = problem.row_bounds();
+    let mut rows = Vec::new();
+    let matrix = problem.constraints();
+
+    for i in 0..problem.num_rows() {
+        if i % 256 == 0 && expired() {
+            return None;
+        }
+        let (cols, coeffs) = matrix.row(i);
+        let mut min = 0.;
+        let mut max = 0.;
+
+        for (&j, &a) in cols.iter().zip(coeffs) {
+            let j = j as usize;
+            min += a * if a > 0. {
+                vars.lower()[j]
+            } else {
+                vars.upper()[j]
+            };
+
+            max += a * if a < 0. {
+                vars.lower()[j]
+            } else {
+                vars.upper()[j]
+            };
+        }
+        if min + 1e-7 < b.lower()[i] || max - 1e-7 > b.upper()[i] {
+            rows.push(i);
+
+            if rows.len() > problem.num_rows() / 4 {
+                return None;
+            }
+        }
+    }
+    if rows.is_empty() || expired() {
+        return None;
+    }
+
+    let mut offsets = vec![0];
+    let mut indices = Vec::new();
+    let mut values = Vec::new();
+
+    for &i in &rows {
+        let (cols, coeffs) = matrix.row(i);
+        indices.extend_from_slice(cols);
+        values.extend_from_slice(coeffs);
+        offsets.push(indices.len().try_into().ok()?);
+    }
+    let reduced = Csr::from_raw_parts(rows.len(), matrix.ncols(), offsets, indices, values).ok()?;
+    let select = |s: &[f64]| rows.iter().map(|&i| s[i]).collect();
+    let bounds = Bounds::new(select(b.lower()), select(b.upper())).ok()?;
+    let phase = Problem::minimize(vec![0.; problem.num_vars()], reduced, bounds, vars).ok()?;
+
+    Some((phase, rows))
+}
+
+// Search with a zero objective for a separating multiplier. Reserve at least
 // half the remaining iterations and one third of the remaining time
 // for HSD. Never use a point or bound from the zero-cost objective.
 fn phase_one_proof(
@@ -1153,18 +1389,39 @@ fn phase_one_proof(
         elapsed + ((t - elapsed) / 3 * 2).min(std::time::Duration::from_secs(2))
     });
 
-    let mut phase = problem.clone();
-    phase.set_objective(vec![0.; problem.num_vars()]).ok()?;
+    let (phase, rows) =
+        if let Some((phase, rows)) = reduced_phase(problem, || budget.expired(start)) {
+            (phase, Some(rows))
+        } else {
+            if budget.expired(start) {
+                return None;
+            }
+
+            let mut phase = problem.clone();
+            phase.set_objective(vec![0.; problem.num_vars()]).ok()?;
+            (phase, None)
+        };
     let result =
         super::simplex::Simplex::new(&phase)
             .ok()?
             .solve_after(&phase, &budget, start, *iterations);
     *iterations = result.iterations;
 
-    match result.certificate {
-        Some(proof @ Certificate::Infeasible { .. }) if proof.verify(problem) => Some(proof),
-        _ => None,
+    let Certificate::Infeasible { mut y } = result.certificate? else {
+        return None;
+    };
+
+    if let Some(rows) = rows {
+        let mut full = vec![0.; problem.num_rows()];
+
+        for (i, v) in rows.into_iter().zip(y) {
+            full[i] = v;
+        }
+        y = full;
     }
+
+    let proof = Certificate::Infeasible { y };
+    proof.verify(problem).then_some(proof)
 }
 
 /// Solves an LP with the homogeneous self-dual embedding, on one CPU thread
@@ -1660,6 +1917,87 @@ impl Session {
 mod tests {
     use super::*;
     use crate::{Precision, Solver};
+
+    #[test]
+    fn forward_transfers_keep_earlier_balances_and_replay_side_constraints() {
+        let mut p = Problem::minimize(
+            vec![0.; 3],
+            Csr::from_triplets(
+                3,
+                3,
+                [(0, 0, 1.), (0, 1, 1.), (1, 0, 16.), (1, 2, 1.), (2, 1, 1.)],
+            )
+            .unwrap(),
+            Bounds::new(vec![1., 1., 0.], vec![1.; 3]).unwrap(),
+            Bounds::nonnegative(3),
+        )
+        .unwrap();
+        assert!(forward_anchor(&p, || true).is_none());
+        let x = forward_anchor(&p, || false).unwrap();
+        assert_eq!(x, [1. / 16., 15. / 16., 0.]);
+        p.set_row_bounds(Bounds::new(vec![1., 1., 0.], vec![1., 1., 0.5]).unwrap())
+            .unwrap();
+        assert!(forward_anchor(&p, || false).is_none());
+    }
+
+    #[test]
+    fn reduced_phase_lifts_only_a_separating_multiplier() {
+        // Propagation fixes the dummy column. Each pair of the other
+        // variables must sum to at least one, but the total is at most one.
+        let mut entries: Vec<_> = (0..1024).map(|i| (i, 3, 1.)).collect();
+        entries.extend([
+            (1024, 0, 1.),
+            (1024, 1, 1.),
+            (1025, 1, 1.),
+            (1025, 2, 1.),
+            (1026, 2, 1.),
+            (1026, 0, 1.),
+            (1027, 0, -1.),
+            (1027, 1, -1.),
+            (1027, 2, -1.),
+        ]);
+        let mut lower = vec![1.; 1028];
+        lower[1027] = -1.;
+        let mut p = Problem::minimize(
+            vec![0.; 4],
+            Csr::from_triplets(1028, 4, entries).unwrap(),
+            Bounds::at_least(lower.clone()).unwrap(),
+            Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
+        )
+        .unwrap();
+        assert!(reduced_phase(&p, || true).is_none());
+        let (_, rows) = reduced_phase(&p, || false).unwrap();
+        assert_eq!(rows, [1024, 1025, 1026, 1027]);
+        let mut it = 0;
+        let proof = phase_one_proof(&p, &Settings::default(), Instant::now(), &mut it).unwrap();
+        assert!(proof.verify(&p));
+        lower[1027] = -2.;
+        p.set_row_bounds(Bounds::at_least(lower).unwrap()).unwrap();
+        assert!(!proof.verify(&p));
+        assert!(phase_one_proof(&p, &Settings::default(), Instant::now(), &mut it).is_none());
+    }
+
+    #[test]
+    fn half_box_can_supply_a_point_but_cannot_rule_out_a_vertex() {
+        let mut p = Problem::minimize(
+            vec![0.; 2],
+            Csr::from_triplets(8, 2, [(0, 0, 1.), (0, 1, 1.), (1, 0, 1.)]).unwrap(),
+            Bounds::new(vec![1., 0., 0., 0., 0., 0., 0., 0.], vec![1.; 8]).unwrap(),
+            Bounds::new(vec![0.; 2], vec![1.; 2]).unwrap(),
+        )
+        .unwrap();
+
+        let mut it = 0;
+        let settings = Settings::default();
+        assert_eq!(
+            half_anchor(&p, &settings, Instant::now(), &mut it).unwrap(),
+            [0.5, 0.5]
+        );
+        p.set_row_bounds(Bounds::new(vec![1., 1., 0., 0., 0., 0., 0., 0.], vec![1.; 8]).unwrap())
+            .unwrap();
+        assert!(half_anchor(&p, &settings, Instant::now(), &mut it).is_none());
+        assert!(certificate::is_feasible(&p, &[1., 0.]));
+    }
 
     #[test]
     fn grid_repair_moves_shared_columns_and_replays_original_rows() {
