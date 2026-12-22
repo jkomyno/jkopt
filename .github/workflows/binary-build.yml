@@ -24,6 +24,10 @@ on:
       macos_intel:
         type: boolean
         default: false
+      mac_target:
+        description: Optional single architecture for a macOS-only retry
+        type: string
+        required: false
       mac_only:
         type: boolean
         default: false
@@ -53,6 +57,7 @@ jobs:
           TAG: ${{ inputs.tag }}
           INTEL: ${{ inputs.macos_intel }}
           MAC_ONLY: ${{ inputs.mac_only }}
+          MAC_TARGET: ${{ inputs.mac_target }}
           BEFORE: ${{ github.event.before }}
         run: |
           sha=$GITHUB_SHA

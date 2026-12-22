@@ -238,10 +238,12 @@ The **Binaries** controller accepts a staged build only from the archive
 workflow on the checked main push. It matches the tag and exact commit for
 all six targets. A miss starts a fresh build. The controller polls every
 15 seconds for up to 30 minutes. If a macOS job is still queued without a
-runner after 150 seconds, it dispatches the two macOS builds once on Intel,
-keeping the original Linux and Windows jobs. The original Apple Silicon jobs
-can still finish independently. An assigned runner's build failure does
-not trigger failover. Intel hosts use the Rust version in the tagged
+runner after 150 seconds, it requests Intel builds only for the waiting
+architectures, at most once per target. Each architecture can use the first
+successful archive from the two pools. Late runners can still do duplicate
+work. If CI outlasts GitHub’s 15-minute queue limit, the controller can
+recover a failed staged run when only unassigned macOS jobs timed out.
+An assigned runner's build failure does not trigger failover. Intel hosts use the Rust version in the tagged
 `mise.toml` because Mr Boxington has no Intel macOS release asset.
 
 To force Intel for a fresh build, first verify the tag has no release or

@@ -38,7 +38,8 @@ jobs:
       actions: write
     outputs:
       primary: ${{ steps.build.outputs.primary }}
-      mac: ${{ steps.build.outputs.mac }}
+      mac_aarch64: ${{ steps.build.outputs.mac_aarch64 }}
+      mac_x86_64: ${{ steps.build.outputs.mac_x86_64 }}
       sha: ${{ steps.build.outputs.sha }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -86,10 +87,15 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ needs.build.outputs.mac }}
-          pattern: binary-${{ needs.build.outputs.sha }}-mac-*
+          run-id: ${{ needs.build.outputs.mac_aarch64 }}
+          name: binary-${{ needs.build.outputs.sha }}-mac-aarch64-apple-darwin
           path: target/distrib
-          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.build.outputs.mac_x86_64 }}
+          name: binary-${{ needs.build.outputs.sha }}-mac-x86_64-apple-darwin
+          path: target/distrib
       - name: Require each archive, local manifest and matching checksum
         working-directory: target/distrib
         run: |
