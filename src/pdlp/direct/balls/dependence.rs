@@ -52,7 +52,7 @@ pub(super) fn fixed_load(
     let mut point = Point::zero(p);
 
     for ball in &sys.balls {
-        point.x[ball.head] = 1.;
+        point.x[ball.head] = ball.radius;
     }
 
     // Round the shared factor before distributing it. Leave enough

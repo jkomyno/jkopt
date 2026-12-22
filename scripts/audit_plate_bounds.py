@@ -347,18 +347,23 @@ def controls(binaries, writer):
             if name not in ("nql30", "nql60", "nql90", "qssp30", "qssp60"):
                 continue
             original = cb.load(case)
-            for exponent in (8, 20, None):
-                if exponent is None:
+            for change in ("scale_8", "scale_20", "round_to_half", "radius_0.25", "radius_3"):
+                if change.startswith("radius_"):
+                    if name not in ("nql30", "qssp30", "qssp60"):
+                        continue
+                    radius = float(change.split("_")[1])
+                    variant = original._replace(b=original.b * radius)
+                elif change == "round_to_half":
                     if not name.startswith("nql"):
                         continue
                     a = original.a.copy()
                     a.data = np.rint(2 * a.data) / 2
                     require(np.max(abs(a.data - original.a.data)) < 1e-11, "not a small perturbation")
                     variant = original._replace(a=a)
-                    change = "round_to_half"
                 else:
                     if name == "nql90":
                         continue
+                    exponent = int(change.split("_")[1])
                     rng = np.random.default_rng(42)
                     scale = np.exp2(rng.integers(-exponent, exponent + 1, original.b.size))
                     for kind, block in cb.blocks(original.con_cones):
@@ -366,11 +371,20 @@ def controls(binaries, writer):
                             scale[block] = scale[block.start]
                     variant = original._replace(a=original.a.multiply(scale[:, None]).tocsr(),
                                                 b=original.b * scale)
-                    change = f"scale_{exponent}"
                 for label, binary in zip(("before", "after"), binaries):
                     with tempfile.TemporaryDirectory() as folder:
                         result = cb.run_jkopt(binary.resolve(), variant, options, Path(folder))
-                    if exponent is None:
+                    if change.startswith("radius_"):
+                        # Test the changed model first. Scaling the offsets by r
+                        # multiplies every primal coordinate by r, leaving the
+                        # dual unchanged. Apply the archive only after undoing it.
+                        status, ok, seconds, x, y = result
+                        passed = cb.score(variant, {"objective": ""}, result, options).kkt_pass
+                        if x is not None:
+                            x = x / radius
+                        row = cb.score(original, case, (status, ok, seconds, x, y), options)
+                        row = row._replace(kkt_pass=row.kkt_pass and passed, verified=row.verified and passed)
+                    elif change == "round_to_half":
                         # The coefficient change invalidates both references.
                         row = cb.score(variant, {"objective": ""}, result, options)
                     else:

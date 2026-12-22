@@ -503,8 +503,8 @@ impl Solver {
     /// quadratic objective. On one CPU thread in double precision, a linear
     /// objective with at least 64 iterations available can try eliminating
     /// square epigraphs or reducing conic assignments before setting up
-    /// PDHG. With `direct`, a linear load balanced by independent unit
-    /// disks or balls can also use a sparse dual Newton solve.
+    /// PDHG. With `direct`, a linear load balanced by independent
+    /// disks or balls of fixed positive radii can also use a sparse dual Newton solve.
     /// Each Newton step, refinement step or full assignment pass
     /// (including up to 32 sweeps over active choices) counts against the
     /// same iteration budget. Failed trials fall back to

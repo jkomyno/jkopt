@@ -1,4 +1,5 @@
-//! Newton trial for a linear load balanced by independent unit balls.
+//! Newton trial for a linear load balanced by independent balls.
+//! Absorb each fixed radius into the corresponding columns of B.
 //! In minimization coordinates the equalities are Bx + Fw + at = 0,
 //! with cost t, free w and each block of x in a unit ball. The dual
 //! minimizes the sum of norms of Bᵢᵀy subject to Fᵀy = 0 and aᵀy = 1.
@@ -22,6 +23,7 @@ struct Ball {
     head: usize,
     fixed: usize,
     first: usize,
+    radius: f64,
     cone_scale: f64,
     fixed_scale: f64,
     tail: [usize; 3],
@@ -33,6 +35,7 @@ struct System {
     links: Vec<(usize, usize, f64)>,
     target: usize,
     cost: f64,
+    unit: f64,
     balls: Vec<Ball>,
     entries: Vec<(usize, Axis)>,
     rows: Vec<usize>,
@@ -56,7 +59,7 @@ fn product(entries: &[(usize, Axis)], y: &[f64]) -> Axis {
 }
 
 impl System {
-    // Recognize scaled identity cone rows with heads fixed to one by singleton
+    // Recognize scaled identity cone rows with positive heads fixed by singleton
     // equalities. Require disjoint coordinates and exactly one cost column.
     fn read(p: &Problem, expired: impl Fn() -> bool) -> Option<Self> {
         let count = p.cones().len();
@@ -145,7 +148,7 @@ impl System {
                         return None;
                     };
 
-                    if value != bound
+                    if value == 0.
                         || columns[j as usize]
                             .replace(Column::Fixed(i as u32))
                             .is_some()
@@ -207,16 +210,44 @@ impl System {
                 }
             }
 
+            // Substitute tail = radius * unit_tail. Require the singleton
+            // to admit that head exactly and keep the price scales usable.
             let fixed_scale = bounds.lower()[fixed];
+            let coefficient = a.row(fixed).1[0];
+            let radius = fixed_scale / coefficient;
+
+            if !radius.is_normal()
+                || radius <= 0.
+                || coefficient.mul_add(radius, -fixed_scale) != 0.
+            {
+                return None;
+            }
+
             balls.push(Ball {
+                radius,
                 head,
                 first,
                 fixed,
                 cone_scale,
-                fixed_scale,
+                fixed_scale: coefficient,
                 tail,
                 rows: 0..0,
             });
+        }
+
+        // Measure the load and free columns in units of the largest
+        // radius. Uniform rescaling then leaves the Newton system unchanged,
+        // including its preliminary gap test on very small disks.
+        let unit = balls.iter().map(|b| b.radius).fold(0., f64::max);
+
+        for b in &mut balls {
+            let ratio = b.radius / unit;
+            b.cone_scale *= ratio;
+            b.fixed_scale *= ratio;
+
+            if !b.cone_scale.is_normal() || !b.fixed_scale.is_normal() {
+                return None;
+            }
         }
 
         let mut free = Vec::new();
@@ -318,6 +349,12 @@ impl System {
                     Column::Head | Column::Fixed(_) => return None,
                     Column::Tail(b, k) => {
                         let b = b as usize;
+                        let value = v * balance_scale[r] * (balls[b].radius / unit);
+
+                        if !value.is_finite() || (v != 0. && value == 0.) {
+                            return None;
+                        }
+
                         let end = &mut balls[b].rows.end;
 
                         if last[b] != r {
@@ -325,7 +362,8 @@ impl System {
                             *end += 1;
                             last[b] = r;
                         }
-                        entries[*end - 1].1[k as usize] = v * balance_scale[r];
+
+                        entries[*end - 1].1[k as usize] = value;
                     }
                 }
             }
@@ -334,6 +372,7 @@ impl System {
         Some(Self {
             target,
             cost,
+            unit,
             balls,
             entries,
             load,
@@ -390,10 +429,10 @@ impl System {
     }
 
     fn recover(&self, y: &[f64], d: &[f64], gamma: f64, mu: f64, point: &mut Point) {
-        point.x[self.target] = -gamma / self.cost;
+        point.x[self.target] = (-gamma / self.cost) * self.unit;
 
         for (&j, &x) in self.free.iter().zip(&d[self.rows.len()..]) {
-            point.x[j] = x;
+            point.x[j] = self.unit * x;
         }
 
         for (b, terms) in self.balls.iter().zip(self.blocks()) {
@@ -402,7 +441,7 @@ impl System {
             let x = linearized(s, ds, mu);
             let next: Axis = std::array::from_fn(|k| s[k] + ds[k]);
             let price = dot(next, next).sqrt();
-            point.x[b.head] = 1.;
+            point.x[b.head] = b.radius;
             point.y[b.first] = price / b.cone_scale;
             point.y[b.fixed] = -price / b.fixed_scale;
 
@@ -410,7 +449,7 @@ impl System {
                 if j == usize::MAX {
                     break;
                 }
-                point.x[j] = x[k];
+                point.x[j] = b.radius * x[k];
                 point.y[b.first + 1 + k] = -next[k] / b.cone_scale;
             }
         }
@@ -934,6 +973,90 @@ mod tests {
             let other = scaled_disk(true, factors);
             assert!(System::read(&other, || false).is_none());
         }
+    }
+
+    #[test]
+    fn extreme_disk_radii_replay_in_original_units_and_offsets_fall_back() {
+        for radius in [1e-7, 1e7] {
+            let mut p = disk(false);
+            let mut lower = p.row_bounds().lower().to_vec();
+            let mut upper = p.row_bounds().upper().to_vec();
+            lower[3] = radius;
+            upper[3] = radius;
+            p.set_row_bounds(Bounds::new(lower, upper).unwrap())
+                .unwrap();
+
+            let settings = Settings {
+                tolerance: 1e-9,
+                ..Settings::default()
+            };
+            let (point, check) = solve(&p, &settings, Instant::now(), &mut 0).unwrap();
+            assert!(check.worst() <= settings.tolerance);
+            assert!(
+                (point.x[3] / radius - 5.).abs() < 1e-6,
+                "radius={radius} x={:?}",
+                point.x
+            );
+            let shifted = p
+                .with_cones(vec![SecondOrderCone::new(0, vec![0., radius, 0.]).unwrap()])
+                .unwrap();
+            assert!(System::read(&shifted, || false).is_none());
+        }
+    }
+
+    #[test]
+    fn separate_radii_scale_both_tails_and_prices() {
+        // Maximize the sum of the first coordinates of two disks.
+        let mut p = Problem::maximize(
+            vec![0., 0., 0., 0., 0., 0., 1.],
+            Csr::from_triplets(
+                9,
+                7,
+                (0..6).map(|i| (i, i, 1.)).chain([
+                    (6, 0, -2.),
+                    (7, 3, 4.),
+                    (8, 1, 1.),
+                    (8, 4, 1.),
+                    (8, 6, -1.),
+                ]),
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![f64::NEG_INFINITY; 6]
+                    .into_iter()
+                    .chain([-0.5, 12., 0.])
+                    .collect(),
+                vec![f64::INFINITY; 6]
+                    .into_iter()
+                    .chain([-0.5, 12., 0.])
+                    .collect(),
+            )
+            .unwrap(),
+            Bounds::free(7),
+        )
+        .unwrap()
+        .with_cones(vec![
+            SecondOrderCone::new(0, vec![0.; 3]).unwrap(),
+            SecondOrderCone::new(3, vec![0.; 3]).unwrap(),
+        ])
+        .unwrap();
+
+        let settings = Settings {
+            tolerance: 1e-9,
+            ..Settings::default()
+        };
+        let (point, check) = solve(&p, &settings, Instant::now(), &mut 0).unwrap();
+        assert!(check.worst() <= settings.tolerance);
+        assert!((point.x[6] - 3.25).abs() < 1e-8);
+        assert!((point.y[6] - 0.5).abs() < 1e-8);
+        assert!((point.y[7] + 0.25).abs() < 1e-8);
+        let mut lower = p.row_bounds().lower().to_vec();
+        let mut upper = p.row_bounds().upper().to_vec();
+        lower[6] = 0.5;
+        upper[6] = 0.5;
+        p.set_row_bounds(Bounds::new(lower, upper).unwrap())
+            .unwrap();
+        assert!(System::read(&p, || false).is_none());
     }
 
     #[test]
