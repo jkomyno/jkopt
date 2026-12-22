@@ -5,7 +5,8 @@ See [benchmarks](benchmarks/README.md) for run history and
 
 ## High priorities
 
-The [latest replay](benchmarks/recovery.md) follows the
+The [plate study](benchmarks/plates.md) follows the
+[recovery replay](benchmarks/recovery.md), the
 [pivot and conic study](benchmarks/solver-progress.md), the
 [solver replay](benchmarks/solver-replay.md) and the
 [M5 Pro speed and accuracy study](benchmarks/speed.md). The earlier
@@ -26,12 +27,14 @@ The [latest replay](benchmarks/recovery.md) follows the
    points on `ns1456591_ub` and `atlanta-ip_ub`, and separating
    multipliers on `eva1aprime6x6opt_if`. Keep `atlanta-ip_if` as a
    three-second timing control.
-3. **Expand [SOCP coverage](benchmarks/recovery.md#conic-loads).**
-   With `direct`, automatic selection reached 21/41 at 0.5 s and
-   solved `qssp60` in 0.13 s at 1e-6. Reduce sparse factor storage,
-   particularly on `nql60`. Keep the 35-second `nql180` miss at 1e-8
-   alongside the successful extended run. Seek rigorous bounds for
-   disputed archive objectives and test scaled equivalents.
+3. **Expand [SOCP coverage](benchmarks/plates.md).** At 1e-6 and 0.5 s
+   the score rose from 20/41 to 23/41 with independent objective bounds
+   on six grids. The literal optimum is zero on `nql30`, `nql60` and
+   `nql90`. Preserve the rounded-coefficient controls. Bound the optima
+   of both 180 grids and reduce `qssp180` peak RSS, up from 326 to 353 MB.
+   `nql180` now passes at 1e-8 within the [earlier 35-second limit](benchmarks/recovery.md#conic-loads).
+   Its gap and primal error increased slightly. Test other weakly
+   dependent balance equations and extend recognition beyond unit balls.
 4. **Choose the [algorithm and device](#algorithm-and-device-selection) on unseen inputs.**
    CPU matching won cold. With [changing costs](benchmarks/solver-progress.md#changing-assignment-batches),
    standalone Metal pulled ahead after six or seven solves at 708
