@@ -9,3 +9,8 @@ semver_check = false
 [[package]]
 name = "jkopt-capi"
 release = false
+
+# The embedded kernels ship in the source tree and have no registry tag.
+[[package]]
+name = "jkopt-embedded"
+release = false

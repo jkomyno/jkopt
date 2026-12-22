@@ -220,7 +220,8 @@ after a release PR merges. `release-plz.yml` then dispatches `release.yml`
 (GitHub Release + CLI binaries), `python-wheels.yml` (`jkopt` on PyPI), and
 `python-cuda-wheels.yml` (`jkopt-cuda` on PyPI). You can also run
 `release-all.yml` manually for an existing tag with per-target toggles.
-`jkopt-capi` keeps `publish = false` and is built from source.
+`jkopt-capi` and `jkopt-embedded` are built from source. Release-plz skips
+both so only `jkopt` owns the shared version tag.
 Conventional Commit subjects determine version bumps and changelog categories;
 review the generated release PR before merging. The first release is `0.1.0`.
 Later releases compare against matching `v<version>` tags.
