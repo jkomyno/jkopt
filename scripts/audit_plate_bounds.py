@@ -15,10 +15,12 @@ import math
 import sys
 import tempfile
 from fractions import Fraction
+from heapq import heappop, heappush
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+from scipy.sparse import eye
 from scipy.sparse.linalg import splu
 
 import cbf
@@ -95,7 +97,7 @@ def balance(raw):
         if i >= m:
             identity.remove((i, j, value))
         else:
-            require(j <= n and (i, j) not in entries, "unexpected balance entry")
+            require(0 <= i and 0 <= j <= n and (i, j) not in entries, "unexpected balance entry")
             entries[i, j] = Fraction(value)
     require(not identity, "incomplete cone or head")
     return entries
@@ -142,6 +144,152 @@ def inverse_bound(b, entries):
     return norm / (1 - error)
 
 
+def mixed_inverse(entries, width):
+    """Check that the third coordinates contain an invertible difference stencil."""
+    height = 2 * width
+    count = 0
+    for i in range(height * width):
+        r, c = divmod(i, width)
+        j = 3 * ((width + 1) * r + c) + 2
+        q = entries[i, j]
+        require(abs(q) >= Fraction(1, 8), "small diagonal in mixed difference")
+        for dr in (0, 2):
+            for dc in (0, 2):
+                if r + dr < height and c + dc < width:
+                    col = j + 3 * (dr * (width + 1) + dc)
+                    require(entries[i, col] == (q if dr == dc else -q),
+                            "unexpected mixed difference")
+                    count += 1
+    require(sum(j % 3 == 2 for _, j in entries) == count, "extra mixed difference entry")
+    # Divide each equation by q and sum over the suffix in each dimension,
+    # stepping by two. All interior differences cancel, including at the edges.
+    return Fraction(8 * ((width + 1) // 2) * ((height + 1) // 2))
+
+
+def project(matrix, load, trial):
+    """Solve 2 Mx + load = 0 over the rationals, fixing nonpivots near trial."""
+    # Improve the free coordinates before rounding. Neither this step nor
+    # elimination is trusted by the integer replay below.
+    gram = matrix @ matrix.T + 1e-10 * eye(len(load))
+    factor = splu(gram.tocsc())
+    trial = trial.copy()
+    for _ in range(2):
+        trial -= matrix.T @ factor.solve(matrix @ trial + np.array(load) * 0.5)
+
+    del gram, factor
+    # Eliminate a shortest row and prefer columns touching few other rows.
+    # GCD reduction limits coefficient growth without introducing fractions.
+    matrix = matrix.tocsr()
+    rows = []
+    cols = [set() for _ in trial]
+    queue = []
+    steps = []
+    for i, rhs in enumerate(load):
+        lo, hi = matrix.indptr[i:i+2]
+        row = {int(j): int(2 * v) for j, v in zip(matrix.indices[lo:hi], matrix.data[lo:hi]) if v}
+        rows.append(row)
+        for j in row:
+            cols[j].add(i)
+        if row:
+            heappush(queue, (len(row), i))
+        else:
+            require(not rhs, "inconsistent empty row")
+    while queue:
+        size, i = heappop(queue)
+        row = rows[i]
+        if len(row) != size:
+            continue
+        j = min(row, key=lambda j: (len(cols[j]), abs(row[j]), j))
+        steps.append((j, row, load[i]))
+        for k in row:
+            cols[k].remove(i)
+        for t in list(cols[j]):
+            other = rows[t]
+            c, a = other[j], row[j]
+            load[t] = a * load[t] - c * load[i]
+            for k in other:
+                other[k] *= a
+            for k, v in row.items():
+                if k not in other:
+                    cols[k].add(t)
+                    other[k] = 0
+                other[k] -= v * c
+                if not other[k]:
+                    del other[k]
+                    cols[k].remove(t)
+            if other:
+                g = math.gcd(load[t], *other.values())
+                if g > 1:
+                    load[t] //= g
+                    for k in other:
+                        other[k] //= g
+                heappush(queue, (len(other), t))
+            else:
+                require(not load[t], "inconsistent dependent row")
+        rows[i] = {}
+    point = list(map(Fraction, trial))
+    for j, row, rhs in reversed(steps):
+        pivot = row.pop(j)
+        point[j] = -(Fraction(rhs) + sum(v * point[k] for k, v in row.items())) / pivot
+    return point
+
+
+def linked_disks(raw, model, x, y):
+    """Certify min -t with Bp + at = 0 and disks ((X-Y)/2, Z) per triple."""
+    k = len(raw.con_cones) - 2
+    m = raw.con_cones[0][1] - k
+    n = 3 * k
+    require(raw.sense == "MIN" and raw.c == [(n, -1)] and not raw.c0, "unexpected objective")
+    require(raw.n == n + 2*k + 1 and raw.var_cones == [("F", raw.n)], "unexpected variables")
+    require(raw.con_cones == [("L=", m+k)] + [("Q", 3)] * k + [("L=", k)], "unexpected cones")
+    require(sorted(raw.b) == [(m + 4*k + i, -1) for i in range(k)], "unexpected offsets")
+    identity = set()
+    for i in range(k):
+        tail = n + 1 + i
+        head = tail + k
+        identity.update(((m+i, 3*i, 0.5), (m+i, 3*i+1, -0.5), (m+i, tail, -1),
+                         (m+4*k+i, head, 1)))
+        for j, column in enumerate((head, tail, 3*i+2)):
+            identity.add((m+k+3*i+j, column, 1))
+    for i, j, v in raw.a:
+        if i >= m:
+            identity.remove((i, j, v))
+        else:
+            require(0 <= i and 0 <= j <= n and v in (-1, -0.5, 0.5, 1), "unexpected balance")
+    require(not identity, "incomplete disk or link")
+    require(x[n] > 0, "need positive trial load")
+
+    b = model.a[:m, :n]
+    load = model.a[:m, n].toarray().ravel()
+    primal, sx = integers(project(b, [int(2*v) for v in load], x[:n] / x[n]))
+    dual, _ = integers(project((b[:, ::3] + b[:, 1::3]).T, [0] * k, y[:m]))
+    # Replay every original balance with integer arithmetic at twice scale.
+    residual = [0] * m
+    prices = [0] * (n + 1)
+    primal.append(sx)
+    for i, j, v in raw.a:
+        if i < m:
+            a = int(2 * v)
+            residual[i] += a * primal[j]
+            prices[j] += a * dual[i]
+    require(not any(residual), "unbalanced primal")
+    require(prices[n] < 0, "invalid multiplier orientation")
+    radius = support = 0
+    for j in range(0, n, 3):
+        a, b, c = primal[j:j+3]
+        radius = max(radius, norm_ceiling((a-b, 2*c)))
+        u, v, w = prices[j:j+3]
+        require(u + v == 0, "unbounded common mode")
+        support += norm_ceiling((u-v, w))
+    # Scale the primal to the largest disk. On the dual side, u = -v
+    # eliminates the free X+Y component so only the disk support remains.
+    require(radius > 0, "zero disk radius")
+    lower = Fraction(support, prices[n])
+    upper = Fraction(-2*sx, radius)
+    require(lower <= upper, "inconsistent disk bounds")
+    return lower, upper
+
+
 def norm_ceiling(triple):
     square = sum(v*v for v in triple)
     return math.isqrt(square - 1) + 1 if square else 0
@@ -175,6 +323,7 @@ def enclose(matrix, inverse, x, y):
     # tails and load together until all ball constraints hold.
     radius = max(norm_ceiling(primal[j:j+3]) for j in range(0, n, 3))
     correction = inverse * max(map(abs, residual)) / sa
+    require(primal[n] <= 0, "positive trial objective")
     upper = Fraction(primal[n], max(sx, radius + 2 * correction))
     require(lower <= upper, "inconsistent bounds")
     return lower, upper
@@ -240,7 +389,7 @@ def main():
                         help="compare against a second harness on scaled and perturbed cases")
     args = parser.parse_args()
     options = SimpleNamespace(method="auto", precision="f64", device="cpu",
-                              tolerance=1e-9, time_limit=10.)
+                              tolerance=1e-9, time_limit=35.)
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     if args.controls:
         controls((args.controls, args.binary), writer)
@@ -250,7 +399,7 @@ def main():
         cases = csv.DictReader((s for s in source if not s.startswith("#")), delimiter="\t")
         for case in cases:
             name = case["name"]
-            if name not in ("qssp30", "qssp60", "qssp90", "nql30", "nql60", "nql90"):
+            if name not in ("qssp30", "qssp60", "qssp90", "qssp180", "nql30", "nql60", "nql90", "nql180"):
                 continue
             model = cb.load(case)
             with gzip.open(cb.CACHE / f"{name}.cbf.gz", "rt") as source_file:
@@ -259,13 +408,25 @@ def main():
             with tempfile.TemporaryDirectory() as folder:
                 _, ok, _, x, y = cb.run_jkopt(args.binary.resolve(), model, options, Path(folder))
             require(ok, "missing candidate")
-            if name.startswith("nql"):
+            if name == "nql180":
+                require(inputs[0] == inputs[1], "decimal and binary coefficients differ")
+                bounds = [linked_disks(inputs[0], model, x, y)] * 2
+            elif name.startswith("nql"):
                 bounds = [zero_load(raw, x, y) for raw in inputs]
             else:
-                matrices = [balance(raw) for raw in inputs]
                 m, n = model.con_cones[0][1], 3 * (len(model.con_cones) - 2)
-                inverse = inverse_bound(model.a[:m, :n], matrices)
-                bounds = [enclose(matrix, inverse, x[:n+1], y[:m]) for matrix in matrices]
+                if name == "qssp180":
+                    require(m == 2 * 180**2 and n == 3 * 181 * 361, "unexpected grid")
+                    bounds = []
+                    for raw in inputs:
+                        matrix = balance(raw)
+                        bounds.append(enclose(matrix, mixed_inverse(matrix, 180), x[:n+1], y[:m]))
+                        del matrix
+                else:
+                    matrices = [balance(raw) for raw in inputs]
+                    inverse = inverse_bound(model.a[:m, :n], matrices)
+                    bounds = [enclose(matrix, inverse, x[:n+1], y[:m]) for matrix in matrices]
+            del inputs
             for label, (lower, upper) in zip(("binary64", "decimal"), bounds):
                 archive = Fraction(case["objective"])
                 writer.writerow([name, case["sha256"], label, outward(lower, False), outward(upper, True),

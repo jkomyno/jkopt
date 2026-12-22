@@ -123,6 +123,32 @@ class CblibTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             plates.enclose(matrix, inverse, [1., 0., 0., -1.], [-1.])
 
+    def test_mixed_inverse_checks_boundary_and_signs(self):
+        # A two-column grid has only the vertical difference.
+        entries = {(i, 3 * (3 * (i // 2) + i % 2) + 2): Fraction(1, 8) for i in range(8)}
+        entries.update({(i, 3 * (3 * (2 + i // 2) + i % 2) + 2): Fraction(-1, 8)
+                        for i in range(4)})
+        self.assertEqual(plates.mixed_inverse(entries, 2), 16)
+        with self.assertRaises(ValueError):
+            plates.mixed_inverse({**entries, (7, 2): Fraction(1)}, 2)
+        entries[0, 20] *= -1
+        with self.assertRaises(ValueError):
+            plates.mixed_inverse(entries, 2)
+
+    def test_linked_disk_replays_the_free_component_and_load(self):
+        # (X-Y)/2 = t and ((X-Y)/2, Z) is in the unit disk.
+        raw = cbf.Cbf("MIN", 6, 6, [("F", 6)], [("L=", 2), ("Q", 3), ("L=", 1)],
+                      [(3, -1)], 0, [(0, 0, 0.5), (0, 1, -0.5), (0, 3, -1),
+                      (1, 0, 0.5), (1, 1, -0.5), (1, 4, -1), (2, 5, 1),
+                      (3, 4, 1), (4, 2, 1), (5, 5, 1)], [(5, -1)])
+        x = np.array([3., 1., 0., 1.01, 1., 1.])
+        y = np.array([1.])
+        self.assertEqual(plates.linked_disks(raw, model(raw), x, y), (-1, -1))
+        with self.assertRaises(ValueError):
+            plates.linked_disks(raw, model(raw), x, -y)
+        with self.assertRaises(ValueError):
+            plates.linked_disks(raw._replace(a=raw.a[:-1]), model(raw), x, y)
+
     def test_exact_decimal_coordinates(self):
         text = CBF.replace("0 3 1.0", "0 3 -0.1")
         self.assertEqual(cbf.read(text, number=Fraction).a[0][-1], Fraction(-1, 10))
