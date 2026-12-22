@@ -3,6 +3,10 @@
 Rust benchmarks use the public interface of the crate. Downloaded inputs
 live in the untracked `.cache/` directory.
 
+[Packing proofs, simplex updates and fixed-radius plates](packing-and-plates.md)
+reports two MILP comparisons, LP certificate recovery, conic memory
+measurements and independent checks of both 180 grids.
+
 [Plate loads and exact bounds](plates.md) checks disputed archive values,
 compares solvers in original units and measures sparse Newton memory.
 

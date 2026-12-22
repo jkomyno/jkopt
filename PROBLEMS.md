@@ -5,36 +5,37 @@ See [benchmarks](benchmarks/README.md) for run history and
 
 ## High priorities
 
-The [plate study](benchmarks/plates.md) follows the
-[recovery replay](benchmarks/recovery.md), the
-[pivot and conic study](benchmarks/solver-progress.md), the
-[solver replay](benchmarks/solver-replay.md) and the
-[M5 Pro speed and accuracy study](benchmarks/speed.md). The earlier
-[balanced panel](benchmarks/solver-follow-up.md) covers eight selected inputs.
+The [packing, proofs and plate follow-up](benchmarks/packing-and-plates.md)
+builds on the [plate study](benchmarks/plates.md),
+[recovery replay](benchmarks/recovery.md),
+[pivot and conic study](benchmarks/solver-progress.md),
+[solver replay](benchmarks/solver-replay.md),
+[M5 Pro speed and accuracy study](benchmarks/speed.md) and
+[balanced panel](benchmarks/solver-follow-up.md).
 
-1. **Reduce MILP search cost.** A first-pivot tie among 56 rows explained
-   the order sensitivity on `cod105`. [Seven orders](benchmarks/solver-progress.md#pivot-selection)
-   now take 11,033 iterations at two nodes. The bound is still −18
-   against −12. Test other uniform packings and column permutations.
-   Target the 698 ms of forward triangular solves on `cod105` and
-   the 103 ms of update applications on `assign1-5-8`. Keep the
+1. **Improve MILP bounds beyond uniform packings.** A checked
+   [distance bound](benchmarks/packing-and-plates.md#milp) closes
+   `cod105` at −12 before simplex, including 12 permuted inputs.
+   Dense updates cut `assign1-5-8` time by 14% at 2,500 nodes. Its
+   incumbent and bound remain 212 and 186.78535. Target that gap
+   and the incumbent variation across row orders. Keep the
    [pump time share](benchmarks/speed.md#mixed-integer-programs)
    and weighted branching until a change improves both incumbent and
    bound quality on unseen inputs.
-2. **Recover more [HSD proofs](benchmarks/recovery.md#lp-certificates).**
-   Verification rose from 50/60 to 55/60 without concurrent builds.
-   Recover directions on `30n20b8_ub` and `dws012-02_ub`, feasible
-   points on `ns1456591_ub` and `atlanta-ip_ub`, and separating
+2. **Recover four [HSD proofs](benchmarks/packing-and-plates.md#hsd).**
+   Half-integral return trips recovered `ns1456591_ub`, bringing the
+   panel to 56/60. Recover directions on `30n20b8_ub` and
+   `dws012-02_ub`, a feasible point on `atlanta-ip_ub` and separating
    multipliers on `eva1aprime6x6opt_if`. Keep `atlanta-ip_if` as a
    three-second timing control.
-3. **Expand [SOCP coverage](benchmarks/plates.md).** At 1e-6 and 0.5 s
-   the score rose from 20/41 to 23/41 with independent objective bounds
-   on six grids. The literal optimum is zero on `nql30`, `nql60` and
-   `nql90`. Preserve the rounded-coefficient controls. Bound the optima
-   of both 180 grids and reduce `qssp180` peak RSS, up from 326 to 353 MB.
-   `nql180` now passes at 1e-8 within the [earlier 35-second limit](benchmarks/recovery.md#conic-loads).
-   Its gap and primal error increased slightly. Test other weakly
-   dependent balance equations and extend recognition beyond unit balls.
+3. **Expand [SOCP coverage](benchmarks/packing-and-plates.md#socp).**
+   At 1e-6 and 0.5 seconds the final pair tied at 24/41. At 0.4 seconds
+   `qssp90` improved from 0/5 to 5/5. Both 180 grids have independent
+   objective bounds. Peak RSS on `qssp180` fell from 353 to 324 MB.
+   Both still miss the short deadline. Profile their factorization and test the
+   remaining non-plate families. Preserve the rounded-coefficient
+   controls, the zero loads on the three smaller NQL grids and
+   the fixed-radius and weak-dependence tests.
 4. **Choose the [algorithm and device](#algorithm-and-device-selection) on unseen inputs.**
    CPU matching won cold. With [changing costs](benchmarks/solver-progress.md#changing-assignment-batches),
    standalone Metal pulled ahead after six or seven solves at 708

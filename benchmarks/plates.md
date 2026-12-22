@@ -1,5 +1,9 @@
 # Plate loads, exact bounds and sparse Newton performance
 
+The [follow-up](packing-and-plates.md#independent-bounds-on-the-180-grids)
+extends the interval file to both 180 grids. The results below describe
+the original six-grid audit and its historical verification rules.
+
 The archived objectives for six CBLIB plate models lie outside the
 [checked intervals](results/plates/bounds.tsv). Three of the models
 have an exact optimum of zero even though several solvers report values
