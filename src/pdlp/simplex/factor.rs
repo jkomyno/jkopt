@@ -33,6 +33,9 @@ struct PackedEta {
     row: usize,
     diagonal: f64,
     range: std::ops::Range<usize>,
+    // Dense updates store every coefficient in row order, including
+    // a zero at the pivot. Sparse updates start here in the index buffer.
+    indices: Option<usize>,
 }
 
 #[derive(Default)]
@@ -49,8 +52,8 @@ impl PackedEtas {
         self.values.clear();
     }
 
-    fn entries(&self, e: &PackedEta) -> impl Iterator<Item = (usize, f64)> + '_ {
-        self.rows[e.range.clone()]
+    fn entries(&self, e: &PackedEta, start: usize) -> impl Iterator<Item = (usize, f64)> + '_ {
+        self.rows[start..start + e.range.len()]
             .iter()
             .zip(&self.values[e.range.clone()])
             .map(|(&i, &v)| (i as usize, v))
@@ -59,8 +62,14 @@ impl PackedEtas {
     fn solve_transpose(&self, e: &PackedEta, x: &mut [f64]) {
         let mut t = x[e.row];
 
-        for (i, v) in self.entries(e) {
-            t -= x[i] * v;
+        if let Some(first) = e.indices {
+            for (i, v) in self.entries(e, first) {
+                t -= x[i] * v;
+            }
+        } else {
+            for (&xi, &v) in x.iter().zip(&self.values[e.range.clone()]) {
+                t -= xi * v;
+            }
         }
         x[e.row] = t / e.diagonal;
     }
@@ -73,18 +82,33 @@ impl PackedEtas {
                 continue;
             }
 
+            let t = x[e.row] / e.diagonal;
+            x[e.row] = t;
+            let Some(first) = e.indices else {
+                if let Some(touched) = &mut support {
+                    touched.clear();
+                }
+
+                for (xi, &v) in x.iter_mut().zip(&self.values[e.range.clone()]) {
+                    *xi -= t * v;
+                }
+
+                continue;
+            };
+
             if let Some(touched) = &mut support {
                 if !touched.is_empty() && touched.len() + e.range.len() <= limit {
-                    touched.extend(self.rows[e.range.clone()].iter().map(|&i| i as usize));
+                    touched.extend(
+                        self.rows[first..first + e.range.len()]
+                            .iter()
+                            .map(|&i| i as usize),
+                    );
                 } else {
                     touched.clear();
                 }
             }
 
-            let t = x[e.row] / e.diagonal;
-            x[e.row] = t;
-
-            for (i, v) in self.entries(e) {
+            for (i, v) in self.entries(e, first) {
                 x[i] -= t * v;
             }
         }
@@ -102,6 +126,8 @@ pub(super) struct Factor {
     first: Vec<usize>,
     transpose: PackedEtas,
     factor_nnz: usize,
+    // Count actual entries, excluding dense padding, for the rebuild policy.
+    update_nnz: usize,
     elimination: Elimination,
     spare: Vec<Entries>,
     // Rebuild scratch. Keep the buffers across basis changes.
@@ -164,14 +190,36 @@ impl Factor {
             // Each transpose writes only its pivot. Initially only row
             // can be read. A new nonzero enables only earlier updates.
             // Process the highest bit first to retain the dense sum order.
+            // Dense updates have direct row access. Keep the much shorter
+            // list of possible inputs sorted to preserve summation order.
+            let has_dense = self.update_nnz > self.updates.rows.len();
+
+            if has_dense {
+                touched.push(row);
+            }
+
             let mut pending = self.readers[row];
 
             while pending != 0 {
                 let k = u128::BITS - 1 - pending.leading_zeros();
                 let e = &updates[k as usize];
-                self.updates.solve_transpose(e, x);
+
+                if e.indices.is_none() {
+                    let values = &self.updates.values[e.range.clone()];
+                    let mut t = x[e.row];
+
+                    for &i in touched.iter() {
+                        t -= x[i] * values[i];
+                    }
+                    x[e.row] = t / e.diagonal;
+                } else {
+                    self.updates.solve_transpose(e, x);
+                }
 
                 if x[e.row] != 0. {
+                    if has_dense && let Err(k) = touched.binary_search(&e.row) {
+                        touched.insert(k, e.row);
+                    }
                     pending |= self.readers[e.row];
 
                     if !self.first.is_empty() {
@@ -187,6 +235,9 @@ impl Factor {
         }
 
         // All earlier triangular transformations have a zero source.
+        if !indexed {
+            touched.clear();
+        }
         self.transpose.solve(start, x, indexed.then_some(touched));
 
         if indexed {
@@ -225,49 +276,77 @@ impl Factor {
     pub(super) fn update(&mut self, row: usize, direction: &[f64], touched: &[usize]) {
         // Discard roundoff in update columns only. Rebuilds always use
         // the original scaled coefficients, including tiny entries.
-        let dense = if touched.is_empty() {
+        let scan = if touched.is_empty() {
             direction.len()
         } else {
             0
         };
 
         debug_assert!(u32::try_from(direction.len()).is_ok());
-        let start = self.updates.rows.len();
+        let start = self.updates.values.len();
+        let k = self.updates.pivots.len();
+        let diagonal = direction[row];
+        let index = direction.len() >= 128
+            && k < u128::BITS as usize
+            && (k == 0 || !self.readers.is_empty())
+            && diagonal.is_finite()
+            && diagonal != 0.;
 
-        for (i, v) in direction[..dense]
+        let bit = if index {
+            self.readers.resize(direction.len(), 0);
+
+            let bit = 1u128 << k;
+            self.readers[row] |= bit;
+            bit
+        } else {
+            self.readers.clear();
+            0
+        };
+
+        // Above two thirds fill the values alone take less space than
+        // indexed pairs. Only small unindexed directions pay for a scan.
+        let dense = (128..=1024).contains(&scan)
+            && direction.iter().filter(|v| v.abs() > 1e-13).count() * 3 > 2 * scan;
+
+        let first = self.updates.rows.len();
+        let mut finite = true;
+
+        if dense {
+            self.updates.values.extend(
+                direction
+                    .iter()
+                    .map(|&v| if v.abs() > 1e-13 { v } else { 0. }),
+            );
+            self.updates.values[start + row] = 0.;
+        }
+
+        for (i, v) in direction[..scan]
             .iter()
             .copied()
             .enumerate()
             .chain(touched.iter().map(|&i| (i, direction[i])))
             .filter(|&(i, v)| i != row && v.abs() > 1e-13)
         {
-            self.updates.rows.push(i as u32);
-            self.updates.values.push(v);
+            if !dense {
+                self.updates.rows.push(i as u32);
+                self.updates.values.push(v);
+            }
+            if index {
+                self.readers[i] |= bit;
+                finite &= v.is_finite();
+            }
+            self.update_nnz += 1;
+        }
+
+        if !finite {
+            self.readers.clear();
         }
         let update = PackedEta {
             row,
-            diagonal: direction[row],
-            range: start..self.updates.rows.len(),
+            diagonal,
+            indices: (!dense).then_some(first),
+            range: start..self.updates.values.len(),
         };
-
-        if !direction[row].is_finite() || direction[row] == 0. {
-            self.readers.clear();
-        } else if direction.len() >= 128
-            && self.updates.pivots.len() < u128::BITS as usize
-            && (self.updates.pivots.is_empty() || !self.readers.is_empty())
-        {
-            self.readers.resize(direction.len(), 0);
-            let bit = 1u128 << self.updates.pivots.len();
-            self.readers[row] |= bit;
-
-            for (i, value) in self.updates.entries(&update) {
-                if !value.is_finite() {
-                    self.readers.clear();
-                    break;
-                }
-                self.readers[i] |= bit;
-            }
-        }
         self.updates.pivots.push(update);
     }
 
@@ -280,7 +359,7 @@ impl Factor {
     pub(super) fn needs_rebuild(&self, n: usize) -> bool {
         self.updates.pivots.len() >= n.clamp(32, 100)
             || (self.updates.pivots.len() >= 24
-                && self.updates.rows.len() > self.factor_nnz.max(n).saturating_mul(2))
+                && self.update_nnz > self.factor_nnz.max(n).saturating_mul(2))
     }
 
     // Factor the current basis with threshold Markowitz pivoting. Store
@@ -346,6 +425,7 @@ impl Factor {
         upper.reserve(matrix.columns.len());
 
         self.updates.clear();
+        self.update_nnz = 0;
         self.readers.clear();
 
         // The previous transpose is dead. Reuse its row storage for one
@@ -493,6 +573,7 @@ fn transpose_into(
                 row,
                 diagonal,
                 range: start..end,
+                indices: Some(start),
             });
         }
     }
@@ -849,6 +930,33 @@ mod tests {
     }
 
     #[test]
+    fn dense_and_indexed_exchanges_agree_in_both_directions() {
+        let n = 167;
+        let mut dense = Factor::default();
+        let mut sparse = Factor::default();
+        let all: Vec<_> = (0..n).collect();
+        let mut d: Vec<_> = all.iter().map(|&i| (i % 19) as f64 / 23.).collect();
+        d[6] = 1e-14;
+
+        for row in [4, 17, 3, 17] {
+            dense.update(row, &d, &[]);
+            sparse.update(row, &d, &all);
+        }
+        assert!(dense.updates.rows.is_empty());
+        assert_eq!(dense.update_nnz, sparse.updates.rows.len());
+
+        let mut x = d.clone();
+        let mut y = d.clone();
+
+        dense.solve(&mut x);
+        sparse.solve(&mut y);
+        assert_eq!(x, y);
+        dense.solve_transpose(&mut x);
+        sparse.solve_transpose(&mut y);
+        assert_eq!(x, y);
+    }
+
+    #[test]
     fn unit_transpose_matches_full_chain_across_rebuilds() {
         let n = 256;
         let columns = Csr::from_triplets(
@@ -869,11 +977,20 @@ mod tests {
             for k in 0..100 {
                 let mut d = vec![0.; n];
                 let j = offset + (k * 7) % 41;
+
+                if k % 3 == 0 {
+                    for (i, value) in d.iter_mut().enumerate() {
+                        *value = ((i + k) % 17) as f64 / 256.;
+                    }
+                }
+
                 d[j] = 1.;
                 d[offset + (j - offset + 1) % 41] = -0.5;
                 d[offset + (k * 13) % 41 + 41] = 0.25;
                 factor.update(j, &d, &[]);
             }
+
+            assert!(factor.update_nnz > factor.updates.rows.len());
 
             for j in 0..n {
                 let mut dense = vec![0.; n];
@@ -969,16 +1086,19 @@ mod tests {
                 PackedEta {
                     row: 3,
                     diagonal: 1.,
+                    indices: Some(0),
                     range: 0..2,
                 },
                 PackedEta {
                     row: 7,
                     diagonal: 1.,
+                    indices: Some(2),
                     range: 2..3,
                 },
                 PackedEta {
                     row: 11,
                     diagonal: 2.,
+                    indices: Some(3),
                     range: 3..4,
                 },
             ],
