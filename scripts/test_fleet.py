@@ -57,6 +57,16 @@ class FleetTest(unittest.TestCase):
             path.write_text(fleet.mps(shared))
             self.assertEqual(fleet.highs(path, 3, 1000).status, "Infeasible")
 
+    def test_reference_without_presolve_recovers_shared_slot_optimum(self):
+        case = fleet.generate(10244, 9, 45, 12)._replace(share_first_pair=True)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "shared.mps"
+            path.write_text(fleet.mps(case))
+            reference = fleet.highs(path, 30, 1000000, presolve="off")
+        self.assertEqual(reference.status, "Optimal")
+        self.assertEqual(fleet.audit(case, reference.point, reference.objective)[0], 721)
+        self.assertAlmostEqual(reference.bound, 721)
+
     def test_legacy_replay(self):
         with redirect_stdout(io.StringIO()) as out:
             fleet.replay(RESULTS / "fleet-larger.jsonl", larger=True)

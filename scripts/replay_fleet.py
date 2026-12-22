@@ -60,8 +60,11 @@ def main():
                         help="vehicles 0 and 1 cannot run jobs at the same time")
     parser.add_argument("--shape", type=int, nargs=3, metavar=("VEHICLES", "JOBS", "SLOTS"),
                         default=(5, 24, 12), help="fleet size, job count and schedule horizon")
+    parser.add_argument("--no-reference-presolve", action="store_true",
+                        help="disable HiGHS presolve for the untimed reference only")
     parser.add_argument("--fresh-only", action="store_true", help="omit the historical panel")
     args = parser.parse_args()
+    presolve = "off" if args.no_reference_presolve else "choose"
     vehicles, jobs, slots = args.shape
     if args.count < 1 or (args.share_first_pair and vehicles < 2):
         parser.error("require positive block size and two vehicles for shared slots")
@@ -86,11 +89,11 @@ def main():
                 case = case._replace(share_first_pair=True)
             model = fleet.mps(case)
             path.write_text(model)
-            ref = fleet.highs(path, 3, 1000000)
+            ref = fleet.highs(path, 3, 1000000, presolve=presolve)
             if ref.status == "TimeLimit":
                 # The reference runs outside both timed trials. Allow
                 # harder shared-slot schedules a longer proof attempt.
-                ref = fleet.highs(path, 30, 1000000)
+                ref = fleet.highs(path, 30, 1000000, presolve=presolve)
             if ref.status != "Optimal":
                 raise ValueError((seed, ref.status))
             cost = fleet.audit(case, ref.point, ref.objective)[0]

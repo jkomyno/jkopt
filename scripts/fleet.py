@@ -216,13 +216,14 @@ def jkopt(path, seconds, nodes):
     )
 
 
-def highs(path, seconds, nodes):
+def highs(path, seconds, nodes, *, presolve="choose"):
     model = highspy.Highs()
     model.silent()
     if model.readModel(str(path)) == highspy.HighsStatus.kError:
         raise ValueError("HiGHS rejected model")
     for key, value in {
         "threads": 1,
+        "presolve": presolve,
         "mip_rel_gap": TOL,
         "mip_abs_gap": TOL,
         "mip_feasibility_tolerance": TOL,
