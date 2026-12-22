@@ -85,23 +85,33 @@ impl System {
         let a = p.constraints();
         let bounds = p.row_bounds();
 
-        let mut row_id = vec![usize::MAX; p.num_rows()];
+        let mut in_cone = vec![false; p.num_rows()];
 
         for cone in p.cones() {
             if !matches!(cone.offset(), [0., 0., 0.] | [0., 0., 0., 0.]) {
                 return None;
             }
-            row_id[cone.rows()].fill(p.num_rows());
+            in_cone[cone.rows()].fill(true);
         }
 
         let mut rows = Vec::new();
         let mut balance_scale = Vec::new();
 
-        let mut fixed = vec![None; p.num_vars()];
+        // The row and cone caps above also bound all column and block
+        // indices well below u32::MAX. Reuse fixed head slots as we go.
+        #[derive(Clone, Copy)]
+        enum Column {
+            Load,
+            Fixed(u32),
+            Head,
+            Tail(u32, u8),
+            Free(u32),
+        }
 
-        for (i, id) in row_id.iter_mut().enumerate() {
-            if *id == p.num_rows() {
-                *id = usize::MAX;
+        let mut columns = vec![None; p.num_vars()];
+
+        for (i, covered) in in_cone.into_iter().enumerate() {
+            if covered {
                 continue;
             }
 
@@ -111,7 +121,6 @@ impl System {
 
             match bounds.lower()[i] {
                 0. => {
-                    *id = rows.len();
                     rows.push(i);
                     // Binary powers equilibrate homogeneous equations without
                     // perturbing significands in the normal range.
@@ -132,22 +141,23 @@ impl System {
                         return None;
                     };
 
-                    if value != bound || fixed[j as usize].replace((i, value)).is_some() {
+                    if value != bound
+                        || columns[j as usize]
+                            .replace(Column::Fixed(i as u32))
+                            .is_some()
+                    {
                         return None;
                     }
                 }
             }
         }
         let mut load = vec![0.; rows.len()];
-        let transpose = a.transpose();
 
-        let mut seen = vec![false; p.num_vars()];
-        seen[target] = true;
+        if columns[target].replace(Column::Load).is_some() {
+            return None;
+        }
+
         let mut balls = Vec::with_capacity(count);
-        let mut entries: Vec<(usize, Axis)> = Vec::new();
-        // Limit each dense outer product and their aggregate before
-        // allocating the sparse pattern or analyzing the factor.
-        let mut work = 0;
 
         for cone in p.cones() {
             if balls.len().is_multiple_of(512) && expired() {
@@ -175,57 +185,25 @@ impl System {
                 }
 
                 *id = j as usize;
-
-                if std::mem::replace(&mut seen[*id], true) {
-                    return None;
-                }
             }
             let [head, x, y, z] = ids;
             let tail = [x, y, z];
 
-            if transpose.row(head).0.len() != 2 {
+            let Some(Column::Fixed(fixed)) = columns[head].replace(Column::Head) else {
                 return None;
-            }
-
-            let start = entries.len();
+            };
+            let fixed = fixed as usize;
 
             for (k, &j) in tail.iter().enumerate().take(cone.offset().len() - 1) {
-                if fixed[j].is_some() {
+                if columns[j]
+                    .replace(Column::Tail(balls.len() as u32, k as u8))
+                    .is_some()
+                {
                     return None;
                 }
-                let (indices, values) = transpose.row(j);
-
-                for (&i, &v) in indices.iter().zip(values) {
-                    let row = row_id[i as usize];
-
-                    if row == usize::MAX {
-                        continue;
-                    }
-
-                    let v = v * balance_scale[row];
-
-                    if let Some((_, b)) = entries[start..].iter_mut().find(|(r, _)| *r == row) {
-                        b[k] = v;
-                    } else {
-                        let mut b = [0.; 3];
-                        b[k] = v;
-                        entries.push((row, b));
-
-                        if entries.len() - start > 64 {
-                            return None;
-                        }
-                    }
-                }
             }
 
-            entries[start..].sort_unstable_by_key(|e| e.0);
-            work += (entries.len() - start).pow(2);
-
-            if work > 2 * MAX_REFINEMENT_VALUES {
-                return None;
-            }
-
-            let (fixed, fixed_scale) = fixed[head]?;
+            let fixed_scale = bounds.lower()[fixed];
             balls.push(Ball {
                 head,
                 first,
@@ -233,49 +211,120 @@ impl System {
                 cone_scale,
                 fixed_scale,
                 tail,
-                rows: start..entries.len(),
+                rows: 0..0,
             });
         }
 
-        let (indices, values) = transpose.row(target);
-
-        for (&i, &v) in indices.iter().zip(values) {
-            let row = row_id[i as usize];
-            *load.get_mut(row)? = v * balance_scale[row] / cost;
-        }
-
         let mut free = Vec::new();
-        let mut links = Vec::new();
 
-        for (j, &taken) in seen.iter().enumerate() {
-            if taken {
-                continue;
-            }
-
-            if fixed[j].is_some() {
+        for (j, column) in columns.iter_mut().enumerate() {
+            if matches!(column, Some(Column::Fixed(_))) {
                 return None;
             }
 
-            let col = load.len();
-            let (idx, v) = transpose.row(j);
-
-            if idx.is_empty() {
-                return None;
+            if column.is_none() {
+                *column = Some(Column::Free(load.len() as u32));
+                free.push(j);
+                load.push(0.);
             }
-            for (&i, &a) in idx.iter().zip(v) {
-                let row = row_id[i as usize];
-
-                if row == usize::MAX {
-                    return None;
-                }
-                links.push((row, col, a * balance_scale[row]));
-            }
-
-            free.push(j);
-            load.push(0.);
         }
+
         if free.len() >= rows.len() || expired() {
             return None;
+        }
+
+        // Count distinct (ball, balance) pairs in row order. Multiple
+        // coordinates on a row share a single three-component coefficient.
+        let mut last = vec![usize::MAX; count];
+
+        let mut cursor = vec![0; free.len()];
+
+        for (r, &i) in rows.iter().enumerate() {
+            if r.is_multiple_of(512) && expired() {
+                return None;
+            }
+
+            let (indices, values) = a.row(i);
+
+            for (&j, &v) in indices.iter().zip(values) {
+                match columns[j as usize]? {
+                    Column::Load => load[r] = v * balance_scale[r] / cost,
+                    Column::Free(col) => cursor[col as usize - rows.len()] += 1,
+                    Column::Head | Column::Fixed(_) => return None,
+                    Column::Tail(b, _) => {
+                        let b = b as usize;
+
+                        if last[b] != r {
+                            balls[b].rows.end += 1;
+                            last[b] = r;
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut link_count = 0;
+
+        for offset in &mut cursor {
+            if *offset == 0 {
+                return None;
+            }
+            link_count += std::mem::replace(offset, link_count);
+        }
+
+        let mut size = 0;
+        let mut work = 0;
+
+        for ball in &mut balls {
+            let width = ball.rows.end;
+
+            if width > 64 {
+                return None;
+            }
+            work += width * width;
+            ball.rows = size..size;
+            size += width;
+        }
+        if work > 2 * MAX_REFINEMENT_VALUES {
+            return None;
+        }
+
+        // Fill each block in increasing row order without transposing A.
+        let mut links = vec![(0, 0, 0.); link_count];
+
+        let mut entries = vec![(usize::MAX, [0.; 3]); size];
+        last.fill(usize::MAX);
+
+        for (r, &i) in rows.iter().enumerate() {
+            if r.is_multiple_of(512) && expired() {
+                return None;
+            }
+
+            let (indices, values) = a.row(i);
+
+            for (&j, &v) in indices.iter().zip(values) {
+                match columns[j as usize]? {
+                    Column::Free(col) => {
+                        let col = col as usize;
+                        let next = &mut cursor[col - rows.len()];
+                        links[*next] = (r, col, v * balance_scale[r]);
+                        *next += 1;
+                    }
+                    Column::Load => {}
+                    Column::Head | Column::Fixed(_) => return None,
+                    Column::Tail(b, k) => {
+                        let b = b as usize;
+                        let end = &mut balls[b].rows.end;
+
+                        if last[b] != r {
+                            entries[*end].0 = r;
+                            *end += 1;
+                            last[b] = r;
+                        }
+                        entries[*end - 1].1[k as usize] = v * balance_scale[r];
+                    }
+                }
+            }
         }
 
         Some(Self {
@@ -918,6 +967,16 @@ mod tests {
                 result.objective
             );
         }
+    }
+
+    #[test]
+    fn balance_scan_coalesces_axes_and_orders_free_columns() {
+        let compact = System::read(&disk(false), || false).unwrap();
+        assert_eq!(compact.entries, [(0, [0.75, 1., 0.])]);
+        assert!(compact.links.is_empty());
+        let linked = System::read(&disk(true), || false).unwrap();
+        assert_eq!(linked.entries, [(0, [0., 1., 0.]), (1, [0.75, 0., 0.])]);
+        assert_eq!(linked.links, [(0, 2, 0.25), (1, 2, -0.25)]);
     }
 
     #[test]
