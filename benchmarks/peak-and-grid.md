@@ -158,6 +158,27 @@ with three gains and three losses. Both orders of 8824 and reversed
 The two runs support lower aggregate cost. The difference in proof
 counts is sensitive to the deadline.
 
+### Sensitivity to time limits
+
+We selected the 53 seeds with at least one missed proof on either
+build in the paired 250 ms comparison. We compared both orders at
+[100 and 500 ms](results/peak-and-grid/exchange-limits.tsv) using the
+same references. This is a selected group of difficult cases. Each
+row below contains 106 trials per build. The last two columns combine
+the two orders for each seed. Savings are in objective units.
+
+| Limit | On-time optima | Excess | Bound shortfall | Seeds better / tied / worse | Median saving per seed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 100 ms | 1 → 3 | 3,283 → 1,367 | 75 → 73.23 | 53 / 0 / 0 | 34 |
+| 250 ms | 4 → 8 | 2,373 → 976 | 54 → 55 | 52 / 0 / 1 | 25 |
+| 500 ms | 8 → 12 | 1,423 → 715 | 49 → 51 | 41 / 6 / 6 | 8 |
+
+At 250 ms the largest saving on a single seed was 100 on 8788, out of
+1,397 total. The only regression was seven units on 8804. At 500 ms
+the largest regression was five units on 8555. These measurements
+support a reduction in returned cost across many seeds. Bound quality
+and proof counts still depend on the time limit.
+
 ## Reproduction
 
 Use the [release build commands](packing-and-plates.md#reproduction).
@@ -204,3 +225,8 @@ when indicated. Call `replay_fleet.solve` for each CLI with the stored
 reference. Run the new binary first when seed plus order is odd.
 For the heap sample use scripts/netlib_heap.py with `--milp-nodes 10
 --allow-optimal` on the generated MPS for 10145.
+
+For the sensitivity study, select seeds as above and replace the
+`.25` argument to `--time-limit` in the replay command with `.10` and
+`.50`. Run the pair at both limits on each input, reversing the build
+order at 500 ms. The 250 ms rows come from the full paired run.
