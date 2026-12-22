@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2](https://github.com/jkomyno/jkopt/compare/v0.1.1...v0.1.2) - 2026-12-22
+
+### Added
+
+- *(socp)* normalize independent balls with fixed positive radii
+- *(hsd)* recover and verify half-integral circulation anchors
+
+### Fixed
+
+- *(socp)* remove unused singleton bound binding
+- *(release)* use the registered crates-io publishing environment
+- *(release)* dispatch trusted publishing for verified main CI runs
+
+### Other
+
+- *(bench)* record packing proofs, simplex timings and plate checks
+- *(milp)* cover label parity and exact update rebuild thresholds
+- *(simplex)* store dense exchanges contiguously and visit only active transpose inputs
+- *(socp)* let near-converged Newton solves finish within the trial budget
+- *(socp)* assemble balance blocks in two row scans without a transpose
+- *(milp)* certify uniform packings with a checked pairwise distance bound
+
 ## [0.1.1](https://github.com/jkomyno/jkopt/compare/v0.1.0...v0.1.1) - 2026-12-22
 
 ### Added

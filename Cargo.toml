@@ -1,6 +1,6 @@
 [package]
 name = "jkopt"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.100"
 description = "A multi-backend solver for linear, mixed-integer linear, convex quadratic, and second-order cone programs."
