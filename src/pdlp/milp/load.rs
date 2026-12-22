@@ -168,6 +168,7 @@ const PLACEMENTS: usize = 16_384;
 const WORK: usize = 262_144;
 const PROBE: usize = 128;
 const ROTATIONS: usize = 12;
+const RETRIES: usize = 128;
 const INF: i64 = i64::MAX / 2;
 
 // A layer buys a machine load or consumes a job load. Prices are
@@ -196,13 +197,45 @@ impl Layer {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Order {
+    turn: usize,
+    shared: bool,
+}
+
+// When moving to another load profile, reserve contested slots for
+// jobs delivering more load per slot. Look for identical masks on
+// other machines that still need load. This changes ordering alone.
+fn preferred_start(job: &Job, loads: &[usize], used: u128, offset: usize) -> usize {
+    for i in 0..job.options.len() {
+        let j = (offset + i) % job.options.len();
+        let opt = &job.options[j];
+
+        if loads[opt.machine] < job.load || opt.conflicts & used != 0 {
+            continue;
+        }
+
+        let contested = opt.conflicts != 0
+            && job.options.iter().any(|o| {
+                o.machine != opt.machine && o.conflicts == opt.conflicts && loads[o.machine] > 0
+            });
+        let dense = job.load >= 2 * opt.conflicts.count_ones() as usize;
+
+        if contested == dense {
+            return j;
+        }
+    }
+
+    offset
+}
+
 // Fill the selected loads exactly. Branch on the most constrained job
 // and reject a residual load unreachable even ignoring mutual conflicts.
 fn place(
     jobs: &mut [&Job],
     loads: &mut [usize],
     used: u128,
-    turn: usize,
+    order: Order,
     x: &mut [f64],
     budget: &mut usize,
     stop: &impl Fn() -> bool,
@@ -218,6 +251,7 @@ fn place(
 
     *budget -= 1;
 
+    let Order { turn, shared } = order;
     let mut reachable = [1_u64; 16];
     let mut best = (usize::MAX, 0);
     let mut index = 0;
@@ -241,7 +275,14 @@ fn place(
         if count == 0 {
             return false;
         }
-        let key = (count, usize::MAX - job.load);
+
+        let priority = if shared {
+            job.load * 256 / job.options[0].conflicts.count_ones().max(1) as usize
+        } else {
+            job.load
+        };
+
+        let key = (count, usize::MAX - priority);
 
         if key < best {
             best = key;
@@ -272,12 +313,17 @@ fn place(
     };
 
     let offset = start % job.options.len();
+    let offset = if shared {
+        preferred_start(job, loads, used, offset)
+    } else {
+        offset
+    };
 
     for opt in job.options[offset..].iter().chain(&job.options[..offset]) {
         if loads[opt.machine] >= job.load && opt.conflicts & used == 0 {
             loads[opt.machine] -= job.load;
 
-            if place(rest, loads, used | opt.conflicts, turn, x, budget, stop) {
+            if place(rest, loads, used | opt.conflicts, order, x, budget, stop) {
                 x[opt.column] = 1.;
                 return true;
             }
@@ -334,6 +380,10 @@ fn overloaded(jobs: &[&Job], loads: &[usize]) -> bool {
             .fold(0, |mask, o| mask | o.conflicts);
     }
 
+    // Many pairs induce the same time window. A collision only
+    // evicts the previous mask, never skips a different inequality.
+    let mut checked = [0u128; 64];
+
     for (i, &first) in masks.iter().enumerate() {
         for &second in &masks[..=i] {
             let mask = first & second;
@@ -341,18 +391,27 @@ fn overloaded(jobs: &[&Job], loads: &[usize]) -> bool {
             if mask == 0 {
                 continue;
             }
+            let key = (mask.trailing_zeros() + 13 * mask.count_ones()) as usize % checked.len();
+
+            if checked[key] == mask {
+                continue;
+            }
+            checked[key] = mask;
 
             let mut available = mask.count_ones();
 
             for job in jobs {
-                let need = job
-                    .options
-                    .iter()
-                    .filter(|o| fits(job, o))
-                    .map(|o| (o.conflicts & mask).count_ones())
-                    .min()
-                    .unwrap_or(u32::MAX);
+                let mut need = u32::MAX;
 
+                for o in &job.options {
+                    if fits(job, o) {
+                        need = need.min((o.conflicts & mask).count_ones());
+
+                        if need == 0 {
+                            break;
+                        }
+                    }
+                }
                 if need > available {
                     return true;
                 }
@@ -383,6 +442,9 @@ fn priced_out(jobs: &[&Job], loads: &[usize], stop: &impl Fn() -> bool) -> bool 
     // Even the sum over all 128 slots after 64 rounds fits in i32.
     const UNIT: i32 = 256;
     let mut prices = [0_i32; 128];
+    // Ties beyond UNIT get zero price increment. Store just the masks
+    // we might use, so a second pass need not reprice every option.
+    let mut winners = [0u128; UNIT as usize];
 
     for _ in 0..64 {
         if stop() {
@@ -398,14 +460,19 @@ fn priced_out(jobs: &[&Job], loads: &[usize], stop: &impl Fn() -> bool) -> bool 
             let mut best = i32::MAX;
             let mut ties = 0;
 
-            for opt in options.clone() {
+            for opt in options {
                 let price = cost(opt);
 
                 if price < best {
                     best = price;
                     ties = 0;
                 }
-                ties += i32::from(price == best);
+                if price == best {
+                    if ties < winners.len() {
+                        winners[ties] = opt.conflicts;
+                    }
+                    ties += 1;
+                }
             }
             // Also covers the case of no eligible option. All remaining
             // minima are nonnegative, so we never accumulate a negative sum.
@@ -415,17 +482,28 @@ fn priced_out(jobs: &[&Job], loads: &[usize], stop: &impl Fn() -> bool) -> bool 
             slack -= best;
 
             // Rounding affects the search direction only.
-            let share = UNIT / ties;
+            let share = UNIT / ties as i32;
 
-            for opt in options.filter(|opt| cost(opt) == best) {
-                for i in slots(opt.conflicts) {
-                    excess[i] += share;
+            if share > 0 {
+                for &mask in &winners[..ties] {
+                    for i in slots(mask) {
+                        excess[i] += share;
+                    }
                 }
             }
         }
 
+        let mut changed = false;
+
         for (price, change) in prices.iter_mut().zip(excess) {
-            *price = (*price + change).max(0);
+            let next = (*price + change).max(0);
+            changed |= next != *price;
+            *price = next;
+        }
+
+        // Every tie and update is deterministic at a fixed price.
+        if !changed {
+            break;
         }
     }
     false
@@ -439,13 +517,14 @@ struct Profiles<'a> {
     budget: usize,
     next: i64,
     prices: [i32; 64],
+    deferred: bool,
 }
 
 impl Profiles<'_> {
     // Enumerate all balanced profiles in increasing price bands.
     // The DP minimum of every unexplored subtree is a lower bound.
-    // A cut-off placement does NOT exclude its profile, so exhaustion
-    // of either budget aborts the whole proof, including this band.
+    // A cutoff leaves the current band possible. Other profiles in
+    // this band can still attain the lower bound.
     fn search(
         &mut self,
         depth: usize,
@@ -465,7 +544,7 @@ impl Profiles<'_> {
         }
         self.budget -= 1;
 
-        if depth == self.model.machines.len() && self.budget < WORK - PROBE {
+        if !self.deferred && depth == self.model.machines.len() && self.budget < WORK - PROBE {
             let jobs: Vec<_> = self
                 .model
                 .jobs
@@ -498,18 +577,22 @@ impl Profiles<'_> {
                 }
             }
 
-            // Rotations visit the same options in different orders.
-            // A completed probe proves infeasibility. A cutoff proves
-            // nothing, so after the final cutoff abort the entire band.
-            // If the deep search also hits its limit, try new prefixes
-            // with enough visits for one path through all 64 jobs.
-            let probes = std::iter::once((0, PROBE))
-                .chain((1..=ROTATIONS).map(|turn| (turn, 2 * PROBE)))
-                .chain([(0, PLACEMENTS)])
-                .chain((1..=128).map(|retry| (ROTATIONS + retry, 64)));
+            // A completed probe excludes this profile. After a cutoff
+            // spend only a few short probes on each equal-price alternative.
+            let shared = self.deferred;
+            let attempts = if shared { 16 } else { ROTATIONS + 2 + RETRIES };
 
-            for (attempt, (turn, cap)) in probes.enumerate() {
-                if attempt == 4
+            for attempt in 0..attempts {
+                let (turn, cap) = match attempt {
+                    i if shared => (ROTATIONS + 1 + i, 64),
+                    0 => (0, PROBE),
+                    1..=ROTATIONS => (attempt, 2 * PROBE),
+                    i if i == ROTATIONS + 1 => (0, PLACEMENTS),
+                    i => (i - 1, 64),
+                };
+
+                if !shared
+                    && attempt == 4
                     && let Some(solved) =
                         patterns::solve(&jobs, loads, &mut self.x, &mut self.prices, stop)
                 {
@@ -518,7 +601,15 @@ impl Profiles<'_> {
                 let before = self.budget.min(cap);
                 let mut probe = before;
 
-                if place(&mut jobs, loads, 0, turn, &mut self.x, &mut probe, stop) {
+                if place(
+                    &mut jobs,
+                    loads,
+                    0,
+                    Order { turn, shared },
+                    &mut self.x,
+                    &mut probe,
+                    stop,
+                ) {
                     return true;
                 }
                 self.budget -= before - probe;
@@ -530,11 +621,17 @@ impl Profiles<'_> {
                     return false;
                 }
 
-                if attempt == 0 && (overloaded(&jobs, loads) || priced_out(&jobs, loads, stop)) {
+                if !shared
+                    && attempt == 0
+                    && (overloaded(&jobs, loads) || priced_out(&jobs, loads, stop))
+                {
                     return false;
                 }
             }
-            self.budget = 0;
+            // Bound all additional visits, including paths through
+            // the price DP, so reverse traversal still has time to run.
+            self.deferred = true;
+            self.budget = self.budget.min(4096);
             return false;
         }
 
@@ -624,6 +721,7 @@ fn realize(
         budget: WORK,
         next: INF,
         prices: [0; 64],
+        deferred: false,
     };
 
     while price < INF && profiles.budget > 0 {
@@ -637,7 +735,7 @@ fn realize(
             return (point.objective == p.offset() + p.sense().sign() * price as f64)
                 .then_some(point);
         }
-        if profiles.next == INF {
+        if profiles.deferred || profiles.next == INF {
             break;
         }
         price += profiles.next;
@@ -708,6 +806,28 @@ mod tests {
             .unwrap()
             .with_offset(17.)
             .unwrap()
+    }
+
+    #[test]
+    fn shared_slots_go_to_dense_jobs_only_while_contested() {
+        let mut job = Job {
+            load: 2,
+            skip: None,
+            options: [1, 1, 2]
+                .into_iter()
+                .enumerate()
+                .map(|(machine, conflicts)| Placement {
+                    machine,
+                    conflicts,
+                    column: machine,
+                })
+                .collect(),
+        };
+        assert_eq!(preferred_start(&job, &[2, 2, 2], 0, 2), 0);
+        assert_eq!(preferred_start(&job, &[2, 0, 2], 0, 2), 2);
+        assert_eq!(preferred_start(&job, &[2, 2, 2], 1, 2), 2);
+        job.load = 1;
+        assert_eq!(preferred_start(&job, &[2, 2, 2], 0, 0), 2);
     }
 
     #[test]
@@ -793,7 +913,10 @@ mod tests {
             &mut jobs,
             &mut loads,
             0,
-            0,
+            Order {
+                turn: 0,
+                shared: false
+            },
             &mut x,
             &mut budget,
             &|| false
@@ -806,7 +929,10 @@ mod tests {
             &mut jobs,
             &mut loads,
             0,
-            1,
+            Order {
+                turn: 1,
+                shared: false
+            },
             &mut x,
             &mut budget,
             &|| false
@@ -821,12 +947,21 @@ mod tests {
         let mut x = [0.; 6];
         let mut probe = |turn| {
             let mut visits = 3;
-            place(&mut jobs, &mut loads, 0, turn, &mut x, &mut visits, &|| {
-                false
-            })
+            place(
+                &mut jobs,
+                &mut loads,
+                0,
+                Order {
+                    turn,
+                    shared: false,
+                },
+                &mut x,
+                &mut visits,
+                &|| false,
+            )
         };
         assert!(!(0..=ROTATIONS).any(&mut probe));
-        assert!((ROTATIONS + 1..=ROTATIONS + 128).any(probe));
+        assert!((ROTATIONS + 1..=ROTATIONS + RETRIES).any(probe));
         assert_eq!(loads, [0]);
         assert_eq!(x[1], 1.);
         assert_eq!(x[2] + x[3], 1.);

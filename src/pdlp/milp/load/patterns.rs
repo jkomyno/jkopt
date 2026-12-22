@@ -8,6 +8,7 @@ use std::ops::Range;
 struct Choices {
     load: usize,
     masks: Range<usize>,
+    suffix: u64,
 }
 
 fn pack(jobs: &[Choices], masks: &[u128], set: u64, used: u128, work: &mut usize) -> Option<bool> {
@@ -49,7 +50,10 @@ fn subsets(
     for i in start..jobs.len() {
         let job = &jobs[i];
 
-        if !job.masks.is_empty() && job.load <= remaining {
+        if !job.masks.is_empty()
+            && job.load <= remaining
+            && job.suffix & (1 << (remaining - job.load)) != 0
+        {
             subsets(
                 jobs,
                 masks,
@@ -165,7 +169,20 @@ pub(super) fn solve(
             choices.push(Choices {
                 load: job.load,
                 masks: start..masks.len(),
+                suffix: 0,
             });
+        }
+
+        // Bit k records whether the jobs strictly after this one can
+        // supply k units on this machine, ignoring slot conflicts.
+        let mut reachable = 1u64;
+
+        for job in choices.iter_mut().rev() {
+            job.suffix = reachable;
+
+            if !job.masks.is_empty() {
+                reachable |= reachable << job.load;
+            }
         }
 
         let start = patterns.len();
@@ -322,6 +339,20 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn suffix_filter_preserves_the_largest_reachable_load() {
+        let light = job(1, &[0]);
+        let mut heavy = job(62, &[0]);
+        heavy.options[0].column = 1;
+        let mut x = [0.; 2];
+        assert_eq!(
+            solve(&[&light, &heavy], &[63], &mut x, &mut [0; 64], &|| false),
+            Some(true)
+        );
+        assert_eq!(x, [1.; 2]);
+        assert!(incompatible(&[&light, &heavy], &[61], &|| false));
     }
 
     #[test]
