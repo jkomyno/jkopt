@@ -8,6 +8,11 @@ on:
         description: Existing stable release tag (for example v0.1.0)
         required: true
         type: string
+      macos_intel:
+        description: Use Intel hosts for both macOS targets when Apple Silicon runners are unavailable
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,9 +33,9 @@ jobs:
       matrix:
         include:
           - target: aarch64-apple-darwin
-            runner: macos-15
+            runner: ${{ inputs.macos_intel && 'macos-26-intel' || 'macos-15' }}
           - target: x86_64-apple-darwin
-            runner: macos-15
+            runner: ${{ inputs.macos_intel && 'macos-26-intel' || 'macos-15' }}
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-24.04-arm
           - target: x86_64-unknown-linux-gnu
@@ -54,6 +59,17 @@ jobs:
         run: |
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           git merge-base --is-ancestor HEAD origin/main
+      - name: Use the pinned Rust toolchain on Intel macOS
+        if: runner.os == 'macOS' && runner.arch == 'X64'
+        run: |
+          # Mr Boxington has no Intel macOS binary. Skip the wrapper
+          # and the mise Rust integration that requires it.
+          rust=$(sed -n 's/^rust = { version = "\([^"]*\)".*/\1/p' mise.toml)
+          [[ "$rust" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "MISE_DISABLE_TOOLS=mr-boxington,rust" >> "$GITHUB_ENV"
+          echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup toolchain install "$rust" --profile minimal --no-self-update
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       - name: Install the build target
         run: mise exec -- rustup target add "$BUILD_TARGET"

@@ -212,8 +212,14 @@ the project remains a single Cargo package. CI is maintained in `.github/workflo
 to use mise and Mr Boxington throughout. dist's CI generation is disabled.
 release-plz is scoped to `mise run release-plz -- <command>` so packaging runners
 do not install the controller. Its pinned release has no Intel macOS binary.
-The Intel macOS archive is cross-compiled on Apple Silicon because Mr Boxington
-also has no Intel macOS release asset. The build installs the requested Rust target.
+By default the Intel macOS archive is cross-compiled on Apple Silicon.
+If GitHub cancels the macOS jobs for lack of Apple Silicon runners, wait
+for the failed run to finish and check that the tag has no release or draft.
+To retry the binary workflow on Intel hosts for both macOS targets, run
+`gh workflow run release.yml --ref main -f "tag=$TAG" -f macos_intel=true`.
+Intel hosts use rustup with the Rust version in the tagged mise.toml
+because Mr Boxington has no Intel macOS release asset. The build installs
+the requested target and uses the same pinned dist and publication checks.
 
 After a release PR merges, Release-plz publishes `jkopt` to crates.io via OIDC
 and tags `v<version>`. The crates.io trusted publisher must match the
