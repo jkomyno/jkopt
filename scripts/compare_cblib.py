@@ -22,6 +22,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from functools import cache
 from importlib.metadata import version
 from pathlib import Path
 from statistics import median
@@ -125,6 +126,8 @@ class Score(NamedTuple):
     gap: float
     objective: float
     objective_error: float
+    kkt_pass: bool
+    bound_error: float | None
     verified: bool
 
 
@@ -405,15 +408,37 @@ def run_jkopt(binary, m, options, directory):
     return status, status == "Optimal", seconds, x, multipliers(y)
 
 
+@cache
+def objective_bounds():
+    """Only apply independently checked bounds to the identical parsed input."""
+    with (ROOT / "benchmarks/results/plates/bounds.tsv").open() as source:
+        return {row["sha256"]: (float(row["lower"]), float(row["upper"]))
+                for row in csv.DictReader(source, delimiter="\t")
+                if row["coefficients"] == "binary64"}
+
+
+def bound_error(objective, bounds):
+    if bounds is None:
+        return None
+    if not math.isfinite(objective):
+        return math.inf
+    lower, upper = bounds
+    nearest = min(upper, max(lower, objective))
+    return float(abs(objective - nearest) / (1 + abs(objective) + abs(nearest)))
+
+
 def score(m, case, result, options):
     status, ok, seconds, x, y = result
     primal, cone, dual, gap, objective = check(m, x, y)
     reference = float(case["objective"]) if case["objective"] else math.nan
     error = abs(objective - reference) / max(1, abs(reference))
-    verified = (ok and 0 <= seconds <= options.time_limit
+    kkt_pass = (ok and 0 <= seconds <= options.time_limit
                 and all(math.isfinite(v) and v <= options.tolerance
                         for v in (primal, cone, dual, gap)))
-    return Score(status, ok, seconds, primal, cone, dual, gap, objective, error, verified)
+    distance = bound_error(objective, objective_bounds().get(case.get("sha256")))
+    verified = kkt_pass and (distance is None or distance <= options.tolerance)
+    return Score(status, ok, seconds, primal, cone, dual, gap, objective, error,
+                 kkt_pass, distance, verified)
 
 
 def sgm10(rows, limit):
@@ -426,10 +451,11 @@ def summarize(samples, options):
     rounds = range(options.rounds)
     for name, cases in samples.items():
         per_round = [[rows[r] for rows in cases.values()] for r in rounds]
+        numerical = [sum(row.kkt_pass for row in rows) for rows in per_round]
         counts = [sum(row.verified for row in rows) for rows in per_round]
         claims = [sum(row.claimed for row in rows) for rows in per_round]
         times = [sgm10(rows, options.time_limit) for rows in per_round]
-        print(f"{name}: claimed {claims}, verified {counts} of {len(cases)} per round, "
+        print(f"{name}: claimed {claims}, KKT {numerical}, verified {counts} of {len(cases)} per round, "
               f"SGM10 {[round(t, 4) for t in times]} s, median {median(times):.4f} s",
               file=sys.stderr)
 

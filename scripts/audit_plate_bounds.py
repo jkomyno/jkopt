@@ -1,0 +1,277 @@
+# /// script
+# requires-python = ">=3.14,<3.15"
+# dependencies = ["numpy==2.5.5", "scipy==1.18.1"]
+# ///
+"""Enclose plate optima using rational residuals and a checked right inverse.
+
+Run with a release cblib harness built with the direct feature. The floating
+solver and sparse LU only suggest witnesses. See benchmarks/plates.md.
+"""
+
+import argparse
+import csv
+import gzip
+import math
+import sys
+import tempfile
+from fractions import Fraction
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+from scipy.sparse.linalg import splu
+
+import cbf
+import compare_cblib as cb
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def zero_load(raw, x, y):
+    """Prove attainment and a matching bound using the original CBF rows."""
+    require(raw.var_cones == [("F", raw.n)] and len(raw.c) == 1 and not raw.c0,
+            "expected one load and free variables")
+    target, cost = raw.c[0]
+    require(cost and x[target] == 0, "missing zero-load witness")
+    require(raw.con_cones[0][0] == "L=", "missing balance equations")
+    m = raw.con_cones[0][1]
+    require(all(i >= m for i, _ in raw.b), "inhomogeneous balance")
+    # Use the solver prices only to guess ratios. Derive their exact
+    # adjustment from two column sums, independently of solver scaling.
+    peak = max(abs(v) for v in y[:m])
+    step = min(abs(v) for v in y[:m] if abs(v) > peak / 4096)
+    weights = [round(v / step) for v in y[:m]]
+    largest = max(map(abs, weights))
+    first = [Fraction()] * raw.n
+    second = first.copy()
+    point = list(map(Fraction, x))
+    activity = [Fraction()] * raw.m
+    for i, b in raw.b:
+        activity[i] += Fraction(b)
+    for i, j, a in raw.a:
+        value = Fraction(a)
+        activity[i] += value * point[j]
+        if i < m:
+            w = weights[i]
+            first[j] += value * w
+            if abs(w) == largest:
+                second[j] += value * w
+    for kind, block in cb.blocks(raw.con_cones):
+        values = activity[block]
+        if kind == "L=":
+            require(not any(values), "infeasible equality")
+        else:
+            head, *tail = values
+            require(kind == "Q" and head >= 0 and head**2 >= sum(t*t for t in tail),
+                    "infeasible cone")
+    pivot = next(j for j, v in enumerate(second) if j != target and v)
+    ratio = first[pivot] / second[pivot]
+    product = [a - ratio*b for a, b in zip(first, second)]
+    load = product.pop(target)
+    require(load and not any(product), "combination does not isolate the load")
+    return Fraction(), Fraction()
+
+
+def balance(raw):
+    """Check the reduction to Bx + at = 0 with independent 3D unit balls."""
+    k = len(raw.con_cones) - 2
+    m = raw.con_cones[0][1]
+    n = 3 * k
+    require(raw.sense == "MIN" and raw.c == [(n, 1)] and raw.c0 == 0, "unexpected objective")
+    require(raw.n == n + k + 1 and raw.var_cones == [("F", raw.n)], "unexpected variables")
+    require(raw.con_cones == [("L=", m)] + [("Q", 4)] * k + [("L=", k)], "unexpected rows")
+    require(sorted(raw.b) == [(m + 4*k + i, -1) for i in range(k)], "unexpected offsets")
+    identity = set()
+    for i in range(k):
+        head = n + 1 + i
+        identity.add((m + 4*k + i, head, 1))
+        for j, column in enumerate((head, 3*i, 3*i+1, 3*i+2)):
+            identity.add((m + 4*i + j, column, 1))
+    entries = {}
+    for i, j, value in raw.a:
+        if i >= m:
+            identity.remove((i, j, value))
+        else:
+            require(j <= n and (i, j) not in entries, "unexpected balance entry")
+            entries[i, j] = Fraction(value)
+    require(not identity, "incomplete cone or head")
+    return entries
+
+
+def inverse_bound(b, entries):
+    """Prove ||P (BP)^(-1)||_infinity <= p / (1 - e), with e >= ||I - BP||."""
+    m, n = b.shape
+    # Round both factors to a common grid. P is ours to choose. Bound
+    # the rounding error in B against every exact coefficient supplied.
+    grid = 1 << 26
+    a = b.copy()
+    a.data = np.rint(b.data * grid).astype(np.int64)
+    for i in range(m):
+        for j in range(a.indptr[i], a.indptr[i+1]):
+            for matrix in entries:
+                error = matrix[i, int(a.indices[j])] * grid - int(a.data[j])
+                require(abs(error) <= 1, "coefficient outside grid enclosure")
+    require(all(sum(j < n for _, j in matrix) == a.nnz for matrix in entries),
+            "missing coefficient")
+    width = int(max(np.diff(a.indptr)))
+    largest = max(abs(int(v)) for v in a.data)
+    factor = splu((b @ b.T).tocsc())
+    peak = defect = 0
+    # Stream columns of P = B^T (B B^T)^(-1) so the full dense
+    # right inverse never has to fit in memory.
+    for start in range(0, m, 64):
+        size = min(64, m - start)
+        rhs = np.zeros((m, size))
+        diagonal = (np.arange(start, start + size), np.arange(size))
+        rhs[diagonal] = 1.
+        trial = np.rint((b.T @ factor.solve(rhs)) * grid)
+        require(np.max(np.abs(trial)) < 2**40, "invalid inverse entry")
+        p = trial.astype(np.int64)
+        peak = max(peak, int(np.max(np.abs(p))))
+        require(width * largest * peak + grid**2 < 2**63, "integer product may overflow")
+        residual = a @ p
+        require(residual.dtype == np.int64, "integer multiplication required")
+        residual[diagonal] -= grid**2
+        defect = max(defect, int(np.max(np.abs(residual))))
+    norm = Fraction(m * peak, grid)
+    error = Fraction(m * defect, grid**2) + width * norm / grid
+    require(error < 1, "no contraction")
+    return norm / (1 - error)
+
+
+def norm_ceiling(triple):
+    square = sum(v*v for v in triple)
+    return math.isqrt(square - 1) + 1 if square else 0
+
+
+def integers(values):
+    scale = math.lcm(*(v.denominator for v in values))
+    return [v.numerator * (scale // v.denominator) for v in values], scale
+
+
+def enclose(matrix, inverse, x, y):
+    """Return rigorous lower and upper bounds from arbitrary candidate vectors."""
+    n = len(x) - 1
+    primal, sx = integers(list(map(Fraction, x)))
+    dual, _ = integers(list(map(Fraction, y)))
+    coefficients, sa = integers(matrix.values())
+    residual = [0] * len(y)
+    prices = [0] * (n + 1)
+    for (i, j), a in zip(matrix, coefficients):
+        residual[i] += a * primal[j]
+        prices[j] += a * dual[i]
+
+    # Normalize the balance multiplier so that a^T y = 1. Each ball
+    # contributes at most the Euclidean norm of its three prices.
+    require(prices[n] > 0, "load multiplier has the wrong sign")
+    support = sum(norm_ceiling(prices[j:j+3]) for j in range(0, n, 3))
+    lower = Fraction(-support, prices[n])
+
+    # An exact correction confined to the tails exists. Its 2-norm on
+    # each triple is at most twice its infinity norm. Scale the corrected
+    # tails and load together until all ball constraints hold.
+    radius = max(norm_ceiling(primal[j:j+3]) for j in range(0, n, 3))
+    correction = inverse * max(map(abs, residual)) / sa
+    upper = Fraction(primal[n], max(sx, radius + 2 * correction))
+    require(lower <= upper, "inconsistent bounds")
+    return lower, upper
+
+
+def outward(bound, upper):
+    scale = 10**12
+    value = math.ceil(bound * scale) if upper else math.floor(bound * scale)
+    return f"{'-' if value < 0 else ''}{abs(value) // scale}.{abs(value) % scale:012d}"
+
+
+def controls(binaries, writer):
+    """Distinguish changes of units from perturbations of the plate coefficients."""
+    options = SimpleNamespace(method="auto", precision="f64", device="cpu",
+                              tolerance=1e-8, time_limit=2.)
+    writer.writerow(["solver", "model", "change", *cb.Score._fields])
+    with (cb.ROOT / "benchmarks/cblib.tsv").open() as source:
+        cases = csv.DictReader((s for s in source if not s.startswith("#")), delimiter="\t")
+        for case in cases:
+            name = case["name"]
+            if name not in ("nql30", "nql60", "nql90", "qssp30", "qssp60"):
+                continue
+            original = cb.load(case)
+            for exponent in (8, 20, None):
+                if exponent is None:
+                    if not name.startswith("nql"):
+                        continue
+                    a = original.a.copy()
+                    a.data = np.rint(2 * a.data) / 2
+                    require(np.max(abs(a.data - original.a.data)) < 1e-11, "not a small perturbation")
+                    variant = original._replace(a=a)
+                    change = "round_to_half"
+                else:
+                    if name == "nql90":
+                        continue
+                    rng = np.random.default_rng(42)
+                    scale = np.exp2(rng.integers(-exponent, exponent + 1, original.b.size))
+                    for kind, block in cb.blocks(original.con_cones):
+                        if kind == "Q":
+                            scale[block] = scale[block.start]
+                    variant = original._replace(a=original.a.multiply(scale[:, None]).tocsr(),
+                                                b=original.b * scale)
+                    change = f"scale_{exponent}"
+                for label, binary in zip(("before", "after"), binaries):
+                    with tempfile.TemporaryDirectory() as folder:
+                        result = cb.run_jkopt(binary.resolve(), variant, options, Path(folder))
+                    if exponent is None:
+                        # The coefficient change invalidates both references.
+                        row = cb.score(variant, {"objective": ""}, result, options)
+                    else:
+                        status, ok, seconds, x, y = result
+                        if y is not None:
+                            y = y * scale
+                        row = cb.score(original, case, (status, ok, seconds, x, y), options)
+                    writer.writerow([label, name, change, *row])
+                    sys.stdout.flush()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--controls", type=Path, metavar="BEFORE",
+                        help="compare against a second harness on scaled and perturbed cases")
+    args = parser.parse_args()
+    options = SimpleNamespace(method="auto", precision="f64", device="cpu",
+                              tolerance=1e-9, time_limit=10.)
+    writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
+    if args.controls:
+        controls((args.controls, args.binary), writer)
+        return
+    writer.writerow(["model", "sha256", "coefficients", "lower", "upper", "archive", "archive_excluded"])
+    with (cb.ROOT / "benchmarks/cblib.tsv").open() as source:
+        cases = csv.DictReader((s for s in source if not s.startswith("#")), delimiter="\t")
+        for case in cases:
+            name = case["name"]
+            if name not in ("qssp30", "qssp60", "qssp90", "nql30", "nql60", "nql90"):
+                continue
+            model = cb.load(case)
+            with gzip.open(cb.CACHE / f"{name}.cbf.gz", "rt") as source_file:
+                text = source_file.read()
+            inputs = [cbf.read(text, number=kind) for kind in (float, Fraction)]
+            with tempfile.TemporaryDirectory() as folder:
+                _, ok, _, x, y = cb.run_jkopt(args.binary.resolve(), model, options, Path(folder))
+            require(ok, "missing candidate")
+            if name.startswith("nql"):
+                bounds = [zero_load(raw, x, y) for raw in inputs]
+            else:
+                matrices = [balance(raw) for raw in inputs]
+                m, n = model.con_cones[0][1], 3 * (len(model.con_cones) - 2)
+                inverse = inverse_bound(model.a[:m, :n], matrices)
+                bounds = [enclose(matrix, inverse, x[:n+1], y[:m]) for matrix in matrices]
+            for label, (lower, upper) in zip(("binary64", "decimal"), bounds):
+                archive = Fraction(case["objective"])
+                writer.writerow([name, case["sha256"], label, outward(lower, False), outward(upper, True),
+                                 case["objective"], not lower <= archive <= upper])
+                sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

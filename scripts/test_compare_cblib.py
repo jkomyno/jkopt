@@ -2,11 +2,15 @@
 
 import tempfile
 import unittest
+from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
+from scipy import sparse
 
+import audit_plate_bounds as plates
 import bench_binary
 import cbf
 import trace_cases
@@ -88,6 +92,41 @@ class CblibTest(unittest.TestCase):
     def check(self, name, flip=False):
         status, ok, seconds, x, y = solve(name, self.model, 1e-9, 10.0)
         return score(self.model, CASE, (status, ok, seconds, x, -y if flip else y), OPTIONS)
+
+    def test_nearly_dependent_balance_rejects_spurious_numerical_pass(self):
+        raw = cbf.Cbf("MAX", 2, 3, [("F", 2)], [("L=", 2), ("L-", 1)], [(0, 1)], 0,
+                      [(0, 0, 1), (0, 1, -1), (1, 0, 1), (1, 1, -1 - 2**-40), (2, 0, 1)],
+                      [(2, -1)])
+        case = {"objective": "1", "sha256": "test"}
+        result = ("Optimal", True, 0.1, [1., 1.], [0., 0., -1.])
+        with patch("compare_cblib.objective_bounds", return_value={"test": (0., 0.)}):
+            row = score(model(raw), case, result, OPTIONS)
+            self.assertTrue(row.kkt_pass)
+            self.assertEqual(row.objective_error, 0.)
+            self.assertEqual(row.bound_error, 0.5)
+            self.assertFalse(row.verified)
+            unpinned = score(model(raw), dict(case, sha256="other"), result, OPTIONS)
+            self.assertIsNone(unpinned.bound_error)
+            self.assertTrue(unpinned.verified)
+
+    def test_rational_bounds_correct_a_violated_unit_ball(self):
+        # x0 + t = 0, ||x|| <= 1. Both the proposed load and tail are infeasible.
+        b = sparse.csr_matrix([[1., 0., 0.]])
+        matrix = {(0, 0): Fraction(1), (0, 3): Fraction(1)}
+        inverse = plates.inverse_bound(b, [matrix])
+        lo, hi = plates.enclose(matrix, inverse, [1.01, 0., 0., -1.02], [1.])
+        self.assertEqual(lo, -1)
+        self.assertGreaterEqual(hi, -1)
+        self.assertLess(hi, 0)
+        with self.assertRaises(ValueError):
+            plates.inverse_bound(b, [{(0, 0): Fraction(2)}])
+        with self.assertRaises(ValueError):
+            plates.enclose(matrix, inverse, [1., 0., 0., -1.], [-1.])
+
+    def test_exact_decimal_coordinates(self):
+        text = CBF.replace("0 3 1.0", "0 3 -0.1")
+        self.assertEqual(cbf.read(text, number=Fraction).a[0][-1], Fraction(-1, 10))
+        self.assertNotEqual(cbf.read(text).a[0][-1], Fraction(-1, 10))
 
     def test_nested_reference_has_a_primal_and_dual_witness(self):
         for case, raw in trace_cases.nested(None):
