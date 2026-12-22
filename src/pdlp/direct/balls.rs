@@ -769,13 +769,29 @@ pub(in crate::pdlp) fn solve(
         .sum::<f64>()
         / count;
 
+    // On large factors a single refactor costs more than several
+    // triangular solves. Start closer to the unsmoothed problem and
+    // allow a larger centering decrement before reducing mu. Linked
+    // systems need more centering to control regularization error.
+    let large = !linked && newton.factor.values.len() >= 1 << 20;
+
+    if large {
+        mu *= 0.5;
+    }
+
     let mut point = Point::zero(p);
     let mut products = kkt::Products::default();
     let mut slopes = Vec::with_capacity(sys.balls.len());
 
     // Advance only after a full centering step. The regularized linked
     // system needs a smaller reduction in smoothing per step.
-    let (rate, threshold) = if linked { (0.5, 0.001) } else { (0.1, 0.035) };
+    let (rate, threshold) = if linked {
+        (0.5, 0.001)
+    } else if large {
+        (0.1, 0.1)
+    } else {
+        (0.1, 0.035)
+    };
 
     let mut finishing = false;
 
