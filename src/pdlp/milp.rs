@@ -843,6 +843,7 @@ fn search(
     let problem = ordered.as_ref().unwrap_or(problem);
 
     let mut pooled = f64::NEG_INFINITY;
+    let mut exchange = None;
 
     if original_search
         && indicators.is_none()
@@ -864,9 +865,14 @@ fn search(
                     start,
                     iterations: 0,
                 };
-                let point = load::solve(problem, integer_columns, &mut pooled, &mut probes, || {
-                    settings.cancelled() || budget.is_some_and(|t| start.elapsed() >= t)
-                });
+                let point = load::solve(
+                    problem,
+                    integer_columns,
+                    &mut pooled,
+                    &mut probes,
+                    &mut exchange,
+                    || settings.cancelled() || budget.is_some_and(|t| start.elapsed() >= t),
+                );
                 result.iterations += probes.iterations;
 
                 point
@@ -1800,8 +1806,25 @@ fn search(
     let mut at_root = true;
     let mut rins = (!nested).then(|| rins::Rins::new(&lo, &hi, start, node_limit));
 
+    // Give the tree time to close easy schedules. On short deadlines
+    // use the last eighth for pair moves on any remaining incumbents.
+    let exchange_after = settings
+        .time_limit
+        .map(|t| (t - t / 8).min(Duration::from_millis(250)));
+
     result.method = MilpMethod::BranchAndBound;
     result.status = 'search: loop {
+        if let Some(exchange) = &mut exchange
+            && let Some(point) = &result.incumbent
+            && !dominated(pooled, best)
+            && (result.nodes >= node_limit || exchange_after.is_none_or(|t| start.elapsed() >= t))
+            && !expired()
+            && let Some(next) = exchange.improve(original, integer_columns, point, pooled, expired)
+        {
+            best = sign * next.objective;
+            result.incumbent = Some(next);
+        }
+
         if watched {
             report(Progress {
                 best_bound: lowest(bound, closed, best, &path, &queue, &pool).map(|b| sign * b),

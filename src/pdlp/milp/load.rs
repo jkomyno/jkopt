@@ -3,7 +3,10 @@
 //! linear in its load once opened. Match the cheapest demand and supply
 //! of the same total, then try to realize both in the original model.
 
+mod exchange;
 mod patterns;
+
+pub(super) use exchange::Exchange;
 
 use super::{Incumbent, Instant, Problem, Settings, binary, candidate};
 
@@ -31,6 +34,19 @@ struct Model {
 }
 
 impl Model {
+    fn reverse(&mut self) {
+        self.machines.reverse();
+        self.jobs.reverse();
+
+        for job in &mut self.jobs {
+            job.options.reverse();
+
+            for opt in &mut job.options {
+                opt.machine = self.machines.len() - 1 - opt.machine;
+            }
+        }
+    }
+
     fn read(p: &Problem, ids: &[usize]) -> Option<Self> {
         let n = p.num_vars();
         let b = p.row_bounds();
@@ -340,6 +356,7 @@ pub(super) fn solve(
     ids: &[usize],
     lower: &mut f64,
     probes: &mut Probes,
+    exchange: &mut Option<Exchange>,
     stop: impl Fn() -> bool,
 ) -> Option<Incumbent> {
     let mut model = Model::read(p, ids)?;
@@ -350,18 +367,17 @@ pub(super) fn solve(
 
     // Equal-price profiles can have very different packing difficulty.
     // Retry once with the reverse traversal if the first search ran out of work.
-    model.machines.reverse();
-    model.jobs.reverse();
+    model.reverse();
+    let point = realize(&model, p, ids, lower, probes, &stop);
 
-    for job in &mut model.jobs {
-        job.options.reverse();
-
-        for opt in &mut job.options {
-            opt.machine = model.machines.len() - 1 - opt.machine;
-        }
+    if point.is_none() && lower.is_finite() {
+        // Keep the original order for the later pair search, even if
+        // the reverse traversal ran out of time.
+        model.reverse();
+        *exchange = Exchange::new(p, model);
     }
 
-    realize(&model, p, ids, lower, probes, &stop)
+    point
 }
 
 // For any set of unit packing rows, the sum of the minimum occupancies
@@ -870,7 +886,7 @@ mod tests {
 
     fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Incumbent> {
         let mut lower = f64::NEG_INFINITY;
-        let result = super::solve(p, ids, &mut lower, &mut probes(), stop);
+        let result = super::solve(p, ids, &mut lower, &mut probes(), &mut None, stop);
 
         if let Some(point) = &result {
             assert_eq!(lower, point.objective * p.sense().sign());
@@ -880,6 +896,29 @@ mod tests {
 
     // Two jobs of load 2 and 3. Either can use either machine, but
     // they compete for a slot on the first. Only the second may skip.
+    #[test]
+    fn simultaneous_moves_charge_each_switch_once_and_recheck_the_original_rows() {
+        let ids = [0, 1, 2, 3, 4, 5, 6];
+
+        for maximize in [false, true] {
+            let p = example(5., 20., maximize);
+            let sign = p.sense().sign();
+            let start = candidate(&p, vec![1., 0., 1., 0., 0., 0., 1.], &ids, 0.).unwrap();
+            let mut exchange = Exchange::new(&p, Model::read(&p, &ids).unwrap()).unwrap();
+            let lower = sign * p.offset() + 12.;
+            let next = exchange.improve(&p, &ids, &start, lower, || false).unwrap();
+            assert_eq!(next.objective, sign * lower);
+            assert_eq!(next.x, [1., 1., 0., 1., 1., 0., 0.]);
+            assert!(exchange.improve(&p, &ids, &next, lower, || false).is_none());
+            assert!(
+                Exchange::new(&p, Model::read(&p, &ids).unwrap())
+                    .unwrap()
+                    .improve(&p, &ids, &start, lower, || true)
+                    .is_none()
+            );
+        }
+    }
+
     fn example(cap: f64, penalty: f64, maximize: bool) -> Problem {
         let mut c = vec![2., 3., 2., 4., 3., 6., penalty];
         let build = if maximize {
@@ -996,7 +1035,7 @@ mod tests {
         for at in 0..50 {
             let count = std::cell::Cell::new(0);
             let mut lower = f64::NEG_INFINITY;
-            let result = super::solve(&p, &ids, &mut lower, &mut probes(), || {
+            let result = super::solve(&p, &ids, &mut lower, &mut probes(), &mut None, || {
                 count.set(count.get() + 1);
                 count.get() > at
             });
