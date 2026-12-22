@@ -229,9 +229,14 @@ Library API comparison is disabled for this binary release flow; declare breakin
 changes with `!` or a `BREAKING CHANGE:` footer in the Conventional Commit.
 
 Enable **Allow GitHub Actions to create and approve pull requests** in the
-repository's Actions settings. The read-only **CI** workflow must succeed on a
-push to `main` before **Release-plz** runs. PR code never runs in that privileged
-workflow. Bot-created release PRs receive an explicit **CI** dispatch because
+repository's Actions settings. When **CI** succeeds on a push to `main`,
+**Release-plz** dispatches itself with the CI run ID. The publishing job checks
+the run's workflow, repository, branch, event and result before checking out
+its tested commit. This keeps PR code out of the publisher and uses an event
+supported by crates.io trusted publishing. To retry before tagging, set
+`CI_RUN_ID` to the successful push's CI run ID and run
+`gh workflow run release-plz.yml --ref main -f "ci_run_id=$CI_RUN_ID"`.
+Bot-created release PRs receive an explicit **CI** dispatch because
 `GITHUB_TOKEN` pushes do not trigger normal PR workflows. Stable tags likewise
 receive an explicit **Binaries** dispatch. Only that workflow publishes releases,
 after every platform build and checksum verification succeeds.

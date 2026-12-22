@@ -5,16 +5,37 @@ on:
     workflows: [CI]
     branches: [main]
     types: [completed]
+  workflow_dispatch:
+    inputs:
+      ci_run_id:
+        description: Successful CI run for a push to main
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  release:
+  # crates.io rejects OIDC tokens issued for workflow_run events.
+  dispatch:
     if: >-
+      github.event_name == 'workflow_run' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the checked CI run for trusted publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          gh workflow run release-plz.yml --repo "$GITHUB_REPOSITORY" --ref main -f "ci_run_id=$CI_RUN_ID"
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -25,9 +46,22 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GIT_TOKEN: ${{ github.token }}
     steps:
+      - name: Resolve the tested commit from a successful main push
+        id: ci
+        env:
+          CI_RUN_ID: ${{ inputs.ci_run_id }}
+        run: |
+          [[ "$CI_RUN_ID" =~ ^[0-9]+$ ]] || exit 1
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID" |
+            jq -er --arg repo "$GITHUB_REPOSITORY" '
+              select(.path == ".github/workflows/ci.yml" and
+                     .head_repository.full_name == $repo and
+                     .event == "push" and .head_branch == "main" and
+                     .conclusion == "success") | .head_sha')
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ steps.ci.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
