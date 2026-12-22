@@ -15,6 +15,11 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Disposable runners never need full debugging symbols. Keep assertions,
+  # overflow checks and all release profile settings unchanged.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
 
 jobs:
   validation:
@@ -45,27 +50,31 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: [check-core, check-clippy, check-spacing, check-c, check-web]
+        task: [check-extras, check-threads, check-direct, check-clippy, check-spacing, check-c, check-web]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          # Task-scoped Dylint and cbindgen are installed after setup.
-          cache_key_prefix: mise-ci-${{ matrix.task }}
-          cache_save_post: true
+          # Only install-on-demand tasks need separate post-job tool caches.
+          cache_key_prefix: ${{ (matrix.task == 'check-spacing' || matrix.task == 'check-c') && matrix.task || 'mise-v1' }}
+          cache_save_post: ${{ matrix.task == 'check-spacing' || matrix.task == 'check-c' }}
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         if: matrix.task == 'check-spacing'
         with:
-          path: ~/.rustup/toolchains/nightly-*-x86_64-unknown-linux-gnu
-          key: spacing-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml') }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+          # Rebuild the lint findings on every run. Only restore the pinned
+          # compiler, driver, lint library and Cargo build dependencies.
+          path: |
+            ~/.rustup/toolchains/nightly-*-x86_64-unknown-linux-gnu
+            ~/.dylint_drivers
+            target/statement-spacing/dylint
+          key: spacing-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'dylint.toml') }}
+      - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1
         if: matrix.task != 'check-spacing'
         with:
-          key: ${{ matrix.task }}
-          cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-generation: ci-${{ matrix.task }}
+          incremental: false
       - if: matrix.task == 'check-clippy'
         run: mise exec -- cargo fmt --all --check
       - run: mise run ${{ matrix.task }}
@@ -84,11 +93,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1
         with:
-          key: python-ci
+          cache-generation: python-ci
+          incremental: false
       - name: Build wheel once
-        run: mise exec -- uv build --wheel --out-dir .cache/dist .
+        run: mise exec -- uv build --wheel --python 3.12 --out-dir .cache/dist .
       - name: Test NumPy-only and CVXPY backend
         run: |
           whl=(.cache/dist/jkopt-*.whl)
@@ -121,10 +131,14 @@ jobs:
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       - name: Install minimum supported Rust
         run: mise exec -- rustup toolchain install 1.100.0 --profile minimal
-      - name: Test MSRV through mise and Mr Boxington
+      - name: Test default features on the MSRV and the project toolchain
         run: |
-          mise exec -- mbx --version
           mise exec -- cargo +1.100.0 test --locked
+          current=$(mise exec -- rustc -vV)
+          minimum=$(mise exec -- rustc +1.100.0 -vV)
+          if [[ "$current" != "$minimum" ]]; then
+            mise exec -- cargo test --locked
+          fi
 
   certificates:
     needs: validation

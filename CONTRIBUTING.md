@@ -142,12 +142,20 @@ mise exec -- cargo +1.100.0 test --locked
 
 [CI](.github/workflows/ci.yml) runs on pushes to `main`, pull requests and
 manual dispatches. For a branch without a PR, use
-`gh workflow run ci.yml --ref <branch>`. Rust tests and docs, Clippy and
-formatting, statement spacing, C/C++ and packaging, and WebAssembly run in
-parallel. Python, MSRV and Lean have independent jobs. The required `check`
-job verifies their results. Local `mise run check` uses the same Rust tasks.
-Each Rust job has a separate tool cache saved after task installation.
-A cache miss runs the usual installation and build.
+`gh workflow run ci.yml --ref <branch>`. CI splits the Rust tests into default,
+threaded, direct with threads, and example, hook and documentation jobs.
+When the project compiler matches the MSRV, one default test run covers
+both. Clippy and formatting, statement spacing, C/C++ and packaging,
+WebAssembly, Python and Lean run independently. Lean and its Rust inputs
+build in parallel before strict replay. The required `check` job verifies
+all results. Local `mise run check` runs the same Rust tasks sequentially.
+
+Linux CI omits debug symbols and incremental state on disposable runners.
+Debug assertions and overflow checks stay enabled in test builds.
+Mr Boxington's GitHub action transports Cargo targets per job. The spacing
+job caches its pinned nightly, driver and build dependencies separately
+and reruns the lint. Default release optimization applies to Python wheels.
+Both packages select the `jkopt` cdylib so maturin skips the web example.
 
 The [archive workflow](.github/workflows/binary-build.yml) previews all six
 targets on PRs touching packaging, workflows, toolchain, dependencies or CLI

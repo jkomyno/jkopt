@@ -18,16 +18,30 @@ run = [
 
 [tasks.check-core]
 description = "Test the Rust feature combinations and build documentation"
-env = { RUSTDOCFLAGS = "-D warnings" }
 run = [
     "cargo test --locked",
+    { task = "check-extras" },
+    { task = "check-threads" },
+    { task = "check-direct" },
+]
+
+[tasks.check-extras]
+description = "Test the example, embedded kernels and hooks, then build documentation"
+env = { RUSTDOCFLAGS = "-D warnings" }
+run = [
     "cargo test --locked --example emit_plan",
     "cargo test --locked -p jkopt-embedded --all-targets",
     "cargo test --locked --features hooks --test solver --test conic",
-    "cargo test --locked --features threads",
-    "cargo test --locked --features direct,threads",
     "cargo doc --locked --no-deps",
 ]
+
+[tasks.check-threads]
+description = "Test threaded solvers"
+run = "cargo test --locked --features threads"
+
+[tasks.check-direct]
+description = "Test sparse factorization and threaded solvers together"
+run = "cargo test --locked --features direct,threads"
 
 [tasks.c-header]
 description = "Regenerate the C header"
@@ -128,8 +142,8 @@ cp scripts/fuzz/seeds/* .fuzz/corpus/models/
 cargo +"$nightly" fuzz run --target "$host" --fuzz-dir .fuzz models -- -runs=${JKOPT_FUZZ_RUNS:-20000} -max_len=4096 -timeout=5
 """
 
-[tasks.check-lean]
-description = "Replay LP, QP, SOCP and MILP certificates and reject invalid proofs"
+[tasks.build-lean]
+description = "Build the Lean verifier with the pinned mathlib subset"
 tools = { "github:leanprover/lean4" = "4.36.0" }
 run = """
 set -eu
@@ -141,7 +155,18 @@ set -eu
     fi
     lake build Jkopt
 )
-cargo build --locked --release --bin jkopt --example lean_cone --example lean_rays --example lean_rows
+"""
+
+[tasks.build-witnesses]
+description = "Build the release solver and certificate examples"
+run = "cargo build --locked --release --bin jkopt --example lean_cone --example lean_rays --example lean_rows"
+
+[tasks.check-lean]
+description = "Replay LP, QP, SOCP and MILP certificates and reject invalid proofs"
+depends = ["build-lean", "build-witnesses"]
+tools = { "github:leanprover/lean4" = "4.36.0" }
+run = """
+set -eu
 python3 -B verification/test_certificate.py
 python3 -B verification/replay.py target/release/jkopt --strict
 """
