@@ -110,8 +110,8 @@ impl Equilibration {
     }
 }
 
-pub(super) struct Factorization {
-    symbolic: SymbolicCholesky<usize>,
+pub(super) struct Factorization<I: faer::Index = usize> {
+    symbolic: SymbolicCholesky<I>,
     values: Vec<f64>,
     workspace: MemBuffer,
 }
@@ -124,16 +124,16 @@ const MAX_QP_TRIAL_VALUES: usize = 16 * 1024 * 1024;
 
 // Each constraint row is already a sorted column of the upper KKT
 // triangle. Append its diagonal last so a refactor can update it in place.
-struct Upper {
-    starts: Vec<usize>,
-    rows: Vec<usize>,
+struct Upper<I: faer::Index = usize> {
+    starts: Vec<I>,
+    rows: Vec<I>,
     values: Vec<f64>,
 }
 
-impl Upper {
+impl<I: faer::Index> Upper<I> {
     fn new(size: usize, off_diagonal: usize) -> Self {
         let mut starts = Vec::with_capacity(size + 1);
-        starts.push(0);
+        starts.push(I::truncate(0));
         Self {
             starts,
             rows: Vec::with_capacity(size + off_diagonal),
@@ -142,16 +142,18 @@ impl Upper {
     }
 
     fn push(&mut self, row: usize, value: f64) {
-        self.rows.push(row);
+        debug_assert!(row <= I::MAX.zx());
+        self.rows.push(I::truncate(row));
         self.values.push(value);
     }
 
     fn diagonal(&mut self, value: f64) {
         self.push(self.starts.len() - 1, value);
-        self.starts.push(self.rows.len());
+        debug_assert!(self.rows.len() <= I::MAX.zx());
+        self.starts.push(I::truncate(self.rows.len()));
     }
 
-    fn finish(self) -> SparseColMat<usize, f64> {
+    fn finish(self) -> SparseColMat<I, f64> {
         let n = self.starts.len() - 1;
         let pattern = SymbolicSparseColMat::new_checked(n, n, self.starts, None, self.rows);
         SparseColMat::new(pattern, self.values)
@@ -239,19 +241,18 @@ impl Factorization {
         factor.refactor(&matrix, signs)?;
         Ok(factor)
     }
+}
 
-    fn analyze(
-        matrix: &SparseColMat<usize, f64>,
-        max_values: usize,
-    ) -> Result<Self, SettingsError> {
+impl<I: faer::Index> Factorization<I> {
+    fn analyze(matrix: &SparseColMat<I, f64>, max_values: usize) -> Result<Self, SettingsError> {
         Self::symbolic(matrix, max_values, SymmetricOrdering::Amd).map(Self::allocate)
     }
 
     fn symbolic(
-        matrix: &SparseColMat<usize, f64>,
+        matrix: &SparseColMat<I, f64>,
         max_values: usize,
-        ordering: SymmetricOrdering<'_, usize>,
-    ) -> Result<SymbolicCholesky<usize>, SettingsError> {
+        ordering: SymmetricOrdering<'_, I>,
+    ) -> Result<SymbolicCholesky<I>, SettingsError> {
         let mut params = CholeskySymbolicParams::default();
 
         if matches!(ordering, SymmetricOrdering::Custom(_)) {
@@ -271,7 +272,7 @@ impl Factorization {
         Ok(symbolic)
     }
 
-    fn allocate(symbolic: SymbolicCholesky<usize>) -> Self {
+    fn allocate(symbolic: SymbolicCholesky<I>) -> Self {
         let values = vec![0.0; symbolic.len_val()];
         // Numeric factorization and triangular solves never overlap.
         // Reserve the larger scratch requirement once per symbolic pattern.
@@ -287,7 +288,7 @@ impl Factorization {
 
     fn refactor(
         &mut self,
-        matrix: &SparseColMat<usize, f64>,
+        matrix: &SparseColMat<I, f64>,
         signs: Option<&[i8]>,
     ) -> Result<(), SettingsError> {
         self.symbolic

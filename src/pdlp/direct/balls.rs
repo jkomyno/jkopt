@@ -18,6 +18,8 @@ struct Ball {
     head: usize,
     fixed: usize,
     first: usize,
+    cone_scale: f64,
+    fixed_scale: f64,
     tail: [usize; 3],
     rows: Range<usize>,
 }
@@ -30,6 +32,7 @@ struct System {
     balls: Vec<Ball>,
     entries: Vec<(usize, Axis)>,
     rows: Vec<usize>,
+    balance_scale: Vec<f64>,
     load: Vec<f64>,
 }
 
@@ -49,7 +52,7 @@ fn product(entries: &[(usize, Axis)], y: &[f64]) -> Axis {
 }
 
 impl System {
-    // Recognize identity cone rows with heads fixed to one by singleton
+    // Recognize scaled identity cone rows with heads fixed to one by singleton
     // equalities. Require disjoint coordinates and exactly one cost column.
     fn read(p: &Problem, expired: impl Fn() -> bool) -> Option<Self> {
         let count = p.cones().len();
@@ -92,6 +95,7 @@ impl System {
         }
 
         let mut rows = Vec::new();
+        let mut balance_scale = Vec::new();
 
         let mut fixed = vec![None; p.num_vars()];
 
@@ -109,17 +113,29 @@ impl System {
                 0. => {
                     *id = rows.len();
                     rows.push(i);
+                    // Binary powers equilibrate homogeneous equations without
+                    // perturbing significands in the normal range.
+                    let largest = a.row(i).1.iter().fold(0_f64, |m, x| m.max(x.abs()));
+                    let scale = if largest == 0. {
+                        1.
+                    } else {
+                        2_f64.powi(-(largest.log2().round() as i32))
+                    };
+
+                    if !scale.is_normal() {
+                        return None;
+                    }
+                    balance_scale.push(scale);
                 }
-                1. => {
-                    let (&[j], &[1.]) = a.row(i) else {
+                bound => {
+                    let (&[j], &[value]) = a.row(i) else {
                         return None;
                     };
 
-                    if fixed[j as usize].replace(i).is_some() {
+                    if value != bound || fixed[j as usize].replace((i, value)).is_some() {
                         return None;
                     }
                 }
-                _ => return None,
             }
         }
         let mut load = vec![0.; rows.len()];
@@ -139,12 +155,25 @@ impl System {
             }
 
             let first = cone.rows().start;
+            let &[cone_scale] = a.row(first).1 else {
+                return None;
+            };
+
+            if cone_scale <= 0. {
+                return None;
+            }
+
             let mut ids = [usize::MAX; 4];
 
             for (id, i) in ids.iter_mut().zip(cone.rows()) {
-                let (&[j], &[1.]) = a.row(i) else {
+                let (&[j], &[value]) = a.row(i) else {
                     return None;
                 };
+
+                if value != cone_scale {
+                    return None;
+                }
+
                 *id = j as usize;
 
                 if std::mem::replace(&mut seen[*id], true) {
@@ -173,6 +202,8 @@ impl System {
                         continue;
                     }
 
+                    let v = v * balance_scale[row];
+
                     if let Some((_, b)) = entries[start..].iter_mut().find(|(r, _)| *r == row) {
                         b[k] = v;
                     } else {
@@ -194,10 +225,13 @@ impl System {
                 return None;
             }
 
+            let (fixed, fixed_scale) = fixed[head]?;
             balls.push(Ball {
                 head,
                 first,
-                fixed: fixed[head]?,
+                fixed,
+                cone_scale,
+                fixed_scale,
                 tail,
                 rows: start..entries.len(),
             });
@@ -206,7 +240,8 @@ impl System {
         let (indices, values) = transpose.row(target);
 
         for (&i, &v) in indices.iter().zip(values) {
-            *load.get_mut(row_id[i as usize])? = v / cost;
+            let row = row_id[i as usize];
+            *load.get_mut(row)? = v * balance_scale[row] / cost;
         }
 
         let mut free = Vec::new();
@@ -233,7 +268,7 @@ impl System {
                 if row == usize::MAX {
                     return None;
                 }
-                links.push((row, col, a));
+                links.push((row, col, a * balance_scale[row]));
             }
 
             free.push(j);
@@ -252,6 +287,7 @@ impl System {
             rows,
             free,
             links,
+            balance_scale,
         })
     }
 
@@ -283,6 +319,23 @@ impl System {
         }
     }
 
+    // Differentiate the stationarity equations at fixed y. Since
+    // ∂g/∂µ = -g/r, the tangent system has the same Hessian and
+    // right hand side (next - µ) Σ Bᵢ gᵢ/rᵢ. Fᵀdy stays zero.
+    fn predict(&self, y: &[f64], mu: f64, next: f64, rhs: &mut [f64]) {
+        rhs.fill(0.);
+
+        for terms in self.blocks() {
+            let s = product(terms, y);
+            let r = (mu * mu + dot(s, s)).sqrt();
+            let coef = (next - mu) / (r * (mu + r));
+
+            for &(i, a) in terms {
+                rhs[i] += coef * dot(s, a);
+            }
+        }
+    }
+
     fn recover(&self, y: &[f64], d: &[f64], gamma: f64, mu: f64, point: &mut Point) {
         point.x[self.target] = -gamma / self.cost;
 
@@ -297,19 +350,19 @@ impl System {
             let next: Axis = std::array::from_fn(|k| s[k] + ds[k]);
             let price = dot(next, next).sqrt();
             point.x[b.head] = 1.;
-            point.y[b.first] = price;
-            point.y[b.fixed] = -price;
+            point.y[b.first] = price / b.cone_scale;
+            point.y[b.fixed] = -price / b.fixed_scale;
 
             for (k, &j) in b.tail.iter().enumerate() {
                 if j == usize::MAX {
                     break;
                 }
                 point.x[j] = x[k];
-                point.y[b.first + 1 + k] = -next[k];
+                point.y[b.first + 1 + k] = -next[k] / b.cone_scale;
             }
         }
-        for ((yi, di), &i) in y.iter().zip(d).zip(&self.rows) {
-            point.y[i] = yi + di;
+        for (k, &i) in self.rows.iter().enumerate() {
+            point.y[i] = (y[k] + d[k]) * self.balance_scale[k];
         }
     }
 }
@@ -326,10 +379,10 @@ fn linearized(s: Axis, d: Axis, mu: f64) -> Axis {
 const RIDGE: f64 = 1e-6;
 
 struct Newton {
-    matrix: SparseColMat<usize, f64>,
+    matrix: SparseColMat<u32, f64>,
     slots: Vec<u32>,
     signs: Vec<i8>,
-    factor: Factorization,
+    factor: Factorization<u32>,
     m: usize,
     scale: f64,
 }
@@ -337,31 +390,83 @@ struct Newton {
 impl Newton {
     // Each block touches a small clique of equality rows. Store its
     // scatter indices once. Append F in the upper triangle after BDBᵀ.
-    fn new(sys: &System) -> Option<Self> {
+    fn pattern(sys: &System) -> Option<(Upper<u32>, Vec<u32>)> {
         let m = sys.rows.len();
         let n = sys.load.len();
 
-        let mut columns = vec![Vec::new(); m];
+        // Build every column in one buffer. Once the upper triangle is
+        // complete the same allocation holds the block scatter indices.
+        let mut ends = vec![0; m];
         let mut count = 0;
 
         for terms in sys.blocks() {
             for (k, &(i, _)) in terms.iter().enumerate() {
-                columns[i].extend(terms[..k].iter().map(|e| e.0));
+                ends[i] += k;
                 count += k + 1;
             }
         }
-        let mut upper = Upper::new(n, sys.links.len());
-
-        for mut c in columns {
-            c.sort_unstable();
-            c.dedup();
-
-            for i in c {
-                upper.push(i, 0.);
-            }
-            upper.diagonal(0.);
+        // Keep all indices and scatter slots within faer's signed range.
+        if count + sys.links.len() + n > i32::MAX as usize {
+            return None;
         }
 
+        let mut len = 0;
+
+        for e in &mut ends {
+            let width = *e;
+            *e = len;
+            len += width;
+        }
+
+        let mut slots = Vec::with_capacity(count);
+        slots.resize(len, 0u32);
+
+        for terms in sys.blocks() {
+            for (k, &(i, _)) in terms.iter().enumerate() {
+                for &(j, _) in &terms[..k] {
+                    slots[ends[i]] = j as u32;
+                    ends[i] += 1;
+                }
+            }
+        }
+
+        // Compact duplicate edges in place before reserving matrix values.
+        let mut start = 0;
+        let mut edges = 0;
+
+        for end in &mut ends {
+            slots[start..*end].sort_unstable();
+
+            for j in start..*end {
+                if j == start || slots[j] != slots[j - 1] {
+                    slots[edges] = slots[j];
+                    edges += 1;
+                }
+            }
+            start = *end;
+            *end = edges;
+        }
+
+        let mut upper = Upper::new(n, edges + sys.links.len());
+        start = 0;
+
+        for end in ends {
+            for &i in &slots[start..end] {
+                upper.push(i as usize, 0.);
+            }
+            upper.diagonal(0.);
+            start = end;
+        }
+
+        slots.clear();
+
+        Some((upper, slots))
+    }
+
+    fn new(sys: &System) -> Option<Self> {
+        let m = sys.rows.len();
+        let n = sys.load.len();
+        let (mut upper, mut slots) = Self::pattern(sys)?;
         let mut links = sys.links.iter().peekable();
 
         for j in m..n {
@@ -373,15 +478,14 @@ impl Newton {
         }
 
         let matrix = upper.finish();
-        let mut slots = Vec::with_capacity(count);
 
         for terms in sys.blocks() {
             for (k, &(i, _)) in terms.iter().enumerate() {
-                let start = matrix.col_ptr()[i];
-                let column = &matrix.row_idx()[start..matrix.col_ptr()[i + 1]];
+                let start = matrix.col_ptr()[i] as usize;
+                let column = &matrix.row_idx()[start..matrix.col_ptr()[i + 1] as usize];
 
                 for &(j, _) in &terms[..=k] {
-                    slots.push((start + column.binary_search(&j).ok()?) as u32);
+                    slots.push((start + column.binary_search(&(j as u32)).ok()?) as u32);
                 }
             }
         }
@@ -404,7 +508,7 @@ impl Newton {
     // Otherwise Dg = (I - g sᵀ/r)/(µ+r). Scale the top equations
     // and free-variable unknowns together as the curvature grows.
     fn assemble(&mut self, sys: &System, y: &[f64], mu: f64, rhs: &mut [f64]) -> Option<()> {
-        let nnz = self.matrix.col_ptr()[self.m];
+        let nnz = self.matrix.col_ptr()[self.m] as usize;
         self.matrix.val_mut()[..nnz].fill(0.);
         rhs.fill(0.);
 
@@ -440,7 +544,7 @@ impl Newton {
             }
 
             for i in 0..self.m {
-                let k = self.matrix.col_ptr()[i + 1] - 1;
+                let k = self.matrix.col_ptr()[i + 1] as usize - 1;
                 self.matrix.val_mut()[k] += RIDGE;
             }
 
@@ -464,6 +568,8 @@ impl Newton {
     }
 }
 
+mod dependence;
+
 // Cache the quadratic in the step for each squared norm. Backtracking
 // then needs no sparse matrix products.
 fn backtrack(
@@ -472,25 +578,29 @@ fn backtrack(
     d: &[f64],
     mu: f64,
     terms: &mut Vec<Axis>,
-) -> Option<(f64, f64)> {
+) -> Option<(f64, f64, f64)> {
     terms.clear();
 
     let mut slope = 0.;
     let mut current = 0.;
+    let mut price = 0.;
 
     for block in sys.blocks() {
         let s = product(block, y);
         let ds = product(block, d);
         let r = (mu * mu + dot(s, s)).sqrt();
+        let next = std::array::from_fn(|k| s[k] + ds[k]);
+        price += dot(next, next).sqrt();
         current += r - mu * (mu + r).ln();
         slope += dot(s, ds) / (mu + r);
         terms.push([r * r, 2. * dot(s, ds), dot(ds, ds)]);
     }
+
     // Restoring Fᵀy = 0 after a regularized solve can increase the
     // objective slightly. Damping such a correction stalls feasibility.
     // Allow the full correction only for a small positive slope.
     if slope > 0. && slope <= 1e-4 * current.abs() {
-        return Some((1., slope));
+        return Some((1., slope, price));
     }
 
     let mut step = 1.;
@@ -505,7 +615,7 @@ fn backtrack(
             .sum::<f64>();
 
         if trial.is_finite() && trial <= current + 0.01 * step * slope + 1e-13 * current.abs() {
-            return Some((step, slope));
+            return Some((step, slope, price));
         }
         step *= 0.5;
     }
@@ -517,7 +627,7 @@ pub(in crate::pdlp) fn solve(
     settings: &Settings,
     start: Instant,
     used: &mut u64,
-) -> Option<Point> {
+) -> Option<(Point, kkt::Kkt)> {
     let sys = System::read(p, || exhausted(settings, start, *used))?;
     let mut newton = Newton::new(&sys)?;
     let mut charge = || {
@@ -540,6 +650,10 @@ pub(in crate::pdlp) fn solve(
 
         newton.assemble(&sys, &y, 0., &mut d)?;
         newton.solve(&mut y);
+
+        if let Some(result) = dependence::fixed_load(p, &sys, &mut newton, &mut v, &mut charge) {
+            return Some(result);
+        }
     }
     let norm = sys.projection(&y);
 
@@ -564,8 +678,10 @@ pub(in crate::pdlp) fn solve(
     let mut point = Point::zero(p);
     let mut products = kkt::Products::default();
     let mut slopes = Vec::with_capacity(sys.balls.len());
-    let mut previous = None;
-    let mut last = if linked { y.clone() } else { Vec::new() };
+
+    // Advance only after a full centering step. The regularized linked
+    // system needs a smaller reduction in smoothing per step.
+    let (rate, threshold) = if linked { (0.5, 0.001) } else { (0.1, 0.035) };
 
     for _ in 0..160 {
         charge()?;
@@ -591,7 +707,12 @@ pub(in crate::pdlp) fn solve(
             *di = gamma * t - *di;
         }
 
-        if linked || mu * count < 0.001 * gamma.abs() {
+        // The linked system regularizes both diagonal blocks. Near the
+        // final center, correct the remaining bias with one more solve.
+        let refine = usize::from(linked || mu * count < 0.001 * gamma.abs())
+            + usize::from(linked && mu * count < 1e-5 * gamma.abs());
+
+        for _ in 0..refine {
             charge()?;
 
             sys.residual(&y, &d, gamma, mu, &mut residual);
@@ -605,41 +726,47 @@ pub(in crate::pdlp) fn solve(
                 *di += change * t - r;
             }
         }
-        let (step, slope) = backtrack(&sys, &y, &d, mu, &mut slopes)?;
 
-        if step == 1. {
+        let (step, slope, price) = backtrack(&sys, &y, &d, mu, &mut slopes)?;
+
+        // For a full step the candidate objectives are offset - gamma
+        // and offset - price. Skip reconstruction far from convergence,
+        // leaving slack for roundoff in this preliminary sum.
+        let scale = 1. + 2. * p.offset().abs() + gamma.abs() + price;
+
+        if step == 1. && (gamma - price).abs() <= 2. * settings.tolerance.max(1e-12) * scale {
             sys.recover(&y, &d, gamma, mu, &mut point);
             let result = kkt::evaluate(p, &point.x, &point.y, &mut products);
 
             if result.worst() <= settings.tolerance && !settings.expired(start) {
-                return Some(point);
+                return Some((point, result));
             }
+        }
+
+        if step == 1. && slope.abs() < mu * (count * threshold).max(1.) {
+            // Once the smoothing gap is small, a well-centered system
+            // without free columns can advance two decades at once.
+            let next = if !linked && mu * count < 1e-4 * gamma.abs() {
+                mu * 0.01
+            } else {
+                mu * rate
+            };
+            sys.predict(&y, mu, next, &mut residual);
+            newton.solve(&mut residual);
+
+            // Project the predictor into the tangent plane aᵀdy = 0
+            // using the same inverse load as the centering step.
+            let alpha = sys.projection(&residual) / denom;
+
+            for ((di, pred), vi) in d.iter_mut().zip(&residual).zip(&v) {
+                *di += pred - alpha * vi;
+            }
+
+            mu = next;
         }
 
         for (yi, di) in y.iter_mut().zip(&d) {
             *yi += step * di;
-        }
-
-        if step < 1. {
-            continue;
-        }
-
-        // With free columns use a more gradual decrease and extrapolate
-        // from the last two centers along the smoothing path.
-        if linked && slope.abs() < mu * 0.1 {
-            let next = mu * 0.6;
-            let rate = previous.map_or(0., |old: f64| (mu - next) / (old - mu));
-
-            for (a, l) in y.iter_mut().zip(&mut last) {
-                let diff = *a - *l;
-                *l = *a;
-                *a += rate * diff;
-            }
-
-            previous = Some(mu);
-            mu = next;
-        } else if !linked && slope.abs() < mu * count * 0.035 {
-            mu *= 0.2;
         }
     }
     None
@@ -653,6 +780,10 @@ mod tests {
     // Maximize twice the projection (3,4) of a unit disk. An auxiliary
     // free column can carry the first term through a second equation.
     fn disk(linked: bool) -> Problem {
+        scaled_disk(linked, [1.; 6])
+    }
+
+    fn scaled_disk(linked: bool, scale: [f64; 6]) -> Problem {
         let mut entries = vec![
             (0, 0, 1.),
             (1, 1, 1.),
@@ -665,8 +796,8 @@ mod tests {
         let mut objective = vec![0., 0., 0., 2.];
         let mut lower = vec![f64::NEG_INFINITY; 3];
         let mut upper = vec![f64::INFINITY; 3];
-        lower.extend([1., 0.]);
-        upper.extend([1., 0.]);
+        lower.extend([scale[3], 0.]);
+        upper.extend([scale[3], 0.]);
 
         if linked {
             objective.push(0.);
@@ -676,6 +807,11 @@ mod tests {
         } else {
             entries.push((4, 1, 3.));
         }
+
+        for (i, _, value) in &mut entries {
+            *value *= scale[*i];
+        }
+
         let n = objective.len();
 
         Problem::maximize(
@@ -699,7 +835,7 @@ mod tests {
             };
 
             let mut used = 0;
-            let point = solve(&p, &settings, Instant::now(), &mut used).unwrap();
+            let (point, _) = solve(&p, &settings, Instant::now(), &mut used).unwrap();
             assert!(used > 1);
             assert!((point.x[1] - 0.6).abs() < 1e-8);
             assert!((point.x[2] - 0.8).abs() < 1e-8);
@@ -711,6 +847,123 @@ mod tests {
             assert_eq!(result.status, Status::Optimal);
             assert!((result.objective - 10.).abs() < 1e-7);
             assert_eq!(result.iterations, used);
+        }
+    }
+
+    #[test]
+    fn scaled_rows_and_cones_restore_original_prices() {
+        let small = 2_f64.powi(-20);
+        let big = small.recip();
+        let scale = [small, small, small, -big, big, small];
+        let p = scaled_disk(true, scale).with_offset(7.).unwrap();
+        let settings = Settings {
+            tolerance: 1e-9,
+            ..Settings::default()
+        };
+        let (point, _) = solve(&p, &settings, Instant::now(), &mut 0).unwrap();
+        let check = kkt::evaluate(&p, &point.x, &point.y, &mut kkt::Products::default());
+        assert!(check.worst() <= settings.tolerance);
+        assert!((check.primal_objective + 17.).abs() < 1e-7);
+        assert!((point.y[0] * small - 10.).abs() < 1e-7);
+        assert!((point.y[3] * big - 10.).abs() < 1e-7);
+
+        for factors in [[big, small, big, 1., 1., 1.], [-1., -1., -1., 1., 1., 1.]] {
+            let other = scaled_disk(true, factors);
+            assert!(System::read(&other, || false).is_none());
+        }
+    }
+
+    #[test]
+    fn small_change_in_a_dependent_row_can_force_zero_load() {
+        // x + t = w + t = a(x+w) + t = 0. Changing a from 1/2 by a
+        // fraction of the feasibility tolerance forces t to zero.
+        for (a, expected) in [(0.5, 1.), (0.5 + 2_f64.powi(-40), 0.)] {
+            let entries = [
+                (0, 0, 1.),
+                (1, 1, 1.),
+                (2, 2, 1.),
+                (3, 0, 1.),
+                (4, 1, 1.),
+                (4, 3, 1.),
+                (5, 4, 1.),
+                (5, 3, 1.),
+                (6, 1, a),
+                (6, 4, a),
+                (6, 3, 1.),
+            ];
+
+            let mut lower = vec![f64::NEG_INFINITY; 3];
+            let mut upper = vec![f64::INFINITY; 3];
+            lower.extend([1., 0., 0., 0.]);
+            upper.extend([1., 0., 0., 0.]);
+            let p = Problem::maximize(
+                vec![0., 0., 0., 1., 0.],
+                Csr::from_triplets(7, 5, entries).unwrap(),
+                Bounds::new(lower, upper).unwrap(),
+                Bounds::free(5),
+            )
+            .unwrap()
+            .with_cones(vec![SecondOrderCone::new(0, vec![0.; 3]).unwrap()])
+            .unwrap();
+
+            let settings = Settings {
+                tolerance: 1e-8,
+                ..Settings::default()
+            };
+            let result = Solver::new_socp(&p, settings).unwrap().solve();
+            assert_eq!(result.status, Status::Optimal);
+            assert!(
+                (result.objective - expected).abs() < 1e-7,
+                "{a} gave {}",
+                result.objective
+            );
+        }
+    }
+
+    #[test]
+    fn overlapping_blocks_accumulate_into_one_triangle() {
+        let p = disk(true);
+        let mut sys = System::read(&p, || false).unwrap();
+
+        // Exercise duplicate edges followed by another column. Use
+        // repeated contributions, as if three balls shared these rows.
+        for _ in 0..2 {
+            let b = &sys.balls[0];
+            sys.balls.push(Ball {
+                rows: b.rows.clone(),
+                ..*b
+            });
+        }
+        let mut newton = Newton::new(&sys).unwrap();
+
+        let mut rhs = vec![0.; sys.load.len()];
+        newton.assemble(&sys, &sys.load, 0., &mut rhs).unwrap();
+        assert_eq!(newton.matrix.col_ptr(), &[0, 1, 3, 6]);
+        assert_eq!(newton.matrix.row_idx(), &[0, 0, 1, 0, 1, 2]);
+        assert_eq!(newton.slots, [0, 1, 2].repeat(3));
+        assert_eq!(newton.matrix.val()[0], 3. + RIDGE);
+        assert_eq!(newton.matrix.val()[2], 3. * 0.75 * 0.75 + RIDGE);
+    }
+
+    #[test]
+    fn predictor_matches_derivative_of_stationarity() {
+        let p = disk(true);
+        let sys = System::read(&p, || false).unwrap();
+        let y = [0.2, -0.5, 0.];
+        let mu = 0.7;
+        let h = 1e-5;
+        let mut rhs = [1.; 3];
+        sys.predict(&y, mu, mu + 1., &mut rhs);
+        let gradient = |m| {
+            let mut r = [0.; 3];
+            sys.residual(&y, &[0.; 3], 0., m, &mut r);
+            r
+        };
+        let plus = gradient(mu + h);
+        let minus = gradient(mu - h);
+
+        for i in 0..rhs.len() {
+            assert!((rhs[i] + (plus[i] - minus[i]) / (2. * h)).abs() < 1e-9);
         }
     }
 
