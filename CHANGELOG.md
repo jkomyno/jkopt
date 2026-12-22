@@ -7,6 +7,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2](https://github.com/jkomyno/jkopt/compare/v0.1.1...v0.1.2) - 2026-12-22
+
+### Added
+
+- *(socp)* normalize independent balls with fixed positive radii
+- *(hsd)* recover and verify half-integral circulation anchors
+- *(hsd)* recover joint feasible anchors and boxed infeasibility proofs
+- *(examples)* test noisy tracking, learned weights and continuous path clearance
+- *(socp)* reduce assignment cones to sparse simplex exchanges
+
+### Fixed
+
+- *(socp)* remove unused singleton bound binding
+- *(release)* use the registered crates-io publishing environment
+- *(release)* dispatch trusted publishing for verified main CI runs
+- *(milp)* keep the assignment retry order portable on wasm32
+- *(release)* keep the source-only embedded crate out of the solver release
+- *(socp)* isolate forced loads and accelerate sparse Newton steps
+- *(hsd)* recover feasible anchors across shared columns and mixed rows
+- *(socp)* recover split assignments across price ties
+- *(bench)* audit MILP evidence and cover all families early
+
+### Other
+
+- *(bench)* record packing proofs, simplex timings and plate checks
+- *(milp)* cover label parity and exact update rebuild thresholds
+- *(simplex)* store dense exchanges contiguously and visit only active transpose inputs
+- *(socp)* let near-converged Newton solves finish within the trial budget
+- *(socp)* assemble balance blocks in two row scans without a transpose
+- *(milp)* certify uniform packings with a checked pairwise distance bound
+- *(jkopt)* release v0.1.1
+- *(bench)* report exact plate optima, time and allocation results
+- *(bench)* record proof recovery, conic accuracy and fleet replays
+- *(milp)* probe equal-price schedules and prune unreachable subsets
+- *(hsd)* recover scaled rays, flow anchors and lifted phase-one proofs
+- *(socp)* solve unit-ball load systems with sparse dual Newton steps
+- *(bench)* record pivot, certificate, scheduling and device experiments
+- *(milp)* diversify bounded placement retries after packing cutoffs
+- *(pdhg)* protect dual steps when cone feasibility stalls
+- *(milp)* stabilize primal pivot choices on uniform binary packings
+- *(bench)* record basis rebuild timings and row order sensitivity
+- *(simplex)* retain column positions through dense basis elimination
+- *(milp)* reuse branch paths when parking and resuming search
+- *(bench)* record paired solver results and remaining bottlenecks
+- *(milp)* price complete machine schedules and replay exact covers
+- *(lp)* dissect high-fill Schur systems and defer fallback storage
+- *(bench)* record solver tradeoffs and prioritize unresolved cases
+- *(cpu)* add an opt-in whole-program speed profile and paired measurements
+- *(bench)* run dense assignment auctions in one persistent Metal workgroup
+- *(pdhg)* unstick diagonal restarts and reuse sparse QP storage
+- *(milp)* exclude impossible load profiles with integer slot prices
+- *(socp)* replay native schedules against exact primal and dual bounds
+- *(bench)* separate MILP throughput gains from deadline regressions
+- *(pdhg)* inline scalar CSR products through the row trait
+- *(pdhg)* share CPU row products across four interleaved relaxations
+- *(simplex)* reuse node LP buffers and price contiguous column spans
+- *(bench)* rank remaining bottlenecks from checked solver panels
+- *(milp)* price conflicting assignments and expose root search work
+- *(socp)* recover exact certificates from incidence and audit automatic solves
+- *(hsd)* recover feasible anchors for rays and refine persistent residuals
+- *(hsd)* try bounded simplex refinement near convergence
+- *(lp)* screen wide equalities by normal matrix density
+- *(milp)* certify fixed-charge assignments by pooling integer loads
+
 ## [0.1.1](https://github.com/jkomyno/jkopt/compare/v0.1.0...v0.1.1) - 2026-12-22
 
 ### Added
