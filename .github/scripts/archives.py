@@ -88,6 +88,17 @@ def ready(built, targets):
     return all(built.get(target, {}).get("conclusion") == "success" for target in targets)
 
 
+def poll(run, sha, tag, targets):
+    built = archives(jobs(run), sha, tag)
+    if not all(t in built for t in targets) and api(f"runs/{run}")["status"] == "completed":
+        # Jobs can finish between the two API calls. Read the final list once.
+        built = archives(jobs(run), sha, tag)
+        missing = set(targets) - built.keys()
+        if missing:
+            raise RuntimeError(f"Run {run} did not build {sorted(missing)} for {sha} at {tag}")
+    return built
+
+
 def coordinate(tag, sha, main, intel):
     primary = None if intel else staged(main, sha, tag)
     if primary:
@@ -97,8 +108,8 @@ def coordinate(tag, sha, main, intel):
     mac = primary
     # The outer job timeout also bounds a stalled API call.
     for _ in range(120):
-        base = archives(jobs(primary), sha, tag)
-        apple = base if mac == primary else archives(jobs(mac), sha, tag)
+        base = poll(primary, sha, tag, (*OTHER, *MAC) if mac == primary else OTHER)
+        apple = base if mac == primary else poll(mac, sha, tag, MAC)
         other_ready = ready(base, OTHER)
         mac_ready = ready(apple, MAC)
         if other_ready and mac_ready:
@@ -107,9 +118,6 @@ def coordinate(tag, sha, main, intel):
                 starved(apple[t], datetime.now(timezone.utc)) for t in MAC if t in apple):
             print("Apple Silicon queue exceeded 150s. Switching macOS to Intel.", flush=True)
             mac = dispatch(tag, True, mac_only=True)
-        for run, builds in {primary: base, mac: apple}.items():
-            if not builds and api(f"runs/{run}")["status"] == "completed":
-                raise RuntimeError(f"Run {run} did not build the requested source")
         time.sleep(15)
     raise TimeoutError("Timed out waiting for all six archives")
 

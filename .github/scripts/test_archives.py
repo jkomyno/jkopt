@@ -67,16 +67,27 @@ class Archives(unittest.TestCase):
         self.assertEqual(dispatch.call_count, 2)
         dispatch.assert_called_with(TAG, True, mac_only=True)
 
+    @patch("archives.api", return_value={"status": "completed"})
+    @patch("archives.jobs")
+    def test_incomplete_or_stale_results(self, jobs, api):
+        jobs.return_value = [job(a.MAC[0])]
+        with self.assertRaisesRegex(RuntimeError, a.MAC[1]):
+            a.poll(1, SHA, TAG, a.MAC)
+        jobs.side_effect = [[], [job(t) for t in a.MAC]]
+        self.assertTrue(a.ready(a.poll(1, SHA, TAG, a.MAC), a.MAC))
+
     @patch("archives.jobs")
     @patch("archives.dispatch", return_value=1)
     def test_build_errors_stop_publication(self, dispatch, jobs):
-        jobs.return_value = [job(a.MAC[0], conclusion="failure"), waiting(a.MAC[1])]
+        jobs.return_value = [job(t) for t in a.OTHER] + [
+            job(a.MAC[0], conclusion="failure"), waiting(a.MAC[1])
+        ]
         with self.assertRaises(RuntimeError):
             a.coordinate(TAG, SHA, "", False)
         dispatch.assert_called_once_with(TAG, False)
 
     @patch("archives.time.sleep")
-    @patch("archives.jobs", return_value=[waiting(t) for t in a.MAC])
+    @patch("archives.jobs", return_value=[waiting(t) for t in (*a.MAC, *a.OTHER)])
     @patch("archives.dispatch", return_value=1)
     def test_forced_intel_never_loops(self, dispatch, jobs, sleep):
         with self.assertRaises(TimeoutError):

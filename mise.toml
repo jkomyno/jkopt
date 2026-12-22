@@ -86,7 +86,7 @@ cargo statement-spacing fix --format-first --all-features --snapshot-exclude .cl
 description = "Validate workflows and binary packaging configuration"
 run = [
     "actionlint",
-    "python3 -B -m unittest discover -s .github/scripts",
+    "uv run --no-project --python 3.12 python -B -m unittest discover -s .github/scripts",
     "dist generate --check",
     "dist plan",
 ]
