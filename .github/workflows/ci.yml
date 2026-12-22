@@ -68,8 +68,9 @@ jobs:
           task = os.environ["TASK"]
           config["tasks"] = {task: config["tasks"][task]}
           digest = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
-          print(f"scope={task}-{digest}")
-          print("key=mise-{{platform}}-p{{cache_period}}-" + task + "-" + digest)
+          scope = f"{task}-opt0-{digest}"
+          print(f"scope={scope}")
+          print("key=mise-{{platform}}-p{{cache_period}}-" + scope)
           PY
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
@@ -92,7 +93,14 @@ jobs:
           incremental: false
       - if: matrix.task == 'check-clippy'
         run: mise exec -- cargo fmt --all --check
-      - run: mise run ${{ matrix.task }}
+      - name: Run ${{ matrix.task }}
+        run: |
+          # These two tasks only use Cargo's release profile to build
+          # disposable lint and header tools. Solver tests use their own jobs.
+          case "${{ matrix.task }}" in
+            check-spacing|check-c) export CARGO_PROFILE_RELEASE_OPT_LEVEL=0 ;;
+          esac
+          mise run ${{ matrix.task }}
       - if: matrix.task == 'check-c'
         run: |
           mise run check-release

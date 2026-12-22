@@ -155,7 +155,8 @@ Debug assertions and overflow checks stay enabled in test builds.
 Mr Boxington's GitHub action transports Cargo targets per job. The spacing
 job caches its pinned nightly, driver and build dependencies separately
 and reruns the lint. Changing an unrelated mise task leaves the compiled
-C and spacing tool caches intact. Lean controls and strict replay can run
+C and spacing tool caches intact. CI compiles disposable header and lint
+tools at optimization level zero. Lean controls and strict replay can run
 concurrently once their respective inputs are ready. Python wheels use the
 default release optimization.
 Both packages select the `jkopt` cdylib so maturin skips the web example.
