@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -16,24 +17,66 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  check:
+  validation:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      reuse: ${{ steps.previous.outputs.run }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: github.event_name == 'push'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: previous
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/reuse-ci.sh
+      - if: steps.previous.outputs.run == ''
+        run: echo "Running all checks"
+
+  rust:
+    needs: validation
+    if: needs.validation.outputs.reuse == ''
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [check-core, check-clippy, check-spacing, check-c, check-web]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-      - name: Show mise-managed build tools
+        with:
+          # Task-scoped Dylint and cbindgen are installed after setup.
+          cache_key_prefix: mise-ci-${{ matrix.task }}
+          cache_save_post: true
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: matrix.task == 'check-spacing'
+        with:
+          path: ~/.rustup/toolchains/nightly-*-x86_64-unknown-linux-gnu
+          key: spacing-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml') }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: matrix.task != 'check-spacing'
+        with:
+          key: ${{ matrix.task }}
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - if: matrix.task == 'check-clippy'
+        run: mise exec -- cargo fmt --all --check
+      - run: mise run ${{ matrix.task }}
+      - if: matrix.task == 'check-c'
         run: |
-          mise exec -- rustc --version
-          mise exec -- mbx --version
-      - run: mise run check
-      - run: mise run check-c
-      - run: mise run check-release
-      - run: mise run check-web
-      - run: mise run bench-test
+          mise run check-release
+          mise run bench-test
 
   python:
+    needs: validation
+    if: needs.validation.outputs.reuse == ''
     name: Python (NumPy, CVXPY, PyTorch)
     runs-on: ubuntu-24.04
     steps:
@@ -41,7 +84,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: python-ci
       - name: Build wheel once
@@ -67,6 +110,8 @@ jobs:
           mise exec -- .cache/pytorch/bin/python -B examples/sensitivity.py
 
   msrv:
+    needs: validation
+    if: needs.validation.outputs.reuse == ''
     name: Rust 1.100 (MSRV)
     runs-on: ubuntu-latest
     steps:
@@ -82,6 +127,8 @@ jobs:
           mise exec -- cargo +1.100.0 test --locked
 
   certificates:
+    needs: validation
+    if: needs.validation.outputs.reuse == ''
     name: Lean certificate replay
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -91,3 +138,18 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       - run: mise run check-lean
+
+  # Keep the original required check name and fail closed on unexpected skips.
+  check:
+    if: always()
+    needs: [validation, rust, python, msrv, certificates]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          jq -e '
+            (if (.validation.outputs.reuse // "") == "" then "success" else "skipped" end) as $expected |
+            .validation.result == "success" and
+            all(.rust, .python, .msrv, .certificates; .result == $expected)
+          ' <<< "$JOBS"
