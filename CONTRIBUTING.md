@@ -215,8 +215,10 @@ do not install the controller. Its pinned release has no Intel macOS binary.
 The Intel macOS archive is cross-compiled on Apple Silicon because Mr Boxington
 also has no Intel macOS release asset. The build installs the requested Rust target.
 
-`release-plz.toml` publishes `jkopt` to crates.io via OIDC and tags `v<version>`
-after a release PR merges. `release-plz.yml` then dispatches `release.yml`
+After a release PR merges, Release-plz publishes `jkopt` to crates.io via OIDC
+and tags `v<version>`. The crates.io trusted publisher must match the
+`release-plz.yml` workflow and its `crates-io` environment.
+`release-plz.yml` then dispatches `release.yml`
 (GitHub Release + CLI binaries), `python-wheels.yml` (`jkopt` on PyPI), and
 `python-cuda-wheels.yml` (`jkopt-cuda` on PyPI). You can also run
 `release-all.yml` manually for an existing tag with per-target toggles.
