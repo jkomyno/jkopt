@@ -12,11 +12,27 @@ use super::{Instant, Scaling, Settings};
 use crate::{Csr, Problem, Real, SecondOrderCone};
 
 pub(super) fn exhausted(settings: &Settings, start: Instant, used: u64) -> bool {
+    trial_exhausted(settings, start.elapsed(), used, false)
+}
+
+// Reserve half the iterations for PDHG. A nearly converged Newton trial
+// can use up to three quarters of the wall time.
+pub(super) fn trial_exhausted(
+    settings: &Settings,
+    elapsed: std::time::Duration,
+    used: u64,
+    finishing: bool,
+) -> bool {
     used >= settings.iteration_limit / 2
         || settings.cancelled()
-        || settings
-            .time_limit
-            .is_some_and(|limit| start.elapsed() >= limit / 2)
+        || settings.time_limit.is_some_and(|limit| {
+            let cutoff = if finishing {
+                limit - limit / 4
+            } else {
+                limit / 2
+            };
+            elapsed >= cutoff
+        })
 }
 
 /// A slack or multiplier whose `h ± p` falls below this fraction of its norm

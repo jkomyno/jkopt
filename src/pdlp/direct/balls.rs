@@ -5,7 +5,11 @@
 //! Its negative bounds t below. Smooth the norms, recover both sides,
 //! then require the original, unsmoothed KKT check.
 
-use super::super::{Point, conic::exhausted, kkt};
+use super::super::{
+    Point,
+    conic::{exhausted, trial_exhausted},
+    kkt,
+};
 use super::{
     Factorization, Instant, MAX_REFINEMENT_VALUES, Problem, Settings, SparseColMat, Upper,
 };
@@ -679,8 +683,8 @@ pub(in crate::pdlp) fn solve(
 ) -> Option<(Point, kkt::Kkt)> {
     let sys = System::read(p, || exhausted(settings, start, *used))?;
     let mut newton = Newton::new(&sys)?;
-    let mut charge = || {
-        if exhausted(settings, start, *used) {
+    let mut charge = |finishing: bool| {
+        if trial_exhausted(settings, start.elapsed(), *used, finishing) {
             return None;
         }
 
@@ -695,15 +699,17 @@ pub(in crate::pdlp) fn solve(
     let linked = !sys.free.is_empty();
 
     if linked {
-        charge()?;
+        charge(false)?;
 
         newton.assemble(&sys, &y, 0., &mut d)?;
         newton.solve(&mut y);
 
-        if let Some(result) = dependence::fixed_load(p, &sys, &mut newton, &mut v, &mut charge) {
+        if let Some(result) = dependence::fixed_load(p, &sys, &mut newton, &mut v, || charge(false))
+        {
             return Some(result);
         }
     }
+
     let norm = sys.projection(&y);
 
     if !norm.is_normal() || norm <= 0. {
@@ -732,8 +738,10 @@ pub(in crate::pdlp) fn solve(
     // system needs a smaller reduction in smoothing per step.
     let (rate, threshold) = if linked { (0.5, 0.001) } else { (0.1, 0.035) };
 
+    let mut finishing = false;
+
     for _ in 0..160 {
-        charge()?;
+        charge(finishing)?;
 
         if !mu.is_normal() {
             return None;
@@ -762,7 +770,7 @@ pub(in crate::pdlp) fn solve(
             + usize::from(linked && mu * count < 1e-5 * gamma.abs());
 
         for _ in 0..refine {
-            charge()?;
+            charge(finishing)?;
 
             sys.residual(&y, &d, gamma, mu, &mut residual);
             newton.solve(&mut residual);
@@ -782,6 +790,12 @@ pub(in crate::pdlp) fn solve(
         // and offset - price. Skip reconstruction far from convergence,
         // leaving slack for roundoff in this preliminary sum.
         let scale = 1. + 2. * p.offset().abs() + gamma.abs() + price;
+
+        // A full step with a small smoothing term and a close objective
+        // pair earns extra time. Only the original residual check below
+        // can accept the point.
+        finishing =
+            step == 1. && mu * count <= 0.01 * scale && (gamma - price).abs() <= 0.01 * scale;
 
         if step == 1. && (gamma - price).abs() <= 2. * settings.tolerance.max(1e-12) * scale {
             sys.recover(&y, &d, gamma, mu, &mut point);
@@ -1024,6 +1038,24 @@ mod tests {
         for i in 0..rhs.len() {
             assert!((rhs[i] + (plus[i] - minus[i]) / (2. * h)).abs() < 1e-9);
         }
+    }
+
+    #[test]
+    fn finishing_extends_only_the_time_for_a_trial() {
+        use std::time::Duration;
+        let settings = Settings {
+            iteration_limit: 64,
+            time_limit: Some(Duration::from_millis(500)),
+            ..Settings::default()
+        };
+
+        let stopped = |ms, used, finishing| {
+            trial_exhausted(&settings, Duration::from_millis(ms), used, finishing)
+        };
+        assert!(stopped(250, 18, false));
+        assert!(!stopped(250, 18, true));
+        assert!(stopped(375, 18, true));
+        assert!(stopped(250, 32, true));
     }
 
     #[test]
