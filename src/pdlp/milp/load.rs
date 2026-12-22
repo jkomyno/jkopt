@@ -309,7 +309,7 @@ fn place(
         turn * rest.len()
     } else {
         let key = turn * 64 + rest.len();
-        (key.wrapping_mul(0x9e37_79b9) & 0xffff_ffff) >> 12
+        ((key as u32).wrapping_mul(0x9e37_79b9) >> 12) as usize
     };
 
     let offset = start % job.options.len();
