@@ -31,8 +31,11 @@ class Cbf(NamedTuple):
     b: list[tuple[int, float]]
 
 
-def read(text):
-    """Parse CBF text, raising Unsupported for integer, PSD, power or exponential models."""
+def read(text, *, number=float):
+    """Parse linear and second-order cones. Use number=Fraction to retain decimal data.
+
+    Raise Unsupported for integer, PSD, power or exponential models.
+    """
     lines = (line.strip() for line in text.splitlines())
     lines = (line for line in lines if line and not line.startswith("#"))
     sense, n, m, c0 = None, None, 0, 0.0
@@ -55,7 +58,7 @@ def read(text):
             *index, value = next(lines).split()
             if len(index) != width:
                 raise ValueError("wrong coordinate arity")
-            yield *map(int, index), float(value)
+            yield *map(int, index), number(value)
 
     for keyword in lines:
         if keyword in UNSUPPORTED:
@@ -77,7 +80,7 @@ def read(text):
         elif keyword == "OBJACOORD":
             c = list(entries(1))
         elif keyword == "OBJBCOORD":
-            c0 = float(next(lines))
+            c0 = number(next(lines))
         elif keyword == "ACOORD":
             a = list(entries(2))
         elif keyword == "BCOORD":

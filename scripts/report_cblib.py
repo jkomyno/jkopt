@@ -26,7 +26,11 @@ def load(paths):
                 row["round"] = int(row["round"])
                 row["claimed"] = row["claimed"] == "True"
                 row["verified"] = row["verified"] == "True"
-                row["worst"] = max(row[key] for key in ("primal", "cone", "dual", "gap"))
+                row["kkt_pass"] = row.get("kkt_pass", str(row["verified"])) == "True"
+                bound = row.get("bound_error")
+                row["bound_error"] = float(bound) if bound else None
+                row["worst"] = max(row["primal"], row["cone"], row["dual"], row["gap"],
+                                   row["bound_error"] or 0.)
                 rows.append(row)
     return rows
 
@@ -61,11 +65,12 @@ def main():
         lines.append([
             tol(tolerance), solver, len(cases),
             ", ".join(str(sum(row["claimed"] for row in rs)) for rs in per_round),
+            ", ".join(str(sum(row["kkt_pass"] for row in rs)) for rs in per_round),
             ", ".join(str(sum(row["verified"] for row in rs)) for rs in per_round),
             ", ".join(str(sum(cost(row, 10) < row["limit"] for row in rs)) for rs in per_round),
             f"{median(sgm10([cost(row) for row in rs]) for rs in per_round):.3f} s",
         ])
-    table(["Tolerance", "Solver", "Instances", "Claimed success", "Verified",
+    table(["Tolerance", "Solver", "Instances", "Claimed success", "KKT pass", "Verified",
            "Within 10x tolerance", "SGM10, median of rounds"], lines)
 
     lines = []
@@ -129,10 +134,11 @@ def main():
             lines.append([name, len(case), sum(row["verified"] for row in case.values()),
                           row["status"], f"{row['seconds']:.2f}",
                           *(f"{row[key]:.1e}" for key in ("primal", "cone", "dual", "gap",
-                                                          "objective_error"))])
+                                                          "objective_error")),
+                          "-" if row["bound_error"] is None else f"{row['bound_error']:.1e}"])
         if lines:
             table(["Instance", "Rounds", "Verified", "Status", "Seconds", "Primal", "Cone",
-                   "Dual", "Gap", "Objective error"], lines)
+                   "Dual", "Gap", "Archive error", "Bound error"], lines)
 
 
 if __name__ == "__main__":
