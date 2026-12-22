@@ -1,0 +1,9 @@
+model	build	limit_s	status	seconds	peak_rss_bytes	peak_footprint_bytes
+nql30	before	4	Optimal	0.387771	6832128	5701992
+nql30	after	4	Optimal	0.102466	9977856	8880488
+nql60	before	4	Optimal	2.9935430000000003	17006592	15892864
+nql60	after	4	Optimal	0.818329	30998528	29917568
+qssp30	before	4	TimeLimit	4.004786	10158080	9027944
+qssp30	after	4	Optimal	0.050754	11419648	10322280
+qssp60	before	4	TimeLimit	4.022861	38780928	37667200
+qssp60	after	4	Optimal	0.14332899999999998	43728896	42238336

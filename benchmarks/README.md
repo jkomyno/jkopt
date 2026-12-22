@@ -3,6 +3,9 @@
 Rust benchmarks use the public interface of the crate. Downloaded inputs
 live in the untracked `.cache/` directory.
 
+[LP proofs, unit balls and fleet scheduling](recovery.md) reports
+verified improvements, remaining timeouts and the sparse solver's memory cost.
+
 [Pivot selection, LP proofs, cones and fleet scheduling](solver-progress.md)
 reports row-order tests, certificate recovery and held-out schedules.
 

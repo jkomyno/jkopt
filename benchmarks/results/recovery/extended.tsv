@@ -1,0 +1,2 @@
+round	solver	name	tolerance	limit	status	claimed	seconds	primal	cone	dual	gap	objective	objective_error	verified
+1	jkopt-direct-f64-auto	nql180	1e-08	60.0	Optimal	True	17.619827292	6.923323532856545e-11	0.0	2.789141378241086e-12	7.545076397314294e-09	-0.9277286195350707	8.46753047817339e-05	True
