@@ -320,6 +320,55 @@ fn denominator(v: f64, tolerance: f64, limit: f64) -> Option<f64> {
     }
 }
 
+// A simplex ray has arbitrary scale. Normalize its smallest significant
+// entry to one, then look for a common denominator of the remaining
+// components. Only the original box, rows and slope can accept a trial.
+fn rescale_direction(
+    problem: &Problem,
+    ray: &[f64],
+    expired: &impl Fn() -> bool,
+) -> Option<Vec<f64>> {
+    if ray.len() != problem.num_vars()
+        || ray.len() > 4096
+        || expired()
+        || !ray.iter().all(|v| v.is_finite())
+    {
+        return None;
+    }
+
+    let norm = ray.iter().map(|v| v.abs()).fold(0., f64::max);
+    let unit = ray
+        .iter()
+        .map(|v| v.abs())
+        .filter(|&v| v > norm * 1e-10)
+        .fold(f64::INFINITY, f64::min);
+
+    if !unit.is_finite() {
+        return None;
+    }
+
+    let mut trial: Vec<_> = ray
+        .iter()
+        .map(|&v| if v.abs() < unit { 0. } else { v / unit })
+        .collect();
+
+    if improves(problem, &trial) {
+        return Some(trial);
+    }
+
+    let mut scale = 1.;
+
+    for &v in &trial {
+        scale *= denominator(v * scale, 1e-9 * scale, (1u64 << 24) as f64 / scale)?;
+    }
+
+    for value in &mut trial {
+        *value = (*value * scale).round();
+    }
+
+    improves(problem, &trial).then_some(trial)
+}
+
 /// Certifies a simplex ray from the first candidate point that is
 /// feasible in exact arithmetic, possibly after a step along the ray,
 /// which adds slack to every row the ray leaves. A ray such as
@@ -334,7 +383,8 @@ pub(super) fn unbounded(
     let direction = if improves(problem, &direction) {
         direction
     } else {
-        short_ratio(problem, &direction, |d| improves(problem, d), expired)?
+        rescale_direction(problem, &direction, &expired)
+            .or_else(|| short_ratio(problem, &direction, |d| improves(problem, d), expired))?
     };
 
     let length = direction.iter().fold(0., |m: f64, v| m.max(v.abs()));
@@ -579,6 +629,26 @@ pub(super) fn detect(
 mod tests {
     use super::*;
     use crate::Csr;
+
+    #[test]
+    fn rational_scaling_requires_an_improving_direction_on_every_row() {
+        let p = Problem::minimize(
+            vec![-1., 0., 0.],
+            Csr::from_triplets(2, 3, [(0, 0, 200.), (0, 1, -1.), (1, 1, 1.), (1, 2, -7.)]).unwrap(),
+            Bounds::equal_to(vec![0.; 2]).unwrap(),
+            Bounds::nonnegative(3),
+        )
+        .unwrap();
+
+        let noisy = [0.005, 1., 1. / 7.];
+        assert!(!improves(&p, &noisy));
+        assert!(rescale_direction(&p, &noisy, &|| true).is_none());
+        assert!(rescale_direction(&p, &[0.005, 1., 0.], &|| false).is_none());
+        assert!(rescale_direction(&p, &noisy.map(|v| -v), &|| false).is_none());
+        let d = rescale_direction(&p, &noisy, &|| false).unwrap();
+        assert_eq!(d, [7., 1400., 200.]);
+        assert!(improves(&p, &d));
+    }
 
     #[test]
     fn an_unbounded_ray_needs_a_feasible_start_even_below_one_ulp() {
