@@ -7,6 +7,99 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1](https://github.com/jkomyno/jkopt/compare/v0.1.0...v0.1.1) - 2026-12-22
+
+### Added
+
+- *(hsd)* recover joint feasible anchors and boxed infeasibility proofs
+- *(examples)* test noisy tracking, learned weights and continuous path clearance
+- *(socp)* reduce assignment cones to sparse simplex exchanges
+- *(bench)* checkpoint native solver comparisons and report speed and accuracy
+- *(bench)* fetch inputs and select local GPUs with opt-in Modal runs
+- *(cli)* add the hsd solve method
+- *(pdlp)* check bound propagation before self-dual iterations
+- *(pdlp)* add homogeneous self-dual PDHG for LPs after H-PDLP
+- *(bench)* add a MIPLIB 2017 Infeas sample and a certificate harness
+- *(qp)* try PDHCG-II inexact proximal steps behind a switch
+- *(qp)* step diagonal quadratics exactly and split the others
+- *(milp)* round disjoint choice rows under packing capacities at the root
+- *(embedded)* stress the quadrotor MPC under gusts, sensor error and delay
+- *(socp)* verify SOCP witnesses and recover conic infeasibility rays
+- *(milp)* run several pump trajectories over one packed projection
+- *(milp)* round pump targets with guarded fix-and-propagate
+- *(milp)* add a PDHG feasibility pump at the root
+- *(web)* compare PDHG trajectories on a production planning problem
+- *(hooks)* expose opt-in PDHG step observation in Rust and Wasm
+- *(embedded)* verify waypoint guidance and blocked-route certificates in f64
+- *(embedded)* emit static Lorentz cone blocks and affine offsets
+- *(embedded)* stop at tolerance and run MPC from an offline plan
+- *(embedded)* add allocation-free no_std kernel crate
+- *(nlp)* add SQP nonlinear optimization prototype with damped BFGS and elastic fallback
+
+### Fixed
+
+- *(milp)* keep the assignment retry order portable on wasm32
+- *(release)* keep the source-only embedded crate out of the solver release
+- *(socp)* isolate forced loads and accelerate sparse Newton steps
+- *(hsd)* recover feasible anchors across shared columns and mixed rows
+- *(socp)* recover split assignments across price ties
+- *(bench)* audit MILP evidence and cover all families early
+- *(nlp)* solve SQP subproblems to a tenth of the old tolerance
+- *(cli)* report continuous dual objectives as estimates
+- *(web)* reject integer and indicator models before preparing a session
+- *(ci)* fix PyPI action name, uv shim, CUDA dynamic build, and mise-action v5.6.2
+
+### Other
+
+- *(bench)* report exact plate optima, time and allocation results
+- *(bench)* record proof recovery, conic accuracy and fleet replays
+- *(milp)* probe equal-price schedules and prune unreachable subsets
+- *(hsd)* recover scaled rays, flow anchors and lifted phase-one proofs
+- *(socp)* solve unit-ball load systems with sparse dual Newton steps
+- *(bench)* record pivot, certificate, scheduling and device experiments
+- *(milp)* diversify bounded placement retries after packing cutoffs
+- *(pdhg)* protect dual steps when cone feasibility stalls
+- *(milp)* stabilize primal pivot choices on uniform binary packings
+- *(bench)* record basis rebuild timings and row order sensitivity
+- *(simplex)* retain column positions through dense basis elimination
+- *(milp)* reuse branch paths when parking and resuming search
+- *(bench)* record paired solver results and remaining bottlenecks
+- *(milp)* price complete machine schedules and replay exact covers
+- *(lp)* dissect high-fill Schur systems and defer fallback storage
+- *(bench)* record solver tradeoffs and prioritize unresolved cases
+- *(cpu)* add an opt-in whole-program speed profile and paired measurements
+- *(bench)* run dense assignment auctions in one persistent Metal workgroup
+- *(pdhg)* unstick diagonal restarts and reuse sparse QP storage
+- *(milp)* exclude impossible load profiles with integer slot prices
+- *(socp)* replay native schedules against exact primal and dual bounds
+- *(bench)* separate MILP throughput gains from deadline regressions
+- *(pdhg)* inline scalar CSR products through the row trait
+- *(pdhg)* share CPU row products across four interleaved relaxations
+- *(simplex)* reuse node LP buffers and price contiguous column spans
+- *(bench)* rank remaining bottlenecks from checked solver panels
+- *(milp)* price conflicting assignments and expose root search work
+- *(socp)* recover exact certificates from incidence and audit automatic solves
+- *(hsd)* recover feasible anchors for rays and refine persistent residuals
+- *(hsd)* try bounded simplex refinement near convergence
+- *(lp)* screen wide equalities by normal matrix density
+- *(milp)* certify fixed-charge assignments by pooling integer loads
+- prioritize algorithm and device selection
+- prioritize HSD certificate recovery and record solver decisions
+- *(pdlp)* accelerate HSD certificate searches and refine near-feasible solutions
+- *(pdlp)* apply statement spacing to the self-dual solver
+- *(qp)* drop the PDHCG-II experiment
+- *(qp)* bound the setup power iterations of the new QP steps
+- *(references)* add H-PDLP and the MIPLIB 2017 Infeas benchmark
+- reprioritize open problems and add architecture audit plans
+- *(references)* add the PDFP feasibility pump and its large MIPLIB list
+- *(threads)* reuse PDHG reductions and enter the pool once per batch
+- *(sqp)* defer dense BFGS storage until the first subproblem
+- enable Colab pip install in notebooks and add Open in Colab badges
+- *(release)* add PyPI readme/urls metadata and fix 0.1.0 changelog date
+- *(release)* add Linux arm64 and Windows arm64 CLI binary targets
+- add self-contained VHS CLI demo recording to README
+- streamline README in STE80 style and move contributor setup to CONTRIBUTING.md
+
 ### Added
 
 - cancel solves and read their progress through `Control`
