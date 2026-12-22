@@ -154,7 +154,10 @@ Linux CI omits debug symbols and incremental state on disposable runners.
 Debug assertions and overflow checks stay enabled in test builds.
 Mr Boxington's GitHub action transports Cargo targets per job. The spacing
 job caches its pinned nightly, driver and build dependencies separately
-and reruns the lint. Default release optimization applies to Python wheels.
+and reruns the lint. Changing an unrelated mise task leaves the compiled
+C and spacing tool caches intact. Lean controls and strict replay can run
+concurrently once their respective inputs are ready. Python wheels use the
+default release optimization.
 Both packages select the `jkopt` cdylib so maturin skips the web example.
 
 The [archive workflow](.github/workflows/binary-build.yml) previews all six

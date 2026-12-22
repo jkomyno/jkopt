@@ -55,11 +55,26 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      - name: Scope compiled tool caches to the task and toolchain
+        id: tools
+        if: matrix.task == 'check-spacing' || matrix.task == 'check-c'
+        env:
+          TASK: ${{ matrix.task }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import hashlib, json, os, tomllib
+          with open("mise.toml", "rb") as f:
+              config = tomllib.load(f)
+          task = os.environ["TASK"]
+          config["tasks"] = {task: config["tasks"][task]}
+          digest = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
+          print(f"scope={task}-{digest}")
+          print("key=mise-{{platform}}-p{{cache_period}}-" + task + "-" + digest)
+          PY
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          # Only install-on-demand tasks need separate post-job tool caches.
-          cache_key_prefix: ${{ (matrix.task == 'check-spacing' || matrix.task == 'check-c') && matrix.task || 'mise-v1' }}
-          cache_save_post: ${{ matrix.task == 'check-spacing' || matrix.task == 'check-c' }}
+          cache_key: ${{ steps.tools.outputs.key }}
+          cache_save_post: ${{ steps.tools.outputs.scope != '' }}
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         if: matrix.task == 'check-spacing'
         with:
@@ -69,7 +84,7 @@ jobs:
             ~/.rustup/toolchains/nightly-*-x86_64-unknown-linux-gnu
             ~/.dylint_drivers
             target/statement-spacing/dylint
-          key: spacing-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'dylint.toml') }}
+          key: spacing-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.scope }}-${{ hashFiles('dylint.toml') }}
       - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1
         if: matrix.task != 'check-spacing'
         with:

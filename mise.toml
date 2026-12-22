@@ -161,15 +161,21 @@ set -eu
 description = "Build the release solver and certificate examples"
 run = "cargo build --locked --release --bin jkopt --example lean_cone --example lean_rays --example lean_rows"
 
-[tasks.check-lean]
-description = "Replay LP, QP, SOCP and MILP certificates and reject invalid proofs"
+[tasks.lean-controls]
+description = "Reject invalid certificates using the real verifier"
+depends = ["build-lean"]
+tools = { "github:leanprover/lean4" = "4.36.0" }
+run = "python3 -B verification/test_certificate.py"
+
+[tasks.lean-replay]
+description = "Replay CPU certificates and audit theorem dependencies"
 depends = ["build-lean", "build-witnesses"]
 tools = { "github:leanprover/lean4" = "4.36.0" }
-run = """
-set -eu
-python3 -B verification/test_certificate.py
-python3 -B verification/replay.py target/release/jkopt --strict
-"""
+run = "python3 -B verification/replay.py target/release/jkopt --strict"
+
+[tasks.check-lean]
+description = "Replay LP, QP, SOCP and MILP certificates and reject invalid proofs"
+depends = ["lean-controls", "lean-replay"]
 
 [tasks.setup]
 description = "Prepare a fresh clone: benchmark submodules, bench dependencies and the small inputs"
