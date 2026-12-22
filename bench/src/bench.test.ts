@@ -351,3 +351,19 @@ test("device comparison matches precision and keeps a failed held-out choice", (
   expect(deviceTable(summarize(rows)[0]!)).toContain("10.00×");
   expect(deviceTable(summarize(rows.filter((r) => r.variant !== "cpu-f32"))[0]!)).not.toContain("5.00×");
 });
+
+test("LP replay separates archive agreement from input rounding across complete trials", () => {
+  const proof = row({ suite: "miplib-infeas", status: "infeasible", ref_status: "infeasible",
+    objective: null, ref_objective: null, lp_proof: "binary64" });
+  const rounded = parseRow({ ...proof, instance: "rounded", checked: false, ref_status: "unbounded",
+    lp_proof: "input_rounding" });
+  expect(() => parseRow({ ...rounded, checked: true })).toThrow("invalid LP proof");
+  expect(() => parseRow({ ...proof, lp_proof: "input_rounding" })).toThrow("invalid LP proof");
+  const rows = [proof, rounded].flatMap((r) => [r, { ...r, trial: 1 }]);
+  rows.push({ ...proof, instance: "partial" }, { ...proof, instance: "legacy", schema: 1 });
+  const settings = summarize(rows);
+  expect(settings[0]!.summary[0]!.solved).toBe(1);
+  const report = renderFamily([{ machine: "m", manifests: [], settings }], "lp")!;
+  expect(report).toContain("| jkopt/cpu-f64 | 2 | 1 | 1 |");
+  expect(report).toContain("infeasible (binary64 verified, input rounding)");
+});

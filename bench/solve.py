@@ -41,6 +41,7 @@ import certifi  # noqa: E402
 import highspy  # noqa: E402
 import numpy as np  # noqa: E402
 import trace_solvers as ts  # noqa: E402
+import verify_decimal_hsd  # noqa: E402
 import verify_maros  # noqa: E402
 import verify_rays  # noqa: E402
 
@@ -319,7 +320,20 @@ def checked(job, row, status):
     claim["status"] = CLAIM.get(status, row["status"])
     if job.suite == "miplib-infeas":
         # The relaxation worker creates the marker only after Certificate::verify.
-        ok = status == job.case["status"] and job.point.is_file() and job.point.read_text() == status
+        verified = (status in ("infeasible", "unbounded") and not row.get("error")
+                    and job.point.is_file() and job.point.read_text() == status)
+        ok = verified and status == job.case["status"]
+        if verified:
+            claim["lp_proof"] = "binary64"
+            # Only attribute disagreement to input rounding after replaying
+            # the decimal half-line against this exact decompressed file.
+            name = job.case["name"]
+            if (not ok and status == "infeasible" and job.case["status"] == "unbounded"
+                    and name in verify_decimal_hsd.INPUTS.values()):
+                witness = ROOT / "benchmarks/results/hsd-exact" / f"{name}.decimal.tsv"
+                model, _ = verify_decimal_hsd.check(job.path, witness)
+                if model == name:
+                    claim["lp_proof"] = "input_rounding"
     elif job.family == "milp":
         try:
             ok = milp_checked(job, claim)
@@ -558,6 +572,8 @@ def measure(args, case, source, tmp):
         except (ValueError, OSError, KeyError, ArithmeticError) as error:
             ok, claim = False, row
             out["error"] = f"check: {error}"
+        if args.suite == "miplib-infeas":
+            out["lp_proof"] = claim.get("lp_proof")
         if family == "milp":
             out["milp"] = claim.get("milp")
             out["error"] = claim.get("error") or out["error"]

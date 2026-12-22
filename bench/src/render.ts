@@ -38,6 +38,7 @@ export interface Outcome {
   on_time: boolean;
   late: boolean;
   solved: boolean;
+  lp_proof?: Row["lp_proof"];
   milp?: {
     sense: "min" | "max" | null;
     objective: number | null;
@@ -157,6 +158,8 @@ function outcome(rows: Row[], trials: number): Outcome {
   }
   return {
     complete, checked, on_time, late, solved, milp,
+    lp_proof: complete && rows.every((r) => !r.error && r.schema !== 1 && r.lp_proof === first.lp_proof &&
+      r.status === first.status && r.ref_status === first.ref_status) ? first.lp_proof : undefined,
     times: solved ? range(rows.map((r) => r.solve_ms!)) : null,
     primal: pick((r) => r.primal),
     dual: pick((r) => r.dual),
@@ -369,6 +372,19 @@ export function overview(s: Setting): string {
   ]);
   const note = s.unavailable.length ? `\n\nUnavailable for some or all inputs — ${s.unavailable.join(", ")}.` : "";
   const result = table(head, head.map((_, i) => i ? "r" : "l"), rows) + note;
+  if (s.suite === "miplib-infeas" && s.summary.some(({ series }) =>
+    Object.values(s.outcomes[series]!).some((o) => o.lp_proof))) {
+    const evidence = table(
+      ["Solver", "Binary64 proofs", "Of which match archive", "Of which differ after rounding"],
+      ["l", "r", "r", "r"],
+      s.summary.map(({ series }) => {
+        const proofs = Object.values(s.outcomes[series]!).filter((o) => o.lp_proof);
+        return [series, String(proofs.length), String(proofs.filter((o) => o.checked).length),
+          String(proofs.filter((o) => o.lp_proof === "input_rounding").length)];
+      }),
+    );
+    return result + "\n\n" + evidence + "\n\nProof counts include late returns. Solved cases require on-time archive agreement.";
+  }
   if (!milp || !s.summary.length) return result;
   if (!s.summary.some((m) => m.milp)) return result + "\n\nLegacy run. Separate MILP evidence is unavailable.";
   const evidence = table(
@@ -428,7 +444,7 @@ function perInstance(s: Setting, cell: (o: Outcome) => string, best?: (o: Outcom
     const top = Math.min(...scores.filter((v): v is number => v != null));
     return [
       i,
-      s.family === "milp" ? [reference, label].filter((x) => x != null).join(" ") || "-" : sig(reference ?? null, 8),
+      s.suite === "miplib-infeas" ? label ?? "-" : s.family === "milp" ? [reference, label].filter((x) => x != null).join(" ") || "-" : sig(reference ?? null, 8),
       ...values.map((o, k) => {
         if (!o) return "-";
         if (!o.complete) return "partial";
@@ -438,6 +454,10 @@ function perInstance(s: Setting, cell: (o: Outcome) => string, best?: (o: Outcom
           const value = cell(o);
           const suffix = [mark, ...o.milp.errors.map((e) => e.replaceAll("|", "\\|").replaceAll("\n", " "))].filter(Boolean);
           return suffix.length ? `${value} (${suffix.join(", ")})` : value;
+        }
+        if (o.lp_proof && !o.checked) {
+          const reason = o.lp_proof === "input_rounding" ? "input rounding" : "archive mismatch";
+          return `${o.status} (binary64 verified, ${reason}${o.late ? ", late" : ""})`;
         }
         if (o.late) return o.checked ? "checked (late)" : "late";
         if (!o.on_time && o.checked) return "checked (no valid time)";

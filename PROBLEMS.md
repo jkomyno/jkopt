@@ -27,8 +27,9 @@ builds on the [plate study](benchmarks/plates.md),
    matches and two rounding disagreements are now explained.
    Exact decimal half-lines prove unboundedness on `dws012-02_ub`
    and `atlanta-ip_ub`. Binary64 inputs instead separate by 2⁻⁴⁹
-   and 2⁻⁵³. Keep these out of the agreement count. Extend automated
-   reporting to distinguish input rounding from failed verification.
+   and 2⁻⁵³. The scorecard separates replay, agreement and input
+   rounding. Test new witnesses on unseen archives and preserve the
+   three-second `atlanta-ip_if` control.
 3. **Expand [SOCP coverage](benchmarks/packing-and-plates.md#socp).**
    At 1e-6 and 0.5 seconds the final pair tied at 24/41. At 0.4 seconds
    `qssp90` improved from 0/5 to 5/5. Both 180 grids have independent

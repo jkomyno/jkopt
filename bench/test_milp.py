@@ -52,6 +52,25 @@ class MilpEvidenceTest(unittest.TestCase):
                         milp=lambda job: dict(status=status, seconds=0.1, **fields)):
             return solve.measure(self.args, self.case, self.path, self.tmp)
 
+    def test_lp_marker_and_reference_are_independent(self):
+        job = SimpleNamespace(suite="miplib-infeas", point=self.point, path=self.path,
+                              case={"status": "unbounded", "name": "tiny"})
+        row = {"status": "Infeasible"}
+        for marker in ("", "unbounded"):
+            self.point.write_text(marker)
+            ok, claim = solve.checked(job, row, "infeasible")
+            self.assertFalse(ok)
+            self.assertNotIn("lp_proof", claim)
+        self.point.write_text("infeasible")
+        ok, claim = solve.checked(job, row, "infeasible")
+        self.assertFalse(ok)
+        self.assertEqual(claim["lp_proof"], "binary64")
+        job.case["name"] = "atlanta-ip_ub"
+        with self.assertRaisesRegex(ValueError, "pinned"):
+            solve.checked(job, row, "infeasible")
+        job.case["status"] = "infeasible"
+        self.assertTrue(solve.checked(job, row, "infeasible")[0])
+
     def test_unknown_infeasible_is_unsupported(self):
         self.case.update(status="unkn", objective="")
         row = self.measure("Infeasible")

@@ -33,6 +33,8 @@ export type Status = (typeof STATUSES)[number];
 export interface Measurement {
   family: Family;
   milp?: MilpEvidence | null;
+  /** A verified LP certificate. Input rounding also requires a replayed decimal half-line. */
+  lp_proof?: "binary64" | "input_rounding" | null;
   suite: string;
   instance: string;
   solver: string;
@@ -111,6 +113,7 @@ const oneOf =
 
 const MEASUREMENT: Record<keyof Measurement, Check> = {
   family: oneOf(FAMILIES),
+  lp_proof: (v) => v === null || v === "binary64" || v === "input_rounding",
   milp: (v) => {
     if (v === null) return true;
     if (typeof v !== "object") return false;
@@ -172,6 +175,12 @@ function validate<T extends Measurement>(r: T, what: string): T {
   const first = r.first_incumbent_ms;
   if (first != null && (first < 0 || r.solve_ms == null || first > r.solve_ms || r.objective == null)) {
     throw new TypeError(`${what}: invalid first_incumbent_ms`);
+  }
+  if (r.lp_proof && (r.family !== "lp" || r.suite !== "miplib-infeas" || r.error ||
+      !["infeasible", "unbounded"].includes(r.status) || !["infeasible", "unbounded"].includes(r.ref_status ?? "") ||
+      r.checked !== (r.status === r.ref_status) ||
+      (r.lp_proof === "input_rounding" && (r.status !== "infeasible" || r.ref_status !== "unbounded")))) {
+    throw new TypeError(`${what}: invalid LP proof`);
   }
   if (r.family !== "milp") return r;
   const e = r.milp;

@@ -16,6 +16,13 @@ MPS files. The existing Lean suite covers other examples.
 | [dws012-02_ub](results/hsd-exact/dws012-02_ub.tsv) | Inconsistent unit balances | 0 pivots | 14.6 ms | Disagrees |
 | [atlanta-ip_ub](results/hsd-exact/atlanta-ip_ub.tsv) | Inconsistent capacity | 0 pivots | 12.8 ms | Disagrees |
 
+The benchmark adapter records `lp_proof` only after a matching solver
+marker. A verified discrepancy is marked `input_rounding` only after
+a second, exact decimal replay. The report counts binary64 proofs,
+reference agreement and these rounding cases separately across
+complete trials. A late proof still counts as evidence. Only on-time
+matches earn solved credit. Legacy rows supply no new proof evidence.
+
 The three-second control `atlanta-ip_if` passed in 1.85 s. The
 [154 feasible controls](results/hsd-exact/feasible.tsv) all passed at
 1e-4 and 1e-8. Iterations, residuals and objectives matched the
@@ -102,7 +109,6 @@ For infeasibility the check prints the strict separation and number
 of ordinary propagation passes. For unboundedness it reports the
 objective improvement along the direction. Each linked TSV can be
 used as the witness without rerunning the solver.
-
 
 To check the two decimal witnesses, point `models` at the directory
 of decompressed archive inputs and run
