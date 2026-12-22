@@ -3,6 +3,10 @@
 Rust benchmarks use the public interface of the crate. Downloaded inputs
 live in the untracked `.cache/` directory.
 
+[Peak assignments, grid loads and fleet scheduling](peak-and-grid.md)
+reports a closed assignment bound, faster large grid solves and
+two scheduling replays with independently checked costs.
+
 [HSD witnesses and archive agreement](hsd-exact.md) separates
 60 verified binary64 results from 58 archive matches and includes
 the four new witnesses for independent replay.

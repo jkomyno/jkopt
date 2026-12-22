@@ -16,9 +16,10 @@ builds on the [plate study](benchmarks/plates.md),
 1. **Improve MILP bounds beyond uniform packings.** A checked
    [distance bound](benchmarks/packing-and-plates.md#milp) closes
    `cod105` at −12 before simplex, including 12 permuted inputs.
-   Dense updates cut `assign1-5-8` time by 14% at 2,500 nodes. Its
-   incumbent and bound remain 212 and 186.78535. Target that gap
-   and the incumbent variation across row orders. Keep the
+   The [peak partition search](benchmarks/peak-and-grid.md#peak-assignments)
+   proves 212 on `assign1-5-8` and 12 permutations. Median time
+   rose from 349 to 428 ms. Test larger, asymmetric partitions
+   and improve the residual load bound near the visit cap. Keep the
    [pump time share](benchmarks/speed.md#mixed-integer-programs)
    and weighted branching until a change improves both incumbent and
    bound quality on unseen inputs.
@@ -34,8 +35,10 @@ builds on the [plate study](benchmarks/plates.md),
    At 1e-6 and 0.5 seconds the final pair tied at 24/41. At 0.4 seconds
    `qssp90` improved from 0/5 to 5/5. Both 180 grids have independent
    objective bounds. Peak RSS on `qssp180` fell from 353 to 324 MB.
-   Both still miss the short deadline. Profile their factorization and test the
-   remaining non-plate families. Preserve the rounded-coefficient
+   [Fewer centering steps](benchmarks/peak-and-grid.md#grid-loads)
+   cut median `qssp180` time from 2.01 to 1.43 seconds. Both 180
+   grids still miss the short deadline. Profile linked NQL systems
+   and test non-plate families. Preserve the rounded-coefficient
    controls, the zero loads on the three smaller NQL grids and
    the fixed-radius and weak-dependence tests.
 4. **Choose the [algorithm and device](#algorithm-and-device-selection) on unseen inputs.**
@@ -43,13 +46,12 @@ builds on the [plate study](benchmarks/plates.md),
    standalone Metal pulled ahead after six or seven solves at 708
    and two or three at 768. Validate library session reuse and repeat
    on another device before changing automatic selection.
-5. **Improve [shared-slot fleet packing](benchmarks/recovery.md#fleet-scheduling).**
-   Both orders of seed 9243 now reach 571. On the first fresh comparison
-   on-time optima rose from 270 to 272 out of 300, but total excess cost
-   rose from 522 to 526. The repeat gained the same two optima and
-   reduced excess from 522 to 519. Stabilize the handoff on 9702,
-   9705 and 9902. Keep the 4,136 archived controls and reserve seeds
-   above 9950 for fresh tests.
+5. **Improve [shared-slot fleet packing](benchmarks/peak-and-grid.md#fleet-scheduling).**
+   Both orders of 9702, 9705 and 9902 close at the reference. On
+   the repeat 4,062 of 4,136 archived runs and 290 of the next 300
+   passed. Watch the time budget on 8740. Both fresh runs proved
+   294 of 300. Improve returned costs on 10110, 10145 and 10206.
+   Keep the reference check on 10244 and reserve seeds above 10250.
 
 ## Algorithm and device selection
 
