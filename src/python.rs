@@ -690,7 +690,7 @@ impl PyCertificate {
     fn kind(&self) -> &'static str {
         match &self.0 {
             Certificate::Infeasible { .. } => "infeasible",
-            Certificate::Unbounded { .. } => "unbounded",
+            Certificate::Unbounded { .. } | Certificate::RationalUnbounded { .. } => "unbounded",
         }
     }
 
@@ -698,7 +698,7 @@ impl PyCertificate {
     fn y<'py>(&self, py: Python<'py>) -> Option<Array<'py>> {
         match &self.0 {
             Certificate::Infeasible { y } => Some(y.to_pyarray(py)),
-            Certificate::Unbounded { .. } => None,
+            Certificate::Unbounded { .. } | Certificate::RationalUnbounded { .. } => None,
         }
     }
 
@@ -707,6 +707,17 @@ impl PyCertificate {
         match &self.0 {
             Certificate::Infeasible { .. } => None,
             Certificate::Unbounded { feasible, .. } => Some(feasible.to_pyarray(py)),
+            Certificate::RationalUnbounded {
+                numerators,
+                denominator,
+                ..
+            } => Some(
+                numerators
+                    .iter()
+                    .map(|&x| x as f64 / *denominator as f64)
+                    .collect::<Vec<_>>()
+                    .to_pyarray(py),
+            ),
         }
     }
 
@@ -715,6 +726,13 @@ impl PyCertificate {
         match &self.0 {
             Certificate::Infeasible { .. } => None,
             Certificate::Unbounded { direction, .. } => Some(direction.to_pyarray(py)),
+            Certificate::RationalUnbounded { direction, .. } => Some(
+                direction
+                    .iter()
+                    .map(|&x| x as f64)
+                    .collect::<Vec<_>>()
+                    .to_pyarray(py),
+            ),
         }
     }
 

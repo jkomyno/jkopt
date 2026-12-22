@@ -84,11 +84,19 @@ pub(super) fn inspect(
 
 pub(super) fn propagate(
     problem: &Problem,
+    center: Option<&mut Point>,
+    expired: impl Fn() -> bool,
+) -> Reduction {
+    propagate_from(problem, problem.var_bounds(), center, expired)
+}
+
+fn propagate_from(
+    problem: &Problem,
+    vars: &Bounds,
     mut center: Option<&mut Point>,
     expired: impl Fn() -> bool,
 ) -> Reduction {
     let rows = problem.row_bounds();
-    let vars = problem.var_bounds();
     let mut lower = vars.lower().to_vec();
     let mut upper = vars.upper().to_vec();
 
@@ -216,4 +224,161 @@ pub(super) fn propagate(
     }
 
     Bounds::new(lower, upper).map_or(Reduction::Unchanged, Reduction::Tightened)
+}
+
+// Average two upper rows with identical supports and equal coefficient
+// magnitudes. Opposite signs cancel exactly. A single remaining open
+// variable can now be bounded even when neither row permits it alone.
+pub(super) fn paired_box(p: &Problem, expired: impl Fn() -> bool) -> Option<Bounds> {
+    let a = p.constraints();
+    let rhs = p.row_bounds().upper();
+    let vars = p.var_bounds();
+    let mut lower = vars.lower().to_vec();
+    let mut upper = vars.upper().to_vec();
+    let mut changed = false;
+
+    for i in 0..p.num_rows() {
+        if i.is_multiple_of(256) && expired() {
+            return None;
+        }
+        let (cols, v) = a.row(i);
+
+        if rhs[i] != 0. || cols.len() < 2 || cols.len() > 32 {
+            continue;
+        }
+        // Limit the scan to a local block of at most 16 sign patterns.
+        'pair: for (t, &limit) in rhs[..i].iter().enumerate().rev().take(15) {
+            if limit != 0. {
+                continue;
+            }
+
+            let (other, w) = a.row(t);
+
+            if other != cols {
+                continue;
+            }
+
+            let mut target = None;
+            let mut slack = 0.;
+
+            for ((&j, &c), &d) in cols.iter().zip(v).zip(w) {
+                if c == -d {
+                    continue;
+                }
+                if c != d {
+                    continue 'pair;
+                }
+
+                let j = j as usize;
+                let end = if c > 0. {
+                    vars.lower()[j]
+                } else {
+                    vars.upper()[j]
+                };
+
+                if !end.is_finite() {
+                    if target.replace((j, c)).is_some() {
+                        continue 'pair;
+                    }
+                } else if end != 0. {
+                    slack = (slack - (c * end).next_down()).next_up();
+                }
+            }
+            if let Some((j, c)) = target {
+                let bound = if slack == 0. {
+                    0.
+                } else if c > 0. {
+                    (slack / c).next_up()
+                } else {
+                    (slack / c).next_down()
+                };
+
+                if bound.is_finite() && c > 0. && bound < upper[j] {
+                    upper[j] = bound;
+                    changed = true;
+                } else if bound.is_finite() && c < 0. && bound > lower[j] {
+                    lower[j] = bound;
+                    changed = true;
+                }
+            }
+        }
+    }
+    if !changed || expired() {
+        return None;
+    }
+
+    let bounds = Bounds::new(lower, upper).ok()?;
+
+    match propagate_from(p, &bounds, None, expired) {
+        Reduction::Tightened(b) => Some(b),
+        _ => Some(bounds),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Csr;
+
+    #[test]
+    fn paired_box_replays_a_separation_only_on_the_original_sign_pattern() {
+        // 3|x| + |y| <= t and 3|z| + |w| <= t, with t <= 1.
+        // Each separate inequality has two open variables. Combining
+        // signs proves x + z <= 2/3 with outward rounding.
+        let make = |rhs: f64, last| {
+            let mut entries = Vec::new();
+
+            for i in 0..8 {
+                let j = 2 * (i / 4);
+                entries.extend([
+                    (i, j, if i % 4 < 2 { 3. } else { -3. }),
+                    (
+                        i,
+                        j + 1,
+                        if i == 1 {
+                            last
+                        } else if i % 2 == 0 {
+                            1.
+                        } else {
+                            -1.
+                        },
+                    ),
+                    (i, 4, -1.),
+                ]);
+            }
+            entries.extend([(8, 0, -1.), (8, 2, -1.)]);
+            let mut upper = vec![0.; 9];
+            upper[8] = -rhs;
+
+            Problem::minimize(
+                vec![0.; 5],
+                Csr::from_triplets(9, 5, entries).unwrap(),
+                Bounds::at_most(upper).unwrap(),
+                Bounds::new(
+                    vec![f64::NEG_INFINITY; 5],
+                    vec![
+                        f64::INFINITY,
+                        f64::INFINITY,
+                        f64::INFINITY,
+                        f64::INFINITY,
+                        1.,
+                    ],
+                )
+                .unwrap(),
+            )
+            .unwrap()
+        };
+        let p = make(1., -1.);
+        assert!(paired_box(&p, || true).is_none());
+        let bounds = paired_box(&p, || false).unwrap();
+        assert!(bounds.upper()[0] >= 1. / 3. && bounds.upper()[0] < 0.34);
+        assert!(bounds.lower()[0] <= -1. / 3. && bounds.lower()[0] > -0.34);
+        let mut y = vec![0.; 9];
+        y[8] = -1.;
+        let proof = Certificate::Infeasible { y };
+        assert!(proof.verify(&p));
+        assert!(!proof.verify(&make(2. / 3., -1.)));
+        // Duplicating the positive y sign permits x=2/3, y=-1.
+        assert!(!proof.verify(&make(1., 1.)));
+    }
 }

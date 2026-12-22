@@ -1,7 +1,8 @@
 //! Worker for scripts/trace_solvers.py and bench/solve.py. Only repeat solves
 //! in the sampling process. An optional previous QP seeds a warm cost and row
 //! bound update. `JKOPT_DEVICE`, `JKOPT_PRECISION`, `JKOPT_METHOD` and `JKOPT_THREADS`
-//! override the default settings.
+//! override the default settings. A final path on relaxation runs saves a
+//! sparse witness for independent replay after the solve.
 
 #[path = "../cone_input.rs"]
 mod cone_input;
@@ -92,7 +93,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Some((session, first.problem))
         }
-        _ => return Err("only a QP accepts a previous step".into()),
+        [_] if kind == "relaxation" => None,
+        _ => return Err("unexpected extra worker arguments".into()),
     };
 
     let model;
@@ -212,9 +214,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 {
                     let claim = match proof {
                         Certificate::Infeasible { .. } => "infeasible",
-                        Certificate::Unbounded { .. } => "unbounded",
+                        Certificate::Unbounded { .. } | Certificate::RationalUnbounded { .. } => {
+                            "unbounded"
+                        }
                         _ => return Err("unsupported certificate".into()),
                     };
+
+                    if let [path] = prior {
+                        write_witness(Path::new(path), proof)?;
+                    }
 
                     std::fs::File::create_new(out)?.write_all(claim.as_bytes())?;
                 }
@@ -240,4 +248,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         return Ok(());
     }
+}
+
+fn write_witness(path: &Path, proof: &Certificate) -> std::io::Result<()> {
+    let mut file = BufWriter::new(std::fs::File::create_new(path)?);
+    let mut sparse = |key: &str, values: &[f64]| -> std::io::Result<()> {
+        for (i, &v) in values.iter().enumerate() {
+            if v != 0. {
+                writeln!(file, "{key}\t{i}\t{v}")?;
+            }
+        }
+        Ok(())
+    };
+
+    match proof {
+        Certificate::Infeasible { y } => sparse("y", y)?,
+        Certificate::Unbounded {
+            feasible,
+            direction,
+        } => {
+            sparse("x", feasible)?;
+            sparse("d", direction)?;
+        }
+        Certificate::RationalUnbounded {
+            numerators,
+            denominator,
+            direction,
+        } => {
+            writeln!(file, "q\t0\t{denominator}")?;
+
+            for (key, values) in [("x", numerators), ("d", direction)] {
+                for (i, &v) in values.iter().enumerate() {
+                    if v != 0 {
+                        writeln!(file, "{key}\t{i}\t{v}")?;
+                    }
+                }
+            }
+        }
+        _ => return Err(std::io::Error::other("unsupported certificate")),
+    }
+
+    file.flush()
 }

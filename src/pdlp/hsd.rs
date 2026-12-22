@@ -703,6 +703,14 @@ fn recession_proof(
     {
         return None;
     }
+
+    // An improving direction alone says nothing about feasibility.
+    // Closed unit balances can contradict one another below an ulp.
+    if !anchored
+        && let Some(proof) = certificate::balance::conflict(problem, || settings.expired(start))
+    {
+        return Some(proof);
+    }
     let mut index = vec![None; problem.num_vars()];
 
     for (k, &j) in active.iter().enumerate() {
@@ -748,6 +756,20 @@ fn recession_proof(
         Session::new(&reduced).run(&reduced, &budget, start, (0, 0))
     };
     *spent = (result.iterations, result.restarts);
+
+    if result.status == Status::NumericalError && !anchored {
+        budget.iteration_limit = (settings.iteration_limit / 2).min(spent.0.saturating_add(32_768));
+        budget.time_limit = settings.time_limit.map(|t| t / 2);
+        return certificate::integer::recover(
+            problem,
+            reduced,
+            &active,
+            &budget,
+            start,
+            &mut spent.0,
+        );
+    }
+
     let Certificate::Unbounded { direction: ray, .. } = result.certificate? else {
         return None;
     };
@@ -1072,9 +1094,8 @@ fn recover_anchor(
 
     let mut phase = problem.clone();
     phase.set_objective(vec![0.; problem.num_vars()]).ok()?;
-    let result = super::simplex::Simplex::new(&phase)
-        .ok()?
-        .solve_after(&phase, &budget, start, spent.0);
+    let mut simplex = super::simplex::Simplex::new(&phase).ok()?;
+    let result = simplex.solve_after(&phase, &budget, start, spent.0);
     spent.0 = result.iterations;
 
     if let Some(proof @ Certificate::Infeasible { .. }) = result.certificate
@@ -1088,6 +1109,14 @@ fn recover_anchor(
     if certificate::is_feasible(problem, &x) {
         return certificate::unbounded(problem, [x], direction, || budget.expired(start));
     }
+
+    if result.status == Status::Optimal
+        && let Some(proof) =
+            certificate::integer::anchor(problem, &simplex, &direction, || budget.expired(start))
+    {
+        return Some(proof);
+    }
+    drop(simplex);
 
     let columns = problem.constraints().transpose();
     let recover = |x: &[f64]| snap_anchor(problem, &columns, x, || budget.expired(start));
@@ -1423,6 +1452,14 @@ fn origin(problem: &Problem) -> Vec<f64> {
         .collect()
 }
 
+fn open_box(problem: &Problem) -> bool {
+    let vars = problem.var_bounds();
+    vars.lower()
+        .iter()
+        .chain(vars.upper())
+        .any(|v| !v.is_finite())
+}
+
 // On a heavily fixed box, propagation can make most rows redundant.
 // Use ordinary sums to select rows for a cheaper search. Dropping even
 // a necessary row is safe here because this LP only proposes multipliers
@@ -1431,7 +1468,24 @@ fn reduced_phase(problem: &Problem, expired: impl Fn() -> bool) -> Option<(Probl
     if problem.num_rows() < 1024 {
         return None;
     }
-    let presolve::Reduction::Tightened(vars) = presolve::propagate(problem, None, &expired) else {
+    let paired = open_box(problem);
+    let vars = if paired {
+        let tightened = presolve::paired_box(problem, &expired)?;
+
+        if tightened
+            .lower()
+            .iter()
+            .chain(tightened.upper())
+            .any(|v| !v.is_finite())
+        {
+            return None;
+        }
+        tightened
+    } else if let presolve::Reduction::Tightened(vars) =
+        presolve::propagate(problem, None, &expired)
+    {
+        vars
+    } else {
         return None;
     };
 
@@ -1442,6 +1496,11 @@ fn reduced_phase(problem: &Problem, expired: impl Fn() -> bool) -> Option<(Probl
     for i in 0..problem.num_rows() {
         if i % 256 == 0 && expired() {
             return None;
+        }
+        // The paired bounds come from homogeneous inequalities.
+        // Look for a contradiction between those and the equalities.
+        if paired && b.upper()[i] != 0. && b.lower()[i] != b.upper()[i] {
+            continue;
         }
         let (cols, coeffs) = matrix.row(i);
         let mut min = 0.;
@@ -1513,7 +1572,8 @@ fn phase_one_proof(
         if let Some((phase, rows)) = reduced_phase(problem, || budget.expired(start)) {
             (phase, Some(rows))
         } else {
-            if budget.expired(start) {
+            // The open-box probe must earn its cost with a reduction.
+            if open_box(problem) || budget.expired(start) {
                 return None;
             }
 
@@ -1526,7 +1586,6 @@ fn phase_one_proof(
             .ok()?
             .solve_after(&phase, &budget, start, *iterations);
     *iterations = result.iterations;
-
     let Certificate::Infeasible { mut y } = result.certificate? else {
         return None;
     };
@@ -1553,7 +1612,28 @@ pub(super) fn solve(problem: &Problem, settings: &Settings, start: Instant) -> S
     let mut spent = (0, 0);
 
     let proof = presolve::inspect(problem, &mut Point::zero(problem), settings, start)
-        .or_else(|| recession_proof(problem, settings, start, &mut spent));
+        .or_else(|| recession_proof(problem, settings, start, &mut spent))
+        .or_else(|| {
+            // A mostly free model may still have a finite implied box.
+            // Never replace a failed recession search with another solve.
+            let vars = problem.var_bounds();
+
+            if spent.0 != 0
+                || problem.num_rows() < 1024
+                || settings.iteration_limit < 2 * CHECK_EVERY
+                || settings.expired(start)
+                || vars
+                    .lower()
+                    .iter()
+                    .zip(vars.upper())
+                    .filter(|(l, h)| l.is_infinite() && h.is_infinite())
+                    .count()
+                    <= problem.num_vars() / 2
+            {
+                return None;
+            }
+            phase_one_proof(problem, settings, start, &mut spent.0)
+        });
     if let Some(proof) = proof {
         return finish(
             problem,
@@ -1780,12 +1860,7 @@ impl Session {
                         .as_ref()
                         .is_some_and(|(_, _, previous)| previous.primal > settings.tolerance)
                     && settings.iteration_limit - iterations >= 2 * CHECK_EVERY
-                    && problem
-                        .var_bounds()
-                        .lower()
-                        .iter()
-                        .chain(problem.var_bounds().upper())
-                        .all(|v| v.is_finite())
+                    && !open_box(problem)
                     && !settings.expired(start)
                 {
                     let before = iterations;

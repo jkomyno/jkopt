@@ -1,5 +1,8 @@
 //! LP and SOCP termination witnesses, always checked in the original coordinates.
 
+pub(super) mod balance;
+pub(super) mod integer;
+
 use super::{Bounds, Point, Problem, Status, presolve};
 
 /// A numerical certificate for a linear or second-order cone program in its original units.
@@ -33,19 +36,44 @@ pub enum Certificate {
         /// An improving recession direction.
         direction: Vec<f64>,
     },
+    /// A feasible half-line on an integral LP, checked with integer arithmetic.
+    /// The point at parameter `t >= 0` is `numerators / denominator + t * direction`.
+    /// Coefficients and finite bounds must be integers with magnitude at most
+    /// 2^53. Replay fails if a product or sum overflows an `i128`.
+    ///
+    /// ```
+    /// use jkopt::{Bounds, Certificate, Csr, Problem};
+    /// let p = Problem::minimize(vec![0., -1.],
+    ///     Csr::from_triplets(1, 2, [(0, 0, 3.)])?,
+    ///     Bounds::equal_to(vec![1.])?, Bounds::nonnegative(2))?;
+    /// let proof = Certificate::RationalUnbounded {
+    ///     numerators: vec![1, 0], denominator: 3, direction: vec![0, 1],
+    /// };
+    /// assert!(proof.verify(&p));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    RationalUnbounded {
+        /// Numerators of the feasible starting point.
+        numerators: Vec<i128>,
+        /// Positive common denominator of the starting point.
+        denominator: i128,
+        /// Integer improving direction.
+        direction: Vec<i128>,
+    },
 }
 
 impl Certificate {
     pub(super) fn status(&self) -> Status {
         match self {
             Self::Infeasible { .. } => Status::Infeasible,
-            Self::Unbounded { .. } => Status::Unbounded,
+            Self::Unbounded { .. } | Self::RationalUnbounded { .. } => Status::Unbounded,
         }
     }
 
-    /// Checks the witness in `f64` against the original model, independently of
+    /// Checks the witness against the original model, independently of
     /// the solver's optimality tolerance. Rejects quadratic objectives,
-    /// dimension mismatches and non-finite entries.
+    /// dimension mismatches and non-finite entries. LP separators also admit
+    /// exact dyadic replay against the original boxes.
     #[must_use]
     pub fn verify(&self, problem: &Problem) -> bool {
         if problem.quadratic().is_some() {
@@ -59,9 +87,17 @@ impl Certificate {
         match self {
             Self::Infeasible { y } => {
                 separates(problem, problem.var_bounds(), y)
+                    || balance::verifies(problem, y)
                     || matches!(presolve::propagate(problem, None, || false),
                              presolve::Reduction::Tightened(vars) if separates(problem, &vars, y))
+                    || presolve::paired_box(problem, || false)
+                        .is_some_and(|vars| separates(problem, &vars, y))
             }
+            Self::RationalUnbounded {
+                numerators,
+                denominator,
+                direction,
+            } => integer::verifies(problem, numerators, *denominator, direction).is_some(),
             Self::Unbounded {
                 feasible,
                 direction,

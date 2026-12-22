@@ -1,0 +1,378 @@
+//! Fraction-free recovery for small bases of integral LPs. Simplex
+//! proposes the active rows. Replay uses only the original model and
+//! the three integers or integer vectors defining a feasible half-line.
+
+use super::super::{Instant, simplex::Simplex};
+use super::{Bounds, Certificate, Problem};
+use crate::{BasisStatus, Settings, Status};
+
+const MAX_ORDER: usize = 256;
+
+fn integer(x: f64) -> Option<i128> {
+    (x.abs() <= (1u64 << 53) as f64 && x.fract() == 0.).then_some(x as i128)
+}
+
+fn within(bounds: &Bounds, i: usize, x: i128, q: i128) -> Option<bool> {
+    let lo = bounds.lower()[i];
+    let hi = bounds.upper()[i];
+    Some(
+        (lo == f64::NEG_INFINITY || integer(lo)?.checked_mul(q)? <= x)
+            && (hi == f64::INFINITY || integer(hi)?.checked_mul(q)? >= x),
+    )
+}
+
+// q = 0 replaces every finite endpoint with zero for recession.
+fn contains(p: &Problem, x: &[i128], q: i128) -> Option<()> {
+    if x.len() != p.num_vars() {
+        return None;
+    }
+    for (j, &v) in x.iter().enumerate() {
+        if !within(p.var_bounds(), j, v, q)? {
+            return None;
+        }
+    }
+    for i in 0..p.num_rows() {
+        let (cols, a) = p.constraints().row(i);
+        let mut sum = 0i128;
+
+        for (&j, &v) in cols.iter().zip(a) {
+            sum = sum.checked_add(integer(v)?.checked_mul(x[j as usize])?)?;
+        }
+        if !within(p.row_bounds(), i, sum, q)? {
+            return None;
+        }
+    }
+    Some(())
+}
+
+pub(super) fn verifies(p: &Problem, x: &[i128], q: i128, d: &[i128]) -> Option<()> {
+    if q <= 0 {
+        return None;
+    }
+    contains(p, x, q)?;
+    contains(p, d, 0)?;
+
+    let mut slope = 0i128;
+
+    for (&c, &v) in p.objective().iter().zip(d) {
+        slope = slope.checked_add(integer(c)?.checked_mul(v)?)?;
+    }
+    (if p.sense().sign() > 0. {
+        slope < 0
+    } else {
+        slope > 0
+    })
+    .then_some(())
+}
+
+fn gcd(a: i128, b: i128) -> i128 {
+    let (mut x, mut y) = (a.unsigned_abs(), b.unsigned_abs());
+
+    while y != 0 {
+        (x, y) = (y, x % y);
+    }
+    // A factor of 2^127 can only occur at i128::MIN. Skipping
+    // reduction there is safe, subsequent operations remain checked.
+    i128::try_from(x).unwrap_or(1)
+}
+
+// Solve the augmented system with integer row operations. Grow the
+// common denominator only when a pivot requires another factor.
+fn eliminate(mut rows: Vec<Vec<i128>>, expired: impl Fn() -> bool) -> Option<(Vec<i128>, i128)> {
+    let n = rows.len();
+    let mut order = Vec::with_capacity(n);
+
+    let mut used = vec![false; n];
+
+    for i in 0..n {
+        if expired() {
+            return None;
+        }
+
+        let pivot = (i..n).min_by_key(|&k| rows[k][..n].iter().filter(|&&a| a != 0).count())?;
+        rows.swap(i, pivot);
+        let (done, todo) = rows.split_at_mut(i + 1);
+        let row = &done[i];
+        let j = (0..n)
+            .filter(|&j| !used[j] && row[j] != 0)
+            .min_by_key(|&j| row[j].unsigned_abs())?;
+        used[j] = true;
+        order.push(j);
+
+        for other in todo {
+            if other[j] == 0 {
+                continue;
+            }
+            let g = gcd(row[j], other[j]);
+            let (a, b) = (row[j] / g, other[j] / g);
+
+            for (v, &u) in other.iter_mut().zip(row) {
+                *v = v.checked_mul(a)?.checked_sub(u.checked_mul(b)?)?;
+            }
+
+            if let Some(g) = other.iter().copied().reduce(gcd)
+                && g > 1
+            {
+                for v in other {
+                    *v /= g;
+                }
+            }
+        }
+    }
+
+    let mut point = vec![0i128; n];
+    let mut scale = 1i128;
+
+    for (row, j) in rows.iter().zip(order).rev() {
+        let mut rhs = row[n].checked_mul(scale)?;
+
+        for (&a, &v) in row.iter().zip(&point) {
+            rhs = rhs.checked_sub(a.checked_mul(v)?)?;
+        }
+        let g = gcd(rhs, row[j]);
+        let factor = (row[j] / g).checked_abs()?;
+
+        if factor > 1 {
+            scale = scale.checked_mul(factor)?;
+
+            for v in &mut point {
+                *v = v.checked_mul(factor)?;
+            }
+        }
+
+        point[j] = (rhs / g).checked_mul(row[j].signum())?;
+    }
+
+    Some((point, scale))
+}
+
+fn endpoint(b: &Bounds, i: usize, s: BasisStatus) -> Option<i128> {
+    match s {
+        BasisStatus::Lower => integer(b.lower()[i]),
+        BasisStatus::Upper => integer(b.upper()[i]),
+        BasisStatus::Free => Some(0),
+        BasisStatus::Basic => None,
+    }
+}
+
+// Basic row activities need no equation. Only structural basic columns
+// and the same number of nonbasic row activities enter the dense solve.
+fn vertex(
+    p: &Problem,
+    budget: &Settings,
+    start: Instant,
+    used: &mut u64,
+) -> Option<(Vec<i128>, i128)> {
+    if *used >= budget.iteration_limit || budget.expired(start) {
+        return None;
+    }
+
+    let mut simplex = Simplex::new(p).ok()?;
+    let result = simplex.solve_after(p, budget, start, *used);
+    *used = result.iterations;
+
+    if result.status != Status::Optimal || budget.expired(start) {
+        return None;
+    }
+
+    reconstruct(p, &simplex, || budget.expired(start))
+}
+
+fn reconstruct(
+    p: &Problem,
+    simplex: &Simplex,
+    expired: impl Fn() -> bool,
+) -> Option<(Vec<i128>, i128)> {
+    let (cols, rows) = simplex.basis();
+    let n = cols.iter().filter(|&&s| s == BasisStatus::Basic).count();
+
+    if n > MAX_ORDER {
+        return None;
+    }
+
+    let mut map = vec![None; cols.len()];
+
+    let mut x = vec![0; cols.len()];
+    let mut k = 0;
+
+    for (j, &s) in cols.iter().enumerate() {
+        if s == BasisStatus::Basic {
+            map[j] = Some(k);
+            k += 1;
+        } else {
+            x[j] = endpoint(p.var_bounds(), j, s)?;
+        }
+    }
+
+    let mut system = Vec::with_capacity(n);
+
+    for (i, &s) in rows.iter().enumerate() {
+        if s == BasisStatus::Basic {
+            continue;
+        }
+
+        let mut row = vec![0; n + 1];
+        row[n] = endpoint(p.row_bounds(), i, s)?;
+        let (js, a) = p.constraints().row(i);
+
+        for (&j, &v) in js.iter().zip(a) {
+            let j = j as usize;
+
+            if let Some(t) = map[j] {
+                row[t] = integer(v)?;
+            } else {
+                row[n] = row[n].checked_sub(integer(v)?.checked_mul(x[j])?)?;
+            }
+        }
+        system.push(row);
+    }
+
+    if system.len() != n {
+        return None;
+    }
+    let (z, q) = eliminate(system, expired)?;
+
+    for (v, t) in x.iter_mut().zip(map) {
+        *v = if let Some(t) = t {
+            z[t]
+        } else {
+            v.checked_mul(q)?
+        };
+    }
+
+    Some((x, q))
+}
+
+pub(in crate::pdlp) fn recover(
+    p: &Problem,
+    mut cone: Problem,
+    active: &[usize],
+    budget: &Settings,
+    start: Instant,
+    used: &mut u64,
+) -> Option<Certificate> {
+    if active.len() > MAX_ORDER || budget.expired(start) {
+        return None;
+    }
+
+    // Fix one rewarding coordinate to unit magnitude. Homogeneity
+    // permits this normalization on any ray using that coordinate.
+    let j = cone.objective().iter().position(|&v| v != 0.)?;
+    let mut lo = cone.var_bounds().lower().to_vec();
+    let mut hi = cone.var_bounds().upper().to_vec();
+    let value = -cone.objective()[j].signum();
+
+    if value < lo[j] || value > hi[j] {
+        return None;
+    }
+    lo[j] = value;
+    hi[j] = value;
+    cone.set_var_bounds(Bounds::new(lo, hi).ok()?).ok()?;
+    cone.set_objective(vec![0.; active.len()]).ok()?;
+    let (ray, _) = vertex(&cone, budget, start, used)?;
+
+    let mut direction = vec![0; p.num_vars()];
+
+    for (&j, d) in active.iter().zip(ray) {
+        direction[j] = d;
+    }
+
+    let mut phase = p.clone();
+    phase.set_objective(vec![0.; p.num_vars()]).ok()?;
+    let (numerators, denominator) = vertex(&phase, budget, start, used)?;
+    let proof = Certificate::RationalUnbounded {
+        numerators,
+        denominator,
+        direction,
+    };
+    (proof.verify(p) && !budget.expired(start)).then_some(proof)
+}
+
+pub(in crate::pdlp) fn anchor(
+    p: &Problem,
+    simplex: &Simplex,
+    ray: &[f64],
+    expired: impl Fn() -> bool,
+) -> Option<Certificate> {
+    if expired() {
+        return None;
+    }
+    let (numerators, denominator) = reconstruct(p, simplex, &expired)?;
+    let direction = ray.iter().copied().map(integer).collect::<Option<_>>()?;
+    let proof = Certificate::RationalUnbounded {
+        numerators,
+        denominator,
+        direction,
+    };
+    (proof.verify(p) && !expired()).then_some(proof)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Csr, Solver};
+
+    #[test]
+    fn solve_and_replay_a_non_dyadic_start() {
+        // 3x=1, y free, minimize -y.
+        let p = Problem::minimize(
+            vec![0., -1.],
+            Csr::from_triplets(1, 2, [(0, 0, 3.)]).unwrap(),
+            Bounds::equal_to(vec![1.]).unwrap(),
+            Bounds::new(vec![0., 0.], vec![1., f64::INFINITY]).unwrap(),
+        )
+        .unwrap();
+        let solution = Solver::new_hsd(&p, Settings::default()).unwrap().solve();
+        let proof = solution.certificate.unwrap();
+        assert!(proof.verify(&p));
+        assert!(matches!(
+            proof,
+            Certificate::RationalUnbounded { denominator: 3, .. }
+        ));
+
+        let witness = |x, q, d| Certificate::RationalUnbounded {
+            numerators: vec![x, 0],
+            denominator: q,
+            direction: vec![0, d],
+        };
+        assert!(witness(1, 3, 1).verify(&p));
+
+        for altered in [
+            witness(1, 0, 1),
+            witness(2, 3, 1),
+            witness(1, 3, -1),
+            witness(1, 3, 0),
+            witness(i128::MAX, i128::MAX, 1),
+        ] {
+            assert!(!altered.verify(&p));
+        }
+    }
+
+    #[test]
+    fn integer_replay_rejects_bad_rows_and_overflow() {
+        let p = Problem::minimize(
+            vec![-1., 0.],
+            Csr::from_triplets(1, 2, [(0, 0, 2.), (0, 1, -1.)]).unwrap(),
+            Bounds::equal_to(vec![0.]).unwrap(),
+            Bounds::free(2),
+        )
+        .unwrap();
+        assert!(verifies(&p, &[0, 0], 1, &[1, 2]).is_some());
+        assert!(verifies(&p, &[0, 0], 1, &[1, 3]).is_none());
+        assert!(verifies(&p, &[0], 1, &[1, 2]).is_none());
+        assert!(verifies(&p, &[0, 0], 1, &[i128::MAX, 2]).is_none());
+        assert!(integer(0.5).is_none());
+        assert!(integer(f64::INFINITY).is_none());
+    }
+
+    #[test]
+    fn elimination_preserves_divisors_and_rejects_unsafe_operations() {
+        let a = vec![vec![3, 1, 1], vec![1, -2, 0]];
+        let (x, q) = eliminate(a.clone(), || false).unwrap();
+        assert_eq!(3 * x[0] + x[1], q);
+        assert_eq!(x[0], 2 * x[1]);
+        assert!(eliminate(a, || true).is_none());
+        assert!(eliminate(vec![vec![0, 1]], || false).is_none());
+        assert!(eliminate(vec![vec![2, i128::MAX, 1], vec![3, 1, 2]], || false).is_none());
+    }
+}
