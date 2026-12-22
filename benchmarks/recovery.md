@@ -51,6 +51,10 @@ gap 7.55e-9 or less. The trial's share rose from 17.5 to 30 seconds.
 
 ### Reference objectives
 
+The [subsequent plate study](plates.md) established exact zero optima
+for three NQL models and bounded three QSSP optima. The numerical
+counts in this report predate those additional checks.
+
 Verification requires a success status, the time limit and the primal,
 cone, dual and gap tests. The archive error is a separate column.
 [Three external solvers](results/recovery/peers.tsv) used a target of

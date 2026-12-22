@@ -3,6 +3,9 @@
 Rust benchmarks use the public interface of the crate. Downloaded inputs
 live in the untracked `.cache/` directory.
 
+[Plate loads and exact bounds](plates.md) checks disputed archive values,
+compares solvers in original units and measures sparse Newton memory.
+
 [LP proofs, unit balls and fleet scheduling](recovery.md) reports
 verified improvements, remaining timeouts and the sparse solver's memory cost.
 
