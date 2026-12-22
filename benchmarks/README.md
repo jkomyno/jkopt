@@ -3,6 +3,10 @@
 Rust benchmarks use the public interface of the crate. Downloaded inputs
 live in the untracked `.cache/` directory.
 
+[HSD witnesses and archive agreement](hsd-exact.md) separates
+60 verified binary64 results from 58 archive matches and includes
+the four new witnesses for independent replay.
+
 [Packing proofs, simplex updates and fixed-radius plates](packing-and-plates.md)
 reports two MILP comparisons, LP certificate recovery, conic memory
 measurements and independent checks of both 180 grids.

@@ -22,12 +22,13 @@ builds on the [plate study](benchmarks/plates.md),
    [pump time share](benchmarks/speed.md#mixed-integer-programs)
    and weighted branching until a change improves both incumbent and
    bound quality on unseen inputs.
-2. **Recover four [HSD proofs](benchmarks/packing-and-plates.md#hsd).**
-   Half-integral return trips recovered `ns1456591_ub`, bringing the
-   panel to 56/60. Recover directions on `30n20b8_ub` and
-   `dws012-02_ub`, a feasible point on `atlanta-ip_ub` and separating
-   multipliers on `eva1aprime6x6opt_if`. Keep `atlanta-ip_if` as a
-   three-second timing control.
+2. **Resolve two [HSD archive disagreements](benchmarks/hsd-exact.md).**
+   The binary64 LP panel now has 60/60 replayed certificates with
+   58 reference matches. The witnesses for `dws012-02_ub` and
+   `atlanta-ip_ub` separate by 2⁻⁴⁹ and 2⁻⁵³ respectively. Both
+   margins vanish under exact decimal parsing. Recover decimal
+   witnesses separately, preserving strict binary64 replay and
+   the three-second `atlanta-ip_if` control.
 3. **Expand [SOCP coverage](benchmarks/packing-and-plates.md#socp).**
    At 1e-6 and 0.5 seconds the final pair tied at 24/41. At 0.4 seconds
    `qssp90` improved from 0/5 to 5/5. Both 180 grids have independent
@@ -98,9 +99,10 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
 
 ## Continuous solvers
 
-- [ ] **Recover missing HSD certificates.** On the remaining timeouts
-  distinguish slow convergence, rejected Farkas multipliers, inaccurate
-  rays and infeasible starting points. Keep verification on original rows.
+- [x] **Recover the missing HSD certificates.** The
+  [60-case replay](benchmarks/hsd-exact.md) retained the earlier 56
+  certificates. An independent fraction check confirmed the four
+  new witnesses on the original binary64 models.
 - [ ] **Measure the cost of HSD refinement on unseen LPs.** The
   [Netlib repeat](benchmarks/results/hsd-progress.tsv) verified 154/154.
   Tight-tolerance total time dropped from 110.9 to 44.1 s, while the
