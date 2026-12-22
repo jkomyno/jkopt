@@ -140,10 +140,19 @@ mise exec -- rustup toolchain install 1.100.0 --profile minimal
 mise exec -- cargo +1.100.0 test --locked
 ```
 
-Both [CI jobs](.github/workflows/ci.yml) install tools with mise and run Cargo
-through Mr Boxington. The **Binaries** workflow also packages macOS arm64/x64,
-Linux x64, and Windows x64. Check platform-specific changes on the affected
-platform and report what you tested.
+[CI](.github/workflows/ci.yml) runs on pushes to `main`, pull requests and
+manual dispatches. For a branch without a PR, use
+`gh workflow run ci.yml --ref <branch>`. Rust tests and docs, Clippy and
+formatting, statement spacing, C/C++ and packaging, and WebAssembly run in
+parallel. Python, MSRV and Lean have independent jobs. The required `check`
+job verifies their results. Local `mise run check` uses the same Rust tasks.
+Each Rust job has a separate tool cache saved after task installation.
+A cache miss runs the usual installation and build.
+
+The [archive workflow](.github/workflows/binary-build.yml) previews all six
+targets on PRs touching packaging, workflows, toolchain, dependencies or CLI
+entry points. Check platform-specific changes on the affected platform and
+report what you tested.
 
 ## Manage dependencies and build storage
 
@@ -200,7 +209,7 @@ recorded in [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
 ## Release workflow
 
 Run `mise run check-release` after changing a workflow or packaging configuration.
-It runs actionlint and validates dist's configuration. To inspect a local archive:
+It runs actionlint, offline routing tests and dist configuration checks. To inspect a local archive:
 
 ```sh
 mise exec -- dist build --artifacts=local --target <your-host-triple>
@@ -212,14 +221,26 @@ the project remains a single Cargo package. CI is maintained in `.github/workflo
 to use mise and Mr Boxington throughout. dist's CI generation is disabled.
 release-plz is scoped to `mise run release-plz -- <command>` so packaging runners
 do not install the controller. Its pinned release has no Intel macOS binary.
-By default the Intel macOS archive is cross-compiled on Apple Silicon.
-If GitHub cancels the macOS jobs for lack of Apple Silicon runners, wait
-for the failed run to finish and check that the tag has no release or draft.
-To retry the binary workflow on Intel hosts for both macOS targets, run
+A stable version bump on `main` starts read-only archive builds alongside CI.
+For a merge with an identical second-parent tree, the workflow builds the
+release PR head because release-plz can tag that commit. Otherwise it builds
+the main commit. A push that leaves the version unchanged skips this work.
+
+The **Binaries** controller accepts a staged build only from the archive
+workflow on the checked main push. It matches the tag and exact commit for
+all six targets. A miss starts a fresh build. The controller polls every
+15 seconds for up to 30 minutes. If a macOS job is still queued without a
+runner after 150 seconds, it dispatches the two macOS builds once on Intel,
+keeping the original Linux and Windows jobs. The original Apple Silicon jobs
+can still finish independently. An assigned runner's build failure does
+not trigger failover. Intel hosts use the Rust version in the tagged
+`mise.toml` because Mr Boxington has no Intel macOS release asset.
+
+To force Intel for a fresh build, first verify the tag has no release or
+draft, then run
 `gh workflow run release.yml --ref main -f "tag=$TAG" -f macos_intel=true`.
-Intel hosts use rustup with the Rust version in the tagged mise.toml
-because Mr Boxington has no Intel macOS release asset. The build installs
-the requested target and uses the same pinned dist and publication checks.
+For a build without publication, use
+`gh workflow run binary-build.yml --ref main -f "tag=$TAG"`.
 
 After a release PR merges, Release-plz publishes `jkopt` to crates.io via OIDC
 and tags `v<version>`. The crates.io trusted publisher must match the
@@ -245,9 +266,15 @@ supported by crates.io trusted publishing. To retry before tagging, set
 `CI_RUN_ID` to the successful push's CI run ID and run
 `gh workflow run release-plz.yml --ref main -f "ci_run_id=$CI_RUN_ID"`.
 Bot-created release PRs receive an explicit **CI** dispatch because
-`GITHUB_TOKEN` pushes do not trigger normal PR workflows. Stable tags likewise
+`GITHUB_TOKEN` pushes do not trigger normal PR workflows. On a main merge,
+CI can reuse a successful same-repository `ci.yml` dispatch on a
+`release-plz-*` branch only when its exact head is the second parent and
+the entire merged tree matches. This includes the workflow and tool pins.
+PR event results, changed trees and missing evidence run the full suite.
+The main push still records a required check result. Stable tags likewise
 receive an explicit **Binaries** dispatch. Only that workflow publishes releases,
-after every platform build and checksum verification succeeds.
+after confirming the tag still points to the built commit, verifying the
+six platform manifests and checksums, and validating the global checksum file.
 Main-branch CI runs are preserved so a later push cannot cancel the check that
 triggers a release. Tagging runs separately from the serialized, rolling release
 PR updates. Tagging uses the exact checked commit; PR preparation starts from

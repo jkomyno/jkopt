@@ -1,12 +1,15 @@
 name: Binaries
 
 on:
-  pull_request:
   workflow_dispatch:
     inputs:
       tag:
         description: Existing stable release tag (for example v0.1.0)
         required: true
+        type: string
+      staged_sha:
+        description: Optional main commit that started the pre-tag build
+        required: false
         type: string
       macos_intel:
         description: Use Intel hosts for both macOS targets when Apple Silicon runners are unavailable
@@ -27,79 +30,29 @@ defaults:
 
 jobs:
   build:
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            runner: ${{ inputs.macos_intel && 'macos-26-intel' || 'macos-15' }}
-          - target: x86_64-apple-darwin
-            runner: ${{ inputs.macos_intel && 'macos-26-intel' || 'macos-15' }}
-          - target: aarch64-unknown-linux-gnu
-            runner: ubuntu-24.04-arm
-          - target: x86_64-unknown-linux-gnu
-            runner: ubuntu-24.04
-          - target: aarch64-pc-windows-msvc
-            runner: windows-11-arm
-          - target: x86_64-pc-windows-msvc
-            runner: windows-latest
-    runs-on: ${{ matrix.runner }}
-    env:
-      RELEASE_TAG: ${{ inputs.tag }}
-      BUILD_TARGET: ${{ matrix.target }}
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      primary: ${{ steps.build.outputs.primary }}
+      mac: ${{ steps.build.outputs.mac }}
+      sha: ${{ steps.build.outputs.sha }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify release source
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          git merge-base --is-ancestor HEAD origin/main
-      - name: Use the pinned Rust toolchain on Intel macOS
-        if: runner.os == 'macOS' && runner.arch == 'X64'
-        run: |
-          # Mr Boxington has no Intel macOS binary. Skip the wrapper
-          # and the mise Rust integration that requires it.
-          rust=$(sed -n 's/^rust = { version = "\([^"]*\)".*/\1/p' mise.toml)
-          [[ "$rust" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          echo "MISE_DISABLE_TOOLS=mr-boxington,rust" >> "$GITHUB_ENV"
-          echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          rustup toolchain install "$rust" --profile minimal --no-self-update
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-      - name: Install the build target
-        run: mise exec -- rustup target add "$BUILD_TARGET"
-      - name: Build platform archive and checksum
-        id: package
-        run: |
-          args=()
-          if [[ -n "$RELEASE_TAG" ]]; then
-            args+=(--tag "$RELEASE_TAG")
-          fi
-          if [[ "${RUNNER_OS:-}" == "Windows" && -n "${CARGO_HOME:-}" ]]; then
-            # Bypass mbx's Cargo wrapper on Windows, which intercepts build scripts (e.g. libm).
-            export PATH="$CARGO_HOME/bin:$PATH"
-            export CARGO="$CARGO_HOME/bin/cargo.exe"
-            dist build --artifacts=local --target "$BUILD_TARGET" "${args[@]}" --output-format=json > dist-manifest.json
-          else
-            mise exec -- dist build --artifacts=local --target "$BUILD_TARGET" "${args[@]}" --output-format=json > dist-manifest.json
-          fi
-          cp dist-manifest.json "target/distrib/$BUILD_TARGET-dist-manifest.json"
-          {
-            echo 'paths<<EOF'
-            mise exec -- dist print-upload-files-from-manifest --manifest dist-manifest.json
-            echo "target/distrib/$BUILD_TARGET-dist-manifest.json"
-            echo EOF
-          } >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: binary-${{ matrix.target }}
-          path: ${{ steps.package.outputs.paths }}
-          if-no-files-found: error
+      - name: Select or dispatch read-only archive builds
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          STAGED_SHA: ${{ inputs.staged_sha }}
+          INTEL: ${{ inputs.macos_intel }}
+        run: python3 .github/scripts/archives.py build
 
   publish:
     needs: build
@@ -107,21 +60,47 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ inputs.tag }}
+      SOURCE_SHA: ${{ needs.build.outputs.sha }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: refs/tags/${{ inputs.tag }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify the tag still identifies the built commit
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
+          git merge-base --is-ancestor HEAD origin/main
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: binary-*
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.build.outputs.primary }}
+          pattern: binary-${{ needs.build.outputs.sha }}-other-*
           path: target/distrib
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.build.outputs.mac }}
+          pattern: binary-${{ needs.build.outputs.sha }}-mac-*
+          path: target/distrib
+          merge-multiple: true
+      - name: Require each archive, local manifest and matching checksum
+        working-directory: target/distrib
+        run: |
+          for target in {aarch64,x86_64}-{apple-darwin,unknown-linux-gnu,pc-windows-msvc}; do
+            file="jkopt-$target.tar.xz"
+            if [[ "$target" == *-msvc ]]; then file="jkopt-$target.zip"; fi
+            jq -e --arg tag "$RELEASE_TAG" --arg file "$file" \
+              '.announcement_tag == $tag and (.artifacts | has($file))' "$target-dist-manifest.json"
+            hash=$(awk 'NR == 1 {print $1}' "$file.sha256")
+            echo "$hash  $file" | sha256sum --check -
+          done
       - name: Build source archive, checksums, and release notes
         run: |
           mise exec -- dist build --artifacts=global --tag "$RELEASE_TAG" --output-format=json > global-dist-manifest.json

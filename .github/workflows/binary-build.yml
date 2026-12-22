@@ -1,0 +1,145 @@
+name: Build archives
+
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+  pull_request:
+    paths:
+      - .github/workflows/binary-build.yml
+      - .github/workflows/release*.yml
+      - .github/scripts/**
+      - dist-workspace.toml
+      - mise.toml
+      - Cargo.toml
+      - Cargo.lock
+      - build.rs
+      - src/main.rs
+      - src/bin/**
+  workflow_dispatch:
+    inputs:
+      tag:
+        required: true
+        type: string
+      macos_intel:
+        type: boolean
+        default: false
+      mac_only:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  source:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+      sha: ${{ steps.select.outputs.sha }}
+      tag: ${{ steps.select.outputs.tag }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: select
+        env:
+          TAG: ${{ inputs.tag }}
+          INTEL: ${{ inputs.macos_intel }}
+          MAC_ONLY: ${{ inputs.mac_only }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          sha=$GITHUB_SHA
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            version() {
+              git show "$1:Cargo.toml" | python3 -c 'import sys,tomllib; print(tomllib.load(sys.stdin.buffer)["package"]["version"])'
+            }
+            TAG=v$(version HEAD)
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 0
+            [[ "$TAG" != "v$(version "$BEFORE")" ]] || exit 0
+            if git rev-parse --verify -q "refs/tags/$TAG"; then exit 0; fi
+            # Release-plz can tag the release PR head instead of its merge.
+            if parent=$(git rev-parse --verify -q HEAD^2) &&
+              [[ "$(git rev-parse 'HEAD^{tree}')" == "$(git rev-parse 'HEAD^2^{tree}')" ]]; then
+              sha=$parent
+            fi
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            sha=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+            git merge-base --is-ancestor "$sha" origin/main
+          fi
+          {
+            python3 .github/scripts/archives.py matrix
+            echo "sha=$sha"
+            echo "tag=$TAG"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: source
+    if: needs.source.outputs.sha != ''
+    name: archive ${{ matrix.target }} ${{ needs.source.outputs.sha }} ${{ needs.source.outputs.tag }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.source.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    env:
+      RELEASE_TAG: ${{ needs.source.outputs.tag }}
+      BUILD_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the selected commit
+        env:
+          SOURCE_SHA: ${{ needs.source.outputs.sha }}
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+      - name: Use the pinned Rust toolchain on Intel macOS
+        if: runner.os == 'macOS' && runner.arch == 'X64'
+        run: |
+          # Mr Boxington has no Intel macOS binary. Skip the wrapper
+          # and the mise Rust integration that requires it.
+          rust=$(sed -n 's/^rust = { version = "\([^"]*\)".*/\1/p' mise.toml)
+          [[ "$rust" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "MISE_DISABLE_TOOLS=mr-boxington,rust" >> "$GITHUB_ENV"
+          echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup toolchain install "$rust" --profile minimal --no-self-update
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Install the build target
+        run: mise exec -- rustup target add "$BUILD_TARGET"
+      - name: Build platform archive and checksum
+        id: package
+        run: |
+          args=()
+          if [[ -n "$RELEASE_TAG" ]]; then
+            args+=(--tag "$RELEASE_TAG")
+          fi
+          if [[ "${RUNNER_OS:-}" == "Windows" && -n "${CARGO_HOME:-}" ]]; then
+            # Bypass mbx's Cargo wrapper on Windows, which intercepts build scripts (e.g. libm).
+            export PATH="$CARGO_HOME/bin:$PATH"
+            export CARGO="$CARGO_HOME/bin/cargo.exe"
+            dist build --artifacts=local --target "$BUILD_TARGET" "${args[@]}" --output-format=json > dist-manifest.json
+          else
+            mise exec -- dist build --artifacts=local --target "$BUILD_TARGET" "${args[@]}" --output-format=json > dist-manifest.json
+          fi
+          cp dist-manifest.json "target/distrib/$BUILD_TARGET-dist-manifest.json"
+          {
+            echo 'paths<<EOF'
+            mise exec -- dist print-upload-files-from-manifest --manifest dist-manifest.json
+            echo "target/distrib/$BUILD_TARGET-dist-manifest.json"
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: binary-${{ needs.source.outputs.sha }}-${{ endsWith(matrix.target, '-apple-darwin') && 'mac' || 'other' }}-${{ matrix.target }}
+          path: ${{ steps.package.outputs.paths }}
+          if-no-files-found: error

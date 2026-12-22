@@ -72,11 +72,13 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
       - name: Tag a merged release PR and start release workflows
+        env:
+          CHECKED_SHA: ${{ steps.ci.outputs.sha }}
         run: |
           mise run release-plz -- release --output json > "$RUNNER_TEMP/releases.json"
           tag=$(jq -r '.releases[0].tag // empty' "$RUNNER_TEMP/releases.json")
           if [[ -n "$tag" ]]; then
-            gh workflow run release.yml --ref main -f "tag=$tag"
+            gh workflow run release.yml --ref main -f "tag=$tag" -f "staged_sha=$CHECKED_SHA"
             gh workflow run python-wheels.yml --ref main -f "tag=$tag" -f publish=true
             gh workflow run python-cuda-wheels.yml --ref main -f "tag=$tag" -f publish=true
           fi
