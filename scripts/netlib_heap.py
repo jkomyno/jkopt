@@ -2,7 +2,8 @@
 
 Run from the repository root with Python 3.12 or later. Each solve runs
 alone. Use --milp-nodes with two jkopt executables and uncompressed MPS
-files in --only to trace the pdlp scope at a fixed node limit. For --cblib
+files in --only to trace the pdlp scope at a fixed node limit. Use
+--allow-optimal for an end-to-end comparison including early proofs. For --cblib
 pass harness input files from compare_cblib.jkopt_input in --only.
 Count malloc events under Solver::solve by default. The pdlp scope
 also captures setup and other calls into the solver module. Frees
@@ -46,7 +47,7 @@ def summarize(events, frame="6Solver5solve"):
 
 
 def profile(binary, name, *, maros=False, method="auto", tolerance=None, scope="solve",
-            milp_nodes=None, cblib=False):
+            milp_nodes=None, cblib=False, allow_optimal=False):
     if milp_nodes is not None:
         options = ["solve", name, "--method", "milp", "--node-limit", str(milp_nodes),
                    "--tolerance", tolerance or "1e-6"]
@@ -72,7 +73,7 @@ def profile(binary, name, *, maros=False, method="auto", tolerance=None, scope="
         if milp_nodes is not None:
             if result.returncode not in (0, 1):
                 result.check_returncode()
-            iterations = node_limit_iterations(result.stdout, milp_nodes)
+            iterations = node_limit_iterations(result.stdout, milp_nodes, allow_optimal=allow_optimal)
         elif cblib:
             # leaks may append its own report after the harness output.
             rows = [line.split("\t") for line in result.stdout.splitlines()
@@ -94,10 +95,12 @@ def profile(binary, name, *, maros=False, method="auto", tolerance=None, scope="
         return iterations, *stats
 
 
-def node_limit_iterations(output, nodes):
+def node_limit_iterations(output, nodes, *, allow_optimal=False):
     """Reject an early stop or truncated output in a fixed-work comparison."""
     fields = dict(parts for line in output.splitlines() if len(parts := line.split()) == 2)
-    if fields.get("status") != "NodeLimit" or fields.get("nodes") != str(nodes):
+    early = (allow_optimal and fields.get("status") == "Optimal"
+             and 0 <= int(fields.get("nodes", "-1")) <= nodes)
+    if not early and (fields.get("status") != "NodeLimit" or fields.get("nodes") != str(nodes)):
         raise ValueError(f"expected a MILP solve stopped at {nodes} nodes")
     iterations = int(fields.get("iterations", "-1"))
     if iterations < 0:
@@ -117,7 +120,11 @@ def main():
     parser.add_argument("--method", choices=("auto", "pdhg"), default="auto")
     parser.add_argument("--tolerance")
     parser.add_argument("--scope", choices=("solve", "pdlp"), default="solve")
+    parser.add_argument("--allow-optimal", action="store_true",
+                        help="also accept MILP optimality at or before the specified node limit")
     args = parser.parse_args()
+    if args.allow_optimal and args.milp_nodes is None:
+        parser.error("--allow-optimal requires --milp-nodes")
     if args.cblib:
         if not args.only:
             parser.error("--cblib needs input paths in --only")
@@ -136,7 +143,8 @@ def main():
         for label in ("before", "after"):
             stats = profile(getattr(args, label), name, maros=args.maros,
                             method=args.method, tolerance=args.tolerance, scope=args.scope,
-                            milp_nodes=args.milp_nodes, cblib=args.cblib)
+                            milp_nodes=args.milp_nodes, cblib=args.cblib,
+                            allow_optimal=args.allow_optimal)
             writer.writerow([Path(name).stem if args.milp_nodes or args.cblib else name, label, *stats])
 
 

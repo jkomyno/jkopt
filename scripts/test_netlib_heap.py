@@ -17,6 +17,14 @@ class HeapTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 node_limit_iterations(bad, 2)
 
+    def test_early_optimality_is_opt_in_and_still_requires_complete_counts(self):
+        report = "status  Optimal\nnodes  0\niterations  0\n"
+        self.assertEqual(node_limit_iterations(report, 2, allow_optimal=True), 0)
+        for bad in (report.replace("Optimal", "TimeLimit"), report.replace("nodes  0", "nodes  3"),
+                    report.split("iterations")[0], report.replace("nodes  0", "")):
+            with self.assertRaises(ValueError):
+                node_limit_iterations(bad, 2, allow_optimal=True)
+
     def test_counts_only_solve_allocations_and_tracks_reused_addresses(self):
         events = [
             "ALLOC 0x10-0x1f [size=16]: parse",
