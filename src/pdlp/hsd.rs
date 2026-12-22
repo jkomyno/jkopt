@@ -860,6 +860,125 @@ fn forward_anchor(problem: &Problem, expired: impl Fn() -> bool) -> Option<Vec<f
     certificate::is_feasible(problem, &point).then_some(point)
 }
 
+// Some unit partitions describe arcs in several flow networks.
+// Splitting a visit between two return trips keeps flow balanced and
+// leaves slack for side constraints. Use only arcs touching one partition
+// and prefer pairs with fewer additional equalities.
+fn circulation_anchor(problem: &Problem, expired: impl Fn() -> bool) -> Option<Vec<f64>> {
+    let a = problem.constraints();
+    let rows = problem.row_bounds();
+    let vars = problem.var_bounds();
+
+    if expired()
+        || a.ncols() > 131_072
+        || a.ncols() < a.nrows()
+        || !vars.lower().iter().any(|v| v.is_infinite())
+    {
+        return None;
+    }
+
+    let partition = |i: usize| {
+        rows.lower()[i] == 1. && rows.upper()[i] == 1. && a.row(i).1.iter().all(|&v| v == 1.)
+    };
+    let parts: Vec<_> = (0..a.nrows()).map(partition).collect();
+
+    if !parts.contains(&true) {
+        return None;
+    }
+
+    let columns = a.transpose();
+    let mut arcs = std::collections::BTreeMap::new();
+
+    'column: for j in 0..a.ncols() {
+        if j % 256 == 0 && expired() {
+            return None;
+        }
+        if vars.lower()[j] != 0. || vars.upper()[j] < 0.5 {
+            continue;
+        }
+        let (indices, values) = columns.row(j);
+        let mut endpoints = [None; 3];
+        let mut extra = 0;
+
+        for (&i, &v) in indices.iter().zip(values) {
+            let i = i as usize;
+
+            if rows.lower()[i] != rows.upper()[i] {
+                continue;
+            }
+            let slot = if parts[i] {
+                2
+            } else if rows.lower()[i] == 0. && v.abs() == 1. {
+                usize::from(v > 0.)
+            } else {
+                extra += 1;
+                continue;
+            };
+
+            if endpoints[slot].replace(i).is_some() {
+                continue 'column;
+            }
+        }
+        if let [Some(from), Some(to), Some(part)] = endpoints {
+            arcs.entry((from, to)).or_insert((extra, j, part));
+        }
+    }
+
+    let mut trips = Vec::new();
+
+    for (&(from, to), &(cost, j, r)) in &arcs {
+        if from < to
+            && let Some(&(other, k, s)) = arcs.get(&(to, from))
+            && r != s
+        {
+            trips.push((cost + other, j, k, r, s));
+        }
+    }
+    if trips.is_empty() {
+        return None;
+    }
+    trips.sort_unstable();
+
+    let mut point = origin(problem);
+
+    let mut used = vec![0; a.nrows()];
+
+    for (_, j, k, r, s) in trips {
+        if used[r] < 2 && used[s] < 2 {
+            point[j] = 0.5;
+            point[k] = 0.5;
+            used[r] += 1;
+            used[s] += 1;
+        }
+    }
+
+    // Complete each remaining equality with a free variable. Reject
+    // rounding errors and interference between rows in the full replay.
+    for i in 0..a.nrows() {
+        if i % 256 == 0 && expired() {
+            return None;
+        }
+        if rows.lower()[i] != rows.upper()[i] {
+            continue;
+        }
+        let residual = certificate::row_residual(problem, rows, i, &point);
+
+        if residual == 0. {
+            continue;
+        }
+
+        let (idx, vals) = a.row(i);
+        let (&j, &v) = idx.iter().zip(vals).find(|&(&j, &v)| {
+            v != 0.
+                && vars.lower()[j as usize].is_infinite()
+                && vars.upper()[j as usize].is_infinite()
+        })?;
+        point[j as usize] -= residual / v;
+    }
+
+    certificate::is_feasible(problem, &point).then_some(point)
+}
+
 // Unit intervals admit dyadic half assignments. On tall systems
 // containing unit partitions, first try a more central vertex. A
 // contradiction on this restricted box says nothing about the LP.
@@ -941,6 +1060,7 @@ fn recover_anchor(
 
     if let Some(point) = unit_cover(problem, || budget.expired(start))
         .or_else(|| forward_anchor(problem, || budget.expired(start)))
+        .or_else(|| circulation_anchor(problem, || budget.expired(start)))
         .or_else(|| half_anchor(problem, &budget, start, &mut spent.0))
     {
         return certificate::unbounded(problem, [point], direction, || budget.expired(start));
@@ -1917,6 +2037,58 @@ impl Session {
 mod tests {
     use super::*;
     use crate::{Precision, Solver};
+
+    #[test]
+    fn return_trips_close_balances_before_completing_free_slacks() {
+        let mut p = Problem::minimize(
+            vec![0.; 7],
+            Csr::from_triplets(
+                7,
+                7,
+                [
+                    (0, 0, 1.),
+                    (0, 2, 1.),
+                    (1, 1, 1.),
+                    (1, 3, 1.),
+                    (2, 0, -1.),
+                    (2, 1, 1.),
+                    (2, 2, -1.),
+                    (2, 3, 1.),
+                    (3, 0, 1.),
+                    (3, 1, -1.),
+                    (4, 2, 1.),
+                    (4, 3, -1.),
+                    (5, 0, 2.5),
+                    (5, 4, 1.),
+                    (6, 1, 1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![1., 1., 0., 0., 0., 3., 0.],
+                vec![1., 1., 0., 0., 0., 3., 0.5],
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![0., 0., 0., 0., f64::NEG_INFINITY, 0., 0.],
+                vec![1., 1., 1., 1., f64::INFINITY, 1., 1.],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(circulation_anchor(&p, || true).is_none());
+        let x = circulation_anchor(&p, || false).unwrap();
+        assert_eq!(x, [0.5, 0.5, 0.5, 0.5, 1.75, 0., 0.]);
+        p.set_row_bounds(
+            Bounds::new(
+                vec![1., 1., 0., 0., 0., 3., 0.],
+                vec![1., 1., 0., 0., 0., 3., 0.25],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(circulation_anchor(&p, || false).is_none());
+    }
 
     #[test]
     fn forward_transfers_keep_earlier_balances_and_replay_side_constraints() {
