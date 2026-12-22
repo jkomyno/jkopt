@@ -23,6 +23,8 @@ cvxpy = ["cvxpy>=1.4", "scipy>=1.11"]
 direct = []
 
 [tool.maturin]
+# The web example also declares a cdylib and has its own WASM checks.
+targets = [{ name = "jkopt", kind = "cdylib" }]
 features = ["python", "direct", "wgpu"]
 python-source = "python"
 module-name = "jkopt._native"
