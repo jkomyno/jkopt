@@ -22,13 +22,13 @@ builds on the [plate study](benchmarks/plates.md),
    [pump time share](benchmarks/speed.md#mixed-integer-programs)
    and weighted branching until a change improves both incumbent and
    bound quality on unseen inputs.
-2. **Resolve two [HSD archive disagreements](benchmarks/hsd-exact.md).**
-   The binary64 LP panel now has 60/60 replayed certificates with
-   58 reference matches. The witnesses for `dws012-02_ub` and
-   `atlanta-ip_ub` separate by 2⁻⁴⁹ and 2⁻⁵³ respectively. Both
-   margins vanish under exact decimal parsing. Recover decimal
-   witnesses separately, preserving strict binary64 replay and
-   the three-second `atlanta-ip_if` control.
+2. **Report [HSD input precision](benchmarks/hsd-exact.md#decimal-unboundedness) in comparisons.**
+   All 60 binary64 LPs have replayed certificates. The 58 archive
+   matches and two rounding disagreements are now explained.
+   Exact decimal half-lines prove unboundedness on `dws012-02_ub`
+   and `atlanta-ip_ub`. Binary64 inputs instead separate by 2⁻⁴⁹
+   and 2⁻⁵³. Keep these out of the agreement count. Extend automated
+   reporting to distinguish input rounding from failed verification.
 3. **Expand [SOCP coverage](benchmarks/packing-and-plates.md#socp).**
    At 1e-6 and 0.5 seconds the final pair tied at 24/41. At 0.4 seconds
    `qssp90` improved from 0/5 to 5/5. Both 180 grids have independent

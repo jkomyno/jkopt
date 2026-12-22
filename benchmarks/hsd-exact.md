@@ -38,10 +38,32 @@ rounding changes exact feasibility. Row indices here start at zero.
   capacity 3.59 exactly. Their stored values sum to 2⁻⁵³ more than
   the stored capacity.
 
-Direct fraction arithmetic on the raw decimal tokens gave zero
-separation in both cases. This leaves the decimal models unresolved
-by these witnesses. Keep the two interpretations separate when
-comparing solvers or changing input precision.
+## Decimal unboundedness
+
+Both archive labels are correct for the decimal LPs. The binary64
+separators have zero margin on those inputs. The following independent
+witnesses establish strictly improving half-lines for the decimals.
+
+| Decimal LP | Nonzero starting coordinates | Nonzero direction coordinates | Objective slope |
+| --- | ---: | ---: | ---: |
+| [dws012-02_ub](results/hsd-exact/dws012-02_ub.decimal.tsv) | 848 | 6 | −71210241744249082819028428667223 / 947039719181870000000000000 |
+| [atlanta-ip_ub](results/hsd-exact/atlanta-ip_ub.decimal.tsv) | 2,172 | 2 | −2011 / 78125000 |
+
+For each model we recorded the basic columns and nonbasic rows of
+a numerical feasibility solve, fixed the other columns at bounds or
+zero, and solved the resulting systems of order 782 and 5,624 by
+sparse elimination over rational numbers. The two directions use the
+support of the numerical rays. On the first model two components
+were reconstructed by solving tight homogeneous equations.
+
+The [replay](../scripts/verify_decimal_hsd.py) pins both decompressed
+MPS files by SHA-256. It reads decimal tokens as fractions, accumulates
+the activities and slopes directly from the column records and checks
+every row and variable bound for all nonnegative distances along the
+ray. Removing the point, dropping the direction, zeroing its last
+coordinate, duplicating a coordinate or inserting an unknown column
+failed replay on both models. The decimal files use MPS column names.
+This offline check leaves the solver and its binary64 score unchanged.
 
 ## Recovery
 
@@ -80,3 +102,15 @@ For infeasibility the check prints the strict separation and number
 of ordinary propagation passes. For unboundedness it reports the
 objective improvement along the direction. Each linked TSV can be
 used as the witness without rerunning the solver.
+
+
+To check the two decimal witnesses, point `models` at the directory
+of decompressed archive inputs and run
+
+```sh
+for name in dws012-02_ub atlanta-ip_ub
+do
+  mise exec -- python3 scripts/verify_decimal_hsd.py "$models/$name.mps" \
+    "benchmarks/results/hsd-exact/$name.decimal.tsv"
+done
+```
