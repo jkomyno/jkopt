@@ -302,6 +302,28 @@ class ReportTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "sense"):
             report_miplib.paired_wins([rows[0], dict(rows[1], sense="max")], "bound")
 
+    def test_gap_medians_use_shared_models_and_charge_missing_results(self):
+        rows = []
+        for name, ours, theirs in [
+            ("a", "0.01", "0.02"),
+            ("b", "0.5", ""),
+            ("c", "inf", "0.7"),
+            ("d", "0.1", "0.3"),
+        ]:
+            row = dict(name=name, reference_status="opt", check="")
+            rows.extend([dict(row, solver="jkopt", gap=ours),
+                         dict(row, solver=HIGHS, gap=theirs)])
+        rows[-1]["check"] = "bound excludes the reference"
+        rows.extend(dict(r, name="e", reference_status="inf") for r in rows[:2])
+        report = report_miplib.gap_coverage(rows)
+        self.assertEqual(report["jkopt"], dict(
+            optima=4, finite=3, median=0.1, common=1, median_common=0.01,
+            median_missing_last=0.3,
+        ))
+        self.assertEqual(report[HIGHS]["median_common"], 0.02)
+        self.assertEqual(report[HIGHS]["median_missing_last"], float("inf"))
+        self.assertEqual(report_miplib.gap_coverage(rows[-2:])[HIGHS]["median"], "-")
+
     def test_requires_one_pair_and_penalizes_missing_proofs(self):
         manifest = [
             {"name": "a", "development": "1", "status": "best", "objective": "3"}

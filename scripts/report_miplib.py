@@ -86,6 +86,31 @@ def summarize(rows):
     }
 
 
+def gap_coverage(rows):
+    """Score validated runs on known optima, including missing and rejected gaps."""
+    solvers = {r["solver"] for r in rows}
+    by_name = {}
+    for r in rows:
+        if r["reference_status"] == "opt":
+            gap = max(0., float(r["gap"])) if usable(r, "gap") else math.inf
+            by_name.setdefault(r["name"], {})[r["solver"]] = gap
+    common = [runs for runs in by_name.values()
+              if all(math.isfinite(runs.get(s, math.inf)) for s in solvers)]
+    result = {}
+    for solver in sorted(solvers):
+        gaps = [runs.get(solver, math.inf) for runs in by_name.values()]
+        finite = [v for v in gaps if math.isfinite(v)]
+        result[solver] = {
+            "optima": len(gaps),
+            "finite": len(finite),
+            "median": median(finite) if finite else "-",
+            "common": len(common),
+            "median_common": median(r[solver] for r in common) if common else "-",
+            "median_missing_last": median(gaps) if gaps else "-",
+        }
+    return result
+
+
 def shared_coverage(rows):
     """Count accepted returns and feasible objectives on shared unflagged inputs.
 
@@ -202,21 +227,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sweep", type=Path)
     parser.add_argument("--names", nargs="+", help="require exactly these models")
-    parser.add_argument("--manifest", type=Path, default=MANIFEST)
+    parser.add_argument("--manifest", type=Path, action="append",
+                        help="repeat for disjoint panels (default miplib.tsv)")
     args = parser.parse_args()
     rows = read(args.sweep)
-    manifest = read(args.manifest)
+    manifest = [r for path in args.manifest or [MANIFEST] for r in read(path)]
     if args.names:
         names = set(args.names)
         manifest = [r for r in manifest if r["name"] in names]
         if len(manifest) != len(names):
             parser.error("unknown input in --names")
+    if len({r["name"] for r in manifest}) != len(manifest):
+        parser.error("duplicate input across manifests")
     solvers = validate(rows, manifest)
     print("Legacy acceptances include reference agreement on infeasibility. No general MILP tree replay was performed.")
     for label, dev in [("all", None), ("development", "1"), ("other", "0")]:
         cohort = [r for r in rows if dev is None or r["development"] == dev]
         if not cohort:
             continue
+        for solver, stats in gap_coverage(cohort).items():
+            print(label, solver, "known-optimum gaps", stats)
         for s in solvers:
             runs = [r for r in cohort if r["solver"] == s]
             print(label, s, *(f"{k}={v}" for k, v in summarize(runs).items()))

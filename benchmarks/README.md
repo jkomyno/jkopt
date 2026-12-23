@@ -3,6 +3,13 @@
 Rust benchmarks use the public interface of the crate. Downloaded inputs
 live in the untracked `.cache/` directory.
 
+[Solver coverage and optimality gaps](solver-gaps.md) compares four solvers
+on 72 integer models and reports LP, QP and cone verification results.
+
+[Solver accuracy and performance review](solver-precision.md) covers
+ten changes, independent block checks and the Netlib comparisons with
+Gurobi and HiGHS.
+
 [Peak assignments, grid loads and fleet scheduling](peak-and-grid.md)
 reports a closed assignment bound, faster large grid solves and
 two scheduling replays with independently checked costs.
