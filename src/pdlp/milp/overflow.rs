@@ -1,0 +1,428 @@
+//! Price jobs assigned to nonempty bins with separately charged overloads.
+//! The proof permits any number of jobs per bin. A separate pair search
+//! supplies a feasible assignment when two slots per bin suffice.
+
+use super::{Incumbent, Problem, candidate};
+
+const SCALE: f64 = (1 << 20) as f64;
+
+struct Resource {
+    slack: usize,
+    capacity: f64,
+    weight: Vec<f64>,
+}
+
+struct Bin {
+    column: Vec<usize>,
+    resources: Vec<Resource>,
+}
+
+fn read(p: &Problem, ids: &[usize]) -> Option<Vec<Bin>> {
+    let n = p.num_vars();
+    let bounds = p.row_bounds();
+
+    if p.sense() != crate::Sense::Minimize
+        || p.offset() != 0.
+        || n > 4608
+        || p.num_rows() > 640
+        || n == ids.len()
+        || p.var_bounds().lower().iter().any(|&v| v < 0.)
+    {
+        return None;
+    }
+    let mut job = vec![None; n];
+    let mut jobs = 0;
+    let mut rows = Vec::new();
+    let mut resources = Vec::new();
+
+    for i in 0..p.num_rows() {
+        let (cols, a) = p.constraints().row(i);
+        let lo = bounds.lower()[i];
+        let hi = bounds.upper()[i];
+
+        if lo == 1. && a.iter().all(|&v| v == 1.) {
+            if hi == 1. {
+                for &j in cols {
+                    if job[j as usize].replace(jobs).is_some() {
+                        return None;
+                    }
+                }
+
+                jobs += 1;
+            } else {
+                rows.push(cols);
+            }
+        } else {
+            resources.push((cols, a, hi));
+        }
+    }
+
+    let m = rows.len();
+
+    if !(2..=64).contains(&m)
+        || !(m..=(2 * m).min(64)).contains(&jobs)
+        || job.iter().flatten().count() != ids.len()
+        || ids.len() != jobs * m
+        || ids.iter().any(|&j| job[j].is_none())
+    {
+        return None;
+    }
+
+    let mut owner = vec![None; n];
+    let mut bins = Vec::new();
+
+    for (b, cols) in rows.into_iter().enumerate() {
+        let mut column = vec![n; jobs];
+
+        for &j in cols {
+            let j = j as usize;
+            let k = job[j]?;
+
+            if owner[j].replace(b).is_some() || column[k] != n {
+                return None;
+            }
+            column[k] = j;
+        }
+        if column.contains(&n) {
+            return None;
+        }
+        bins.push(Bin {
+            column,
+            resources: Vec::new(),
+        });
+    }
+
+    let mut charged = vec![false; n];
+
+    for (cols, a, capacity) in resources {
+        if !(0. ..=1e5).contains(&capacity) {
+            return None;
+        }
+
+        let mut bin = None;
+        let mut slack = None;
+
+        let mut weight = vec![0.; jobs];
+
+        for (&j, &v) in cols.iter().zip(a) {
+            let j = j as usize;
+
+            if let Some(k) = job[j] {
+                let b = owner[j]?;
+
+                if *bin.get_or_insert(b) != b || !(0. ..=1e5).contains(&v) {
+                    return None;
+                }
+                weight[k] = v;
+            } else {
+                if v != -1. || slack.replace(j).is_some() || charged[j] || p.objective()[j] != 1. {
+                    return None;
+                }
+                charged[j] = true;
+            }
+        }
+        let r = &mut bins[bin?].resources;
+
+        if r.len() >= 8 {
+            return None;
+        }
+        r.push(Resource {
+            slack: slack?,
+            capacity,
+            weight,
+        });
+    }
+
+    if p.objective().iter().any(|&v| v < 0.) || bins.iter().any(|b| b.resources.is_empty()) {
+        return None;
+    }
+
+    Some(bins)
+}
+
+// The diagonal is a singleton. An additional index represents an
+// empty slot during swaps. Round weights down and capacities up.
+fn costs(bin: &Bin, ceiling: &mut [i64]) -> Vec<i64> {
+    let n = ceiling.len();
+    let mut cost = vec![0; (n + 1) * (n + 1)];
+
+    let mut marginal = vec![0; n];
+
+    for r in &bin.resources {
+        let cap = (r.capacity * SCALE).ceil() as i64;
+        let w: Vec<_> = r.weight.iter().map(|v| (v * SCALE) as i64).collect();
+        let spare = (cap - 2 * w.iter().min().unwrap()).max(0);
+
+        for (i, &v) in w.iter().enumerate() {
+            marginal[i] += (v - spare).max(0);
+
+            for j in 0..=n {
+                let charge = (v + if i == j || j == n { 0 } else { w[j] } - cap).max(0);
+                cost[i * (n + 1) + j] += charge;
+
+                if j == n {
+                    cost[j * (n + 1) + i] += charge;
+                }
+            }
+        }
+    }
+
+    for (v, c) in ceiling.iter_mut().zip(marginal) {
+        *v = (*v).min(c);
+    }
+
+    cost
+}
+
+// Discount each placement by its job price, then add all prices back
+// once. After two jobs, adding another costs at least its price by the
+// marginal cap above. Thus a singleton or pair minimizes each bin even
+// when larger sets are permitted. All sums fit in 64 bits for 64 bins,
+// 64 jobs, 8 resources and scaled weights below 2^37.
+fn lower(cost: &[Vec<i64>], ceiling: &[i64], stop: &impl Fn() -> bool) -> i64 {
+    let n = ceiling.len();
+    let mut price = ceiling.to_vec();
+
+    let mut gradient = vec![0_i64; n];
+    let mut best = 0;
+    let scale = *ceiling.iter().max().unwrap() as f64;
+    let steps = (24_000_000 / (cost.len() * n * n)).min(1536);
+
+    for step in 0..steps {
+        if stop() {
+            break;
+        }
+
+        gradient.fill(1);
+
+        let mut value = price.iter().sum::<i64>();
+
+        for table in cost {
+            let mut min = i64::MAX;
+            let mut selected = (0, 0);
+
+            for (i, row) in table.chunks_exact(n + 1).take(n).enumerate() {
+                for j in 0..=i {
+                    let v = row[j] - price[i] - if i == j { 0 } else { price[j] };
+
+                    if v < min {
+                        min = v;
+                        selected = (i, j);
+                    }
+                }
+            }
+            value += min;
+            let (i, j) = selected;
+            gradient[i] -= 1;
+
+            if i != j {
+                gradient[j] -= 1;
+            }
+        }
+        best = best.max(value);
+        let norm = gradient.iter().map(|&g| g * g).sum::<i64>();
+
+        if norm == 0 {
+            break;
+        }
+
+        let extra = scale * (1. - step as f64 / steps as f64).powi(3);
+        let rate = ((best - value) as f64 + extra) / norm as f64;
+
+        for i in 0..n {
+            price[i] = (price[i] + (rate * gradient[i] as f64).round() as i64).clamp(0, ceiling[i]);
+        }
+    }
+
+    best
+}
+
+fn pairs(
+    cost: &[Vec<i64>],
+    n: usize,
+    temperature: f64,
+    stop: &impl Fn() -> bool,
+) -> Option<Vec<usize>> {
+    let mut slots: Vec<_> = (0..cost.len() * 2)
+        .map(|i| (i / 2 + i % 2 * cost.len()).min(n))
+        .collect();
+
+    let mut best = i64::MAX;
+    let mut result = None;
+    let mut next = super::random_index(123);
+
+    let charge = |i: usize, j: usize, k: usize| cost[i / 2][j * (n + 1) + k];
+    let mut value = slots
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .enumerate()
+        .map(|(i, s)| charge(2 * i, s[0], s[1]))
+        .sum::<i64>();
+
+    // Reheat periodically to escape local minima of single swaps.
+    for step in 0..(n * 24_000).min(800_000) {
+        if step % 256 == 0 && stop() {
+            break;
+        }
+
+        let i = next(slots.len());
+        let j = next(slots.len());
+        let (a, b) = (slots[i], slots[j]);
+        let (u, v) = (slots[i ^ 1], slots[j ^ 1]);
+
+        if i / 2 == j / 2 || a == b || b == n && u == n || a == n && v == n {
+            continue;
+        }
+        let delta = charge(i, b, u) + charge(j, a, v) - charge(i, a, u) - charge(j, b, v);
+        let t = temperature * (1. - (step % 40000) as f64 / 40000.).powi(3);
+
+        if delta <= 0 || (next(1000000) as f64) < 1e6 * (-(delta as f64) / t).exp() {
+            value += delta;
+            slots.swap(i, j);
+
+            if value < best {
+                best = value;
+                result = Some(slots.clone());
+            }
+        }
+    }
+    result
+}
+
+pub(super) fn evaluate(
+    p: &Problem,
+    ids: &[usize],
+    stop: impl Fn() -> bool,
+) -> Option<(f64, Option<Incumbent>)> {
+    if stop() {
+        return None;
+    }
+
+    let bins = read(p, ids)?;
+    let n = bins[0].column.len();
+    let mut ceiling = vec![i64::MAX; n];
+    let cost: Vec<_> = bins.iter().map(|b| costs(b, &mut ceiling)).collect();
+    // All rounded overloads are multiples of this common unit.
+    let unit = bins
+        .iter()
+        .flat_map(|b| &b.resources)
+        .fold(0, |g, r| {
+            let cap = (r.capacity * SCALE).ceil() as i64;
+            r.weight.iter().fold(super::integral::gcd(g, cap), |g, &v| {
+                super::integral::gcd(g, (v * SCALE) as i64)
+            })
+        })
+        .max(1);
+
+    let temperature = ceiling.iter().sum::<i64>() as f64 / (10 * n) as f64;
+    let point = pairs(&cost, n, temperature, &stop).and_then(|slots| {
+        let mut x = vec![0.; p.num_vars()];
+
+        for (bin, s) in bins.iter().zip(slots.as_chunks::<2>().0) {
+            for &i in s {
+                if i < n {
+                    x[bin.column[i]] = 1.;
+                }
+            }
+
+            for r in &bin.resources {
+                let mut v = 0.;
+
+                for &i in s {
+                    if i < n {
+                        v += r.weight[i];
+                    }
+                }
+
+                // Allow for either summation order in the original row.
+                let padding =
+                    if r.capacity.fract() == 0. && r.weight.iter().all(|w| w.fract() == 0.) {
+                        0.
+                    } else {
+                        4. * f64::EPSILON * v
+                    };
+                x[r.slack] = (v - r.capacity + padding).max(0.);
+            }
+        }
+
+        candidate(p, x, ids, 1e-10)
+    });
+
+    let raw = lower(&cost, &ceiling, &stop);
+    let bound = (raw + unit - 1) / unit * unit;
+    Some((bound as f64 / SCALE, point))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Bounds, Csr};
+
+    #[test]
+    fn priced_pairs_bound_larger_sets_with_unequal_capacities() {
+        for seed in 0..24 {
+            let bins: Vec<_> = (0..2)
+                .map(|b| Bin {
+                    column: vec![],
+                    resources: (0..2)
+                        .map(|r| Resource {
+                            slack: 0,
+                            capacity: ((seed + 3 * b + 4 * r) % 11) as f64 / 3.,
+                            weight: (0..4)
+                                .map(|i| ((seed * 7 + 3 * b + 9 * r + 5 * i) % 13) as f64 / 5.)
+                                .collect(),
+                        })
+                        .collect(),
+                })
+                .collect();
+
+            let mut ceiling = [i64::MAX; 4];
+            let tables: Vec<_> = bins.iter().map(|b| costs(b, &mut ceiling)).collect();
+            let bound = lower(&tables, &ceiling, &|| false) as f64 / SCALE;
+
+            for mask in 1..15 {
+                let mut value = 0.;
+
+                for (b, bin) in bins.iter().enumerate() {
+                    for r in &bin.resources {
+                        let load: f64 = (0..4)
+                            .filter(|i| (mask >> i) & 1 == b)
+                            .map(|i| r.weight[i])
+                            .sum();
+                        value += (load - r.capacity).max(0.);
+                    }
+                }
+                assert!(bound <= value + 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn require_integral_choices_and_distinct_overload_charges() {
+        let model = |second| {
+            let entries = (0..6)
+                .flat_map(|j| [(j / 2, j, 1.), (3 + j % 2, j, 1.), (5 + j % 2, j, 2.)])
+                .chain([(5, 6, -1.), (6, second, -1.)]);
+            Problem::minimize(
+                vec![0., 0., 0., 0., 0., 0., 1., 1.],
+                Csr::from_triplets(7, 8, entries).unwrap(),
+                Bounds::new(
+                    vec![1., 1., 1., 1., 1., f64::NEG_INFINITY, f64::NEG_INFINITY],
+                    vec![1., 1., 1., f64::INFINITY, f64::INFINITY, 3., 3.],
+                )
+                .unwrap(),
+                Bounds::nonnegative(8),
+            )
+            .unwrap()
+        };
+
+        let ids = [0, 1, 2, 3, 4, 5];
+        let (bound, point) = evaluate(&model(7), &ids, || false).unwrap();
+        assert_eq!(bound, 1.);
+        assert!((point.unwrap().objective - 1.).abs() < 1e-12);
+        assert!(evaluate(&model(6), &ids, || false).is_none());
+        assert!(evaluate(&model(7), &ids[1..], || false).is_none());
+        assert!(evaluate(&model(7), &ids, || true).is_none());
+    }
+}

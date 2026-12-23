@@ -784,3 +784,114 @@ fn hook_tracks_original_cone_coordinates() {
     assert_eq!(trace.last(), Some(&plain.x[0]));
     assert_eq!(result.x, plain.x);
 }
+
+#[test]
+fn diagonal_box_prices_survive_extreme_scales_and_edits() {
+    let q = Csr::from_triplets(2, 2, [(0, 0, 1e-20), (1, 1, 1e155)]).unwrap();
+    let p = Problem::minimize(
+        vec![-1e-8, -1e155],
+        Csr::from_triplets(0, 2, []).unwrap(),
+        Bounds::free(0),
+        Bounds::free(2),
+    )
+    .unwrap()
+    .with_quadratic(q)
+    .unwrap();
+
+    for (limit, time, status) in [
+        (0, None, Status::IterationLimit),
+        (10, Some(std::time::Duration::ZERO), Status::TimeLimit),
+    ] {
+        let settings = Settings {
+            iteration_limit: limit,
+            time_limit: time,
+            ..Settings::default()
+        };
+        let mut solver = Solver::new_qp(&p, settings).unwrap();
+        solver.set_objective(vec![-1e-8, 0.]).unwrap();
+        assert_eq!(solver.solve().status, status);
+    }
+
+    let mut solver = Solver::new_qp(&p, Settings::default()).unwrap();
+    let result = solver.solve();
+    assert_eq!(result.status, Status::Optimal);
+    assert!((result.x[0] - 1e12).abs() < 1e-3);
+    assert_eq!(result.x[1], 1.);
+    solver.set_objective(vec![-1e-8, 0.]).unwrap();
+    let result = solver.solve();
+    assert_eq!(result.status, Status::Optimal);
+    assert!((result.objective + 5000.).abs() < 1e-10);
+    assert_eq!(solver.solve().iterations, 0);
+}
+
+#[test]
+fn only_flat_coordinates_can_support_a_quadratic_box_ray() {
+    let p = Problem::maximize(
+        vec![1., 1e-8],
+        Csr::from_triplets(0, 2, []).unwrap(),
+        Bounds::free(0),
+        Bounds::free(2),
+    )
+    .unwrap()
+    .with_quadratic(Csr::from_triplets(2, 2, [(0, 0, -1.)]).unwrap())
+    .unwrap();
+    let result = Solver::new_qp(&p, Settings::default()).unwrap().solve();
+    assert_eq!(result.status, Status::Unbounded);
+    assert!(result.certificate.unwrap().verify(&p));
+    let invalid = jkopt::Certificate::Unbounded {
+        feasible: vec![0.; 2],
+        direction: vec![1., 0.],
+    };
+    assert!(!invalid.verify(&p));
+}
+
+#[cfg(feature = "direct")]
+#[test]
+fn independent_quadratic_budgets_recover_prices_across_linear_jumps() {
+    let n = 30;
+    let a = Csr::from_triplets(n / 3, n, (0..n).map(|j| (j / 3, j, [1., -2., 1.][j % 3]))).unwrap();
+    let q = Csr::from_triplets(n, n, (0..n).map(|j| (j, j, [1., 2., 0.][j % 3]))).unwrap();
+    let p = Problem::minimize(
+        [0., 0., 2.].repeat(n / 3),
+        a,
+        Bounds::at_least(vec![6.; n / 3]).unwrap(),
+        Bounds::new([0., -3., 0.].repeat(n / 3), [1., 0., 2.].repeat(n / 3)).unwrap(),
+    )
+    .unwrap()
+    .with_quadratic(q)
+    .unwrap();
+
+    let mut solver = Solver::new_auto(&p, settings(Precision::F64)).unwrap();
+    let result = solver.solve();
+    assert_eq!(result.status, Status::Optimal);
+    assert_eq!(result.x, [1., -2., 1.].repeat(n / 3));
+    assert_eq!(result.y, vec![2.; n / 3]);
+    solver
+        .set_row_bounds(Bounds::at_least(vec![8.; n / 3]).unwrap())
+        .unwrap();
+    let result = solver.solve();
+    assert_eq!(result.status, Status::Optimal);
+    assert_eq!(result.x, [1., -2.5, 2.].repeat(n / 3));
+    assert_eq!(result.y, vec![2.5; n / 3]);
+}
+
+#[test]
+fn flat_quadratic_rays_must_respect_the_original_rows() {
+    let make = |j| {
+        Problem::minimize(
+            vec![-1e-10, 1.],
+            Csr::from_triplets(1, 2, [(0, j, 1.)]).unwrap(),
+            Bounds::at_most(vec![2.]).unwrap(),
+            Bounds::nonnegative(2),
+        )
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(2, 2, [(1, 1, 1.)]).unwrap())
+        .unwrap()
+    };
+    let p = make(1);
+    let result = Solver::new_qp(&p, Settings::default()).unwrap().solve();
+    assert_eq!(result.status, Status::Unbounded);
+    let proof = result.certificate.unwrap();
+    assert!(proof.verify(&p));
+    assert!(!proof.verify(&make(0)));
+}

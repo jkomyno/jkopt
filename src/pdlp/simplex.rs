@@ -1715,7 +1715,8 @@ impl Simplex {
         let candidates = self.basic.iter().enumerate().filter_map(|(i, &j)| {
             let rate = -direction[i] * sign;
 
-            if rate.abs() <= PIVOT_TOLERANCE {
+            if rate.abs() < REPAIR_PIVOT || (distance.is_finite() && rate.abs() <= PIVOT_TOLERANCE)
+            {
                 return None;
             }
             let side = if rate > 0.0 { Upper } else { Lower };
@@ -2230,6 +2231,21 @@ impl Simplex {
                 continue;
             }
 
+            // Slack prices come directly from the objective. At zero the
+            // activities are exact too, even for very small row sides.
+            if matches!(step, Step::Optimal)
+                && state.phase == Phase::Optimize
+                && self.basic.iter().all(|&j| j >= n)
+            {
+                let primal_eps = if state.z[..n].iter().all(|&v| v == 0.) {
+                    0.
+                } else {
+                    eps
+                };
+                pivot.violations.clear();
+                step = self.next(state, &mut pivot, primal_eps, 0., bland);
+            }
+
             // A large unrelated cost can hide an improving half-line in
             // the normalized dual residual. With large row scales even a
             // finite box can turn a tiny reduced cost into a material gap.
@@ -2726,21 +2742,34 @@ impl Simplex {
             }
         }
 
+        let balance = status == Status::Optimal
+            && kkt.worst() <= settings.tolerance
+            && kkt.global_primal > settings.tolerance / SCALED_MARGIN
+            && !settings.expired(start)
+            && projection::plain_residual(problem, x) > settings.tolerance;
+
         if status == Status::Optimal
-            && kkt.primal > settings.tolerance
+            && (balance || kkt.primal > settings.tolerance)
             && kkt.dual <= settings.tolerance
             && !settings.expired(start)
         {
             let expired = || settings.expired(start);
             let mut trial = x.to_vec();
-            self.project_basic(problem, &mut trial, |point| {
+            self.project_basic(problem, &mut trial, balance, |point| {
                 let refined = kkt::evaluate(problem, point, &y, &mut products);
 
-                if refined.worst() < kkt.worst() {
+                let accept = if balance {
+                    refined.worst() <= settings.tolerance
+                        && projection::plain_residual(problem, point) <= settings.tolerance
+                } else {
+                    refined.worst() < kkt.worst()
+                };
+
+                if accept {
                     kkt = refined;
                     x.copy_from_slice(point);
                 }
-                kkt.worst() <= settings.tolerance || expired()
+                (accept && kkt.worst() <= settings.tolerance) || expired()
             });
         }
 

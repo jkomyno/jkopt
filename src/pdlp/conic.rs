@@ -1,6 +1,8 @@
 //! Centered Condat–Vũ steps for a smooth quadratic and affine cone blocks.
 
 pub(super) mod assignment;
+#[cfg(feature = "direct")]
+pub(super) mod dense;
 pub(super) mod epigraph;
 
 use core::ops::Range;

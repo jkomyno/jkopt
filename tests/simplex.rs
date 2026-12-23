@@ -2025,3 +2025,130 @@ fn scaled_lp_check_respects_limits_and_keeps_the_maximization_center() {
         }
     }
 }
+
+#[test]
+fn the_origin_does_not_hide_improving_open_columns() {
+    for bounded in [false, true] {
+        let mut entries = vec![(0, 1, 1.)];
+
+        if bounded {
+            entries.push((0, 0, 1.));
+        }
+
+        let p = Problem::minimize(
+            vec![-1e-10, 1.],
+            Csr::from_triplets(1, 2, entries).unwrap(),
+            Bounds::at_most(vec![1e15]).unwrap(),
+            Bounds::nonnegative(2),
+        )
+        .unwrap();
+
+        for build in [Solver::new, Solver::new_simplex, Solver::new_auto] {
+            let result = build(&p, Settings::default()).unwrap().solve();
+
+            if bounded {
+                assert_eq!(result.status, Status::Optimal);
+                assert_eq!(result.objective, -1e5);
+            } else {
+                assert_eq!(result.status, Status::Unbounded);
+                assert!(result.certificate.unwrap().verify(&p));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_small_row_side_can_force_a_large_cost_or_prove_infeasibility() {
+    let mut p = Problem::minimize(
+        vec![1e12, 1.],
+        Csr::from_triplets(1, 2, [(0, 0, 1.), (0, 1, -1.)]).unwrap(),
+        Bounds::at_least(vec![1e-10]).unwrap(),
+        Bounds::nonnegative(2),
+    )
+    .unwrap();
+    let result = Solver::new_simplex(&p, settings()).unwrap().solve();
+    assert_eq!(result.status, Status::Optimal);
+    assert_eq!(result.objective, 100.);
+    p.set_var_bounds(Bounds::equal_to(vec![0.; 2]).unwrap())
+        .unwrap();
+    let result = Solver::new_simplex(&p, settings()).unwrap().solve();
+    assert_eq!(result.status, Status::Infeasible);
+    assert!(result.certificate.unwrap().verify(&p));
+}
+
+#[test]
+fn a_small_limiting_coefficient_blocks_an_improving_ray() {
+    let p = Problem::minimize(
+        vec![-1., 1.],
+        Csr::from_triplets(2, 2, [(0, 0, 1e-10), (0, 1, 1.), (1, 0, 1.)]).unwrap(),
+        Bounds::new(vec![f64::NEG_INFINITY, 0.], vec![1., f64::INFINITY]).unwrap(),
+        Bounds::nonnegative(2),
+    )
+    .unwrap();
+    let result = Solver::new_simplex(&p, settings()).unwrap().solve();
+    assert_eq!(result.status, Status::Optimal);
+    assert_eq!(result.objective, -1e10);
+}
+
+#[test]
+fn independent_weighted_rows_recover_fractional_prices_after_edits() {
+    let a = Csr::from_triplets(2, 4, [(0, 0, 2.), (0, 1, -3.), (1, 2, 4.)]).unwrap();
+    let p = Problem::maximize(
+        vec![4., -3., -2., 1.],
+        a,
+        Bounds::new(vec![-2., 1.], vec![3., 5.]).unwrap(),
+        Bounds::new(vec![0., -2., 0., 0.], vec![2.; 4]).unwrap(),
+    )
+    .unwrap();
+    let mut solver = Solver::new_auto(&p, settings()).unwrap();
+    let result = solver.solve();
+    assert_eq!(result.status, Status::Optimal);
+    assert_eq!(result.x[0], 2.);
+    assert!((result.x[1] - 1. / 3.).abs() < 1e-14);
+    assert_eq!(result.y, [1., -0.5]);
+    assert_eq!(result.objective, 8.5);
+    assert_eq!(solver.solve().iterations, 0);
+    solver
+        .set_row_bounds(Bounds::equal_to(vec![7., 4.]).unwrap())
+        .unwrap();
+    let result = solver.solve();
+    assert_eq!(result.x, [2., -1., 1., 2.]);
+    assert_eq!(result.objective, 11.);
+    solver
+        .set_row_bounds(Bounds::equal_to(vec![12., 4.]).unwrap())
+        .unwrap();
+    assert_eq!(solver.solve().status, Status::Infeasible);
+}
+
+#[test]
+fn a_large_box_endpoint_preserves_the_active_capacity() {
+    let p = Problem::minimize(
+        vec![-1., 0.],
+        Csr::from_triplets(1, 2, [(0, 0, 1.), (0, 1, 1.)]).unwrap(),
+        Bounds::at_most(vec![1e4]).unwrap(),
+        Bounds::new(vec![0., 1.], vec![1e22, 1.]).unwrap(),
+    )
+    .unwrap()
+    .with_offset(-1e15)
+    .unwrap();
+    let result = Solver::new_auto(&p, settings()).unwrap().solve();
+    assert_eq!(result.status, Status::Optimal);
+    assert_eq!(result.x, [9999., 1.]);
+}
+
+#[test]
+fn translating_an_unrelated_column_preserves_an_improving_ray() {
+    let p = Problem::minimize(
+        vec![-1e-10, 1.],
+        Csr::from_triplets(1, 2, [(0, 1, 1.)]).unwrap(),
+        Bounds::at_most(vec![2.]).unwrap(),
+        Bounds::new(vec![0., 1.], vec![f64::INFINITY; 2]).unwrap(),
+    )
+    .unwrap();
+
+    for build in [Solver::new, Solver::new_simplex, Solver::new_auto] {
+        let result = build(&p, settings()).unwrap().solve();
+        assert_eq!(result.status, Status::Unbounded);
+        assert!(result.certificate.unwrap().verify(&p));
+    }
+}

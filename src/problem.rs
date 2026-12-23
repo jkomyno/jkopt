@@ -677,7 +677,7 @@ impl Problem {
 
         if let Some(q) = self.quadratic() {
             for (row, &v) in x.iter().enumerate() {
-                value.accumulate(0.5 * v, q.row_dot(row, x));
+                value.accumulate(0.5 * v, q.compensated_row_dot(row, x));
             }
         }
         for (&c, &v) in self.objective.iter().zip(x) {

@@ -302,7 +302,7 @@ pub enum Status {
     Optimal,
     /// A verified Farkas ray excludes every feasible point.
     Infeasible,
-    /// The LP admits a feasible point and an improving recession direction.
+    /// A verified feasible half-line improves the objective without limit.
     Unbounded,
     /// The iteration limit was reached first.
     IterationLimit,
@@ -330,7 +330,9 @@ pub struct Residuals {
     /// Cone distances also count relative to one plus the block offset norm.
     pub primal: f64,
     /// Dual infeasibility relative to `1 + ‖c‖` for linear objectives, or
-    /// `1 + max(‖c‖, ‖Qx‖, ‖Aᵀy‖)` for quadratic objectives.
+    /// `1 + max(‖c‖, ‖Qx‖, ‖Aᵀy‖)` for quadratic objectives. Also includes
+    /// the largest price at an absent variable bound relative to
+    /// `1 + max(|cⱼ|, |(Qx)ⱼ|, |(Aᵀy)ⱼ|)`.
     pub dual: f64,
     /// Gap between primal and dual objective, relative to
     /// `1 + |primal| + |dual|`. For quadratic objectives each price's share
@@ -370,6 +372,16 @@ pub struct Solution {
     pub restarts: u32,
     /// Wall-clock time of this solve.
     pub solve_time: Duration,
+}
+
+impl Solution {
+    fn needs_initial_pricing(&self) -> bool {
+        self.iterations == 0
+            && self.y.iter().all(|&v| v == 0.)
+            && (self.residuals.dual > 0.
+                || (self.x.iter().all(|&v| v == 0.)
+                    && (self.residuals.primal > 0. || self.residuals.gap > 0.)))
+    }
 }
 
 /// The primal weight `ω` and the PID state that adapts it across restarts.
@@ -915,9 +927,15 @@ impl Solver {
     /// Stops at optimality to the requested tolerance, a verified infeasibility or unboundedness certificate,
     /// a limit or an error. See [`Status`] for the possible outcomes.
     ///
+    /// On a single CPU thread in double precision, a diagonal quadratic
+    /// objective without rows can be minimized coordinate by coordinate
+    /// before iteration. The solver checks the result in original units.
+    ///
     /// For LPs with at most 256 rows and columns, a large coefficient or
     /// endpoint can obscure violations in other rows. A CPU simplex check
-    /// shares the remaining time and iteration budget in this case. PDHG
+    /// shares the remaining time and iteration budget in this case and
+    /// when an initial point has zero prices and a dual violation or
+    /// the origin has a nonzero residual. PDHG
     /// may also use the check on a bounded box when the gap, including
     /// priced row violations, exceeds tolerance on a single objective scale.
     ///
@@ -1021,6 +1039,11 @@ impl Solver {
         &mut self,
         mut hook: impl FnMut(u64, &[f64]) -> bool,
     ) -> Result<Solution, SettingsError> {
+        if matches!(self.backend, Backend::Pdhg(_))
+            && let Some(solution) = self.solve_diagonal_box()
+        {
+            return Ok(self.finish(solution, Instant::now()));
+        }
         let Backend::Pdhg(pdhg) = &mut self.backend else {
             return Err(SettingsError::UnsupportedHook);
         };
@@ -1081,9 +1104,10 @@ impl Solver {
             .any(|v| v.is_finite() && v.abs() > threshold);
 
         let target = tol / simplex::SCALED_MARGIN;
-        let suspect = scaled
-            && (0..p.num_rows())
-                .any(|i| certificate::row_violation(p, rows, i, &solution.x) > target);
+        let suspect = solution.needs_initial_pricing()
+            || (scaled
+                && (0..p.num_rows())
+                    .any(|i| certificate::row_violation(p, rows, i, &solution.x) > target));
 
         if !suspect
             && (!matches!(self.backend, Backend::Pdhg(_))
@@ -1175,6 +1199,10 @@ impl Solver {
     }
 
     async fn run(&mut self) -> Solution {
+        if let Some(solution) = self.solve_diagonal_box() {
+            return solution;
+        }
+
         match &mut self.backend {
             Backend::Auto if !self.problem.cones().is_empty() => self.solve_socp().await,
             Backend::Auto => self.solve_auto(),

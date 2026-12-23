@@ -7,13 +7,23 @@ use crate::pdlp::Point;
 const SWEEPS: usize = 256;
 
 pub(in crate::pdlp) fn project_rows(problem: &Problem, trial: &mut [f64], inv: &[f64]) {
+    project(problem, trial, inv, false);
+}
+
+fn project(problem: &Problem, trial: &mut [f64], inv: &[f64], balance: bool) {
     let matrix = problem.constraints();
     let vars = problem.var_bounds();
     let rows = problem.row_bounds();
 
     for i in 0..problem.num_rows() {
-        let ax = matrix.row_dot(i, trial);
-        let diff = ax.clamp(rows.lower()[i], rows.upper()[i]) - ax;
+        let correction = |v: f64| v.clamp(rows.lower()[i], rows.upper()[i]) - v;
+        let mut diff = correction(matrix.row_dot(i, trial));
+
+        if balance {
+            // Minimize the larger of the two predicted misses when
+            // cancellation makes the two evaluation orders disagree.
+            diff = diff.midpoint(correction(matrix.compensated_row_dot(i, trial)));
+        }
 
         if diff == 0.0 {
             continue;
@@ -73,9 +83,10 @@ fn accelerated_sweep(
     inv: &[f64],
     previous: &mut [f64],
     k: usize,
+    balance: bool,
 ) {
     let vars = problem.var_bounds();
-    project_rows(problem, trial, inv);
+    project(problem, trial, inv, balance);
 
     let beta = k as f64 / (k + 3) as f64;
 
@@ -118,7 +129,7 @@ pub(in crate::pdlp) fn repair_qp(
             return None;
         }
 
-        accelerated_sweep(problem, &mut x, &inv, &mut previous, k as usize % 64);
+        accelerated_sweep(problem, &mut x, &inv, &mut previous, k as usize % 64, false);
         *iterations += 1;
 
         if (k + 1).is_power_of_two() || k + 1 == limit {
@@ -133,6 +144,20 @@ pub(in crate::pdlp) fn repair_qp(
     None
 }
 
+// Relative row infeasibility as observed by a plain sparse matrix product.
+pub(super) fn plain_residual(problem: &Problem, x: &[f64]) -> f64 {
+    let rows = problem.row_bounds();
+    let scale = super::super::scaling::bound_norm(rows.lower(), rows.upper());
+    let sum = (0..problem.num_rows())
+        .map(|i| {
+            let v = problem.constraints().row_dot(i, x);
+            (v - v.clamp(rows.lower()[i], rows.upper()[i])).powi(2)
+        })
+        .sum::<f64>();
+
+    sum.sqrt() / (1. + scale)
+}
+
 impl Simplex {
     // Cyclic projections onto the row intervals with nonbasic variables
     // fixed. In the diagonal metric D_jj = ||A_j||², the projection
@@ -141,6 +166,7 @@ impl Simplex {
         &self,
         problem: &Problem,
         trial: &mut [f64],
+        balance: bool,
         mut done: impl FnMut(&[f64]) -> bool,
     ) {
         let inv = inverse_norms(problem, |j| self.status[j] == Basic);
@@ -156,7 +182,7 @@ impl Simplex {
             }
 
             if k < SWEEPS {
-                accelerated_sweep(problem, trial, &inv, &mut previous, k);
+                accelerated_sweep(problem, trial, &inv, &mut previous, k, balance);
             } else {
                 project_rows(problem, trial, &inv);
             }
@@ -270,6 +296,24 @@ mod tests {
     use crate::{Bounds, Csr};
 
     #[test]
+    fn balanced_projection_limits_both_row_errors_after_cancellation() {
+        let p = Problem::minimize(
+            vec![0.; 4],
+            Csr::from_triplets(1, 4, (0..4).map(|j| (0, j, 1.))).unwrap(),
+            Bounds::equal_to(vec![0.]).unwrap(),
+            Bounds::free(4),
+        )
+        .unwrap();
+
+        let mut x = [1e16, 1., -1e16, -1.];
+        assert_eq!(plain_residual(&p, &x), 1.);
+        assert_eq!(p.constraints().compensated_row_dot(0, &x), 0.);
+        project(&p, &mut x, &[0., 0., 0., 1.], true);
+        assert_eq!(plain_residual(&p, &x), 0.5);
+        assert_eq!(p.constraints().compensated_row_dot(0, &x), 0.5);
+    }
+
+    #[test]
     fn an_overflowing_step_preserves_fixed_coordinates() {
         let p = Problem::minimize(
             vec![0.; 2],
@@ -330,7 +374,7 @@ mod tests {
         let mut first = [0.; 2];
         let mut sweeps = 0;
         let mut reached = false;
-        simplex.project_basic(&lp, &mut point, |x| {
+        simplex.project_basic(&lp, &mut point, false, |x| {
             sweeps += 1;
 
             if sweeps == 1 {
@@ -360,7 +404,7 @@ mod tests {
         let result = simplex.solve(&lp, &crate::Settings::default());
         assert_eq!(result.x, [2., 2.]);
         let mut point = [2.01, 2.];
-        simplex.project_basic(&lp, &mut point, |_| true);
+        simplex.project_basic(&lp, &mut point, false, |_| true);
         assert_eq!(point, [2., 2.]);
     }
 

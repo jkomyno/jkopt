@@ -7,6 +7,7 @@ mod shop;
 
 use super::rounding::{product, sum};
 use super::{Incumbent, MilpError, SettingsError, candidate_on_rows};
+use crate::pdlp::presolve;
 use crate::{Bounds, Csr, Problem, Sense};
 
 /// A row that must hold only while a binary column takes one value.
@@ -37,6 +38,7 @@ pub(super) fn reformulate(
     problem: &Problem,
     integer_columns: &[usize],
     indicators: &[Indicator],
+    expired: impl Fn() -> bool,
 ) -> Result<Problem, MilpError> {
     if problem.quadratic().is_some() || !problem.cones().is_empty() {
         return Err(MilpError::Relaxation(
@@ -77,6 +79,8 @@ pub(super) fn reformulate(
             push(i, None, rows.lower()[i], rows.upper()[i]);
         }
     }
+
+    let mut implied = None;
 
     for (k, indicator) in indicators.iter().enumerate() {
         let &Indicator {
@@ -122,14 +126,29 @@ pub(super) fn reformulate(
                 if j == z {
                     rhs = sum(rhs, -on * coef).1;
                 } else if coef != 0. {
-                    let bound = if coef > 0. {
-                        vars.upper()[j]
-                    } else {
-                        vars.lower()[j]
+                    let endpoint = |b: &Bounds| {
+                        if coef > 0. {
+                            b.upper()[j]
+                        } else {
+                            b.lower()[j]
+                        }
                     };
+                    let mut bound = endpoint(vars);
+
+                    if !bound.is_finite() {
+                        // Only unconditional rows may justify the inactive side.
+                        let bounds = implied
+                            .get_or_insert_with(|| presolve::propagate(problem, None, &expired));
+
+                        let presolve::Reduction::Tightened(bounds) = bounds else {
+                            return Err(MilpError::UnboundedIndicator(row));
+                        };
+                        bound = endpoint(bounds);
+                    }
                     limit = sum(limit, product(coef, bound).1).1;
                 }
             }
+
             if !limit.is_finite() || !rhs.is_finite() {
                 return Err(MilpError::UnboundedIndicator(row));
             }
@@ -345,7 +364,7 @@ mod tests {
                     lower: if sign < 0. { -rhs } else { f64::NEG_INFINITY },
                     upper: if sign > 0. { rhs } else { f64::INFINITY },
                 };
-                let result = reformulate(&p, &[1], &[gate]).unwrap();
+                let result = reformulate(&p, &[1], &[gate], || false).unwrap();
                 let (cols, coeff) = result.constraints().row(0);
                 assert_eq!(cols, [0, 1]);
                 assert_eq!(coeff[0], sign);

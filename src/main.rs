@@ -158,7 +158,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
 
         if let Some(point) = result.incumbent {
             println!("objective   {:.16e}", point.objective);
-            println!("violation   {:.8e}", point.violation);
+            println!("violation   {:.16e}", point.violation);
             write_point(&point.x)?;
         }
 
@@ -167,7 +167,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
         }
 
         if let Some(gap) = result.gap {
-            println!("gap         {gap:.8e}");
+            println!("gap         {gap:.16e}");
         }
 
         if let Some(observer) = observer {
@@ -230,9 +230,9 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
     }
 
     println!("objective   {:.16e}", solution.objective);
-    println!("dual estimate  {:.10e}", solution.dual_objective);
+    println!("dual estimate  {:.16e}", solution.dual_objective);
     println!(
-        "residuals   primal {:.8e}, dual {:.8e}, gap {:.8e}",
+        "residuals   primal {:.16e}, dual {:.16e}, gap {:.16e}",
         solution.residuals.primal, solution.residuals.dual, solution.residuals.gap
     );
     println!(

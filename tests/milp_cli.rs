@@ -64,7 +64,7 @@ fn stopped_lp_reports_an_estimate_even_with_zero_gap() {
     let report = String::from_utf8(run.stdout).unwrap();
     assert_eq!(run.status.code(), Some(1));
     assert!(report.contains("IterationLimit"));
-    assert!(report.contains("dual 5.00000000e-1, gap 0.00000000e0"));
-    assert!(report.contains("dual estimate  0.0000000000e0"));
+    assert!(report.contains("dual 5.0000000000000000e-1, gap 0.0000000000000000e0"));
+    assert!(report.contains("dual estimate  0.0000000000000000e0"));
     assert!(!report.contains("dual bound"));
 }

@@ -27,6 +27,9 @@ pub(crate) struct Kkt {
     /// Objective gap over `1 + |primal| + |dual|`. For quadratic objectives
     /// the gap's terms count at their size, so none can offset another.
     pub(crate) gap: f64,
+    /// Sum of absolute row and variable gap terms, for LP price repair.
+    #[cfg(feature = "direct")]
+    pub(crate) complementarity: f64,
     /// The divisor of `primal`, `1 + ‖b‖`.
     #[cfg(feature = "direct")]
     pub(crate) primal_scale: f64,
@@ -79,6 +82,7 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
 
     let mut primal_sq = 0.0;
     let mut dual_sq = 0.0;
+    let mut column_dual = 0.0_f64;
     let mut primal_objective = Dot::default();
     primal_objective.accumulate(sign, problem.offset());
     let mut dual_objective = primal_objective;
@@ -86,6 +90,11 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
     activity.clear();
     aty.clear();
     aty.resize(problem.num_vars(), 0.0);
+
+    // Reuse the Hessian workspace until all column prices are complete.
+    let aty_error = &mut *qx;
+    aty_error.clear();
+    aty_error.resize(problem.num_vars(), 0.);
     let mut cones = problem.cones().iter();
     let mut cone = cones.next();
     let mut offset_norm = 0.0_f64;
@@ -107,17 +116,28 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
                 .zip(vars.lower().iter().zip(vars.upper()))
                 .map(|(v, (&l, &u))| v.clamp(l, u))
                 .collect();
-            (0..a.nrows()).map(|row| a.row_dot(row, &inside)).collect()
+            (0..a.nrows())
+                .map(|row| a.compensated_row_dot(row, &inside))
+                .collect()
         });
 
     for (row, &multiplier) in y.iter().enumerate() {
         let (indices, values) = a.row(row);
-        let mut row_activity = 0.0;
+        let mut dot = Dot::default();
 
         for (&col, value) in indices.iter().zip(values) {
-            row_activity += value * x[col as usize];
-            aty[col as usize] += value * multiplier;
+            let j = col as usize;
+            dot.accumulate(*value, x[j]);
+
+            let mut column = Dot {
+                sum: aty[j],
+                error: aty_error[j],
+            };
+            column.accumulate(*value, multiplier);
+            aty[j] = column.sum;
+            aty_error[j] = column.error;
         }
+        let row_activity = dot.value();
         activity.push(row_activity);
 
         if let Some(block) = cone
@@ -215,10 +235,14 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
         }
     }
 
+    for (value, error) in aty.iter_mut().zip(aty_error.iter()) {
+        *value += error;
+    }
+
     qx.clear();
 
     if let Some(q) = problem.quadratic() {
-        qx.extend((0..x.len()).map(|row| sign * q.row_dot(row, x)));
+        qx.extend((0..x.len()).map(|row| sign * q.compensated_row_dot(row, x)));
 
         for (&v, &qv) in x.iter().zip(qx.iter()) {
             primal_objective.accumulate(0.5 * v, qv);
@@ -237,8 +261,17 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
             rowwise = rowwise.max(miss / (1. + bound.abs() + x[col].abs()));
         }
 
+        let gradient = qx.get(col).copied().unwrap_or(0.);
+        let reduced = cost + gradient - aty[col];
+
+        // An unrelated large cost cannot support a price at an absent bound.
+        if (reduced > 0. && lower.is_infinite()) || (reduced < 0. && upper.is_infinite()) {
+            let scale = cost.abs().max(gradient.abs()).max(aty[col].abs());
+            column_dual = column_dual.max(reduced.abs() / (1. + scale));
+        }
+
         price(
-            cost + qx.get(col).copied().unwrap_or(0.0) - aty[col],
+            reduced,
             x[col],
             lower,
             upper,
@@ -278,11 +311,16 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
         global_primal,
         primal: worse(global_primal, rowwise),
         dual: if dual_scale.is_finite() && cone_dual.is_finite() {
-            dual_sq.sqrt().hypot(cone_dual) / (1.0 + dual_scale)
+            worse(
+                column_dual,
+                dual_sq.sqrt().hypot(cone_dual) / (1.0 + dual_scale),
+            )
         } else {
             f64::NAN
         },
         gap: gap / (1.0 + primal_objective.abs() + dual_objective.abs()),
+        #[cfg(feature = "direct")]
+        complementarity: terms / (1.0 + primal_objective.abs() + dual_objective.abs()),
         #[cfg(feature = "direct")]
         primal_scale: 1.0 + b_norm,
         #[cfg(feature = "direct")]
@@ -383,6 +421,56 @@ mod tests {
     }
 
     #[test]
+    fn cancellation_keeps_the_row_violation_and_quadratic_cost() {
+        let x = [1e16, 1., -1e16];
+        let a = Csr::from_triplets(1, 3, (0..3).map(|j| (0, j, 1.))).unwrap();
+        let q =
+            Csr::from_triplets(3, 3, (0..3).flat_map(|i| (0..3).map(move |j| (i, j, 1.)))).unwrap();
+
+        let p = Problem::minimize(
+            vec![0.; 3],
+            a,
+            Bounds::equal_to(vec![0.]).unwrap(),
+            Bounds::equal_to(x.to_vec()).unwrap(),
+        )
+        .unwrap()
+        .with_quadratic(q)
+        .unwrap();
+
+        let kkt = evaluate(&p, &x, &[0.], &mut Products::default());
+        assert_eq!(kkt.primal, 1.);
+        assert_eq!(kkt.primal_objective, 0.5);
+        assert_eq!(p.objective_value(&x), 0.5);
+    }
+
+    #[test]
+    fn cancellation_cannot_hide_a_dual_violation() {
+        let p = Problem::minimize(
+            vec![0.],
+            Csr::from_triplets(3, 1, (0..3).map(|i| (i, 0, 1.))).unwrap(),
+            Bounds::equal_to(vec![0.; 3]).unwrap(),
+            Bounds::free(1),
+        )
+        .unwrap();
+        let kkt = evaluate(&p, &[0.], &[1e16, 1., -1e16], &mut Products::default());
+        assert_eq!(kkt.dual, 1.);
+    }
+
+    #[test]
+    fn a_fixed_column_cannot_mask_a_free_columns_price() {
+        let p = Problem::minimize(
+            vec![1e10, -1.],
+            Csr::from_triplets(0, 2, []).unwrap(),
+            Bounds::free(0),
+            Bounds::new(vec![0., f64::NEG_INFINITY], vec![0., f64::INFINITY]).unwrap(),
+        )
+        .unwrap();
+
+        let kkt = evaluate(&p, &[0., 0.], &[], &mut Products::default());
+        assert_eq!(kkt.dual, 0.5);
+    }
+
+    #[test]
     fn a_bound_violation_counts_with_the_row_error_it_hides() {
         // minimize x1 subject to x1 - 1e9 x0 = 1 and x >= 0, so the optimum
         // is 1. At x0 = -1e-9 the row holds with x1 = 0 and zero prices give
@@ -458,6 +546,8 @@ mod tests {
             global_primal: 0.0,
             dual: f64::NAN,
             gap: 0.0,
+            #[cfg(feature = "direct")]
+            complementarity: 0.0,
             #[cfg(feature = "direct")]
             primal_scale: 1.0,
             #[cfg(feature = "direct")]

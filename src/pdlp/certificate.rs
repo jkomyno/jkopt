@@ -1,11 +1,11 @@
-//! LP and SOCP termination witnesses, always checked in the original coordinates.
+//! Solver termination witnesses, always checked in the original coordinates.
 
 pub(super) mod balance;
 pub(super) mod integer;
 
 use super::{Bounds, Point, Problem, Status, presolve};
 
-/// A numerical certificate for a linear or second-order cone program in its original units.
+/// A numerical certificate checked in the original problem units.
 ///
 /// # Examples
 ///
@@ -71,13 +71,19 @@ impl Certificate {
     }
 
     /// Checks the witness against the original model, independently of
-    /// the solver's optimality tolerance. Rejects quadratic objectives,
-    /// dimension mismatches and non-finite entries. LP separators also admit
+    /// the solver's optimality tolerance. For a QP without cones, only
+    /// improving rays supported on empty Hessian rows are accepted.
+    /// Rejects dimension mismatches and non-finite entries. LP separators also admit
     /// exact dyadic replay against the original boxes.
     #[must_use]
     pub fn verify(&self, problem: &Problem) -> bool {
-        if problem.quadratic().is_some() {
-            return false;
+        if let Some(q) = problem.quadratic() {
+            // Symmetry makes every empty row an empty column, so Qd = 0.
+            return matches!(self, Self::Unbounded { feasible, direction }
+                if problem.cones().is_empty()
+                    && improves(problem, direction)
+                    && direction.iter().enumerate().all(|(j, &v)| v == 0. || q.row(j).0.is_empty())
+                    && is_feasible(problem, feasible));
         }
 
         if !problem.cones().is_empty() {

@@ -235,6 +235,71 @@ fn refine(
     best
 }
 
+// Project LP row prices onto the halfspaces imposed by missing variable
+// bounds. The primal point stays fixed, so a change in the dual objective
+// can invalidate a previously small gap. Always check both again.
+fn repair_prices(
+    problem: &Problem,
+    point: &mut Point,
+    columns: &crate::Csr<f64>,
+    scratch: &mut Products,
+    target: f64,
+    expired: impl Fn() -> bool,
+) -> bool {
+    let rows = problem.row_bounds();
+    let vars = problem.var_bounds();
+
+    for sweep in 1_usize..=64 {
+        if expired() {
+            return false;
+        }
+
+        for j in 0..problem.num_vars() {
+            let lower = vars.lower()[j].is_infinite();
+            let upper = vars.upper()[j].is_infinite();
+
+            if !lower && !upper {
+                continue;
+            }
+
+            let cost = problem.sense().sign() * problem.objective()[j];
+            let reduced = cost - columns.compensated_row_dot(j, &point.y);
+
+            if (lower && reduced > 0.) || (upper && reduced < 0.) {
+                let (indices, values) = columns.row(j);
+                let step = reduced / values.iter().map(|a| a * a).sum::<f64>();
+
+                if !step.is_finite() {
+                    return false;
+                }
+
+                for (&i, &a) in indices.iter().zip(values) {
+                    let i = i as usize;
+                    let y = &mut point.y[i];
+                    *y += step * a;
+
+                    if (*y > 0. && rows.lower()[i].is_infinite())
+                        || (*y < 0. && rows.upper()[i].is_infinite())
+                    {
+                        *y = 0.;
+                    }
+                }
+            }
+        }
+
+        if sweep.is_power_of_two() {
+            let check = kkt::evaluate(problem, &point.x, &point.y, scratch);
+
+            // Prices on absent bounds can offset genuine slack costs.
+            if check.worst() <= target && check.complementarity <= target {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
 pub(super) fn interior(
     problem: &Problem,
     center: &Point,
@@ -264,7 +329,7 @@ pub(super) fn interior_with_margin(
 
     let mut products = Products::default();
     kkt::evaluate(problem, &center.x, &center.y, &mut products);
-    let mut attempt = |normalize| {
+    let mut attempt = |mode| {
         if *steps >= settings.iteration_limit || settings.expired(start) {
             return None;
         }
@@ -277,7 +342,7 @@ pub(super) fn interior_with_margin(
             start,
             Some(Trial {
                 steps,
-                normalize,
+                mode,
                 factor_limit,
                 margin,
             }),
@@ -286,11 +351,17 @@ pub(super) fn interior_with_margin(
 
     // A QP can have curvature many orders larger than its scaled linear
     // term. Retry from the original point with balanced objective units
-    // and a wider initial margin. Both passes debit the same budget.
-    let point = attempt(false);
+    // and a wider initial margin. All passes debit the same budget.
+    let point = attempt(TrialMode::Standard);
 
-    if problem.quadratic().is_some() && point.is_none() {
-        return attempt(true);
+    if problem.quadratic().is_none() || point.is_some() {
+        return point;
+    }
+
+    let point = attempt(TrialMode::Normalized);
+
+    if point.is_none() && mixed_rows(problem) {
+        return attempt(TrialMode::Regularized);
     }
 
     point
@@ -327,9 +398,15 @@ fn small_equalities(p: &Problem) -> bool {
             .is_some_and(|q| q.nnz() > n && q.nnz() <= 16 * n)
 }
 
+enum TrialMode {
+    Standard,
+    Normalized,
+    Regularized,
+}
+
 struct Trial<'a> {
     steps: &'a mut u64,
-    normalize: bool,
+    mode: TrialMode,
     factor_limit: usize,
     margin: f64,
 }
@@ -417,7 +494,10 @@ fn relax_face(
         .quadratic()
         .map(|q| scaling.quadratic(q, sign * scale));
 
-    let normalize = trial.as_ref().is_some_and(|t| t.normalize);
+    let normalize = trial
+        .as_ref()
+        .is_some_and(|t| matches!(t.mode, TrialMode::Normalized));
+
     let mut magnitude = 1.0;
     let mut initial_margin = None;
 
@@ -434,10 +514,24 @@ fn relax_face(
 
         if magnitude > 1. {
             q.scale(&vec![magnitude.recip(); q.nrows()], &vec![1.0; q.ncols()]);
+        }
+    } else if trial.is_some()
+        && system.hessian.is_none()
+        && problem.row_bounds().lower() == problem.row_bounds().upper()
+    {
+        // Euclidean normalization can put every cost near the initial
+        // price floor on wide LPs. Put the largest cost in (0.5, 1]
+        // with an exact binary rescaling and restore the row prices below.
+        let peak = objective.iter().map(|v| v.abs()).fold(0., f64::max);
 
-            for value in objective.iter_mut().chain(&mut prices) {
-                *value /= magnitude;
-            }
+        if peak.is_normal() && peak < 0.5 {
+            magnitude = peak.log2().ceil().exp2();
+        }
+    }
+
+    if magnitude != 1. {
+        for value in objective.iter_mut().chain(&mut prices) {
+            *value /= magnitude;
         }
     }
 
@@ -482,7 +576,13 @@ fn relax_face(
         .is_some_and(|t| t.factor_limit > super::direct::TRIAL_VALUES);
 
     let mut newton = if let Some(options) = &trial {
-        NewtonSystem::for_trial(&system, options.factor_limit)?
+        let mut newton = NewtonSystem::for_trial(&system, options.factor_limit)?;
+
+        if matches!(options.mode, TrialMode::Regularized) {
+            newton.regularize();
+        }
+
+        newton
     } else {
         NewtonSystem::new(&system, 1e-7, 1e-9)?
     };
@@ -490,6 +590,7 @@ fn relax_face(
     newton.refine_corrector_only = polish;
 
     let mut scratch = Products::default();
+    let mut columns = None;
     // A loose early iterate can mask a small inconsistency before the
     // displacement settles. Require a tighter check or let PDHG continue.
     let target = settings.tolerance.min(1e-6);
@@ -539,7 +640,7 @@ fn relax_face(
         point.y.fill(0.);
         system.add_multipliers(&iterate.y, &mut point.y);
 
-        if magnitude > 1. {
+        if magnitude != 1. {
             for y in &mut point.y {
                 *y *= magnitude;
             }
@@ -550,7 +651,8 @@ fn relax_face(
         for (col, x) in point.x.iter_mut().enumerate() {
             *x = x.clamp(vars.lower()[col], vars.upper()[col]);
         }
-        let error = kkt::evaluate(problem, &point.x, &point.y, &mut scratch).worst();
+        let check = kkt::evaluate(problem, &point.x, &point.y, &mut scratch);
+        let error = check.worst();
 
         if !error.is_finite() {
             break;
@@ -560,7 +662,24 @@ fn relax_face(
         if extended && error <= settings.tolerance {
             return Some(point);
         }
+
         if error > target {
+            // Only work on rejected LP iterates close to dual feasibility.
+            if system.hessian.is_none()
+                && check.primal.max(check.gap) <= target
+                && check.dual <= target.sqrt()
+                && repair_prices(
+                    problem,
+                    &mut point,
+                    columns.get_or_insert_with(|| problem.constraints().transpose()),
+                    &mut scratch,
+                    target,
+                    || settings.expired(start),
+                )
+            {
+                return Some(point);
+            }
+
             // Preserve a verified point while seeking higher accuracy.
             if error < best_error {
                 spare = best.replace(point);
@@ -638,6 +757,77 @@ fn relax_face(
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    #[test]
+    fn interior_recovers_equality_prices_after_cost_scaling() {
+        let n = 64;
+        let problem = Problem::minimize(
+            vec![8.; n],
+            Csr::from_triplets(1, n, (0..n).map(|j| (0, j, 1.))).unwrap(),
+            Bounds::equal_to(vec![3.]).unwrap(),
+            Bounds::nonnegative(n),
+        )
+        .unwrap();
+
+        let settings = Settings {
+            tolerance: 1e-8,
+            ..Settings::default()
+        };
+
+        let mut steps = 0;
+        let point = interior(
+            &problem,
+            &Point::zero(&problem),
+            &settings,
+            Instant::now(),
+            &mut steps,
+            crate::pdlp::direct::TRIAL_VALUES,
+        )
+        .unwrap();
+        let check = kkt::evaluate(&problem, &point.x, &point.y, &mut Products::default());
+        assert!(check.worst() <= settings.tolerance);
+        assert!((point.y[0] - 8.).abs() <= 1e-6);
+        assert!((check.primal_objective - 24.).abs() <= 1e-6);
+    }
+
+    #[test]
+    fn price_repair_checks_the_gap_and_the_sign_of_each_row() {
+        let p = Problem::minimize(
+            vec![1., -1.],
+            Csr::from_triplets(2, 2, [(0, 0, 1.), (1, 1, 1.)]).unwrap(),
+            Bounds::new(vec![2., f64::NEG_INFINITY], vec![f64::INFINITY, 3.]).unwrap(),
+            Bounds::free(2),
+        )
+        .unwrap();
+        let columns = p.constraints().transpose();
+        let repair = |point: &mut Point| {
+            repair_prices(&p, point, &columns, &mut Products::default(), 1e-10, || {
+                false
+            })
+        };
+
+        let mut point = Point {
+            x: vec![2., 3.],
+            y: vec![-0.1, 0.1],
+        };
+        assert!(repair(&mut point));
+        assert_eq!(point.y, [1., -1.]);
+        point.x[0] = 3.;
+        point.y.fill(0.);
+        assert!(!repair(&mut point));
+
+        // One small unsupported price offsets the entire slack cost.
+        let p = Problem::minimize(
+            vec![1., -2_f64.powi(-40)],
+            Csr::from_triplets(0, 2, []).unwrap(),
+            Bounds::free(0),
+            Bounds::nonnegative(2),
+        )
+        .unwrap();
+        let check = kkt::evaluate(&p, &[1., 2_f64.powi(40)], &[], &mut Products::default());
+        assert_eq!(check.gap, 0.);
+        assert_eq!(check.complementarity, 2.);
+    }
 
     #[test]
     fn small_mixed_qp_recovers_active_lower_side() {

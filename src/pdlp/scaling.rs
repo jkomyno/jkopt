@@ -319,7 +319,12 @@ fn apply(
 }
 
 pub(crate) fn norm(values: &[f64]) -> f64 {
-    values.iter().map(|v| v * v).sum::<f64>().sqrt()
+    let sum = values.iter().map(|v| v * v).sum::<f64>();
+
+    if sum.is_infinite() || (sum == 0. && values.iter().any(|&v| v != 0.)) {
+        return values.iter().copied().fold(0., f64::hypot);
+    }
+    sum.sqrt()
 }
 
 /// The inequality `‖A‖₂ ≤ √(‖A‖₁ ‖A‖∞)` bounds the quadratic step size.
@@ -340,6 +345,21 @@ pub(crate) fn bound_norm(lower: &[f64], upper: &[f64]) -> f64 {
         if lo.is_finite() && lo != hi {
             sum += lo * lo;
         }
+    }
+
+    if sum.is_infinite() {
+        return lower
+            .iter()
+            .zip(upper)
+            .fold(0., |mut length: f64, (&lo, &hi)| {
+                if hi.is_finite() {
+                    length = length.hypot(hi);
+                }
+                if lo.is_finite() && lo != hi {
+                    length = length.hypot(lo);
+                }
+                length
+            });
     }
     sum.sqrt()
 }

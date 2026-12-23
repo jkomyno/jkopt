@@ -8,7 +8,7 @@
 
 use core::fmt;
 
-use crate::scalar::Real;
+use crate::scalar::{Dot, Real};
 
 /// A sparse matrix in compressed sparse row form.
 ///
@@ -125,10 +125,22 @@ impl<T: Real> Csr<T> {
         let mut entries = sorted.into_iter().peekable();
 
         while let Some((row, col, mut value)) = entries.next() {
-            while let Some(&(_, _, duplicate)) = entries.peek().filter(|e| e.0 == row && e.1 == col)
-            {
-                value += duplicate;
-                entries.next();
+            if entries.peek().is_some_and(|e| (e.0, e.1) == (row, col)) {
+                let mut sum = Dot::default();
+                sum.accumulate(1., value.to_f64());
+
+                while let Some((_, _, duplicate)) = entries.next_if(|e| (e.0, e.1) == (row, col)) {
+                    sum.accumulate(1., duplicate.to_f64());
+                }
+
+                value = T::from_f64(sum.value());
+
+                if !value.is_finite() {
+                    return Err(SparseError::NonFiniteValue {
+                        row: row as usize,
+                        col: col as usize,
+                    });
+                }
             }
 
             if value != T::ZERO {
@@ -385,6 +397,18 @@ impl<T> Csr<T> {
     }
 }
 
+impl Csr<f64> {
+    pub(crate) fn compensated_row_dot(&self, row: usize, x: &[f64]) -> f64 {
+        let (cols, values) = self.row(row);
+        let mut dot = Dot::default();
+
+        for (&j, &a) in cols.iter().zip(values) {
+            dot.accumulate(a, x[j as usize]);
+        }
+        dot.value()
+    }
+}
+
 /// Narrows an index already checked against `u32::MAX`.
 #[inline]
 #[allow(clippy::cast_possible_truncation)]
@@ -420,6 +444,17 @@ mod tests {
         assert_eq!(a.row_ptr(), [0, 1, 2]);
         assert_eq!(a.col_idx(), [0, 1]);
         assert_eq!(a.values(), [1.0, 5.0]);
+    }
+
+    #[test]
+    fn duplicate_coefficients_must_remain_finite_after_merging() {
+        for v in [f32::MAX, -f32::MAX] {
+            let entries = [(0, 0, v), (0, 0, v)];
+            assert_eq!(
+                Csr::from_triplets(1, 1, entries).unwrap_err(),
+                SparseError::NonFiniteValue { row: 0, col: 0 }
+            );
+        }
     }
 
     #[test]

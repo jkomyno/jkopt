@@ -1946,3 +1946,32 @@ fn signed_quotas_support_both_binary_and_continuous_prices() {
     assert_eq!(fractional.status, jkopt::Status::Optimal);
     assert_eq!(fractional.objective, 12.);
 }
+
+#[test]
+fn unconditional_rows_can_bound_both_sides_of_an_indicator() {
+    let a = Csr::from_triplets(2, 2, [(0, 0, 1.), (1, 0, 1.)]).unwrap();
+    let rows = Bounds::new(vec![-10., f64::NEG_INFINITY], vec![10., f64::INFINITY]).unwrap();
+    let vars = Bounds::new(vec![f64::NEG_INFINITY, 0.], vec![f64::INFINITY, 1.]).unwrap();
+    let cap = Indicator {
+        row: 1,
+        column: 1,
+        value: true,
+        lower: -1.,
+        upper: 1.,
+    };
+
+    for (reward, expected) in [(20., 21.), (2., 10.)] {
+        let p = Problem::maximize(vec![1., reward], a.clone(), rows.clone(), vars.clone()).unwrap();
+        let stopped = Settings {
+            time_limit: Some(Duration::ZERO),
+            ..Settings::default()
+        };
+        let limited = solve_milp_with_indicators(&p, &[1], &[cap], stopped, 100).unwrap();
+        assert_eq!(limited.status, MilpStatus::TimeLimit);
+
+        let result =
+            solve_milp_with_indicators(&p, &[1], &[cap], Settings::default(), 100).unwrap();
+        assert_eq!(result.status, MilpStatus::Optimal);
+        assert!((result.incumbent.unwrap().objective - expected).abs() < 1e-10);
+    }
+}

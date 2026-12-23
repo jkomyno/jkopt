@@ -108,6 +108,8 @@ impl Block {
 struct Model<'a> {
     p: &'a Problem,
     widths: Vec<usize>,
+    costs: Vec<i64>,
+    scale: f64,
     weights: Vec<[i64; LINKS]>,
     shared: Vec<usize>,
     blocks: Vec<Block>,
@@ -124,16 +126,33 @@ impl<'a> Model<'a> {
             || !(12..=4096).contains(&n)
             || p.num_rows() > 8192
             || a.nnz() > 32768
-            || p.offset().abs() > (1u64 << 50) as f64
-            || p.offset().fract() != 0.
-            || p.objective()
+            || a.values()
                 .iter()
-                .chain(a.values())
                 .any(|v| v.fract() != 0. || v.abs() > 1048576.)
             || stop()
         {
             return None;
         }
+
+        // A shared power of two preserves every cost and the offset exactly.
+        // Keep the scaled sum within the same integer bounds as the matrix.
+        let mut scale = 1.;
+
+        for &v in p.objective().iter().chain([&p.offset()]) {
+            while (v * scale).fract() != 0. {
+                if scale >= 1048576. {
+                    return None;
+                }
+                scale *= 2.;
+            }
+        }
+
+        if p.offset().abs() * scale > (1u64 << 50) as f64
+            || p.objective().iter().any(|v| v.abs() * scale > 1048576.)
+        {
+            return None;
+        }
+
         let mut widths = vec![0; n];
 
         for &j in ids {
@@ -159,7 +178,7 @@ impl<'a> Model<'a> {
 
         for count in 0..=LINKS.min(rows.len()) {
             let shared = &rows[..count];
-            let blocks = split(p, &columns, shared, 512, stop)?;
+            let blocks = split(p, &columns, shared, n, stop)?;
 
             if blocks.len() < 2 || blocks.iter().all(|b| b.rows.is_empty()) {
                 continue;
@@ -193,9 +212,12 @@ impl<'a> Model<'a> {
                     weights[j as usize][r] = v as i64;
                 }
             }
+
             return Some(Self {
                 p,
                 widths,
+                costs: p.objective().iter().map(|&v| (v * scale) as i64).collect(),
+                scale,
                 weights,
                 shared: shared.to_vec(),
                 blocks,
@@ -234,7 +256,7 @@ impl<'a> Model<'a> {
 
             for &j in &b.cols {
                 let v = x[j] as i64;
-                cost += v * p.objective()[j] as i64;
+                cost += v * self.costs[j];
 
                 for (t, a) in usage.iter_mut().zip(self.weights[j]) {
                     *t += v * a;
@@ -457,7 +479,7 @@ pub(super) fn solve(
     }
 
     let point = super::candidate(p, x, ids, 0.)?;
-    (point.objective == p.offset() + p.sense().sign() * best as f64).then_some(point)
+    (point.objective == p.offset() + p.sense().sign() * best as f64 / model.scale).then_some(point)
 }
 
 #[cfg(test)]
@@ -541,6 +563,27 @@ mod tests {
                 assert_eq!(result.best_bound, Some(sign * best));
             }
         }
+    }
+
+    #[test]
+    fn fractional_costs_preserve_the_integer_optimum_and_bound() {
+        let ids = (0..12).collect::<Vec<_>>();
+
+        for seed in 0..4 {
+            let mut p = example(seed, 2);
+            let best = solve(&p, &ids, || false).unwrap().objective;
+            p.set_objective(p.objective().iter().map(|c| c / 8.).collect())
+                .unwrap();
+            let p = p.with_offset(11. / 8.).unwrap();
+            let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
+            assert_eq!(result.status, MilpStatus::Optimal);
+            assert_eq!(result.best_bound, Some(best / 8.));
+            assert_eq!(result.nodes, 0);
+        }
+
+        let mut p = example(0, 2);
+        p.set_objective(vec![0.1; 12]).unwrap();
+        assert!(solve(&p, &ids, || false).is_none());
     }
 
     #[test]

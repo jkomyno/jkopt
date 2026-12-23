@@ -4,13 +4,20 @@ use super::{Instant, Point, Problem, Settings};
 use crate::pdlp::direct::Factorization;
 use faer::sparse::Triplet;
 
+// A 32 by 32 matrix costs 8 KiB. Accumulate the Gram matrix
+// directly instead of emitting a triplet per column coefficient pair.
+const DENSE_ROWS: usize = 32;
+
 pub(super) fn candidate(p: &Problem) -> bool {
     let n = p.num_vars();
     let m = p.num_rows();
     let rows = p.row_bounds();
     let vars = p.var_bounds();
 
-    ((128..=50_000).contains(&n) || ((9..128).contains(&n) && budget_row(p)))
+    // Bound the transpose to about a million entries on the dense route.
+    let max_columns = if m <= DENSE_ROWS { 131_072 } else { 50_000 };
+
+    ((128..=max_columns).contains(&n) || ((9..128).contains(&n) && budget_row(p)))
         && m > 0
         && m < n
         && p.constraints().nnz() <= 8 * n
@@ -18,7 +25,7 @@ pub(super) fn candidate(p: &Problem) -> bool {
         && rows.lower().iter().all(|v| v.is_finite())
         && p.quadratic().is_some_and(|q| {
             if q.nnz() == n {
-                return m <= 8
+                return m <= DENSE_ROWS
                     || vars
                         .lower()
                         .iter()
@@ -194,13 +201,14 @@ pub(super) fn solve(
 
     let a = p.constraints().transpose();
 
-    if (0..n).any(|j| !fixed[j] && a.row(j).0.len() > 8) {
+    if m > DENSE_ROWS && (0..n).any(|j| !fixed[j] && a.row(j).0.len() > 8) {
         return None;
     }
 
     let mut y = vec![0.; m];
-    let capacity = if m <= 8 {
-        m * m
+    let dense = m <= DENSE_ROWS;
+    let capacity = if dense {
+        m * (m + 1) / 2
     } else {
         (0..n)
             .map(|j| {
@@ -212,7 +220,7 @@ pub(super) fn solve(
 
     let mut entries = Vec::with_capacity(capacity);
 
-    let mut gram = vec![0.; if m <= 8 { m * m } else { 0 }];
+    let mut gram = vec![0.; if dense { m * m } else { 0 }];
 
     for _ in 0..8 {
         tick()?;
@@ -244,7 +252,7 @@ pub(super) fn solve(
                         debug_assert!(r <= i);
                         let v = values[h] * scale;
 
-                        if m <= 8 {
+                        if dense {
                             gram[i * m + r] += v;
                         } else {
                             entries.push(Triplet::new(r, i, v));
@@ -254,7 +262,7 @@ pub(super) fn solve(
             }
         }
 
-        if m <= 8 {
+        if dense {
             for i in 0..m {
                 for j in 0..=i {
                     entries.push(Triplet::new(j, i, gram[i * m + j]));
@@ -285,7 +293,7 @@ pub(super) fn solve(
             }
             let projected = v.clamp(bounds.lower()[j], bounds.upper()[j]);
 
-            if m <= 8 {
+            if dense {
                 changed |= fixed[j] != (v != projected) || (fixed[j] && x[j] != projected);
                 fixed[j] = v != projected;
                 x[j] = projected;
@@ -491,6 +499,39 @@ mod tests {
         };
         let mut solver = Solver::new_auto(&p, settings).unwrap();
         assert_ne!(solver.solve().status, Status::Optimal);
+    }
+
+    #[test]
+    fn wide_lower_bounded_equalities_reprice_a_shared_column() {
+        let m = 16;
+        let width = 4096;
+        let n = 1 + width * m;
+        let entries = (0..m).flat_map(|i| {
+            std::iter::once((i, 0, 1.)).chain((0..width).map(move |k| (i, 1 + i * width + k, 1.)))
+        });
+
+        let mut cost = vec![0.; n];
+        cost[0] = 256.;
+        let p = Problem::minimize(
+            cost,
+            Csr::from_triplets(m, n, entries).unwrap(),
+            Bounds::equal_to(vec![4096.; m]).unwrap(),
+            Bounds::nonnegative(n),
+        )
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(n, n, (0..n).map(|j| (j, j, 1.))).unwrap())
+        .unwrap();
+
+        // The shared coordinate costs more than the combined row prices.
+        // Clamping it leaves one unit per independent variable.
+        let mut solver = Solver::new_auto(&p, Settings::default()).unwrap();
+        let result = solver.solve();
+        assert_eq!(result.status, Status::Optimal);
+        assert_eq!(result.iterations, 2);
+        assert_eq!(result.x[0], 0.);
+        assert_eq!(result.y, vec![1.; m]);
+        assert!(result.x[1..].iter().all(|&x| x == 1.));
+        assert_eq!(result.objective, 32768.);
     }
 
     #[test]

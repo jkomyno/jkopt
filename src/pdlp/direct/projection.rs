@@ -729,11 +729,13 @@ mod tests {
         let mut used = 0;
         let point = solve(&p, &settings, Instant::now(), &mut used).unwrap();
         assert!(point.x[1] > 1e9);
+        let check = crate::pdlp::kkt::evaluate(&p, &point.x, &point.y, &mut Default::default());
+        assert!(check.dual > settings.tolerance);
 
         let mut solver = Solver::new_auto(&p, settings).unwrap();
         let result = solver.solve();
-        assert_ne!(result.status, Status::Optimal);
-        assert!(matches!(solver.backend, crate::pdlp::Backend::Direct(_)));
+        assert_eq!(result.status, Status::Unbounded);
+        assert!(result.certificate.unwrap().verify(&p));
         assert!(result.iterations <= 10);
     }
 

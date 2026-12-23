@@ -21,6 +21,7 @@ use std::collections::HashMap;
 use crate::Settings;
 use crate::pdlp::milp::{Indicator, MilpError, MilpSolution, solve_milp_with_indicators};
 use crate::problem::{Bounds, Problem, ProblemError};
+use crate::scalar::Dot;
 use crate::sparse::{Csr, SparseError};
 
 /// A problem read from MPS text, with the names the text gave its parts.
@@ -257,7 +258,7 @@ struct Builder {
     ranges: Vec<Option<f64>>,
     columns: HashMap<String, usize>,
     column_names: Vec<String>,
-    objective: Vec<f64>,
+    objective: Vec<Dot>,
     offset: f64,
     lower: Vec<f64>,
     upper: Vec<f64>,
@@ -578,7 +579,7 @@ impl Builder {
                 return Err(MpsErrorKind::DuplicateName(name.to_owned()));
             }
             self.column_names.push(name.to_owned());
-            self.objective.push(0.0);
+            self.objective.push(Dot::default());
             self.lower.push(0.0);
             self.upper.push(f64::INFINITY);
             self.integer.push(integer);
@@ -591,7 +592,7 @@ impl Builder {
             let value = number(value)?;
 
             match self.row_ref(row)? {
-                RowRef::Objective => self.objective[col] += value,
+                RowRef::Objective => self.objective[col].accumulate(1., value),
                 RowRef::Constraint(row) => self.entries.push((row, col, value)),
                 RowRef::Dropped => {}
             }
@@ -756,7 +757,8 @@ impl Builder {
             Problem::minimize
         };
 
-        let mut problem = build(self.objective, constraints, rows, vars)
+        let objective = self.objective.into_iter().map(Dot::value).collect();
+        let mut problem = build(objective, constraints, rows, vars)
             .and_then(|problem| problem.with_offset(self.offset))
             .map_err(MpsErrorKind::Problem)?;
 
@@ -855,6 +857,28 @@ ENDATA
             problem.constraints().row(1),
             (&[0_u32, 3][..], &[2.0, 1.0][..])
         );
+    }
+
+    #[test]
+    fn duplicate_costs_and_rows_retain_the_small_term() {
+        let model = parse_mps(
+            "NAME test
+ROWS
+ N OBJ
+ L LIM
+COLUMNS
+ X OBJ 1e16 LIM 1e16
+ X OBJ -1 LIM 1
+ X OBJ -1e16 LIM -1e16
+RHS
+ R LIM 0
+BOUNDS
+ BV B X
+ENDATA",
+        )
+        .unwrap();
+        assert_eq!(model.problem.constraints().values(), [1.]);
+        assert_eq!(model.problem.objective(), [-1.]);
     }
 
     #[test]

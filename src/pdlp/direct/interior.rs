@@ -602,6 +602,14 @@ impl<'a> NewtonSystem<'a> {
         })
     }
 
+    // Nearly dependent equality and active inequality normals can
+    // destabilize the final pivots. A stronger shift on the retry still
+    // refines both Newton equations against the unshifted matrix.
+    pub(in crate::pdlp) fn regularize(&mut self) {
+        self.primal_shift = 1e-8;
+        self.dual_shift = 1e-9;
+    }
+
     /// Returns mean complementarity over inequalities before the step.
     pub(in crate::pdlp) fn step(&mut self, state: &mut Iterate, objective: &[f64]) -> Option<f64> {
         if !self.bound_weights.is_empty() {
@@ -1075,13 +1083,21 @@ mod tests {
             fixed: vec![false],
             phase_one: false,
         };
-        let mut trial = NewtonSystem::for_trial(&qp, super::super::TRIAL_VALUES).unwrap();
-        let mut point = qp.warm_start(vec![1e-5], &[1. + 1e-5], 1e-8);
-        trial.step(&mut point, &[1.]).unwrap();
-        assert!(point.slack[0] > 0. && point.y[0] > 0.);
-        assert!(point.slack[0] * point.y[0] < 1e-11);
-        assert!((point.x[0] - point.slack[0]).abs() < 1e-12);
-        assert!((1. + point.x[0] - point.y[0]).abs() < 1e-12);
+
+        for regularize in [false, true] {
+            let mut trial = NewtonSystem::for_trial(&qp, super::super::TRIAL_VALUES).unwrap();
+
+            if regularize {
+                trial.regularize();
+            }
+
+            let mut point = qp.warm_start(vec![1e-5], &[1. + 1e-5], 1e-8);
+            trial.step(&mut point, &[1.]).unwrap();
+            assert!(point.slack[0] > 0. && point.y[0] > 0.);
+            assert!(point.slack[0] * point.y[0] < 1e-11);
+            assert!((point.x[0] - point.slack[0]).abs() < 1e-12);
+            assert!((1. + point.x[0] - point.y[0]).abs() < 1e-12);
+        }
 
         // A linear objective keeps the ordinary fraction even when
         // its affine predictor reaches the solution exactly.

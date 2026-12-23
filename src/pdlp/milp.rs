@@ -53,6 +53,7 @@ mod network;
 mod nodes;
 mod nogood;
 mod odd_cycle;
+mod overflow;
 mod packing;
 mod parity;
 mod partition;
@@ -230,6 +231,16 @@ struct Branch {
     packed: Option<super::simplex::PackedBasis>,
     parent_objective: f64,
     bound: f64,
+}
+
+// Deterministic xorshift draws for bounded primal searches.
+fn random_index(mut seed: u64) -> impl FnMut(usize) -> usize {
+    move |n| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed as usize % n
+    }
 }
 
 fn binary(p: &Problem, integers: &[usize]) -> bool {
@@ -562,7 +573,8 @@ fn solve_original(
 ///
 /// Fixed switches enforce or drop the row directly. For a variable switch,
 /// each finite side becomes a big-M inequality rounded outwards using the
-/// other variables' bounds. Free rows are left out, and the search runs as in
+/// other variables' bounds. When an endpoint is missing, propagation can
+/// infer it from unconditional rows. Free rows are left out, and the search runs as in
 /// [`solve_milp`]. The incumbent is then checked against the indicator rows
 /// themselves, and its objective and violation refer to `problem`. If only
 /// the big-M rows accept it, the solve ends with
@@ -605,7 +617,20 @@ pub fn solve_milp_with_indicators(
     let start = Instant::now();
     let control = settings.control.clone();
     let tolerance = settings.tolerance.min(1e-8);
-    let reformulated = indicator::reformulate(problem, integer_columns, indicators)?;
+    let reformulated = match indicator::reformulate(problem, integer_columns, indicators, || {
+        settings.expired(start)
+    }) {
+        Err(MilpError::UnboundedIndicator(_)) if settings.expired(start) => {
+            let status = if settings.cancelled() {
+                MilpStatus::Interrupted
+            } else {
+                MilpStatus::TimeLimit
+            };
+            return Ok(MilpSolution::presolve(status, start.elapsed()));
+        }
+        result => result?,
+    };
+
     let setup = start.elapsed();
     settings.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
     let mut result = solve_original(
@@ -638,6 +663,20 @@ pub fn solve_milp_with_indicators(
 }
 
 impl MilpSolution {
+    fn presolve(status: MilpStatus, solve_time: Duration) -> Self {
+        Self {
+            method: MilpMethod::Presolve,
+            status,
+            incumbent: None,
+            first_incumbent_time: None,
+            best_bound: None,
+            gap: None,
+            nodes: 0,
+            iterations: 0,
+            solve_time,
+        }
+    }
+
     fn postsolve(
         mut self,
         start: Instant,
@@ -765,17 +804,8 @@ fn search(
     };
 
     let nested = incumbent.is_some();
-    let mut result = MilpSolution {
-        method: MilpMethod::Presolve,
-        status: Infeasible,
-        incumbent,
-        first_incumbent_time: None,
-        best_bound: None,
-        gap: None,
-        nodes: 0,
-        iterations: 0,
-        solve_time: Duration::ZERO,
-    };
+    let mut result = MilpSolution::presolve(Infeasible, Duration::ZERO);
+    result.incumbent = incumbent;
 
     if let Some(&j) = integer_columns.iter().find(|&&j| j >= problem.num_vars()) {
         return Err(MilpError::InvalidColumn(j));
@@ -1391,22 +1421,31 @@ fn search(
 
     if let Some((b, point)) = peak::evaluate(original, integer_columns, expired)
         .or_else(|| quota::evaluate(original, integer_columns, expired))
+        .or_else(|| overflow::evaluate(original, integer_columns, expired))
     {
         bound = bound.max(b);
 
         if let Some(point) = point
             && point.violation == 0.
-            && sign * point.objective == bound
+            && sign * point.objective >= bound
+            && result
+                .incumbent
+                .as_ref()
+                .is_none_or(|old| sign * point.objective < sign * old.objective)
         {
+            let optimal = sign * point.objective == bound;
             result.incumbent = Some(point);
             result
                 .first_incumbent_time
                 .get_or_insert_with(|| start.elapsed());
-            result.best_bound = Some(sign * bound);
-            result.gap = Some(0.);
-            result.status = Optimal;
-            result.solve_time = start.elapsed();
-            return Ok(result);
+
+            if optimal {
+                result.best_bound = Some(sign * bound);
+                result.gap = Some(0.);
+                result.status = Optimal;
+                result.solve_time = start.elapsed();
+                return Ok(result);
+            }
         }
     }
 

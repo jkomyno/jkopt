@@ -273,6 +273,131 @@ impl<'a> Packing<'a> {
         x
     }
 
+    // Repack a few active quantities and let their alternatives take the
+    // released capacity. Unit coefficients make the residual updates exact.
+    fn repack(
+        &self,
+        ids: &[usize],
+        mut x: Vec<f64>,
+        bound: Option<f64>,
+        stop: &impl Fn() -> bool,
+    ) -> Vec<f64> {
+        let p = self.p;
+        let price = p.objective()[self.switch[ids[0]]];
+        let sign = p.sense().sign();
+        let rhs = p.row_bounds().upper();
+
+        if price * sign >= 0.
+            || stop()
+            || ids.len() > 512
+            || rhs.len() > 4096
+            || rhs.iter().any(|&v| v > 1e6 || v.fract() != 0.)
+            || self
+                .columns
+                .values()
+                .iter()
+                .any(|&v| v.abs() > 1e6 || v.fract() != 0.)
+            || ids.iter().any(|&z| {
+                let j = self.switch[z];
+                p.objective()[z] != 0.
+                    || p.objective()[j] != price
+                    || p.var_bounds().upper()[j].is_finite()
+                    || self.columns.row(j).1.iter().any(|&v| v != 1.)
+            })
+        {
+            return x;
+        }
+        let mut slack = rhs.to_vec();
+        let mut value = 0.;
+
+        for &z in ids {
+            let j = self.switch[z];
+
+            if x[z] > 0. {
+                self.adjust(j, x[j], &mut slack, 1.);
+                value += x[j];
+            }
+        }
+        let mut best = value;
+        let mut point = x.clone();
+        let mut order = ids.to_vec();
+        let mut next = super::random_index(123);
+        let mut saved = slack.clone();
+        let mut previous = x.clone();
+        let runs = (40_000_000 / self.columns.nnz()).min(16_384);
+
+        for _ in 0..runs {
+            if stop() || bound == Some(sign * price * best) {
+                break;
+            }
+
+            saved.copy_from_slice(&slack);
+            previous.copy_from_slice(&x);
+
+            let before = value;
+
+            for _ in 0..=next(ids.len() / 6 + 1) {
+                let z = ids[next(ids.len())];
+                let j = self.switch[z];
+
+                if x[z] > 0. {
+                    self.adjust(j, x[j], &mut slack, -1.);
+                    value -= x[j];
+                    x[j] = 0.;
+                    x[z] = 0.;
+                }
+            }
+            for i in 1..order.len() {
+                order.swap(i, next(i + 1));
+            }
+
+            for &z in &order {
+                let j = self.switch[z];
+                let (rows, weights) = self.columns.row(z);
+
+                if x[z] == 0. {
+                    for (&i, &w) in rows.iter().zip(weights) {
+                        slack[i as usize] -= w;
+                    }
+                }
+
+                let cols = self.columns.row(j).0;
+                let v = cols
+                    .iter()
+                    .map(|&i| slack[i as usize])
+                    .fold(f64::INFINITY, f64::min);
+
+                if v > 0. && rows.iter().all(|&i| slack[i as usize] >= 0.) {
+                    for &i in cols {
+                        slack[i as usize] -= v;
+                    }
+
+                    x[z] = 1.;
+                    x[j] += v;
+                    value += v;
+                } else if x[z] == 0. {
+                    for (&i, &w) in rows.iter().zip(weights) {
+                        slack[i as usize] += w;
+                    }
+                }
+            }
+
+            if value > best {
+                best = value;
+                point.copy_from_slice(&x);
+            }
+
+            // Allow occasional downhill moves to leave a local maximum.
+            if value < before && next(100) > 2 {
+                value = before;
+                slack.copy_from_slice(&saved);
+                x.copy_from_slice(&previous);
+            }
+        }
+
+        point
+    }
+
     fn schedule(&self, stop: &impl Fn() -> bool) -> Option<Vec<f64>> {
         let (lanes, total, cap) = self.groups(stop)?;
         let first = lanes.first()?;
@@ -403,7 +528,12 @@ pub(super) fn trial(
     if best
         .as_ref()
         .is_none_or(|point| Some(sign * point.objective) != bound)
-        && let Some(point) = super::candidate(p, packing.greedy(ids, &stop), ids, 0.)
+        && let Some(point) = super::candidate(
+            p,
+            packing.repack(ids, packing.greedy(ids, &stop), bound, &stop),
+            ids,
+            0.,
+        )
         && best
             .as_ref()
             .is_none_or(|prev| sign * point.objective < sign * prev.objective)
@@ -494,6 +624,40 @@ mod tests {
         assert_eq!(r.best_bound, Some(7.));
         assert_eq!(r.incumbent.unwrap().objective, 7.);
         assert_eq!(r.nodes, 0);
+    }
+
+    #[test]
+    fn release_one_activation_to_fill_two_disjoint_resources() {
+        let p = Problem::maximize(
+            vec![1., 1., 1., 0., 0., 0.],
+            Csr::from_triplets(
+                5,
+                6,
+                [
+                    (0, 0, 1.),
+                    (0, 3, -1.),
+                    (1, 1, 1.),
+                    (1, 4, -1.),
+                    (2, 2, 1.),
+                    (2, 5, -1.),
+                    (3, 0, 1.),
+                    (3, 1, 1.),
+                    (4, 0, 1.),
+                    (4, 2, 1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::at_most(vec![0., 0., 0., 1., 1.]).unwrap(),
+            Bounds::new(
+                vec![0.; 6],
+                vec![f64::INFINITY, f64::INFINITY, f64::INFINITY, 1., 1., 1.],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let (point, _) = trial(&p, &[3, 4, 5], || false).unwrap();
+        assert_eq!(point.objective, 2.);
+        assert_eq!(point.violation, 0.);
     }
 
     #[test]

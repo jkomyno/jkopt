@@ -2,6 +2,8 @@
 //! Each job that cannot avoid both loads must contribute to at least one.
 //! Charge the larger load of each placement, then minimize over placements.
 
+mod interval;
+
 use super::{Incumbent, Problem, candidate};
 
 fn split(left: usize, right: usize, shared: &[usize]) -> usize {
@@ -208,8 +210,8 @@ pub(super) fn evaluate(
     let n = p.num_vars();
     let vars = p.var_bounds();
 
-    if n > 1024
-        || p.num_rows() > 128
+    if n > 4096
+        || p.num_rows() > 320
         || p.offset() != 0.
         || p.sense() != crate::Sense::Minimize
         || stop()
@@ -272,8 +274,12 @@ pub(super) fn evaluate(
         }
     }
 
-    if groups.is_empty() || groups.len() > 64 || loads.len() > 64 {
+    if groups.is_empty() || groups.len() > 64 || loads.len() > 256 {
         return None;
+    }
+
+    if loads.len() > 64 {
+        return interval::trial(p, ids, h, &groups, &loads, stop);
     }
 
     let mut best = 0;

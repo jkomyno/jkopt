@@ -15,6 +15,7 @@ mod margin;
 mod packing;
 #[cfg(feature = "direct")]
 mod reduce;
+mod separable;
 #[cfg(feature = "direct")]
 mod states;
 #[cfg(feature = "direct")]
@@ -404,6 +405,8 @@ impl Solver {
     /// fixed-point iterations for prices and quantities.
     /// On disjoint signed unit rows with unit boxes, integral load
     /// adjustments take one selection pass, charged as one iteration.
+    /// For independent weighted rows, a sweep of the price breakpoints
+    /// can solve a linear or diagonal quadratic model in one iteration.
     /// Disjoint sum constraints can be reduced before simplex.
     /// Other small models use revised simplex. With the `direct` feature,
     /// larger models may start with a bounded predictor-corrector interior
@@ -504,7 +507,9 @@ impl Solver {
     /// objective with at least 64 iterations available can try eliminating
     /// square epigraphs or reducing conic assignments before setting up
     /// PDHG. With `direct`, a linear load balanced by independent
-    /// disks or balls of fixed positive radii can also use a sparse dual Newton solve.
+    /// disks or balls of fixed positive radii can use a sparse dual Newton solve.
+    /// Dense equality systems with disjoint variable cones can try a
+    /// primal-dual predictor-corrector step with the same budget.
     /// Each Newton step, refinement step or full assignment pass
     /// (including up to 32 sweeps over active choices) counts against the
     /// same iteration budget. Failed trials fall back to
@@ -587,6 +592,14 @@ impl Solver {
             return result;
         }
 
+        #[cfg(feature = "direct")]
+        if let Some(point) = super::conic::dense::solve(p, settings, start, &mut iterations)
+            && let Some(result) = self.accept(&point, iterations, start)
+        {
+            self.center = point;
+            return result;
+        }
+
         // Include scaling, power iteration and any rejected trial in the budget.
         // On fallback the session keeps the PDHG engine and warm starts as usual.
         let status = if self.settings.expired(start) {
@@ -620,7 +633,9 @@ impl Solver {
 
     #[cfg(feature = "direct")]
     fn auto_qp(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
-        if super::direct::projection::candidate(problem)
+        if (problem.num_rows() == 0 && separable::diagonal(problem))
+            || (settings.iteration_limit >= 128 && separable::candidate(problem))
+            || super::direct::projection::candidate(problem)
             || super::direct::regression::bounded(problem).is_some()
             || super::direct::regression::anchored(problem)
             || (settings.iteration_limit >= 128 && tiny::candidate(problem))
@@ -655,6 +670,7 @@ impl Solver {
         if settings.iteration_limit < 128
             || !(assignment::candidate(problem)
                 || super::quota::candidate(problem)
+                || separable::candidate(problem)
                 || active::candidate(problem)
                 || packing::candidate(problem)
                 || try_interior(problem, settings.iteration_limit)
@@ -678,10 +694,81 @@ impl Solver {
         })
     }
 
+    pub(super) fn solve_diagonal_box(&mut self) -> Option<Solution> {
+        let p = &self.problem;
+
+        let q = p.quadratic()?;
+
+        if !single_cpu_f64(&self.settings)
+            || !p.cones().is_empty()
+            || (p.num_rows() != 0 && q.nnz() >= p.num_vars())
+        {
+            return None;
+        }
+
+        let start = Instant::now();
+
+        if !separable::diagonal(p) {
+            return None;
+        }
+        if self.settings.expired(start) || self.settings.iteration_limit == 0 {
+            if p.num_rows() != 0 {
+                return None;
+            }
+            let check = kkt::evaluate(p, &self.center.x, &[], &mut kkt::Products::default());
+            let status = if check.worst() == 0. {
+                Status::Optimal
+            } else if self.settings.expired(start) {
+                Status::TimeLimit
+            } else {
+                Status::IterationLimit
+            };
+            return Some(self.solution_at(&self.center, check, 0, start, status));
+        }
+
+        let point = match separable::box_minimum(p) {
+            Ok(point) if p.num_rows() == 0 => point,
+            Ok(_) => return None,
+            Err(j) => {
+                let bounds = p.var_bounds();
+                let mut point = Point::zero(p);
+
+                for (k, v) in point.x.iter_mut().enumerate() {
+                    *v = 0_f64.clamp(bounds.lower()[k], bounds.upper()[k]);
+                }
+
+                let mut direction = vec![0.; p.num_vars()];
+                direction[j] = -p.sense().sign() * p.objective()[j].signum();
+                let proof = super::Certificate::Unbounded {
+                    feasible: point.x.clone(),
+                    direction,
+                };
+
+                if !proof.verify(p) {
+                    return None;
+                }
+
+                let check = kkt::evaluate(p, &point.x, &point.y, &mut kkt::Products::default());
+                let mut solution = self.solution_at(&point, check, 0, start, Status::Unbounded);
+                solution.certificate = Some(proof);
+                self.center = point;
+
+                return Some(solution);
+            }
+        };
+
+        let solution = self.accept(&point, 0, start)?;
+        self.center = point;
+
+        Some(solution)
+    }
+
     pub(super) fn solve_auto(&mut self) -> Solution {
         let start = Instant::now();
 
-        if let Some(result) = self.accept(&self.center, 0, start) {
+        if let Some(result) = self.accept(&self.center, 0, start)
+            && (self.problem.quadratic().is_some() || !result.needs_initial_pricing())
+        {
             return result;
         }
 
@@ -776,6 +863,16 @@ impl Solver {
             point = tiny::solve(&self.problem, &self.settings, start, &mut iterations);
         }
 
+        if point.is_none()
+            && iterations == 0
+            && self.settings.iteration_limit >= 128
+            && let Some(candidate) =
+                separable::solve(&self.problem, || self.settings.expired(start))
+        {
+            point = Some(candidate);
+            iterations = 1;
+        }
+
         // If a reduction declined the model, the ordinary cold trial
         // still has its entire budget. Never pay for the same trial twice.
         let cold = point.is_none()
@@ -865,6 +962,11 @@ impl Solver {
             *iterations += 1;
             return Some(point);
         }
+
+        if let Some(point) = separable::solve(&self.problem, expired) {
+            *iterations += 1;
+            return Some(point);
+        }
         if !expired()
             && groups::candidate(&self.problem)
             && let Some(point) = groups::solve(&self.problem, &opts, start, iterations)
@@ -919,6 +1021,13 @@ impl Solver {
                         } else {
                             0.01
                         };
+
+                        // Restarting simplex on the unreduced basis is costly.
+                        // Keep the same fallback reserve as for dense columns.
+                        if r.problem.num_rows() >= 1024 {
+                            opts.time_limit = self.settings.time_limit.map(|t| t - t / 10);
+                        }
+
                         super::boost::interior_with_margin(
                             &r.problem,
                             &r.project(&self.center),
