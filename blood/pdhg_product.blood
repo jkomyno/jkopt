@@ -1,0 +1,73 @@
+namespace jkopt
+
+priv fn valid_pdhg_settings(p: Problem, s: Settings) -> bool {
+    if s.every == 0 || !s.tol.is_finite() || s.tol <= 0.0 || s.threads == 0
+        || s.grid_rows == 0 || s.grid_cols == 0 { return false }
+    let grid = s.grid_rows > 1 || s.grid_cols > 1
+    if (grid || s.threads > 1) && (!p.q.val.is_empty() || !p.cones.is_empty()) { return false }
+    if !grid { return true }
+    let m = p.row_lower.len()
+    let n = p.c.len()
+    s.threads == 1 && s.grid_rows <= m && s.grid_cols <= n
+        && s.grid_rows <= 65536 / s.grid_cols
+        && m * (s.grid_cols - 1) + n * (s.grid_rows - 1) <= 16777216
+}
+
+// Gather from A' for independent worker writes. The serial path scatters directly.
+priv fn pdhg_transpose(a: Csr, n: u64) -> Csr {
+    let t = Csr {}
+    for _ in 0..n { t.ptr.push(0) }
+    for j in a.col { t.ptr[j + 1] += 1 }
+    for j in 0..n { t.ptr[j + 1] += t.ptr[j] }
+    let next = t.ptr.clone()
+    t.val = zeros(a.val.len())
+    for _ in a.col { t.col.push(0) }
+    for i in 0..(a.ptr.len() - 1) {
+        for k in a.ptr[i]..a.ptr[i + 1] {
+            let j = a.col[k]
+            let pos = next[j]
+            t.col[pos] = i
+            t.val[pos] = a.val[k]
+            next[j] += 1
+        }
+    }
+    move t
+}
+
+// Sum each horizontal tile before combining its contribution to the row.
+priv fn working_dot(a: Csr, i: u64, x: Vec<f64>, tiles: u64, single: bool) -> f64 {
+    if tiles == 1 && !single { return dot_row(a, i, x) }
+    let total: f64 = 0.0
+    let partial: f64 = 0.0
+    let block: u64 = 1
+    let end = x.len() / tiles + std.num.min(1u64, x.len() % tiles)
+    for k in a.ptr[i]..a.ptr[i + 1] {
+        let j = a.col[k]
+        while j >= end {
+            total = if single { (total.to_f32() + partial.to_f32()).to_f64() } else { total + partial }
+            partial = 0.0
+            block += 1
+            end = block * (x.len() / tiles) + std.num.min(block, x.len() % tiles)
+        }
+        if single {
+            partial = (partial.to_f32() + a.val[k].to_f32() * x[j].to_f32()).to_f64()
+        } else {
+            partial += a.val[k] * x[j]
+        }
+    }
+    if single { (total.to_f32() + partial.to_f32()).to_f64() } else { total + partial }
+}
+
+priv fn working_product(a: Csr, x: Vec<f64>, mut out: Vec<f64>, tiles: u64, s: Settings) needs { std.tasks.Tasks } {
+    let n = out.len()
+    if s.threads == 1 || n < 2 {
+        for i in 0..n { out[i] = working_dot(a, i, x, tiles, s.single) }
+        return
+    }
+    let width = 1 + (n - 1) / s.threads
+    std.tasks.par_for_chunks_mut(mut out.slice_mut(0, n), width, |index: u64, mut chunk: [f64]| -> () {
+        for j in 0..chunk.len() {
+            chunk[j] = working_dot(a, index * width + j, x, tiles, s.single)
+        }
+    })
+}

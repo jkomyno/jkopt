@@ -1,0 +1,95 @@
+namespace jkopt
+
+// Blood's arena ends at the ABI boundary. Persist only the numeric factor,
+// permutation and scaling, never arena addresses or caller-owned arrays.
+// Keep an exact matrix key for array clients that replace their CSR data.
+priv fn c_pack_work(p: Problem, w: DirectWork) -> std.ffi.MutPtr<u64> needs { CHandles, std.Unsafe } {
+    let v: Vec<u64> = []
+    v.push(w.factorizations)
+    c_push_matrix(mut v, p.a)
+    c_push_matrix(mut v, p.q)
+    c_push(mut v, w.d)
+    v.push(w.penalty.to_bits())
+    for s in w.split {
+        v.push(s.scale.to_bits())
+        v.push(s.penalty.to_bits())
+    }
+    c_push(mut v, w.factor.diag)
+    for j in w.factor.order { v.push(j) }
+    c_push_matrix(mut v, w.factor.transpose)
+    for column in w.factor.columns {
+        v.push(column.len())
+        for entry in column {
+            v.push(entry.row)
+            v.push(entry.value.to_bits())
+        }
+    }
+    c_pack(v)
+}
+
+priv fn c_direct(solver: std.ffi.MutPtr<CHandle>, p: Problem, s: Settings, control: u64,
+                 move x: Vec<f64>, move y: Vec<f64>) -> Solution needs { ControlApi, CHandles, std.Unsafe } {
+    report_progress(control, 0, 0, std.f64.NAN, std.f64.NAN)
+    if interrupted(control) { return Solution { status: "Interrupted", x: move x, y: move y } }
+    let h = solver.read()
+    let cache = c_work(p, h)
+    let before = cache.factorizations
+    let result = direct_cached(p, s, move x, move y, mut cache, |i, n, v, b| {
+        report_progress(control, i, n, v, b)
+        interrupted(control)
+    })
+    if cache.ready && cache.factorizations != before {
+        let saved = c_pack_work(p, cache)
+        if !saved.is_null() {
+            c_free_block(h.work)
+            h.work = saved
+            solver.write(h)
+        }
+    }
+    report_progress(control, result.iterations, 0, std.f64.NAN, std.f64.NAN)
+    move result
+}
+
+// Private Python ABI. The owner releases the handle with jkopt_solver_free.
+@export("jkopt_session_new")
+pub fn c_session_new(out: Option<std.ffi.MutPtr<std.ffi.MutPtr<CHandle>>>) -> i32 {
+    provide { CHandles } {
+        provide { std.Unsafe } {
+            let .Some(dst) = out else { return c_null() }
+            c_store(dst, CHandle {})
+        }
+    }
+}
+
+@export("jkopt_direct_factorizations")
+pub fn c_direct_count(solver: Option<std.ffi.Ptr<CHandle>>) -> u64 {
+    provide { std.Unsafe } {
+        let .Some(ptr) = solver else { return 0 }
+        let h = ptr.read()
+        if h.work.is_null() { 0 } else { h.work.read() }
+    }
+}
+
+@export("jkopt_solve_session_arrays")
+pub fn c_session_arrays(session: Option<std.ffi.MutPtr<CHandle>>, sides: [u8], config: [u64], params: [f64], cost: [f64],
+    ptr: [u64], col: [u64], val: [f64], rlo: [f64], rhi: [f64], lo: [f64], hi: [f64],
+    qp: [u64], qc: [u64], qv: [f64], integers: [u64], rules: [f64], cones: [f64],
+    warm: [f64], mut out: [f64]) -> i32 {
+    let .Some(solver) = session else { return 2 }
+    if config.len() != 11 || config[10] != 0 { return 2 }
+    provide { ControlApi, CHandles } {
+        provide { std.Unsafe } {
+            solve_buffers(config[0..10], params, cost, ptr, col, val, rlo, rhi, lo, hi, qp, qc, qv,
+                integers, rules, cones, warm, mut out,
+                |mut model: Problem, method: u64, s: Settings, _nodes: u64, move x: Vec<f64>, move y: Vec<f64>| -> Solution {
+                    if (method == 2 || method == 0) && model.q.val.is_empty() && model.cones.is_empty() {
+                        return c_simplex(solver, model, s, s.control, method == 0, sides, move x, move y)
+                    }
+                    if !(method == 3 || (method == 0 && !model.q.val.is_empty())) || !model.cones.is_empty() {
+                        return Solution { status: "Unsupported" }
+                    }
+                    c_direct(solver, model, s, s.control, move x, move y)
+                })
+        }
+    }
+}

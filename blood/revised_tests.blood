@@ -1,0 +1,43 @@
+namespace jkopt
+
+priv fn revised_example(p: Problem, limit: u64) -> Solution {
+    revised(p, Settings { limit, tol: 1e-8 },
+        |_it: u64, _nodes: u64, _value: f64, _bound: f64| -> bool { false })
+}
+
+test "sparse basis handles phase one, finite widths and free columns" {
+    let p = Problem {
+        a: Csr { ptr: [0, 2, 4], col: [0, 1, 0, 1], val: [1.0, 1.0, 2.0, -1.0] },
+        lower: [0.0, std.f64.NEG_INFINITY], upper: [1.0, std.f64.INFINITY],
+        c: [-1.0, 0.0], row_lower: [3.0, -2.0], row_upper: [3.0, 10.0],
+    }
+    let sol = revised_example(p, 20)
+    assert sol.status == "Optimal" && sol.basis.len() == 4
+    assert (sol.x[0] - 1.0).abs() < 1e-9 && (sol.x[1] - 2.0).abs() < 1e-9
+    assert revised_example(p, sol.iterations - 1).status == "IterationLimit"
+    assert revised_example(p, sol.iterations).status == "Optimal"
+}
+
+test "dense inverse with Devex pricing uses the strongest tied pivot" {
+    let p = Problem {
+        a: Csr { ptr: [0, 1, 2, 3, 4, 5], col: [0, 0, 0, 0, 0], val: [1.0, 3.0, 2.0, 1.0, 1.0] },
+        lower: [0.0], upper: [std.f64.INFINITY], c: [-1.0],
+        row_lower: [0.0, 0.0, 0.0, 0.0, 0.0], row_upper: [2.0, 6.0, 4.0, 3.0, 4.0],
+    }
+    let sol = revised_example(p, 1)
+    assert sol.status == "Optimal" && sol.x[0] == 2.0
+    assert sol.basis[2] == 2 && sol.basis[1] == 0
+}
+
+test "revised simplex verifies both types of ray" {
+    let p = Problem {
+        a: Csr { ptr: [0, 1], col: [0], val: [1.0] },
+        lower: [0.0], upper: [1.0], c: [-1e-12],
+        row_lower: [2.0], row_upper: [std.f64.INFINITY],
+    }
+    let infeasible = revised_example(p, 10)
+    assert infeasible.status == "Infeasible" && hsd_verified(p, infeasible)
+    p.upper[0] = std.f64.INFINITY
+    let ray = revised_example(p, 10)
+    assert ray.status == "Unbounded" && hsd_verified(p, ray)
+}

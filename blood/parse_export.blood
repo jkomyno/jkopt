@@ -1,0 +1,100 @@
+namespace jkopt
+
+// JSON has no infinities. Preserve open interval endpoints as strings.
+priv fn json_bound(x: f64) -> str {
+    if x.is_finite() { return std.json.encode(x) }
+    if x < 0.0 { "\"-inf\"" } else { "\"inf\"" }
+}
+
+priv fn bounds_text(v: Vec<f64>) -> str {
+    let out = "["
+    for j in 0..v.len() {
+        if j != 0 { out.push(",") }
+        out.push(json_bound(v[j]))
+    }
+    out.push("]")
+    move out
+}
+
+priv fn model_text(mut p: Problem) -> str {
+    let sense = if p.maximize { "maximize" } else { "minimize" }
+    if p.maximize {
+        for v in mut p.c { v = -v }
+        for v in mut p.q.val { v = -v }
+        p.c0 = -p.c0
+    }
+    if p.q.val.is_empty() { p.q.ptr.clear() }
+    let out = "{\"name\":"
+    out.push(std.json.encode(p.name))
+    out.push(",\"sense\":")
+    out.push(std.json.encode(sense))
+    out.push(",\"objective\":")
+    out.push(std.json.encode(p.c))
+    out.push(",\"offset\":")
+    out.push(std.json.encode(p.c0))
+    out.push(",\"column_names\":")
+    out.push(std.json.encode(p.names))
+    out.push(",\"row_names\":")
+    out.push(std.json.encode(p.row_names))
+    out.push(",\"row_ptr\":")
+    out.push(std.json.encode(p.a.ptr))
+    out.push(",\"col_idx\":")
+    out.push(std.json.encode(p.a.col))
+    out.push(",\"values\":")
+    out.push(std.json.encode(p.a.val))
+    out.push(",\"row_lower\":")
+    out.push(bounds_text(p.row_lower))
+    out.push(",\"row_upper\":")
+    out.push(bounds_text(p.row_upper))
+    out.push(",\"var_lower\":")
+    out.push(bounds_text(p.lower))
+    out.push(",\"var_upper\":")
+    out.push(bounds_text(p.upper))
+    out.push(",\"q_row_ptr\":")
+    out.push(std.json.encode(p.q.ptr))
+    out.push(",\"q_col_idx\":")
+    out.push(std.json.encode(p.q.col))
+    out.push(",\"q_values\":")
+    out.push(std.json.encode(p.q.val))
+    out.push(",\"integer_columns\":")
+    out.push(std.json.encode(p.integers))
+    out.push(",\"indicators\":[")
+    for k in 0..p.indicators.len() {
+        if k != 0 { out.push(",") }
+        let r = p.indicators[k]
+        out.push("[${r.row},${r.col},${r.trigger == 1.0},${json_bound(r.lower)},${json_bound(r.upper)}]")
+    }
+    out.push("]}")
+    move out
+}
+
+priv fn copy_json(text: [u8], mut dest: [u8]) -> i64 {
+    if dest.len() >= text.len() {
+        for i in 0..text.len() { dest[i] = text[i] }
+    }
+    text.len().to_i64()
+}
+
+/// Return the byte count for a UTF-8 model, or -1 on malformed input.
+/// If the output is large enough, fill it without appending a NUL.
+@export("jkopt_parse")
+pub fn parse_bytes(input: [u8], mut out: [u8]) -> i64 {
+    let text = std.bytes.to_str(input) ?? return -1
+    let p = parse_qps(text) ?? return -1
+    copy_json(model_text(mut p), mut out)
+}
+
+/// Return a positive model byte count or a negative diagnostic byte count.
+/// Set linear to 1 for strict MPS or 0 to also accept QPS. The output is UTF-8
+/// without a terminator. Call with an empty buffer to determine its size.
+@export("jkopt_read_model")
+pub fn read_bytes(input: [u8], linear: f64, mut out: [u8]) -> i64 {
+    let text = std.bytes.to_str(input) ?? return -copy_json(std.bytes.of_str("Invalid UTF-8"), mut out)
+    let p = read_model(text, linear == 0.0) catch {
+        MpsError { line, kind, token } => {
+            let message = mps_message(line, kind, token)
+            return -copy_json(std.bytes.of_str(message), mut out)
+        },
+    }
+    copy_json(model_text(mut p), mut out)
+}

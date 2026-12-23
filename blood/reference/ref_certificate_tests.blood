@@ -1,0 +1,54 @@
+namespace jkopt
+
+test "a presolve contradiction replays the original row multipliers" {
+    let p = Problem {
+        a: Csr { ptr: [0, 1, 2], col: [0, 0], val: [3.0, 2.0] },
+        c: [0.0], lower: [std.f64.NEG_INFINITY], upper: [std.f64.INFINITY],
+        row_lower: [3.0, std.f64.NEG_INFINITY], row_upper: [std.f64.INFINITY, 1.0],
+    }
+    let x = zeros(1)
+    let y = zeros(2)
+    let .Some(.Infeasible(ray)) = rp_inspect(p, mut x, mut y, Settings {}) else { assert false; return }
+    assert ray[0] == 2.0 && ray[1] == -3.0
+    assert rp_detect(p, x, y, x, ray) is .Some(.Infeasible(_))
+    p.row_upper[1] = 2.0
+    assert !rp_verify_conflict(p, ray)
+    assert rp_detect(p, x, y, x, ray) is .None
+}
+
+test "restart detects improving directions only with a feasible anchor" {
+    let p = Problem {
+        a: Csr { ptr: [0, 1], col: [0], val: [1.0] },
+        c: [0.0, -1.0], lower: [0.0, 0.0], upper: [1.0, std.f64.INFINITY],
+        row_lower: [1.0], row_upper: [1.0],
+    }
+    assert rp_detect(p, [0.0, 0.0], [0.0], [0.5, 1.0], [0.0]) is .None
+    let proof = rp_detect(p, [0.0, 0.0], [0.0], [1.0, 1.0], [0.0])
+    let .Some(.Unbounded { feasible, direction }) = proof else { assert false; return }
+    assert feasible[0] == 1.0 && direction[0] == 0.0 && direction[1] == 1.0
+}
+
+// src/pdlp/certificate/balance.rs cycle tests.
+test "dyadic check distinguishes a one-ulp imbalance and rejects an excessive shift" {
+    let p = Problem {
+        a: Csr { ptr: [0, 2, 4, 6], col: [0, 1, 1, 2, 0, 2], val: [1.0, -1.0, 1.0, -1.0, -1.0, 1.0] },
+        c: zeros(3), lower: [std.f64.NEG_INFINITY, std.f64.NEG_INFINITY, std.f64.NEG_INFINITY],
+        upper: [std.f64.INFINITY, std.f64.INFINITY, std.f64.INFINITY],
+        row_lower: [0.1, 0.2, -0.3], row_upper: [0.1, 0.2, -0.3],
+    }
+    let ray: Vec<f64> = [1.0, 1.0, 1.0]
+    assert !rp_separates(p, ray, p.lower, p.upper)
+    assert rp_exact_gap(p, ray)
+    assert !rp_exact_gap(p, [-1.0, -1.0, -1.0])
+    p.row_lower = [0.125, 0.25, -0.375]
+    p.row_upper = p.row_lower.clone()
+    assert !rp_exact_gap(p, ray)
+    let tiny = std.f64.from_bits(1)
+    let normal = std.f64.from_bits(0x0010000000000000)
+    p.row_lower = [normal, tiny, -normal]
+    p.row_upper = p.row_lower.clone()
+    assert rp_exact_gap(p, ray)
+    p.row_lower = [1.0, tiny, -1.0]
+    p.row_upper = p.row_lower.clone()
+    assert !rp_exact_gap(p, ray)
+}

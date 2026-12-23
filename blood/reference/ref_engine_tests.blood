@@ -1,0 +1,45 @@
+namespace jkopt
+
+// Rust 0.1.3 CpuEngine<f64> with these centered vectors, weight 1.3,
+// and consecutive advance calls of 1, 7 and 64 iterations.
+test "diagonal CPU engine matches Rust movement and recorded candidate bits" {
+    provide { RpMath } {
+        let a = Csr { ptr: [0, 2, 5], col: [0, 2, 0, 1, 2], val: [1.2, -0.5, -0.9, 1.3, 1.1] }
+        let q = Csr { ptr: [0, 1, 2, 3], col: [0, 1, 2], val: [2.0, 1.3, 3.4] }
+        let e = re_new(a, q, 3)
+        assert e.exact_diagonal && !e.split
+        re_recenter(mut e, [-0.2, 0.3, -1.1], [-1.0, 0.15], [0.8, 0.15],
+                    [-1.0, -0.1, -2.0], [1.0, 2.0, 0.9], [0.1, 0.2])
+        let steps = ReSteps { primal: e.step / 1.3, dual: e.step * 1.3 }
+        let _ = re_advance(mut e, steps, 1)
+        let _ = re_advance(mut e, steps, 7)
+        let m = re_advance(mut e, steps, 64)
+        assert e.step.to_bits() == 4602038132722043142u64
+        assert e.candidate_x[0].to_bits() == 4589845049068287074u64
+        assert e.candidate_x[1].to_bits() == 13815242216921733530u64
+        assert e.candidate_x[2].to_bits() == 4599313595952908265u64
+        assert e.candidate_y[0].to_bits() == 13815242216921733530u64
+        assert e.candidate_y[1].to_bits() == 13813227843076437055u64
+        assert m.primal_sq.to_bits() == 4529365130578776428u64
+        assert m.dual_sq.to_bits() == 4515322267290515160u64
+        assert m.cross.to_bits() == 13742759207016391031u64
+    }
+}
+
+test "split CPU engine retains the auxiliary center across a restart" {
+    provide { RpMath } {
+        let q = Csr { ptr: [0, 2, 4], col: [0, 1, 0, 1], val: [2.0, 1.0, 1.0, 2.0] }
+        let e = re_new(Csr {}, q, 2)
+        assert e.split && !e.exact_diagonal
+        let steps = ReSteps { primal: 0.25, dual: 1.0, auxiliary: 0.25 }
+        re_recenter(mut e, [-4.0, 0.0], [], [], [-2.0, -2.0], [2.0, 2.0], [])
+        let m = re_advance(mut e, steps, 1)
+        assert e.candidate_x[0] == 1.0 && e.candidate_x[1] == 0.0
+        assert e.candidate_w[0] == 0.4 && e.candidate_qw[0] == 0.8
+        assert m.auxiliary_cross == 0.8 && m.auxiliary_sq == re_drift_sq(e)
+        re_recenter(mut e, [-2.0, 1.0], [], [], [-3.0, -2.0], [1.0, 2.0], [])
+        assert e.offset[0] == -0.6 && e.q_offset[0] == -1.2 && e.q_offset[1] == -0.6
+        let _ = re_advance(mut e, steps, 1)
+        assert e.candidate_x[0] == 0.8 && e.candidate_x[1] == -0.1
+    }
+}

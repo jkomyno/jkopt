@@ -1,0 +1,374 @@
+namespace jkopt
+
+@derive(Copy)
+priv enum RowRef {
+    Cost,
+    Free,
+    Constraint(u64),
+}
+
+@derive(Copy)
+priv struct Entry {
+    col: u64
+    value: f64
+}
+
+@derive(Copy)
+priv struct Domain {
+    integer: bool
+    explicit: bool = false
+    binary: bool = false
+}
+
+priv fn coefficient(text: str, at: u64) -> f64 fails { MpsError } {
+    let value = std.num.parse_f64(text) ?? std.num.parse_f64(text.replace("D", "E").replace("d", "E")) ?? std.f64.NAN
+    if !value.is_finite() { fail MpsError { line: at, kind: .InvalidNumber, token: text.clone() } }
+    value
+}
+
+priv fn column_index(columns: Map<str, u64>, name: str, at: u64) -> u64 fails { MpsError } {
+    let .Some(j) = columns.lookup(name) else { fail MpsError { line: at, kind: .UnknownColumn, token: name.clone() } }
+    j
+}
+
+priv fn set_bound(mut p: Problem, mut domains: Vec<Domain>, columns: Map<str, u64>, fields: Vec<str>, at: u64) fails { MpsError } {
+    let kind = fields[0].ascii_upper_str()
+    let flag = kind == "BV" || kind == "FR" || kind == "PL" || kind == "MI"
+    let count = fields.len()
+    if count > 4 || count < 2 || (!flag && count < 3) { fail MpsError { line: at, kind: .MalformedLine } }
+    let index = if flag && count < 4 { count - 1 } else { count - 2 }
+    let j = column_index(columns, fields[index], at)?
+    let value = if flag { 0.0 } else { coefficient(fields[count - 1], at)? }
+    if domains[j].binary || (kind == "BV" && domains[j].explicit) { fail MpsError { line: at, kind: .ConflictingBinaryBound, token: fields[index].clone() } }
+    match kind {
+        "UP" | "UI" => {
+            if value < 0.0 && !domains[j].explicit { p.lower[j] = std.f64.NEG_INFINITY }
+            p.upper[j] = value
+        },
+        "LO" | "LI" => p.lower[j] = value,
+        "FX" => {
+            p.lower[j] = value
+            p.upper[j] = value
+        },
+        "FR" => {
+            p.lower[j] = std.f64.NEG_INFINITY
+            p.upper[j] = std.f64.INFINITY
+        },
+        "MI" => p.lower[j] = std.f64.NEG_INFINITY,
+        "PL" => p.upper[j] = std.f64.INFINITY,
+        "BV" => {
+            p.lower[j] = 0.0
+            p.upper[j] = 1.0
+            domains[j].binary = true
+        },
+        _ => fail MpsError { line: at, kind: .UnsupportedBoundType, token: kind.clone() },
+    }
+    domains[j].explicit = true
+    if kind == "BV" || kind == "LI" || kind == "UI" { domains[j].integer = true }
+}
+
+priv fn compress(mut rows: Vec<Vec<Entry>>, quadratic: bool, scale: f64, at: u64) -> Csr fails { MpsError } {
+    let a = Csr {}
+    for row in mut rows {
+        // COLUMNS is contiguous by variable. Only QPS can supply unsorted entries.
+        if quadratic { row.sort_by { (x: Entry, y: Entry) -> Ordering => x.col.cmp(y.col) } }
+        let k: u64 = 0
+        while k < row.len() {
+            let j = row[k].col
+            let sum: f64 = 0.0
+            while k < row.len() && row[k].col == j {
+                sum += row[k].value
+                k += 1
+            }
+            if !sum.is_finite() { fail MpsError { line: at, kind: .Matrix } }
+            if sum != 0.0 {
+                a.col.push(j)
+                a.val.push(sum * scale)
+            }
+        }
+        a.ptr.push(a.val.len())
+    }
+    move a
+}
+
+priv fn validate_hessian(q: Csr, at: u64) fails { MpsError } {
+    for i in 0..(q.ptr.len() - 1) {
+        for k in q.ptr[i]..q.ptr[i + 1] {
+            let j = q.col[k]
+            if j == i {
+                if q.val[k] < 0.0 { fail MpsError { line: at, kind: .Problem } }
+                continue
+            }
+            let left = q.ptr[j]
+            let right = q.ptr[j + 1]
+            while left < right {
+                let mid = (left + right) / 2
+                if q.col[mid] < i { left = mid + 1 } else { right = mid }
+            }
+            let other = if left == q.ptr[j + 1] || q.col[left] != i { 0.0 } else { q.val[left] }
+            if other != q.val[k] { fail MpsError { line: at, kind: .Problem } }
+        }
+    }
+}
+
+priv fn maximize(sense: str, at: u64) -> bool fails { MpsError } {
+    match sense.ascii_upper_str() {
+        "MAX" | "MAXIMIZE" => true,
+        "MIN" | "MINIMIZE" => false,
+        _ => fail MpsError { line: at, kind: .MalformedLine },
+    }
+}
+
+priv fn fixed_fields(line: str, at: u64) -> Vec<str> fails { MpsError } {
+    let starts: [u64; 6] = [1, 4, 14, 24, 39, 49]
+    let ends: [u64; 6] = [3, 12, 22, 36, 47, 61]
+    let fields: Vec<str> = []
+    let previous: u64 = 0
+    for i in 0..6u64 {
+        let start = std.num.min(starts[i], line.len())
+        let end = std.num.min(ends[i], line.len())
+        if !line.is_char_boundary(start) || !line.is_char_boundary(end) || !line[previous..start].trim().is_empty() {
+            fail MpsError { line: at, kind: .MalformedLine }
+        }
+        let field = line[start..end].trim()
+        if !field.is_empty() { fields.push(move field) }
+        previous = end
+    }
+    move fields
+}
+
+/// MPS and QPS failure categories. Matrix and Problem describe a rejected
+/// assembled matrix or model. The token is populated for named fields.
+@derive(Copy, Show, Eq)
+pub enum MpsErrorKind {
+    DataOutsideSection, UnsupportedSection, MalformedLine, InvalidIntegerMarker,
+    ConflictingBinaryBound, InvalidIndicator, NonBinaryIndicator, InvalidNumber,
+    UnknownRowType, UnsupportedBoundType, DuplicateName, UnknownRow, UnknownColumn,
+    MissingObjective, DuplicateQuadraticObjective, OutsideQuadraticTriangle, Matrix, Problem,
+}
+
+/// One-based line number, or zero when validating the assembled model.
+pub struct MpsError {
+    pub line: u64
+    pub kind: MpsErrorKind
+    pub token: str = ""
+}
+
+priv fn mps_message(line: u64, kind: MpsErrorKind, token: str) -> str {
+    let place = if line == 0 { "model" } else { "line $line" }
+    if token.is_empty() { "$place $kind" } else { "$place $kind $token" }
+}
+
+/// Read strictly linear MPS. Reject any quadratic section with UnsupportedSection.
+/// Example: parse_mps("ROWS\n N c\nCOLUMNS\n x c 2\nENDATA\n")?
+pub fn parse_mps(text: str) -> Problem fails { MpsError } {
+    read_model(text, false)?
+}
+
+/// Read MPS or QPS. QUADOBJ stores the lower triangle by column and
+/// QMATRIX stores the full matrix. Supply a convex objective. The reader
+/// checks symmetry and diagonal signs and reports MpsError on invalid input.
+pub fn parse_qps(text: str) -> Problem fails { MpsError } {
+    read_model(text, true)?
+}
+
+// Free format is tried first. Preserve its diagnostic if fixed fields
+// also fail, including names with embedded spaces.
+priv fn read_model(text: str, quadratic: bool) -> Problem fails { MpsError } {
+    parse_fields(text, false, quadratic) catch {
+        MpsError { line, kind, token } => parse_fields(text, true, quadratic) catch {
+            MpsError { .. } => fail MpsError { line, kind, token: token.clone() },
+        },
+    }
+}
+
+priv fn parse_fields(text: str, fixed: bool, quadratic: bool) -> Problem fails { MpsError } {
+    let p = Problem {}
+    let rows: Map<str, RowRef> = Map.new()
+    let columns: Map<str, u64> = Map.new()
+    let domains: Vec<Domain> = []
+    let kinds: Vec<str> = []
+    let rhs: Vec<f64> = []
+    let ranges: Vec<Option<f64>> = []
+    let a: Vec<Vec<Entry>> = []
+    let q: Vec<Vec<Entry>> = []
+    let section = ""
+    let has_cost = false
+    let has_q = false
+    let integer = false
+    let next: u64 = 0
+    for line in text.lines_views() {
+        next += 1
+        let at = next
+        if line.starts_with("*") || line.is_empty() { continue }
+        let data = std.text.is_ascii_space(line.byte(0))
+        let fields = if fixed && data { fixed_fields(line, at)? } else { line.split_whitespace() }
+        let n = fields.len()
+        if n == 0 { continue }
+        if !data {
+            if integer { fail MpsError { line: at, kind: .InvalidIntegerMarker } }
+            section = fields[0].ascii_upper_str()
+            match section {
+                "NAME" => { if n > 1 { p.name = fields[1].clone() } },
+                "OBJSENSE" => { if n > 1 { p.maximize = maximize(fields[1], at)? } },
+                "OBJSENSEMAX" => p.maximize = true,
+                "ROWS" | "COLUMNS" | "RHS" | "RANGES" | "BOUNDS" | "INDICATORS" => {},
+                "QUADOBJ" | "QMATRIX" => {
+                    if !quadratic { fail MpsError { line: at, kind: .UnsupportedSection, token: section.clone() } }
+                    if has_q { fail MpsError { line: at, kind: .DuplicateQuadraticObjective } }
+                    has_q = true
+                    for _ in 0..p.c.len() { q.push([]) }
+                },
+                "ENDATA" => break,
+                _ => fail MpsError { line: at, kind: .UnsupportedSection, token: section.clone() },
+            }
+            continue
+        }
+        match section {
+            "OBJSENSE" => p.maximize = maximize(fields[0], at)?,
+            "ROWS" => {
+                if n != 2 { fail MpsError { line: at, kind: .MalformedLine } }
+                if rows.contains(fields[1]) { fail MpsError { line: at, kind: .DuplicateName, token: fields[1].clone() } }
+                let kind = fields[0].ascii_upper_str()
+                if kind == "N" {
+                    rows.insert(fields[1].clone(), if has_cost { .Free } else { .Cost })
+                    has_cost = true
+                } else {
+                    if kind != "E" && kind != "G" && kind != "L" { fail MpsError { line: at, kind: .UnknownRowType, token: kind.clone() } }
+                    p.row_names.push(fields[1].clone())
+                    rows.insert(fields[1].clone(), .Constraint(kinds.len()))
+                    kinds.push(move kind)
+                    rhs.push(0.0)
+                    ranges.push(.None)
+                    a.push([])
+                }
+            },
+            "COLUMNS" => {
+                if has_q || (n != 3 && n != 5) { fail MpsError { line: at, kind: .MalformedLine } }
+                if fields[1].ascii_upper_str() == "'MARKER'" {
+                    let marker = fields[2].ascii_upper_str()
+                    if n != 3 || marker != (if integer { "'INTEND'" } else { "'INTORG'" }) {
+                        fail MpsError { line: at, kind: .InvalidIntegerMarker }
+                    }
+                    integer = !integer
+                    continue
+                }
+                let j = p.c.len()
+                if j > 0 && p.names[j - 1] == fields[0] {
+                    j -= 1
+                    if domains[j].integer != integer { fail MpsError { line: at, kind: .InvalidIntegerMarker } }
+                } else {
+                    if columns.contains(fields[0]) { fail MpsError { line: at, kind: .DuplicateName, token: fields[0].clone() } }
+                    columns.insert(fields[0].clone(), j)
+                    p.names.push(fields[0].clone())
+                    p.c.push(0.0)
+                    p.lower.push(0.0)
+                    p.upper.push(std.f64.INFINITY)
+                    domains.push(Domain { integer })
+                }
+                let k: u64 = 1
+                while k < n {
+                    let .Some(row) = rows.lookup(fields[k]) else { fail MpsError { line: at, kind: .UnknownRow, token: fields[k].clone() } }
+                    let value = coefficient(fields[k + 1], at)?
+                    match row {
+                        .Cost => p.c[j] += value,
+                        .Free => {},
+                        .Constraint(i) => a[i].push(Entry { col: j, value }),
+                    }
+                    k += 2
+                }
+            },
+            "RHS" | "RANGES" => {
+                if n < 2 || n > 5 { fail MpsError { line: at, kind: .MalformedLine } }
+                let k = n % 2
+                while k < n {
+                    let .Some(row) = rows.lookup(fields[k]) else { fail MpsError { line: at, kind: .UnknownRow, token: fields[k].clone() } }
+                    let value = coefficient(fields[k + 1], at)?
+                    match row {
+                        .Cost => { if section == "RHS" { p.c0 = -value } },
+                        .Free => {},
+                        .Constraint(i) => {
+                            if section == "RHS" { rhs[i] = value } else { ranges[i] = .Some(value) }
+                        },
+                    }
+                    k += 2
+                }
+            },
+            "INDICATORS" => {
+                if n != 4 || fields[0].ascii_upper_str() != "IF" { fail MpsError { line: at, kind: .InvalidIndicator } }
+                let .Some(row) = rows.lookup(fields[1]) else { fail MpsError { line: at, kind: .UnknownRow, token: fields[1].clone() } }
+                let .Constraint(i) = row else { fail MpsError { line: at, kind: .InvalidIndicator } }
+                let j = column_index(columns, fields[2], at)?
+                let trigger = coefficient(fields[3], at)?
+                if trigger != 0.0 && trigger != 1.0 { fail MpsError { line: at, kind: .InvalidIndicator } }
+                p.indicators.push(Indicator { row: i, col: j, trigger })
+            },
+            "BOUNDS" => set_bound(mut p, mut domains, columns, fields, at)?,
+            "QUADOBJ" | "QMATRIX" => {
+                if n != 3 && n != 5 { fail MpsError { line: at, kind: .MalformedLine } }
+                let j = column_index(columns, fields[0], at)?
+                let k: u64 = 1
+                while k < n {
+                    let i = column_index(columns, fields[k], at)?
+                    let value = coefficient(fields[k + 1], at)?
+                    if section == "QUADOBJ" {
+                        if i < j { fail MpsError { line: at, kind: .OutsideQuadraticTriangle } }
+                        if i != j { q[j].push(Entry { col: i, value }) }
+                    }
+                    q[i].push(Entry { col: j, value })
+                    k += 2
+                }
+            },
+            _ => fail MpsError { line: at, kind: .DataOutsideSection },
+        }
+    }
+
+    let at = 0u64
+    if integer { fail MpsError { line: next, kind: .InvalidIntegerMarker } }
+    if !has_cost { fail MpsError { line: 0, kind: .MissingObjective } }
+    if p.c.is_empty() { fail MpsError { line: 0, kind: .Problem } }
+    let scale: f64 = if p.maximize { -1.0 } else { 1.0 }
+    p.c0 *= scale
+    for j in 0..p.c.len() {
+        if domains[j].integer {
+            if !domains[j].explicit { p.upper[j] = 1.0 }
+            p.integers.push(j)
+        }
+        if p.lower[j] > p.upper[j] || !p.c[j].is_finite() { fail MpsError { line: at, kind: .Problem, token: p.names[j].clone() } }
+        p.c[j] *= scale
+    }
+    for i in 0..kinds.len() {
+        let lo = rhs[i]
+        let hi = rhs[i]
+        if ranges[i] is .Some(width) {
+            if kinds[i] == "L" || (kinds[i] == "E" && width < 0.0) {
+                lo -= width.abs()
+            } else {
+                hi += width.abs()
+            }
+            if !lo.is_finite() || !hi.is_finite() { fail MpsError { line: at, kind: .Problem, token: p.row_names[i].clone() } }
+        } else if kinds[i] == "L" {
+            lo = std.f64.NEG_INFINITY
+        } else if kinds[i] == "G" {
+            hi = std.f64.INFINITY
+        }
+        p.row_lower.push(lo)
+        p.row_upper.push(hi)
+    }
+    for rule in mut p.indicators {
+        let j = rule.col
+        if !domains[j].integer || p.lower[j] < 0.0 || p.upper[j] > 1.0 { fail MpsError { line: at, kind: .NonBinaryIndicator, token: p.names[j].clone() } }
+        rule.lower = p.row_lower[rule.row]
+        rule.upper = p.row_upper[rule.row]
+    }
+    for rule in p.indicators {
+        p.row_lower[rule.row] = std.f64.NEG_INFINITY
+        p.row_upper[rule.row] = std.f64.INFINITY
+    }
+    p.a = compress(mut a, false, 1.0, at)?
+    if has_q {
+        p.q = compress(mut q, true, scale, at)?
+        validate_hessian(p.q, at)?
+    }
+    move p
+}

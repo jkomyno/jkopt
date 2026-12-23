@@ -1,0 +1,12 @@
+Package {
+    name: "jkopt"
+    version: "0.1.3-dev"
+    entry: "jkopt.main"
+    ffi: Ffi {
+        symbols: ["jkopt_*", "malloc", "free"]
+        macos: Link { c_sources: ["bindings/handles.c", "bindings/accelerator.c", "bindings/metal_loader.c"] }
+        windows: Link { c_sources: ["bindings/handles.c", "bindings/accelerator.c"] }
+        linux: Link { c_sources: ["bindings/handles.c", "bindings/accelerator.c"] }
+    }
+    caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler]
+}

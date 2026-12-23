@@ -1,0 +1,38 @@
+namespace jkopt
+
+/// Run a single reference solve. Config contains the method (PDHG 1,
+/// simplex 2, MILP 5) and iteration limit. Returns -1 on malformed input,
+/// -2 on an unsupported solve, or the required number of output bytes.
+/// A short output buffer is left untouched.
+@export("jkopt_reference")
+pub fn reference_bytes(input: [u8], config: [u64], mut output: [u8]) -> i64 {
+    if config.len() != 2 { return -1 }
+    let text = std.bytes.to_str(input) ?? return -1
+    let p = parse_qps(text) ?? return -1
+    if !p.cones.is_empty() || p.maximize || !p.indicators.is_empty() { return -2 }
+    if config[0] != 1 && !p.q.val.is_empty() { return -2 }
+    let s = Settings { tol: 1e-6, limit: config[1] }
+    let measured: Option<Diagnostics> = .None
+    let method = match config[0] { 1 => "pdhg", 2 => "simplex", 5 => "milp", _ => return -1 }
+    let r = match method {
+        "simplex" => {
+            let a = rs_new(p)
+            let result = rs_solve(mut a, p, s, true)
+            measured = a.reported
+            move result
+        },
+        "pdhg" => {
+            let trace = std.bytes.Bytes.new()
+            provide { RpMath } { ref_pdhg(p, s, mut measured, false, mut trace) }
+        },
+        _ => ref_milp(p, s, 10000),
+    }
+    if r.status == "Unsupported" { return -2 }
+    let out: str = ""
+    rp_report(mut out, p, method, r, measured)
+    let bytes = std.bytes.of_str(out)
+    if output.len() >= bytes.len() {
+        for i in 0..bytes.len() { output[i] = bytes[i] }
+    }
+    bytes.len().to_i64()
+}

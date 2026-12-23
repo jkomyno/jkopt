@@ -1,0 +1,220 @@
+namespace jkopt
+
+// One dispatch per dependency. Q reads the old x, so do not overwrite it
+// until every primal and dual row has consumed its old value. Each cone
+// head projects its full block. Its tail invocations do no work.
+priv const WEBGPU_SHADER: str = """
+@group(0) @binding(0) var<storage, read> rows: array<u32>;
+@group(0) @binding(1) var<storage, read> cols: array<u32>;
+@group(0) @binding(2) var<storage, read> values: array<f32>;
+@group(0) @binding(3) var<storage, read> metric: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> state: array<f32>;
+
+fn product(row: u32, offset: u32) -> f32 {
+    var sum = 0.0;
+    for (var k = rows[row]; k < rows[row + 1u]; k++) {
+        sum += values[k] * state[cols[k] + offset];
+    }
+    return sum;
+}
+
+@compute @workgroup_size(64)
+fn primal(@builtin(global_invocation_id) id: vec3<u32>) {
+    let count = arrayLength(&metric);
+    let n = arrayLength(&state) - count;
+    let j = id.x;
+    if (j >= n) { return; }
+    let b = metric[j];
+    let gradient = b.z + product(count + j, 0u) - product(j, n);
+    state[count + j] = clamp(state[j] - b.w * gradient, b.x, b.y);
+}
+
+fn extrapolate(i: u32) -> f32 {
+    var sum = 0.0;
+    for (var k = rows[i]; k < rows[i + 1u]; k++) {
+        let j = cols[k];
+        sum += values[k] * (2.0 * state[arrayLength(&metric) + j] - state[j]);
+    }
+    return sum;
+}
+
+@compute @workgroup_size(64)
+fn dual(@builtin(global_invocation_id) id: vec3<u32>) {
+    let n = arrayLength(&state) - arrayLength(&metric);
+    let i = n + id.x;
+    if (i >= arrayLength(&metric)) { return; }
+    let b = metric[i];
+    if (b.w > 0.0) {
+        let activity = extrapolate(i);
+        let v = activity - (b.z + state[i]) / b.w;
+        let bound = clamp(v, b.x, b.y);
+        state[i] = select(state[i] - b.w * (activity - bound), -b.z, v == bound);
+        return;
+    }
+    if (b.y == 0.0) { return; }
+    let end = i + u32(b.y);
+    var norm = 0.0;
+    for (var k = i; k < end; k++) {
+        let c = metric[k];
+        let value = c.z + state[k] + c.w * (c.x + extrapolate(k));
+        state[k] = value;
+        if (k > i) { norm += value * value; }
+    }
+    norm = sqrt(norm);
+    let radius = max(0.0, (state[i] + norm) * 0.5);
+    if (norm > state[i]) {
+        state[i] = radius;
+        var factor = 0.0;
+        if (norm > 0.0) { factor = radius / norm; }
+        for (var k = i + 1u; k < end; k++) { state[k] *= factor; }
+    }
+    for (var k = i; k < end; k++) { state[k] -= metric[k].z; }
+}
+
+@compute @workgroup_size(64)
+fn commit(@builtin(global_invocation_id) id: vec3<u32>) {
+    let count = arrayLength(&metric);
+    if (id.x < arrayLength(&state) - count) { state[id.x] = state[count + id.x]; }
+}
+"""
+
+// Rows of A transpose, A and Q share one CSR allocation. All column
+// indices are local to the corresponding matrix.
+priv fn webgpu_matrix(p: Problem) -> Csr {
+    let n = p.c.len()
+    let a = pdhg_transpose(p.a, n)
+    let offset = a.val.len()
+    for i in 1..p.a.ptr.len() { a.ptr.push(offset + p.a.ptr[i]) }
+    for j in p.a.col { a.col.push(j) }
+    for v in p.a.val { a.val.push(v) }
+    for j in 0..n {
+        let end = if p.q.val.is_empty() { 0u64 } else { p.q.ptr[j + 1] }
+        a.ptr.push(a.val.len() + end)
+    }
+    for j in p.q.col { a.col.push(j) }
+    for v in p.q.val { a.val.push(v) }
+    move a
+}
+
+// Every batch starts with zero corrections about a double precision
+// center. Cone rows use a negative step to tag their shared metric.
+priv fn webgpu_metric(p: Problem, x: Vec<f64>, y: Vec<f64>) -> Vec<f64> {
+    let n = x.len()
+    let m = y.len()
+    let metric = zeros(4 * (n + m))
+    let aty = zeros(n)
+    transpose_mul(p.a, y, mut aty)
+    for i in 0..m {
+        let a = dot_row(p.a, i, x)
+        let base = 4 * (n + i)
+        metric[base] = p.row_lower[i] - a
+        metric[base + 1] = p.row_upper[i] - a
+        metric[base + 2] = y[i]
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let v = p.a.val[k].abs()
+            metric[base + 3] += v
+            metric[4 * p.a.col[k] + 3] += v
+        }
+    }
+    for j in 0..n {
+        let base = 4 * j
+        metric[base] = p.lower[j] - x[j]
+        metric[base + 1] = p.upper[j] - x[j]
+        metric[base + 2] = p.c[j] + q_dot(p, j, x) - aty[j]
+        if !p.q.val.is_empty() {
+            for k in p.q.ptr[j]..p.q.ptr[j + 1] { metric[base + 3] += p.q.val[k].abs() }
+        }
+    }
+    for cone in p.cones {
+        let dim = cone.offset.len()
+        let max_sum = 0.0
+        for k in 0..dim {
+            let i = cone.start + k
+            let base = 4 * (n + i)
+            metric[base] = dot_row(p.a, i, x) + cone.offset[k]
+            metric[base + 1] = if k == 0 { dim.to_f64() } else { 0.0 }
+            max_sum = std.num.max(max_sum, metric[base + 3])
+        }
+        for k in 0..dim { metric[4 * (n + cone.start + k) + 3] = -step_size(max_sum) }
+    }
+    for j in 0..(n + m) {
+        let k = 4 * j + 3
+        if metric[k] >= 0.0 { metric[k] = step_size(metric[k]) }
+    }
+    move metric
+}
+
+/// Return the required shader size and copy its UTF-8 bytes if out fits.
+@export("jkopt_webgpu_shader")
+pub fn webgpu_shader(mut out: [u8]) -> i64 {
+    copy_json(std.bytes.of_str(WEBGPU_SHADER), mut out)
+}
+
+/// Prepare a WebGPU batch. config is [maximize, matrix]. When matrix is
+/// one, write CSR offsets, indices and values. Otherwise write four
+/// coefficients per variable and row. Code 2 means invalid shapes or data.
+@export("jkopt_webgpu_plan")
+pub fn webgpu_plan(config: [u64], cost: [f64], ptr: [u64], col: [u64], val: [f64],
+    rlo: [f64], rhi: [f64], lo: [f64], hi: [f64], qp: [u64], qc: [u64], qv: [f64],
+    cones: [f64], x: [f64], y: [f64], mut out: [f64]) -> i32 {
+    let n = cost.len()
+    let m = rlo.len()
+    if config.len() != 2 || config[0] > 1 || config[1] > 1 || n == 0 || x.len() != n || y.len() != m { return 2 }
+    let sign: f64 = if config[0] == 1 { -1.0 } else { 1.0 }
+    let p = Problem {
+        c: doubles(cost, sign), a: Csr { ptr: indices(ptr), col: indices(col), val: doubles(val, 1.0) },
+        q: Csr { ptr: indices(qp), col: indices(qc), val: doubles(qv, sign) },
+        lower: doubles(lo, 1.0), upper: doubles(hi, 1.0),
+        row_lower: doubles(rlo, 1.0), row_upper: doubles(rhi, 1.0),
+    }
+    let empty: Vec<f64> = []
+    if !load_blocks(mut p, empty.view_of(), cones) || !valid_model(p) || qc.len() != qv.len() { return 2 }
+    if config[1] == 1 {
+        let a = webgpu_matrix(p)
+        if out.len() != a.ptr.len() + 2 * a.val.len() { return 2 }
+        for j in 0..a.ptr.len() { out[j] = a.ptr[j].to_f64() }
+        for k in 0..a.col.len() { out[a.ptr.len() + k] = a.col[k].to_f64() }
+        put_vector(mut out, a.ptr.len() + a.val.len(), a.val)
+    } else {
+        if out.len() != 4 * (n + m) { return 2 }
+        let metric = webgpu_metric(p, doubles(x, 1.0), doubles(y, sign))
+        put_vector(mut out, 0, metric)
+    }
+    0
+}
+
+/// Check a downloaded batch against the original unscaled model in f64.
+/// On success out follows solve_portable, including any verified proof.
+/// The candidate is in warm (x then y) and config[2] is its step number.
+@export("jkopt_web_verify")
+pub fn web_verify(config: [u64], params: [f64], cost: [f64],
+    ptr: [u64], col: [u64], val: [f64], rlo: [f64], rhi: [f64], lo: [f64], hi: [f64],
+    qp: [u64], qc: [u64], qv: [f64], integers: [u64], rules: [f64], cones: [f64],
+    warm: [f64], mut out: [f64]) -> i32 {
+    if config.len() != 9 || config[0] != 1 || warm.is_empty() { return 2 }
+    solve_buffers(config, params, cost, ptr, col, val, rlo, rhi, lo, hi, qp, qc, qv, integers, rules, cones, warm, mut out,
+        |mut model: Problem, _method: u64, s: Settings, _nodes: u64, move x: Vec<f64>, move y: Vec<f64>| -> Solution {
+            if !valid_pdhg_settings(model, s) { return Solution { status: "InvalidSettings" } }
+            let aty = zeros(x.len())
+            let ax = zeros(y.len())
+            transpose_mul(model.a, y, mut aty)
+            let result = Solution { status: "IterationLimit", iterations: s.limit, x: move x, y: move y }
+            if pdhg_optimal(model, result.x, result.y, aty, mut ax, s.tol) {
+                result.status = "Optimal"
+            } else if model.q.val.is_empty() && s.limit >= 64 {
+                if !model.cones.is_empty() {
+                    if recover_conic_ray(model, result.y) is .Some(proof) {
+                        result.status = "Infeasible"
+                        result.certificate = .Some(move proof)
+                    }
+                } else if hsd_farkas(model, result.y) {
+                    result.status = "Infeasible"
+                    result.certificate = .Some(.Infeasible(result.y.clone()))
+                } else if hsd_inside(model, result.x, true) && hsd_inside(model, result.x, false) {
+                    result.status = "Unbounded"
+                    result.certificate = .Some(.Unbounded { feasible: result.x.clone(), direction: result.x.clone() })
+                }
+            }
+            move result
+        })
+}

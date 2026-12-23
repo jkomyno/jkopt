@@ -1,0 +1,79 @@
+namespace jkopt
+
+test "a chain of implied bounds lifts a Farkas ray and rechecks every update" {
+    let p = Problem {
+        a: Csr { ptr: [0, 1, 3], col: [0, 0, 1], val: [1.0, -2.0, 1.0] },
+        c: [0.0, 0.0], lower: [std.f64.NEG_INFINITY, std.f64.NEG_INFINITY],
+        upper: [std.f64.INFINITY, 5.0], row_lower: [3.0, 0.0],
+        row_upper: [std.f64.INFINITY, std.f64.INFINITY],
+    }
+    let from_direct = direct(p, Settings {})
+    assert from_direct.iterations == 0 && from_direct.status == "Infeasible" && hsd_verified(p, from_direct)
+    let .Some(s) = PdhgSession.new(move p, Settings { limit: 20000 }) else { assert false; return }
+    let result = s.solve()
+    assert result.status == "Infeasible" && result.iterations == 0
+    let .Some(.Infeasible(y)) = result.certificate else { assert false; return }
+    assert y[1] > 0.0 && y[0] == 2.0 * y[1]
+    assert hsd_verified(s.problem, result)
+    assert s.set_row_bounds([2.0, 0.0], [std.f64.INFINITY, std.f64.INFINITY])
+    assert !hsd_verified(s.problem, result)
+    let updated = s.solve()
+    assert updated.status == "Optimal" && updated.certificate is .None
+}
+
+test "empty columns follow objective and interval updates without iteration" {
+    let p = Problem { c: [2.0], lower: [-3.0], upper: [4.0] }
+    let .Some(s) = PdhgSession.new(move p, Settings { limit: 20000 }) else { assert false; return }
+    let result = s.solve()
+    assert result.iterations == 0 && result.x[0] == -3.0
+    assert s.set_objective([-1.0]) && s.solve().x[0] == 4.0
+    assert s.set_var_bounds([0.0], [std.f64.INFINITY])
+    let ray = s.solve()
+    assert ray.status == "Unbounded" && hsd_verified(s.problem, ray)
+}
+
+test "a residual price requires a current implied upper bound" {
+    let p = Problem {
+        a: Csr { ptr: [0, 1, 4, 7], col: [0, 0, 1, 2, 0, 1, 2],
+                 val: [1.0, 1.0000000000000002, 1.0, 1.0, 1.0, 1.0, 1.0] },
+        c: zeros(3), lower: [std.f64.NEG_INFINITY, std.f64.NEG_INFINITY, std.f64.NEG_INFINITY],
+        upper: [std.f64.INFINITY, std.f64.INFINITY, std.f64.INFINITY],
+        row_lower: [std.f64.NEG_INFINITY, 1.0, std.f64.NEG_INFINITY],
+        row_upper: [10.0, std.f64.INFINITY, 0.0],
+    }
+    let proof = Certificate.Infeasible([0.0, 1.0, -1.0])
+    assert verify_certificate(p, proof)
+    p.row_upper[0] = std.f64.INFINITY
+    assert !verify_certificate(p, proof)
+}
+
+test "paired box supports outward rounded implied bounds only on the matching signs" {
+    let p = Problem { c: zeros(5), row_upper: zeros(9) }
+    for _ in 0..5 { p.lower.push(std.f64.NEG_INFINITY); p.upper.push(std.f64.INFINITY) }
+    p.upper[4] = 1.0
+    for _ in 0..9 { p.row_lower.push(std.f64.NEG_INFINITY) }
+    for i in 0..8 {
+        p.a.col.push(2 * (i / 4))
+        p.a.col.push(2 * (i / 4) + 1)
+        p.a.col.push(4)
+        p.a.val.push(if i % 4 < 2 { 3.0 } else { -3.0 })
+        p.a.val.push(if i % 2 == 0 { 1.0 } else { -1.0 })
+        p.a.val.push(-1.0)
+        p.a.ptr.push(p.a.val.len())
+    }
+    p.a.col.push(0)
+    p.a.col.push(2)
+    p.a.val.push(-1.0)
+    p.a.val.push(-1.0)
+    p.a.ptr.push(p.a.val.len())
+    let y = zeros(9)
+    y[8] = -1.0
+    let proof = Certificate.Infeasible(move y)
+    p.row_upper[8] = -1.0
+    assert verify_certificate(p, proof)
+    p.row_upper[8] = -2.0 / 3.0
+    assert !verify_certificate(p, proof)
+    p.row_upper[8] = -1.0
+    p.a.val[4] = 1.0
+    assert !verify_certificate(p, proof)
+}

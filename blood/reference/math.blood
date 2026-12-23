@@ -1,0 +1,13 @@
+namespace jkopt
+
+// Match Rust's platform math library for the restart controller.
+extern service RpMath {
+    fn logarithm(x: f64) -> f64 = "log"
+    fn exponential(x: f64) -> f64 = "exp"
+    fn base_ten(x: f64) -> f64 = "log10"
+    fn power(x: f64, y: f64) -> f64 = "pow"
+}
+priv fn rp_ln(x: f64) -> f64 needs { RpMath } { RpMath.logarithm(x) }
+priv fn rp_exp(x: f64) -> f64 needs { RpMath } { RpMath.exponential(x) }
+priv fn rp_log10(x: f64) -> f64 needs { RpMath } { RpMath.base_ten(x) }
+priv fn rp_pow(x: f64, y: f64) -> f64 needs { RpMath } { RpMath.power(x, y) }

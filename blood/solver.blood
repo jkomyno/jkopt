@@ -1,0 +1,197 @@
+namespace jkopt
+
+/// Native continuous CPU session. The problem and all multipliers use
+/// minimization signs. The matrix and its factors live with the session.
+pub struct Solver {
+    priv state: PdhgSession
+    priv method: u64
+    priv direct: DirectWork = DirectWork {}
+    priv basis_state: Revised = Revised {}
+    priv factor: BasisLU = BasisLU {}
+    priv in_basis: bool = false
+}
+
+priv fn cpu_session(move p: Problem, s: Settings, method: u64) -> Option<Solver> {
+    if !p.integers.is_empty() || (method != 1 && !direct_settings(s)) { return .None }
+    let .Some(state) = PdhgSession.new(move p, s) else { return .None }
+    let solver = Solver { state: move state, method }
+    if method == 2 {
+        solver.basis_state = revised_start(solver.state.problem)
+        solver.in_basis = true
+    }
+    .Some(move solver)
+}
+
+/// Prepare serial or grid PDHG. Return None on an invalid model or setting.
+/// Example: Solver.new(Problem { c: [-1.0], lower: [0.0], upper: [1.0] }, Settings {})
+pub fn Solver.new(move p: Problem, s: Settings) -> Option<Solver> {
+    cpu_session(move p, s, 1)
+}
+
+/// Select a single-threaded f64 method for a continuous LP or QP.
+pub fn Solver.new_auto(move p: Problem, s: Settings) -> Option<Solver> {
+    if !p.cones.is_empty() { return .None }
+    let opts = s
+    opts.automatic = true
+    cpu_session(move p, opts, 0)
+}
+
+/// Select an LP method. Use PDHG for single precision or grids.
+pub fn Solver.new_lp(move p: Problem, s: Settings) -> Option<Solver> {
+    if !hsd_lp(p) { return .None }
+    if direct_settings(s) { Solver.new_auto(move p, s) } else { Solver.new(move p, s) }
+}
+
+/// Require a quadratic objective and no cone rows.
+pub fn Solver.new_qp(move p: Problem, s: Settings) -> Option<Solver> {
+    if p.q.val.is_empty() || !p.cones.is_empty() { return .None }
+    if direct_settings(s) { Solver.new_auto(move p, s) } else { Solver.new(move p, s) }
+}
+
+/// Require at least one second-order cone.
+pub fn Solver.new_socp(move p: Problem, s: Settings) -> Option<Solver> {
+    if p.cones.is_empty() { return .None }
+    Solver.new(move p, s)
+}
+
+/// Prepare a revised simplex basis for a continuous LP.
+pub fn Solver.new_simplex(move p: Problem, s: Settings) -> Option<Solver> {
+    if !hsd_lp(p) { return .None }
+    cpu_session(move p, s, 2)
+}
+
+/// Prepare cached ADMM for an LP or QP without cone constraints.
+pub fn Solver.new_direct(move p: Problem, s: Settings) -> Option<Solver> {
+    if !p.cones.is_empty() { return .None }
+    cpu_session(move p, s, 3)
+}
+
+/// Prepare homogeneous PDHG for a continuous LP.
+pub fn Solver.new_hsd(move p: Problem, s: Settings) -> Option<Solver> {
+    if !hsd_lp(p) { return .None }
+    cpu_session(move p, s, 4)
+}
+
+/// Return an independent snapshot of the current model.
+pub fn Solver.problem(session: Solver) -> Problem { session.state.problem.clone() }
+
+/// Replace costs, returning false without mutation on invalid data.
+pub fn Solver.set_objective(mut session: Solver, c: Vec<f64>) -> bool {
+    session.state.set_objective(c)
+}
+
+/// Replace variable intervals, preserving the previous ones on failure.
+pub fn Solver.set_var_bounds(mut session: Solver, lo: Vec<f64>, hi: Vec<f64>) -> bool {
+    session.state.set_var_bounds(lo, hi)
+}
+
+/// Replace row intervals, preserving the previous ones on failure.
+pub fn Solver.set_row_bounds(mut session: Solver, lo: Vec<f64>, hi: Vec<f64>) -> bool {
+    session.state.set_row_bounds(lo, hi)
+}
+
+/// Return column sides followed by row sides, or None before simplex.
+/// Zero denotes basic, one lower, two upper and three free.
+pub fn Solver.basis(session: Solver) -> Option<Vec<u8>> {
+    if session.in_basis { .Some(session.basis_state.status.clone()) } else { .None }
+}
+
+/// Copy a finite primal and dual point. A simplex session keeps its basic
+/// variables and moves nonbasic variables to the nearest available side.
+pub fn Solver.warm_start(mut session: Solver, x: Vec<f64>, y: Vec<f64>) -> bool {
+    if !session.state.warm_start(x, y) { return false }
+    if session.in_basis {
+        let p = session.state.problem
+        let n = x.len()
+        for j in 0..(n + y.len()) {
+            if session.basis_state.status[j] == 0 { continue }
+            session.basis_state.status[j] = if j < n { c_side(x[j], p.lower[j], p.upper[j]) }
+                else { c_side(dot_row(p.a, j - n, x), p.row_lower[j - n], p.row_upper[j - n]) }
+        }
+    }
+    true
+}
+
+/// Switch to simplex from a continuous LP point. A failed factorization
+/// or invalid setting leaves the previous session intact.
+pub fn Solver.crossover(mut session: Solver, settings: Settings) -> Option<u64> {
+    let p = session.state.problem
+    if !hsd_lp(p) || !direct_settings(settings) || expired(settings.deadline) { return .None }
+    if session.in_basis { session.state.settings = settings; return .Some(0) }
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    let b = revised_bounds(p, p.lower, p.upper, session.state.x)
+    let sides = b.status.slice_mut(0, n + m)
+    let pushes = cross_point(p, session.state.x.clone(), session.state.y, settings.limit,
+        settings.deadline, mut sides)
+    if pushes < 0 { return .None }
+    b.basic.clear()
+    for j in 0..(n + m) { if b.status[j] == 0 { b.basic.push(j) } }
+    let factor = BasisLU {}
+    if b.basic.len() != m || basis_rebuild(mut factor, pdhg_transpose(p.a, n), mut b.basic, settings.deadline) != "OK" {
+        return .None
+    }
+    session.factor = move factor
+    session.basis_state = move b
+    session.in_basis = true
+    session.method = 2
+    session.state.settings = settings
+    .Some(pushes.to_u64())
+}
+
+priv fn session_lp(mut session: Solver) -> Solution {
+    let p = session.state.problem
+    let s = session.state.settings
+    let spent = 0u64
+    if !session.in_basis {
+        if priced_assignment(p, s) is .Some(point) { return move point }
+        if interior_lp(p, s, mut spent,
+            |_i: u64, _n: u64, _v: f64, _b: f64| -> bool { false }) is .Some(point) { return move point }
+        s.limit -= spent
+        session.basis_state = revised_bounds(p, p.lower, p.upper, session.state.x)
+        session.in_basis = true
+    }
+    for j in 0..session.basis_state.x.len() {
+        let n = p.c.len()
+        session.basis_state.lo[j] = if j < n { p.lower[j] } else { p.row_lower[j - n] }
+        session.basis_state.hi[j] = if j < n { p.upper[j] } else { p.row_upper[j - n] }
+    }
+    let _ = c_reconcile(p, mut session.basis_state, session.factor, [])
+    let at = pdhg_transpose(p.a, p.c.len())
+    let result = revised_continue(p, s, mut session.basis_state, mut session.factor, at,
+        |_i: u64, _n: u64, _v: f64, _b: f64| -> bool { false })
+    result.iterations += spent
+    if result.status == "TimeLimit" || result.status == "MemoryLimit" || result.status == "NumericalError" {
+        session.factor = BasisLU {}
+        session.basis_state = revised_start(p)
+    }
+    move result
+}
+
+/// Solve after any valid edits. Keep the point and factors for later calls.
+/// The deadline is absolute, as in Settings.
+pub fn Solver.solve(mut session: Solver) -> Solution {
+    let p = session.state.problem
+    let s = session.state.settings
+    if session.method == 1 { return session.state.solve() }
+    let result = if session.method == 4 { hsd(p, s) }
+        else if session.method == 2 || (session.method == 0 && p.q.val.is_empty()) { session_lp(mut session) }
+        else {
+            direct_cached(p, s, session.state.x.clone(), session.state.y.clone(), mut session.direct,
+                |_i: u64, _n: u64, _v: f64, _b: f64| -> bool { false })
+        }
+    normalize_point(session.state.problem, mut result, false)
+    if result.status == "Optimal" || result.status == "IterationLimit" {
+        session.state.x = result.x.clone()
+        session.state.y = result.y.clone()
+    }
+    move result
+}
+
+/// React to projected iterates during PDHG. Return None if the session
+/// currently uses another algorithm. Returning false stops the solve.
+pub fn Solver.solve_with_hook(mut session: Solver,
+    hook: |u64, Vec<f64>| -> bool from {}) -> Option<Solution> {
+    if session.method != 1 { return .None }
+    .Some(session.state.solve_with_hook(hook))
+}

@@ -1,0 +1,130 @@
+namespace jkopt
+
+/// Original-unit objective estimates and relative KKT errors at a continuous point.
+@derive(Copy)
+pub struct Diagnostics {
+    pub objective: f64
+    pub dual_objective: f64
+    pub primal: f64
+    pub dual: f64
+    pub gap: f64
+}
+
+priv fn outside(v: f64, lo: f64, hi: f64) -> f64 {
+    (v - std.num.clamp(v, lo, hi)).abs()
+}
+
+priv fn cone_distance(v: Vec<f64>, start: u64, end: u64) -> f64 {
+    let norm = tail_norm(v, start, end)
+    if norm <= v[start] { return 0.0 }
+    if norm <= -v[start] { return norm.hypot(v[start]) }
+    (norm - v[start]) / 2.0f64.sqrt()
+}
+
+/// Evaluate primal and dual feasibility, including the projection of x onto its bounds.
+/// Multipliers follow the internal minimization convention. Invalid dimensions return None.
+pub fn diagnostics(p: Problem, x: Vec<f64>, y: Vec<f64>) -> Option<Diagnostics> {
+    if !valid_model(p) || x.len() != p.c.len() || y.len() != p.row_lower.len() { return .None }
+    let inside = zeros(x.len())
+    let aty = zeros(x.len())
+    transpose_mul(p.a, y, mut aty)
+    let r = Residual { bound: p.c0 }
+    let worst: f64 = 0.0
+    let primal: f64 = 0.0
+    let costs: f64 = 0.0
+    let qnorm: f64 = 0.0
+    let atnorm: f64 = 0.0
+    let bounds: f64 = 0.0
+    for j in 0..x.len() {
+        if !x[j].is_finite() { return .None }
+        let q = q_dot(p, j, x)
+        costs = costs.hypot(p.c[j])
+        qnorm = qnorm.hypot(q)
+        atnorm = atnorm.hypot(aty[j])
+        inside[j] = std.num.clamp(x[j], p.lower[j], p.upper[j])
+        let miss = (x[j] - inside[j]).abs()
+        worst = std.num.max(worst, miss / (1.0 + inside[j].abs() + x[j].abs()))
+        primal = primal.hypot(miss)
+        r.bound -= 0.5 * x[j] * q
+        price(mut r, p.c[j] + q - aty[j], x[j], p.lower[j], p.upper[j])
+    }
+    let ax = zeros(y.len())
+    let projected = zeros(y.len())
+    for i in 0..y.len() {
+        if !y[i].is_finite() { return .None }
+        let lo = p.row_lower[i]
+        let hi = p.row_upper[i]
+        if hi.is_finite() { bounds = bounds.hypot(hi) }
+        if lo.is_finite() && lo != hi { bounds = bounds.hypot(lo) }
+        ax[i] = dot_row(p.a, i, x)
+        projected[i] = dot_row(p.a, i, inside)
+        if !ax[i].is_finite() || !projected[i].is_finite() { return .None }
+        if !lo.is_finite() && !hi.is_finite() { continue }
+        let miss = std.num.max(outside(ax[i], lo, hi), outside(projected[i], lo, hi))
+        if miss > 0.0 {
+            let size = 1.0 + std.num.clamp(ax[i], lo, hi).abs()
+            let size2 = 1.0 + std.num.clamp(projected[i], lo, hi).abs()
+            for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+                size += (p.a.val[k] * x[p.a.col[k]]).abs()
+                size2 += (p.a.val[k] * inside[p.a.col[k]]).abs()
+            }
+            worst = std.num.max(worst, outside(ax[i], lo, hi) / size)
+            worst = std.num.max(worst, outside(projected[i], lo, hi) / size2)
+        }
+        primal = primal.hypot(miss)
+        price(mut r, y[i], ax[i], lo, hi)
+    }
+    let cursor: u64 = 0
+    for cone in p.cones {
+        for i in cursor..cone.start {
+            if !p.row_lower[i].is_finite() && !p.row_upper[i].is_finite() {
+                price(mut r, y[i], ax[i], p.row_lower[i], p.row_upper[i])
+            }
+        }
+        let end = cone.start + cone.offset.len()
+        let offset: f64 = 0.0
+        let contribution = 0.0
+        for i in cone.start..end {
+            let b = cone.offset[i - cone.start]
+            ax[i] += b
+            projected[i] += b
+            offset = offset.hypot(b)
+            r.bound -= b * y[i]
+            contribution += y[i] * ax[i]
+        }
+        let miss = std.num.max(cone_distance(ax, cone.start, end), cone_distance(projected, cone.start, end))
+        let dual_miss = cone_distance(y, cone.start, end)
+        worst = std.num.max(worst, miss / (1.0 + offset))
+        bounds = bounds.hypot(offset)
+        primal = primal.hypot(miss)
+        r.dual_sq += dual_miss * dual_miss
+        r.gap += contribution.abs()
+        cursor = end
+    }
+    for i in cursor..y.len() {
+        if !p.row_lower[i].is_finite() && !p.row_upper[i].is_finite() {
+            price(mut r, y[i], ax[i], p.row_lower[i], p.row_upper[i])
+        }
+    }
+    r.bound += r.error
+    let value = objective(p, x)
+    if !value.is_finite() || !r.bound.is_finite() { return .None }
+    let gap = if p.q.val.is_empty() { (value - r.bound).abs() } else { r.gap }
+    if !p.q.val.is_empty() { costs = std.num.max(costs, std.num.max(qnorm, atnorm)) }
+    let sign = if p.maximize { -1.0 } else { 1.0 }
+    .Some(Diagnostics {
+        objective: sign * value, dual_objective: sign * r.bound,
+        primal: std.num.max(worst, primal / (1.0 + bounds)),
+        dual: r.dual_sq.sqrt() / (1.0 + costs),
+        gap: gap / (1.0 + value.abs() + r.bound.abs()),
+    })
+}
+
+test "a zero objective gap is not a dual feasibility certificate" {
+    let p = parse_qps("ROWS\n N c\n L cap\nCOLUMNS\n x c -1 cap 1\nRHS\n b cap 1\nENDATA\n")?
+    let .Some(d) = diagnostics(p, [0.0], [0.0]) else { assert false; return }
+    assert d.gap == 0.0 && d.dual == 0.5 && d.dual_objective == 0.0
+    let .Some(opt) = diagnostics(p, [1.0], [-1.0]) else { assert false; return }
+    assert opt.gap == 0.0 && opt.dual == 0.0 && opt.primal == 0.0
+    assert diagnostics(p, [], []).is_none()
+}

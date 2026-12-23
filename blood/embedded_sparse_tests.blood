@@ -1,0 +1,232 @@
+namespace jkopt
+
+test "sparse MCU native f32 beyond fixed dimensions" {
+    let ends: [u32; 64] = [0; 64]
+    let cols: [u32; 64] = [0; 64]
+    let empty: [u32; 64] = [0; 64]
+    let ones: [f32; 64] = [1.0; 64]
+    let zero: [f32; 64] = [0.0; 64]
+    let cost: [f32; 64] = [-1.0; 64]
+    let upper: [f32; 64] = [4.0; 64]
+    let inf: [f32; 64] = [std.f32.INFINITY; 64]
+    for i in 0..64u64 {
+        ends[i] = i.to_u32() + 1
+        cols[i] = i.to_u32()
+    }
+    let p = McuPlan<f32> {
+        a: McuMatrix<f32> { ends: ends, cols: cols, values: ones }
+        q: McuMatrix<f32> { ends: empty, cols: [], values: [] }
+        cones: []
+        tau: 0.3
+        sigma: 0.3
+    }
+    let v = McuInputs<f32> { c: cost, lo: zero, hi: inf, row_lo: zero, row_hi: upper, offset: zero }
+    assert mcu_valid(p, v)
+    let saved: [f32; 128] = [0.0; 128]
+    let available = false
+    let current: [f32; 128] = [0.0; 128]
+    let next: [f32; 128] = [0.0; 128]
+    let bar: [f32; 64] = [0.0; 64]
+    let before = std.perf.heap_allocs()
+    let result = mcu_solve(p, v, mut saved, mut available, mut current, mut next, mut bar,
+                           1e-5, 1024, || 1u32, |x: [f32], y: [f32]| x[63] > 3.99 && y[63] < -0.99)
+    assert std.perf.heap_allocs() == before
+    assert result.stop == .Converged && result.selection == .Fresh && available
+    for j in 0..64u64 {
+        assert (saved[j] - 4.0).abs() < 1e-4
+        assert (saved[64 + j] + 1.0).abs() < 1e-4
+    }
+}
+
+// Same plan, cap and acceptance threshold as embedded/tests/solve.rs.
+test "sparse MCU quadratic tolerance and cap select the first acceptable point" {
+    let p = McuPlan<f32> {
+        a: McuMatrix<f32> { ends: [], cols: [], values: [] }
+        q: McuMatrix<f32> { ends: [1, 2], cols: [0, 1], values: [2.0, 2.0] }
+        cones: []
+        tau: 0.25
+        sigma: 0.25
+    }
+    let v = McuInputs<f32> {
+        c: [-1.0, -2.0]
+        lo: [std.f32.NEG_INFINITY; 2]
+        hi: [std.f32.INFINITY; 2]
+        row_lo: []
+        row_hi: []
+        offset: []
+    }
+    let saved: [f32; 2] = [0.0; 2]
+    let available = false
+    let current: [f32; 2] = [0.0; 2]
+    let next: [f32; 2] = [0.0; 2]
+    let bar: [f32; 2] = [0.0; 2]
+    let tol: f32 = 3.0 / 11.0
+    let none = mcu_solve(p, v, mut saved, mut available, mut current, mut next, mut bar,
+                         1e-5, 0, || 1u32, |_x: [f32], _y: [f32]| true)
+    assert none.stop == .IterationLimit && none.iterations == 0 && none.selection == .Unavailable
+    let fixed = mcu_run(p, v, mut current, mut next, mut bar, 2, || 1u32)
+    assert fixed.iterations == 2 && current[0] == 0.375 && current[1] == 0.75
+    let residual = mcu_residuals(p, v, current, mut next, mut bar, tol)
+    assert residual.gap == tol.to_f64()
+    let fresh = mcu_solve(p, v, mut saved, mut available, mut current, mut next, mut bar,
+                          tol, 2, || 1u32, |_x: [f32], _y: [f32]| true)
+    assert fresh.iterations == 2 && fresh.stop == .Converged && fresh.gap == residual.gap
+    let warm = mcu_solve(p, v, mut saved, mut available, mut current, mut next, mut bar,
+                         tol, 2, || 1u32, |_x: [f32], _y: [f32]| true)
+    assert warm.stop == .Converged && warm.iterations == 0
+    let polls: u32 = 4
+    let late = mcu_solve(p, v, mut saved, mut available, mut current, mut next, mut bar, tol, 2, || {
+        polls -= 1
+        polls
+    }, |_x: [f32], _y: [f32]| true)
+    assert late.stop == .Deadline && late.selection == .Previous && late.gap == residual.gap
+    v.c = [2.0, 4.0]
+    let capped = mcu_solve(p, v, mut saved, mut available, mut current, mut next, mut bar,
+                           tol, 2, || 1u32, |_x: [f32], _y: [f32]| true)
+    assert capped.stop == .IterationLimit && capped.selection == .Previous && capped.iterations == 2
+    let rejected = mcu_solve(p, v, mut saved, mut available, mut current, mut next, mut bar,
+                             1e-5, 100, || 1u32, |x: [f32], _y: [f32]| x[0] > 0.0)
+    assert rejected.stop == .Rejected && rejected.selection == .Previous
+    polls = 6
+    let interrupt = mcu_solve(p, v, mut saved, mut available, mut current, mut next, mut bar, 1e-5, 100, || {
+        polls -= 1
+        polls
+    }, |_x: [f32], _y: [f32]| true)
+    assert interrupt.stop == .Deadline && interrupt.iterations == 2 && interrupt.selection == .Previous
+    assert saved[0] == 0.375 && saved[1] == 0.75
+}
+
+test "sparse MCU f64 guidance with three cone blocks and infeasible update" {
+    let p = McuPlan<f64> {
+        a: McuMatrix<f64> { ends: [1, 2, 3, 3, 4, 5, 6, 7], cols: [2, 0, 1, 0, 1, 0, 1], values: [1.0f64; 7] }
+        q: McuMatrix<f64> { ends: [0u32; 3], cols: [], values: [] }
+        cones: [McuCone { first: 0, len: 3 }, McuCone { first: 3, len: 3 }, McuCone { first: 6, len: 2 }]
+        tau: 0.4
+        sigma: 0.4
+    }
+    let v = McuInputs<f64> {
+        c: [0.0, 0.0, 1.0]
+        lo: [std.f64.NEG_INFINITY; 3]
+        hi: [std.f64.INFINITY; 3]
+        row_lo: [std.f64.NEG_INFINITY; 8]
+        row_hi: [std.f64.INFINITY; 8]
+        offset: [0.0, -4.0, -3.0, 2.0, 0.0, 0.0, -0.25, 0.0]
+    }
+    let saved: [f64; 11] = [0.0; 11]
+    let available = false
+    let current: [f64; 11] = [0.0; 11]
+    let next: [f64; 11] = [0.0; 11]
+    let bar: [f64; 3] = [0.0; 3]
+    let before = std.perf.heap_allocs()
+    let solved = mcu_solve(p, v, mut saved, mut available, mut current, mut next, mut bar,
+                           1e-9, 8192, || 1u32, |_x: [f64], _y: [f64]| true)
+    assert std.perf.heap_allocs() == before
+    assert solved.stop == .Converged && solved.selection == .Fresh
+    assert (saved[0] - 1.6).abs() < 1e-7 && (saved[1] - 1.2).abs() < 1e-7 && (saved[2] - 3.0).abs() < 1e-7
+    let last = saved[0]
+    v.offset = [0.0, -4.0, -3.0, 2.0, 0.0, 0.0, -3.0, 0.0]
+    let blocked = mcu_solve(p, v, mut saved, mut available, mut current, mut next, mut bar,
+                            1e-9, 1024, || 1u32, |_x: [f64], _y: [f64]| true)
+    assert blocked.stop == .IterationLimit && blocked.selection == .Previous && saved[0] == last
+}
+
+test "sparse MCU rejects malformed matrices, steps and cone blocks" {
+    let p = McuPlan<f64> {
+        a: McuMatrix<f64> { ends: [2, 1], cols: [0, 1], values: [1.0, 1.0] }
+        q: McuMatrix<f64> { ends: [1, 1], cols: [1], values: [1.0] }
+        cones: []
+        tau: 0.25
+        sigma: 0.25
+    }
+    assert mcu_validate_plan(p) == .MalformedRows
+    p.a.ends = [2, 2]
+    p.a.cols = [1, 1]
+    assert mcu_validate_plan(p) == .MalformedColumns
+    p.a.cols = [0, 1]
+    assert mcu_validate_plan(p) == .AsymmetricHessian
+    p.q = McuMatrix<f64> { ends: [1, 2], cols: [1, 0], values: [std.f64.NAN, 1.0] }
+    assert mcu_validate_plan(p) == .NonFiniteCoefficient
+    p.q.values = [1.0, 1.0]
+    p.cones = [McuCone { first: 0, len: 1 }]
+    assert mcu_validate_plan(p) == .ConeTooShort
+    p.cones = [McuCone { first: 1, len: 2 }]
+    assert mcu_validate_plan(p) == .ConeOutOfRange
+    p.cones = [McuCone { first: 0, len: 2 }, McuCone { first: 0, len: 2 }]
+    assert mcu_validate_plan(p) == .OverlappingCone
+    p.cones = []
+    p.tau = 0.0
+    assert mcu_validate_plan(p) == .InvalidPrimalStep
+    p.tau = 0.25
+    p.sigma = std.f64.INFINITY
+    assert mcu_validate_plan(p) == .InvalidDualStep
+}
+
+test "sparse MCU checks device residuals before publication and preserves the previous result" {
+    let p = McuPlan<f64> {
+        a: McuMatrix<f64> { ends: [], cols: [], values: [] }
+        q: McuMatrix<f64> { ends: [1], cols: [0], values: [2.0] }
+        cones: []
+        tau: 0.25
+        sigma: 0.25
+    }
+    let v = McuInputs<f64> { c: [-2.0], lo: [0.0], hi: [2.0], row_lo: [], row_hi: [], offset: [] }
+    let saved: [f64; 1] = [0.0]
+    let available = false
+    let current: [f64; 1] = [0.0]
+    let next: [f64; 1] = [0.0]
+    let bar: [f64; 1] = [0.0]
+    let wrong = mcu_dispatch(p, v, mut saved, mut available, mut current, mut next, mut bar, 1e-8, || 1u32,
+        |mut x: [f64]| { x[0] = 2.0; StaticReport { stop: .Converged, iterations: 3 } },
+        |_x: [f64], _y: [f64]| true)
+    assert wrong.stop == .IterationLimit && wrong.selection == .Unavailable && !available
+    let solved = mcu_dispatch(p, v, mut saved, mut available, mut current, mut next, mut bar, 1e-8, || 1u32,
+        |mut x: [f64]| { x[0] = 1.0; StaticReport { stop: .IterationLimit, iterations: 4 } },
+        |_x: [f64], _y: [f64]| true)
+    assert solved.stop == .Converged && solved.selection == .Fresh && solved.iterations == 4
+    let failed = mcu_dispatch(p, v, mut saved, mut available, mut current, mut next, mut bar, 1e-8, || 1u32,
+        |mut x: [f64]| { x[0] = 0.0; StaticReport { stop: .DeviceError } },
+        |_x: [f64], _y: [f64]| true)
+    assert failed.stop == .DeviceError && failed.selection == .Previous && saved[0] == 1.0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mcu_vertex(p: McuPlan<f32>, v: McuInputs<f32>, mut saved: [f32], mut available: bool) -> StaticReport {
+    let point: [f32; 4] = [0.0; 4]
+    let next: [f32; 4] = [0.0; 4]
+    let bar: [f32; 2] = [0.0; 2]
+    mcu_solve(p, v, mut saved, mut available, mut point, mut next, mut bar,
+              1e-4, 20000, || 1u32, |_x: [f32], _y: [f32]| true)
+}
+
+// Replays linear_program_reaches_its_vertex and fresh_invalid_input_selects_unavailable.
+test "sparse MCU linear vertex, invalid row intervals and native f32 overflow" {
+    let p = McuPlan<f32> {
+        a: McuMatrix<f32> { ends: [2, 4], cols: [0, 1, 0, 1], values: [1.0, 1.0, 1.0, 3.0] }
+        q: McuMatrix<f32> { ends: [0, 0], cols: [], values: [] }
+        cones: []
+        tau: 0.25
+        sigma: 0.25
+    }
+    let v = McuInputs<f32> {
+        c: [-1.0, -2.0]
+        lo: [0.0, 0.0]
+        hi: [std.f32.INFINITY; 2]
+        row_lo: [std.f32.NEG_INFINITY, 7.0]
+        row_hi: [4.0, 6.0]
+        offset: [0.0, 0.0]
+    }
+    let saved: [f32; 4] = [0.0; 4]
+    let available = false
+    let invalid = mcu_vertex(p, v, mut saved, mut available)
+    assert invalid.stop == .InvalidInput && invalid.selection == .Unavailable
+    v.row_lo = [std.f32.NEG_INFINITY; 2]
+    let solved = mcu_vertex(p, v, mut saved, mut available)
+    assert solved.stop == .Converged && solved.selection == .Fresh && solved.iterations > 0
+    assert (saved[0] - 3.0).abs() < 1e-2 && (saved[1] - 1.0).abs() < 1e-2
+    assert (saved[2] + 0.5).abs() < 1e-2 && (saved[3] + 0.5).abs() < 1e-2
+    let last = saved[0]
+    p.tau = 2.0
+    v.c = [3e38, 0.0]
+    let overflow = mcu_vertex(p, v, mut saved, mut available)
+    assert overflow.stop == .NumericalError && overflow.selection == .Previous && saved[0] == last
+}

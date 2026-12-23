@@ -1,0 +1,298 @@
+namespace jkopt
+
+// Positive diagonal Hessian and nonnegative second differences.
+// Use only on validated models.
+priv fn convex_series(p: Problem) -> bool {
+    let n = p.c.len()
+    if n < 3 || p.row_lower.len() + 2 != n || p.q.val.len() != n || !p.cones.is_empty() { return false }
+    for i in 0..n {
+        if p.q.ptr[i + 1] != i + 1 || p.q.col[i] != i || p.q.val[i] <= 0.0 { return false }
+        if i + 2 >= n { continue }
+        let k = p.a.ptr[i]
+        if p.row_lower[i] != 0.0 || p.row_upper[i].is_finite() || p.a.ptr[i + 1] != k + 3
+            || p.a.col[k] != i || p.a.col[k + 1] != i + 1 || p.a.col[k + 2] != i + 2
+            || p.a.val[k] != 1.0 || p.a.val[k + 1] != -2.0 || p.a.val[k + 2] != 1.0 { return false }
+    }
+    true
+}
+
+priv fn free_series(p: Problem) -> bool {
+    if !convex_series(p) { return false }
+    for j in 0..p.c.len() { if p.lower[j].is_finite() || p.upper[j].is_finite() { return false } }
+    true
+}
+
+// Small second-difference errors can accumulate quadratically. Bound the
+// objective change from replacing the point by its lower convex envelope,
+// and the error relative to the dual function at the supplied multipliers.
+priv fn curve_accurate(p: Problem, x: Vec<f64>, y: Vec<f64>, tol: f64) -> bool {
+    let hull: Vec<u64> = []
+    for v in y { if v < 0.0 { return false } }
+    for i in 0..x.len() {
+        while hull.len() >= 2 {
+            let a = hull[hull.len() - 2]
+            let b = hull[hull.len() - 1]
+            if (x[b] - x[a]) * (i - b).to_f64() <= (x[i] - x[b]) * (b - a).to_f64() { break }
+            let _ = hull.pop() ?? return false
+        }
+        hull.push(i)
+    }
+    let aty = zeros(x.len())
+    transpose_mul(p.a, y, mut aty)
+    let upper: f64 = 0.0
+    let lower: f64 = 0.0
+    for k in 1..hull.len() {
+        let a = hull[k - 1]
+        let b = hull[k]
+        let slope = (x[b] - x[a]) / (b - a).to_f64()
+        let end = if k + 1 == hull.len() { b + 1 } else { b }
+        for i in a..end {
+            let fit = x[a] + slope * (i - a).to_f64()
+            let w = p.q.val[i]
+            upper += (fit - x[i]) * (0.5 * w * (fit + x[i]) + p.c[i])
+            let g = w * x[i] + p.c[i] - aty[i]
+            lower += aty[i] * x[i] + 0.5 * g * g / w
+        }
+    }
+    let budget = tol * (1.0 + objective(p, x).abs())
+    upper.abs() <= budget && lower.abs() <= budget
+}
+
+// The basis functions for linear interpolation overlap only on adjacent
+// intervals. Solve the resulting tridiagonal system for the knot values.
+priv fn fit_segments(knots: Vec<u64>, weights: Vec<f64>, cost: Vec<f64>, mut x: Vec<f64>) -> bool {
+    let last = knots.len() - 1
+    let diag = zeros(knots.len())
+    let rhs = zeros(knots.len())
+    let cross = zeros(last)
+    for k in 0..last {
+        let a = knots[k]
+        let b = knots[k + 1]
+        for i in a..b {
+            let r = (i - a).to_f64() / (b - a).to_f64()
+            let l = 1.0 - r
+            diag[k] += l * l * weights[i]
+            diag[k + 1] += r * r * weights[i]
+            cross[k] += l * r * weights[i]
+            rhs[k] -= l * cost[i]
+            rhs[k + 1] -= r * cost[i]
+        }
+    }
+    diag[last] += weights[knots[last]]
+    rhs[last] -= cost[knots[last]]
+    for k in 0..last {
+        if diag[k] <= 0.0 { return false }
+        let ratio = cross[k] / diag[k]
+        diag[k + 1] -= ratio * cross[k]
+        rhs[k + 1] -= ratio * rhs[k]
+    }
+    if diag[last] <= 0.0 { return false }
+    x[knots[last]] = rhs[last] / diag[last]
+    let k = last
+    while k > 0 {
+        k -= 1
+        let a = knots[k]
+        let b = knots[k + 1]
+        x[a] = (rhs[k] - cross[k] * x[b]) / diag[k]
+        let slope = (x[b] - x[a]) / (b - a).to_f64()
+        for i in (a + 1)..b { x[i] = x[a] + slope * (i - a).to_f64() }
+    }
+    finite_vector(x, x.len())
+}
+
+priv fn fit_series(p: Problem, s: Settings, mut it: u64,
+    progress: |u64, u64, f64, f64| -> bool from {}) -> Option<Solution> {
+    let n = p.c.len()
+    let x = zeros(n)
+    let y = zeros(n - 2)
+    let knots: Vec<u64> = [0u64, n - 1]
+    for _ in 0..256u64 {
+        if it >= s.limit || expired(s.deadline) { return .None }
+        it += 1
+        if progress(it, 0, std.f64.NAN, std.f64.NAN) {
+            return .Some(Solution { status: "Interrupted", x: move x, y: move y, iterations: it })
+        }
+        if !fit_segments(knots, p.q.val, p.c, mut x) { return .None }
+        for v in mut y { v = 0.0 }
+        let next: Vec<u64> = [0]
+        // Simultaneous changes can cycle. Restart with one change per
+        // pass, removing a nonconvex knot before adding a new one.
+        let serial = it > 48
+        let remove = n
+        let add = n
+        let lowest = 0.0
+        for k in 1..knots.len() {
+            let a = knots[k - 1]
+            let b = knots[k]
+            // Integrate the gradient twice with price zero at both knots.
+            let delta = 0.0
+            let value = 0.0
+            for i in (a + 1)..b {
+                y[i - 1] = value
+                delta += p.q.val[i] * x[i] + p.c[i]
+                value += delta
+            }
+            let slope = value / (b - a).to_f64()
+            let low: f64 = 0.0
+            let split = a
+            for i in (a + 1)..b {
+                let v = y[i - 1] - slope * (i - a).to_f64()
+                if v < low { low = v; split = i }
+                y[i - 1] = std.num.max(0.0, v)
+            }
+            if serial {
+                if low < lowest { lowest = low; add = split }
+                if b + 1 < n && x[b + 1] - x[b] < x[b] - x[b - 1] { remove = b }
+                continue
+            }
+            if split != a { next.push(split) }
+            if b + 1 == n || x[b + 1] - x[b] >= x[b] - x[b - 1] { next.push(b) }
+        }
+        if it == 48 {
+            next = [0, n - 1]
+        } else if serial {
+            for k in 1..knots.len() {
+                let b = knots[k]
+                if remove == n && add < b { next.push(add); add = n }
+                if b != remove { next.push(b) }
+            }
+        }
+        let same = knots.len() == next.len() && (for j in 0..knots.len() {
+            if knots[j] != next[j] { break false }
+        } else { true })
+        if (same || it % 8 == 0) && direct_accurate(p, x, y, s.tol) {
+            return .Some(Solution { status: "Optimal", x: move x, y: move y, iterations: it })
+        }
+        if same { return .None }
+        knots = move next
+    }
+    .None
+}
+
+// With the last two samples fixed, first try a single line ending at the
+// penultimate sample. Its slope minimizes a scalar quadratic.
+priv fn fit_anchored(p: Problem, s: Settings, mut it: u64) -> Option<Solution> {
+    let m = p.row_lower.len()
+    if !convex_series(p) || p.lower[m] != p.upper[m] || p.lower[m + 1] != p.upper[m + 1] { return .None }
+    it += 1
+    let x = zeros(m + 2)
+    let y = zeros(m)
+    x[m] = p.lower[m]
+    x[m + 1] = p.lower[m + 1]
+    let a = 0.0
+    let b = 0.0
+    for i in 0..m {
+        let d = (m - i).to_f64()
+        a += d * d * p.q.val[i]
+        b += d * (p.q.val[i] * x[m] + p.c[i])
+    }
+    let slope = std.num.max(-b / a, x[m] - x[m + 1])
+    let gradient = 0.0
+    let price = 0.0
+    for i in 0..m {
+        x[i] = x[m] + (m - i).to_f64() * slope
+        gradient += p.q.val[i] * x[i] + p.c[i]
+        price += gradient
+        y[i] = price
+    }
+    if slope > x[m] - x[m + 1] { y[m - 1] = 0.0 }
+    if !direct_accurate(p, x, y, s.tol) { return .None }
+    .Some(Solution { status: "Optimal", x: move x, y: move y, iterations: it })
+}
+
+// Uniform bounds on first differences plus nonnegative second differences.
+// The first observation can be unweighted. Its value then extends the fit.
+priv fn fit_slopes(p: Problem, s: Settings, mut it: u64,
+    progress: |u64, u64, f64, f64| -> bool from {}) -> Option<Solution> {
+    let count = p.c.len()
+    if count < 4 || p.row_lower.len() != 2 * count - 3 || p.a.ptr[1] != 2 { return .None }
+    let offset: u64 = if p.q.ptr[1] == 0 && p.c[0] == 0.0 { 1 } else { 0 }
+    let n = count - offset
+    let scale = p.a.val[1]
+    let lo = p.row_lower[0] / scale
+    let hi = p.row_upper[0] / scale
+    if scale <= 0.0 || !lo.is_finite() || !hi.is_finite() || lo >= hi || p.q.val.len() != n { return .None }
+    let cost = zeros(n)
+    for i in 0..count {
+        if p.lower[i].is_finite() || p.upper[i].is_finite() { return .None }
+        if i >= offset {
+            let j = i - offset
+            if p.q.ptr[i + 1] != j + 1 || p.q.col[j] != i || p.q.val[j] <= 0.0 { return .None }
+            cost[j] = p.c[i]
+        }
+        if i + 1 >= count { break }
+        let k = p.a.ptr[i]
+        if p.a.ptr[i + 1] != k + 2 || p.a.col[k] != i || p.a.col[k + 1] != i + 1
+            || p.a.val[k] != -scale || p.a.val[k + 1] != scale || p.row_lower[i] != p.row_lower[0]
+            || p.row_upper[i] != p.row_upper[0] { return .None }
+        if i + 2 >= count { continue }
+        let r = count - 1 + i
+        let t = p.a.ptr[r]
+        if p.a.ptr[r + 1] != t + 3 || p.row_lower[r].is_finite() || p.row_upper[r] != 0.0
+            || p.a.col[t] != i || p.a.col[t + 1] != i + 1 || p.a.col[t + 2] != i + 2
+            || p.a.val[t] != -scale || p.a.val[t + 1] != 2.0 * scale || p.a.val[t + 2] != -scale { return .None }
+    }
+    let knots: Vec<u64> = [n / 2]
+    let x = zeros(n)
+    let prices = zeros(n)
+    for _ in 0..48u64 {
+        if knots.is_empty() || it >= s.limit / 2 || expired(s.deadline) { return .None }
+        it += 1
+        if progress(it, 0, std.f64.NAN, std.f64.NAN) { return .Some(Solution { status: "Interrupted", iterations: it }) }
+        let first = knots[0]
+        let last = knots[knots.len() - 1]
+        let w = p.q.val.clone()
+        let c = cost.clone()
+        // The tails have fixed slopes, so include them in the endpoint weights.
+        for i in 0..first {
+            w[first] += w[i]
+            c[first] += c[i] - w[i] * lo * (first - i).to_f64()
+        }
+        for i in (last + 1)..n {
+            w[last] += w[i]
+            c[last] += c[i] + w[i] * hi * (i - last).to_f64()
+        }
+        if !fit_segments(knots, w, c, mut x) { return .None }
+        for i in 0..first { x[i] = x[first] - lo * (first - i).to_f64() }
+        for i in (last + 1)..n { x[i] = x[last] + hi * (i - last).to_f64() }
+        let j = n
+        let gradient = 0.0
+        let value = 0.0
+        while j > 0 {
+            j -= 1
+            prices[j] = value
+            gradient += p.q.val[j] * x[j] + cost[j]
+            value += gradient
+        }
+        let common = prices[last]
+        let split = n
+        let low: f64 = 0.0
+        let next: Vec<u64> = []
+        let changed = false
+        for i in 0..n {
+            prices[i] -= common
+            if j < knots.len() && knots[j] == i {
+                if split != n { next.push(split); changed = true }
+                split = n
+                low = 0.0
+                let l = if i == 0 { lo } else { x[i] - x[i - 1] }
+                let r = if i + 1 == n { hi } else { x[i + 1] - x[i] }
+                if l <= r { next.push(i) } else { changed = true }
+                prices[i] = 0.0
+                j += 1
+            } else if prices[i] < low { split = i; low = prices[i] }
+        }
+        if split != n { next.push(split); changed = true }
+        if changed { knots = move next; continue }
+        let out = zeros(count)
+        let y = zeros(p.row_lower.len())
+        for i in 0..n { out[i + offset] = x[i] }
+        if offset == 1 { out[0] = 2.0 * x[0] - x[1] }
+        y[offset] = prices[0] / scale
+        y[count - 2] = -prices[n - 1] / scale
+        for i in 1..(n - 1) { y[count - 2 + offset + i] = -prices[i] / scale }
+        if !direct_accurate(p, out, y, s.tol) { return .None }
+        return .Some(Solution { status: "Optimal", x: move out, y: move y, iterations: it })
+    }
+    .None
+}

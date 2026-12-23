@@ -1,0 +1,51 @@
+namespace jkopt
+
+test "rebuilding the basis preserves both solves through column exchanges" {
+    // The first two columns require elimination. The next two are a
+    // scaled singleton and an activity column. A duplicate in column
+    // zero contributes twice to the same entry of the basis.
+    let at = Csr {
+        ptr: [0, 4, 7, 8, 10],
+        col: [0, 0, 1, 2, 0, 1, 3, 2, 0, 3],
+        val: [-1.0, -2.0, -1.0, -4.0, -2.0, -3.0, -1.0, 2.0, -1.0, -1.0],
+    }
+    let basic: Vec<u64> = [2, 7, 1, 0]
+    let f = BasisLU {}
+    let expected: Vec<f64> = [1.0, 2.0, 3.0, 4.0, 0.0, 0.0, 0.0, 4.0]
+    for pass in 0..3 {
+        if pass != 1 {
+            assert basis_rebuild(mut f, at, mut basic, std.u64.MAX) == "OK"
+            assert f.updates.is_empty()
+        }
+        let rhs: Vec<f64> = if pass == 0 { [7.0, 7.0, -2.0, 6.0] } else { [11.0, 7.0, -2.0, 6.0] }
+        let products: Vec<f64> = [17.0, 12.0, -6.0, 5.0, 0.0, 0.0, 0.0, 4.0]
+        let transposed = zeros(4)
+        for i in 0..4 { transposed[i] = products[basic[i]] }
+        basis_forward(f, mut rhs)
+        basis_reverse(f, mut transposed)
+        for i in 0..4 {
+            assert (rhs[i] - expected[basic[i]]).abs() < 1e-12
+            assert (transposed[i] - expected[i]).abs() < 1e-12
+        }
+        if pass == 0 {
+            let dir: Vec<f64> = [1.0, 0.0, 0.0, 1.0]
+            basis_forward(f, mut dir)
+            basis_exchange(mut f, 3, dir)
+            basic[3] = 3
+        }
+    }
+}
+
+test "a singular basis fails before a triangular solve" {
+    let at = Csr { ptr: [0, 2, 4], col: [0, 1, 0, 1], val: [1.0, 2.0, 2.0, 4.0] }
+    let basic: Vec<u64> = [0, 1]
+    let f = BasisLU {}
+    assert basis_rebuild(mut f, at, mut basic, std.u64.MAX) == "NumericalError"
+}
+
+test "the same row cannot supply both a scaled singleton and an activity column" {
+    let at = Csr { ptr: [0, 1], col: [0], val: [3.0] }
+    let basic: Vec<u64> = [0, 1]
+    let f = BasisLU {}
+    assert basis_rebuild(mut f, at, mut basic, std.u64.MAX) == "NumericalError"
+}

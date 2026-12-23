@@ -1,0 +1,150 @@
+namespace jkopt
+
+// Store transpose rows first, then forward rows. The first dispatch reads
+// dual corrections and writes primal corrections and extrapolations. After a
+// device buffer barrier, the second dispatch reads the extrapolated point.
+// Each thread owns one output and reads only entries from the opposite side.
+priv const METAL_STEP: str = """
+#include <metal_stdlib>
+using namespace metal;
+kernel void stepLP(device const uint *ptr [[buffer(0)]],
+                   device const uint *col [[buffer(1)]],
+                   device const float *val [[buffer(2)]],
+                   device const float4 *metric [[buffer(3)]],
+                   device float2 *state [[buffer(4)]],
+                   constant uint &offset [[buffer(5)]],
+                   uint tid [[thread_position_in_grid]]) {
+    uint i = offset + tid;
+    float sum = 0.0f;
+    for (uint k = ptr[i]; k < ptr[i + 1]; ++k)
+        sum += val[k] * state[col[k]].y;
+    float4 coeff = metric[i];
+    float old = state[i].x;
+    if (offset == 0) {
+        float next = clamp(old - coeff.w * (coeff.z - sum), coeff.x, coeff.y);
+        state[i] = float2(next, 2.0f * next - old);
+    } else {
+        float target = sum - (coeff.z + old) / coeff.w;
+        float bound = clamp(target, coeff.x, coeff.y);
+        float next = target == bound ? -coeff.z : old - coeff.w * (sum - bound);
+        state[i] = float2(next);
+    }
+}
+"""
+
+extern service Metal {
+    fn available() -> i32 = "jkopt_metal_available"
+    fn create(source: [u8], n: u64, ptr: [u32], col: [u32], val: [f32]) -> u64 = "jkopt_metal_create"
+    fn advance(handle: u64, steps: u64, metric: [f32], mut state: [f32]) -> u64 = "jkopt_metal_advance"
+    fn release(handle: u64) = "jkopt_metal_release"
+}
+
+priv struct MetalData {
+    ptr: Vec<u32> = [0]
+    col: Vec<u32> = []
+    val: Vec<f32> = []
+    metric: Vec<f32> = []
+    state: Vec<f32> = []
+}
+
+priv fn metal_rows(mut data: MetalData, a: Csr, offset: u64) -> bool {
+    for i in 0..(a.ptr.len() - 1) {
+        let sum: f64 = 0.0
+        for k in a.ptr[i]..a.ptr[i + 1] {
+            let value = a.val[k].to_f32()
+            if !value.is_finite() || (value == 0.0 && a.val[k] != 0.0) { return false }
+            data.col.push((a.col[k] + offset).to_u32())
+            data.val.push(value)
+            sum += a.val[k].abs()
+        }
+        let step = step_size(sum).to_f32()
+        if !step.is_finite() || step <= 0.0 { return false }
+        data.ptr.push(data.val.len().to_u32())
+        for _ in 0..3 { data.metric.push(0.0f32) }
+        data.metric.push(step)
+        for _ in 0..2 { data.state.push(0.0f32) }
+    }
+    true
+}
+
+priv fn metal_metric(mut data: MetalData, i: u64, lo: f64, hi: f64, cost: f64) -> bool {
+    data.metric[4 * i] = lo.to_f32()
+    data.metric[4 * i + 1] = hi.to_f32()
+    data.metric[4 * i + 2] = cost.to_f32()
+    data.metric[4 * i + 2].is_finite()
+        && (!lo.is_finite() || data.metric[4 * i].is_finite())
+        && (!hi.is_finite() || data.metric[4 * i + 1].is_finite())
+}
+
+/// Run single-precision LP steps on the default Metal device. Every accepted
+/// optimum passes the original model's double-precision diagnostics. Returns
+/// Unsupported for other problem types and DeviceError on a Metal failure.
+pub fn metal_pdhg(p: Problem, s: Settings) -> Solution needs { Metal } {
+    let elapsed = 0u64
+    metal_profile(p, s, mut elapsed)
+}
+
+/// Report synchronized GPU command time separately from end-to-end solve time.
+pub fn metal_profile(p: Problem, s: Settings, mut gpu_ns: u64) -> Solution needs { Metal } {
+    gpu_ns = 0
+    if !(std.os.target() is .MacOs) { return Solution { status: "Unsupported" } }
+    if !valid_model(p) { return Solution { status: "InvalidModel" } }
+    if !valid_pdhg_settings(p, s) { return Solution { status: "InvalidSettings" } }
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    if !s.single || s.threads != 1 || s.grid_rows != 1 || s.grid_cols != 1 || s.control != 0
+        || !p.q.val.is_empty() || !p.cones.is_empty() || n == 0
+        || n + m > 4294967295 || p.a.val.len() > 2147483647 {
+        return Solution { status: "Unsupported" }
+    }
+    let x = zeros(n)
+    let y = zeros(m)
+    let aty = zeros(n)
+    let ax = zeros(m)
+    if pdhg_optimal(p, x, y, aty, mut ax, s.tol) {
+        return Solution { status: "Optimal", x: move x, y: move y }
+    }
+    if s.limit == 0 { return Solution { status: "IterationLimit", x: move x, y: move y } }
+    if expired(s.deadline) { return Solution { status: "TimeLimit", x: move x, y: move y } }
+    let data = MetalData {}
+    if !metal_rows(mut data, pdhg_transpose(p.a, n), n) || !metal_rows(mut data, p.a, 0) {
+        return Solution { status: "NumericalError", x: move x, y: move y }
+    }
+    let handle = Metal.create(std.bytes.of_str(METAL_STEP), n, data.ptr.view_of(), data.col.view_of(), data.val.view_of())
+    if handle == 0 { return Solution { status: "DeviceError" } }
+    defer Metal.release(handle)
+    let it = 0u64
+    while it < s.limit {
+        if expired(s.deadline) { return Solution { status: "TimeLimit", iterations: it, x: move x, y: move y } }
+        for j in 0..n {
+            if !metal_metric(mut data, j, p.lower[j] - x[j], p.upper[j] - x[j], p.c[j] - aty[j]) {
+                return Solution { status: "NumericalError", iterations: it, x: move x, y: move y }
+            }
+        }
+        for i in 0..m {
+            let v = dot_row(p.a, i, x)
+            if !v.is_finite() || !metal_metric(mut data, n + i, p.row_lower[i] - v, p.row_upper[i] - v, y[i]) {
+                return Solution { status: "NumericalError", iterations: it, x: move x, y: move y }
+            }
+        }
+        // Bound command buffer size even for very sparse stopping checks.
+        let count = std.num.min(1024u64, std.num.min(s.limit - it, s.every - it % s.every))
+        let elapsed = Metal.advance(handle, count, data.metric.view_of(), mut data.state.view_of_mut())
+        if elapsed == std.u64.MAX { return Solution { status: "DeviceError", iterations: it } }
+        gpu_ns += elapsed
+        it += count
+        for value in data.state {
+            if !value.is_finite() { return Solution { status: "NumericalError", iterations: it, x: move x, y: move y } }
+        }
+        for j in 0..n {
+            x[j] = std.num.clamp(x[j] + data.state[2 * j].to_f64(), p.lower[j], p.upper[j])
+        }
+        for i in 0..m { y[i] += data.state[2 * (n + i)].to_f64() }
+        transpose_mul(p.a, y, mut aty)
+        if (it == s.limit || it % s.every == 0) && pdhg_optimal(p, x, y, aty, mut ax, s.tol) {
+            return Solution { status: "Optimal", iterations: it, x: move x, y: move y }
+        }
+    }
+    Solution { status: "IterationLimit", iterations: it, x: move x, y: move y }
+}
+

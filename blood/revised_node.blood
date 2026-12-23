@@ -1,0 +1,28 @@
+namespace jkopt
+
+// Check the node point against its own box before pricing the dual bound.
+// Only the outward-rounded enclosure in mip_bound is used for pruning.
+priv fn revised_node_accurate(p: Problem, b: Revised, node: Solution, at: Csr) -> bool {
+    if !feasible_lp(p, b.lo, b.hi, node.x) { return false }
+    let r = Residual { bound: p.c0 }
+    for i in 0..node.y.len() {
+        if !node.y[i].is_finite() { return false }
+        price(mut r, node.y[i], dot_row(p.a, i, node.x), p.row_lower[i], p.row_upper[i])
+    }
+    for j in 0..node.x.len() {
+        let rc = p.c[j] - dot_row(at, j, node.y)
+        if !rc.is_finite() { return false }
+        price(mut r, rc, node.x[j], b.lo[j], b.hi[j])
+    }
+    let value = objective(p, node.x)
+    r.dual_sq.sqrt() <= 1e-8 * (1.0 + sensitivity_norm(p.c)) && r.gap <= 1e-7 * (1.0 + value.abs())
+}
+
+priv fn revised_node_ray(p: Problem, b: Revised, x: Vec<f64>, dir: Vec<f64>) -> bool {
+    for j in 0..x.len() {
+        if x[j] < b.lo[j] || x[j] > b.hi[j] { return false }
+        if b.lo[j].is_finite() && dir[j] < 0.0 { return false }
+        if b.hi[j].is_finite() && dir[j] > 0.0 { return false }
+    }
+    hsd_inside(p, x, false) && hsd_inside(p, dir, true)
+}

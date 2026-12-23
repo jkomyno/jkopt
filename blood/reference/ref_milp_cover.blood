@@ -1,0 +1,390 @@
+namespace jkopt
+
+// src/pdlp/milp/set_cover.rs. Membership lists follow the column and
+// row order of the original sparse matrix.
+priv struct RmWalk {
+    priv sets: Vec<Vec<u64>>
+    priv rows: Vec<Vec<u32>>
+    priv cost: Vec<i64>
+    priv total: i64 = 0
+    priv selected: Vec<u64> = []
+    priv last: Vec<u64>
+    priv count: Vec<u64>
+    priv owners: Vec<u64>
+    priv loss: Vec<i64>
+    priv weight: Vec<i64>
+    priv missing: Vec<u64>
+    priv position: Vec<u64>
+}
+
+priv fn rm_walk(p: Problem) -> Option<RmWalk> {
+    let n = p.c.len()
+    if n > 100000 || p.row_lower.len() > 100000 || p.a.val.len() > 1000000 { return .None }
+    for l in p.lower { if l != 0.0 { return .None } }
+    let sets: Vec<Vec<u64>> = Vec.with_capacity(n)
+    for _ in 0..n { sets.push([]) }
+    let rows: Vec<Vec<u32>> = []
+    let cost = rm_i64s(n)
+    for i in 0..p.row_lower.len() {
+        let start = p.a.ptr[i]
+        let end = p.a.ptr[i+1]
+        if p.row_lower[i] <= 0.0 {
+            let positive = true
+            for k in start..end { if p.a.val[k] < 0.0 { positive = false; break } }
+            if positive { continue }
+        }
+        if p.row_lower[i] != 1.0 || p.row_upper[i].is_finite() || end == start || end - start > 10000 {
+            return .None
+        }
+        for k in start..end { if p.a.val[k] != 1.0 { return .None } }
+        let row: Vec<u32> = Vec.with_capacity(end - start)
+        for k in start..end {
+            let j = p.a.col[k]
+            let c = p.c[j]
+            if c < 1.0 || c > 10000.0 || c.floor() != c || p.upper[j] < 1.0 || sets[j].len() >= 128 {
+                return .None
+            }
+            cost[j] = c.to_i64()
+            sets[j].push(rows.len())
+            row.push(j.to_u32())
+        }
+        rows.push(move row)
+    }
+    let m = rows.len()
+    let overlap = false
+    for set in sets { if set.len() > 1 { overlap = true; break } }
+    if m < 3 || !overlap { return .None }
+    let weight: Vec<i64> = Vec.with_capacity(m)
+    let missing: Vec<u64> = Vec.with_capacity(m)
+    for i in 0..m { weight.push(1); missing.push(i) }
+    let position = missing.clone()
+    .Some(RmWalk { sets: move sets, rows: move rows, cost: move cost, last: rm_u64s(n),
+        count: rm_u64s(m), owners: rm_u64s(m), loss: rm_i64s(n), weight: move weight,
+        missing: move missing, position: move position })
+}
+
+priv fn rm_unit(w: RmWalk) -> f64 {
+    let least = std.i64.MAX
+    for c in w.cost { if c > 0 { least = std.num.min(c, least) } }
+    if least == std.i64.MAX { 1.0 } else { least.to_f64() }
+}
+
+priv fn rm_restrict(mut w: RmWalk, prices: Vec<f64>) {
+    let slack = zeros(w.sets.len())
+    for j in 0..w.sets.len() {
+        let value = w.cost[j].to_f64()
+        for i in w.sets[j] { value -= prices[i] }
+        slack[j] = value
+    }
+    let cutoff = rm_unit(w) * 0.001
+    for row in mut w.rows {
+        let n = 0u64
+        for k in 0..row.len() {
+            let j = row[k]
+            if slack[j.to_u64()] <= cutoff { row[n] = j; n += 1 }
+        }
+        if n > 0 { while row.len() > n { let _ = row.pop() ?? break } }
+    }
+}
+
+priv fn rm_swap_remove(mut list: Vec<u64>, k: u64) {
+    let last = list.pop() ?? return
+    if k < list.len() { list[k] = last }
+}
+
+priv fn rm_remove(mut w: RmWalk, t: u64) -> u64 {
+    if w.selected.is_empty() { return std.u64.MAX }
+    let best = 0u64
+    let least = 0i64
+    for k in 0..w.selected.len() {
+        let j = w.selected[k]
+        let h = w.selected[best]
+        let loss = w.loss[j]
+        let a = loss * w.cost[h]
+        let b = least * w.cost[j]
+        if k == 0 || a < b || (a == b && w.last[j] < w.last[h]) {
+            best = k
+            least = loss
+        }
+    }
+    let j = w.selected[best]
+    rm_swap_remove(mut w.selected, best)
+    w.total -= w.cost[j]
+    w.last[j] = t
+    w.loss[j] = 0
+    for i in w.sets[j] {
+        w.count[i] -= 1
+        w.owners[i] ^= j
+        if w.count[i] == 1 { w.loss[w.owners[i]] += w.weight[i] }
+        else if w.count[i] == 0 {
+            w.position[i] = w.missing.len()
+            w.missing.push(i)
+        }
+    }
+    j
+}
+
+priv fn rm_repair_row(mut w: RmWalk, i: u64, skip: u64, t: u64) {
+    let best = w.rows[i][0].to_u64()
+    let most = -1i64
+    for col in w.rows[i] {
+        let j = col.to_u64()
+        if j == skip && w.rows[i].len() > 1 { continue }
+        let gain = 0i64
+        for h in w.sets[j] { if w.count[h] == 0 { gain += w.weight[h] } }
+        let a = gain * w.cost[best]
+        let b = most * w.cost[j]
+        if a > b || (a == b && w.last[best] > w.last[j]) { most = gain; best = j }
+    }
+    w.total += w.cost[best]
+    w.selected.push(best)
+    w.last[best] = t
+    for h in w.sets[best] {
+        if w.count[h] == 1 { w.loss[w.owners[h]] -= w.weight[h] }
+        w.owners[h] ^= best
+        w.count[h] += 1
+        if w.count[h] == 1 {
+            w.loss[best] += w.weight[h]
+            let k = w.position[h]
+            rm_swap_remove(mut w.missing, k)
+            if k < w.missing.len() { w.position[w.missing[k]] = k }
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn rm_random(state: u64) -> u64 { state * 6364136223846793005 + 1 }
+
+priv fn rm_exchange(mut w: RmWalk, p: Problem, target: f64, deadline: u64) -> Option<Vec<f64>> {
+    let state = 17u64
+    let best = std.i64.MAX
+    let point: Vec<u64> = []
+    let stale = 0u64
+    let work = 1000000000u64
+    for t in 0..=500000 {
+        if w.missing.is_empty() && w.total < best {
+            best = w.total
+            point.clear()
+            for j in w.selected { point.push(j) }
+            if target == best.to_f64() { break }
+            stale = 0
+        }
+        if work == 0 || (t % 32 == 0 && expired(deadline)) || stale > 100 * w.rows.len() { break }
+        stale += 1
+        let skip = std.u64.MAX
+        if w.total >= best - 1 {
+            work -= std.num.min(work, w.selected.len() + w.missing.len())
+            skip = rm_remove(mut w, t)
+            for i in w.missing { w.weight[i] += 1 }
+        }
+        if w.total < best && !w.missing.is_empty() {
+            state = rm_random(state)
+            let i = w.missing[(state >> 32) % w.missing.len()]
+            work -= std.num.min(work, w.rows[i].len())
+            rm_repair_row(mut w, i, skip, t)
+        }
+    }
+    if point.is_empty() { return .None }
+    let x = zeros(p.c.len())
+    for j in point { x[j] = 1.0 }
+    .Some(move x)
+}
+
+// src/pdlp/milp/set_cover/price.rs. Only the integer certificate can
+// change the proof bound, independently of floating-point line search.
+priv fn rm_certify(w: RmWalk, prices: Vec<f64>) -> i64 {
+    let scale = 16777216i64
+    let units: Vec<i64> = Vec.with_capacity(prices.len())
+    for y in prices { units.push((std.num.clamp(y, 0.0, 10000.0) * scale.to_f64()).round().to_i64()) }
+    let lower = 0i64
+    for v in units { lower += v }
+    for j in 0..w.sets.len() {
+        let value = 0i64
+        for i in w.sets[j] { value += units[i] }
+        lower -= std.num.max(value - w.cost[j] * scale, 0)
+    }
+    if lower > 0 { (lower + scale - 1) / scale } else { lower / scale }
+}
+
+priv fn rm_price(w: RmWalk, mut witness: Vec<f64>, mut iterations: u64, budget: u64, deadline: u64) -> i64 {
+    let unit = rm_unit(w)
+    let y = zeros(w.rows.len())
+    let previous = y.clone()
+    let next = y.clone()
+    let g = y.clone()
+    let curvature = 1.0
+    let best = 0.0
+    for t in 0..std.num.min(8 * w.rows.len(), 1600) {
+        if iterations >= budget || expired(deadline) { break }
+        iterations += 1
+        let u = 1.0 + t.to_f64() / 150.0
+        let mu = 0.8 * unit / (u * u * u)
+        let penalty = 0.0
+        for value in mut g { value = 1.0 }
+        for j in 0..w.sets.len() {
+            let v = -w.cost[j].to_f64()
+            for i in w.sets[j] { v += y[i] }
+            if v > 0.0 {
+                let x = std.num.min(v / mu, 1.0)
+                penalty += (v - 0.5 * mu * x) * x
+                for i in w.sets[j] { g[i] -= x }
+            }
+        }
+        while true {
+            let limit = penalty
+            for i in 0..y.len() {
+                next[i] = std.num.max(y[i] + g[i] * mu / curvature, 0.0)
+                let d = next[i] - y[i]
+                limit += d * (1.0 - g[i] + 0.5 * d * curvature / mu)
+            }
+            let raw = 0.0
+            for value in next { raw += value }
+            let trial = 0.0
+            for j in 0..w.sets.len() {
+                let v = -w.cost[j].to_f64()
+                for i in w.sets[j] { v += next[i] }
+                if v > 0.0 {
+                    raw -= v
+                    let x = std.num.min(v / mu, 1.0)
+                    trial += (v - 0.5 * mu * x) * x
+                }
+            }
+            if raw > best {
+                best = raw
+                for i in 0..y.len() { witness[i] = next[i] }
+            }
+            if trial <= limit + 1e-12 { break }
+            curvature *= 2.0
+            if curvature > 1e9 || iterations >= budget || expired(deadline) { return rm_certify(w, witness) }
+            iterations += 1
+        }
+        let momentum = t.to_f64() / (t + 3).to_f64()
+        for i in 0..y.len() { y[i] = next[i] + momentum * (next[i] - previous[i]) }
+        let swap = move previous
+        previous = move next
+        next = move swap
+        curvature *= 0.94
+    }
+    rm_certify(w, witness)
+}
+
+// Sparse single-column repair from src/pdlp/milp/repair.rs. Each move
+// compares infeasibility before cost, retaining the first exact tie.
+priv fn rm_violation(p: Problem, i: u64, v: f64) -> f64 {
+    std.num.max(std.num.max(v - p.row_upper[i], p.row_lower[i] - v), 0.0)
+}
+
+priv fn rm_repair(p: Problem, deadline: u64) -> Option<Vec<f64>> {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    if p.integers.len() != n || n < 2 || n > 512 || p.a.val.len() > 50000 || m > 4096 || expired(deadline) {
+        return .None
+    }
+    let x: Vec<f64> = Vec.with_capacity(n)
+    for j in 0..n {
+        if p.lower[j].ceil() > p.upper[j].floor() { return .None }
+        x.push(std.num.clamp(0.0, p.lower[j].ceil(), p.upper[j].floor()))
+    }
+    let cols = re_transpose(p.a, n)
+    let activity = zeros(m)
+    let penalty = zeros(m)
+    for i in 0..m {
+        let scale = 1.0
+        for k in p.a.ptr[i]..p.a.ptr[i+1] { scale = std.num.max(scale, p.a.val[k].abs()) }
+        penalty[i] = 1.0 / scale
+    }
+    let tabu = rm_u64s(n)
+    let best: Option<Vec<f64>> = .None
+    let steps = std.num.min(2048u64, 4000000 / (p.a.val.len() + n + m))
+    for step in 0..steps {
+        if expired(deadline) { break }
+        for i in 0..m { activity[i] = re_dot(p.a, i, x) }
+        let feasible = true
+        for i in 0..m {
+            if rm_violation(p, i, activity[i]) > 0.0 {
+                penalty[i] *= 1.05
+                feasible = false
+            }
+        }
+        if feasible {
+            let trial = x.clone()
+            if rm_candidate(p, mut trial) is .None { break }
+            best = .Some(move trial)
+        }
+        let chosen = n
+        let delta = 0.0
+        let score = std.f64.INFINITY
+        let price = std.f64.INFINITY
+        for j in 0..n {
+            for d in [-1.0f64, 1.0] {
+                let v = x[j] + d
+                if v < p.lower[j] || v > p.upper[j] || v.abs() > 9007199254740992.0 { continue }
+                let cost = p.c[j] * d
+                if feasible && cost >= 0.0 { continue }
+                let change = 0.0
+                for k in cols.ptr[j]..cols.ptr[j+1] {
+                    let i = cols.col[k]
+                    let r = activity[i]
+                    change += penalty[i] * (rm_violation(p, i, r + d * cols.val[k]) - rm_violation(p, i, r))
+                }
+                if feasible && change > 0.0 { continue }
+                if !feasible && tabu[j] > step && change >= 0.0 { continue }
+                if change < score || (change == score && cost < price) {
+                    price = cost
+                    score = change
+                    chosen = j
+                    delta = d
+                }
+            }
+        }
+        if chosen == n { break }
+        x[chosen] += delta
+        tabu[chosen] = step + 5
+    }
+    move best
+}
+
+priv fn rm_cover(p: Problem, s: Settings, start: u64, node_limit: u64) -> Solution {
+    let unsupported = Solution { status: "Unsupported" }
+    if !rm_binary(p) || p.c0.floor() != p.c0 || p.c0.abs() > 2251799813685248.0 { return move unsupported }
+    // Other row types can enter pricing, multicover, and partition first.
+    for c in p.c { if c <= 0.0 || c.floor() != c || c > 10000.0 { return move unsupported } }
+    for i in 0..p.row_lower.len() {
+        if p.row_lower[i] != 1.0 || p.row_upper[i].is_finite() { return move unsupported }
+    }
+    for v in p.a.val { if v != 1.0 { return move unsupported } }
+    if rm_blocks(p, s.deadline) is .Some(point) {
+        let search = SearchStats { method: 1, first_ns: .Some(std.perf.now_ns() - start) }
+        let cost = objective(p, point)
+        return Solution { status: "Optimal", x: move point, search: move search, dual_bound: .Some(cost) }
+    }
+    if !rm_before_conflict(p, s.deadline) || !rm_unreduced(p, s.deadline) { return move unsupported }
+    let .Some(step) = rm_integral(p,s.deadline) else { return move unsupported }
+    if !rm_before_repair(p,s.deadline) { return move unsupported }
+    let incumbent: Vec<f64> = []
+    let best = std.f64.INFINITY
+    let first: Option<u64> = .None
+    if p.integers.len() >= 16 {
+        let .Some(trial) = rm_repair(p, s.deadline) else { return move unsupported }
+        best = objective(p, trial)
+        first = .Some(std.perf.now_ns() - start)
+        incumbent = move trial
+    }
+    if !rm_before_set_cover(p) { return move unsupported }
+    let .Some(w) = rm_walk(p) else { return move unsupported }
+    let witness = zeros(w.rows.len())
+    let iterations = 0u64
+    let lower = p.c0 + rm_price(w, mut witness, mut iterations, s.limit / 10, s.deadline).to_f64()
+    rm_restrict(mut w, witness)
+    if rm_exchange(mut w, p, lower - p.c0, s.deadline) is .Some(x) {
+        if rm_candidate(p, mut x) is .Some(cost) {
+            if cost >= lower && cost < best {
+                if first is .None { first = .Some(std.perf.now_ns() - start) }
+                best = cost
+                incumbent = move x
+            }
+        }
+    }
+    let result = Solution { status: "Unsupported", x: move incumbent, iterations, search: SearchStats { first_ns: first } }
+    rm_root(p, s, start, node_limit, lower, step, move result)
+}

@@ -1,0 +1,121 @@
+namespace jkopt
+
+priv fn hsd_verified(p: Problem, result: Solution) -> bool {
+    match result.certificate {
+        .Some(proof) => verify_certificate(p, proof),
+        .None => false,
+    }
+}
+
+test "homogeneous LP returns original primal and dual units and respects limits" {
+    let p = Problem {
+        a: Csr { ptr: [0, 2, 4], col: [0, 1, 0, 1], val: [1.0, 1.0, 1.0, 3.0] }
+        c: [-1.0, -2.0]
+        lower: [0.0, 0.0]
+        upper: [std.f64.INFINITY, std.f64.INFINITY]
+        row_lower: [std.f64.NEG_INFINITY, std.f64.NEG_INFINITY]
+        row_upper: [4.0, 6.0]
+    }
+    let result = hsd(p, Settings { limit: 20000, tol: 1e-8 })
+    assert result.status == "Optimal"
+    assert (objective(p, result.x) + 5.0).abs() < 1e-6
+    assert (result.y[0] + 0.5).abs() < 1e-6
+    assert (result.y[1] + 0.5).abs() < 1e-6
+    assert hsd(p, Settings { limit: 0 }).status == "IterationLimit"
+    assert hsd(p, Settings { deadline: 0 }).status == "TimeLimit"
+    assert hsd(p, Settings { single: true }).status == "InvalidSettings"
+    assert hsd(p, Settings { limit: 1 }).iterations == 1
+    p.q = Csr { ptr: [0, 1, 1], col: [0], val: [1.0] }
+    assert hsd(p, Settings {}).status == "InvalidModel"
+}
+
+test "homogeneous Farkas rays handle free variables and nearly consistent rows" {
+    let p = Problem {
+        a: Csr { ptr: [0, 2, 4], col: [0, 1, 0, 1], val: [1.0, 1.0, 2.0, 2.0] }
+        c: [-1.0, 1.0]
+        lower: [std.f64.NEG_INFINITY, std.f64.NEG_INFINITY]
+        upper: [std.f64.INFINITY, std.f64.INFINITY]
+        row_lower: [1.0, 3.0]
+        row_upper: [1.0, 3.0]
+    }
+    assert verify_certificate(p, .Infeasible([-2.0, 1.0]))
+    let result = hsd(p, Settings { limit: 10000 })
+    assert result.status == "Infeasible" && hsd_verified(p, result)
+    assert !verify_certificate(p, .Infeasible([2.0, -1.0]))
+    assert !verify_certificate(p, .Infeasible([-2.0, 1.0000000000000002]))
+    p.a.val = [1.0, 1.0, 1.0, 1.0]
+    p.c = [0.0, 0.0]
+    p.lower = [0.0, 0.0]
+    p.upper = [1.0, 1.0]
+    p.row_lower = [1.0, 1.00001]
+    p.row_upper = p.row_lower.clone()
+    let close = hsd(p, Settings { limit: 10000 })
+    assert close.status == "Infeasible" && hsd_verified(p, close)
+}
+
+test "homogeneous rays preserve fixed columns and require feasible anchors" {
+    let p = Problem {
+        a: Csr { ptr: [0, 1, 3], col: [0, 1, 3], val: [1.0, 3.0, 7.0] }
+        c: [0.0, -1.0, 0.0, 0.0]
+        lower: [2.0, 0.0, 0.0, std.f64.NEG_INFINITY]
+        upper: [2.0, std.f64.INFINITY, 1.0, 0.0]
+        row_lower: [2.0, 0.0]
+        row_upper: [2.0, 0.0]
+    }
+    let result = hsd(p, Settings { limit: 400 })
+    assert result.status == "Unbounded" && hsd_verified(p, result)
+    assert result.iterations <= 400
+    assert !verify_certificate(p, .Unbounded { feasible: zeros(4), direction: [0.0, 7.0, 0.0, -3.0] })
+    assert !verify_certificate(p, .Unbounded { feasible: [2.0, 0.0, 0.0, 0.0], direction: [0.0, 7.0, 0.0, -3.0000000000000004] })
+}
+
+test "reconstructed separating prices still require strict separation" {
+    let p = Problem {
+        a: Csr { ptr: [0, 1, 2], col: [0, 0], val: [1.0, -3.0] },
+        c: [0.0], lower: [std.f64.NEG_INFINITY], upper: [std.f64.INFINITY],
+        row_lower: [2.0, -3.0], row_upper: [2.0, -3.0],
+    }
+    let y: Vec<f64> = [1.0, 1.0 / 3.0]
+    assert !hsd_farkas(p, y)
+    assert repair_prices(p, mut y, std.u64.MAX)
+    assert verify_certificate(p, .Infeasible(y.clone()))
+    p.row_lower[1] = -6.0
+    p.row_upper[1] = -6.0
+    assert !repair_prices(p, mut y, std.u64.MAX)
+}
+
+test "rational anchors preserve equalities and reject altered denominators" {
+    let p = Problem {
+        a: Csr { ptr: [0, 1], col: [0], val: [3.0] },
+        c: [0.0, -1.0], lower: [0.0, 0.0], upper: [1.0, std.f64.INFINITY],
+        row_lower: [1.0], row_upper: [1.0],
+    }
+    let result = hsd(p, Settings { limit: 4096 })
+    assert result.status == "Unbounded" && hsd_verified(p, result)
+    let one = std.bigint.BigInt.one()
+    let zero = std.bigint.BigInt.zero()
+    for q in [0u64, 1, 2, 3, 4, std.u64.MAX] {
+        let cert = Certificate.RationalUnbounded { numerators: [one.clone(), zero.clone()], denominator: std.bigint.BigInt.from_u64(q), direction: [zero.clone(), one.clone()] }
+        assert verify_certificate(p, cert) == (q == 3)
+    }
+    assert !verify_certificate(p, .RationalUnbounded { numerators: [one.clone(), zero.clone()], denominator: std.bigint.BigInt.from_u64(3), direction: [zero.clone(), one.neg()] })
+}
+
+test "rational reconstruction keeps a denominator above the binary64 integer range" {
+    let p = Problem {
+        a: Csr { ptr: [0, 1, 2], col: [0, 1], val: [100000007.0, 100000037.0] },
+        c: [0.0, 0.0, -1.0], lower: [0.0, 0.0, 0.0], upper: [1.0, 1.0, std.f64.INFINITY],
+        row_lower: [1.0, 1.0], row_upper: [1.0, 1.0],
+    }
+    let x: Vec<f64> = [1.0 / 100000007.0, 1.0 / 100000037.0, 0.0]
+    let .Some(proof) = rational_ray(p, x, [0.0, 0.0, 1.0], std.u64.MAX) else { assert false; return }
+    assert verify_certificate(p, proof)
+    let .RationalUnbounded { numerators, denominator, direction } = proof else { assert false; return }
+    assert denominator.to_str() == "10000004400000259"
+    assert numerators[0].to_str() == "100000037" && direction[2].is_pos()
+    assert rational_ray(p, x, [0.0, 0.0, 1.0], 0) is .None
+    let .Ok(big) = try std.bigint.BigInt.parse("170141183460469231731687303715884105728") else { assert false; return }
+    assert !cert_fits(big) && cert_fits(big.neg())
+    assert cert_product(2.0, big.neg()) is .None
+    assert !verify_certificate(p, .RationalUnbounded { numerators: move numerators, denominator: move big, direction: move direction })
+}

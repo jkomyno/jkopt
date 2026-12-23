@@ -1,0 +1,464 @@
+namespace jkopt
+
+priv fn dot_row(a: Csr, i: u64, x: Vec<f64>) -> f64 {
+    let v = 0.0
+    for k in a.ptr[i]..a.ptr[i + 1] {
+        v += a.val[k] * x[a.col[k]]
+    }
+    v
+}
+
+priv fn q_dot(p: Problem, j: u64, x: Vec<f64>) -> f64 {
+    if p.q.val.is_empty() { 0.0 } else { dot_row(p.q, j, x) }
+}
+
+priv fn transpose_mul(a: Csr, y: Vec<f64>, mut out: Vec<f64>) {
+    for v in mut out { v = 0.0 }
+    for i in 0..y.len() {
+        for k in a.ptr[i]..a.ptr[i + 1] {
+            out[a.col[k]] += a.val[k] * y[i]
+        }
+    }
+}
+
+priv fn tail_norm(v: Vec<f64>, start: u64, end: u64) -> f64 {
+    let norm = 0.0
+    for i in (start + 1)..end { norm = norm.hypot(v[i]) }
+    norm
+}
+
+priv fn project_cone(mut y: Vec<f64>, start: u64, end: u64) {
+    let norm = tail_norm(y, start, end)
+    let head = y[start]
+    if head >= norm { return }
+    let radius = std.num.max(0.0, 0.5 * (head + norm))
+    y[start] = radius
+    for i in (start + 1)..end {
+        y[i] = if radius == 0.0 { 0.0 } else { y[i] * (radius / norm) }
+    }
+}
+
+@derive(Copy)
+priv struct Residual {
+    priv error: f64 = 0.0
+    priv dual_sq: f64 = 0.0
+    priv gap: f64 = 0.0
+    priv bound: f64 = 0.0
+}
+
+priv fn price(mut r: Residual, y: f64, value: f64, lo: f64, hi: f64) {
+    if y == 0.0 { return }
+    let b = if y > 0.0 { lo } else { hi }
+    if b.is_finite() {
+        add_term(mut r.bound, mut r.error, b * y)
+        r.gap += (y * (value - b)).abs()
+    } else {
+        r.dual_sq += y * y
+        r.gap += (y * value).abs()
+    }
+}
+
+// Judge the original model. A small step alone can result from poor scaling.
+priv fn converged(p: Problem, x: Vec<f64>, y: Vec<f64>, aty: Vec<f64>,
+                  mut ax: Vec<f64>, tol: f64) -> bool {
+    let r = Residual { bound: p.c0 }
+    let cost_sq = 0.0
+    let primal = p.c0
+    for j in 0..x.len() {
+        let b = std.num.clamp(x[j], p.lower[j], p.upper[j])
+        if !x[j].is_finite() || (x[j] - b).abs() > tol * (1.0 + b.abs()) { return false }
+        let q = q_dot(p, j, x)
+        let half = 0.5 * q * x[j]
+        primal += p.c[j] * x[j] + half
+        r.bound -= half
+        cost_sq += p.c[j] * p.c[j]
+        price(mut r, p.c[j] + q - aty[j], x[j], p.lower[j], p.upper[j])
+    }
+    let block: u64 = 0
+    let i: u64 = 0
+    while i < y.len() {
+        if block < p.cones.len() && p.cones[block].start == i {
+            let end = i + p.cones[block].offset.len()
+            let term = 0.0
+            for k in i..end {
+                let b = p.cones[block].offset[k - i]
+                ax[k] = dot_row(p.a, k, x) + b
+                r.bound -= b * y[k]
+                term += y[k] * ax[k]
+            }
+            if tail_norm(ax, i, end) - ax[i] > tol { return false }
+            if tail_norm(y, i, end) - y[i] > tol { return false }
+            r.gap += term.abs()
+            i = end
+            block += 1
+        } else {
+            let v = dot_row(p.a, i, x)
+            let b = std.num.clamp(v, p.row_lower[i], p.row_upper[i])
+            if !v.is_finite() || (v - b).abs() > tol * (1.0 + b.abs()) { return false }
+            price(mut r, y[i], v, p.row_lower[i], p.row_upper[i])
+            i += 1
+        }
+    }
+    r.bound += r.error
+    primal.is_finite() && r.bound.is_finite() && cost_sq.is_finite()
+        && r.dual_sq.sqrt() <= tol * (1.0 + cost_sq.sqrt())
+        && r.gap <= tol * (1.0 + primal.abs() + r.bound.abs())
+}
+
+priv fn step_size(sum: f64) -> f64 {
+    if sum == 0.0 { 1.0 } else { 0.95 / sum }
+}
+
+/// Solve a continuous convex model. Cone rows must be free and sorted in
+/// disjoint blocks. Supply symmetric PSD Q. Use pdhg_parallel for threads.
+pub fn pdhg(p: Problem, limit: u64, tol: f64, every: u64) -> Solution {
+    pdhg_solve(p, Settings { limit: limit, tol: tol, every: every })
+}
+
+/// Serial PDHG on CPU or a simulated CPU grid. Invalid controls return InvalidSettings.
+pub fn pdhg_solve(p: Problem, settings: Settings) -> Solution {
+    serial_from(p, settings, zeros(p.c.len()), zeros(p.row_lower.len()))
+}
+
+priv fn pdhg_optimal(p: Problem, x: Vec<f64>, y: Vec<f64>, aty: Vec<f64>, mut ax: Vec<f64>, tol: f64) -> bool {
+    if !converged(p, x, y, aty, mut ax, tol) { return false }
+    let .Some(d) = diagnostics(p, x, y) else { return false }
+    d.primal <= tol && d.dual <= tol && d.gap <= tol
+        && (!free_series(p) || curve_accurate(p, x, y, tol))
+}
+
+priv fn serial_from(p: Problem, s: Settings, move x: Vec<f64>, move y: Vec<f64>) -> Solution {
+    serial_controlled(p, s, move x, move y, |_it: u64, _nodes: u64, _value: f64, _bound: f64| -> bool { false })
+}
+
+priv fn serial_controlled(p: Problem, s: Settings, move x: Vec<f64>, move y: Vec<f64>,
+    progress: |u64, u64, f64, f64| -> bool from {}) -> Solution {
+    serial_observed(p, s, move x, move y, progress, false, |_i: u64, _point: Vec<f64>| -> bool { true })
+}
+
+priv fn serial_observed(p: Problem, s: Settings, move x: Vec<f64>, move y: Vec<f64>,
+    progress: |u64, u64, f64, f64| -> bool from {}, observe: bool,
+    hook: |u64, Vec<f64>| -> bool from {}) -> Solution {
+    if s.threads != 1 { return Solution { status: "InvalidSettings" } }
+    pdhg_from(p, s, move x, move y, progress, observe, hook, |a: Csr, v: Vec<f64>, mut out: Vec<f64>, t: u64, opts: Settings| -> () {
+        for i in 0..out.len() { out[i] = working_dot(a, i, v, t, opts.single) }
+    })
+}
+
+/// Use at most settings.threads disjoint output chunks per LP matrix product.
+/// Multiple workers cannot be combined with a grid, quadratic objective or cones.
+pub fn pdhg_parallel(p: Problem, settings: Settings) -> Solution needs { std.tasks.Tasks } {
+    parallel_controlled(p, settings, zeros(p.c.len()), zeros(p.row_lower.len()),
+        |_it: u64, _nodes: u64, _value: f64, _bound: f64| -> bool { false })
+}
+
+priv fn parallel_controlled(p: Problem, settings: Settings, move x: Vec<f64>, move y: Vec<f64>,
+    progress: |u64, u64, f64, f64| -> bool from {}) -> Solution needs { std.tasks.Tasks } {
+    pdhg_from(p, settings, move x, move y, progress,
+        false, |_i: u64, _point: Vec<f64>| -> bool { true },
+        |a: Csr, v: Vec<f64>, mut out: Vec<f64>, t: u64, s: Settings| -> () {
+            working_product(a, v, mut out, t, s)
+        })
+}
+
+// For f32, take corrections about a fixed f64 point. Each checkpoint
+// incorporates the corrections and recomputes all residuals in original units.
+priv fn pdhg_from(p: Problem, s: Settings, move x: Vec<f64>, move y: Vec<f64>,
+    progress: |u64, u64, f64, f64| -> bool from {},
+    observe: bool, hook: |u64, Vec<f64>| -> bool from {},
+    product: |Csr, Vec<f64>, mut Vec<f64>, u64, Settings| -> () from {}) -> Solution {
+    if !valid_model(p) { return Solution { status: "InvalidModel" } }
+    if !valid_pdhg_settings(p, s) { return Solution { status: "InvalidSettings" } }
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    let extrapolated = zeros(n)
+    if p.q.val.is_empty() && p.cones.is_empty() && p.integers.is_empty()
+        && inspect_lp(p, mut x, mut y, s.deadline) is .Some(proof) {
+        return Solution { status: "Infeasible", x: move x, y: move y, certificate: .Some(move proof) }
+    }
+    let aty = zeros(n)
+    let ax = zeros(m)
+    transpose_mul(p.a, y, mut aty)
+    if pdhg_optimal(p, x, y, aty, mut ax, s.tol) {
+        return Solution { status: "Optimal", x: move x, y: move y }
+    }
+    if s.limit == 0 { return Solution { status: "IterationLimit", x: move x, y: move y } }
+    if expired(s.deadline) { return Solution { status: "TimeLimit", x: move x, y: move y } }
+    let iteration = 0u64
+    if !s.single && !observe && free_series(p) {
+        if fit_series(p, s, mut iteration, progress) is .Some(point) { return move point }
+        if iteration >= s.limit { return Solution { status: "IterationLimit", x: move x, y: move y, iterations: iteration } }
+        if expired(s.deadline) { return Solution { status: "TimeLimit", x: move x, y: move y, iterations: iteration } }
+    }
+    let linear = p.q.val.is_empty() && p.cones.is_empty() && p.integers.is_empty()
+    let prices_lo = zeros(if linear { n } else { 0 })
+    let prices_hi = zeros(if linear { n } else { 0 })
+    let check_ray = 64u64
+    let gather = s.single || s.threads > 1 || s.grid_rows > 1
+    let at = if gather { pdhg_transpose(p.a, n) } else { Csr {} }
+    let dx = zeros(if s.single { n } else { 0 })
+    let dy = zeros(if s.single { m } else { 0 })
+    let cost = zeros(if s.single { n } else { 0 })
+    if !s.single && !observe && !p.q.val.is_empty() && m > 0 && p.cones.is_empty() && n + m > 4096 {
+        for j in 0..n {
+            for k in p.q.ptr[j]..p.q.ptr[j + 1] {
+                if p.q.col[k] != j && p.q.val[k] != 0.0 { return split_qp(p, s, move x, move y, progress) }
+            }
+        }
+    }
+    let activity = zeros(if s.single { m } else { 0 })
+    let tau = zeros(n)
+    let sigma = zeros(m)
+    for i in 0..m {
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let v = p.a.val[k].abs()
+            sigma[i] += v
+            tau[p.a.col[k]] += v
+        }
+    }
+    // A single metric on each Lorentz block preserves Euclidean projection.
+    for cone in p.cones {
+        let end = cone.start + cone.offset.len()
+        let largest = 0.0
+        for i in cone.start..end { largest = std.num.max(largest, sigma[i]) }
+        for i in cone.start..end { sigma[i] = largest }
+    }
+    let adjustable = !p.q.val.is_empty() && m > 0 && p.cones.is_empty()
+    let metric = if adjustable { tau.clone() } else { [] }
+    let curvature = zeros(if adjustable { n } else { 0 })
+    for step in mut sigma { step = step_size(step) }
+    for j in 0..n {
+        if !p.q.val.is_empty() {
+            for k in p.q.ptr[j]..p.q.ptr[j + 1] { tau[j] += p.q.val[k].abs() }
+        }
+        if adjustable { curvature[j] = tau[j] - metric[j] }
+        tau[j] = step_size(tau[j])
+    }
+    let weight = 1.0
+    let adjust_at = 2048u64
+    let polish_at = 4096u64
+    let try_linear = !observe && !s.single && p.q.val.is_empty() && n + m <= 256
+    while iteration < s.limit {
+        if s.single && iteration % s.every == 0 {
+            for j in 0..n {
+                cost[j] = p.c[j] + q_dot(p, j, x) - aty[j]
+                aty[j] = 0.0
+                dx[j] = 0.0
+            }
+            for i in 0..m {
+                activity[i] = dot_row(p.a, i, x)
+                dy[i] = 0.0
+            }
+        }
+        // Read every Q row before overwriting any component of the primal point.
+        for j in 0..n {
+            if s.single {
+                let q = if p.q.val.is_empty() { 0.0 } else { working_dot(p.q, j, dx, 1, true) }
+                let g = cost[j].to_f32() + q.to_f32() - aty[j].to_f32()
+                let next = dx[j].to_f32() - tau[j].to_f32() * g
+                extrapolated[j] = std.num.clamp(next, (p.lower[j] - x[j]).to_f32(), (p.upper[j] - x[j]).to_f32()).to_f64()
+            } else {
+                let g = p.c[j] + q_dot(p, j, x) - aty[j]
+                extrapolated[j] = std.num.clamp(x[j] - tau[j] * g, p.lower[j], p.upper[j])
+            }
+            if !extrapolated[j].is_finite() {
+                return Solution { status: "NumericalError", x: move x, y: move y, iterations: iteration }
+            }
+        }
+        for j in 0..n {
+            let next = extrapolated[j]
+            if s.single {
+                extrapolated[j] = (2.0f32 * next.to_f32() - dx[j].to_f32()).to_f64()
+                dx[j] = next
+            } else {
+                extrapolated[j] = 2.0 * next - x[j]
+                x[j] = next
+            }
+        }
+        product(p.a, extrapolated, mut ax, s.grid_cols, s)
+        let block: u64 = 0
+        let i: u64 = 0
+        while i < m {
+            if block < p.cones.len() && p.cones[block].start == i {
+                let end = i + p.cones[block].offset.len()
+                for k in i..end {
+                    let b = p.cones[block].offset[k - i]
+                    if s.single {
+                        let v = (activity[k] + b).to_f32() + ax[k].to_f32()
+                        dy[k] = (y[k].to_f32() + dy[k].to_f32() - sigma[k].to_f32() * v).to_f64()
+                    } else {
+                        y[k] -= sigma[k] * (ax[k] + b)
+                    }
+                }
+                if s.single {
+                    project_cone_single(mut dy, i, end)
+                    for k in i..end { dy[k] = (dy[k].to_f32() - y[k].to_f32()).to_f64() }
+                } else {
+                    project_cone(mut y, i, end)
+                }
+                block += 1
+                i = end
+            } else {
+                if s.single {
+                    let step = sigma[i].to_f32()
+                    let v = ax[i].to_f32()
+                    let target = v - (y[i].to_f32() + dy[i].to_f32()) / step
+                    let b = std.num.clamp(target, (p.row_lower[i] - activity[i]).to_f32(), (p.row_upper[i] - activity[i]).to_f32())
+                    dy[i] = if target == b { -y[i] } else { (dy[i].to_f32() - step * (v - b)).to_f64() }
+                } else {
+                    let target = ax[i] - y[i] / sigma[i]
+                    let b = std.num.clamp(target, p.row_lower[i], p.row_upper[i])
+                    y[i] = if target == b { 0.0 } else { y[i] - sigma[i] * (ax[i] - b) }
+                }
+                i += 1
+            }
+        }
+        iteration += 1
+        let count = iteration
+        let stop = progress(count, 0, std.f64.NAN, std.f64.NAN)
+        if observe && s.single {
+            for j in 0..n { extrapolated[j] = std.num.clamp(x[j] + dx[j], p.lower[j], p.upper[j]) }
+            stop = stop || !hook(count, extrapolated)
+        } else if observe { stop = stop || !hook(count, x) }
+        let timed = expired(s.deadline)
+        let checkpoint = count == s.limit || count % s.every == 0 || timed || stop
+        if s.single && checkpoint {
+            for j in 0..n { x[j] = std.num.clamp(x[j] + dx[j], p.lower[j], p.upper[j]) }
+            for k in 0..m { y[k] += dy[k] }
+        }
+        if stop { return Solution { status: "Interrupted", x: move x, y: move y, iterations: count } }
+        if s.single && !checkpoint {
+            product(at, dy, mut aty, s.grid_rows, s)
+        } else if gather && !checkpoint {
+            product(at, y, mut aty, s.grid_rows, s)
+        } else {
+            transpose_mul(p.a, y, mut aty)
+        }
+        if checkpoint && pdhg_optimal(p, x, y, aty, mut ax, s.tol) {
+            return Solution { status: "Optimal", x: move x, y: move y, iterations: count }
+        }
+        if !p.cones.is_empty() && p.q.val.is_empty() && checkpoint && count >= check_ray {
+            if recover_conic_ray(p, y) is .Some(proof) {
+                return Solution { status: "Infeasible", iterations: count, x: move x, y: move y, certificate: .Some(move proof) }
+            }
+            check_ray = if count < std.u64.MAX / 2 { count * 2 } else { std.u64.MAX }
+        }
+        if linear && checkpoint && count >= check_ray {
+            // Rays never establish a status by magnitude alone. Verify the
+            // candidate in original units before reporting either stop.
+            if farkas_check(p, y, mut prices_lo, mut prices_hi) {
+                let proof = Certificate.Infeasible(y.clone())
+                return Solution { status: "Infeasible", iterations: count, x: move x, y: move y, certificate: .Some(move proof) }
+            }
+            if hsd_inside(p, x, true) && hsd_inside(p, x, false) {
+                let proof = Certificate.Unbounded { feasible: x.clone(), direction: x.clone() }
+                return Solution { status: "Unbounded", iterations: count, x: move x, y: move y, certificate: .Some(move proof) }
+            }
+            check_ray = if count < std.u64.MAX / 2 { count * 2 } else { std.u64.MAX }
+        }
+        // A QP with high curvature can make primal feasibility converge
+        // much more slowly than stationarity. Rebalance the two metrics
+        // without scaling the quadratic term or changing the stopping tests.
+        if adjustable && checkpoint && count >= adjust_at && count < s.limit {
+            if diagnostics(p, x, y) is .Some(d) {
+                let ratio = d.primal / std.num.max(1e-14, d.dual)
+                let factor = if ratio > 4.0 { std.num.min(10.0, ratio.sqrt()) }
+                    else if ratio < 0.25 { std.num.max(0.1, ratio.sqrt()) } else { 1.0 }
+                let next = std.num.clamp(weight * factor, 0.01, 1e4)
+                for step in mut sigma { step *= next / weight }
+                for j in 0..n { tau[j] = step_size(metric[j] * next + curvature[j]) }
+                weight = next
+            }
+            adjust_at = if count < std.u64.MAX - 4096 { count + 4096 } else { std.u64.MAX }
+        }
+        if try_linear && checkpoint && count >= 512 && count < s.limit && !timed {
+            try_linear = false
+            if polish_linear(p, s, mut iteration, progress) is .Some(sol) { return move sol }
+            if progress(iteration, 0, std.f64.NAN, std.f64.NAN) {
+                return Solution { status: "Interrupted", x: move x, y: move y, iterations: iteration }
+            }
+        }
+        if checkpoint && count >= polish_at {
+            if polish_qp(p, x, y, s, count) is .Some(point) { return move point }
+            // A rejected recovery still consumes the iterations it used.
+            // Observation hooks require uninterrupted first-order updates.
+            if adjustable && !observe && !s.single && n + m <= 4096 && count < s.limit && !timed {
+                if interior_qp(p, x.clone(), y.clone(), s, mut iteration, progress) is .Some(point) {
+                    return move point
+                }
+                if expired(s.deadline) {
+                    return Solution { status: "TimeLimit", x: move x, y: move y, iterations: iteration }
+                }
+            }
+            polish_at = if count < std.u64.MAX / 4 { count * 4 } else { std.u64.MAX }
+        }
+        if timed && count < s.limit {
+            return Solution { status: "TimeLimit", x: move x, y: move y, iterations: count }
+        }
+    }
+    Solution { status: "IterationLimit", x: move x, y: move y, iterations: s.limit }
+}
+
+priv fn project_cone_single(mut y: Vec<f64>, start: u64, end: u64) {
+    let norm = 0.0f32
+    for i in (start + 1)..end { norm = norm.hypot(y[i].to_f32()) }
+    let head = y[start].to_f32()
+    if head >= norm { return }
+    let radius = std.num.max(0.0f32, 0.5f32 * (head + norm))
+    y[start] = radius.to_f64()
+    for i in (start + 1)..end {
+        y[i] = if radius == 0.0 { 0.0 } else { (y[i].to_f32() * (radius / norm)).to_f64() }
+    }
+}
+
+test "pdhg solves the bounded LP and honors its iteration budget" {
+    let p = Problem {
+        c: [-1.0, -2.0], lower: [0.0, 0.0], upper: [3.0, 3.0],
+        a: Csr { ptr: [0, 2], col: [0, 1], val: [1.0, 1.0] },
+        row_lower: [std.f64.NEG_INFINITY], row_upper: [4.0],
+    }
+    assert pdhg(p, 1, 1e-8, 1).status == "IterationLimit"
+    let s = pdhg(p, 1000, 1e-8, 16)
+    assert s.status == "Optimal"
+    assert (objective(p, s.x) + 7.0).abs() < 1e-6
+}
+
+test "pdhg projects a shifted second-order cone" {
+    let p = Problem {
+        c: [1.0], lower: [0.0], upper: [std.f64.INFINITY],
+        a: Csr { ptr: [0, 1, 1, 1], col: [0], val: [1.0] },
+        row_lower: [std.f64.NEG_INFINITY, std.f64.NEG_INFINITY, std.f64.NEG_INFINITY],
+        row_upper: [std.f64.INFINITY, std.f64.INFINITY, std.f64.INFINITY],
+        cones: [Cone { start: 0, offset: [0.0, 3.0, 4.0] }],
+    }
+    let s = pdhg(p, 1000, 1e-8, 16)
+    assert s.status == "Optimal"
+    assert (s.x[0] - 5.0).abs() < 1e-6
+}
+
+test "pdhg uses both off-diagonal entries of the Hessian" {
+    let p = Problem {
+        c: [-4.0, -5.0], lower: [0.0, 0.0], upper: [4.0, 4.0],
+        q: Csr { ptr: [0, 2, 4], col: [0, 1, 0, 1], val: [2.0, 1.0, 1.0, 2.0] },
+    }
+    let s = pdhg(p, 1000, 1e-9, 16)
+    assert s.status == "Optimal"
+    assert (s.x[0] - 1.0).abs() < 1e-6
+    assert (s.x[1] - 2.0).abs() < 1e-6
+}
+
+test "long PDHG runs reuse the same work buffers" {
+    let p = Problem {
+        c: [-1.0], lower: [0.0], upper: [10000.0],
+        a: Csr { ptr: [0, 1], col: [0], val: [1.0] },
+        row_lower: [0.0], row_upper: [10000.0],
+    }
+    let before = std.perf.heap_allocs()
+    let short = pdhg(p, 1, 1e-6, 1)
+    let middle = std.perf.heap_allocs()
+    let long = pdhg(p, 4096, 1e-6, 1)
+    let after = std.perf.heap_allocs()
+    assert short.iterations == 1 && long.iterations == 4096
+    assert long.status == "IterationLimit"
+    assert after - middle == middle - before
+}

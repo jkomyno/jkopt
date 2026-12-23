@@ -1,0 +1,441 @@
+namespace jkopt
+
+// src/pdlp/milp/mir/aggregate.rs. Estimate the best divisor and bound
+// complement in ordinary arithmetic. Rebuild the selected inequality
+// with outward rounding before testing its efficacy in original units.
+priv fn ra_exact(v: f64) -> RmRange { RmRange { lo: v, hi: v } }
+
+priv fn ra_plus(a: RmRange, b: RmRange) -> RmRange {
+    RmRange { lo: rm_round_sum(a.lo, b.lo).lo, hi: rm_round_sum(a.hi, b.hi).hi }
+}
+
+priv fn ra_times(x: RmRange, s: f64) -> RmRange {
+    let a = if s < 0.0 { x.hi } else { x.lo }
+    let b = if s < 0.0 { x.lo } else { x.hi }
+    RmRange { lo: rm_round_product(a, s).lo, hi: rm_round_product(b, s).hi }
+}
+
+priv fn ra_over(x: RmRange, s: f64) -> RmRange {
+    let a = if s < 0.0 { x.hi } else { x.lo }
+    let b = if s < 0.0 { x.lo } else { x.hi }
+    RmRange { lo: rm_round_quotient(a, s).lo, hi: rm_round_quotient(b, s).hi }
+}
+
+priv fn ra_neg(x: RmRange) -> RmRange { RmRange { lo: -x.hi, hi: -x.lo } }
+priv fn ra_mid(x: RmRange) -> f64 { 0.5 * x.lo + 0.5 * x.hi }
+
+@derive(Copy)
+priv struct RaLink { side: f64, rhs: f64, ax: f64, y: u64, ay: f64 }
+
+priv fn ra_slack(link: RaLink, x: f64, y: f64) -> f64 {
+    link.side * (link.rhs - link.ax * x - link.ay * y)
+}
+
+@derive(Copy)
+priv enum RaSubstitute { Lower, Upper, Link(RaLink) }
+
+@derive(Copy)
+priv struct RaBound { how: RaSubstitute, distance: f64 }
+
+@derive(Copy)
+priv struct RaTerm { col: u64, coef: RmRange }
+
+@derive(Copy)
+priv struct RaInt { col: u64, coef: RmRange, lower: f64, upper: f64 }
+
+priv struct RaCont { col: u64, how: RaSubstitute, coef: RmRange, value: f64 }
+
+priv struct RaBase {
+    rhs: RmRange
+    ints: Vec<RaInt> = []
+    conts: Vec<RaCont> = []
+}
+
+priv struct RaSeparator {
+    rows: u64
+    columns: Csr
+    activity: Vec<f64> = []
+    links: Vec<Vec<RaLink>> = []
+    coef: Vec<RmRange> = []
+    member: Vec<bool> = []
+    support: Vec<u64> = []
+    rhs: RmRange = RmRange { lo: 0.0, hi: 0.0 }
+    used: Vec<u64> = []
+}
+
+priv fn ra_clear(mut s: RaSeparator) {
+    for j in s.support {
+        s.coef[j] = ra_exact(0.0)
+        s.member[j] = false
+    }
+    s.support.clear()
+    s.used.clear()
+    s.rhs = ra_exact(0.0)
+}
+
+priv fn ra_add(mut s: RaSeparator, p: Problem, i: u64, weight: f64) {
+    let side = if weight > 0.0 { p.row_upper[i] } else { p.row_lower[i] }
+    s.rhs = ra_plus(s.rhs, ra_times(ra_exact(side), weight))
+    for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+        let j = p.a.col[k]
+        if !s.member[j] { s.member[j] = true; s.support.push(j) }
+        s.coef[j] = ra_plus(s.coef[j], ra_times(ra_exact(p.a.val[k]), weight))
+    }
+    s.used.push(i)
+}
+
+priv fn ra_substitute(s: RaSeparator, p: Problem, x: Vec<f64>, j: u64) -> Option<RaBound> {
+    let low: Option<RaBound> = .None
+    let high: Option<RaBound> = .None
+    if p.lower[j].is_finite() {
+        low = .Some(RaBound { how: .Lower, distance: std.num.max(x[j] - p.lower[j], 0.0) })
+    }
+    if p.upper[j].is_finite() {
+        high = .Some(RaBound { how: .Upper, distance: std.num.max(p.upper[j] - x[j], 0.0) })
+    }
+    for link in s.links[j] {
+        let d = std.num.max(ra_slack(link, x[j], x[link.y]), 0.0) / link.ax.abs()
+        let upper = link.side * link.ax > 0.0
+        let current = if upper { high } else { low }
+        if current is .Some(b) && d > b.distance { continue }
+        let bound = RaBound { how: .Link(link), distance: d }
+        if upper { high = .Some(bound) } else { low = .Some(bound) }
+    }
+    let .Some(a) = low else { return high }
+    let .Some(b) = high else { return low }
+    if a.distance < b.distance || a.distance == b.distance && (a.how is .Link(_) || !(b.how is .Link(_))) {
+        low
+    } else { high }
+}
+
+priv fn ra_base(s: RaSeparator, p: Problem, integer: Vec<bool>, x: Vec<f64>) -> Option<RaBase> {
+    let b = RaBase { rhs: s.rhs }
+    let ints: Vec<RaTerm> = []
+    for j in s.support {
+        let c = s.coef[j]
+        if c.lo == 0.0 && c.hi == 0.0 { continue }
+        if integer[j] { ints.push(RaTerm { col: j, coef: c }); continue }
+        let .Some(sub) = ra_substitute(s, p, x, j) else { return .None }
+        let coef = c
+        let value: f64 = 0.0
+        match sub.how {
+            .Lower => {
+                b.rhs = ra_plus(b.rhs, ra_neg(ra_times(c, p.lower[j])))
+                value = x[j] - p.lower[j]
+            },
+            .Upper => {
+                b.rhs = ra_plus(b.rhs, ra_neg(ra_times(c, p.upper[j])))
+                coef = ra_neg(c)
+                value = p.upper[j] - x[j]
+            },
+            .Link(link) => {
+                let t = ra_over(c, link.ax)
+                b.rhs = ra_plus(b.rhs, ra_neg(ra_times(t, link.rhs)))
+                ints.push(RaTerm { col: link.y, coef: ra_neg(ra_times(t, link.ay)) })
+                coef = ra_times(t, -link.side)
+                value = ra_slack(link, x[j], x[link.y])
+            },
+        }
+        b.conts.push(RaCont { col: j, how: sub.how, coef: coef, value: std.num.max(value, 0.0) })
+    }
+    ints.sort_by { (a: RaTerm, z: RaTerm) -> Ordering => a.col.cmp(z.col) }
+    for t in ints {
+        let k = b.ints.len()
+        if k != 0 && b.ints[k - 1].col == t.col { b.ints[k - 1].coef = ra_plus(b.ints[k - 1].coef, t.coef) }
+        else {
+            let lo = p.lower[t.col]
+            let hi = p.upper[t.col]
+            if !lo.is_finite() || lo.floor() != lo { lo = std.f64.NEG_INFINITY }
+            if !hi.is_finite() || hi.floor() != hi { hi = std.f64.INFINITY }
+            if !lo.is_finite() && !hi.is_finite() { return .None }
+            b.ints.push(RaInt { col: t.col, coef: t.coef, lower: lo, upper: hi })
+        }
+    }
+    .Some(move b)
+}
+
+priv fn ra_offset(x: Vec<f64>, t: RaInt, up: bool) -> f64 {
+    if up { t.upper - x[t.col] } else { x[t.col] - t.lower }
+}
+
+priv fn ra_estimate(b: RaBase, x: Vec<f64>, flips: Vec<bool>, delta: f64) -> Option<f64> {
+    let beta = ra_mid(b.rhs)
+    for k in 0..b.ints.len() {
+        let t = b.ints[k]
+        beta -= ra_mid(t.coef) * (if flips[k] { t.upper } else { t.lower })
+    }
+    let ratio = beta / delta
+    let f0 = ratio - ratio.floor()
+    if !(f0 >= 0.05 && f0 <= 0.999) { return .None }
+    let violation = -ratio.floor()
+    let norm: f64 = 0.0
+    for k in 0..b.ints.len() {
+        let t = b.ints[k]
+        let a = (if flips[k] { -ra_mid(t.coef) } else { ra_mid(t.coef) }) / delta
+        let g = a.floor() + std.num.max(a - a.floor() - f0, 0.0) / (1.0 - f0)
+        violation += g * std.num.max(ra_offset(x, t, flips[k]), 0.0)
+        norm += g * g
+    }
+    for c in b.conts {
+        let a = ra_mid(c.coef) / delta
+        if a < 0.0 {
+            let g = a / (1.0 - f0)
+            violation += g * c.value
+            norm += g * g
+        }
+    }
+    if norm > 0.0 { .Some(violation / norm.sqrt()) } else { .None }
+}
+
+@derive(Copy)
+priv struct RaInner { distance: f64, idx: u64 }
+
+priv fn ra_cut(s: RaSeparator, p: Problem, integer: Vec<bool>, x: Vec<f64>) -> Option<RmCut> {
+    let .Some(b) = ra_base(s, p, integer, x) else { return .None }
+    let flips: Vec<bool> = []
+    let inner: Vec<RaInner> = []
+    for k in 0..b.ints.len() {
+        let t = b.ints[k]
+        let up = !t.lower.is_finite() || t.upper.is_finite() && ra_offset(x, t, true) < ra_offset(x, t, false)
+        flips.push(up)
+        let v = ra_offset(x, t, up)
+        let a = ra_mid(t.coef).abs()
+        if v > 1e-6 && v < t.upper - t.lower - 1e-6 && a > 1e-6 && a.is_finite() {
+            inner.push(RaInner { distance: v, idx: k })
+        }
+    }
+    inner.sort_by { (l: RaInner, r: RaInner) -> Ordering =>
+        if l.distance > r.distance { .Less } else if l.distance < r.distance { .Greater } else { .Equal }
+    }
+    let deltas: Vec<f64> = []
+    for part in inner {
+        let d = ra_mid(b.ints[part.idx].coef).abs()
+        let unique = for e in deltas { if (e - d).abs() <= 1e-9 * e { break false } } else { true }
+        if unique { deltas.push(d) }
+        if deltas.len() == 8 { break }
+    }
+    let first: f64 = 0.0
+    let score = std.f64.NEG_INFINITY
+    for d in deltas {
+        if ra_estimate(b, x, flips, d) is .Some(e) && e >= score { score = e; first = d }
+    }
+    if first == 0.0 { return .None }
+    let delta = first
+    for k in [2.0f64, 4.0, 8.0] {
+        if ra_estimate(b, x, flips, first / k) is .Some(e) && e > score {
+            score = e
+            delta = first / k
+        }
+    }
+    for part in inner {
+        let k = part.idx
+        if !b.ints[k].lower.is_finite() || !b.ints[k].upper.is_finite() { continue }
+        flips[k] = !flips[k]
+        if ra_estimate(b, x, flips, delta) is .Some(e) && e > score { score = e }
+        else { flips[k] = !flips[k] }
+    }
+    if score < 1e-4 { return .None }
+    ra_derive(p, b, x, flips, delta)
+}
+
+priv fn ra_derive(p: Problem, base: RaBase, x: Vec<f64>, flips: Vec<bool>, delta: f64) -> Option<RmCut> {
+    let beta = base.rhs
+    for k in 0..base.ints.len() {
+        let t = base.ints[k]
+        beta = ra_plus(beta, ra_neg(ra_times(t.coef, if flips[k] { t.upper } else { t.lower })))
+    }
+    let b = rm_round_quotient(beta.hi, delta).hi
+    let floor = b.floor()
+    let f0 = ra_plus(ra_exact(b), ra_exact(-floor))
+    if !b.is_finite() || f0.lo < 0.05 || f0.hi > 0.999 { return .None }
+    let low = rm_round_sum(1.0, -f0.hi).lo
+    let high = rm_round_sum(1.0, -f0.lo).hi
+    let terms: Vec<RaTerm> = []
+    let rhs = ra_exact(floor)
+    for k in 0..base.ints.len() {
+        let t = base.ints[k]
+        let a = if flips[k] { -t.coef.hi } else { t.coef.lo }
+        let q = rm_round_quotient(a, delta).lo
+        let f = rm_round_sum(q, -q.floor()).lo
+        let gap = rm_round_sum(f, -f0.hi).lo
+        let lift = if gap > 0.0 { rm_round_quotient(gap, high).lo } else { 0.0 }
+        let g = rm_round_sum(q.floor(), lift).lo
+        if g == 0.0 { continue }
+        if flips[k] {
+            terms.push(RaTerm { col: t.col, coef: ra_exact(-g) })
+            rhs = ra_plus(rhs, ra_neg(ra_times(ra_exact(g), t.upper)))
+        } else {
+            terms.push(RaTerm { col: t.col, coef: ra_exact(g) })
+            rhs = ra_plus(rhs, ra_times(ra_exact(g), t.lower))
+        }
+    }
+    for c in base.conts {
+        let q = rm_round_quotient(c.coef.lo, delta).lo
+        if q >= 0.0 { continue }
+        let g = rm_round_quotient(q, low).lo
+        let j = c.col
+        match c.how {
+            .Lower => {
+                terms.push(RaTerm { col: j, coef: ra_exact(g) })
+                rhs = ra_plus(rhs, ra_times(ra_exact(g), p.lower[j]))
+            },
+            .Upper => {
+                terms.push(RaTerm { col: j, coef: ra_exact(-g) })
+                rhs = ra_plus(rhs, ra_neg(ra_times(ra_exact(g), p.upper[j])))
+            },
+            .Link(link) => {
+                let r = ra_exact(-g * link.side)
+                terms.push(RaTerm { col: j, coef: ra_times(r, link.ax) })
+                terms.push(RaTerm { col: link.y, coef: ra_times(r, link.ay) })
+                rhs = ra_plus(rhs, ra_times(r, link.rhs))
+            },
+        }
+    }
+    terms.sort_by { (a: RaTerm, z: RaTerm) -> Ordering => a.col.cmp(z.col) }
+    let cut = RmCut { rhs: rhs.hi }
+    let k = 0u64
+    while k < terms.len() {
+        let j = terms[k].col
+        let c = ra_exact(0.0)
+        while k < terms.len() && terms[k].col == j {
+            c = ra_plus(c, terms[k].coef)
+            k += 1
+        }
+        let v = c.lo
+        if c.lo != c.hi {
+            let w = rm_round_sum(c.hi, -c.lo).hi
+            let l = p.lower[j]
+            let u = p.upper[j]
+            if !l.is_finite() && !u.is_finite() { return .None }
+            let penalty = if l.is_finite() { rm_round_product(w, std.num.max(-l, 0.0)).hi } else { std.f64.INFINITY }
+            if u.is_finite() {
+                let above = rm_round_product(w, std.num.max(u, 0.0)).hi
+                if !l.is_finite() || above < penalty { penalty = above; v = c.hi }
+            }
+            cut.rhs = rm_round_sum(cut.rhs, penalty).hi
+        }
+        if v != 0.0 { cut.cols.push(j); cut.vals.push(v) }
+    }
+    let largest: f64 = 0.0
+    for v in cut.vals { largest = std.num.max(largest, v.abs()) }
+    if !largest.is_finite() || largest == 0.0 { return .None }
+    let kept = 0u64
+    for i in 0..cut.cols.len() {
+        let j = cut.cols[i]
+        let v = cut.vals[i]
+        if v.abs() * 1e6 < largest {
+            let bound = if v > 0.0 { p.lower[j] } else { p.upper[j] }
+            if !bound.is_finite() { return .None }
+            cut.rhs = rm_round_sum(cut.rhs, rm_round_product(-v, bound).hi).hi
+        } else {
+            cut.cols[kept] = j
+            cut.vals[kept] = v
+            kept += 1
+        }
+    }
+    while cut.cols.len() > kept {
+        let _ = cut.cols.pop() ?? return .None
+        let _ = cut.vals.pop() ?? return .None
+    }
+    let norm = re_norm(cut.vals)
+    let activity: f64 = 0.0
+    for i in 0..cut.cols.len() { activity += cut.vals[i] * x[cut.cols[i]] }
+    if !cut.rhs.is_finite() || (activity - cut.rhs) / norm < 1e-4 { return .None }
+    let scale = std.f64.exp2(-largest.log2().floor())
+    if !(cut.rhs * scale).is_finite() { return .None }
+    cut.rhs *= scale
+    for v in mut cut.vals { v *= scale }
+    .Some(move cut)
+}
+
+priv fn ra_eliminate(mut s: RaSeparator, p: Problem, integer: Vec<bool>, x: Vec<f64>) -> bool {
+    let best: f64 = 0.0
+    let row = std.u64.MAX
+    let weight: f64 = 0.0
+    for j in s.support {
+        let c = s.coef[j]
+        if integer[j] || c.lo <= 0.0 && c.hi >= 0.0 { continue }
+        let distance = match ra_substitute(s, p, x, j) {
+            .Some(b) => b.distance,
+            .None => std.f64.INFINITY,
+        }
+        if distance <= 1e-9 || best >= distance { continue }
+        let smallest = std.f64.INFINITY
+        for k in s.columns.ptr[j]..s.columns.ptr[j + 1] {
+            let r = s.columns.col[k]
+            if r >= s.rows { break }
+            if s.used.contains(r) { continue }
+            let w = -ra_mid(c) / s.columns.val[k]
+            let slack = ((if w > 0.0 { p.row_upper[r] } else { p.row_lower[r] }) - s.activity[r]) * w
+            if slack.is_finite() && slack < smallest {
+                smallest = std.num.max(slack, 0.0)
+                best = distance
+                row = r
+                weight = w
+            }
+        }
+    }
+    if row == std.u64.MAX { return false }
+    ra_add(mut s, p, row, weight)
+    true
+}
+
+@derive(Copy)
+priv struct RaStart { score: f64, row: u64, weight: f64 }
+
+priv fn rm_aggregate(p: Problem, integer: Vec<bool>, x: Vec<f64>, rows: u64, deadline: u64) -> Vec<RmCut> {
+    let n = p.c.len()
+    let s = RaSeparator { rows: rows, columns: re_transpose(p.a, n) }
+    for _ in 0..n { s.links.push([]); s.coef.push(ra_exact(0.0)); s.member.push(false) }
+    for i in 0..rows {
+        let a = p.a.ptr[i]
+        if p.a.ptr[i + 1] - a != 2 { continue }
+        let j = p.a.col[a]
+        let k = p.a.col[a + 1]
+        if integer[j] == integer[k] { continue }
+        let c = if integer[j] { k } else { j }
+        let y = if integer[j] { j } else { k }
+        let ax = p.a.val[if integer[j] { a + 1 } else { a }]
+        let ay = p.a.val[if integer[j] { a } else { a + 1 }]
+        if ax == 0.0 || ay == 0.0 || !p.lower[y].is_finite() || !p.upper[y].is_finite() { continue }
+        for side in [1.0f64, -1.0] {
+            let rhs = if side > 0.0 { p.row_upper[i] } else { p.row_lower[i] }
+            if rhs.is_finite() {
+                s.links[c].push(RaLink { side: side, rhs: rhs, ax: ax, y: y, ay: ay })
+            }
+        }
+    }
+    let starts: Vec<RaStart> = []
+    for i in 0..rows {
+        let level = re_dot(p.a, i, x)
+        s.activity.push(level)
+        let scale: f64 = 0.0
+        let possible = false
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            scale = std.num.max(scale, p.a.val[k].abs())
+            let j = p.a.col[k]
+            if integer[j] || !s.links[j].is_empty() { possible = true }
+        }
+        if scale == 0.0 || !possible { continue }
+        for weight in [1.0f64, -1.0] {
+            let slack = if weight > 0.0 { p.row_upper[i] - level } else { level - p.row_lower[i] }
+            if slack.is_finite() {
+                starts.push(RaStart { score: std.num.max(slack, 0.0) / scale, row: i, weight: weight })
+            }
+        }
+    }
+    starts.sort_by { (l: RaStart, r: RaStart) -> Ordering =>
+        if l.score < r.score { .Less } else if l.score > r.score { .Greater } else { .Equal }
+    }
+    let cuts: Vec<RmCut> = []
+    for i in 0..std.num.min(starts.len(), 2000) {
+        if expired(deadline) { break }
+        ra_clear(mut s)
+        ra_add(mut s, p, starts[i].row, starts[i].weight)
+        for k in 0..=5 {
+            if ra_cut(s, p, integer, x) is .Some(cut) { cuts.push(move cut); break }
+            if k == 5 || !ra_eliminate(mut s, p, integer, x) { break }
+        }
+    }
+    move cuts
+}

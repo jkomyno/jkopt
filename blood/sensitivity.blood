@@ -1,0 +1,317 @@
+namespace jkopt
+
+/// Changes or gradients in the original objective sense. Matrix entries
+/// follow CSR storage. An empty input vector supplies zeros of that size.
+pub struct ProblemTangent {
+    pub objective: Vec<f64> = []
+    pub row_lower: Vec<f64> = []
+    pub row_upper: Vec<f64> = []
+    pub var_lower: Vec<f64> = []
+    pub var_upper: Vec<f64> = []
+    pub constraints: Vec<f64> = []
+    pub quadratic: Vec<f64> = []
+}
+
+/// Changes or gradients in primal values, user-facing duals and objective.
+pub struct SolutionTangent {
+    pub x: Vec<f64> = []
+    pub y: Vec<f64> = []
+    pub objective: f64 = 0.0
+}
+
+@derive(Copy, Eq)
+priv enum ActiveSide {
+    Inactive,
+    Lower,
+    Upper,
+}
+
+/// A refined point and its factored derivative system. Dimensions n and m
+/// count variables and rows. nnz and qnnz count stored A and Q coefficients.
+pub struct Sensitivity {
+    pub n: u64
+    pub m: u64
+    pub nnz: u64
+    pub qnnz: u64
+    priv sign: f64
+    priv a: Csr
+    priv q: Csr
+    priv x: Vec<f64>
+    priv y: Vec<f64>
+    priv slope: Vec<f64>
+    priv rows: Vec<ActiveSide>
+    priv vars: Vec<ActiveSide>
+    priv system: SensitivitySystem
+}
+
+@derive(Copy)
+priv struct ActivePair {
+    priv lo: f64
+    priv hi: f64
+    priv multiplier: f64
+    priv fixed: bool
+}
+
+priv fn active_pair(v: f64, lo: f64, hi: f64, price: f64, scale: f64, cost: f64) -> ActivePair {
+    ActivePair {
+        lo: if lo.is_finite() { (v - lo) / (scale + lo.abs()) } else { std.f64.INFINITY },
+        hi: if hi.is_finite() { (hi - v) / (scale + hi.abs()) } else { std.f64.INFINITY },
+        multiplier: price * scale / cost, fixed: lo == hi,
+    }
+}
+
+priv fn active_guess(pair: ActivePair) -> ActiveSide {
+    if pair.multiplier > 0.0 {
+        if pair.fixed || pair.multiplier > pair.lo { return .Lower }
+    } else if pair.fixed || -pair.multiplier > pair.hi { return .Upper }
+    .Inactive
+}
+
+@derive(Copy)
+priv struct ActiveCheck {
+    priv changed: bool = false
+    priv degenerate: bool = false
+}
+
+priv fn active_check(pair: ActivePair, mut side: ActiveSide, mut verdict: ActiveCheck) {
+    if pair.fixed { return }
+    let distance = 0.0
+    let other: ActiveSide = .Inactive
+    match side {
+        .Lower => distance = pair.multiplier,
+        .Upper => distance = -pair.multiplier,
+        .Inactive => {
+            distance = std.num.min(pair.lo, pair.hi)
+            other = if pair.lo < pair.hi { .Lower } else { .Upper }
+        },
+    }
+    if distance > 1e-9 { return }
+    if distance < -1e-9 {
+        side = other
+        verdict.changed = true
+    } else { verdict.degenerate = true }
+}
+
+priv fn active_value(side: ActiveSide, lower: Vec<f64>, upper: Vec<f64>, i: u64) -> f64 {
+    match side {
+        .Inactive => 0.0,
+        .Lower => if lower.is_empty() { 0.0 } else { lower[i] },
+        .Upper => if upper.is_empty() { 0.0 } else { upper[i] },
+    }
+}
+
+priv fn sensitivity_copy(a: Csr) -> Csr {
+    Csr { ptr: a.ptr.clone(), col: a.col.clone(), val: a.val.clone() }
+}
+
+/// Prepare derivatives at an optimal continuous LP or convex QP solution.
+/// Use internal minimization signs for the input point. Returns None on
+/// malformed data, nonunique solutions, degeneracy or failed refinement.
+pub fn sensitivity(p: Problem, solution: Solution) -> Option<Sensitivity> {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    if !valid_model(p) || solution.status != "Optimal" || !p.cones.is_empty() || !p.integers.is_empty()
+        || solution.x.len() != n || solution.y.len() != m
+        || !sensitivity_norm(solution.x).is_finite() || !sensitivity_norm(solution.y).is_finite() { return .None }
+    let point = Solution { status: "Optimal", x: solution.x.clone(), y: solution.y.clone() }
+    refine_active(p, mut point, true, std.u64.MAX)
+}
+
+// A degenerate face may contain a perfectly good optimum even when its
+// derivative is undefined. In solve mode accept it only after checking KKT.
+priv fn refine_active(p: Problem, mut point: Solution, derivative: bool, deadline: u64) -> Option<Sensitivity> {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    let sign = if p.maximize { -1.0 } else { 1.0 }
+    let cost = 1.0 + sensitivity_norm(p.c)
+    let x = std.mem.take(mut point.x)
+    let y = std.mem.take(mut point.y)
+    let aty = zeros(n)
+    let scale = zeros(m)
+    let rows: Vec<ActiveSide> = []
+    let vars: Vec<ActiveSide> = []
+    transpose_mul(p.a, y, mut aty)
+    for i in 0..m {
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] { scale[i] = std.num.max(scale[i], p.a.val[k].abs()) }
+        if scale[i] == 0.0 { scale[i] = 1.0 }
+        let pair = active_pair(dot_row(p.a, i, x), p.row_lower[i], p.row_upper[i], y[i], scale[i], cost)
+        rows.push(active_guess(pair))
+    }
+    for j in 0..n {
+        let reduced = p.c[j] + q_dot(p, j, x) - aty[j]
+        vars.push(active_guess(active_pair(x[j], p.lower[j], p.upper[j], reduced, 1.0, cost)))
+    }
+    let gradient = zeros(n)
+    let residual = zeros(m)
+    for _ in 0..11 {
+        if expired(deadline) { return .None }
+        let .Some(system) = sensitivity_system(p, rows, vars, deadline) else { return .None }
+        let regular = derivative && sensitivity_regular(system)
+        for j in 0..n {
+            if vars[j] != .Inactive { x[j] = active_value(vars[j], p.lower, p.upper, j) }
+        }
+        for i in 0..m { if rows[i] == .Inactive { y[i] = 0.0 } }
+        // Two corrections remove the solver error and then its rounding.
+        for _ in 0..2 {
+            transpose_mul(p.a, y, mut aty)
+            for j in 0..n { gradient[j] = aty[j] - p.c[j] - q_dot(p, j, x) }
+            for i in 0..m {
+                residual[i] = active_value(rows[i], p.row_lower, p.row_upper, i) - dot_row(p.a, i, x)
+            }
+            let .Some(step) = sensitivity_solve(system, gradient, residual, 1.0, regular) else { return .None }
+            for j in 0..n { x[j] += step.x[j] }
+            for i in 0..m { y[i] += step.y[i] }
+        }
+        let verdict = ActiveCheck {}
+        transpose_mul(p.a, y, mut aty)
+        let slope = zeros(n)
+        for j in 0..n {
+            let g = p.c[j] + q_dot(p, j, x)
+            let pair = active_pair(x[j], p.lower[j], p.upper[j], g - aty[j], 1.0, cost)
+            active_check(pair, mut vars[j], mut verdict)
+            slope[j] = sign * g
+        }
+        for i in 0..m {
+            let pair = active_pair(dot_row(p.a, i, x), p.row_lower[i], p.row_upper[i], y[i], scale[i], cost)
+            active_check(pair, mut rows[i], mut verdict)
+        }
+        if verdict.changed { continue }
+        if !derivative {
+            point.x = move x
+            point.y = move y
+            return .None
+        }
+        if !regular || verdict.degenerate || !sensitivity_norm(slope).is_finite()
+            || !sensitivity_norm(x).is_finite() || !sensitivity_norm(y).is_finite() { return .None }
+        for v in mut y { v *= sign }
+        return .Some(Sensitivity {
+            n, m, nnz: p.a.val.len(), qnnz: p.q.val.len(), sign,
+            a: sensitivity_copy(p.a), q: sensitivity_copy(p.q),
+            x: move x, y: move y, slope: move slope, rows: move rows, vars: move vars, system: move system,
+        })
+    }
+    .None
+}
+
+priv fn sensitivity_vector(v: Vec<f64>, n: u64) -> bool {
+    v.is_empty() || (v.len() == n && sensitivity_norm(v).is_finite())
+}
+
+priv fn sensitivity_data(s: Sensitivity, d: ProblemTangent) -> bool {
+    sensitivity_vector(d.objective, s.n) && sensitivity_vector(d.constraints, s.nnz)
+        && sensitivity_vector(d.quadratic, s.qnnz)
+        && sensitivity_vector(d.var_lower, s.n) && sensitivity_vector(d.var_upper, s.n)
+        && sensitivity_vector(d.row_lower, s.m) && sensitivity_vector(d.row_upper, s.m)
+}
+
+priv fn sensitivity_get(v: Vec<f64>, i: u64) -> f64 {
+    if v.is_empty() { 0.0 } else { v[i] }
+}
+
+/// Apply a data change. Move both sides of each equality or fixed variable
+/// together. Only the symmetric part of a Hessian change affects the point.
+/// Returns None on a shape mismatch, nonfinite data or an inaccurate solve.
+pub fn sensitivity_jvp(s: Sensitivity, delta: ProblemTangent) -> Option<SolutionTangent> {
+    if !sensitivity_data(s, delta) { return .None }
+    let dx = zeros(s.n)
+    let gradient = zeros(s.n)
+    let residual = zeros(s.m)
+    let value = 0.0
+    for j in 0..s.n {
+        dx[j] = active_value(s.vars[j], delta.var_lower, delta.var_upper, j)
+        let cost = sensitivity_get(delta.objective, j)
+        gradient[j] = -cost
+        value += cost * s.x[j]
+    }
+    if s.qnnz > 0 {
+        for i in 0..s.n {
+            gradient[i] -= s.sign * dot_row(s.q, i, dx)
+            for k in s.q.ptr[i]..s.q.ptr[i + 1] {
+                let j = s.q.col[k]
+                let half = 0.5 * sensitivity_get(delta.quadratic, k)
+                gradient[i] -= half * s.x[j]
+                gradient[j] -= half * s.x[i]
+                value += half * s.x[i] * s.x[j]
+            }
+        }
+    }
+    for i in 0..s.m {
+        residual[i] = active_value(s.rows[i], delta.row_lower, delta.row_upper, i) - dot_row(s.a, i, dx)
+        for k in s.a.ptr[i]..s.a.ptr[i + 1] {
+            let j = s.a.col[k]
+            let a = sensitivity_get(delta.constraints, k)
+            gradient[j] += a * s.y[i]
+            residual[i] -= a * s.x[j]
+        }
+    }
+    let .Some(step) = sensitivity_solve(s.system, gradient, residual, s.sign, true) else { return .None }
+    for j in 0..s.n {
+        step.x[j] += dx[j]
+        value += s.slope[j] * step.x[j]
+    }
+    if !value.is_finite() || !sensitivity_norm(step.x).is_finite() { return .None }
+    step.objective = value
+    .Some(move step)
+}
+
+/// Apply the transpose derivative. Sum the two bound gradients to recover
+/// the derivative of an equality's common value. Returns None on a shape
+/// mismatch, nonfinite data or an inaccurate solve.
+pub fn sensitivity_vjp(s: Sensitivity, upstream: SolutionTangent) -> Option<ProblemTangent> {
+    let w = upstream.objective
+    if !w.is_finite() || !sensitivity_vector(upstream.x, s.n) || !sensitivity_vector(upstream.y, s.m) {
+        return .None
+    }
+    let bound = zeros(s.n)
+    let minus = zeros(s.m)
+    for j in 0..s.n { bound[j] = sensitivity_get(upstream.x, j) + w * s.slope[j] }
+    for i in 0..s.m { minus[i] = -sensitivity_get(upstream.y, i) }
+    let .Some(adj) = sensitivity_solve(s.system, bound, minus, s.sign, true) else { return .None }
+    let result = ProblemTangent {
+        objective: zeros(s.n), var_lower: zeros(s.n), var_upper: zeros(s.n),
+        row_lower: zeros(s.m), row_upper: zeros(s.m),
+        constraints: zeros(s.nnz), quadratic: zeros(s.qnnz),
+    }
+    for i in 0..s.m {
+        let q = -adj.y[i]
+        match s.rows[i] {
+            .Lower => result.row_lower[i] = q,
+            .Upper => result.row_upper[i] = q,
+            .Inactive => {},
+        }
+        for k in s.a.ptr[i]..s.a.ptr[i + 1] {
+            let j = s.a.col[k]
+            result.constraints[k] = s.y[i] * adj.x[j] - q * s.x[j]
+            bound[j] -= s.a.val[k] * q
+        }
+    }
+    for i in 0..s.n {
+        result.objective[i] = w * s.x[i] - adj.x[i]
+        if s.qnnz > 0 {
+            for k in s.q.ptr[i]..s.q.ptr[i + 1] {
+                let j = s.q.col[k]
+                result.quadratic[k] = 0.5 * (w * s.x[i] * s.x[j] - adj.x[i] * s.x[j] - adj.x[j] * s.x[i])
+                bound[i] -= s.sign * s.q.val[k] * adj.x[j]
+            }
+        }
+        match s.vars[i] {
+            .Lower => result.var_lower[i] = bound[i],
+            .Upper => result.var_upper[i] = bound[i],
+            .Inactive => {},
+        }
+    }
+    if !sensitivity_data(s, result) { return .None }
+    .Some(move result)
+}
+
+
+// Attempt one active-set refinement after a long first-order run.
+// Leave the current iterate untouched on factorization or verification failure.
+priv fn polish_qp(p: Problem, x: Vec<f64>, y: Vec<f64>, s: Settings, it: u64) -> Option<Solution> {
+    if p.q.val.is_empty() || !p.cones.is_empty() || p.row_lower.is_empty()
+        || p.c.len() + p.row_lower.len() > 4096 || expired(s.deadline) { return .None }
+    let trial = Solution { status: "Optimal", x: x.clone(), y: y.clone(), iterations: it }
+    let _ = refine_active(p, mut trial, false, s.deadline)
+    if expired(s.deadline) || trial.x.is_empty() || !direct_accurate(p, trial.x, trial.y, s.tol) { return .None }
+    .Some(move trial)
+}

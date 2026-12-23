@@ -1,0 +1,175 @@
+namespace jkopt
+
+// src/pdlp/certificate.rs. The compensated products used for certificates
+// reject subnormal products as well as overflows before comparing signs.
+priv fn rp_cert_add(mut d: RpDot, a: f64, b: f64) {
+    if a != 0.0 && b != 0.0 {
+        let term = a * b
+        if !term.is_finite() || term.abs() < 2.2250738585072014e-308 {
+            d.error = std.f64.NAN
+            return
+        }
+    }
+    rp_add(mut d, a, b)
+}
+
+priv fn rp_cert_row(p: Problem, i: u64, x: Vec<f64>) -> RpDot {
+    let d = RpDot {}
+    for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+        rp_cert_add(mut d, p.a.val[k], x[p.a.col[k]])
+    }
+    d
+}
+
+priv fn rp_activity_minus(p: Problem, i: u64, x: Vec<f64>, rhs: f64) -> f64 {
+    let d = rp_cert_row(p, i, x)
+    if rhs != 0.0 { rp_cert_add(mut d, -1.0, rhs) }
+    d.sum + d.error
+}
+
+priv fn rp_row_residual(p: Problem, i: u64, x: Vec<f64>) -> f64 {
+    let d = rp_cert_row(p, i, x)
+    let v = d.sum + d.error
+    let lo = p.row_lower[i]
+    let hi = p.row_upper[i]
+    if !v.is_finite() { return std.f64.INFINITY }
+    if lo < v && v < hi { return 0.0 }
+    let side = if v <= lo { lo } else { hi }
+    if side != 0.0 { rp_cert_add(mut d, -1.0, side) }
+    let residual = d.sum + d.error
+    if lo != hi && ((side == lo && residual > 0.0) || (side == hi && residual < 0.0)) {
+        return 0.0
+    }
+    residual
+}
+
+@derive(Copy)
+priv struct RpMinimum { gap: f64, magnitude: f64 }
+
+priv fn rp_box_price(mut gap: RpDot, mut magnitude: f64, lower: f64, upper: f64, hi: f64, lo: f64) {
+    let multiplier = hi + lo
+    if multiplier == 0.0 { return }
+    let end = if multiplier > 0.0 { lower } else { upper }
+    rp_cert_add(mut gap, hi, end)
+    if lo != 0.0 { rp_cert_add(mut gap, lo, end) }
+    magnitude += (multiplier * end).abs()
+}
+
+priv fn rp_box_minimum(p: Problem, lo: Vec<f64>, hi: Vec<f64>, y: Vec<f64>, tail: Vec<f64>,
+                       cost: Option<f64>) -> RpMinimum {
+    let reduced: Vec<RpDot> = Vec.with_capacity(p.c.len())
+    for _ in p.c { reduced.push(RpDot {}) }
+    let gap = RpDot {}
+    if cost is .Some(sign) {
+        rp_cert_add(mut gap, sign, p.c0)
+        for j in 0..p.c.len() { rp_cert_add(mut reduced[j], sign, p.c[j]) }
+    }
+    let magnitude = 0.0
+    for i in 0..y.len() {
+        let low = if i < tail.len() { tail[i] } else { 0.0 }
+        if y[i] == 0.0 && low == 0.0 { continue }
+        rp_box_price(mut gap, mut magnitude, p.row_lower[i], p.row_upper[i], y[i], low)
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let j = p.a.col[k]
+            rp_cert_add(mut reduced[j], -y[i], p.a.val[k])
+            if low != 0.0 { rp_cert_add(mut reduced[j], -low, p.a.val[k]) }
+        }
+    }
+    for j in 0..reduced.len() {
+        rp_box_price(mut gap, mut magnitude, lo[j], hi[j], reduced[j].sum, reduced[j].error)
+    }
+    RpMinimum { gap: gap.sum + gap.error, magnitude }
+}
+
+priv fn rp_separates(p: Problem, y: Vec<f64>, lo: Vec<f64>, hi: Vec<f64>) -> bool {
+    if y.len() != p.row_lower.len() { return false }
+    let b = rp_box_minimum(p, lo, hi, y, [], .None)
+    b.gap.is_finite() && b.gap > 1e-10 * b.magnitude
+}
+
+priv fn rp_recedes(lo: f64, hi: f64, d: f64) -> bool {
+    d.is_finite() && (d >= 0.0 || lo.is_infinite()) && (d <= 0.0 || hi.is_infinite())
+}
+
+priv fn rp_improves(p: Problem, direction: Vec<f64>) -> bool {
+    if direction.len() != p.c.len() { return false }
+    let slope = RpDot {}
+    let magnitude = 0.0
+    for j in 0..direction.len() {
+        if !rp_recedes(p.lower[j], p.upper[j], direction[j]) { return false }
+        rp_cert_add(mut slope, p.c[j], direction[j])
+        magnitude += (p.c[j] * direction[j]).abs()
+    }
+    let v = slope.sum + slope.error
+    if !v.is_finite() || !(v < -1e-10 * magnitude) { return false }
+    for i in 0..p.row_lower.len() {
+        let d = rp_cert_row(p, i, direction)
+        if !rp_recedes(p.row_lower[i], p.row_upper[i], d.sum + d.error) { return false }
+    }
+    true
+}
+
+priv fn rp_is_feasible(p: Problem, x: Vec<f64>) -> bool {
+    if x.len() != p.c.len() { return false }
+    for j in 0..x.len() {
+        if !x[j].is_finite() || x[j] < p.lower[j] || x[j] > p.upper[j] { return false }
+    }
+    for i in 0..p.row_lower.len() {
+        if rp_row_residual(p, i, x) != 0.0 { return false }
+    }
+    true
+}
+
+priv fn rp_valid_ray(p: Problem, ray: Vec<f64>, farkas: bool) -> bool {
+    if farkas { rp_separates(p, ray, p.lower, p.upper) } else { rp_improves(p, ray) }
+}
+
+priv fn rp_checked_ray(p: Problem, move ray: Vec<f64>, farkas: bool) -> Option<Vec<f64>> {
+    let norm: f64 = 0.0
+    for v in ray { norm = std.num.max(norm, v.abs()) }
+    if norm == 0.0 { return .None }
+    for v in ray { if !v.is_finite() { return .None } }
+    if rp_valid_ray(p, ray, farkas) { return .Some(move ray) }
+    for threshold in [1e-12f64, 1e-10, 1e-8, 1e-5] {
+        let changed = false
+        for v in mut ray {
+            if v != 0.0 && v.abs() < threshold * norm {
+                v = 0.0
+                changed = true
+            }
+        }
+        if changed && rp_valid_ray(p, ray, farkas) { return .Some(move ray) }
+    }
+    for scale in [1.0f64, 10.0, 100.0] {
+        let trial: Vec<f64> = Vec.with_capacity(ray.len())
+        for v in ray { trial.push((v / norm * scale).round()) }
+        if rp_valid_ray(p, trial, farkas) { return .Some(move trial) }
+    }
+    .None
+}
+
+priv fn rp_detect(p: Problem, cx: Vec<f64>, cy: Vec<f64>, x: Vec<f64>, y: Vec<f64>) -> Option<Certificate> {
+    let ray: Vec<f64> = Vec.with_capacity(y.len())
+    for i in 0..y.len() {
+        let d = y[i] - cy[i]
+        ray.push(if (d > 0.0 && p.row_lower[i].is_infinite()) || (d < 0.0 && p.row_upper[i].is_infinite()) {
+            0.0
+        } else { d })
+    }
+    if rp_checked_ray(p, move ray, true) is .Some(proof) { return .Some(.Infeasible(move proof)) }
+    let trial: Vec<f64> = Vec.with_capacity(x.len())
+    for j in 0..x.len() {
+        let d = x[j] - cx[j]
+        trial.push(if rp_recedes(p.lower[j], p.upper[j], d) { d } else { 0.0 })
+    }
+    let direction = rp_checked_ray(p, move trial, false) ?? return .None
+    let feasible = if rp_is_feasible(p, cx) { cx.clone() }
+        else if rp_is_feasible(p, x) { x.clone() }
+        else {
+            let origin: Vec<f64> = Vec.with_capacity(x.len())
+            for j in 0..x.len() { origin.push(std.num.clamp(0.0, p.lower[j], p.upper[j])) }
+            if !rp_is_feasible(p, origin) { return .None }
+            move origin
+        }
+    .Some(.Unbounded { feasible: move feasible, direction: move direction })
+}

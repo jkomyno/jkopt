@@ -1,0 +1,142 @@
+namespace jkopt
+
+priv fn mip_gcd(a: u64, b: u64) -> u64 {
+    let x = a
+    let y = b
+    while y != 0 {
+        let r = x % y
+        x = y
+        y = r
+    }
+    x
+}
+
+// A row with exactly two odd coefficients constrains the parity difference
+// between those columns. Union by size keeps chains short for wide models.
+priv struct ParityForest {
+    priv parent: Vec<u64>
+    priv size: Vec<u64>
+    priv offset: Vec<u64>
+}
+
+priv fn compatible(mut forest: ParityForest, a: u64, b: u64, rhs: u64) -> bool {
+    let i = a
+    let j = b
+    let bit = rhs
+    while i != forest.parent[i] { bit ^= forest.offset[i]; i = forest.parent[i] }
+    while j != forest.parent[j] { bit ^= forest.offset[j]; j = forest.parent[j] }
+    if i == j { return bit == 0 }
+    if forest.size[i] < forest.size[j] {
+        let temp = i
+        i = j
+        j = temp
+    }
+    forest.parent[j] = i
+    forest.size[i] += forest.size[j]
+    forest.offset[j] = bit
+    true
+}
+
+// On an all-integer equality, all other terms contribute multiples of their
+// coefficient gcd. Enumerate short intervals in exact integer arithmetic.
+priv fn integer_equality(p: Problem, i: u64, mut lo: Vec<f64>, mut hi: Vec<f64>, mut forest: ParityForest) -> bool {
+    let b = p.row_upper[i]
+    if b.abs() > 1e9 { return true }
+    let start = p.a.ptr[i]
+    let end = p.a.ptr[i + 1]
+    let gcd = 0u64
+    let first = p.c.len()
+    let second = p.c.len()
+    let odd = 0u64
+    for k in start..end {
+        let v = p.a.val[k].abs()
+        if v.floor() != v || v > 1e8 { return true }
+        let u = v.to_u64()
+        gcd = mip_gcd(gcd, u)
+        if u % 2 == 1 {
+            odd += 1
+            if odd == 1 { first = p.a.col[k] } else { second = p.a.col[k] }
+        }
+    }
+    if gcd == 0 { return b == 0.0 }
+    if b.floor() != b || b.abs().to_u64() % gcd != 0 { return false }
+    if odd > 0 && odd <= 2 && !compatible(mut forest, first, second, b.abs().to_u64() % 2) { return false }
+    if end - start > 20 { return true }
+    for k in start..end {
+        let j = p.a.col[k]
+        if lo[j].abs() > 1e6 || hi[j].abs() > 1e6 || hi[j] - lo[j] > 128.0 { continue }
+        let divisor = 0u64
+        for t in start..end {
+            if k != t { divisor = mip_gcd(divisor, p.a.val[t].abs().to_u64()) }
+        }
+        if divisor < 2 { continue }
+        while lo[j] <= hi[j] && (b - lo[j] * p.a.val[k]).abs().to_u64() % divisor != 0 { lo[j] += 1.0 }
+        while lo[j] <= hi[j] && (b - hi[j] * p.a.val[k]).abs().to_u64() % divisor != 0 { hi[j] -= 1.0 }
+        if lo[j] > hi[j] { return false }
+    }
+    true
+}
+
+// Bound one variable at a time using a directed enclosure for every other
+// term. Use mixed rows only to recover missing endpoints.
+priv fn integer_domains(p: Problem, integer: Vec<bool>, mut lo: Vec<f64>, mut hi: Vec<f64>, deadline: u64) -> bool {
+    let n = p.c.len()
+    let forest = ParityForest { parent: [], size: mip_filled(n + 1, 1), offset: mip_filled(n + 1, 0) }
+    for j in 0..(n + 1) { forest.parent.push(j) }
+    for _ in 0..4u64 {
+        let changed = false
+        for i in 0..p.row_lower.len() {
+            if i % 256 == 0 && expired(deadline) { return true }
+            let start = p.a.ptr[i]
+            let end = p.a.ptr[i + 1]
+            let all = true
+            for k in start..end { if !integer[p.a.col[k]] { all = false; break } }
+            if all && p.row_lower[i] == p.row_upper[i]
+                && !integer_equality(p, i, mut lo, mut hi, mut forest) { return false }
+            if end - start > 20 { continue }
+            for k in start..end {
+                let j = p.a.col[k]
+                let a = p.a.val[k]
+                if a == 0.0 { continue }
+                if !all && lo[j].is_finite() && hi[j].is_finite() { continue }
+                let low = 0.0
+                let neg_high = 0.0
+                for h in start..end {
+                    if k == h { continue }
+                    let col = p.a.col[h]
+                    low = hsd_add_down(low, hsd_price(p.a.val[h], lo[col], hi[col]))
+                    neg_high = hsd_add_down(neg_high, hsd_price(-p.a.val[h], lo[col], hi[col]))
+                }
+                let rlo = hsd_add_down(p.row_lower[i], neg_high)
+                let rhi = -hsd_add_down(-p.row_upper[i], low)
+                let low_rhs = if a > 0.0 { rlo } else { rhi }
+                let high_rhs = if a > 0.0 { rhi } else { rlo }
+                let left = low_rhs / a
+                let right = high_rhs / a
+                if !integer[j] {
+                    if !lo[j].is_finite() && left.is_finite() {
+                        lo[j] = if low_rhs == 0.0 { 0.0 } else { hsd_down(left) }
+                        changed = true
+                    }
+                    if !hi[j].is_finite() && right.is_finite() {
+                        hi[j] = if high_rhs == 0.0 { 0.0 } else { -hsd_down(-right) }
+                        changed = true
+                    }
+                    if lo[j] > hi[j] { return false }
+                    continue
+                }
+                if left.is_finite() && hsd_down(left).ceil() > lo[j] {
+                    lo[j] = hsd_down(left).ceil()
+                    changed = true
+                }
+                if right.is_finite() && -hsd_down(-right).ceil() < hi[j] {
+                    hi[j] = -hsd_down(-right).ceil()
+                    changed = true
+                }
+                if lo[j] > hi[j] { return false }
+            }
+        }
+        if !changed { break }
+    }
+    true
+}

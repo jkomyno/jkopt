@@ -1,0 +1,245 @@
+namespace jkopt
+
+// src/pdlp/milp/propagator.rs and jump/propagate.rs. These domains
+// belong only to the heuristic and never restrict branch and bound.
+@derive(Copy)
+priv struct RjInterval {
+    min: f64 = 0.0
+    max: f64 = 0.0
+    value: f64 = 0.0
+    width: f64 = 0.0
+}
+
+@derive(Copy)
+priv struct RjSaved { col: u64, depth: u64, old: RmRange }
+
+priv struct RjPropagator {
+    vars: Vec<RmRange> = []
+    rows: Vec<RjInterval> = []
+    pending: Vec<u32> = []
+    queued: Vec<bool> = []
+    depth: u64 = 0
+    saved: Vec<u64> = []
+    trail: Vec<RjSaved> = []
+    budget: u64
+}
+
+priv fn rj_value(v: RmRange) -> f64 { std.num.clamp(0.0, v.lo, v.hi) }
+
+priv fn rj_update(mut row: RjInterval, a: f64, old: RmRange, next: RmRange) {
+    let l = a * (next.lo - old.lo)
+    let u = a * (next.hi - old.hi)
+    row.min += if a > 0.0 { l } else { u }
+    row.max += if a > 0.0 { u } else { l }
+    row.value += a * (rj_value(next) - rj_value(old))
+}
+
+priv fn rj_spend(mut d: RjPropagator, cost: u64) {
+    d.budget -= std.num.min(d.budget, cost)
+}
+
+priv fn rj_set(mut d: RjPropagator, w: RjWalk, p: Problem, j: u64, next: RmRange, save: bool) {
+    let old = d.vars[j]
+    if save && d.saved[j] != d.depth {
+        d.trail.push(RjSaved { col: j, depth: d.saved[j], old: old })
+        d.saved[j] = d.depth
+    }
+    d.vars[j] = next
+    rj_spend(mut d, w.columns.ptr[j+1] - w.columns.ptr[j])
+    for k in w.columns.ptr[j]..w.columns.ptr[j+1] {
+        let i = w.columns.col[k]
+        let a = w.columns.val[k]
+        rj_update(mut d.rows[i], a, old, next)
+        let r = d.rows[i]
+        if !save { d.rows[i].width = std.num.max(r.width, a.abs() * (next.hi - next.lo)) }
+        else if !d.queued[i] && (r.max - p.row_lower[i] < r.width || p.row_upper[i] - r.min < r.width) {
+            d.pending.push(i.to_u32())
+            d.queued[i] = true
+        }
+    }
+}
+
+priv fn rj_undo(mut d: RjPropagator, w: RjWalk, p: Problem, mark: u64) {
+    for i in d.pending { d.queued[i.to_u64()] = false }
+    d.pending.clear()
+    while d.trail.len() > mark {
+        let t = d.trail.pop() ?? break
+        d.saved[t.col] = t.depth
+        rj_set(mut d, w, p, t.col, t.old, false)
+        if d.budget == 0 { break }
+    }
+}
+
+priv fn rj_propagate(mut d: RjPropagator, w: RjWalk, p: Problem, deadline: u64) -> bool {
+    while !d.pending.is_empty() {
+        let id = d.pending.pop() ?? break
+        if d.budget == 0 || expired(deadline) { d.budget = 0; return false }
+        let i = id.to_u64()
+        d.queued[i] = false
+        let row = d.rows[i]
+        let down = row.max - p.row_lower[i]
+        let up = p.row_upper[i] - row.min
+        if down < -1e-8 || up < -1e-8 { return false }
+        if down >= row.width && up >= row.width { d.budget -= 1; continue }
+        let width: f64 = 0.0
+        rj_spend(mut d, p.a.ptr[i+1] - p.a.ptr[i] + 1)
+        for k in p.a.ptr[i]..p.a.ptr[i+1] {
+            let j = p.a.col[k]
+            let a = p.a.val[k]
+            let v = d.vars[j]
+            if v.lo == v.hi || a == 0.0 { continue }
+            let lo = v.hi - (if a > 0.0 { down } else { up }) / a.abs()
+            let hi = v.lo + (if a > 0.0 { up } else { down }) / a.abs()
+            if w.integer[j] { lo = (lo - 1e-8).ceil(); hi = (hi + 1e-8).floor() }
+            lo = std.num.max(lo, v.lo)
+            hi = std.num.min(hi, v.hi)
+            if lo > hi {
+                if w.integer[j] || (lo - hi) * a.abs() > 1e-8 { return false }
+                let mid = if lo.abs() <= 8.988465674311579e307 && hi.abs() <= 8.988465674311579e307 {
+                    (lo + hi) / 2.0
+                } else { lo / 2.0 + hi / 2.0 }
+                lo = std.num.clamp(mid, v.lo, v.hi)
+                hi = lo
+            }
+            if lo > v.lo + 1e-9 || hi < v.hi - 1e-9 {
+                rj_set(mut d, w, p, j, RmRange { lo, hi }, true)
+            }
+            width = std.num.max(width, a.abs() * (d.vars[j].hi - d.vars[j].lo))
+        }
+        d.rows[i].width = width
+    }
+    true
+}
+
+@derive(Copy)
+priv struct RjChoice { col: u64, first: RmRange, second: Option<RmRange> }
+
+priv fn rj_choice(mut d: RjPropagator, w: RjWalk, p: Problem, mut cursor: u64, order: Vec<u32>) -> Option<RjChoice> {
+    for _ in d.rows {
+        if d.budget == 0 { return .None }
+        d.budget -= 1
+        let i = order[cursor].to_u64()
+        cursor = (cursor + 1) % order.len()
+        let y = d.rows[i].value
+        let gap = std.num.clamp(y, p.row_lower[i], p.row_upper[i]) - y
+        if gap.abs() <= 1e-8 { continue }
+        rj_spend(mut d, p.a.ptr[i+1] - p.a.ptr[i] + 1)
+        let best: Option<RjChoice> = .None
+        let score = std.f64.INFINITY
+        for k in p.a.ptr[i]..p.a.ptr[i+1] {
+            let j = p.a.col[k]
+            let v = d.vars[j]
+            let x = rj_value(v)
+            let raw = gap / p.a.val[k]
+            let delta = if !w.integer[j] { raw } else if raw > 0.0 { raw.ceil() } else { raw.floor() }
+            let z = std.num.clamp(x + delta, v.lo, v.hi)
+            if z == x || !z.is_finite() { continue }
+            rj_spend(mut d, w.columns.ptr[j+1] - w.columns.ptr[j])
+            let cost: f64 = 0.0
+            for t in w.columns.ptr[j]..w.columns.ptr[j+1] {
+                let r = w.columns.col[t]
+                let a = w.columns.val[t]
+                let old = d.rows[r].value
+                cost += (rj_error(w.rows[r], old + a * (z-x)).abs() - rj_error(w.rows[r], old).abs()) / a.abs()
+            }
+            if cost < score {
+                score = cost
+                let choice = RjChoice { col: j, first: RmRange { lo: z, hi: z }, second: .None }
+                if w.integer[j] {
+                    if z > x { choice.first.hi = v.hi; choice.second = .Some(RmRange { lo: v.lo, hi: z - 1.0 }) }
+                    else { choice.first.lo = v.lo; choice.second = .Some(RmRange { lo: z + 1.0, hi: v.hi }) }
+                }
+                best = .Some(choice)
+            }
+        }
+        return best
+    }
+    .None
+}
+
+@derive(Copy)
+priv struct RjBranch { col: u64, mark: u64, other: RmRange }
+
+priv fn rj_attempt(w: RjWalk, p: Problem, lo: Vec<f64>, hi: Vec<f64>, tol: f64,
+                   order: Vec<u32>, budget: u64, deadline: u64) -> Option<Vec<f64>> {
+    let d = RjPropagator { budget: budget }
+    for j in 0..lo.len() {
+        d.vars.push(RmRange { lo: lo[j], hi: hi[j] })
+        d.saved.push(0)
+    }
+    for i in 0..order.len() {
+        let row = RjInterval {}
+        for k in p.a.ptr[i]..p.a.ptr[i+1] {
+            let v = d.vars[p.a.col[k]]
+            let a = p.a.val[k]
+            rj_update(mut row, a, RmRange { lo: 0.0, hi: 0.0 }, v)
+            row.width = std.num.max(row.width, a.abs() * (v.hi-v.lo))
+        }
+        d.rows.push(row)
+        d.queued.push(true)
+        d.pending.push(order[order.len()-1-i])
+    }
+    let branches: Vec<RjBranch> = []
+    let cursor = 0u64
+    let conflicts = 0u64
+    let deepest = 0u64
+    while d.budget > 0 && !expired(deadline) {
+        if rj_propagate(mut d, w, p, deadline) {
+            if d.trail.len() >= 65536 {
+                branches.clear()
+                d.trail.clear()
+                d.depth = 0
+                deepest = 0
+                for level in mut d.saved { level = 0 }
+            }
+            if rj_choice(mut d, w, p, mut cursor, order) is .Some(choice) {
+                if choice.second is .Some(other) {
+                    branches.push(RjBranch { col: choice.col, mark: d.trail.len(), other: other })
+                    d.depth += 1
+                }
+                if d.depth > deepest { deepest = d.depth; conflicts = 0 }
+                rj_set(mut d, w, p, choice.col, choice.first, true)
+                continue
+            }
+            if d.budget == 0 || expired(deadline) { return .None }
+            let x: Vec<f64> = []
+            for v in d.vars { x.push(rj_value(v)) }
+            let miss: f64 = 0.0
+            if rm_trial(p, mut x, tol, mut miss).is_some() { return .Some(move x) }
+        }
+        if d.budget == 0 { return .None }
+        conflicts += 1
+        if conflicts >= 32 { return .None }
+        let branch = branches.pop() ?? return .None
+        d.depth -= 1
+        rj_undo(mut d, w, p, branch.mark)
+        if d.budget == 0 || expired(deadline) { return .None }
+        rj_set(mut d, w, p, branch.col, branch.other, true)
+    }
+    .None
+}
+
+priv fn rj_order(a: Csr, j: u64, k: u64) -> Ordering {
+    let m = a.ptr[j+1] - a.ptr[j]
+    let n = a.ptr[k+1] - a.ptr[k]
+    if m != n || m == 0 { return m.cmp(n) }
+    if a.col[a.ptr[j]] != a.col[a.ptr[k]] { return a.col[a.ptr[j]].cmp(a.col[a.ptr[k]]) }
+    a.col[a.ptr[j+1]-1].cmp(a.col[a.ptr[k+1]-1])
+}
+
+priv fn rj_dive(w: RjWalk, p: Problem, lo: Vec<f64>, hi: Vec<f64>, tol: f64, deadline: u64) -> Option<Vec<f64>> {
+    if expired(deadline) { return .None }
+    for j in 0..lo.len() {
+        if !lo[j].is_finite() || !hi[j].is_finite() || lo[j] > hi[j] { return .None }
+    }
+    let order: Vec<u32> = []
+    for i in 0..w.rows.len() { order.push(i.to_u32()) }
+    let point = rj_attempt(w, p, lo, hi, tol, order, 4000000, deadline)
+    if point.is_some() || expired(deadline) { return move point }
+    order.sort_by { (j: u32, k: u32) -> Ordering => rj_order(p.a, j.to_u64(), k.to_u64()) }
+    if expired(deadline) { return .None }
+    for i in 0..order.len() {
+        if order[i].to_u64() != i { return rj_attempt(w, p, lo, hi, tol, order, 2000000, deadline) }
+    }
+    .None
+}

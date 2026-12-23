@@ -1,0 +1,286 @@
+namespace jkopt
+
+// Positive slack and price for one finite side of a row or variable.
+// Upper bounds use the negated activity so both sides have positive slacks.
+@derive(Copy)
+priv struct InteriorSide {
+    priv slack: f64 = 0.0
+    priv price: f64 = 0.0
+    priv ds: f64 = 0.0
+    priv dz: f64 = 0.0
+    priv correction: f64 = 0.0
+}
+
+priv fn predicted_product(mut side: InteriorSide, alpha: f64, beta: f64) -> f64 {
+    side.correction = side.ds * side.dz
+    (side.slack + alpha * side.ds) * (side.price + beta * side.dz)
+}
+
+priv fn interior_side(distance: f64, price: f64, margin: f64) -> InteriorSide {
+    if !distance.is_finite() { return InteriorSide {} }
+    InteriorSide { slack: std.num.max(margin, distance), price: std.num.max(margin, price) }
+}
+
+// Eliminate ds and dz using z ds + s dz = target - s z. The
+// dual shift changes the slope to -z/(s + shift*z) and bounds the pivots.
+priv fn interior_rhs(mut side: InteriorSide, distance: f64, target: f64, shift: f64, mut split: DirectSplit) -> f64 {
+    if side.slack == 0.0 { return 0.0 }
+    let denom = side.slack + shift * side.price
+    let slope = side.price / denom
+    split.penalty += slope
+    side.ds = distance - side.slack
+    (target + shift * side.price * side.price) / denom - slope * side.ds
+}
+
+priv fn interior_step(mut side: InteriorSide, change: f64, target: f64, shift: f64, fraction: f64, mut alpha: f64, mut beta: f64) {
+    if side.slack == 0.0 { return }
+    side.ds += change
+    side.dz = (target - side.price * (side.ds + side.slack)) / (side.slack + shift * side.price)
+    side.ds += shift * side.dz
+    if side.ds < 0.0 { alpha = std.num.min(alpha, -fraction * side.slack / side.ds) }
+    if side.dz < 0.0 { beta = std.num.min(beta, -fraction * side.price / side.dz) }
+}
+
+// Recover a stalled convex QP using the same sparse LDL factor as ADMM.
+// The augmented matrix represents [Q + Dvar, A'; A, -1/Drow].
+// Only return an iterate that passes all three original-unit checks.
+priv fn interior_qp(original_model: Problem, move x: Vec<f64>, move y: Vec<f64>, s: Settings, mut it: u64,
+    progress: |u64, u64, f64, f64| -> bool from {}) -> Option<Solution> {
+    // Equilibrate the augmented system before adding barrier weights.
+    // Normalize objective and row sizes independently. All decisions about
+    // accepting a recovered point are made after undoing these transforms.
+    let method = if it > 8192 || (s.automatic && it > 0) { InteriorMode.RowScale } else { InteriorMode.Balanced }
+    interior_trial(original_model, move x, move y, s, mut it, method, progress)
+}
+
+@derive(Copy)
+priv enum InteriorMode { Balanced, RowScale, Centered, Unscaled }
+
+priv fn interior_trial(original_model: Problem, move x: Vec<f64>, move y: Vec<f64>, s: Settings, mut it: u64,
+    mode: InteriorMode, progress: |u64, u64, f64, f64| -> bool from {}) -> Option<Solution> {
+    let n = x.len()
+    let m = y.len()
+    let columns = zeros(n)
+    let sides: Vec<DirectSplit> = []
+    for _ in 0..(n + m) { sides.push(DirectSplit {}) }
+    equilibrate_direct(original_model, mut columns, mut sides, s.deadline)
+    let p = Problem {
+        a: sensitivity_copy(original_model.a), q: sensitivity_copy(original_model.q),
+        c: original_model.c.clone(), lower: original_model.lower.clone(), upper: original_model.upper.clone(),
+        row_lower: original_model.row_lower.clone(), row_upper: original_model.row_upper.clone(),
+    }
+    if p.q.val.is_empty() {
+        while p.q.ptr.len() < n + 1 { p.q.ptr.push(0) }
+    }
+    let primal_scale: f64 = 1.0
+    let dual_scale: f64 = 1.0
+    for i in 0..m {
+        let w = sides[i].scale
+        if p.row_lower[i].is_finite() { primal_scale = std.num.max(primal_scale, w * p.row_lower[i].abs()) }
+        if p.row_upper[i].is_finite() { primal_scale = std.num.max(primal_scale, w * p.row_upper[i].abs()) }
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] { p.a.val[k] *= w * columns[p.a.col[k]] }
+    }
+    for j in 0..n { dual_scale = std.num.max(dual_scale, columns[j] * p.c[j].abs()) }
+    // Keep the scaled Hessian bounded on the first attempt. On a
+    // restart, favor equilibrating large row bounds instead.
+    let centered = mode is .Centered
+    let margin = if centered { 0.1 } else { 1.0 }
+    let fraction = if centered { 0.98 } else { 0.995 }
+    let restart = mode is .RowScale
+    match mode {
+        .Unscaled => { primal_scale = 1.0; dual_scale = 1.0 },
+        .Centered => { dual_scale = primal_scale },
+        .Balanced => { dual_scale = std.num.max(dual_scale, primal_scale) },
+        .RowScale => {},
+    }
+    for i in 0..m {
+        p.row_lower[i] *= sides[i].scale / primal_scale
+        p.row_upper[i] *= sides[i].scale / primal_scale
+        y[i] /= sides[i].scale * dual_scale
+    }
+    for j in 0..n {
+        p.c[j] *= columns[j] / dual_scale
+        p.lower[j] /= columns[j] * primal_scale
+        p.upper[j] /= columns[j] * primal_scale
+        x[j] /= columns[j] * primal_scale
+        for k in p.q.ptr[j]..p.q.ptr[j + 1] {
+            p.q.val[k] *= columns[j] * columns[p.q.col[k]] * primal_scale / dual_scale
+        }
+    }
+    // Fixed variables contribute to the residual, but their step is
+    // identically zero. Remove those columns from the Newton system.
+    let pinned = zeros(n)
+    for j in 0..n {
+        if p.lower[j] == p.upper[j] {
+            pinned[j] = p.lower[j]
+            x[j] = pinned[j]
+        }
+    }
+    for i in 0..m {
+        let term = dot_row(p.a, i, pinned)
+        p.row_lower[i] -= term
+        p.row_upper[i] -= term
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let j = p.a.col[k]
+            if p.lower[j] == p.upper[j] { p.a.val[k] = 0.0 }
+        }
+    }
+    for j in 0..n {
+        p.c[j] += q_dot(p, j, pinned)
+        if p.lower[j] == p.upper[j] { p.c[j] = 0.0 }
+        for k in p.q.ptr[j]..p.q.ptr[j + 1] {
+            let col = p.q.col[k]
+            if p.lower[j] == p.upper[j] || p.lower[col] == p.upper[col] { p.q.val[k] = 0.0 }
+        }
+    }
+    let x_raw = zeros(n)
+    let y_raw = zeros(m)
+    let size = n + m
+    let d = zeros(n)
+    let split: Vec<DirectSplit> = []
+    let lower: Vec<InteriorSide> = []
+    let upper: Vec<InteriorSide> = []
+    let aty = zeros(n)
+    transpose_mul(p.a, y, mut aty)
+    for v in mut d { v = 1.0 }
+    for i in 0..size {
+        let lo = if i < m { p.row_lower[i] } else { p.lower[i - m] }
+        let hi = if i < m { p.row_upper[i] } else { p.upper[i - m] }
+        let value = if i < m { dot_row(p.a, i, x) } else { x[i - m] }
+        let price = if i < m { y[i] } else { p.c[i - m] + q_dot(p, i - m, x) - aty[i - m] }
+        split.push(DirectSplit { lower: lo, upper: hi })
+        if lo == hi {
+            lower.push(InteriorSide {})
+            upper.push(InteriorSide {})
+        } else {
+            lower.push(interior_side(value - lo, price, margin))
+            upper.push(interior_side(hi - value, -price, margin))
+        }
+    }
+    let f = DirectFactor { diag: zeros(size) }
+    let rhs = zeros(size)
+    let original = zeros(size)
+    let diff = zeros(size)
+    // A long chain of free state variables accumulates regularization
+    // error. Keep its equalities tight and refine the centered direction.
+    let free = 0u64
+    for j in 0..n {
+        if !p.lower[j].is_finite() && !p.upper[j].is_finite() { free += 1 }
+    }
+    let states = s.automatic && size > 20000 && free > n / 2
+    let shift = if restart || p.q.val.is_empty() { 1e-7 } else if states { 1e-12 }
+        else if s.automatic && size > 20000 { 1e-6 } else { 1e-8 }
+    for step_id in 0..std.num.min(80u64, s.limit - it) {
+        if expired(s.deadline) { return .None }
+        let mu = 0.0
+        let count: f64 = 0.0
+        for i in 0..size {
+            lower[i].correction = 0.0
+            upper[i].correction = 0.0
+            if lower[i].slack > 0.0 { mu += lower[i].slack * lower[i].price; count += 1.0 }
+            if upper[i].slack > 0.0 { mu += upper[i].slack * upper[i].price; count += 1.0 }
+        }
+        let alpha: f64 = 1.0
+        let beta: f64 = 1.0
+        let predictor = centered || mode is .Unscaled || (s.automatic && size > 4096 && !states)
+        let passes = if predictor { 2u64 } else { 1u64 }
+        let target = if predictor { 0.0 } else { 0.1 * mu / std.num.max(1.0, count) }
+        let refinements = if predictor && size > 10000 { 1u64 } else { 4u64 }
+        for pass in 0..passes {
+            for i in 0..size {
+                let v = if i < m { dot_row(p.a, i, x) } else { x[i - m] }
+                let lo = split[i].lower
+                let hi = split[i].upper
+                let h = 0.0
+                if lo == hi {
+                    split[i].penalty = 1.0 / shift
+                    h = (lo - v) * split[i].penalty
+                    if i < m { h += y[i] }
+                } else {
+                    split[i].penalty = 1e-16
+                    h = interior_rhs(mut lower[i], v - lo, target - lower[i].correction, shift, mut split[i])
+                    h -= interior_rhs(mut upper[i], hi - v, target - upper[i].correction, shift, mut split[i])
+                }
+                if i < m { rhs[n + i] = h / split[i].penalty }
+                else { rhs[i - m] = h - p.c[i - m] - q_dot(p, i - m, x) }
+            }
+            if pass == 0 && direct_factor(p, d, split, mut f, s.deadline, shift) != "OK" { return .None }
+            // The large spread of barrier weights can erase small pivots.
+            // Re-evaluate the residual against the sparse matrix and reuse L.
+            for i in 0..size { original[i] = rhs[i] }
+            direct_substitute(f, mut rhs)
+            for _ in 0..refinements {
+                for j in 0..n { diff[j] = original[j] - q_dot(p, j, rhs) - (shift + split[m + j].penalty) * rhs[j] }
+                for i in 0..m {
+                    diff[n + i] = original[n + i] - dot_row(p.a, i, rhs) + rhs[n + i] / split[i].penalty
+                    for a in p.a.ptr[i]..p.a.ptr[i + 1] {
+                        diff[p.a.col[a]] -= p.a.val[a] * rhs[n + i]
+                    }
+                }
+                direct_substitute(f, mut diff)
+                for i in 0..size { rhs[i] += diff[i] }
+            }
+            if !sensitivity_norm(rhs).is_finite() { return .None }
+            alpha = 1.0
+            beta = 1.0
+            for i in 0..size {
+                let step = if i < m { dot_row(p.a, i, rhs) } else { rhs[i - m] }
+                interior_step(mut lower[i], step, target - lower[i].correction, shift, fraction, mut alpha, mut beta)
+                interior_step(mut upper[i], -step, target - upper[i].correction, shift, fraction, mut alpha, mut beta)
+            }
+            // Mehrotra corrector. Reuse the same factorization for the
+            // centering term and the second-order complementarity error.
+            if pass == 0 && predictor {
+                let affine: f64 = 0.0
+                for i in 0..size {
+                    affine += predicted_product(mut lower[i], alpha, beta)
+                    affine += predicted_product(mut upper[i], alpha, beta)
+                }
+                let ratio = if mu > 0.0 { std.num.clamp(affine / mu, 0.0, 1.0) } else { 0.0 }
+                let sigma = ratio * ratio * ratio
+                target = (if centered { std.num.clamp(sigma, 0.01, 0.9) } else { sigma }) * mu / std.num.max(1.0, count)
+            }
+        }
+        for j in 0..n { x[j] += alpha * rhs[j] }
+        for i in 0..size {
+            lower[i].slack += alpha * lower[i].ds
+            lower[i].price += beta * lower[i].dz
+            upper[i].slack += alpha * upper[i].ds
+            upper[i].price += beta * upper[i].dz
+            if i < m {
+                if split[i].lower == split[i].upper { y[i] -= beta * (y[i] + rhs[n + i]) }
+                else { y[i] = lower[i].price - upper[i].price }
+            }
+        }
+        for j in 0..n { x_raw[j] = std.num.clamp(x[j] * columns[j] * primal_scale, original_model.lower[j], original_model.upper[j]) }
+        for i in 0..m { y_raw[i] = y[i] * sides[i].scale * dual_scale }
+        it += 1
+        if progress(it, 0, std.f64.NAN, std.f64.NAN) {
+            return .Some(Solution { status: "Interrupted", x: move x_raw, y: move y_raw, iterations: it })
+        }
+        if expired(s.deadline) { return .None }
+        if step_id >= 24 && step_id % 16 == 8 && size < 1024 {
+            if polish_qp(original_model, x_raw, y_raw, s, it) is .Some(point) { return .Some(move point) }
+        }
+        if direct_accurate(original_model, x_raw, y_raw, s.tol) {
+            return .Some(Solution { status: "Optimal", x: move x_raw, y: move y_raw, iterations: it })
+        }
+    }
+    .None
+}
+
+// Bound the preliminary Newton solve so a failed trial still leaves
+// iterations and time for simplex. The caller accounts for both phases.
+priv fn interior_lp(p: Problem, s: Settings, mut spent: u64,
+    progress: |u64, u64, f64, f64| -> bool from {}) -> Option<Solution> {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    if s.limit < 160 || n < 4096 || m < 2048 || n > 4 * m || !direct_settings(s) { return .None }
+    let trial = s
+    let now = std.perf.now_ns()
+    if now >= trial.deadline { return .None }
+    trial.deadline -= (trial.deadline - now) / 2
+    trial.automatic = true
+    trial.tol = std.num.min(1e-6, s.tol)
+    interior_qp(p, zeros(n), zeros(m), trial, mut spent, progress)
+}

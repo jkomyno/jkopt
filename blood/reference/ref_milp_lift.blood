@@ -1,0 +1,136 @@
+namespace jkopt
+
+// src/pdlp/milp/mir/cover.rs. Lift the unused literals in order of loss
+// per unit of capacity. The table stores lower bounds on achievable weights.
+@derive(Copy)
+priv struct RmLiteral {
+    col: u32
+    weight: f64
+    complemented: bool
+    value: f64
+    coefficient: u64 = 0
+}
+
+@derive(Copy)
+priv struct RmConflict { a: u64, b: u64 }
+
+priv fn rm_lift(mut items: Vec<RmLiteral>, capacity: f64) -> Option<RmCut> {
+    items.sort_by { (a: RmLiteral, b: RmLiteral) -> Ordering =>
+        let l = std.num.max(1.0 - a.value, 0.0) / a.weight
+        let r = std.num.max(1.0 - b.value, 0.0) / b.weight
+        if l == r { b.weight.to_bits().cmp(a.weight.to_bits()) } else { l.to_bits().cmp(r.to_bits()) }
+    }
+    let weight = 0.0
+    let end = for i in 0..items.len() {
+        weight = rm_round_sum(weight, items[i].weight).lo
+        if weight > capacity { break i + 1 }
+    } else { return .None }
+    if !weight.is_finite() { return .None }
+    while end > 0 {
+        end -= 1
+        let reduced = rm_round_sum(weight, -items[end].weight).lo
+        if reduced > capacity { weight = reduced }
+        else { items[end].coefficient = 1 }
+    }
+    let cover: Vec<f64> = []
+    for item in items { if item.coefficient == 1 { cover.push(item.weight) } }
+    if cover.is_empty() { return .None }
+    let rhs = cover.len() - 1
+    cover.sort_by { (a: f64, b: f64) -> Ordering => a.to_bits().cmp(b.to_bits()) }
+    let minimum = zeros(rhs + 1)
+    for k in 1..=rhs { minimum[k] = rm_round_sum(minimum[k - 1], cover[k - 1]).lo }
+    for item in mut items {
+        if item.coefficient != 0 { continue }
+        let top = rhs + 1
+        while top > 0 && rm_round_sum(minimum[top - 1], item.weight).lo > capacity { top -= 1 }
+        if top == 0 || top == rhs + 1 { continue }
+        let lift = rhs + 1 - top
+        item.coefficient = lift
+        while top > 0 {
+            top -= 1
+            minimum[top + lift] = std.num.min(minimum[top + lift], rm_round_sum(minimum[top], item.weight).lo)
+        }
+    }
+    let activity = 0.0
+    for item in items { activity += item.value * item.coefficient.to_f64() }
+    if activity <= rhs.to_f64() + 1e-5 { return .None }
+    let cut = RmCut { rhs: rhs.to_f64() }
+    items.sort_by { (a: RmLiteral, b: RmLiteral) -> Ordering => a.col.cmp(b.col) }
+    for item in items {
+        if item.coefficient == 0 { continue }
+        let c = item.coefficient.to_f64()
+        if item.complemented { cut.rhs -= c }
+        cut.cols.push(item.col.to_u64())
+        cut.vals.push(if item.complemented { -c } else { c })
+    }
+    .Some(move cut)
+}
+
+priv fn rm_vertex(i: RmLiteral, n: u64) -> u64 {
+    i.col.to_u64() + if i.complemented { n } else { 0 }
+}
+
+priv fn rm_conflicts(items: Vec<RmLiteral>, capacity: f64, n: u64, mut edges: Vec<RmConflict>) {
+    let fraction: Vec<RmLiteral> = []
+    for i in items { if i.value > 1e-6 && i.value < 1.0 - 1e-6 { fraction.push(i) } }
+    fraction.sort_by { (a: RmLiteral, b: RmLiteral) -> Ordering => b.weight.to_bits().cmp(a.weight.to_bits()) }
+    for i in 0..fraction.len() {
+        for j in 0..i {
+            if rm_round_sum(fraction[i].weight, fraction[j].weight).lo <= capacity { break }
+            edges.push(RmConflict { a: rm_vertex(fraction[i], n), b: rm_vertex(fraction[j], n) })
+            if edges.len() == 65536 { return }
+        }
+    }
+}
+
+priv fn rm_cover_cuts(p: Problem, integer: Vec<bool>, x: Vec<f64>, rows: u64, deadline: u64) -> Vec<RmCut> {
+    let cuts: Vec<RmCut> = []
+    let edges: Vec<RmConflict> = []
+    let items: Vec<RmLiteral> = []
+    for i in 0..rows {
+        if i % 32 == 0 && expired(deadline) { break }
+        let start = p.a.ptr[i]
+        let end = p.a.ptr[i + 1]
+        if end - start < 2 || end - start > 256 { continue }
+        let fractional = for k in start..end {
+            let j = p.a.col[k]
+            if integer[j] && x[j] > 1e-6 && x[j] < 1.0 - 1e-6 { break true }
+        } else { false }
+        if !fractional { continue }
+        for which in 0..2 {
+            let capacity = if which == 0 { p.row_upper[i] } else { -p.row_lower[i] }
+            if !capacity.is_finite() { continue }
+            items.clear()
+            for k in start..end {
+                let j = p.a.col[k]
+                let a = if which == 0 { p.a.val[k] } else { -p.a.val[k] }
+                let endpoint = if a < 0.0 { p.upper[j] } else { p.lower[j] }
+                capacity = rm_round_sum(capacity, -rm_round_product(a, endpoint).lo).hi
+                if integer[j] && p.lower[j] == 0.0 && p.upper[j] == 1.0 && a != 0.0 {
+                    items.push(RmLiteral { col: j.to_u32(), weight: a.abs(), complemented: a < 0.0,
+                        value: if a < 0.0 { 1.0 - x[j] } else { x[j] } })
+                }
+            }
+            if !capacity.is_finite() || capacity < 0.0 || items.len() < 2 { continue }
+            if rm_lift(mut items, capacity) is .Some(cut) {
+                cuts.push(move cut)
+                if cuts.len() >= 100 || expired(deadline) { return move cuts }
+            } else if cuts.is_empty() && edges.len() < 65536 {
+                rm_conflicts(items, capacity, x.len(), mut edges)
+            }
+        }
+    }
+    if cuts.is_empty() { return rm_odd_cycles(x, edges, deadline) }
+    move cuts
+}
+
+test "lift a heavy literal after relaxing a continuous column" {
+    let p = Problem {
+        a: Csr { ptr: [0,5], col: [0,1,2,3,4], val: [4.0,4.0,-4.0,7.0,-2.0] },
+        lower: zeros(5), upper: [1.0,1.0,1.0,1.0,1.0],
+        row_lower: [std.f64.NEG_INFINITY], row_upper: [4.0],
+    }
+    let cuts = rm_cover_cuts(p, [true,true,true,true,false], [1.0,1.0,0.5,0.0,1.0], 1, std.u64.MAX)
+    assert cuts.len() == 1 && cuts[0].rhs == 1.0
+    assert cuts[0].cols == [0,1,2,3] && cuts[0].vals == [1.0,1.0,-1.0,2.0]
+}

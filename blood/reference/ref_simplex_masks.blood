@@ -1,0 +1,121 @@
+namespace jkopt
+
+// src/pdlp/simplex.rs::Moves. Each mask pair prices eight columns.
+@derive(Copy)
+priv struct RsMoves { up: u8 = 0, down: u8 = 0 }
+
+priv fn rs_set_move(mut moves: Vec<RsMoves>, j: u64, b: RsInterval, side: u8) {
+    let bit = 1u8 << (j % 8).to_u8()
+    let k = j / 8
+    moves[k].up = (moves[k].up & (255u8 ^ bit)) | (if rs_allows(b, side, 1.0) { bit } else { 0u8 })
+    moves[k].down = (moves[k].down & (255u8 ^ bit)) | (if rs_allows(b, side, -1.0) { bit } else { 0u8 })
+}
+
+priv fn rs_update_violation(mut mask: Vec<u64>, s: RsState, i: u64, j: u64, eps: f64) {
+    let bit = 1u64 << (i % 64)
+    if (std.num.clamp(s.z[j], s.bounds[j].lo, s.bounds[j].hi) - s.z[j]).abs() > eps {
+        mask[i / 64] |= bit
+    } else { mask[i / 64] &= std.u64.MAX ^ bit }
+}
+
+priv fn rs_check_state(a: RsSimplex, s: RsState, mut t: RsPivot, eps: f64) -> bool {
+    if t.violations.is_empty() {
+        for v in s.z { if !v.is_finite() { return false } }
+        for v in s.reduced { if !v.is_finite() { return false } }
+        if !t.priced.is_empty() || a.basic.len() >= 2048 {
+            for _ in 0..((a.basic.len() + 63) / 64) { t.violations.push(0) }
+            for i in 0..a.basic.len() { rs_update_violation(mut t.violations, s, i, a.basic[i], eps) }
+        }
+    } else {
+        for i in t.affected {
+            let j = a.basic[i]
+            if !s.z[j].is_finite() { return false }
+            rs_update_violation(mut t.violations, s, i, j, eps)
+        }
+        for j in t.support { if !s.reduced[j].is_finite() { return false } }
+    }
+    true
+}
+
+@inline(always)
+priv fn rs_ratio(mut t: RsPivot, s: RsState, j: u64, sign: f64, bland: bool, gather: bool,
+                 mut col: u64, mut ratio: f64) {
+    let v = t.prices[j]
+    let step = if t.dual { std.num.max(-sign * s.reduced[j] / v, 0.0) } else { 0.0 }
+    if gather {
+        t.flips.push(RsFlip { column: j, ratio: step, magnitude: v.abs() })
+    } else if step < ratio || !bland && step == ratio && col != std.u64.MAX && v.abs() > t.prices[col].abs() {
+        ratio = step
+        col = j
+    }
+}
+
+priv fn rs_visit(mut t: RsPivot, s: RsState, sign: f64, limit: f64, bland: bool, gather: bool) -> u64 {
+    let col = std.u64.MAX
+    let ratio = std.f64.INFINITY
+    if !t.support.is_empty() {
+        for k in 0..t.support.len() {
+            let j = t.support[k]
+            let a = t.prices[j]
+            let mask = if (a > 0.0) == (sign > 0.0) { t.moves[j / 8].down } else { t.moves[j / 8].up }
+            if a.abs() > limit && mask & (1u8 << (j % 8).to_u8()) != 0 {
+                rs_ratio(mut t, s, j, sign, bland, gather, mut col, mut ratio)
+            }
+        }
+        return col
+    }
+    for i in 0..t.moves.len() {
+        let start = 8 * i
+        let up = 0u8
+        let down = 0u8
+        for k in 0..std.num.min(8u64, t.prices.len() - start) {
+            let a = t.prices[start + k]
+            if a > limit { up |= 1u8 << k.to_u8() }
+            if a < -limit { down |= 1u8 << k.to_u8() }
+        }
+        let m = t.moves[i]
+        let bits = if sign > 0.0 { up & m.down | down & m.up } else { up & m.up | down & m.down }
+        while bits != 0 {
+            let j = start + bits.to_u64().trailing_zeros()
+            rs_ratio(mut t, s, j, sign, bland, gather, mut col, mut ratio)
+            bits &= bits - 1
+        }
+    }
+    col
+}
+
+@derive(Copy)
+priv struct RsLeaving {
+    row: u64 = std.u64.MAX
+    sign: f64 = 0.0
+    score: f64 = 0.0
+}
+
+@inline(always)
+priv fn rs_consider(a: RsSimplex, s: RsState, i: u64, eps: f64, bland: bool, mut best: RsLeaving) {
+    let j = a.basic[i]
+    let violation = std.num.clamp(s.z[j], s.bounds[j].lo, s.bounds[j].hi) - s.z[j]
+    if violation.abs() <= eps { return }
+    let score = violation * violation / a.weights[i]
+    if best.row == std.u64.MAX || (if bland { j < a.basic[best.row] } else { score > best.score }) {
+        best.row = i
+        best.sign = if violation > 0.0 { 1.0 } else { -1.0 }
+        best.score = score
+    }
+}
+
+priv fn rs_leaving(a: RsSimplex, s: RsState, t: RsPivot, eps: f64, bland: bool) -> RsLeaving {
+    let best = RsLeaving {}
+    if t.violations.is_empty() {
+        for i in 0..a.basic.len() { rs_consider(a, s, i, eps, bland, mut best) }
+    } else {
+        for k in 0..t.violations.len() {
+            let bits = t.violations[k]
+            while bits != 0 {
+                rs_consider(a, s, k * 64 + bits.trailing_zeros(), eps, bland, mut best)
+                bits &= bits - 1
+            }
+        }
+    }
+    best
+}

@@ -1,0 +1,230 @@
+namespace jkopt
+
+// After capacity::solve and before blocks::solve in src/pdlp/milp.rs.
+// As in rm_before_capacity, false denotes an unported continuation.
+
+priv fn rm_no_parity(p: Problem, deadline: u64) -> bool {
+    let n = p.c.len()
+    let count = p.integers.len()
+    if count < 2 || count > 64 || n <= count || n > 2048 || p.row_lower.len() > 8192
+        || p.a.val.len() > 65536 || p.c0 != 0.0 || p.maximize || expired(deadline) { return true }
+    let h = n
+    for j in 0..n {
+        if p.c[j] == 0.0 { continue }
+        if h != n { return true }
+        h = j
+    }
+    if h == n || p.c[h] != 1.0 { return true }
+    for j in p.integers { if j == h { return true } }
+    false
+}
+
+priv fn rm_no_pool(p: Problem, deadline: u64) -> bool {
+    let n = p.c.len()
+    if p.integers.is_empty() || p.integers.len() >= n || n > 1024 || p.row_lower.len() > 512
+        || p.c0 != 0.0 || p.maximize { return true }
+    for v in p.lower { if v != 0.0 { return true } }
+    for v in p.row_lower { if v.is_finite() { return true } }
+    expired(deadline)
+}
+
+@derive(Copy)
+priv struct RmBinPlacement {
+    items: u64 = 0
+    load: i64 = 0
+    bin: Option<u64> = .None
+}
+
+priv fn rm_no_bins(p: Problem, deadline: u64) -> bool {
+    let m = p.row_lower.len()
+    if p.maximize || m < 2 || m > 512 || !rm_binary(p) || expired(deadline) { return true }
+    let items: Vec<u64> = []
+    let switches: Vec<u64> = []
+    let capacity = 0i64
+    let placements: Vec<RmBinPlacement> = Vec.with_capacity(p.c.len())
+    for _ in p.c { placements.push(RmBinPlacement {}) }
+    for i in 0..m {
+        if expired(deadline) { return true }
+        let lo = p.row_lower[i]
+        let hi = p.row_upper[i]
+        let start = p.a.ptr[i]
+        let end = p.a.ptr[i+1]
+        if lo == 1.0 && hi == 1.0 {
+            for k in start..end { if p.a.val[k] != 1.0 { return true } }
+            items.push(i)
+            for k in start..end { placements[p.a.col[k]].items += 1 }
+        } else if lo == std.f64.NEG_INFINITY && hi == 0.0 {
+            let switch = p.c.len()
+            for k in start..end {
+                let j = p.a.col[k]
+                let v = p.a.val[k]
+                if v.floor() != v || v.abs() > 1048576.0 { return true }
+                if v < 0.0 {
+                    if switch != p.c.len() || p.c[j] != 1.0 { return true }
+                    for other in switches { if other == j { return true } }
+                    switch = j
+                    capacity = std.num.max(capacity, -v.to_i64())
+                } else if v > 0.0 {
+                    let slot = placements[j]
+                    slot.bin = if slot.load == 0 { .Some(switches.len()) } else { .None }
+                    slot.load += v.to_i64()
+                    placements[j] = slot
+                }
+            }
+            if switch == p.c.len() { return true }
+            switches.push(switch)
+        } else { return true }
+    }
+    if capacity == 0 || items.is_empty() || items.len() > 256 || switches.len() > 256 { return true }
+    for v in p.c { if v < 0.0 { return true } }
+    false
+}
+
+priv fn rm_costed(p: Problem) -> bool {
+    for v in p.c { if v != 0.0 { return true } }
+    false
+}
+
+priv fn rm_no_cuboids(p: Problem, deadline: u64) -> bool {
+    let n = p.c.len()
+    if p.integers.len() > n { return true }
+    let dimensions = n - p.integers.len()
+    dimensions < 6 || dimensions > 192 || dimensions % 3 != 0 || p.integers.len() < 6
+        || n > 16384 || p.row_upper.len() > 32768 || p.a.val.len() > 262144
+        || rm_costed(p) || expired(deadline)
+}
+
+priv fn rm_no_balanced(p: Problem, deadline: u64) -> bool {
+    let m = 5u64
+    while m <= 13 {
+        let count = 2 * m * m
+        if count * count == p.integers.len() {
+            if p.c.len() > 2 * p.integers.len() || p.c0 != 0.0 { return true }
+            for v in p.lower { if v < 0.0 { return true } }
+            for v in p.c { if v < 0.0 || v.abs() > 1e6 || v.floor() != v { return true } }
+            return expired(deadline)
+        }
+        m += 4
+    }
+    true
+}
+
+priv fn rm_no_league(p: Problem, deadline: u64) -> bool {
+    if !rm_no_balanced(p, deadline) { return false }
+    let n = 3u64
+    while n <= 11 {
+        if 2 * n * n * (n + 1) == p.c.len() {
+            if !rm_binary(p) { return true }
+            for v in p.c { if v < 0.0 { return true } }
+            return false
+        }
+        n += 2
+    }
+    true
+}
+
+priv fn rm_no_graceful(p: Problem) -> bool {
+    p.c.len() != p.integers.len() || rm_costed(p)
+}
+
+priv fn rm_no_precedence(p: Problem, deadline: u64) -> bool {
+    let n = p.c.len()
+    if p.integers.is_empty() || p.integers.len() >= n || n > 150000 || p.row_lower.len() > 250000
+        || p.a.val.len() > 750000 || p.c0.floor() != p.c0 || p.c0.abs() > 2251799813685248.0 { return true }
+    for j in p.integers {
+        if p.lower[j] != 0.0 || p.upper[j] != 1.0 || p.c[j] <= 0.0 || p.c[j].floor() != p.c[j] {
+            return true
+        }
+    }
+    if expired(deadline) { return true }
+    let x = p.lower.clone()
+    let available = rm_rec_flags(n)
+    for j in p.integers {
+        if available[j] { return true }
+        available[j] = true
+    }
+    for j in 0..n { if !x[j].is_finite() || (!available[j] && p.c[j] != 0.0) { return true } }
+    false
+}
+
+priv fn rm_margin_group(p: Problem, i: u64, covered: Vec<bool>) -> Option<u64> {
+    let start = p.a.ptr[i]
+    let end = p.a.ptr[i+1]
+    if start == end { return .None }
+    let sign = p.a.val[start]
+    let count = sign * p.row_lower[i]
+    let cost = p.c[p.a.col[start]]
+    if sign.abs() != 1.0 || count.floor() != count || count < 0.0 || count > (end-start).to_f64() {
+        return .None
+    }
+    for k in start..end { if p.a.val[k] != sign { return .None } }
+    for k in start..end {
+        let j = p.a.col[k]
+        if covered[j] || p.c[j] != cost { return .None }
+    }
+    .Some(count.to_u64())
+}
+
+priv fn rm_no_margins(p: Problem, deadline: u64) -> bool {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    let nnz = p.a.val.len()
+    if p.integers.len() != n || n == 0 || !(nnz == 2 * n || nnz == 3 * n) { return true }
+    for v in p.lower { if v != 0.0 { return true } }
+    for v in p.upper { if v != 1.0 { return true } }
+    if !rm_rec_unique(p) { return true }
+    let used = rm_rec_flags(m)
+    let covered = rm_rec_flags(n)
+    let groups: Vec<(u64, u64)> = []
+    for i in 0..m {
+        if i % 128 == 0 && expired(deadline) { return true }
+        if used[i] || p.row_lower[i] != p.row_upper[i] { continue }
+        if rm_margin_group(p, i, covered) is .Some(count) {
+            for k in p.a.ptr[i]..p.a.ptr[i+1] { covered[p.a.col[k]] = true }
+            used[i] = true
+            groups.push((i, count))
+        }
+    }
+    for v in covered { if !v { return true } }
+    false
+}
+
+priv fn rm_no_width(p: Problem, deadline: u64) -> bool {
+    let size = p.c.len()
+    for n in 3u64..25u64 {
+        if 2 * n * n + 1 != size { continue }
+        if p.integers.len() != size || p.c0 != 0.0 || expired(deadline) { return true }
+        let width = size
+        for j in 0..size {
+            if p.c[j] == 0.0 { continue }
+            if width != size || p.c[j] != 1.0 { return true }
+            width = j
+        }
+        if width == size || p.lower[width] < 0.0 { return true }
+        for j in 0..size {
+            if j != width && (p.lower[j] != 0.0 || p.upper[j] != 1.0) { return true }
+        }
+        return false
+    }
+    true
+}
+
+priv fn rm_no_threshold(p: Problem, deadline: u64) -> bool {
+    let n = p.c.len()
+    if p.integers.is_empty() || p.integers.len() == n || n > 8192 || p.a.val.len() > 500000
+        || expired(deadline) { return true }
+    let total = n
+    for j in 0..n {
+        if p.c[j] == 0.0 { continue }
+        if total != n { return true }
+        total = j
+    }
+    total == n || p.c[total] != -1.0
+}
+
+priv fn rm_before_blocks(p: Problem, deadline: u64) -> bool {
+    rm_no_parity(p, deadline) && rm_no_pool(p, deadline) && rm_no_bins(p, deadline)
+        && rm_no_cuboids(p, deadline) && rm_no_league(p, deadline) && rm_no_graceful(p)
+        && rm_no_precedence(p, deadline) && rm_no_margins(p, deadline)
+        && rm_no_width(p, deadline) && rm_no_threshold(p, deadline)
+}

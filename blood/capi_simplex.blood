@@ -1,0 +1,151 @@
+namespace jkopt
+
+// Basic column order and all pending product-form updates belong together.
+// An unchanged basis can be reused after a cost or interval edit.
+priv fn c_pack_eta(mut v: Vec<u64>, columns: Vec<BasisEta>) {
+    v.push(columns.len())
+    for col in columns {
+        v.push(col.row)
+        v.push(col.diagonal.to_bits())
+        v.push(col.off.len())
+        for entry in col.off {
+            v.push(entry.row)
+            v.push(entry.value.to_bits())
+        }
+    }
+}
+
+priv fn c_pack_simplex(p: Problem, b: Revised, f: BasisLU) -> std.ffi.MutPtr<u64> needs { CHandles, std.Unsafe } {
+    let v: Vec<u64> = []
+    v.push(p.c.len())
+    c_push_matrix(mut v, p.a)
+    for side in b.status { v.push(side.to_u64()) }
+    v.push(b.basic.len())
+    for j in b.basic { v.push(j) }
+    v.push(f.entries)
+    v.push(f.fill)
+    c_pack_eta(mut v, f.lower)
+    c_pack_eta(mut v, f.upper)
+    c_pack_eta(mut v, f.updates)
+    c_pack(v)
+}
+
+// A previously finite endpoint can disappear after editing bounds. Keep
+// nonbasics at their selected side whenever the new interval permits it.
+priv fn c_reconcile(p: Problem, mut b: Revised, f: BasisLU, sides: [u8]) -> bool {
+    let changed = false
+    for j in 0..b.x.len() {
+        let old = b.status[j]
+        let side = if sides.is_empty() { old } else { sides[j] }
+        b.status[j] = side
+        b.x[j] = 0.0
+        if side == 0 { continue }
+        if (side == 1 && !b.lo[j].is_finite()) || (side == 2 && !b.hi[j].is_finite()) || side == 3 {
+            b.status[j] = c_side(0.0, b.lo[j], b.hi[j])
+        }
+        if b.status[j] != old { changed = true }
+        if b.status[j] == 1 { b.x[j] = b.lo[j] }
+        if b.status[j] == 2 { b.x[j] = b.hi[j] }
+    }
+    let work = zeros(b.basic.len())
+    basic_refine(p, f, mut b, mut work)
+    basic_refine(p, f, mut b, mut work)
+    changed
+}
+
+priv fn c_simplex(solver: std.ffi.MutPtr<CHandle>, p: Problem, s: Settings, control: u64,
+                  auto: bool, sides: [u8], move x: Vec<f64>, move y: Vec<f64>) -> Solution needs { ControlApi, CHandles, std.Unsafe } {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    if !sides.is_empty() {
+        if sides.len() != n + m { return Solution { status: "InvalidSettings" } }
+        let count = 0u64
+        for side in sides {
+            if side > 3 { return Solution { status: "InvalidSettings" } }
+            if side == 0 { count += 1 }
+        }
+        if count != m { return Solution { status: "InvalidSettings" } }
+    }
+    report_progress(control, 0, 0, std.f64.NAN, std.f64.NAN)
+    if interrupted(control) { return Solution { status: "Interrupted", x: move x, y: move y } }
+    if expired(s.deadline) { return Solution { status: "TimeLimit", x: move x, y: move y } }
+    let h = solver.read()
+    if auto && sides.is_empty() && h.simplex.is_null() && priced_assignment(p, s) is .Some(point) {
+        report_progress(control, point.iterations, 0, std.f64.NAN, std.f64.NAN)
+        return move point
+    }
+    let spent = 0u64
+    if auto && sides.is_empty() && h.simplex.is_null() {
+        if interior_lp(p, s, mut spent, |i, nodes, v, bound| {
+            report_progress(control, i, nodes, v, bound)
+            interrupted(control)
+        }) is .Some(point) { return move point }
+    }
+    let rest = s
+    rest.limit -= spent
+    let at = pdhg_transpose(p.a, n)
+    let b = revised_bounds(p, p.lower, p.upper, x)
+    let f = BasisLU {}
+    let reused = c_restore_simplex(p, h, sides, mut b, mut f)
+    if reused {
+        h.reuses += 1
+        solver.write(h)
+    } else if !sides.is_empty() {
+        b.basic.clear()
+        for j in 0..(n + m) {
+            b.status[j] = sides[j]
+            if sides[j] == 0 { b.basic.push(j) }
+        }
+        let status = basis_rebuild(mut f, at, mut b.basic, s.deadline)
+        if status != "OK" {
+            if status == "TimeLimit" { return Solution { status, x: move x, y: move y } }
+            b = revised_start(p)
+            f = BasisLU {}
+        }
+    }
+    let changed = if reused { c_reconcile(p, mut b, f, sides) } else { c_reconcile(p, mut b, f, []) }
+    let pending = f.updates.len()
+    let result = revised_continue(p, rest, mut b, mut f, at, |i, nodes, v, bound| {
+        report_progress(control, i + spent, nodes, v, bound)
+        interrupted(control)
+    })
+    result.iterations += spent
+    if result.status == "NumericalError" || result.status == "MemoryLimit" {
+        let retry = s
+        retry.limit -= std.num.min(s.limit, result.iterations)
+        let fallback = relaxation(p, p.lower, p.upper, retry, x, |i, nodes, v, bound| {
+            report_progress(control, i + result.iterations, nodes, v, bound)
+            interrupted(control)
+        })
+        fallback.iterations += result.iterations
+        report_progress(control, fallback.iterations, 0, std.f64.NAN, std.f64.NAN)
+        return move fallback
+    }
+    // A rebuild can stop partway through if the deadline expires. Never
+    // persist a partial factor or replace a valid earlier basis with one.
+    if result.status != "TimeLimit" {
+        if !reused || changed || result.iterations != 0 || f.updates.len() != pending {
+            let saved = c_pack_simplex(p, b, f)
+            if !saved.is_null() {
+                c_free_block(h.simplex)
+                h.simplex = saved
+                solver.write(h)
+            }
+        }
+        if result.certificate is .None && result.basis.is_empty() { result.basis = b.status.clone() }
+        if result.x.is_empty() && (result.status == "IterationLimit" || result.status == "Interrupted") {
+            b.x.truncate(n)
+            result.x = std.mem.take(mut b.x)
+        }
+    }
+    report_progress(control, result.iterations, 0, std.f64.NAN, std.f64.NAN)
+    move result
+}
+
+@export("jkopt_simplex_reuses")
+pub fn c_simplex_reuses(solver: Option<std.ffi.Ptr<CHandle>>) -> u64 {
+    provide { std.Unsafe } {
+        let .Some(ptr) = solver else { return 0 }
+        ptr.read().reuses
+    }
+}

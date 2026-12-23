@@ -1,0 +1,153 @@
+namespace jkopt
+
+extern service Accelerator {
+    fn present(device: u64) -> i32 = "jkopt_gpu_present"
+    fn flow(device: u64, shader: [u8], data: [u32], starts: [u32], width: u64, mut table: [u32]) -> i32 = "jkopt_gpu_flow"
+    fn create(device: u64, shader: [u8], n: u64, m: u64, rows: u64, cols: u64, single: u64,
+              ptr: [u64], col: [u64], val: [f64]) -> u64 = "jkopt_gpu_create"
+    fn advance(handle: u64, steps: u64, metric: [f64], mut state: [f64]) -> i32 = "jkopt_gpu_advance"
+    fn release(handle: u64) = "jkopt_gpu_release"
+}
+
+/// Check that the selected driver can be loaded. This does not open a device.
+/// A solve also checks the hardware and precision. 1 selects wgpu, 2 selects CUDA.
+@export("jkopt_device_present")
+pub fn device_present(device: u64) -> i32 {
+    provide { Accelerator } { Accelerator.present(device) }
+}
+
+/// Solve an LP, QP or conic problem on wgpu (1) or CUDA (2). The native
+/// driver owns the device buffers until the final checkpoint or error.
+/// Example: accelerated(p, Settings { single: true }, 1, [], []).
+pub fn accelerated(p: Problem, s: Settings, device: u64, move x: Vec<f64>, move y: Vec<f64>) -> Solution
+    needs { Accelerator, ControlApi } {
+    if !valid_model(p) || !p.integers.is_empty() { return Solution { status: "InvalidModel" } }
+    if !valid_pdhg_settings(p, s) || s.threads != 1
+        || (device == 1 && (!s.single || s.grid_rows != 1 || s.grid_cols != 1))
+        || (device != 1 && device != 2) { return Solution { status: "InvalidSettings" } }
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    if x.is_empty() && y.is_empty() { x = zeros(n); y = zeros(m) }
+    if !finite_vector(x, n) || !finite_vector(y, m) { return Solution { status: "InvalidModel" } }
+    if interrupted(s.control) { return Solution { status: "Interrupted", x: move x, y: move y } }
+    let matrix = webgpu_matrix(p)
+    let handle = Accelerator.create(device, std.bytes.of_str(WEBGPU_SHADER), n, m, s.grid_rows, s.grid_cols,
+        if s.single { 1 } else { 0 }, matrix.ptr.view_of(), matrix.col.view_of(), matrix.val.view_of())
+    if handle == 0 { return Solution { status: "Unsupported" } }
+    defer Accelerator.release(handle)
+    let state = zeros(2 * n + m)
+    let it = 0u64
+    let try_cones = !p.cones.is_empty() && p.q.val.is_empty() && n + m <= 256
+    while true {
+        report_progress(s.control, it, 0, std.f64.NAN, std.f64.NAN)
+        if interrupted(s.control) { return Solution { status: "Interrupted", iterations: it, x: move x, y: move y } }
+        if it == s.limit || it % s.every == 0 {
+            if direct_accurate(p, x, y, s.tol) {
+                return Solution { status: "Optimal", iterations: it, x: move x, y: move y }
+            }
+            if it > 0 && p.q.val.is_empty() {
+                if p.cones.is_empty() {
+                    if hsd_farkas(p, y) {
+                        return Solution { status: "Infeasible", iterations: it, certificate: .Some(Certificate.Infeasible(y.clone())), x: move x, y: move y }
+                    }
+                    if hsd_inside(p, x, true) && hsd_inside(p, x, false) {
+                        let ray = Certificate.Unbounded { feasible: x.clone(), direction: x.clone() }
+                        return Solution { status: "Unbounded", iterations: it, certificate: .Some(move ray), x: move x, y: move y }
+                    }
+                } else if recover_conic_ray(p, y) is .Some(ray) {
+                    return Solution { status: "Infeasible", iterations: it, certificate: .Some(move ray), x: move x, y: move y }
+                }
+            }
+        }
+        if it == s.limit { break }
+        if expired(s.deadline) { return Solution { status: "TimeLimit", iterations: it, x: move x, y: move y } }
+        if try_cones && it >= 512 {
+            try_cones = false
+            if polish_linear(p, s, mut it, |k, nodes, value, bound| {
+                report_progress(s.control, k, nodes, value, bound)
+                interrupted(s.control)
+            }) is .Some(sol) { return move sol }
+            continue
+        }
+        let metric = webgpu_metric(p, x, y)
+        let count = std.num.min(1024u64, std.num.min(s.limit - it, s.every - it % s.every))
+        if Accelerator.advance(handle, count, metric.view_of(), mut state.view_of_mut()) == 0 {
+            return Solution { status: "DeviceError", iterations: it, x: move x, y: move y }
+        }
+        it += count
+        if !finite_vector(state, 2 * n + m) {
+            return Solution { status: "NumericalError", iterations: it, x: move x, y: move y }
+        }
+        for j in 0..n { x[j] = std.num.clamp(x[j] + state[j], p.lower[j], p.upper[j]) }
+        for i in 0..m { y[i] += state[n + i] }
+    }
+    Solution { status: "IterationLimit", iterations: it, x: move x, y: move y }
+}
+
+// A workgroup owns a path. All lanes finish reading the preceding stage
+// before replacing its costs, including lanes with no feasible transition.
+priv const FLOW_SHADER: str = """
+@group(0) @binding(0) var<storage, read> data: array<u32>;
+@group(0) @binding(1) var<storage, read> starts: array<u32>;
+@group(0) @binding(2) var<storage, read_write> table: array<u32>;
+var<workgroup> prior: array<u32, 128>;
+
+@compute @workgroup_size(128)
+fn paths(@builtin(workgroup_id) id: vec3<u32>, @builtin(local_invocation_index) s: u32) {
+    let width = arrayLength(&table) / (arrayLength(&data) / 6u);
+    let infinity = 1000000000u;
+    prior[s] = select(infinity, 0u, s == 0u);
+    workgroupBarrier();
+    for (var i = starts[id.x]; i < starts[id.x + 1u]; i++) {
+        let j = 6u * i;
+        let need = data[j] + s;
+        var best = infinity;
+        if (s <= data[j + 5u]) {
+            for (var k = 0u; k < width && k <= need; k++) {
+                let volume = need - k;
+                if (volume <= data[j + 1u]) {
+                    let fixed = select(0u, data[j + 2u], volume > 0u);
+                    let cost = prior[k] + fixed + volume * data[j + 3u] + s * data[j + 4u];
+                    best = min(best, cost);
+                }
+            }
+        }
+        workgroupBarrier();
+        prior[s] = best;
+        if (s < width) { table[i * width + s] = best; }
+        workgroupBarrier();
+    }
+}
+"""
+
+/// Solve recognized fixed-charge inventory paths on one wgpu (1) or CUDA
+/// (2) device with exact u32 costs. Returns Unsupported for other models
+/// and for paths whose maximum cost reaches the reserved infinity value.
+pub fn accelerated_milp(p: Problem, s: Settings, device: u64, nodes: u64) -> Solution
+    needs { Accelerator, ControlApi } {
+    if !valid_model(p) || !p.q.val.is_empty() || !p.cones.is_empty() { return Solution { status: "InvalidModel" } }
+    if (device != 1 && device != 2) || s.single || !s.tol.is_finite() || s.tol <= 0.0 || s.tol >= 1.0
+        || s.threads != 1 || s.grid_rows != 1 || s.grid_cols != 1 {
+        return Solution { status: "InvalidSettings" }
+    }
+    if !p.indicators.is_empty() { return Solution { status: "Unsupported" } }
+    let start = std.perf.now_ns()
+    if expired(s.deadline) { return Solution { status: "TimeLimit" } }
+    if nodes == 0 { return Solution { status: "NodeLimit" } }
+    if s.limit == 0 { return Solution { status: "IterationLimit" } }
+    report_progress(s.control, 0, 0, std.f64.NAN, std.f64.NAN)
+    if interrupted(s.control) { return Solution { status: "Interrupted" } }
+    let integer: Vec<bool> = []
+    for _ in p.c { integer.push(false) }
+    for j in p.integers {
+        if integer[j] { return Solution { status: "InvalidModel" } }
+        integer[j] = true
+    }
+    if lot_dispatch(p, integer, s, start, |it, count, value, bound| {
+        report_progress(s.control, it, count, value, bound)
+        interrupted(s.control)
+    }, 5 + device, |data, starts, width, mut table| {
+        Accelerator.flow(device, std.bytes.of_str(FLOW_SHADER), data.view_of(), starts.view_of(), width, mut table.view_of_mut())
+    }) is .Some(result) { return move result }
+    Solution { status: "Unsupported" }
+}

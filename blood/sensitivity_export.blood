@@ -1,0 +1,76 @@
+namespace jkopt
+
+// Pack objective, row bounds, variable bounds, A values, Q values in the
+// existing Python ProblemTangent field order. Every CSR entry has a tangent.
+priv fn tangent_unpack(t: [f64], s: Sensitivity) -> ProblemTangent {
+    let n = s.n
+    let m = s.m
+    let a = 3 * n + 2 * m
+    let q = a + s.nnz
+    ProblemTangent {
+        objective: doubles(t[0..n], 1.0),
+        row_lower: doubles(t[n..(n + m)], 1.0),
+        row_upper: doubles(t[(n + m)..(n + 2 * m)], 1.0),
+        var_lower: doubles(t[(n + 2 * m)..(a - n)], 1.0),
+        var_upper: doubles(t[(a - n)..a], 1.0),
+        constraints: doubles(t[a..q], 1.0),
+        quadratic: doubles(t[q..], 1.0),
+    }
+}
+
+priv fn tangent_pack(mut out: [f64], t: ProblemTangent) {
+    let n = t.objective.len()
+    let m = t.row_lower.len()
+    let a = 3 * n + 2 * m
+    put_vector(mut out, 0, t.objective)
+    put_vector(mut out, n, t.row_lower)
+    put_vector(mut out, n + m, t.row_upper)
+    put_vector(mut out, n + 2 * m, t.var_lower)
+    put_vector(mut out, a - n, t.var_upper)
+    put_vector(mut out, a, t.constraints)
+    put_vector(mut out, a + t.constraints.len(), t.quadratic)
+}
+
+/// Array ABI for LP and QP sensitivity in original units. config contains
+/// operation (0 check, 1 JVP, 2 VJP) and a maximize flag. Solution tangents
+/// store x, y and objective. Return 2 for invalid data, 3 for a singular
+/// derivative or failed refinement. No input or output storage is retained.
+@export("jkopt_sensitivity")
+pub fn sensitivity_arrays(config: [u64], cost: [f64],
+    ptr: [u64], col: [u64], val: [f64], rlo: [f64], rhi: [f64], lo: [f64], hi: [f64],
+    qp: [u64], qc: [u64], qv: [f64], x: [f64], y: [f64], delta: [f64], mut out: [f64]) -> i32 {
+    let n = cost.len()
+    let m = rlo.len()
+    if config.len() != 2 || config[0] > 2 || config[1] > 1 || n == 0
+        || x.len() != n || y.len() != m { return 2 }
+    let sign: f64 = if config[1] == 1 { -1.0 } else { 1.0 }
+    let p = Problem {
+        maximize: config[1] == 1, c: doubles(cost, sign),
+        a: Csr { ptr: indices(ptr), col: indices(col), val: doubles(val, 1.0) },
+        row_lower: doubles(rlo, 1.0), row_upper: doubles(rhi, 1.0),
+        lower: doubles(lo, 1.0), upper: doubles(hi, 1.0),
+    }
+    if !qp.is_empty() || !qc.is_empty() || !qv.is_empty() {
+        p.q = Csr { ptr: indices(qp), col: indices(qc), val: doubles(qv, sign) }
+        if !valid_csr(p.q, n, n) || (try validate_hessian(p.q, 0)).is_err() { return 2 }
+    }
+    if !valid_model(p) { return 2 }
+    let point = Solution { status: "Optimal", x: doubles(x, 1.0), y: doubles(y, sign) }
+    let .Some(s) = sensitivity(p, point) else { return 3 }
+    let size = 3 * n + 2 * m + s.nnz + s.qnnz
+    if config[0] == 1 {
+        if delta.len() != size || out.len() != n + m + 1 { return 2 }
+        let .Some(j) = sensitivity_jvp(s, tangent_unpack(delta, s)) else { return 3 }
+        put_vector(mut out, 0, j.x)
+        put_vector(mut out, n, j.y)
+        out[n + m] = j.objective
+    } else if config[0] == 2 {
+        if delta.len() != n + m + 1 || out.len() != size { return 2 }
+        let upstream = SolutionTangent {
+            x: doubles(delta[0..n], 1.0), y: doubles(delta[n..(n + m)], 1.0), objective: delta[n + m],
+        }
+        let .Some(g) = sensitivity_vjp(s, upstream) else { return 3 }
+        tangent_pack(mut out, g)
+    }
+    0
+}

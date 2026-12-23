@@ -1,0 +1,42 @@
+namespace jkopt
+
+// src/pdlp/rounding.rs. Bound each operation by the sign of its error.
+@derive(Copy)
+priv struct RmRange { lo: f64, hi: f64 }
+
+priv fn rm_enclose(r: f64, error: f64) -> RmRange {
+    if error == 0.0 { RmRange { lo: r, hi: r } }
+    else if error > 0.0 { RmRange { lo: r, hi: rm_up(r) } }
+    else if error < 0.0 { RmRange { lo: rm_down(r), hi: r } }
+    else { RmRange { lo: std.f64.NAN, hi: std.f64.NAN } }
+}
+
+priv fn rm_round_sum(a: f64, b: f64) -> RmRange {
+    let s = a + b
+    let v = s - a
+    rm_enclose(s, (a - (s - v)) + (b - v))
+}
+
+priv fn rm_round_product(a: f64, b: f64) -> RmRange {
+    if a == 0.0 || b == 0.0 { return RmRange { lo: 0.0, hi: 0.0 } }
+    let p = a * b
+    if p.abs() < 1e-250 { return RmRange { lo: rm_down(p), hi: rm_up(p) } }
+    rm_enclose(p, a.fma(b, -p))
+}
+
+priv fn rm_round_quotient(a: f64, b: f64) -> RmRange {
+    if a == 0.0 { return RmRange { lo: 0.0, hi: 0.0 } }
+    let q = a / b
+    if q.abs() < 1e-250 || a.abs() < 1e-250 { return RmRange { lo: rm_down(q), hi: rm_up(q) } }
+    let sign: f64 = if b < 0.0 { -1.0 } else { 1.0 }
+    rm_enclose(q, (-q).fma(b, a) * sign)
+}
+
+test "directed bounds include the inexact side of a rounded result" {
+    let sum = rm_round_sum(1.0, 1e-20)
+    assert sum.lo == 1.0 && sum.hi == rm_up(1.0)
+    let quotient = rm_round_quotient(1.0, -3.0)
+    assert quotient.lo == rm_down(-1.0 / 3.0) && quotient.hi == -1.0 / 3.0
+    let product = rm_round_product(134217729.0, 134217727.0)
+    assert product.hi == 18014398509481984.0 && product.lo == rm_down(product.hi)
+}

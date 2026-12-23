@@ -1,0 +1,278 @@
+namespace jkopt
+
+// src/pdlp/milp/jump.rs. The walk uses cached activities only for
+// ranking. Check every accepted incumbent against the original rows.
+@derive(Copy)
+priv struct RjRow {
+    activity: f64
+    weight: f64
+    lo: f64
+    hi: f64
+}
+
+priv fn rj_error(r: RjRow, v: f64) -> f64 { std.num.clamp(v, r.lo, r.hi) - v }
+
+@derive(Copy)
+priv struct RjEdit { col: u64, old: f64, delta: f64 }
+
+priv struct RjWalk {
+    columns: Csr
+    x: Vec<f64> = []
+    integer: Vec<bool> = []
+    tabu: Vec<u64> = []
+    step: u64 = 0
+    budget: u64
+    history: Vec<RjEdit> = []
+    rows: Vec<RjRow> = []
+    bad: Vec<u64> = []
+    position: Vec<u64> = []
+}
+
+priv fn rj_refresh(mut w: RjWalk, i: u64) {
+    let pos = w.position[i]
+    if rj_error(w.rows[i], w.rows[i].activity).abs() > 1e-10 {
+        if pos == std.u64.MAX { w.position[i] = w.bad.len(); w.bad.push(i) }
+    } else if pos != std.u64.MAX {
+        let last = w.bad.pop() ?? return
+        if pos < w.bad.len() { w.bad[pos] = last; w.position[last] = pos }
+        w.position[i] = std.u64.MAX
+    }
+}
+
+priv fn rj_change(mut w: RjWalk, j: u64, value: f64) {
+    let d = value - w.x[j]
+    w.x[j] = value
+    for k in w.columns.ptr[j]..w.columns.ptr[j+1] {
+        let i = w.columns.col[k]
+        w.rows[i].activity += d * w.columns.val[k]
+        rj_refresh(mut w, i)
+    }
+}
+
+@overflow(wrap)
+priv fn rj_next(state: u32) -> u32 { state * 1664525 + 1013904223 }
+
+priv fn rj_repair(mut w: RjWalk, p: Problem, lo: Vec<f64>, hi: Vec<f64>, pinned: Vec<u64>, deadline: u64) -> bool {
+    let state = 1u32
+    let penalty = !pinned.is_empty() && !w.integer[pinned[0]]
+    let limit: u64 = if pinned.is_empty() { 20000 } else if penalty { 512 } else { 48 }
+    for _ in 0..limit {
+        w.step += 1
+        if w.bad.is_empty() { return true }
+        if expired(deadline) { return false }
+        state = rj_next(state)
+        let i = w.bad[state.to_u64() % w.bad.len()]
+        let gap = rj_error(w.rows[i], w.rows[i].activity)
+        w.rows[i].weight = std.num.min(w.rows[i].weight * 1.25, 1e12)
+        let best = std.f64.INFINITY
+        let tie = std.f64.INFINITY
+        let chosen = std.u64.MAX
+        let target: f64 = 0.0
+        for k in p.a.ptr[i]..p.a.ptr[i+1] {
+            let j = p.a.col[k]
+            if w.budget == 0 { return false }
+            w.budget -= 1
+            if pinned.contains(j) { continue }
+            let raw = gap / p.a.val[k]
+            let delta = if !w.integer[j] { raw } else if raw > 0.0 { raw.ceil() } else { raw.floor() }
+            let value = std.num.clamp(w.x[j] + delta, lo[j], hi[j])
+            let d = value - w.x[j]
+            if d == 0.0 || !value.is_finite() { continue }
+            let len = w.columns.ptr[j+1] - w.columns.ptr[j]
+            if len == 1 && !w.integer[j] && penalty && p.c[j].abs() >= p.c[pinned[0]].abs() && p.c[j] * d > 0.0 { continue }
+            if w.budget < len { w.budget = 0; return false }
+            w.budget -= len
+            let score: f64 = 0.0
+            for z in w.columns.ptr[j]..w.columns.ptr[j+1] {
+                let r = w.rows[w.columns.col[z]]
+                let err = rj_error(r, r.activity + d * w.columns.val[z])
+                score += r.weight * (err.abs() - rj_error(r, r.activity).abs())
+            }
+            if w.tabu[j] > w.step && score >= 0.0 { continue }
+            let cost = d * p.c[j]
+            if score < best || score == best && cost < tie {
+                chosen = j
+                target = value
+                best = score
+                tie = cost
+            }
+        }
+        if chosen != std.u64.MAX {
+            if !pinned.is_empty() {
+                w.history.push(RjEdit { col: chosen, old: w.x[chosen], delta: target - w.x[chosen] })
+            }
+            rj_change(mut w, chosen, target)
+            w.tabu[chosen] = w.step + 5
+        }
+    }
+    false
+}
+
+priv fn rj_exchange(mut w: RjWalk, p: Problem, lo: Vec<f64>, hi: Vec<f64>, pinned: Vec<u64>, deadline: u64) -> bool {
+    for j in pinned {
+        let v = if p.c[j] > 0.0 { lo[j] } else { hi[j] }
+        w.history.push(RjEdit { col: j, old: w.x[j], delta: v - w.x[j] })
+        rj_change(mut w, j, v)
+    }
+    let feasible = rj_repair(mut w, p, lo, hi, pinned, deadline)
+    let change: f64 = 0.0
+    for edit in w.history { change += p.c[edit.col] * edit.delta }
+    if feasible && change < 0.0 { w.history.clear(); return true }
+    while !w.history.is_empty() {
+        let edit = w.history.pop() ?? break
+        rj_change(mut w, edit.col, edit.old)
+    }
+    false
+}
+
+priv fn rj_improve(mut w: RjWalk, p: Problem, lo: Vec<f64>, hi: Vec<f64>, deadline: u64) -> Vec<u64> {
+    let order: Vec<u64> = []
+    for j in 0..p.c.len() { if p.c[j] != 0.0 { order.push(j) } }
+    order.sort_unstable_by { (j: u64, k: u64) -> Ordering =>
+        if p.c[j].abs() > p.c[k].abs() { .Less }
+        else if p.c[j].abs() < p.c[k].abs() { .Greater } else { j.cmp(k) }
+    }
+    for j in order {
+        if expired(deadline) { break }
+        let sign: f64 = if p.c[j] < 0.0 { 1.0 } else { -1.0 }
+        let step = if sign > 0.0 { hi[j] - w.x[j] } else { w.x[j] - lo[j] }
+        for k in w.columns.ptr[j]..w.columns.ptr[j+1] {
+            let i = w.columns.col[k]
+            let v = w.columns.val[k] * sign
+            let rhs = if v > 0.0 { p.row_upper[i] } else { p.row_lower[i] }
+            step = std.num.min(step, (rhs - w.rows[i].activity) / v)
+        }
+        if w.integer[j] { step = step.floor() }
+        if step > 0.0 && step.is_finite() {
+            let target = w.x[j] + sign * step
+            rj_change(mut w, j, target)
+        }
+    }
+    move order
+}
+
+priv fn rj_polish(mut w: RjWalk, p: Problem, lo: Vec<f64>, hi: Vec<f64>, order: Vec<u64>, kind: u64, deadline: u64) -> bool {
+    let changed = false
+    w.budget = 500000
+    let pending = std.u64.MAX
+    for j in order {
+        if w.budget == 0 || expired(deadline) { break }
+        if kind != 2 && !w.integer[j] { continue }
+        let target = if p.c[j] > 0.0 { lo[j] } else { hi[j] }
+        if target == w.x[j] || !target.is_finite() { continue }
+        if kind != 1 {
+            if rj_exchange(mut w, p, lo, hi, [j], deadline) { changed = true }
+        } else if pending != std.u64.MAX {
+            if rj_exchange(mut w, p, lo, hi, [pending, j], deadline) { changed = true }
+            pending = std.u64.MAX
+        } else { pending = j }
+    }
+    changed
+}
+
+priv fn rj_start(p: Problem, lo: Vec<f64>, hi: Vec<f64>, hint: Vec<f64>, deadline: u64) -> Option<RjWalk> {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    if n > 100000 || m > 100000 || p.a.val.len() > 500000 || expired(deadline) { return .None }
+    let w = RjWalk { columns: re_transpose(p.a, n), budget: if hint.is_empty() { 1000000 } else { 250000 } }
+    for _ in 0..n { w.integer.push(false); w.tabu.push(0) }
+    for j in p.integers { w.integer[j] = true }
+    for j in 0..n {
+        let v = if hint.is_empty() { 0.0 } else { hint[j] }
+        if !v.is_finite() { return .None }
+        if w.integer[j] { v = v.round() }
+        w.x.push(std.num.clamp(v, lo[j], hi[j]))
+    }
+    for i in 0..m {
+        let largest: f64 = 1.0
+        for k in p.a.ptr[i]..p.a.ptr[i+1] { largest = std.num.max(largest, p.a.val[k].abs()) }
+        w.rows.push(RjRow { activity: re_dot(p.a, i, w.x), weight: 1.0 / largest, lo: p.row_lower[i], hi: p.row_upper[i] })
+        w.position.push(std.u64.MAX)
+        rj_refresh(mut w, i)
+    }
+    .Some(move w)
+}
+
+priv fn rm_jump_from_root(p: Problem, lo: Vec<f64>, hi: Vec<f64>, root: Vec<f64>, deadline: u64) -> Option<Vec<f64>> {
+    let .Some(w) = rj_start(p, lo, hi, root, deadline) else { return .None }
+    let miss: f64 = 0.0
+    if !rj_repair(mut w, p, lo, hi, [], deadline) || rm_trial(p, mut w.x, 0.0, mut miss).is_none() { return .None }
+    .Some(move w.x)
+}
+
+priv fn rj_take(p: Problem, x: Vec<f64>, tol: f64, mut seed: Vec<f64>, mut best: f64) {
+    let trial = x.clone()
+    let miss: f64 = 0.0
+    if rm_trial(p, mut trial, tol, mut miss) is .Some(cost) && cost < best {
+        seed = move trial
+        best = cost
+    }
+}
+
+priv fn rm_jump(p: Problem, lo: Vec<f64>, hi: Vec<f64>, tol: f64, deadline: u64) -> Option<Vec<f64>> {
+    let .Some(w) = rj_start(p, lo, hi, [], deadline) else { return .None }
+    let feasibility = for v in p.c { if v != 0.0 { break false } } else { true }
+    if feasibility {
+        if rj_choices(w, p, lo, hi, deadline) is .Some(x) { return .Some(move x) }
+    }
+    let seed: Vec<f64> = []
+    let best = std.f64.INFINITY
+    if rj_repair(mut w, p, lo, hi, [], deadline) { rj_take(p, w.x, 0.0, mut seed, mut best) }
+    let tolerance: f64 = 0.0
+    if seed.is_empty() {
+        tolerance = std.num.min(tol, 1e-9)
+        let .Some(point) = rj_dive(w, p, lo, hi, tolerance, deadline) else { return .None }
+        seed = move point
+        let miss: f64 = 0.0
+        let .Some(cost) = rm_trial(p, mut seed, tolerance, mut miss) else { return .None }
+        best = cost
+        if expired(deadline) { return .Some(move seed) }
+        w.x = seed.clone()
+        for v in mut w.tabu { v = 0 }
+        w.bad.clear()
+        for i in 0..w.rows.len() {
+            w.position[i] = std.u64.MAX
+            w.rows[i].activity = re_dot(p.a, i, w.x)
+            rj_refresh(mut w, i)
+        }
+    }
+    if expired(deadline) { return .Some(move seed) }
+    let order = rj_improve(mut w, p, lo, hi, deadline)
+    rj_take(p, w.x, tolerance, mut seed, mut best)
+    let state = 71u32
+    let repaired = false
+    for pass in 0..12 {
+        if expired(deadline) { break }
+        if pass == 8 {
+            let short: Vec<u64> = []
+            for j in order {
+                if !w.integer[j] && w.columns.ptr[j+1] == w.columns.ptr[j]+1 { short.push(j) }
+            }
+            if short.is_empty() { break }
+            order = move short
+        }
+        if pass > 0 {
+            let k = order.len()
+            while k > 1 {
+                state = rj_next(state)
+                let j = state.to_u64() % k
+                k -= 1
+                let temp = order[k]
+                order[k] = order[j]
+                order[j] = temp
+            }
+        }
+        let changed = rj_polish(mut w, p, lo, hi, order, pass / 4, deadline)
+        if pass >= 8 {
+            if changed { repaired = true }
+            if !repaired { break }
+        }
+        if changed { rj_take(p, w.x, tolerance, mut seed, mut best) }
+    }
+    if repaired && !expired(deadline) {
+        let final_order = rj_improve(mut w, p, lo, hi, deadline)
+        let _ = rj_polish(mut w, p, lo, hi, final_order, 0, deadline)
+        rj_take(p, w.x, tolerance, mut seed, mut best)
+    }
+    .Some(move seed)
+}

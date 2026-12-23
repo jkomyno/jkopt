@@ -1,0 +1,91 @@
+namespace jkopt
+
+// Every supporting half-space comes with a vector in the dual cone.
+// Its LP price multiplies that vector when restoring conic multipliers.
+priv struct Support {
+    priv start: u64
+    priv normal: Vec<f64>
+}
+
+priv fn support_plane(p: Problem, cone: Cone, move normal: Vec<f64>, mut model: Problem, mut cuts: Vec<Support>) {
+    let a = zeros(p.c.len())
+    let b = 0.0
+    for k in 0..normal.len() {
+        let i = cone.start + k
+        b -= normal[k] * cone.offset[k]
+        for t in p.a.ptr[i]..p.a.ptr[i + 1] { a[p.a.col[t]] += normal[k] * p.a.val[t] }
+    }
+    for j in 0..a.len() {
+        if a[j] != 0.0 { model.a.col.push(j); model.a.val.push(a[j]) }
+    }
+    model.a.ptr.push(model.a.val.len())
+    model.row_lower.push(b)
+    model.row_upper.push(std.f64.INFINITY)
+    cuts.push(Support { start: cone.start, normal: move normal })
+}
+
+// Polish small ill-conditioned LPs or linear-cost cone programs. A failed
+// outer approximation never supplies an answer or a certificate. Both
+// simplex pivots and support-generation passes consume the caller's budget.
+priv fn polish_linear(p: Problem, s: Settings, mut it: u64,
+    progress: |u64, u64, f64, f64| -> bool from {}) -> Option<Solution> {
+    let m = p.row_lower.len()
+    if !p.q.val.is_empty() || !p.integers.is_empty() || m + p.c.len() > 256 || expired(s.deadline) { return .None }
+    let opts = Settings { tol: s.tol, deadline: s.deadline }
+    if p.cones.is_empty() {
+        let has_equality = for i in 0..m { if p.row_lower[i] == p.row_upper[i] { break true } } else { false }
+        if !has_equality { return .None }
+        opts.limit = s.limit - it
+        let base = it
+        let sol = relaxation(p, p.lower, p.upper, opts, [], |k, n, v, b| { progress(base + k, n, v, b) })
+        it += sol.iterations
+        if sol.status != "Optimal" || !direct_accurate(p, sol.x, sol.y, s.tol) { return .None }
+        sol.iterations = it
+        return .Some(move sol)
+    }
+    let model = Problem {
+        a: sensitivity_copy(p.a), c: p.c.clone(), c0: p.c0, lower: p.lower.clone(), upper: p.upper.clone(),
+        row_lower: p.row_lower.clone(), row_upper: p.row_upper.clone(),
+    }
+    let cuts: Vec<Support> = []
+    for cone in p.cones {
+        for j in 1..cone.offset.len() {
+            for sign in [1.0f64, -1.0] {
+                let normal = zeros(cone.offset.len())
+                normal[0] = 1.0
+                normal[j] = sign
+                support_plane(p, cone, move normal, mut model, mut cuts)
+            }
+        }
+    }
+    for _ in 0..48u64 {
+        if it + 1 >= s.limit || expired(s.deadline) || cuts.len() > 512 { return .None }
+        it += 1
+        let base = it
+        opts.limit = s.limit - it
+        let sol = relaxation(model, model.lower, model.upper, opts, [], |k, n, v, b| { progress(base + k, n, v, b) })
+        it += sol.iterations
+        if sol.status != "Optimal" { return .None }
+        let y = zeros(m)
+        for i in 0..m { y[i] = sol.y[i] }
+        for i in 0..cuts.len() {
+            let cut = cuts[i]
+            for j in 0..cut.normal.len() { y[cut.start + j] += sol.y[m + i] * cut.normal[j] }
+        }
+        if direct_accurate(p, sol.x, y, s.tol) {
+            return .Some(Solution { status: "Optimal", x: move sol.x, y: move y, iterations: it })
+        }
+        let old = cuts.len()
+        for cone in p.cones {
+            let normal = zeros(cone.offset.len())
+            for j in 0..normal.len() { normal[j] = dot_row(p.a, cone.start + j, sol.x) + cone.offset[j] }
+            let norm = tail_norm(normal, 0, normal.len())
+            if norm <= normal[0] || norm == 0.0 || !norm.is_finite() { continue }
+            normal[0] = 1.0
+            for j in 1..normal.len() { normal[j] = -normal[j] / norm }
+            support_plane(p, cone, move normal, mut model, mut cuts)
+        }
+        if old == cuts.len() { return .None }
+    }
+    .None
+}

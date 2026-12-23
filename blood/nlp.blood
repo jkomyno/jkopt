@@ -1,0 +1,411 @@
+namespace jkopt
+
+/// Two-sided bounds for the variables and the nonlinear rows, respectively.
+pub struct SqpBounds {
+    pub lower: Vec<f64>
+    pub upper: Vec<f64>
+    pub row_lower: Vec<f64> = []
+    pub row_upper: Vec<f64> = []
+}
+
+/// Limits count accepted steps. The absolute deadline uses std.perf.now_ns().
+@derive(Copy)
+pub struct SqpSettings {
+    pub tolerance: f64 = 1e-6
+    pub step_tolerance: f64 = 1e-10
+    pub iteration_limit: u64 = 100
+    pub deadline: u64 = std.u64.MAX
+}
+
+/// Zero-based sparse derivative of one nonlinear row. Duplicates are summed.
+@derive(Copy)
+pub struct JacobianEntry {
+    pub row: u64
+    pub col: u64
+    pub value: f64
+}
+
+/// Invalid inputs, callbacks or quadratic models fail before taking a step.
+pub struct SqpError {
+    pub kind: str
+}
+
+/// Last accepted point. Converged means the first-order conditions hold.
+/// A SubproblemFailed result includes the inner solver's termination status.
+pub struct SqpSolution {
+    pub status: str
+    pub subproblem: str = ""
+    pub x: Vec<f64>
+    pub y: Vec<f64>
+    pub objective: f64
+    pub violation: f64
+    pub kkt_residual: f64
+    pub iterations: u64
+}
+
+priv struct SqpPoint {
+    x: Vec<f64>
+    g: Vec<f64>
+    value: f64
+    violation: f64
+    l1: f64
+}
+
+priv struct SqpDerivatives {
+    gradient: Vec<f64>
+    jacobian: Csr
+}
+
+priv fn sqp_evaluate(bounds: SqpBounds, move x: Vec<f64>,
+                     values: |Vec<f64>, mut Vec<f64>| -> f64 from {}) -> Option<SqpPoint> {
+    if !sensitivity_norm(x).is_finite() { return .None }
+    let g = zeros(bounds.row_lower.len())
+    for v in mut g { v = std.f64.NAN }
+    let value = values(x, mut g)
+    if !value.is_finite() || g.len() != bounds.row_lower.len() { return .None }
+    let violation = 0.0
+    let l1 = 0.0
+    for i in 0..g.len() {
+        let v = outside(g[i], bounds.row_lower[i], bounds.row_upper[i])
+        violation = std.num.max(violation, v)
+        l1 += v
+    }
+    if !l1.is_finite() { return .None }
+    .Some(SqpPoint { x: move x, g: move g, value, violation, l1 })
+}
+
+priv fn sqp_derivatives(p: SqpPoint,
+    derivatives: |Vec<f64>, mut Vec<f64>, mut Vec<JacobianEntry>| -> () from {}) -> SqpDerivatives fails { SqpError } {
+    let gradient = zeros(p.x.len())
+    for v in mut gradient { v = std.f64.NAN }
+    let entries: Vec<JacobianEntry> = []
+    derivatives(p.x, mut gradient, mut entries)
+    for e in entries {
+        if e.row >= p.g.len() || e.col >= p.x.len() || !e.value.is_finite() { fail SqpError { kind: "Jacobian" } }
+    }
+    if !finite_vector(gradient, p.x.len()) { fail SqpError { kind: "NonFiniteEvaluation" } }
+    entries.sort_by { (a: JacobianEntry, b: JacobianEntry) -> Ordering =>
+        if a.row == b.row { a.col.cmp(b.col) } else { a.row.cmp(b.row) }
+    }
+    let jacobian = Csr {}
+    let k: u64 = 0
+    for i in 0..p.g.len() {
+        while k < entries.len() && entries[k].row == i {
+            let j = entries[k].col
+            let sum = 0.0
+            while k < entries.len() && entries[k].row == i && entries[k].col == j {
+                sum += entries[k].value
+                k += 1
+            }
+            if !sum.is_finite() { fail SqpError { kind: "Jacobian" } }
+            if sum != 0.0 {
+                jacobian.col.push(j)
+                jacobian.val.push(sum)
+            }
+        }
+        jacobian.ptr.push(jacobian.val.len())
+    }
+    SqpDerivatives { gradient: move gradient, jacobian: move jacobian }
+}
+
+priv fn sqp_gradient(d: SqpDerivatives, y: Vec<f64>) -> Vec<f64> {
+    let v = zeros(d.gradient.len())
+    transpose_mul(d.jacobian, y, mut v)
+    for j in 0..v.len() { v[j] = d.gradient[j] - v[j] }
+    move v
+}
+
+priv fn sqp_kkt(b: SqpBounds, p: SqpPoint, grad: Vec<f64>, y: Vec<f64>) -> f64 {
+    let worst = p.violation
+    for j in 0..grad.len() {
+        if !grad[j].is_finite() { return std.f64.INFINITY }
+        let distance = if grad[j] > 0.0 { p.x[j] - b.lower[j] } else { b.upper[j] - p.x[j] }
+        worst = std.num.max(worst, std.num.min(grad[j].abs(), distance))
+    }
+    for i in 0..y.len() {
+        if !y[i].is_finite() { return std.f64.INFINITY }
+        let bound = if y[i] > 0.0 { b.row_lower[i] } else { b.row_upper[i] }
+        let err = if bound.is_finite() { y[i] * (p.g[i] - bound) } else { y[i] }
+        worst = std.num.max(worst, err.abs())
+    }
+    worst
+}
+
+priv fn sqp_dot(a: Vec<f64>, b: Vec<f64>) -> f64 {
+    let v = 0.0
+    for j in 0..a.len() { v += a[j] * b[j] }
+    v
+}
+
+priv fn sqp_identity(n: u64) -> Vec<f64> {
+    let h = zeros(n * n)
+    for i in 0..n { h[i * n + i] = 1.0 }
+    move h
+}
+
+priv fn sqp_positive(h: Vec<f64>, n: u64) -> bool {
+    let l = h.clone()
+    for i in 0..n {
+        for j in 0..(i + 1) {
+            let v = h[i * n + j]
+            for k in 0..j { v -= l[i * n + k] * l[j * n + k] }
+            if !v.is_finite() || (i == j && v <= 0.0) { return false }
+            l[i * n + j] = if i == j { v.sqrt() } else { v / l[j * n + j] }
+        }
+    }
+    true
+}
+
+// Powell damping keeps s' r at least 0.2 s' H s under negative curvature.
+priv fn sqp_bfgs(mut h: Vec<f64>, step: Vec<f64>, mut change: Vec<f64>) {
+    let n = step.len()
+    let hs = zeros(n)
+    for i in 0..n {
+        for j in 0..n { hs[i] += h[i * n + j] * step[j] }
+    }
+    let curvature = sqp_dot(step, hs)
+    let observed = sqp_dot(step, change)
+    if curvature <= 0.0 || !curvature.is_finite() || !observed.is_finite() { return }
+    if observed < 0.2 * curvature {
+        let theta = 0.8 * curvature / (curvature - observed)
+        for j in 0..n { change[j] = theta * change[j] + (1.0 - theta) * hs[j] }
+    }
+    let sr = sqp_dot(step, change)
+    if !sr.is_finite() || sr <= 0.0 { return }
+    for i in 0..n {
+        for j in 0..(i + 1) {
+            let v = h[i * n + j] - hs[i] * hs[j] / curvature + change[i] * change[j] / sr
+            h[i * n + j] = v
+            h[j * n + i] = v
+        }
+    }
+    if !sqp_positive(h, n) { h = sqp_identity(n) }
+}
+
+// Build a convex model for the displacement, adding two nonnegative
+// slacks per row only when the original linearization has failed.
+priv fn sqp_subproblem(bounds: SqpBounds, p: SqpPoint, d: SqpDerivatives, h: Vec<f64>,
+                        weight: f64, opts: SqpSettings, steps: u64,
+                        progress: |u64| -> bool from {}) -> Solution fails { SqpError } {
+    let n = p.x.len()
+    let m = p.g.len()
+    let model = Problem { c: d.gradient.clone() }
+    for i in 0..n {
+        model.lower.push(bounds.lower[i] - p.x[i])
+        model.upper.push(bounds.upper[i] - p.x[i])
+        if h.is_empty() {
+            model.q.col.push(i)
+            model.q.val.push(1.0)
+        } else {
+            for j in 0..n {
+                let v = h[i * n + j]
+                if v != 0.0 {
+                    model.q.col.push(j)
+                    model.q.val.push(v)
+                }
+            }
+        }
+        model.q.ptr.push(model.q.val.len())
+    }
+    for i in 0..m {
+        model.row_lower.push(bounds.row_lower[i] - p.g[i])
+        model.row_upper.push(bounds.row_upper[i] - p.g[i])
+        let lo = 0.0
+        let hi = 0.0
+        for k in d.jacobian.ptr[i]..d.jacobian.ptr[i + 1] {
+            let j = d.jacobian.col[k]
+            let a = d.jacobian.val[k]
+            model.a.col.push(j)
+            model.a.val.push(a)
+            lo += a * (if a > 0.0 { model.lower[j] } else { model.upper[j] })
+            hi += a * (if a > 0.0 { model.upper[j] } else { model.lower[j] })
+        }
+        if weight > 0.0 {
+            for sign in [1.0f64, -1.0] {
+                let j = model.c.len()
+                model.c.push(weight)
+                model.lower.push(0.0)
+                model.upper.push(std.f64.INFINITY)
+                model.a.col.push(j)
+                model.a.val.push(sign)
+                model.q.col.push(j)
+                model.q.val.push(1.0)
+                model.q.ptr.push(model.q.val.len())
+            }
+        } else if hi < model.row_lower[i] || lo > model.row_upper[i] {
+            // A row outside its box image needs an elastic step.
+            return Solution { status: "Infeasible" }
+        }
+        model.a.ptr.push(model.a.val.len())
+    }
+    if !valid_model(model) { fail SqpError { kind: "InvalidSubproblem" } }
+    let inner = Settings {
+        tol: std.num.clamp(opts.tolerance * 1e-4, 1e-12, 1e-8), limit: 250000, every: 8, deadline: opts.deadline,
+    }
+    direct_controlled(model, inner, |_it: u64, _nodes: u64, _value: f64, _bound: f64| -> bool {
+        progress(steps)
+    })
+}
+
+priv fn sqp_slope(bounds: SqpBounds, p: SqpPoint, d: SqpDerivatives, step: Vec<f64>, penalty: f64) -> f64 {
+    let linear = 0.0
+    for i in 0..p.g.len() {
+        let v = p.g[i] + dot_row(d.jacobian, i, step)
+        linear += outside(v, bounds.row_lower[i], bounds.row_upper[i])
+    }
+    sqp_dot(d.gradient, step) + penalty * (linear - p.l1)
+}
+
+/// Minimize a smooth function over a box with two-sided nonlinear rows.
+/// The first callback writes all row values and returns the objective.
+/// The second fills the gradient and appends sparse Jacobian triplets.
+/// Invalid starts, tolerances, derivatives or local models fail with SqpError.
+/// The first model uses an implicit identity. Subsequent dense damped BFGS
+/// updates use quadratic storage. The squared dimension must fit in u32.
+/// Inspect status and kkt_residual before using the last accepted point.
+///
+/// For example, minimize x² subject to x ≥ 1.
+///
+/// ```blood
+/// let b = SqpBounds { lower: [1.0], upper: [std.f64.INFINITY] }
+/// let s = solve_nlp([2.0], b, SqpSettings {},
+///     |x: Vec<f64>, mut _rows: Vec<f64>| -> f64 { x[0] * x[0] },
+///     |x: Vec<f64>, mut g: Vec<f64>, mut _jac: Vec<JacobianEntry>| -> () { g[0] = 2.0 * x[0] })?
+/// assert s.status == "Converged" && (s.x[0] - 1.0).abs() < 1e-6
+/// ```
+pub fn solve_nlp(initial: Vec<f64>, bounds: SqpBounds, settings: SqpSettings,
+    values: |Vec<f64>, mut Vec<f64>| -> f64 from {},
+    derivatives: |Vec<f64>, mut Vec<f64>, mut Vec<JacobianEntry>| -> () from {}) -> SqpSolution fails { SqpError } {
+    solve_nlp_controlled(initial, bounds, settings, values, derivatives, |_steps: u64| -> bool { false })?
+}
+
+/// Like solve_nlp, with cooperative cancellation. The progress callback
+/// receives the accepted step count. Returning true discards any trial.
+pub fn solve_nlp_controlled(initial: Vec<f64>, bounds: SqpBounds, settings: SqpSettings,
+    values: |Vec<f64>, mut Vec<f64>| -> f64 from {},
+    derivatives: |Vec<f64>, mut Vec<f64>, mut Vec<JacobianEntry>| -> () from {},
+    progress: |u64| -> bool from {}) -> SqpSolution fails { SqpError } {
+    let n = initial.len()
+    if n == 0 || !finite_vector(initial, bounds.lower.len()) || !valid_bounds(bounds.lower, bounds.upper)
+        || !valid_bounds(bounds.row_lower, bounds.row_upper) { fail SqpError { kind: "InvalidStart" } }
+    if n > 65535 { fail SqpError { kind: "InvalidSubproblem" } }
+    if settings.tolerance <= 0.0 || !settings.tolerance.is_finite()
+        || settings.step_tolerance <= 0.0 || !settings.step_tolerance.is_finite() {
+        fail SqpError { kind: "InvalidTolerance" }
+    }
+    let x = zeros(n)
+    for j in 0..n { x[j] = std.num.clamp(initial[j], bounds.lower[j], bounds.upper[j]) }
+    let .Some(p) = sqp_evaluate(bounds, move x, values) else { fail SqpError { kind: "NonFiniteEvaluation" } }
+    let d = sqp_derivatives(p, derivatives)?
+    let h: Vec<f64> = []
+    let y = zeros(p.g.len())
+    let iterations: u64 = 0
+    let small = false
+    let penalty = 1.0
+    let status = "IterationLimit"
+    let subproblem = ""
+    loop {
+        if progress(iterations) {
+            status = "Interrupted"
+            break
+        }
+        if expired(settings.deadline) {
+            status = "TimeLimit"
+            break
+        }
+        if sqp_kkt(bounds, p, sqp_gradient(d, y), y) <= settings.tolerance {
+            status = "Converged"
+            break
+        }
+        if small {
+            status = "StepTooSmall"
+            break
+        }
+        if iterations >= settings.iteration_limit { break }
+        let qp = sqp_subproblem(bounds, p, d, h, 0.0, settings, iterations, progress)?
+        if qp.status != "Optimal" && qp.status != "Interrupted" && !p.g.is_empty() && !expired(settings.deadline) {
+            qp = sqp_subproblem(bounds, p, d, h, std.num.max(penalty, 10.0), settings, iterations, progress)?
+        }
+        if qp.status == "Interrupted" || progress(iterations) {
+            status = "Interrupted"
+            break
+        }
+        if expired(settings.deadline) {
+            status = "TimeLimit"
+            break
+        }
+        if qp.status != "Optimal" {
+            status = "SubproblemFailed"
+            subproblem = qp.status.clone()
+            break
+        }
+        y = move qp.y
+        let grad = sqp_gradient(d, y)
+        if sqp_kkt(bounds, p, grad, y) <= settings.tolerance {
+            status = "Converged"
+            break
+        }
+        let step = zeros(n)
+        for j in 0..n { step[j] = qp.x[j] }
+        let threshold = settings.step_tolerance * (1.0 + sensitivity_norm(p.x))
+        if sensitivity_norm(step) <= threshold {
+            status = "StepTooSmall"
+            break
+        }
+        penalty = std.num.max(penalty, 1.5 * sensitivity_norm(y))
+        let slope = sqp_slope(bounds, p, d, step, penalty)
+        if !slope.is_finite() || slope >= 0.0 {
+            status = "LineSearchFailed"
+            break
+        }
+        let alpha = 1.0
+        let accepted: Option<SqpPoint> = .None
+        for _ in 0..40 {
+            if progress(iterations) || expired(settings.deadline) { break }
+            let candidate = zeros(n)
+            for j in 0..n {
+                candidate[j] = std.num.clamp(p.x[j] + alpha * step[j], bounds.lower[j], bounds.upper[j])
+            }
+            if sqp_evaluate(bounds, move candidate, values) is .Some(trial) {
+                let change = trial.value - p.value + penalty * (trial.l1 - p.l1)
+                if change <= 1e-4 * alpha * slope {
+                    accepted = .Some(move trial)
+                    break
+                }
+            }
+            alpha *= 0.5
+        }
+        if progress(iterations) {
+            status = "Interrupted"
+            break
+        }
+        if expired(settings.deadline) {
+            status = "TimeLimit"
+            break
+        }
+        let .Some(next) = accepted else {
+            status = "LineSearchFailed"
+            break
+        }
+        for j in 0..n { step[j] = next.x[j] - p.x[j] }
+        small = sensitivity_norm(step) <= threshold
+        let next_d = sqp_derivatives(next, derivatives)?
+        let change = sqp_gradient(next_d, y)
+        // Avoid allocating an n-by-n model for an iterate that never needs it.
+        if !small && iterations + 1 < settings.iteration_limit && !expired(settings.deadline)
+            && sqp_kkt(bounds, next, change, y) > settings.tolerance {
+            for j in 0..n { change[j] -= grad[j] }
+            if h.is_empty() { h = sqp_identity(n) }
+            sqp_bfgs(mut h, step, mut change)
+        }
+        p = move next
+        d = move next_d
+        iterations += 1
+    }
+    let kkt = sqp_kkt(bounds, p, sqp_gradient(d, y), y)
+    SqpSolution {
+        status: move status, subproblem: move subproblem, iterations,
+        objective: p.value, violation: p.violation, kkt_residual: kkt,
+        x: move p.x, y: move y,
+    }
+}

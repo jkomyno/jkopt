@@ -1,0 +1,131 @@
+namespace jkopt
+
+// src/pdlp/milp/jump/choices.rs. Each group maintains one selected
+// variable. A continuous column private to a row can absorb slack.
+@derive(Copy)
+priv struct RjGroup { row: u64, selected: u64 = 0 }
+@derive(Copy)
+priv struct RjPrivate { row: u64, col: u64, a: f64 }
+
+priv fn rj_score(w: RjWalk, rows: Vec<RjRow>, j: u64, delta: f64) -> f64 {
+    let change: f64 = 0.0
+    for k in w.columns.ptr[j]..w.columns.ptr[j+1] {
+        let r = rows[w.columns.col[k]]
+        let before = rj_error(r, r.activity)
+        let after = rj_error(r, r.activity + delta * w.columns.val[k])
+        change += r.weight * (after * after - before * before)
+    }
+    change
+}
+
+priv fn rj_shift(w: RjWalk, mut rows: Vec<RjRow>, j: u64, delta: f64) {
+    for k in w.columns.ptr[j]..w.columns.ptr[j+1] {
+        rows[w.columns.col[k]].activity += delta * w.columns.val[k]
+    }
+}
+
+priv fn rj_choose(w: RjWalk, p: Problem, hi: Vec<f64>, mut rows: Vec<RjRow>, mut groups: Vec<RjGroup>, scans: u64, deadline: u64) -> bool {
+    for g in mut groups {
+        let best = std.f64.INFINITY
+        g.selected = std.u64.MAX
+        for k in p.a.ptr[g.row]..p.a.ptr[g.row+1] {
+            let j = p.a.col[k]
+            if hi[j] < 1.0 { continue }
+            let score = rj_score(w, rows, j, 1.0)
+            if score < best { best = score; g.selected = j }
+        }
+        if g.selected == std.u64.MAX { return false }
+        rj_shift(w, mut rows, g.selected, 1.0)
+    }
+    let tabu = rm_u64s(p.c.len())
+    for step in 0..scans {
+        if expired(deadline) { return false }
+        let feasible = for r in rows { if rj_error(r, r.activity) != 0.0 { break false } } else { true }
+        if feasible { return true }
+        let best = std.f64.INFINITY
+        let idx = std.u64.MAX
+        let col = std.u64.MAX
+        for i in 0..groups.len() {
+            let old = groups[i].selected
+            let row = groups[i].row
+            let removal = rj_score(w, rows, old, -1.0)
+            rj_shift(w, mut rows, old, -1.0)
+            for k in p.a.ptr[row]..p.a.ptr[row+1] {
+                let j = p.a.col[k]
+                if hi[j] < 1.0 || j == old || tabu[j] > step { continue }
+                let cost = removal + rj_score(w, rows, j, 1.0)
+                if cost < best { best = cost; idx = i; col = j }
+            }
+            rj_shift(w, mut rows, old, 1.0)
+        }
+        if best >= 0.0 {
+            for r in mut rows { if rj_error(r, r.activity) != 0.0 { r.weight += 1.0 } }
+        }
+        if idx == std.u64.MAX { return false }
+        let old = groups[idx].selected
+        tabu[old] = step + 6
+        rj_shift(w, mut rows, old, -1.0)
+        rj_shift(w, mut rows, col, 1.0)
+        groups[idx].selected = col
+    }
+    false
+}
+
+priv fn rj_choices(w: RjWalk, p: Problem, lo: Vec<f64>, hi: Vec<f64>, deadline: u64) -> Option<Vec<f64>> {
+    if p.a.val.len() > 50000 { return .None }
+    for j in p.integers { if lo[j] != 0.0 || hi[j] > 1.0 { return .None } }
+    let covered: Vec<bool> = []
+    for _ in p.c { covered.push(false) }
+    let rows: Vec<RjRow> = []
+    let groups: Vec<RjGroup> = []
+    let private: Vec<RjPrivate> = []
+    for i in 0..w.rows.len() {
+        let l = w.rows[i].lo
+        let u = w.rows[i].hi
+        let valid = for k in p.a.ptr[i]..p.a.ptr[i+1] {
+            let j = p.a.col[k]
+            if p.a.val[k] != 1.0 || !w.integer[j] || covered[j] { break false }
+        } else { true }
+        if l == 1.0 && u == 1.0 && valid {
+            for k in p.a.ptr[i]..p.a.ptr[i+1] { covered[p.a.col[k]] = true }
+            groups.push(RjGroup { row: i })
+        } else {
+            let projected = false
+            for k in p.a.ptr[i]..p.a.ptr[i+1] {
+                let j = p.a.col[k]
+                let v = p.a.val[k]
+                if w.integer[j] { continue }
+                if projected || w.columns.ptr[j+1] - w.columns.ptr[j] != 1 || v == 0.0 { return .None }
+                projected = true
+                l -= std.num.max(v * lo[j], v * hi[j])
+                u -= std.num.min(v * lo[j], v * hi[j])
+                if l.is_nan() || u.is_nan() || l > u { return .None }
+                private.push(RjPrivate { row: i, col: j, a: v })
+            }
+        }
+        rows.push(RjRow { lo: l, hi: u, activity: 0.0, weight: 1.0 })
+    }
+    if groups.is_empty() { return .None }
+    for j in p.integers { if !covered[j] { return .None } }
+    let scans = std.num.min(1000000 / (p.a.val.len() + rows.len()), 1000)
+    for _ in 0..3 {
+        if expired(deadline) { return .None }
+        if rj_choose(w, p, hi, mut rows, mut groups, scans, deadline) {
+            let x = w.x.clone()
+            for g in groups { x[g.selected] = 1.0 }
+            for a in private {
+                let v = rj_error(w.rows[a.row], rows[a.row].activity) / a.a
+                x[a.col] = std.num.clamp(v, lo[a.col], hi[a.col])
+            }
+            let miss: f64 = 0.0
+            if rm_trial(p, mut x, 0.0, mut miss).is_some() { return .Some(move x) }
+            return .None
+        }
+        let offset = groups.len() / 3 + 1
+        let next: Vec<RjGroup> = []
+        for i in 0..groups.len() { next.push(RjGroup { row: groups[(i + offset) % groups.len()].row }) }
+        groups = move next
+        for r in mut rows { r.weight = 1.0; r.activity = 0.0 }
+    }
+    .None
+}

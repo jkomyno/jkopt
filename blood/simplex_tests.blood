@@ -1,0 +1,129 @@
+namespace jkopt
+
+test "simplex relaxes integer columns and search recovers the production optimum" {
+    let p = Problem {
+        a: Csr { ptr: [0, 2, 4], col: [0, 1, 0, 1], val: [2.0, 3.0, 3.0, 2.0] }
+        c: [-5.0, -4.0]
+        lower: [0.0, 0.0]
+        upper: [4.0, 4.0]
+        row_lower: [std.f64.NEG_INFINITY, std.f64.NEG_INFINITY]
+        row_upper: [9.0, 8.0]
+        integers: [0, 1]
+    }
+    let lp = simplex(p, 100)
+    assert lp.status == "Optimal"
+    assert (objective(p, lp.x) + 14.8).abs() < 1e-8
+    assert simplex(p, 1).status == "IterationLimit"
+    let ip = milp(mut p, 100, 100)
+    assert ip.status == "Optimal"
+    assert ip.x[0] == 2.0 && ip.x[1] == 1.0
+    assert milp(mut p, 100, 1).status == "NodeLimit"
+}
+
+test "simplex reconstructs free, upper-only, and fixed variables" {
+    let p = Problem {
+        a: Csr { ptr: [0, 3], col: [0, 1, 2], val: [1.0, 1.0, 1.0] }
+        c: [1.0, 0.0, 2.0]
+        lower: [std.f64.NEG_INFINITY, std.f64.NEG_INFINITY, 2.0]
+        upper: [std.f64.INFINITY, 4.0, 2.0]
+        row_lower: [3.0]
+        row_upper: [3.0]
+    }
+    let result = simplex(p, 20)
+    assert result.status == "Optimal"
+    assert (result.x[0] + 3.0).abs() < 1e-8
+    assert result.x[1] == 4.0 && result.x[2] == 2.0
+}
+
+test "phase one distinguishes infeasibility from an improving ray" {
+    let p = Problem {
+        c: [-1.0]
+        a: Csr { ptr: [0, 1], col: [0], val: [1.0] }
+        lower: [0.0]
+        upper: [1.0]
+        row_lower: [2.0]
+        row_upper: [std.f64.INFINITY]
+    }
+    assert simplex(p, 20).status == "Infeasible"
+    p.upper[0] = std.f64.INFINITY
+    assert simplex(p, 20).status == "Unbounded"
+}
+
+test "integer search matches exhaustive enumeration on small knapsacks" {
+    let p = Problem {
+        a: Csr { ptr: [0, 3], col: [0, 1, 2], val: [3.0, 5.0, 7.0] }
+        c: [-2.0, -4.0, -6.0]
+        lower: [-1.0, 0.0, 0.0]
+        upper: [2.0, 3.0, 1.0]
+        row_lower: [std.f64.NEG_INFINITY]
+        row_upper: [0.0]
+        integers: [0, 1, 2]
+    }
+    for capacity in 0..30u64 {
+        p.row_upper[0] = capacity.to_f64()
+        let expected = std.f64.INFINITY
+        for i in 0..4u64 {
+            for j in 0..4u64 {
+                for k in 0..2u64 {
+                    if 3 * i + 5 * j + 7 * k <= capacity + 3 {
+                        expected = std.num.min(expected, 2.0 - (2 * i + 4 * j + 6 * k).to_f64())
+                    }
+                }
+            }
+        }
+        let result = milp(mut p, 1000, 100)
+        assert result.status == "Optimal"
+        assert objective(p, result.x) == expected
+    }
+}
+
+test "integer search rejects half integers but preserves continuous variables" {
+    let p = Problem {
+        a: Csr { ptr: [0, 2], col: [0, 1], val: [1.0, 1.0] }
+        c: [-2.0, -1.0]
+        lower: [0.0, 0.0]
+        upper: [2.0, 2.0]
+        row_lower: [1.5]
+        row_upper: [1.5]
+        integers: [0]
+    }
+    let result = milp(mut p, 100, 100)
+    assert result.status == "Optimal"
+    assert result.x[0] == 1.0 && result.x[1] == 0.5
+    p.integers.push(1)
+    assert milp(mut p, 100, 100).status == "Infeasible"
+}
+
+test "pricing preserves a small improving cost next to a much larger cost" {
+    let p = Problem {
+        c: [1.0, -1e-12], lower: [0.0, 0.0], upper: [1.0, 1.0],
+    }
+    let s = simplex(p, 100)
+    assert s.status == "Optimal"
+    assert s.dual_bound == .Some(-1e-12)
+    p.upper[1] = std.f64.INFINITY
+    let unpriced = simplex(p, 100)
+    assert unpriced.status == "Unbounded"
+    assert unpriced.dual_bound.is_none()
+    p.c = [1e11, -1.0]
+    assert simplex(p, 100).status == "Unbounded"
+}
+
+test "near-cancelling objective coefficients still yield an improving ray" {
+    let p = Problem {
+        a: Csr { ptr: [0, 2], col: [0, 1], val: [1.0, -1.0] },
+        lower: [0.0, 0.0], upper: [std.f64.INFINITY, std.f64.INFINITY],
+        row_lower: [0.0], row_upper: [std.f64.INFINITY], c: [1.0, -1.00000000001],
+    }
+    let s = simplex(p, 1000)
+    assert s.status == "Unbounded" && hsd_verified(p, s)
+}
+
+test "malformed matrices and cone spans fail before iteration" {
+    let p = Problem { c: [1.0], lower: [0.0], upper: [1.0] }
+    p.a.ptr = [1]
+    assert simplex(p, 1).status == "InvalidModel"
+    p.a.ptr = [0]
+    p.cones.push(Cone { start: 0, offset: [] })
+    assert pdhg(p, 2, 1e-6, 1).status == "InvalidModel"
+}

@@ -1,0 +1,147 @@
+namespace jkopt
+
+// Original CPU search, src/pdlp/milp.rs through packing::solve.
+// These functions return true only on an explicit Rust rejection. Reaching
+// the end of a partial recognizer stops the caller with Unsupported.
+
+priv fn rm_no_flow(p: Problem) -> bool {
+    let n = p.integers.len()
+    let m = p.c.len()
+    if n < 1 || n > 4096 || p.row_lower.len() != 2 * n || m < 2 * n || m >= 3 * n || p.maximize {
+        return true
+    }
+    for v in p.lower { if v != 0.0 { return true } }
+    false
+}
+
+priv fn rm_no_ordering(p: Problem) -> bool {
+    let m = p.row_lower.len()
+    if m < 128 || p.integers.len() != p.c.len() || p.a.val.len() > 2000000 { return true }
+    let width = p.a.ptr[1]
+    if p.c.is_empty() || width < 2 || p.c[0] >= 0.0 { return true }
+    for v in p.c { if v != p.c[0] { return true } }
+    for v in p.row_lower { if v != std.f64.NEG_INFINITY { return true } }
+    for v in p.row_upper { if v != 1.0 { return true } }
+    for i in 0..m { if p.a.ptr[i+1] - p.a.ptr[i] != width { return true } }
+    for v in p.a.val { if v != 1.0 { return true } }
+    for i in 1..m {
+        let k = p.a.ptr[i]
+        for j in 0..width {
+            let prev = p.a.col[k - width + j]
+            if prev < p.a.col[k+j] { break }
+            if prev > p.a.col[k+j] { return !rm_binary(p) }
+        }
+    }
+    true
+}
+
+priv fn rm_no_distance(p: Problem) -> bool {
+    let n = p.c.len()
+    if n == 0 || (n & (n - 1)) != 0 || n < 32 || n > 2048
+        || p.row_lower.len() != n || p.integers.len() != n { return true }
+    let bits = 1u64
+    while (1u64 << bits) <= n { bits += 1 }
+    let width = p.a.ptr[1]
+    if (bits + 1) % 4 != 0 || width < 2 || width > 64 || p.c[0] >= 0.0 { return true }
+    for v in p.c { if v != p.c[0] { return true } }
+    for v in p.row_upper { if v != 1.0 { return true } }
+    for i in 0..n { if p.a.ptr[i+1] - p.a.ptr[i] != width { return true } }
+    for v in p.a.val { if v != 1.0 { return true } }
+    !rm_binary(p)
+}
+
+priv fn rm_no_allocation(p: Problem, deadline: u64) -> bool {
+    let n = p.c.len()
+    if p.integers.len() + 1 != n || n > 65536 || p.row_lower.len() > 512 || expired(deadline) {
+        return true
+    }
+    for i in 0..n {
+        if p.c[i] == 0.0 { continue }
+        if p.c[i] != -1.0 { return true }
+        for j in p.integers {
+            if j == i || p.c[j] != 0.0 || p.lower[j] != 0.0 || p.upper[j] != 1.0 { return true }
+        }
+        return false
+    }
+    true
+}
+
+priv fn rm_no_load(p: Problem) -> bool {
+    if p.c.len() > 2048 || p.row_upper.len() > 256 || p.a.val.len() > 16384 { return true }
+    for u in p.row_upper {
+        if u != 0.0 { continue }
+        if !rm_binary(p) { return true }
+        for v in p.c { if v.floor() != v || v.abs() > 1e8 { return true } }
+        return p.c0.floor() != p.c0 || p.c0.abs() > 1e8
+    }
+    true
+}
+
+priv fn rm_no_paths(p: Problem, deadline: u64) -> bool {
+    let m = p.integers.len()
+    let n = p.c.len()
+    if m < 1 || m > 256 || n > 4096 || m + 2 > n || p.row_lower.len() > n - m - 1
+        || p.maximize || !p.q.val.is_empty() || !p.cones.is_empty() || expired(deadline) { return true }
+    for j in 0..n {
+        if p.c[j] != 1.0 { continue }
+        if p.lower[j] != std.f64.NEG_INFINITY || p.upper[j] != std.f64.INFINITY { return true }
+        for i in 0..n { if i != j && p.c[i] != 0.0 { return true } }
+        return false
+    }
+    true
+}
+
+priv fn rm_rec_flags(n: u64) -> Vec<bool> {
+    let flags: Vec<bool> = Vec.with_capacity(n)
+    for _ in 0..n { flags.push(false) }
+    move flags
+}
+
+priv fn rm_rec_unique(p: Problem) -> bool {
+    let seen = rm_rec_flags(p.c.len())
+    for j in p.integers {
+        if seen[j] { return false }
+        seen[j] = true
+    }
+    true
+}
+
+priv fn rm_no_patterns(p: Problem, deadline: u64) -> bool {
+    let n = p.c.len()
+    if p.maximize || p.integers.len() != n || n < 4 || n > 131072
+        || p.row_lower.len() > n || p.a.val.len() >= 2 * n { return true }
+    for v in p.lower { if v != 0.0 { return true } }
+    if expired(deadline) || !rm_rec_unique(p) { return true }
+    let demand: Vec<u64> = []
+    let item: Vec<Option<u64>> = Vec.with_capacity(n)
+    for _ in 0..n { item.push(.None) }
+    let capacity: Vec<u64> = []
+    for i in 0..p.row_lower.len() {
+        if i % 256 == 0 && expired(deadline) { return true }
+        let lo = p.row_lower[i]
+        let hi = p.row_upper[i]
+        if lo == std.f64.NEG_INFINITY && hi == 0.0 { capacity.push(i); continue }
+        if demand.len() == 12 || lo != hi { return true }
+        for k in p.a.ptr[i]..p.a.ptr[i+1] {
+            let j = p.a.col[k]
+            if p.a.val[k] != 1.0 || item[j].is_some() { return true }
+            item[j] = .Some(demand.len())
+        }
+        if lo.floor() != lo || lo < 1.0 || lo > 1048576.0 { return true }
+        demand.push(lo.to_u64())
+    }
+    demand.is_empty() || capacity.len() * (1 + demand.len()) != n
+}
+
+priv fn rm_no_packing(p: Problem) -> bool {
+    let m = p.row_lower.len()
+    let n = p.integers.len()
+    if m < 1 || m > 8 || n < 1 || n > 32 || p.c.len() != m + n || p.maximize { return true }
+    for v in p.lower { if v != 0.0 { return true } }
+    false
+}
+
+priv fn rm_before_capacity(p: Problem, deadline: u64) -> bool {
+    rm_no_flow(p) && rm_no_ordering(p) && rm_no_distance(p) && rm_no_allocation(p, deadline)
+        && rm_no_load(p) && rm_no_paths(p, deadline) && rm_no_patterns(p, deadline) && rm_no_packing(p)
+}

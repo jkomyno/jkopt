@@ -1,0 +1,7 @@
+Package {
+    name: "jkopt"
+    version: "0.1.3"
+    entry: "jkopt.main"
+    caps: [.Fs, .Env, .Stdio, .Clock]
+    ffi: Ffi { symbols: ["log", "exp", "log10", "pow"] }
+}

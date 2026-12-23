@@ -1,0 +1,448 @@
+namespace jkopt
+
+/// Native arithmetic for the allocation-free solver. Only comparisons and
+/// public diagnostics widen a stored word to f64.
+pub trait EmbeddedWord {
+    fn widen(x: Self) -> f64
+    fn scalar(x: Self) -> Self
+    fn narrow(v: f64) -> Self
+    fn plus(a: Self, b: Self) -> Self
+    fn minus(a: Self, b: Self) -> Self
+    fn times(a: Self, b: Self) -> Self
+    fn over(a: Self, b: Self) -> Self
+    fn mag(a: Self) -> Self
+    fn root(a: Self) -> Self
+}
+
+impl EmbeddedWord for f32 {
+    fn widen(x: f32) -> f64 { x.to_f64() }
+    fn scalar(x: f32) -> f32 { x }
+    fn narrow(v: f64) -> f32 { v.to_f32() }
+    fn plus(a: f32, b: f32) -> f32 { a + b }
+    fn minus(a: f32, b: f32) -> f32 { a - b }
+    fn times(a: f32, b: f32) -> f32 { a * b }
+    fn over(a: f32, b: f32) -> f32 { a / b }
+    fn mag(a: f32) -> f32 { a.abs() }
+    fn root(a: f32) -> f32 { a.sqrt() }
+}
+
+impl EmbeddedWord for f64 {
+    fn widen(x: f64) -> f64 { x }
+    fn scalar(x: f64) -> f64 { x }
+    fn narrow(v: f64) -> f64 { v }
+    fn plus(a: f64, b: f64) -> f64 { a + b }
+    fn minus(a: f64, b: f64) -> f64 { a - b }
+    fn times(a: f64, b: f64) -> f64 { a * b }
+    fn over(a: f64, b: f64) -> f64 { a / b }
+    fn mag(a: f64) -> f64 { a.abs() }
+    fn root(a: f64) -> f64 { a.sqrt() }
+}
+
+/// Row ends are cumulative counts, with no leading zero. Each row has
+/// strictly increasing zero-based column indices.
+pub struct McuMatrix<T> {
+    pub ends: [u32]
+    pub cols: [u32]
+    pub values: [T]
+}
+
+/// A Lorentz cone occupies consecutive rows, with its head first.
+@derive(Copy)
+pub struct McuCone {
+    pub first: u32
+    pub len: u32
+}
+
+/// Borrowed matrices and step sizes. Supply both triangles of symmetric PSD Q.
+/// Q has one row per variable, even when every row is empty.
+pub struct McuPlan<T> {
+    pub a: McuMatrix<T>
+    pub q: McuMatrix<T>
+    pub cones: [McuCone]
+    pub tau: T
+    pub sigma: T
+}
+
+/// Per-solve minimization costs and intervals. Use signed infinity for
+/// absent bounds. Cone rows constrain A x + offset instead of row intervals.
+pub struct McuInputs<T> {
+    pub c: [T]
+    pub lo: [T]
+    pub hi: [T]
+    pub row_lo: [T]
+    pub row_hi: [T]
+    pub offset: [T]
+}
+
+priv fn mcu_start<T>(a: McuMatrix<T>, i: u64) -> u64 {
+    if i == 0 { 0 } else { a.ends[i - 1].to_u64() }
+}
+
+/// Result of validating a borrowed sparse plan.
+@derive(Copy, Eq)
+pub enum McuValidation {
+    Valid, MalformedRows, MalformedColumns, NonFiniteCoefficient, AsymmetricHessian,
+    InvalidPrimalStep, InvalidDualStep, ConeTooShort, ConeOutOfRange, OverlappingCone,
+}
+
+priv fn mcu_layout<T: EmbeddedWord>(a: McuMatrix<T>, n: u64) -> McuValidation {
+    if a.cols.len() != a.values.len() { return .MalformedRows }
+    let start: u64 = 0
+    for i in 0..a.ends.len() {
+        let end = a.ends[i].to_u64()
+        if end < start || end > a.cols.len() { return .MalformedRows }
+        for k in start..end {
+            if a.cols[k].to_u64() >= n || (k > start && a.cols[k] <= a.cols[k - 1]) {
+                return .MalformedColumns
+            }
+        }
+        start = end
+    }
+    if start != a.cols.len() { return .MalformedRows }
+    for k in 0..start {
+        if !a.values[k].widen().is_finite() { return .NonFiniteCoefficient }
+    }
+    .Valid
+}
+
+priv fn mcu_symmetric<T: EmbeddedWord>(q: McuMatrix<T>) -> bool {
+    for i in 0..q.ends.len() {
+        for k in mcu_start(q, i)..q.ends[i].to_u64() {
+            let j = q.cols[k].to_u64()
+            let lo = mcu_start(q, j)
+            let hi = q.ends[j].to_u64()
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if q.cols[mid].to_u64() < i { lo = mid + 1 } else { hi = mid }
+            }
+            if lo < q.ends[j].to_u64() && q.cols[lo].to_u64() == i {
+                if q.values[lo].widen() != q.values[k].widen() { return false }
+            } else if q.values[k].widen() != 0.0 { return false }
+        }
+    }
+    true
+}
+
+/// Check structure, symmetry, cone layout and steps. Callers are responsible
+/// for convexity and stability of their chosen steps.
+pub fn mcu_validate_plan<T: EmbeddedWord>(p: McuPlan<T>) -> McuValidation {
+    let n = p.q.ends.len()
+    let a = mcu_layout(p.a, n)
+    if a != .Valid { return a }
+    let q = mcu_layout(p.q, n)
+    if q != .Valid { return q }
+    if !mcu_symmetric(p.q) { return .AsymmetricHessian }
+    let end: u64 = 0
+    for k in 0..p.cones.len() {
+        let block = p.cones[k]
+        if block.len < 2 { return .ConeTooShort }
+        let last = block.first.to_u64() + block.len.to_u64()
+        if last > p.a.ends.len() || last > 4294967295 { return .ConeOutOfRange }
+        if block.first.to_u64() < end { return .OverlappingCone }
+        end = last
+    }
+    if !p.tau.widen().is_finite() || p.tau.widen() <= 0.0 { return .InvalidPrimalStep }
+    if !p.sigma.widen().is_finite() || p.sigma.widen() <= 0.0 { return .InvalidDualStep }
+    .Valid
+}
+
+/// Check the plan together with input dimensions, intervals, costs and offsets.
+pub fn mcu_valid<T: EmbeddedWord>(p: McuPlan<T>, v: McuInputs<T>) -> bool {
+    let n = p.q.ends.len()
+    let m = p.a.ends.len()
+    if v.c.len() != n || v.lo.len() != n || v.hi.len() != n || v.row_lo.len() != m
+        || v.row_hi.len() != m || v.offset.len() != m || mcu_validate_plan(p) != .Valid { return false }
+    for j in 0..n {
+        if !v.c[j].widen().is_finite() || !static_bounds(v.lo[j].widen(), v.hi[j].widen()) { return false }
+    }
+    for i in 0..m {
+        if !v.offset[i].widen().is_finite() || !static_bounds(v.row_lo[i].widen(), v.row_hi[i].widen()) { return false }
+    }
+    true
+}
+
+priv fn mcu_dot<T: EmbeddedWord>(a: McuMatrix<T>, i: u64, x: [T]) -> T {
+    let s = T.narrow(0.0)
+    for k in mcu_start(a, i)..a.ends[i].to_u64() {
+        s = s.plus(a.values[k].times(x[a.cols[k].to_u64()]))
+    }
+    s
+}
+
+priv fn mcu_norm<T: EmbeddedWord>(x: [T]) -> T {
+    let scale = T.narrow(0.0)
+    for i in 0..x.len() {
+        let v = x[i].mag()
+        if !v.widen().is_finite() { return v }
+        if v.widen() > scale.widen() { scale = v }
+    }
+    if scale.widen() == 0.0 { return scale }
+    let sum = T.narrow(0.0)
+    for i in 0..x.len() {
+        let u = x[i].over(scale)
+        sum = sum.plus(u.times(u))
+    }
+    scale.times(sum.root())
+}
+
+priv fn mcu_clip<T: EmbeddedWord>(x: T, lo: T, hi: T) -> T {
+    if x.widen() < lo.widen() { return lo.scalar() }
+    if x.widen() > hi.widen() { return hi.scalar() }
+    x.scalar()
+}
+
+priv fn mcu_max<T: EmbeddedWord>(mut worst: f64, amount: T, scale: T) -> bool {
+    if !amount.widen().is_finite() || !scale.widen().is_finite() { return false }
+    let ratio = amount.over(T.narrow(1.0).plus(scale)).widen()
+    if ratio > worst { worst = ratio }
+    true
+}
+
+priv fn mcu_box<T: EmbeddedWord>(mut r: StaticReport, value: T, price: T, lo: T, hi: T,
+                                 old: T, projected: T) -> bool {
+    let clipped = mcu_clip(value, lo, hi)
+    if value.widen() != clipped.widen() && !mcu_max(mut r.primal, value.minus(clipped).mag(),
+                                                  value.mag().plus(clipped.mag())) { return false }
+    let bound = if price.widen() > 0.0 { lo.scalar() } else { hi.scalar() }
+    let slack = if price.widen() == 0.0 { T.narrow(0.0) } else if bound.widen().is_finite() {
+        value.minus(bound)
+    } else { value.scalar() }
+    let product = price.mag().times(slack.mag())
+    mcu_max(mut r.gap, product, product)
+        && mcu_max(mut r.dual, old.minus(projected).mag(), old.mag().plus(projected.mag()))
+}
+
+priv fn mcu_cone<T: EmbeddedWord>(p: McuPlan<T>, v: McuInputs<T>, first: u64,
+                                  x: [T], y: [T], mut out: [T], measure: bool, mut r: StaticReport) -> bool {
+    let dot = T.narrow(0.0)
+    for k in 0..y.len() {
+        let z = mcu_dot(p.a, first + k, x).plus(v.offset[first + k])
+        if !z.widen().is_finite() { return false }
+        out[k] = z.scalar()
+        if measure { dot = dot.plus(z.times(y[k])) }
+    }
+    let ynorm = T.narrow(0.0)
+    let half = T.narrow(0.5)
+    if measure {
+        let h = out[0].scalar()
+        let t = mcu_norm(out[1..])
+        let distance = T.narrow(0.0)
+        if t.widen() > h.widen() {
+            if t.widen() <= -h.widen() {
+                distance = h.times(h).plus(t.times(t)).root()
+            } else {
+                distance = t.minus(h).times(half.root())
+            }
+        }
+        ynorm = mcu_norm(y)
+        if !mcu_max(mut r.primal, distance, h.mag().plus(t))
+            || !mcu_max(mut r.gap, dot.mag(), ynorm.times(mcu_norm(out))) { return false }
+    }
+    for k in 0..y.len() {
+        out[k] = y[k].minus(p.sigma.times(out[k]))
+        if !out[k].widen().is_finite() { return false }
+    }
+    let shifted = if measure { mcu_norm(out) } else { T.narrow(0.0) }
+    let head = out[0].scalar()
+    let norm = mcu_norm(out[1..])
+    if !norm.widen().is_finite() { return false }
+    if norm.widen() <= -head.widen() {
+        for k in 0..y.len() { out[k] = T.narrow(0.0) }
+    } else if norm.widen() > head.widen() {
+        out[0] = norm.times(half).plus(head.times(half))
+        let factor = out[0].over(norm)
+        for k in 1..y.len() { out[k] = out[k].times(factor) }
+    }
+    if !measure { return true }
+    for k in 0..y.len() { out[k] = y[k].minus(out[k]) }
+    mcu_max(mut r.dual, mcu_norm(out), shifted.plus(ynorm))
+}
+
+// During a residual check evaluate the dual map at x. During a step use
+// the extrapolated primal vector. Reuse the output buffer for A' y.
+priv fn mcu_update<T: EmbeddedWord>(p: McuPlan<T>, v: McuInputs<T>, point: [T],
+                                    mut next: [T], mut bar: [T], measure: bool, mut r: StaticReport) -> bool {
+    let n = v.c.len()
+    let m = v.row_lo.len()
+    for j in 0..n { next[j] = T.narrow(0.0) }
+    for i in 0..m {
+        for k in mcu_start(p.a, i)..p.a.ends[i].to_u64() {
+            let j = p.a.cols[k].to_u64()
+            next[j] = next[j].plus(p.a.values[k].times(point[n + i]))
+        }
+    }
+    for j in 0..n {
+        let g = v.c[j].plus(mcu_dot(p.q, j, point)).minus(next[j])
+        let x = point[j]
+        let shifted = x.minus(g.times(p.tau))
+        if !shifted.widen().is_finite() { return false }
+        let z = mcu_clip(shifted, v.lo[j], v.hi[j])
+        if measure && !mcu_box(mut r, x, g, v.lo[j], v.hi[j], x, z) { return false }
+        next[j] = z.scalar()
+        bar[j] = if measure { x.scalar() } else { z.plus(z).minus(x) }
+        if !bar[j].widen().is_finite() { return false }
+    }
+    let i: u64 = 0
+    let block: u64 = 0
+    while i < m {
+        if block < p.cones.len() && p.cones[block].first.to_u64() == i {
+            let end = i + p.cones[block].len.to_u64()
+            if !mcu_cone(p, v, i, bar, point[(n + i)..(n + end)], mut next[(n + i)..(n + end)], measure, mut r) {
+                return false
+            }
+            i = end
+            block += 1
+        } else {
+            let y = point[n + i]
+            let a = mcu_dot(p.a, i, bar)
+            let target = a.minus(y.over(p.sigma))
+            if !target.widen().is_finite() { return false }
+            let clipped = mcu_clip(target, v.row_lo[i], v.row_hi[i])
+            let z = if clipped.widen() == target.widen() { T.narrow(0.0) } else { y.minus(a.minus(clipped).times(p.sigma)) }
+            if !z.widen().is_finite() || (measure && !mcu_box(mut r, a, y, v.row_lo[i], v.row_hi[i], y, z)) {
+                return false
+            }
+            next[n + i] = z
+            i += 1
+        }
+    }
+    true
+}
+
+priv fn mcu_buffers<T: EmbeddedWord>(p: McuPlan<T>, v: McuInputs<T>, point: [T], next: [T], bar: [T]) -> bool {
+    let n = v.c.len()
+    let m = v.row_lo.len()
+    point.len() == n + m && next.len() == n + m && bar.len() == n && mcu_valid(p, v)
+}
+
+/// Measure the normalized residuals of a supplied point. The point and next
+/// each store n primal values followed by m dual values. bar holds n words.
+/// Converged means that all three residuals satisfy the tolerance.
+pub fn mcu_residuals<T: EmbeddedWord>(p: McuPlan<T>, v: McuInputs<T>, point: [T],
+                                     mut next: [T], mut bar: [T], tolerance: T) -> StaticReport {
+    if !tolerance.widen().is_finite() || tolerance.widen() <= 0.0 || !mcu_buffers(p, v, point, next, bar) {
+        return StaticReport {}
+    }
+    mcu_measure(p, v, point, mut next, mut bar, tolerance.widen())
+}
+
+priv fn mcu_measure<T: EmbeddedWord>(p: McuPlan<T>, v: McuInputs<T>, point: [T],
+                                    mut next: [T], mut bar: [T], tolerance: f64) -> StaticReport {
+    let r = StaticReport { primal: 0.0, dual: 0.0, gap: 0.0 }
+    if !mcu_update(p, v, point, mut next, mut bar, true, mut r) {
+        return StaticReport { stop: .NumericalError }
+    }
+    r.stop = if r.primal <= tolerance && r.dual <= tolerance && r.gap <= tolerance { .Converged } else { .IterationLimit }
+    r
+}
+
+priv fn mcu_copy<T: EmbeddedWord>(src: [T], mut dst: [T]) {
+    for k in 0..src.len() { dst[k] = src[k].scalar() }
+}
+
+/// Run up to limit steps from the supplied point in place. Does no residual
+/// checks or certification. Returns the last completed iterate on timeout.
+/// Buffer lengths are the same as for mcu_residuals.
+pub fn mcu_run<T: EmbeddedWord>(p: McuPlan<T>, v: McuInputs<T>, mut point: [T],
+                               mut next: [T], mut bar: [T], limit: u64,
+                               ticks: || -> u32 from {}) -> StaticReport {
+    let r = StaticReport {}
+    if !mcu_buffers(p, v, point, next, bar) { return r }
+    while r.iterations < limit {
+        if ticks() == 0 {
+            r.stop = .Deadline
+            return r
+        }
+        if !mcu_update(p, v, point, mut next, mut bar, false, mut r) {
+            r.stop = .NumericalError
+            return r
+        }
+        mcu_copy(next, mut point)
+        r.iterations += 1
+    }
+    r.stop = .IterationLimit
+    r
+}
+
+/// Solve with caller-owned buffers and no heap allocations. certified,
+/// current and next each hold n primal followed by m dual values. bar holds
+/// n values. Set available to false before the first solve. Reuse certified
+/// and available to warm-start related inputs on the same plan. The clock
+/// returns remaining ticks, with zero meaning expired. Only a Fresh result
+/// replaces certified, after the application accepts both slices and a final
+/// clock check succeeds. See embedded_sparse_tests.blood for complete examples.
+pub fn mcu_solve<T: EmbeddedWord>(p: McuPlan<T>, v: McuInputs<T>, mut certified: [T], mut available: bool,
+                                 mut current: [T], mut next: [T], mut bar: [T], tolerance: T, limit: u64,
+                                 ticks: || -> u32 from {}, accept: |[T], [T]| -> bool from {}) -> StaticReport {
+    mcu_session(p, v, mut certified, mut available, mut current, mut next, mut bar, tolerance,
+                limit, ticks, accept, false, |mut _point: [T]| StaticReport {})
+}
+
+/// Run a caller-supplied fixed batch from the warm start in current. Capture
+/// the device and its clock in run. Return IterationLimit or Converged with
+/// the completed iteration count on success, DeviceError, Deadline or
+/// NumericalError on failure. The session independently recomputes all
+/// residuals before invoking accept. Buffers have the same layout as mcu_solve.
+pub fn mcu_dispatch<T: EmbeddedWord>(p: McuPlan<T>, v: McuInputs<T>, mut certified: [T], mut available: bool,
+                                    mut current: [T], mut next: [T], mut bar: [T], tolerance: T,
+                                    ticks: || -> u32 from {}, run: |mut [T]| -> StaticReport from {},
+                                    accept: |[T], [T]| -> bool from {}) -> StaticReport {
+    mcu_session(p, v, mut certified, mut available, mut current, mut next, mut bar, tolerance,
+                0, ticks, accept, true, run)
+}
+
+priv fn mcu_session<T: EmbeddedWord>(p: McuPlan<T>, v: McuInputs<T>, mut certified: [T], mut available: bool,
+                                    mut current: [T], mut next: [T], mut bar: [T], tolerance: T, limit: u64,
+                                    ticks: || -> u32 from {}, accept: |[T], [T]| -> bool from {},
+                                    device: bool, run: |mut [T]| -> StaticReport from {}) -> StaticReport {
+    let fallback: StaticSelection = if available { .Previous } else { .Unavailable }
+    if certified.len() != p.q.ends.len() + p.a.ends.len() { return StaticReport {} }
+    if !tolerance.widen().is_finite() || tolerance.widen() <= 0.0 || !mcu_buffers(p, v, current, next, bar) {
+        return StaticReport { selection: fallback }
+    }
+    if ticks() == 0 { return StaticReport { stop: .Deadline, selection: fallback } }
+    for k in 0..current.len() {
+        current[k] = if available { certified[k].scalar() } else { T.narrow(0.0) }
+    }
+    let r = if device {
+        let batch = run(mut current)
+        if batch.stop != .Converged && batch.stop != .IterationLimit {
+            return StaticReport { stop: batch.stop, selection: fallback, iterations: batch.iterations }
+        }
+        let measured = mcu_measure(p, v, current, mut next, mut bar, tolerance.widen())
+        measured.iterations = batch.iterations
+        measured
+    } else {
+        mcu_steps(p, v, mut current, mut next, mut bar, tolerance.widen(), limit, ticks)
+    }
+    r.selection = fallback
+    if r.stop != .Converged && r.stop != .IterationLimit { return r }
+    if ticks() == 0 { r.stop = .Deadline; return r }
+    if r.stop == .IterationLimit { return r }
+    let n = v.c.len()
+    let ok = accept(current[0..n], current[n..])
+    if ticks() == 0 { r.stop = .Deadline; return r }
+    if !ok { r.stop = .Rejected; return r }
+    mcu_copy(current, mut certified)
+    available = true
+    r.selection = .Fresh
+    r
+}
+
+priv fn mcu_steps<T: EmbeddedWord>(p: McuPlan<T>, v: McuInputs<T>, mut current: [T], mut next: [T],
+                                  mut bar: [T], tolerance: f64, limit: u64, ticks: || -> u32 from {}) -> StaticReport {
+    let it: u64 = 0
+    while true {
+        if ticks() == 0 { return StaticReport { stop: .Deadline, iterations: it } }
+        let r = mcu_measure(p, v, current, mut next, mut bar, tolerance)
+        r.iterations = it
+        if r.stop != .IterationLimit || it == limit { return r }
+        if ticks() == 0 { return StaticReport { stop: .Deadline, iterations: it } }
+        if !mcu_update(p, v, current, mut next, mut bar, false, mut r) {
+            return StaticReport { stop: .NumericalError, iterations: it }
+        }
+        mcu_copy(next, mut current)
+        it += 1
+    }
+    StaticReport {}
+}

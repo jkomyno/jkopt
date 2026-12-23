@@ -1,0 +1,48 @@
+namespace jkopt
+
+test "root repair rounds only integer columns" {
+    let p = Problem {
+        a: Csr { ptr: [0,2], col: [0,1], val: [1.0,1.0] },
+        c: [-1.0,0.0,0.0], integers: [0],
+        row_lower: [1.25], row_upper: [1.25],
+        lower: zeros(3), upper: [1.0,1.0,1.0],
+    }
+    let hint: Vec<f64> = [0.75f64,0.5,0.75]
+    assert rm_jump_from_root(p, p.lower, p.upper, hint, 0).is_none()
+    let .Some(x) = rm_jump_from_root(p, p.lower, p.upper, hint, std.u64.MAX) else { assert false; return }
+    assert x == [1.0f64,0.25,0.75]
+}
+
+test "two switches pay for a shared setup after a pair exchange" {
+    let p = Problem {
+        a: Csr { ptr: [0,2,4], col: [0,2,1,2], val: [1.0,-1.0,1.0,-1.0] },
+        c: [-4.0,-4.0,6.0], integers: [0,1,2],
+        row_lower: [std.f64.NEG_INFINITY,std.f64.NEG_INFINITY], row_upper: zeros(2),
+        lower: zeros(3), upper: [1.0,1.0,1.0],
+    }
+    let .Some(x) = rm_jump(p, p.lower, p.upper, 0.0, std.u64.MAX) else { assert false; return }
+    assert x == [1.0f64,1.0,1.0]
+}
+
+test "jump choices exchange before recovering a signed private load" {
+    let p = Problem {
+        a: Csr { ptr: [0,2,4,8], col: [0,1,2,3,0,2,3,4], val: [1.0,1.0,1.0,1.0,3.0,3.0,4.0,-2.0] },
+        c: zeros(5), integers: [0,1,2,3],
+        row_lower: [1.0,1.0,0.0], row_upper: [1.0,1.0,0.0],
+        lower: [0.0,0.0,0.0,0.0,1.0], upper: [1.0,1.0,1.0,1.0,1.75],
+    }
+    let .Some(x) = rm_jump(p, p.lower, p.upper, 0.0, std.u64.MAX) else { assert false; return }
+    assert x == [0.0f64,1.0,1.0,0.0,1.5]
+}
+
+test "jump propagation retries continuous fixing with short rows first" {
+    let p = Problem {
+        a: Csr { ptr: [0,3,5,7,9], col: [0,1,2,0,3,1,3,1,4], val: [1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,-1.0] },
+        c: zeros(5), integers: [1,2,3,4],
+        row_lower: [1.0,0.0,1.0,0.0], row_upper: [1.0,1.0,1.0,0.0],
+        lower: zeros(5), upper: [1.0,1.0,1.0,1.0,1.0],
+    }
+    let .Some(w) = rj_start(p, p.lower, p.upper, [], std.u64.MAX) else { assert false; return }
+    let .Some(x) = rj_dive(w, p, p.lower, p.upper, 0.0, std.u64.MAX) else { assert false; return }
+    assert x == [0.0f64,1.0,0.0,0.0,1.0]
+}

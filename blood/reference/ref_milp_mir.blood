@@ -1,0 +1,283 @@
+namespace jkopt
+
+priv struct RmCut {
+    priv cols: Vec<u64> = []
+    priv vals: Vec<f64> = []
+    priv rhs: f64
+}
+
+priv fn rm_down(v: f64) -> f64 {
+    if v.is_nan() || v == std.f64.NEG_INFINITY { return v }
+    if v == 0.0 { return std.f64.from_bits(0x8000_0000_0000_0001u64) }
+    if v > 0.0 { std.f64.from_bits(v.to_bits() - 1) }
+    else { std.f64.from_bits(v.to_bits() + 1) }
+}
+
+priv fn rm_up(v: f64) -> f64 { -rm_down(-v) }
+
+// Blood 0.0.19 has no i128. Use two words and radix 2^32. With at most
+// 500,000 entries, |multipliers|, |endpoints| and |coefficients| <= 2^20,
+// the first scatter has total magnitude below 2^60. Translation of a row
+// by the endpoints therefore needs fewer than 82 signed bits. Euclidean
+// division and the rounding multiplier cannot increase this by 2^20,
+// since the multiplier is smaller than the divisor.
+@derive(Copy)
+priv struct RmWide { high: i64 = 0, low: i64 = 0 }
+
+priv fn rm_floor_div(a: i64, d: i64) -> i64 {
+    let q = a / d
+    if a % d < 0 { q - 1 } else { q }
+}
+
+priv fn rm_wide(high: i64, low: i64) -> RmWide {
+    let base = 4294967296i64
+    let q = rm_floor_div(low, base)
+    RmWide { high: high + q, low: low - q * base }
+}
+
+priv fn rm_wide_add(a: RmWide, b: RmWide) -> RmWide {
+    rm_wide(a.high + b.high, a.low + b.low)
+}
+
+priv fn rm_wide_mul(a: RmWide, b: i64) -> RmWide {
+    rm_wide(a.high * b, a.low * b)
+}
+
+priv fn rm_wide_div(a: RmWide, d: i64) -> RmWide {
+    let q = rm_floor_div(a.high, d)
+    let low = (a.high - q * d) * 4294967296 + a.low
+    RmWide { high: q, low: low / d }
+}
+
+priv fn rm_wide_rem(a: RmWide, d: i64) -> i64 {
+    let q = rm_floor_div(a.high, d)
+    ((a.high - q * d) * 4294967296 + a.low) % d
+}
+
+priv fn rm_narrow(a: RmWide, limit: i64) -> Option<i64> {
+    if a.high > (limit / 4294967296) || a.high < -(limit / 4294967296) { return .None }
+    let v = a.high * 4294967296 + a.low
+    if v < -limit || v > limit { .None } else { .Some(v) }
+}
+
+priv fn rm_coeffs(n: u64) -> Vec<RmWide> {
+    let v: Vec<RmWide> = Vec.with_capacity(n)
+    for _ in 0..n { v.push(RmWide {}) }
+    move v
+}
+
+priv fn rm_mir_small(v: f64) -> bool { v.abs() <= 1048576.0 && v.floor() == v }
+
+@derive(Copy)
+priv struct RmEnd { base: i64, sign: i64 }
+
+// Exact MIR on row and tableau equations from src/pdlp/milp/mir.rs.
+priv fn rm_round(p: Problem, integer: Vec<bool>, x: Vec<f64>, mut c: Vec<RmWide>,
+    b: i64, d: i64) -> Option<RmCut> {
+    let n = p.c.len()
+    let ends: Vec<RmEnd> = []
+    let rhs = rm_wide(0, b)
+    for j in 0..c.len() {
+        if c[j].high == 0 && c[j].low == 0 { ends.push(RmEnd { base: 0, sign: 1 }); continue }
+        let lo = if j < n { p.lower[j] } else { p.row_lower[j-n] }
+        let hi = if j < n { p.upper[j] } else { p.row_upper[j-n] }
+        let v = if j < n { x[j] } else { re_dot(p.a, j-n, x) }
+        let endpoint = if rm_mir_small(lo) && (!rm_mir_small(hi) || v-lo <= hi-v) {
+            RmEnd { base: lo.to_i64(), sign: 1 }
+        } else if rm_mir_small(hi) {
+            RmEnd { base: hi.to_i64(), sign: -1 }
+        } else { return .None }
+        rhs = rm_wide_add(rhs, rm_wide_mul(c[j], -endpoint.base))
+        if lo == hi { c[j] = RmWide {} }
+        c[j] = rm_wide_mul(c[j], endpoint.sign)
+        ends.push(endpoint)
+    }
+    let r = rm_wide_rem(rhs, d)
+    if r == 0 { return .None }
+    rhs = rm_wide_mul(rm_wide_div(rhs, d), d-r)
+    for j in 0..c.len() {
+        let v = if integer[j] {
+            let q = rm_wide_mul(rm_wide_div(c[j], d), d-r)
+            rm_wide_add(q, rm_wide(0, std.num.max(rm_wide_rem(c[j], d) - r, 0)))
+        } else if c[j].high < 0 { c[j] } else { RmWide {} }
+        c[j] = rm_wide_mul(v, ends[j].sign)
+        rhs = rm_wide_add(rhs, rm_wide_mul(c[j], ends[j].base))
+    }
+    for i in 0..(c.len() - n) {
+        let v = c[n+i]
+        if v.high == 0 && v.low == 0 { continue }
+        for k in p.a.ptr[i]..p.a.ptr[i+1] {
+            let j = p.a.col[k]
+            c[j] = rm_wide_add(c[j], rm_wide_mul(v, p.a.val[k].to_i64()))
+        }
+    }
+    let .Some(right) = rm_narrow(rhs, 1125899906842624) else { return .None }
+    let cut = RmCut { rhs: right.to_f64() }
+    let violation = -cut.rhs
+    let largest = 1.0
+    for j in 0..n {
+        if c[j].high == 0 && c[j].low == 0 { continue }
+        let .Some(value) = rm_narrow(c[j], 1099511627776) else { return .None }
+        largest = std.num.max(largest, value.to_f64().abs())
+        cut.cols.push(j)
+        cut.vals.push(value.to_f64())
+        violation += value.to_f64() * x[j]
+    }
+    if cut.cols.is_empty() || violation <= 1e-6 * largest { return .None }
+    .Some(move cut)
+}
+
+priv fn rm_add_cut(mut cuts: Vec<RmCut>, move cut: RmCut) -> bool {
+    if cuts.len() >= 8 { return true }
+    for prev in cuts {
+        if prev.cols == cut.cols && prev.vals == cut.vals && prev.rhs == cut.rhs { return false }
+    }
+    cuts.push(move cut)
+    cuts.len() >= 8
+}
+
+priv fn rm_exact_cuts(p: Problem, a: RsSimplex, x: Vec<f64>, rows: u64, mut cuts: Vec<RmCut>,
+    integer: Vec<bool>, deadline: u64) -> bool {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    let exact: Vec<bool> = Vec.with_capacity(m)
+    let discrete = integer.clone()
+    for i in 0..m {
+        let small = true
+        for k in p.a.ptr[i]..p.a.ptr[i+1] { if !rm_mir_small(p.a.val[k]) { small = false; break } }
+        exact.push(small)
+    }
+    for i in 0..m {
+        let all = exact[i]
+        if all {
+            for k in p.a.ptr[i]..p.a.ptr[i+1] { if !integer[p.a.col[k]] { all = false; break } }
+        }
+        discrete.push(all)
+    }
+    let trials = 0u64
+    let fixed = m > rows && a.retain
+    for i in 0..m {
+        if cuts.len() == 8 || trials >= 64 { break }
+        if !exact[i] { continue }
+        let fractional = false
+        for k in p.a.ptr[i]..p.a.ptr[i+1] {
+            let j = p.a.col[k]
+            if integer[j] && x[j].floor() != x[j] { fractional = true; break }
+        }
+        if !fractional && !fixed { continue }
+        let d = 0.0
+        for k in p.a.ptr[i]..p.a.ptr[i+1] { d = std.num.max(d, p.a.val[k].abs()) }
+        if d <= 1.0 { continue }
+        for sign in [1i64, -1] {
+            let b = if sign == 1 { p.row_upper[i] } else { -p.row_lower[i] }
+            if !rm_mir_small(b) { continue }
+            if trials >= 64 || expired(deadline) { break }
+            trials += 1
+            if !fractional { continue }
+            let c = rm_coeffs(n)
+            for k in p.a.ptr[i]..p.a.ptr[i+1] { c[p.a.col[k]] = rm_wide(0, sign * p.a.val[k].to_i64()) }
+            if rm_round(p, discrete, x, mut c, b.to_i64(), d.to_i64()) is .Some(cut) {
+                if rm_add_cut(mut cuts, move cut) { break }
+            }
+        }
+    }
+    let fractional: Vec<u64> = []
+    for j in p.integers { if (x[j].round() - x[j]).abs() > 1e-5 { fractional.push(j) } }
+    fractional.sort_by(|j,k| {
+        let u = (x[j].round() - x[j]).abs()
+        let v = (x[k].round() - x[k]).abs()
+        if u == v { j.cmp(k) } else { v.to_bits().cmp(u.to_bits()) }
+    })
+    for index in 0..std.num.min(fractional.len(), 16) {
+        if expired(deadline) { return false }
+        let .Some(y) = rs_tableau(a, n, fractional[index]) else { continue }
+        let c = rm_coeffs(n+m)
+        for i in 0..m {
+            let q = std.num.clamp((y[i] * 4096.0).round(), -1048576.0, 1048576.0).to_i64()
+            if q == 0 || !exact[i] { continue }
+            c[n+i] = rm_wide(0, -q)
+            for k in p.a.ptr[i]..p.a.ptr[i+1] {
+                let j = p.a.col[k]
+                c[j] = rm_wide_add(c[j], rm_wide(0, q * p.a.val[k].to_i64()))
+            }
+        }
+        if rm_round(p, discrete, x, mut c, 0, 4096) is .Some(cut) {
+            if rm_add_cut(mut cuts, move cut) { break }
+        }
+    }
+    true
+}
+
+test "MIR negatives retain Euclidean remainder when the endpoint translation exceeds i64" {
+    let x = rm_wide_mul(rm_wide(0, -1099511627775), 1048576)
+    let y = rm_wide_mul(x, 1048576)
+    let q = rm_wide_div(y, 4096)
+    let r = rm_wide_rem(y, 4096)
+    assert r == 0
+    assert q.high == -68719476736 && q.low == 268435456
+    assert rm_wide_rem(rm_wide(0, -75), 8) == 5
+}
+
+priv fn rm_norm(v: Vec<f64>) -> f64 {
+    let square = 0.0
+    for a in v { square += a * a }
+    square.sqrt()
+}
+
+priv fn rm_select(x: Vec<f64>, mut chosen: Vec<RmCut>, mut candidates: Vec<RmCut>) {
+    let score = zeros(candidates.len())
+    let order: Vec<u64> = Vec.with_capacity(candidates.len())
+    for i in 0..candidates.len() {
+        let activity = 0.0
+        for k in 0..candidates[i].cols.len() {
+            activity += candidates[i].vals[k] * x[candidates[i].cols[k]]
+        }
+        score[i] = (activity - candidates[i].rhs) / rm_norm(candidates[i].vals)
+        order.push(i)
+    }
+    order.sort_by(|i,j| {
+        if score[i] == score[j] { i.cmp(j) } else { score[j].to_bits().cmp(score[i].to_bits()) }
+    })
+    let dense = zeros(x.len())
+    for i in order {
+        if chosen.len() == 100 { break }
+        let cut = candidates.replace(i, RmCut { rhs: 0.0 }) ?? continue
+        let size = rm_norm(cut.vals)
+        for k in 0..cut.cols.len() { dense[cut.cols[k]] = cut.vals[k] / size }
+        let parallel = false
+        for other in chosen {
+            let value = 0.0
+            for k in 0..other.cols.len() { value += other.vals[k] * dense[other.cols[k]] }
+            if value / rm_norm(other.vals) > 0.9 { parallel = true; break }
+        }
+        for j in cut.cols { dense[j] = 0.0 }
+        if !parallel { chosen.push(move cut) }
+    }
+}
+
+priv fn rm_cuts(p: Problem, a: RsSimplex, x: Vec<f64>, rows: u64,
+    deadline: u64) -> Option<Vec<RmCut>> {
+    let n = p.c.len()
+    if n > 20000 || p.row_lower.len() > 4096 || p.a.val.len() > 500000 || expired(deadline) {
+        return .None
+    }
+    let integer: Vec<bool> = Vec.with_capacity(n)
+    for _ in p.c { integer.push(false) }
+    for j in p.integers { integer[j] = true }
+    let cuts: Vec<RmCut> = []
+    if !rm_exact_cuts(p, a, x, rows, mut cuts, integer, deadline) { return .None }
+    let candidates = rm_aggregate(p, integer, x, rows, deadline)
+    if !expired(deadline) {
+        let flows = rm_flow(p, integer, x, rows, deadline)
+        for cut in move flows { candidates.push(move cut) }
+    }
+    if cuts.is_empty() && candidates.is_empty() && !expired(deadline) {
+        candidates = rm_implied(p, integer, x, rows, deadline)
+    }
+    if cuts.is_empty() && candidates.is_empty() && !expired(deadline) {
+        candidates = rm_cover_cuts(p, integer, x, rows, deadline)
+    }
+    if cuts.is_empty() && candidates.is_empty() { return .None }
+    rm_select(x, mut cuts, mut candidates)
+    .Some(move cuts)
+}

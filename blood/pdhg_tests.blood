@@ -1,0 +1,192 @@
+namespace jkopt
+
+priv fn pdhg_fixture() -> Problem {
+    Problem {
+        c: [-1.0, -2.0], lower: [0.0, 0.0], upper: [3.0, 3.0],
+        a: Csr { ptr: [0, 2, 3], col: [0, 1, 0], val: [1.0, 1.0, 1.0] },
+        row_lower: [0.0, 0.0], row_upper: [4.0, 2.0],
+    }
+}
+
+test "pdhg grid reductions and worker products recover the primal and dual LP point" {
+    let p = pdhg_fixture()
+    provide { std.tasks.PoolTasks } {
+        for single in [true, false] {
+            let s = Settings { single, grid_rows: 2, grid_cols: 2, limit: 5000, every: 32, tol: 1e-10 }
+            let grid = pdhg_solve(p, s)
+            assert grid.status == "Optimal" && (objective(p, grid.x) + 7.0).abs() < 1e-8
+            assert (grid.y[0] + 1.0).abs() < 1e-8
+            s.threads = 2
+            assert pdhg_parallel(p, s).status == "InvalidSettings"
+            s.grid_rows = 1
+            s.grid_cols = 1
+            let threaded = pdhg_parallel(p, s)
+            assert threaded.status == "Optimal" && (objective(p, threaded.x) + 7.0).abs() < 1e-8
+            assert (threaded.y[0] + 1.0).abs() < 1e-8
+        }
+    }
+}
+
+test "pdhg checks the initial point before limits" {
+    let p = pdhg_fixture()
+    let zero = pdhg_solve(p, Settings { limit: 0 })
+    assert zero.status == "IterationLimit" && zero.x.len() == 2 && zero.y.len() == 2
+    let timed = pdhg_solve(p, Settings { deadline: 0 })
+    assert timed.status == "TimeLimit" && timed.iterations == 0
+    assert pdhg_solve(p, Settings { grid_rows: 3 }).status == "InvalidSettings"
+    p.c = [1.0, 1.0]
+    assert pdhg_solve(p, Settings { limit: 0 }).status == "Optimal"
+    p.lower[0] = 1.0
+    assert pdhg_solve(p, Settings { limit: 0 }).status == "IterationLimit"
+}
+
+test "single working arithmetic refines a nonrepresentable QP optimum in original units" {
+    let p = Problem {
+        c: [-1.0], lower: [0.0], upper: [2.0],
+        q: Csr { ptr: [0, 1], col: [0], val: [3.0] },
+    }
+    let s = Settings { single: true, limit: 16, every: 16, tol: 1e-12 }
+    let first = pdhg_solve(p, s)
+    assert first.status == "IterationLimit" && first.x[0] == first.x[0].to_f32().to_f64()
+    s.limit = 128
+    let refined = pdhg_solve(p, s)
+    assert refined.status == "Optimal" && (3.0 * refined.x[0] - 1.0).abs() < 1e-12
+}
+
+test "single working arithmetic projects Lorentz blocks" {
+    let p = Problem {
+        c: [1.0], lower: [0.0], upper: [std.f64.INFINITY],
+        a: Csr { ptr: [0, 1, 1, 1], col: [0], val: [1.0] },
+        row_lower: [std.f64.NEG_INFINITY, std.f64.NEG_INFINITY, std.f64.NEG_INFINITY],
+        row_upper: [std.f64.INFINITY, std.f64.INFINITY, std.f64.INFINITY],
+        cones: [Cone { start: 0, offset: [0.0, 3.0, 4.0] }],
+    }
+    let s = pdhg_solve(p, Settings { single: true, limit: 500, tol: 1e-6 })
+    assert s.status == "Optimal" && (s.x[0] - 5.0).abs() < 1e-5
+    assert (s.y[0] - 1.0).abs() < 1e-5
+}
+
+test "PDHG verifies a separating multiplier or a recession ray before stopping" {
+    let p = Problem {
+        a: Csr { ptr: [0, 1], col: [0], val: [1.0] },
+        lower: [0.0], upper: [1.0], c: [-1.0],
+        row_lower: [2.0], row_upper: [std.f64.INFINITY],
+    }
+    let infeasible = pdhg(p, 256, 1e-8, 64)
+    assert infeasible.status == "Infeasible" && hsd_verified(p, infeasible)
+    p.upper[0] = std.f64.INFINITY
+    let ray = pdhg(p, 256, 1e-8, 64)
+    assert ray.status == "Unbounded" && hsd_verified(p, ray)
+}
+
+test "interior refinement verifies a box QP with an equality and charges the shared budget" {
+    let p = Problem {
+        c: [-4.0, 0.0], lower: [0.0, 0.0], upper: [1.0, 3.0],
+        q: Csr { ptr: [0, 1, 2], col: [0, 1], val: [1.0, 1.0] },
+        a: Csr { ptr: [0, 2], col: [0, 1], val: [1.0, 1.0] },
+        row_lower: [2.0], row_upper: [2.0],
+    }
+    let it = 9u64
+    let s = Settings { tol: 1e-8, limit: 10 }
+    let first = interior_qp(p, zeros(2), zeros(1), s, mut it,
+        |_it: u64, _nodes: u64, _value: f64, _bound: f64| -> bool { false })
+    assert first is .None && it == 10
+    s.limit = 100
+    let .Some(stop) = interior_qp(p, zeros(2), zeros(1), s, mut it,
+        |k: u64, _nodes: u64, _value: f64, _bound: f64| -> bool { k == 11 }) else { assert false; return }
+    assert stop.status == "Interrupted" && it == 11
+    let .Some(sol) = interior_qp(p, zeros(2), zeros(1), s, mut it,
+        |_it: u64, _nodes: u64, _value: f64, _bound: f64| -> bool { false }) else { assert false; return }
+    assert sol.status == "Optimal" && sol.iterations == it && it <= 100
+    assert (sol.x[0] - 1.0).abs() < 1e-7 && (sol.x[1] - 1.0).abs() < 1e-7
+    assert direct_accurate(p, sol.x, sol.y, s.tol)
+}
+
+test "recovery eliminates pinned coordinates before factoring the permuted KKT matrix" {
+    let p = Problem {}
+    for i in 0..70u64 {
+        let j = 2 * i
+        p.lower.push(2.0)
+        p.upper.push(2.0)
+        p.lower.push(0.0)
+        p.upper.push(3.0)
+        p.c.push(0.0)
+        p.c.push(-1.0)
+        for k in 0..2u64 {
+            p.q.col.push(j)
+            p.q.col.push(j + 1)
+            p.q.val.push(if k == 0 { 2.0 } else { 1.0 })
+            p.q.val.push(if k == 0 { 1.0 } else { 2.0 })
+            p.q.ptr.push(p.q.val.len())
+        }
+        p.a.col.push(j)
+        p.a.col.push(j + 1)
+        p.a.val.push(1.0)
+        p.a.val.push(1.0)
+        p.a.ptr.push(p.a.val.len())
+        p.row_lower.push(3.0)
+        p.row_upper.push(3.0)
+    }
+    let it = 0u64
+    let s = Settings { tol: 1e-8, limit: 80 }
+    let .Some(sol) = interior_qp(p, zeros(140), zeros(70), s, mut it,
+        |_it: u64, _nodes: u64, _a: f64, _b: f64| -> bool { false }) else { assert false; return }
+    assert direct_accurate(p, sol.x, sol.y, s.tol)
+    for i in 0..70u64 {
+        assert sol.x[2 * i] == 2.0 && (sol.x[2 * i + 1] - 1.0).abs() < 1e-7
+    }
+}
+
+test "reflected split QP handles coupling, restarts and cancellation" {
+    let p = Problem {
+        c: [-4.0, -5.0], lower: [0.0, 0.0], upper: [4.0, 4.0],
+        q: Csr { ptr: [0, 2, 4], col: [0, 1, 0, 1], val: [2.0, 1.0, 1.0, 2.0] },
+        a: Csr { ptr: [0, 2], col: [0, 1], val: [1.0, 1.0] },
+        row_lower: [3.0], row_upper: [3.0],
+    }
+    let s = Settings { every: 8, tol: 1e-8, limit: 2048 }
+    let sol = split_qp(p, s, zeros(2), zeros(1), |_it: u64, _nodes: u64, _a: f64, _b: f64| -> bool { false })
+    assert sol.status == "Optimal" && sol.restarts > 0 && direct_accurate(p, sol.x, sol.y, s.tol)
+    assert (sol.x[0] - 1.0).abs() < 1e-6 && (sol.x[1] - 2.0).abs() < 1e-6
+    let stop = split_qp(p, s, zeros(2), zeros(1), |it: u64, _nodes: u64, _a: f64, _b: f64| -> bool { it == 3 })
+    assert stop.status == "Interrupted" && stop.iterations == 3
+}
+
+test "near-parallel LP equalities recover the original prices within the pivot budget" {
+    let inf = std.f64.INFINITY
+    let p = Problem {
+        c: [-1.0, -0.9], lower: [-inf, -inf], upper: [inf, inf],
+        row_lower: [3.0, 3.1], row_upper: [3.0, 3.1],
+        a: Csr { ptr: [0, 2, 4], col: [0, 1, 0, 1], val: [1.0, 1.0, 1.0, 1.05] },
+    }
+    let sol = pdhg(p, 1024, 1e-5, 64)
+    assert sol.status == "Optimal" && sol.iterations <= 1024
+    assert (sol.x[0] - 1.0).abs() < 1e-3 && (sol.x[1] - 2.0).abs() < 1e-3
+    assert (sol.y[0] + 3.0).abs() < 1e-3 && (sol.y[1] - 2.0).abs() < 1e-3
+    p.c = [-1.0, 0.0, 0.0]
+    p.lower = [0.0, 0.0, 3e6]
+    p.upper = [inf, inf, 3e6]
+    p.a = Csr { ptr: [0, 3, 5], col: [0, 1, 2, 0, 1], val: [1.0, 1.0, -1.0, 1.0, -2.0] }
+    p.row_lower = [0.0, -inf]
+    p.row_upper = [0.0, 0.0]
+    let large = pdhg(p, 2048, 1e-4, 64)
+    assert large.status == "Optimal" && (large.x[0] - 2e6).abs() < 2.0
+    assert (large.x[0] + large.x[1] - large.x[2]).abs() <= 1e-4
+}
+
+test "a narrow cone face recovers supporting multipliers and follows an edited lower bound" {
+    let inf = std.f64.INFINITY
+    let p = Problem {
+        c: [1.0, 1.0, 0.0], lower: [-inf, -inf, -inf], upper: [inf, inf, inf],
+        row_lower: [0.002, -inf, -inf, -inf, 1.0], row_upper: [0.002, inf, inf, inf, 1.0],
+        a: Csr { ptr: [0, 2, 3, 4, 5, 6], col: [0, 1, 0, 1, 2, 2], val: [1.0, -1.0, 1.0, 1.0, 1.0, 1.0] },
+        cones: [Cone { start: 1, offset: [0.0, 0.0, 0.0] }],
+    }
+    let s = Settings { tol: 1e-8, limit: 20000 }
+    let sol = pdhg_solve(p, s)
+    assert sol.status == "Optimal" && direct_accurate(p, sol.x, sol.y, s.tol)
+    assert (sol.x[0] - 250.001).abs() < 1e-4 && (sol.x[1] - 249.999).abs() < 1e-4
+    p.lower[1] = 300.0
+    let next = serial_from(p, s, move sol.x, move sol.y)
+    assert next.status == "Optimal" && (next.x[0] - 300.002).abs() < 1e-4
+}

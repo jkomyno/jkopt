@@ -1,0 +1,267 @@
+namespace jkopt
+
+priv fn c_side(x: f64, lo: f64, hi: f64) -> u8 {
+    if lo.is_finite() && (!hi.is_finite() || x - lo <= hi - x) { return 1 }
+    if hi.is_finite() { return 2 }
+    3
+}
+
+// 0 initializes an activity basis, 1 moves its nonbasic entries to their
+// nearest bounds, 2 crosses over by ranking the tight, independent rows.
+@export("jkopt_basis")
+pub fn c_basis(mode: f64, config: [u64], timeout: f64, cost: [f64], ptr: [u64], col: [u64], val: [f64],
+               rlo: [f64], rhi: [f64], lo: [f64], hi: [f64], warm: [f64], mut out: [u8]) -> i32 {
+    if config.len() != 11 || !(timeout >= 0.0) { return -2 }
+    let start = std.perf.now_ns()
+    let deadline = std.u64.MAX
+    if timeout * 1e9 < (std.u64.MAX - start).to_f64() { deadline = start + (timeout * 1e9).round().to_u64() }
+    let n = cost.len()
+    let m = rlo.len()
+    if hi.len() != n || lo.len() != n || rhi.len() != m || out.len() != n + m
+        || (mode != 0.0 && warm.len() != n + m) { return -2 }
+    let a = Csr { ptr: indices(ptr), col: indices(col), val: doubles(val, 1.0) }
+    if !valid_csr(a, m, n) { return -2 }
+    if mode == 0.0 {
+        let dual = n > m && m > 0
+        let flips = 0u64
+        for j in 0..n {
+            out[j] = c_side(0.0, lo[j], hi[j])
+            if (cost[j] < 0.0 && !hi[j].is_finite()) || (cost[j] > 0.0 && !lo[j].is_finite()) { dual = false }
+            if lo[j] != hi[j] && ((out[j] == 1 && cost[j] < 0.0) || (out[j] == 2 && cost[j] > 0.0)) { flips += 1 }
+        }
+        if dual && flips > m {
+            for j in 0..n {
+                if cost[j] < 0.0 { out[j] = 2 }
+                if cost[j] > 0.0 { out[j] = 1 }
+            }
+        }
+        for i in 0..m { out[n + i] = 0 }
+        return 0
+    }
+    let x = doubles(warm[0..n], 1.0)
+    let y = doubles(warm[n..], 1.0)
+    if !finite_vector(x, n) || !finite_vector(y, m) { return -2 }
+    if mode == 1.0 {
+        for j in 0..n {
+            if out[j] != 0 { out[j] = c_side(x[j], lo[j], hi[j]) }
+        }
+        for i in 0..m {
+            if out[n + i] != 0 { out[n + i] = c_side(dot_row(a, i, x), rlo[i], rhi[i]) }
+        }
+        return 0
+    }
+    if mode != 2.0 { return -2 }
+    let p = Problem {
+        a: move a, c: doubles(cost, 1.0), lower: doubles(lo, 1.0), upper: doubles(hi, 1.0),
+        row_lower: doubles(rlo, 1.0), row_upper: doubles(rhi, 1.0),
+    }
+    if !valid_model(p) { return -2 }
+    cross_point(p, move x, y, config[2], deadline, mut out)
+}
+
+priv fn cross_point(p: Problem, move x: Vec<f64>, y: Vec<f64>, limit: u64,
+                    deadline: u64, mut out: [u8]) -> i32 {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    let interior = 0u64
+    let unit = n <= 2048 && m <= 4096 && p.c.contains(0.0)
+    for j in 0..n {
+        if x[j] > 0.0 && x[j] < 1.0 { interior += 1 }
+        if p.lower[j] != 0.0 || p.upper[j] != 1.0 || x[j] < 0.0 || x[j] > 1.0 { unit = false }
+    }
+    if interior > 256 {
+        if unit && interior <= limit && !expired(deadline) {
+            return c_push_columns(p, x, deadline, mut out).to_i32()
+        }
+        return 0
+    }
+    let work = 0u64
+    let passes = 64000000u64 / std.num.max(1, p.a.val.len() + m)
+    let pushes = if passes == 0 { 0u64 } else { std.num.min(8, (passes - 1) / 2) }
+    for pass in 0..(pushes + 1) {
+        if expired(deadline) || !c_face_rank(p, mut x, y, mut out, mut work, pass < pushes, deadline) { break }
+    }
+    0
+}
+
+priv fn c_face_rank(p: Problem, mut x: Vec<f64>, y: Vec<f64>, mut out: [u8],
+                    mut work: u64, allow_push: bool, deadline: u64) -> bool {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    let columns: Vec<u64> = []
+    let pos: Vec<u64> = []
+    for j in 0..n {
+        out[j] = c_side(x[j], p.lower[j], p.upper[j])
+        let margin = 1e-7 * (1.0 + x[j].abs())
+        if x[j] - p.lower[j] > margin && p.upper[j] - x[j] > margin {
+            pos.push(columns.len())
+            columns.push(j)
+        } else { pos.push(n) }
+    }
+    let order = columns.len()
+    for i in 0..m { out[n + i] = 0 }
+    if order == 0 || order > 256 { return false }
+    let active: Vec<u64> = []
+    for i in 0..m {
+        let v = dot_row(p.a, i, x)
+        let d = std.num.min((v - p.row_lower[i]).abs(), (v - p.row_upper[i]).abs())
+        if v.is_finite() && d <= 1e-6 * (1.0 + v.abs()) { active.push(i) }
+    }
+    active.sort_by(|i, j| {
+        let a = y[i].abs()
+        let b = y[j].abs()
+        if a == b { i.cmp(j) } else { b.to_bits().cmp(a.to_bits()) }
+    })
+    let pivots: Vec<u64> = []
+    let rows: Vec<Vec<f64>> = []
+    for i in active {
+        if expired(deadline) { return false }
+        if work > 16000000 || rows.len() == order { break }
+        let row = zeros(order)
+        let scale = 0.0
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let j = pos[p.a.col[k]]
+            if j < order {
+                row[j] = p.a.val[k]
+                scale = std.num.max(scale, p.a.val[k].abs())
+            }
+        }
+        if scale == 0.0 { continue }
+        work += order
+        for k in 0..rows.len() {
+            let value = row[pivots[k]]
+            if value != 0.0 {
+                for j in 0..order { row[j] -= value * rows[k][j] }
+                row[pivots[k]] = 0.0
+                work += order
+            }
+        }
+        let best = 0u64
+        for j in 1..order { if row[j].abs() >= row[best].abs() { best = j } }
+        let pivot = row[best]
+        if !pivot.is_finite() || pivot.abs() < 1e-7 * std.num.max(1.0, scale) { continue }
+        for v in mut row { v /= pivot }
+        pivots.push(best)
+        rows.push(move row)
+        out[columns[best]] = 0
+        out[n + i] = c_side(dot_row(p.a, i, x), p.row_lower[i], p.row_upper[i])
+    }
+    allow_push && rows.len() < order && work < 16000000 && c_push_face(p, mut x, columns, pivots, rows, deadline)
+}
+
+// Traverse the supplied feasible unit box one interior column at a time.
+// The initial basis is the identity. Each exchange replaces a basic
+// column by -A[:,j] and preserves all previously processed nonbasics.
+priv fn c_push_columns(p: Problem, x: Vec<f64>, deadline: u64, mut out: [u8]) -> u64 {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    let b = revised_bounds(p, p.lower, p.upper, x)
+    for j in 0..n { b.x[j] = x[j] }
+    for i in 0..m {
+        let v = dot_row(p.a, i, x)
+        if !v.is_finite() || (v - std.num.clamp(v, p.row_lower[i], p.row_upper[i])).abs() > 1e-7 * (1.0 + v.abs()) {
+            return 0
+        }
+        b.x[n + i] = v
+    }
+    let at = pdhg_transpose(p.a, n)
+    let f = BasisLU {}
+    let dir = zeros(m)
+    let ratios = zeros(m)
+    let count = 0u64
+    for j in 0..n {
+        if x[j] == 0.0 || x[j] == 1.0 { continue }
+        if expired(deadline) { return count }
+        for v in mut dir { v = 0.0 }
+        for k in at.ptr[j]..at.ptr[j + 1] { dir[at.col[k]] -= at.val[k] }
+        basis_forward(f, mut dir)
+        if !finite_vector(dir, m) { return count }
+        count += 1
+        let up = p.c[j] < 0.0 || (p.c[j] == 0.0 && x[j] > 0.5)
+        let sign = if up { 1.0 } else { -1.0 }
+        let distance = if up { 1.0 - x[j] } else { x[j] }
+        let limit = distance
+        for i in 0..m {
+            let rate = -sign * dir[i]
+            ratios[i] = std.f64.INFINITY
+            if rate.abs() <= 1e-8 { continue }
+            let col = b.basic[i]
+            let target = if rate > 0.0 { b.hi[col] } else { b.lo[col] }
+            if !target.is_finite() { continue }
+            ratios[i] = std.num.max(0.0, (target - b.x[col]) / rate)
+            if col < n && b.x[col] == 0.0 && target == 0.0 { limit = 0.0 }
+            limit = std.num.min(limit, ratios[i] + 1e-10 / rate.abs())
+        }
+        let row = m
+        let largest = 0.0
+        for i in 0..m {
+            if ratios[i] <= limit && dir[i].abs() > largest {
+                largest = dir[i].abs()
+                row = i
+            }
+        }
+        let delta = sign * (if row == m { distance } else { ratios[row] })
+        b.x[j] += delta
+        for i in 0..m { b.x[b.basic[i]] -= delta * dir[i] }
+        if row == m {
+            b.status[j] = if up { 2 } else { 1 }
+            continue
+        }
+        let leaving = b.basic[row]
+        let lower = sign * dir[row] > 0.0
+        b.x[leaving] = if lower { b.lo[leaving] } else { b.hi[leaving] }
+        b.status[leaving] = if lower { 1 } else { 2 }
+        b.status[j] = 0
+        b.basic[row] = j
+        basis_exchange(mut f, row, dir)
+        if f.updates.len() >= 100 || (f.updates.len() >= 24 && f.fill > 2 * std.num.max(f.entries, n)) {
+            if basis_rebuild(mut f, at, mut b.basic, deadline) != "OK" { return count }
+        }
+    }
+    if basis_rebuild(mut f, at, mut b.basic, deadline) == "OK" {
+        for j in 0..(n + m) { out[j] = b.status[j] }
+    }
+    count
+}
+
+// A free coordinate in the echelon system gives a direction preserving
+// every selected row. Move to the first blocking bound, preferring descent.
+priv fn c_push_face(p: Problem, mut x: Vec<f64>, columns: Vec<u64>, pivots: Vec<u64>,
+                    rows: Vec<Vec<f64>>, deadline: u64) -> bool {
+    let d = zeros(p.c.len())
+    for k in 0..columns.len() {
+        if !pivots.contains(k) { d[columns[k]] = 1.0; break }
+    }
+    let i = pivots.len()
+    while i != 0 {
+        i -= 1
+        let v = 0.0
+        for k in 0..columns.len() { v -= rows[i][k] * d[columns[k]] }
+        if !v.is_finite() { return false }
+        d[columns[pivots[i]]] = v
+    }
+    let slope = 0.0
+    for j in columns { slope += d[j] * p.c[j] }
+    let forward = std.f64.INFINITY
+    let back = std.f64.INFINITY
+    let n = p.c.len()
+    for j in 0..(n + p.row_lower.len()) {
+        if j % 512 == 0 && expired(deadline) { return false }
+        let rate = if j < n { d[j] } else { dot_row(p.a, j - n, d) }
+        if rate == 0.0 { continue }
+        let value = if j < n { x[j] } else { dot_row(p.a, j - n, x) }
+        let lo = if j < n { p.lower[j] } else { p.row_lower[j - n] }
+        let hi = if j < n { p.upper[j] } else { p.row_upper[j - n] }
+        let first = (lo - value) / rate
+        let last = (hi - value) / rate
+        forward = std.num.min(forward, std.num.max(first, last))
+        back = std.num.min(back, -std.num.min(first, last))
+    }
+    let step = if slope > 0.0 && back.is_finite() && back > 0.0 { -back }
+        else if forward.is_finite() && forward > 0.0 { forward }
+        else if back.is_finite() && back > 0.0 { -back }
+        else { return false }
+    for j in columns { if !(x[j] + step * d[j]).is_finite() { return false } }
+    for j in columns { x[j] += step * d[j] }
+    true
+}

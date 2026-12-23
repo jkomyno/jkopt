@@ -1,0 +1,75 @@
+namespace jkopt
+
+// src/pdlp/simplex/projection.rs. Project onto one row at a time in the
+// column norm metric. Later rows see the corrections made by earlier ones.
+priv fn rp_project_rows(p: Problem, mut x: Vec<f64>, inv: Vec<f64>) {
+    for i in 0..p.row_lower.len() {
+        let ax = re_dot(p.a, i, x)
+        let diff = std.num.clamp(ax, p.row_lower[i], p.row_upper[i]) - ax
+        if diff == 0.0 { continue }
+        let norm = 0.0
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            norm += inv[p.a.col[k]] * p.a.val[k] * p.a.val[k]
+        }
+        if norm > 0.0 {
+            let step = diff / norm
+            if !step.is_finite() { continue }
+            for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+                let j = p.a.col[k]
+                x[j] = std.num.clamp(x[j] + step * inv[j] * p.a.val[k], p.lower[j], p.upper[j])
+            }
+        }
+    }
+}
+
+priv fn rp_repair_qp(p: Problem, mut x: Vec<f64>, y: Vec<f64>, s: Settings, mut iterations: u64) -> Option<Diagnostics> {
+    let inv = zeros(x.len())
+    for k in 0..p.a.val.len() { inv[p.a.col[k]] += p.a.val[k] * p.a.val[k] }
+    for j in 0..inv.len() {
+        inv[j] = if inv[j] > 0.0 && p.lower[j] < p.upper[j] { 1.0 / inv[j] } else { 0.0 }
+    }
+    let trial = x.clone()
+    let previous = trial.clone()
+    let products = RpProducts {}
+    let limit = std.num.min(std.num.min(iterations / 4, s.limit - iterations), 256u64)
+    for k in 0..limit {
+        if expired(s.deadline) { return .None }
+        rp_project_rows(p, mut trial, inv)
+        let local = k % 64
+        let beta = local.to_f64() / (local + 3).to_f64()
+        for j in 0..trial.len() {
+            if inv[j] == 0.0 { continue }
+            let projected = trial[j]
+            if local > 0 {
+                trial[j] = std.num.clamp(projected + beta * (projected - previous[j]), p.lower[j], p.upper[j])
+            }
+            previous[j] = projected
+        }
+        iterations += 1
+        if ((k + 1) & k) == 0 || k + 1 == limit {
+            let measured = rp_evaluate(p, trial, y, mut products)
+            if rp_worst(measured) <= s.tol {
+                x = move trial
+                return .Some(measured)
+            }
+        }
+    }
+    .None
+}
+
+test "QP projection keeps prices and charges each sweep to the iteration limit" {
+    let p = Problem {
+        a: Csr { ptr: [0, 1], col: [0], val: [1.0] },
+        q: Csr { ptr: [0, 1], col: [0], val: [2.0] },
+        c: [-2.0], lower: [0.0], upper: [2.0], row_lower: [1.0], row_upper: [1.0],
+    }
+    let x: Vec<f64> = [0.0]
+    let iterations = 8u64
+    let s = Settings { limit: 9, tol: 1e-8 }
+    assert rp_repair_qp(p, mut x, [0.0], s, mut iterations) is .Some(_)
+    assert iterations == 9 && x[0] == 1.0
+    x[0] = 0.0
+    iterations = 8
+    assert rp_repair_qp(p, mut x, [1.0], s, mut iterations) is .None
+    assert iterations == 9 && x[0] == 0.0
+}

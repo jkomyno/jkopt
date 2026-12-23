@@ -1,0 +1,145 @@
+namespace jkopt
+
+// src/scalar.rs Dot. Keep the product roundoff as well as the sum roundoff.
+@derive(Copy)
+priv struct RpDot { sum: f64 = 0.0, error: f64 = 0.0 }
+
+priv fn rp_add(mut d: RpDot, a: f64, b: f64) {
+    let v = a * b
+    let next = d.sum + v
+    let rounded = next - d.sum
+    d.error += (d.sum - (next - rounded)) + (v - rounded) + a.fma(b, -v)
+    d.sum = next
+}
+
+@derive(Copy)
+pub struct Diagnostics {
+    pub objective: f64
+    pub dual_objective: f64
+    pub primal: f64
+    pub global_primal: f64 = 0.0
+    pub dual: f64
+    pub gap: f64
+}
+
+priv struct RpProducts {
+    ax: Vec<f64> = []
+    aty: Vec<f64> = []
+    qx: Vec<f64> = []
+}
+
+priv fn rp_worst(d: Diagnostics) -> f64 {
+    if !d.primal.is_finite() || !d.dual.is_finite() || !d.gap.is_finite() {
+        return std.f64.INFINITY
+    }
+    std.num.max(std.num.max(d.primal, d.dual), d.gap)
+}
+
+priv fn rp_price(y: f64, v: f64, lo: f64, hi: f64, mut d: RpDot, mut sq: f64, mut terms: f64) {
+    if y == 0.0 { return }
+    let b = if y > 0.0 { lo } else { hi }
+    if b.is_finite() {
+        rp_add(mut d, b, y)
+        terms += (y * (v - b)).abs()
+    } else {
+        sq += y * y
+        terms += (y * v).abs()
+    }
+}
+
+priv fn rp_judge(a: Csr, i: u64, x: Vec<f64>, value: f64, lo: f64, hi: f64, mut worst: f64) -> f64 {
+    let bound = std.num.clamp(value, lo, hi)
+    let miss = (value - bound).abs()
+    if miss > worst * (1.0 + bound.abs()) {
+        let size = 0.0
+        for k in a.ptr[i]..a.ptr[i + 1] { size += (a.val[k] * x[a.col[k]]).abs() }
+        worst = std.num.max(worst, miss / (1.0 + bound.abs() + size))
+    }
+    miss
+}
+
+// src/pdlp/kkt.rs for the non-conic CPU path.
+priv fn rp_evaluate(p: Problem, x: Vec<f64>, y: Vec<f64>, mut products: RpProducts) -> Diagnostics {
+    assert p.cones.is_empty()
+    let primal = RpDot {}
+    rp_add(mut primal, 1.0, p.c0)
+    let dual = primal
+    let psq = 0.0
+    let dsq = 0.0
+    let terms = 0.0
+    let worst = 0.0
+    products.ax.clear()
+    products.aty.clear()
+    products.qx.clear()
+    let outside = false
+    for j in 0..x.len() {
+        products.aty.push(0.0)
+        if x[j] < p.lower[j] || x[j] > p.upper[j] { outside = true }
+    }
+    let inside: Vec<f64> = []
+    if outside {
+        for j in 0..x.len() { inside.push(std.num.clamp(x[j], p.lower[j], p.upper[j])) }
+    }
+    for i in 0..y.len() {
+        let v = 0.0
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let j = p.a.col[k]
+            v += p.a.val[k] * x[j]
+            products.aty[j] += p.a.val[k] * y[i]
+        }
+        products.ax.push(v)
+        let lo = p.row_lower[i]
+        let hi = p.row_upper[i]
+        let miss = rp_judge(p.a, i, x, v, lo, hi, mut worst)
+        if outside {
+            let other = rp_judge(p.a, i, inside, re_dot(p.a, i, inside), lo, hi, mut worst)
+            if other > miss || other.is_nan() { miss = other }
+        }
+        psq += miss * miss
+        rp_price(y[i], v, lo, hi, mut dual, mut dsq, mut terms)
+    }
+    let quadratic = !p.q.val.is_empty()
+    if quadratic {
+        for j in 0..x.len() { products.qx.push(re_dot(p.q, j, x)) }
+        for j in 0..x.len() {
+            rp_add(mut primal, 0.5 * x[j], products.qx[j])
+            rp_add(mut dual, -0.5 * x[j], products.qx[j])
+        }
+    }
+    for j in 0..x.len() {
+        let lo = p.lower[j]
+        let hi = p.upper[j]
+        rp_add(mut primal, p.c[j], x[j])
+        let b = std.num.clamp(x[j], lo, hi)
+        let miss = (x[j] - b).abs()
+        psq += miss * miss
+        if miss > 0.0 { worst = std.num.max(worst, miss / (1.0 + b.abs() + x[j].abs())) }
+        let q = if quadratic { products.qx[j] } else { 0.0 }
+        rp_price(p.c[j] + q - products.aty[j], x[j], lo, hi, mut dual, mut dsq, mut terms)
+    }
+    let cost = primal.sum + primal.error
+    let bound = dual.sum + dual.error
+    let bnorm = rp_bounds(p.row_lower, p.row_upper)
+    let scale = re_norm(p.c)
+    if quadratic { scale = std.num.max(std.num.max(scale, re_norm(products.qx)), re_norm(products.aty)) }
+    let gap = if quadratic { terms } else { (cost - bound).abs() }
+    let global = if bnorm.is_finite() { psq.sqrt() / (1.0 + bnorm) } else { std.f64.NAN }
+    Diagnostics {
+        objective: cost, dual_objective: bound, global_primal: global,
+        primal: if global.is_nan() { global } else { std.num.max(global, worst) },
+        dual: if scale.is_finite() { dsq.sqrt() / (1.0 + scale) } else { std.f64.NAN },
+        gap: gap / (1.0 + cost.abs() + bound.abs()),
+    }
+}
+
+pub fn ref_diagnostics(p: Problem, x: Vec<f64>, y: Vec<f64>) -> Diagnostics {
+    let products = RpProducts {}
+    rp_evaluate(p, x, y, mut products)
+}
+
+test "compensated product keeps the low bits after cancellation" {
+    let d = RpDot {}
+    rp_add(mut d, 134217729.0, 134217727.0)
+    rp_add(mut d, -1.0, 18014398509481984.0)
+    assert d.sum + d.error == -1.0
+}

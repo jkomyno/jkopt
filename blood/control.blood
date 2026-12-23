@@ -1,0 +1,73 @@
+namespace jkopt
+
+shareable extern service ControlApi {
+    fn poll(control: u64) -> i32 = "jkopt_abi_poll"
+    fn update(control: u64, it: u64, nodes: u64, value: f64, bound: f64) = "jkopt_abi_update"
+}
+
+priv fn interrupted(control: u64) -> bool needs { ControlApi } {
+    control != 0 && ControlApi.poll(control) != 0
+}
+
+priv fn report_progress(control: u64, it: u64, nodes: u64, incumbent: f64, bound: f64) needs { ControlApi } {
+    if control != 0 { ControlApi.update(control, it, nodes, incumbent, bound) }
+}
+
+priv fn solve_native(mut p: Problem, method: u64, s: Settings, nodes: u64, control: u64,
+    move x: Vec<f64>, move y: Vec<f64>) -> Solution needs { ControlApi, std.tasks.Tasks } {
+    if interrupted(control) { return Solution { status: "Interrupted", x: move x, y: move y } }
+    let result = if s.threads > 1 && method == 5 {
+        milp_with_trials(mut p, s, nodes, |i, n, v, b| {
+            report_progress(control, i, n, v, b)
+            interrupted(control)
+        }, |model, lo, hi, point, columns, work, mut trials| {
+            parallel_trials(model, lo, hi, point, columns, work, mut trials)
+        })
+    } else if s.threads > 1 {
+        if method != 1 { return Solution { status: "Unsupported" } }
+        if x.is_empty() { x = zeros(p.c.len()); y = zeros(p.row_lower.len()) }
+        parallel_controlled(p, s, move x, move y, |i, n, v, b| {
+            report_progress(control, i, n, v, b)
+            interrupted(control)
+        })
+    } else if !x.is_empty() && (method == 3 || (method == 0 && !p.q.val.is_empty() && p.cones.is_empty())) {
+        direct_from(p, s, move x, move y, |i, n, v, b| {
+            report_progress(control, i, n, v, b)
+            interrupted(control)
+        })
+    } else if !x.is_empty() && (method == 2 || (method == 0 && p.cones.is_empty())) {
+        relaxation(p, p.lower, p.upper, s, x, |i, n, v, b| {
+            report_progress(control, i, n, v, b)
+            interrupted(control)
+        })
+    } else if !x.is_empty() {
+        serial_controlled(p, s, move x, move y, |i, n, v, b| {
+            report_progress(control, i, n, v, b)
+            interrupted(control)
+        })
+    } else {
+        solve_controlled(mut p, method, s, nodes, |i, n, v, b| {
+            report_progress(control, i, n, v, b)
+            interrupted(control)
+        })
+    }
+    if control != 0 {
+        let sign = if p.maximize { -1.0 } else { 1.0 }
+        let value = if method == 5 && !result.x.is_empty() { sign * objective(p, result.x) } else { std.f64.NAN }
+        let bound = if method == 5 { sign * (result.dual_bound ?? std.f64.NAN) } else { std.f64.NAN }
+        report_progress(control, result.iterations, result.search.nodes, value, bound)
+    }
+    move result
+}
+
+priv fn parallel_trials(p: Problem, lo: Vec<f64>, hi: Vec<f64>, x: Vec<f64>, columns: Vec<u64>,
+    s: Settings, mut trials: Vec<Trial>) needs { std.tasks.Tasks } {
+    let count = trials.len()
+    let width = 1 + (count - 1) / s.threads
+    std.tasks.par_for_chunks_mut(mut trials.slice_mut(0, count), width, |index: u64, mut chunk: [Trial]| -> () {
+        for k in 0..chunk.len() {
+            let i = index * width + k
+            chunk[k] = branch_trial(p, lo, hi, x, columns[i / 2], i % 2 == 1, s)
+        }
+    })
+}

@@ -1,0 +1,134 @@
+namespace jkopt
+
+/// Failure kinds for a batched quadratic layer.
+@derive(Copy, Eq)
+pub enum LayerFailure {
+    Shape, InvalidData, Rank, Numerical, IterationLimit, TimeLimit, ForeignOutput, UnsupportedSettings,
+}
+
+@derive(Copy)
+pub struct LayerError {
+    pub kind: LayerFailure
+}
+
+/// A CPU layer owns the fixed sparse operator, inverse diagonal, temporary
+/// vectors and the dual solution for each slot of the most recent batch.
+pub struct QuadraticLayer {
+    priv id: u64
+    priv a: Csr
+    priv d: Vec<f64>
+    priv r: Vec<f64>
+    priv inverse: Vec<f64>
+    priv settings: Settings
+    priv warm: Vec<f64> = []
+    priv work: LayerWork
+}
+
+/// A saved solution belongs to one layer and survives later forward calls.
+pub struct LayerOutput {
+    priv id: u64
+    priv x: Vec<f64>
+    priv y: Vec<f64>
+    pub iterations: u64
+}
+
+/// Primal vectors in sample-major order, one vector per cost.
+pub fn LayerOutput.primal(output: LayerOutput) -> [f64] from { output } { output.x.view_of() }
+
+/// Dual vectors in sample-major order, one vector per target.
+pub fn LayerOutput.dual(output: LayerOutput) -> [f64] from { output } { output.y.view_of() }
+
+/// Costs and targets keep their sample-major order. Gradients for the
+/// shared sparse values, curvature and compliance sum over samples.
+pub struct LayerGradients {
+    pub costs: Vec<f64>
+    pub targets: Vec<f64>
+    pub values: Vec<f64>
+    pub curvature: Vec<f64>
+    pub compliance: Vec<f64>
+}
+
+priv fn layer_status(code: i32) fails { LayerError } {
+    if code == 0 { return }
+    let kind: LayerFailure = match code {
+        1 => .Shape,
+        2 => .InvalidData,
+        3 => .Rank,
+        5 => .IterationLimit,
+        6 => .TimeLimit,
+        _ => .Numerical,
+    }
+    fail LayerError { kind }
+}
+
+/// Prepare a shared matrix A, positive diagonal D, and nonnegative R.
+/// Hard rows must be independent. Only serial f64 CPU settings are valid.
+///
+/// ```blood
+/// let a = Csr { ptr: [0, 1], col: [0], val: [1.0] }
+/// let layer = QuadraticLayer.new(move a, [1.0], [0.0], Settings {})?
+/// let out = layer.forward([0.0], [2.0])?
+/// assert out.primal()[0] == 2.0
+/// ```
+pub fn QuadraticLayer.new(move a: Csr, move curvature: Vec<f64>, move compliance: Vec<f64>,
+                         settings: Settings) -> QuadraticLayer fails { LayerError } {
+    if !direct_settings(settings) { fail LayerError { kind: .UnsupportedSettings } }
+    let n = curvature.len()
+    let m = compliance.len()
+    layer_status(layer_validate(a.ptr.view_of(), a.col.view_of(), a.val.view_of(),
+        curvature.view_of(), compliance.view_of(), settings.tol))?
+    let inverse = layer_inverse(a.ptr.view_of(), a.col.view_of(), a.val.view_of(),
+        curvature.view_of(), compliance.view_of())
+    QuadraticLayer {
+        id: std.sync.next_unique_id(), a: move a, d: move curvature, r: move compliance,
+        inverse: move inverse, settings, work: layer_work(n, m),
+    }
+}
+
+/// Clear the warm dual slots while keeping the preconditioner.
+pub fn QuadraticLayer.reset(mut layer: QuadraticLayer) { layer.warm.clear() }
+
+priv fn layer_run(mut layer: QuadraticLayer, costs: [f64], targets: [f64], adjoint: bool,
+                  mut values: [f64]) fails { LayerError } {
+    layer_status(layer_solve(layer.a.ptr.view_of(), layer.a.col.view_of(), layer.a.val.view_of(),
+        layer.d.view_of(), layer.r.view_of(), layer.inverse.view_of(), layer.settings,
+        costs, targets, adjoint, layer.warm.view_of(), mut layer.work, mut values))?
+}
+
+/// Solve D x + costs = A' y and A x + R y = targets for each sample.
+/// Invalid batches, numerical failure or exhausted limits leave the last
+/// successful forward warm start untouched.
+pub fn QuadraticLayer.forward(mut layer: QuadraticLayer, costs: [f64], targets: [f64])
+                            -> LayerOutput fails { LayerError } {
+    let count = costs.len() + targets.len()
+    let data = zeros(count)
+    let out = data.slice_mut(0, count)
+    layer_run(mut layer, costs, targets, false, mut out)?
+    let y = data.slice(costs.len(), count)
+    layer.warm = y.clone()
+    LayerOutput { id: layer.id, x: data.slice(0, costs.len()), y: move y, iterations: layer.work.iterations }
+}
+
+/// Differentiate a saved forward point. Reject foreign outputs and wrong
+/// upstream lengths. The adjoint uses a fresh dual start and the same limits.
+pub fn QuadraticLayer.backward(mut layer: QuadraticLayer, output: LayerOutput, upstream: [f64])
+                             -> LayerGradients fails { LayerError } {
+    if layer.id != output.id { fail LayerError { kind: .ForeignOutput } }
+    if upstream.len() != output.x.len() { fail LayerError { kind: .Shape } }
+    let n = layer.d.len()
+    let m = layer.r.len()
+    let end = output.x.len() + output.y.len()
+    let curvature = end + layer.a.val.len()
+    let count = curvature + n + m
+    let data = zeros(count)
+    let out = data.slice_mut(0, count)
+    let zero = zeros(output.y.len())
+    layer_run(mut layer, upstream, zero.view_of(), true, mut out)?
+    layer_status(accumulate_gradients(layer.a.ptr.view_of(), layer.a.col.view_of(), n, m,
+        output.primal(), output.dual(), mut out))?
+    LayerGradients {
+        costs: data.slice(0, upstream.len()), targets: data.slice(upstream.len(), end),
+        values: data.slice(end, curvature), curvature: data.slice(curvature, curvature + n),
+        compliance: data.slice(curvature + n, count),
+    }
+}

@@ -1,0 +1,118 @@
+namespace jkopt
+
+priv fn rp_floats(mut out: str, values: Vec<f64>) {
+    for value in values { out.push(" ${value.to_bits()}") }
+    out.push("\n")
+}
+
+priv fn rp_matrix(mut out: str, a: Csr) {
+    for v in a.ptr { out.push(" $v") }
+    for v in a.col { out.push(" $v") }
+    out.push("\n")
+    rp_floats(mut out, a.val)
+}
+
+priv fn rp_input(p: Problem) -> str {
+    let out: str = ""
+    rp_floats(mut out, [p.c0])
+    rp_floats(mut out, p.c)
+    rp_floats(mut out, p.lower)
+    rp_floats(mut out, p.upper)
+    rp_floats(mut out, p.row_lower)
+    rp_floats(mut out, p.row_upper)
+    rp_matrix(mut out, p.a)
+    if !p.q.val.is_empty() { rp_matrix(mut out, p.q) }
+    for j in p.integers { out.push(" $j") }
+    out.push("\n")
+    move out
+}
+
+priv fn rp_report(mut out: str, p: Problem, method: str, r: Solution, measured: Option<Diagnostics>) {
+    let integer = method == "milp" || method == "progress"
+    let name = if !integer { method.clone() } else {
+        match r.search.method {
+            1 => "Presolve", 2 => "FixedChargeFlow(Cpu)", 3 => "BinaryPacking",
+            4 => "BinPacking", 5 => "QuadraticAssignment", _ => "BranchAndBound",
+        }
+    }
+    out.push("${r.status} ${r.iterations} ${r.restarts} $name ${r.search.nodes}\n")
+    if integer {
+        let v = if r.x.is_empty() { std.f64.NAN } else { rm_cost(p, r.x) }
+        let b = match r.dual_bound { .Some(t) => t, .None => std.f64.NAN }
+        let violation = if r.x.is_empty() { std.f64.NAN } else { r.search.violation }
+        let gap = if v.is_finite() && b.is_finite() { (v - b) / std.num.max(1.0f64, v.abs()) } else { std.f64.NAN }
+        let first: f64 = if r.search.first_ns is .Some(_) { 1.0 } else { 0.0 }
+        rp_floats(mut out, [v, b, violation, gap, first])
+    } else if measured is .Some(d) {
+        rp_floats(mut out, [d.objective, d.dual_objective, d.primal, d.dual, d.gap])
+    } else {
+        out.push("\n")
+    }
+    rp_floats(mut out, r.x)
+    if method == "progress" {
+        let root = match r.search.root_bound { .Some(t) => t, .None => std.f64.NAN }
+        let end = match r.search.strengthened { .Some(t) => t, .None => std.f64.NAN }
+        rp_floats(mut out, [root, end])
+        out.push(" ${r.search.nodes} ${r.search.mir_rounds}\n")
+        return
+    }
+    rp_floats(mut out, r.y)
+    for v in r.basis { out.push(" $v") }
+    out.push("\n")
+}
+
+priv fn rp_run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, RpMath } fails { std.sys.IoError, std.Malformed } {
+    if args.len() < 3 { return 2 }
+    let text = std.sys.Fs.read_text(args[0])?
+    let p = parse_qps(text) catch {
+        MpsError { line, kind, token } => {
+            std.sys.Stdio.eprintln(mps_message(line, kind, token))
+            return 2
+        },
+    }
+    let method = args[1].clone()
+    if method == "input" { std.sys.Stdio.write_out(rp_input(p))?; return 0 }
+    let count = std.num.parse_u64(args[2]) ?? 0
+    if count < 1 { return 2 }
+    let points = std.bytes.Bytes.new()
+    let out: str = ""
+    for i in 3..args.len() {
+        let limit = std.num.parse_u64(args[i]) ?? std.u64.MAX
+        if limit == std.u64.MAX { return 2 }
+        let s = Settings { tol: 1e-6, limit }
+        for trial in 0..count {
+            let measured: Option<Diagnostics> = .None
+            let start = std.perf.now_ns()
+            let r = match method {
+                "simplex" => {
+                    let a = rs_new(p)
+                    let result = rs_solve(mut a, p, s, true)
+                    measured = a.reported
+                    move result
+                },
+                "pdhg" => ref_pdhg(p, s, mut measured, false, mut points),
+                "trace" => {
+                    let _ = ref_pdhg(p, s, mut measured, true, mut points)
+                    std.sys.Stdio.write_out(points.view_of())?
+                    return 0
+                },
+                "milp" | "progress" => ref_milp(p, s, 10000),
+                _ => return 2,
+            }
+            let ns = std.perf.now_ns() - start
+            out.push("$ns\n")
+            if trial + 1 == count { rp_report(mut out, p, method, r, measured) }
+        }
+    }
+    std.sys.Stdio.write_out(out)?
+    0
+}
+
+pub fn main() -> u8 {
+    provide { RpMath, std.sys.Host } {
+        rp_run(std.os.args()) catch {
+            std.Malformed { .. } => 2,
+            std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("$kind at $path"); 2 },
+        }
+    }
+}

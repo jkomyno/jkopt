@@ -1,0 +1,124 @@
+namespace jkopt
+
+@overflow(wrap)
+priv fn ra_draw(mut seed: u32) -> f64 {
+    seed = seed * 1664525 + 1013904223
+    ((seed >> 16) % 41).to_f64() / 8.0 - 2.5
+}
+
+priv fn ra_model(mut seed: u32) -> Problem {
+    let p = Problem {
+        lower: [0.0, 0.0, -1.0, -1.0, 0.0, -2.25],
+        upper: [1.0, 1.0, 2.0, 2.0, 6.5, 4.0],
+    }
+    for _ in 0..3 {
+        for j in 0..6 {
+            let v = ra_draw(mut seed)
+            if v != 0.0 && (j < 4 || ra_draw(mut seed) > -1.0) {
+                p.a.col.push(j)
+                p.a.val.push(v)
+            }
+        }
+        let hi = 2.0 + ra_draw(mut seed).abs() * 1.7
+        p.row_lower.push(if ra_draw(mut seed) > 1.0 { hi - 1.25 } else { std.f64.NEG_INFINITY })
+        p.row_upper.push(hi)
+        p.a.ptr.push(p.a.col.len())
+    }
+    for j in [0u64, 4, 1, 5, 1, 5] { p.a.col.push(j) }
+    for v in [-6.5f64, 1.0, -3.75, 1.0, 1.5, -1.0] { p.a.val.push(v) }
+    for v in [0.0f64, 0.25, 2.25] {
+        p.row_lower.push(std.f64.NEG_INFINITY)
+        p.row_upper.push(v)
+        p.a.ptr.push(p.a.ptr[p.a.ptr.len()-1] + 2)
+    }
+    for _ in 0..6 { p.c.push(-ra_draw(mut seed)) }
+    move p
+}
+
+@derive(Copy)
+priv struct RaLine { u: f64, v: f64, side: f64 }
+
+// Enumerate vertices of the two continuous columns after choosing the
+// four discrete values, as in src/pdlp/milp/mir/aggregate.rs::tests.
+priv fn ra_slice(p: Problem, mut x: Vec<f64>, cut: RmCut) -> u64 {
+    let lines: Vec<RaLine> = []
+    x[4] = 0.0
+    x[5] = 0.0
+    for i in 0..p.row_lower.len() {
+        let u: f64 = 0.0
+        let v: f64 = 0.0
+        let lo = p.row_lower[i]
+        let hi = p.row_upper[i]
+        for k in p.a.ptr[i]..p.a.ptr[i+1] {
+            let j = p.a.col[k]
+            if j == 4 { u = p.a.val[k] }
+            else if j == 5 { v = p.a.val[k] }
+            else { lo -= p.a.val[k] * x[j]; hi -= p.a.val[k] * x[j] }
+        }
+        if u == 0.0 && v == 0.0 { continue }
+        if lo.is_finite() { lines.push(RaLine { u, v, side: lo }) }
+        if hi.is_finite() { lines.push(RaLine { u, v, side: hi }) }
+    }
+    for j in 4..6 {
+        let u: f64 = if j == 4 { 1.0 } else { 0.0 }
+        lines.push(RaLine { u, v: 1.0 - u, side: p.lower[j] })
+        lines.push(RaLine { u, v: 1.0 - u, side: p.upper[j] })
+    }
+    let count = 0u64
+    for i in 0..lines.len() {
+        let a = lines[i]
+        for j in (i+1)..lines.len() {
+            let b = lines[j]
+            let det = a.u * b.v - a.v * b.u
+            if det.abs() < 1e-12 { continue }
+            x[4] = (a.side * b.v - a.v * b.side) / det
+            x[5] = (a.u * b.side - a.side * b.u) / det
+            if x[4] < p.lower[4]-1e-9 || x[4] > p.upper[4]+1e-9
+                || x[5] < p.lower[5]-1e-9 || x[5] > p.upper[5]+1e-9 { continue }
+            let valid = for r in 0..p.row_lower.len() {
+                let v = re_dot(p.a, r, x)
+                if v < p.row_lower[r] - 1e-9 * (1.0 + p.row_lower[r].abs())
+                    || v > p.row_upper[r] + 1e-9 * (1.0 + p.row_upper[r].abs()) { break false }
+            } else { true }
+            if !valid { continue }
+            let value: f64 = 0.0
+            for k in 0..cut.cols.len() { value += cut.vals[k] * x[cut.cols[k]] }
+            assert value <= cut.rhs + 1e-9 * (1.0 + cut.rhs.abs())
+            count += 1
+        }
+    }
+    count
+}
+
+test "aggregated MIR cuts match the Rust count and preserve mixed feasible vertices" {
+    let seed = 7919u32
+    let count = 0u64
+    let checked = 0u64
+    let x = zeros(6)
+    for _ in 0..200 {
+        let p = ra_model(mut seed)
+        let r = ref_simplex(p, Settings {})
+        if r.status != "Optimal" { continue }
+        let cuts = rm_aggregate(p, [true, true, true, true, false, false], r.x, 6, std.u64.MAX)
+        for cut in cuts {
+            if count == 0 {
+                assert cut.rhs.to_bits() == 4611006229804388585u64
+                assert cut.cols == [0u64, 1, 2, 5]
+                assert cut.vals[0].to_bits() == 13832253927212291517u64
+                assert cut.vals[3].to_bits() == 13823841543002674931u64
+            }
+            count += 1
+            let value: f64 = 0.0
+            for k in 0..cut.cols.len() { value += cut.vals[k] * r.x[cut.cols[k]] }
+            assert value > cut.rhs
+            for mask in 0..64 {
+                x[0] = (mask & 1).to_f64()
+                x[1] = ((mask >> 1) & 1).to_f64()
+                x[2] = ((mask >> 2) & 3).to_f64() - 1.0
+                x[3] = ((mask >> 4) & 3).to_f64() - 1.0
+                checked += ra_slice(p, mut x, cut)
+            }
+        }
+    }
+    assert count == 245 && checked >= 10000
+}

@@ -1,0 +1,177 @@
+namespace jkopt
+
+/// Compressed sparse rows, with one final offset equal to the nonzero count.
+pub struct Csr {
+    pub ptr: Vec<u64> = [0]
+    pub col: Vec<u64> = []
+    pub val: Vec<f64> = []
+}
+
+/// Consecutive rows of A x + offset in a second-order cone, radius first.
+pub struct Cone {
+    pub start: u64
+    pub offset: Vec<f64>
+}
+
+/// Apply the original row interval when a binary column equals the trigger.
+@derive(Copy)
+pub struct Indicator {
+    pub row: u64
+    pub col: u64
+    pub trigger: f64
+    pub lower: f64 = 0.0
+    pub upper: f64 = 0.0
+}
+
+/// Minimize c0 + c'x + x'Qx/2. A missing Q has no entries.
+/// For maximization, negate the objective on input and again on output.
+pub struct Problem {
+    pub name: str = ""
+    pub row_names: Vec<str> = []
+    pub names: Vec<str> = []
+    pub c: Vec<f64> = []
+    pub c0: f64 = 0.0
+    pub maximize: bool = false
+    pub a: Csr = Csr {}
+    pub q: Csr = Csr {}
+    pub lower: Vec<f64> = []
+    pub upper: Vec<f64> = []
+    pub row_lower: Vec<f64> = []
+    pub row_upper: Vec<f64> = []
+    pub integers: Vec<u64> = []
+    pub indicators: Vec<Indicator> = []
+    pub cones: Vec<Cone> = []
+}
+
+/// Shared iteration controls. The optional deadline uses std.perf.now_ns().
+@derive(Copy)
+pub struct Settings {
+    /// Probe both children of a MILP root split when there is no incumbent.
+    pub sibling_probes: bool = false
+    pub limit: u64 = 1000000
+    pub tol: f64 = 1e-4
+    pub every: u64 = 64
+    pub deadline: u64 = std.u64.MAX
+    pub single: bool = false
+    pub grid_rows: u64 = 1
+    pub grid_cols: u64 = 1
+    priv automatic: bool = false
+    priv control: u64 = 0
+    pub threads: u64 = 1
+}
+
+pub fn expired(deadline: u64) -> bool {
+    deadline != std.u64.MAX && std.perf.now_ns() >= deadline
+}
+
+pub enum Certificate {
+    Infeasible(Vec<f64>),
+    /// Numerators and direction entries are exactly represented integers.
+    RationalUnbounded { numerators: Vec<std.bigint.BigInt>, denominator: std.bigint.BigInt, direction: Vec<std.bigint.BigInt> },
+    Unbounded { feasible: Vec<f64>, direction: Vec<f64> },
+}
+
+/// Search counters include each attempted LP and its elapsed time.
+pub struct SearchStats {
+    /// Branch and bound, presolve, flow, binary packing, bin packing or assignment.
+    pub method: u64 = 0
+    pub nodes: u64 = 0
+    pub lp_ns: u64 = 0
+    pub mir_rounds: u64 = 0
+    pub mir_ns: u64 = 0
+    pub strengthened: Option<f64> = .None
+    pub root_bound: Option<f64> = .None
+    pub first_ns: Option<u64> = .None
+    pub violation: f64 = 0.0
+}
+
+pub struct Solution {
+    /// Column then row statuses from the LP basis (basic, lower, upper, free).
+    pub basis: Vec<u8> = []
+    pub search: SearchStats = SearchStats {}
+    pub y: Vec<f64> = []
+    pub certificate: Option<Certificate> = .None
+    pub restarts: u64 = 0
+    pub status: str
+    pub x: Vec<f64> = []
+    pub iterations: u64 = 0
+    /// Simplex dual estimate in minimization units. Absent for unpriced infinite sides.
+    pub dual_bound: Option<f64> = .None
+}
+
+pub fn zeros(n: u64) -> Vec<f64> {
+    let v: Vec<f64> = Vec.with_capacity(n)
+    for _ in 0..n { v.push(0.0) }
+    move v
+}
+
+priv fn add_term(mut value: f64, mut error: f64, term: f64) {
+    let sum = value + term
+    error += if value.abs() >= term.abs() { (value - sum) + term } else { (term - sum) + value }
+    value = sum
+}
+
+/// Evaluate the minimization objective, retaining low-order terms across cancellations.
+pub fn objective(p: Problem, x: Vec<f64>) -> f64 {
+    let value = p.c0
+    let error = 0.0
+    for i in 0..p.c.len() {
+        add_term(mut value, mut error, p.c[i] * x[i])
+        if !p.q.val.is_empty() {
+            for k in p.q.ptr[i]..p.q.ptr[i + 1] {
+                add_term(mut value, mut error, 0.5 * x[i] * p.q.val[k] * x[p.q.col[k]])
+            }
+        }
+    }
+    value + error
+}
+
+priv fn valid_csr(a: Csr, rows: u64, cols: u64) -> bool {
+    if a.ptr.len() != rows + 1 || a.ptr[0] != 0 || a.ptr[rows] != a.val.len()
+        || a.val.len() != a.col.len() { return false }
+    for i in 0..rows {
+        if a.ptr[i] > a.ptr[i + 1] { return false }
+    }
+    for k in 0..a.col.len() {
+        if a.col[k] >= cols || !a.val[k].is_finite() { return false }
+    }
+    true
+}
+
+priv fn valid_bounds(lo: Vec<f64>, hi: Vec<f64>) -> bool {
+    if lo.len() != hi.len() { return false }
+    for i in 0..lo.len() {
+        if !(lo[i] <= hi[i]) || lo[i] == std.f64.INFINITY || hi[i] == std.f64.NEG_INFINITY {
+            return false
+        }
+    }
+    true
+}
+
+priv fn valid_model(p: Problem) -> bool {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    if !p.c0.is_finite() || n != p.lower.len() || !valid_csr(p.a, m, n)
+        || !valid_bounds(p.lower, p.upper) || !valid_bounds(p.row_lower, p.row_upper)
+        || (!p.q.val.is_empty() && !valid_csr(p.q, n, n)) { return false }
+    for v in p.c { if !v.is_finite() { return false } }
+    for j in p.integers { if j >= n { return false } }
+    let end: u64 = 0
+    for cone in p.cones {
+        if cone.start < end || cone.start > m || cone.offset.len() < 2
+            || cone.offset.len() > m - cone.start { return false }
+        end = cone.start + cone.offset.len()
+        for i in cone.start..end {
+            if p.row_lower[i].is_finite() || p.row_upper[i].is_finite()
+                || !cone.offset[i - cone.start].is_finite() { return false }
+        }
+    }
+    for rule in p.indicators {
+        if rule.row >= m || !p.integers.contains(rule.col) || p.lower[rule.col] < 0.0
+            || p.upper[rule.col] > 1.0 || (rule.trigger != 0.0 && rule.trigger != 1.0)
+            || !(rule.lower <= rule.upper) || p.row_lower[rule.row].is_finite()
+            || p.row_upper[rule.row].is_finite() { return false }
+    }
+    true
+}
+

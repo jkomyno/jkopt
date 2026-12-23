@@ -1,0 +1,204 @@
+namespace jkopt
+
+priv fn mip_filled(n: u64, value: u64) -> Vec<u64> {
+    let v: Vec<u64> = Vec.with_capacity(n)
+    for _ in 0..n { v.push(value) }
+    move v
+}
+
+priv fn mip_small(v: f64) -> bool {
+    v >= 0.0 && v <= 65535.0 && v.floor() == v
+}
+
+priv fn mip_exact(p: Problem, move x: Vec<f64>, method: u64, start: u64) -> Option<Solution> {
+    if !feasible_lp(p, p.lower, p.upper, x) { return .None }
+    for j in p.integers { if x[j] != x[j].round() { return .None } }
+    let value = objective(p, x)
+    let stats = SearchStats { method, first_ns: .Some(std.perf.now_ns() - start), violation: max_violation(p, x) }
+    .Some(Solution { status: "Optimal", x: move x, search: move stats, dual_bound: .Some(value) })
+}
+
+@derive(Copy)
+priv struct Lot {
+    produce: u64
+    stock: u64
+    demand: u64
+    limit: u64
+}
+
+// Recognize disjoint paths of x + incoming - outgoing = demand and
+// x <= capacity * switch. The path order follows stock columns, not row order.
+// Given switches, integral supplies and bounds admit an integral flow optimum.
+priv fn lot_flow(p: Problem, integer: Vec<bool>, s: Settings, start: u64,
+    progress: |u64, u64, f64, f64| -> bool from {}) -> Option<Solution> {
+    lot_dispatch(p, integer, s, start, progress, 2, |_data, _starts, _width, mut _table| 0)
+}
+
+// Both paths share the recognizer. Drivers fill one cost per ending stock
+// and stage. The CPU reconstructs the path and checks each transition.
+priv fn lot_dispatch(p: Problem, integer: Vec<bool>, s: Settings, start: u64,
+    progress: |u64, u64, f64, f64| -> bool from {}, method: u64,
+    dispatch: |Vec<u32>, Vec<u32>, u64, mut Vec<u32>| -> i32 from {}) -> Option<Solution> {
+    let n = p.integers.len()
+    let m = p.c.len()
+    if n == 0 || n > 4096 || p.maximize || m < 2 * n || m >= 3 * n || p.row_lower.len() != 2 * n { return .None }
+    let used = mip_filled(m, 0)
+    let gate = mip_filled(m, m)
+    let cap = zeros(m)
+    for j in 0..m {
+        if p.lower[j] != 0.0 || !mip_small(p.c[j]) || !mip_small(p.upper[j]) || (integer[j] && p.upper[j] != 1.0) {
+            return .None
+        }
+    }
+    for i in 0..(2 * n) {
+        if p.row_lower[i] == p.row_upper[i] { continue }
+        let k = p.a.ptr[i]
+        if p.row_lower[i].is_finite() || p.row_upper[i] != 0.0 || p.a.ptr[i + 1] != k + 2 { return .None }
+        let b = if integer[p.a.col[k]] { 0u64 } else { 1u64 }
+        let y = p.a.col[k + b]
+        let x = p.a.col[k + 1 - b]
+        if !integer[y] || integer[x] || used[y] == 1 || gate[x] != m || p.a.val[k + 1 - b] != 1.0
+            || !mip_small(-p.a.val[k + b]) { return .None }
+        gate[x] = y
+        cap[x] = std.num.min(p.upper[x], -p.a.val[k + b])
+        used[y] = 1
+    }
+    let stages: Vec<Lot> = []
+    let roots: Vec<u64> = []
+    let next = mip_filled(m, m)
+    let width = 1u64
+    for i in 0..(2 * n) {
+        if p.row_lower[i] != p.row_upper[i] { continue }
+        if !mip_small(p.row_lower[i]) { return .None }
+        let x = m
+        let incoming = m
+        let stock = m
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let j = p.a.col[k]
+            let a = p.a.val[k]
+            if integer[j] { return .None }
+            if a == 1.0 && gate[j] < m && x == m && used[j] == 0 { x = j; used[j] = 1 }
+            else if a == 1.0 && gate[j] == m && incoming == m && next[j] == m { incoming = j }
+            else if a == -1.0 && gate[j] == m && stock == m && used[j] == 0 { stock = j; used[j] = 1 }
+            else { return .None }
+        }
+        if x == m { return .None }
+        if incoming == m { roots.push(stages.len()) } else { next[incoming] = stages.len() }
+        let limit = if stock == m { 0u64 } else { p.upper[stock].to_u64() }
+        if limit > 127 { return .None }
+        width = std.num.max(width, limit + 1)
+        stages.push(Lot { produce: x, stock, demand: p.row_lower[i].to_u64(), limit })
+    }
+    if used.contains(0) || stages.len() != n { return .None }
+    let order: Vec<u64> = []
+    let ends: Vec<u64> = []
+    for root in roots {
+        let i = root
+        while i < n {
+            if order.len() == n { return .None }
+            order.push(i)
+            if stages[i].stock == m { break }
+            i = next[stages[i].stock]
+        }
+        if i >= n { return .None }
+        ends.push(order.len())
+    }
+    if order.len() != n { return .None }
+    let table: Vec<u32> = []
+    let data: Vec<u32> = []
+    let total = 0u64
+    if method != 2 {
+        // With <= 4096 stages and 16-bit coefficients this upper bound
+        // fits u64. Match the reference GPU's unreachable-cost sentinel.
+        let maximum = 0u64
+        for index in order {
+            let stage = stages[index]
+            let x = stage.produce
+            let hold = if stage.stock == m { 0u64 } else { p.c[stage.stock].to_u64() }
+            maximum += p.c[gate[x]].to_u64() + cap[x].to_u64() * p.c[x].to_u64() + hold * stage.limit
+            if maximum >= 1000000000 { return .None }
+            data.push(stage.demand.to_u32())
+            data.push(cap[x].to_u32())
+            data.push(p.c[gate[x]].to_u32())
+            data.push(p.c[x].to_u32())
+            data.push(hold.to_u32())
+            data.push(stage.limit.to_u32())
+        }
+        let starts: Vec<u32> = [0]
+        for end in ends { starts.push(end.to_u32()) }
+        for _ in 0..(n * width) { table.push(1000000000) }
+        if expired(s.deadline) { return .Some(Solution { status: "TimeLimit", search: SearchStats { method } }) }
+        let code = dispatch(data, starts, width, mut table)
+        if code < 0 { return .None }
+        if code == 0 { return .Some(Solution { status: "DeviceError", search: SearchStats { method } }) }
+        if expired(s.deadline) { return .Some(Solution { status: "TimeLimit", search: SearchStats { method } }) }
+        if progress(0, 0, std.f64.NAN, std.f64.NAN) {
+            return .Some(Solution { status: "Interrupted", search: SearchStats { method } })
+        }
+    }
+    let point = zeros(m)
+    let pred = mip_filled(if method == 2 { n * width } else { 0 }, 0)
+    let begin = 0u64
+    for end in ends {
+        if method != 2 {
+            let cost = table[(end - 1) * width].to_u64()
+            if cost == 1000000000 { return .Some(Solution { status: "Infeasible", search: SearchStats { method } }) }
+            total += cost
+        } else {
+            let cost: Vec<f64> = [0.0]
+            for i in begin..end {
+                if expired(s.deadline) || progress(0, 0, std.f64.NAN, std.f64.NAN) { return .None }
+                let stage = stages[order[i]]
+                let x = stage.produce
+                let hold = if stage.stock == m { 0.0 } else { p.c[stage.stock] }
+                let after = zeros(stage.limit + 1)
+                for out in 0..after.len() {
+                    after[out] = std.f64.INFINITY
+                    let need = stage.demand + out
+                    for stock in 0..std.num.min(need + 1, cost.len()) {
+                        let volume = (need - stock).to_f64()
+                        if volume > cap[x] { continue }
+                        let fixed = if volume > 0.0 { p.c[gate[x]] } else { 0.0 }
+                        let price = cost[stock] + fixed + volume * p.c[x] + hold * out.to_f64()
+                        if price < after[out] {
+                            after[out] = price
+                            pred[i * width + out] = stock
+                        }
+                    }
+                }
+                cost = move after
+            }
+            if !cost[0].is_finite() { return .Some(Solution { status: "Infeasible", search: SearchStats { method: 2 } }) }
+        }
+        let out = 0u64
+        let i = end
+        while i > begin {
+            i -= 1
+            let stage = stages[order[i]]
+            let stock = if method == 2 { pred[i * width + out] } else { width }
+            if method != 2 {
+                let need = stage.demand + out
+                let value = table[i * width + out].to_u64()
+                for k in 0..std.num.min(need + 1, if i == begin { 1u64 } else { width }) {
+                    let volume = need - k
+                    if volume > data[i * 6 + 1].to_u64() { continue }
+                    let prior = if i == begin { 0u64 } else { table[(i - 1) * width + k].to_u64() }
+                    let fixed = if volume > 0 { data[i * 6 + 2].to_u64() } else { 0u64 }
+                    let price = prior + fixed + volume * data[i * 6 + 3].to_u64() + out * data[i * 6 + 4].to_u64()
+                    if price == value && value < 1000000000 { stock = k; break }
+                }
+                if stock == width { return .Some(Solution { status: "NumericalError", search: SearchStats { method } }) }
+            }
+            let volume = stage.demand + out - stock
+            if stage.stock != m { point[stage.stock] = out.to_f64() }
+            point[stage.produce] = volume.to_f64()
+            if volume > 0 { point[gate[stage.produce]] = 1.0 }
+            out = stock
+        }
+        begin = end
+    }
+    if method != 2 && objective(p, point) != p.c0 + total.to_f64() {
+        return .Some(Solution { status: "NumericalError", search: SearchStats { method } })
+    }
+    mip_exact(p, move point, method, start)
+}

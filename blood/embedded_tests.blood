@@ -1,0 +1,107 @@
+namespace jkopt
+
+@budget(max_heap_allocs: 0)
+priv fn static_run(p: StaticPlan, mut state: StaticState, cap: u64) -> StaticReport {
+    static_solve(p, mut state, 1e-6, cap, || 1u32, |_pt: StaticPoint| true)
+}
+
+test "fixed LP and QP accept warm points and preserve the previous accepted state" {
+    let p = StaticPlan { n: 1, m: 1, tau: 0.3, sigma: 0.3 }
+    p.c[0] = -1.0
+    p.a[0] = 1.0
+    p.row_hi[0] = 4.0
+    p.lo[0] = 0.0
+    let s = StaticState {}
+    let limited = static_run(p, mut s, 0)
+    assert limited.stop == .IterationLimit && limited.selection == .Unavailable
+    let solved = static_run(p, mut s, 1024)
+    assert solved.stop == .Converged && solved.selection == .Fresh
+    assert (s.accepted.x[0] - 4.0).abs() < 1e-5
+    assert (s.accepted.y[0] + 1.0).abs() < 1e-5
+    assert static_run(p, mut s, 0).iterations == 0
+    let old = s.accepted.x[0]
+    p.q[0] = 2.0
+    let rejected = static_solve(p, mut s, 1e-6, 1024, || 1u32, |pt: StaticPoint| pt.x[0] < 0.0)
+    assert rejected.stop == .Rejected && rejected.selection == .Previous
+    assert s.accepted.x[0] == old
+    let expired_report = static_solve(p, mut s, 1e-6, 1024, || 0u32, |_pt: StaticPoint| true)
+    assert expired_report.stop == .Deadline && s.accepted.x[0] == old
+    assert static_run(p, mut s, 1024).stop == .Converged
+    assert (s.accepted.x[0] - 0.5).abs() < 1e-5
+    p.cone_size[0] = 2
+    assert static_run(p, mut s, 1024).stop == .InvalidInput
+    p.cone_size[0] = 0
+    p.hi[0] = -1.0
+    assert static_run(p, mut s, 1024).stop == .InvalidInput
+    p.n = 17
+    assert static_run(p, mut s, 1024).stop == .InvalidInput
+}
+
+test "fixed guidance plan projects three Lorentz blocks" {
+    let p = StaticPlan { n: 3, m: 8, single: true, tau: 0.4, sigma: 0.4 }
+    p.c[2] = 1.0
+    p.a[2] = 1.0
+    p.a[16] = 1.0
+    p.a[33] = 1.0
+    p.a[64] = 1.0
+    p.a[81] = 1.0
+    p.a[96] = 1.0
+    p.a[113] = 1.0
+    p.cone_size[0] = 3
+    p.cone_size[3] = 3
+    p.cone_size[6] = 2
+    p.offset[1] = -4.0
+    p.offset[2] = -3.0
+    p.offset[3] = 2.0
+    p.offset[6] = -0.25
+    let state = StaticState {}
+    let before = std.perf.heap_allocs()
+    let report = static_run(p, mut state, 1024)
+    assert std.perf.heap_allocs() == before
+    assert report.stop == .Converged
+    assert (state.accepted.x[0] - 1.6).abs() < 1e-4
+    assert (state.accepted.x[1] - 1.2).abs() < 1e-4
+    assert (state.accepted.x[2] - 3.0).abs() < 1e-4
+    p.offset[6] = -3.0
+    let blocked = static_run(p, mut state, 1024)
+    assert blocked.stop == .IterationLimit && blocked.selection == .Previous
+}
+
+test "fixed storage conversion and repeated quadratic solves use no heap" {
+    let model = Problem {
+        a: Csr { ptr: [0, 2], col: [0, 1], val: [1.0, 1.0] }
+        q: Csr { ptr: [0, 1, 2], col: [0, 1], val: [2.0, 2.0] }
+        c: [0.0, 0.0]
+        lower: [0.0, 0.0]
+        upper: [5.0, 5.0]
+        row_lower: [2.0]
+        row_upper: [2.0]
+    }
+    let start = std.perf.heap_allocs()
+    let .Some(plan) = static_plan(model, 0.25, 0.25) else { assert false; return }
+    let s = StaticState {}
+    for i in 0..40u64 {
+        let target = 2.0 + 0.01 * i.to_f64()
+        plan.row_lo[0] = target
+        plan.row_hi[0] = target
+        let r = static_run(plan, mut s, 1024)
+        assert r.stop == .Converged
+        assert (s.accepted.x[0] - target / 2.0).abs() < 1e-5
+    }
+    assert std.perf.heap_allocs() == start
+    plan.c[0] = 1e308
+    plan.tau = 2.0
+    assert static_run(plan, mut s, 1).stop == .NumericalError
+}
+
+test "the final tick check can veto an accepted point" {
+    let p = StaticPlan { n: 1, m: 0, tau: 0.5, sigma: 0.5 }
+    let s = StaticState {}
+    let count: u32 = 3
+    let r = static_solve(p, mut s, 1e-6, 1, || {
+        count -= 1
+        count
+    }, |_pt: StaticPoint| true)
+    assert r.stop == .Deadline
+    assert !s.available
+}

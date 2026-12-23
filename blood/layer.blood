@@ -1,0 +1,319 @@
+namespace jkopt
+
+// Positive compliance gives a row its own slack. Only the hard rows
+// need an independence check. Store the normalized sparse pivot tails.
+priv fn layer_independent(ptr: [u64], col: [u64], a: [f64], n: u64, r: [f64]) -> bool {
+    let hard = false
+    for i in 0..r.len() { if r[i] == 0.0 { hard = true } }
+    if !hard { return true }
+    let basis: Vec<Vec<DirectEntry>> = Vec.with_capacity(n)
+    for _ in 0..n { basis.push([]) }
+    let row = zeros(n)
+    let stored: u64 = 0
+    for i in 0..r.len() {
+        if r[i] > 0.0 { continue }
+        let norm = 0.0
+        for k in ptr[i]..ptr[i + 1] { norm = std.num.max(norm, a[k].abs()) }
+        if norm == 0.0 { return false }
+        let last = col[ptr[i + 1] - 1]
+        for k in ptr[i]..ptr[i + 1] { row[col[k]] = a[k] / norm }
+        let j = col[ptr[i]]
+        let added = false
+        while j <= last {
+            let v = row[j]
+            row[j] = 0.0
+            if !v.is_finite() { return false }
+            if v != 0.0 {
+                if basis[j].is_empty() {
+                    if v.abs() <= 1e-12 { return false }
+                    basis[j].push(DirectEntry { row: j, value: 1.0 })
+                    for h in (j + 1)..(last + 1) {
+                        if row[h] != 0.0 {
+                            stored += 1
+                            if stored > 2097152 { return false }
+                            basis[j].push(DirectEntry { row: h, value: row[h] / v })
+                            row[h] = 0.0
+                        }
+                    }
+                    added = true
+                    break
+                }
+                for e in basis[j] {
+                    if e.row == j { continue }
+                    row[e.row] -= v * e.value
+                    last = std.num.max(last, e.row)
+                }
+            }
+            j += 1
+        }
+        if !added { return false }
+    }
+    true
+}
+
+/// Check nonempty CSR dimensions, positive curvature, nonnegative
+/// compliance, and independent hard rows. Codes 1, 2, 3 and 4 indicate
+/// shape, data, rank and numerical failure respectively. Zero is success.
+@export("jkopt_layer_check")
+pub fn layer_check(ptr: [u64], col: [u64], a: [f64], d: [f64], r: [f64], tol: f64) -> i32 {
+    layer_validate(ptr, col, a, d, r, tol)
+}
+
+priv fn layer_inputs(ptr: [u64], col: [u64], a: [f64], d: [f64], r: [f64], tol: f64) -> i32 {
+    let n = d.len()
+    let m = r.len()
+    if n == 0 || m == 0 || ptr.len() != m + 1 || col.len() != a.len()
+        || ptr[0] != 0 || ptr[m] != a.len() { return 1 }
+    if !tol.is_finite() || tol <= 0.0 { return 2 }
+    for j in 0..n {
+        if !d[j].is_finite() || d[j] <= 0.0 || !(1.0 / d[j]).is_finite() { return 2 }
+    }
+    for i in 0..m {
+        if ptr[i] > ptr[i + 1] || ptr[i + 1] > a.len() { return 1 }
+        if !r[i].is_finite() || r[i] < 0.0 { return 2 }
+        for k in ptr[i]..ptr[i + 1] {
+            if col[k] >= n || (k > ptr[i] && col[k - 1] >= col[k]) { return 1 }
+            if !a[k].is_finite() { return 2 }
+        }
+    }
+    if !layer_independent(ptr, col, a, n, r) { return 3 }
+    0
+}
+
+priv fn layer_validate(ptr: [u64], col: [u64], a: [f64], d: [f64], r: [f64], tol: f64) -> i32 {
+    let status = layer_inputs(ptr, col, a, d, r, tol)
+    if status != 0 { return status }
+    let m = r.len()
+    for i in 0..m {
+        let v = r[i]
+        for k in ptr[i]..ptr[i + 1] { v += a[k] * a[k] / d[col[k]] }
+        if !v.is_finite() || !(1.0 / v).is_finite() { return 4 }
+    }
+    0
+}
+
+// Solve (A D^-1 A' + R)y = b + A D^-1 c with Jacobi-preconditioned
+// conjugate gradients. Recompute the primal point and true residual at
+// each step, using the same workspace across all samples.
+priv fn layer_batch(ptr: [u64], col: [u64], a: [f64], d: [f64], r: [f64], tol: f64,
+                    costs: [f64], targets: [f64], adjoint: bool, mut out: [f64]) -> i32 {
+    let status = layer_validate(ptr, col, a, d, r, tol)
+    if status != 0 { return status }
+    let inverse = layer_inverse(ptr, col, a, d, r)
+    let work = layer_work(d.len(), r.len())
+    layer_solve(ptr, col, a, d, r, inverse.view_of(), Settings { tol }, costs, targets, adjoint, [], mut work, mut out)
+}
+
+priv struct LayerWork {
+    priv x: Vec<f64>
+    priv y: Vec<f64>
+    priv z: Vec<f64>
+    priv direction: Vec<f64>
+    priv iterations: u64 = 0
+}
+
+priv fn layer_work(n: u64, m: u64) -> LayerWork {
+    LayerWork { x: zeros(n), y: zeros(m), z: zeros(m), direction: zeros(m) }
+}
+
+priv fn layer_inverse(ptr: [u64], col: [u64], a: [f64], d: [f64], r: [f64]) -> Vec<f64> {
+    let m = r.len()
+    let inverse = zeros(m)
+    for i in 0..m {
+        let value = r[i]
+        for k in ptr[i]..ptr[i + 1] { value += a[k] * a[k] / d[col[k]] }
+        inverse[i] = 1.0 / value
+    }
+    move inverse
+}
+
+priv fn layer_solve(ptr: [u64], col: [u64], a: [f64], d: [f64], r: [f64], inverse: [f64],
+                    settings: Settings, costs: [f64], targets: [f64], adjoint: bool, warm: [f64],
+                    mut work: LayerWork, mut out: [f64]) -> i32 {
+    work.iterations = 0
+    let n = d.len()
+    let m = r.len()
+    let batch = costs.len() / n
+    if batch == 0 || costs.len() % n != 0 || targets.len() % m != 0
+        || targets.len() / m != batch || out.len() < costs.len() + targets.len() { return 1 }
+    for sample in 0..batch {
+        let cx = sample * n
+        let by = sample * m
+        let scale = 0.0
+        for j in 0..n {
+            if !costs[cx + j].is_finite() { return 2 }
+            scale = std.num.max(scale, costs[cx + j].abs())
+        }
+        for i in 0..m {
+            if !targets[by + i].is_finite() { return 2 }
+            scale = std.num.max(scale, targets[by + i].abs())
+            work.direction[i] = 0.0
+            work.y[i] = if !adjoint && warm.len() == targets.len() { warm[by + i] } else { 0.0 }
+        }
+        if !adjoint || scale == 0.0 { scale = 1.0 }
+        else {
+            // Powers of two preserve every representable bit of the adjoint.
+            let exponent = scale.to_bits() >> 52
+            if exponent != 0 { scale = std.f64.from_bits(exponent << 52) }
+            else {
+                let bits = scale.to_bits()
+                let base = 1u64
+                while base <= bits / 2 { base *= 2 }
+                scale = std.f64.from_bits(base)
+            }
+        }
+        let previous = 0.0
+        let best = std.f64.INFINITY
+        let stalls: u64 = 0
+        let used = 0u64
+        while true {
+            for j in 0..n { work.x[j] = -costs[cx + j] / scale }
+            for i in 0..m {
+                for k in ptr[i]..ptr[i + 1] { work.x[col[k]] += a[k] * work.y[i] }
+            }
+            for j in 0..n {
+                work.x[j] /= d[j]
+                if !work.x[j].is_finite() { return 4 }
+            }
+            let error = 0.0
+            let dot = 0.0
+            for i in 0..m {
+                let b = targets[by + i] / scale
+                let residual = b - r[i] * work.y[i]
+                for k in ptr[i]..ptr[i + 1] { residual -= a[k] * work.x[col[k]] }
+                if !residual.is_finite() { return 4 }
+                error = std.num.max(error, residual.abs() / (1.0 + b.abs()))
+                work.z[i] = inverse[i] * residual
+                dot += work.z[i] * residual
+            }
+            if error <= settings.tol { break }
+            if used == settings.limit { return 5 }
+            if expired(settings.deadline) { return 6 }
+            used += 1
+            if error < 0.99 * best {
+                best = error
+                stalls = 0
+            } else {
+                stalls += 1
+                if stalls > 8 * m + 8 { return 4 }
+            }
+            let beta = if previous == 0.0 { 0.0 } else { dot / previous }
+            for v in mut work.x { v = 0.0 }
+            let denom = 0.0
+            for i in 0..m {
+                work.direction[i] = work.z[i] + beta * work.direction[i]
+                denom += r[i] * work.direction[i] * work.direction[i]
+                for k in ptr[i]..ptr[i + 1] { work.x[col[k]] += a[k] * work.direction[i] }
+            }
+            for j in 0..n { denom += work.x[j] * work.x[j] / d[j] }
+            if denom <= 0.0 || !denom.is_finite() || !dot.is_finite() { return 4 }
+            let alpha = dot / denom
+            for i in 0..m { work.y[i] += alpha * work.direction[i] }
+            previous = dot
+        }
+        work.iterations = std.num.max(work.iterations, used)
+        for j in 0..n {
+            let value = scale * work.x[j]
+            if !value.is_finite() { return 4 }
+            out[cx + j] = value
+        }
+        for i in 0..m {
+            let value = scale * work.y[i]
+            if !value.is_finite() { return 4 }
+            out[costs.len() + by + i] = value
+        }
+    }
+    0
+}
+
+/// Solve each sample with shared A, D and R. Output all primal samples
+/// followed by all dual samples. Returns the same codes as layer_check.
+@export("jkopt_layer_forward")
+pub fn layer_forward(ptr: [u64], col: [u64], a: [f64], d: [f64], r: [f64], tol: f64,
+                     costs: [f64], targets: [f64], mut out: [f64]) -> i32 {
+    layer_batch(ptr, col, a, d, r, tol, costs, targets, false, mut out)
+}
+
+/// Solve a scaled adjoint for each upstream pair. Layout and errors
+/// follow layer_forward. This also supports higher derivatives.
+@export("jkopt_layer_adjoint")
+pub fn layer_adjoint(ptr: [u64], col: [u64], a: [f64], d: [f64], r: [f64], tol: f64,
+                     primal: [f64], dual: [f64], mut out: [f64]) -> i32 {
+    layer_batch(ptr, col, a, d, r, tol, primal, dual, true, mut out)
+}
+
+/// Accumulate gradients of shared coefficients over the batch. Output
+/// order is costs, targets, A values, curvature and compliance. Returns
+/// the same codes as layer_check.
+@export("jkopt_layer_backward")
+pub fn layer_backward(ptr: [u64], col: [u64], a: [f64], d: [f64], r: [f64], tol: f64,
+                      x: [f64], y: [f64], upstream: [f64], mut out: [f64]) -> i32 {
+    layer_gradients(ptr, col, a, d, r, tol, x, y, upstream, mut out)
+}
+
+priv fn layer_gradients(ptr: [u64], col: [u64], a: [f64], d: [f64], r: [f64], tol: f64,
+                        x: [f64], y: [f64], upstream: [f64], mut out: [f64]) -> i32 {
+    let n = d.len()
+    let m = r.len()
+    let values = x.len() + y.len()
+    let curvature = values + a.len()
+    let compliance = curvature + n
+    if upstream.len() != x.len() || out.len() != compliance + m { return 1 }
+    let zero = zeros(y.len())
+    let status = layer_batch(ptr, col, a, d, r, tol, upstream, zero.slice(0, y.len()), true, mut out)
+    if status != 0 { return status }
+    accumulate_gradients(ptr, col, n, m, x, y, mut out)
+}
+
+priv fn accumulate_gradients(ptr: [u64], col: [u64], n: u64, m: u64, x: [f64], y: [f64], mut out: [f64]) -> i32 {
+    let values = x.len() + y.len()
+    let curvature = values + col.len()
+    let compliance = curvature + n
+    for k in values..out.len() { out[k] = 0.0 }
+    for sample in 0..(x.len() / n) {
+        let cx = sample * n
+        let by = sample * m
+        for j in 0..n { out[curvature + j] += out[cx + j] * x[cx + j] }
+        for i in 0..m {
+            let v = out[x.len() + by + i]
+            out[compliance + i] -= v * y[by + i]
+            for k in ptr[i]..ptr[i + 1] {
+                let j = cx + col[k]
+                out[values + k] -= y[by + i] * out[j] + v * x[j]
+            }
+        }
+    }
+    for k in values..out.len() { if !out[k].is_finite() { return 4 } }
+    0
+}
+
+/// Compute the Jacobi inverse once for use with layer_warm. Output has
+/// one entry per row. Errors follow layer_check.
+@export("jkopt_layer_prepare")
+pub fn layer_prepare(ptr: [u64], col: [u64], a: [f64], d: [f64], r: [f64], tol: f64,
+                     mut out: [f64]) -> i32 {
+    if out.len() != r.len() { return 1 }
+    let status = layer_validate(ptr, col, a, d, r, tol)
+    if status != 0 { return status }
+    let inverse = layer_inverse(ptr, col, a, d, r)
+    for i in 0..inverse.len() { out[i] = inverse[i] }
+    0
+}
+
+/// Forward solve with a prepared inverse and an optional previous dual batch.
+/// Supply an empty warm slice to start cold. Output is x, y, then the maximum
+/// number of iterations over the batch. Code 5 means iteration limit.
+@export("jkopt_layer_warm")
+pub fn layer_warm(ptr: [u64], col: [u64], a: [f64], d: [f64], r: [f64], tol: f64,
+                  inverse: [f64], warm: [f64], costs: [f64], targets: [f64], mut out: [f64]) -> i32 {
+    if inverse.len() != r.len() || (!warm.is_empty() && warm.len() != targets.len())
+        || out.len() != costs.len() + targets.len() + 1 { return 1 }
+    let status = layer_inputs(ptr, col, a, d, r, tol)
+    if status != 0 { return status }
+    for i in 0..inverse.len() { if !(inverse[i] > 0.0) || !inverse[i].is_finite() { return 2 } }
+    for i in 0..warm.len() { if !warm[i].is_finite() { return 2 } }
+    let work = layer_work(d.len(), r.len())
+    let code = layer_solve(ptr, col, a, d, r, inverse, Settings { tol }, costs, targets, false, warm, mut work, mut out)
+    if code == 0 { out[out.len() - 1] = work.iterations.to_f64() }
+    code
+}

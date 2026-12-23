@@ -1,0 +1,81 @@
+namespace jkopt
+
+priv fn session_example() -> Problem {
+    Problem {
+        c: [-1.0], lower: [0.0], upper: [10.0],
+        a: Csr { ptr: [0, 1], col: [0], val: [1.0] },
+        row_lower: [0.0], row_upper: [2.0],
+    }
+}
+
+test "Solver retains a basis through valid and rejected edits" {
+    let .Some(s) = Solver.new_simplex(session_example(), Settings {}) else { assert false; return }
+    let first = s.solve()
+    assert first.status == "Optimal" && first.x[0] == 2.0
+    assert s.solve().iterations == 0
+    assert !s.set_objective([std.f64.NAN])
+    assert !s.set_var_bounds([2.0], [1.0])
+    assert !s.set_row_bounds([], [])
+    assert s.problem().row_upper[0] == 2.0
+    assert s.set_row_bounds([0.0], [3.0])
+    let second = s.solve()
+    assert second.status == "Optimal" && second.x[0] == 3.0 && second.iterations == 0
+    assert s.warm_start([3.0], [-1.0])
+    assert s.set_objective([1.0])
+    assert s.set_var_bounds([1.0], [4.0])
+    assert s.solve().x[0] == 1.0
+}
+
+test "Solver crosses a PDHG point to simplex and rejects invalid settings" {
+    let .Some(s) = Solver.new(session_example(), Settings { tol: 1e-8 }) else { assert false; return }
+    let .Some(stopped) = s.solve_with_hook(|_i: u64, _x: Vec<f64>| -> bool { false }) else { assert false; return }
+    assert stopped.status == "Interrupted"
+    assert s.solve().status == "Optimal"
+    assert s.crossover(Settings { single: true }) is .None
+    assert s.basis() is .None
+    assert s.crossover(Settings {}) is .Some(_)
+    let .Some(basis) = s.basis() else { assert false; return }
+    assert basis[0] == 0 && basis[1] == 2
+    let result = s.solve()
+    assert result.x[0] == 2.0 && result.iterations == 0
+}
+
+test "Solver enforces constructor domains and updates a quadratic objective" {
+    assert Solver.new_qp(session_example(), Settings {}) is .None
+    assert Solver.new_socp(session_example(), Settings {}) is .None
+    let p = session_example()
+    p.q = Csr { ptr: [0, 1], col: [0], val: [1.0] }
+    assert Solver.new_lp(p.clone(), Settings {}) is .None
+    assert Solver.new_hsd(p.clone(), Settings {}) is .None
+    let .Some(s) = Solver.new_qp(move p, Settings { tol: 1e-7 }) else { assert false; return }
+    assert (s.solve().x[0] - 1.0).abs() < 1e-5
+    assert s.set_objective([-3.0])
+    assert (s.solve().x[0] - 2.0).abs() < 1e-5
+}
+
+test "the automatic LP trial reports progress, respects cancellation and solves in original units" {
+    let p = Problem {}
+    for i in 0..2048u64 {
+        p.c.push(-1.0)
+        p.c.push(-2.0)
+        p.lower.push(0.0)
+        p.lower.push(0.0)
+        p.upper.push(4.0)
+        p.upper.push(4.0)
+        p.a.val.push(1.0)
+        p.a.val.push(1.0)
+        p.a.col.push(2 * i)
+        p.a.col.push(2 * i + 1)
+        p.a.ptr.push(p.a.col.len())
+        p.row_lower.push(0.0)
+        p.row_upper.push(3.0)
+    }
+    let opts = Settings { limit: 500, tol: 1e-6 }
+    let interrupted = solve_controlled(mut p, 0, opts, 0, |i, _n, _v, _b| { i == 2 })
+    assert interrupted.status == "Interrupted" && interrupted.iterations == 2
+    let .Some(s) = Solver.new_lp(move p, opts) else { assert false; return }
+    let point = s.solve()
+    assert point.status == "Optimal" && point.iterations < 80
+    assert (point.x[1] - 3.0).abs() < 1e-5
+    assert s.basis() is .None
+}

@@ -255,3 +255,134 @@ description = "Build the benchmark page into dist/bench-site and serve it throug
 tools = { bun = "1.5.0" }
 depends = ["build-web"]
 run = ["bun bench/site/build.ts", "portless jkopt-bench bun bench/site/serve.ts"]
+
+[tasks.check-blood]
+description = "Test, lint and build the Blood CLI"
+dir = "blood"
+tools = { "github:anomalyco/blood" = "0.0.19" }
+run = """
+set -eu
+if [ "$(uname -s)" = Darwin ]; then
+    SDKROOT="$(xcrun --show-sdk-path)"
+    export SDKROOT BLOOD_CC=/usr/bin/clang
+    "$BLOOD_CC" -dynamiclib -O3 -mmacosx-version-min=15.0 -fobjc-arc -framework Metal -framework Foundation \
+        bindings/metal.m -o jkopt-metal.dylib
+fi
+blood test --release --guard
+blood check
+blood lint
+blood build --release -o jkopt
+"""
+
+[tasks.check-blood-lean]
+description = "Verify four Blood CLI answers in Lean"
+depends = ["build-lean", "check-blood"]
+tools = { "github:leanprover/lean4" = "4.36.0" }
+run = "uv run --no-project --python 3.12 python blood/check_answers.py"
+
+[tasks.build-blood-bindings]
+description = "Build the native C and Python libraries and portable WebAssembly module"
+tools = { "github:anomalyco/blood" = "0.0.19", bun = "1.5.0" }
+run = "sh blood/bindings/build.sh"
+
+[tasks.check-blood-bindings]
+description = "Test the Blood library from C, C++, Python and JavaScript"
+depends = ["build-blood-bindings"]
+tools = { node = "26.15.1" }
+run = "sh blood/bindings/check.sh"
+
+[tasks.check-blood-web]
+description = "Check WebGPU and Web Workers using hardware acceleration in Chrome"
+depends = ["build-blood-bindings"]
+run = "uv run --no-project --python 3.12 --with playwright python blood/bindings/web_test.py"
+
+[tasks.check-blood-cli]
+description = "Compare the native Blood CLI against jkopt with direct and threads"
+depends = ["check-blood"]
+run = """
+cargo build --locked --release --features direct,threads --bin jkopt
+uv run --no-project --python 3.12 python blood/parity.py target/release/jkopt
+"""
+
+[tasks.build-blood-wgpu]
+description = "Build the optional native WebGPU driver for the CLI and Python"
+run = """
+set -eu
+sh blood/bindings/build_wgpu.sh blood
+pkg=.cache/blood-port/dist/python/jkopt
+mkdir -p "$pkg"
+cp blood/jkopt-wgpu.* blood/libwgpu_native.* "$pkg/"
+"""
+
+[tasks.check-blood-wgpu]
+description = "Exercise native WebGPU from the CLI and generated Python bindings"
+depends = ["build-blood-wgpu", "check-blood", "build-blood-bindings"]
+run = """
+set -eu
+blood/jkopt solve examples/demo.mps --device wgpu --precision f32 --relax --iteration-limit 4096
+PYTHONPATH="$PWD/.cache/blood-port/dist/python" uv run --no-project --python 3.12 --with numpy python blood/bindings/test_gpu.py wgpu
+"""
+
+[tasks.build-blood-cuda]
+description = "Build the optional CUDA driver with the local NVIDIA toolkit"
+run = """
+set -eu
+set -- -O3 -std=c++17 -Xcompiler=-fPIC -shared
+if [ "${JKOPT_NCCL:-0}" = 1 ]; then set -- "$@" -DJKOPT_NCCL -lnccl; fi
+nvcc blood/bindings/cuda.cu "$@" -o blood/jkopt-cuda.so
+pkg=.cache/blood-port/dist/python/jkopt
+mkdir -p "$pkg"
+cp blood/jkopt-cuda.so "$pkg/"
+"""
+
+[tasks.check-blood-cuda]
+description = "Verify f32 and f64 solves on CUDA and optional NCCL grids"
+depends = ["build-blood-cuda", "check-blood", "build-blood-bindings"]
+run = """
+set -eu
+set -- cuda
+if [ "${JKOPT_NCCL:-0}" = 1 ]; then set -- "$@" cuda:1x2 cuda:2x1; fi
+PYTHONPATH="$PWD/.cache/blood-port/dist/python" uv run --no-project --python 3.12 --with numpy python blood/bindings/test_gpu.py "$@"
+"""
+
+[tasks.package-blood-macos]
+description = "Assemble a local arm64 archive and Python wheel for the Blood build"
+depends = ["build-blood-wgpu", "check-blood", "build-blood-bindings"]
+tools = { "github:anomalyco/blood" = "0.0.19" }
+run = "sh blood/bindings/package.sh"
+
+[tasks.check-blood-targets]
+description = "Cross-link five other CLI targets from macOS arm64"
+tools = { "github:anomalyco/blood" = "0.0.19" }
+run = """
+uv run --no-project --python 3.12 --with llvmlite==0.50.0 --with ziglang==0.15.2 python blood/bindings/cross.py
+"""
+
+[tasks.check-blood-clients]
+description = "Replay all 200 benchmark inputs through Python and Wasm"
+depends = ["build-blood-bindings"]
+tools = { node = "26.15.1" }
+run = """
+PYTHONPATH="$PWD/.cache/blood-port/dist/python" uv run --no-project --python 3.12 --with numpy python blood/check_clients.py
+"""
+
+[tasks.build-blood-reference]
+description = "Build the isolated algorithm comparison against jkopt 0.1.3"
+tools = { "github:anomalyco/blood" = "0.0.19" }
+run = "sh blood/reference/build.sh"
+
+[tasks.check-blood-reference]
+description = "Check numerical inputs and solver states against jkopt 0.1.3"
+depends = ["build-blood-reference"]
+run = "uv run --no-project --python 3.12 python blood/reference/replay.py"
+
+[tasks.build-blood-reference-bindings]
+description = "Generate C, Python and Wasm interfaces to the CPU comparison"
+tools = { "github:anomalyco/blood" = "0.0.19" }
+run = "sh blood/reference/bindings/build.sh"
+
+[tasks.check-blood-reference-bindings]
+description = "Compare the generated bindings with the Rust replay"
+depends = ["check-blood-reference", "build-blood-reference-bindings"]
+tools = { node = "26.15.1" }
+run = "uv run --no-project --python 3.12 python blood/reference/bindings/check.py"

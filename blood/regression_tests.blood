@@ -1,0 +1,36 @@
+namespace jkopt
+
+test "convex fit enforces global objective bounds and charges every knot change" {
+    let inf = std.f64.INFINITY
+    let p = Problem {
+        a: Csr { ptr: [0, 3, 6], col: [0, 1, 2, 1, 2, 3], val: [1.0, -2.0, 1.0, 1.0, -2.0, 1.0] },
+        q: Csr { ptr: [0, 1, 2, 3, 4], col: [0, 1, 2, 3], val: [1.0, 1.0, 1.0, 1.0] },
+        c: [-3.0, 0.0, 0.0, -3.0], lower: [-inf, -inf, -inf, -inf], upper: [inf, inf, inf, inf],
+        row_lower: [0.0, 0.0], row_upper: [inf, inf],
+    }
+    assert !curve_accurate(p, [1.5, 1.5, 1.5, 1.5], [0.0, 0.0], 1e-6)
+    let short = direct(p, Settings { limit: 1 })
+    assert short.status == "IterationLimit" && short.iterations == 1
+    let fit = solve_cpu(mut p, 0, Settings { limit: 8, tol: 1e-9 }, 0)
+    assert fit.status == "Optimal" && fit.iterations <= 8 && (objective(p, fit.x) + 9.0).abs() < 1e-8
+    p.c = [-2.0, -1.0, 0.0, 0.0]
+    p.lower = [-inf, -inf, 0.0, 0.0]
+    p.upper = [inf, inf, 0.0, 0.0]
+    let fixed = solve_cpu(mut p, 0, Settings { limit: 1 }, 0)
+    assert fixed.status == "Optimal" && fixed.iterations == 1 && fixed.x[0] == 2.0
+}
+
+test "slope constraints permit a free unweighted first observation" {
+    let inf = std.f64.INFINITY
+    let p = Problem {
+        a: Csr {
+            ptr: [0, 2, 4, 6, 9, 12], col: [0, 1, 1, 2, 2, 3, 0, 1, 2, 1, 2, 3],
+            val: [-1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 2.0, -1.0, -1.0, 2.0, -1.0],
+        },
+        q: Csr { ptr: [0, 0, 1, 2, 3], col: [1, 2, 3], val: [1.0, 1.0, 1.0] },
+        c: [0.0, 0.0, -1.0, -2.0], lower: [-inf, -inf, -inf, -inf], upper: [inf, inf, inf, inf],
+        row_lower: [0.0, 0.0, 0.0, -inf, -inf], row_upper: [1.0, 1.0, 1.0, 0.0, 0.0],
+    }
+    let fit = solve_cpu(mut p, 0, Settings { limit: 12, tol: 1e-8 }, 0)
+    assert fit.status == "Optimal" && (objective(p, fit.x) + 2.5).abs() < 1e-8
+}

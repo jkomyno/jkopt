@@ -1,0 +1,16 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/jkopt
+
+/jkopt-metal.dylib
+/jkopt-wgpu.dylib
+/libwgpu_native.dylib
+/jkopt-wgpu.so
+/libwgpu_native.so
+/jkopt-cuda.so

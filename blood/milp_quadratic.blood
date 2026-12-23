@@ -1,0 +1,143 @@
+namespace jkopt
+
+// Recover an n-by-n placement grid from two orthogonal unit partitions.
+// Each product occurs twice in the linking equations of each endpoint.
+// Summing those equations forces n-1 selected products at each selected
+// placement. Only the n-1 other selected endpoints can supply them.
+priv fn placement_grid(p: Problem, size: u64) -> Option<Vec<u64>> {
+    let n = p.c.len()
+    let left: Vec<u64> = []
+    let right: Vec<u64> = []
+    let mark = mip_filled(n, 0)
+    for i in 0..p.row_lower.len() {
+        let b = p.row_lower[i]
+        if b != p.row_upper[i] || p.a.ptr[i + 1] - p.a.ptr[i] != size { return .None }
+        if b == 0.0 { continue }
+        if b != 1.0 { return .None }
+        let overlap = false
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            if p.a.val[k] != 1.0 { return .None }
+            if mark[p.a.col[k]] != 0 { overlap = true }
+            if left.is_empty() { mark[p.a.col[k]] = 1 }
+        }
+        if overlap { right.push(i) } else { left.push(i) }
+    }
+    if left.len() != size || right.len() != size { return .None }
+    let coord = mip_filled(n, size)
+    for i in 0..size {
+        let row = left[i]
+        for k in p.a.ptr[row]..p.a.ptr[row + 1] {
+            let j = p.a.col[k]
+            if coord[j] != size { return .None }
+            coord[j] = i
+        }
+    }
+    let cells = size * size
+    let pos = mip_filled(n, cells)
+    let matrix = mip_filled(cells * cells, n)
+    for i in 0..size {
+        let row = right[i]
+        for k in p.a.ptr[row]..p.a.ptr[row + 1] {
+            let j = p.a.col[k]
+            if coord[j] == size || pos[j] != cells { return .None }
+            let u = coord[j] * size + i
+            if matrix[u * cells + u] != n { return .None }
+            pos[j] = u
+            matrix[u * cells + u] = j
+        }
+    }
+    let owners = mip_filled(n * 4, cells)
+    let links = mip_filled(cells, 0)
+    for i in 0..p.row_lower.len() {
+        if p.row_lower[i] != 0.0 { continue }
+        let u = cells
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let v = pos[p.a.col[k]]
+            if p.a.val[k] == -1.0 && u == cells && v < cells { u = v }
+            else if p.a.val[k] != 1.0 || v < cells { return .None }
+        }
+        if u == cells { return .None }
+        links[u] += 1
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let j = p.a.col[k]
+            if pos[j] != cells { continue }
+            let slot = 4 * j
+            while slot < 4 * j + 4 && owners[slot] != cells { slot += 1 }
+            if slot == 4 * j + 4 { return .None }
+            owners[slot] = u
+        }
+    }
+    for count in links { if count != 2 * (size - 1) { return .None } }
+    for j in 0..n {
+        if pos[j] != cells { continue }
+        let u = owners[4 * j]
+        let v = cells
+        let reps = 0u64
+        for k in 0..4u64 {
+            let w = owners[4 * j + k]
+            if w == cells { return .None }
+            if w == u { reps += 1 }
+            else if v == cells { v = w }
+            else if w != v { return .None }
+        }
+        if reps != 2 || u / size == v / size || u % size == v % size || matrix[u * cells + v] != n { return .None }
+        matrix[u * cells + v] = j
+        matrix[v * cells + u] = j
+    }
+    .Some(move matrix)
+}
+
+priv fn quadratic_assignment(p: Problem, s: Settings, start: u64,
+    progress: |u64, u64, f64, f64| -> bool from {}) -> Option<Solution> {
+    let n = p.c.len()
+    if p.maximize || n != p.integers.len() { return .None }
+    let size = 2u64
+    while size <= 10 && size * size * (2 + (size - 1) * (size - 1)) != 2 * n { size += 1 }
+    if size > 10 { return .None }
+    for j in 0..n {
+        if p.lower[j] != 0.0 || p.upper[j] != 1.0 || p.c[j] < 0.0 || p.c[j] > 1000000.0
+            || p.c[j].floor() != p.c[j] { return .None }
+    }
+    let .Some(grid) = placement_grid(p, size) else { return .None }
+    let cells = size * size
+    let placed = mip_filled(size, 0)
+    let cursor = mip_filled(size, 0)
+    let used = mip_filled(size, 0)
+    let cost = zeros(size + 1)
+    let best = std.f64.INFINITY
+    let chosen: Vec<u64> = []
+    let level = 0u64
+    let steps = 0u64
+    // Enumerate a relaxation of the link rows. Nonnegative costs make
+    // the partial cost a bound. Verify the winner against every original row.
+    while true {
+        if steps % 4096 == 0 && (expired(s.deadline) || progress(0, 0, std.f64.NAN, std.f64.NAN)) { return .None }
+        steps += 1
+        if cursor[level] == size {
+            cursor[level] = 0
+            if level == 0 { break }
+            level -= 1
+            used[placed[level] % size] = 0
+            continue
+        }
+        let col = cursor[level]
+        cursor[level] += 1
+        if used[col] != 0 { continue }
+        let u = level * size + col
+        placed[level] = u
+        let score = cost[level]
+        for i in 0..(level + 1) { score += p.c[grid[u * cells + placed[i]]] }
+        if score >= best { continue }
+        if level + 1 == size {
+            best = score
+            chosen = placed.clone()
+        } else {
+            used[col] = 1
+            level += 1
+            cost[level] = score
+        }
+    }
+    let x = zeros(n)
+    for u in chosen { for v in chosen { x[grid[u * cells + v]] = 1.0 } }
+    mip_exact(p, move x, 5, start)
+}

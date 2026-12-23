@@ -1,0 +1,52 @@
+namespace jkopt
+
+test "Metal solves the LP with primal and dual checkpoints" {
+    let p = pdhg_fixture()
+    provide { Metal } {
+        assert metal_pdhg(p, Settings {}).status == "Unsupported"
+        if std.os.target() is .MacOs {
+            if Metal.available() == 0 { return }
+            let s = Settings { single: true, limit: 5000, every: 32, tol: 1e-8 }
+            let result = metal_pdhg(p, s)
+            assert result.status == "Optimal" && result.iterations > 0
+            assert (objective(p, result.x) + 7.0).abs() < 1e-6
+            assert (result.y[0] + 1.0).abs() < 1e-6
+            s.limit = 1
+            let stop = metal_pdhg(p, s)
+            assert stop.status == "IterationLimit" && stop.iterations == 1
+        }
+    }
+}
+
+test "Metal refines a nonrepresentable optimum with partial threadgroups" {
+    let p = Problem {}
+    for j in 0..129 {
+        p.c.push(-1.0)
+        p.lower.push(0.0)
+        p.upper.push(1.0)
+        p.row_lower.push(std.f64.NEG_INFINITY)
+        p.row_upper.push(1.0)
+        p.a.ptr.push(j + 1)
+        p.a.col.push(j)
+        p.a.val.push(3.0)
+    }
+    // Empty row in a second partial threadgroup.
+    p.a.ptr.push(129)
+    p.row_lower.push(-1.0)
+    p.row_upper.push(1.0)
+    let s = Settings { single: true, every: 16, limit: 256, tol: 1e-10 }
+    let cpu = pdhg_solve(p, s)
+    assert cpu.status == "Optimal" && cpu.iterations > 16
+    if std.os.target() is .MacOs {
+        provide { Metal } {
+            if Metal.available() == 0 { return }
+            let result = metal_pdhg(p, s)
+            assert result.status == "Optimal" && result.iterations > 16
+            assert result.y[129] == 0.0
+            for j in 0..129 {
+                assert (result.x[j] - cpu.x[j]).abs() < 1e-9
+                assert (result.y[j] - cpu.y[j]).abs() < 1e-9
+            }
+        }
+    }
+}

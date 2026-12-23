@@ -1,0 +1,244 @@
+namespace jkopt
+
+// src/pdlp/mod.rs PrimalWeight, for CPU solves without cones.
+priv struct RpWeight {
+    value: f64 = 1.0
+    integral: f64 = 0.0
+    best: f64 = 1.0
+    imbalance: f64 = std.f64.INFINITY
+}
+
+priv fn rp_update(mut w: RpWeight, dx: f64, dy: f64, kkt: Diagnostics, diagonal: bool) needs { RpMath } {
+    let ratio = kkt.dual / kkt.primal
+    let comparable = kkt.dual > 1e-15 && kkt.primal > 1e-15
+    let balanced = !comparable || (ratio > 1e-8 && ratio < 1e8)
+    if dx > 1e-16 && dx < 1e12 && dy > 1e-16 && dy < 1e12 && (balanced || diagonal) {
+        let error = rp_ln(dy) - rp_ln(dx) - rp_ln(w.value)
+        w.integral = 0.3 * w.integral + error
+        w.value *= rp_exp(0.99 * error + 0.01 * w.integral)
+    } else {
+        w.value = w.best
+        w.integral = 0.0
+    }
+    let imbalance = rp_log10(ratio).abs()
+    if comparable && imbalance < w.imbalance {
+        w.best = w.value
+        w.imbalance = imbalance
+    }
+}
+
+priv fn rp_error(e: ReEngine, w: f64, m: ReMovement) -> f64 {
+    let squared = w * m.primal_sq + m.dual_sq / w + 2.0 * e.step * m.cross
+    if e.split {
+        squared += (e.delta - 1.0) * m.dual_sq / w + m.auxiliary_sq / (e.delta * w)
+            - 2.0 * e.step * m.auxiliary_cross
+    }
+    if squared.is_finite() { std.num.max(0.0f64, squared).sqrt() } else { std.f64.NAN }
+}
+
+priv fn rp_recenter(mut e: ReEngine, p: Problem, s: RpScale, t: RpProducts, x: Vec<f64>, y: Vec<f64>) {
+    let cost = zeros(x.len())
+    let lo = zeros(x.len())
+    let hi = zeros(x.len())
+    for j in 0..x.len() {
+        let q = if t.qx.is_empty() { 0.0 } else { t.qx[j] }
+        let reduced = if p.lower[j] == p.upper[j] { 0.0 } else { p.c[j] + q - t.aty[j] }
+        cost[j] = s.cost * s.col[j] * reduced
+        lo[j] = s.bound * (p.lower[j] - x[j]) / s.col[j]
+        hi[j] = s.bound * (p.upper[j] - x[j]) / s.col[j]
+    }
+    let lower = zeros(y.len())
+    let upper = zeros(y.len())
+    let center = zeros(y.len())
+    for i in 0..y.len() {
+        lower[i] = s.bound * s.row[i] * (p.row_lower[i] - t.ax[i])
+        upper[i] = s.bound * s.row[i] * (p.row_upper[i] - t.ax[i])
+        center[i] = s.cost * y[i] / s.row[i]
+    }
+    re_recenter(mut e, cost, lower, upper, lo, hi, center)
+}
+
+priv fn rp_batch(epoch: u64, spacing: u64) -> u64 {
+    if epoch == 0 { return 1 }
+    let count: u64 = 1
+    while count < epoch && count < spacing { count *= 2 }
+    std.num.clamp(count, std.num.min(8u64, spacing), spacing)
+}
+
+// Pdhg::solve_inner, cold f64 CPU linear and quadratic problems.
+priv fn ref_pdhg(p: Problem, cfg: Settings, mut measured: Option<Diagnostics>, capture: bool,
+                 mut points: std.bytes.Bytes) -> Solution needs { RpMath } {
+    if !valid_model(p) || !p.cones.is_empty() || cfg.single
+        || cfg.threads != 1 || cfg.every == 0 || cfg.grid_rows != 1 || cfg.grid_cols != 1 {
+        return Solution { status: "Unsupported" }
+    }
+    let a = rp_copy(p.a)
+    let q = rp_copy(p.q)
+    let scale = rp_scale(p, mut a, mut q)
+    let e = re_new(a, q, p.c.len())
+    let weight = RpWeight {}
+    let cx = zeros(p.c.len())
+    let cy = zeros(p.row_lower.len())
+    let correction_x = zeros(p.c.len())
+    let correction_y = zeros(p.row_lower.len())
+    let linear = p.q.val.is_empty()
+    let certificate: Option<Certificate> = if linear { rp_inspect(p, mut cx, mut cy, cfg) } else { .None }
+    let x = cx.clone()
+    let y = cy.clone()
+    for j in 0..x.len() { x[j] = std.num.clamp(cx[j], p.lower[j], p.upper[j]) }
+    let products = RpProducts {}
+    let kkt = rp_evaluate(p, x, y, mut products)
+    let iterations: u64 = 0
+    let restarts: u64 = 0
+    let epoch: u64 = 0
+    let initial = 0.0
+    let previous = 0.0
+    let tried_repair = false
+    let status: str = "IterationLimit"
+    loop {
+        if certificate is .Some(proof) {
+            status = if proof is .Infeasible(_) { "Infeasible" } else { "Unbounded" }
+            break
+        }
+        if !rp_worst(kkt).is_finite() { status = "NumericalError"; break }
+        if rp_worst(kkt) <= cfg.tol { status = "Optimal"; break }
+        if iterations >= cfg.limit { break }
+        if expired(cfg.deadline) { status = "TimeLimit"; break }
+        if !linear && !tried_repair && iterations >= 4 && kkt.global_primal <= cfg.tol && kkt.primal > cfg.tol
+            && kkt.dual <= cfg.tol && kkt.gap <= cfg.tol {
+            tried_repair = true
+            if rp_repair_qp(p, mut x, y, cfg, mut iterations) is .Some(repaired) {
+                kkt = repaired
+                status = "Optimal"
+                break
+            }
+            continue
+        }
+        if epoch == 0 {
+            for j in 0..x.len() { cx[j] = x[j] }
+            for i in 0..y.len() { cy[i] = y[i] }
+            rp_recenter(mut e, p, scale, products, cx, cy)
+        }
+        let count = std.num.min(rp_batch(epoch, cfg.every), cfg.limit - iterations)
+        let dual = e.step * weight.value
+        let steps = ReSteps {
+            primal: e.step / weight.value,
+            dual: if e.split { dual / e.delta } else { dual },
+            auxiliary: if e.split { e.step * e.delta * weight.value } else { 0.0 },
+        }
+        let movement = if capture {
+            let last = ReMovement {}
+            for step in 1..=count {
+                last = re_tick(mut e, steps, step == count, true)
+                points.push_u64_le(iterations + step)
+                for j in 0..x.len() {
+                    let v = e.candidate_x[j] * (scale.col[j] / scale.bound) + cx[j]
+                    points.push_u64_le(std.num.clamp(v, p.lower[j], p.upper[j]).to_bits())
+                }
+            }
+            last
+        } else { re_advance(mut e, steps, count) }
+        iterations += count
+        epoch += count
+        let error = rp_error(e, weight.value, movement)
+        if !error.is_finite() { status = "NumericalError"; break }
+        if epoch == 1 {
+            initial = error
+            previous = error
+            if iterations < cfg.limit { continue }
+        }
+        for j in 0..x.len() { correction_x[j] = e.candidate_x[j] }
+        for i in 0..y.len() { correction_y[i] = e.candidate_y[i] }
+        for j in 0..x.len() { x[j] = correction_x[j] }
+        for i in 0..y.len() { y[i] = correction_y[i] }
+        for j in 0..x.len() {
+            let v = x[j] * (scale.col[j] / scale.bound) + cx[j]
+            x[j] = std.num.clamp(v, p.lower[j], p.upper[j])
+        }
+        for i in 0..y.len() { y[i] = y[i] * (scale.row[i] / scale.cost) + cy[i] }
+        kkt = rp_evaluate(p, x, y, mut products)
+        if epoch == 1 { continue }
+        if restarts == 0 || error <= 0.2 * initial || (error <= 0.5 * initial && error > previous)
+            || epoch.to_f64() >= 0.36 * iterations.to_f64() {
+            if linear {
+                certificate = rp_detect(p, cx, cy, x, y)
+                if certificate is .Some(_) { continue }
+            }
+            let dx = re_norm(correction_x)
+            let dy = re_norm(correction_y)
+            if e.split {
+                let sq = re_drift_sq(e)
+                let _ = re_update(mut e, dx, sq.sqrt(), dy)
+                dy = (sq / e.delta + e.delta * (dy * dy)).sqrt()
+            }
+            rp_update(mut weight, dx, dy, kkt, e.exact_diagonal)
+            restarts += 1
+            epoch = 0
+        } else {
+            previous = error
+        }
+    }
+    measured = .Some(kkt)
+    let result = Solution { status: move status, x: move x, y: move y, iterations, restarts,
+        certificate: move certificate, dual_bound: .Some(kkt.dual_objective) }
+    if linear { rp_finish_lp(p, cfg, kkt, mut result, mut measured) }
+    move result
+}
+
+test "the first movement is measured separately from geometric KKT checks" {
+    assert rp_batch(0, 64) == 1
+    assert rp_batch(1, 64) == 8
+    assert rp_batch(9, 64) == 16
+    assert rp_batch(25, 30) == 30
+    assert rp_batch(1, 3) == 3
+}
+
+// Solver::check_scaled_lp. Preserve the verified point on optional
+// polishing failure and charge all simplex work to the original budget.
+priv fn rp_finish_lp(p: Problem, cfg: Settings, d: Diagnostics, mut result: Solution, mut measured: Option<Diagnostics>) {
+    if result.status != "Optimal" || p.c.len() > 256 || p.row_lower.len() > 256 { return }
+    let threshold = cfg.tol / (8.0 * 2.220446049250313e-16)
+    let scaled = false
+    for v in p.row_lower { if v.is_finite() && v.abs() > threshold { scaled = true; break } }
+    if !scaled { for v in p.row_upper { if v.is_finite() && v.abs() > threshold { scaled = true; break } } }
+    if !scaled { for v in p.a.val { if v.is_finite() && v.abs() > threshold { scaled = true; break } } }
+    let suspect = false
+    if scaled {
+        for i in 0..p.row_lower.len() {
+            if rp_row_residual(p, i, result.x).abs() > cfg.tol / 32.0 { suspect = true; break }
+        }
+    }
+    if !suspect {
+        if result.iterations == 0 { return }
+        for v in p.lower { if !v.is_finite() { return } }
+        for v in p.upper { if !v.is_finite() { return } }
+        let allowed = cfg.tol * std.num.max(std.num.min(d.objective.abs(), d.dual_objective.abs()), 1.0)
+        let error = (d.objective - d.dual_objective).abs()
+        if d.primal > 0.0 && error <= allowed {
+            for i in 0..result.y.len() { error += result.y[i].abs() * rp_row_residual(p, i, result.x).abs() }
+        }
+        if error <= allowed { return }
+    }
+    if result.iterations >= cfg.limit {
+        if suspect { result.status = "IterationLimit" }
+        return
+    }
+    if expired(cfg.deadline) {
+        if suspect { result.status = "TimeLimit" }
+        return
+    }
+    let remaining = cfg
+    remaining.limit -= result.iterations
+    let a = rs_new(p)
+    let polished = rs_solve(mut a, p, remaining, true)
+    result.iterations += polished.iterations
+    if polished.status == "TimeLimit" || polished.status == "IterationLimit" {
+        if suspect { result.status = polished.status.clone() }
+    } else if suspect || polished.status != "NumericalError" {
+        polished.iterations = result.iterations
+        polished.restarts = result.restarts
+        polished.basis.clear()
+        measured = a.reported
+        result = move polished
+    }
+}

@@ -1,0 +1,521 @@
+namespace jkopt
+
+// The split variables represent [A; I]x. The multiplier is positive on
+// upper bounds, so undo both its sign and the row scaling on output.
+@derive(Copy)
+priv struct DirectSplit {
+    priv scale: f64 = 1.0
+    priv lower: f64 = 0.0
+    priv upper: f64 = 0.0
+    priv penalty: f64 = 1.0
+    priv z: f64 = 0.0
+    priv lambda: f64 = 0.0
+}
+
+priv fn direct_project(mut s: DirectSplit, v: f64) {
+    s.z = std.num.clamp(v, s.lower, s.upper)
+    s.lambda = s.penalty * (v - s.z)
+}
+
+priv fn direct_scale(v: f64, norm: f64) -> f64 {
+    if norm == 0.0 { v } else { std.num.clamp(v / norm.sqrt(), 1e-8, 1e8) }
+}
+
+// Ten passes of Ruiz equilibration on the full KKT matrix including
+// the identity for variable bounds. Keep the original CSR untouched.
+priv fn equilibrate_direct(p: Problem, mut d: Vec<f64>, mut split: Vec<DirectSplit>, deadline: u64) {
+    let n = d.len()
+    let m = p.row_lower.len()
+    let norm = zeros(n)
+    for v in mut d { v = 1.0 }
+    for _ in 0..10 {
+        if expired(deadline) { return }
+        for j in 0..n {
+            let identity = d[j] * split[m + j].scale
+            norm[j] = identity
+            split[m + j].scale = direct_scale(split[m + j].scale, identity)
+            if !p.q.val.is_empty() {
+                for k in p.q.ptr[j]..p.q.ptr[j + 1] {
+                    let a = p.q.val[k].abs() * (d[j] * d[p.q.col[k]])
+                    norm[j] = std.num.max(norm[j], a)
+                }
+            }
+        }
+        for i in 0..m {
+            let largest = 0.0
+            for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+                let j = p.a.col[k]
+                let a = p.a.val[k].abs() * (d[j] * split[i].scale)
+                largest = std.num.max(largest, a)
+                norm[j] = std.num.max(norm[j], a)
+            }
+            split[i].scale = direct_scale(split[i].scale, largest)
+        }
+        for j in 0..n { d[j] = direct_scale(d[j], norm[j]) }
+    }
+}
+
+@derive(Copy)
+priv struct DirectEntry {
+    priv row: u64
+    priv value: f64
+}
+
+priv struct DirectFactor {
+    priv columns: Vec<Vec<DirectEntry>> = []
+    priv diag: Vec<f64>
+    priv order: Vec<u64> = []
+    priv position: Vec<u64> = []
+    priv transpose: Csr = Csr {}
+}
+
+// A column shared by many otherwise independent constraints creates a
+// clique if eliminated first. Delay these columns until after the rows.
+// The KKT matrix is quasi-definite, so row pivots can precede variable
+// pivots. Factor and solve keep vectors in their original coordinates.
+priv fn direct_order(p: Problem, n: u64, mut f: DirectFactor) {
+    let m = p.row_lower.len()
+    let degree: Vec<u64> = []
+    for _ in 0..n { degree.push(0) }
+    for j in p.a.col { degree[j] += 1 }
+    for j in p.q.col { degree[j] += 1 }
+    let size = n + m
+    for _ in 0..size { f.position.push(0) }
+    for i in 0..n {
+        if degree[i] <= 64 { f.order.push(i) }
+    }
+    let delayed = f.order.len() < n
+    for i in 0..m { f.order.push(n + i) }
+    if delayed {
+        for i in 0..n {
+            if degree[i] > 64 { f.order.push(i) }
+        }
+        f.transpose = pdhg_transpose(p.a, n)
+    }
+    for k in 0..size { f.position[f.order[k]] = k }
+}
+
+// Eliminate the identity rows analytically. Each remaining row reaches
+// only its ancestors in the elimination tree. Store strict L by columns.
+priv fn direct_factor(p: Problem, d: Vec<f64>, split: Vec<DirectSplit>,
+                      mut f: DirectFactor, deadline: u64, shift: f64) -> str {
+    let n = d.len()
+    let m = p.row_lower.len()
+    let size = n + m
+    if f.order.is_empty() && !short_order(p, n, mut f, deadline) { direct_order(p, n, mut f) }
+    let parent: Vec<u64> = Vec.with_capacity(size)
+    let mark: Vec<u64> = Vec.with_capacity(size)
+    let pattern: Vec<u64> = []
+    let work = zeros(size)
+    for k in 0..size {
+        parent.push(size)
+        mark.push(size)
+        if k == f.columns.len() { f.columns.push([]) } else { f.columns[k].clear() }
+    }
+    let count: u64 = 0
+    for k in 0..size {
+        if k % 64 == 0 && expired(deadline) { return "TimeLimit" }
+        pattern.clear()
+        let pivot = 0.0
+        let original = f.order[k]
+        if original < n {
+            let v = d[original] * split[m + original].scale
+            pivot = shift + split[m + original].penalty * v * v
+            if !p.q.val.is_empty() {
+                for t in p.q.ptr[original]..p.q.ptr[original + 1] {
+                    let col = p.q.col[t]
+                    let j = f.position[col]
+                    let a = p.q.val[t] * d[original] * d[col]
+                    if j == k { pivot += a }
+                    if j < k {
+                        direct_reach(j, k, mut parent, mut mark, mut pattern)
+                        work[j] += a
+                    }
+                }
+            }
+            if f.transpose.ptr.len() > 1 {
+                for t in f.transpose.ptr[original]..f.transpose.ptr[original + 1] {
+                    let i = f.transpose.col[t]
+                    let j = f.position[n + i]
+                    if j >= k { continue }
+                    direct_reach(j, k, mut parent, mut mark, mut pattern)
+                    work[j] += f.transpose.val[t] * split[i].scale * d[original]
+                }
+            }
+        } else {
+            let i = original - n
+            pivot = -1.0 / split[i].penalty
+            for t in p.a.ptr[i]..p.a.ptr[i + 1] {
+                let col = p.a.col[t]
+                let j = f.position[col]
+                if j >= k { continue }
+                direct_reach(j, k, mut parent, mut mark, mut pattern)
+                work[j] += p.a.val[t] * split[i].scale * d[col]
+            }
+        }
+        // Limit fill before appending. A single dense constraint block
+        // can otherwise consume quadratic space on sparse inputs.
+        count += pattern.len()
+        if count > 16777216 { return "NumericalError" }
+        pattern.sort()
+        for j in pattern {
+            let y = work[j]
+            work[j] = 0.0
+            for e in f.columns[j] { work[e.row] -= e.value * y }
+            let l = y / f.diag[j]
+            pivot -= l * y
+            f.columns[j].push(DirectEntry { row: k, value: l })
+        }
+        if !pivot.is_finite() || (if original < n { pivot <= 0.0 } else { pivot >= 0.0 }) {
+            return "NumericalError"
+        }
+        f.diag[k] = pivot
+    }
+    "OK"
+}
+
+priv fn direct_reach(start: u64, k: u64, mut parent: Vec<u64>, mut mark: Vec<u64>, mut pattern: Vec<u64>) {
+    let i = start
+    while i < k && mark[i] != k {
+        mark[i] = k
+        pattern.push(i)
+        if parent[i] == parent.len() { parent[i] = k }
+        i = parent[i]
+    }
+}
+
+priv fn direct_substitute(f: DirectFactor, mut rhs: Vec<f64>) {
+    for j in 0..rhs.len() {
+        let v = rhs[f.order[j]]
+        for e in f.columns[j] { rhs[f.order[e.row]] -= e.value * v }
+        rhs[f.order[j]] = v / f.diag[j]
+    }
+    let j = rhs.len()
+    while j > 0 {
+        j -= 1
+        let v = rhs[f.order[j]]
+        for e in f.columns[j] { v -= e.value * rhs[f.order[e.row]] }
+        rhs[f.order[j]] = v
+    }
+}
+
+priv fn direct_step(p: Problem, d: Vec<f64>, f: DirectFactor, mut scaled: Vec<f64>,
+                    mut split: Vec<DirectSplit>, mut rhs: Vec<f64>) {
+    let n = d.len()
+    let m = p.row_lower.len()
+    for j in 0..n {
+        let s = split[m + j]
+        rhs[j] = 1e-6 * scaled[j] - p.c[j] * d[j] + d[j] * s.scale * (s.penalty * s.z - s.lambda)
+    }
+    for i in 0..m { rhs[n + i] = split[i].z - split[i].lambda / split[i].penalty }
+    direct_substitute(f, mut rhs)
+    for j in 0..n {
+        let s = split[m + j]
+        let activity = d[j] * s.scale * rhs[j]
+        direct_project(mut split[m + j], s.z + 1.6 * (activity - s.z) + s.lambda / s.penalty)
+        scaled[j] += 1.6 * (rhs[j] - scaled[j])
+    }
+    for i in 0..m {
+        let s = split[i]
+        let multiplier = 1.6 * rhs[n + i] - 0.6 * s.lambda
+        direct_project(mut split[i], s.z + multiplier / s.penalty)
+    }
+}
+
+// Compare normalized primal and dual residuals, including each side's
+// contribution to the gap. A large imbalance justifies a new numeric factor.
+priv fn direct_balance(p: Problem, split: Vec<DirectSplit>, x: Vec<f64>,
+                       aty: Vec<f64>) -> f64 {
+    let m = p.row_lower.len()
+    let primal = 0.0
+    let primal_scale = 0.0
+    let primal_gap = 0.0
+    let dual = 0.0
+    let dual_scale = 0.0
+    let dual_gap = 0.0
+    for i in 0..split.len() {
+        let s = split[i]
+        let v = if i < m { dot_row(p.a, i, x) } else { x[i - m] }
+        let r = v - s.z / s.scale
+        primal += r * r
+        primal_gap += s.lambda * s.scale * r
+        let b = s.z / s.scale
+        primal_scale += b * b
+    }
+    for j in 0..x.len() {
+        let s = split[m + j]
+        let r = q_dot(p, j, x) + p.c[j] + s.lambda * s.scale - aty[j]
+        dual += r * r
+        dual_gap += x[j] * r
+        dual_scale += p.c[j] * p.c[j]
+    }
+    let obj = objective(p, x)
+    let scale = 1.0 + obj.abs() + (obj - dual_gap + primal_gap).abs()
+    let rp = std.num.max(primal.sqrt() / (1.0 + primal_scale.sqrt()), primal_gap.abs() / scale)
+    let rd = std.num.max(dual.sqrt() / (1.0 + dual_scale.sqrt()), dual_gap.abs() / scale)
+    (rp / std.num.max(rd, 1e-300)).sqrt()
+}
+
+// The componentwise stopping test can miss an accumulation of small
+// row violations. Confirm the global residual before declaring success.
+priv fn direct_accurate(p: Problem, x: Vec<f64>, y: Vec<f64>, tol: f64) -> bool {
+    let .Some(d) = diagnostics(p, x, y) else { return false }
+    d.primal <= tol && d.dual <= tol && d.gap <= tol
+        && (!free_series(p) || curve_accurate(p, x, y, tol))
+}
+
+/// Solve a continuous LP or convex QP using sparse LDLᵀ and box ADMM.
+/// Supply symmetric positive semidefinite Q. Multipliers use minimization
+/// signs. NumericalError covers invalid pivots and excessive factor fill.
+/// Example: direct(Problem { c: [-1.0], lower: [0.0], upper: [1.0] }, Settings {})
+pub fn direct(p: Problem, settings: Settings) -> Solution {
+    direct_controlled(p, settings, |_it: u64, _nodes: u64, _value: f64, _bound: f64| -> bool { false })
+}
+
+priv fn direct_controlled(p: Problem, settings: Settings,
+                         progress: |u64, u64, f64, f64| -> bool from {}) -> Solution {
+    direct_from(p, settings, [], [], progress)
+}
+
+// The matrix belongs to one session. Equilibration depends only on A
+// and Q. The numeric factor also depends on the current split penalties.
+priv struct DirectWork {
+    priv d: Vec<f64> = []
+    priv split: Vec<DirectSplit> = []
+    priv factor: DirectFactor = DirectFactor { diag: [] }
+    priv penalty: f64 = 1.0
+    priv ready: bool = false
+    priv factorizations: u64 = 0
+}
+
+priv fn direct_from(p: Problem, settings: Settings, move x: Vec<f64>, move y: Vec<f64>,
+                    progress: |u64, u64, f64, f64| -> bool from {}) -> Solution {
+    let cache = DirectWork {}
+    direct_cached(p, settings, move x, move y, mut cache, progress)
+}
+
+priv fn direct_settings(s: Settings) -> bool {
+    !s.single && s.threads == 1 && s.grid_rows == 1 && s.grid_cols == 1
+        && s.every > 0 && s.tol.is_finite() && s.tol > 0.0
+}
+
+priv fn direct_cached(p: Problem, settings: Settings, move x: Vec<f64>, move y: Vec<f64>,
+                      mut cache: DirectWork, progress: |u64, u64, f64, f64| -> bool from {}) -> Solution {
+    if !valid_model(p) || !p.cones.is_empty() || !p.integers.is_empty() {
+        return Solution { status: "InvalidModel" }
+    }
+    if !direct_settings(settings) { return Solution { status: "InvalidSettings" } }
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    if x.is_empty() && y.is_empty() {
+        x = zeros(n)
+        y = zeros(m)
+        for j in 0..n { x[j] = std.num.clamp(0.0, p.lower[j], p.upper[j]) }
+    }
+    if !finite_vector(x, n) || !finite_vector(y, m) { return Solution { status: "InvalidSettings" } }
+    if p.q.val.is_empty() && p.cones.is_empty() && p.integers.is_empty()
+        && inspect_lp(p, mut x, mut y, settings.deadline) is .Some(proof) {
+        return Solution { status: "Infeasible", x: move x, y: move y, certificate: .Some(move proof) }
+    }
+    let aty = zeros(n)
+    let ax = zeros(m)
+    transpose_mul(p.a, y, mut aty)
+    if converged(p, x, y, aty, mut ax, settings.tol) && direct_accurate(p, x, y, settings.tol) {
+        return Solution { status: "Optimal", x: move x, y: move y }
+    }
+    if settings.limit == 0 { return Solution { status: "IterationLimit", x: move x, y: move y } }
+    if expired(settings.deadline) { return Solution { status: "TimeLimit", x: move x, y: move y } }
+    if progress(0, 0, std.f64.NAN, std.f64.NAN) {
+        return Solution { status: "Interrupted", x: move x, y: move y }
+    }
+    let linear = p.q.val.is_empty()
+    let iterations = 0u64
+    if free_series(p) {
+        if fit_series(p, settings, mut iterations, progress) is .Some(point) { return move point }
+        if iterations == settings.limit { return Solution { status: "IterationLimit", x: move x, y: move y, iterations } }
+    }
+    if settings.automatic && !linear && iterations == 0 {
+        if fit_anchored(p, settings, mut iterations) is .Some(point) { return move point }
+        if fit_slopes(p, settings, mut iterations, progress) is .Some(point) { return move point }
+        if iterations == settings.limit { return Solution { status: "IterationLimit", x: move x, y: move y, iterations } }
+    }
+    // Small fully curved problems benefit from the reusable ADMM factor.
+    if settings.automatic && !linear && m > 0 && (n + m >= 16 || p.q.val.len() < n)
+        && settings.limit >= 128 && !cache.ready && iterations == 0 {
+        // Large coupled Hessians can make a sparse direct step dense.
+        // Use the matrix-free split when the Hessian is strongly coupled.
+        if n + m > 4096 && p.q.val.len() > 2 * n && p.q.val.len() < 500000 {
+            let split = settings
+            split.tol = std.num.min(settings.tol, 1e-5)
+            return split_qp(p, split, move x, move y, progress)
+        }
+        let trial = settings
+        trial.limit /= 2
+        let now = std.perf.now_ns()
+        if trial.deadline <= now { return Solution { status: "TimeLimit", x: move x, y: move y } }
+        trial.deadline -= (trial.deadline - now) / 4
+        // A poor scaling can stall an otherwise well-conditioned
+        // Newton step. All attempts share the same trial budget.
+        for mode in [InteriorMode.Balanced, .RowScale, .Centered, .Unscaled] {
+            trial.tol = std.num.min(settings.tol, if mode is .Centered { 1e-5 } else if n + m > 4096 { 1e-6 } else { 1e-7 })
+            if interior_trial(p, x.clone(), y.clone(), trial, mut iterations, mode, progress) is .Some(point) {
+                return move point
+            }
+            if iterations >= trial.limit || expired(trial.deadline) || n + m > 4096 { break }
+        }
+    }
+    let dx = zeros(if linear { n } else { 0 })
+    let dy = zeros(if linear { m } else { 0 })
+    if cache.split.is_empty() {
+        for _ in 0..(n + m) { cache.split.push(DirectSplit {}) }
+        cache.d = zeros(n)
+        equilibrate_direct(p, mut cache.d, mut cache.split, settings.deadline)
+        if expired(settings.deadline) {
+            cache.split.clear()
+            return Solution { status: "TimeLimit", x: move x, y: move y }
+        }
+        cache.factor.diag = zeros(n + m)
+    }
+    let scaled = zeros(n)
+    for i in 0..(m + n) {
+        let s = cache.split[i]
+        let value = 0.0
+        let lambda = 0.0
+        if i < m {
+            s.lower = p.row_lower[i] * s.scale
+            s.upper = p.row_upper[i] * s.scale
+            value = dot_row(p.a, i, x)
+            lambda = -y[i]
+        } else {
+            let j = i - m
+            s.lower = p.lower[j] * s.scale
+            s.upper = p.upper[j] * s.scale
+            value = x[j]
+            scaled[j] = value / cache.d[j]
+            lambda = aty[j] - p.c[j] - q_dot(p, j, x)
+        }
+        let previous = s.penalty
+        s.penalty = 1.0
+        if s.lower == s.upper {
+            s.penalty = 100.0
+            if !p.q.val.is_empty() { s.penalty *= std.num.clamp(s.scale * s.scale, 1.0, 100.0) }
+        }
+        s.penalty *= cache.penalty
+        if previous != s.penalty { cache.ready = false }
+        let initial = value * s.scale + lambda / (s.scale * s.penalty)
+        direct_project(mut s, initial)
+        cache.split[i] = s
+    }
+    let rhs = zeros(n + m)
+    let try_equality = !linear && m > 0 && n + m <= 4096
+    for i in 0..m {
+        if p.row_lower[i] != p.row_upper[i] { try_equality = false; break }
+    }
+    let rescue = !linear && n + m <= 4096
+    let next_change: u64 = 64
+    let status = direct_prepare(p, settings, mut cache)
+    while status == "OK" {
+        let batch = std.num.min(settings.every, std.num.max(iterations, 1))
+        let count = std.num.min(batch, settings.limit - iterations)
+        for _ in 0..count {
+            if expired(settings.deadline) { break }
+            direct_step(p, cache.d, cache.factor, mut scaled, mut cache.split, mut rhs)
+            iterations += 1
+            if progress(iterations, 0, std.f64.NAN, std.f64.NAN) {
+                status = "Interrupted"
+                break
+            }
+        }
+        for j in 0..n {
+            let v = scaled[j] * cache.d[j]
+            if !v.is_finite() { return Solution { status: "NumericalError", iterations } }
+            let inside = std.num.clamp(v, p.lower[j], p.upper[j])
+            if linear { dx[j] = inside - x[j] }
+            x[j] = inside
+        }
+        for i in 0..m {
+            let price = -cache.split[i].lambda * cache.split[i].scale
+            if linear { dy[i] = price - y[i] }
+            y[i] = price
+            if !y[i].is_finite() { return Solution { status: "NumericalError", iterations } }
+        }
+        if status == "Interrupted" { break }
+        // Iterate differences can supply rays. Require a strict proof in
+        // original units before allowing a certificate to end a solve.
+        if linear && !expired(settings.deadline) {
+            if hsd_inside(p, dx, true) && hsd_inside(p, x, false) {
+                let proof = Certificate.Unbounded { feasible: x.clone(), direction: move dx }
+                return Solution { status: "Unbounded", iterations, x: move x, y: move y, certificate: .Some(move proof) }
+            }
+            if m > 0 && hsd_farkas(p, dy) {
+                return Solution { status: "Infeasible", iterations, x: move x, y: move y,
+                                  certificate: .Some(.Infeasible(move dy)) }
+            }
+        }
+        transpose_mul(p.a, y, mut aty)
+        if converged(p, x, y, aty, mut ax, settings.tol) && direct_accurate(p, x, y, settings.tol) {
+            status = "Optimal"
+        } else if iterations >= settings.limit {
+            status = "IterationLimit"
+        } else if expired(settings.deadline) {
+            status = "TimeLimit"
+        } else if rescue && iterations >= 1024 {
+            // A stalled QP may be badly scaled for the current ADMM
+            // penalty. Try one interior recovery without replacing the
+            // cached factor or charging a separate iteration budget.
+            rescue = false
+            if interior_qp(p, x.clone(), y.clone(), settings, mut iterations, progress) is .Some(point) {
+                return move point
+            }
+            if iterations >= settings.limit { status = "IterationLimit" }
+            else if expired(settings.deadline) { status = "TimeLimit" }
+        } else if iterations >= next_change {
+            if try_equality {
+                try_equality = false
+                iterations += 1
+                let candidate = equality_trial(p, settings, iterations)
+                if progress(iterations, 0, std.f64.NAN, std.f64.NAN) { status = "Interrupted"; break }
+                if candidate is .Some(point) { return move point }
+                if iterations == settings.limit { status = "IterationLimit"; break }
+            }
+            // Use the unprojected iterate for the split residual.
+            for j in 0..n { x[j] = scaled[j] * cache.d[j] }
+            let balance = direct_balance(p, cache.split, x, aty)
+            for j in 0..n { x[j] = std.num.clamp(x[j], p.lower[j], p.upper[j]) }
+            let next = std.num.clamp(cache.penalty * balance, 1e-6, 1e6)
+            let ratio = next / cache.penalty
+            if ratio > 3.0 || ratio < 1.0 / 3.0 {
+                for s in mut cache.split { s.penalty *= ratio }
+                cache.penalty = next
+                cache.ready = false
+                status = direct_prepare(p, settings, mut cache)
+                next_change = iterations * 2
+            }
+        }
+    }
+    Solution { status, iterations, x: move x, y: move y }
+}
+
+priv fn direct_prepare(p: Problem, s: Settings, mut cache: DirectWork) -> str {
+    if cache.ready { return "OK" }
+    let status = direct_factor(p, cache.d, cache.split, mut cache.factor, s.deadline, 1e-6)
+    cache.ready = status == "OK"
+    cache.factorizations += 1
+    move status
+}
+
+// Slow consensus across equality rows can leave ADMM far from feasibility.
+// Try the equality-constrained QP before another penalty factorization.
+// If a box is active the KKT check can reject the trial and ADMM resumes.
+priv fn equality_trial(p: Problem, settings: Settings, iterations: u64) -> Option<Solution> {
+    let rows: Vec<ActiveSide> = []
+    let vars: Vec<ActiveSide> = []
+    for _ in p.row_lower { rows.push(.Lower) }
+    for _ in p.c { vars.push(.Inactive) }
+    let .Some(system) = sensitivity_system(p, rows, vars, settings.deadline) else { return .None }
+    let rhs = p.c.clone()
+    for v in mut rhs { v = -v }
+    let .Some(step) = sensitivity_solve(system, rhs, p.row_lower, 1.0, false) else { return .None }
+    if expired(settings.deadline) || !direct_accurate(p, step.x, step.y, settings.tol) { return .None }
+    .Some(Solution { status: "Optimal", x: std.mem.take(mut step.x), y: std.mem.take(mut step.y), iterations })
+}

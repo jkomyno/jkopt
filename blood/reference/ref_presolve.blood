@@ -1,0 +1,204 @@
+namespace jkopt
+
+@derive(Copy)
+priv struct RpTightening {
+    priv row: u64
+    priv col: u64
+    priv coefficient: f64
+    priv lower: bool
+}
+
+priv struct RpPropagation {
+    priv lo: Vec<f64>
+    priv hi: Vec<f64>
+    priv isolated: Vec<bool> = []
+    priv changes: Vec<RpTightening> = []
+    priv conflict: Vec<f64> = []
+}
+
+priv fn rp_signed_row(p: Problem, i: u64, weight: f64, mut y: Vec<f64>, mut aty: Vec<f64>) {
+    y[i] += weight
+    for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+        aty[p.a.col[k]] += weight * p.a.val[k]
+    }
+}
+
+// Eliminate each tightened bound in reverse chronological order. If a
+// quotient cannot be represented, scale the entire combination first.
+priv fn rp_explain_conflict(p: Problem, i: u64, sign: f64, changes: Vec<RpTightening>) -> Vec<f64> {
+    let y = zeros(p.row_lower.len())
+    let aty = zeros(p.c.len())
+    let work = 8 * p.a.val.len()
+    rp_signed_row(p, i, sign, mut y, mut aty)
+    let k = changes.len()
+    while k > 0 {
+        k -= 1
+        let change = changes[k]
+        let price = aty[change.col]
+        if price == 0.0 || (price < 0.0) != change.lower { continue }
+        let nnz = p.a.ptr[change.row + 1] - p.a.ptr[change.row]
+        if nnz > work { return [] }
+        work -= nnz
+        let a = change.coefficient
+        let weight = -price / a
+        if weight.fma(a, price) != 0.0 && work >= y.len() + aty.len() {
+            work -= y.len() + aty.len()
+            for v in mut y { v *= a.abs() }
+            for v in mut aty { v *= a.abs() }
+            weight = if a > 0.0 { -price } else { price }
+        }
+        rp_signed_row(p, change.row, weight, mut y, mut aty)
+        aty[change.col] = 0.0
+    }
+    move y
+}
+
+priv fn rp_down(x: f64) -> f64 {
+    if x.is_nan() || x == std.f64.NEG_INFINITY { return x }
+    if x == 0.0 { return std.f64.from_bits(0x8000000000000001u64) }
+    if x > 0.0 { std.f64.from_bits(x.to_bits() - 1) } else { std.f64.from_bits(x.to_bits() + 1) }
+}
+
+priv fn rp_up(x: f64) -> f64 { -rp_down(-x) }
+
+// Propagate a'x >= bound by enclosing the maximum of every partial
+// activity from above. Each new interval is valid for the original LP.
+priv fn rp_propagate_side(p: Problem, i: u64, sign: f64, bound: f64, mut state: RpPropagation) -> bool {
+    if !bound.is_finite() { return true }
+    let sum = 0.0
+    let open = 0u64
+    for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+        let j = p.a.col[k]
+        let a = sign * p.a.val[k]
+        if a == 0.0 { continue }
+        state.isolated[j] = false
+        let end = if a > 0.0 { state.hi[j] } else { state.lo[j] }
+        let v = a * end
+        if !v.is_finite() { open += 1 }
+        else if end != 0.0 { sum = rp_up(sum + rp_up(v)) }
+    }
+    if open == 0 && sum < bound {
+        state.conflict = rp_explain_conflict(p, i, sign, state.changes)
+        return false
+    }
+    if open > 1 || !sum.is_finite() { return true }
+    for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+        let j = p.a.col[k]
+        let coefficient = p.a.val[k]
+        let a = sign * coefficient
+        if a == 0.0 { continue }
+        let end = if a > 0.0 { state.hi[j] } else { state.lo[j] }
+        let term = a * end
+        let others = if open == 0 && end != 0.0 { rp_up(sum - rp_down(term)) }
+            else if open == 0 || term.is_infinite() { sum }
+            else { continue }
+        let slack = bound - others
+        let implied = if slack == 0.0 { 0.0 }
+            else if a > 0.0 { rp_down(rp_down(slack) / a) }
+            else { rp_up(rp_down(slack) / a) }
+        let current = if a > 0.0 { state.lo[j] } else { state.hi[j] }
+        if implied.is_finite() && (implied - current) * a > 0.0 {
+            if state.changes.len() >= 1000000 { return false }
+            if a > 0.0 { state.lo[j] = implied } else { state.hi[j] = implied }
+            state.changes.push(RpTightening { row: i, col: j, coefficient, lower: a > 0.0 })
+        }
+    }
+    true
+}
+
+// src/pdlp/presolve.rs propagate_from. A conflict has its own multipliers.
+// Empty center vectors skip the optional center updates during proof replay.
+priv fn rp_propagate(p: Problem, mut state: RpPropagation, mut x: Vec<f64>, mut y: Vec<f64>, deadline: u64) -> bool {
+    for _ in p.c { state.isolated.push(true) }
+    for pass in 0..8u64 {
+        let before = state.changes.len()
+        for i in 0..p.row_lower.len() {
+            if i % 256 == 0 && expired(deadline) { return false }
+            if !rp_propagate_side(p, i, 1.0, p.row_lower[i], mut state)
+                || !rp_propagate_side(p, i, -1.0, -p.row_upper[i], mut state) { return false }
+            if pass == 0 && !y.is_empty() && (p.a.ptr[i] == p.a.ptr[i + 1]
+                || (p.row_lower[i].is_infinite() && p.row_upper[i].is_infinite())) { y[i] = 0.0 }
+        }
+        if state.changes.len() == before { break }
+    }
+    for j in 0..x.len() {
+        if state.isolated[j] {
+            let cost = p.c[j]
+            let best = if cost > 0.0 { state.lo[j] } else { state.hi[j] }
+            if cost != 0.0 && best.is_finite() { x[j] = best }
+        }
+    }
+    !state.changes.is_empty() && valid_bounds(state.lo, state.hi)
+}
+
+// Two zero-upper rows on the same support can cancel a pair of open
+// coordinates exactly. Only accept equal or opposite coefficients.
+priv fn rp_combine_upper(p: Problem, i: u64, j: u64, mut state: RpPropagation) -> bool {
+    let length = p.a.ptr[i + 1] - p.a.ptr[i]
+    if p.row_upper[j] != 0.0 || p.a.ptr[j + 1] - p.a.ptr[j] != length { return false }
+    let target = p.c.len()
+    let a = 0.0
+    let slack = 0.0
+    for t in 0..length {
+        let k = p.a.ptr[i] + t
+        let h = p.a.ptr[j] + t
+        let col = p.a.col[k]
+        let c = p.a.val[k]
+        if p.a.col[h] != col { return false }
+        if p.a.val[h] == -c { continue }
+        if p.a.val[h] != c { return false }
+        let end = if c > 0.0 { p.lower[col] } else { p.upper[col] }
+        if !end.is_finite() {
+            if target != p.c.len() { return false }
+            target = col
+            a = c
+        } else if end != 0.0 {
+            slack = rp_up(slack - rp_down(c * end))
+        }
+    }
+    if target == p.c.len() || !slack.is_finite() { return false }
+    let v = if slack == 0.0 { 0.0 } else if a > 0.0 { rp_up(slack / a) } else { rp_down(slack / a) }
+    if !v.is_finite() { return false }
+    if a > 0.0 && v < state.hi[target] { state.hi[target] = v; return true }
+    if a < 0.0 && v > state.lo[target] { state.lo[target] = v; return true }
+    false
+}
+
+priv fn rp_paired_bounds(p: Problem, mut state: RpPropagation) -> bool {
+    let changed = false
+    for i in 0..p.row_upper.len() {
+        let length = p.a.ptr[i + 1] - p.a.ptr[i]
+        if p.row_upper[i] != 0.0 || length < 2 || length > 32 { continue }
+        let j = i
+        while j > i - std.num.min(i, 15) {
+            j -= 1
+            if rp_combine_upper(p, i, j, mut state) { changed = true }
+        }
+    }
+    changed && valid_bounds(state.lo, state.hi)
+}
+
+priv fn rp_verify_conflict(p: Problem, ray: Vec<f64>) -> bool {
+    if rp_separates(p, ray, p.lower, p.upper) || rp_exact_gap(p, ray) { return true }
+    let x: Vec<f64> = []
+    let y: Vec<f64> = []
+    let replay = RpPropagation { lo: p.lower.clone(), hi: p.upper.clone() }
+    if rp_propagate(p, mut replay, mut x, mut y, std.u64.MAX)
+        && rp_separates(p, ray, replay.lo, replay.hi) { return true }
+    let paired = RpPropagation { lo: p.lower.clone(), hi: p.upper.clone() }
+    if !rp_paired_bounds(p, mut paired) { return false }
+    let final_box = RpPropagation { lo: paired.lo.clone(), hi: paired.hi.clone() }
+    if rp_propagate(p, mut final_box, mut x, mut y, std.u64.MAX) {
+        return rp_separates(p, ray, final_box.lo, final_box.hi)
+    }
+    rp_separates(p, ray, paired.lo, paired.hi)
+}
+
+priv fn rp_inspect(p: Problem, mut cx: Vec<f64>, mut cy: Vec<f64>, s: Settings) -> Option<Certificate> {
+    let state = RpPropagation { lo: p.lower.clone(), hi: p.upper.clone() }
+    let _ = rp_propagate(p, mut state, mut cx, mut cy, s.deadline)
+    if !state.conflict.is_empty() && rp_verify_conflict(p, state.conflict) {
+        return .Some(.Infeasible(move state.conflict))
+    }
+    .None
+}

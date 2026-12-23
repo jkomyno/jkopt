@@ -1,0 +1,179 @@
+namespace jkopt
+
+// Symbolically eliminate short rows or columns of the symmetric augmented
+// matrix first. This order depends only on the two CSR sparsity patterns,
+// so the interior iterations can reuse it as the barrier weights change.
+priv fn short_order(p: Problem, n: u64, mut f: DirectFactor, deadline: u64) -> bool {
+    let m = p.row_lower.len()
+    let size = n + m
+    if size < 128 || size > 300000 || p.a.val.len() > 600000 || p.q.val.len() > 500000 { return false }
+    let links: Vec<Vec<u64>> = []
+    let bucket: Vec<Vec<u64>> = []
+    let marked: Vec<u64> = []
+    let order: Vec<u64> = []
+    let position: Vec<u64> = []
+    for _ in 0..size {
+        links.push([])
+        bucket.push([])
+        marked.push(size)
+        position.push(size)
+    }
+    let at = pdhg_transpose(p.a, n)
+    for i in 0..size {
+        if i < n {
+            if !p.q.val.is_empty() {
+                for k in p.q.ptr[i]..p.q.ptr[i + 1] {
+                    let j = p.q.col[k]
+                    if j != i && marked[j] != i { marked[j] = i; links[i].push(j) }
+                }
+            }
+            for k in at.ptr[i]..at.ptr[i + 1] {
+                let j = n + at.col[k]
+                if marked[j] != i { marked[j] = i; links[i].push(j) }
+            }
+        } else {
+            for k in p.a.ptr[i - n]..p.a.ptr[i - n + 1] {
+                let j = p.a.col[k]
+                if marked[j] != i { marked[j] = i; links[i].push(j) }
+            }
+        }
+        bucket[links[i].len()].push(i)
+    }
+    if size >= 16000 && (!p.q.val.is_empty() && p.q.val.len() <= n || size > 32768) && p.a.val.len() <= 4 * size {
+        if distance_order(links, mut order, deadline) {
+            for k in 0..size { position[order[k]] = k }
+        } else { order.clear() }
+    }
+    let low = 0u64
+    let pass = size + 1
+    let operations = 0u64
+    while order.len() < size {
+        while low < size && bucket[low].is_empty() { low += 1 }
+        if low >= size || expired(deadline) { return false }
+        let v = bucket[low].pop() ?? return false
+        if position[v] != size || links[v].len() != low { continue }
+        position[v] = order.len()
+        order.push(v)
+        let neighbors = std.mem.take(mut links[v])
+        for i in neighbors {
+            if position[i] != size { continue }
+            let len = links[i].len()
+            operations += len + neighbors.len()
+            // Keep the low-fill prefix even if the remaining graph is dense.
+            // Dropping it would reintroduce the full natural-order fill.
+            if operations > 350000000 {
+                for j in 0..size {
+                    if position[j] == size { position[j] = order.len(); order.push(j) }
+                }
+                break
+            }
+            pass += 1
+            let write = 0u64
+            for k in 0..len {
+                let j = links[i][k]
+                if position[j] == size {
+                    marked[j] = pass
+                    links[i][write] = j
+                    write += 1
+                }
+            }
+            while links[i].len() > write { let _ = links[i].pop() ?? return false }
+            for j in neighbors {
+                if j != i && position[j] == size && marked[j] != pass { links[i].push(j) }
+            }
+            let degree = links[i].len()
+            if degree != len {
+                bucket[degree].push(i)
+                low = std.num.min(low, degree)
+            }
+        }
+    }
+    f.order = move order
+    f.position = move position
+    f.transpose = move at
+    true
+}
+
+// On large local graphs, use breadth-first distance layers as separators.
+// Removing one layer disconnects its predecessors from its successors.
+// Schedule the two subgraphs first so fill stays inside each subgraph
+// until both have been eliminated.
+priv fn distance_order(edges: Vec<Vec<u64>>, mut order: Vec<u64>, deadline: u64) -> bool {
+    let n = edges.len()
+    let level: Vec<u64> = []
+    let all: Vec<u64> = []
+    for j in 0..n { all.push(j); level.push(n) }
+    let pending: Vec<Vec<u64>> = []
+    pending.push(move all)
+    let work = 32 * n
+    while !pending.is_empty() {
+        if expired(deadline) { return false }
+        let group = pending.pop() ?? return false
+        let count = group.len()
+        // Many disconnected components can make repeated scans quadratic.
+        if count > work { return false }
+        work -= count
+        if count <= 32 {
+            for j in group { order.push(j) }
+            continue
+        }
+        let seed = group[0]
+        let queue: Vec<u64> = []
+        for sweep in 0..2u64 {
+            for j in group { level[j] = n + 1 }
+            queue.clear()
+            level[seed] = 0
+            queue.push(seed)
+            let head = 0u64
+            while head < queue.len() {
+                let v = queue[head]
+                head += 1
+                for j in edges[v] {
+                    if level[j] == n + 1 {
+                        level[j] = level[v] + 1
+                        queue.push(j)
+                    }
+                }
+            }
+            seed = queue[queue.len() - 1]
+            if sweep == 0 && queue.len() < count { break }
+        }
+        let left: Vec<u64> = []
+        let right: Vec<u64> = []
+        if queue.len() < count {
+            for j in group {
+                if level[j] == n + 1 { right.push(j) } else { left.push(j) }
+            }
+        } else {
+            let width = count
+            let cut = 0u64
+            let pos = 0u64
+            while pos < count {
+                let first = pos
+                let l = level[queue[pos]]
+                while pos < count && level[queue[pos]] == l { pos += 1 }
+                if first >= count / 3 && pos <= count - count / 3 && pos - first < width {
+                    width = pos - first
+                    cut = l
+                }
+            }
+            if width > count / 8 {
+                if count > 512 { return false }
+                for j in queue { order.push(j) }
+            } else {
+                for j in queue {
+                    if level[j] == cut { order.push(j) }
+                    else if level[j] < cut { left.push(j) }
+                    else { right.push(j) }
+                }
+            }
+        }
+        for j in group { level[j] = n }
+        if !left.is_empty() { pending.push(move left) }
+        if !right.is_empty() { pending.push(move right) }
+    }
+    let reverse: Vec<u64> = []
+    while !order.is_empty() { reverse.push(order.pop() ?? return false) }
+    order = move reverse
+    true
+}

@@ -1,0 +1,24 @@
+namespace jkopt
+
+test "signed capacity uses the minimizing endpoint, gcd and strict gains" {
+    let p = Problem {
+        a: Csr { ptr: [0,3], col: [0,1,2], val: [6.0,-4.0,8.0] },
+        lower: [0.0,0.0,0.0], upper: [1.0,1.0,1.0],
+        c: [-7.0,2.0,-8.0], integers: [0,1,2],
+        row_lower: [std.f64.NEG_INFINITY], row_upper: [4.5],
+    }
+    let .Some(x) = rm_capacity(p,std.u64.MAX) else { assert false; return }
+    assert x[0] == 0.0 && x[1] == 1.0 && x[2] == 1.0
+    assert rm_cost(p,x) == -6.0
+}
+
+test "a pure integer equality stops before unported assignment and parity paths" {
+    let p = Problem {
+        a: Csr { ptr: [0,2], col: [0,1], val: [1.0,1.0] },
+        lower: [0.0,0.0], upper: [1.0,1.0],
+        c: [1.0,2.0], integers: [0,1],
+        row_lower: [1.0], row_upper: [1.0],
+    }
+    assert !rm_before_conflict(p,std.u64.MAX)
+    assert rm_integral(p,std.u64.MAX) is .None
+}

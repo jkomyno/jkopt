@@ -1,0 +1,205 @@
+namespace jkopt
+
+// For ax <= b with nonnegative variables, divide by d and apply MIR.
+// Multiply back by d - (b mod d) so the coefficients remain small integers.
+// The bounds below keep all intermediate integer products exact in f64.
+priv fn mir_coefficient(a: f64, integer: bool, d: f64, r: f64) -> f64 {
+    if !integer { return std.num.min(0.0, a) }
+    let q = (a / d).floor()
+    q * (d - r) + std.num.max(0.0, a - d * q - r)
+}
+
+priv fn mir_side(mut p: Problem, x: Vec<f64>, integer: Vec<bool>, i: u64, sign: f64) -> bool {
+    let b = if sign > 0.0 { p.row_upper[i] } else { -p.row_lower[i] }
+    let begin = p.a.ptr[i]
+    let end = p.a.ptr[i + 1]
+    if b.abs() > 1e7 || b.floor() != b || end - begin > 128 { return false }
+    for k in begin..end {
+        let v = p.a.val[k]
+        if v.abs() > 1e7 || v != v.floor() || p.lower[p.a.col[k]] < 0.0 { return false }
+    }
+    for h in begin..end {
+        let d = p.a.val[h].abs()
+        if d < 2.0 || !integer[p.a.col[h]] { continue }
+        let q = (b / d).floor()
+        let r = b - d * q
+        if r == 0.0 { continue }
+        let upper = q * (d - r)
+        let lhs = 0.0
+        for k in begin..end {
+            let j = p.a.col[k]
+            lhs += x[j] * mir_coefficient(sign * p.a.val[k], integer[j], d, r)
+        }
+        if lhs <= upper + 1e-7 * (1.0 + upper.abs()) { continue }
+        for k in begin..end {
+            let j = p.a.col[k]
+            let a = mir_coefficient(sign * p.a.val[k], integer[j], d, r)
+            if a != 0.0 {
+                p.a.col.push(j)
+                p.a.val.push(a)
+            }
+        }
+        p.a.ptr.push(p.a.col.len())
+        p.row_lower.push(std.f64.NEG_INFINITY)
+        p.row_upper.push(upper)
+        return true
+    }
+    false
+}
+
+priv fn separate_root(mut p: Problem, x: Vec<f64>, deadline: u64) -> bool {
+    let integer: Vec<bool> = []
+    for _ in p.c { integer.push(false) }
+    for j in p.integers { integer[j] = true }
+    let rows = p.row_lower.len()
+    for i in 0..rows {
+        if expired(deadline) || p.row_lower.len() - rows >= 16 { break }
+        if !mir_side(mut p, x, integer, i, 1.0) {
+            let _ = mir_side(mut p, x, integer, i, -1.0)
+        }
+    }
+    conflict_cuts(mut p, x, false, deadline, rows + 32)
+    conflict_cuts(mut p, x, true, deadline, rows + 32)
+    p.row_lower.len() > rows
+}
+
+test "MIR improves a fractional packing and restores the original matrix" {
+    let p = Problem {
+        a: Csr { ptr: [0, 2], col: [0, 1], val: [2.0, 2.0] },
+        lower: [0.0, 0.0], upper: [1.0, 1.0], c: [-1.0, -1.0],
+        integers: [0, 1], row_lower: [std.f64.NEG_INFINITY], row_upper: [3.0],
+    }
+    let s = milp(mut p, 100, 2)
+    assert s.status == "Optimal" && objective(p, s.x) == -1.0
+    assert s.search.root_bound == .Some(-1.5) && s.search.strengthened == .Some(-1.0)
+    assert p.a.ptr.len() == 2 && p.a.val.len() == 2 && p.row_upper.len() == 1
+}
+
+// Add a clique or odd-cycle inequality for literals x_j or 1 - x_j.
+// In either orientation each adjacent pair cannot both be true.
+priv fn literal_cut(mut p: Problem, cols: Vec<u64>, selected: Vec<u64>, complement: bool, limit: u64) {
+    for v in selected {
+        p.a.col.push(cols[v])
+        p.a.val.push(if complement { -1.0 } else { 1.0 })
+    }
+    let shift = if complement { selected.len().to_f64() } else { 0.0 }
+    p.a.ptr.push(p.a.col.len())
+    p.row_lower.push(std.f64.NEG_INFINITY)
+    p.row_upper.push(limit.to_f64() - shift)
+}
+
+// Use outward-rounded independent minima for other columns so even a
+// continuous term cannot introduce a spurious binary conflict.
+priv fn conflicts(p: Problem, cols: Vec<u64>, ids: Vec<u64>, complement: bool, deadline: u64) -> Vec<u8> {
+    let n = cols.len()
+    let edges: Vec<u8> = []
+    for _ in 0..(n * n) { edges.push(0) }
+    for i in 0..p.row_lower.len() {
+        let start = p.a.ptr[i]
+        let end = p.a.ptr[i + 1]
+        if end - start > 20 { continue }
+        if expired(deadline) { return move edges }
+        for a in start..end {
+            let u = ids[p.a.col[a]]
+            if u >= n { continue }
+            for b in (a + 1)..end {
+                let v = ids[p.a.col[b]]
+                if v >= n || v == u || edges[u * n + v] != 0 { continue }
+                let lower = 0.0
+                let neg_upper = 0.0
+                for k in start..end {
+                    let j = p.a.col[k]
+                    let value = p.a.val[k]
+                    if ids[j] == u || ids[j] == v {
+                        if !complement {
+                            lower = hsd_add_down(lower, value)
+                            neg_upper = hsd_add_down(neg_upper, -value)
+                        }
+                    } else {
+                        lower = hsd_add_down(lower, hsd_price(value, p.lower[j], p.upper[j]))
+                        neg_upper = hsd_add_down(neg_upper, hsd_price(-value, p.lower[j], p.upper[j]))
+                    }
+                }
+                if lower > p.row_upper[i] || neg_upper > -p.row_lower[i] {
+                    edges[u * n + v] = 1
+                    edges[v * n + u] = 1
+                }
+            }
+        }
+    }
+    move edges
+}
+
+priv fn conflict_cuts(mut p: Problem, x: Vec<f64>, complement: bool, deadline: u64, max_rows: u64) {
+    let cols: Vec<u64> = []
+    let ids = mip_filled(p.c.len(), p.c.len())
+    let weights: Vec<f64> = []
+    for j in p.integers {
+        if p.lower[j] == 0.0 && p.upper[j] == 1.0 && x[j] > 1e-8 && x[j] < 1.0 - 1e-8 {
+            ids[j] = cols.len()
+            cols.push(j)
+            weights.push(if complement { 1.0 - x[j] } else { x[j] })
+        }
+    }
+    let n = cols.len()
+    if n < 3 || n > 512 || p.row_lower.len() >= max_rows { return }
+    let edges = conflicts(p, cols, ids, complement, deadline)
+    let taken = mip_filled(n, 0)
+    for root in 0..n {
+        if expired(deadline) || p.row_lower.len() >= max_rows { return }
+        if taken[root] != 0 { continue }
+        let clique: Vec<u64> = [root]
+        let sum = weights[root]
+        for j in 0..n {
+            if edges[root * n + j] == 0 { continue }
+            let fits = true
+            for v in clique { if edges[v * n + j] == 0 { fits = false; break } }
+            if fits { clique.push(j); sum += weights[j] }
+        }
+        if sum > 1.0 + 1e-7 {
+            literal_cut(mut p, cols, clique, complement, 1)
+            for v in clique { taken[v] = 1 }
+            continue
+        }
+        // An edge joining vertices at equal BFS depth closes an odd cycle.
+        // Remove the shared prefix so each vertex appears only once.
+        let depth = mip_filled(n, n)
+        let parent = mip_filled(n, n)
+        let queue: Vec<u64> = [root]
+        depth[root] = 0
+        let head = 0u64
+        let found = false
+        while head < queue.len() && !found {
+            if expired(deadline) { return }
+            let v = queue[head]
+            head += 1
+            for j in 0..n {
+                if edges[v * n + j] == 0 || taken[j] != 0 { continue }
+                if depth[j] == n {
+                    depth[j] = depth[v] + 1
+                    parent[j] = v
+                    queue.push(j)
+                } else if depth[j] == depth[v] {
+                    let cycle: Vec<u64> = []
+                    let a = v
+                    let b = j
+                    while a != b {
+                        cycle.push(a)
+                        cycle.push(b)
+                        a = parent[a]
+                        b = parent[b]
+                    }
+                    cycle.push(a)
+                    let mass = 0.0
+                    for k in cycle { mass += weights[k] }
+                    if mass > (cycle.len() / 2).to_f64() + 1e-7 {
+                        literal_cut(mut p, cols, cycle, complement, cycle.len() / 2)
+                        for k in cycle { taken[k] = 1 }
+                        found = true
+                        break
+                    }
+                }
+            }
+        }
+    }
+}

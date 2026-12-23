@@ -1,0 +1,52 @@
+namespace jkopt
+
+priv fn revised_branch(p: Problem, lo: Vec<f64>, hi: Vec<f64>) -> Solution {
+    relaxation(p, lo, hi, Settings { limit: 50, tol: 1e-8 }, [],
+        |_it: u64, _nodes: u64, _value: f64, _bound: f64| -> bool { false })
+}
+
+test "large LP nodes use their own bounds without allocating the dense dictionary" {
+    // The box alone would need over 128 MiB of tableau storage.
+    let p = Problem {
+        a: Csr { ptr: [0, 2], col: [0, 1], val: [2.0, 1.0] },
+        lower: zeros(4100), upper: zeros(4100), c: zeros(4100), c0: 1.0,
+        integers: [0], row_lower: [std.f64.NEG_INFINITY], row_upper: [7.0],
+    }
+    for v in mut p.upper { v = 5.0 }
+    p.c[0] = -1.0
+    let lo = p.lower.clone()
+    let hi = p.upper.clone()
+    let root = revised_branch(p, lo, hi)
+    assert root.status == "Optimal" && root.x[0] == 3.5 && root.dual_bound == .Some(-2.5)
+    hi[0] = 3.0
+    let left = revised_branch(p, lo, hi)
+    assert left.status == "Optimal" && left.x[0] == 3.0 && left.dual_bound == .Some(-2.0)
+    hi[0] = 5.0
+    lo[0] = 4.0
+    assert revised_branch(p, lo, hi).status == "Infeasible"
+    assert p.lower[0] == 0.0 && p.upper[0] == 5.0
+    let integer = milp(mut p, 500, 20)
+    assert integer.status == "Optimal" && integer.x[0] == 3.0 && integer.dual_bound == .Some(-2.0)
+}
+
+test "a branch can block an unbounded relaxation direction" {
+    let p = Problem { lower: zeros(200), upper: zeros(200), c: zeros(200), integers: [0] }
+    for v in mut p.upper { v = 1.0 }
+    p.c[0] = -1.0
+    p.upper[0] = std.f64.INFINITY
+    assert revised_branch(p, p.lower, p.upper).status == "Unbounded"
+    let hi = p.upper.clone()
+    hi[0] = 4.0
+    let child = revised_branch(p, p.lower, hi)
+    assert child.status == "Optimal" && child.x[0] == 4.0 && child.dual_bound == .Some(-4.0)
+}
+
+test "tightening a continuous domain changes the relaxation even without integer columns" {
+    let p = Problem { lower: zeros(200), upper: zeros(200), c: zeros(200) }
+    for v in mut p.upper { v = 1.0 }
+    p.c[0] = 1.0
+    let lo = p.lower.clone()
+    lo[0] = 0.25
+    let child = revised_branch(p, lo, p.upper)
+    assert child.status == "Optimal" && child.x[0] == 0.25 && child.dual_bound == .Some(0.25)
+}

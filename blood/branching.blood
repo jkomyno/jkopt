@@ -1,0 +1,56 @@
+namespace jkopt
+
+// Probe both sides of up to three fractional columns. Always select in
+// column order after all workers join. A trial affects pricing only, never
+// feasibility, pruning or the global lower bound.
+@derive(Copy)
+priv struct Trial {
+    priv gain: f64 = 0.0
+    priv iterations: u64 = 0
+}
+
+priv fn branch_trial(p: Problem, lo: Vec<f64>, hi: Vec<f64>, x: Vec<f64>, j: u64, up: bool, s: Settings) -> Trial {
+    let lower = lo.clone()
+    let upper = hi.clone()
+    if up { lower[j] = x[j].ceil() } else { upper[j] = x[j].floor() }
+    let child = relaxation(p, lower, upper, s, [],
+        |_it: u64, _n: u64, _v: f64, _b: f64| -> bool { false })
+    let gain = if child.status == "Optimal" { std.num.max(0.0, objective(p, child.x) - objective(p, x)) }
+        else if child.status == "Infeasible" { 1.0 + objective(p, x).abs() } else { 0.0 }
+    Trial { gain, iterations: child.iterations }
+}
+
+priv fn branch_price(p: Problem, lo: Vec<f64>, hi: Vec<f64>, x: Vec<f64>, first: u64, s: Settings,
+    nodes: u64, mut result: Solution,
+    evaluate: |Problem, Vec<f64>, Vec<f64>, Vec<f64>, Vec<u64>, Settings, mut Vec<Trial>| -> () from {}) -> u64 {
+    let spare = nodes - result.search.nodes
+    if spare < 5 || result.search.nodes > 24 || result.iterations >= s.limit { return first }
+    let columns: Vec<u64> = [first]
+    for j in p.integers {
+        if j != first && lo[j] < x[j] && x[j] < hi[j] && (x[j] - x[j].round()).abs() > 1e-8 {
+            columns.push(j)
+            if columns.len() == 3 || spare < 7 { break }
+        }
+    }
+    if columns.len() < 2 { return first }
+    let work = s
+    let count = 2 * columns.len()
+    work.limit = std.num.min(48u64, (s.limit - result.iterations) / count)
+    if work.limit == 0 { return first }
+    let trials: Vec<Trial> = []
+    for _ in 0..count { trials.push(Trial {}) }
+    let before = std.perf.now_ns()
+    evaluate(p, lo, hi, x, columns, work, mut trials)
+    result.search.lp_ns += std.perf.now_ns() - before
+    result.search.nodes += count
+    for t in trials { result.iterations += t.iterations }
+    let best = first
+    let score = 0.0
+    for k in 0..columns.len() {
+        let a = trials[2 * k].gain
+        let b = trials[2 * k + 1].gain
+        let value = std.num.min(a, b) + 0.1 * std.num.max(a, b)
+        if value > score { score = value; best = columns[k] }
+    }
+    best
+}

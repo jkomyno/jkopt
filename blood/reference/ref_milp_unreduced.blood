@@ -1,0 +1,455 @@
+namespace jkopt
+
+// Before accepting a search on the original rows, check that none of
+// the structural presolvers requires a different model or proof path.
+// Cases requiring a proof search or postsolve are declined by the caller.
+priv fn ru_slices(p: Problem, binary: Vec<bool>, deadline: u64) -> bool {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    if p.integers.is_empty() || p.integers.len() >= n || n > 20000 || m > 20000 || expired(deadline) { return false }
+    let sets: Vec<Vec<u64>> = []
+    for _ in 0..n { sets.push([]) }
+    for i in 0..m {
+        if i % 256 == 0 && expired(deadline) { return false }
+        let start = p.a.ptr[i]
+        let end = p.a.ptr[i+1]
+        if end-start < 2 || end-start > 32 { continue }
+        let other = n
+        for k in start..end {
+            let j = p.a.col[k]
+            if p.a.val[k].abs() > 1e100 { other = n; break }
+            if !binary[j] {
+                if other != n || p.a.val[k].abs() != 1.0 { other = n; break }
+                other = j
+            }
+        }
+        if other < n && sets[other].len() < 16 { sets[other].push(i) }
+    }
+    let work = 250000u64
+    for j in 0..n {
+        if sets[j].len() < 2 { continue }
+        let eq = for i in sets[j] { if p.row_lower[i] == p.row_upper[i] { break true } } else { false }
+        if eq && ru_empty(p, j, sets[j], mut work, deadline) { return true }
+    }
+    false
+}
+
+priv struct RuColumn { j: u64, values: Vec<f64>, radix: u64 = 2 }
+
+priv fn ru_empty(p: Problem, pivot: u64, rows: Vec<u64>, mut work: u64, deadline: u64) -> bool {
+    let columns: Vec<RuColumn> = []
+    let sides: Vec<[f64; 3]> = []
+    for r in 0..rows.len() {
+        let i = rows[r]
+        let sign: f64 = 1.0
+        for k in p.a.ptr[i]..p.a.ptr[i+1] {
+            let j = p.a.col[k]
+            if j == pivot { sign = p.a.val[k]; continue }
+            let t = for h in 0..columns.len() { if columns[h].j == j { break h } } else { columns.len() }
+            if t == columns.len() { columns.push(RuColumn { j: j, values: zeros(rows.len()) }) }
+            columns[t].values[r] = p.a.val[k]
+        }
+        let l = p.row_lower[i]
+        let h = p.row_upper[i]
+        if sign > 0.0 { sides.push([l,h,sign]) } else { sides.push([-h,-l,sign]) }
+    }
+    columns.sort_by(|a,b| a.j.cmp(b.j))
+    let groups: Vec<RuColumn> = []
+    for col in columns {
+        let t = for h in 0..groups.len() {
+            let same = for r in 0..rows.len() { if col.values[r] != groups[h].values[r] { break false } } else { true }
+            if same { break h }
+        } else { groups.len() }
+        if t < groups.len() { groups[t].radix += 1 }
+        else {
+            if groups.len() >= 12 { return false }
+            groups.push(col.clone())
+        }
+    }
+    let cases = 1u64
+    for group in groups {
+        cases *= group.radix
+        if cases > 4096 { return false }
+    }
+    let cost = cases * rows.len() * groups.len()
+    if cost > work { return false }
+    work -= cost
+    for pick in 0..cases {
+        if pick % 64 == 0 && expired(deadline) { return false }
+        let lo = p.lower[pivot]
+        let hi = p.upper[pivot]
+        for r in 0..rows.len() {
+            let code = pick
+            let l = sides[r][0]
+            let h = sides[r][1]
+            for group in groups {
+                let count = code % group.radix
+                code /= group.radix
+                if count == 0 || group.values[r] == 0.0 { continue }
+                let t = rm_round_product(-sides[r][2] * group.values[r], count.to_f64())
+                if l.is_finite() { l = rm_round_sum(l, t.lo).lo }
+                if h.is_finite() { h = rm_round_sum(h, t.hi).hi }
+            }
+            lo = std.num.max(lo, l)
+            hi = std.num.min(hi, h)
+            if lo > hi { break }
+        }
+        if lo <= hi { return false }
+    }
+    true
+}
+
+priv fn ru_kernel(p: Problem, deadline: u64) -> bool {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    if p.integers.len() != n || n > 256 || m > 512 || expired(deadline) { return false }
+    let gates = rm_u64s(n)
+    let conflicts: Vec<[u64; 2]> = []
+    let equations: Vec<u64> = []
+    for i in 0..m {
+        let start = p.a.ptr[i]
+        if p.row_lower[i] == 0.0 && p.row_upper[i] == 0.0 { equations.push(i) }
+        else if p.a.ptr[i+1] == start + 2 {
+            let j = p.a.col[start]
+            let k = p.a.col[start+1]
+            let u = p.a.val[start]
+            let v = p.a.val[start+1]
+            if p.row_upper[i] == 1.0 && u == 1.0 && v == 1.0 { conflicts.push([j,k]) }
+            else if p.row_upper[i] == 0.0 {
+                if u > 0.0 && v < 0.0 { gates[j] = k + 1 }
+                else if v > 0.0 && u < 0.0 { gates[k] = j + 1 }
+            }
+        }
+    }
+    if conflicts.is_empty() || equations.is_empty() { return false }
+    let count = equations.len()
+    let columns = rm_i64s(count * n)
+    for r in 0..count {
+        let i = equations[r]
+        for k in p.a.ptr[i]..p.a.ptr[i+1] {
+            let x = p.a.val[k]
+            if x.floor() != x || x.abs() >= 65537.0 { return false }
+            columns[p.a.col[k]*count + r] = x.to_i64()
+        }
+    }
+    let paired = rm_u64s(n)
+    let rows: Vec<Vec<i64>> = []
+    for _ in 0..count { rows.push([]) }
+    let limit = 0i64
+    for j in 0..n {
+        if paired[j] != 0 { continue }
+        let empty = for r in 0..count { if columns[j*count + r] != 0 { break false } } else { true }
+        if empty { continue }
+        let g = gates[j]
+        if g == 0 { return false }
+        let k = for l in j+1..n {
+            if paired[l] != 0 || gates[l] == 0 { continue }
+            let h = gates[l]
+            let incompatible = for pair in conflicts {
+                if (pair[0]+1 == g && pair[1]+1 == h) || (pair[0]+1 == h && pair[1]+1 == g) { break true }
+            } else { false }
+            if !incompatible { continue }
+            let opposite = for r in 0..count {
+                if columns[j*count + r] != -columns[l*count + r] { break false }
+            } else { true }
+            if opposite { break l }
+        } else { return false }
+        if p.lower[j] < 0.0 || p.lower[k] < 0.0 || p.upper[j] > 128.0 || p.upper[k] > 128.0 { return false }
+        limit = std.num.max(limit, std.num.max(p.upper[j], p.upper[k]).floor().to_i64())
+        paired[j] = 1
+        paired[k] = 1
+        for r in 0..count { rows[r].push(columns[j*count + r]) }
+    }
+    let width = rows[0].len()
+    if width == 0 || width > count + 1 { return false }
+    for i in 0..m {
+        if p.row_lower[i] <= 0.0 && p.row_upper[i] >= 0.0 { continue }
+        let excludes = for k in p.a.ptr[i]..p.a.ptr[i+1] {
+            if paired[p.a.col[k]] == 0 { break false }
+        } else { true }
+        if excludes { return ru_trivial(mut rows, width, limit, deadline) }
+    }
+    false
+}
+
+priv fn ru_trivial(mut rows: Vec<Vec<i64>>, n: u64, limit: i64, deadline: u64) -> bool {
+    let rank = 0u64
+    let free = n
+    for j in 0..n {
+        if expired(deadline) { return false }
+        let k = for i in rank..rows.len() { if rows[i][j] != 0 { break i } } else { rows.len() }
+        if k == rows.len() {
+            if free != n { return false }
+            free = j
+            continue
+        }
+        rows.swap(rank, k)
+        let scale = 1i64
+        for _ in 0..16 { scale = scale * scale % 65537 * rows[rank][j] % 65537 }
+        for r in 0..n { rows[rank][r] = rows[rank][r] * scale % 65537 }
+        for i in 0..rows.len() {
+            if i == rank { continue }
+            let a = rows[i][j]
+            if a == 0 { continue }
+            for r in 0..n { rows[i][r] = (rows[i][r] - a * rows[rank][r]) % 65537 }
+        }
+        rank += 1
+    }
+    if free == n { return true }
+    for t in 1i64..limit+1 {
+        let excluded = for i in 0..rank {
+            let v = (rows[i][free]*t % 65537).abs()
+            if std.num.min(v, 65537-v) > limit { break true }
+        } else { false }
+        if !excluded { return false }
+    }
+    true
+}
+
+priv fn ru_grid(p: Problem, binary: Vec<bool>, deadline: u64) -> bool {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    if p.integers.len() < 2 || p.integers.len() >= n || n > 8192 || m > 16384 || expired(deadline) { return false }
+    let lo = p.lower.clone()
+    let hi = p.upper.clone()
+    let gates = rm_u64s(n)
+    let groups: Vec<u64> = []
+    for i in 0..m {
+        if i % 256 == 0 && expired(deadline) { return false }
+        let start = p.a.ptr[i]
+        let end = p.a.ptr[i+1]
+        let len = end-start
+        let l = p.row_lower[i]
+        let h = p.row_upper[i]
+        if len == 1 && p.a.val[start] == 1.0 {
+            let j = p.a.col[start]
+            lo[j] = std.num.max(lo[j], l)
+            hi[j] = std.num.min(hi[j], h)
+            continue
+        }
+        if len >= 2 && len <= 12 && h < len.to_f64() {
+            let all = for k in start..end {
+                if !binary[p.a.col[k]] || p.a.val[k] != 1.0 { break false }
+            } else { true }
+            if all { groups.push(i); continue }
+        }
+        if len == 3 && l > 0.0 && l <= 2251799813685248.0 && l.floor() == l {
+            let gate = n
+            let pos = false
+            let neg = false
+            for k in start..end {
+                if binary[p.a.col[k]] { gate = p.a.col[k] }
+                else if p.a.val[k] == 1.0 { pos = true }
+                else if p.a.val[k] == -1.0 { neg = true }
+            }
+            if gate < n && pos && neg { gates[gate] = i+1 }
+        }
+    }
+    for i in groups {
+        let complete = for k in p.a.ptr[i]..p.a.ptr[i+1] {
+            if gates[p.a.col[k]] == 0 { break false }
+        } else { true }
+        if complete { return true }
+    }
+    false
+}
+
+priv fn ru_equilibrate(p: Problem) -> bool {
+    for i in 0..p.row_lower.len() {
+        let peak: f64 = 0.0
+        for k in p.a.ptr[i]..p.a.ptr[i+1] { peak = std.num.max(peak, p.a.val[k].abs()) }
+        if peak != 0.0 && (peak < 1.0/1048576.0 || peak > 1048576.0) { return true }
+    }
+    false
+}
+
+priv fn rm_unreduced(p: Problem, deadline: u64) -> bool {
+    let integer: Vec<bool> = []
+    let binary: Vec<bool> = []
+    for _ in 0..p.c.len() { integer.push(false); binary.push(false) }
+    for j in p.integers { integer[j] = true; binary[j] = p.lower[j] >= 0.0 && p.upper[j] <= 1.0 }
+    !ru_slices(p, binary, deadline) && !ru_kernel(p, deadline) && !ru_compress(p, integer, deadline) &&
+        !ru_grid(p, binary, deadline) && !ru_equilibrate(p)
+}
+
+priv fn ru_copies(p: Problem, integer: Vec<bool>, deadline: u64) -> bool {
+    if p.integers.is_empty() || p.integers.len() == p.c.len() { return false }
+    for v in p.lower { if v != 0.0 { return false } }
+    for v in p.upper { if v != 1.0 { return false } }
+    for v in p.a.val { if v.floor() != v || v.abs() > 1048576.0 { return false } }
+    let mapped = integer.clone()
+    for i in 0..p.row_lower.len() {
+        if i % 128 == 0 && expired(deadline) { return false }
+        let start = p.a.ptr[i]
+        let end = p.a.ptr[i+1]
+        if p.row_lower[i] != 0.0 || p.row_upper[i] != 0.0 || end-start < 2 { continue }
+        let k = for l in start..end { if mapped[p.a.col[l]] { break l } } else { end }
+        if k == end || p.a.val[k].abs() != (end-start-1).to_f64() { continue }
+        let opposite: f64 = if p.a.val[k] < 0.0 { 1.0 } else { -1.0 }
+        let copies = for l in start..end {
+            let j = p.a.col[l]
+            if l != k && (p.a.val[l] != opposite || mapped[j] || p.c[j] != 0.0) { break false }
+        } else { true }
+        if copies { for l in start..end { mapped[p.a.col[l]] = true } }
+    }
+    for v in mapped { if !v { return false } }
+    !expired(deadline)
+}
+
+priv fn ru_tighten(mut r: RmRange, a: f64, slack: f64) -> bool {
+    if !slack.is_finite() || a == 0.0 || (r.hi-r.lo == 1.0 && slack >= a.abs()) { return false }
+    let steps = rm_round_quotient(slack, a.abs()).hi.floor()
+    if a > 0.0 {
+        let v = rm_round_sum(r.lo, steps).hi
+        if v.abs() <= 9007199254740992.0 && v < r.hi { r.hi = v; return true }
+    } else {
+        let v = rm_round_sum(r.hi, -steps).lo
+        if v.abs() <= 9007199254740992.0 && v > r.lo { r.lo = v; return true }
+    }
+    false
+}
+
+priv fn ru_compress(p: Problem, integer: Vec<bool>, deadline: u64) -> bool {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    if n < 8 { return false }
+    if p.integers.len() == n {
+        let nonneg = for c in p.c { if c < 0.0 { break false } } else { true }
+        if nonneg {
+            if m < n { return false }
+            let unit = for v in p.a.val { if v.abs() != 1.0 { break false } } else { true }
+            if unit { return false }
+        }
+    }
+    if ru_copies(p, integer, deadline) { return true }
+    let bounds: Vec<RmRange> = []
+    let down: Vec<bool> = []
+    let up: Vec<bool> = []
+    for j in 0..n {
+        bounds.push(RmRange { lo: p.lower[j], hi: p.upper[j] })
+        down.push(false)
+        up.push(false)
+    }
+    for j in p.integers {
+        let r = bounds[j]
+        if (r.lo.is_finite() && r.lo.abs() > 9007199254740992.0) ||
+            (r.hi.is_finite() && r.hi.abs() > 9007199254740992.0) { return false }
+        bounds[j].lo = r.lo.ceil()
+        bounds[j].hi = r.hi.floor()
+        if bounds[j].lo > bounds[j].hi { return false }
+    }
+    for i in 0..m {
+        if i % 128 == 0 && expired(deadline) { return false }
+        for k in p.a.ptr[i]..p.a.ptr[i+1] {
+            let j = p.a.col[k]
+            let l = p.row_lower[i].is_finite()
+            let h = p.row_upper[i].is_finite()
+            if p.a.val[k] > 0.0 {
+                down[j] = down[j] || l
+                up[j] = up[j] || h
+            } else {
+                down[j] = down[j] || h
+                up[j] = up[j] || l
+            }
+        }
+    }
+    for j in p.integers {
+        if bounds[j].lo != 0.0 || bounds[j].hi != 1.0 { continue }
+        if !down[j] && p.c[j] >= 0.0 { bounds[j].hi = 0.0 }
+        else if !up[j] && p.c[j] <= 0.0 { bounds[j].lo = 1.0 }
+    }
+    let redundant: Vec<bool> = []
+    let caps: Vec<f64> = []
+    for _ in 0..m { redundant.push(false); caps.push(std.f64.INFINITY) }
+    for _ in 0..8 {
+        let changed = false
+        for i in 0..m {
+            if i % 128 == 0 && expired(deadline) { return false }
+            if redundant[i] { continue }
+            let low: f64 = 0.0
+            let high: f64 = 0.0
+            for k in p.a.ptr[i]..p.a.ptr[i+1] {
+                let v = p.a.val[k]
+                let r = bounds[p.a.col[k]]
+                low = rm_round_sum(low, rm_round_product(v, if v > 0.0 { r.lo } else { r.hi }).lo).lo
+                high = rm_round_sum(high, rm_round_product(v, if v > 0.0 { r.hi } else { r.lo }).hi).hi
+            }
+            if !low.is_finite() { low = -std.f64.INFINITY }
+            if !high.is_finite() { high = std.f64.INFINITY }
+            let l = p.row_lower[i]
+            let h = p.row_upper[i]
+            if low >= l && high <= h { redundant[i] = true; continue }
+            if low > h || high < l { return false }
+            let cap = if !l.is_finite() { rm_round_sum(high, -h).hi }
+                      else if !h.is_finite() { rm_round_sum(l, -low).hi } else { std.f64.INFINITY }
+            let upper = rm_round_sum(h, -low).hi
+            let lower = rm_round_sum(high, -l).hi
+            for k in p.a.ptr[i]..p.a.ptr[i+1] {
+                let j = p.a.col[k]
+                let v = p.a.val[k]
+                if integer[j] && bounds[j].lo < bounds[j].hi {
+                    if cap > 0.0 && v.abs() > cap { caps[i] = cap }
+                    if ru_tighten(mut bounds[j], v, upper) { changed = true }
+                    if ru_tighten(mut bounds[j], -v, lower) { changed = true }
+                }
+            }
+        }
+        if !changed { break }
+    }
+    let free = 0u64
+    let removed = 0u64
+    let capped = false
+    for v in bounds { if v.lo != v.hi { free += 1 } }
+    for i in 0..m {
+        if redundant[i] { removed += 1 }
+        if caps[i].is_finite() { capped = true }
+    }
+    !(free == n && !capped && removed <= m/20) && !(free == 0 && removed != m)
+}
+
+test "opposite gated integer columns admit no bounded nonzero lift" {
+    let inf = std.f64.INFINITY
+    let p = Problem {
+        a: Csr {
+            ptr: [0,4,6,8,10,12,14,16,20],
+            col: [0,1,2,3, 0,4, 1,5, 2,6, 3,7, 4,5, 6,7, 0,1,2,3],
+            val: [1.0,-1.0,-3.0,3.0, 1.0,-2.0, 1.0,-2.0, 1.0,-2.0, 1.0,-2.0, 1.0,1.0, 1.0,1.0, -1.0,-1.0,-1.0,-1.0]
+        },
+        row_lower: [0.0,-inf,-inf,-inf,-inf,-inf,-inf,-inf],
+        row_upper: [0.0,0.0,0.0,0.0,0.0,1.0,1.0,-1.0],
+        c: zeros(8), lower: zeros(8), upper: [2.0,2.0,2.0,2.0,1.0,1.0,1.0,1.0], integers: [0,1,2,3,4,5,6,7]
+    }
+    assert ru_kernel(p, std.u64.MAX)
+    p.row_upper[5] = 2.0
+    assert !ru_kernel(p, std.u64.MAX)
+    p.row_upper[5] = 1.0
+    p.a.val[2] = -2.0
+    p.a.val[3] = 2.0
+    assert !ru_kernel(p, std.u64.MAX)
+}
+
+test "equal binary switch columns collapse into counts for slice proofs" {
+    let p = Problem {
+        a: Csr { ptr: [0,3,6], col: [0,1,2,0,1,2], val: [1.0,-2.0,-2.0,-1.0,1.0,1.0] },
+        row_lower: [2.0,0.0], row_upper: [2.0,0.0],
+        c: zeros(3), lower: [-5.0,0.0,0.0], upper: [5.0,1.0,1.0], integers: [1,2]
+    }
+    assert !rm_unreduced(p, std.u64.MAX)
+    p.row_lower[0] = -1.0
+    p.row_upper[0] = -1.0
+    assert rm_unreduced(p, std.u64.MAX)
+}
+
+test "capacity links with open upper bounds preserve original columns" {
+    let inf = std.f64.INFINITY
+    let p = Problem {
+        a: Csr { ptr: [0,2,4,6,8,12], col: [0,4,1,5,2,6,3,7,4,5,6,7],
+                 val: [-4.0,1.0,-5.0,1.0,-6.0,1.0,-8.0,1.0,1.0,1.0,1.0,1.0] },
+        row_lower: [-inf,-inf,-inf,-inf,11.0], row_upper: [0.0,0.0,0.0,0.0,11.0],
+        c: [3.0,4.0,5.0,2.0,1.0,2.0,3.0,4.0], lower: zeros(8),
+        upper: [1.0,1.0,1.0,1.0,inf,inf,inf,inf], integers: [0,1,2,3]
+    }
+    assert rm_unreduced(p, std.u64.MAX)
+    p.c[0] = -1.0
+    assert !rm_unreduced(p, std.u64.MAX)
+}

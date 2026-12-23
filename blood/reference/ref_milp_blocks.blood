@@ -1,0 +1,254 @@
+namespace jkopt
+
+// src/pdlp/milp/blocks.rs, for binary unit covers. Removed rows link
+// independent blocks. Local plans are indexed by usage in up to three
+// rows and joined by retaining one cost layer per block.
+priv struct RmBlock {
+    priv cols: Vec<u64> = []
+    priv rows: Vec<u64> = []
+}
+
+priv fn rm_split(p: Problem, cols: Csr, rows: Vec<u64>, count: u64,
+    deadline: u64) -> Option<Vec<RmBlock>> {
+    let visited: Vec<bool> = Vec.with_capacity(p.row_lower.len())
+    for _ in p.row_lower { visited.push(false) }
+    for k in 0..count { visited[rows[k]] = true }
+    let seen: Vec<bool> = Vec.with_capacity(p.c.len())
+    for _ in p.c { seen.push(false) }
+    let blocks: Vec<RmBlock> = []
+    for j in 0..p.c.len() {
+        if seen[j] { continue }
+        seen[j] = true
+        if blocks.len() == 512 || expired(deadline) { return .None }
+        let block = RmBlock { cols: [j] }
+        let k = 0u64
+        while k < block.cols.len() {
+            if k % 256 == 255 && expired(deadline) { return .None }
+            let col = block.cols[k]
+            for a in cols.ptr[col]..cols.ptr[col+1] {
+                let i = cols.col[a]
+                if visited[i] { continue }
+                visited[i] = true
+                block.rows.push(i)
+                for b in p.a.ptr[i]..p.a.ptr[i+1] {
+                    let c = p.a.col[b]
+                    if !seen[c] {
+                        seen[c] = true
+                        block.cols.push(c)
+                    }
+                }
+            }
+            k += 1
+        }
+        blocks.push(move block)
+    }
+    .Some(move blocks)
+}
+
+@derive(Copy)
+priv struct RmPlan {
+    priv usage: [i64; 3] = [0; 3]
+    priv cost: i64 = 0
+    priv code: u64
+}
+
+priv fn rm_decode(block: RmBlock, code: u64, mut x: Vec<f64>) {
+    let value = code
+    for j in block.cols {
+        x[j] = (value % 2).to_f64()
+        value /= 2
+    }
+}
+
+priv fn rm_plan_order(a: RmPlan, b: RmPlan) -> Ordering {
+    for k in 0..3 {
+        if a.usage[k] != b.usage[k] { return a.usage[k].cmp(b.usage[k]) }
+    }
+    if a.cost != b.cost { return a.cost.cmp(b.cost) }
+    a.code.cmp(b.code)
+}
+
+priv fn rm_plans(p: Problem, block: RmBlock, weights: Vec<[i64; 3]>, mut x: Vec<f64>,
+    deadline: u64) -> Option<Vec<RmPlan>> {
+    let plans: Vec<RmPlan> = []
+    for code in 0..(1u64 << block.cols.len()) {
+        if code % 128 == 0 && expired(deadline) { return .None }
+        rm_decode(block, code, mut x)
+        let fits = true
+        for i in block.rows {
+            let value = re_dot(p.a, i, x)
+            if value < p.row_lower[i] || value > p.row_upper[i] { fits = false; break }
+        }
+        if !fits { continue }
+        let plan = RmPlan { code }
+        for j in block.cols {
+            let v = x[j].to_i64()
+            plan.cost += v * p.c[j].to_i64()
+            for r in 0..3 { plan.usage[r] += v * weights[j][r] }
+        }
+        plans.push(plan)
+    }
+    plans.sort_by(|a, b| rm_plan_order(a, b))
+    let used = 0u64
+    for k in 0..plans.len() {
+        let plan = plans[k]
+        if used > 0 && plan.usage == plans[used-1].usage { continue }
+        plans[used] = plan
+        used += 1
+    }
+    while plans.len() > used { let _ = plans.pop() ?? return .None }
+    if plans.is_empty() { .None } else { .Some(move plans) }
+}
+
+priv fn rm_index(v: [u64; 3], shape: [u64; 3]) -> u64 {
+    (v[2] * shape[1] + v[1]) * shape[0] + v[0]
+}
+
+priv fn rm_master(p: Problem, blocks: Vec<RmBlock>, rows: Vec<u64>, count: u64,
+    deadline: u64) -> Option<Vec<f64>> {
+    let weights: Vec<[i64; 3]> = Vec.with_capacity(p.c.len())
+    for _ in p.c { weights.push([0; 3]) }
+    for r in 0..count {
+        let i = rows[r]
+        for k in p.a.ptr[i]..p.a.ptr[i+1] { weights[p.a.col[k]][r] = p.a.val[k].to_i64() }
+    }
+    let x = zeros(p.c.len())
+    let plans: Vec<Vec<RmPlan>> = Vec.with_capacity(blocks.len())
+    for block in blocks {
+        let .Some(list) = rm_plans(p, block, weights, mut x, deadline) else { return .None }
+        plans.push(move list)
+    }
+    let shape: [u64; 3] = [1; 3]
+    let lower: [u64; 3] = [0; 3]
+    for r in 0..count {
+        let shift = 0i64
+        let span = 0i64
+        let step = 0i64
+        for list in mut plans {
+            let start = std.i64.MAX
+            for plan in list { start = std.num.min(start, plan.usage[r]) }
+            shift += start
+            let width = 0i64
+            for plan in mut list {
+                plan.usage[r] -= start
+                width = std.num.max(width, plan.usage[r])
+                if step != 1 {
+                    let b = plan.usage[r]
+                    while b != 0 { let t = step % b; step = b; b = t }
+                }
+            }
+            span += width
+        }
+        step = std.num.max(step, 1)
+        let lo = (std.num.max(1i64 - shift, 0) + step - 1) / step
+        let hi = span / step
+        if hi < lo || hi >= 65536 { return .None }
+        if step > 1 {
+            for list in mut plans { for plan in mut list { plan.usage[r] /= step } }
+        }
+        lower[r] = lo.to_u64()
+        shape[r] = hi.to_u64() + 1
+    }
+    if lower == [0u64; 3] { return .None }
+    let size = shape[0] * shape[1] * shape[2]
+    let budget = std.num.min(16384 * p.c.len(), 12000000)
+    let length = 0u64
+    for list in plans { length += list.len() }
+    if size > 65536 || size * plans.len() > 1000000 || length > budget / size { return .None }
+    let inf = std.i64.MAX / 2
+    let layers: Vec<i64> = Vec.with_capacity(size * (plans.len()+1))
+    for _ in 0..(size * (plans.len()+1)) { layers.push(inf) }
+    layers[0] = 0
+    let reachable: [u64; 3] = [1; 3]
+    for k in 0..plans.len() {
+        let extent = reachable
+        for plan in plans[k] {
+            if expired(deadline) { return .None }
+            let delta: [u64; 3] = [0; 3]
+            let fits = true
+            for r in 0..3 {
+                delta[r] = plan.usage[r].to_u64()
+                if delta[r] >= shape[r] { fits = false; break }
+            }
+            if !fits { continue }
+            let offset = rm_index(delta, shape)
+            for r in 0..3 { extent[r] = std.num.max(extent[r], std.num.min(reachable[r] + delta[r], shape[r])) }
+            let len = std.num.min(reachable[0], shape[0] - delta[0])
+            for z in 0..std.num.min(reachable[2], shape[2] - delta[2]) {
+                for y in 0..std.num.min(reachable[1], shape[1] - delta[1]) {
+                    let first = k * size + rm_index([0, y, z], shape)
+                    for i in first..(first + len) {
+                        let j = i + size + offset
+                        layers[j] = std.num.min(layers[j], layers[i] + plan.cost)
+                    }
+                }
+            }
+        }
+        reachable = extent
+    }
+    let best = inf / 2
+    let state: [u64; 3] = [0; 3]
+    for z in lower[2]..shape[2] {
+        for y in lower[1]..shape[1] {
+            for a in lower[0]..shape[0] {
+                let value = layers[size * plans.len() + rm_index([a,y,z], shape)]
+                if value < best { best = value; state = [a,y,z] }
+            }
+        }
+    }
+    if best == inf / 2 || expired(deadline) { return .None }
+    let k = plans.len()
+    while k > 0 {
+        k -= 1
+        let target = layers[(k + 1) * size + rm_index(state, shape)]
+        let found = false
+        for plan in plans[k] {
+            let prev = state
+            let fits = true
+            for r in 0..3 {
+                if plan.usage[r] > state[r].to_i64() { fits = false; break }
+                prev[r] -= plan.usage[r].to_u64()
+            }
+            if !fits || layers[k * size + rm_index(prev, shape)] + plan.cost != target { continue }
+            rm_decode(blocks[k], plan.code, mut x)
+            state = prev
+            found = true
+            break
+        }
+        if !found { return .None }
+    }
+    if rm_candidate(p, mut x) is .Some(cost) {
+        if cost == p.c0 + best.to_f64() { return .Some(move x) }
+    }
+    .None
+}
+
+priv fn rm_blocks(p: Problem, deadline: u64) -> Option<Vec<f64>> {
+    let n = p.c.len()
+    if n < 12 || n > 4096 || p.row_lower.len() > 8192 || p.a.val.len() > 32768
+        || p.c0.abs() > 1125899906842624.0 || expired(deadline) { return .None }
+    let rows: Vec<u64> = []
+    for i in 0..p.row_lower.len() { if p.a.ptr[i+1] - p.a.ptr[i] >= 2 { rows.push(i) } }
+    rows.sort_by(|i, j| {
+        let a = p.a.ptr[i+1] - p.a.ptr[i]
+        let b = p.a.ptr[j+1] - p.a.ptr[j]
+        if a == b { i.cmp(j) } else { b.cmp(a) }
+    })
+    let columns = re_transpose(p.a, n)
+    for count in 0..=std.num.min(3u64, rows.len()) {
+        let .Some(blocks) = rm_split(p, columns, rows, count, deadline) else { return .None }
+        if blocks.len() < 2 { continue }
+        let work = 0u64
+        let any = false
+        for b in blocks {
+            if b.cols.len() > 12 { work = 2000001; break }
+            let weight = b.cols.len()
+            for i in b.rows { any = true; weight += p.a.ptr[i+1] - p.a.ptr[i] }
+            work += weight * (1u64 << b.cols.len())
+            if work > 2000000 { break }
+        }
+        if !any || work > 2000000 { continue }
+        return rm_master(p, blocks, rows, count, deadline)
+    }
+    .None
+}

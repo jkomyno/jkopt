@@ -1,0 +1,142 @@
+namespace jkopt
+
+// src/pdlp/milp/odd_cycle.rs. Vertices j and n+j stand for x and 1-x.
+priv fn rm_inequality(mut cycle: Vec<u64>, x: Vec<f64>, limit: f64) -> Option<RmCut> {
+    let n = x.len()
+    let activity = 0.0
+    cycle.sort_by { (a: u64, b: u64) -> Ordering => (a % n).cmp(b % n) }
+    for i in 1..cycle.len() { if cycle[i - 1] % n == cycle[i] % n { return .None } }
+    let bound = limit
+    for v in cycle {
+        if v < n { activity += x[v] }
+        else { activity -= x[v - n]; bound -= 1.0 }
+    }
+    if activity <= bound + 1e-6 { return .None }
+    let cut = RmCut { rhs: bound }
+    for v in cycle {
+        cut.cols.push(v % n)
+        cut.vals.push(if v < n { 1.0 } else { -1.0 })
+    }
+    .Some(move cut)
+}
+
+priv fn rm_extend(mut clique: Vec<u64>, neighbors: Vec<Vec<u64>>, n: u64, mut work: u64) {
+    let root = clique[0]
+    for i in clique { if neighbors[i].len() < neighbors[root].len() { root = i } }
+    for k in neighbors[root] {
+        for j in clique {
+            if work < neighbors[j].len() { return }
+            work -= neighbors[j].len()
+        }
+        let fits = for j in clique {
+            if j % n == k % n || !neighbors[j].contains(k) { break false }
+        } else { true }
+        if fits { clique.push(k) }
+    }
+}
+
+priv fn rm_odd_cycles(x: Vec<f64>, edges: Vec<RmConflict>, deadline: u64) -> Vec<RmCut> {
+    let cuts: Vec<RmCut> = []
+    if edges.len() < 3 || expired(deadline) { return move cuts }
+    let neighbors: Vec<Vec<u64>> = []
+    let membership: Vec<u32> = []
+    let depth: Vec<u64> = []
+    let parent = rm_u64s(2 * x.len())
+    for _ in 0..parent.len() { neighbors.push([]); membership.push(0); depth.push(std.u64.MAX) }
+    for e in edges { neighbors[e.a].push(e.b); neighbors[e.b].push(e.a) }
+    let work = 262144u64
+    let queue: Vec<u64> = []
+    let cycle: Vec<u64> = []
+    for root in 0..neighbors.len() {
+        if neighbors[root].is_empty() || depth[root] != std.u64.MAX { continue }
+        depth[root] = 0
+        queue.clear()
+        queue.push(root)
+        let head = 0u64
+        while head < queue.len() {
+            if expired(deadline) { return move cuts }
+            let u = queue[head]
+            head += 1
+            for v in neighbors[u] {
+                if depth[v] == std.u64.MAX {
+                    depth[v] = depth[u] + 1
+                    parent[v] = u
+                    queue.push(v)
+                    continue
+                }
+                if u >= v || depth[u] != depth[v] { continue }
+                let a = u
+                let b = v
+                cycle.clear()
+                while a != b && cycle.len() < 30 {
+                    cycle.push(a)
+                    cycle.push(b)
+                    a = parent[a]
+                    b = parent[b]
+                }
+                if a != b { continue }
+                cycle.push(a)
+                if cycle.len() == 3 && (membership[u] & membership[v] & membership[a]) != 0 { continue }
+                let limit = (cycle.len() / 2).to_f64()
+                let cut = rm_inequality(mut cycle, x, limit) ?? continue
+                if cycle.len() == 3 && work > 0 {
+                    rm_extend(mut cycle, neighbors, x.len(), mut work)
+                    if cycle.len() > 3 {
+                        if rm_inequality(mut cycle, x, limit) is .Some(stronger) { cut = move stronger }
+                    }
+                }
+                let duplicate = for prev in cuts {
+                    if prev.cols == cut.cols && prev.vals == cut.vals && prev.rhs == cut.rhs { break true }
+                } else { false }
+                if duplicate { continue }
+                if limit == 1.0 && cycle.len() > 3 {
+                    for j in cycle { membership[j] |= 1u32 << cuts.len().to_u32() }
+                }
+                cuts.push(move cut)
+                if cuts.len() == 32 { return move cuts }
+            }
+        }
+    }
+    move cuts
+}
+
+test "all signs of short odd cycles preserve feasible binary assignments" {
+    for n in 3..=7u64 {
+        for signs in 0..(1u64 << n) {
+            let p = Problem { lower: zeros(n) }
+            let integer: Vec<bool> = []
+            let x: Vec<f64> = []
+            for i in 0..n {
+                integer.push(true)
+                x.push(0.5)
+                p.upper.push(1.0)
+                p.row_lower.push(std.f64.NEG_INFINITY)
+                let bound: f64 = 1.0
+                for j in [i, (i + 1) % n] {
+                    let negative = (signs >> j) & 1 == 1
+                    if negative { bound -= 1.0 }
+                    p.a.col.push(j)
+                    p.a.val.push(if negative { -1.0 } else { 1.0 })
+                }
+                p.a.ptr.push(p.a.col.len())
+                p.row_upper.push(bound)
+            }
+            let cuts = rm_cover_cuts(p, integer, x, n, std.u64.MAX)
+            assert cuts.len() == n % 2
+            for cut in cuts {
+                for mask in 0..(1u64 << n) {
+                    let chosen = mask ^ signs
+                    let feasible = for i in 0..n {
+                        if ((chosen >> i) & (chosen >> ((i + 1) % n)) & 1) != 0 { break false }
+                    } else { true }
+                    if !feasible { continue }
+                    let v: f64 = 0.0
+                    for k in 0..cut.cols.len() {
+                        if ((mask >> cut.cols[k]) & 1) != 0 { v += cut.vals[k] }
+                    }
+                    assert v <= cut.rhs
+                }
+            }
+        }
+    }
+}

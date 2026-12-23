@@ -1,0 +1,470 @@
+namespace jkopt
+
+@export("jkopt_problem_free")
+pub fn c_problem_free(arg_p: Option<std.ffi.MutPtr<CHandle>>) {
+    let p = arg_p ?? std.ffi.MutPtr.null<CHandle>()
+    provide { CHandles } {
+        provide { std.Unsafe } {
+            c_free_handle(p)
+        }
+    }
+}
+
+@export("jkopt_solution_free")
+pub fn c_solution_free(arg_p: Option<std.ffi.MutPtr<CHandle>>) {
+    let p = arg_p ?? std.ffi.MutPtr.null<CHandle>()
+    provide { CHandles } {
+        provide { std.Unsafe } {
+            c_free_handle(p)
+        }
+    }
+}
+
+@export("jkopt_solver_free")
+pub fn c_solver_free(arg_p: Option<std.ffi.MutPtr<CHandle>>) {
+    let p = arg_p ?? std.ffi.MutPtr.null<CHandle>()
+    provide { CHandles } {
+        provide { std.Unsafe } {
+            c_free_handle(p)
+        }
+    }
+}
+
+@export("jkopt_sensitivity_free")
+pub fn c_sensitivity_free(arg_p: Option<std.ffi.MutPtr<CHandle>>) {
+    let p = arg_p ?? std.ffi.MutPtr.null<CHandle>()
+    provide { CHandles } {
+        provide { std.Unsafe } {
+            c_free_handle(p)
+        }
+    }
+}
+
+@export("jkopt_problem_new")
+pub fn c_problem_new(
+    sense: u32,
+    n: u64,
+    m: u64,
+    arg_obj: Option<std.ffi.Ptr<f64>>,
+    arg_row: Option<std.ffi.Ptr<u32>>,
+    arg_col: Option<std.ffi.Ptr<u32>>,
+    arg_val: Option<std.ffi.Ptr<f64>>,
+    arg_rl: Option<std.ffi.Ptr<f64>>,
+    arg_ru: Option<std.ffi.Ptr<f64>>,
+    arg_vl: Option<std.ffi.Ptr<f64>>,
+    arg_vu: Option<std.ffi.Ptr<f64>>,
+    arg_out: Option<std.ffi.MutPtr<std.ffi.MutPtr<CHandle>>>
+) -> i32 {
+    let obj = arg_obj ?? std.ffi.Ptr.null<f64>()
+    let row = arg_row ?? std.ffi.Ptr.null<u32>()
+    let col = arg_col ?? std.ffi.Ptr.null<u32>()
+    let val = arg_val ?? std.ffi.Ptr.null<f64>()
+    let rl = arg_rl ?? std.ffi.Ptr.null<f64>()
+    let ru = arg_ru ?? std.ffi.Ptr.null<f64>()
+    let vl = arg_vl ?? std.ffi.Ptr.null<f64>()
+    let vu = arg_vu ?? std.ffi.Ptr.null<f64>()
+    let out = arg_out ?? std.ffi.MutPtr.null<std.ffi.MutPtr<CHandle>>()
+    provide { CHandles } {
+        provide { std.Unsafe } {
+            if out.is_null() { return c_null() }
+            out.write(std.ffi.MutPtr.null<CHandle>())
+            if sense > 1 || n > std.u32.MAX.to_u64() || m > std.u32.MAX.to_u64() { return c_invalid() }
+            if n != 0 && obj.is_null() { return c_null() }
+            let p = Problem { maximize: sense == 1 }
+            let code = c_matrix(mut p.a, m, n, row, col, val, 1.0)
+            if code != 0 { return code }
+            p.c = c_array(obj, n, 0.0)
+            if p.maximize { for v in mut p.c { v = -v } }
+            p.lower = c_array(vl, n, std.f64.NEG_INFINITY)
+            p.upper = c_array(vu, n, std.f64.INFINITY)
+            p.row_lower = c_array(rl, m, std.f64.NEG_INFINITY)
+            p.row_upper = c_array(ru, m, std.f64.INFINITY)
+            if !valid_bounds(p.lower, p.upper) { return CHandles.fail_code(2, c"invalid variable bounds") }
+            if !valid_model(p) { return c_invalid() }
+            let model = c_pack_model(p)
+            if model.is_null() { return c_oom() }
+            c_store(out, CHandle { model })
+        }
+    }
+}
+
+@export("jkopt_problem_set_offset")
+pub fn c_problem_set_offset(arg_dst: Option<std.ffi.MutPtr<CHandle>>, offset: f64) -> i32 {
+    let dst = arg_dst ?? std.ffi.MutPtr.null<CHandle>()
+    provide { CHandles } {
+        provide { std.Unsafe } {
+            if dst.is_null() { return c_null() }
+            let p = c_model(dst.read())
+            p.c0 = if p.maximize { -offset } else { offset }
+            c_replace(dst, p)
+        }
+    }
+}
+
+@export("jkopt_problem_add_cone")
+pub fn c_problem_add_cone(
+    arg_dst: Option<std.ffi.MutPtr<CHandle>>,
+    first: u64,
+    size: u64,
+    arg_offset: Option<std.ffi.Ptr<f64>>
+) -> i32 {
+    let dst = arg_dst ?? std.ffi.MutPtr.null<CHandle>()
+    let offset = arg_offset ?? std.ffi.Ptr.null<f64>()
+    provide { CHandles } {
+        provide { std.Unsafe } {
+            if dst.is_null() { return c_null() }
+            let p = c_model(dst.read())
+            let m = p.row_lower.len()
+            if first > m || size < 2 || size > m - first { return c_invalid() }
+            if offset.is_null() { return c_null() }
+            p.cones.push(Cone { start: first, offset: c_array(offset, size, 0.0) })
+            p.cones.sort_by(|a, b| a.start.cmp(b.start))
+            c_replace(dst, p)
+        }
+    }
+}
+
+@export("jkopt_problem_set_quadratic")
+pub fn c_problem_set_quadratic(
+    arg_dst: Option<std.ffi.MutPtr<CHandle>>,
+    arg_row: Option<std.ffi.Ptr<u32>>,
+    arg_col: Option<std.ffi.Ptr<u32>>,
+    arg_val: Option<std.ffi.Ptr<f64>>
+) -> i32 {
+    let dst = arg_dst ?? std.ffi.MutPtr.null<CHandle>()
+    let row = arg_row ?? std.ffi.Ptr.null<u32>()
+    let col = arg_col ?? std.ffi.Ptr.null<u32>()
+    let val = arg_val ?? std.ffi.Ptr.null<f64>()
+    provide { CHandles } {
+        provide { std.Unsafe } {
+            if dst.is_null() { return c_null() }
+            let p = c_model(dst.read())
+            let n = p.c.len()
+            let q = Csr {}
+            let code = c_matrix(mut q, n, n, row, col, val, if p.maximize { -1.0 } else { 1.0 })
+            if code != 0 { return code }
+            if (try validate_hessian(q, 0)).is_err() { return c_invalid() }
+            p.q = move q
+            c_replace(dst, p)
+        }
+    }
+}
+
+@export("jkopt_solver_set_objective")
+pub fn c_solver_set_objective(
+    arg_dst: Option<std.ffi.MutPtr<CHandle>>,
+    arg_obj: Option<std.ffi.Ptr<f64>>
+) -> i32 {
+    let dst = arg_dst ?? std.ffi.MutPtr.null<CHandle>()
+    let obj = arg_obj ?? std.ffi.Ptr.null<f64>()
+    provide { CHandles } {
+        provide { std.Unsafe } {
+            if dst.is_null() { return c_null() }
+            let p = c_model(dst.read())
+            if !p.c.is_empty() && obj.is_null() { return c_null() }
+            p.c = c_array(obj, p.c.len(), 0.0)
+            if p.maximize { for v in mut p.c { v = -v } }
+            c_replace(dst, p)
+        }
+    }
+}
+
+@export("jkopt_solver_set_row_bounds")
+pub fn c_solver_set_row_bounds(
+    arg_dst: Option<std.ffi.MutPtr<CHandle>>,
+    arg_lo: Option<std.ffi.Ptr<f64>>,
+    arg_hi: Option<std.ffi.Ptr<f64>>
+) -> i32 {
+    let dst = arg_dst ?? std.ffi.MutPtr.null<CHandle>()
+    let lo = arg_lo ?? std.ffi.Ptr.null<f64>()
+    let hi = arg_hi ?? std.ffi.Ptr.null<f64>()
+    provide { CHandles } {
+        provide { std.Unsafe } {
+            if dst.is_null() { return c_null() }
+            let p = c_model(dst.read())
+            let count = p.row_lower.len()
+            p.row_lower = c_array(lo, count, std.f64.NEG_INFINITY)
+            p.row_upper = c_array(hi, count, std.f64.INFINITY)
+            c_replace(dst, p)
+        }
+    }
+}
+
+@export("jkopt_solver_set_var_bounds")
+pub fn c_solver_set_var_bounds(
+    arg_dst: Option<std.ffi.MutPtr<CHandle>>,
+    arg_lo: Option<std.ffi.Ptr<f64>>,
+    arg_hi: Option<std.ffi.Ptr<f64>>
+) -> i32 {
+    let dst = arg_dst ?? std.ffi.MutPtr.null<CHandle>()
+    let lo = arg_lo ?? std.ffi.Ptr.null<f64>()
+    let hi = arg_hi ?? std.ffi.Ptr.null<f64>()
+    provide { CHandles } {
+        provide { std.Unsafe } {
+            if dst.is_null() { return c_null() }
+            let p = c_model(dst.read())
+            let count = p.lower.len()
+            p.lower = c_array(lo, count, std.f64.NEG_INFINITY)
+            p.upper = c_array(hi, count, std.f64.INFINITY)
+            c_replace(dst, p)
+        }
+    }
+}
+
+@export("jkopt_solver_problem")
+pub fn c_solver_problem(
+    arg_solver: Option<std.ffi.Ptr<CHandle>>,
+    arg_out: Option<std.ffi.MutPtr<std.ffi.MutPtr<CHandle>>>
+) -> i32 {
+    let solver = arg_solver ?? std.ffi.Ptr.null<CHandle>()
+    let out = arg_out ?? std.ffi.MutPtr.null<std.ffi.MutPtr<CHandle>>()
+    provide { CHandles } {
+        provide { std.Unsafe } {
+            if out.is_null() { return c_null() }
+            out.write(std.ffi.MutPtr.null<CHandle>())
+            if solver.is_null() { return c_null() }
+            let model = c_pack_model(c_model(solver.read()))
+            if model.is_null() { return c_oom() }
+            c_store(out, CHandle { model })
+        }
+    }
+}
+
+@export("jkopt_solver_new")
+pub fn c_solver_new(
+    arg_problem: Option<std.ffi.Ptr<CHandle>>,
+    arg_options: Option<std.ffi.Ptr<CSettings>>,
+    arg_ctrl: Option<std.ffi.MutPtr<u8>>,
+    arg_out: Option<std.ffi.MutPtr<std.ffi.MutPtr<CHandle>>>
+) -> i32 {
+    let problem = arg_problem ?? std.ffi.Ptr.null<CHandle>()
+    let options = arg_options ?? std.ffi.Ptr.null<CSettings>()
+    let ctrl = arg_ctrl ?? std.ffi.MutPtr.null<u8>()
+    let out = arg_out ?? std.ffi.MutPtr.null<std.ffi.MutPtr<CHandle>>()
+    provide { CHandles } {
+        provide { std.Unsafe } {
+            if out.is_null() { return c_null() }
+            out.write(std.ffi.MutPtr.null<CHandle>())
+            if problem.is_null() { return c_null() }
+            let settings = if options.is_null() { CSettings {} } else { options.read() }
+            if !c_valid_settings(settings) || settings.method > 3 { return c_invalid() }
+            let p = c_model(problem.read())
+            if settings.threads > 1 && (settings.method != 1 || !p.q.val.is_empty() || !p.cones.is_empty()) { return c_unsupported() }
+            if (settings.method == 2 && !p.q.val.is_empty()) || (settings.method > 1 && !p.cones.is_empty()) { return c_unsupported() }
+            let model = c_pack_model(p)
+            if model.is_null() { return c_oom() }
+            if !ctrl.is_null() { CHandles.retain(ctrl) }
+            c_store(out, CHandle { model, settings, control: ctrl })
+        }
+    }
+}
+
+@export("jkopt_solution_info")
+pub fn c_solution_info(
+    arg_s: Option<std.ffi.Ptr<CHandle>>,
+    arg_info: Option<std.ffi.MutPtr<CInfo>>
+) -> i32 {
+    let s = arg_s ?? std.ffi.Ptr.null<CHandle>()
+    let info = arg_info ?? std.ffi.MutPtr.null<CInfo>()
+    provide { CHandles } {
+        provide { std.Unsafe } {
+            if s.is_null() || info.is_null() { return c_null() }
+            info.write(s.read().info)
+            0
+        }
+    }
+}
+
+@export("jkopt_solution_x")
+pub fn c_solution_x(
+    arg_s: Option<std.ffi.Ptr<CHandle>>,
+    arg_dest: Option<std.ffi.MutPtr<f64>>,
+    len: u64
+) -> i32 {
+    let s = arg_s ?? std.ffi.Ptr.null<CHandle>()
+    let dest = arg_dest ?? std.ffi.MutPtr.null<f64>()
+    provide { CHandles } {
+        provide { std.Unsafe } {
+            if s.is_null() || (len > 0 && dest.is_null()) { return c_null() }
+            let h = s.read()
+            if len != h.info.num_x { return c_invalid() }
+            let start = 1u64
+            for j in 0..len { dest.write_at(j, std.f64.from_bits(h.point.read_at(start + j))) }
+            0
+        }
+    }
+}
+
+@export("jkopt_solution_y")
+pub fn c_solution_y(
+    arg_s: Option<std.ffi.Ptr<CHandle>>,
+    arg_dest: Option<std.ffi.MutPtr<f64>>,
+    len: u64
+) -> i32 {
+    let s = arg_s ?? std.ffi.Ptr.null<CHandle>()
+    let dest = arg_dest ?? std.ffi.MutPtr.null<f64>()
+    provide { CHandles } {
+        provide { std.Unsafe } {
+            if s.is_null() || (len > 0 && dest.is_null()) { return c_null() }
+            let h = s.read()
+            if len != h.info.num_y { return c_invalid() }
+            let start = h.info.num_x + 2
+            for j in 0..len { dest.write_at(j, std.f64.from_bits(h.point.read_at(start + j))) }
+            0
+        }
+    }
+}
+
+@export("jkopt_solver_solve")
+pub fn c_solver_solve(
+    arg_solver: Option<std.ffi.MutPtr<CHandle>>,
+    arg_out: Option<std.ffi.MutPtr<std.ffi.MutPtr<CHandle>>>
+) -> i32 {
+    let solver = arg_solver ?? std.ffi.MutPtr.null<CHandle>()
+    let out = arg_out ?? std.ffi.MutPtr.null<std.ffi.MutPtr<CHandle>>()
+    provide { CHandles, ControlApi, std.tasks.PoolTasks } {
+        provide { std.Unsafe } {
+            if out.is_null() { return c_null() }
+            out.write(std.ffi.MutPtr.null<CHandle>())
+            if solver.is_null() { return c_null() }
+            let h = solver.read()
+            let p = c_model(h)
+            c_run(mut p, h, h.settings.method.to_u64(), out, solver)
+        }
+    }
+}
+
+@export("jkopt_solve_milp")
+pub fn c_solve_milp(
+    arg_problem: Option<std.ffi.Ptr<CHandle>>,
+    arg_ints: Option<std.ffi.Ptr<u64>>,
+    count: u64,
+    arg_options: Option<std.ffi.Ptr<CSettings>>,
+    arg_ctrl: Option<std.ffi.MutPtr<u8>>,
+    arg_out: Option<std.ffi.MutPtr<std.ffi.MutPtr<CHandle>>>
+) -> i32 {
+    let problem = arg_problem ?? std.ffi.Ptr.null<CHandle>()
+    let ints = arg_ints ?? std.ffi.Ptr.null<u64>()
+    let options = arg_options ?? std.ffi.Ptr.null<CSettings>()
+    let ctrl = arg_ctrl ?? std.ffi.MutPtr.null<u8>()
+    let out = arg_out ?? std.ffi.MutPtr.null<std.ffi.MutPtr<CHandle>>()
+    provide { CHandles, ControlApi, std.tasks.PoolTasks } {
+        provide { std.Unsafe } {
+            if out.is_null() { return c_null() }
+            out.write(std.ffi.MutPtr.null<CHandle>())
+            if problem.is_null() || (count != 0 && ints.is_null()) { return c_null() }
+            let settings = if options.is_null() { CSettings {} } else { options.read() }
+            if !c_valid_settings(settings) || settings.tolerance >= 1.0 { return c_invalid() }
+            let p = c_model(problem.read())
+            if !p.q.val.is_empty() || !p.cones.is_empty() { return c_unsupported() }
+            let seen = zeros(p.c.len())
+            for i in 0..count {
+                let j = ints.read_at(i)
+                if j >= p.c.len() { return c_invalid() }
+                if seen[j] == 0.0 { p.integers.push(j); seen[j] = 1.0 }
+            }
+            c_run(mut p, CHandle { settings, control: ctrl }, 5, out, std.ffi.MutPtr.null<CHandle>())
+        }
+    }
+}
+
+@export("jkopt_sensitivity_new")
+pub fn c_sensitivity_new(
+    arg_problem: Option<std.ffi.Ptr<CHandle>>,
+    arg_result: Option<std.ffi.Ptr<CHandle>>,
+    arg_out: Option<std.ffi.MutPtr<std.ffi.MutPtr<CHandle>>>
+) -> i32 {
+    let problem = arg_problem ?? std.ffi.Ptr.null<CHandle>()
+    let result = arg_result ?? std.ffi.Ptr.null<CHandle>()
+    let out = arg_out ?? std.ffi.MutPtr.null<std.ffi.MutPtr<CHandle>>()
+    provide { CHandles } {
+        provide { std.Unsafe } {
+            if out.is_null() { return c_null() }
+            out.write(std.ffi.MutPtr.null<CHandle>())
+            if problem.is_null() || result.is_null() { return c_null() }
+            let h = result.read()
+            let p = c_model(problem.read())
+            if h.integer != 0 || !p.cones.is_empty() { return c_unsupported() }
+            if h.info.status != 0 || sensitivity(p, c_point(p, h)) is .None {
+                return CHandles.fail_code(4, c"solution is not differentiable")
+            }
+            let model = c_pack_model(p)
+            if model.is_null() { return c_oom() }
+            let point = c_pack_point(p, c_point(p, h))
+            if point.is_null() {
+                c_free_block(model)
+                return c_oom()
+            }
+            c_store(out, CHandle { model, point })
+        }
+    }
+}
+
+@export("jkopt_sensitivity_jvp")
+pub fn c_sensitivity_jvp(
+    arg_ptr: Option<std.ffi.MutPtr<CHandle>>,
+    arg_arrays: Option<std.ffi.Ptr<std.ffi.Ptr<f64>>>,
+    arg_x: Option<std.ffi.MutPtr<f64>>,
+    arg_y: Option<std.ffi.MutPtr<f64>>,
+    arg_cost: Option<std.ffi.MutPtr<f64>>
+) -> i32 {
+    let ptr = arg_ptr ?? std.ffi.MutPtr.null<CHandle>()
+    let arrays = arg_arrays ?? std.ffi.Ptr.null<std.ffi.Ptr<f64>>()
+    let x = arg_x ?? std.ffi.MutPtr.null<f64>()
+    let y = arg_y ?? std.ffi.MutPtr.null<f64>()
+    let cost = arg_cost ?? std.ffi.MutPtr.null<f64>()
+    provide { CHandles } {
+        provide { std.Unsafe } {
+            if ptr.is_null() || arrays.is_null() { return c_null() }
+            let h = ptr.read()
+            let p = c_model(h)
+            let .Some(s) = sensitivity(p, c_point(p, h)) else { return CHandles.fail_code(4, c"solution is not differentiable") }
+            let change = ProblemTangent {
+                objective: c_array(arrays.read_at(0), s.n, 0.0),
+                row_lower: c_array(arrays.read_at(1), s.m, 0.0),
+                row_upper: c_array(arrays.read_at(2), s.m, 0.0),
+                var_lower: c_array(arrays.read_at(3), s.n, 0.0),
+                var_upper: c_array(arrays.read_at(4), s.n, 0.0),
+                constraints: c_array(arrays.read_at(5), s.nnz, 0.0),
+                quadratic: c_array(arrays.read_at(6), s.qnnz, 0.0),
+            }
+            let .Some(delta) = sensitivity_jvp(s, change) else { return c_invalid() }
+            c_output(x, delta.x)
+            c_output(y, delta.y)
+            if !cost.is_null() { cost.write(delta.objective) }
+            0
+        }
+    }
+}
+
+@export("jkopt_sensitivity_vjp")
+pub fn c_sensitivity_vjp(
+    arg_ptr: Option<std.ffi.MutPtr<CHandle>>,
+    arg_x: Option<std.ffi.Ptr<f64>>,
+    arg_y: Option<std.ffi.Ptr<f64>>,
+    cost: f64,
+    arg_arrays: Option<std.ffi.Ptr<std.ffi.MutPtr<f64>>>
+) -> i32 {
+    let ptr = arg_ptr ?? std.ffi.MutPtr.null<CHandle>()
+    let x = arg_x ?? std.ffi.Ptr.null<f64>()
+    let y = arg_y ?? std.ffi.Ptr.null<f64>()
+    let arrays = arg_arrays ?? std.ffi.Ptr.null<std.ffi.MutPtr<f64>>()
+    provide { CHandles } {
+        provide { std.Unsafe } {
+            if ptr.is_null() || arrays.is_null() { return c_null() }
+            let h = ptr.read()
+            let p = c_model(h)
+            let .Some(s) = sensitivity(p, c_point(p, h)) else { return CHandles.fail_code(4, c"solution is not differentiable") }
+            let upstream = SolutionTangent { x: c_array(x, s.n, 0.0), y: c_array(y, s.m, 0.0), objective: cost }
+            let .Some(gradient) = sensitivity_vjp(s, upstream) else { return c_invalid() }
+            c_output(arrays.read_at(0), gradient.objective)
+            c_output(arrays.read_at(1), gradient.row_lower)
+            c_output(arrays.read_at(2), gradient.row_upper)
+            c_output(arrays.read_at(3), gradient.var_lower)
+            c_output(arrays.read_at(4), gradient.var_upper)
+            c_output(arrays.read_at(5), gradient.constraints)
+            c_output(arrays.read_at(6), gradient.quadratic)
+            0
+        }
+    }
+}

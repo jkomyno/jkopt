@@ -1,0 +1,283 @@
+namespace jkopt
+
+/// Fixed storage for an LP, convex QP or second-order cone program.
+/// A and symmetric PSD Q use row-major layout with stride 16. A cone
+/// starts at a nonzero cone_size and consumes that many rows, head first.
+/// Its rows constrain A x + offset. Costs are in minimization units.
+pub struct StaticPlan {
+    pub n: u64
+    pub m: u64
+    pub a: [f64; 512] = [0.0; 512]
+    pub q: [f64; 256] = [0.0; 256]
+    pub c: [f64; 16] = [0.0; 16]
+    pub lo: [f64; 16] = [std.f64.NEG_INFINITY; 16]
+    pub hi: [f64; 16] = [std.f64.INFINITY; 16]
+    pub row_lo: [f64; 32] = [std.f64.NEG_INFINITY; 32]
+    pub row_hi: [f64; 32] = [std.f64.INFINITY; 32]
+    pub offset: [f64; 32] = [0.0; 32]
+    pub cone_size: [u64; 32] = [0; 32]
+    /// Round dot products and PDHG updates to f32. Storage and residual
+    /// accumulation remain f64, including under this setting.
+    pub single: bool = false
+    pub tau: f64
+    pub sigma: f64
+}
+
+/// Primal and dual vectors. Only the first n and m coordinates are used.
+pub struct StaticPoint {
+    pub x: [f64; 16] = [0.0; 16]
+    pub y: [f64; 32] = [0.0; 32]
+}
+
+/// Reuse across solves with the same dimensions and cone layout.
+/// A failed solve preserves the previous accepted point.
+pub struct StaticState {
+    pub accepted: StaticPoint = StaticPoint {}
+    pub available: bool = false
+    priv current: StaticPoint = StaticPoint {}
+    priv next: StaticPoint = StaticPoint {}
+    priv extrapolated: [f64; 16] = [0.0; 16]
+}
+
+@derive(Copy, Eq)
+pub enum StaticStop {
+    Converged, IterationLimit, Deadline, InvalidInput, NumericalError, Rejected, DeviceError,
+}
+
+@derive(Copy, Eq)
+pub enum StaticSelection { Fresh, Previous, Unavailable }
+
+/// Maximum normalized primal violation, dual fixed-point error and complementarity.
+@derive(Copy)
+pub struct StaticReport {
+    pub stop: StaticStop = .InvalidInput
+    pub selection: StaticSelection = .Unavailable
+    pub iterations: u64 = 0
+    pub primal: f64 = std.f64.NAN
+    pub dual: f64 = std.f64.NAN
+    pub gap: f64 = std.f64.NAN
+}
+
+priv fn static_bounds(lo: f64, hi: f64) -> bool {
+    lo <= hi && lo < std.f64.INFINITY && hi > std.f64.NEG_INFINITY
+}
+
+priv fn static_valid(p: StaticPlan) -> bool {
+    if p.n > 16 || p.m > 32 || !p.tau.is_finite() || !p.sigma.is_finite()
+        || p.tau <= 0.0 || p.sigma <= 0.0 { return false }
+    for j in 0..p.n {
+        if !p.c[j].is_finite() || !static_bounds(p.lo[j], p.hi[j]) { return false }
+        for k in 0..p.n {
+            let a = p.q[j * 16 + k]
+            if !a.is_finite() || a != p.q[k * 16 + j] { return false }
+        }
+    }
+    let end: u64 = 0
+    for i in 0..p.m {
+        if !p.offset[i].is_finite() || !static_bounds(p.row_lo[i], p.row_hi[i]) { return false }
+        if p.cone_size[i] != 0 {
+            if i < end || p.cone_size[i] < 2 || p.cone_size[i] > p.m - i { return false }
+            end = i + p.cone_size[i]
+        }
+        for j in 0..p.n { if !p.a[16 * i + j].is_finite() { return false } }
+    }
+    true
+}
+
+priv fn static_word(p: StaticPlan, x: f64) -> f64 {
+    if p.single { x.to_f32().to_f64() } else { x }
+}
+
+priv fn static_row(p: StaticPlan, x: [f64], i: u64) -> f64 {
+    let v = 0.0
+    for j in 0..p.n { v += p.a[16 * i + j] * x[j] }
+    static_word(p, v)
+}
+
+priv fn static_error(x: f64, y: f64) -> f64 {
+    let scale = 1.0 + x.abs() + y.abs()
+    if !scale.is_finite() { return std.f64.INFINITY }
+    (x - y).abs() / scale
+}
+
+priv fn static_gap(v: f64, price: f64, lo: f64, hi: f64) -> f64 {
+    if price == 0.0 { return 0.0 }
+    let side = if price > 0.0 { lo } else { hi }
+    let slack = if side.is_finite() { (v - side).abs() } else { v.abs() }
+    let error = price.abs() * slack
+    if !error.is_finite() { return std.f64.INFINITY }
+    error / (1.0 + error)
+}
+
+// Project either a dual PDHG step or its fixed-point test. The latter
+// uses the current primal input, the former its extrapolation.
+priv fn static_dual(p: StaticPlan, x: [f64], y: [f64], mut out: [f64],
+                   mut report: StaticReport, measure: bool) -> bool {
+    let i: u64 = 0
+    while i < p.m {
+        if p.cone_size[i] == 0 {
+            let v = static_row(p, x, i)
+            let lo = p.row_lo[i]
+            let hi = p.row_hi[i]
+            let target = static_word(p, v - y[i] / p.sigma)
+            let side = std.num.clamp(target, lo, hi)
+            if !v.is_finite() || !target.is_finite() { return false }
+            out[i] = if side == target { 0.0 } else { static_word(p, p.sigma * (side - target)) }
+            if !out[i].is_finite() { return false }
+            if measure {
+                report.primal = std.num.max(report.primal, static_error(v, std.num.clamp(v, lo, hi)))
+                report.dual = std.num.max(report.dual, static_error(y[i], out[i]))
+                report.gap = std.num.max(report.gap, static_gap(v, y[i], lo, hi))
+            }
+            i += 1
+            continue
+        }
+        let end = i + p.cone_size[i]
+        let norm: f64 = 0.0
+        let tail: f64 = 0.0
+        let head: f64 = 0.0
+        let dot = 0.0
+        let y_norm: f64 = 0.0
+        for k in i..end {
+            let v = static_row(p, x, k) + p.offset[k]
+            out[k] = static_word(p, y[k] - p.sigma * v)
+            if !out[k].is_finite() { return false }
+            if k != i { norm = norm.hypot(out[k]) }
+            if measure {
+                if k == i { head = v } else { tail = tail.hypot(v) }
+                dot += y[k] * v
+                y_norm = y_norm.hypot(y[k])
+            }
+        }
+        if !norm.is_finite() { return false }
+        if out[i] < norm {
+            let radius = static_word(p, std.num.max(0.0, 0.5 * (out[i] + norm)))
+            if !radius.is_finite() { return false }
+            out[i] = radius
+            for k in (i + 1)..end {
+                out[k] = if radius == 0.0 { 0.0 } else { static_word(p, out[k] * (radius / norm)) }
+            }
+        }
+        if measure {
+            let scale = 1.0 + y_norm * tail.hypot(head)
+            if !scale.is_finite() || !dot.is_finite() { return false }
+            report.gap = std.num.max(report.gap, dot.abs() / scale)
+            if tail > head { report.primal = std.num.max(report.primal, static_error(tail, head)) }
+            for k in i..end { report.dual = std.num.max(report.dual, static_error(y[k], out[k])) }
+        }
+        i = end
+    }
+    true
+}
+
+priv fn static_candidate(p: StaticPlan, mut work: StaticState, mut r: StaticReport) -> bool {
+    r.primal = 0.0
+    r.dual = 0.0
+    r.gap = 0.0
+    for j in 0..p.n {
+        let v = work.current.x[j]
+        let curvature = 0.0
+        let coupling = 0.0
+        for k in 0..p.n { curvature += p.q[16 * j + k] * work.current.x[k] }
+        for i in 0..p.m { coupling += p.a[16 * i + j] * work.current.y[i] }
+        let gradient = static_word(p, p.c[j] + static_word(p, curvature) - static_word(p, coupling))
+        let shifted = static_word(p, v - p.tau * gradient)
+        if !shifted.is_finite() { return false }
+        let next = std.num.clamp(shifted, p.lo[j], p.hi[j])
+        work.next.x[j] = next
+        work.extrapolated[j] = static_word(p, 2.0 * next - v)
+        if !work.extrapolated[j].is_finite() { return false }
+        r.primal = std.num.max(r.primal, static_error(v, std.num.clamp(v, p.lo[j], p.hi[j])))
+        r.dual = std.num.max(r.dual, static_error(v, next))
+        r.gap = std.num.max(r.gap, static_gap(v, gradient, p.lo[j], p.hi[j]))
+    }
+    static_dual(p, work.current.x, work.current.y, mut work.next.y, mut r, true)
+        && r.primal.is_finite() && r.dual.is_finite() && r.gap.is_finite()
+}
+
+/// Run fixed-size PDHG with caller-selected safe positive step sizes.
+/// A zero tick count or a false acceptance decision preserves the last point.
+/// Invalid dimensions, bounds, steps and cone spans fail before iteration.
+pub fn static_solve(p: StaticPlan, mut state: StaticState, tolerance: f64, limit: u64,
+                    ticks: || -> u32 from {}, accept: |StaticPoint| -> bool from {}) -> StaticReport {
+    let r = StaticReport {}
+    if state.available { r.selection = .Previous }
+    if !static_valid(p) || !tolerance.is_finite() || tolerance <= 0.0 { return r }
+    for j in 0..p.n { state.current.x[j] = if state.available { state.accepted.x[j] } else { 0.0 } }
+    for i in 0..p.m { state.current.y[i] = if state.available { state.accepted.y[i] } else { 0.0 } }
+    while true {
+        if ticks() == 0 {
+            r.stop = .Deadline
+            return r
+        }
+        if !static_candidate(p, mut state, mut r) {
+            r.stop = .NumericalError
+            return r
+        }
+        if ticks() == 0 {
+            r.stop = .Deadline
+            return r
+        }
+        if r.primal <= tolerance && r.dual <= tolerance && r.gap <= tolerance {
+            let ok = accept(state.current)
+            if ticks() == 0 {
+                r.stop = .Deadline
+                return r
+            }
+            if !ok {
+                r.stop = .Rejected
+                return r
+            }
+            for j in 0..p.n { state.accepted.x[j] = state.current.x[j] }
+            for i in 0..p.m { state.accepted.y[i] = state.current.y[i] }
+            state.available = true
+            r.stop = .Converged
+            r.selection = .Fresh
+            return r
+        }
+        if r.iterations == limit {
+            r.stop = .IterationLimit
+            return r
+        }
+        if !static_dual(p, state.extrapolated, state.current.y, mut state.next.y, mut r, false) {
+            r.stop = .NumericalError
+            return r
+        }
+        for j in 0..p.n { state.current.x[j] = state.next.x[j] }
+        for i in 0..p.m { state.current.y[i] = state.next.y[i] }
+        r.iterations += 1
+    }
+    r
+}
+
+/// Copy a continuous model into fixed storage, preserving minimization units.
+/// Returns None if too large or malformed. Supply stable primal and dual steps.
+pub fn static_plan(p: Problem, tau: f64, sigma: f64) -> Option<StaticPlan> {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    if n > 16 || m > 32 || !valid_model(p) || !p.integers.is_empty() { return .None }
+    let plan = StaticPlan { n, m, tau, sigma }
+    for j in 0..n {
+        plan.c[j] = p.c[j]
+        plan.lo[j] = p.lower[j]
+        plan.hi[j] = p.upper[j]
+        if !p.q.val.is_empty() {
+            for k in p.q.ptr[j]..p.q.ptr[j + 1] {
+                plan.q[j * 16 + p.q.col[k]] += p.q.val[k]
+            }
+        }
+    }
+    for i in 0..m {
+        plan.row_lo[i] = p.row_lower[i]
+        plan.row_hi[i] = p.row_upper[i]
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            plan.a[i * 16 + p.a.col[k]] += p.a.val[k]
+        }
+    }
+    for cone in p.cones {
+        plan.cone_size[cone.start] = cone.offset.len()
+        for k in 0..cone.offset.len() { plan.offset[cone.start + k] = cone.offset[k] }
+    }
+    if !static_valid(plan) { return .None }
+    .Some(move plan)
+}

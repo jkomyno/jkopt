@@ -1,0 +1,320 @@
+namespace jkopt
+
+// Work with the equality [-A I] [x; r] = 0. Keep native row and column
+// intervals, including free variables, instead of creating extra constraints.
+priv struct Revised {
+    priv basic: Vec<u64> = []
+    priv status: Vec<u8> = []
+    priv x: Vec<f64> = []
+    priv lo: Vec<f64> = []
+    priv hi: Vec<f64> = []
+}
+
+priv fn revised_start(p: Problem) -> Revised {
+    revised_bounds(p, p.lower, p.upper, [])
+}
+
+priv fn revised_bounds(p: Problem, lo: Vec<f64>, hi: Vec<f64>, warm: Vec<f64>) -> Revised {
+    let b = Revised {}
+    for j in 0..p.c.len() {
+        let lower = lo[j].is_finite()
+        let upper = hi[j].is_finite()
+        let origin = if warm.is_empty() { 0.0 } else { warm[j] }
+        let up = upper && (!lower || (hi[j] - origin).abs() < (lo[j] - origin).abs())
+        b.lo.push(lo[j])
+        b.hi.push(hi[j])
+        b.status.push(if up { 2 } else if lower { 1 } else { 3 })
+        b.x.push(if up { hi[j] } else if lower { lo[j] } else { 0.0 })
+    }
+    for i in 0..p.row_lower.len() {
+        b.basic.push(b.x.len())
+        b.status.push(0)
+        b.lo.push(p.row_lower[i])
+        b.hi.push(p.row_upper[i])
+        b.x.push(dot_row(p.a, i, b.x))
+    }
+    move b
+}
+
+priv fn basic_refine(p: Problem, f: BasisLU, mut b: Revised, mut work: Vec<f64>) {
+    let n = p.c.len()
+    for i in 0..work.len() { work[i] = dot_row(p.a, i, b.x) - b.x[n + i] }
+    basis_forward(f, mut work)
+    for i in 0..work.len() { b.x[b.basic[i]] += work[i] }
+}
+
+priv fn revised(p: Problem, s: Settings, progress: |u64, u64, f64, f64| -> bool from {}) -> Solution {
+    revised_bounded(p, p.lower, p.upper, s, [], progress)
+}
+
+priv fn revised_bounded(p: Problem, lo: Vec<f64>, hi: Vec<f64>, s: Settings, warm: Vec<f64>,
+    progress: |u64, u64, f64, f64| -> bool from {}) -> Solution {
+    let b = revised_bounds(p, lo, hi, warm)
+    let f = BasisLU {}
+    let at = pdhg_transpose(p.a, p.c.len())
+    revised_continue(p, s, mut b, mut f, at, progress)
+}
+
+// The first n entries in b.lo and b.hi are the active column intervals.
+// Node prices, separation and ray checks must respect those intervals.
+priv fn revised_continue(p: Problem, s: Settings, mut b: Revised, mut f: BasisLU, at: Csr,
+    progress: |u64, u64, f64, f64| -> bool from {}) -> Solution {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    let node_bounds = !p.integers.is_empty() || (for j in 0..n {
+        if b.lo[j] != p.lower[j] || b.hi[j] != p.upper[j] { break true }
+    } else { false })
+    let y = zeros(m)
+    let dir = zeros(m)
+    let work = zeros(m)
+    let eps = 1e-7
+    let reused = false
+    let prices = zeros(n)
+    let touched: Vec<u64> = []
+    let ratios = zeros(m)
+    let sides: Vec<u8> = []
+    for _ in 0..m { sides.push(0) }
+    let norm = zeros(n + m)
+    for v in mut norm { v = 1.0 }
+    let cost_tol = 1e-9 * std.num.min(1.0, sensitivity_norm(p.c))
+    let tilt: f64 = 0.0
+    let it = 0u64
+    while true {
+        if progress(it, 0, std.f64.NAN, std.f64.NAN) { return Solution { status: "Interrupted", iterations: it } }
+        if expired(s.deadline) { return Solution { status: "TimeLimit", iterations: it } }
+        if f.updates.len() >= 100 || (f.updates.len() >= 24 && f.fill > 2 * std.num.max(f.entries, n)) {
+            let status = basis_rebuild(mut f, at, mut b.basic, s.deadline)
+            if status != "OK" { return Solution { status, iterations: it } }
+            basic_refine(p, f, mut b, mut work)
+            reused = false
+        }
+        // Phase one minimizes the sum of bound violations. A basic
+        // variable contributes slope -1 below its interval and +1 above.
+        let phase = for j in b.basic {
+            if b.x[j] < b.lo[j] - eps || b.x[j] > b.hi[j] + eps { break true }
+        } else { false }
+        let enter = n + m
+        let sign: f64 = 1.0
+        // Before accepting optimality, price all columns again with
+        // fresh duals from B^T y = -c_B to remove accumulated drift.
+        while true {
+            if phase || !reused {
+                for i in 0..m {
+                    let j = b.basic[i]
+                    let cost = if phase {
+                        if b.x[j] < b.lo[j] - eps { -1.0 } else if b.x[j] > b.hi[j] + eps { 1.0 } else { 0.0 }
+                    } else if j < n { p.c[j] } else { 0.0 }
+                    if phase && tilt != 0.0 { cost += phase_cost(b, j, tilt) }
+                    y[i] = -cost
+                }
+                basis_reverse(f, mut y)
+                reused = false
+            }
+            let best: f64 = 0.0
+            for j in 0..(n + m) {
+                if b.status[j] == 0 || b.lo[j] == b.hi[j] { continue }
+                let rc = if j >= n { y[j - n] } else { (if phase { 0.0 } else { p.c[j] }) - dot_row(at, j, y) }
+                if phase && tilt != 0.0 { rc += phase_cost(b, j, tilt) }
+                if !rc.is_finite() { return Solution { status: "NumericalError", iterations: it } }
+                if rc.abs() < (if phase { 1e-9 } else { cost_tol }) { continue }
+                rc /= norm[j].sqrt()
+                if b.status[j] != 2 && rc < -best { enter = j; sign = 1.0; best = -rc }
+                if b.status[j] != 1 && rc > best { enter = j; sign = -1.0; best = rc }
+            }
+            if enter != n + m || !reused { break }
+            reused = false
+        }
+        if enter == n + m {
+            if phase {
+                if node_bounds {
+                    let lower = zeros(n)
+                    let negative = zeros(n)
+                    if separates(p, y, b.lo, b.hi, mut lower, mut negative) {
+                        return Solution { status: "Infeasible", iterations: it }
+                    }
+                    return Solution { status: "NumericalError", iterations: it }
+                }
+                if basis_separation(p, b, f, at, mut y, s.deadline) {
+                    let proof = Certificate.Infeasible(y.clone())
+                    return Solution { status: "Infeasible", iterations: it, certificate: .Some(move proof) }
+                }
+                // Tilt the phase-one objective toward the interior of
+                // one-sided intervals. Reprice the same basis and let
+                // simplex restore dual feasibility within the budget.
+                if tilt == 0.0 { tilt = 1e-7; continue }
+                if tilt < 1e-6 { tilt = 1e-5; continue }
+                return Solution { status: "NumericalError", iterations: it }
+            }
+            // Recover the basic point from the original constraints.
+            for _ in 0..3 { basic_refine(p, f, mut b, mut work) }
+            let x = zeros(n)
+            for j in 0..n { x[j] = b.x[j] }
+            if node_bounds {
+                let node = Solution { status: "Optimal", iterations: it, x: move x, y: move y }
+                if !revised_node_accurate(p, b, node, at) {
+                    return Solution { status: "NumericalError", iterations: it }
+                }
+                node.dual_bound = mip_bound(p, b.lo, b.hi, node, s.deadline)
+                return move node
+            }
+            if !direct_accurate(p, x, y, s.tol) {
+                return Solution { status: "NumericalError", iterations: it, x: move x, y: move y }
+            }
+            return Solution { status: "Optimal", iterations: it, x: move x, y: move y, basis: b.status.clone() }
+        }
+        if it == s.limit { break }
+        for v in mut dir { v = 0.0 }
+        if enter < n {
+            for k in at.ptr[enter]..at.ptr[enter + 1] { dir[at.col[k]] -= at.val[k] }
+        } else { dir[enter - n] = 1.0 }
+        basis_forward(f, mut dir)
+        let step = if sign > 0.0 { b.hi[enter] - b.x[enter] } else { b.x[enter] - b.lo[enter] }
+        // Harris ratio test. Relax the bounds in the first pass, then
+        // choose the strongest admissible pivot in the second.
+        let relaxed = step
+        let leave = m
+        let side = 0u8
+        let pivot_size = 0.0
+        for i in 0..m {
+            let a = dir[i]
+            ratios[i] = std.f64.INFINITY
+            if a.abs() <= 1e-8 { continue }
+            let j = b.basic[i]
+            let down = sign * a > 0.0
+            let lower = if down { b.x[j] <= b.hi[j] + eps } else { b.x[j] < b.lo[j] - eps }
+            if (down && b.x[j] < b.lo[j] - eps) || (!down && b.x[j] > b.hi[j] + eps) { continue }
+            let bound = if lower { b.lo[j] } else { b.hi[j] }
+            if !bound.is_finite() { continue }
+            let ratio = std.num.max(0.0, (b.x[j] - bound) / (sign * a))
+            ratios[i] = ratio
+            sides[i] = if lower { 1 } else { 2 }
+            relaxed = std.num.min(relaxed, ratio + 1e-8 / a.abs())
+        }
+        for i in 0..m {
+            if ratios[i].is_finite() && ratios[i] <= relaxed && dir[i].abs() > pivot_size {
+                step = ratios[i]
+                leave = i
+                side = sides[i]
+                pivot_size = dir[i].abs()
+            }
+        }
+        if !step.is_finite() {
+            let x = zeros(n)
+            let direction = zeros(n)
+            for j in 0..n { x[j] = b.x[j] }
+            if enter < n { direction[enter] = sign }
+            for i in 0..m {
+                if b.basic[i] < n { direction[b.basic[i]] = -sign * dir[i] }
+            }
+            if !phase && node_bounds {
+                if revised_node_ray(p, b, x, direction) {
+                    return Solution { status: "Unbounded", iterations: it, x: move x }
+                }
+                return Solution { status: "NumericalError", iterations: it }
+            }
+            if !phase && (!hsd_inside(p, x, false) || !hsd_inside(p, direction, true))
+                && rational_ray(p, x, direction, s.deadline) is .Some(candidate) {
+                return Solution { status: "Unbounded", iterations: it, x: move x, certificate: .Some(move candidate) }
+            }
+            let proof = Certificate.Unbounded { feasible: x.clone(), direction: move direction }
+            if !phase && verify_certificate(p, proof) {
+                return Solution { status: "Unbounded", iterations: it, x: move x, certificate: .Some(move proof) }
+            }
+            return Solution { status: "NumericalError", iterations: it }
+        }
+        it += 1
+        for i in 0..m { b.x[b.basic[i]] -= step * sign * dir[i] }
+        b.x[enter] += step * sign
+        if leave == m {
+            b.status[enter] = if sign > 0.0 { 2 } else { 1 }
+            continue
+        }
+        let j = b.basic[leave]
+        b.status[j] = side
+        b.x[j] = if side == 1 { b.lo[j] } else { b.hi[j] }
+        b.basic[leave] = enter
+        b.status[enter] = 0
+        // Devex prices columns in approximate units of edge length.
+        let edge = 1.0
+        for v in dir { edge += v * v }
+        edge = std.num.max(edge, 0.5 * norm[enter])
+        for v in mut work { v = 0.0 }
+        work[leave] = 1.0 / dir[leave]
+        basis_reverse(f, mut work)
+        // Phase two has constant costs. The normalized pivot row
+        // B^-T e_leave / dir[leave] gives the dual update directly.
+        // Recompute after a degenerate pivot to avoid pricing on drift.
+        reused = !phase && step > eps
+        if reused {
+            let rc = if enter >= n { y[enter - n] } else { p.c[enter] - dot_row(at, enter, y) }
+            for k in 0..m { y[k] -= rc * work[k] }
+        }
+        // A sparse pivot row touches few structural columns.
+        for r in 0..m {
+            let v = work[r]
+            if v == 0.0 { continue }
+            if b.status[n + r] != 0 { norm[n + r] = std.num.max(norm[n + r], edge * v * v) }
+            for h in p.a.ptr[r]..p.a.ptr[r + 1] {
+                let k = p.a.col[h]
+                if prices[k] == 0.0 { touched.push(k) }
+                prices[k] += v * p.a.val[h]
+            }
+        }
+        for k in touched {
+            let v = prices[k]
+            if b.status[k] != 0 { norm[k] = std.num.max(norm[k], edge * v * v) }
+            prices[k] = 0.0
+        }
+        touched.clear()
+        basis_exchange(mut f, leave, dir)
+    }
+    Solution { status: "IterationLimit", iterations: s.limit }
+}
+
+// Give each one-sided basic variable a strictly interior reduced price.
+// The reverse solve moves those perturbations to row space. Recheck
+// every column including nonbasic ones before accepting the result.
+priv fn basis_separation(p: Problem, b: Revised, f: BasisLU, at: Csr, mut y: Vec<f64>, deadline: u64) -> bool {
+    if repair_prices(p, mut y, deadline) { return true }
+    let shift = zeros(y.len())
+    for i in 0..y.len() {
+        let j = b.basic[i]
+        if b.lo[j].is_finite() != b.hi[j].is_finite() {
+            shift[i] = if b.lo[j].is_finite() { 1.0 } else { -1.0 }
+        }
+    }
+    basis_reverse(f, mut shift)
+    let trial = zeros(y.len())
+    for weight in [1e-9f64, 1e-12, 1e-7] {
+        if expired(deadline) { return false }
+        for i in 0..y.len() { trial[i] = y[i] + weight * shift[i] }
+        if hsd_farkas(p, trial) || implied_farkas(p, trial) {
+            y = move trial
+            return true
+        }
+    }
+    if project_prices(p, at, mut y, deadline) { return true }
+    // A single violated basic bound may suffice even when adding all
+    // violations together destroys exact cancellation. Bound the work
+    // on models with many simultaneous violations.
+    let budget = 8u64
+    for i in 0..y.len() {
+        let j = b.basic[i]
+        if b.x[j] >= b.lo[j] - 1e-7 && b.x[j] <= b.hi[j] + 1e-7 { continue }
+        if budget == 0 || expired(deadline) { return false }
+        budget -= 1
+        for v in mut trial { v = 0.0 }
+        trial[i] = if b.x[j] < b.lo[j] { 1.0 } else { -1.0 }
+        basis_reverse(f, mut trial)
+        if repair_prices(p, mut trial, deadline) || project_prices(p, at, mut trial, deadline) {
+            y = move trial
+            return true
+        }
+    }
+    false
+}
+
+priv fn phase_cost(b: Revised, j: u64, tilt: f64) -> f64 {
+    if b.lo[j].is_finite() == b.hi[j].is_finite() { return 0.0 }
+    if b.lo[j].is_finite() { -tilt } else { tilt }
+}

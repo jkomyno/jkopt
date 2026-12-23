@@ -1,0 +1,73 @@
+namespace jkopt
+
+test "MPS marker defaults and explicit bounds" {
+    let p = parse_qps("NAME demo\nROWS\n N c\n L r\nCOLUMNS\n M 'MARKER' 'INTORG'\n x c -2 r 1\n y r 3\n M 'MARKER' 'INTEND'\nRHS\n r 8\nBOUNDS\n UP b x 4\nENDATA\n")?
+    assert p.integers == [0, 1]
+    assert p.upper == [4.0, 1.0]
+    assert p.row_upper == [8.0]
+    assert p.a.val == [1.0, 3.0]
+}
+
+test "MPS ranges, explicit domains, and maximization" {
+    let p = parse_qps("OBJSENSE\n MAX\nROWS\n N c\n E e\n L l\n G g\nCOLUMNS\n x c 2 e 1\n x e 3 l 2\n y g 1D+00\n z c 1\nRHS\n b c -7 e 5\n l 3 g 2\nRANGES\n e -2 l 4\n r g 3\nBOUNDS\n BV b x\n LI b y -3\n UP z -1\nENDATA\n")?
+    assert p.maximize && p.c0 == -7.0
+    assert p.c == [-2.0, 0.0, -1.0]
+    assert p.a.val == [4.0, 2.0, 1.0]
+    assert p.a.ptr == [0, 1, 2, 3]
+    assert p.integers == [0, 1]
+    assert p.lower == [0.0, -3.0, std.f64.NEG_INFINITY]
+    assert p.upper == [1.0, std.f64.INFINITY, -1.0]
+    assert p.row_lower == [3.0, -1.0, 2.0]
+    assert p.row_upper == [5.0, 3.0, 5.0]
+}
+
+test "QPS lower and full Hessians give the same objective" {
+    let base = "ROWS\n N cost\nCOLUMNS\n x cost 1\n y cost 2\nRHS\n rhs cost -3\n"
+    for tail in ["QUADOBJ\n x x 4 y 2\n y y 6\n", "QMATRIX\n x x 4 y 2\n y x 2 y 6\n"] {
+        let p = parse_qps("${base}${tail}ENDATA\n")?
+        assert p.q.val == [4.0, 2.0, 2.0, 6.0]
+        assert objective(p, [2.0, 3.0]) == 58.0
+    }
+}
+
+test "MPS rejects invalid or unsupported models" {
+    let base = "ROWS\n N c\nCOLUMNS\n x c 1\n y c 2\n"
+    for tail in [
+        " y missing 1", " y c NaN", " x c 3", " m 'MARKER' 'INTORG'",
+        "BOUNDS\n BV b x\n UP b x 2", "BOUNDS\n LO b x 3\n UP b x 2",
+        "SOS", "INDICATORS\n IF c x 1", "QUADOBJ\n y x 2", "QUADOBJ\n x x -1",
+        "QMATRIX\n x y 1", "QUADOBJ\n x z 1", "QUADOBJ\nQUADOBJ",
+    ] {
+        let result = try parse_qps("${base}${tail}\nENDATA\n")
+        assert result.is_err()
+    }
+}
+
+test "MPS fixed columns preserve spaces inside names" {
+    let p = parse_qps("ROWS\n N  COST\n L  ROW 1\nCOLUMNS\n    COL A     COST               1.0   ROW 1              2.0\nRHS\n              ROW 1              4.0\nENDATA\n")?
+    assert p.names == ["COL A"]
+    assert p.row_upper == [4.0]
+    assert p.a.val == [2.0]
+}
+
+test "indicator branches use the specified binary value and restore the relaxation" {
+    let p = parse_qps("ROWS\n N c\n L cap\n L alt\nCOLUMNS\n x c -1 cap 1\n x alt 1\n z c 2\nRHS\n b cap 2 alt 6\nBOUNDS\n BV b z\nINDICATORS\n IF cap z 0\n IF alt z 1\nENDATA\n")?
+    assert simplex(p, 100).status == "Unbounded"
+    assert milp(mut p, 100, 1).status == "NodeLimit"
+    let s = milp(mut p, 100, 2)
+    assert s.status == "Optimal"
+    assert s.x == [6.0, 1.0]
+    assert simplex(p, 100).status == "Unbounded"
+}
+
+test "MPS errors retain the first failing line and named field after fixed-format retry" {
+    let base = "ROWS\r\n N c\r\nCOLUMNS\r\n x c 1\r\n"
+    let .Err(err) = try parse_qps("${base} x missing 1\r\nENDATA\r\n") else { assert false; return }
+    assert err.line == 5 && err.kind == .UnknownRow && err.token == "missing"
+    let .Err(marker) = try parse_mps("${base} m 'MARKER' 'INTORG'\n y c 1\n") else { assert false; return }
+    assert marker.line == 6 && marker.kind == .InvalidIntegerMarker
+    let zero = "${base}QUADOBJ\n x x 0\nENDATA\n"
+    let .Err(q) = try parse_mps(zero) else { assert false; return }
+    assert q.line == 5 && q.kind == .UnsupportedSection && q.token == "QUADOBJ"
+    assert (try parse_qps(zero)).is_ok()
+}

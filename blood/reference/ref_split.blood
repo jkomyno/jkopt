@@ -1,0 +1,233 @@
+namespace jkopt
+
+// src/pdlp/scaling.rs and src/pdlp/split.rs. Accumulate in CSR element
+// order and keep the power iteration's last image for subsequent searches.
+priv fn re_norm(v: Vec<f64>) -> f64 {
+    let sum = 0.0
+    for x in v { sum += x * x }
+    sum.sqrt()
+}
+
+@overflow(wrap)
+priv fn re_start(n: u64) -> Vec<f64> {
+    let state: u64 = 0x9E3779B97F4A7C15
+    let vector: Vec<f64> = Vec.with_capacity(n)
+    for _ in 0..n {
+        state = state * 6364136223846793005 + 1
+        let unit = (state >> 11).to_f64() / 9007199254740992.0
+        vector.push(2.0 * unit - 1.0)
+    }
+    move vector
+}
+
+priv fn re_max(v: Vec<f64>) -> f64 {
+    let largest: f64 = 0.0
+    for x in v { largest = std.num.max(largest, x) }
+    largest
+}
+
+priv fn re_spectral_bound(a: ReCsr, n: u64) -> f64 {
+    let rows = zeros(a.ptr.len() - 1)
+    let cols = zeros(n)
+    for i in 0..rows.len() {
+        for k in a.ptr[i].to_u64()..a.ptr[i + 1].to_u64() {
+            let value = a.val[k].abs()
+            rows[i] += value
+            cols[a.col[k].to_u64()] += value
+        }
+    }
+    re_max(rows).sqrt() * re_max(cols).sqrt()
+}
+
+priv fn re_matrix_norm(a: ReCsr, n: u64, diagonal: bool) -> f64 {
+    let passes: u64 = if diagonal { 200 } else if a.val.len() >= 500000 { 64 } else { 5000 }
+    let at = re_transpose32(a, n)
+    let v = re_start(n)
+    let av = zeros(a.ptr.len() - 1)
+    let atav = zeros(n)
+    for _ in 0..passes {
+        let length = re_norm(v)
+        if length == 0.0 { return 0.0 }
+        for x in mut v { x /= length }
+        re_mul(a, v, mut av)
+        re_mul(at, av, mut atav)
+        let sigma_sq = 0.0
+        for j in 0..n { sigma_sq += v[j] * atav[j] }
+        let residual = 0.0
+        for j in 0..n {
+            let diff = atav[j] - sigma_sq * v[j]
+            residual += diff * diff
+        }
+        for j in 0..n { v[j] = atav[j] }
+        if residual.sqrt() <= 1e-4 * sigma_sq { return std.num.max(sigma_sq, 0.0).sqrt() }
+    }
+    if diagonal { re_spectral_bound(a, n) } else { 1.0 }
+}
+
+priv struct ReQuadraticWeight {
+    priv matrix: ReCsr = ReCsr {}
+    priv transpose: ReCsr = ReCsr {}
+    priv quadratic: ReCsr = ReCsr {}
+    priv vector: Vec<f64> = []
+    priv image: Vec<f64> = []
+    priv activity: Vec<f64> = []
+    priv a_norm: f64 = 0.0
+    priv q_norm: f64 = 0.0
+    priv norm: f64 = 0.0
+}
+
+@derive(Copy)
+priv struct ReEstimate {
+    priv value: f64
+    priv converged: bool
+}
+
+@derive(Copy)
+priv enum ReOperator {
+    Normal,
+    Quadratic,
+    Combined(f64),
+}
+
+priv fn re_largest(mut w: ReQuadraticWeight, op: ReOperator, passes: u64) -> ReEstimate {
+    let estimate: f64 = 0.0
+    for _ in 0..passes {
+        let length = re_norm(w.vector)
+        if length == 0.0 || !length.is_finite() { return ReEstimate { value: 0.0, converged: true } }
+        for x in mut w.vector { x /= length }
+        if op is .Quadratic {
+            re_mul(w.quadratic, w.vector, mut w.image)
+        } else {
+            re_mul(w.matrix, w.vector, mut w.activity)
+            re_mul(w.transpose, w.activity, mut w.image)
+            if op is .Combined(delta) {
+                for j in 0..w.image.len() {
+                    w.image[j] = delta * re_dot32(w.quadratic, j, w.vector) + w.image[j] / delta
+                }
+            }
+        }
+        estimate = 0.0
+        for j in 0..w.vector.len() { estimate += w.vector[j] * w.image[j] }
+        let residual = 0.0
+        for j in 0..w.vector.len() {
+            let diff = w.image[j] - estimate * w.vector[j]
+            residual += diff * diff
+        }
+        for j in 0..w.vector.len() { w.vector[j] = w.image[j] }
+        if residual.sqrt() <= 1e-4 * estimate {
+            return ReEstimate { value: std.num.max(estimate, 0.0), converged: true }
+        }
+    }
+    ReEstimate { value: std.num.max(estimate, 0.0), converged: false }
+}
+
+priv fn re_bound(w: ReQuadraticWeight, delta: f64) -> f64 {
+    let a = re_spectral_bound(w.matrix, w.vector.len())
+    let largest: f64 = 0.0
+    for j in 0..w.vector.len() {
+        let sum: f64 = 0.0
+        for k in w.quadratic.ptr[j].to_u64()..w.quadratic.ptr[j + 1].to_u64() {
+            sum += w.quadratic.val[k].abs()
+        }
+        largest = std.num.max(largest, sum)
+    }
+    delta * largest + a * a / delta
+}
+
+priv fn re_initial_weight(mut e: ReEngine, a: Csr, q: Csr, n: u64) needs { RpMath } {
+    let w = ReQuadraticWeight {
+        matrix: re_cast(a), transpose: re_transpose32(e.matrix, n), quadratic: re_cast(q),
+        vector: re_start(n), image: zeros(n), activity: zeros(a.ptr.len() - 1),
+    }
+    let seed = re_start(n)
+    w.a_norm = re_largest(mut w, .Normal, 100).value.sqrt()
+    for j in 0..n { w.vector[j] = seed[j] }
+    w.q_norm = re_largest(mut w, .Quadratic, 100).value
+    w.vector = move seed
+    if w.a_norm > 0.0 && w.q_norm > 0.0 {
+        let center = rp_ln(w.a_norm / w.q_norm.sqrt())
+        let golden = 0.5 * (std.f64.sqrt(5.0) - 1.0)
+        let low = center - 0.6931471805599453
+        let high = center + 0.6931471805599453
+        let left = high - golden * (high - low)
+        let right = low + golden * (high - low)
+        let at_left = re_largest(mut w, .Combined(rp_exp(left)), 100).value
+        let at_right = re_largest(mut w, .Combined(rp_exp(right)), 100).value
+        for _ in 2..12u64 {
+            if at_left <= at_right {
+                high = right
+                right = left
+                at_right = at_left
+                left = high - golden * (high - low)
+                at_left = re_largest(mut w, .Combined(rp_exp(left)), 100).value
+            } else {
+                low = left
+                left = right
+                at_left = at_right
+                right = low + golden * (high - low)
+                at_right = re_largest(mut w, .Combined(rp_exp(right)), 100).value
+            }
+        }
+        e.delta = rp_exp(0.5 * (low + high))
+    }
+    let result = re_largest(mut w, .Combined(e.delta), 1000)
+    w.norm = if result.converged { result.value } else { re_bound(w, e.delta) }
+    e.step = if w.norm > 0.0 { 0.99 / w.norm.sqrt() } else { 1.0 }
+    e.weight = move w
+}
+
+priv fn re_update(mut e: ReEngine, primal: f64, auxiliary: f64, dual: f64) -> bool needs { RpMath } {
+    let floor = 1e-8 * primal
+    if !(auxiliary.is_finite() && dual.is_finite() && auxiliary > floor && dual > floor)
+        || e.weight.a_norm <= 0.0 || e.weight.q_norm <= 0.0 { return false }
+    let target = (e.weight.a_norm / e.weight.q_norm.sqrt() * auxiliary / dual).sqrt()
+    let moved = std.num.clamp(rp_pow(e.delta, 1.0 - 0.1) * rp_pow(target, 0.1), e.delta / 1.2, e.delta * 1.2)
+    if !moved.is_finite() || moved == e.delta { return false }
+    let ratio = std.num.max(moved / e.delta, e.delta / moved)
+    let result = re_largest(mut e.weight, .Combined(moved), 100)
+    e.weight.norm = if result.converged { result.value }
+        else { std.num.min(ratio * e.weight.norm, re_bound(e.weight, moved)) }
+    e.delta = moved
+    e.step = if e.weight.norm > 0.0 { 0.99 / e.weight.norm.sqrt() } else { 1.0 }
+    true
+}
+
+priv fn re_split_pass(mut e: ReEngine, steps: ReSteps, weight: f64, record: bool, mut movement: ReMovement) {
+    let tau = steps.primal
+    let beta = steps.auxiliary
+    let shrink = 1.0 / (1.0 + beta)
+    for j in 0..e.x.len() {
+        let old = e.x[j]
+        let gradient = e.objective[j] + e.q_offset[j] + e.qw[j] - re_dot32(e.transpose, j, e.y)
+        let proximal = std.num.min(std.num.max(old - tau * gradient, e.var_lower[j]), e.var_upper[j])
+        let delta = proximal - old
+        e.candidate_x[j] = proximal
+        e.delta_x[j] = delta
+        e.reflected[j] = proximal + delta
+        e.x[j] = weight * (old + 2.0 * delta)
+        if record { movement.primal_sq += delta * delta }
+    }
+    re_mul(e.quadratic, e.reflected, mut e.q_reflected)
+    for j in 0..e.w.len() {
+        let w = e.w[j]
+        let qw = e.qw[j]
+        let next = shrink * (w + beta * (e.reflected[j] - e.offset[j]))
+        let q_next = shrink * (qw + beta * (e.q_reflected[j] - e.q_offset[j]))
+        e.w[j] = weight * (2.0 * next - w)
+        e.qw[j] = weight * (2.0 * q_next - qw)
+        if record {
+            let moved = next - w
+            let q_moved = q_next - qw
+            e.candidate_w[j] = next
+            e.candidate_qw[j] = q_next
+            movement.auxiliary_sq += moved * q_moved
+            movement.auxiliary_cross += e.delta_x[j] * q_moved
+        }
+    }
+}
+
+priv fn re_drift_sq(e: ReEngine) -> f64 {
+    let sum = 0.0
+    for j in 0..e.candidate_w.len() { sum += e.candidate_w[j] * e.candidate_qw[j] }
+    std.num.max(sum, 0.0)
+}

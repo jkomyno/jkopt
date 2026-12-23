@@ -1,0 +1,113 @@
+namespace jkopt
+
+priv fn eb_floats(mut out: str, values: Vec<f64>) {
+    for v in values { out.push(" ${v.to_bits()}") }
+    out.push("\n")
+}
+
+priv fn eb_matrix(mut out: str, a: Csr) {
+    for v in a.ptr { out.push(" $v") }
+    for v in a.col { out.push(" $v") }
+    out.push("\n")
+    eb_floats(mut out, a.val)
+}
+
+priv fn eb_movement(mut out: str, m: ReMovement) {
+    eb_floats(mut out, [m.primal_sq, m.dual_sq, m.cross, m.auxiliary_sq, m.auxiliary_cross])
+}
+
+priv fn eb_candidate(mut out: str, e: ReEngine) {
+    eb_floats(mut out, e.candidate_x)
+    eb_floats(mut out, e.candidate_y)
+    eb_floats(mut out, [re_drift_sq(e)])
+}
+
+priv fn eb_run(p: Problem, trace: bool, count: u64) -> str needs { RpMath } {
+    let a = rp_copy(p.a)
+    let q = rp_copy(p.q)
+    let scale = rp_scale(p, mut a, mut q)
+    let e = re_new(a, q, p.c.len())
+    let steps = ReSteps {
+        primal: e.step,
+        dual: e.step / e.delta,
+        auxiliary: if e.split { e.step * e.delta } else { 0.0 },
+    }
+    let cost = zeros(p.c.len())
+    let lo = zeros(p.c.len())
+    let hi = zeros(p.c.len())
+    for j in 0..cost.len() {
+        cost[j] = scale.cost * scale.col[j] * p.c[j]
+        lo[j] = scale.bound * p.lower[j] / scale.col[j]
+        hi[j] = scale.bound * p.upper[j] / scale.col[j]
+    }
+    let lower = zeros(p.row_lower.len())
+    let upper = zeros(p.row_upper.len())
+    let center = zeros(p.row_lower.len())
+    for i in 0..center.len() {
+        lower[i] = scale.bound * scale.row[i] * p.row_lower[i]
+        upper[i] = scale.bound * scale.row[i] * p.row_upper[i]
+    }
+    let out: str = ""
+    if trace {
+        eb_floats(mut out, [p.c0])
+        eb_floats(mut out, p.c)
+        eb_floats(mut out, p.lower)
+        eb_floats(mut out, p.upper)
+        eb_floats(mut out, p.row_lower)
+        eb_floats(mut out, p.row_upper)
+        eb_matrix(mut out, p.a)
+        if !p.q.val.is_empty() { eb_matrix(mut out, p.q) }
+        for j in p.integers { out.push(" $j") }
+        out.push("\n")
+        eb_matrix(mut out, a)
+        if !q.val.is_empty() { eb_matrix(mut out, q) }
+        eb_floats(mut out, cost)
+        eb_floats(mut out, lower)
+        eb_floats(mut out, upper)
+        eb_floats(mut out, lo)
+        eb_floats(mut out, hi)
+        eb_floats(mut out, center)
+    }
+    out.push(if e.split { "split\n" } else if e.exact_diagonal { "diagonal\n" } else { "linear\n" })
+    eb_floats(mut out, [steps.primal, steps.dual, steps.auxiliary])
+    re_recenter(mut e, cost, lower, upper, lo, hi, center)
+    let movements: Vec<ReMovement> = Vec.with_capacity(count)
+    let warmup = re_advance(mut e, steps, 64)
+    eb_movement(mut out, warmup)
+    if trace { eb_candidate(mut out, e) }
+    let start = std.perf.now_ns()
+    for _ in 0..count {
+        movements.push(re_advance(mut e, steps, 64))
+        if trace { eb_candidate(mut out, e) }
+    }
+    let elapsed = std.perf.now_ns() - start
+    for m in movements { eb_movement(mut out, m) }
+    eb_candidate(mut out, e)
+    let ns = if trace { 0u64 } else { elapsed }
+    "$ns\n$out\n"
+}
+
+priv fn eb_main(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, RpMath } fails { std.sys.IoError, std.Malformed } {
+    if args.len() != 3 || (args[1] != "trace" && args[1] != "time") { return 2 }
+    let count = std.num.parse_u64(args[2]) ?? 0
+    if count < 1 || count > 4096 { return 2 }
+    let text = std.sys.Fs.read_text(args[0])?
+    let p = parse_qps(text) catch {
+        MpsError { line, kind, token } => {
+            std.sys.Stdio.eprintln(mps_message(line, kind, token))
+            return 2
+        },
+    }
+    if p.maximize || !p.cones.is_empty() { return 2 }
+    std.sys.Stdio.write_out(eb_run(p, args[1] == "trace", count))?
+    0
+}
+
+pub fn main() -> u8 {
+    provide { RpMath, std.sys.Host } {
+        eb_main(std.os.args()) catch {
+            std.Malformed { .. } => 2,
+            std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("$kind at $path"); 2 },
+        }
+    }
+}

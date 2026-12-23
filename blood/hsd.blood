@@ -1,0 +1,250 @@
+namespace jkopt
+
+priv struct Homogeneous {
+    tau: f64 = 1.0
+    alpha: f64 = 1.0
+    x: Vec<f64>
+    y: Vec<f64>
+}
+
+priv fn hsd_side(b: f64, s: f64) -> f64 {
+    if b.is_finite() { b * s } else { b }
+}
+
+// Both the row cone projection and the implicit primal step reduce to a
+// decreasing piecewise affine equation. The row case has zero objective.
+priv fn hsd_root(t: f64, v: Vec<f64>, lo: Vec<f64>, hi: Vec<f64>, cost: Vec<f64>,
+                 eta: f64, mu: f64, start: f64) -> f64 {
+    let s = std.num.max(start, 0.0)
+    let low = 0.0
+    let high = std.f64.INFINITY
+    let previous = high
+    for iteration in 0..100u64 {
+        let value = (t - s) / mu
+        let slope = 1.0 / mu
+        for i in 0..v.len() {
+            let c = if cost.is_empty() { 0.0 } else { cost[i] }
+            let shifted = v[i] - eta * c * s
+            let l = hsd_side(lo[i], s)
+            let u = hsd_side(hi[i], s)
+            if lo[i] == hi[i] || shifted > u {
+                value += hi[i] * (v[i] - u) / eta
+                slope += hi[i] * hi[i] / eta
+            } else if shifted < l {
+                value += lo[i] * (v[i] - l) / eta
+                slope += lo[i] * lo[i] / eta
+            } else {
+                value += c * shifted
+                slope += c * c * eta
+            }
+        }
+        if !value.is_finite() || !slope.is_finite() { return std.f64.NAN }
+        if iteration == 0 {
+            let bound = std.num.max(0.0, s + mu * value)
+            if value > 0.0 { high = bound } else { low = bound }
+        }
+        if value > 0.0 { low = s } else { high = s }
+        let next = std.num.max(0.0, s + value / slope)
+        if high.is_finite() && (next < low || next > high || (next - s).abs() > 0.5 * previous) {
+            next = low + 0.5 * (high - low)
+        }
+        previous = (next - s).abs()
+        s = next
+        if previous <= 1e-10 * s + 1e-14 * t.abs() { break }
+    }
+    s
+}
+
+priv fn hsd_step(p: Problem, z: Homogeneous, mut image: Homogeneous,
+                 mut ax: Vec<f64>, mut aty: Vec<f64>, eta: f64) -> bool {
+    let mu = 0.9405 / eta
+    let alpha = z.alpha - eta * z.tau
+    for i in 0..z.y.len() { image.y[i] = eta * dot_row(p.a, i, z.x) - z.y[i] }
+    let s = hsd_root(-alpha, image.y, p.row_lower, p.row_upper, [], 1.0, 1.0, image.tau)
+    if !s.is_finite() { return false }
+    image.alpha = alpha + s
+    for i in 0..z.y.len() {
+        let v = image.y[i]
+        image.y[i] = std.num.clamp(v, hsd_side(p.row_lower[i], s), hsd_side(p.row_upper[i], s)) - v
+        ax[i] = 2.0 * image.y[i] - z.y[i]
+    }
+    transpose_mul(p.a, ax, mut aty)
+    for j in 0..z.x.len() { image.x[j] = z.x[j] + eta * aty[j] }
+    let t = z.tau + mu * (2.0 * image.alpha - z.alpha)
+    let tau = hsd_root(t, image.x, p.lower, p.upper, p.c, eta, mu, image.tau)
+    if !tau.is_finite() { return false }
+    image.tau = tau
+    for j in 0..z.x.len() {
+        let v = image.x[j] - eta * p.c[j] * tau
+        image.x[j] = std.num.clamp(v, hsd_side(p.lower[j], tau), hsd_side(p.upper[j], tau))
+        if !image.x[j].is_finite() { return false }
+    }
+    true
+}
+
+priv fn hsd_max(v: Vec<f64>) -> f64 {
+    let largest = 0.0
+    for x in v { largest = std.num.max(largest, x.abs()) }
+    largest
+}
+
+// Recover simple rational rays when small residuals prevent exact
+// cancellation on free columns and equality rows. Every trial is replayed.
+priv fn hsd_ray(p: Problem, v: Vec<f64>, primal: bool) -> Vec<f64> {
+    let largest = hsd_max(v)
+    if largest == 0.0 || !largest.is_finite() { return [] }
+    let trial = v.clone()
+    for scale in 0..17u64 {
+        if scale > 0 {
+            for i in 0..v.len() { trial[i] = (scale.to_f64() * (v[i] / largest)).round() }
+        }
+        if primal {
+            if hsd_inside(p, trial, true) { return move trial }
+        } else if hsd_farkas(p, trial) { return move trial }
+    }
+    []
+}
+
+priv fn hsd_repair(p: Problem, mut x: Vec<f64>) {
+    for i in 0..p.row_lower.len() {
+        let v = dot_row(p.a, i, x)
+        let missing = std.num.clamp(v, p.row_lower[i], p.row_upper[i]) - v
+        if missing == 0.0 { continue }
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let j = p.a.col[k]
+            if p.a.val[k] == 0.0 { continue }
+            let candidate = x[j] + missing / p.a.val[k]
+            if candidate.is_finite() && candidate >= p.lower[j] && candidate <= p.upper[j] {
+                x[j] = candidate
+                break
+            }
+        }
+    }
+}
+
+/// Solve a continuous LP in minimization units with homogeneous PDHG.
+/// Infeasible and Unbounded always include a replayable certificate.
+/// A failed proof search can exhaust the iteration or time budget.
+pub fn hsd(p: Problem, settings: Settings) -> Solution {
+    if !hsd_lp(p) { return Solution { status: "InvalidModel" } }
+    if settings.single || settings.threads != 1 || settings.grid_rows != 1 || settings.grid_cols != 1
+        || settings.every == 0 || !settings.tol.is_finite() || settings.tol <= 0.0 {
+        return Solution { status: "InvalidSettings" }
+    }
+    hsd_run(p, settings, true)
+}
+
+priv fn hsd_run(p: Problem, settings: Settings, phase_allowed: bool) -> Solution {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    let origin = zeros(n)
+    for j in 0..n { origin[j] = std.num.clamp(0.0, p.lower[j], p.upper[j]) }
+    let result = Solution { status: "IterationLimit", x: origin.clone(), y: zeros(m) }
+    if settings.limit == 0 { return move result }
+    if expired(settings.deadline) { result.status = "TimeLimit"; return move result }
+    if inspect_lp(p, mut result.x, mut result.y, settings.deadline) is .Some(proof) {
+        result.status = "Infeasible"
+        result.certificate = .Some(move proof)
+        return move result
+    }
+    let ax = zeros(m)
+    let aty = zeros(n)
+    for i in 0..m {
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let a = p.a.val[k].abs()
+            ax[i] += a
+            aty[p.a.col[k]] += a
+        }
+    }
+    let norm = hsd_max(ax).sqrt() * hsd_max(aty).sqrt()
+    let eta = if norm == 0.0 { 1.0 } else { 0.95 / norm }
+    let anchor = Homogeneous { x: zeros(n), y: zeros(m) }
+    let z = anchor.clone()
+    let image = anchor.clone()
+    let epoch: u64 = 0
+    let tried_phase = !phase_allowed
+    while result.iterations < settings.limit {
+        if expired(settings.deadline) { result.status = "TimeLimit"; break }
+        if !hsd_step(p, z, mut image, mut ax, mut aty, eta) {
+            result.status = "NumericalError"
+            break
+        }
+        result.iterations += 1
+        epoch += 1
+        let w = epoch.to_f64() / (epoch.to_f64() + 1.0)
+        z.tau = w * (2.0 * image.tau - z.tau) + (1.0 - w) * anchor.tau
+        z.alpha = w * (2.0 * image.alpha - z.alpha) + (1.0 - w) * anchor.alpha
+        for i in 0..m { z.y[i] = w * (2.0 * image.y[i] - z.y[i]) + (1.0 - w) * anchor.y[i] }
+        for j in 0..n { z.x[j] = w * (2.0 * image.x[j] - z.x[j]) + (1.0 - w) * anchor.x[j] }
+        if result.iterations < settings.limit && epoch % settings.every != 0 && epoch < 200 { continue }
+        let ray = hsd_ray(p, image.y, false)
+        if !ray.is_empty() {
+            result.status = "Infeasible"
+            result.certificate = .Some(.Infeasible(move ray))
+            break
+        }
+        let direction = hsd_ray(p, image.x, true)
+        if !direction.is_empty() {
+            if !hsd_inside(p, origin, false) && result.iterations < settings.limit {
+                hsd_repair(p, mut origin)
+                result.iterations += 1
+            }
+            // An improving direction can coexist with inconsistent rows.
+            // Remove the objective to recover a separating ray or an anchor.
+            if !tried_phase && !hsd_inside(p, origin, false) && result.iterations < settings.limit {
+                tried_phase = true
+                let phase = p.clone()
+                phase.c = zeros(n)
+                phase.c0 = 0.0
+                let budget = settings
+                budget.limit = settings.limit - result.iterations
+                let proof = hsd_run(phase, budget, false)
+                proof.iterations += result.iterations
+                proof.restarts += result.restarts
+                if proof.status == "Infeasible" || proof.status == "TimeLimit" { return move proof }
+                result.iterations = proof.iterations
+                result.restarts = proof.restarts
+                origin = proof.x.clone()
+                if !hsd_inside(p, origin, false) && result.iterations < settings.limit {
+                    hsd_repair(p, mut origin)
+                    result.iterations += 1
+                }
+            }
+            if !hsd_inside(p, origin, false) && rational_ray(p, origin, direction, settings.deadline) is .Some(proof) {
+                result.status = "Unbounded"
+                result.x = origin.clone()
+                result.certificate = .Some(move proof)
+                break
+            }
+            if hsd_inside(p, origin, false) {
+                result.status = "Unbounded"
+                result.x = origin.clone()
+                result.certificate = .Some(.Unbounded { feasible: move origin, direction: move direction })
+                break
+            }
+        }
+        if image.tau > 0.0 {
+            for j in 0..n { result.x[j] = std.num.clamp(image.x[j] / image.tau, p.lower[j], p.upper[j]) }
+            for i in 0..m { result.y[i] = image.y[i] / image.tau }
+            transpose_mul(p.a, result.y, mut aty)
+            if converged(p, result.x, result.y, aty, mut ax, settings.tol) {
+                result.status = "Optimal"
+                break
+            }
+        }
+        if epoch >= 200 && result.iterations < settings.limit {
+            let size = std.num.max(std.num.max(hsd_max(image.x), hsd_max(image.y)),
+                                   std.num.max(image.tau, image.alpha.abs()))
+            if size > 0.0 {
+                anchor.tau = image.tau / size
+                anchor.alpha = image.alpha / size
+                for j in 0..n { anchor.x[j] = image.x[j] / size }
+                for i in 0..m { anchor.y[i] = image.y[i] / size }
+                z = anchor.clone()
+                result.restarts += 1
+            }
+            epoch = 0
+        }
+    }
+    move result
+}

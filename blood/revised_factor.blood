@@ -1,0 +1,206 @@
+namespace jkopt
+
+// B = L U E1 ... Ek. Each eta differs from the identity by one
+// column. Structural columns of B use -A, activity columns use I.
+priv struct BasisEta {
+    row: u64
+    diagonal: f64
+    off: Vec<DirectEntry> = []
+}
+
+priv struct BasisLU {
+    lower: Vec<BasisEta> = []
+    upper: Vec<BasisEta> = []
+    updates: Vec<BasisEta> = []
+    entries: u64 = 0
+    fill: u64 = 0
+}
+
+priv fn eta_forward(e: BasisEta, mut v: Vec<f64>) {
+    if v[e.row] == 0.0 { return }
+    let a = v[e.row] / e.diagonal
+    v[e.row] = a
+    for term in e.off { v[term.row] -= term.value * a }
+}
+
+priv fn eta_reverse(e: BasisEta, mut v: Vec<f64>) {
+    let a = v[e.row]
+    for term in e.off { a -= term.value * v[term.row] }
+    v[e.row] = a / e.diagonal
+}
+
+priv fn basis_forward(f: BasisLU, mut v: Vec<f64>) {
+    for e in f.lower { eta_forward(e, mut v) }
+    let i = f.upper.len()
+    while i != 0 { i -= 1; eta_forward(f.upper[i], mut v) }
+    for e in f.updates { eta_forward(e, mut v) }
+}
+
+priv fn basis_reverse(f: BasisLU, mut v: Vec<f64>) {
+    let i = f.updates.len()
+    while i != 0 { i -= 1; eta_reverse(f.updates[i], mut v) }
+    for e in f.upper { eta_reverse(e, mut v) }
+    i = f.lower.len()
+    while i != 0 { i -= 1; eta_reverse(f.lower[i], mut v) }
+}
+
+priv fn basis_exchange(mut f: BasisLU, pivot: u64, direction: Vec<f64>) {
+    let e = BasisEta { row: pivot, diagonal: direction[pivot] }
+    for i in 0..direction.len() {
+        if i != pivot && direction[i].abs() > 1e-13 {
+            e.off.push(DirectEntry { row: i, value: direction[i] })
+        }
+    }
+    f.fill += e.off.len()
+    f.updates.push(move e)
+}
+
+priv struct BasisColumn {
+    id: u64
+    active: Vec<DirectEntry> = []
+    upper: Vec<DirectEntry> = []
+}
+
+// The adjacency list grows on fill. An exact cancellation leaves a
+// zero structural entry, so each row reaches each column at most once.
+priv fn eliminate_basis(mut c: BasisColumn, j: u64, pivot: u64, below: Vec<DirectEntry>,
+                         mut rows: Vec<Vec<u64>>, mut slot: Vec<u64>) -> u64 {
+    let k = 0u64
+    for idx in 0..c.active.len() {
+        let i = c.active[idx].row
+        if i == pivot { k = idx; break }
+    }
+    let a = c.active[k].value
+    let tail = try { c.active.pop()? } catch { NotFound {} => return 0 }
+    if k < c.active.len() { c.active[k] = tail }
+    if a == 0.0 { return 0 }
+    c.upper.push(DirectEntry { row: pivot, value: a })
+    if below.is_empty() { return 0 }
+    for t in 0..c.active.len() { slot[c.active[t].row] = t + 1 }
+    let fill = 0u64
+    for term in below {
+        let i = term.row
+        let v = term.value * a
+        if slot[i] == 0 {
+            c.active.push(DirectEntry { row: i, value: -v })
+            rows[i].push(j)
+            fill += 1
+        } else { c.active[slot[i] - 1].value -= v }
+    }
+    for term in c.active { slot[term.row] = 0 }
+    fill
+}
+
+// Eliminate short columns first. Prefer a short pivot row among entries
+// within a factor ten of the largest. Reorder basic variables by pivot
+// row, so subsequent triangular solves need no permutation vectors.
+priv fn basis_rebuild(mut f: BasisLU, at: Csr, mut basic: Vec<u64>, deadline: u64) -> str {
+    let n = at.ptr.len() - 1
+    let m = basic.len()
+    let active: Vec<bool> = []
+    let rows: Vec<Vec<u64>> = []
+    let lengths: Vec<Vec<u64>> = [[]]
+    let slot: Vec<u64> = []
+    for _ in 0..m {
+        active.push(true)
+        rows.push([])
+        lengths.push([])
+        slot.push(0)
+    }
+    f.lower.clear()
+    f.upper.clear()
+    f.updates.clear()
+    f.entries = 0
+    f.fill = 0
+    // A structural singleton is a scaled identity column. Isolating
+    // these first keeps dense columns out of singleton elimination.
+    let cols: Vec<BasisColumn> = []
+    let singletons: Vec<u64> = []
+    for j in basic {
+        if j >= n {
+            if !active[j - n] { return "NumericalError" }
+            active[j - n] = false
+        } else if at.ptr[j + 1] == at.ptr[j] + 1 {
+            let k = at.ptr[j]
+            let i = at.col[k]
+            if !active[i] || at.val[k] == 0.0 { return "NumericalError" }
+            active[i] = false
+            singletons.push(j)
+            f.upper.push(BasisEta { row: i, diagonal: -at.val[k] })
+        } else { cols.push(BasisColumn { id: j }) }
+    }
+    for i in 0..m { if !active[i] { basic[i] = n + i } }
+    for j in singletons { basic[at.col[at.ptr[j]]] = j }
+    let stored = 0u64
+    for t in 0..cols.len() {
+        let j = cols[t].id
+        for k in at.ptr[j]..at.ptr[j + 1] {
+            let i = at.col[k]
+            let a = -at.val[k]
+            if active[i] {
+                if slot[i] != 0 { cols[t].active[slot[i] - 1].value += a }
+                else {
+                    cols[t].active.push(DirectEntry { row: i, value: a })
+                    slot[i] = cols[t].active.len()
+                    rows[i].push(t)
+                }
+            } else { cols[t].upper.push(DirectEntry { row: i, value: a }) }
+        }
+        let count = cols[t].active.len()
+        if count == 0 { return "NumericalError" }
+        for e in cols[t].active { slot[e.row] = 0 }
+        lengths[count].push(t)
+        stored += count + cols[t].upper.len()
+        if stored > 8388608 { return "MemoryLimit" }
+    }
+    let shortest = 1u64
+    for step in 0..cols.len() {
+        if step % 64 == 0 && expired(deadline) { return "TimeLimit" }
+        let chosen = cols.len()
+        while shortest <= m {
+            if lengths[shortest].is_empty() { shortest += 1; continue }
+            let t = try { lengths[shortest].pop()? } catch { NotFound {} => return "NumericalError" }
+            if cols[t].active.len() == shortest { chosen = t; break }
+        }
+        if chosen == cols.len() { return "NumericalError" }
+        let c = std.mem.take(mut cols[chosen].active)
+        let largest: f64 = 0.0
+        for e in c { largest = std.num.max(largest, e.value.abs()) }
+        if largest == 0.0 || !largest.is_finite() { return "NumericalError" }
+        let pivot = m
+        let best = std.u64.MAX
+        let diag = 0.0
+        for e in c {
+            let len = rows[e.row].len()
+            if e.value == 0.0 || e.value.abs() < largest * 0.1 { continue }
+            if len < best || (len == best && e.value.abs() > diag.abs()) {
+                best = len
+                pivot = e.row
+                diag = e.value
+            }
+        }
+        if pivot == m { return "NumericalError" }
+        basic[pivot] = cols[chosen].id
+        let below: Vec<DirectEntry> = []
+        for e in c {
+            if e.row != pivot && e.value != 0.0 {
+                below.push(DirectEntry { row: e.row, value: e.value / diag })
+            }
+        }
+        let neighbors = std.mem.take(mut rows[pivot])
+        for j in neighbors {
+            if cols[j].active.is_empty() { continue }
+            stored += eliminate_basis(mut cols[j], j, pivot, below, mut rows, mut slot)
+            if stored > 8388608 { return "MemoryLimit" }
+            let len = cols[j].active.len()
+            if len == 0 { return "NumericalError" }
+            lengths[len].push(j)
+            shortest = std.num.min(shortest, len)
+        }
+        let upper = std.mem.take(mut cols[chosen].upper)
+        f.entries += below.len() + upper.len()
+        if !below.is_empty() { f.lower.push(BasisEta { row: pivot, diagonal: 1.0, off: move below }) }
+        f.upper.push(BasisEta { row: pivot, diagonal: diag, off: move upper })
+    }
+    "OK"
+}

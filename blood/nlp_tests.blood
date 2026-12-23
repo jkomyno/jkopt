@@ -1,0 +1,223 @@
+namespace jkopt
+
+priv fn rosenbrock(x: Vec<f64>, mut _rows: Vec<f64>) -> f64 {
+    let a = 1.0 - x[0]
+    let b = x[1] - x[0] * x[0]
+    a * a + 100.0 * b * b
+}
+
+priv fn rosenbrock_derivatives(x: Vec<f64>, mut grad: Vec<f64>, mut _jac: Vec<JacobianEntry>) {
+    for v in mut grad { v = 0.0 }
+    grad[1] = 200.0 * (x[1] - x[0] * x[0])
+    grad[0] = 2.0 * (x[0] - 1.0) - 2.0 * x[0] * grad[1]
+}
+
+priv fn sqp_free(n: u64) -> SqpBounds {
+    let lo = zeros(n)
+    let hi = zeros(n)
+    for i in 0..n {
+        lo[i] = std.f64.NEG_INFINITY
+        hi[i] = std.f64.INFINITY
+    }
+    SqpBounds { lower: move lo, upper: move hi }
+}
+
+test "SQP reaches the Rosenbrock valley and an active upper bound" {
+    let initial: Vec<f64> = [-1.2, 1.0]
+    let s = solve_nlp(initial, sqp_free(2), SqpSettings {}, rosenbrock, rosenbrock_derivatives)?
+    assert s.status == "Converged" && s.kkt_residual <= 1e-6
+    assert (s.x[0] - 1.0).abs() < 1e-5 && (s.x[1] - 1.0).abs() < 1e-5 && s.objective < 1e-10
+    let box = SqpBounds { lower: [-2.0, -2.0], upper: [0.8, 2.0] }
+    let b = solve_nlp(initial, box, SqpSettings {}, rosenbrock, rosenbrock_derivatives)?
+    assert b.status == "Converged" && b.kkt_residual <= 1e-6
+    assert (b.x[0] - 0.8).abs() < 1e-6 && (b.x[1] - 0.64).abs() < 1e-5
+    assert (b.objective - 0.04).abs() < 1e-6
+}
+
+test "SQP stationary start skips the dense Hessian" {
+    let x = zeros(50000)
+    for v in mut x { v = 1.0 }
+    let s = solve_nlp(x, sqp_free(x.len()), SqpSettings {}, rosenbrock, rosenbrock_derivatives)?
+    assert s.status == "Converged" && s.iterations == 0 && s.x.len() == x.len()
+}
+
+test "SQP retries an impossible linearization with elastic slacks" {
+    let b = SqpBounds { lower: [0.0], upper: [2.0], row_lower: [1.0], row_upper: [1.0] }
+    let s = solve_nlp([0.1], b, SqpSettings {},
+        |x: Vec<f64>, mut rows: Vec<f64>| -> f64 {
+            rows[0] = x[0] * x[0]
+            rows[0]
+        },
+        |x: Vec<f64>, mut g: Vec<f64>, mut jac: Vec<JacobianEntry>| -> () {
+            g[0] = 2.0 * x[0]
+            jac.push(JacobianEntry { row: 0, col: 0, value: g[0] })
+        })?
+    assert s.status == "Converged" && s.kkt_residual <= 1e-6
+    assert (s.x[0] - 1.0).abs() < 1e-6
+}
+
+test "SQP solves HS71 with product and sphere rows" {
+    let b = SqpBounds {
+        lower: [1.0, 1.0, 1.0, 1.0], upper: [5.0, 5.0, 5.0, 5.0],
+        row_lower: [25.0, 40.0], row_upper: [std.f64.INFINITY, 40.0],
+    }
+    let s = solve_nlp([1.0, 5.0, 5.0, 1.0], b, SqpSettings {},
+        |x: Vec<f64>, mut rows: Vec<f64>| -> f64 {
+            rows[0] = x[0] * x[1] * x[2] * x[3]
+            rows[1] = sqp_dot(x, x)
+            x[0] * x[3] * (x[0] + x[1] + x[2]) + x[2]
+        },
+        |x: Vec<f64>, mut g: Vec<f64>, mut jac: Vec<JacobianEntry>| -> () {
+            let sum = x[0] + x[1] + x[2]
+            g[0] = x[3] * (sum + x[0])
+            g[1] = x[0] * x[3]
+            g[2] = g[1] + 1.0
+            g[3] = x[0] * sum
+            let product = x[0] * x[1] * x[2] * x[3]
+            for i in 0..4 {
+                jac.push(JacobianEntry { row: 0, col: i, value: product / x[i] })
+                jac.push(JacobianEntry { row: 1, col: i, value: 2.0 * x[i] })
+            }
+        })?
+    assert s.status == "Converged" && s.kkt_residual <= 1e-6
+    assert (s.objective - 17.01401729).abs() < 1e-5 && s.y[0] > 0.0
+    let expected: Vec<f64> = [1.0, 4.74299964, 3.82114998, 1.37940829]
+    for j in 0..4 { assert (s.x[j] - expected[j]).abs() < 1e-4 }
+}
+
+test "SQP pendulum controls replay and beat zero torque" {
+    let b = SqpBounds { lower: [], upper: [], row_lower: zeros(6), row_upper: zeros(6) }
+    for _ in 0..6 {
+        b.lower.push(-3.0)
+        b.lower.push(-1.0)
+        b.upper.push(3.0)
+        b.upper.push(1.0)
+    }
+    let s = solve_nlp(zeros(12), b, SqpSettings {},
+        |x: Vec<f64>, mut rows: Vec<f64>| -> f64 {
+            let prev: f64 = 0.6
+            let angle: f64 = 0.6
+            let cost = 0.0
+            for i in 0..6 {
+                let next = x[2 * i]
+                let u = x[2 * i + 1]
+                rows[i] = next - 2.0 * angle + prev + 0.0625 * (angle.sin() - u)
+                cost += next * next + 0.05 * u * u
+                prev = angle
+                angle = next
+            }
+            cost
+        },
+        |x: Vec<f64>, mut g: Vec<f64>, mut jac: Vec<JacobianEntry>| -> () {
+            for i in 0..6 {
+                let j = 2 * i
+                g[j] = 2.0 * x[j]
+                g[j + 1] = 0.1 * x[j + 1]
+                jac.push(JacobianEntry { row: i, col: j, value: 1.0 })
+                jac.push(JacobianEntry { row: i, col: j + 1, value: -0.0625 })
+                if i > 0 { jac.push(JacobianEntry { row: i, col: j - 2, value: -2.0 + 0.0625 * x[j - 2].cos() }) }
+                if i > 1 { jac.push(JacobianEntry { row: i, col: j - 4, value: 1.0 }) }
+            }
+        })?
+    assert s.status == "Converged" && s.kkt_residual <= 1e-6
+    let angle: f64 = 0.6
+    let free: f64 = 0.6
+    let velocity = 0.0
+    let speed = 0.0
+    let baseline = 0.0
+    for i in 0..6 {
+        let u = s.x[2 * i + 1]
+        assert u.abs() <= 1.0
+        velocity += 0.25 * (u - angle.sin())
+        angle += 0.25 * velocity
+        assert (angle - s.x[2 * i]).abs() < 1e-5
+        speed -= 0.25 * free.sin()
+        free += 0.25 * speed
+        baseline += free * free
+    }
+    assert s.objective < 0.9 * baseline
+}
+
+test "SQP reports only accepted steps under limits and cooperative cancellation" {
+    let x: Vec<f64> = [-1.2, 1.0]
+    let b = sqp_free(2)
+    let s = solve_nlp(x, b, SqpSettings { iteration_limit: 1 }, rosenbrock, rosenbrock_derivatives)?
+    assert s.status == "IterationLimit" && s.iterations == 1 && s.objective < 24.2
+    let timed = solve_nlp(x, b, SqpSettings { deadline: 0 }, rosenbrock, rosenbrock_derivatives)?
+    assert timed.status == "TimeLimit" && timed.iterations == 0
+    let tiny = solve_nlp(x, b, SqpSettings { step_tolerance: 1e3 }, rosenbrock, rosenbrock_derivatives)?
+    assert tiny.status == "StepTooSmall" && tiny.kkt_residual > 1.0
+    let stopped = solve_nlp_controlled(x, b, SqpSettings {}, rosenbrock, rosenbrock_derivatives,
+                                      |it: u64| -> bool { it == 1 })?
+    assert stopped.status == "Interrupted" && stopped.iterations == 1
+    assert stopped.x[0] == s.x[0] && stopped.x[1] == s.x[1]
+}
+
+test "SQP rejects invalid starts, tolerances, missing gradients and bad Jacobian columns" {
+    let b = sqp_free(2)
+    let s = SqpSettings {}
+    assert (try solve_nlp([], b, s, rosenbrock, rosenbrock_derivatives)).is_err()
+    assert (try solve_nlp([std.f64.NAN, 1.0], b, s, rosenbrock, rosenbrock_derivatives)).is_err()
+    assert (try solve_nlp([1e300, 1.0], b, s, rosenbrock, rosenbrock_derivatives)).is_err()
+    let invalid = SqpSettings { tolerance: 0.0 }
+    assert (try solve_nlp([1.0, 1.0], b, invalid, rosenbrock, rosenbrock_derivatives)).is_err()
+    assert (try solve_nlp([1.0, 1.0], b, s, rosenbrock,
+        |_x: Vec<f64>, mut _g: Vec<f64>, mut _jac: Vec<JacobianEntry>| -> () {})).is_err()
+    assert (try solve_nlp([1.0, 1.0], b, s, rosenbrock,
+        |_x: Vec<f64>, mut _g: Vec<f64>, mut jac: Vec<JacobianEntry>| -> () {
+            jac.push(JacobianEntry { row: 0, col: 2, value: 1.0 })
+        })).is_err()
+}
+
+test "SQP sums duplicate Jacobian entries for the bounded parabola" {
+    let b = SqpBounds {
+        lower: [std.f64.NEG_INFINITY], upper: [std.f64.INFINITY],
+        row_lower: [1.0], row_upper: [std.f64.INFINITY],
+    }
+    let s = solve_nlp([0.0], b, SqpSettings {},
+        |x: Vec<f64>, mut rows: Vec<f64>| -> f64 {
+            rows[0] = x[0]
+            x[0] * x[0]
+        },
+        |x: Vec<f64>, mut g: Vec<f64>, mut jac: Vec<JacobianEntry>| -> () {
+            g[0] = 2.0 * x[0]
+            jac.push(JacobianEntry { row: 0, col: 0, value: 0.25 })
+            jac.push(JacobianEntry { row: 0, col: 0, value: 0.75 })
+        })?
+    assert s.status == "Converged" && (s.x[0] - 1.0).abs() < 1e-6
+    assert (s.y[0] - 2.0).abs() < 1e-6
+}
+
+test "SQP keeps the accepted iterate on a line search cancellation" {
+    let cancel = std.sync.Atomic.new<bool>(false)
+    let result = try solve_nlp_controlled([1.0], sqp_free(1), SqpSettings {},
+        |x: Vec<f64>, mut _rows: Vec<f64>| -> f64 {
+            if x[0] != 1.0 { cancel.store(true, .Release) }
+            0.5 * x[0] * x[0]
+        },
+        |x: Vec<f64>, mut g: Vec<f64>, mut _jac: Vec<JacobianEntry>| -> () { g[0] = x[0] },
+        |_it: u64| -> bool { cancel.load(.Acquire) })
+    let cancelled = std.sync.Atomic.into_inner(move cancel)
+    let .Ok(s) = result else { assert false; return }
+    assert cancelled
+    assert s.status == "Interrupted" && s.iterations == 0
+    assert s.x[0] == 1.0 && s.objective == 0.5
+}
+
+test "Powell damping keeps the Hessian positive under negative curvature" {
+    let h = sqp_identity(2)
+    let change: Vec<f64> = [-3.0, 2.0]
+    sqp_bfgs(mut h, [1.0, 0.0], mut change)
+    assert sqp_positive(h, 2) && (h[0] - 0.2).abs() < 1e-12
+}
+
+test "a large SQP identity step converges before a dense Hessian is needed" {
+    let x = zeros(4096)
+    x[4095] = 3.0
+    let s = solve_nlp(x, sqp_free(x.len()), SqpSettings {},
+        |v: Vec<f64>, mut _rows: Vec<f64>| -> f64 { 0.5 * sqp_dot(v, v) },
+        |v: Vec<f64>, mut g: Vec<f64>, mut _jac: Vec<JacobianEntry>| -> () {
+            for j in 0..v.len() { g[j] = v[j] }
+        })?
+    assert s.status == "Converged" && s.iterations == 1 && s.kkt_residual <= 1e-6
+}

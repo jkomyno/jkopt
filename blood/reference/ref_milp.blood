@@ -1,0 +1,225 @@
+namespace jkopt
+
+// src/pdlp/milp/capacity.rs. The state table is one i64 per capacity
+// and one decision bit per item and capacity.
+priv struct RmItem {
+    priv column: u64
+    priv weight: u64
+    priv gain: i64
+}
+
+priv fn rm_u64s(n: u64) -> Vec<u64> {
+    let v: Vec<u64> = Vec.with_capacity(n)
+    for _ in 0..n { v.push(0) }
+    move v
+}
+
+priv fn rm_i64s(n: u64) -> Vec<i64> {
+    let v: Vec<i64> = Vec.with_capacity(n)
+    for _ in 0..n { v.push(0) }
+    move v
+}
+
+priv fn rm_fill(items: Vec<RmItem>, capacity: u64, mut x: Vec<f64>, deadline: u64) -> bool {
+    let width = capacity + 1
+    let best = rm_i64s(width)
+    let chosen = rm_u64s((width * items.len() + 63) / 64)
+    let total = 0u64
+    for item in items { total += item.weight }
+    let suffix = total
+    let prefix = 0u64
+    for i in 0..items.len() {
+        if expired(deadline) { return false }
+        let weight = items[i].weight
+        suffix -= weight
+        let lo = std.num.max(if capacity > suffix { capacity - suffix } else { 0u64 }, weight)
+        let hi = std.num.min(prefix + weight, capacity)
+        let full = best[prefix]
+        for k in (prefix + 1)..(hi + 1) { best[k] = full }
+        prefix = hi
+        let k = hi + 1
+        while k > lo {
+            k -= 1
+            let value = best[k - weight] + items[i].gain
+            if value > best[k] {
+                best[k] = value
+                let bit = i * width + k
+                chosen[bit / 64] |= 1u64 << (bit % 64)
+            }
+        }
+    }
+    let remaining = capacity
+    prefix = total
+    let i = items.len()
+    while i > 0 {
+        i -= 1
+        remaining = std.num.min(remaining, prefix)
+        prefix -= items[i].weight
+        let bit = i * width + remaining
+        if chosen[bit / 64] & (1u64 << (bit % 64)) != 0 {
+            let j = items[i].column
+            x[j] = 1.0 - x[j]
+            remaining -= items[i].weight
+        }
+    }
+    true
+}
+
+priv fn rm_small(x: f64) -> bool {
+    x.floor() == x && x.abs() <= 4294967296.0
+}
+
+priv fn rm_binary(p: Problem) -> bool {
+    let n = p.c.len()
+    if n == 0 || n > 131072 || n != p.integers.len() { return false }
+    for v in p.lower { if v != 0.0 { return false } }
+    for v in p.upper { if v != 1.0 { return false } }
+    let seen: Vec<bool> = Vec.with_capacity(n)
+    for _ in 0..n { seen.push(false) }
+    for j in p.integers {
+        if j >= n || seen[j] { return false }
+        seen[j] = true
+    }
+    true
+}
+
+priv fn rm_capacity(p: Problem, deadline: u64) -> Option<Vec<f64>> {
+    if p.row_lower.is_empty() || p.a.val.len() > p.c.len() || !rm_binary(p) || !rm_small(p.c0) {
+        return .None
+    }
+    for c in p.c { if !rm_small(c) { return .None } }
+    if expired(deadline) { return .None }
+    // Unit coefficients use quota::solve's unstable selection in Rust.
+    let quota = !p.a.val.is_empty()
+    for v in p.a.val { if v.abs() != 1.0 { quota = false; break } }
+    if quota { return .None }
+    let x: Vec<f64> = Vec.with_capacity(p.c.len())
+    for c in p.c { x.push(if c < 0.0 { 1.0 } else { 0.0 }) }
+    let seen: Vec<bool> = Vec.with_capacity(x.len())
+    for _ in 0..x.len() { seen.push(false) }
+    let budget = 8388608u64
+    let items: Vec<RmItem> = []
+    for i in 0..p.row_lower.len() {
+        if expired(deadline) { return .None }
+        let side = if p.row_lower[i] == std.f64.NEG_INFINITY { 1.0 }
+            else if p.row_upper[i] == std.f64.INFINITY { -1.0 }
+            else { return .None }
+        let limit = if side > 0.0 { p.row_upper[i] } else { -p.row_lower[i] }
+        if limit.abs() > 1125899906842624.0 { return .None }
+        let room = limit.floor().to_i64()
+        let gcd = 0u64
+        items.clear()
+        for k in p.a.ptr[i]..p.a.ptr[i+1] {
+            let j = p.a.col[k]
+            let v = p.a.val[k]
+            if seen[j] || !rm_small(v) { return .None }
+            seen[j] = true
+            let weight = (side * v).to_i64()
+            if weight == 0 { continue }
+            x[j] = if weight < 0 { 1.0 } else { 0.0 }
+            room -= std.num.min(weight, 0)
+            let gain = (p.c[j] * (2.0 * x[j] - 1.0)).to_i64()
+            if gain <= 0 { continue }
+            let w = v.abs().to_u64()
+            let b = w
+            while b != 0 {
+                let t = gcd % b
+                gcd = b
+                b = t
+            }
+            items.push(RmItem { column: j, weight: w, gain })
+        }
+        if room < 0 { return .None }
+        if items.is_empty() { continue }
+        for item in mut items { item.weight /= gcd }
+        let cap = room.to_u64() / gcd
+        let total = 0u64
+        for item in items { total += item.weight }
+        if total <= cap {
+            for item in items { x[item.column] = 1.0 - x[item.column] }
+            continue
+        }
+        if cap > 65535 { return .None }
+        let cells = (cap + 1) * items.len()
+        if cells > budget { return .None }
+        budget -= cells
+        if !rm_fill(items, cap, mut x, deadline) { return .None }
+    }
+    .Some(move x)
+}
+
+// src/pdlp/milp.rs candidate_on_rows. Check the original and the projected
+// points separately when a bound violation can hide a row violation.
+priv fn rm_check_rows(p: Problem, x: Vec<f64>, tol: f64, mut violation: f64) -> bool {
+    for i in 0..p.row_lower.len() {
+        let residual = rp_row_residual(p, i, x).abs()
+        let scale = 0.0
+        for k in p.a.ptr[i]..p.a.ptr[i+1] { scale = std.num.max(scale, p.a.val[k].abs()) }
+        violation = std.num.max(violation, residual)
+        if !(residual <= tol * std.num.min(scale, 1.0)) { return false }
+    }
+    true
+}
+
+priv fn rm_cost(p: Problem, x: Vec<f64>) -> f64 {
+    let dot = RpDot {}
+    rp_cert_add(mut dot, 1.0, p.c0)
+    for j in 0..x.len() { rp_cert_add(mut dot, p.c[j], x[j]) }
+    dot.sum + dot.error
+}
+
+priv fn rm_trial(p: Problem, mut x: Vec<f64>, tol: f64, mut violation: f64) -> Option<f64> {
+    for j in p.integers { x[j] = x[j].round() }
+    let projected: Vec<f64> = []
+    for j in 0..x.len() {
+        if x[j] < p.lower[j] || x[j] > p.upper[j] {
+            projected = Vec.with_capacity(x.len())
+            for k in 0..x.len() { projected.push(std.num.clamp(x[k], p.lower[k], p.upper[k])) }
+            break
+        }
+    }
+    violation = 0.0
+    for j in 0..x.len() {
+        let distance = (x[j] - std.num.clamp(x[j], p.lower[j], p.upper[j])).abs()
+        violation = std.num.max(violation, distance)
+        if !(distance <= tol) { return .None }
+    }
+    if !rm_check_rows(p, x, tol, mut violation) { return .None }
+    if !projected.is_empty() && !rm_check_rows(p, projected, tol, mut violation) { return .None }
+    let cost = rm_cost(p, x)
+    if cost.is_finite() { .Some(cost) } else { .None }
+}
+
+priv fn rm_candidate(p: Problem, mut x: Vec<f64>) -> Option<f64> {
+    let violation = 0.0
+    rm_trial(p, mut x, 0.0, mut violation)
+}
+
+/// Return Unsupported if the release search would enter an unported stage.
+pub fn ref_milp(p: Problem, s: Settings, node_limit: u64) -> Solution {
+    let start = std.perf.now_ns()
+    if s.single || s.threads != 1 || s.control != 0 || !p.indicators.is_empty()
+        || !p.q.val.is_empty() || !p.cones.is_empty() { return Solution { status: "Unsupported" } }
+    for j in p.integers { if j >= p.c.len() { return Solution { status: "Unsupported" } } }
+    for k in 1..p.integers.len() {
+        if p.integers[k-1] >= p.integers[k] { return Solution { status: "Unsupported" } }
+    }
+    if expired(s.deadline) { return Solution { status: "TimeLimit", search: SearchStats { method: 1 } } }
+    if node_limit == 0 { return Solution { status: "NodeLimit", search: SearchStats { method: 1 } } }
+    if s.limit == 0 { return Solution { status: "IterationLimit", search: SearchStats { method: 1 } } }
+    if !rm_before_capacity(p, s.deadline) { return Solution { status: "Unsupported" } }
+    if rm_capacity(p, s.deadline) is .Some(x) {
+        if rm_candidate(p, mut x) is .Some(cost) {
+            let search = SearchStats { method: 1, first_ns: .Some(std.perf.now_ns() - start) }
+            return Solution { status: "Optimal", x: move x, search: move search, dual_bound: .Some(cost) }
+        }
+    }
+    if !rm_before_blocks(p, s.deadline) { return Solution { status: "Unsupported" } }
+    if !p.integers.is_empty() && p.integers.len() < p.c.len() {
+        if !rm_before_conflict(p, s.deadline) || !rm_unreduced(p, s.deadline) {
+            return Solution { status: "Unsupported" }
+        }
+        return rm_root(p, s, start, node_limit, std.f64.NEG_INFINITY, 0, Solution { status: "Unsupported" })
+    }
+    rm_cover(p, s, start, node_limit)
+}

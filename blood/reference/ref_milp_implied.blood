@@ -1,0 +1,85 @@
+namespace jkopt
+
+// src/pdlp/milp/mir/implied.rs. Interpolate the maximum movement
+// from a minimizing endpoint for both values of a binary switch.
+priv fn rm_implied_limit(lo: f64, hi: f64, budget: f64, v: f64, integer: bool) -> f64 {
+    let steps = rm_round_quotient(budget, v.abs()).hi
+    let upper = std.num.min(rm_round_sum(lo, steps).hi, hi)
+    if integer { upper.floor() } else { upper }
+}
+
+priv fn rm_implied(p: Problem, integer: Vec<bool>, x: Vec<f64>, rows: u64,
+    deadline: u64) -> Vec<RmCut> {
+    let cuts: Vec<RmCut> = []
+    let work = 4 * p.a.val.len()
+    let switches: Vec<u64> = []
+    for i in 0..rows {
+        if i % 32 == 0 && expired(deadline) { break }
+        let begin = p.a.ptr[i]
+        let end = p.a.ptr[i + 1]
+        if end - begin < 2 || end - begin > 256 { continue }
+        switches.clear()
+        for k in begin..end {
+            let j = p.a.col[k]
+            if p.a.val[k] != 0.0 && integer[j] && p.lower[j] == 0.0 && p.upper[j] == 1.0
+                && x[j] > 1e-6 && x[j] < 1.0 - 1e-6 { switches.push(k) }
+        }
+        if switches.is_empty() { continue }
+        for sign in [1.0f64, -1.0] {
+            let slack = if sign > 0.0 { p.row_upper[i] } else { -p.row_lower[i] }
+            if !slack.is_finite() { continue }
+            for k in begin..end {
+                let j = p.a.col[k]
+                let v = sign * p.a.val[k]
+                let bound = if v > 0.0 { p.lower[j] } else { p.upper[j] }
+                slack = rm_round_sum(slack, -rm_round_product(v, bound).lo).hi
+            }
+            if !slack.is_finite() || slack < 0.0 { continue }
+            for idx in switches {
+                if work < end - begin || expired(deadline) { return move cuts }
+                work -= end - begin
+                let z = p.a.col[idx]
+                let trigger = p.a.val[idx]
+                let remaining = rm_round_sum(slack, -trigger.abs()).hi
+                if remaining < 0.0 || !remaining.is_finite() { continue }
+                for k in begin..end {
+                    let j = p.a.col[k]
+                    let v = p.a.val[k]
+                    if j == z || v == 0.0 { continue }
+                    let side = if sign * v > 0.0 { 1.0 } else { -1.0 }
+                    let lo = if side > 0.0 { p.lower[j] } else { -p.upper[j] }
+                    let hi = if side > 0.0 { p.upper[j] } else { -p.lower[j] }
+                    let tight = rm_implied_limit(lo, hi, remaining, v, integer[j])
+                    if side * x[j] <= tight + 1e-6 { continue }
+                    let loose = rm_implied_limit(lo, hi, slack, v, integer[j])
+                    let zero = if sign * trigger > 0.0 { loose } else { tight }
+                    let one = if sign * trigger > 0.0 { tight } else { loose }
+                    let slope = rm_round_sum(zero, -one).lo
+                    if !zero.is_finite() || !(slope.abs() >= 1e-8 && slope.abs() <= 1e8)
+                        || side * x[j] + slope * x[z] <= zero + 1e-6 * std.num.max(slope.abs(), 1.0) {
+                        continue
+                    }
+                    if j < z {
+                        cuts.push(RmCut { cols: [j,z], vals: [side,slope], rhs: zero })
+                    } else {
+                        cuts.push(RmCut { cols: [z,j], vals: [slope,side], rhs: zero })
+                    }
+                    if cuts.len() == 100 { return move cuts }
+                }
+            }
+        }
+    }
+    move cuts
+}
+
+test "implied bounds disaggregate unit variables controlled by a binary switch" {
+    let p = Problem {
+        a: Csr { ptr: [0,3], col: [0,1,2], val: [1.0,1.0,-100.0] },
+        lower: [0.0,0.0,0.0], upper: [1.0,1.0,1.0],
+        row_lower: [std.f64.NEG_INFINITY], row_upper: [0.0],
+    }
+    let cuts = rm_implied(p, [false,false,true], [1.0,0.0,0.01], 1, std.u64.MAX)
+    assert cuts.len() == 1 && cuts[0].rhs == 0.0
+    assert cuts[0].cols[0] == 0 && cuts[0].cols[1] == 2
+    assert cuts[0].vals[0] == 1.0 && cuts[0].vals[1] == -1.0
+}

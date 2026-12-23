@@ -1,0 +1,153 @@
+namespace jkopt
+
+/// A node's variable intervals in the parent LP's column order.
+pub struct Bounds {
+    pub lower: Vec<f64>
+    pub upper: Vec<f64>
+}
+
+/// InvalidNode carries the zero-based lane. Sparse covers CSR size overflow.
+@derive(Copy, Eq)
+pub enum BatchFailure {
+    Nonlinear,
+    Empty,
+    InvalidNode(u64),
+    Sparse,
+    Problem,
+}
+
+@derive(Copy)
+pub struct BatchError {
+    pub kind: BatchFailure
+}
+
+/// Pack independent node LPs in interleaved order. For k nodes, variable
+/// j and row i in lane l have indices j*k+l and i*k+l. The objective is
+/// the sum across lanes and one stopping test applies to the whole batch.
+/// Check each lane separately before using a result to prune a node.
+///
+/// The result relaxes integer columns. Supply linearized indicator rows.
+/// An empty batch, nonlinear data, invalid parent, expanded node bounds,
+/// CSR index overflow or a nonfinite packed offset raises BatchError.
+///
+/// ```blood
+/// let p = Problem { c: [1.0], lower: [0.0], upper: [2.0] }
+/// let packed = relaxation_batch(p, [Bounds { lower: [1.0], upper: [2.0] }])?
+/// assert simplex(packed, 100).x[0] == 1.0
+/// ```
+pub fn relaxation_batch(p: Problem, nodes: Vec<Bounds>) -> Problem fails { BatchError } {
+    if !p.q.val.is_empty() || !p.cones.is_empty() || !p.indicators.is_empty() {
+        fail BatchError { kind: .Nonlinear }
+    }
+    let k = nodes.len()
+    if k == 0 { fail BatchError { kind: .Empty } }
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    let nnz = p.a.val.len()
+    // Test before multiplying, including on hosts with 32-bit sparse indices.
+    let limit = 4294967295u64 / k
+    if n > limit || m > limit || nnz > limit { fail BatchError { kind: .Sparse } }
+    let offset = p.c0 * k.to_f64()
+    if !valid_model(p) || !offset.is_finite() { fail BatchError { kind: .Problem } }
+    for lane in 0..k {
+        if nodes[lane].lower.len() != n || !valid_bounds(nodes[lane].lower, nodes[lane].upper) {
+            fail BatchError { kind: .InvalidNode(lane) }
+        }
+        for j in 0..n {
+            if nodes[lane].lower[j] < p.lower[j] || nodes[lane].upper[j] > p.upper[j] {
+                fail BatchError { kind: .InvalidNode(lane) }
+            }
+        }
+    }
+    let result = Problem {
+        maximize: p.maximize, c0: offset, c: Vec.with_capacity(n * k),
+        lower: Vec.with_capacity(n * k), upper: Vec.with_capacity(n * k),
+        row_lower: Vec.with_capacity(m * k), row_upper: Vec.with_capacity(m * k),
+        a: Csr {
+            ptr: Vec.with_capacity(m * k + 1),
+            col: Vec.with_capacity(nnz * k), val: Vec.with_capacity(nnz * k),
+        },
+    }
+    result.a.ptr.push(0)
+    for i in 0..m {
+        for lane in 0..k {
+            result.row_lower.push(p.row_lower[i])
+            result.row_upper.push(p.row_upper[i])
+            for t in p.a.ptr[i]..p.a.ptr[i + 1] {
+                result.a.col.push(p.a.col[t] * k + lane)
+                result.a.val.push(p.a.val[t])
+            }
+            result.a.ptr.push(result.a.val.len())
+        }
+    }
+    for j in 0..n {
+        for node in nodes {
+            result.c.push(p.c[j])
+            result.lower.push(node.lower[j])
+            result.upper.push(node.upper[j])
+        }
+    }
+    move result
+}
+
+test "packed relaxation agrees with 17 independent maximization LPs" {
+    let p = Problem {
+        maximize: true, c: [-2.0, -3.0], c0: 3.0,
+        a: Csr { ptr: [0, 2, 4], col: [0, 1, 0, 1], val: [1.0, 1.0, 1.0, 3.0] },
+        lower: [0.0, 0.0], upper: [std.f64.INFINITY, std.f64.INFINITY],
+        row_lower: [std.f64.NEG_INFINITY, std.f64.NEG_INFINITY], row_upper: [4.0, 6.0],
+    }
+    let nodes: Vec<Bounds> = []
+    for i in 0..17 {
+        nodes.push(Bounds { lower: [0.0, 0.0], upper: [i.to_f64() / 4.0, 4.0] })
+    }
+    let packed = relaxation_batch(p, nodes)?
+    assert packed.maximize && packed.c0 == 51.0 && packed.a.val.len() == 68
+    let s = pdhg(packed, 100000, 1e-6, 64)
+    assert s.status == "Optimal"
+    let total = 0.0
+    for lane in 0..nodes.len() {
+        p.upper = nodes[lane].upper.clone()
+        let single = simplex(p, 1000)
+        assert single.status == "Optimal"
+        total += objective(p, single.x)
+        for j in 0..2 { assert (s.x[j * nodes.len() + lane] - single.x[j]).abs() < 1e-3 }
+    }
+    assert (objective(packed, s.x) - total).abs() < 1e-3
+}
+
+test "packed relaxation reports invalid lanes and offset overflow before allocation" {
+    let p = Problem { c: [1.0], lower: [0.0], upper: [2.0] }
+    assert (try relaxation_batch(p, [])).is_err()
+    let nodes: Vec<Bounds> = [Bounds { lower: [0.0], upper: [1.0] }, Bounds { lower: [-1.0], upper: [2.0] }]
+    let .Err(error) = try relaxation_batch(p, nodes) else { assert false; return }
+    assert error.kind == .InvalidNode(1)
+    nodes[1].lower = []
+    assert (try relaxation_batch(p, nodes)).is_err()
+    nodes[1].lower = [1.0]
+    p.c0 = 1e308
+    let .Err(overflow) = try relaxation_batch(p, nodes) else { assert false; return }
+    assert overflow.kind == .Problem
+    p.c0 = 0.0
+    p.q = Csr { ptr: [0, 1], col: [0], val: [1.0] }
+    let .Err(nonlinear) = try relaxation_batch(p, nodes) else { assert false; return }
+    assert nonlinear.kind == .Nonlinear
+}
+
+test "one infeasible lane makes the full relaxation infeasible" {
+    let p = Problem {
+        c: [1.0, 2.0], lower: [0.0, 0.0], upper: [std.f64.INFINITY, std.f64.INFINITY],
+        a: Csr { ptr: [0, 2], col: [0, 1], val: [1.0, 1.0] },
+        row_lower: [1.0], row_upper: [1.0],
+    }
+    let nodes: Vec<Bounds> = [
+        Bounds { lower: [0.0, 0.0], upper: [0.0, 1.0] },
+        Bounds { lower: [1.0, 0.0], upper: [1.0, 1.0] },
+    ]
+    let packed = relaxation_batch(p, nodes)?
+    let solution = simplex(packed, 1000)
+    assert solution.status == "Optimal" && (objective(packed, solution.x) - 3.0).abs() < 1e-8
+    nodes[1].lower[1] = 1.0
+    let bad = relaxation_batch(p, nodes)?
+    assert simplex(bad, 1000).status == "Infeasible"
+}

@@ -1,0 +1,206 @@
+namespace jkopt
+
+test "mixed integer objective and bound survive cancellation" {
+    let p = Problem { c: [1e16, 1.0, -1e16], lower: [1.0, 1.0, 1.0], upper: [1.0, 1.0, 1.0], integers: [0] }
+    let sol = milp(mut p, 100, 5)
+    assert sol.status == "Optimal" && objective(p, sol.x) == 1.0 && sol.dual_bound == .Some(1.0)
+}
+
+test "flow follows reversed stock links and rejects fractional demand" {
+    let p = Problem {
+        a: Csr { ptr: [0, 2, 4, 6, 8], col: [1, 4, 2, 4, 0, 3, 2, 3],
+            val: [-6.0, 1.0, 1.0, 1.0, -7.0, 1.0, -1.0, 1.0] },
+        lower: zeros(5), upper: [1.0, 1.0, 2.0, 7.0, 6.0], c: [4.0, 7.0, 1.0, 2.0, 8.0],
+        integers: [0, 1], c0: -2.0, row_lower: [std.f64.NEG_INFINITY, 0.0, std.f64.NEG_INFINITY, 1.0],
+        row_upper: [0.0, 0.0, 0.0, 1.0],
+    }
+    for k in 0..15u64 {
+        p.row_lower[1] = k.to_f64()
+        p.row_upper[1] = k.to_f64()
+        let sol = milp(mut p, 1000, 1)
+        assert sol.search.method == 2 && sol.search.nodes == 0
+        if k > 8 { assert sol.status == "Infeasible"; continue }
+        let stock = std.num.min(k, 2u64).to_f64()
+        let expected = 4.0 + 3.0 * stock + 8.0 * (k.to_f64() - stock) + (if k > 2 { 7.0 } else { 0.0 })
+        assert sol.status == "Optimal" && sol.dual_bound == .Some(expected)
+    }
+    p.row_lower[1] = 0.5
+    p.row_upper[1] = 0.5
+    let frac = milp(mut p, 1000, 100)
+    assert frac.status == "Optimal" && frac.search.nodes > 0 && frac.x[2] == 0.5
+}
+
+test "integral assignment prices permit a reassignment and recover scaled duals" {
+    let p = Problem {
+        c: [1.0, 2.0, 1.0, 9.0], lower: zeros(4), upper: [1.0, 1.0, 1.0, 1.0],
+        a: Csr { ptr: [0, 2, 4, 6, 8], col: [0, 1, 2, 3, 0, 2, 1, 3],
+            val: [1.0, 1.0, 1.0, 1.0, -2.0, -2.0, 3.0, 3.0] },
+        row_lower: [1.0, 1.0, -2.0, 3.0], row_upper: [1.0, 1.0, -2.0, 3.0],
+    }
+    let .Some(s) = priced_assignment(p, Settings { limit: 2 }) else { assert false; return }
+    assert objective(p, s.x) == 3.0 && s.iterations == 2 && direct_accurate(p, s.x, s.y, 1e-10)
+    p.integers = [0, 1, 2, 3]
+    assert milp(mut p, 100, 1).search.method == 1
+}
+
+test "weighted slack packing joins two subset lists" {
+    let p = Problem {
+        c: [2.0, 3.0, 0.0, 0.0, 0.0, 0.0], lower: zeros(6),
+        upper: [10.0, 9.0, 1.0, 1.0, 1.0, 1.0], integers: [2, 3, 4, 5],
+        row_lower: [10.0, 9.0], row_upper: [10.0, 9.0],
+        a: Csr { ptr: [0, 5, 10], col: [0, 2, 3, 4, 5, 1, 2, 3, 4, 5],
+            val: [1.0, 3.0, 7.0, 8.0, 2.0, 1.0, 7.0, 1.0, 1.0, 8.0] },
+    }
+    let s = milp(mut p, 1000, 1)
+    assert s.status == "Optimal" && s.search.method == 3 && s.search.nodes == 0
+    assert objective(p, s.x) == 0.0 && s.x[4] == 1.0 && s.x[5] == 1.0
+}
+
+test "unit bins close only when a verified packing reaches the load bound" {
+    let p = Problem {
+        c: [1.0, 1.0, 0.0, 0.0, 0.0, 0.0], lower: zeros(6), upper: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+        integers: [0, 1, 2, 3, 4, 5],
+        row_lower: [1.0, 1.0, std.f64.NEG_INFINITY, std.f64.NEG_INFINITY], row_upper: [1.0, 1.0, 0.0, 0.0],
+        a: Csr { ptr: [0, 2, 4, 7, 10], col: [2, 3, 4, 5, 0, 2, 4, 1, 3, 5],
+            val: [1.0, 1.0, 1.0, 1.0, -5.0, 3.0, 2.0, -5.0, 3.0, 2.0] },
+    }
+    let s = milp(mut p, 1000, 1)
+    assert s.status == "Optimal" && s.search.method == 4 && s.dual_bound == .Some(1.0)
+}
+
+test "root rounding preserves the fractional bound and only keeps feasible points" {
+    let p = Problem {
+        c: [-1.0, 0.125], lower: zeros(2), upper: [4.0, 1.0], integers: [0],
+        row_lower: [std.f64.NEG_INFINITY], row_upper: [4.5],
+        a: Csr { ptr: [0, 2], col: [0, 1], val: [2.0, 1.0] },
+    }
+    let s = milp(mut p, 1000, 1)
+    assert s.status == "NodeLimit" && s.dual_bound == .Some(-2.25) && s.x[0] == 2.0
+    p.row_upper[0] = 5.5
+    let t = milp(mut p, 1000, 1)
+    assert t.x.is_empty() && t.search.first_ns.is_none() && t.dual_bound == .Some(-2.75)
+}
+
+test "sibling probes spend a shared budget and cannot supply a pruning bound" {
+    let p = Problem {
+        c: [-1.0, 0.0], lower: zeros(2), upper: [1.0, 1.0], integers: [0],
+        row_lower: [std.f64.NEG_INFINITY], row_upper: [1.5],
+        a: Csr { ptr: [0, 2], col: [0, 1], val: [2.0, 1.0] },
+    }
+    let t = milp_solve(mut p, Settings { sibling_probes: true, limit: 100 }, 3)
+    assert t.status == "NodeLimit" && t.search.nodes == 3 && t.iterations == 65
+    assert t.dual_bound == .Some(-0.75) && t.x[0] == 0.0
+}
+
+test "linked binary placement costs reduce to a permutation" {
+    let p = Problem {
+        c: [1.0, 0.0, 0.0, 1.0, 2.0, 7.0], lower: zeros(6), upper: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+        integers: [0, 1, 2, 3, 4, 5], row_lower: [1.0, 1.0, 1.0, 1.0], row_upper: [1.0, 1.0, 1.0, 1.0],
+        a: Csr { ptr: [0, 2, 4, 6, 8], col: [0, 1, 2, 3, 0, 2, 1, 3],
+            val: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0] },
+    }
+    for j in 0..4u64 {
+        for _ in 0..2u64 {
+            p.a.col.push(j)
+            p.a.col.push(if j == 0 || j == 3 { 4 } else { 5 })
+            p.a.val.push(-1.0)
+            p.a.val.push(1.0)
+            p.a.ptr.push(p.a.val.len())
+            p.row_lower.push(0.0)
+            p.row_upper.push(0.0)
+        }
+    }
+    let s = milp(mut p, 1000, 1)
+    assert s.status == "Optimal" && s.search.method == 5 && s.dual_bound == .Some(4.0)
+}
+
+test "a pentagon and complemented triangle both close after one cut round" {
+    let p = Problem {
+        c: [-1.0, -1.0, -1.0, -1.0, -1.0, 1.0, 1.0, 1.0],
+        lower: zeros(8), upper: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+        integers: [0, 1, 2, 3, 4, 5, 6, 7],
+    }
+    for i in 0..8u64 {
+        p.a.col.push(i)
+        p.a.col.push(if i == 4 { 0 } else if i == 7 { 5 } else { i + 1 })
+        p.a.val.push(1.0)
+        p.a.val.push(1.0)
+        p.a.ptr.push(p.a.val.len())
+        p.row_lower.push(if i < 5 { std.f64.NEG_INFINITY } else { 1.0 })
+        p.row_upper.push(if i < 5 { 1.0 } else { std.f64.INFINITY })
+    }
+    let sol = milp(mut p, 1000, 2)
+    assert sol.status == "Optimal" && sol.search.nodes == 2 && objective(p, sol.x) == 0.0
+    assert p.a.ptr.len() == 9 && p.row_upper.len() == 8
+}
+
+test "integer row propagation proves modular contradictions before simplex" {
+    let p = Problem {
+        a: Csr { ptr: [0, 3], col: [0, 1, 2], val: [5.0, 12.0, -12.0] },
+        lower: zeros(3), upper: [10.0, 2.0, 2.0], c: [1.0, 0.0, 0.0],
+        integers: [0, 1, 2], row_lower: [7.0], row_upper: [7.0],
+    }
+    let conflict = milp(mut p, 100, 1)
+    assert conflict.status == "Infeasible" && conflict.search.nodes == 0
+    p.lower[0] = -1.0
+    let sol = milp(mut p, 100, 1)
+    assert sol.status == "Optimal" && sol.x[0] == -1.0
+}
+
+test "parity detects an inconsistent cycle across 1024 equations" {
+    let n = 1024u64
+    let p = Problem { lower: zeros(n * 2), upper: zeros(n * 2), c: zeros(n * 2),
+        row_lower: zeros(n), row_upper: zeros(n) }
+    for j in 0..(n * 2) { p.integers.push(j); p.upper[j] = 1.0 }
+    for j in 0..n {
+        p.a.col.push(j)
+        p.a.col.push((j + 1) % n)
+        p.a.col.push(n + j)
+        p.a.val.push(3.0)
+        p.a.val.push(3.0)
+        p.a.val.push(-6.0)
+        p.a.ptr.push(p.a.val.len())
+    }
+    p.row_lower[0] = 3.0
+    p.row_upper[0] = 3.0
+    let s = milp(mut p, 1000, 1)
+    assert s.status == "Infeasible" && s.search.nodes == 0
+    p.row_lower[0] = 0.0
+    p.row_upper[0] = 0.0
+    assert milp(mut p, 1000, 1).status == "Optimal"
+}
+
+test "finite MILP leaves retain their own certified bounds" {
+    let p = Problem {
+        a: Csr { ptr: [0, 2, 4], col: [0, 1, 2, 3], val: [5.0, -5.0, 2.0, 1.0] },
+        lower: zeros(4), upper: [1e13, 1e13, 1.0, 1.0], c: [1.0, -1.0, 1.0, 1.0],
+        integers: [2], row_lower: [1.0, 1.0], row_upper: [std.f64.INFINITY, std.f64.INFINITY],
+    }
+    let ok = milp_solve(mut p, Settings { tol: 1e-8 }, 100)
+    assert ok.status == "Optimal" && (objective(p, ok.x) - 1.2).abs() < 1e-8
+    p.a.val[0] = 3.12123456789
+    p.a.val[1] = -p.a.val[0]
+    let uncertain = milp_solve(mut p, Settings { tol: 1e-8 }, 100)
+    assert uncertain.status == "NumericalError"
+    assert (uncertain.dual_bound ?? std.f64.INFINITY) < objective(p, uncertain.x) - 1e-8
+}
+
+test "worker probes price fractional variables within shared node and iteration budgets" {
+    let p = Problem {
+        c: [-1.0, -4.0], lower: [0.0, 0.0], upper: [2.0, 2.0],
+        a: Csr { ptr: [0, 1, 2], col: [0, 1], val: [2.0, 2.0] },
+        row_lower: [0.0, 0.0], row_upper: [3.0, 3.0], integers: [0, 1],
+    }
+    let s = Settings { threads: 2, limit: 32 }
+    let result = Solution { status: "NodeLimit" }
+    provide { std.tasks.PoolTasks } {
+        for limit in [4u64, 5u64] {
+            let selected = branch_price(p, p.lower, p.upper, [1.5, 1.5], 0, s, limit, mut result,
+                |model, lo, hi, point, columns, work, mut trials| {
+                    parallel_trials(model, lo, hi, point, columns, work, mut trials)
+                })
+            if limit == 4 { assert selected == 0 && result.search.nodes == 0 }
+            else { assert selected == 1 && result.search.nodes == 4 && result.iterations <= s.limit }
+        }
+    }
+}

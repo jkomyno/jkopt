@@ -1,0 +1,271 @@
+namespace jkopt
+
+test "direct LP uses upper negative multipliers and respects budgets" {
+    let p = Problem {
+        c: [-1.0, -2.0], lower: [0.0, 0.0], upper: [3.0, 3.0],
+        a: Csr { ptr: [0, 2], col: [0, 1], val: [1.0, 1.0] },
+        row_lower: [std.f64.NEG_INFINITY], row_upper: [4.0],
+    }
+    let initial = direct(p, Settings { limit: 0 })
+    assert initial.status == "IterationLimit" && initial.iterations == 0
+    assert direct(p, Settings { deadline: 0 }).status == "TimeLimit"
+    let limited = direct(p, Settings { limit: 3, tol: 1e-10 })
+    assert limited.status == "IterationLimit" && limited.iterations == 3
+    let s = direct(p, Settings { limit: 1024, tol: 1e-9 })
+    assert s.status == "Optimal"
+    assert (objective(p, s.x) + 7.0).abs() < 1e-7
+    assert (s.y[0] + 1.0).abs() < 1e-7
+}
+
+test "direct QP scales the full Hessian and equality multiplier" {
+    // At (1, 2) the gradient is (2, 2), hence y = 0.25.
+    let p = Problem {
+        c: [-2.0, -3.0], lower: [0.0, 0.0], upper: [4.0, 4.0],
+        a: Csr { ptr: [0, 2], col: [0, 1], val: [8.0, 8.0] },
+        row_lower: [24.0], row_upper: [24.0],
+        q: Csr { ptr: [0, 2, 4], col: [0, 1, 0, 1], val: [2.0, 1.0, 1.0, 2.0] },
+    }
+    let s = direct(p, Settings { limit: 2048, tol: 1e-9 })
+    assert s.status == "Optimal"
+    assert (s.x[0] - 1.0).abs() < 1e-7 && (s.x[1] - 2.0).abs() < 1e-7
+    assert (s.y[0] - 0.25).abs() < 1e-7
+}
+
+test "direct reuses the sparse factor and workspace before penalty updates" {
+    let p = Problem {
+        c: [1.0], lower: [0.0], upper: [1.0],
+        a: Csr { ptr: [0, 1], col: [0], val: [1.0] },
+        row_lower: [2.0], row_upper: [2.0],
+        q: Csr { ptr: [0, 1], col: [0], val: [1.0] },
+    }
+    let before = std.perf.heap_allocs()
+    let short = direct(p, Settings { limit: 1 })
+    let middle = std.perf.heap_allocs()
+    let long = direct(p, Settings { limit: 64 })
+    let after = std.perf.heap_allocs()
+    assert short.iterations == 1 && long.iterations == 64
+    assert after - middle == middle - before
+}
+
+test "direct supplies replayable LP infeasibility and unboundedness certificates" {
+    let p = Problem {
+        c: [-1.0], lower: [0.0], upper: [std.f64.INFINITY],
+        a: Csr { ptr: [0, 1], col: [0], val: [1.0] },
+        row_lower: [std.f64.NEG_INFINITY], row_upper: [-1.0],
+    }
+    let infeasible = direct(p, Settings { limit: 128 })
+    assert infeasible.status == "Infeasible"
+    let .Some(proof) = infeasible.certificate else { assert false; return }
+    assert verify_certificate(p, proof)
+    p.row_upper[0] = std.f64.INFINITY
+    let unbounded = direct(p, Settings { limit: 128 })
+    assert unbounded.status == "Unbounded"
+    let .Some(ray) = unbounded.certificate else { assert false; return }
+    assert verify_certificate(p, ray)
+}
+
+// Mirror the gap-sensitive Gould QP2 regression in tests/solver.rs.
+test "direct handles a chain with off-diagonal curvature and a small gap" {
+    let n: u64 = 350
+    let p = Problem { c: zeros(2 * n - 1), row_lower: zeros(n - 1), row_upper: zeros(n - 1) }
+    let grid = 1.0
+    for _ in 0..n {
+        p.lower.push(1.0 + grid)
+        grid *= 1.01
+        p.upper.push(1.0 + grid)
+        p.q.ptr.push(0)
+    }
+    for i in 0..(n - 1) {
+        let w = p.upper[i] - p.lower[i]
+        p.lower.push(0.804 * w)
+        p.upper.push(1.206 * w)
+        p.a.col.push(i)
+        p.a.col.push(i + 1)
+        p.a.col.push(n + i)
+        p.a.val.push(1.0)
+        p.a.val.push(-1.0)
+        p.a.val.push(1.0)
+        p.a.ptr.push(p.a.val.len())
+        if i > 0 {
+            p.q.col.push(n + i - 1)
+            p.q.val.push(-1.0)
+        }
+        p.q.col.push(n + i)
+        p.q.val.push(if i == 0 || i + 2 == n { 1.0 } else { 2.0 })
+        if i + 2 < n {
+            p.q.col.push(n + i + 1)
+            p.q.val.push(-1.0)
+        }
+        p.q.ptr.push(p.q.val.len())
+    }
+    let s = direct(p, Settings { limit: 480 })
+    assert s.status == "Optimal"
+    assert (objective(p, s.x) - 1.8427e-4).abs() <= 1e-4
+}
+
+test "direct cancellation is checked inside iteration batches" {
+    let p = Problem {
+        c: [1.0], lower: [0.0], upper: [1.0],
+        a: Csr { ptr: [0, 1], col: [0], val: [1.0] },
+        row_lower: [2.0], row_upper: [2.0],
+        q: Csr { ptr: [0, 1], col: [0], val: [1.0] },
+    }
+    let s = direct_controlled(p, Settings {}, |it: u64, nodes: u64, value: f64, bound: f64| -> bool {
+        it >= 5 && nodes == 0 && value.is_nan() && bound.is_nan()
+    })
+    assert s.status == "Interrupted" && s.iterations == 5
+}
+
+test "equality correction solves a long consensus chain within the shared budget" {
+    let p = Problem {}
+    for j in 0..256 {
+        p.c.push(0.0)
+        p.lower.push(0.0)
+        p.upper.push(std.f64.INFINITY)
+        let rhs = if j == 0 { 1.0 } else { 0.0 }
+        p.row_lower.push(rhs)
+        p.row_upper.push(rhs)
+        if j != 0 { p.a.col.push(j - 1); p.a.val.push(-1.0) }
+        p.a.col.push(j)
+        p.a.val.push(1.0)
+        p.a.ptr.push(p.a.col.len())
+        p.q.col.push(j)
+        p.q.val.push(1.0)
+        p.q.ptr.push(j + 1)
+    }
+    let short = direct(p, Settings { limit: 64, tol: 1e-6 })
+    assert short.status == "IterationLimit" && short.iterations == 64
+    let s = direct(p, Settings { limit: 128, tol: 1e-6 })
+    assert s.status == "Optimal" && s.iterations > 64 && s.iterations < 128
+    assert (objective(p, s.x) - 128.0).abs() < 1e-5
+}
+
+test "direct updates retain the point and reuse the factor until a penalty changes" {
+    let p = Problem {
+        maximize: true, c: [-4.0], lower: [std.f64.NEG_INFINITY], upper: [std.f64.INFINITY],
+        a: Csr { ptr: [0, 1], col: [0], val: [1.0] },
+        q: Csr { ptr: [0, 1], col: [0], val: [2.0] },
+        row_lower: [std.f64.NEG_INFINITY], row_upper: [1.0],
+    }
+    let .Some(s) = DirectSession.new(move p, Settings { tol: 1e-8 }) else { assert false; return }
+    let initial = s.solve()
+    assert initial.status == "Optimal" && (initial.y[0] + 2.0).abs() < 1e-6
+    assert s.solve().iterations == 0
+    assert !s.warm_start([1.0], [std.f64.NAN])
+    assert !s.set_objective([])
+    assert !s.set_row_bounds([2.0], [1.0])
+    assert !s.set_var_bounds([std.f64.INFINITY], [std.f64.INFINITY])
+    let previous = s.work.factorizations
+    assert s.set_objective([-3.0]) && s.set_row_bounds([std.f64.NEG_INFINITY], [2.0])
+    let updated = s.solve()
+    assert updated.status == "Optimal" && (updated.x[0] - 1.5).abs() < 1e-6
+    assert updated.y[0].abs() < 1e-6 && s.solve().iterations == 0
+    assert s.work.factorizations == previous
+    assert s.set_var_bounds([0.75], [0.75])
+    let fixed = s.solve()
+    assert fixed.status == "Optimal" && fixed.x[0] == 0.75
+    assert s.work.factorizations > previous
+}
+
+priv fn walking_step(step: u64) -> Problem {
+    // Impulse response at i+1 for piecewise constant jerk, dt=0.1.
+    let impulse = zeros(16)
+    let target = zeros(16)
+    let p = Problem { c: zeros(16) }
+    for i in 0..16 {
+        let t = step + i + 1
+        let k = i.to_f64()
+        impulse[i] = 0.001 * (3.0 * k * k + 3.0 * k + 1.0) / 6.0 - 0.0085
+        target[i] = 0.2 * (t / 8).to_f64() - 0.025 * t.to_f64()
+        let margin = if t % 8 == 7 { 100.0 } else { 0.03 }
+        p.row_lower.push(target[i] - margin)
+        p.row_upper.push(target[i] + margin)
+        p.lower.push(std.f64.NEG_INFINITY)
+        p.upper.push(std.f64.INFINITY)
+    }
+    for i in 0..16 {
+        for j in 0..16 {
+            let v = 0.0
+            for k in std.num.max(i, j)..16 { v += impulse[k - i] * impulse[k - j] }
+            if i == j { v += 1e-3 }
+            p.q.col.push(j)
+            p.q.val.push(v)
+            if j <= i { p.a.col.push(j); p.a.val.push(impulse[i - j]) }
+            if j >= i { p.c[i] -= impulse[j - i] * target[j] }
+        }
+        p.q.ptr.push(p.q.val.len())
+        p.a.ptr.push(p.a.val.len())
+    }
+    move p
+}
+
+test "direct tracks a receding horizon in no more iterations than fresh solves" {
+    let opts = Settings { limit: 100000 }
+    let .Some(s) = DirectSession.new(walking_step(0), opts) else { assert false; return }
+    assert s.solve().status == "Optimal"
+    let warm = 0u64
+    let cold = 0u64
+    for i in 1..9 {
+        let p = walking_step(i)
+        assert s.set_objective(p.c) && s.set_row_bounds(p.row_lower, p.row_upper)
+        let a = s.solve()
+        let b = direct(p, opts)
+        assert a.status == "Optimal" && b.status == "Optimal"
+        let opt = objective(p, b.x)
+        assert (objective(p, a.x) - opt).abs() <= 1e-3 * (1.0 + opt.abs())
+        warm += a.iterations
+        cold += b.iterations
+    }
+    assert warm <= cold
+}
+
+// Same PRIMALC-shaped dense margin generator as tests/solver.rs.
+@overflow(wrap)
+priv fn direct_unit(mut seed: u64) -> f64 {
+    seed = seed * 6364136223846793005 + 1442695040888963407
+    (seed >> 11).to_f64() / 9007199254740992.0
+}
+
+test "direct rejects a spurious optimum when large free variables hide a gap" {
+    let seed = 1u64
+    let p = Problem { c: zeros(61) }
+    p.c[0] = -1.0
+    for _ in 0..9 {
+        p.a.val.push(1.0)
+        p.a.col.push(0)
+        for j in 1..61 {
+            p.a.col.push(j)
+            p.a.val.push(((-0.3 + 1.3 * direct_unit(mut seed)) * 800.0).round())
+        }
+        let u = direct_unit(mut seed)
+        p.row_lower.push(std.f64.NEG_INFINITY)
+        p.row_upper.push(u * u * u * u * 3200000.0)
+        p.a.ptr.push(p.a.col.len())
+    }
+    for j in 0..61 {
+        p.lower.push(if j > 0 && j % 7 == 0 { std.f64.NEG_INFINITY } else { 0.0 })
+        p.upper.push(std.f64.INFINITY)
+        if j != 0 { p.q.col.push(j); p.q.val.push(1.0) }
+        p.q.ptr.push(p.q.val.len())
+    }
+    let sol = direct(p, Settings { limit: 100000 })
+    assert sol.status == "Optimal"
+    assert (objective(p, sol.x) + 316200.425028).abs() < 316.2
+}
+
+test "factor delays a shared column and avoids dense fill on star constraints" {
+    let p = Problem { c: [-1.0], lower: [0.0], upper: [std.f64.INFINITY] }
+    for _ in 0..512 {
+        p.a.val.push(1.0)
+        p.a.col.push(0)
+        p.a.ptr.push(p.a.col.len())
+        p.row_lower.push(std.f64.NEG_INFINITY)
+        p.row_upper.push(1.0)
+    }
+    let .Some(s) = DirectSession.new(move p, Settings { tol: 1e-8, limit: 5000 }) else { assert false; return }
+    let sol = s.solve()
+    assert sol.status == "Optimal" && (sol.x[0] - 1.0).abs() < 1e-7
+    let fill = 0u64
+    for col in s.work.factor.columns { fill += col.len() }
+    assert fill == 512
+}

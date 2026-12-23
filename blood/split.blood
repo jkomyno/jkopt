@@ -1,0 +1,186 @@
+namespace jkopt
+
+// Reflected Halpern PDHG for large, non-diagonal QPs. Introduce w with
+// quadratic saddle term x'Qw - w'Qw/2. The auxiliary proximal step is a
+// weighted average, so each iteration needs just three sparse products.
+priv fn split_qp(model: Problem, s: Settings, move x: Vec<f64>, move y: Vec<f64>,
+    progress: |u64, u64, f64, f64| -> bool from {}) -> Solution {
+    let n = x.len()
+    let m = y.len()
+    let d = zeros(n)
+    let sides: Vec<DirectSplit> = []
+    for _ in 0..(n + m) { sides.push(DirectSplit {}) }
+    for v in mut d { v = 1.0 }
+    let norms = zeros(n)
+    // Ten Ruiz equilibration passes, followed by row and column sums.
+    for k in 0..11u64 {
+        if expired(s.deadline) { return Solution { status: "TimeLimit", x: move x, y: move y } }
+        for v in mut norms { v = 0.0 }
+        for i in 0..m {
+            let r: f64 = 0.0
+            for t in model.a.ptr[i]..model.a.ptr[i + 1] {
+                let j = model.a.col[t]
+                let v = model.a.val[t].abs() * sides[i].scale * d[j]
+                norms[j] = if k < 10 { std.num.max(norms[j], v) } else { norms[j] + v }
+                r = if k < 10 { std.num.max(r, v) } else { r + v }
+            }
+            sides[i].scale = direct_scale(sides[i].scale, r)
+        }
+        for j in 0..n { d[j] = direct_scale(d[j], norms[j]) }
+    }
+    let qnorm: f64 = 0.0
+    for j in 0..n {
+        let v: f64 = 0.0
+        for t in model.q.ptr[j]..model.q.ptr[j + 1] {
+            v += model.q.val[t].abs() * d[j] * d[model.q.col[t]]
+        }
+        qnorm = std.num.max(qnorm, v)
+    }
+    let factor_q = 1.0 / std.num.max(qnorm, 1e-12)
+
+    let a = sensitivity_copy(model.a)
+    let q = sensitivity_copy(model.q)
+    let lo = model.lower.clone()
+    let hi = model.upper.clone()
+    let rlo = model.row_lower.clone()
+    let rhi = model.row_upper.clone()
+    let c = model.c.clone()
+    let x0 = zeros(n)
+    let y0 = zeros(m)
+    for i in 0..m {
+        let factor = sides[i].scale
+        for k in a.ptr[i]..a.ptr[i + 1] { a.val[k] *= factor * d[a.col[k]] }
+        rlo[i] *= factor
+        rhi[i] *= factor
+        y0[i] = y[i] * factor_q / factor
+    }
+    for j in 0..n {
+        for k in q.ptr[j]..q.ptr[j + 1] { q.val[k] *= d[j] * d[q.col[k]] * factor_q }
+        c[j] *= d[j] * factor_q
+        lo[j] /= d[j]
+        hi[j] /= d[j]
+        x0[j] = x[j] / d[j]
+    }
+    let at = pdhg_transpose(a, n)
+    let w0 = x0.clone()
+    let xx = x0.clone()
+    let yy = y0.clone()
+    let ww = w0.clone()
+    let xn = zeros(n)
+    let yn = zeros(m)
+    let wn = zeros(n)
+    let delta_x = zeros(n)
+    let delta_w = zeros(n)
+    let reflected = zeros(n)
+    let delta: f64 = 1.3
+    let weight: f64 = 1.0
+    let epoch = 0u64
+    let restarts = 0u64
+    let length = 64u64
+    let first = std.f64.INFINITY
+    let previous = first
+    let power = zeros(n)
+    // A constant vector can belong to the nullspace of a graph Laplacian.
+    for j in 0..n { power[j] = 0.5 + ((j * 65537) % 1009).to_f64() / 1009.0 }
+    let eta = split_step(a, at, q, delta, mut power, mut reflected, mut yn, 64)
+    for k in 0..s.limit {
+        let it = k + 1
+        epoch += 1
+        let movement = 0.0f64
+        let check = epoch == 1 || (epoch - 1) % s.every == 0
+        let ratio = epoch.to_f64() / (epoch + 1).to_f64()
+        let tau = eta / weight
+        let beta = eta * delta * weight
+        let sigma = eta * weight / delta
+        for j in 0..n {
+            let g = c[j] + dot_row(q, j, ww) - dot_row(at, j, yy)
+            xn[j] = std.num.clamp(xx[j] - tau * g, lo[j], hi[j])
+            if check {
+                delta_x[j] = xn[j] - xx[j]
+                movement += weight * delta_x[j] * delta_x[j]
+            }
+            reflected[j] = 2.0 * xn[j] - xx[j]
+            xx[j] = x0[j] + ratio * (reflected[j] - x0[j])
+        }
+        for j in 0..n {
+            wn[j] = (ww[j] + beta * reflected[j]) / (1.0 + beta)
+            if check { delta_w[j] = wn[j] - ww[j] }
+            ww[j] = w0[j] + ratio * (2.0 * wn[j] - ww[j] - w0[j])
+        }
+        for i in 0..m {
+            let v = dot_row(a, i, reflected)
+            let z = v - yy[i] / sigma
+            let b = std.num.clamp(z, rlo[i], rhi[i])
+            yn[i] = if b == z { 0.0 } else { yy[i] - sigma * (v - b) }
+            if check {
+                let v_y = yn[i] - yy[i]
+                movement += v_y * (delta / weight * v_y + 2.0 * eta * dot_row(a, i, delta_x))
+            }
+            yy[i] = y0[i] + ratio * (2.0 * yn[i] - yy[i] - y0[i])
+        }
+        let stop = progress(it, 0, std.f64.NAN, std.f64.NAN)
+        let timed = expired(s.deadline)
+        if check {
+            for j in 0..n {
+                movement += (delta_w[j] / (delta * weight) - 2.0 * eta * delta_x[j]) * dot_row(q, j, delta_w)
+            }
+        }
+        if epoch == 1 { first = movement; previous = movement }
+        if (!check || (epoch == 1 && s.every != 1)) && !stop && !timed && it != s.limit { continue }
+        for j in 0..n { x[j] = std.num.clamp(xn[j] * d[j], model.lower[j], model.upper[j]) }
+        for i in 0..m { y[i] = yn[i] * sides[i].scale / factor_q }
+        if stop { return Solution { status: "Interrupted", x: move x, y: move y, iterations: it, restarts } }
+        if timed { return Solution { status: "TimeLimit", x: move x, y: move y, iterations: it, restarts } }
+        let .Some(diag) = diagnostics(model, x, y) else { return Solution { status: "NumericalError", iterations: it } }
+        let err = std.num.max(diag.primal, std.num.max(diag.dual, diag.gap))
+        if err <= s.tol { return Solution { status: "Optimal", x: move x, y: move y, iterations: it, restarts } }
+        if epoch > 1 && (epoch >= length || movement < first * 0.04 || (movement < first * 0.25 && movement > previous)) {
+            let dx: f64 = 0.0
+            let dy: f64 = 0.0
+            let dw: f64 = 0.0
+            for j in 0..n { reflected[j] = wn[j] - w0[j] }
+            for j in 0..n {
+                dx += (xn[j] - x0[j]) * (xn[j] - x0[j])
+                dw += reflected[j] * dot_row(q, j, reflected)
+                x0[j] = xn[j]
+                w0[j] = wn[j]
+                xx[j] = xn[j]
+                ww[j] = wn[j]
+            }
+            for i in 0..m {
+                dy += (yn[i] - y0[i]) * (yn[i] - y0[i])
+                y0[i] = yn[i]
+                yy[i] = yn[i]
+            }
+            if dw > 0.0 && dy > 0.0 {
+                let target = (2.0 * dw / dy).sqrt().sqrt()
+                delta *= std.num.clamp((target / delta).pow(0.1), 1.0 / 1.2, 1.2)
+                eta = split_step(a, at, q, delta, mut power, mut reflected, mut yn, 8)
+            }
+            if dx > 0.0 && dy > 0.0 {
+                weight = std.num.clamp(((std.num.max(0.0f64, dw) / delta + delta * dy) / dx).sqrt(), 1e-6, 1e6)
+            }
+            length = std.num.min(8192u64, std.num.max(length, std.num.min(it, 16384u64) * 9 / 16))
+            epoch = 0
+            restarts += 1
+        }
+        previous = movement
+    }
+    Solution { status: "IterationLimit", x: move x, y: move y, iterations: s.limit, restarts }
+}
+
+priv fn split_step(a: Csr, at: Csr, q: Csr, delta: f64, mut v: Vec<f64>, mut image: Vec<f64>, mut ax: Vec<f64>, passes: u64) -> f64 {
+    let norm: f64 = 1.0
+    for _ in 0..passes {
+        for i in 0..ax.len() { ax[i] = dot_row(a, i, v) }
+        norm = 0.0
+        for j in 0..v.len() {
+            image[j] = delta * dot_row(q, j, v) + dot_row(at, j, ax) / delta
+            norm += image[j] * image[j]
+        }
+        norm = norm.sqrt()
+        if norm == 0.0 { return 1.0 }
+        for j in 0..v.len() { v[j] = image[j] / norm }
+    }
+    0.99 / norm.sqrt()
+}

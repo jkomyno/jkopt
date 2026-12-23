@@ -1,0 +1,256 @@
+namespace jkopt
+
+/// Primal and dual witnesses for a continuous model with linear cost
+/// and Lorentz cones. Prices use the minimization signs of Solution.y.
+pub struct SocpCertificate {
+    pub x: Vec<f64>
+    pub y: Vec<f64>
+}
+
+priv fn socp_supported(p: Problem) -> bool {
+    valid_model(p) && p.q.val.is_empty() && !p.cones.is_empty()
+        && p.integers.is_empty() && p.indicators.is_empty()
+}
+
+// Store the negative upper bound to use the same directed rounding
+// operation on both endpoints. Overflow invalidates the enclosure.
+@derive(Copy)
+priv struct SocpInterval {
+    lower: f64
+    neg_upper: f64
+}
+
+priv fn SocpInterval.exact(v: f64) -> SocpInterval {
+    SocpInterval { lower: v, neg_upper: -v }
+}
+
+priv fn SocpInterval.accumulate(mut s: SocpInterval, a: f64, b: f64) {
+    s.lower = hsd_add_down(s.lower, hsd_mul_down(a, b))
+    s.neg_upper = hsd_add_down(s.neg_upper, hsd_mul_down(-a, b))
+}
+
+priv fn socp_activity(p: Problem, x: Vec<f64>, i: u64, offset: f64) -> SocpInterval {
+    let v = SocpInterval.exact(offset)
+    for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+        v.accumulate(p.a.val[k], x[p.a.col[k]])
+    }
+    v
+}
+
+// The smallest possible radius must dominate the largest possible tail.
+// For the dual the input is already a vector of exact f64 prices.
+priv fn socp_lorentz(p: Problem, v: Vec<f64>, cone: Cone, dual: bool) -> bool {
+    let square = 0.0
+    let neg_norm = 0.0
+    for k in 0..cone.offset.len() {
+        let i = cone.start + k
+        let value = if dual { SocpInterval.exact(v[i]) } else { socp_activity(p, v, i, cone.offset[k]) }
+        if !value.lower.is_finite() || !value.neg_upper.is_finite() { return false }
+        if k == 0 {
+            if value.lower < 0.0 { return false }
+            square = hsd_mul_down(value.lower, value.lower)
+            if !square.is_finite() { return false }
+        } else {
+            let m = std.num.max(value.lower.abs(), value.neg_upper.abs())
+            neg_norm = hsd_add_down(neg_norm, hsd_mul_down(-m, m))
+        }
+    }
+    -neg_norm <= square
+}
+
+priv fn socp_primal(p: Problem, x: Vec<f64>) -> Option<f64> {
+    if !finite_vector(x, p.c.len()) { return .None }
+    let negative = -p.c0
+    for j in 0..x.len() {
+        if x[j] < p.lower[j] || x[j] > p.upper[j] { return .None }
+        negative = hsd_add_down(negative, hsd_mul_down(-p.c[j], x[j]))
+    }
+    if !negative.is_finite() { return .None }
+    let block: u64 = 0
+    let i: u64 = 0
+    while i < p.row_lower.len() {
+        if block < p.cones.len() && p.cones[block].start == i {
+            if !socp_lorentz(p, x, p.cones[block], false) { return .None }
+            i += p.cones[block].offset.len()
+            block += 1
+        } else {
+            let v = socp_activity(p, x, i, 0.0)
+            if !v.lower.is_finite() || !v.neg_upper.is_finite()
+                || v.lower < p.row_lower[i] || -v.neg_upper > p.row_upper[i] { return .None }
+            i += 1
+        }
+    }
+    .Some(-negative)
+}
+
+// In a Farkas check the objective is zero. A strictly positive lower
+// bound then rules out every feasible point of the original model.
+priv fn socp_dual(p: Problem, y: Vec<f64>, ray: bool) -> Option<f64> {
+    if !finite_vector(y, p.row_lower.len()) { return .None }
+    let value = if ray { 0.0 } else { p.c0 }
+    let reduced: Vec<SocpInterval> = Vec.with_capacity(p.c.len())
+    for c in p.c { reduced.push(SocpInterval.exact(if ray { 0.0 } else { c })) }
+    let block: u64 = 0
+    for i in 0..y.len() {
+        if block < p.cones.len() && i >= p.cones[block].start {
+            let k = i - p.cones[block].start
+            if k == 0 && !socp_lorentz(p, y, p.cones[block], true) { return .None }
+            value = hsd_add_down(value, hsd_mul_down(-y[i], p.cones[block].offset[k]))
+            if k + 1 == p.cones[block].offset.len() { block += 1 }
+        } else {
+            value = hsd_add_down(value, hsd_price(y[i], p.row_lower[i], p.row_upper[i]))
+        }
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            reduced[p.a.col[k]].accumulate(-y[i], p.a.val[k])
+        }
+    }
+    for j in 0..reduced.len() {
+        let r = reduced[j]
+        if !r.lower.is_finite() || !r.neg_upper.is_finite() { return .None }
+        let lo = hsd_price(r.lower, p.lower[j], p.upper[j])
+        let hi = hsd_price(-r.neg_upper, p.lower[j], p.upper[j])
+        value = hsd_add_down(value, std.num.min(lo, hi))
+    }
+    if value.is_finite() { .Some(value) } else { .None }
+}
+
+/// Return enclosing objective bounds in the original sense if the
+/// witnesses are feasible and their absolute gap is at most tolerance.
+/// None includes ambiguous rounding, invalid models and negative tolerances.
+pub fn SocpCertificate.verify(proof: SocpCertificate, p: Problem, tolerance: f64) -> Option<(f64, f64)> {
+    if !socp_supported(p) || !tolerance.is_finite() || tolerance < 0.0 { return .None }
+    let .Some(lower) = socp_dual(p, proof.y, false) else { return .None }
+    let .Some(upper) = socp_primal(p, proof.x) else { return .None }
+    if lower > upper || -hsd_add_down(lower, -upper) > tolerance { return .None }
+    if p.maximize { .Some((-upper, -lower)) } else { .Some((lower, upper)) }
+}
+
+// These repairs are proposals only. Each is replayed on the full model.
+priv fn socp_lift(p: Problem, mut x: Vec<f64>) {
+    for cone in p.cones {
+        let i = cone.start
+        let k = p.a.ptr[i]
+        if p.a.ptr[i + 1] != k + 1 || p.a.val[k] == 0.0 { continue }
+        let norm: f64 = 0.0
+        for t in 1..cone.offset.len() {
+            norm = norm.hypot(dot_row(p.a, i + t, x) + cone.offset[t])
+        }
+        let a = p.a.val[k]
+        let j = p.a.col[k]
+        if norm.is_finite() && a * x[j] + cone.offset[0] <= norm {
+            let lifted = (-hsd_down(-norm) - cone.offset[0]) / a
+            if lifted.is_finite() {
+                x[j] = if a > 0.0 { -hsd_down(-lifted) } else { hsd_down(lifted) }
+            }
+        }
+    }
+}
+
+priv fn socp_balance(p: Problem, mut y: Vec<f64>) {
+    let residual = p.c.clone()
+    for i in 0..y.len() {
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] { residual[p.a.col[k]] -= p.a.val[k] * y[i] }
+    }
+    for pass in 0..2u64 {
+        for i in 0..y.len() {
+            if !p.row_lower[i].is_finite() && !p.row_upper[i].is_finite() { continue }
+            let start = p.a.ptr[i]
+            let end = p.a.ptr[i + 1]
+            let singleton = end == start + 1
+            if singleton != (pass == 1) { continue }
+            for k in start..end {
+                let j = p.a.col[k]
+                if p.a.val[k] == 0.0 || (!singleton && (p.lower[j].is_finite() || p.upper[j].is_finite())) { continue }
+                let correction = residual[j] / p.a.val[k]
+                y[i] += correction
+                for t in start..end { residual[p.a.col[t]] -= p.a.val[t] * correction }
+                break
+            }
+        }
+    }
+}
+
+priv fn socp_snap(v: Vec<f64>, grid: f64) -> Vec<f64> {
+    let out = v.clone()
+    if grid > 0.0 {
+        for a in mut out { a = (a * grid).round() / grid }
+    }
+    move out
+}
+
+/// Try the supplied point and snapped, repaired witnesses. Use the
+/// returned coordinates for replay because recovery may change both vectors.
+pub fn SocpCertificate.recover(p: Problem, x: Vec<f64>, y: Vec<f64>, tolerance: f64) -> Option<SocpCertificate> {
+    if !socp_supported(p) || !tolerance.is_finite() || tolerance < 0.0
+        || !finite_vector(x, p.c.len()) || !finite_vector(y, p.row_lower.len()) { return .None }
+    let best = SocpCertificate { x: [], y: [] }
+    let lower = std.f64.NEG_INFINITY
+    let upper = std.f64.INFINITY
+    let grids: [f64; 10] = [0.0, 1e9, 1e7, 1e6, 1e5, 1e4, 1e3, 100.0, 10.0, 1.0]
+    let scales: [f64; 3] = [0.0, 1073741824.0, 4194304.0]
+    for grid in grids {
+        let point = socp_snap(x, grid)
+        let cost = socp_primal(p, point)
+        if cost is .None {
+            socp_lift(p, mut point)
+            cost = socp_primal(p, point)
+        }
+        if cost is .Some(v) && v < upper {
+            upper = v
+            best.x = move point
+        }
+        let prices = socp_snap(y, grid)
+        for scale in scales {
+            let trial = prices.clone()
+            if scale > 0.0 {
+                for a in mut trial { a = (a * scale).trunc() / scale }
+            }
+            let bound = socp_dual(p, trial, false)
+            if bound is .None {
+                socp_balance(p, mut trial)
+                bound = socp_dual(p, trial, false)
+            }
+            if bound is .Some(v) && v > lower {
+                lower = v
+                best.y = move trial
+            }
+        }
+        if upper - lower <= tolerance && best.verify(p, tolerance) is .Some(_) { return .Some(move best) }
+    }
+    .None
+}
+
+/// Test whether a minimization-sign conic multiplier separates the model.
+pub fn verify_conic_ray(p: Problem, y: Vec<f64>) -> bool {
+    if !socp_supported(p) { return false }
+    let .Some(margin) = socp_dual(p, y, true) else { return false }
+    margin > 0.0
+}
+
+/// Recover a separating ray from a dual iterate or a difference of iterates.
+/// None is inconclusive, including for a zero or nonfinite direction.
+pub fn recover_conic_ray(p: Problem, direction: Vec<f64>) -> Option<Certificate> {
+    if !socp_supported(p) || !finite_vector(direction, p.row_lower.len()) { return .None }
+    let norm = hsd_max(direction)
+    if norm == 0.0 { return .None }
+    let ray = direction.clone()
+    if verify_conic_ray(p, ray) { return .Some(.Infeasible(move ray)) }
+    let cuts: [f64; 4] = [1e-12, 1e-10, 1e-8, 1e-5]
+    for cut in cuts {
+        let changed = false
+        for v in mut ray {
+            if v != 0.0 && v.abs() < cut * norm {
+                changed = true
+                v = 0.0
+            }
+        }
+        if changed && verify_conic_ray(p, ray) { return .Some(.Infeasible(move ray)) }
+    }
+    let scales: [f64; 3] = [1.0, 10.0, 100.0]
+    for scale in scales {
+        let trial = ray.clone()
+        for v in mut trial { v = (v / norm * scale).round() }
+        if verify_conic_ray(p, trial) { return .Some(.Infeasible(move trial)) }
+    }
+    .None
+}

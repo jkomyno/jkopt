@@ -1,0 +1,730 @@
+namespace jkopt
+
+// Each row represents basic = rhs - coefficients * nonbasic. Swapping the
+// variable ids at a pivot avoids materializing a column for every slack.
+priv struct Tableau {
+    width: u64
+    data: Vec<f64>
+    basic: Vec<u64>
+    nonbasic: Vec<u64>
+    pivots: u64 = 0
+    deadline: u64 = std.u64.MAX
+    ray_col: u64 = 0
+}
+
+priv fn pivot(mut t: Tableau, row: u64, col: u64) {
+    let w = t.width
+    let base = row * w
+    let inv = 1.0 / t.data[base + col]
+    for j in 0..w {
+        t.data[base + j] *= inv
+    }
+    t.data[base + col] = inv
+    for i in 0..t.basic.len() + 2 {
+        let start = i * w
+        let factor = t.data[start + col]
+        if i == row || factor == 0.0 { continue }
+        t.data[start + col] = 0.0
+        for j in 0..w {
+            t.data[start + j] -= factor * t.data[base + j]
+        }
+    }
+    let old = t.basic[row]
+    t.basic[row] = t.nonbasic[col]
+    t.nonbasic[col] = old
+    t.pivots += 1
+}
+
+priv fn optimize(mut t: Tableau, objective_row: u64, limit: u64,
+    progress: |u64, u64, f64, f64| -> bool from {}) -> str {
+    let w = t.width
+    let rhs = w - 1
+    let m = t.basic.len()
+    while true {
+        if progress(t.pivots, 0, std.f64.NAN, std.f64.NAN) { return "Interrupted" }
+        if expired(t.deadline) { return "TimeLimit" }
+        let enter = rhs
+        for j in 0..rhs {
+            if t.nonbasic[j] == std.u64.MAX { continue }
+            let cost = t.data[objective_row * w + j]
+            if !cost.is_finite() { return "NumericalError" }
+            if cost < -1e-10 && (enter == rhs || cost < t.data[objective_row * w + enter]
+                || (cost == t.data[objective_row * w + enter] && t.nonbasic[j] < t.nonbasic[enter])) {
+                enter = j
+            }
+        }
+        if enter == rhs {
+            // A negative cost below the pricing cutoff can still prove an
+            // improving ray if every entry of its column is nonpositive.
+            if objective_row == m {
+                for j in 0..rhs {
+                    if t.nonbasic[j] == std.u64.MAX || t.data[m * w + j] >= 0.0 { continue }
+                    let limited = false
+                    for i in 0..m {
+                        if t.data[i * w + j] > 0.0 { limited = true; break }
+                    }
+                    if !limited { t.ray_col = j; return "Unbounded" }
+                }
+            }
+            return "Optimal"
+        }
+        let leave = m
+        let step = std.f64.INFINITY
+        let tiny = false
+        for i in 0..m {
+            let a = t.data[i * w + enter]
+            if !a.is_finite() { return "NumericalError" }
+            if a <= 0.0 { continue }
+            if a < 1e-9 {
+                tiny = true
+                continue
+            }
+            let ratio = std.num.max(t.data[i * w + rhs], 0.0) / a
+            if !ratio.is_finite() { return "NumericalError" }
+            if ratio < step || (ratio == step && a > t.data[leave * w + enter]) {
+                step = ratio
+                leave = i
+            }
+        }
+        if leave == m {
+            if tiny { return "NumericalError" }
+            t.ray_col = enter
+            return "Unbounded"
+        }
+        if t.pivots >= limit { return "IterationLimit" }
+        pivot(mut t, leave, enter)
+    }
+    "NumericalError"
+}
+
+// A single artificial variable relaxes every inequality by the same amount.
+// Bringing it into the most violated row makes the initial basis feasible.
+priv fn two_phase(mut t: Tableau, limit: u64,
+    progress: |u64, u64, f64, f64| -> bool from {}) -> str {
+    let m = t.basic.len()
+    let w = t.width
+    let rhs = w - 1
+    let worst = m
+    let minimum = 0.0
+    for i in 0..m {
+        let b = t.data[i * w + rhs]
+        if !b.is_finite() { return "NumericalError" }
+        if b < minimum {
+            minimum = b
+            worst = i
+        }
+    }
+    if worst < m {
+        if limit == 0 { return "IterationLimit" }
+        pivot(mut t, worst, w - 2)
+        let phase = optimize(mut t, m + 1, limit, progress)
+        if phase == "Interrupted" { return "Interrupted" }
+        if phase == "TimeLimit" { return "TimeLimit" }
+        if phase == "IterationLimit" { return "IterationLimit" }
+        if phase != "Optimal" { return "NumericalError" }
+        let residual = -t.data[(m + 1) * w + rhs]
+        if !residual.is_finite() { return "NumericalError" }
+        if residual > 1e-8 { return "Infeasible" }
+        for i in 0..m {
+            if t.basic[i] != std.u64.MAX { continue }
+            let best = 0u64
+            for j in 1..rhs {
+                if t.data[i * w + j].abs() > t.data[i * w + best].abs() { best = j }
+            }
+            if t.data[i * w + best].abs() < 1e-12 { return "NumericalError" }
+            if t.pivots >= limit { return "IterationLimit" }
+            pivot(mut t, i, best)
+            break
+        }
+    }
+    optimize(mut t, m, limit, progress)
+}
+
+priv fn feasible_lp(p: Problem, lo: Vec<f64>, hi: Vec<f64>, x: Vec<f64>) -> bool {
+    for j in 0..x.len() {
+        if !x[j].is_finite() || x[j] < lo[j] - 1e-7 || x[j] > hi[j] + 1e-7 { return false }
+    }
+    for i in 0..p.row_lower.len() {
+        let value = 0.0
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            value += p.a.val[k] * x[p.a.col[k]]
+        }
+        if !value.is_finite() || value < p.row_lower[i] - 1e-7 || value > p.row_upper[i] + 1e-7 {
+            return false
+        }
+    }
+    objective(p, x).is_finite()
+}
+
+// Slack reduced costs are prices of the original finite row sides. Rebuild
+// the reduced costs from A rather than trusting a drifted tableau objective.
+priv fn check_dual(p: Problem, lo: Vec<f64>, hi: Vec<f64>, x: Vec<f64>, t: Tableau,
+                     cost_scale: f64, mut bound_out: Option<f64>, mut y: Vec<f64>) -> bool {
+    let prices = zeros(t.basic.len())
+    let cols = t.width - 2
+    for j in 0..t.nonbasic.len() {
+        let id = t.nonbasic[j]
+        if id >= cols && id != std.u64.MAX {
+            let cost = t.data[t.basic.len() * t.width + j]
+            prices[id - cols] = std.num.max(0.0, cost) * cost_scale
+        }
+    }
+    let reduced = p.c.clone()
+    let magnitude = zeros(p.c.len())
+    for j in 0..p.c.len() { magnitude[j] = p.c[j].abs() }
+    let dual = p.c0
+    let correction = 0.0
+    let bounded = true
+    let row = 0u64
+    for i in 0..p.row_lower.len() {
+        let price = 0.0
+        if p.row_upper[i].is_finite() {
+            add_term(mut dual, mut correction, -prices[row] * p.row_upper[i])
+            price -= prices[row]
+            row += 1
+        }
+        if p.row_lower[i].is_finite() {
+            add_term(mut dual, mut correction, prices[row] * p.row_lower[i])
+            price += prices[row]
+            row += 1
+        }
+        y[i] = price
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let term = price * p.a.val[k]
+            reduced[p.a.col[k]] -= term
+            magnitude[p.a.col[k]] += term.abs()
+        }
+    }
+    for j in 0..x.len() {
+        let bound = if reduced[j] >= 0.0 { lo[j] } else { hi[j] }
+        if bound.is_finite() {
+            add_term(mut dual, mut correction, reduced[j] * bound)
+        } else if reduced[j] != 0.0 {
+            // Allow pivot noise at the pricing threshold, but never prune with it.
+            let tolerance = std.num.max(1e-10 * cost_scale, 1e-8 * magnitude[j])
+            if !magnitude[j].is_finite() || reduced[j].abs() > tolerance { return false }
+            bounded = false
+        }
+    }
+    dual += correction
+    let value = objective(p, x)
+    if !dual.is_finite() || (value - dual).abs() > 1e-7 * (1.0 + value.abs()) { return false }
+    if bounded { bound_out = .Some(dual) }
+    true
+}
+
+// Use the nearest bound as the nonbasic origin. For interior columns,
+// pivot on a row tight at the supplied point before adding the artificial
+// variable. Phase one repairs an infeasible basis after a bounds update.
+priv fn crash_basis(mut t: Tableau, warm: Vec<f64>, origin: Vec<f64>,
+    original: Vec<u64>, signs: Vec<f64>, limit: u64,
+    progress: |u64, u64, f64, f64| -> bool from {}) -> str {
+    let w = t.width
+    let m = t.basic.len()
+    let cols = original.len()
+    let tight = zeros(m)
+    for i in 0..m {
+        let residual = t.data[i * w + w - 1]
+        let scale = 1.0 + residual.abs()
+        for k in 0..cols {
+            let j = original[k]
+            let delta = std.num.max(0.0, signs[k] * (warm[j] - origin[j]))
+            let term = t.data[i * w + k] * delta
+            residual -= term
+            scale += term.abs()
+        }
+        tight[i] = residual.abs() / scale
+    }
+    for k in 0..cols {
+        if t.pivots >= limit { return "IterationLimit" }
+        if expired(t.deadline) { return "TimeLimit" }
+        if progress(t.pivots, 0, std.f64.NAN, std.f64.NAN) { return "Interrupted" }
+        let j = original[k]
+        if signs[k] * (warm[j] - origin[j]) <= 1e-8 * (1.0 + origin[j].abs()) { continue }
+        let best = 1e-8
+        let row = m
+        for i in 0..m {
+            if t.basic[i] < cols || tight[i] > 1e-4 { continue }
+            let a = t.data[i * w + k].abs()
+            if a > best { best = a; row = i }
+        }
+        if row < m { pivot(mut t, row, k) }
+    }
+    "OK"
+}
+
+priv fn relaxation(p: Problem, lo: Vec<f64>, hi: Vec<f64>, settings: Settings, warm: Vec<f64>,
+    progress: |u64, u64, f64, f64| -> bool from {}) -> Solution {
+    let limit = settings.limit
+    let deadline = settings.deadline
+    if expired(deadline) { return Solution { status: "TimeLimit" } }
+    if limit == 0 { return Solution { status: "IterationLimit" } }
+    if !p.q.val.is_empty() || !p.cones.is_empty() { return Solution { status: "NumericalError" } }
+    let n = p.c.len()
+    let m = 0u64
+    let shift = zeros(n)
+    let ptr: Vec<u64> = [0]
+    let original: Vec<u64> = []
+    let sign: Vec<f64> = []
+    for j in 0..n {
+        if lo[j] > hi[j] { return Solution { status: "Infeasible" } }
+        let reverse = !warm.is_empty() && lo[j].is_finite() && hi[j].is_finite()
+            && (warm[j] - hi[j]).abs() < (warm[j] - lo[j]).abs()
+        if reverse { shift[j] = hi[j] }
+        else if lo[j].is_finite() {
+            shift[j] = lo[j]
+        } else if hi[j].is_finite() {
+            shift[j] = hi[j]
+        }
+        if lo[j] != hi[j] {
+            if lo[j].is_finite() || !hi[j].is_finite() {
+                original.push(j)
+                sign.push(if reverse { -1.0 } else { 1.0 })
+            }
+            if !lo[j].is_finite() {
+                original.push(j)
+                sign.push(-1.0)
+            }
+            if lo[j].is_finite() && hi[j].is_finite() { m += 1 }
+        }
+        ptr.push(original.len())
+    }
+    for i in 0..p.row_lower.len() {
+        if p.row_lower[i].is_finite() { m += 1 }
+        if p.row_upper[i].is_finite() { m += 1 }
+    }
+    let cols = original.len()
+    let w = cols + 2
+    // Price large dictionaries from the original matrix and node intervals.
+    if w > 16384 / (m + 2) { return revised_bounded(p, lo, hi, settings, warm, progress) }
+    let t = Tableau {
+        width: w
+        deadline: deadline
+        data: zeros((m + 2) * w)
+        basic: Vec.with_capacity(m)
+        nonbasic: Vec.with_capacity(cols + 1)
+    }
+    let cost_scale = 0.0
+    let min_cost = std.f64.INFINITY
+    for j in original {
+        let c = p.c[j].abs()
+        cost_scale = std.num.max(cost_scale, c)
+        if c > 0.0 { min_cost = std.num.min(min_cost, c) }
+    }
+    // Keep every original improving cost above the pricing threshold.
+    cost_scale = std.num.min(cost_scale, min_cost * 1e8)
+    if cost_scale == 0.0 { cost_scale = 1.0 }
+    for j in 0..cols {
+        t.nonbasic.push(j)
+        t.data[m * w + j] = sign[j] * p.c[original[j]] / cost_scale
+    }
+    t.nonbasic.push(std.u64.MAX)
+    t.data[(m + 1) * w + cols] = 1.0
+    let row = 0u64
+    for i in 0..p.row_lower.len() {
+        for side in 0..2u64 {
+            let bound = if side == 0 { p.row_upper[i] } else { p.row_lower[i] }
+            if !bound.is_finite() { continue }
+            let scale = if side == 0 { 1.0 } else { -1.0 }
+            let b = bound
+            for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+                let j = p.a.col[k]
+                b -= p.a.val[k] * shift[j]
+                for h in ptr[j]..ptr[j + 1] {
+                    t.data[row * w + h] += scale * p.a.val[k] * sign[h]
+                }
+            }
+            t.data[row * w + w - 1] = scale * b
+            row += 1
+        }
+    }
+    for j in 0..n {
+        if lo[j] < hi[j] && lo[j].is_finite() && hi[j].is_finite() {
+            t.data[row * w + ptr[j]] = 1.0
+            t.data[row * w + w - 1] = hi[j] - lo[j]
+            row += 1
+        }
+    }
+    for i in 0..m { t.basic.push(cols + i) }
+    if !warm.is_empty() {
+        let crash = crash_basis(mut t, warm, shift, original, sign, limit, progress)
+        if crash != "OK" { return Solution { status: move crash, iterations: t.pivots } }
+    }
+    for i in 0..m { t.data[i * w + cols] = -1.0 }
+    let status = two_phase(mut t, limit, progress)
+    if status == "Infeasible" {
+        let ray = phase_one_prices(p, t)
+        if p.integers.is_empty() && !repair_prices(p, mut ray, deadline) {
+            let remaining = settings
+            remaining.limit -= t.pivots
+            let retry = revised_bounded(p, lo, hi, remaining, warm, |i, nodes, value, bound| {
+                progress(i + t.pivots, nodes, value, bound)
+            })
+            retry.iterations += t.pivots
+            return move retry
+        }
+        return Solution { status: "Infeasible", iterations: t.pivots, certificate: .Some(.Infeasible(move ray)) }
+    }
+    for i in 0..m {
+        let j = t.basic[i]
+        if j < cols { shift[original[j]] += sign[j] * t.data[i * w + w - 1] }
+    }
+    if status == "Unbounded" {
+        let direction = zeros(n)
+        let entering = t.nonbasic[t.ray_col]
+        if entering < cols { direction[original[entering]] = sign[entering] }
+        for i in 0..m {
+            let j = t.basic[i]
+            if j < cols { direction[original[j]] -= sign[j] * t.data[i * w + t.ray_col] }
+        }
+        if p.integers.is_empty() && (!hsd_inside(p, shift, false) || !hsd_inside(p, direction, true))
+            && rational_ray(p, shift, direction, deadline) is .Some(candidate) {
+            return Solution { status: "Unbounded", iterations: t.pivots, x: move shift, certificate: .Some(move candidate) }
+        }
+        let proof = Certificate.Unbounded { feasible: shift.clone(), direction: move direction }
+        return Solution { status: "Unbounded", x: move shift, iterations: t.pivots, certificate: .Some(move proof) }
+    }
+    if status != "Optimal" { return Solution { status: move status, x: move shift, iterations: t.pivots } }
+    let y = zeros(p.row_lower.len())
+    let dual_bound: Option<f64> = .None
+    // Continuous stopping uses original-unit relative KKT tests. A branch
+    // uses its own tighter intervals and an absolute feasibility check.
+    if !check_dual(p, lo, hi, shift, t, cost_scale, mut dual_bound, mut y)
+        || (p.integers.is_empty() && !direct_accurate(p, shift, y, settings.tol))
+        || (!p.integers.is_empty() && !feasible_lp(p, lo, hi, shift)) {
+        return Solution { status: "NumericalError", iterations: t.pivots }
+    }
+    let basis: Vec<u8> = []
+    if p.integers.is_empty() {
+        // Each nonbasic slack fixes the corresponding row or variable at
+        // that side of its interval. Split free columns share one status.
+        for j in 0..n {
+            if lo[j] < hi[j] && lo[j].is_finite() && hi[j].is_finite() && sign[ptr[j]] < 0.0 { basis.push(2) }
+            else if lo[j].is_finite() { basis.push(1) }
+            else if hi[j].is_finite() { basis.push(2) }
+            else { basis.push(3) }
+        }
+        let slack: Vec<bool> = []
+        for _ in 0..m { slack.push(true) }
+        for j in t.basic { if j < cols { basis[original[j]] = 0 } }
+        for j in t.nonbasic { if j >= cols && j != std.u64.MAX { slack[j - cols] = false } }
+        let k: u64 = 0
+        for i in 0..p.row_lower.len() {
+            let code = 0u8
+            if p.row_upper[i].is_finite() {
+                if !slack[k] { code = 2 }
+                k += 1
+            }
+            if p.row_lower[i].is_finite() {
+                if !slack[k] { code = 1 }
+                k += 1
+            }
+            basis.push(code)
+        }
+        for j in 0..n {
+            if lo[j] < hi[j] && lo[j].is_finite() && hi[j].is_finite() {
+                if !slack[k] { basis[j] = if sign[ptr[j]] < 0.0 { 1 } else { 2 } }
+                k += 1
+            }
+        }
+    }
+    Solution { status: "Optimal", basis: move basis, x: move shift, y: move y, iterations: t.pivots, dual_bound }
+}
+
+/// Solve the continuous LP relaxation. The pivot budget covers both phases.
+/// Large models use revised simplex. Excessive basis fill yields MemoryLimit.
+/// An invalid point yields NumericalError.
+pub fn simplex(p: Problem, limit: u64) -> Solution {
+    if !valid_model(p) { return Solution { status: "InvalidModel" } }
+    let sol = relaxation(p, p.lower, p.upper, Settings { limit }, [],
+        |_it: u64, _nodes: u64, _value: f64, _bound: f64| -> bool { false })
+    if hsd_lp(p) { normalize_point(p, mut sol, false) }
+    move sol
+}
+
+// A frame restores one changed interval, so the pending siblings share the
+// constraint matrix and the search needs only one pair of bound vectors.
+@derive(Copy)
+priv struct Branch {
+    col: u64
+    lower: f64
+    upper: f64
+    split: f64
+    second: bool = false
+    bound: f64 = std.f64.NEG_INFINITY
+}
+
+priv fn next_branch(mut path: Vec<Branch>, mut lo: Vec<f64>, mut hi: Vec<f64>) -> bool {
+    while true {
+        let frame = try { path.pop()? } catch { NotFound {} => break }
+        let j = frame.col
+        hi[j] = frame.upper
+        if !frame.second {
+            lo[j] = frame.split + 1.0
+            frame.second = true
+            path.push(frame)
+            return true
+        }
+        lo[j] = frame.lower
+    }
+    false
+}
+
+/// Solve a mixed-integer LP using depth-first branch and bound. The node
+/// limit counts relaxations. All nodes share the same pivot budget.
+/// UnboundedRelaxation leaves integer feasibility undecided.
+/// Indicator rows are free in the input relaxation and restored on return.
+pub fn milp(mut p: Problem, limit: u64, nodes: u64) -> Solution {
+    if !valid_model(p) { return Solution { status: "InvalidModel" } }
+    milp_solve(mut p, Settings { limit }, nodes)
+}
+
+/// Search the integer model until completion, the shared deadline or either budget.
+pub fn milp_solve(mut p: Problem, settings: Settings, nodes: u64) -> Solution {
+    milp_controlled(mut p, settings, nodes, |_it: u64, _nodes: u64, _value: f64, _bound: f64| -> bool { false })
+}
+
+priv fn milp_controlled(mut p: Problem, settings: Settings, nodes: u64,
+    progress: |u64, u64, f64, f64| -> bool from {}) -> Solution {
+    milp_with_trials(mut p, settings, nodes, progress,
+        |model, lo, hi, x, columns, s, mut trials| {
+            for i in 0..trials.len() {
+                trials[i] = branch_trial(model, lo, hi, x, columns[i / 2], i % 2 == 1, s)
+            }
+        })
+}
+
+priv fn milp_with_trials(mut p: Problem, settings: Settings, nodes: u64,
+    progress: |u64, u64, f64, f64| -> bool from {},
+    evaluate: |Problem, Vec<f64>, Vec<f64>, Vec<f64>, Vec<u64>, Settings, mut Vec<Trial>| -> () from {}) -> Solution {
+    if !valid_model(p) { return Solution { status: "InvalidModel" } }
+    let m = p.row_lower.len()
+    let nnz = p.a.val.len()
+    if settings.threads == 0 || !(settings.tol > 0.0 && settings.tol < 1.0) || settings.single {
+        return Solution { status: "InvalidSettings" }
+    }
+    let result = search(mut p, settings, nodes, progress, evaluate)
+    p.row_lower.truncate(m)
+    p.row_upper.truncate(m)
+    p.a.ptr.truncate(m + 1)
+    p.a.col.truncate(nnz)
+    p.a.val.truncate(nnz)
+    for rule in p.indicators {
+        p.row_lower[rule.row] = std.f64.NEG_INFINITY
+        p.row_upper[rule.row] = std.f64.INFINITY
+    }
+    move result
+}
+
+priv fn search(mut p: Problem, settings: Settings, nodes: u64,
+    progress: |u64, u64, f64, f64| -> bool from {},
+    evaluate: |Problem, Vec<f64>, Vec<f64>, Vec<f64>, Vec<u64>, Settings, mut Vec<Trial>| -> () from {}) -> Solution {
+    let start = std.perf.now_ns()
+    if expired(settings.deadline) { return Solution { status: "TimeLimit" } }
+    if nodes == 0 { return Solution { status: "NodeLimit" } }
+    if settings.limit == 0 { return Solution { status: "IterationLimit" } }
+    if progress(0, 0, std.f64.NAN, std.f64.NAN) { return Solution { status: "Interrupted" } }
+    if !p.q.val.is_empty() || !p.cones.is_empty() { return Solution { status: "InvalidModel" } }
+    let integer: Vec<bool> = []
+    for _ in p.c { integer.push(false) }
+    for j in p.integers {
+        if integer[j] { return Solution { status: "InvalidModel" } }
+        integer[j] = true
+    }
+    if p.indicators.is_empty() {
+        if lot_flow(p, integer, settings, start, progress) is .Some(point) { return move point }
+        if binary_packing(p, settings, start, progress) is .Some(point) { return move point }
+        if bin_packing(p, start) is .Some(point) { return move point }
+        if quadratic_assignment(p, settings, start, progress) is .Some(point) { return move point }
+        if priced_assignment(p, settings) is .Some(point) {
+            if mip_exact(p, move point.x, 1, start) is .Some(sol) { sol.iterations = point.iterations; return move sol }
+        }
+    }
+    let lo = p.lower.clone()
+    let hi = p.upper.clone()
+    for j in p.integers {
+        lo[j] = lo[j].ceil()
+        hi[j] = hi[j].floor()
+        if lo[j] > hi[j] { return Solution { status: "Infeasible" } }
+    }
+    if !integer_domains(p, integer, mut lo, mut hi, settings.deadline) {
+        return Solution { status: "Infeasible", search: SearchStats { method: 1 } }
+    }
+    if expired(settings.deadline) { return Solution { status: "TimeLimit" } }
+    if p.indicators.is_empty() && !p.integers.is_empty() {
+        let box = zeros(p.c.len())
+        for j in 0..p.c.len() {
+            box[j] = if p.c[j] < 0.0 { hi[j] } else if p.c[j] > 0.0 { lo[j] } else { std.num.clamp(0.0, lo[j], hi[j]) }
+        }
+        if max_violation(p, box) == 0.0 {
+            if mip_exact(p, move box, 1, start) is .Some(sol) { return move sol }
+        }
+    }
+    let path: Vec<Branch> = []
+    let best = std.f64.INFINITY
+    let closed = std.f64.INFINITY
+    let result = Solution { status: "Infeasible" }
+    for _ in 0..nodes {
+        if result.search.nodes >= nodes { break }
+        if result.iterations >= settings.limit { result.status = "IterationLimit"; return move result }
+        // Fix triggers before relaxing. This also handles rows without finite big-M bounds.
+        for rule in p.indicators {
+            let j = rule.col
+            if lo[j] < hi[j] {
+                path.push(Branch { col: j, lower: lo[j], upper: hi[j], split: 0.0 })
+                hi[j] = 0.0
+            }
+            p.row_lower[rule.row] = std.f64.NEG_INFINITY
+            p.row_upper[rule.row] = std.f64.INFINITY
+        }
+        for rule in p.indicators {
+            if lo[rule.col] == rule.trigger {
+                p.row_lower[rule.row] = rule.lower
+                p.row_upper[rule.row] = rule.upper
+            }
+        }
+        if expired(settings.deadline) {
+            result.status = "TimeLimit"
+            return move result
+        }
+        let lp_start = std.perf.now_ns()
+        let base = result.iterations
+        let count = result.search.nodes + 1
+        let sign = if p.maximize { -1.0 } else { 1.0 }
+        let incumbent = if best.is_finite() { sign * best } else { std.f64.NAN }
+        let price = sign * (result.dual_bound ?? std.f64.NAN)
+        let budget = settings
+        budget.limit -= base
+        let lp = relaxation(p, lo, hi, budget, [],
+            |it: u64, _n: u64, _v: f64, _b: f64| -> bool { progress(base + it, count, incumbent, price) })
+        result.search.lp_ns += std.perf.now_ns() - lp_start
+        result.search.nodes += 1
+        if lp.status == "Optimal" { lp.dual_bound = mip_bound(p, lo, hi, lp, settings.deadline) }
+        if result.search.nodes == 1 && p.indicators.is_empty() {
+            result.search.root_bound = lp.dual_bound
+            result.dual_bound = lp.dual_bound
+        }
+        if path.is_empty() && result.search.mir_rounds > 0 && lp.status == "Optimal" {
+            result.search.strengthened = lp.dual_bound
+            if lp.dual_bound.is_some() { result.dual_bound = lp.dual_bound }
+        }
+        result.iterations += lp.iterations
+        if lp.status != "Optimal" && lp.status != "Infeasible" {
+            result.status = if lp.status == "Unbounded" { "UnboundedRelaxation" } else { lp.status.clone() }
+            return move result
+        }
+        // An approximate primal objective can be above the subtree minimum.
+        let parent = if path.is_empty() { std.f64.NEG_INFINITY } else { path[path.len() - 1].bound }
+        let bound = std.num.max(parent, lp.dual_bound ?? std.f64.NEG_INFINITY)
+        if lp.status == "Optimal" && bound < best {
+            let branch = p.c.len()
+            let largest = 1e-8
+            for j in p.integers {
+                let fraction = (lp.x[j] - lp.x[j].round()).abs()
+                if fraction > largest {
+                    largest = fraction
+                    branch = j
+                }
+            }
+            if branch < p.c.len() {
+                try_incumbent(p, lo, hi, lp.x.clone(), mut best, mut result, start)
+                if path.is_empty() && p.indicators.is_empty() && result.search.mir_rounds < 2
+                    && result.search.nodes < nodes {
+                    let before = std.perf.now_ns()
+                    let added = separate_root(mut p, lp.x, settings.deadline)
+                    result.search.mir_ns += std.perf.now_ns() - before
+                    result.search.mir_rounds += 1
+                    if added { continue }
+                }
+                branch = branch_price(p, lo, hi, lp.x, branch, settings, nodes, mut result, evaluate)
+                if settings.sibling_probes && !best.is_finite() && path.is_empty() && p.indicators.is_empty()
+                    && nodes - result.search.nodes >= 2 {
+                    probe_siblings(p, lp.x, lo, hi, branch, settings, start, mut best, mut result, progress)
+                }
+                let split = lp.x[branch].floor()
+                if split < lo[branch] || split >= hi[branch] {
+                    result.status = "NumericalError"
+                    return move result
+                }
+                path.push(Branch { col: branch, lower: lo[branch], upper: hi[branch], split: split, bound })
+                hi[branch] = split
+                continue
+            }
+            for j in p.integers { lp.x[j] = lp.x[j].round() }
+            if !feasible_lp(p, lo, hi, lp.x) {
+                result.status = "NumericalError"
+                return move result
+            }
+            closed = std.num.min(closed, bound)
+            let value = objective(p, lp.x)
+            if value < best {
+                if result.search.first_ns.is_none() {
+                    result.search.first_ns = .Some(std.perf.now_ns() - start)
+                }
+                best = value
+                result.search.violation = max_violation(p, lp.x)
+                result.status = "Optimal"
+                result.x = std.mem.take(mut lp.x)
+            }
+        }
+        if !path.is_empty() && best.is_finite() {
+            if result.dual_bound is .Some(global) {
+                if best >= global && best - global <= settings.tol * std.num.max(1.0, best.abs()) {
+                    return move result
+                }
+            }
+        }
+        if !next_branch(mut path, mut lo, mut hi) {
+            if best.is_finite() {
+                let global = std.num.min(best, closed)
+                result.dual_bound = if global.is_finite() { .Some(global) } else { .None }
+                if best - global > settings.tol * std.num.max(1.0, best.abs()) {
+                    result.status = "NumericalError"
+                }
+            }
+            return move result
+        }
+        // The current right child and each deferred right sibling retain
+        // their parent's price. Include all closed integral leaves as well.
+        let pending = std.num.min(best, std.num.min(closed, path[path.len() - 1].bound))
+        for frame in path { if !frame.second { pending = std.num.min(pending, frame.bound) } }
+        if pending.is_finite() { result.dual_bound = .Some(pending) }
+    }
+    result.status = "NodeLimit"
+    move result
+}
+
+priv fn phase_one_prices(p: Problem, t: Tableau) -> Vec<f64> {
+    let y = zeros(p.row_lower.len())
+    let prices = zeros(t.basic.len())
+    let cols = t.width - 2
+    for j in 0..t.nonbasic.len() {
+        let id = t.nonbasic[j]
+        if id >= cols && id != std.u64.MAX {
+            prices[id - cols] = std.num.max(0.0, t.data[(t.basic.len() + 1) * t.width + j])
+        }
+    }
+    let row: u64 = 0
+    for i in 0..y.len() {
+        if p.row_upper[i].is_finite() {
+            y[i] -= prices[row]
+            row += 1
+        }
+        if p.row_lower[i].is_finite() {
+            y[i] += prices[row]
+            row += 1
+        }
+    }
+    move y
+}
+
+priv fn max_violation(p: Problem, x: Vec<f64>) -> f64 {
+    let error = 0.0
+    for j in 0..x.len() {
+        error = std.num.max(error, outside(x[j], p.lower[j], p.upper[j]))
+    }
+    for i in 0..p.row_lower.len() {
+        error = std.num.max(error, outside(dot_row(p.a, i, x), p.row_lower[i], p.row_upper[i]))
+    }
+    error
+}

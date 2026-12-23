@@ -1,0 +1,99 @@
+namespace jkopt
+
+test "sensitivity matches the C API equality example and clears omitted inputs" {
+    let p = Problem {
+        c: [0.0, 0.0], lower: [std.f64.NEG_INFINITY, std.f64.NEG_INFINITY],
+        upper: [std.f64.INFINITY, std.f64.INFINITY],
+        a: Csr { ptr: [0, 2], col: [0, 1], val: [1.0, 1.0] },
+        q: Csr { ptr: [0, 1, 2], col: [0, 1], val: [2.0, 2.0] },
+        row_lower: [2.0], row_upper: [2.0],
+    }
+    let point = direct(p, Settings { limit: 500 })
+    let .Some(s) = sensitivity(p, point) else { assert false; return }
+    let d = ProblemTangent { row_lower: [1.0], row_upper: [1.0] }
+    let .Some(t) = sensitivity_jvp(s, d) else { assert false; return }
+    assert (t.x[0] - 0.5).abs() < 1e-10 && (t.x[1] - 0.5).abs() < 1e-10
+    assert (t.objective - 2.0).abs() < 1e-10 && (t.y[0] - 1.0).abs() < 1e-10
+    let .Some(g) = sensitivity_vjp(s, SolutionTangent { x: [1.0, 0.0] }) else { assert false; return }
+    assert (g.objective[0] + 0.25).abs() < 1e-10 && (g.objective[1] - 0.25).abs() < 1e-10
+    assert (g.row_lower[0] + g.row_upper[0] - 0.5).abs() < 1e-10
+    let .Some(z) = sensitivity_jvp(s, ProblemTangent {}) else { assert false; return }
+    assert z.x[0] == 0.0 && z.x[1] == 0.0 && z.objective == 0.0
+    let .Some(b) = sensitivity_vjp(s, SolutionTangent {}) else { assert false; return }
+    assert b.objective[0] == 0.0 && b.objective[1] == 0.0
+    assert sensitivity_jvp(s, ProblemTangent { constraints: [1.0] }).is_none()
+    assert sensitivity_vjp(s, SolutionTangent { x: [std.f64.NAN, 1.0] }).is_none()
+}
+
+priv fn sensitivity_fixture(t: f64, maximize: bool) -> Problem {
+    let v = if maximize { -t } else { t }
+    Problem {
+        maximize,
+        c: [-4.5 + 2.0 * v, -5.25 - v, -0.25 + 0.5 * v],
+        lower: [0.0, 0.0, 0.5 + t], upper: [5.0, 5.0, 5.0],
+        a: Csr { ptr: [0, 3], col: [0, 1, 2], val: [1.0 + t, 1.0 - t, 1.0 + 2.0 * t] },
+        q: Csr { ptr: [0, 2, 5, 7], col: [0, 1, 0, 1, 2, 1, 2],
+                 val: [3.0 - v, 1.0 + v, 1.0 + v, 2.0 + v, 0.5 - v, 0.5 - v, 4.0 - v] },
+        row_lower: [4.0 + t], row_upper: [4.0 + t],
+    }
+}
+
+test "active bound and stored matrix derivatives agree with central differences in both senses" {
+    let d = ProblemTangent {
+        objective: [2.0, -1.0, 0.5], row_lower: [1.0], row_upper: [1.0],
+        var_lower: [0.0, 0.0, 1.0], constraints: [1.0, -1.0, 2.0],
+        quadratic: [-1.0, 1.0, 1.0, 1.0, -1.0, -1.0, -1.0],
+    }
+    let h = 1e-4
+    let opts = Settings { limit: 5000, tol: 1e-12 }
+    for maximize in [false, true] {
+        let p = sensitivity_fixture(0.0, maximize)
+        let .Some(s) = sensitivity(p, direct(p, Settings { limit: 5000 })) else { assert false; return }
+        let .Some(t) = sensitivity_jvp(s, d) else { assert false; return }
+        let plus = sensitivity_fixture(h, maximize)
+        let minus = sensitivity_fixture(-h, maximize)
+        let a = direct(plus, opts)
+        let b = direct(minus, opts)
+        assert a.status == "Optimal" && b.status == "Optimal"
+        let sign = if maximize { -1.0 } else { 1.0 }
+        for j in 0..3 { assert (t.x[j] - (a.x[j] - b.x[j]) / (2.0 * h)).abs() < 1e-6 }
+        assert (t.y[0] - sign * (a.y[0] - b.y[0]) / (2.0 * h)).abs() < 1e-6
+        let value = sign * (objective(plus, a.x) - objective(minus, b.x)) / (2.0 * h)
+        assert (t.objective - value).abs() < 1e-6
+        let up = SolutionTangent { x: [1.0, -1.0, 0.5], y: [3.0], objective: 2.0 }
+        let .Some(g) = sensitivity_vjp(s, up) else { assert false; return }
+        let lhs = 2.0 * t.objective + 3.0 * t.y[0]
+        let rhs = g.row_lower[0] + g.row_upper[0] + g.var_lower[2]
+        for j in 0..3 {
+            lhs += t.x[j] * up.x[j]
+            rhs += g.objective[j] * d.objective[j] + g.constraints[j] * d.constraints[j]
+        }
+        for k in 0..7 { rhs += g.quadratic[k] * d.quadratic[k] }
+        assert (lhs - rhs).abs() < 1e-9
+    }
+}
+
+test "sensitivity rejects nonunique optima, kinks and repeated equalities" {
+    let p = Problem {
+        c: [1.0, 1.0], lower: [0.0, 0.0], upper: [1.0, 1.0],
+        a: Csr { ptr: [0, 2], col: [0, 1], val: [1.0, 1.0] },
+        row_lower: [0.5], row_upper: [0.5],
+    }
+    let t = Solution { status: "Optimal", x: [0.25, 0.25], y: [1.0] }
+    assert sensitivity(p, t).is_none()
+    p.c[1] = 2.0
+    t.x = [0.5, 0.0]
+    let .Some(s) = sensitivity(p, t) else { assert false; return }
+    let .Some(delta) = sensitivity_jvp(s, ProblemTangent { row_lower: [1.0], row_upper: [1.0] }) else { assert false; return }
+    assert (delta.x[0] - 1.0).abs() < 1e-10 && delta.x[1] == 0.0
+    p.row_lower[0] = 1.0
+    p.row_upper[0] = 1.0
+    t.x[0] = 1.0
+    assert sensitivity(p, t).is_none()
+    p.row_lower = [0.5, 0.5]
+    p.row_upper = [0.5, 0.5]
+    p.a = Csr { ptr: [0, 2, 4], col: [0, 1, 0, 1], val: [1.0, 1.0, 1.0, 1.0] }
+    t.x[0] = 0.5
+    t.y = [0.5, 0.5]
+    assert sensitivity(p, t).is_none()
+}

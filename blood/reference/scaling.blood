@@ -1,0 +1,145 @@
+namespace jkopt
+
+// src/pdlp/scaling.rs. The two geometric passes must round separately.
+priv struct RpScale {
+    row: Vec<f64>
+    col: Vec<f64>
+    bound: f64 = 1.0
+    cost: f64 = 1.0
+}
+
+priv fn rp_copy(a: Csr) -> Csr {
+    Csr { ptr: a.ptr.clone(), col: a.col.clone(), val: a.val.clone() }
+}
+
+priv fn rp_bounds(lo: Vec<f64>, hi: Vec<f64>) -> f64 {
+    let sum = 0.0
+    for i in 0..lo.len() {
+        if hi[i].is_finite() { sum += hi[i] * hi[i] }
+        if lo[i].is_finite() && lo[i] != hi[i] { sum += lo[i] * lo[i] }
+    }
+    sum.sqrt()
+}
+
+priv fn rp_factors(mut magnitude: Vec<f64>, mut accumulated: Vec<f64>) -> bool {
+    let changed = false
+    for v in mut magnitude {
+        v = if v > 0.0 { 1.0 / v.sqrt() } else { 1.0 }
+        if v != 1.0 { changed = true }
+    }
+    if changed {
+        for j in 0..magnitude.len() { accumulated[j] *= magnitude[j] }
+    }
+    changed
+}
+
+priv fn rp_geometric(mut a: Csr, mut s: RpScale) {
+    let rows = zeros(s.row.len())
+    let cols = zeros(s.col.len())
+    let low = zeros(s.col.len())
+    for i in 0..rows.len() {
+        let smallest = std.f64.INFINITY
+        let largest = 0.0
+        for k in a.ptr[i]..a.ptr[i + 1] {
+            let v = a.val[k].abs()
+            if v > 0.0 {
+                smallest = std.num.min(smallest, v)
+                largest = std.num.max(largest, v)
+            }
+        }
+        if largest > 0.0 { rows[i] = smallest * largest }
+    }
+    for _ in 0..12 {
+        let r = rp_factors(mut rows, mut s.row)
+        for v in mut low { v = std.f64.INFINITY }
+        for v in mut cols { v = 0.0 }
+        for i in 0..rows.len() {
+            for k in a.ptr[i]..a.ptr[i + 1] {
+                a.val[k] *= rows[i]
+                let v = a.val[k].abs()
+                if v > 0.0 {
+                    let j = a.col[k]
+                    low[j] = std.num.min(low[j], v)
+                    cols[j] = std.num.max(cols[j], v)
+                }
+            }
+        }
+        for j in 0..cols.len() { if cols[j] > 0.0 { cols[j] *= low[j] } }
+        let c = rp_factors(mut cols, mut s.col)
+        if !r && !c { break }
+        for i in 0..rows.len() {
+            let smallest = std.f64.INFINITY
+            let largest = 0.0
+            for k in a.ptr[i]..a.ptr[i + 1] {
+                a.val[k] *= cols[a.col[k]]
+                let v = a.val[k].abs()
+                if v > 0.0 {
+                    smallest = std.num.min(smallest, v)
+                    largest = std.num.max(largest, v)
+                }
+            }
+            rows[i] = if largest > 0.0 { smallest * largest } else { 0.0 }
+        }
+    }
+}
+
+priv fn rp_equilibrate(mut a: Csr, mut s: RpScale, sum: bool) -> bool {
+    let row = zeros(s.row.len())
+    let col = zeros(s.col.len())
+    for i in 0..row.len() {
+        for k in a.ptr[i]..a.ptr[i + 1] {
+            let v = a.val[k].abs()
+            let j = a.col[k]
+            if sum {
+                row[i] += v
+                col[j] += v
+            } else {
+                row[i] = std.num.max(row[i], v)
+                col[j] = std.num.max(col[j], v)
+            }
+        }
+    }
+    let r = rp_factors(mut row, mut s.row)
+    let c = rp_factors(mut col, mut s.col)
+    if !r && !c { return false }
+    for i in 0..row.len() {
+        for k in a.ptr[i]..a.ptr[i + 1] { a.val[k] *= row[i] * col[a.col[k]] }
+    }
+    true
+}
+
+priv fn rp_scale(p: Problem, mut a: Csr, mut q: Csr) -> RpScale {
+    let s = RpScale { row: zeros(p.row_lower.len()), col: zeros(p.c.len()) }
+    for v in mut s.row { v = 1.0 }
+    for v in mut s.col { v = 1.0 }
+    rp_geometric(mut a, mut s)
+    for _ in 0..10 { if !rp_equilibrate(mut a, mut s, false) { break } }
+    let _ = rp_equilibrate(mut a, mut s, true)
+    let lo = zeros(s.row.len())
+    let hi = zeros(s.row.len())
+    for i in 0..lo.len() {
+        lo[i] = s.row[i] * p.row_lower[i]
+        hi[i] = s.row[i] * p.row_upper[i]
+    }
+    let size = rp_bounds(lo, hi)
+    if size > 1e6 {
+        let distance = 0.0
+        for i in 0..lo.len() {
+            let d = std.num.clamp(0.0, lo[i], hi[i])
+            distance += d * d
+        }
+        distance = distance.sqrt()
+        if distance > 0.0 && size > 1e6 * distance { size = distance }
+    }
+    s.bound = 1.0 / (1.0 + size)
+    let scaled = zeros(p.c.len())
+    for j in 0..p.c.len() {
+        if !q.val.is_empty() || p.lower[j] != p.upper[j] { scaled[j] = s.col[j] * p.c[j] }
+    }
+    s.cost = 1.0 / (1.0 + re_norm(scaled))
+    for j in 0..(q.ptr.len() - 1) {
+        let factor = s.cost * s.col[j] / s.bound
+        for k in q.ptr[j]..q.ptr[j + 1] { q.val[k] *= factor * s.col[q.col[k]] }
+    }
+    move s
+}

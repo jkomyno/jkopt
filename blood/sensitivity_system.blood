@@ -1,0 +1,178 @@
+namespace jkopt
+
+// On free columns and active rows solve [Q A'; A 0] [dx; -dy].
+// Both differentiation directions reuse the same symmetric factor.
+priv struct SensitivitySystem {
+    priv free: Vec<u64>
+    priv active: Vec<u64>
+    priv matrix: Problem
+    priv scale: Vec<f64>
+    priv factor: DirectFactor
+}
+
+priv fn sensitivity_row(a: Csr, i: u64, pos: Vec<u64>, mut out: Csr) {
+    for k in a.ptr[i]..a.ptr[i + 1] {
+        let j = pos[a.col[k]]
+        if j != std.u64.MAX && a.val[k] != 0.0 {
+            out.col.push(j)
+            out.val.push(a.val[k])
+        }
+    }
+    out.ptr.push(out.val.len())
+}
+
+priv fn sensitivity_scale(mut a: Csr, n: u64, offset: u64, factors: Vec<f64>) {
+    for i in 0..n {
+        for k in a.ptr[i]..a.ptr[i + 1] {
+            a.val[k] *= factors[offset + i] * factors[a.col[k]]
+        }
+    }
+}
+
+priv fn sensitivity_system(p: Problem, rows: Vec<ActiveSide>, vars: Vec<ActiveSide>, deadline: u64) -> Option<SensitivitySystem> {
+    let pos: Vec<u64> = []
+    let free: Vec<u64> = []
+    let active: Vec<u64> = []
+    for j in 0..vars.len() {
+        if vars[j] == .Inactive {
+            pos.push(free.len())
+            free.push(j)
+        } else { pos.push(std.u64.MAX) }
+    }
+    let matrix = Problem {}
+    for j in free {
+        if p.q.val.is_empty() { matrix.q.ptr.push(0) }
+        else { sensitivity_row(p.q, j, pos, mut matrix.q) }
+    }
+    for i in 0..rows.len() {
+        if rows[i] != .Inactive {
+            active.push(i)
+            sensitivity_row(p.a, i, pos, mut matrix.a)
+        }
+    }
+    let n = free.len()
+    let m = active.len()
+    matrix.row_lower = zeros(m)
+    let scale = zeros(n + m)
+    for v in mut scale { v = 1.0 }
+    let norm = zeros(n + m)
+    for _ in 0..10 {
+        for v in mut norm { v = 0.0 }
+        for j in 0..n {
+            for k in matrix.q.ptr[j]..matrix.q.ptr[j + 1] {
+                norm[j] = std.num.max(norm[j], matrix.q.val[k].abs())
+            }
+        }
+        for i in 0..m {
+            for k in matrix.a.ptr[i]..matrix.a.ptr[i + 1] {
+                let j = matrix.a.col[k]
+                let v = matrix.a.val[k].abs()
+                norm[n + i] = std.num.max(norm[n + i], v)
+                norm[j] = std.num.max(norm[j], v)
+            }
+        }
+        for i in 0..norm.len() {
+            norm[i] = if norm[i] == 0.0 { 1.0 } else { 1.0 / norm[i].sqrt() }
+            scale[i] *= norm[i]
+        }
+        sensitivity_scale(mut matrix.q, n, 0, norm)
+        sensitivity_scale(mut matrix.a, m, n, norm)
+    }
+    // Opposite shifts stabilize pivots. Residual refinement uses the
+    // unshifted matrix, so neither shift changes the derivatives.
+    let split: Vec<DirectSplit> = []
+    for _ in 0..m { split.push(DirectSplit { penalty: 1e7 }) }
+    let d = zeros(n)
+    for v in mut d {
+        v = 1.0
+        split.push(DirectSplit { penalty: 0.0 })
+    }
+    let factor = DirectFactor { diag: zeros(n + m) }
+    if direct_factor(matrix, d, split, mut factor, deadline, 1e-7) != "OK" { return .None }
+    .Some(SensitivitySystem {
+        free: move free, active: move active, matrix: move matrix, scale: move scale, factor: move factor,
+    })
+}
+
+priv fn sensitivity_subtract(sys: SensitivitySystem, x: Vec<f64>, mut r: Vec<f64>) {
+    let n = sys.free.len()
+    for j in 0..n { r[j] -= dot_row(sys.matrix.q, j, x) }
+    for i in 0..sys.active.len() {
+        r[n + i] -= dot_row(sys.matrix.a, i, x)
+        for k in sys.matrix.a.ptr[i]..sys.matrix.a.ptr[i + 1] {
+            r[sys.matrix.a.col[k]] -= sys.matrix.a.val[k] * x[n + i]
+        }
+    }
+}
+
+priv fn sensitivity_norm(v: Vec<f64>) -> f64 {
+    let size = 0.0
+    for value in v {
+        if !value.is_finite() { return std.f64.INFINITY }
+        size = std.num.max(size, value.abs())
+    }
+    size
+}
+
+priv fn sensitivity_refine(sys: SensitivitySystem, rhs: Vec<f64>, mut best: Vec<f64>) -> f64 {
+    let size = sensitivity_norm(rhs)
+    if size == 0.0 || !size.is_finite() { return size }
+    let x = zeros(rhs.len())
+    let step = rhs.clone()
+    let error = std.f64.INFINITY
+    for _ in 0..60 {
+        direct_substitute(sys.factor, mut step)
+        for k in 0..rhs.len() {
+            x[k] += step[k]
+            step[k] = rhs[k]
+        }
+        sensitivity_subtract(sys, x, mut step)
+        let now = sensitivity_norm(step) / size
+        if now >= error { break }
+        error = now
+        for k in 0..x.len() { best[k] = x[k] }
+        if error <= 8.881784197001252e-16 { break }
+    }
+    error
+}
+
+// A singular active system cannot recover an arbitrary vector from its
+// image. Use the same deterministic probe as the reference solver.
+priv fn sensitivity_regular(sys: SensitivitySystem) -> bool {
+    let state: u64 = 0x9e3779b97f4a7c15
+    let known = zeros(sys.scale.len())
+    for v in mut known {
+        state ^= state << 13
+        state ^= state >> 7
+        state ^= state << 17
+        v = (state >> 11).to_f64() / 4503599627370496.0 - 1.0
+    }
+    let image = zeros(known.len())
+    sensitivity_subtract(sys, known, mut image)
+    let found = zeros(known.len())
+    let error = sensitivity_refine(sys, image, mut found)
+    if !error.is_finite() { return false }
+    let distance = 0.0
+    for i in 0..known.len() {
+        let r = found[i] + known[i]
+        distance += r * r
+    }
+    distance < 1e-10
+}
+
+priv fn sensitivity_solve(sys: SensitivitySystem, gradient: Vec<f64>, residual: Vec<f64>,
+                         sign: f64, regular: bool) -> Option<SolutionTangent> {
+    let n = sys.free.len()
+    let rhs = zeros(sys.scale.len())
+    for k in 0..n { rhs[k] = sign * gradient[sys.free[k]] * sys.scale[k] }
+    for k in 0..sys.active.len() { rhs[n + k] = residual[sys.active[k]] * sys.scale[n + k] }
+    let found = zeros(rhs.len())
+    let error = sensitivity_refine(sys, rhs, mut found)
+    if !error.is_finite() || (regular && error > 1e-9) { return .None }
+    let dx = zeros(gradient.len())
+    let dy = zeros(residual.len())
+    for k in 0..n { dx[sys.free[k]] = found[k] * sys.scale[k] }
+    for k in 0..sys.active.len() { dy[sys.active[k]] = -sign * found[n + k] * sys.scale[n + k] }
+    if !sensitivity_norm(dx).is_finite() || !sensitivity_norm(dy).is_finite() { return .None }
+    .Some(SolutionTangent { x: move dx, y: move dy })
+}

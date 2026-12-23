@@ -1,0 +1,29 @@
+namespace jkopt
+
+/// Run a bounded PDHG batch and record the selected pair of projected
+/// primal components after each step. The first out[6] samples are valid.
+/// Return 2 for invalid shapes or data and 3 for unsupported requests.
+@export("jkopt_web_trace")
+pub fn web_trace(config: [u64], params: [f64], cost: [f64],
+    ptr: [u64], col: [u64], val: [f64], rlo: [f64], rhi: [f64], lo: [f64], hi: [f64],
+    qp: [u64], qc: [u64], qv: [f64], integers: [u64], rules: [f64], cones: [f64],
+    warm: [f64], columns: [u64], mut samples: [f64], mut out: [f64]) -> i32 {
+    if columns.len() != 2 || columns[0] >= cost.len() || columns[1] >= cost.len()
+        || config.len() != 9 || config[0] != 1 || config[2] > samples.len() / 2 { return 2 }
+    let first = columns[0]
+    let second = columns[1]
+    solve_buffers(config, params, cost, ptr, col, val, rlo, rhi, lo, hi, qp, qc, qv, integers, rules, cones, warm, mut out,
+        |mut model: Problem, _method: u64, s: Settings, _nodes: u64, move x: Vec<f64>, move y: Vec<f64>| -> Solution {
+            if x.is_empty() {
+                x = zeros(model.c.len())
+                y = zeros(model.row_lower.len())
+            }
+            serial_observed(model, s, move x, move y,
+                |_it: u64, _n: u64, _a: f64, _b: f64| -> bool { false }, true,
+                |it: u64, point: Vec<f64>| -> bool {
+                    samples[2 * it - 2] = point[first]
+                    samples[2 * it - 1] = point[second]
+                    true
+                })
+        })
+}

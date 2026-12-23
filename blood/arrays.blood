@@ -1,0 +1,236 @@
+namespace jkopt
+
+// The array interface keeps ownership on the host. Indices are 64 bits even
+// on wasm32, where each slice's length is a 32-bit size_t.
+priv fn indices(a: [u64]) -> Vec<u64> {
+    let v: Vec<u64> = Vec.with_capacity(a.len())
+    for i in 0..a.len() { v.push(a[i]) }
+    move v
+}
+
+priv fn doubles(a: [f64], scale: f64) -> Vec<f64> {
+    let v: Vec<f64> = Vec.with_capacity(a.len())
+    for i in 0..a.len() { v.push(a[i] * scale) }
+    move v
+}
+
+priv fn index_ok(x: f64, bound: u64) -> bool {
+    x >= 0.0 && x < bound.to_f64() && x.floor() == x
+}
+
+priv fn load_blocks(mut p: Problem, rules: [f64], cones: [f64]) -> bool {
+    let m = p.row_lower.len()
+    let k = 0u64
+    while k < rules.len() {
+        if rules.len() - k < 5 || !index_ok(rules[k], m) || !index_ok(rules[k + 1], p.c.len()) { return false }
+        p.indicators.push(Indicator {
+            row: rules[k].to_u64(), col: rules[k + 1].to_u64(),
+            trigger: rules[k + 2], lower: rules[k + 3], upper: rules[k + 4],
+        })
+        k += 5
+    }
+    k = 0
+    while k < cones.len() {
+        if cones.len() - k < 2 || !index_ok(cones[k], m) || !index_ok(cones[k + 1], m + 1) { return false }
+        let start = cones[k].to_u64()
+        let dim = cones[k + 1].to_u64()
+        k += 2
+        if dim > cones.len() - k { return false }
+        p.cones.push(Cone { start, offset: doubles(cones[k..(k + dim)], 1.0) })
+        k += dim
+    }
+    true
+}
+
+priv fn status_number(status: str) -> f64 {
+    match status {
+        "Optimal" => 0.0,
+        "Infeasible" => 1.0,
+        "Unbounded" | "UnboundedRelaxation" => 2.0,
+        "IterationLimit" => 3.0,
+        "TimeLimit" => 4.0,
+        "NodeLimit" => 5.0,
+        "Interrupted" => 6.0,
+        "NumericalError" => 7.0,
+        _ => 8.0,
+    }
+}
+
+priv fn put_vector(mut dest: [f64], offset: u64, v: Vec<f64>) {
+    for i in 0..v.len() { dest[offset + i] = v[i] }
+}
+
+priv fn array_result(p: Problem, s: Solution, integer: bool, elapsed: u64, mut out: [f64]) -> i32 {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    let tail = 14 + n + m
+    if s.status == "InvalidModel" || s.status == "InvalidSettings" { return 2 }
+    for v in mut out { v = std.f64.NAN }
+    out[0] = status_number(s.status)
+    out[6] = s.iterations.to_f64()
+    out[7] = s.restarts.to_f64()
+    out[8] = elapsed.to_f64() / 1e9
+    out[9] = s.search.nodes.to_f64()
+    if s.search.first_ns is .Some(ns) { out[10] = ns.to_f64() / 1e9 }
+    out[11] = if s.x.len() == n { 1.0 } else { 0.0 }
+    out[12] = 0.0
+    out[13] = 0.0
+    if integer {
+        out[4] = s.search.method.to_f64()
+        let sign = if p.maximize { -1.0 } else { 1.0 }
+        if s.dual_bound is .Some(b) { out[2] = sign * b }
+        if s.x.len() == n {
+            out[1] = sign * objective(p, s.x)
+            out[3] = s.search.violation
+            out[5] = (out[1] - out[2]).abs() / std.num.max(1.0, out[1].abs())
+        }
+    } else if diagnostics(p, s.x, s.y) is .Some(d) {
+        out[1] = d.objective
+        out[2] = d.dual_objective
+        out[3] = d.primal
+        out[4] = d.dual
+        out[5] = d.gap
+    }
+    put_vector(mut out, 14, s.x)
+    for i in 0..s.y.len() { out[14 + n + i] = if p.maximize { -s.y[i] } else { s.y[i] } }
+    if s.certificate is .Some(proof) {
+        match proof {
+            .Infeasible(y) => {
+                out[12] = 1.0
+                put_vector(mut out, tail, y)
+            },
+            .RationalUnbounded { numerators, denominator, direction } => {
+                let wide = denominator.bit_len() > 53
+                for j in 0..n {
+                    if numerators[j].bit_len() > 53 || direction[j].bit_len() > 53 { wide = true }
+                }
+                if wide {
+                    if out.len() < tail + 8 * n + 4 { return 2 }
+                    out[12] = 4.0
+                    put_integer(mut out, tail, denominator)
+                    for j in 0..n {
+                        put_integer(mut out, tail + 4 + 4 * j, numerators[j])
+                        put_integer(mut out, tail + 4 + 4 * (n + j), direction[j])
+                    }
+                } else {
+                    out[12] = 3.0
+                    out[13] = denominator.to_f64()
+                    for j in 0..n {
+                        out[tail + j] = numerators[j].to_f64()
+                        out[tail + n + j] = direction[j].to_f64()
+                    }
+                }
+            },
+            .Unbounded { feasible, direction } => {
+                out[12] = 2.0
+                put_vector(mut out, tail, feasible)
+                put_vector(mut out, tail + n, direction)
+            },
+        }
+    } else if s.basis.len() == n + m {
+        out[13] = 1.0
+        for i in 0..s.basis.len() { out[tail + i] = s.basis[i].to_f64() }
+    }
+    0
+}
+
+/// Solve one CPU model. All buffers are borrowed for this call only.
+/// See bindings/jkopt.mjs for the array layout. Returns 2 on invalid input
+/// and 3 for unsupported requests. Solver stop reasons go in out[0].
+@export("jkopt_solve_portable")
+pub fn solve_portable(config: [u64], params: [f64], cost: [f64],
+    ptr: [u64], col: [u64], val: [f64], rlo: [f64], rhi: [f64], lo: [f64], hi: [f64],
+    qp: [u64], qc: [u64], qv: [f64], integers: [u64], rules: [f64], cones: [f64],
+    warm: [f64], mut out: [f64]) -> i32 {
+    solve_buffers(config, params, cost, ptr, col, val, rlo, rhi, lo, hi, qp, qc, qv, integers, rules, cones, warm, mut out,
+        |mut model: Problem, method: u64, s: Settings, nodes: u64, move x: Vec<f64>, move y: Vec<f64>| -> Solution {
+            if s.threads != 1 || s.control != 0 { return Solution { status: "Unsupported" } }
+            if !x.is_empty() && (method == 3 || (method == 0 && !model.q.val.is_empty() && model.cones.is_empty())) {
+                return direct_from(model, s, move x, move y,
+                    |_it: u64, _n: u64, _a: f64, _b: f64| -> bool { false })
+            }
+            if !x.is_empty() && (method == 2 || (method == 0 && model.cones.is_empty())) {
+                return relaxation(model, model.lower, model.upper, s, x,
+                    |_it: u64, _n: u64, _a: f64, _b: f64| -> bool { false })
+            }
+            if !x.is_empty() { return serial_from(model, s, move x, move y) }
+            solve_cpu(mut model, method, s, nodes)
+        })
+}
+
+priv fn solve_buffers(config: [u64], params: [f64], cost: [f64],
+    ptr: [u64], col: [u64], val: [f64], rlo: [f64], rhi: [f64], lo: [f64], hi: [f64],
+    qp: [u64], qc: [u64], qv: [f64], integers: [u64], rules: [f64], cones: [f64],
+    warm: [f64], mut out: [f64],
+    dispatch: |mut Problem, u64, Settings, u64, move Vec<f64>, move Vec<f64>| -> Solution from {}) -> i32 {
+    let n = cost.len()
+    let m = rlo.len()
+    if (config.len() != 7 && config.len() != 9 && config.len() != 10) || params.len() != 3 || config[0] > 5
+        || config[1] > 1 || config[6] > 1 || n == 0 || out.len() < 14 + n + m + n + std.num.max(n, m)
+        || !(params[1] >= 0.0) || !params[0].is_finite() || params[0] <= 0.0 || config[4] == 0
+        || config[5] == 0 || config[4] > 4294967295 { return 2 }
+    let sign: f64 = if config[1] == 1 { -1.0 } else { 1.0 }
+    let p = Problem {
+        maximize: config[1] == 1, c0: sign * params[2], c: doubles(cost, sign),
+        a: Csr { ptr: indices(ptr), col: indices(col), val: doubles(val, 1.0) },
+        row_lower: doubles(rlo, 1.0), row_upper: doubles(rhi, 1.0),
+        lower: doubles(lo, 1.0), upper: doubles(hi, 1.0), integers: indices(integers),
+    }
+    if !qp.is_empty() || !qc.is_empty() || !qv.is_empty() {
+        p.q = Csr { ptr: indices(qp), col: indices(qc), val: doubles(qv, sign) }
+        if !valid_csr(p.q, n, n) || (try validate_hessian(p.q, 0)).is_err() { return 2 }
+    }
+    if !load_blocks(mut p, rules, cones) || !valid_model(p) { return 2 }
+    let method = config[0]
+    let settings = Settings { automatic: method == 0, limit: config[2], every: config[4], threads: config[5], single: config[6] == 1, tol: params[0] }
+    if config.len() == 10 { settings.control = config[9] }
+    if config.len() >= 9 {
+        settings.grid_rows = config[7]
+        settings.grid_cols = config[8]
+    }
+    if !p.integers.is_empty() && method != 5 { return 2 }
+    if method != 1 && ((method != 5 && settings.threads > 1) || settings.single || settings.grid_rows != 1 || settings.grid_cols != 1) { return 3 }
+    let start = std.perf.now_ns()
+    if params[1] * 1e9 < (std.u64.MAX - start).to_f64() {
+        settings.deadline = start + (params[1] * 1e9).round().to_u64()
+    }
+    let s = if !warm.is_empty() {
+        if warm.len() != n + m { return 2 }
+        if method > 3 || (method == 2 && !p.q.val.is_empty())
+            || ((method == 2 || method == 3) && !p.cones.is_empty()) { return 3 }
+        let x = doubles(warm[0..n], 1.0)
+        let y = doubles(warm[n..], sign)
+        if !finite_vector(x, n) || !finite_vector(y, m) { return 2 }
+        dispatch(mut p, method, settings, config[3], move x, move y)
+    } else {
+        dispatch(mut p, method, settings, config[3], [], [])
+    }
+    if s.status == "Unsupported" { return 3 }
+    normalize_point(p, mut s, method == 5)
+    array_result(p, s, method == 5, std.perf.now_ns() - start, mut out)
+}
+
+/// Check an infeasibility witness for a continuous linear or conic problem.
+/// Return one for strict separation, zero for an invalid model or witness.
+/// The objective is immaterial. Cone data uses the solve buffer encoding.
+@export("jkopt_verify_infeasible")
+pub fn verify_infeasible(ptr: [u64], col: [u64], val: [f64], rlo: [f64], rhi: [f64],
+                         lo: [f64], hi: [f64], cones: [f64], y: [f64]) -> i32 {
+    if y.len() != rlo.len() { return 0 }
+    let p = Problem {
+        a: Csr { ptr: indices(ptr), col: indices(col), val: doubles(val, 1.0) },
+        c: zeros(lo.len()), lower: doubles(lo, 1.0), upper: doubles(hi, 1.0),
+        row_lower: doubles(rlo, 1.0), row_upper: doubles(rhi, 1.0),
+    }
+    if !load_blocks(mut p, [], cones) || !valid_model(p) { return 0 }
+    if verify_certificate(p, .Infeasible(doubles(y, 1.0))) { 1 } else { 0 }
+}
+
+// Wide proof entries use four little-endian 32-bit words. Store the
+// signed high word so Python and JavaScript recover two's complement.
+priv fn put_integer(mut out: [f64], pos: u64, value: std.bigint.BigInt) {
+    for k in 0..3u64 {
+        out[pos + k] = (value.shr(32 * k).to_u64_wrapping() & 4294967295).to_f64()
+    }
+    out[pos + 3] = value.shr(96).to_i64_wrapping().to_f64()
+}

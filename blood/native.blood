@@ -1,0 +1,24 @@
+namespace jkopt
+
+/// Solve one CPU model. All buffers are borrowed for this call only.
+/// See bindings/jkopt.mjs for the array layout. Returns 2 on invalid input
+/// and 3 for unsupported requests. Solver stop reasons go in out[0].
+@export("jkopt_solve_arrays")
+pub fn solve_arrays(config: [u64], params: [f64], cost: [f64],
+    ptr: [u64], col: [u64], val: [f64], rlo: [f64], rhi: [f64], lo: [f64], hi: [f64],
+    qp: [u64], qc: [u64], qv: [f64], integers: [u64], rules: [f64], cones: [f64],
+    warm: [f64], mut out: [f64]) -> i32 {
+    let device = if config.len() == 11 { config[10] } else { 0u64 }
+    let length = if config.len() == 11 { 10u64 } else { config.len() }
+    provide { Accelerator, ControlApi, std.tasks.PoolTasks } {
+        solve_buffers(config[0..length], params, cost, ptr, col, val, rlo, rhi, lo, hi, qp, qc, qv, integers, rules, cones, warm, mut out,
+            |mut model: Problem, method: u64, s: Settings, nodes: u64, move x: Vec<f64>, move y: Vec<f64>| -> Solution {
+                if device != 0 {
+                    if method == 5 { return accelerated_milp(model, s, device, nodes) }
+                    if method != 1 { return Solution { status: "Unsupported" } }
+                    return accelerated(model, s, device, move x, move y)
+                }
+                solve_native(mut model, method, s, nodes, s.control, move x, move y)
+            })
+    }
+}

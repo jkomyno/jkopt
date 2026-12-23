@@ -1,0 +1,194 @@
+namespace jkopt
+
+// Round out only when a product or sum could overstate the lower bound.
+// A failed or overflowing enclosure cannot certify a strict inequality.
+priv fn hsd_down(x: f64) -> f64 {
+    if x == 0.0 { return std.f64.from_bits(0x8000_0000_0000_0001u64) }
+    if x > 0.0 { std.f64.from_bits(x.to_bits() - 1) }
+    else { std.f64.from_bits(x.to_bits() + 1) }
+}
+
+priv fn hsd_mul_down(a: f64, b: f64) -> f64 {
+    if a == 0.0 || b == 0.0 { return 0.0 }
+    let v = a * b
+    if !v.is_finite() { return std.f64.NEG_INFINITY }
+    // A subnormal residual could round to zero for a very small product.
+    if v.abs() < 1e-290 || a.fma(b, -v) < 0.0 { hsd_down(v) } else { v }
+}
+
+priv fn hsd_add_down(a: f64, b: f64) -> f64 {
+    let v = a + b
+    if !v.is_finite() { return std.f64.NEG_INFINITY }
+    let z = v - a
+    if (a - (v - z)) + (b - z) < 0.0 { hsd_down(v) } else { v }
+}
+
+priv fn hsd_price(v: f64, lo: f64, hi: f64) -> f64 {
+    hsd_mul_down(v, if v > 0.0 { lo } else { hi })
+}
+
+// inf y'r - y'Ax over independent row and column boxes must exceed zero.
+priv fn hsd_farkas(p: Problem, y: Vec<f64>) -> bool {
+    if y.len() != p.row_lower.len() { return false }
+    let lower = zeros(p.c.len())
+    let negative_upper = zeros(p.c.len())
+    farkas_check(p, y, mut lower, mut negative_upper)
+}
+
+priv fn farkas_check(p: Problem, y: Vec<f64>, mut lower: Vec<f64>, mut negative_upper: Vec<f64>) -> bool {
+    separates(p, y, p.lower, p.upper, mut lower, mut negative_upper)
+}
+
+priv fn separates(p: Problem, y: Vec<f64>, lo: Vec<f64>, hi: Vec<f64>,
+                  mut lower: Vec<f64>, mut negative_upper: Vec<f64>) -> bool {
+    for v in mut lower { v = 0.0 }
+    for v in mut negative_upper { v = 0.0 }
+    let value = 0.0
+    for i in 0..y.len() {
+        if !y[i].is_finite() { return false }
+        if y[i] == 0.0 { continue }
+        value = hsd_add_down(value, hsd_price(y[i], p.row_lower[i], p.row_upper[i]))
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let j = p.a.col[k]
+            lower[j] = hsd_add_down(lower[j], hsd_mul_down(-y[i], p.a.val[k]))
+            negative_upper[j] = hsd_add_down(negative_upper[j], hsd_mul_down(y[i], p.a.val[k]))
+        }
+    }
+    for j in 0..lower.len() {
+        if !lower[j].is_finite() || !negative_upper[j].is_finite() { return false }
+        let a = hsd_price(lower[j], lo[j], hi[j])
+        let b = hsd_price(-negative_upper[j], lo[j], hi[j])
+        value = hsd_add_down(value, std.num.min(a, b))
+    }
+    value > 0.0
+}
+
+// A recession direction must preserve every finite side, even at arbitrarily
+// large multiples. The anchor must lie inside the original feasible region.
+priv fn hsd_inside(p: Problem, x: Vec<f64>, ray: bool) -> bool {
+    scaled_inside(p, x, if ray { 0.0 } else { 1.0 })
+}
+
+priv fn scaled_inside(p: Problem, x: Vec<f64>, scale: f64) -> bool {
+    let ray = scale == 0.0
+    if x.len() != p.c.len() { return false }
+    let decrease = 0.0
+    for j in 0..x.len() {
+        if !x[j].is_finite() { return false }
+        if p.lower[j].is_finite() && x[j] < -hsd_mul_down(-scale, p.lower[j]) { return false }
+        if p.upper[j].is_finite() && x[j] > hsd_mul_down(scale, p.upper[j]) { return false }
+        if ray { decrease = hsd_add_down(decrease, hsd_mul_down(-p.c[j], x[j])) }
+    }
+    if ray && decrease <= 0.0 { return false }
+    for i in 0..p.row_lower.len() {
+        let lower = 0.0
+        let negative_upper = 0.0
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let v = x[p.a.col[k]]
+            lower = hsd_add_down(lower, hsd_mul_down(p.a.val[k], v))
+            negative_upper = hsd_add_down(negative_upper, hsd_mul_down(-p.a.val[k], v))
+        }
+        if p.row_lower[i].is_finite() && lower < -hsd_mul_down(-scale, p.row_lower[i]) { return false }
+        if p.row_upper[i].is_finite() && -negative_upper > hsd_mul_down(scale, p.row_upper[i]) { return false }
+    }
+    true
+}
+
+priv fn hsd_lp(p: Problem) -> bool {
+    valid_model(p) && p.q.val.is_empty() && p.cones.is_empty()
+        && p.integers.is_empty() && p.indicators.is_empty()
+}
+
+/// Check an LP certificate or a conic separating ray in minimization units.
+/// Returns false for malformed inputs and ambiguous floating point bounds.
+pub fn verify_certificate(p: Problem, proof: Certificate) -> bool {
+    if !p.cones.is_empty() {
+        if proof is .Infeasible(y) { return verify_conic_ray(p, y) }
+        return false
+    }
+    if !hsd_lp(p) { return false }
+    match proof {
+        .Infeasible(y) => hsd_farkas(p, y) || implied_farkas(p, y),
+        .RationalUnbounded { numerators, denominator, direction } => cert_ray(p, numerators, denominator, direction),
+        .Unbounded { feasible, direction } => hsd_inside(p, feasible, false) && hsd_inside(p, direction, true),
+    }
+}
+
+// A tiny residual on an open side makes a candidate ray unusable.
+// Remove noise or recover a common integer scale, then prove strict
+// separation again. Never relax the test for the returned certificate.
+priv fn repair_prices(p: Problem, mut y: Vec<f64>, deadline: u64) -> bool {
+    if !finite_vector(y, p.row_lower.len()) { return false }
+    if hsd_farkas(p, y) || implied_farkas(p, y) { return true }
+    let norm = sensitivity_norm(y)
+    if norm == 0.0 || !norm.is_finite() { return false }
+    let candidate = y.clone()
+    for threshold in [1e-14f64, 1e-12, 1e-10, 1e-8, 1e-5] {
+        if expired(deadline) { return false }
+        let changed = false
+        for v in mut candidate {
+            if v != 0.0 && v.abs() < threshold * norm { v = 0.0; changed = true }
+        }
+        if changed && (hsd_farkas(p, candidate) || implied_farkas(p, candidate)) {
+            y = move candidate
+            return true
+        }
+    }
+    let unit = norm
+    for v in y { if v.abs() > norm * 1e-8 { unit = std.num.min(unit, v.abs()) } }
+    for k in 1..65u64 {
+        if expired(deadline) { return false }
+        let scale = k.to_f64() / unit
+        for i in 0..y.len() { candidate[i] = (y[i] * scale).round() }
+        if hsd_farkas(p, candidate) || (k == 1 && implied_farkas(p, candidate)) {
+            y = move candidate
+            return true
+        }
+    }
+    false
+}
+
+// For an unbounded interval, A' y must lie in the polar of its
+// recession cone. Cycle through the halfspaces on the ray's support.
+// Only strict separation using outward rounding can certify the result.
+priv fn project_prices(p: Problem, at: Csr, mut y: Vec<f64>, deadline: u64) -> bool {
+    let candidate = y.clone()
+    let threshold = sensitivity_norm(y) * 1e-12
+    for v in mut candidate { if v.abs() < threshold { v = 0.0 } }
+    for turn in 0..128u64 {
+        if expired(deadline) { return false }
+        for j in 0..p.c.len() {
+            let lo = p.lower[j].is_finite()
+            let hi = p.upper[j].is_finite()
+            if lo && hi { continue }
+            let price = 0.0
+            let size = 0.0
+            let length = 0.0
+            for k in at.ptr[j]..at.ptr[j + 1] {
+                let v = candidate[at.col[k]]
+                if v == 0.0 { continue }
+                let a = at.val[k]
+                price += a * v
+                size += (a * v).abs()
+                length += a * a
+            }
+            if length == 0.0 || !length.is_finite() { continue }
+            let margin = 1e-12 * size
+            if (lo && price <= -margin) || (hi && price >= margin) { continue }
+            let target = if lo { -margin } else if hi { margin } else { 0.0 }
+            let change = (target - price) / length
+            for k in at.ptr[j]..at.ptr[j + 1] {
+                let i = at.col[k]
+                if candidate[i] == 0.0 { continue }
+                let value = candidate[i] + change * at.val[k]
+                candidate[i] = if (value > 0.0 && !p.row_lower[i].is_finite())
+                    || (value < 0.0 && !p.row_upper[i].is_finite()) { 0.0 } else { value }
+            }
+        }
+        if hsd_farkas(p, candidate) || (turn % 16 == 15 && implied_farkas(p, candidate)) {
+            y = move candidate
+            return true
+        }
+    }
+    false
+}

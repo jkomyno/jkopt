@@ -1,0 +1,176 @@
+namespace jkopt
+
+// Contract unit supply rows, then bipartition the remaining row graph.
+// Each variable is an edge with a unit coefficient after normalization.
+priv struct AssignmentGraph {
+    priv left: Vec<u64> = []
+    priv right: Vec<u64> = []
+    priv first: Vec<u64>
+    priv second: Vec<u64>
+    priv scale: Vec<f64>
+    priv supply: Vec<u64>
+}
+
+priv fn assignment_graph(p: Problem) -> Option<AssignmentGraph> {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    if m == 0 || p.a.val.len() != 2 * n { return .None }
+    let g = AssignmentGraph {
+        first: mip_filled(n, m), second: mip_filled(n, m),
+        scale: p.row_lower.clone(), supply: mip_filled(n, m),
+    }
+    for j in 0..n { if p.lower[j] != 0.0 || p.upper[j] < 1.0 { return .None } }
+    for i in 0..m {
+        if p.row_upper[i] != g.scale[i] || p.a.ptr[i] == p.a.ptr[i + 1] { return .None }
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let j = p.a.col[k]
+            if g.second[j] != m || g.first[j] == i || p.a.val[k] == 0.0
+                || (g.scale[i] != 0.0 && p.a.val[k] != g.scale[i]) { return .None }
+            g.second[j] = g.first[j]
+            g.first[j] = i
+        }
+    }
+    let color = mip_filled(m, 0)
+    for i in 0..m {
+        if g.scale[i] != 0.0 { continue }
+        if p.a.ptr[i + 1] - p.a.ptr[i] < 2 { return .None }
+        let positive = 0u64
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            if p.a.val[k] > 0.0 { positive += 1 }
+        }
+        let id = n
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let j = p.a.col[k]
+            let other = g.first[j] + g.second[j] - i
+            let count = if p.a.val[k] > 0.0 { positive } else { p.a.ptr[i + 1] - p.a.ptr[i] - positive }
+            if count == 1 && p.row_lower[other] != 0.0 && p.a.ptr[other + 1] == p.a.ptr[other] + 1 {
+                color[other] = 3
+                g.supply[j] = other
+                g.scale[i] = -p.a.val[k]
+                id = j
+                break
+            }
+        }
+        if id == n { return .None }
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            if p.a.col[k] != id && p.a.val[k] != g.scale[i] { return .None }
+        }
+    }
+    let queue: Vec<u64> = []
+    for root in 0..m {
+        if color[root] != 0 { continue }
+        color[root] = 1
+        queue.clear()
+        queue.push(root)
+        let at = 0u64
+        while at < queue.len() {
+            let i = queue[at]
+            at += 1
+            if color[i] == 1 { g.left.push(i) } else { g.right.push(i) }
+            for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+                let j = p.a.col[k]
+                if g.supply[j] < m { continue }
+                let other = g.first[j] + g.second[j] - i
+                if color[other] == color[i] { return .None }
+                if color[other] == 0 {
+                    color[other] = 3 - color[i]
+                    queue.push(other)
+                }
+                if color[i] == 1 { g.first[j] = i; g.second[j] = other }
+            }
+        }
+    }
+    if g.left.len() != g.right.len() { return .None }
+    .Some(move g)
+}
+
+// Primal-dual augmenting paths. Integral prices use rounded job means
+// when all additions are exact. Other costs start at incident minima.
+priv fn priced_assignment(p: Problem, settings: Settings) -> Option<Solution> {
+    if !p.q.val.is_empty() || !p.cones.is_empty() || !p.indicators.is_empty() || expired(settings.deadline) { return .None }
+    let .Some(g) = assignment_graph(p) else { return .None }
+    let n = p.c.len()
+    let m = g.scale.len()
+    if g.left.len() > settings.limit { return .None }
+    let y = zeros(m)
+    let mean = true
+    for j in 0..n {
+        if p.c[j].floor() != p.c[j] || p.c[j].abs() * n.to_f64() >= 9007199254740992.0 || g.supply[j] < m {
+            mean = false
+            break
+        }
+    }
+    for i in g.right {
+        if !mean { y[i] = std.f64.INFINITY }
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let j = p.a.col[k]
+            if g.supply[j] != m { continue }
+            if mean { y[i] += p.c[j] } else { y[i] = std.num.min(y[i], p.c[j]) }
+        }
+        if mean { y[i] = (y[i] / (p.a.ptr[i + 1] - p.a.ptr[i]).to_f64() + 0.5).floor() }
+    }
+    let mate = mip_filled(m, n)
+    let from = mip_filled(m, n)
+    let distance = zeros(m)
+    let seen = mip_filled(m, m)
+    for root in g.left {
+        if expired(settings.deadline) { return .None }
+        for v in g.right { distance[v] = std.f64.INFINITY }
+        y[root] = std.f64.INFINITY
+        for k in p.a.ptr[root]..p.a.ptr[root + 1] {
+            let j = p.a.col[k]
+            if g.supply[j] == m { y[root] = std.num.min(y[root], p.c[j] - y[g.second[j]]) }
+        }
+        let u = root
+        let travel = 0.0
+        while true {
+            for k in p.a.ptr[u]..p.a.ptr[u + 1] {
+                let j = p.a.col[k]
+                let v = g.second[j]
+                if g.supply[j] < m || seen[v] == root { continue }
+                let d = travel + std.num.max(0.0, p.c[j] - y[u] - y[v])
+                if d < distance[v] { distance[v] = d; from[v] = j }
+            }
+            let target = m
+            travel = std.f64.INFINITY
+            for v in g.right {
+                if seen[v] != root && distance[v] < travel { target = v; travel = distance[v] }
+            }
+            if target == m { return .None }
+            if mate[target] == n {
+                y[root] += travel
+                for v in g.right {
+                    if seen[v] == root {
+                        let shift = travel - distance[v]
+                        y[v] -= shift
+                        y[g.first[mate[v]]] += shift
+                    }
+                }
+                while true {
+                    let j = from[target]
+                    let a = g.first[j]
+                    let old = mate[a]
+                    mate[target] = j
+                    mate[a] = j
+                    if a == root { break }
+                    target = g.second[old]
+                }
+                break
+            }
+            seen[target] = root
+            u = g.first[mate[target]]
+        }
+    }
+    let x = zeros(n)
+    for i in g.left { x[mate[i]] = 1.0 }
+    for j in 0..n {
+        let r = g.supply[j]
+        if r < m {
+            x[j] = 1.0
+            y[r] = p.c[j] + y[g.first[j] + g.second[j] - r]
+        }
+    }
+    for i in 0..m { y[i] /= g.scale[i] }
+    if !direct_accurate(p, x, y, settings.tol) { return .None }
+    .Some(Solution { status: "Optimal", x: move x, y: move y, iterations: g.left.len() })
+}

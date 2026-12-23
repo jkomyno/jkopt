@@ -1,0 +1,439 @@
+namespace jkopt
+
+// Price the original linear objective at the dual vector and, for
+// integral costs, independently round the outward-enclosed minimum.
+priv fn rm_at(v: f64, lo: f64, hi: f64, lower: f64) -> f64 {
+    let c = if v < 0.0 { hi } else { lo }
+    if c == 0.0 { lower } else { rm_down(c.fma(v, lower)) }
+}
+
+priv fn rm_objective_cut(p: Problem, y: Vec<f64>, step: i64) -> Option<f64> {
+    let reduced: Vec<RmRange> = Vec.with_capacity(p.c.len())
+    for c in p.c { reduced.push(RmRange { lo: c, hi: c }) }
+    let lower = 0.0
+    for i in 0..y.len() {
+        let v = y[i]
+        if v == 0.0 { continue }
+        let rhs = if v > 0.0 { p.row_lower[i] } else { p.row_upper[i] }
+        lower = rm_down(v.fma(rhs, lower))
+        for k in p.a.ptr[i]..p.a.ptr[i+1] {
+            let j = p.a.col[k]
+            reduced[j].lo = rm_down((-v).fma(p.a.val[k], reduced[j].lo))
+            reduced[j].hi = rm_up((-v).fma(p.a.val[k], reduced[j].hi))
+        }
+    }
+    for j in 0..p.c.len() {
+        let r = reduced[j]
+        if !r.lo.is_finite() || !r.hi.is_finite() { return .None }
+        if r.lo == 0.0 && r.hi == 0.0 { continue }
+        let a = rm_at(p.lower[j], r.lo, r.hi, lower)
+        let b = rm_at(p.upper[j], r.lo, r.hi, lower)
+        if a.is_nan() || b.is_nan() { return .None }
+        lower = std.num.min(a,b)
+    }
+    if !lower.is_finite() || lower.abs() > 2251799813685248.0 { return .None }
+    let multiple = -rm_floor_div(-lower.ceil().to_i64(), step) * step
+    let cut = p.c0 + multiple.to_f64()
+    if p.c0.floor() == p.c0 && p.c0.abs() <= 2251799813685248.0 { .Some(cut) } else { .Some(rm_down(cut)) }
+}
+
+priv fn rm_bound(p: Problem, mut y: Vec<f64>, step: i64) -> Option<f64> {
+    for i in 0..y.len() {
+        if (y[i] > 0.0 && !p.row_lower[i].is_finite()) || (y[i] < 0.0 && !p.row_upper[i].is_finite()) {
+            y[i] = 0.0
+        }
+    }
+    let b = rp_box_minimum(p, p.lower, p.upper, y, [], .Some(1.0)).gap
+    if !b.is_finite() { return .None }
+    if step > 0 {
+        let value = (b-p.c0) / step.to_f64()
+        if value.floor() != value {
+            if rm_objective_cut(p, y, step) is .Some(cut) { return .Some(std.num.max(b, cut)) }
+        }
+    }
+    .Some(b)
+}
+
+priv fn rm_matrix(p: Problem) -> Problem {
+    Problem { c: p.c.clone(), c0: p.c0, upper: p.upper.clone(), lower: p.lower.clone(),
+        integers: p.integers.clone() }
+}
+
+priv fn rm_node(p: Problem) -> Problem {
+    let model = rm_matrix(p)
+    model.a.ptr = p.a.ptr.clone()
+    model.a.col = p.a.col.clone()
+    model.a.val = p.a.val.clone()
+    model.row_lower = p.row_lower.clone()
+    model.row_upper = p.row_upper.clone()
+    move model
+}
+
+priv fn rm_append(mut p: Problem, mut a: RsSimplex, cuts: Vec<RmCut>) -> bool {
+    let next = rm_node(p)
+    for cut in cuts {
+        for j in cut.cols { next.a.col.push(j) }
+        for v in cut.vals { next.a.val.push(v) }
+        next.a.ptr.push(next.a.col.len())
+        next.row_upper.push(cut.rhs)
+        next.row_lower.push(std.f64.NEG_INFINITY)
+    }
+    let solver = rs_new(next)
+    for i in 0..a.basic.len() {
+        solver.basic[i] = a.basic[i]
+        solver.weights[i] = a.weights[i]
+    }
+    for j in 0..a.side.len() { solver.side[j] = a.side[j] }
+    if !rs_rebuild(mut solver.factor, solver.columns, mut solver.basic, mut solver.weights) { return false }
+    a = move solver
+    p = move next
+    true
+}
+
+priv fn rm_prune(mut p: Problem, mut a: RsSimplex, rows: u64) -> bool {
+    let n = p.c.len()
+    let keep: Vec<bool> = []
+    let count = 0u64
+    for i in 0..p.row_lower.len() {
+        let active = i < rows || a.side[n+i] != 0
+        keep.push(active)
+        if active { count += 1 }
+    }
+    if count == keep.len() { return false }
+    let next = rm_matrix(p)
+    let index = rm_u64s(keep.len())
+    for i in 0..keep.len() {
+        index[i] = n + next.row_lower.len()
+        if !keep[i] { continue }
+        next.row_lower.push(p.row_lower[i])
+        next.row_upper.push(p.row_upper[i])
+        for k in p.a.ptr[i]..p.a.ptr[i+1] {
+            next.a.col.push(p.a.col[k])
+            next.a.val.push(p.a.val[k])
+        }
+        next.a.ptr.push(next.a.col.len())
+    }
+    let solver = rs_new(next)
+    let k = 0u64
+    for i in 0..a.basic.len() {
+        let j = a.basic[i]
+        if j < n || keep[j-n] {
+            solver.basic[k] = if j < n { j } else { index[j-n] }
+            solver.weights[k] = a.weights[i]
+            k += 1
+        }
+    }
+    for j in 0..n { solver.side[j] = a.side[j] }
+    for i in 0..keep.len() { if keep[i] { solver.side[index[i]] = a.side[n+i] } }
+    if !rs_rebuild(mut solver.factor, solver.columns, mut solver.basic, mut solver.weights) { return false }
+    a = move solver
+    p = move next
+    true
+}
+
+priv struct RmRounds {
+    left: u64 = 50
+    first: f64 = std.f64.NEG_INFINITY
+    last: f64 = std.f64.NEG_INFINITY
+    stalls: u64 = 0
+    done: bool = false
+}
+
+priv fn rm_proceed(mut rounds: RmRounds, cost: f64) -> bool {
+    if rounds.left == 0 { return false }
+    rounds.left -= 1
+    if rounds.first == std.f64.NEG_INFINITY { rounds.first = cost }
+    let total = std.num.max(cost - rounds.first, 1e-9 * std.num.max(cost.abs(), 1.0))
+    if cost - rounds.last > 1e-3 * total { rounds.stalls = 0 } else { rounds.stalls += 1 }
+    rounds.last = cost
+    rounds.stalls < 3
+}
+
+priv fn rm_dominated(bound: f64, best: f64, tol: f64) -> bool {
+    best.is_finite() && best - bound <= tol * std.num.max(best.abs(), 1.0)
+}
+
+priv struct RmBranch {
+    col: u64
+    value: f64
+    original: RsInterval
+    sibling: Option<RsInterval>
+    bound: f64
+    packed: Vec<u64>
+    parent_objective: f64
+}
+
+priv fn rm_pack_basis(a: RsSimplex, depth: u64) -> Vec<u64> {
+    let count = (a.side.len() + 31) / 32
+    if depth * count * 8 > 67108864 { return [] }
+    let v = rm_u64s(count)
+    for k in 0..a.side.len() { v[k/32] |= a.side[k].to_u64() << (2 * (k%32)) }
+    move v
+}
+
+priv fn rm_bounds(mut node: Problem, mut a: RsSimplex, j: u64, interval: RsInterval) {
+    node.lower[j] = interval.lo
+    node.upper[j] = interval.hi
+    a.bounds[j] = interval
+}
+
+priv fn rm_root(p: Problem, s: Settings, start: u64, node_limit: u64, bound0: f64, step: i64,
+    move result: Solution) -> Solution {
+    let bound = bound0
+    let best = if result.x.is_empty() { std.f64.INFINITY } else { rm_cost(p, result.x) }
+    let node = rm_node(p)
+    let a = rs_new(node)
+    let mixed = p.integers.len() < p.c.len()
+    let infinite = for v in p.lower { if !v.is_finite() { break true } } else {
+        for v in p.upper { if !v.is_finite() { break true } } else { false }
+    }
+    if infinite {
+        let propagation = RpPropagation { lo: p.lower.clone(), hi: p.upper.clone() }
+        let cx: Vec<f64> = []
+        let cy: Vec<f64> = []
+        if rp_propagate(p, mut propagation, mut cx, mut cy, s.deadline) {
+            node.lower = move propagation.lo
+            node.upper = move propagation.hi
+            for j in p.integers { node.lower[j] = node.lower[j].ceil(); node.upper[j] = node.upper[j].floor() }
+            for j in 0..p.c.len() {
+                a.bounds[j] = RsInterval { lo: node.lower[j], hi: node.upper[j] }
+            }
+        } else { return Solution { status: "Unsupported" } }
+    }
+    if mixed {
+        for j in p.integers {
+            if node.lower[j] != 0.0 || node.upper[j] != 1.0 { return Solution { status: "Unsupported" } }
+        }
+        let .Some(cost_step) = rm_integral(p,s.deadline) else { return Solution { status: "Unsupported" } }
+        if cost_step != step || !rm_before_repair(p,s.deadline) { return Solution { status: "Unsupported" } }
+    }
+    let binary = for j in p.integers {
+        if p.lower[j] != 0.0 || p.upper[j] != 1.0 { break false }
+    } else { true }
+    let sparse_dive = p.integers.len() >= 16 || (mixed && p.integers.len() >= 8 && binary)
+    if result.x.is_empty() && sparse_dive {
+        if rm_jump(p, node.lower, node.upper, s.tol, s.deadline) is .Some(seed) {
+            let violation = 0.0
+            if rm_trial(p, mut seed, std.num.min(s.tol, 1e-9), mut violation) is .Some(cost) && cost >= bound {
+                result.search.first_ns = .Some(std.perf.now_ns() - start)
+                result.search.violation = violation
+                result.x = move seed
+                best = cost
+            }
+        }
+    }
+    if mixed && (!rm_before_set_cover(p) || rm_walk(p) is .Some(_)) { return Solution { status: "Unsupported" } }
+    if !result.x.is_empty() && result.search.violation == 0.0 && !rm_no_proof(p,best,s.deadline) {
+        return Solution { status: "Unsupported" }
+    }
+    let rows = p.row_lower.len()
+    let rounds = RmRounds {}
+    let opts = s
+    opts.tol = std.num.min(s.tol, 1e-8)
+    let closed = std.f64.INFINITY
+    let path: Vec<RmBranch> = []
+    let at_root = true
+    loop {
+        if !rm_dominated(bound, best, s.tol) {
+            if result.search.nodes >= node_limit { result.status = "NodeLimit"; break }
+            if expired(s.deadline) { result.status = "TimeLimit"; break }
+            if result.iterations >= s.limit { result.status = "IterationLimit"; break }
+            if result.search.nodes == 0 {
+                if rm_activation(p, s, bound, mut result.iterations) is .Some(price) {
+                    if price <= best { bound = std.num.max(bound, price) }
+                }
+            }
+            opts.limit = s.limit - result.iterations
+            result.search.nodes += 1
+            let tick = std.perf.now_ns()
+            let lp = rs_solve(mut a, node, opts, result.search.nodes == 1)
+            result.search.lp_ns += std.perf.now_ns() - tick
+            result.iterations += lp.iterations
+            if lp.status != "Optimal" && lp.status != "IterationLimit" && lp.status != "TimeLimit" {
+                return Solution { status: "Unsupported" }
+            }
+            let .Some(value) = rm_bound(node, mut lp.y, step) else { return Solution { status: "Unsupported" } }
+            bound = std.num.max(value, bound)
+            if lp.status != "Optimal" { result.status = lp.status.clone(); break }
+            if at_root {
+                if result.search.root_bound is .None { result.search.root_bound = .Some(bound) }
+                result.search.strengthened = .Some(bound)
+            }
+            let chosen = 0u64
+            let most = 0.0
+            let branch = 0.0
+            let split = false
+            for j in p.integers {
+                if node.lower[j] < lp.x[j] && lp.x[j] < node.upper[j] && lp.x[j].floor() != lp.x[j] {
+                    let distance = (lp.x[j] - lp.x[j].round()).abs()
+                    if distance >= most { most = distance; chosen = j; branch = lp.x[j] }
+                    split = true
+                }
+            }
+            if result.search.nodes == 1 && sparse_dive && result.x.is_empty() && split && !expired(s.deadline) {
+                if rm_jump_from_root(p, node.lower, node.upper, lp.x, s.deadline) is .Some(seed) {
+                    if rm_candidate(p, mut seed) is .Some(cost) && cost >= bound {
+                        result.search.first_ns = .Some(std.perf.now_ns() - start)
+                        result.x = move seed
+                        best = cost
+                    }
+                }
+                if result.x.is_empty() { return Solution { status: "Unsupported" } }
+            }
+            if split && rm_proceed(mut rounds, rm_cost(node, lp.x)) && result.search.nodes < node_limit
+                && result.iterations < s.limit && !rm_dominated(bound, best, s.tol) {
+                let begin = std.perf.now_ns()
+                if rm_cuts(node, a, lp.x, rows, s.deadline) is .Some(cuts) {
+                    if !rm_append(mut node, mut a, cuts) { return Solution { status: "Unsupported" } }
+                    result.search.mir_rounds += 1
+                    result.search.mir_ns += std.perf.now_ns() - begin
+                    continue
+                }
+            }
+            rounds.left = 0
+            if !rounds.done && rounds.first > std.f64.NEG_INFINITY {
+                rounds.done = true
+                if rm_prune(mut node, mut a, rows) { continue }
+            }
+            at_root = false
+            let parent_objective = rm_cost(node, lp.x)
+            let retry = if split { [] } else { lp.x.clone() }
+            let violation = 0.0
+            let trial = rm_trial(node, mut lp.x, opts.tol, mut violation)
+            if trial is .None && !split {
+                for v in mut retry { if (v - v.round()).abs() <= 1e-6 { v = v.round() } }
+                trial = rm_trial(p, mut retry, opts.tol, mut violation)
+                lp.x = move retry
+            }
+            if trial is .Some(cost) {
+                if cost < best && bound-cost <= opts.tol * std.num.max(cost.abs(),1.0) {
+                    result.search.violation = violation
+                    if result.search.first_ns is .None { result.search.first_ns = .Some(std.perf.now_ns() - start) }
+                    best = cost
+                    result.x = move lp.x
+                }
+            }
+            if !rm_dominated(bound, best, s.tol) {
+                if !split { return Solution { status: "Unsupported" } }
+                // Larger searches may require learned branching or a neighborhood
+                // LP. The numerical comparison must stop before diverging there.
+                if result.iterations < s.limit && result.search.nodes < node_limit && p.integers.len() >= 8 {
+                    return Solution { status: "Unsupported" }
+                }
+                let original = RsInterval { lo: node.lower[chosen], hi: node.upper[chosen] }
+                let left = RsInterval { lo: original.lo, hi: branch.floor() }
+                let right = RsInterval { lo: branch.ceil(), hi: original.hi }
+                let down = branch - left.hi < right.lo - branch
+                let first = if down { left } else { right }
+                let second = if down { right } else { left }
+                let packed = rm_pack_basis(a, path.len()+1)
+                path.push(RmBranch { col: chosen, value: branch, original, sibling: .Some(second),
+                    bound, packed: move packed, parent_objective })
+                rm_bounds(mut node, mut a, chosen, first)
+                continue
+            }
+        }
+        closed = std.num.min(closed, bound)
+        let deepest = std.f64.INFINITY
+        let lower = std.f64.INFINITY
+        for b in path {
+            if b.sibling is .Some(_) {
+                deepest = b.bound
+                lower = std.num.min(lower, b.bound)
+            }
+        }
+        if deepest.is_finite() && deepest - lower > 0.25 * (best - lower) {
+            return Solution { status: "Unsupported" }
+        }
+        let resumed = false
+        while !path.is_empty() {
+            let k = path.len() - 1
+            if path[k].sibling is .Some(interval) {
+                rm_bounds(mut node, mut a, path[k].col, interval)
+                path[k].sibling = .None
+                bound = path[k].bound
+                resumed = true
+                break
+            }
+            rm_bounds(mut node, mut a, path[k].col, path[k].original)
+            let _ = path.pop() ?? break
+        }
+        if resumed { continue }
+        result.status = if rm_dominated(closed, best, s.tol) { "Optimal" } else { "NumericalError" }
+        break
+    }
+    let global = std.num.min(std.num.min(bound, closed), best)
+    for b in path { if b.sibling is .Some(_) { global = std.num.min(global, b.bound) } }
+    if global.is_finite() { result.dual_bound = .Some(global) }
+    move result
+}
+
+// src/pdlp/milp/prices.rs. Each sweep and the disjoint-demand price
+// consume one iteration, leaving at least one pivot for the root.
+priv fn rm_demands(p: Problem, initial: f64, deadline: u64) -> f64 {
+    let used: Vec<bool> = Vec.with_capacity(p.c.len())
+    for _ in p.c { used.push(false) }
+    for j in p.integers { used[j] = true }
+    let cost = initial
+    for i in 0..p.row_lower.len() {
+        if i % 128 == 0 && expired(deadline) { break }
+        let sign = if p.row_lower[i] > 0.0 { 1.0 } else if p.row_upper[i] < 0.0 { -1.0 } else { continue }
+        let demand = if sign > 0.0 { p.row_lower[i] } else { -p.row_upper[i] }
+        let price = std.f64.INFINITY
+        for k in p.a.ptr[i]..p.a.ptr[i+1] {
+            let v = sign * p.a.val[k]
+            if v <= 0.0 { continue }
+            let j = p.a.col[k]
+            if used[j] { price = 0.0; break }
+            price = std.num.min(price, rm_down(p.c[j] / v))
+        }
+        if price.is_finite() && price > 0.0 {
+            cost = std.num.max(cost, rm_down(price.fma(demand, cost)))
+            for k in p.a.ptr[i]..p.a.ptr[i+1] { if sign * p.a.val[k] > 0.0 { used[p.a.col[k]] = true } }
+        }
+    }
+    cost
+}
+
+priv fn rm_activation(p: Problem, s: Settings, current: f64, mut it: u64) -> Option<f64> {
+    if s.limit == 0 || it >= s.limit - 1 || p.c0 != 0.0 || p.c.len() > 150000
+        || p.row_lower.len() > 150000 || p.a.val.len() > 750000 || expired(s.deadline) { return .None }
+    for v in p.lower { if v < 0.0 { return .None } }
+    for c in p.c { if c < 0.0 { return .None } }
+    let cost = std.f64.INFINITY
+    for j in p.integers { if p.c[j] > 0.0 { cost = std.num.min(cost, p.c[j]) } }
+    if !cost.is_finite() || cost <= current { return .None }
+    let zero: Vec<bool> = Vec.with_capacity(p.c.len())
+    for v in p.upper { zero.push(v == 0.0) }
+    for j in p.integers { if p.c[j] != 0.0 { zero[j] = true } }
+    for _ in 0..8 {
+        if it >= s.limit - 1 || expired(s.deadline) { return .None }
+        it += 1
+        let changed = false
+        for i in 0..p.row_lower.len() {
+            if i % 128 == 0 && expired(s.deadline) { return .None }
+            let lo = p.row_lower[i]
+            let hi = p.row_upper[i]
+            if lo < 0.0 && hi > 0.0 { continue }
+            let positive = false
+            let negative = false
+            for k in p.a.ptr[i]..p.a.ptr[i+1] {
+                if !zero[p.a.col[k]] {
+                    if p.a.val[k] > 0.0 { positive = true }
+                    if p.a.val[k] < 0.0 { negative = true }
+                }
+            }
+            if (!positive && lo > 0.0) || (!negative && hi < 0.0) {
+                if it >= s.limit - 1 || expired(s.deadline) { return .Some(cost) }
+                it += 1
+                return .Some(rm_demands(p, cost, s.deadline))
+            }
+            if (!positive && lo == 0.0 && negative) || (!negative && hi == 0.0 && positive) {
+                for k in p.a.ptr[i]..p.a.ptr[i+1] { if p.a.val[k] != 0.0 { zero[p.a.col[k]] = true } }
+                changed = true
+            }
+        }
+        if !changed { break }
+    }
+    .None
+}

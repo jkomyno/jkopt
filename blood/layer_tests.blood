@@ -1,0 +1,82 @@
+namespace jkopt
+
+test "layer gradients sum over both saved samples" {
+    let ptr: Vec<u64> = [0, 2]
+    let col: Vec<u64> = [0, 1]
+    let a: Vec<f64> = [1.0, 1.0]
+    let d: Vec<f64> = [1.0, 1.0]
+    let r: Vec<f64> = [0.0]
+    let c: Vec<f64> = [-2.0, 0.0, 0.0, -1.0]
+    let b: Vec<f64> = [1.0, 1.0]
+    let g: Vec<f64> = [1.0, 0.0, 0.0, 1.0]
+    let result = zeros(6)
+    let values = result.slice_mut(0, 6)
+    let status = layer_batch(ptr.slice(0, 2), col.slice(0, 2), a.slice(0, 2), d.slice(0, 2), r.slice(0, 1),
+                             1e-10, c.slice(0, 4), b.slice(0, 2), false, mut values)
+    assert status == 0
+    assert values[0] == 1.5 && values[1] == -0.5 && values[2] == 0.0 && values[3] == 1.0
+    assert values[4] == -0.5 && values[5] == 0.0
+    let grad = zeros(11)
+    let out = grad.slice_mut(0, 11)
+    let code = layer_gradients(ptr.slice(0, 2), col.slice(0, 2), a.slice(0, 2), d.slice(0, 2), r.slice(0, 1),
+                               1e-10, values[0..4], values[4..6], g.slice(0, 4), mut out)
+    assert code == 0
+    assert out[0] == -0.5 && out[1] == 0.5 && out[2] == 0.5 && out[3] == -0.5
+    assert out[4] == 0.5 && out[5] == 0.5
+    assert out[6] == -1.0 && out[7] == 0.0
+    assert out[8] == -0.75 && out[9] == -0.75 && out[10] == 0.25
+}
+
+test "layer rejects dependent hard rows but accepts positive compliance" {
+    let ptr: Vec<u64> = [0, 1, 2]
+    let col: Vec<u64> = [0, 0]
+    let a: Vec<f64> = [2.0, 1.0]
+    let d: Vec<f64> = [2.0]
+    let r: Vec<f64> = [0.0, 0.0]
+    assert layer_validate(ptr.slice(0, 3), col.slice(0, 2), a.slice(0, 2), d.slice(0, 1), r.slice(0, 2), 1e-8) == 3
+    r[1] = 0.5
+    assert layer_validate(ptr.slice(0, 3), col.slice(0, 2), a.slice(0, 2), d.slice(0, 1), r.slice(0, 2), 1e-8) == 0
+}
+
+priv fn layer_fixture(limit: u64) -> QuadraticLayer fails { LayerError } {
+    let a = Csr { ptr: [0, 2, 5], col: [0, 2, 0, 1, 2], val: [1.0, -2.0, 0.4, 1.5, -1.0] }
+    QuadraticLayer.new(move a, [1.0, 2.0, 0.5], [0.0, 0.7], Settings { tol: 1e-11, limit })?
+}
+
+test "layer caches sample slots independently of earlier adjoints and failed batches" {
+    let .Ok(layer) = try layer_fixture(100) else { assert false; return }
+    let c: Vec<f64> = [0.1, 2.0, -1.0, -3.0, 0.4, 1.0]
+    let b: Vec<f64> = [2.0, 4.0, -1.0, 3.0]
+    let up: Vec<f64> = [1.0, 2.0, -1.0, 0.2, -0.4, 3.0]
+    let .Ok(saved) = try layer.forward(c.view_of(), b.view_of()) else { assert false; return }
+    assert saved.iterations > 0
+    assert (saved.primal()[0] - 2.0 * saved.primal()[2] - b[0]).abs() < 1e-10
+    let .Ok(short) = try layer.forward(c[0..3], b[0..2]) else { assert false; return }
+    assert short.iterations > 0
+    let .Ok(grad) = try layer.backward(saved, up.view_of()) else { assert false; return }
+    assert grad.values.len() == 5 && grad.costs.len() == 6 && grad.targets.len() == 4
+    let .Err(shape) = try layer.forward(c[0..5], b.view_of()) else { assert false; return }
+    assert shape.kind == .Shape
+    let .Ok(warm) = try layer.forward(c[0..3], b[0..2]) else { assert false; return }
+    assert warm.iterations == 0
+    let .Ok(other) = try layer_fixture(100) else { assert false; return }
+    let .Err(wrong) = try other.backward(saved, up.view_of()) else { assert false; return }
+    assert wrong.kind == .ForeignOutput
+    layer.reset()
+    let .Ok(cold) = try layer.forward(c[0..3], b[0..2]) else { assert false; return }
+    assert cold.iterations > 0
+}
+
+test "layer rejects an incomplete adjoint without replacing a valid warm start" {
+    let .Ok(layer) = try layer_fixture(1) else { assert false; return }
+    let c = zeros(6)
+    let b = zeros(4)
+    let .Ok(saved) = try layer.forward(c.view_of(), b.view_of()) else { assert false; return }
+    let up: Vec<f64> = [1.0, 2.0, -1.0, 0.2, -0.4, 3.0]
+    let .Err(err) = try layer.backward(saved, up.view_of()) else { assert false; return }
+    assert err.kind == .IterationLimit
+    let .Err(err2) = try layer.forward(up.view_of(), b.view_of()) else { assert false; return }
+    assert err2.kind == .IterationLimit
+    let .Ok(warm) = try layer.forward(c.view_of(), b.view_of()) else { assert false; return }
+    assert warm.iterations == 0
+}

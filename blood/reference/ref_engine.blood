@@ -1,0 +1,304 @@
+namespace jkopt
+
+// src/pdlp/engine.rs, single-threaded f64. The caller supplies already
+// scaled matrices. Both iterates are corrections relative to the center.
+@derive(Copy)
+priv struct ReSteps {
+    priv primal: f64
+    priv dual: f64
+    priv auxiliary: f64 = 0.0
+}
+
+@derive(Copy)
+priv struct ReMovement {
+    priv primal_sq: f64 = 0.0
+    priv dual_sq: f64 = 0.0
+    priv cross: f64 = 0.0
+    priv auxiliary_sq: f64 = 0.0
+    priv auxiliary_cross: f64 = 0.0
+}
+
+// Use Rust's 32-bit sparse indices for all engine products. The adapter
+// accepts the wider indices of the shared model.
+priv struct ReCsr {
+    priv ptr: Vec<u32> = [0]
+    priv col: Vec<u32> = []
+    priv val: Vec<f64> = []
+}
+
+priv fn re_cast(a: Csr) -> ReCsr {
+    assert a.ptr.len() - 1 <= std.u32.MAX.to_u64()
+    assert a.val.len() <= std.u32.MAX.to_u64()
+    let r = ReCsr { ptr: Vec.with_capacity(a.ptr.len()), col: Vec.with_capacity(a.col.len()), val: a.val.clone() }
+    for k in a.ptr { r.ptr.push(k.to_u32()) }
+    for j in a.col { r.col.push(j.to_u32()) }
+    move r
+}
+
+priv fn re_transpose32(a: ReCsr, n: u64) -> ReCsr {
+    let t = ReCsr { ptr: Vec.with_capacity(n + 1), col: Vec.with_capacity(a.col.len()), val: zeros(a.val.len()) }
+    for _ in 0..(n + 1) { t.ptr.push(0) }
+    for j in a.col {
+        t.ptr[j.to_u64() + 1] += 1
+        t.col.push(0)
+    }
+    let start = 0u32
+    for j in 1..(n + 1) {
+        let count = t.ptr[j]
+        t.ptr[j] = start
+        start += count
+    }
+    for i in 0..(a.ptr.len() - 1) {
+        for k in a.ptr[i].to_u64()..a.ptr[i + 1].to_u64() {
+            let j = a.col[k].to_u64() + 1
+            let slot = t.ptr[j].to_u64()
+            t.col[slot] = i.to_u32()
+            t.val[slot] = a.val[k]
+            t.ptr[j] += 1
+        }
+    }
+    move t
+}
+
+priv fn re_transpose(a: Csr, n: u64) -> Csr {
+    let t = Csr { ptr: Vec.with_capacity(n + 1), col: Vec.with_capacity(a.col.len()), val: zeros(a.val.len()) }
+    for _ in 0..(n + 1) { t.ptr.push(0) }
+    for j in a.col {
+        t.ptr[j + 1] += 1
+        t.col.push(0)
+    }
+    let start = 0u64
+    for j in 1..(n + 1) {
+        let count = t.ptr[j]
+        t.ptr[j] = start
+        start += count
+    }
+    for i in 0..(a.ptr.len() - 1) {
+        for k in a.ptr[i]..a.ptr[i + 1] {
+            let j = a.col[k] + 1
+            let slot = t.ptr[j]
+            t.col[slot] = i
+            t.val[slot] = a.val[k]
+            t.ptr[j] += 1
+        }
+    }
+    move t
+}
+
+@inline(always)
+priv fn re_dot(a: Csr, row: u64, x: Vec<f64>) -> f64 {
+    let sum = 0.0
+    for k in a.ptr[row]..a.ptr[row + 1] { sum += a.val[k] * x[a.col[k]] }
+    sum
+}
+
+@inline(always)
+priv fn re_dot32(a: ReCsr, row: u64, x: Vec<f64>) -> f64 {
+    let sum = 0.0
+    for k in a.ptr[row].to_u64()..a.ptr[row + 1].to_u64() { sum += a.val[k] * x[a.col[k].to_u64()] }
+    sum
+}
+
+priv fn re_mul(a: ReCsr, x: Vec<f64>, mut out: Vec<f64>) {
+    for i in 0..out.len() { out[i] = re_dot32(a, i, x) }
+}
+
+priv fn re_interleaved(a: ReCsr, n: u64) -> bool {
+    let m = a.ptr.len() - 1
+    if a.val.is_empty() || m % 4 != 0 || n % 4 != 0 { return false }
+    let i = 0u64
+    while i < m {
+        let first = a.ptr[i].to_u64()
+        let count = a.ptr[i + 1].to_u64() - first
+        for k in first..(first + count) { if a.col[k] % 4 != 0 { return false } }
+        for lane in 1..4u64 {
+            let shifted = a.ptr[i + lane].to_u64()
+            if a.ptr[i + lane + 1].to_u64() - shifted != count { return false }
+            for k in 0..count {
+                if a.val[first + k] != a.val[shifted + k]
+                    || a.col[first + k] + lane.to_u32() != a.col[shifted + k] { return false }
+            }
+        }
+        i += 4
+    }
+    true
+}
+
+priv fn re_four(a: ReCsr, row: u64, x: Vec<f64>, mut sums: [f64; 4]) {
+    for lane in 0..4u64 { sums[lane] = 0.0 }
+    for k in a.ptr[row].to_u64()..a.ptr[row + 1].to_u64() {
+        let first = a.col[k].to_u64()
+        for lane in 0..4u64 { sums[lane] += a.val[k] * x[first + lane] }
+    }
+}
+
+priv struct ReEngine {
+    priv matrix: ReCsr
+    priv transpose: ReCsr
+    priv quadratic: ReCsr = ReCsr {}
+    priv curvature: Vec<f64> = []
+    priv exact_diagonal: bool = false
+    priv interleaved: bool = false
+    priv split: bool = false
+    priv step: f64 = 1.0
+    priv delta: f64 = 1.0
+    priv weight: ReQuadraticWeight = ReQuadraticWeight {}
+    priv objective: Vec<f64>
+    priv row_lower: Vec<f64>
+    priv row_upper: Vec<f64>
+    priv var_lower: Vec<f64>
+    priv var_upper: Vec<f64>
+    priv dual_center: Vec<f64>
+    priv x: Vec<f64>
+    priv y: Vec<f64>
+    priv candidate_x: Vec<f64>
+    priv candidate_y: Vec<f64>
+    priv reflected: Vec<f64>
+    priv delta_x: Vec<f64>
+    priv inner: u32 = 0
+    priv w: Vec<f64> = []
+    priv qw: Vec<f64> = []
+    priv offset: Vec<f64> = []
+    priv q_offset: Vec<f64> = []
+    priv candidate_w: Vec<f64> = []
+    priv candidate_qw: Vec<f64> = []
+    priv q_reflected: Vec<f64> = []
+}
+
+priv fn re_diagonal(q: Csr, n: u64) -> Option<Vec<f64>> {
+    if q.val.is_empty() { return .None }
+    let d: Vec<f64> = Vec.with_capacity(n)
+    for i in 0..n {
+        let sum = 0.0
+        for k in q.ptr[i]..q.ptr[i + 1] {
+            if q.col[k] != i { return .None }
+            sum += q.val[k]
+        }
+        if !(sum >= 0.0) { return .None }
+        d.push(sum)
+    }
+    .Some(move d)
+}
+
+priv fn re_new(a: Csr, q: Csr, n: u64) -> ReEngine needs { RpMath } {
+    assert n <= std.u32.MAX.to_u64()
+    let m = a.ptr.len() - 1
+    let matrix = re_cast(a)
+    let transpose = re_transpose32(matrix, n)
+    let e = ReEngine {
+        transpose: move transpose, matrix: move matrix,
+        objective: zeros(n), row_lower: zeros(m), row_upper: zeros(m),
+        var_lower: zeros(n), var_upper: zeros(n), dual_center: zeros(m),
+        x: zeros(n), y: zeros(m), candidate_x: zeros(n), candidate_y: zeros(m),
+        reflected: zeros(n), delta_x: zeros(n),
+    }
+    if re_diagonal(q, n) is .Some(d) {
+        e.exact_diagonal = true
+        e.curvature = d.clone()
+    } else if !q.val.is_empty() {
+        e.split = true
+        e.quadratic = re_cast(q)
+        e.w = zeros(n)
+        e.qw = zeros(n)
+        e.offset = zeros(n)
+        e.q_offset = zeros(n)
+        e.candidate_w = zeros(n)
+        e.candidate_qw = zeros(n)
+        e.q_reflected = zeros(n)
+        re_initial_weight(mut e, a, q, n)
+        return move e
+    }
+    let norm = re_matrix_norm(e.matrix, n, e.exact_diagonal)
+    if norm > 0.0 { e.step = 0.998 / norm }
+    e.interleaved = re_interleaved(e.matrix, n) && re_interleaved(e.transpose, m)
+    move e
+}
+
+priv fn re_recenter(mut e: ReEngine, objective: Vec<f64>, row_lower: Vec<f64>, row_upper: Vec<f64>,
+                    var_lower: Vec<f64>, var_upper: Vec<f64>, dual_center: Vec<f64>) {
+    if e.split {
+        re_mul(e.quadratic, e.candidate_x, mut e.q_reflected)
+        for j in 0..e.offset.len() {
+            e.offset[j] += e.candidate_w[j] - e.candidate_x[j]
+            e.q_offset[j] += e.candidate_qw[j] - e.q_reflected[j]
+        }
+    }
+    e.objective = objective.clone()
+    e.row_lower = row_lower.clone()
+    e.row_upper = row_upper.clone()
+    e.var_lower = var_lower.clone()
+    e.var_upper = var_upper.clone()
+    e.dual_center = dual_center.clone()
+    for x in mut e.x { x = 0.0 }
+    if e.split {
+        for w in mut e.w { w = 0.0 }
+        for qw in mut e.qw { qw = 0.0 }
+        for x in mut e.candidate_x { x = 0.0 }
+        for w in mut e.candidate_w { w = 0.0 }
+        for qw in mut e.candidate_qw { qw = 0.0 }
+        for y in mut e.candidate_y { y = 0.0 }
+    }
+    for y in mut e.y { y = 0.0 }
+    e.inner = 0
+}
+
+priv fn re_primal(mut e: ReEngine, tau: f64, weight: f64, record: bool, mut movement: ReMovement, capture: bool) {
+    let dots: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let four = e.interleaved && !record
+    for j in 0..e.x.len() {
+        if four && j % 4 == 0 { re_four(e.transpose, j, e.y, mut dots) }
+        let dot = if four { dots[j % 4] } else { re_dot32(e.transpose, j, e.y) }
+        let old = e.x[j]
+        let gradient = e.objective[j] - dot
+        let free = old - tau * gradient
+        if e.exact_diagonal { free /= 1.0 + tau * e.curvature[j] }
+        let proximal = std.num.min(std.num.max(free, e.var_lower[j]), e.var_upper[j])
+        let mirrored = 2.0 * proximal - old
+        e.reflected[j] = mirrored
+        e.x[j] = weight * mirrored
+        if capture || record { e.candidate_x[j] = proximal }
+        if record {
+            let moved = proximal - old
+            e.delta_x[j] = moved
+            movement.primal_sq += moved * moved
+        }
+    }
+}
+
+priv fn re_dual(mut e: ReEngine, sigma: f64, weight: f64, record: bool, mut movement: ReMovement) {
+    let inv_sigma = 1.0 / sigma
+    let dots: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let four = e.interleaved && !record
+    for i in 0..e.y.len() {
+        if four && i % 4 == 0 { re_four(e.matrix, i, e.reflected, mut dots) }
+        let activity = if four { dots[i % 4] } else { re_dot32(e.matrix, i, e.reflected) }
+        let old = e.y[i]
+        let center = e.dual_center[i]
+        let target = activity - (center + old) * inv_sigma
+        let projected = std.num.min(std.num.max(target, e.row_lower[i]), e.row_upper[i])
+        let proximal = if projected == target { -center } else { old - sigma * (activity - projected) }
+        e.y[i] = weight * (2.0 * proximal - old)
+        if record {
+            let moved = proximal - old
+            e.candidate_y[i] = proximal
+            movement.dual_sq += moved * moved
+            movement.cross += moved * re_dot32(e.matrix, i, e.delta_x)
+        }
+    }
+}
+
+priv fn re_tick(mut e: ReEngine, steps: ReSteps, record: bool, capture: bool = false) -> ReMovement {
+    let k = (e.inner + 1).to_f64()
+    let weight = k / (k + 1.0)
+    let movement = ReMovement {}
+    if e.split { re_split_pass(mut e, steps, weight, record, mut movement) }
+    else { re_primal(mut e, steps.primal, weight, record, mut movement, capture) }
+    re_dual(mut e, steps.dual, weight, record, mut movement)
+    e.inner += 1
+    movement
+}
+
+priv fn re_advance(mut e: ReEngine, steps: ReSteps, iterations: u64) -> ReMovement {
+    for _ in 1..iterations { let _ = re_tick(mut e, steps, false) }
+    re_tick(mut e, steps, true)
+}

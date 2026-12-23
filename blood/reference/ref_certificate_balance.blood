@@ -1,0 +1,72 @@
+namespace jkopt
+
+// src/pdlp/certificate/balance.rs. Keep the signed 128-bit overflow
+// checks when using Blood's BigInt for the dyadic significand.
+priv struct RpDyadic {
+    value: std.bigint.BigInt = std.bigint.BigInt.zero()
+    exponent: i64 = 0
+}
+
+priv fn rp_fits_i128(x: std.bigint.BigInt) -> bool {
+    x.bit_len() <= 127 || (x.is_neg() && x.bit_len() == 128 && x.neg().sub(std.bigint.BigInt.one()).bit_len() == 127)
+}
+
+priv fn rp_dyadic(x: f64) -> Option<RpDyadic> {
+    if !x.is_finite() { return .None }
+    let bits = x.to_bits()
+    let exp = (bits >> 52) & 2047u64
+    let m = bits & 0x000fffffffffffffu64
+    if exp != 0 { m += 0x0010000000000000u64 }
+    if m == 0 { return .Some(RpDyadic {}) }
+    let shift = 0i64
+    while (m & 1u64) == 0 {
+        m = m >> 1
+        shift += 1
+    }
+    let value = std.bigint.BigInt.from_i64(if x < 0.0 { -m.to_i64() } else { m.to_i64() })
+    .Some(RpDyadic { value: move value, exponent: std.num.max(exp, 1u64).to_i64() - 1075 + shift })
+}
+
+priv fn rp_add_product(mut total: RpDyadic, term: RpDyadic, x: f64) -> bool {
+    let factor = rp_dyadic(x) ?? return false
+    let product = term.value.mul(factor.value)
+    if !rp_fits_i128(product) { return false }
+    if product.is_zero() { return true }
+    let exp = term.exponent + factor.exponent
+    if total.value.is_zero() {
+        total.value = move product
+        total.exponent = exp
+        return true
+    }
+    let unit = std.num.min(total.exponent, exp)
+    if total.exponent - unit >= 127 || exp - unit >= 127 { return false }
+    let a = total.value.shl((total.exponent - unit).to_u64())
+    let b = product.shl((exp - unit).to_u64())
+    if !rp_fits_i128(a) || !rp_fits_i128(b) { return false }
+    total.value = a.add(b)
+    total.exponent = unit
+    rp_fits_i128(total.value)
+}
+
+priv fn rp_exact_gap(p: Problem, y: Vec<f64>) -> bool {
+    if y.len() != p.row_lower.len() { return false }
+    let gap = RpDyadic {}
+    let columns: Vec<RpDyadic> = Vec.with_capacity(p.c.len())
+    for _ in p.c { columns.push(RpDyadic {}) }
+    for i in 0..y.len() {
+        if y[i] == 0.0 { continue }
+        let weight = rp_dyadic(y[i]) ?? return false
+        let rhs = if y[i] > 0.0 { p.row_lower[i] } else { p.row_upper[i] }
+        if !rp_add_product(mut gap, weight, rhs) { return false }
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            if !rp_add_product(mut columns[p.a.col[k]], weight, p.a.val[k]) { return false }
+        }
+    }
+    for j in 0..columns.len() {
+        if !columns[j].value.is_zero() {
+            let end = if columns[j].value.is_pos() { p.upper[j] } else { p.lower[j] }
+            if !rp_add_product(mut gap, columns[j], -end) { return false }
+        }
+    }
+    gap.value.is_pos()
+}

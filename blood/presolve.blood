@@ -1,0 +1,198 @@
+namespace jkopt
+
+@derive(Copy)
+priv struct Tightening {
+    priv row: u64
+    priv col: u64
+    priv coefficient: f64
+    priv lower: bool
+}
+
+priv struct Propagation {
+    priv lo: Vec<f64>
+    priv hi: Vec<f64>
+    priv isolated: Vec<bool> = []
+    priv changes: Vec<Tightening> = []
+    priv conflict: Vec<f64> = []
+}
+
+priv fn signed_row(p: Problem, i: u64, weight: f64, mut y: Vec<f64>, mut aty: Vec<f64>) {
+    y[i] += weight
+    for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+        aty[p.a.col[k]] += weight * p.a.val[k]
+    }
+}
+
+// Eliminate each tightened bound in reverse chronological order. If a
+// quotient cannot be represented, scale the entire combination first.
+priv fn explain_conflict(p: Problem, i: u64, sign: f64, changes: Vec<Tightening>) -> Vec<f64> {
+    let y = zeros(p.row_lower.len())
+    let aty = zeros(p.c.len())
+    let work = 8 * p.a.val.len()
+    signed_row(p, i, sign, mut y, mut aty)
+    let k = changes.len()
+    while k > 0 {
+        k -= 1
+        let change = changes[k]
+        let price = aty[change.col]
+        if price == 0.0 || (price < 0.0) != change.lower { continue }
+        let nnz = p.a.ptr[change.row + 1] - p.a.ptr[change.row]
+        if nnz > work { return [] }
+        work -= nnz
+        let a = change.coefficient
+        let weight = -price / a
+        if weight.fma(a, price) != 0.0 && work >= y.len() + aty.len() {
+            work -= y.len() + aty.len()
+            for v in mut y { v *= a.abs() }
+            for v in mut aty { v *= a.abs() }
+            weight = if a > 0.0 { -price } else { price }
+        }
+        signed_row(p, change.row, weight, mut y, mut aty)
+        aty[change.col] = 0.0
+    }
+    move y
+}
+
+// Propagate a'x >= bound by enclosing the maximum of every partial
+// activity from above. Each new interval is valid for the original LP.
+priv fn propagate_side(p: Problem, i: u64, sign: f64, bound: f64, mut state: Propagation) -> bool {
+    if !bound.is_finite() { return true }
+    let sum = 0.0
+    let open = 0u64
+    let sorted = true
+    for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+        let j = p.a.col[k]
+        let a = sign * p.a.val[k]
+        if k > p.a.ptr[i] && p.a.col[k - 1] >= j { sorted = false }
+        if a == 0.0 { continue }
+        state.isolated[j] = false
+        let end = if a > 0.0 { state.hi[j] } else { state.lo[j] }
+        let v = -hsd_mul_down(-a, end)
+        if !v.is_finite() { open += 1 }
+        else { sum = -hsd_add_down(-sum, -v) }
+    }
+    if open == 0 && sum < bound {
+        state.conflict = explain_conflict(p, i, sign, state.changes)
+        return false
+    }
+    if !sorted || open > 1 || !sum.is_finite() { return true }
+    for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+        let j = p.a.col[k]
+        let coefficient = p.a.val[k]
+        let a = sign * coefficient
+        if a == 0.0 { continue }
+        let end = if a > 0.0 { state.hi[j] } else { state.lo[j] }
+        let others = sum
+        if open == 0 {
+            others = -hsd_add_down(-sum, hsd_mul_down(a, end))
+        } else if hsd_mul_down(-a, end).is_finite() { continue }
+        let slack = hsd_add_down(bound, -others)
+        if !slack.is_finite() { continue }
+        let v = slack / a
+        if !v.is_finite() { continue }
+        if slack != 0.0 { v = if a > 0.0 { hsd_down(v) } else { -hsd_down(-v) } }
+        if !v.is_finite() { continue }
+        if a > 0.0 && v > state.lo[j] { state.lo[j] = v }
+        else if a < 0.0 && v < state.hi[j] { state.hi[j] = v }
+        else { continue }
+        state.changes.push(Tightening { row: i, col: j, coefficient, lower: a > 0.0 })
+        if state.changes.len() == 1000000 { return false }
+    }
+    true
+}
+
+priv fn propagate_lp(p: Problem, deadline: u64, mut state: Propagation) -> bool {
+    for _ in p.c { state.isolated.push(true) }
+    for _ in 0..8 {
+        let before = state.changes.len()
+        for i in 0..p.row_lower.len() {
+            if i % 256 == 0 && expired(deadline) { return false }
+            if !propagate_side(p, i, 1.0, p.row_lower[i], mut state)
+                || !propagate_side(p, i, -1.0, -p.row_upper[i], mut state) { return false }
+        }
+        if state.changes.len() == before { break }
+    }
+    valid_bounds(state.lo, state.hi)
+}
+
+// Two zero-upper rows on the same support can cancel a pair of open
+// coordinates exactly. Only accept equal or opposite coefficients.
+priv fn combine_upper(p: Problem, i: u64, j: u64, mut state: Propagation) -> bool {
+    let length = p.a.ptr[i + 1] - p.a.ptr[i]
+    if p.row_upper[j] != 0.0 || p.a.ptr[j + 1] - p.a.ptr[j] != length { return false }
+    let target = p.c.len()
+    let a = 0.0
+    let slack = 0.0
+    for t in 0..length {
+        let k = p.a.ptr[i] + t
+        let h = p.a.ptr[j] + t
+        let col = p.a.col[k]
+        let c = p.a.val[k]
+        if p.a.col[h] != col { return false }
+        if p.a.val[h] == -c { continue }
+        if p.a.val[h] != c { return false }
+        let end = if c > 0.0 { p.lower[col] } else { p.upper[col] }
+        if !end.is_finite() {
+            if target != p.c.len() { return false }
+            target = col
+            a = c
+        } else {
+            slack = -hsd_add_down(-slack, hsd_mul_down(c, end))
+        }
+    }
+    if target == p.c.len() || !slack.is_finite() { return false }
+    let v = slack / a
+    if !v.is_finite() { return false }
+    if slack != 0.0 { v = if a > 0.0 { -hsd_down(-v) } else { hsd_down(v) } }
+    if a > 0.0 && v < state.hi[target] { state.hi[target] = v; return true }
+    if a < 0.0 && v > state.lo[target] { state.lo[target] = v; return true }
+    false
+}
+
+priv fn paired_bounds(p: Problem, mut state: Propagation) -> bool {
+    let changed = false
+    for i in 0..p.row_upper.len() {
+        let length = p.a.ptr[i + 1] - p.a.ptr[i]
+        if p.row_upper[i] != 0.0 || length < 2 || length > 32 { continue }
+        for j in (i - std.num.min(i, 15))..i {
+            if combine_upper(p, i, j, mut state) { changed = true }
+        }
+    }
+    changed && valid_bounds(state.lo, state.hi)
+}
+
+priv fn implied_farkas(p: Problem, y: Vec<f64>) -> bool {
+    if !finite_vector(y, p.row_lower.len()) { return false }
+    let low = zeros(p.c.len())
+    let high = zeros(p.c.len())
+    for paired in [false, true] {
+        let state = Propagation { lo: p.lower.clone(), hi: p.upper.clone() }
+        if paired && !paired_bounds(p, mut state) { break }
+        if paired && separates(p, y, state.lo, state.hi, mut low, mut high) { return true }
+        if propagate_lp(p, std.u64.MAX, mut state) && !state.changes.is_empty()
+            && separates(p, y, state.lo, state.hi, mut low, mut high) { return true }
+    }
+    false
+}
+
+priv fn inspect_lp(p: Problem, mut x: Vec<f64>, mut y: Vec<f64>, deadline: u64) -> Option<Certificate> {
+    if expired(deadline) { return .None }
+    let state = Propagation { lo: p.lower.clone(), hi: p.upper.clone() }
+    if !propagate_lp(p, deadline, mut state) {
+        if !state.conflict.is_empty() && hsd_farkas(p, state.conflict) {
+            return .Some(.Infeasible(std.mem.take(mut state.conflict)))
+        }
+        return .None
+    }
+    for i in 0..y.len() {
+        if p.a.ptr[i] == p.a.ptr[i + 1] || (!p.row_lower[i].is_finite() && !p.row_upper[i].is_finite()) {
+            y[i] = 0.0
+        }
+    }
+    for j in 0..x.len() {
+        if !state.isolated[j] || p.c[j] == 0.0 { continue }
+        let best = if p.c[j] > 0.0 { p.lower[j] } else { p.upper[j] }
+        if best.is_finite() { x[j] = best }
+    }
+    .None
+}

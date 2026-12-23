@@ -1,0 +1,56 @@
+namespace jkopt
+
+// Every row price gives a lower bound through the row and variable support
+// functions. Enclose c - A' y on both sides, since the sign chooses a bound.
+// A common integer denominator can cancel reduced costs on free columns.
+priv fn mip_price(p: Problem, lo: Vec<f64>, hi: Vec<f64>, y: Vec<f64>, den: f64) -> f64 {
+    let factor = std.num.max(1.0, den)
+    let low = zeros(p.c.len())
+    let negative = zeros(p.c.len())
+    let value = hsd_mul_down(p.c0, factor)
+    for j in 0..p.c.len() {
+        low[j] = hsd_mul_down(p.c[j], factor)
+        negative[j] = hsd_mul_down(-p.c[j], factor)
+    }
+    for i in 0..y.len() {
+        let v = if den == 0.0 { y[i] } else { (den * y[i]).round() }
+        if !v.is_finite() { return std.f64.NEG_INFINITY }
+        if v == 0.0 { continue }
+        value = hsd_add_down(value, hsd_price(v, p.row_lower[i], p.row_upper[i]))
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let j = p.a.col[k]
+            low[j] = hsd_add_down(low[j], hsd_mul_down(-v, p.a.val[k]))
+            negative[j] = hsd_add_down(negative[j], hsd_mul_down(v, p.a.val[k]))
+        }
+    }
+    for j in 0..p.c.len() {
+        if !low[j].is_finite() || !negative[j].is_finite() { return std.f64.NEG_INFINITY }
+        let a = hsd_price(low[j], lo[j], hi[j])
+        let b = hsd_price(-negative[j], lo[j], hi[j])
+        value = hsd_add_down(value, std.num.min(a, b))
+    }
+    if !value.is_finite() { return std.f64.NEG_INFINITY }
+    let bound = value / factor
+    if factor == 1.0 || (bound.abs() >= 1e-290 && bound.fma(factor, -value) <= 0.0) { bound }
+    else { hsd_down(bound) }
+}
+
+priv fn mip_bound(p: Problem, lo: Vec<f64>, hi: Vec<f64>, lp: Solution, deadline: u64) -> Option<f64> {
+    let best = mip_price(p, lo, hi, lp.y, 0.0)
+    let target = objective(p, lp.x)
+    if !best.is_finite() || target - best > 1e-10 * (1.0 + target.abs()) {
+        for d in 1..129u64 {
+            if expired(deadline) { break }
+            let fits = true
+            for price in lp.y {
+                let v = price * d.to_f64()
+                if (v - v.round()).abs() > 1e-7 { fits = false; break }
+            }
+            if fits {
+                best = std.num.max(best, mip_price(p, lo, hi, lp.y, d.to_f64()))
+                break
+            }
+        }
+    }
+    if best.is_finite() { .Some(best) } else { .None }
+}

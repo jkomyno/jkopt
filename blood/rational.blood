@@ -1,0 +1,256 @@
+namespace jkopt
+
+// This certificate requires integral binary64 input data, but its proof
+// coordinates and every dot product can span a signed 128-bit word.
+priv fn cert_fits(x: std.bigint.BigInt) -> bool {
+    x.bit_len() <= 127 || (x.is_neg() && x.bit_len() == 128 && x.neg().sub(std.bigint.BigInt.one()).bit_len() == 127)
+}
+
+priv fn cert_integer(v: f64) -> Option<std.bigint.BigInt> {
+    if !v.is_finite() || v.abs() > 9007199254740992.0 || v.round() != v { return .None }
+    .Some(std.bigint.BigInt.from_i64(v.to_i64()))
+}
+
+priv fn cert_product(v: f64, x: std.bigint.BigInt) -> Option<std.bigint.BigInt> {
+    let a = cert_integer(v) ?? return .None
+    let product = a.mul(x)
+    if !cert_fits(product) { return .None }
+    .Some(move product)
+}
+
+priv fn cert_interval(x: std.bigint.BigInt, q: std.bigint.BigInt, lo: f64, hi: f64) -> bool {
+    if lo.is_finite() {
+        let v = cert_product(lo, q) ?? return false
+        if x.sub(v).is_neg() { return false }
+    }
+    if hi.is_finite() {
+        let v = cert_product(hi, q) ?? return false
+        if x.sub(v).is_pos() { return false }
+    }
+    true
+}
+
+priv fn cert_contains(p: Problem, x: Vec<std.bigint.BigInt>, q: std.bigint.BigInt) -> bool {
+    if x.len() != p.c.len() { return false }
+    for j in 0..x.len() {
+        if !cert_fits(x[j]) || !cert_interval(x[j], q, p.lower[j], p.upper[j]) { return false }
+    }
+    for i in 0..p.row_lower.len() {
+        let sum = std.bigint.BigInt.zero()
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let term = cert_product(p.a.val[k], x[p.a.col[k]]) ?? return false
+            sum = sum.add(term)
+            if !cert_fits(sum) { return false }
+        }
+        if !cert_interval(sum, q, p.row_lower[i], p.row_upper[i]) { return false }
+    }
+    true
+}
+
+priv fn cert_ray(p: Problem, x: Vec<std.bigint.BigInt>, q: std.bigint.BigInt, d: Vec<std.bigint.BigInt>) -> bool {
+    if !q.is_pos() || !cert_fits(q) || !cert_contains(p, x, q) || !cert_contains(p, d, std.bigint.BigInt.zero()) {
+        return false
+    }
+    let slope = std.bigint.BigInt.zero()
+    for j in 0..d.len() {
+        let term = cert_product(p.c[j], d[j]) ?? return false
+        slope = slope.add(term)
+        if !cert_fits(slope) { return false }
+    }
+    slope.is_neg()
+}
+
+priv fn integer_text(v: Vec<std.bigint.BigInt>) -> str {
+    let text = "["
+    for j in 0..v.len() {
+        if j != 0 { text.push(", ") }
+        text.push(v[j].to_str())
+    }
+    text.push("]")
+    move text
+}
+// Find a small denominator by continued fractions. This only proposes
+// a candidate. The same outward-rounded tests as for ordinary rays must
+// establish every constraint and strict objective improvement.
+priv fn next_denominator(value: f64, bound: u64) -> u64 {
+    let v = value.abs()
+    let last = 1u64
+    let prev = 0u64
+    let r = v - v.floor()
+    while r > 0.0 && std.num.min(r, 1.0 - r) > 1e-8 {
+        let inv = 1.0 / r
+        let a = inv.floor()
+        if a > ((bound - prev) / last).to_f64() { return 0 }
+        let next = a.to_u64() * last + prev
+        prev = last
+        last = next
+        if (v * last.to_f64() - (v * last.to_f64()).round()).abs() < 1e-7 { break }
+        r = inv - a
+    }
+    last
+}
+
+priv fn integral_scale(mut point: Vec<f64>) -> u64 {
+    let denominator = 1u64
+    for v in point {
+        if !v.is_finite() { return 0 }
+        let q = next_denominator(v * denominator.to_f64(), 9007199254740992u64 / denominator)
+        if q == 0 { return 0 }
+        denominator *= q
+    }
+    for v in mut point { v = (v * denominator.to_f64()).round() }
+    denominator
+}
+
+priv fn integral_vector(v: Vec<f64>) -> Option<Vec<std.bigint.BigInt>> {
+    let values: Vec<std.bigint.BigInt> = []
+    for a in v { values.push(cert_integer(a) ?? return .None) }
+    .Some(move values)
+}
+
+priv fn small_rational_ray(p: Problem, x: Vec<f64>, d: Vec<f64>) -> Option<Certificate> {
+    let numerators = x.clone()
+    let direction = d.clone()
+    let denominator = integral_scale(mut numerators)
+    if denominator == 0 || integral_scale(mut direction) == 0 { return .None }
+    let proof = Certificate.RationalUnbounded {
+        numerators: integral_vector(numerators) ?? return .None,
+        denominator: std.bigint.BigInt.from_u64(denominator),
+        direction: integral_vector(direction) ?? return .None,
+    }
+    if verify_certificate(p, proof) { .Some(move proof) } else { .None }
+}
+
+priv fn cert_gcd(x: std.bigint.BigInt, y: std.bigint.BigInt) -> std.bigint.BigInt {
+    let a = x.abs()
+    let b = y.abs()
+    while !b.is_zero() {
+        let .Ok(r) = try a.rem(b) else { return std.bigint.BigInt.one() }
+        a = move b
+        b = move r
+    }
+    move a
+}
+
+priv fn quotient(x: std.bigint.BigInt, d: std.bigint.BigInt) -> Option<std.bigint.BigInt> {
+    let .Ok((q, r)) = try x.div_rem(d) else { return .None }
+    if !r.is_zero() || !cert_fits(q) { return .None }
+    .Some(move q)
+}
+
+// Eliminate one basic column without fractions. Cancel the common factor
+// before multiplying, then divide the entire resulting row by its content.
+priv fn cert_reduce(mut row: Vec<std.bigint.BigInt>, pivot: Vec<std.bigint.BigInt>, j: u64) -> bool {
+    if row[j].is_zero() { return true }
+    let g = cert_gcd(row[j], pivot[j])
+    let a = quotient(pivot[j], g) ?? return false
+    let b = quotient(row[j], g) ?? return false
+    let common = std.bigint.BigInt.zero()
+    for k in 0..row.len() {
+        let left = a.mul(row[k])
+        let right = b.mul(pivot[k])
+        if !cert_fits(left) || !cert_fits(right) { return false }
+        row[k] = left.sub(right)
+        if !cert_fits(row[k]) { return false }
+        if !row[k].is_zero() && common.bit_len() != 1 { common = cert_gcd(common, row[k]) }
+    }
+    if common.bit_len() > 1 {
+        for v in mut row { v = quotient(v, common) ?? return false }
+    }
+    true
+}
+
+// Only coordinates away from an integral endpoint need to be recovered.
+// A tight row proposes an equation. Exact replay against every original
+// row rejects an incorrect active set or an invalid integer direction.
+priv fn rational_ray(p: Problem, x: Vec<f64>, d: Vec<f64>, deadline: u64) -> Option<Certificate> {
+    if expired(deadline) { return .None }
+    if small_rational_ray(p, x, d) is .Some(proof) { return .Some(move proof) }
+    if x.len() != p.c.len() || d.len() != x.len() { return .None }
+    let ray = d.clone()
+    if integral_scale(mut ray) == 0 { return .None }
+    let direction = integral_vector(ray) ?? return .None
+    let indices: Vec<u64> = []
+    let positions: Vec<u64> = []
+    let values: Vec<std.bigint.BigInt> = []
+    for j in 0..x.len() {
+        if x[j] == p.lower[j] || x[j] == p.upper[j] || x[j] == 0.0 {
+            positions.push(x.len())
+            values.push(cert_integer(x[j]) ?? return .None)
+        } else {
+            if indices.len() >= 256 { return .None }
+            positions.push(indices.len())
+            indices.push(j)
+            values.push(std.bigint.BigInt.zero())
+        }
+    }
+    let size = indices.len()
+    let pivots: Vec<u64> = []
+    let rows: Vec<Vec<std.bigint.BigInt>> = []
+    for i in 0..p.row_lower.len() {
+        if expired(deadline) { return .None }
+        if rows.len() == size { break }
+        let v = dot_row(p.a, i, x)
+        let lo = p.row_lower[i]
+        let hi = p.row_upper[i]
+        let side = if (v - lo).abs() <= (hi - v).abs() { lo } else { hi }
+        if !side.is_finite() || (v - side).abs() > 1e-6 * (1.0 + side.abs()) { continue }
+        let row: Vec<std.bigint.BigInt> = []
+        for _ in 0..size { row.push(std.bigint.BigInt.zero()) }
+        row.push(cert_integer(side) ?? return .None)
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let j = p.a.col[k]
+            let pos = positions[j]
+            if pos == x.len() {
+                let b = cert_product(p.a.val[k], values[j]) ?? return .None
+                row[size] = row[size].sub(b)
+                if !cert_fits(row[size]) { return .None }
+            } else {
+                row[pos] = row[pos].add(cert_integer(p.a.val[k]) ?? return .None)
+            }
+        }
+        for k in 0..rows.len() {
+            if !cert_reduce(mut row, rows[k], pivots[k]) { return .None }
+        }
+        let j = size
+        for k in 0..size {
+            if row[k].is_zero() { continue }
+            if j == size || row[k].bit_len() < row[j].bit_len() { j = k }
+        }
+        if j != size {
+            pivots.push(j)
+            rows.push(move row)
+        }
+    }
+    if rows.len() != size { return .None }
+    let q = std.bigint.BigInt.one()
+    let i = size
+    while i > 0 {
+        if expired(deadline) { return .None }
+        i -= 1
+        let j = pivots[i]
+        let rhs = rows[i][size].mul(q)
+        if !cert_fits(rhs) { return .None }
+        for k in 0..size {
+            let term = rows[i][k].mul(values[indices[k]])
+            rhs = rhs.sub(term)
+            if !cert_fits(term) || !cert_fits(rhs) { return .None }
+        }
+        let a = rows[i][j]
+        let g = cert_gcd(a, rhs)
+        let scale = quotient(a.abs(), g) ?? return .None
+        q = q.mul(scale)
+        if !cert_fits(q) { return .None }
+        for k in indices {
+            values[k] = values[k].mul(scale)
+            if !cert_fits(values[k]) { return .None }
+        }
+        let value = quotient(rhs, g) ?? return .None
+        values[indices[j]] = if a.is_neg() { value.neg() } else { move value }
+    }
+    for j in 0..x.len() {
+        if positions[j] == x.len() { values[j] = values[j].mul(q) }
+    }
+    let proof = Certificate.RationalUnbounded { numerators: move values, denominator: move q, direction: move direction }
+    if verify_certificate(p, proof) && !expired(deadline) { .Some(move proof) } else { .None }
+}

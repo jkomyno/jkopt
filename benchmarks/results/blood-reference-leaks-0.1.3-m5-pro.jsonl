@@ -1,0 +1,25 @@
+{"binaries": {"rust": "4935c698496ab65d55b998139ef203efee78eb48350b967f796681f7fbd14dd7", "blood": "63b34fb984a913c4bcb1cc952a3a8999416a093b40fd880a1331c59f6b2fa3bc"}, "driver": "2681966634f9a60f700bf19599e092f49e27b82575ab1378bd714fbb5741919b", "solves": 100, "replay": "793fc753de5d0f7eeff0f8c8d978647827fccaedc5693960a7a18239cdeb4a3d"}
+{"name": "assignment-15", "sha256": "47f14a99cc846024252c0861cfacbfd989b41ad601a2926567bbf65018867cc4", "runner": "rust", "leaks": 0, "bytes": 0}
+{"name": "assignment-15", "sha256": "47f14a99cc846024252c0861cfacbfd989b41ad601a2926567bbf65018867cc4", "runner": "blood", "leaks": 0, "bytes": 0}
+{"name": "packing-15", "sha256": "4480e751f6ac4343a2da89b9d20d8b1b60ade480dbdf5aefe12e6698c75be450", "runner": "rust", "leaks": 0, "bytes": 0}
+{"name": "packing-15", "sha256": "4480e751f6ac4343a2da89b9d20d8b1b60ade480dbdf5aefe12e6698c75be450", "runner": "blood", "leaks": 0, "bytes": 0}
+{"name": "narrow-15", "sha256": "d5a732f0ffbb0c3a9e56a0fd33686af64e7feff0c5c2a3a3933055713faaed76", "runner": "rust", "leaks": 0, "bytes": 0}
+{"name": "narrow-15", "sha256": "d5a732f0ffbb0c3a9e56a0fd33686af64e7feff0c5c2a3a3933055713faaed76", "runner": "blood", "leaks": 0, "bytes": 0}
+{"name": "balances-15", "sha256": "c79bcb5203b01015eece2d8a4eb2c9789d2fa599140b157d64ae9c0fea0be7fe", "runner": "rust", "leaks": 0, "bytes": 0}
+{"name": "balances-15", "sha256": "c79bcb5203b01015eece2d8a4eb2c9789d2fa599140b157d64ae9c0fea0be7fe", "runner": "blood", "leaks": 0, "bytes": 0}
+{"name": "chains-15", "sha256": "854c77e088f9593ab2d664b74ae57d643161be3fea2d897f6a43621735026233", "runner": "rust", "leaks": 0, "bytes": 0}
+{"name": "chains-15", "sha256": "854c77e088f9593ab2d664b74ae57d643161be3fea2d897f6a43621735026233", "runner": "blood", "leaks": 0, "bytes": 0}
+{"name": "knapsack-15", "sha256": "2a240302095b424617b0cbddb4d5847cbaddbc54d01e27c6af8c935de53c3cbd", "runner": "rust", "leaks": 0, "bytes": 0}
+{"name": "knapsack-15", "sha256": "2a240302095b424617b0cbddb4d5847cbaddbc54d01e27c6af8c935de53c3cbd", "runner": "blood", "leaks": 0, "bytes": 0}
+{"name": "vertex_cover-15", "sha256": "b1ef2df70f9e26875a05927208b6368613cb64a0cc1e152038dfce11d32db2f7", "runner": "rust", "leaks": 0, "bytes": 0}
+{"name": "vertex_cover-15", "sha256": "b1ef2df70f9e26875a05927208b6368613cb64a0cc1e152038dfce11d32db2f7", "runner": "blood", "leaks": 0, "bytes": 0}
+{"name": "fixed_charge-15", "sha256": "502f5ae748300ac5cbb6e2ab5a304dcf0b8b9fc9e23a8ea4c7dac838e9347e42", "runner": "rust", "leaks": 0, "bytes": 0}
+{"name": "fixed_charge-15", "sha256": "502f5ae748300ac5cbb6e2ab5a304dcf0b8b9fc9e23a8ea4c7dac838e9347e42", "runner": "blood", "leaks": 0, "bytes": 0}
+{"name": "box-17", "sha256": "031bb5a6dbbfe3c19f0ff79c736a9c523e25a97aef2562fa8d509ecb82a173ef", "runner": "rust", "leaks": 0, "bytes": 0}
+{"name": "box-17", "sha256": "031bb5a6dbbfe3c19f0ff79c736a9c523e25a97aef2562fa8d509ecb82a173ef", "runner": "blood", "leaks": 0, "bytes": 0}
+{"name": "budget-17", "sha256": "0c973b73aefd2de77e49f2d6294c18a2f65bcc83765e47c9ff3f7ae195ee2e87", "runner": "rust", "leaks": 0, "bytes": 0}
+{"name": "budget-17", "sha256": "0c973b73aefd2de77e49f2d6294c18a2f65bcc83765e47c9ff3f7ae195ee2e87", "runner": "blood", "leaks": 0, "bytes": 0}
+{"name": "smoothing-17", "sha256": "0259a12dca1714eb948e3d1244f5f5ea9fbf80b4ac8e1de19c260a5e93bd4f29", "runner": "rust", "leaks": 0, "bytes": 0}
+{"name": "smoothing-17", "sha256": "0259a12dca1714eb948e3d1244f5f5ea9fbf80b4ac8e1de19c260a5e93bd4f29", "runner": "blood", "leaks": 0, "bytes": 0}
+{"name": "covariance-17", "sha256": "a48703e79bbb39b7df4ebb3b4bc4cb2de1bf23e695e713a3179c37986566bdd9", "runner": "rust", "leaks": 0, "bytes": 0}
+{"name": "covariance-17", "sha256": "a48703e79bbb39b7df4ebb3b4bc4cb2de1bf23e695e713a3179c37986566bdd9", "runner": "blood", "leaks": 0, "bytes": 0}

@@ -1,0 +1,372 @@
+namespace jkopt
+
+// src/pdlp/simplex/factor.rs. The pivot order is part of the numeric
+// algorithm. In particular removing a zero by swapping with the tail
+// affects subsequent Markowitz ties.
+@derive(Copy)
+priv struct RsEntry { row: u64, v: f64 }
+
+priv struct RsEta {
+    row: u64
+    diagonal: f64
+    entries: Vec<RsEntry>
+}
+
+@derive(Copy)
+priv struct RsPacked {
+    row: u64
+    diagonal: f64
+    start: u64
+    end: u64
+    indices: u64
+}
+
+priv struct RsEtas {
+    pivots: Vec<RsPacked> = []
+    rows: Vec<u32> = []
+    values: Vec<f64> = []
+}
+
+priv struct RsFactor {
+    factors: Vec<RsEta> = []
+    updates: RsEtas = RsEtas {}
+    transpose: RsEtas = RsEtas {}
+    factor_nnz: u64 = 0
+    update_nnz: u64 = 0
+    readers: Vec<[u64; 2]> = []
+    first: Vec<u64> = []
+}
+
+priv fn rs_scatter(f: RsEtas, start: u64, mut x: Vec<f64>) {
+    for index in start..f.pivots.len() {
+        let e = f.pivots[index]
+        if x[e.row] == 0.0 { continue }
+        let t = x[e.row] / e.diagonal
+        x[e.row] = t
+        if e.indices == std.u64.MAX {
+            for i in 0..x.len() { x[i] -= t * f.values[e.start + i] }
+        } else {
+            for k in e.start..e.end {
+                x[f.rows[e.indices + (k - e.start)].to_u64()] -= t * f.values[k]
+            }
+        }
+    }
+}
+
+priv fn rs_forward(f: RsFactor, mut x: Vec<f64>) {
+    for e in f.factors {
+        if x[e.row] == 0.0 { continue }
+        let t = x[e.row] / e.diagonal
+        x[e.row] = t
+        for a in e.entries { x[a.row] -= t * a.v }
+    }
+    rs_scatter(f.updates, 0, mut x)
+}
+
+priv fn rs_reverse(f: RsFactor, mut x: Vec<f64>) {
+    let k = f.updates.pivots.len()
+    while k > 0 {
+        k -= 1
+        let e = f.updates.pivots[k]
+        let t = x[e.row]
+        if e.indices == std.u64.MAX {
+            for i in 0..x.len() { t -= x[i] * f.updates.values[e.start + i] }
+        } else {
+            for j in e.start..e.end {
+                t -= x[f.updates.rows[e.indices + (j - e.start)].to_u64()] * f.updates.values[j]
+            }
+        }
+        x[e.row] = t / e.diagonal
+    }
+    rs_scatter(f.transpose, 0, mut x)
+}
+
+// A unit transpose only visits updates which read a nonzero source.
+// Two 64-bit words represent Rust's u128 reader mask in Blood.
+priv fn rs_unit_transpose(f: RsFactor, row: u64, mut x: Vec<f64>, mut touched: Vec<u64>) {
+    x[row] = 1.0
+    if f.readers.is_empty() { rs_reverse(f, mut x); return }
+    let dense = f.update_nnz > f.updates.rows.len()
+    if dense { touched.push(row) }
+    let start = if f.first.is_empty() { 0u64 } else { f.first[row] }
+    let pending = f.readers[row]
+    while pending[0] != 0 || pending[1] != 0 {
+        let word = if pending[1] == 0 { 0u64 } else { 1u64 }
+        let bit = 63u64 - pending[word].leading_zeros()
+        let k = word * 64 + bit
+        let e = f.updates.pivots[k]
+        let t = x[e.row]
+        if e.indices == std.u64.MAX {
+            for i in touched { t -= x[i] * f.updates.values[e.start + i] }
+        } else {
+            for j in e.start..e.end {
+                t -= x[f.updates.rows[e.indices + (j - e.start)].to_u64()] * f.updates.values[j]
+            }
+        }
+        x[e.row] = t / e.diagonal
+        if x[e.row] != 0.0 {
+            if dense && !touched.contains(e.row) {
+                let idx = touched.len()
+                touched.push(e.row)
+                while idx > 0 && touched[idx - 1] > e.row {
+                    touched[idx] = touched[idx - 1]
+                    idx -= 1
+                }
+                touched[idx] = e.row
+            }
+            pending[0] |= f.readers[e.row][0]
+            pending[1] |= f.readers[e.row][1]
+            if !f.first.is_empty() { start = std.num.min(start, f.first[e.row]) }
+        }
+        pending[word] &= (1u64 << bit) - 1
+        if word == 0 { pending[1] = 0 }
+    }
+    touched.clear()
+    rs_scatter(f.transpose, start, mut x)
+}
+
+priv fn rs_update(mut f: RsFactor, row: u64, d: Vec<f64>, affected: Vec<u64>) {
+    let start = f.updates.values.len()
+    let first = f.updates.rows.len()
+    let index = f.updates.pivots.len()
+    let tracked = d.len() >= 128 && index < 128 && (index == 0 || !f.readers.is_empty())
+    let bit = 1u64 << (index % 64)
+    if tracked {
+        if f.readers.is_empty() { for _ in 0..d.len() { f.readers.push([0,0]) } }
+        f.readers[row][index / 64] |= bit
+    } else { f.readers.clear() }
+    let count = 0u64
+    if affected.is_empty() && d.len() >= 128 && d.len() <= 1024 {
+        for v in d { if v.abs() > 1e-13 { count += 1 } }
+    }
+    let dense = count * 3 > 2 * d.len()
+    let scanned = if affected.is_empty() { d.len() } else { affected.len() }
+    for k in 0..scanned {
+        let i = if affected.is_empty() { k } else { affected[k] }
+        if i != row && d[i].abs() > 1e-13 {
+            f.update_nnz += 1
+            if tracked { f.readers[i][index / 64] |= bit }
+            if !dense { f.updates.rows.push(i.to_u32()) }
+            f.updates.values.push(d[i])
+        } else if dense { f.updates.values.push(0.0) }
+    }
+    f.updates.pivots.push(RsPacked {
+        row: row, diagonal: d[row], start: start, end: f.updates.values.len(),
+        indices: if dense { std.u64.MAX } else { first },
+    })
+}
+
+priv fn rs_transpose_into(columns: Vec<RsEta>, order: Vec<RsEntry>, lower: bool, mut out: RsEtas) {
+    let cursor: Vec<u64> = []
+    for _ in order { cursor.push(0) }
+    for e in columns {
+        for a in e.entries { cursor[a.row] += 1 }
+    }
+    for k in 0..order.len() {
+        let p = order[if lower { order.len() - 1 - k } else { k }]
+        let d = if lower { 1.0 } else { p.v }
+        let start = out.rows.len()
+        for _ in 0..cursor[p.row] { out.rows.push(0); out.values.push(0.0) }
+        cursor[p.row] = start
+        if d != 1.0 || start < out.rows.len() {
+            out.pivots.push(RsPacked { row: p.row, diagonal: d, start: start, end: out.rows.len(), indices: start })
+        }
+    }
+    for e in columns {
+        for a in e.entries {
+            let k = cursor[a.row]
+            cursor[a.row] += 1
+            out.rows[k] = e.row.to_u32()
+            out.values[k] = a.v
+        }
+    }
+}
+
+priv struct RsColumn {
+    variable: u64
+    weight: f64
+    entries: Vec<RsEntry> = []
+    upper: Vec<RsEntry> = []
+}
+
+priv struct RsBuckets {
+    ids: Vec<Vec<u64>> = [[]]
+    pos: Vec<u64> = []
+    low: u64
+}
+
+priv fn rs_insert(mut b: RsBuckets, k: u64, len: u64) {
+    b.low = std.num.min(b.low, len)
+    b.pos[k] = b.ids[len].len()
+    b.ids[len].push(k)
+}
+
+priv fn rs_remove(mut b: RsBuckets, k: u64, len: u64) {
+    let pos = b.pos[k]
+    let last = b.ids[len].pop() ?? return
+    if pos < b.ids[len].len() {
+        b.ids[len][pos] = last
+        b.pos[last] = pos
+    }
+}
+
+priv fn rs_drop(mut row: Vec<u32>, k: u64) {
+    for p in 0..row.len() {
+        if row[p].to_u64() == k {
+            let last = row.pop() ?? return
+            if p < row.len() { row[p] = last }
+            return
+        }
+    }
+}
+
+priv fn rs_take(mut v: Vec<RsEntry>, k: u64) -> RsEntry {
+    let e = v[k]
+    let last = v.pop() ?? return e
+    if k < v.len() { v[k] = last }
+    e
+}
+
+priv fn rs_eliminate(mut col: RsColumn, k: u64, row: u64, below: Vec<RsEntry>,
+                     mut rows: Vec<Vec<u32>>, mut pos: Vec<u64>, mut b: RsBuckets) {
+    rs_remove(mut b, k, col.entries.len())
+    for i in 0..col.entries.len() { pos[col.entries[i].row] = i }
+    let p = pos[row]
+    pos[col.entries[col.entries.len() - 1].row] = p
+    let a = rs_take(mut col.entries, p)
+    col.upper.push(a)
+    for term in below {
+        let i = term.row
+        let idx = pos[i]
+        if idx == std.u64.MAX {
+            let value = -a.v * term.v
+            if value != 0.0 {
+                rows[i].push(k.to_u32())
+                col.entries.push(RsEntry { row: i, v: value })
+            }
+        } else {
+            col.entries[idx].v -= a.v * term.v
+            if col.entries[idx].v == 0.0 {
+                pos[col.entries[col.entries.len() - 1].row] = idx
+                let _ = rs_take(mut col.entries, idx)
+                pos[i] = std.u64.MAX
+                rs_drop(mut rows[i], k)
+            }
+        }
+    }
+    pos[row] = std.u64.MAX
+    for term in col.entries { pos[term.row] = std.u64.MAX }
+    rs_insert(mut b, k, col.entries.len())
+}
+
+@derive(Copy)
+priv struct RsChoice { col: u64, pos: u64 }
+
+priv fn rs_choose(cols: Vec<RsColumn>, rows: Vec<Vec<u32>>, ids: Vec<u64>) -> RsChoice {
+    let best = RsChoice { col: std.u64.MAX, pos: 0 }
+    let score = std.u64.MAX
+    for r in 0..std.num.min(ids.len(), 6) {
+        let k = ids[ids.len() - 1 - r]
+        let largest = 0.0
+        for e in cols[k].entries { largest = std.num.max(largest, e.v.abs()) }
+        if !largest.is_finite() || largest == 0.0 { best.col = std.u64.MAX; return best }
+        for p in 0..cols[k].entries.len() {
+            let e = cols[k].entries[p]
+            let cost = rows[e.row].len()
+            if cost < score && e.v.abs() >= 0.1 * largest {
+                score = cost
+                best = RsChoice { col: k, pos: p }
+                if score == 1 || cols[k].entries.len() == 1 { return best }
+            }
+        }
+    }
+    best
+}
+
+priv fn rs_rebuild(mut f: RsFactor, at: ReCsr, mut basic: Vec<u64>, mut weights: Vec<f64>) -> bool {
+    let n = at.ptr.len() - 1
+    let m = basic.len()
+    let active: Vec<bool> = []
+    let rows: Vec<Vec<u32>> = []
+    let slot: Vec<u64> = []
+    let b = RsBuckets { low: m }
+    for _ in 0..m {
+        active.push(true)
+        rows.push([])
+        b.ids.push([])
+        b.pos.push(0)
+        slot.push(std.u64.MAX)
+    }
+    for j in basic { if j >= n { active[j - n] = false } }
+    let order: Vec<RsEntry> = []
+    let cols: Vec<RsColumn> = []
+    let upper: Vec<RsEta> = []
+    f.factors.clear()
+    f.updates.pivots.clear()
+    f.updates.values.clear()
+    f.updates.rows.clear()
+    f.update_nnz = 0
+    f.readers.clear()
+    f.first.clear()
+    f.factor_nnz = 0
+    for t in 0..m {
+        let j = basic[t]
+        if j >= n {
+            order.push(RsEntry { row: j, v: weights[t] })
+        } else {
+            let col = RsColumn { variable: j, weight: weights[t] }
+            for k in at.ptr[j].to_u64()..at.ptr[j + 1].to_u64() {
+                let e = RsEntry { row: at.col[k].to_u64(), v: at.val[k] }
+                if e.v == 0.0 { continue }
+                if active[e.row] {
+                    rows[e.row].push(cols.len().to_u32())
+                    col.entries.push(e)
+                } else { col.upper.push(e) }
+            }
+            rs_insert(mut b, cols.len(), col.entries.len())
+            cols.push(move col)
+        }
+    }
+    for a in order { basic[a.row - n] = a.row; weights[a.row - n] = a.v }
+    order.clear()
+    for i in 0..m { if !active[i] { order.push(RsEntry { row: i, v: 1.0 }) } }
+    for _ in 0..cols.len() {
+        while b.low <= m && b.ids[b.low].is_empty() { b.low += 1 }
+        if b.low == 0 || b.low > m { return false }
+        let choice = rs_choose(cols, rows, b.ids[b.low])
+        let k = choice.col
+        if k == std.u64.MAX { return false }
+        rs_remove(mut b, k, cols[k].entries.len())
+        let e = rs_take(mut cols[k].entries, choice.pos)
+        let i = e.row
+        order.push(e)
+        basic[i] = cols[k].variable
+        weights[i] = cols[k].weight
+        if e.v != 1.0 || !cols[k].upper.is_empty() {
+            f.factor_nnz += cols[k].upper.len()
+            upper.push(RsEta { row: i, diagonal: e.v, entries: std.mem.take(mut cols[k].upper) })
+        }
+        let below = std.mem.take(mut cols[k].entries)
+        for a in mut below { a.v /= e.v; rs_drop(mut rows[a.row], k) }
+        for t in 0..rows[i].len() {
+            let j = rows[i][t].to_u64()
+            if j != k { rs_eliminate(mut cols[j], j, i, below, mut rows, mut slot, mut b) }
+        }
+        if !below.is_empty() {
+            f.factor_nnz += below.len()
+            f.factors.push(RsEta { row: i, diagonal: 1.0, entries: move below })
+        }
+    }
+    f.transpose.pivots.clear()
+    f.transpose.values.clear()
+    f.transpose.rows.clear()
+    rs_transpose_into(upper, order, false, mut f.transpose)
+    rs_transpose_into(f.factors, order, true, mut f.transpose)
+    if m >= 128 {
+        for _ in 0..m { f.first.push(f.transpose.pivots.len()) }
+        let i = f.transpose.pivots.len()
+        while i > 0 { i -= 1; f.first[f.transpose.pivots[i].row] = i }
+    }
+    while !upper.is_empty() { f.factors.push(upper.pop() ?? return false) }
+    true
+}

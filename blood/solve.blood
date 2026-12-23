@@ -1,0 +1,58 @@
+namespace jkopt
+
+// Same ordering as JkoptMethod with HSD and MILP added for the CLI.
+priv fn solve_cpu(mut p: Problem, method: u64, s: Settings, nodes: u64) -> Solution {
+    solve_controlled(mut p, method, s, nodes, |_it: u64, _nodes: u64, _value: f64, _bound: f64| -> bool { false })
+}
+
+priv fn solve_controlled(mut p: Problem, method: u64, s: Settings, nodes: u64,
+    progress: |u64, u64, f64, f64| -> bool from {}) -> Solution {
+    if progress(0, 0, std.f64.NAN, std.f64.NAN) { return Solution { status: "Interrupted" } }
+    let lp = p.q.val.is_empty() && p.cones.is_empty()
+    if method == 0 && lp {
+        if s.limit > 0 {
+            let x = zeros(p.c.len())
+            let y = zeros(p.row_lower.len())
+            if inspect_lp(p, mut x, mut y, s.deadline) is .Some(proof) {
+                return Solution { status: "Infeasible", certificate: .Some(move proof) }
+            }
+        }
+        if priced_assignment(p, s) is .Some(point) { return move point }
+        let spent = 0u64
+        if interior_lp(p, s, mut spent, progress) is .Some(point) { return move point }
+        if spent > 0 {
+            let rest = s
+            rest.limit -= spent
+            let result = relaxation(p, p.lower, p.upper, rest, [],
+                |i: u64, n: u64, v: f64, b: f64| -> bool { progress(i + spent, n, v, b) })
+            result.iterations += spent
+            return move result
+        }
+    }
+    match method {
+        0 if !p.cones.is_empty() => serial_controlled(p, s, zeros(p.c.len()), zeros(p.row_lower.len()), progress),
+        0 if !lp => {
+            let options = s
+            options.automatic = true
+            direct_controlled(p, options, progress)
+        },
+        1 => serial_controlled(p, s, zeros(p.c.len()), zeros(p.row_lower.len()), progress),
+        0 | 2 if lp => relaxation(p, p.lower, p.upper, s, [], progress),
+        3 if p.cones.is_empty() => direct_controlled(p, s, progress),
+        4 if lp => hsd(p, s),
+        5 if lp => milp_controlled(mut p, s, nodes, progress),
+        _ => Solution { status: "Unsupported" },
+    }
+}
+
+priv fn normalize_point(p: Problem, mut s: Solution, integer: bool) {
+    if integer { return }
+    if s.x.is_empty() { s.x = zeros(p.c.len()) }
+    if s.y.is_empty() { s.y = zeros(p.row_lower.len()) }
+    if s.certificate is .Some(proof) {
+        if !verify_certificate(p, proof) {
+            s.certificate = .None
+            s.status = "NumericalError"
+        }
+    }
+}

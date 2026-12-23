@@ -1,0 +1,76 @@
+namespace jkopt
+
+// src/pdlp/simplex.rs::correct. Subtract the endpoint in the compensated
+// sum before rounding. Use TwoSum so a small dual correction survives.
+priv fn rs_correct(a: RsSimplex, p: Problem, s: RsState, products: RpProducts, mut x: Vec<f64>, mut y: Vec<f64>) -> Vec<f64> {
+    let n = p.c.len()
+    let residual = zeros(y.len())
+    for i in 0..y.len() {
+        let scale = a.scale[n + i]
+        let value = s.z[n + i]
+        if a.side[n + i] != 0 {
+            let diff = rp_activity_minus(p, i, x, value * scale)
+            if diff.is_finite() { residual[i] = diff / scale; continue }
+        }
+        residual[i] = products.ax[i] / scale - value
+    }
+    rs_forward(a.factor, mut residual)
+    let price = zeros(y.len())
+    for i in 0..a.basic.len() {
+        let j = a.basic[i]
+        if j < n {
+            x[j] += a.scale[j] * residual[i]
+            let reduced = RpDot {}
+            rp_cert_add(mut reduced, p.c[j], a.scale[j])
+            for k in a.columns.ptr[j].to_u64()..a.columns.ptr[j + 1].to_u64() {
+                let r = a.columns.col[k].to_u64()
+                rp_cert_add(mut reduced, a.columns.val[k], y[r] * a.scale[n + r])
+            }
+            price[i] = reduced.sum + reduced.error
+            if !price[i].is_finite() { price[i] = (p.c[j] - products.aty[j]) * a.scale[j] }
+        }
+    }
+    rs_reverse(a.factor, mut price)
+    for i in 0..y.len() {
+        if a.side[n + i] == 0 { y[i] = 0.0; price[i] = 0.0 }
+        else {
+            let change = -price[i] / a.scale[n + i]
+            let sum = y[i] + change
+            let rounded = sum - y[i]
+            price[i] = (y[i] - (sum - rounded)) + (change - rounded)
+            y[i] = sum
+        }
+    }
+    move price
+}
+
+priv fn rs_candidate(a: RsSimplex, p: Problem, s: RsState, opts: Settings, optimal: bool,
+                     mut x: Vec<f64>, mut y: Vec<f64>) -> Diagnostics {
+    let products = RpProducts {}
+    let d = rp_evaluate(p, x, y, mut products)
+    if optimal && rp_worst(d) > 1e-13 && !expired(opts.deadline) {
+        let trial_x = x.clone()
+        let trial_y = y.clone()
+        let tail = rs_correct(a, p, s, products, mut trial_x, mut trial_y)
+        let refined = rp_evaluate(p, trial_x, trial_y, mut products)
+        if std.num.max(d.gap, refined.gap) > 1e-13 {
+            rs_reprice(p, y, [], mut d)
+            rs_reprice(p, trial_y, tail, mut refined)
+        }
+        if rp_worst(refined) < rp_worst(d) || d.primal > 0.0 && refined.primal == 0.0
+            && refined.dual <= d.dual && rp_worst(refined) <= opts.tol {
+            x = move trial_x
+            y = move trial_y
+            d = refined
+        }
+    }
+    d
+}
+
+priv fn rs_reprice(p: Problem, y: Vec<f64>, tail: Vec<f64>, mut d: Diagnostics) {
+    let bound = rp_box_minimum(p, p.lower, p.upper, y, tail, .Some(1.0)).gap
+    if bound.is_finite() {
+        d.dual_objective = bound
+        d.gap = (d.objective - bound).abs() / (1.0 + d.objective.abs() + bound.abs())
+    }
+}

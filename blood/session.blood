@@ -1,0 +1,190 @@
+namespace jkopt
+
+/// A serial CPU or grid solve retaining the last primal and dual vectors.
+/// Costs and duals use Problem's minimization convention throughout.
+pub struct PdhgSession {
+    priv problem: Problem
+    priv settings: Settings
+    priv x: Vec<f64>
+    priv y: Vec<f64>
+}
+
+/// Take ownership of a continuous problem. Return None for a malformed
+/// model, invalid controls or multiple threads (use pdhg_parallel for those).
+pub fn PdhgSession.new(move p: Problem, settings: Settings) -> Option<PdhgSession> {
+    if !valid_model(p) || !valid_pdhg_settings(p, settings) || settings.threads != 1 {
+        return .None
+    }
+    let x = zeros(p.c.len())
+    let y = zeros(p.row_lower.len())
+    .Some(PdhgSession { problem: move p, settings, x: move x, y: move y })
+}
+
+priv fn finite_vector(v: Vec<f64>, n: u64) -> bool {
+    if v.len() != n { return false }
+    for value in v { if !value.is_finite() { return false } }
+    true
+}
+
+/// Replace both vectors. A dimension mismatch or nonfinite entry leaves
+/// the session unchanged and returns false.
+pub fn PdhgSession.warm_start(mut session: PdhgSession, x: Vec<f64>, y: Vec<f64>) -> bool {
+    if !finite_vector(x, session.x.len()) || !finite_vector(y, session.y.len()) { return false }
+    session.x = x.clone()
+    session.y = y.clone()
+    true
+}
+
+/// Replace linear costs. Return false without changes on bad length or nonfinite data.
+pub fn PdhgSession.set_objective(mut session: PdhgSession, cost: Vec<f64>) -> bool {
+    if !finite_vector(cost, session.x.len()) { return false }
+    session.problem.c = cost.clone()
+    true
+}
+
+/// Update variable intervals. Return false without changes for invalid bounds.
+pub fn PdhgSession.set_var_bounds(mut session: PdhgSession, lo: Vec<f64>, hi: Vec<f64>) -> bool {
+    if lo.len() != session.x.len() || !valid_bounds(lo, hi) { return false }
+    for rule in session.problem.indicators {
+        if lo[rule.col] < 0.0 || hi[rule.col] > 1.0 { return false }
+    }
+    session.problem.lower = lo.clone()
+    session.problem.upper = hi.clone()
+    true
+}
+
+/// Update row intervals. Return false without changes for invalid bounds
+/// or attempts to constrain free cone or indicator rows.
+pub fn PdhgSession.set_row_bounds(mut session: PdhgSession, lo: Vec<f64>, hi: Vec<f64>) -> bool {
+    if lo.len() != session.y.len() || !valid_bounds(lo, hi) { return false }
+    for cone in session.problem.cones {
+        for i in cone.start..(cone.start + cone.offset.len()) {
+            if lo[i].is_finite() || hi[i].is_finite() { return false }
+        }
+    }
+    for rule in session.problem.indicators {
+        if lo[rule.row].is_finite() || hi[rule.row].is_finite() { return false }
+    }
+    session.problem.row_lower = lo.clone()
+    session.problem.row_upper = hi.clone()
+    true
+}
+
+/// Solve from the retained point, preserving it if a numerical error occurs.
+pub fn PdhgSession.solve(mut session: PdhgSession) -> Solution {
+    let result = serial_from(session.problem, session.settings, session.x.clone(), session.y.clone())
+    if result.status != "NumericalError" {
+        session.x = result.x.clone()
+        session.y = result.y.clone()
+    }
+    move result
+}
+
+test "session updates are atomic and retain primal and dual warm starts" {
+    let p = Problem {
+        c: [-1.0], lower: [0.0], upper: [5.0],
+        a: Csr { ptr: [0, 1], col: [0], val: [1.0] },
+        row_lower: [0.0], row_upper: [2.0],
+    }
+    let .Some(s) = PdhgSession.new(move p, Settings { limit: 500, tol: 1e-8 }) else { assert false; return }
+    assert s.warm_start([2.0], [-1.0])
+    assert !s.warm_start([0.0], [std.f64.INFINITY])
+    assert !s.warm_start([], [0.0])
+    assert !s.set_objective([std.f64.NAN])
+    assert !s.set_row_bounds([3.0], [1.0])
+    assert !s.set_var_bounds([0.0], [])
+    let warm = s.solve()
+    assert warm.status == "Optimal" && warm.iterations == 0 && warm.y[0] == -1.0
+    assert s.set_row_bounds([0.0], [3.0])
+    let updated = s.solve()
+    assert updated.status == "Optimal" && (updated.x[0] - 3.0).abs() < 1e-7
+    assert s.solve().iterations == 0
+    assert s.set_objective([1.0]) && s.set_var_bounds([1.0], [4.0])
+    let bounded = s.solve()
+    assert bounded.status == "Optimal" && (bounded.x[0] - 1.0).abs() < 1e-7
+}
+
+/// Observe the projected primal point after each CPU step. The first step
+/// is numbered one. Return false to stop and retain the current point.
+/// A warm optimum makes no calls. Callback time counts against the deadline.
+pub fn PdhgSession.solve_with_hook(mut session: PdhgSession,
+    hook: |u64, Vec<f64>| -> bool from {}) -> Solution {
+    let result = serial_observed(session.problem, session.settings, session.x.clone(), session.y.clone(),
+        |_it: u64, _n: u64, _v: f64, _b: f64| -> bool { false }, true, hook)
+    if result.status != "NumericalError" {
+        session.x = result.x.clone()
+        session.y = result.y.clone()
+    }
+    move result
+}
+
+test "hooks observe projected values and can interrupt before a checkpoint" {
+    for single in [false, true] {
+        let p = Problem {
+            c: [-1.0], lower: [0.0], upper: [10.0],
+            a: Csr { ptr: [0, 1], col: [0], val: [0.95] },
+            row_lower: [0.0], row_upper: [9.5],
+        }
+        let .Some(s) = PdhgSession.new(move p, Settings { single }) else { assert false; return }
+        let count = 0u64
+        let hit = s.solve_with_hook(|i: u64, x: Vec<f64>| -> bool {
+            count += 1
+            assert i == count && x[0] == i.to_f64()
+            i < 3
+        })
+        assert hit.status == "Interrupted" && hit.x[0] == 3.0 && count == 3
+        assert s.solve().status == "Optimal"
+        let cached = s.solve_with_hook(|_i: u64, _x: Vec<f64>| -> bool { false })
+        assert cached.status == "Optimal" && cached.iterations == 0
+    }
+}
+
+/// A CPU LP or QP session retaining its linear-system factor, penalties
+/// and last point. Costs and multipliers use minimization signs.
+pub struct DirectSession {
+    priv state: PdhgSession
+    priv work: DirectWork = DirectWork {}
+}
+
+/// Return None for invalid data, cones, integers or unsupported settings.
+/// Example: DirectSession.new(Problem { c: [-1.0], lower: [0.0], upper: [1.0] }, Settings {})
+pub fn DirectSession.new(move p: Problem, settings: Settings) -> Option<DirectSession> {
+    if !direct_settings(settings) || !p.cones.is_empty() || !p.integers.is_empty() { return .None }
+    let .Some(state) = PdhgSession.new(move p, settings) else { return .None }
+    for j in 0..state.x.len() {
+        state.x[j] = std.num.clamp(0.0, state.problem.lower[j], state.problem.upper[j])
+    }
+    .Some(DirectSession { state: move state })
+}
+
+/// Seed both vectors, returning false on a shape or finiteness error.
+pub fn DirectSession.warm_start(mut session: DirectSession, x: Vec<f64>, y: Vec<f64>) -> bool {
+    session.state.warm_start(x, y)
+}
+
+/// Change the linear costs. Invalid data leaves the session unchanged.
+pub fn DirectSession.set_objective(mut session: DirectSession, cost: Vec<f64>) -> bool {
+    session.state.set_objective(cost)
+}
+
+/// Change row bounds. A change to equality status may require a new factor.
+pub fn DirectSession.set_row_bounds(mut session: DirectSession, lo: Vec<f64>, hi: Vec<f64>) -> bool {
+    session.state.set_row_bounds(lo, hi)
+}
+
+/// Change variable bounds. Invalid bounds leave the session unchanged.
+pub fn DirectSession.set_var_bounds(mut session: DirectSession, lo: Vec<f64>, hi: Vec<f64>) -> bool {
+    session.state.set_var_bounds(lo, hi)
+}
+
+/// Solve with the retained point. Failed factorizations are never reused.
+pub fn DirectSession.solve(mut session: DirectSession) -> Solution {
+    let result = direct_cached(session.state.problem, session.state.settings,
+        session.state.x.clone(), session.state.y.clone(), mut session.work,
+        |_i: u64, _n: u64, _v: f64, _b: f64| -> bool { false })
+    if result.status == "Optimal" || result.status == "IterationLimit" || result.status == "TimeLimit" {
+        session.state.x = result.x.clone()
+        session.state.y = result.y.clone()
+    }
+    move result
+}

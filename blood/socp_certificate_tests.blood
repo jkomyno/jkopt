@@ -1,0 +1,100 @@
+namespace jkopt
+
+priv fn mixed_socp(demand: f64, maximize: bool) -> Problem {
+    let inf = std.f64.INFINITY
+    Problem {
+        a: Csr { ptr: [0, 2, 3, 4, 5], col: [1, 2, 0, 1, 0], val: [1.0, 1.0, 1.0, 1.0, 1.0] }
+        c: [1.0, 0.0, 0.25]
+        c0: if maximize { -7.0 } else { 7.0 }
+        maximize
+        row_lower: [demand, -inf, -inf, -inf]
+        row_upper: [inf, inf, inf, 2.0]
+        lower: [-inf, -inf, 0.0]
+        upper: [inf, inf, 1.0]
+        cones: [Cone { start: 1, offset: [1.0, 0.0] }]
+    }
+}
+
+test "conic recovery encloses both objective senses and rejects altered witnesses" {
+    for sense in 0..2u64 {
+        let p = mixed_socp(3.0, sense == 1)
+        let result = pdhg(p, 20000, 1e-8, 32)
+        assert result.status == "Optimal"
+        let .Some(proof) = SocpCertificate.recover(p, result.x, result.y, 1e-6) else { assert false; return }
+        let .Some(bounds) = proof.verify(p, 1e-6) else { assert false; return }
+        let target = if p.maximize { 5.75 } else { 8.25 }
+        assert bounds.0 <= target && target <= bounds.1
+        assert proof.verify(p, -1.0) is .None
+        assert proof.verify(p, std.f64.NAN) is .None
+        assert proof.verify(p, std.f64.INFINITY) is .None
+        assert proof.verify(mixed_socp(4.0, p.maximize), 1e-6) is .None
+        proof.y[1] = 0.0
+        assert proof.verify(p, 1e-6) is .None
+        proof.y[1] = 1.0
+        proof.x[0] = 3.0
+        assert proof.verify(p, 10.0) is .None
+    }
+}
+
+test "separating cone prices must pass both stationarity and Lorentz checks" {
+    let p = mixed_socp(5.0, false)
+    let .Some(.Infeasible(y)) = recover_conic_ray(p, [1.01, 1.0, -1.0, -1.0]) else { assert false; return }
+    assert verify_conic_ray(p, y)
+    assert !verify_conic_ray(mixed_socp(4.0, false), y)
+    assert !verify_conic_ray(p, [1.0, 1.0, -1.0, -0.9999999999999999])
+    assert !verify_conic_ray(p, [1.0, 0.0, -1.0, 0.0])
+    assert !verify_conic_ray(p, [])
+    assert recover_conic_ray(p, zeros(4)) is .None
+    assert recover_conic_ray(p, [1.0, std.f64.NAN, -1.0, -1.0]) is .None
+}
+
+test "conic replay detects sub-ulp tail violations and overflow" {
+    let inf = std.f64.INFINITY
+    let p = Problem {
+        a: Csr { ptr: [0, 0, 1, 1], col: [0], val: [1.0] }
+        c: [0.0]
+        lower: [-inf]
+        upper: [inf]
+        row_lower: [-inf, -inf, -inf]
+        row_upper: [inf, inf, inf]
+        cones: [Cone { start: 0, offset: [1.0, 0.0, 0.0] }]
+    }
+    let proof = SocpCertificate { x: [1.0], y: zeros(3) }
+    assert proof.verify(p, 0.0) is .Some(_)
+    let bad: [f64; 3] = [1e-10, 2.2250738585072014e-308, 1e308]
+    for v in bad {
+        p.cones[0].offset[2] = v
+        assert proof.verify(p, 1.0) is .None
+    }
+}
+
+test "guidance prices recover feasible bounds and a blocked corridor ray" {
+    let inf = std.f64.INFINITY
+    let p = Problem {
+        a: Csr {
+            ptr: [0, 1, 2, 3, 3, 4, 5, 6, 7]
+            col: [2, 0, 1, 0, 1, 0, 1]
+            val: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+        }
+        c: [0.0, 0.0, 1.0]
+        lower: [-inf, -inf, -inf]
+        upper: [inf, inf, inf]
+        row_lower: [-inf, -inf, -inf, -inf, -inf, -inf, -inf, -inf]
+        row_upper: [inf, inf, inf, inf, inf, inf, inf, inf]
+        cones: [
+            Cone { start: 0, offset: [0.0, -4.0, -3.0] },
+            Cone { start: 3, offset: [2.0, 0.0, 0.0] },
+            Cone { start: 6, offset: [-0.25, 0.0] },
+        ]
+    }
+    let result = pdhg(p, 20000, 1e-8, 32)
+    assert result.status == "Optimal"
+    let .Some(proof) = SocpCertificate.recover(p, result.x, result.y, 1e-4) else { assert false; return }
+    let .Some(bounds) = proof.verify(p, 1e-4) else { assert false; return }
+    assert bounds.0 <= 3.0 && 3.0 <= bounds.1
+    let ray: Vec<f64> = [0.0, 0.0, 0.0, 1.0, -1.0, 0.0, 1.0, 0.0]
+    assert !verify_conic_ray(p, ray)
+    p.cones[2].offset[0] = -3.0
+    assert recover_conic_ray(p, ray) is .Some(_)
+    assert proof.verify(p, 1e-4) is .None
+}

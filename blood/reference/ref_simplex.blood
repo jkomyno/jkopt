@@ -1,0 +1,682 @@
+namespace jkopt
+
+// src/pdlp/simplex.rs. The scaled equality matrix is [-A I]. The index
+// order is structural variables followed by row activities. Sides have
+// the same discriminants as BasisStatus in the Rust implementation.
+@derive(Copy)
+priv struct RsInterval { lo: f64, hi: f64 }
+
+priv fn rs_endpoint(b: RsInterval, side: u8) -> f64 {
+    if side == 1 { b.lo } else if side == 2 { b.hi } else { 0.0 }
+}
+
+priv fn rs_nearest(b: RsInterval) -> u8 {
+    if b.lo.is_finite() && (!b.hi.is_finite() || -b.lo <= b.hi) { 1 }
+    else if b.hi.is_finite() { 2 } else { 3 }
+}
+
+priv fn rs_priced(b: RsInterval, c: f64) -> u8 {
+    if c < 0.0 && b.hi.is_finite() { 2 }
+    else if c > 0.0 && b.lo.is_finite() { 1 }
+    else { rs_nearest(b) }
+}
+
+priv fn rs_allows(b: RsInterval, side: u8, d: f64) -> bool {
+    b.lo != b.hi && (side == 3 || side == 1 && d > 0.0 || side == 2 && d < 0.0)
+}
+
+priv struct RsState {
+    bounds: Vec<RsInterval> = []
+    z: Vec<f64>
+    reduced: Vec<f64>
+    shifts: Vec<f64> = []
+    edge: Vec<f64>
+    reference: Vec<bool> = []
+}
+
+priv struct RsSimplex {
+    reported: Option<Diagnostics> = .None
+    rows: ReCsr
+    columns: ReCsr
+    scale: Vec<f64>
+    bounds: Vec<RsInterval> = []
+    basic: Vec<u64> = []
+    side: Vec<u8> = []
+    weights: Vec<f64> = []
+    factor: RsFactor = RsFactor {}
+    retain: bool = false
+}
+
+priv fn rs_unit(v: f64) -> f64 {
+    if v == 0.0 { 1.0 } else { std.f64.exp2(std.num.clamp(v.log2().round(), -40.0, 40.0)) }
+}
+
+priv fn rs_new(p: Problem) -> RsSimplex {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    let scale = zeros(n + m)
+    let rows = re_cast(p.a)
+    for i in 0..m {
+        let largest = 0.0
+        for k in rows.ptr[i].to_u64()..rows.ptr[i + 1].to_u64() {
+            largest = std.num.max(largest, rows.val[k].abs())
+        }
+        let d = rs_unit(largest)
+        scale[n + i] = d
+        for k in rows.ptr[i].to_u64()..rows.ptr[i + 1].to_u64() {
+            let j = rows.col[k].to_u64()
+            scale[j] = std.num.max(scale[j], rows.val[k].abs() / d)
+        }
+    }
+    for j in 0..n { scale[j] = 1.0 / rs_unit(scale[j]) }
+    for i in 0..m {
+        for k in rows.ptr[i].to_u64()..rows.ptr[i + 1].to_u64() {
+            rows.val[k] *= (-1.0 / scale[n + i]) * scale[rows.col[k].to_u64()]
+        }
+    }
+    let columns = re_transpose32(rows, n)
+    let a = RsSimplex { rows: move rows, columns: move columns, scale: move scale }
+    let dual = n > m && m > 0
+    let flips = 0u64
+    for j in 0..n {
+        let bound = RsInterval { lo: p.lower[j], hi: p.upper[j] }
+        let side = rs_nearest(bound)
+        if p.c[j] < 0.0 && !bound.hi.is_finite() || p.c[j] > 0.0 && !bound.lo.is_finite() { dual = false }
+        if rs_allows(bound, side, -p.c[j]) { flips += 1 }
+        a.bounds.push(bound)
+        a.side.push(side)
+    }
+    if dual && flips > m {
+        for j in 0..n { a.side[j] = rs_priced(a.bounds[j], p.c[j]) }
+    }
+    for i in 0..m {
+        a.bounds.push(RsInterval { lo: p.row_lower[i], hi: p.row_upper[i] })
+        a.side.push(0)
+        a.basic.push(n + i)
+        a.weights.push(1.0)
+    }
+    move a
+}
+
+priv fn rs_price(rows: ReCsr, activity: Vec<f64>, mut prices: Vec<f64>) {
+    for i in 0..activity.len() {
+        let v = activity[i]
+        if v != 0.0 {
+            for k in rows.ptr[i].to_u64()..rows.ptr[i + 1].to_u64() {
+                prices[rows.col[k].to_u64()] += v * rows.val[k]
+            }
+        }
+    }
+}
+
+priv fn rs_refresh(mut a: RsSimplex, p: Problem, mut s: RsState) {
+    let n = p.c.len()
+    let m = a.basic.len()
+    s.reference.clear()
+    let shifts = !s.shifts.is_empty()
+    for j in 0..a.side.len() {
+        s.reference.push(a.side[j] != 0)
+        if a.side[j] != 0 {
+            let b = s.bounds[j]
+            if !rs_endpoint(b, a.side[j]).is_finite() || a.side[j] == 3 { a.side[j] = rs_nearest(b) }
+            s.z[j] = rs_endpoint(b, a.side[j])
+        } else { s.z[j] = 0.0 }
+    }
+    for j in 0..n {
+        s.reduced[j] = p.c[j] * a.scale[j]
+        if shifts { s.reduced[j] += s.shifts[j] }
+    }
+    let work = zeros(m)
+    for i in 0..m { work[i] = -s.z[n + i] - re_dot32(a.rows, i, s.z) }
+    rs_forward(a.factor, mut work)
+    for i in 0..m {
+        let j = a.basic[i]
+        s.z[j] = work[i]
+        work[i] = if j < n { -s.reduced[j] } else if shifts { -s.shifts[j] } else { -0.0 }
+    }
+    rs_reverse(a.factor, mut work)
+    rs_price(a.rows, work, mut s.reduced)
+    for i in 0..m {
+        s.reduced[n + i] = work[i]
+        if shifts { s.reduced[n + i] += s.shifts[n + i] }
+    }
+    for j in a.basic { s.reduced[j] = 0.0 }
+}
+
+priv fn rs_start(mut a: RsSimplex, p: Problem, aux: bool) -> RsState {
+    let m = a.basic.len()
+    let n = p.c.len()
+    let width = n + m
+    let s = RsState { z: zeros(width), reduced: zeros(width), edge: [] }
+    let balance = aux && m >= 512 && n * 4 >= m * 7 && a.rows.val.len() / m >= 6
+    for j in 0..width {
+        let b = a.bounds[j]
+        let d = a.scale[j]
+        if aux {
+            let r = if !balance { 1.0 } else if j < n { 1.0 / d.sqrt() } else { d.sqrt() }
+            s.bounds.push(RsInterval { lo: if b.lo.is_finite() { 0.0 } else { -r },
+                                       hi: if b.hi.is_finite() { 0.0 } else { r } })
+        } else { s.bounds.push(RsInterval { lo: b.lo / d, hi: b.hi / d }) }
+        s.edge.push(1.0)
+    }
+    rs_refresh(mut a, p, mut s)
+    move s
+}
+
+@derive(Copy)
+priv struct RsFlip {
+    column: u64
+    ratio: f64
+    magnitude: f64
+}
+
+priv struct RsPivot {
+    direction: Vec<f64>
+    prices: Vec<f64>
+    cross: Vec<f64>
+    support: Vec<u64> = []
+    affected: Vec<u64> = []
+    violations: Vec<u64> = []
+    moves: Vec<RsMoves> = []
+    priced: Vec<u64> = []
+    flips: Vec<RsFlip> = []
+    dual: bool = false
+    primal: bool = false
+    remaining: u64 = 0
+}
+
+priv fn rs_row(a: RsSimplex, mut t: RsPivot, row: u64) {
+    let n = a.columns.ptr.len() - 1
+    for v in mut t.cross { v = 0.0 }
+    if t.support.is_empty() { for v in mut t.prices { v = 0.0 } }
+    else { for j in t.support { t.prices[j] = 0.0 } }
+    t.support.clear()
+    rs_unit_transpose(a.factor, row, mut t.cross, mut t.support)
+    for i in 0..t.cross.len() { t.prices[n + i] = t.cross[i] }
+    if !t.priced.is_empty() {
+        let limit = if t.prices.len() < 2048 { t.prices.len() / 8 } else { t.prices.len() / 16 }
+        let size = 0u64
+        for i in 0..t.cross.len() {
+            if t.cross[i] != 0.0 { size += 1 + (a.rows.ptr[i + 1].to_u64() - a.rows.ptr[i].to_u64()) }
+        }
+        if size <= 2 * limit {
+            for i in 0..t.cross.len() {
+                let v = t.cross[i]
+                if v == 0.0 { continue }
+                for k in a.rows.ptr[i].to_u64()..a.rows.ptr[i + 1].to_u64() {
+                    let j = a.rows.col[k].to_u64()
+                    t.prices[j] += v * a.rows.val[k]
+                    t.priced[j / 64] |= 1u64 << (j % 64)
+                }
+            }
+            for k in 0..t.priced.len() {
+                let word = t.priced[k]
+                while word != 0 {
+                    t.support.push(k * 64 + word.trailing_zeros())
+                    word &= word - 1
+                }
+                t.priced[k] = 0
+            }
+            for i in 0..t.cross.len() { if t.cross[i] != 0.0 { t.support.push(n + i) } }
+            return
+        }
+    }
+    rs_price(a.rows, t.cross, mut t.prices)
+}
+
+priv fn rs_column(a: RsSimplex, mut t: RsPivot, j: u64) {
+    let n = a.columns.ptr.len() - 1
+    if t.affected.is_empty() { for v in mut t.direction { v = 0.0 } }
+    else {
+        for i in t.affected { t.direction[i] = 0.0 }
+        t.affected.clear()
+    }
+    if j < n {
+        for k in a.columns.ptr[j].to_u64()..a.columns.ptr[j + 1].to_u64() {
+            t.direction[a.columns.col[k].to_u64()] = a.columns.val[k]
+        }
+    } else { t.direction[j - n] = 1.0 }
+    rs_forward(a.factor, mut t.direction)
+    if t.direction.len() < 2048 && !t.support.is_empty() && t.dual {
+        for i in 0..t.direction.len() { if t.direction[i] != 0.0 { t.affected.push(i) } }
+    }
+}
+
+@derive(Copy)
+priv enum RsStep {
+    Optimal,
+    Unbounded { col: u64, sign: f64 },
+    Infeasible { row: u64, sign: f64 },
+    Flip { col: u64, to: u8 },
+    Pivot { row: u64, col: u64, to: u8 },
+}
+
+priv fn rs_capacity(s: RsState, t: RsPivot, j: u64) -> f64 {
+    t.prices[j].abs() * (s.bounds[j].hi - s.bounds[j].lo)
+}
+
+priv fn rs_dual(a: RsSimplex, s: RsState, mut t: RsPivot, row: u64, sign: f64, bland: bool) -> RsStep {
+    let largest = 1.0
+    if !t.support.is_empty() {
+        for j in t.support { largest = std.num.max(largest, t.prices[j].abs()) }
+    } else {
+        let lanes = [1.0f64, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+        for j in 0..t.prices.len() { lanes[j % 8] = std.num.max(lanes[j % 8], t.prices[j].abs()) }
+        for v in lanes { largest = std.num.max(largest, v) }
+    }
+    let limit = 1e-8 * largest
+    let to: u8 = if sign > 0.0 { 1 } else { 2 }
+    let leaving = a.basic[row]
+    let gap = (s.z[leaving] - rs_endpoint(s.bounds[leaving], to)).abs()
+    let col = rs_visit(mut t, s, sign, limit, bland, false)
+    if col == std.u64.MAX { return .Infeasible { row: row, sign: sign } }
+    if t.dual && !bland && t.remaining > 1 && rs_capacity(s, t, col) < gap {
+        let _ = rs_visit(mut t, s, sign, limit, bland, true)
+        t.flips.sort_by { (x: RsFlip, y: RsFlip) -> Ordering =>
+            if x.ratio < y.ratio { .Less } else if x.ratio > y.ratio { .Greater }
+            else if x.magnitude > y.magnitude { .Less } else if x.magnitude < y.magnitude { .Greater }
+            else { x.column.cmp(y.column) }
+        }
+        let count = 0u64
+        while count + 1 < t.flips.len() && count + 1 < t.remaining {
+            let width = rs_capacity(s, t, t.flips[count].column)
+            if width >= gap { break }
+            gap -= width
+            count += 1
+        }
+        col = t.flips[count].column
+        while t.flips.len() > count { let _ = t.flips.pop() ?? break }
+    }
+    rs_column(a, mut t, col)
+    .Pivot { row: row, col: col, to: to }
+}
+
+priv fn rs_primal(a: RsSimplex, s: RsState, mut t: RsPivot, col: u64, sign: f64, margin: f64) -> RsStep {
+    let to: u8 = if sign > 0.0 { 2 } else { 1 }
+    let distance = (rs_endpoint(s.bounds[col], to) - s.z[col]).abs()
+    let max_step = distance
+    let first = std.u64.MAX
+    let largest = 0.0
+    let row = std.u64.MAX
+    let side = to
+    // Harris ratio test, preserving the first occurrence of pivot ties.
+    for pass in 0..2 {
+        if pass == 1 && distance <= max_step { first = col }
+        for i in 0..a.basic.len() {
+            let rate = -t.direction[i] * sign
+            if rate.abs() <= 1e-8 { continue }
+            let j = a.basic[i]
+            let target: u8 = if rate > 0.0 { 2 } else { 1 }
+            let end = rs_endpoint(s.bounds[j], target)
+            let limit = std.num.max((end - s.z[j]) / rate, 0.0)
+            if !limit.is_finite() { continue }
+            if pass == 0 {
+                if j < a.columns.ptr.len() - 1 && s.z[j] == 0.0 && end == 0.0 { max_step = 0.0 }
+                else { max_step = std.num.min(max_step, limit + margin / rate.abs()) }
+            } else if limit <= max_step && (if margin == 0.0 { j < first } else { rate.abs() > largest }) {
+                first = j
+                largest = rate.abs()
+                row = i
+                side = target
+            }
+        }
+    }
+    if row != std.u64.MAX {
+        rs_row(a, mut t, row)
+        return .Pivot { row: row, col: col, to: side }
+    }
+    if distance.is_finite() { .Flip { col: col, to: to } } else { .Unbounded { col: col, sign: sign } }
+}
+
+priv fn rs_next(a: RsSimplex, s: RsState, mut t: RsPivot, eps: f64, dual_eps: f64, bland: bool) -> RsStep {
+    let leaving = rs_leaving(a, s, t, eps, bland)
+    let row = leaving.row
+    let sign = leaving.sign
+    let col = std.u64.MAX
+    if row == std.u64.MAX || !t.dual {
+        for j in 0..s.reduced.len() {
+            let r = s.reduced[j]
+            if r.abs() > dual_eps && rs_allows(s.bounds[j], a.side[j], -r)
+                && (col == std.u64.MAX || r * r * s.edge[col] > s.reduced[col] * s.reduced[col] * s.edge[j]) {
+                col = j
+                if bland || row != std.u64.MAX { break }
+            }
+        }
+    }
+    t.primal = row == std.u64.MAX
+    t.dual = !t.primal && col == std.u64.MAX
+    if !t.primal {
+        rs_row(a, mut t, row)
+        return rs_dual(a, s, mut t, row, sign, bland)
+    }
+    if col != std.u64.MAX {
+        rs_column(a, mut t, col)
+        return rs_primal(a, s, mut t, col, if s.reduced[col] < 0.0 { 1.0 } else { -1.0 },
+                         if bland { 0.0 } else { eps * 0.5 })
+    }
+    for j in 0..a.side.len() {
+        if a.side[j] == 3 && s.reduced[j] == 0.0 {
+            rs_column(a, mut t, j)
+            for dir in [1.0f64, -1.0] {
+                let step = rs_primal(a, s, mut t, j, dir, 0.0)
+                if step is .Pivot { .. } { return move step }
+            }
+        }
+    }
+    .Optimal
+}
+
+priv fn rs_flips(mut a: RsSimplex, mut s: RsState, mut t: RsPivot) {
+    let n = a.columns.ptr.len() - 1
+    for v in mut t.cross { v = 0.0 }
+    for f in t.flips {
+        let j = f.column
+        let to: u8 = if a.side[j] == 1 { 2 } else { 1 }
+        let value = rs_endpoint(s.bounds[j], to)
+        let delta = value - s.z[j]
+        if j < n {
+            for k in a.columns.ptr[j].to_u64()..a.columns.ptr[j + 1].to_u64() {
+                t.cross[a.columns.col[k].to_u64()] -= delta * a.columns.val[k]
+            }
+        } else { t.cross[j - n] -= delta }
+        s.z[j] = value
+        a.side[j] = to
+        rs_set_move(mut t.moves, j, s.bounds[j], to)
+    }
+    t.violations.clear()
+    t.flips.clear()
+    rs_forward(a.factor, mut t.cross)
+    for i in 0..a.basic.len() { s.z[a.basic[i]] += t.cross[i] }
+}
+
+priv fn rs_move(a: RsSimplex, mut s: RsState, t: RsPivot, col: u64, delta: f64) {
+    s.z[col] += delta
+    if !t.affected.is_empty() && delta.is_finite() {
+        for i in t.affected { s.z[a.basic[i]] -= delta * t.direction[i] }
+        return
+    }
+    for i in 0..a.basic.len() { s.z[a.basic[i]] -= delta * t.direction[i] }
+}
+
+priv fn rs_pivot(mut a: RsSimplex, mut s: RsState, mut t: RsPivot, row: u64, col: u64, to: u8) -> bool {
+    let leaving = a.basic[row]
+    let bound = rs_endpoint(s.bounds[leaving], to)
+    let d = t.direction[row]
+    if !d.is_finite() || d.abs() < 1e-12 || d.abs() < 1e-8 && (d - t.prices[col]).abs() > 1e-6 * d.abs() {
+        return false
+    }
+    let delta = (s.z[leaving] - bound) / d
+    rs_move(a, mut s, t, col, delta)
+    s.z[leaving] = bound
+    let price = s.reduced[col] / d
+    let indexed = t.dual && !t.support.is_empty() && price.is_finite()
+    if !indexed || t.affected.is_empty() || !delta.is_finite() { t.violations.clear() }
+    if indexed {
+        for j in t.support {
+            if a.side[j] != 0 { s.reduced[j] -= price * t.prices[j] }
+        }
+    } else if t.dual {
+        for j in 0..s.reduced.len() { s.reduced[j] -= price * t.prices[j] }
+    } else {
+        let norm: f64 = 0.0
+        for i in 0..a.basic.len() {
+            if s.reference[a.basic[i]] { norm += t.direction[i] * t.direction[i] }
+        }
+        if s.reference[col] { norm += 1.0 }
+        norm /= d * d
+        let sparse = !t.support.is_empty() && norm.is_finite() && price.is_finite()
+        let count = if sparse { t.support.len() } else { s.edge.len() }
+        for k in 0..count {
+            let j = if sparse { t.support[k] } else { k }
+            let v = t.prices[j]
+            s.edge[j] = std.num.max(s.edge[j], v * v * norm)
+            s.reduced[j] -= price * v
+        }
+        s.edge[leaving] = std.num.max(norm, 1.0)
+    }
+    if !indexed { for j in a.basic { s.reduced[j] = 0.0 } }
+    s.reduced[leaving] = -price
+    s.reduced[col] = 0.0
+    if t.primal && !a.retain {
+        for w in mut a.weights { w = 1.0 }
+    } else {
+        let norm: f64 = 0.0
+        for i in 0..t.cross.len() {
+            let v = t.prices[a.columns.ptr.len() - 1 + i]
+            t.cross[i] = v
+            norm += v * v
+        }
+        rs_forward(a.factor, mut t.cross)
+        let nrows = if t.affected.is_empty() { a.weights.len() } else { t.affected.len() }
+        for k in 0..nrows {
+            let i = if t.affected.is_empty() { k } else { t.affected[k] }
+            let v = t.direction[i] / d
+            a.weights[i] = std.num.max(a.weights[i] + v * (v * norm - 2.0 * t.cross[i]), 1e-12)
+        }
+        a.weights[row] = norm / (d * d)
+    }
+    rs_update(mut a.factor, row, t.direction, t.affected)
+    rs_set_move(mut t.moves, leaving, s.bounds[leaving], to)
+    rs_set_move(mut t.moves, col, s.bounds[col], 0)
+    a.basic[row] = col
+    a.side[leaving] = to
+    a.side[col] = 0
+    true
+}
+
+@overflow(wrap)
+priv fn rs_perturb(mut s: RsState, sides: Vec<u8>) {
+    let seed = 17u64
+    for j in 0..sides.len() {
+        seed = seed * 6364136223846793005 + 1
+        let delta = 1e-5 * (1.0 + (seed >> 32).to_f64() / 4294967296.0)
+        let shift = if sides[j] == 1 { delta } else if sides[j] == 2 { -delta } else { 0.0 }
+        s.shifts.push(shift)
+        s.reduced[j] += shift
+    }
+}
+
+priv fn rs_violations(a: RsSimplex, s: RsState, eps: f64) -> u64 {
+    let count = 0u64
+    for j in a.basic {
+        if (std.num.clamp(s.z[j], s.bounds[j].lo, s.bounds[j].hi) - s.z[j]).abs() > eps { count += 1 }
+    }
+    count
+}
+
+priv fn rs_open(s: RsState, eps: f64) -> bool {
+    for j in 0..s.z.len() {
+        if s.reduced[j] < -eps && !s.bounds[j].hi.is_finite()
+            || s.reduced[j] > eps && !s.bounds[j].lo.is_finite() { return true }
+    }
+    false
+}
+
+priv fn rs_refactor(mut a: RsSimplex, p: Problem, mut s: RsState, mut t: RsPivot) -> bool {
+    if !rs_rebuild(mut a.factor, a.columns, mut a.basic, mut a.weights) { return false }
+    for v in mut s.edge { v = 1.0 }
+    rs_refresh(mut a, p, mut s)
+    t.violations.clear()
+    t.dual = false
+    true
+}
+
+priv fn rs_run(mut a: RsSimplex, p: Problem, opts: Settings, mut s: RsState, mut it: u64, eps: f64, aux: bool) -> str {
+    let m = a.basic.len()
+    let n = p.c.len()
+    let cost: f64 = 0.0
+    for v in p.c { cost = std.num.max(cost, v.abs()) }
+    let dual_eps = eps * std.num.min(cost, 1.0)
+    let strict = opts.tol * std.num.min(cost, 1.0)
+    let t = RsPivot { prices: zeros(n + m), direction: zeros(m), cross: zeros(m) }
+    if n + m >= 128 && (m < 2048 || n >= 8 * m) {
+        for _ in 0..((n + 63) / 64) { t.priced.push(0) }
+    }
+    for j in 0..a.side.len() {
+        if j % 8 == 0 { t.moves.push(RsMoves {}) }
+        rs_set_move(mut t.moves, j, s.bounds[j], a.side[j])
+    }
+    let checkpoint: Vec<u8> = []
+    let interval = 1u64
+    let remaining = 0u64
+    let bland = false
+    let refreshed = false
+    let stalled = 0u64
+    let previous = std.u64.MAX
+    let attempted = a.retain
+    loop {
+        if !rs_check_state(a, s, mut t, eps) { return "NumericalError" }
+        if !refreshed && a.side == checkpoint {
+            if bland { return "NumericalError" }
+            bland = true
+            remaining = 0
+        }
+        refreshed = false
+        if remaining == 0 {
+            checkpoint = a.side.clone()
+            remaining = interval
+            if interval <= std.u64.MAX / 2 { interval *= 2 }
+        }
+        remaining -= 1
+        t.remaining = opts.limit - it
+        let step = rs_next(a, s, mut t, eps, dual_eps, bland)
+        if !s.shifts.is_empty() && (!t.dual || !(step is .Pivot { .. })) {
+            s.shifts.clear()
+            t.flips.clear()
+            if !rs_refactor(mut a, p, mut s, mut t) { return "NumericalError" }
+            remaining = 0
+            refreshed = true
+            continue
+        }
+        if step is .Optimal && dual_eps > strict && rs_open(s, strict) {
+            step = rs_next(a, s, mut t, eps, strict, bland)
+        }
+        if step is .Optimal { return "Optimal" }
+        if it >= opts.limit { return "IterationLimit" }
+        if expired(opts.deadline) { return "TimeLimit" }
+        match step {
+            .Flip { col, to } => {
+                let target = rs_endpoint(s.bounds[col], to)
+                let delta = target - s.z[col]
+                rs_move(a, mut s, t, col, delta)
+                s.z[col] = target
+                a.side[col] = to
+                t.violations.clear()
+                rs_set_move(mut t.moves, col, s.bounds[col], to)
+                it += 1
+            },
+            .Pivot { row, col, to } => {
+                if !t.flips.is_empty() {
+                    it += t.flips.len()
+                    rs_flips(mut a, mut s, mut t)
+                }
+                if !attempted && t.dual && !aux && s.reduced[col].abs() <= dual_eps {
+                    stalled += 1
+                } else { stalled = 0; previous = std.u64.MAX }
+                if !rs_pivot(mut a, mut s, mut t, row, col, to) { return "NumericalError" }
+                it += 1
+                if stalled == 64 {
+                    let count = rs_violations(a, s, eps)
+                    if count >= previous { attempted = true; rs_perturb(mut s, a.side) }
+                    previous = count
+                    stalled = 0
+                }
+                let changes = a.factor.updates.pivots.len()
+                if t.direction[row].abs() < 1e-8 || changes >= std.num.clamp(n, 32, 100)
+                    || changes >= 24 && a.factor.update_nnz > std.num.max(a.factor.factor_nnz, n) * 2 {
+                    if !rs_refactor(mut a, p, mut s, mut t) { return "NumericalError" }
+                }
+            },
+            .Unbounded { .. } => return if aux { "NumericalError" } else { "Unbounded" },
+            .Infeasible { .. } => return if aux { "NumericalError" } else { "Infeasible" },
+            .Optimal => return "Optimal",
+        }
+    }
+}
+
+priv fn rs_restore(mut a: RsSimplex, basis: Vec<u8>) -> bool {
+    if basis.len() != a.side.len() { return false }
+    let m = a.basic.len()
+    a.basic.clear()
+    for j in 0..basis.len() {
+        if basis[j] > 3 { return false }
+        a.side[j] = basis[j]
+        if basis[j] == 0 { a.basic.push(j) }
+    }
+    a.basic.len() == m && rs_rebuild(mut a.factor, a.columns, mut a.basic, mut a.weights)
+}
+
+pub fn ref_simplex_tableau(p: Problem, basis: Vec<u8>, j: u64) -> Option<Vec<f64>> {
+    let a = rs_new(p)
+    if !rs_restore(mut a, basis) { return .None }
+    rs_tableau(a, p.c.len(), j)
+}
+
+priv fn rs_tableau(a: RsSimplex, n: u64, j: u64) -> Option<Vec<f64>> {
+    for i in 0..a.basic.len() {
+        if a.basic[i] == j {
+            let prices = zeros(a.basic.len())
+            prices[i] = -a.scale[j]
+            rs_reverse(a.factor, mut prices)
+            for k in 0..prices.len() { prices[k] /= a.scale[n + k] }
+            return .Some(move prices)
+        }
+    }
+    .None
+}
+
+pub fn ref_simplex_basis(p: Problem, opts: Settings, basis: Vec<u8>) -> Solution {
+    let a = rs_new(p)
+    if !basis.is_empty() {
+        if !rs_restore(mut a, basis) { return Solution { status: "NumericalError" } }
+        a.retain = true
+    }
+    rs_solve(mut a, p, opts, basis.is_empty())
+}
+
+priv fn rs_solve(mut a: RsSimplex, p: Problem, opts: Settings, cold: bool) -> Solution {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    let eps = std.num.clamp(opts.tol, 1e-8, 1e-7)
+    let it = 0u64
+    let s = rs_start(mut a, p, false)
+    if cold && opts.limit > 0 && !expired(opts.deadline)
+        && rs_violations(a, s, 0.0) > 0 && rs_open(s, 0.0) {
+        for j in 0..n { a.side[j] = if s.reduced[j] < 0.0 { 2 } else { 1 } }
+        let aux = rs_start(mut a, p, true)
+        let phase = opts
+        phase.limit = std.num.min(opts.limit, 10 * m)
+        if rs_run(mut a, p, phase, mut aux, mut it, eps, true) == "NumericalError" {
+            a = rs_new(p)
+        } else {
+            for j in 0..a.side.len() {
+                if a.side[j] != 0 { a.side[j] = rs_priced(a.bounds[j], aux.reduced[j]) }
+            }
+        }
+        s = rs_start(mut a, p, false)
+    }
+    loop {
+        let status = rs_run(mut a, p, opts, mut s, mut it, eps, false)
+        if !s.shifts.is_empty() { s = rs_start(mut a, p, false) }
+        let x = zeros(n)
+        let y = zeros(m)
+        for j in 0..n { x[j] = s.z[j] * a.scale[j] }
+        for i in 0..m { y[i] = s.reduced[n + i] / a.scale[n + i] }
+        let d = rs_candidate(a, p, s, opts, status == "Optimal", mut x, mut y)
+        let worst = rp_worst(d)
+        if status == "Optimal" && worst > opts.tol {
+            if expired(opts.deadline) { status = "TimeLimit" }
+            else if eps > opts.tol / 1e3 {
+                eps = std.num.min(opts.tol, eps / 10.0)
+                s = rs_start(mut a, p, false)
+                continue
+            } else { status = "NumericalError" }
+        }
+        a.reported = .Some(d)
+        return Solution { status: move status, x: move x, y: move y, iterations: it, basis: a.side.clone() }
+    }
+}
+
+pub fn ref_simplex(p: Problem, s: Settings) -> Solution {
+    ref_simplex_basis(p, s, [])
+}

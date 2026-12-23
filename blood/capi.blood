@@ -1,0 +1,467 @@
+namespace jkopt
+
+@repr(C) @derive(Copy)
+pub struct CSettings {
+    method: u32 = 0
+    threads: u32 = 1
+    tolerance: f64 = 1e-4
+    time_limit: f64 = std.f64.INFINITY
+    iteration_limit: u64 = std.u64.MAX
+    node_limit: u64 = 10000
+}
+
+extern service CHandles {
+    fn alloc(size: u64) -> Option<std.ffi.MutPtr<u8>> = "malloc"
+    fn release(p: std.ffi.MutPtr<u8>) = "free"
+    fn error() -> std.ffi.Ptr<u8> = "jkopt_abi_error"
+    fn fail_code(code: i32, msg: std.ffi.CStr) -> i32 = "jkopt_abi_fail"
+    fn control() -> Option<std.ffi.MutPtr<u8>> = "jkopt_abi_new"
+    fn retain(p: std.ffi.MutPtr<u8>) = "jkopt_abi_retain"
+    fn drop_control(p: std.ffi.MutPtr<u8>) = "jkopt_abi_release"
+    fn cancel(p: std.ffi.MutPtr<u8>, request: i32) -> i32 = "jkopt_abi_cancel"
+    fn progress(p: std.ffi.MutPtr<u8>, out: std.ffi.MutPtr<u8>) = "jkopt_abi_progress"
+}
+
+@export("jkopt_settings_default")
+pub fn c_default() -> CSettings { CSettings {} }
+
+@export("jkopt_last_error")
+pub fn c_error() -> std.ffi.Ptr<u8> needs { CHandles } { CHandles.error() }
+
+@export("jkopt_control_new")
+pub fn c_control_new(arg_out: Option<std.ffi.MutPtr<std.ffi.MutPtr<u8>>>) -> i32 {
+    let out = arg_out ?? std.ffi.MutPtr.null<std.ffi.MutPtr<u8>>()
+    provide { CHandles } {
+        provide { std.Unsafe } {
+            if out.is_null() { return CHandles.fail_code(1, c"null output") }
+            let p = CHandles.control() ?? std.ffi.MutPtr.null<u8>()
+            out.write(p)
+            if p.is_null() { return CHandles.fail_code(6, c"allocation failed") }
+            0
+        }
+    }
+}
+
+@export("jkopt_control_cancel")
+pub fn c_cancel(arg_p: Option<std.ffi.MutPtr<u8>>) -> i32 needs { CHandles } {
+    let p = arg_p ?? std.ffi.MutPtr.null<u8>()
+    if p.is_null() { return CHandles.fail_code(1, c"null control") }
+    CHandles.cancel(p, 1)
+    0
+}
+
+@export("jkopt_control_reset")
+pub fn c_reset(arg_p: Option<std.ffi.MutPtr<u8>>) -> i32 needs { CHandles } {
+    let p = arg_p ?? std.ffi.MutPtr.null<u8>()
+    if p.is_null() { return CHandles.fail_code(1, c"null control") }
+    CHandles.cancel(p, 0)
+    0
+}
+
+@export("jkopt_control_progress")
+pub fn c_progress(arg_p: Option<std.ffi.MutPtr<u8>>, arg_out: Option<std.ffi.MutPtr<u8>>) -> i32 needs { CHandles } {
+    let p = arg_p ?? std.ffi.MutPtr.null<u8>()
+    let out = arg_out ?? std.ffi.MutPtr.null<u8>()
+    if p.is_null() || out.is_null() { return CHandles.fail_code(1, c"null progress argument") }
+    CHandles.progress(p, out)
+    0
+}
+
+@export("jkopt_control_free")
+pub fn c_control_free(arg_p: Option<std.ffi.MutPtr<u8>>) needs { CHandles } {
+    let p = arg_p ?? std.ffi.MutPtr.null<u8>()
+    if !p.is_null() { CHandles.drop_control(p) }
+}
+
+@repr(C) @derive(Copy)
+pub struct CInfo {
+    status: i32 = 8
+    num_x: u64 = 0
+    num_y: u64 = 0
+    objective: f64 = std.f64.NAN
+    bound: f64 = std.f64.NAN
+    gap: f64 = std.f64.NAN
+    primal: f64 = std.f64.NAN
+    dual: f64 = std.f64.NAN
+    iterations: u64 = 0
+    nodes: u64 = 0
+    seconds: f64 = 0.0
+}
+
+// Only flat Copy data lives across C calls. Each handle owns its own
+// packed arrays. A solver additionally retains its shared control.
+@repr(C) @derive(Copy)
+pub struct CHandle {
+    model: std.ffi.MutPtr<u64> = std.ffi.MutPtr.null<u64>()
+    simplex: std.ffi.MutPtr<u64> = std.ffi.MutPtr.null<u64>()
+    reuses: u64 = 0
+    work: std.ffi.MutPtr<u64> = std.ffi.MutPtr.null<u64>()
+    point: std.ffi.MutPtr<u64> = std.ffi.MutPtr.null<u64>()
+    control: std.ffi.MutPtr<u8> = std.ffi.MutPtr.null<u8>()
+    settings: CSettings = CSettings {}
+    info: CInfo = CInfo {}
+    integer: u64 = 0
+}
+
+priv fn c_null() -> i32 needs { CHandles } { CHandles.fail_code(1, c"null pointer") }
+priv fn c_invalid() -> i32 needs { CHandles } { CHandles.fail_code(2, c"invalid argument") }
+priv fn c_unsupported() -> i32 needs { CHandles } { CHandles.fail_code(3, c"unsupported model or method") }
+priv fn c_oom() -> i32 needs { CHandles } { CHandles.fail_code(6, c"allocation failed") }
+
+priv fn c_dispose(h: CHandle) needs { CHandles, std.Unsafe } {
+    c_free_block(h.model)
+    c_free_block(h.point)
+    c_free_block(h.work)
+    c_free_block(h.simplex)
+    if !h.control.is_null() { CHandles.drop_control(h.control) }
+}
+
+priv fn c_store(out: std.ffi.MutPtr<std.ffi.MutPtr<CHandle>>, h: CHandle) -> i32 needs { CHandles, std.Unsafe } {
+    let ptr = CHandles.alloc(std.mem.size_of<CHandle>()) ?? std.ffi.MutPtr.null<u8>()
+    if ptr.is_null() {
+        c_dispose(h)
+        return c_oom()
+    }
+    let dst = std.ffi.MutPtr.from_raw<CHandle>(ptr.raw())
+    dst.write(h)
+    out.write(dst)
+    0
+}
+
+priv fn c_pack(v: Vec<u64>) -> std.ffi.MutPtr<u64> needs { CHandles, std.Unsafe } {
+    let ptr = std.ffi.MutPtr.from_raw<u64>((CHandles.alloc(8 * v.len()) ?? std.ffi.MutPtr.null<u8>()).raw())
+    if !ptr.is_null() {
+        for i in 0..v.len() { ptr.write_at(i, v[i]) }
+    }
+    ptr
+}
+
+priv fn c_push(mut out: Vec<u64>, v: Vec<f64>) {
+    out.push(v.len())
+    for value in v { out.push(value.to_bits()) }
+}
+
+priv fn c_push_matrix(mut out: Vec<u64>, a: Csr) {
+    out.push(a.ptr.len())
+    for v in a.ptr { out.push(v) }
+    out.push(a.col.len())
+    for j in a.col { out.push(j) }
+    c_push(mut out, a.val)
+}
+
+priv fn c_pack_model(p: Problem) -> std.ffi.MutPtr<u64> needs { CHandles, std.Unsafe } {
+    let count = 14 + 3 * p.c.len() + 2 * p.row_lower.len()
+        + p.a.ptr.len() + 2 * p.a.val.len() + p.q.ptr.len() + 2 * p.q.val.len()
+    for cone in p.cones { count += 2 + cone.offset.len() }
+    let buf: Vec<u64> = Vec.with_capacity(count)
+    buf.push(if p.maximize { 1 } else { 0 })
+    buf.push(p.c0.to_bits())
+    c_push(mut buf, p.c)
+    c_push(mut buf, p.lower)
+    c_push(mut buf, p.upper)
+    c_push(mut buf, p.row_lower)
+    c_push(mut buf, p.row_upper)
+    c_push_matrix(mut buf, p.a)
+    c_push_matrix(mut buf, p.q)
+    buf.push(p.cones.len())
+    for cone in p.cones {
+        buf.push(cone.start)
+        c_push(mut buf, cone.offset)
+    }
+    c_pack(buf)
+}
+
+priv struct CReader {
+    data: std.ffi.MutPtr<u64>
+    pos: u64 = 0
+}
+
+priv fn CReader.word(mut r: CReader) -> u64 needs { std.Unsafe } {
+    let v = r.data.read_at(r.pos)
+    r.pos += 1
+    v
+}
+
+priv fn CReader.values(mut r: CReader) -> Vec<f64> needs { std.Unsafe } {
+    let n = r.word()
+    let v: Vec<f64> = Vec.with_capacity(n)
+    for _ in 0..n { v.push(std.f64.from_bits(r.word())) }
+    move v
+}
+
+priv fn CReader.indices(mut r: CReader) -> Vec<u64> needs { std.Unsafe } {
+    let n = r.word()
+    let v: Vec<u64> = Vec.with_capacity(n)
+    for _ in 0..n { v.push(r.word()) }
+    move v
+}
+
+priv fn CReader.matrix(mut r: CReader) -> Csr needs { std.Unsafe } {
+    let a = Csr {}
+    a.ptr = r.indices()
+    a.col = r.indices()
+    a.val = r.values()
+    move a
+}
+
+priv fn CReader.matches(mut r: CReader, a: Csr) -> bool needs { std.Unsafe } {
+    if r.word() != a.ptr.len() { return false }
+    for i in a.ptr { if r.word() != i { return false } }
+    if r.word() != a.col.len() { return false }
+    for i in a.col { if r.word() != i { return false } }
+    if r.word() != a.val.len() { return false }
+    for x in a.val { if r.word() != x.to_bits() { return false } }
+    true
+}
+
+priv fn c_work(p: Problem, h: CHandle) -> DirectWork needs { std.Unsafe } {
+    if h.work.is_null() { return DirectWork {} }
+    let r = CReader { data: h.work }
+    let count = r.word()
+    if !r.matches(p.a) || !r.matches(p.q) { return DirectWork {} }
+    let w = DirectWork { factorizations: count, ready: true }
+    w.d = r.values()
+    if w.d.len() != p.c.len() { return DirectWork {} }
+    w.penalty = std.f64.from_bits(r.word())
+    let size = p.c.len() + p.row_lower.len()
+    for _ in 0..size {
+        let scale = std.f64.from_bits(r.word())
+        w.split.push(DirectSplit { scale, penalty: std.f64.from_bits(r.word()) })
+    }
+    w.factor.diag = r.values()
+    for _ in 0..size {
+        w.factor.order.push(r.word())
+        w.factor.position.push(0)
+    }
+    for k in 0..size { w.factor.position[w.factor.order[k]] = k }
+    w.factor.transpose = r.matrix()
+    for _ in 0..size {
+        let entries = r.word()
+        let column: Vec<DirectEntry> = Vec.with_capacity(entries)
+        for _ in 0..entries {
+            let row = r.word()
+            column.push(DirectEntry { row, value: std.f64.from_bits(r.word()) })
+        }
+        w.factor.columns.push(move column)
+    }
+    move w
+}
+
+priv fn CReader.etas(mut r: CReader) -> Vec<BasisEta> needs { std.Unsafe } {
+    let count = r.word()
+    let columns: Vec<BasisEta> = Vec.with_capacity(count)
+    for _ in 0..count {
+        let row = r.word()
+        let diagonal = std.f64.from_bits(r.word())
+        let n = r.word()
+        let off: Vec<DirectEntry> = Vec.with_capacity(n)
+        for _ in 0..n {
+            let i = r.word()
+            off.push(DirectEntry { row: i, value: std.f64.from_bits(r.word()) })
+        }
+        columns.push(BasisEta { row, diagonal, off: move off })
+    }
+    move columns
+}
+
+priv fn c_restore_simplex(p: Problem, h: CHandle, sides: [u8], mut b: Revised, mut f: BasisLU) -> bool needs { std.Unsafe } {
+    if h.simplex.is_null() { return false }
+    let r = CReader { data: h.simplex }
+    if r.word() != p.c.len() || !r.matches(p.a) { return false }
+    for j in 0..b.status.len() {
+        let side = r.word().to_u8()
+        if !sides.is_empty() && (sides[j] == 0) != (side == 0) { return false }
+        b.status[j] = side
+    }
+    b.basic = r.indices()
+    f.entries = r.word()
+    f.fill = r.word()
+    f.lower = r.etas()
+    f.upper = r.etas()
+    f.updates = r.etas()
+    true
+}
+
+priv fn c_model(h: CHandle) -> Problem needs { std.Unsafe } {
+    let r = CReader { data: h.model }
+    let p = Problem {}
+    p.maximize = r.word() != 0
+    p.c0 = std.f64.from_bits(r.word())
+    p.c = r.values()
+    p.lower = r.values()
+    p.upper = r.values()
+    p.row_lower = r.values()
+    p.row_upper = r.values()
+    p.a = r.matrix()
+    p.q = r.matrix()
+    let count = r.word()
+    for _ in 0..count {
+        let start = r.word()
+        p.cones.push(Cone { start, offset: r.values() })
+    }
+    move p
+}
+
+priv fn c_replace(dst: std.ffi.MutPtr<CHandle>, p: Problem) -> i32 needs { std.Unsafe, CHandles } {
+    if !valid_bounds(p.lower, p.upper) { return CHandles.fail_code(2, c"invalid variable bounds") }
+    if !valid_model(p) { return c_invalid() }
+    let model = c_pack_model(p)
+    if model.is_null() { return c_oom() }
+    let h = dst.read()
+    c_free_block(h.model)
+    h.model = model
+    dst.write(h)
+    0
+}
+
+priv fn c_array(ptr: std.ffi.Ptr<f64>, n: u64, fallback: f64) -> Vec<f64> needs { std.Unsafe } {
+    let v: Vec<f64> = Vec.with_capacity(n)
+    for i in 0..n { v.push(if ptr.is_null() { fallback } else { ptr.read_at(i) }) }
+    move v
+}
+
+priv fn c_matrix(mut a: Csr, m: u64, n: u64, row: std.ffi.Ptr<u32>, col: std.ffi.Ptr<u32>,
+                 val: std.ffi.Ptr<f64>, sign: f64) -> i32 needs { std.Unsafe, CHandles } {
+    if row.is_null() { return c_null() }
+    if row.read() != 0 { return c_invalid() }
+    let count = row.read_at(m).to_u64()
+    if count > 0 && (col.is_null() || val.is_null()) { return c_null() }
+    for i in 0..m {
+        let end = row.read_at(i + 1).to_u64()
+        if end > count || end < a.ptr[i] { return c_invalid() }
+        for k in a.ptr[i]..end {
+            let j = col.read_at(k).to_u64()
+            if j >= n || (k > a.ptr[i] && a.col[k - 1] >= j) { return c_invalid() }
+            a.col.push(j)
+            a.val.push(sign * val.read_at(k))
+        }
+        a.ptr.push(end)
+    }
+    0
+}
+priv fn c_valid_settings(s: CSettings) -> bool {
+    s.threads > 0 && s.tolerance.is_finite() && s.tolerance > 0.0 && s.time_limit >= 0.0
+        && (s.time_limit < 18446744073709551616.0 || s.time_limit == std.f64.INFINITY)
+}
+
+priv fn c_output(dst: std.ffi.MutPtr<f64>, values: Vec<f64>) needs { std.Unsafe } {
+    if !dst.is_null() {
+        for i in 0..values.len() { dst.write_at(i, values[i]) }
+    }
+}
+
+priv fn c_status(status: str) -> i32 {
+    match status {
+        "Optimal" => 0,
+        "Infeasible" => 1,
+        "Unbounded" | "UnboundedRelaxation" => 2,
+        "IterationLimit" => 3,
+        "TimeLimit" => 4,
+        "NodeLimit" => 5,
+        "Interrupted" => 6,
+        "NumericalError" => 7,
+        _ => 8,
+    }
+}
+
+priv fn c_point(p: Problem, h: CHandle) -> Solution needs { std.Unsafe } {
+    let r = CReader { data: h.point }
+    let x = r.values()
+    let y = r.values()
+    if p.maximize { for v in mut y { v = -v } }
+    Solution { status: "Optimal", x: move x, y: move y }
+}
+
+priv fn c_pack_point(p: Problem, s: Solution) -> std.ffi.MutPtr<u64> needs { CHandles, std.Unsafe } {
+    let v: Vec<u64> = []
+    c_push(mut v, s.x)
+    v.push(s.y.len())
+    for y in s.y { v.push((if p.maximize { -y } else { y }).to_bits()) }
+    c_pack(v)
+}
+
+priv fn c_run(mut p: Problem, h: CHandle, method: u64,
+              out: std.ffi.MutPtr<std.ffi.MutPtr<CHandle>>, solver: std.ffi.MutPtr<CHandle>)
+              -> i32 needs { CHandles, ControlApi, std.Unsafe, std.tasks.Tasks } {
+    let start = std.perf.now_ns()
+    let opt = h.settings
+    let s = Settings { automatic: method == 0, tol: opt.tolerance, limit: opt.iteration_limit, threads: opt.threads.to_u64() }
+    if opt.time_limit * 1e9 < (std.u64.MAX - start).to_f64() {
+        s.deadline = start + (opt.time_limit * 1e9).round().to_u64()
+    }
+    let ctrl = h.control.raw()
+    let reuse = method <= 3
+    let warm = if reuse && !h.point.is_null() { c_point(p, h) } else { Solution { status: "" } }
+    let sol = if method == 3 || (method == 0 && !p.q.val.is_empty() && p.cones.is_empty()) {
+        c_direct(solver, p, s, ctrl, std.mem.take(mut warm.x), std.mem.take(mut warm.y))
+    } else if method == 2 || (method == 0 && p.cones.is_empty()) {
+        c_simplex(solver, p, s, ctrl, method == 0, [], std.mem.take(mut warm.x), std.mem.take(mut warm.y))
+    } else {
+        solve_native(mut p, method, s, opt.node_limit, ctrl, std.mem.take(mut warm.x), std.mem.take(mut warm.y))
+    }
+    if sol.status == "InvalidModel" || sol.status == "InvalidSettings" || sol.status == "Unsupported" {
+        return c_unsupported()
+    }
+    let integer = method == 5
+    let retain = !solver.is_null() && (sol.status == "Optimal" || sol.status == "IterationLimit"
+        || sol.status == "TimeLimit" || sol.status == "Interrupted")
+        && finite_vector(sol.x, p.c.len()) && finite_vector(sol.y, p.row_lower.len())
+    normalize_point(p, mut sol, integer)
+    if integer { sol.y = [] }
+    let info = CInfo {
+        status: c_status(sol.status), iterations: sol.iterations, nodes: sol.search.nodes,
+        num_x: sol.x.len(), num_y: sol.y.len(),
+        seconds: (std.perf.now_ns() - start).to_f64() / 1e9,
+    }
+    if integer {
+        let sign = if p.maximize { -1.0 } else { 1.0 }
+        if sol.dual_bound is .Some(b) { info.bound = sign * b }
+        if info.num_x == p.c.len() {
+            info.objective = sign * objective(p, sol.x)
+            info.primal = sol.search.violation
+            info.gap = (info.objective - info.bound).abs() / std.num.max(1.0, info.objective.abs())
+        }
+        report_progress(ctrl, info.iterations, info.nodes, info.objective, info.bound)
+    } else {
+        if diagnostics(p, sol.x, sol.y) is .Some(d) {
+            info.objective = d.objective
+            info.bound = d.dual_objective
+            info.gap = d.gap
+            info.primal = d.primal
+            info.dual = d.dual
+        }
+        report_progress(ctrl, info.iterations, 0, std.f64.NAN, std.f64.NAN)
+        if retain {
+            let warm = c_pack_point(p, sol)
+            if warm.is_null() { return c_oom() }
+            let retained = solver.read()
+            c_free_block(retained.point)
+            retained.point = warm
+            solver.write(retained)
+        }
+    }
+    let point = c_pack_point(p, sol)
+    if point.is_null() { return c_oom() }
+    c_store(out, CHandle { point, info, integer: if integer { 1 } else { 0 } })
+}
+
+priv fn c_free_block(ptr: std.ffi.MutPtr<u64>) needs { CHandles, std.Unsafe } {
+    if !ptr.is_null() { CHandles.release(std.ffi.MutPtr.from_raw<u8>(ptr.raw())) }
+}
+
+priv fn c_free_handle(p: std.ffi.MutPtr<CHandle>) needs { CHandles, std.Unsafe } {
+    if !p.is_null() {
+        c_dispose(p.read())
+        CHandles.release(std.ffi.MutPtr.from_raw<u8>(p.raw()))
+    }
+}
+
+// Validate the signed Hessian at Python model construction time.
+@export("jkopt_check_hessian")
+pub fn c_check_hessian(ptr: [u64], col: [u64], val: [f64], sign: f64) -> i32 {
+    if ptr.is_empty() || (sign != 1.0 && sign != -1.0) { return 2 }
+    let n = ptr.len() - 1
+    let q = Csr { ptr: indices(ptr), col: indices(col), val: doubles(val, sign) }
+    if !valid_csr(q, n, n) || (try validate_hessian(q, 0)).is_err() { return 2 }
+    0
+}

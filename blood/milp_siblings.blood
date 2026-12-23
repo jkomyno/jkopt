@@ -1,0 +1,93 @@
+namespace jkopt
+
+// Only use a rounded warm point after checking every interval and row.
+// Require exact interval membership for a heuristic point.
+priv fn try_incumbent(p: Problem, lo: Vec<f64>, hi: Vec<f64>, move x: Vec<f64>,
+                      mut best: f64, mut result: Solution, start: u64) {
+    for j in p.integers { x[j] = x[j].round() }
+    for j in 0..x.len() {
+        if !x[j].is_finite() || x[j] < lo[j] || x[j] > hi[j] { return }
+    }
+    for i in 0..p.row_lower.len() {
+        let v = dot_row(p.a, i, x)
+        if !v.is_finite() || v < p.row_lower[i] || v > p.row_upper[i] { return }
+    }
+    let value = objective(p, x)
+    if value.is_finite() && value < best {
+        best = value
+        result.x = move x
+        result.status = "Optimal"
+        result.search.violation = 0.0
+        if result.search.first_ns.is_none() { result.search.first_ns = .Some(std.perf.now_ns() - start) }
+    }
+}
+
+// Probe the two children of a binary split in lockstep. Each sweep is
+// charged twice. Neither lane may supply a pruning bound.
+priv fn probe_siblings(p: Problem, seed: Vec<f64>, lo: Vec<f64>, hi: Vec<f64>, split: u64,
+                      s: Settings, start: u64, mut best: f64, mut result: Solution,
+                      progress: |u64, u64, f64, f64| -> bool from {}) {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    let sweeps = std.num.min(32u64, (s.limit - result.iterations) / 2)
+    if sweeps == 0 || p.a.val.len() > 1000000 || lo[split] != 0.0 || hi[split] != 1.0 { return }
+    let tau = zeros(n)
+    let sigma = zeros(m)
+    for i in 0..m {
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let a = p.a.val[k].abs()
+            sigma[i] += a
+            tau[p.a.col[k]] += a
+        }
+        sigma[i] = step_size(sigma[i])
+    }
+    let x = zeros(2 * n)
+    for j in 0..n {
+        tau[j] = step_size(tau[j])
+        for l in 0..2u64 { x[2 * j + l] = if j == split { l.to_f64() } else { seed[j] } }
+    }
+    let bar = zeros(2 * n)
+    let aty = zeros(2 * n)
+    let y = zeros(2 * m)
+    let before = std.perf.now_ns()
+    for sweep in 0..sweeps {
+        if expired(s.deadline) || progress(result.iterations, result.search.nodes, std.f64.NAN, std.f64.NAN) { return }
+        if sweep == 0 { result.search.nodes += 2 }
+        result.iterations += 2
+        for j in 0..n {
+            for l in 0..2u64 {
+                let t = 2 * j + l
+                let v = x[t] - tau[j] * (p.c[j] + aty[t])
+                let next = if j == split { l.to_f64() } else { std.num.clamp(v, lo[j], hi[j]) }
+                bar[t] = 2.0 * next - x[t]
+                x[t] = next
+                aty[t] = 0.0
+            }
+        }
+        for i in 0..m {
+            let sum0 = 0.0
+            let sum1 = 0.0
+            for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+                let j = 2 * p.a.col[k]
+                sum0 += p.a.val[k] * bar[j]
+                sum1 += p.a.val[k] * bar[j + 1]
+            }
+            for l in 0..2u64 {
+                let r = 2 * i + l
+                let z = y[r] / sigma[i] + (if l == 0 { sum0 } else { sum1 })
+                y[r] = sigma[i] * (z - std.num.clamp(z, p.row_lower[i], p.row_upper[i]))
+            }
+            for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+                let j = 2 * p.a.col[k]
+                aty[j] += p.a.val[k] * y[2 * i]
+                aty[j + 1] += p.a.val[k] * y[2 * i + 1]
+            }
+        }
+    }
+    result.search.lp_ns += std.perf.now_ns() - before
+    for l in 0..2u64 {
+        let point = zeros(n)
+        for j in 0..n { point[j] = x[2 * j + l] }
+        try_incumbent(p, lo, hi, move point, mut best, mut result, start)
+    }
+}

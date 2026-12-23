@@ -1,0 +1,373 @@
+namespace jkopt
+
+// These recognizers stop at the boundary of the translated release paths.
+// Returning true signals a possible match, so the caller reports Unsupported.
+priv fn rm_only(v: Vec<f64>, value: f64) -> bool {
+    for x in v { if x != value { return false } }
+    true
+}
+
+priv fn rm_equalities(p: Problem) -> bool {
+    for i in 0..p.row_lower.len() { if p.row_lower[i] != p.row_upper[i] { return false } }
+    true
+}
+
+priv fn rm_flags(n: u64) -> Vec<bool> {
+    let v: Vec<bool> = Vec.with_capacity(n)
+    for _ in 0..n { v.push(false) }
+    move v
+}
+
+priv fn rm_switches(p: Problem, mut binary: Vec<bool>) -> bool {
+    for j in p.integers {
+        if p.upper[j] != 1.0 || binary[j] { return false }
+        binary[j] = true
+    }
+    true
+}
+
+priv struct RmArc {
+    from: Option<u64> = .None
+    to: Option<u64> = .None
+    gate: Option<u64> = .None
+    limit: Option<f64> = .None
+}
+
+priv fn rm_planning(p: Problem, deadline: u64) -> bool {
+    let n = p.c.len()
+    if p.maximize || p.c0 != 0.0 || n < 4 || n > 8192 || p.integers.len() < 2
+        || p.integers.len() >= n || p.row_lower.len() > 8192 || p.a.val.len() > 32768
+        || !rm_only(p.lower, 0.0) { return false }
+    for c in p.c { if c < 0.0 || c > 65535.0 || c.floor() != c { return false } }
+    let binary = rm_flags(n)
+    if !rm_switches(p, mut binary) { return false }
+    let arcs: Vec<RmArc> = Vec.with_capacity(n)
+    let slot: Vec<Option<u64>> = Vec.with_capacity(n)
+    for _ in p.c { arcs.push(RmArc {}); slot.push(.None) }
+    let used = rm_flags(n)
+    let caps: Vec<u64> = []
+    let demand: Vec<i64> = []
+    for i in 0..p.row_lower.len() {
+        if i % 256 == 0 && expired(deadline) { return false }
+        let lo = p.row_lower[i]
+        let hi = p.row_upper[i]
+        let l = p.a.ptr[i]
+        let r = p.a.ptr[i+1]
+        if lo == hi && hi >= 1.0 && hi <= 65535.0 && hi.floor() == hi {
+            for k in l..r {
+                let j = p.a.col[k]
+                let v = p.a.val[k]
+                if binary[j] || v.abs() != 1.0 { return false }
+                if v == 1.0 {
+                    if arcs[j].to is .Some(_) { return false }
+                    arcs[j].to = .Some(demand.len())
+                } else {
+                    if arcs[j].from is .Some(_) { return false }
+                    arcs[j].from = .Some(demand.len())
+                }
+            }
+            demand.push(hi.to_i64())
+        } else if lo == std.f64.NEG_INFINITY && hi == 0.0 && r == l + 2 {
+            let k = if binary[p.a.col[l]] { l + 1 } else { l }
+            let h = l + l + 1 - k
+            let x = p.a.col[k]
+            let y = p.a.col[h]
+            if binary[x] || !binary[y] || used[y] || p.a.val[k] != 1.0
+                || p.a.val[h] >= 0.0 || arcs[x].gate is .Some(_) { return false }
+            arcs[x].gate = .Some(y)
+            arcs[x].limit = .Some(-p.a.val[h])
+            used[y] = true
+        } else if lo == std.f64.NEG_INFINITY && hi >= 1.0 && hi <= 128.0 && hi.floor() == hi {
+            for k in l..r {
+                let j = p.a.col[k]
+                if !binary[j] || p.a.val[k] != 1.0 || slot[j] is .Some(_) { return false }
+                slot[j] = .Some(caps.len())
+            }
+            caps.push(hi.to_u64())
+        } else { return false }
+    }
+    for j in 0..n {
+        if binary[j] {
+            if !used[j] || slot[j] is .None { return false }
+        } else if arcs[j].to is .None { return false }
+    }
+    true
+}
+
+priv fn rm_pricing(p: Problem, deadline: u64) -> bool {
+    let n = p.c.len()
+    if p.integers.len() < 2 || p.integers.len() > 256 || p.integers.len() >= n
+        || n > 8192 || p.row_lower.len() > 1024 || p.a.val.len() > 32768 || p.c0 != 0.0
+        || expired(deadline) || !rm_only(p.lower, 0.0) { return false }
+    for c in p.c { if c.abs() > 65535.0 || c.floor() != c { return false } }
+    let binary = rm_flags(n)
+    if !rm_switches(p, mut binary) { return false }
+    let shared: Vec<u64> = []
+    let capacities: Vec<i64> = []
+    let loads: Vec<Option<u64>> = Vec.with_capacity(n)
+    for _ in p.c { loads.push(.None) }
+    for i in 0..p.row_lower.len() {
+        let l = p.a.ptr[i]
+        let r = p.a.ptr[i+1]
+        let gated = for k in l..r { if binary[p.a.col[k]] { break true } } else { false }
+        if gated { continue }
+        let cap = p.row_upper[i]
+        if l == r || shared.len() == 128 || p.row_lower[i] != std.f64.NEG_INFINITY
+            || cap < 0.0 || cap > 16777216.0 || cap.floor() != cap { return false }
+        for k in l..r {
+            let j = p.a.col[k]
+            let w = p.a.val[k]
+            if w < 1.0 || w > 65535.0 || w.floor() != w || p.upper[j] != 1.0
+                || p.c[j] > 0.0 || loads[j] is .Some(_) { return false }
+            loads[j] = .Some(shared.len())
+        }
+        shared.push(i)
+        capacities.push(cap.to_i64())
+    }
+    !shared.is_empty()
+}
+
+priv fn rm_zero_switches(p: Problem) -> bool {
+    let binary = rm_flags(p.c.len())
+    for j in p.integers {
+        if p.lower[j] != 0.0 || p.upper[j] != 1.0 || p.c[j] != 0.0 || binary[j] { return false }
+        binary[j] = true
+    }
+    true
+}
+
+priv fn rm_schedule(p: Problem) -> bool {
+    if p.maximize || p.c.len() > 602 || p.row_lower.len() > 1154 || p.integers.len() < 2 { return false }
+    let binary = rm_flags(p.c.len())
+    for j in p.integers { binary[j] = p.lower[j] == 0.0 && p.upper[j] == 1.0 }
+    let mate: Vec<Option<u64>> = Vec.with_capacity(p.c.len())
+    for _ in p.c { mate.push(.None) }
+    for i in 0..p.row_lower.len() {
+        let k = p.a.ptr[i]
+        let end = p.a.ptr[i+1]
+        if end == k + 2 {
+            let a = p.a.val[k]
+            let b = p.a.val[k+1]
+            if a == 1.0 && b == 1.0 && p.row_lower[i] == 1.0 && p.row_upper[i] == 1.0 {
+                for q in k..end {
+                    let j = p.a.col[q]
+                    let other = p.a.col[k+k+1-q]
+                    if !binary[j] { return false }
+                    if mate[j] is .Some(old) && old != other { return false }
+                    mate[j] = .Some(other)
+                }
+                continue
+            }
+            if a.abs() == 1.0 && a == -b { return true }
+        }
+        if end == k + 3 { for q in k..end { if p.a.val[q] > 1.0 { return true } } }
+        for q in k..end { if p.a.val[q] == -1.0 { return true } }
+        return false
+    }
+    false
+}
+
+priv fn rm_before_conflict(p: Problem, deadline: u64) -> bool {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    let z = p.a.val.len()
+    let count = p.integers.len()
+    let jobs = n-count
+    if !p.maximize && m <= 1820 && rm_equalities(p) { return false }
+    if rm_planning(p, deadline) { return false }
+    if n <= 4096 && m <= 65536 && z == 2*m && p.c0 == 0.0 && rm_binary(p) && rm_only(p.c,-1.0) {
+        return false
+    }
+    if n <= 32768 && z <= 500000 && rm_binary(p) && p.c0 == 0.0 {
+        let small = for c in p.c { if c.floor() != c || c.abs() > 1e6 { break false } } else { true }
+        if small { for v in p.row_upper { if v > 1.0 && v.is_finite() { return false } } }
+    }
+    if rm_pricing(p, deadline) { return false }
+    if count > 0 && 2*count == n && n <= 131072 && z <= 1000000 && rm_only(p.lower,0.0) {
+        let lower = for v in p.row_lower { if v > 0.0 { break false } } else { true }
+        let upper = lower && (for v in p.row_upper { if v < 0.0 { break false } } else { true })
+        if upper { return false }
+    }
+    if jobs >= 1 && jobs <= 32 && count <= 160 && !p.maximize && p.c0 == 0.0 && rm_zero_switches(p) { return false }
+    if jobs >= 2 && jobs <= 64 && count >= jobs-1 && count <= jobs*jobs/4 && m <= 4*n
+        && rm_zero_switches(p) { return false }
+    if count == n && n <= 32768 && m <= 32768 && z <= 150000 {
+        for v in p.upper { if v > 1.0 { return false } }
+    }
+    if m >= count && !p.maximize && count >= 2 && count <= 10000 && m-count >= 2
+        && m-count <= 2048 && n == 2*count && z == 4*count && rm_only(p.lower,0.0) { return false }
+    if rm_schedule(p) { return false }
+    if n >= 16 && n <= 128 && m > n && m <= 4096 && rm_binary(p) && !expired(deadline) { return false }
+    true
+}
+
+// Integral::Cuts::derive on unchanged, non-equality rows. A tightened row,
+// an omitted term, a residue domain, or parity needs further transformations.
+priv fn rm_gcd(a: i64, b: i64) -> i64 {
+    let n = a
+    let d = b
+    while d != 0 { let r = n % d; n = d; d = r }
+    n
+}
+
+priv fn rm_integral(p: Problem, deadline: u64) -> Option<i64> {
+    let binary = rm_flags(p.c.len())
+    for j in p.integers { binary[j] = true }
+    let step = 0i64
+    for j in 0..p.c.len() {
+        let c = p.c[j]
+        if c == 0.0 { continue }
+        if !binary[j] || c.floor() != c || c.abs() > 2251799813685248.0 { step = 0; break }
+        step = rm_gcd(step, c.abs().to_i64())
+    }
+    let lo = p.row_lower.clone()
+    let hi = p.row_upper.clone()
+    for i in 0..p.row_lower.len() {
+        if i % 128 == 0 && expired(deadline) { break }
+        let l = p.a.ptr[i]
+        let r = p.a.ptr[i+1]
+        let integral = for k in l..r { if !binary[p.a.col[k]] { break false } } else { true }
+        if !integral { continue }
+        let unit = 0i64
+        for k in l..r {
+            let v = p.a.val[k]
+            if v.floor() != v || v.abs() > 2251799813685248.0 { return .None }
+            unit = rm_gcd(unit,v.abs().to_i64())
+        }
+        if unit == 0 { continue }
+        if lo[i].abs() <= 2251799813685248.0 { lo[i] = (-rm_floor_div(-lo[i].ceil().to_i64(),unit)*unit).to_f64() }
+        if hi[i].abs() <= 2251799813685248.0 { hi[i] = (rm_floor_div(hi[i].floor().to_i64(),unit)*unit).to_f64() }
+        if r-l >= 2 { for k in l..r { if p.a.val[k].abs() > unit.to_f64() { return .None } } }
+        if lo[i] >= hi[i] || lo[i] != p.row_lower[i] || hi[i] != p.row_upper[i] { return .None }
+    }
+    .Some(step)
+}
+
+priv fn rm_no_dive(p: Problem, deadline: u64) -> bool {
+    if p.integers.len() != p.c.len() || rm_only(p.c,0.0) || !rm_only(p.lower,0.0) { return true }
+    for u in p.upper { if u > 1048576.0 || u.floor() != u { return true } }
+    if expired(deadline) { return true }
+    let seen = rm_flags(p.c.len())
+    for j in p.integers { if seen[j] { return true }; seen[j] = true }
+    let degree = rm_u64s(p.c.len())
+    let demand = false
+    for i in 0..p.row_lower.len() {
+        if i % 256 == 0 && expired(deadline) { return true }
+        for k in p.a.ptr[i]..p.a.ptr[i+1] { if p.a.val[k].abs() != 1.0 { return true } }
+        if p.row_lower[i] == p.row_upper[i] {
+            if p.row_lower[i].floor() != p.row_lower[i] { return true }
+            if p.row_lower[i] > 1.0 { demand = true }
+            for k in p.a.ptr[i]..p.a.ptr[i+1] { degree[p.a.col[k]] += 1 }
+        }
+    }
+    !demand
+}
+
+priv fn rm_before_repair(p: Problem, deadline: u64) -> bool {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    let z = p.a.val.len()
+    if n <= 1024 && m <= 128 && p.c0 == 0.0 && !p.maximize && !expired(deadline) {
+        let priced = n
+        for j in 0..n {
+            if p.c[j] == 0.0 || (p.lower[j] == 0.0 && p.upper[j] == 0.0) { continue }
+            if priced != n { priced = n; break }
+            priced = j
+        }
+        if priced < n && p.c[priced] == 1.0 { return false }
+    }
+    if n <= 100000 && m <= 100000 && z <= 500000 && p.integers.len() < n && p.c0 == 0.0
+        && !rm_only(p.c,0.0) {
+        let small = for c in p.c { if c.abs() > 1000.0 || c.floor() != c { break false } } else { true }
+        if small && !expired(deadline) && rm_zero_switches(p) { return false }
+    }
+    if rm_only(p.row_lower,1.0) && rm_only(p.row_upper,1.0) && rm_only(p.a.val,1.0)
+        && m > 0 && m <= 1024 && rm_binary(p) { return false }
+    if !rm_no_dive(p,deadline) { return false }
+    if p.integers.len() < 8 || (p.integers.len() < 16 && p.integers.len() == n) { return true }
+    if n <= 4096 && m <= 4096 && z <= 32768 && !expired(deadline) {
+        let order: Vec<u64> = []
+        for j in 0..n { if !p.upper[j].is_finite() { order.push(j) } }
+        if order.len() >= 2 && order.len() <= 64 {
+            let below = for v in p.lower { if !v.is_finite() { break true } } else { false }
+            if !below && rm_disjunction(p) { return false }
+        }
+    }
+    !(p.integers.len() <= m && n <= 20000 && m <= 20000 && z <= 100000 && rm_equalities(p))
+}
+
+priv fn rm_disjunction(p: Problem) -> bool {
+    let owner = rm_flags(p.c.len())
+    let binary = rm_flags(p.c.len())
+    for j in p.integers {
+        if p.lower[j] != 0.0 || p.upper[j] != 1.0 { return false }
+        binary[j] = true
+    }
+    for i in 0..p.row_lower.len() {
+        if !p.row_upper[i].is_finite() { continue }
+        if p.row_lower[i] != 1.0 || p.row_upper[i] != 1.0 { return false }
+        for k in p.a.ptr[i]..p.a.ptr[i+1] {
+            let j = p.a.col[k]
+            if p.a.val[k] != 1.0 || !binary[j] || owner[j] { return false }
+            owner[j] = true
+        }
+    }
+    for j in p.integers { if !owner[j] { return false } }
+    true
+}
+
+priv fn rm_multicover(p: Problem) -> bool {
+    if p.c.len() > 100000 || p.row_lower.len() > 100000 || p.a.val.len() > 500000 { return false }
+    let costs: Vec<f64> = Vec.with_capacity(p.c.len())
+    for j in 0..p.c.len() {
+        let l = p.lower[j]
+        if p.upper[j] != 1.0 || !(l == 1.0 || (l == 0.0 && p.c[j] >= 0.0)) { return false }
+        costs.push(p.c[j])
+    }
+    let degree = zeros(costs.len())
+    let count = degree.clone()
+    let prices = zeros(p.row_lower.len())
+    let links = false
+    for i in 0..prices.len() {
+        let l = p.a.ptr[i]
+        let r = p.a.ptr[i+1]
+        if l == r || p.row_upper[i].is_finite() { return false }
+        let unit = for k in l..r { if p.a.val[k] != 1.0 { break false } } else { true }
+        if p.row_lower[i] > 0.0 && unit {
+            prices[i] = 1.0
+            for k in l..r { count[p.a.col[k]] += 1.0 }
+        } else if p.row_lower[i] == 0.0 && r == l+2 && p.a.val[l].abs() == 1.0 && p.a.val[l] == -p.a.val[l+1] {
+            links = true
+        } else { return false }
+        for k in l..r { degree[p.a.col[k]] += 1.0 }
+    }
+    if links { for d in count { if d > 1.0 { return true } } }
+    false
+}
+
+priv fn rm_before_set_cover(p: Problem) -> bool {
+    if rm_multicover(p) { return false }
+    let negative = for c in p.c { if c < 0.0 { break true } } else { false }
+    if negative { for c in p.c { if c > 0.0 { return false } } }
+    true
+}
+
+priv fn rm_no_proof(p: Problem, cost: f64, deadline: u64) -> bool {
+    if !p.maximize && p.c0 == 0.0 && cost >= 2.0 && cost <= 16.0 && cost.floor() == cost
+        && p.row_lower.len() <= 131072 && p.a.val.len() <= 500000 && rm_binary(p) {
+        let unit = for c in p.c { if c != 0.0 && c != 1.0 { break false } } else { true }
+        if unit && !expired(deadline) { return false }
+    }
+    let n = p.c.len()
+    if n > 2048 || p.integers.len() >= n || n-p.integers.len() > 128 || p.row_lower.len() > 8192
+        || p.c0 != 0.0 || expired(deadline) { return true }
+    let binary = rm_flags(n)
+    for j in p.integers {
+        if p.lower[j] != 0.0 || p.upper[j] != 1.0 || binary[j] { return true }
+        binary[j] = true
+    }
+    for j in 0..n {
+        if p.c[j] != 0.0 && (!binary[j] || -p.c[j] < 1.0 || p.c[j].floor() != p.c[j]) { return true }
+    }
+    false
+}

@@ -1,0 +1,207 @@
+namespace jkopt
+
+// Each non-integer column is a private unit slack. Split the remaining
+// binaries in half and enumerate the feasible subsets of each half.
+priv struct Subsets {
+    priv mask: Vec<u64> = [0]
+    priv load: Vec<f64>
+    priv profit: Vec<u64> = [0]
+}
+
+priv fn enumerate_loads(weights: Vec<f64>, capacity: Vec<f64>, prices: Vec<f64>, begin: u64,
+                        end: u64, deadline: u64) -> Option<Subsets> {
+    let m = capacity.len()
+    let list = Subsets { load: zeros(m) }
+    for j in begin..end {
+        if expired(deadline) { return .None }
+        let count = list.mask.len()
+        for k in 0..count {
+            let gain = 0.0
+            let fits = true
+            for i in 0..m {
+                let w = weights[j * m + i]
+                if w + list.load[k * m + i] > capacity[i] { fits = false; break }
+                gain += prices[i] * w
+            }
+            if !fits { continue }
+            let mask = list.mask[k] | (1u64 << j)
+            let profit = list.profit[k] + gain.to_u64()
+            list.mask.push(mask)
+            list.profit.push(profit)
+            for i in 0..m {
+                let value = list.load[k * m + i] + weights[j * m + i]
+                list.load.push(value)
+            }
+        }
+    }
+    .Some(move list)
+}
+
+priv fn binary_packing(p: Problem, s: Settings, start: u64,
+    progress: |u64, u64, f64, f64| -> bool from {}) -> Option<Solution> {
+    let n = p.integers.len()
+    let m = p.row_lower.len()
+    if p.maximize || m == 0 || m > 8 || n == 0 || n > 32 || p.c.len() != n + m { return .None }
+    let id = mip_filled(n + m, n)
+    for k in 0..n {
+        let j = p.integers[k]
+        if p.upper[j] != 1.0 || p.c[j] != 0.0 { return .None }
+        id[j] = k
+    }
+    for v in p.lower { if v != 0.0 { return .None } }
+    let slack: Vec<u64> = []
+    let weights = zeros(n * m)
+    let prices = zeros(m)
+    let ceiling = 0u64
+    for i in 0..m {
+        let cap = p.row_upper[i]
+        if cap != p.row_lower[i] || !mip_small(cap) { return .None }
+        let free = n + m
+        for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+            let j = p.a.col[k]
+            let a = p.a.val[k]
+            if id[j] < n {
+                if !mip_small(a) || weights[id[j] * m + i] != 0.0 { return .None }
+                weights[id[j] * m + i] = a
+            } else {
+                if free != n + m || slack.contains(j) || a != 1.0 || p.upper[j] < cap || !mip_small(p.c[j]) { return .None }
+                free = j
+            }
+        }
+        if free == n + m { return .None }
+        slack.push(free)
+        prices[i] = p.c[free]
+        ceiling += (cap * p.c[free]).to_u64()
+    }
+    let .Some(left) = enumerate_loads(weights, p.row_upper, prices, 0, n / 2, s.deadline) else { return .None }
+    let .Some(right) = enumerate_loads(weights, p.row_upper, prices, n / 2, n, s.deadline) else { return .None }
+    // With at most 16 items per half, the low 16 bits identify the subset.
+    // All weighted profits fit in 36 bits under the recognition bounds.
+    let order: Vec<u64> = []
+    for r in 0..right.mask.len() { order.push((right.profit[r] << 16) | r) }
+    order.sort()
+    let best = 0u64
+    let mask = 0u64
+    let work = 0u64
+    for l in 0..left.mask.len() {
+        if best == ceiling { break }
+        if l % 256 == 0 && (expired(s.deadline) || progress(0, 0, std.f64.NAN, std.f64.NAN)) { return .None }
+        let low = 0u64
+        let high = order.len()
+        while low < high {
+            let mid = (low + high) / 2
+            if (order[mid] >> 16) + left.profit[l] > ceiling { high = mid } else { low = mid + 1 }
+        }
+        while low > 0 {
+            low -= 1
+            let r = order[low] & 65535
+            let score = left.profit[l] + right.profit[r]
+            if score <= best { break }
+            work += 1
+            if work > 4000000 { return .None }
+            let fits = true
+            for i in 0..m {
+                if left.load[l * m + i] + right.load[r * m + i] > p.row_upper[i] { fits = false; break }
+            }
+            if fits {
+                mask = left.mask[l] | right.mask[r]
+                best = score
+                break
+            }
+        }
+    }
+    let x = zeros(n + m)
+    for k in 0..n { x[p.integers[k]] = ((mask >> k) & 1).to_f64() }
+    for i in 0..m { x[slack[i]] = p.row_upper[i] - dot_row(p.a, i, x) }
+    mip_exact(p, move x, 3, start)
+}
+
+// Unit-cost bins. Each item must be placed once. Prove a lower bound from
+// all columns, even bundled ones, then try best-fit decreasing on singletons.
+priv fn bin_packing(p: Problem, start: u64) -> Option<Solution> {
+    let n = p.c.len()
+    let m = p.row_lower.len()
+    if p.maximize || m < 2 || m > 512 || n != p.integers.len() { return .None }
+    for j in 0..n {
+        if p.lower[j] != 0.0 || p.upper[j] != 1.0 || p.c[j] < 0.0 { return .None }
+    }
+    let items: Vec<u64> = []
+    let gates: Vec<u64> = []
+    let limits: Vec<f64> = []
+    let count = mip_filled(n, 0)
+    let bin = mip_filled(n, m)
+    let load = zeros(n)
+    let cap = 0.0
+    for i in 0..m {
+        if p.row_lower[i] == 1.0 && p.row_upper[i] == 1.0 {
+            items.push(i)
+            for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+                if p.a.val[k] != 1.0 { return .None }
+                count[p.a.col[k]] += 1
+            }
+        } else if !p.row_lower[i].is_finite() && p.row_upper[i] == 0.0 {
+            let gate = n
+            for k in p.a.ptr[i]..p.a.ptr[i + 1] {
+                let j = p.a.col[k]
+                let v = p.a.val[k]
+                if v.floor() != v || v.abs() > 1048576.0 { return .None }
+                if v < 0.0 {
+                    if gate != n || p.c[j] != 1.0 || gates.contains(j) { return .None }
+                    gate = j
+                    limits.push(-v)
+                    cap = std.num.max(cap, -v)
+                } else if v > 0.0 {
+                    bin[j] = if load[j] == 0.0 { gates.len() } else { m }
+                    load[j] += v
+                }
+            }
+            if gate == n { return .None }
+            gates.push(gate)
+        } else { return .None }
+    }
+    if cap == 0.0 || items.is_empty() || items.len() > 256 || gates.len() > 256 { return .None }
+    let weights = zeros(items.len())
+    let choice = mip_filled(items.len() * gates.len(), n)
+    let total = 0.0
+    let order: Vec<u64> = []
+    for i in 0..items.len() {
+        let r = items[i]
+        let w = std.f64.INFINITY
+        for k in p.a.ptr[r]..p.a.ptr[r + 1] {
+            let j = p.a.col[k]
+            if count[j] == 1 && load[j] > 0.0 { w = std.num.min(w, load[j]) }
+        }
+        if w > cap { return .None }
+        weights[i] = w
+        total += w
+        order.push(w.to_u64() * 256 + i)
+        for k in p.a.ptr[r]..p.a.ptr[r + 1] {
+            let j = p.a.col[k]
+            if count[j] == 1 && load[j] == w && bin[j] < gates.len() && p.c[j] == 0.0 {
+                choice[i * gates.len() + bin[j]] = j
+            }
+            load[j] -= w
+        }
+    }
+    for v in load { if v < 0.0 { return .None } }
+    order.sort()
+    let x = zeros(n)
+    let used: f64 = 0.0
+    for k in 0..items.len() {
+        let i = order[items.len() - k - 1] % 256
+        let pick = gates.len()
+        let score = std.f64.INFINITY
+        for b in 0..gates.len() {
+            if choice[i * gates.len() + b] == n || limits[b] < weights[i] { continue }
+            let rank = limits[b] + (1.0 - x[gates[b]]) * cap
+            if rank < score { pick = b; score = rank }
+        }
+        if pick == gates.len() { return .None }
+        if x[gates[pick]] == 0.0 { used += 1.0 }
+        x[gates[pick]] = 1.0
+        limits[pick] -= weights[i]
+        x[choice[i * gates.len() + pick]] = 1.0
+    }
+    if used != (total / cap).ceil() { return .None }
+    mip_exact(p, move x, 4, start)
+}
