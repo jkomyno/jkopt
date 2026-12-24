@@ -3,6 +3,33 @@
 See [benchmarks](benchmarks/README.md) for run history and
 [embedded examples](embedded/README.md) for working demos.
 
+## Scope and evidence
+
+The [December 24 replay](benchmarks/problems.md) includes commands, limits,
+[raw measurements](benchmarks/results/problems/) and rejected changes.
+Use the [solver audit](benchmarks/solver-audit.md), [regression cases](benchmarks/solver-regressions.md)
+and [minimax study](benchmarks/minimax.md) for the larger baselines.
+The earlier timings below are historical controls. A checked box records a
+specific result for its stated panel. Preserve failures, independent checks
+and original tolerances when extending a panel.
+
+## Trajectories and games
+
+- [x] Share [single and multiple shooting](docs/trajectory.md) between
+  flight and user models, with Rust and Python interfaces. Both SQP and
+  sequential convex programming have tests on the same cart model.
+- [x] Solve [simultaneous team games](docs/games.md) in Rust, Python and C.
+  Check the two-corridor example in [Lean](verification/Games.lean).
+- [x] Check [20 simultaneous route games](benchmarks/problems.md#games-and-trajectories)
+  against analytic values up to four agents per side and five lanes.
+  Both strategy bounds passed at 1e-8. Feedback play needs a separate model.
+- [x] Compare [216 cold and shifted solves](benchmarks/results/problems/trajectory.tsv)
+  with one to four agents and scenarios. All were accepted. After the
+  first tick, shifting increased total SQP iterations from 398 to 410
+  and SCP iterations from 388 to 550.
+- [ ] Identify when to discard a shifted seed. Test on changing forecasts
+  and longer horizons with the same acceptance and time limits.
+
 ## High priorities
 
 The [packing, proofs and plate follow-up](benchmarks/packing-and-plates.md)
@@ -18,8 +45,10 @@ builds on the [plate study](benchmarks/plates.md),
    `cod105` at −12 before simplex, including 12 permuted inputs.
    The [peak partition search](benchmarks/peak-and-grid.md#peak-assignments)
    proves 212 on `assign1-5-8` and 12 permutations. Median time
-   rose from 349 to 428 ms. Test larger, asymmetric partitions
-   and improve the residual load bound near the visit cap. Keep the
+   rose from 349 to 428 ms. The [heavy-job bound](benchmarks/problems.md#mixed-integer-search)
+   now accounts for mandatory companions even on interruption, including
+   a 32-job asymmetric test. Test residual bounds after partial assignments
+   on fresh partitions near the visit cap. Keep the
    [pump time share](benchmarks/speed.md#mixed-integer-programs)
    and weighted branching until a change improves both incumbent and
    bound quality on unseen inputs.
@@ -29,30 +58,37 @@ builds on the [plate study](benchmarks/plates.md),
    Exact decimal half-lines prove unboundedness on `dws012-02_ub`
    and `atlanta-ip_ub`. Binary64 inputs instead separate by 2⁻⁴⁹
    and 2⁻⁵³. The scorecard separates replay, agreement and input
-   rounding. Test new witnesses on unseen archives and preserve the
-   three-second `atlanta-ip_if` control.
+   rounding. [Replays](benchmarks/problems.md#certificates-and-continuous-solvers)
+   confirmed both disagreements and the three-second `atlanta-ip_if`
+   control. Test new witnesses on unseen archives.
 3. **Expand [SOCP coverage](benchmarks/packing-and-plates.md#socp).**
-   At 1e-6 and 0.5 seconds the final pair tied at 24/41. At 0.4 seconds
+   The [sparse minimax study](benchmarks/minimax.md) reached 30/41
+   at 1e-6 and 0.5 seconds. The remaining cases include four `db`,
+   five `joint_FC` and two 180 grids. The earlier pair tied at 24/41.
+   At 0.4 seconds
    `qssp90` improved from 0/5 to 5/5. Both 180 grids have independent
    objective bounds. Peak RSS on `qssp180` fell from 353 to 324 MB.
    [Fewer centering steps](benchmarks/peak-and-grid.md#grid-loads)
    cut median `qssp180` time from 2.01 to 1.43 seconds. Both 180
-   grids still miss the short deadline. Profile linked NQL systems
-   and test non-plate families. Preserve the rounded-coefficient
+   grids still miss the short deadline. The [NQL profile](benchmarks/problems.md#cones)
+   points to numeric refactorization. Test symbolic reuse and non-plate
+   families. Preserve the rounded-coefficient
    controls, the zero loads on the three smaller NQL grids and
    the fixed-radius and weak-dependence tests.
 4. **Choose the [algorithm and device](#algorithm-and-device-selection) on unseen inputs.**
    CPU matching won cold. With [changing costs](benchmarks/solver-progress.md#changing-assignment-batches),
    standalone Metal pulled ahead after six or seven solves at 708
-   and two or three at 768. Validate library session reuse and repeat
-   on another device before changing automatic selection.
+   and two or three at 768. The library's explicit Metal PDHG route
+   missed 34 of 70 independent checks on a different cost panel.
+   Resolve the discrepancies and repeat on another device.
 5. **Improve [shared-slot fleet packing](benchmarks/peak-and-grid.md#fleet-scheduling).**
    Both orders of 9702, 9705 and 9902 close at the reference.
    [Two-job exchanges](benchmarks/peak-and-grid.md#two-job-exchanges)
    reduced total excess from 2,373 to 976 with 4,938/5,036 proofs
    on a paired replay. Improve reversed 8804 and the bound on 10110.
-   Recheck 8824 and 10445 under load, keep the 10244 reference
-   control and reserve seeds above 10550.
+   The [paired replay](benchmarks/results/problems/fleet.tsv) closed
+   8824, 10445 and 10244 in both orders. Restarting from the best
+   exchange hurt forward 8804 and 10110. Reserve seeds above 10550.
 
 ## Algorithm and device selection
 
@@ -72,9 +108,12 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
 - [x] **Test parallel auction algorithms on GPU.** The [Metal experiment](benchmarks/speed.md#gpu-assignment)
   passed all 65 original-cost checks. On 708×708, the first checked
   solve took 33.2 ms and repeats took 10.3 ms including the host audit.
-- [ ] **Reuse GPU sessions.** The standalone auction reuses its pipeline
-  and buffers. Measure reuse in the library across changed models and
-  preserve explicit device requests. Test larger assignments and batches.
+- [x] **Measure sessions across cost changes.** The [library experiment](benchmarks/problems.md#changing-assignment-costs)
+  covers up to 768×768. CPU passed 70/70 checks. Metal PDHG passed
+  25/35 cold and 11/35 with a persistent session, including initialization.
+- [ ] **Improve GPU reuse.** Check original row sums when replacing
+  objectives, trace buffer and pipeline lifetimes, and repeat with
+  larger batches. Preserve explicit device requests.
 - [x] **Report both comparisons in the [benchmark tables](bench/README.md#reuse-a-measured-route).**
   Show checked device times and matched PDHG ratios when measured.
   The local runner can reuse a validated route on the same input.
@@ -86,20 +125,29 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   results. All three gains came from one scheduling family. Test whether
   the repair generalizes to other mixed models on fresh inputs.
   [32 new signed assignments](benchmarks/results/speed/assign.tsv) passed
-  on both builds. Include harder cases with nonconstant objectives.
+  on both builds. On [16 mixed models](benchmarks/results/problems/mixed.tsv)
+  with nonconstant objectives the first node found 16 feasible points,
+  eight optimal by enumeration and zero proved. Test larger cases
+  where an empty assignment is infeasible.
 - [ ] **Improve incumbent quality and bounds.** On [72 compact models](benchmarks/choices.md#four-solvers-on-72-compact-models),
   Gurobi won 31 paired objective comparisons to jkopt's six and 35 bound
   comparisons to 11. HiGHS and SCIP each won 27 bound comparisons.
   Separate root relaxation quality from progress during search. Count
   failed solves and timeouts. The [60-model replay](benchmarks/holdout.md)
   now measures regressions because those models guided development.
+  The newer [72-model audit](benchmarks/solver-audit.md#mixed-integer-results)
+  accepted 25 results with 60 finite gaps. Twelve gaps improved and
+  fourteen worsened relative to the release. On the mixed panel, the
+  first node left 22 total objective excess and 75.57 total bound
+  shortfall. All 16 closed within 2,500 nodes.
 - [ ] **Resolve the `supportcase26` audit discrepancy.** MIPLIB v38 gives
   1745.123813. The [independent checker](scripts/check_chain_schedule.py)
   gives about 1745.124182346033. Reconcile the input, reference solution
   and objective conventions. Keep the [rejected bound](benchmarks/milp-23.md#why-the-official-audit-fails)
   outside proof counts until the discrepancy is explained. The
   [decimal replay](benchmarks/speed.md#mixed-integer-programs) still differs.
-  A matching reference point is missing.
+  A [fresh comparison](benchmarks/problems.md#mixed-integer-search)
+  still lacks the matching reference point.
 
 ## Continuous solvers
 
@@ -113,6 +161,9 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   loose run rose from 28.2 to 28.9 s. Check the loose-target regressions
   on an isolated machine and keep HSD opt-in. The [generated screen](benchmarks/speed.md#certificates-and-cones)
   also found four loose-target objective misses on unit-pair models.
+  On [fresh chains](benchmarks/results/problems/continuous.tsv) HSD
+  passed 24/24 but trailed automatic LP. At three seconds HSD replayed
+  26/29 Netlib infeasibilities. Automatic LP replayed 29/29.
 - [ ] **Improve general SOCP coverage.** The [paired audit](benchmarks/results/conic-assignments.tsv)
   at 1e-6 and 0.5 s added eight schedules and retained nine chainsing
   models and sambal. Test assignment recovery on unseen inputs and
@@ -123,6 +174,9 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
 - [ ] **Reduce scratch allocations in dense block updates.** On
   `dfl001`, HiGHS-IPM still leads at 0.624 s. Track allocation volume
   inside numerical factorization separately from peak live storage.
+  [Two profiles](benchmarks/results/problems/dfl001.tsv) each attributed
+  2.685 GB allocated and 4.85 MB peak live to refactorization.
+  Test reusing matrix multiplication scratch space across updates.
 - [x] **Fix the [diagonal QP regression](benchmarks/speed.md#quadratic-programs).**
   At 1e-6, `qpcboei2` took 18,509 iterations instead of 1,063,566.
   The 1e-4 iteration count held. The gap and reference error rose at
@@ -132,6 +186,12 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   cases. Q-aware scaling, alternative initialization and proportional
   updates failed to improve coverage on the 83-case screen. Keep automatic
   selection unchanged until an unseen QP panel includes all fallback time.
+  The [138 verified automatic solves](benchmarks/solver-regressions.md)
+  use `direct` and a two-second budget. Report explicit split results separately.
+- [x] **Reuse centered bounds and prices.** The [two split QPs](benchmarks/results/problems/split-heap.tsv)
+  kept their iteration counts and used 96 and 112 allocations, down from
+  168 and 196. [Automatic replay](benchmarks/results/problems/maros.tsv)
+  retained 138/138 KKT checks at 1e-8.
 - [x] **Recheck the [QP gaps to PIQP](benchmarks/speed.md#competitor-comparisons).**
   PIQP won 34 of 121 shared timings and 71 objective comparisons. The
   [per-model results](benchmarks/results/speed/piqp.tsv) include primal
@@ -140,26 +200,27 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   wrong optimal objectives lack replayable inputs. Retrieve the models
   or seeds and exact oracle outputs before diagnosing them. The separate
   [two-million-case audit](benchmarks/lean-certificates.md) cannot resolve
-  those reports. A further [50,000 fresh exact checks](benchmarks/speed.md#certificates-and-cones) passed.
+  those reports. A further [50,000 fresh exact checks](benchmarks/speed.md#certificates-and-cones)
+  and [1,500 more](benchmarks/results/problems/lp.tsv) passed.
 
 ## Further experiments
 
 The [control experiments](benchmarks/speed.md#control) cover the three
 host studies. The remaining work is to test their limits.
 
-- With noisy positions and 100 ms preview, a nine-sample fit removed
-  904 fallback frames in mild conditions. Reduce the extreme-gust speed
-  violations that remained on six of sixteen flights per estimator.
-- Differentiable tuning improved RMS error but produced five violating
-  development steps before calibration. Test constrained closed-loop tuning
-  on the actual embedded plan before changing controller weights.
-- The [host route](embedded/examples/guidance/trajectory.rs) checks
-  clearance over complete segments. Add finite acceleration at the turns
-  and test multiple corridors.
+- [x] Tune the embedded plan's preview in [closed-loop simulation](benchmarks/problems.md#embedded-control).
+  A 0.7 m/s per-axis limit reduced violating flights from 15/144 to
+  0/144 on held-out routes. Mean RMS error rose from 0.529 to 0.734 m.
+- [ ] Reduce this tracking penalty under gusts and measurement noise.
+  Test on further routes with a real clock before changing defaults.
+- [x] Check [both corridors](benchmarks/results/problems/guidance.jsonl)
+  with continuous velocity, bounded acceleration and clearance over
+  the complete path, including the turns.
 
 ## Hardware-dependent work
 
-Defer these until the relevant equipment or synthesis tools are available.
+The December 24 host had Metal. No MCU, NVIDIA device or FPGA toolchain
+was available for the following checks.
 
 - Measure controller latency, jitter, stack usage and deadline misses on
   an MCU. Compare emitted Rust plans with fixed-point or C implementations
