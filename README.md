@@ -107,9 +107,19 @@ Exit status is `0` for optimal, `1` for any other stop reason, and `2` for inval
 | Plug into existing CVXPY models | `prob.solve(solver=JKOPT())` | [docs/python.md](docs/python.md) |
 | Differentiate LP/QP solutions (JVP/VJP) | `jkopt.solve_and_derivative` / `QpLayer` | [docs/python.md](docs/python.md) |
 | Batched GPU quadratic projections in PyTorch | `jkopt.QuadraticLayer` | [docs/research.md](docs/research.md) |
-| Course assignments and runnable notebooks | 3 Colab-ready notebooks: [![LP & Certificates](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jkomyno/jkopt/blob/main/examples/notebooks/01_lp_certificates.ipynb) [![CVXPY & Sensitivity](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jkomyno/jkopt/blob/main/examples/notebooks/02_cvxpy_and_sensitivity.ipynb) [![MILP & Control](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jkomyno/jkopt/blob/main/examples/notebooks/03_milp_scheduling.ipynb) | [docs/teaching.md](docs/teaching.md) |
+| Course assignments and runnable notebooks | [Three interactive notebooks](#interactive-notebooks) | [Teaching guide](docs/teaching.md) |
 | Embed from C or C++ | `jkopt.h` (`libjkopt_c`) | [capi/README.md](capi/README.md) |
 | Replay proofs independently in Lean 4 | `mise run check-lean` | [verification/README.md](verification/README.md) |
+
+### Interactive notebooks
+
+Run the cells, then press **Play** or drag the slider to inspect a particular solution.
+
+| Notebook | Explore | Google Colab |
+| --- | --- | --- |
+| [LP and certificates](examples/notebooks/01_lp_certificates.ipynb) | Move a capacity limit and follow the optimum. | [![Open LP in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jkomyno/jkopt/blob/main/examples/notebooks/01_lp_certificates.ipynb) |
+| [CVXPY and sensitivity](examples/notebooks/02_cvxpy_and_sensitivity.ipynb) | Compare a derivative with repeated QP solves. | [![Open sensitivity in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jkomyno/jkopt/blob/main/examples/notebooks/02_cvxpy_and_sensitivity.ipynb) |
+| [MILP production planning](examples/notebooks/03_milp_scheduling.ipynb) | Find the fee where expansion stops paying off. | [![Open MILP in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jkomyno/jkopt/blob/main/examples/notebooks/03_milp_scheduling.ipynb) |
 
 ## Devices and precision
 
