@@ -245,7 +245,7 @@ fn conjugate_gradient(
 
 // A rounded step may lose digits when large terms cancel. Bound
 // backward error here, then check the nonlinear point in original units.
-fn backward_stable(a: &Csr<f64>, i: usize, x: &[f64], rhs: f64) -> bool {
+pub(super) fn backward_stable(a: &Csr<f64>, i: usize, x: &[f64], rhs: f64) -> bool {
     let (js, vs) = a.row(i);
     let size = js
         .iter()
@@ -267,8 +267,14 @@ impl Model<'_> {
         a: &Csr<f64>,
         metric: &Metric,
     ) -> Option<(Vec<f64>, Vec<f64>)> {
-        // With square equalities, a small normal-equation residual can
-        // still mask a large error in the step. Solve the rows directly.
+        // Orthogonal projection minimizes the subproblem for a scalar
+        // metric. In a square system the rows already determine the step.
+        if (a.nrows() == a.ncols() || metric.diagonal.is_empty())
+            && let Some(trial) = self.dense_rows(p, g, a, metric)
+        {
+            return Some(trial);
+        }
+
         if a.nrows() == a.ncols() {
             self.pivoted_step(p, g, a, metric)
                 .or_else(|| self.project_rows(p, g, a, metric))

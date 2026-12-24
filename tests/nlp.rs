@@ -797,3 +797,218 @@ fn short_wolfe_trials_can_expand_on_coupled_valleys() {
         assert!(r.x.iter().all(|v| (v - 1.).abs() < 1e-8));
     }
 }
+
+#[test]
+fn dense_nearly_parallel_rows_recover_both_point_and_prices() {
+    struct Dense(usize);
+
+    fn coefficient(i: usize, j: usize) -> f64 {
+        let sign = |k: usize| {
+            if (k & j).count_ones().is_multiple_of(2) {
+                1.
+            } else {
+                -1.
+            }
+        };
+        (sign(i & !1) + if i % 2 == 1 { 1e-5 * sign(i) } else { 0. }) / 16.
+    }
+
+    impl Nlp for Dense {
+        fn values(&self, x: &[f64], r: &mut [f64]) -> f64 {
+            for (i, v) in r.iter_mut().enumerate() {
+                *v = x
+                    .iter()
+                    .enumerate()
+                    .map(|(j, x)| coefficient(i, j) * x)
+                    .sum();
+            }
+
+            r[1] + 0.5 * x.iter().map(|v| v * v).sum::<f64>()
+        }
+
+        fn derivatives(&self, x: &[f64], g: &mut [f64], j: &mut Jacobian) {
+            for (k, v) in g.iter_mut().enumerate() {
+                *v = x[k] + coefficient(1, k);
+                j.extend((0..self.0).map(|i| (i, k, coefficient(i, k))));
+            }
+        }
+    }
+
+    let x: Vec<_> = (0..256).map(|i| (i as f64).sin()).collect();
+
+    for m in [64, 256] {
+        let r = solve_nlp(
+            &Dense(m),
+            &x,
+            &Bounds::equal_to(vec![0.; m]).unwrap(),
+            &Bounds::free(256),
+            SqpSettings {
+                tolerance: 1e-9,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(r.status, SqpStatus::Converged);
+        assert!(r.kkt_residual <= 1e-9 && r.x.iter().all(|v| v.abs() < 1e-9));
+        assert!((r.y[1] - 1.).abs() < 1e-5);
+    }
+}
+
+// A weighted cycle with a known constrained minimizer at the origin.
+// Each of the four sums can be represented by one row or by bounds.
+struct Cycle {
+    rows: bool,
+}
+
+const PRICES: [f64; 4] = [1., -0.5, 0.25, 0.];
+
+impl Nlp for Cycle {
+    fn values(&self, x: &[f64], r: &mut [f64]) -> f64 {
+        r.fill(0.);
+
+        let mut f = 0.;
+
+        for (i, &v) in x.iter().enumerate() {
+            if !r.is_empty() {
+                r[i % 4] += v;
+            }
+
+            let delta = v - x[(i + 1) % x.len()];
+            f += 0.5 * v * v + PRICES[i % 4] * v + 0.5 * (1 + i % 23 * 53) as f64 * delta * delta;
+        }
+        f
+    }
+
+    fn derivatives(&self, x: &[f64], g: &mut [f64], j: &mut Jacobian) {
+        g.copy_from_slice(x);
+
+        for (i, &v) in x.iter().enumerate() {
+            let k = (i + 1) % x.len();
+            let delta = (1 + i % 23 * 53) as f64 * (v - x[k]);
+            g[i] += PRICES[i % 4] + delta;
+            g[k] -= delta;
+
+            if self.rows {
+                j.push((i % 4, i, 1.));
+            }
+        }
+    }
+}
+
+#[test]
+fn strongly_coupled_active_rows_and_boxes() {
+    let x: Vec<_> = (0..256).map(|i| (i as f64 * 1.73).cos()).collect();
+
+    let bounds = |n| Bounds::new([0., -2., 0., -2.].repeat(n), [2., 0., 0., 2.].repeat(n)).unwrap();
+    // Fix a subset of the coordinates on every row. The others
+    // remain free to move as the row multipliers change.
+    let limits: Vec<_> = (0..x.len())
+        .map(|i| if i % 5 == 0 { 0. } else { 2. })
+        .collect();
+    let partial = Bounds::new(limits.iter().map(|v| -v).collect(), limits).unwrap();
+
+    for (rows, vars) in [
+        (Bounds::free(0), bounds(64)),
+        (bounds(1), Bounds::free(x.len())),
+        (bounds(1), partial),
+    ] {
+        let r = solve_nlp(
+            &Cycle {
+                rows: !rows.is_empty(),
+            },
+            &x,
+            &rows,
+            &vars,
+            SqpSettings {
+                tolerance: 1e-8,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            r.status,
+            SqpStatus::Converged,
+            "residual={}",
+            r.kkt_residual
+        );
+        assert!(r.kkt_residual <= 1e-8 && r.x.iter().all(|v| v.abs() < 1e-8));
+
+        if !rows.is_empty() {
+            assert!(r.y.iter().zip(PRICES).all(|(y, p)| (y - p).abs() < 1e-8));
+        }
+    }
+}
+
+#[test]
+fn abandoned_curvature_probes_leave_the_accepted_point_intact() {
+    struct Probe {
+        control: Control,
+        cancel: bool,
+        fired: std::cell::Cell<bool>,
+    }
+
+    impl Nlp for Probe {
+        fn values(&self, x: &[f64], r: &mut [f64]) -> f64 {
+            assert!(!self.control.is_cancelled());
+            if self.control.progress().iterations == 5 && !self.fired.replace(true) {
+                if self.cancel {
+                    self.control.cancel();
+                }
+                return f64::NAN;
+            }
+
+            Cycle { rows: true }.values(x, r)
+        }
+
+        fn derivatives(&self, x: &[f64], g: &mut [f64], j: &mut Jacobian) {
+            assert!(!self.control.is_cancelled());
+            Cycle { rows: true }.derivatives(x, g, j);
+        }
+    }
+
+    let x: Vec<_> = (0..256).map(|i| (i as f64 * 1.73).cos()).collect();
+    let rows = Bounds::equal_to(vec![0.; 4]).unwrap();
+    let vars = Bounds::free(x.len());
+    let last = solve_nlp(
+        &Cycle { rows: true },
+        &x,
+        &rows,
+        &vars,
+        SqpSettings {
+            iteration_limit: 5,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(last.status, SqpStatus::IterationLimit);
+
+    for cancel in [true, false] {
+        let probe = Probe {
+            control: Control::new(),
+            cancel,
+            fired: false.into(),
+        };
+        let r = solve_nlp(
+            &probe,
+            &x,
+            &rows,
+            &vars,
+            SqpSettings {
+                control: Some(probe.control.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(probe.fired.get());
+
+        if cancel {
+            assert_eq!(r.status, SqpStatus::Interrupted);
+            assert_eq!(r.x, last.x);
+            assert_eq!(r.y, last.y);
+            assert_eq!(r.objective, last.objective);
+        } else {
+            assert_eq!(r.status, SqpStatus::Converged);
+            assert!(r.kkt_residual <= 1e-6);
+        }
+    }
+}

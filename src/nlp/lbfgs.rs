@@ -95,6 +95,19 @@ impl History {
         step
     }
 
+    pub(super) fn wide(&self) -> bool {
+        if let Some(pair) = self.0.back()
+            && let Some(old) = self.0.iter().rev().nth(1)
+        {
+            super::wide_spectrum(
+                (0..pair.step.len())
+                    .map(|i| (pair.step[i] / pair.change[i], old.step[i] / old.change[i])),
+            )
+        } else {
+            false
+        }
+    }
+
     pub(super) fn direction(&self, gradient: &[f64], diagonal: bool) -> Vec<f64> {
         let mut v: Vec<_> = gradient.iter().map(|g| -g).collect();
 
@@ -104,7 +117,7 @@ impl History {
         {
             let secants = |i: usize| (pair.step[i] / pair.change[i], old.step[i] / old.change[i]);
 
-            if super::wide_spectrum((0..gradient.len()).map(secants)) {
+            if self.wide() {
                 // Keep an independent secant step on steep axes. Mixing in
                 // earlier corrections can swamp the displacement near a root.
                 let scale = pair.curvature / dot(&pair.change, &pair.change);

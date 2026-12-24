@@ -10,6 +10,7 @@ From the repository root, run `mise trust` once in a fresh clone.
 | --- | --- |
 | Test the nonlinear solver without downloads | `mise exec -- cargo bench --locked --bench nlp` |
 | [Check accuracy on ill-conditioned NLPs, LPs and QPs](conditioning.md) | `mise exec -- cargo bench --locked --bench conditioning` |
+| [Test dense rows and coupled nonlinear objectives](coupling.md) | `mise exec -- cargo bench --locked --bench coupling` |
 | Preview a short CPU comparison | `mise run bench -- --quick --cpu --dry-run` |
 | Run the short CPU comparison | `mise run bench -- --quick --cpu` |
 | Run or resume the full native comparison | `mise run bench` |
@@ -17,7 +18,7 @@ From the repository root, run `mise trust` once in a fresh clone.
 The native runner fetches inputs as needed. A full run can take several GB
 and hours to days. Repeat the same command to resume. Open
 `benchmarks/runs/<run>/report/README.md` for per-instance results.
-The nonlinear and conditioning harnesses run separately and print TSV to standard output.
+The three Rust harnesses above run separately and print TSV to standard output.
 
 ## Find results by problem
 

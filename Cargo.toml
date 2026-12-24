@@ -184,3 +184,8 @@ harness = false
 name = "conditioning"
 path = "benchmarks/harnesses/conditioning.rs"
 harness = false
+
+[[bench]]
+name = "coupling"
+path = "benchmarks/harnesses/coupling.rs"
+harness = false

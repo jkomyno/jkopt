@@ -29,8 +29,16 @@ span four orders of magnitude, the solver can use a separate scale on each
 axis. The [conditioning benchmark](conditioning.md) tests both this choice
 and the effect of nearly dependent rows on solution accuracy.
 
-For square equality systems, sparse SQP first tries a pivoted solve of
-the linearized constraints. This avoids squaring the condition number.
+When variables interact strongly, a diagonal approximation may be poor.
+The solver can use extra gradient evaluations to estimate how a change
+in one variable affects the others. See the [coupling benchmark](coupling.md)
+for the costs, limits and results on problems with active bounds and rows.
+
+Sparse SQP can solve the linearized equalities directly. It tries an
+orthogonal row basis for dense systems with up to 1,024 rows and a
+pivoted factorization for sparse square systems. Both avoid squaring
+the condition number.
+
 The general projection eliminates fixed coordinates and solves for active row multipliers.
 It uses a banded factorization when rows sharing a free variable are at most
 16 positions apart. Wider couplings use preconditioned conjugate gradients

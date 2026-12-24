@@ -4,6 +4,7 @@
 
 mod active;
 mod lbfgs;
+mod newton;
 mod sparse;
 
 use core::fmt;
@@ -605,7 +606,10 @@ impl Model<'_> {
 /// coordinate curvature estimates spanning at least four orders of
 /// magnitude enable diagonal steps. Sparse SQP uses a spectral or diagonal
 /// Hessian, band factorization or matrix-free conjugate gradients. For
-/// nearly dependent equalities a pivoted solve can avoid normal equations.
+/// nearly dependent equalities, a pivoted solve or orthogonal row basis
+/// can avoid normal equations. On large models the solver may estimate
+/// Hessian products with extra value and derivative calls inside the box.
+/// Unusable probes discard the Newton trial and resume the original method.
 /// Small constrained problems use dense damped BFGS. If the active set
 /// cannot supply a step, [`Solver::new_qp`] solves the sparse subproblem,
 /// retrying with penalized slacks if necessary.
@@ -706,7 +710,7 @@ pub fn solve_nlp(
 
     let mut iterations = 0;
     let mut small = false;
-    let status = loop {
+    let status = 'solve: loop {
         if let Some(control) = &settings.control {
             control.report(Progress {
                 iterations,
@@ -732,22 +736,39 @@ pub fn solve_nlp(
         let threshold = settings.step_tolerance * (1. + norm(&p.x));
 
         if limited_memory {
-            let step = if bounded {
-                history.projected_direction(&p, &d, vars)
+            // Try curvature products only after the cheaper two-loop
+            // method has had time to build its history.
+            let (next, next_d) = if iterations >= 16
+                && vars.len() > DENSE_LIMIT
+                && !history.wide()
+                && let Some((step, _)) = model.newton_step(&p, &d)
+                && let Some(trial) = model.wolfe(&p, &d, &step)?
+            {
+                trial
             } else {
-                history.direction(&d.gradient, false)
+                if let Some(status) = model.stopped() {
+                    break status;
+                }
+
+                let step = if bounded {
+                    history.projected_direction(&p, &d, vars)
+                } else {
+                    history.direction(&d.gradient, false)
+                };
+
+                // Wolfe search can expand a short trial. Test the actual
+                // displacement after the search if the gradient is still large.
+                let length = norm(&step);
+
+                if length == 0. || (length <= threshold && norm(&d.gradient) <= threshold) {
+                    break SqpStatus::StepTooSmall;
+                }
+                let Some(trial) = model.wolfe(&p, &d, &step)? else {
+                    break model.stopped().unwrap_or(SqpStatus::LineSearchFailed);
+                };
+                trial
             };
 
-            // Wolfe search can expand a short trial. Test the actual
-            // displacement after the search if the gradient is still large.
-            let length = norm(&step);
-
-            if length == 0. || (length <= threshold && norm(&d.gradient) <= threshold) {
-                break SqpStatus::StepTooSmall;
-            }
-            let Some((next, next_d)) = model.wolfe(&p, &d, &step)? else {
-                break model.stopped().unwrap_or(SqpStatus::LineSearchFailed);
-            };
             let s: Vec<_> = next.x.iter().zip(&p.x).map(|(a, b)| a - b).collect();
             small = norm(&s) <= threshold;
             let change = next_d
@@ -765,65 +786,99 @@ pub fn solve_nlp(
 
         let n = vars.len();
         let b = hessian.get_or_insert_with(|| Hessian::new(n));
-        let trial = match b {
-            Hessian::Dense(dense) => {
-                let l = cholesky(dense, n).unwrap_or_else(|| {
-                    *dense = identity(n);
-                    dense.clone()
-                });
-                model.active_step(&p, &d.gradient, &d.jacobian, &l)
+        let update_weights = |weights: &mut [f64], prices: &[f64]| {
+            for (weight, price) in weights.iter_mut().zip(prices) {
+                *weight = weight.max(1.5 * price.abs());
             }
-            Hessian::Scaled(metric) => model.sparse_step(&p, &d.gradient, &d.jacobian, metric),
         };
+        let (next, grad) = 'step: {
+            // Only commit penalty changes for a successful Newton trial.
+            // On rejection retry with the ordinary SQP approximation.
+            if iterations >= 5
+                && n > DENSE_LIMIT
+                && let Some((step, prices)) = model.newton_step(&p, &d)
+            {
+                let grad = d.lagrangian_gradient(&prices);
 
-        let step = if let Some((step, prices)) = trial {
-            y = prices;
-            step
-        } else {
+                if model.kkt(&p, &grad, &prices) <= settings.tolerance {
+                    y = prices;
+                    break 'solve SqpStatus::Converged;
+                }
+
+                let mut candidate = weights.clone();
+                update_weights(&mut candidate, &prices);
+
+                if norm(&step) > threshold
+                    && let Ok(next) = model.search(&p, &d, &step, &candidate)
+                {
+                    weights = candidate;
+                    y = prices;
+                    break 'step (next, grad);
+                }
+            }
             if let Some(status) = model.stopped() {
-                break status;
+                break 'solve status;
             }
-            let mut qp = model.qp(&p, &d, b, None)?;
 
-            if qp.status != Status::Optimal && !rows.is_empty() && model.stopped().is_none() {
-                qp = model.qp(&p, &d, b, Some(norm(&weights).max(10.)))?;
-            }
+            let trial = match b {
+                Hessian::Dense(dense) => {
+                    let l = cholesky(dense, n).unwrap_or_else(|| {
+                        *dense = identity(n);
+                        dense.clone()
+                    });
+                    model.active_step(&p, &d.gradient, &d.jacobian, &l)
+                }
+                Hessian::Scaled(metric) => model.sparse_step(&p, &d.gradient, &d.jacobian, metric),
+            };
+
+            let step = if let Some((step, prices)) = trial {
+                y = prices;
+                step
+            } else {
+                if let Some(status) = model.stopped() {
+                    break 'solve status;
+                }
+                let mut qp = model.qp(&p, &d, b, None)?;
+
+                if qp.status != Status::Optimal && !rows.is_empty() && model.stopped().is_none() {
+                    qp = model.qp(&p, &d, b, Some(norm(&weights).max(10.)))?;
+                }
+                if let Some(status) = model.stopped() {
+                    break 'solve status;
+                }
+
+                if qp.status != Status::Optimal {
+                    break 'solve SqpStatus::SubproblemFailed(qp.status);
+                }
+
+                y = qp.y;
+                qp.x.truncate(n);
+                qp.x
+            };
+
             if let Some(status) = model.stopped() {
-                break status;
+                break 'solve status;
             }
 
-            if qp.status != Status::Optimal {
-                break SqpStatus::SubproblemFailed(qp.status);
+            // A zero direction can carry the first accurate multiplier estimate.
+            let grad = d.lagrangian_gradient(&y);
+
+            if model.kkt(&p, &grad, &y) <= settings.tolerance {
+                break 'solve SqpStatus::Converged;
             }
 
-            y = qp.y;
-            qp.x.truncate(n);
-            qp.x
+            if norm(&step) <= threshold {
+                break 'solve SqpStatus::StepTooSmall;
+            }
+
+            update_weights(&mut weights, &y);
+            let next = match model.search(&p, &d, &step, &weights) {
+                Ok(next) => next,
+                Err(status) => break 'solve status,
+            };
+
+            (next, grad)
         };
-
-        if let Some(status) = model.stopped() {
-            break status;
-        }
-
-        // A zero direction can carry the first accurate multiplier estimate.
-        let grad = d.lagrangian_gradient(&y);
-
-        if model.kkt(&p, &grad, &y) <= settings.tolerance {
-            break SqpStatus::Converged;
-        }
-
-        if norm(&step) <= threshold {
-            break SqpStatus::StepTooSmall;
-        }
-
-        for (weight, price) in weights.iter_mut().zip(&y) {
-            *weight = weight.max(1.5 * price.abs());
-        }
-        let next = match model.search(&p, &d, &step, &weights) {
-            Ok(next) => next,
-            Err(status) => break status,
-        };
-
         let next_d = model.derivatives(&next.x)?;
 
         if let Some(status) = model.stopped() {
