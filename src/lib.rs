@@ -50,6 +50,7 @@
 
 mod banded;
 pub mod flight;
+pub mod game;
 mod mps;
 mod nlp;
 mod pdlp;
