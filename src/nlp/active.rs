@@ -32,7 +32,7 @@ struct Face {
 }
 
 fn small(n: usize, m: usize) -> bool {
-    n <= 128 && m <= 256
+    n <= super::DENSE_LIMIT && m <= 256
 }
 
 impl Model<'_> {
@@ -48,10 +48,7 @@ impl Model<'_> {
     ) -> Result<Option<Point>, SqpStatus> {
         let n = initial.x.len();
 
-        if !small(n, initial.g.len()) {
-            return Ok(None);
-        }
-        let l = identity(n);
+        let l = small(n, initial.g.len()).then(|| identity(n));
 
         let zeros = vec![0.; n];
 
@@ -59,7 +56,11 @@ impl Model<'_> {
 
         for _ in 0..3 {
             let trial = previous.as_ref().unwrap_or(initial);
-            let Some((correction, _)) = self.active_step(trial, &zeros, &d.jacobian, &l) else {
+            let projection = match &l {
+                Some(l) => self.active_step(trial, &zeros, &d.jacobian, l),
+                None => self.sparse_step(trial, &zeros, &d.jacobian, 1.),
+            };
+            let Some((correction, _)) = projection else {
                 break;
             };
             let length = norm(&correction);

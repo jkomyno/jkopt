@@ -64,15 +64,148 @@ impl Nlp for Chain {
     }
 }
 
+// Minimize squared distance to (2, 0) on each unit disk. The
+// nonnegative box is also active at the solution (1, 0).
+struct Disks;
+
+impl Nlp for Disks {
+    fn values(&self, x: &[f64], rows: &mut [f64]) -> f64 {
+        let mut cost = 0.;
+
+        for (r, &[a, b]) in rows.iter_mut().zip(x.as_chunks::<2>().0) {
+            *r = a * a + b * b;
+            cost += (a - 2.).powi(2) + b * b;
+        }
+
+        cost
+    }
+
+    fn derivatives(&self, x: &[f64], grad: &mut [f64], jac: &mut Jacobian) {
+        for (i, &[a, b]) in x.as_chunks::<2>().0.iter().enumerate() {
+            grad[2 * i] = 2. * (a - 2.);
+            grad[2 * i + 1] = 2. * b;
+            jac.extend([(i, 2 * i, 2. * a), (i, 2 * i + 1, 2. * b)]);
+        }
+    }
+}
+
+// One shared budget. Half the population hits its lower bound.
+// The equality multiplier is 1 and the other half receives 2.
+struct Budget;
+
+impl Nlp for Budget {
+    fn values(&self, x: &[f64], rows: &mut [f64]) -> f64 {
+        rows[0] = x.iter().sum();
+        x.as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[a, b]| 0.5 * ((a + 2.).powi(2) + (b - 1.).powi(2)))
+            .sum()
+    }
+
+    fn derivatives(&self, x: &[f64], grad: &mut [f64], jac: &mut Jacobian) {
+        for (i, g) in grad.iter_mut().enumerate() {
+            *g = x[i] + if i % 2 == 0 { 2. } else { -1. };
+            jac.push((0, i, 1.));
+        }
+    }
+}
+
+// Two offsets give distant row couplings. Since |sin(t)| <= |t|,
+// any feasible x satisfies ||x||∞ <= 0.8 ||x||∞, hence x = 0.
+struct Network;
+
+impl Nlp for Network {
+    fn values(&self, x: &[f64], rows: &mut [f64]) -> f64 {
+        for (i, row) in rows.iter_mut().enumerate() {
+            *row = x[i] - 0.2 * x[(i + 1) % x.len()].sin() - 0.6 * x[(i + 71) % x.len()].sin();
+        }
+
+        0.5 * x.iter().map(|v| (v - 1.).powi(2)).sum::<f64>()
+    }
+
+    fn derivatives(&self, x: &[f64], grad: &mut [f64], jac: &mut Jacobian) {
+        for (i, g) in grad.iter_mut().enumerate() {
+            let j = (i + 1) % x.len();
+            let k = (i + 71) % x.len();
+            *g = x[i] - 1.;
+            jac.extend([
+                (i, i, 1.),
+                (i, j, -0.2 * x[j].cos()),
+                (i, k, -0.6 * x[k].cos()),
+            ]);
+        }
+    }
+}
+
+fn large(n: usize) {
+    let start: Vec<_> = (0..n).map(|i| (i as f64).sin()).collect();
+    run(
+        "network",
+        &Network,
+        &start,
+        Bounds::equal_to(vec![0.; n]).unwrap(),
+        Bounds::free(n),
+        &vec![0.; n],
+    );
+    run(
+        "chain",
+        &Chain,
+        &vec![0.75; n],
+        Bounds::equal_to(vec![0.; n - 1]).unwrap(),
+        Bounds::free(n),
+        &vec![0.; n],
+    );
+    run(
+        "disks",
+        &Disks,
+        &[0.6, 0.8].repeat(n / 2),
+        Bounds::new(vec![f64::NEG_INFINITY; n / 2], vec![1.; n / 2]).unwrap(),
+        Bounds::nonnegative(n),
+        &[1., 0.].repeat(n / 2),
+    );
+    run(
+        "budget",
+        &Budget,
+        &vec![1.; n],
+        Bounds::equal_to(vec![n as f64]).unwrap(),
+        Bounds::nonnegative(n),
+        &[0., 2.].repeat(n / 2),
+    );
+    run(
+        "box",
+        &Valley,
+        &[-1.2, 1.].repeat(n / 2),
+        Bounds::free(0),
+        Bounds::new(vec![-2.; n], [0.8, 2.].repeat(n / 2)).unwrap(),
+        &[0.8, 0.64].repeat(n / 2),
+    );
+}
+
 fn run(name: &str, problem: &dyn Nlp, x: &[f64], rows: Bounds, vars: Bounds, target: &[f64]) {
     let settings = SqpSettings {
         tolerance: 1e-8,
-        time_limit: Some(Duration::from_secs(2)),
+        time_limit: Some(Duration::from_secs(if x.len() == 1_000_000 {
+            15
+        } else {
+            2
+        })),
         ..SqpSettings::default()
     };
 
     let start = Instant::now();
-    let r = solve_nlp(problem, x, &rows, &vars, settings).unwrap();
+    let r = match solve_nlp(problem, x, &rows, &vars, settings) {
+        Ok(r) => r,
+        Err(e) => {
+            println!(
+                "{name}\t{}\t{e:?}\t0\t{}\t-\t-\t-\t-",
+                x.len(),
+                start.elapsed().as_secs_f64()
+            );
+            return;
+        }
+    };
+
     let seconds = start.elapsed().as_secs_f64();
     let error =
         r.x.iter()
@@ -93,6 +226,19 @@ fn run(name: &str, problem: &dyn Nlp, x: &[f64], rows: Bounds, vars: Bounds, tar
 
 fn main() {
     println!("problem\tn\tstatus\tsteps\tseconds\tobjective\tviolation\tkkt\tpoint_error");
+    if std::env::args().any(|a| a == "--million") {
+        large(1_000_000);
+        return;
+    }
+
+    if std::env::args().any(|a| a == "--large") {
+        for n in [256, 1024, 70_000] {
+            large(n);
+        }
+
+        return;
+    }
+
     for n in [2, 32, 256] {
         run(
             "valley",

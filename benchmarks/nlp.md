@@ -1,6 +1,6 @@
 # Smooth nonlinear optimization
 
-[All benchmarks](README.md) · [Rust harness](harnesses/nlp.rs) · [Five paired rounds](results/nlp.tsv)
+[All benchmarks](README.md) · [Rust harness](harnesses/nlp.rs) · [Large constrained problems](#large-constrained-problems)
 
 Run from the repository root. No datasets, GPU or optional features are required.
 
@@ -16,15 +16,20 @@ in `values`, then the objective gradient and sparse Jacobian triplets in
 `SqpSettings` to `solve_nlp`. The [integration tests](../tests/nlp.rs)
 include a pendulum controller, product constraints and cancellation.
 
-* With zero rows and all variables free, the solver uses limited-memory
-  BFGS with up to 32 curvature pairs. The line search seeks sufficient
-  decrease and the strong Wolfe curvature condition. If the search runs
-  out of trials, it can keep a step with sufficient decrease.
-* For constrained problems, sequential quadratic programming uses a dense
-  Hessian approximation. Storage grows quadratically with variable count.
-  Up to 128 variables and 256 rows, the solver first tries an active set.
-  Larger or dependent systems use the general QP solver. Penalized slacks
-  can recover from an infeasible linearization.
+| Model | First method tried |
+| --- | --- |
+| Unconstrained | Limited-memory BFGS with up to 32 curvature pairs |
+| Constrained, up to 128 variables | Dense damped BFGS with an active set for up to 256 rows |
+| More than 128 variables, bounds only | Projected limited-memory BFGS, restarting when the active bounds change |
+| More than 128 variables with rows | Sparse SQP with a scaled identity Hessian |
+
+Sparse SQP eliminates fixed coordinates and solves for active row multipliers.
+It uses a banded factorization when rows sharing a free variable are at most
+16 positions apart. Wider couplings use preconditioned conjugate gradients
+without forming the row product matrix. Both paths use storage linear in the
+number of variables, rows and Jacobian entries. If the projection fails its
+residual checks, the general QP solver takes over. Its cost depends on the
+problem. Penalized slacks can recover from an infeasible linearization.
 
 Inspect `status`, `violation` and `kkt_residual`. A `Converged` point
 meets first-order conditions and can still be a saddle point or a local
@@ -32,10 +37,55 @@ maximum. Row multipliers are positive for lower bounds and negative for
 upper bounds. Feasibility and stationarity are checked in the original
 units, so changing units can affect the stopping test.
 
-## Measured results
+## Large constrained problems
 
-The previous implementation passed 5 of 12 cases in each round. The new
-one passed 12 of 12. Each pass required `Converged`, a reported KKT
+Run the five models at 256, 1,024 and 70,000 variables with `--large`.
+The separate million-variable run needs several GiB of free memory.
+
+```sh
+mise exec -- cargo bench --locked --bench nlp -- --large
+mise exec -- cargo bench --locked --bench nlp -- --million
+```
+
+Each model has a known solution. Both the sine chain and the cyclic network
+target zero. The network couples each variable to two others at offsets 1 and
+71. Its sine coefficients sum to 0.8, so any feasible point must satisfy
+‖x‖∞ ≤ 0.8 ‖x‖∞. The disk, shared budget and bounded Rosenbrock models
+repeat the target pairs (1, 0), (0, 2) and (0.8, 0.64), respectively.
+The budget fixes the sum of all variables to the variable count.
+
+The [three paired rounds](results/nlp-large.tsv) compare `960c802` with
+the sparse solver using the same Rust harness, default features and one
+Apple M5 Pro CPU thread. The order of the builds alternates between rounds.
+Both use binary64, 100 accepted steps and a per-solve budget of two seconds
+for `--large` or 15 seconds for `--million`. A pass requires `Converged`
+within budget, with row violation, KKT residual and maximum coordinate
+error each at most 10⁻⁸.
+
+The baseline passed 4 of 20 cases per round. Six ran out of time, and
+the dense Hessian size check rejected all ten cases at 70,000 variables
+and above. The sparse solver passed all 20 cases in every round.
+
+| Model | Median at 70,000 | Median at 1,000,000 | Worst KKT at 1,000,000 |
+| --- | ---: | ---: | ---: |
+| Cyclic network | 239 ms | 3.52 s | 1.86 × 10⁻⁹ |
+| Sine chain | 80.1 ms | 1.38 s | 2.40 × 10⁻¹⁴ |
+| Unit disks | 16.4 ms | 256 ms | 1.23 × 10⁻⁹ |
+| Shared budget | 3.33 ms | 53.8 ms | 0 |
+| Bounded Rosenbrock | 53.1 ms | 797 ms | 2.23 × 10⁻¹⁴ |
+
+Across all 60 new solves, the maximum coordinate error was below
+3.31 × 10⁻¹⁰. Timings include callbacks. KKT values round up.
+The largest peak resident set was 116 MiB for `--large` and 2.22 GiB for
+`--million`. The TSV repeats the process peak from macOS `/usr/bin/time -l`
+for each model in that invocation. These structured examples have sparse
+Jacobians or simple bounds. Dense or ill-conditioned models can cost more.
+
+## Original twelve cases
+
+Across [five paired rounds](results/nlp.tsv), the previous implementation
+passed 5 of 12 cases per round and `749a8bd` passed 12 of 12.
+Each pass required `Converged`, a reported KKT
 residual at most 10⁻⁸ and maximum coordinate error at most 10⁻⁸ against
 the known solution. Across all 60 new solves, the worst reported residual
 was 1.44 × 10⁻⁹ or less and the largest coordinate error was below 4 × 10⁻¹⁰.
@@ -62,7 +112,7 @@ The speedup excludes all seven cases where the previous solver stopped early.
 Both builds used the same harness on an Apple M5 Pro, one CPU thread,
 binary64, default Cargo features, 100 accepted steps and two seconds
 per solve. The baseline used `src/nlp.rs` from `d8674be` with the same
-surrounding solver changes. The new build used the working tree.
+surrounding solver changes. The new build used the solver in `749a8bd`.
 Each round ran both binaries, alternating which ran first. Timers include
 the solver and its callbacks. These rounds ran after the Rust checks finished.
 

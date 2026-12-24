@@ -22,7 +22,7 @@ The nonlinear harness runs separately and prints TSV to standard output.
 
 | Family | Start here | More detail |
 | --- | --- | --- |
-| Smooth nonlinear | [SQP and L-BFGS](nlp.md) | [Rust callbacks](harnesses/nlp.rs) |
+| Smooth nonlinear | [SQP and L-BFGS](nlp.md) | [Large constrained problems](nlp.md#large-constrained-problems) |
 | Linear | [Netlib](netlib.md) | [Simplex](netlib.md#simplex) · [Infeasibility checks](netlib.md#independent-infeasibility-checks) |
 | Quadratic | [Maros–Mészáros](maros.md) | [Solver comparisons](maros-comparison.md) |
 | Second-order cone | [CBLIB](conic.md) | [Certificates](socp-certificates.md) |

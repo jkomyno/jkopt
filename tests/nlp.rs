@@ -465,3 +465,186 @@ fn cancellation_while_testing_curvature_preserves_the_accepted_point() {
     assert_eq!((r.status, r.iterations), (SqpStatus::Interrupted, 0));
     assert_eq!(r.x, [1.]);
 }
+
+#[test]
+fn sparse_budget_with_active_box_bounds_preserves_prices() {
+    struct Budget;
+
+    impl Nlp for Budget {
+        fn values(&self, x: &[f64], rows: &mut [f64]) -> f64 {
+            rows[0] = x.iter().sum();
+            x.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&[a, b]| 0.5 * ((a + 2.).powi(2) + (b - 1.).powi(2)))
+                .sum()
+        }
+
+        fn derivatives(&self, x: &[f64], grad: &mut [f64], jac: &mut Jacobian) {
+            for (i, g) in grad.iter_mut().enumerate() {
+                *g = x[i] + if i % 2 == 0 { 2. } else { -1. };
+                jac.push((0, i, 1.));
+            }
+        }
+    }
+
+    // Above the old u32 limit for a dense Hessian. Only half the
+    // coordinates remain movable after the first projection.
+    let n = 70_000;
+    let r = converged(
+        &Budget,
+        &vec![1.; n],
+        Bounds::equal_to(vec![n as f64]).unwrap(),
+        Bounds::nonnegative(n),
+    );
+    assert!((r.y[0] - 1.).abs() < 1e-8);
+    assert!(
+        r.x.as_chunks::<2>()
+            .0
+            .iter()
+            .all(|&[a, b]| a.abs() < 1e-8 && (b - 2.).abs() < 1e-8)
+    );
+}
+
+#[test]
+fn projected_search_handles_uneven_curvature_and_fixed_variables() {
+    struct Weighted;
+
+    impl Nlp for Weighted {
+        fn values(&self, x: &[f64], _: &mut [f64]) -> f64 {
+            x.iter()
+                .enumerate()
+                .map(|(i, v)| 0.5 * (i + 1) as f64 * (v - (i % 7) as f64).powi(2))
+                .sum()
+        }
+
+        fn derivatives(&self, x: &[f64], g: &mut [f64], _: &mut Jacobian) {
+            for (i, v) in g.iter_mut().enumerate() {
+                *v = (i + 1) as f64 * (x[i] - (i % 7) as f64);
+            }
+        }
+    }
+
+    let n = 1024;
+    let mut upper = vec![4.; n];
+    upper[1] = 0.;
+    let r = converged(
+        &Weighted,
+        &vec![2.; n],
+        Bounds::free(0),
+        Bounds::new(vec![0.; n], upper).unwrap(),
+    );
+    assert_eq!(r.x[1], 0.);
+
+    for (i, x) in r.x.iter().enumerate().skip(2) {
+        assert!((x - (i % 7).min(4) as f64).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn distant_rows_recover_the_same_solution_as_local_rows() {
+    struct Coupling(usize);
+
+    impl Nlp for Coupling {
+        fn values(&self, x: &[f64], rows: &mut [f64]) -> f64 {
+            for (i, r) in rows.iter_mut().enumerate() {
+                *r = x[i] - 0.5 * x[i ^ self.0].sin();
+            }
+
+            x.iter().map(|v| 0.5 * (v - 1.).powi(2)).sum()
+        }
+
+        fn derivatives(&self, x: &[f64], g: &mut [f64], jac: &mut Jacobian) {
+            for (i, v) in g.iter_mut().enumerate() {
+                let j = i ^ self.0;
+                *v = x[i] - 1.;
+                jac.extend([(i, i, 1.), (i, j, -0.5 * x[j].cos())]);
+            }
+        }
+    }
+
+    let n = 256;
+    let initial: Vec<_> = (0..n).map(|i| (i as f64).sin()).collect();
+
+    // Exchange neighbors, then couple rows 64 positions apart.
+    for offset in [1, 64] {
+        let r = converged(
+            &Coupling(offset),
+            &initial,
+            Bounds::equal_to(vec![0.; n]).unwrap(),
+            Bounds::free(n),
+        );
+        assert!(r.x.iter().all(|v| v.abs() < 1e-6));
+        assert!(r.y.iter().all(|y| (y + 2.).abs() < 2e-6));
+    }
+}
+
+#[test]
+fn inconsistent_sparse_rows_cannot_claim_convergence() {
+    struct Conflict;
+
+    impl Nlp for Conflict {
+        fn values(&self, x: &[f64], r: &mut [f64]) -> f64 {
+            r.fill(x[0]);
+            0.
+        }
+
+        fn derivatives(&self, _: &[f64], g: &mut [f64], jac: &mut Jacobian) {
+            g.fill(0.);
+            jac.extend([(0, 0, 1.), (1, 0, 1.)]);
+        }
+    }
+
+    let r = solve_nlp(
+        &Conflict,
+        &[0.; 130],
+        &Bounds::equal_to(vec![0., 1.]).unwrap(),
+        &Bounds::free(130),
+        SqpSettings {
+            iteration_limit: 2,
+            time_limit: Some(Duration::from_secs(2)),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_ne!(r.status, SqpStatus::Converged);
+    assert!(r.kkt_residual >= 0.5 && r.violation >= 0.5);
+}
+
+#[test]
+fn sparse_projection_releases_inactive_rows_and_respects_their_signs() {
+    struct Caps;
+
+    impl Nlp for Caps {
+        fn values(&self, x: &[f64], r: &mut [f64]) -> f64 {
+            for (v, row) in x.iter().zip(r) {
+                *row = v * v;
+            }
+
+            x.iter()
+                .enumerate()
+                .map(|(i, v)| (v - if i % 2 == 0 { 2. } else { 0.5 }).powi(2))
+                .sum()
+        }
+
+        fn derivatives(&self, x: &[f64], g: &mut [f64], j: &mut Jacobian) {
+            for (i, v) in x.iter().enumerate() {
+                g[i] = 2. * (v - if i % 2 == 0 { 2. } else { 0.5 });
+                j.push((i, i, 2. * v));
+            }
+        }
+    }
+
+    let n = 512;
+    let r = converged(
+        &Caps,
+        &vec![1.2; n],
+        Bounds::new(vec![f64::NEG_INFINITY; n], vec![1.; n]).unwrap(),
+        Bounds::nonnegative(n),
+    );
+
+    for (i, (v, y)) in r.x.iter().zip(r.y).enumerate() {
+        let (want, price) = if i % 2 == 0 { (1., -1.) } else { (0.5, 0.) };
+        assert!((v - want).abs() < 1e-6 && (y - price).abs() < 1e-6);
+    }
+}

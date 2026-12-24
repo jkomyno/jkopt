@@ -4,6 +4,7 @@
 
 mod active;
 mod lbfgs;
+mod sparse;
 
 use core::fmt;
 use core::time::Duration;
@@ -293,6 +294,30 @@ impl Model<'_> {
     }
 }
 
+const DENSE_LIMIT: usize = 128;
+
+enum Hessian {
+    Dense(Vec<f64>),
+    Scaled(f64),
+}
+
+impl Hessian {
+    fn new(n: usize) -> Self {
+        if n <= DENSE_LIMIT {
+            Self::Dense(identity(n))
+        } else {
+            Self::Scaled(1.)
+        }
+    }
+
+    fn update(&mut self, step: &[f64], change: Vec<f64>) {
+        match self {
+            Self::Dense(b) => damped_bfgs(b, step, change),
+            Self::Scaled(beta) => *beta = sparse::curvature(step, &change, *beta),
+        }
+    }
+}
+
 fn identity(n: usize) -> Vec<f64> {
     let mut b = vec![0.; n * n];
 
@@ -373,7 +398,7 @@ impl Model<'_> {
         &self,
         p: &Point,
         d: &Derivatives,
-        b: &[f64],
+        b: &Hessian,
         elastic: Option<f64>,
     ) -> Result<Solution, SqpError> {
         let n = p.x.len();
@@ -398,13 +423,22 @@ impl Model<'_> {
             d.jacobian.clone()
         };
 
-        let entries = b
-            .iter()
-            .enumerate()
-            .filter(|(_, v)| **v != 0.)
-            .map(|(i, &v)| (i / n, i % n, v));
-        let hessian = Csr::from_triplets(size, size, entries.chain((n..size).map(|i| (i, i, 1.))))
-            .map_err(|_| SqpError::InvalidSubproblem)?;
+        let hessian = match b {
+            Hessian::Dense(b) => {
+                let entries = b
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, v)| **v != 0.)
+                    .map(|(i, &v)| (i / n, i % n, v));
+                Csr::from_triplets(size, size, entries.chain((n..size).map(|i| (i, i, 1.))))
+            }
+            Hessian::Scaled(beta) => Csr::from_triplets(
+                size,
+                size,
+                (0..size).map(|i| (i, i, if i < n { *beta } else { 1. })),
+            ),
+        }
+        .map_err(|_| SqpError::InvalidSubproblem)?;
 
         let problem = Problem::minimize(
             cost,
@@ -492,6 +526,16 @@ impl Model<'_> {
             }
 
             if let Some(next) = trial {
+                // In a long chain the aggregate merit can hide a single
+                // badly linearized row. Shorten large steps that increase
+                // the maximum violation before moving to a distant branch.
+                if p.x.len() > DENSE_LIMIT
+                    && alpha * norm(step) > 1. + norm(&p.x)
+                    && next.violation > p.violation.max(self.settings.tolerance)
+                {
+                    alpha *= 0.5;
+                    continue;
+                }
                 let accepted = accepts(&next, alpha);
 
                 // Even a tiny displacement can leave a large violation in
@@ -528,15 +572,18 @@ impl Model<'_> {
 
 /// Minimize a smooth objective with two-sided row and variable bounds by SQP.
 ///
-/// With no rows and unbounded variables, limited-memory BFGS stores up to
-/// 32 curvature pairs and uses linear space. Constrained problems use
-/// a dense damped BFGS Hessian with quadratic storage and cubic factorization.
-/// The starting point is projected onto the variable box. Small subproblems
-/// use a working set of active constraints. [`Solver::new_qp`] handles larger
-/// or singular systems, with penalized slacks as a fallback. Armijo
-/// backtracking uses the objective plus weighted row violations. A correction
-/// can restore feasibility near curved constraints. Unconstrained steps
-/// also seek the strong Wolfe curvature condition.
+/// The starting point is projected onto the variable box. Unconstrained
+/// problems and box-only problems above 128 variables use limited-memory
+/// BFGS with up to 32 curvature pairs. With row constraints, large problems
+/// use a scaled identity in the quadratic model and solve for active row
+/// prices by band factorization or matrix-free conjugate gradients.
+/// Small constrained problems use dense damped BFGS. If the active set
+/// cannot supply a step, [`Solver::new_qp`] solves the sparse subproblem,
+/// retrying with penalized slacks if necessary.
+///
+/// The SQP line search measures the objective plus weighted row violations.
+/// A correction can restore feasibility near curved constraints. Limited-memory
+/// steps also seek the strong Wolfe curvature condition.
 /// Inspect [`SqpSolution::status`] before using the result. Limits are cooperative,
 /// and the initial point and its derivatives are always evaluated.
 ///
@@ -581,21 +628,13 @@ pub fn solve_nlp(
         return Err(SqpError::InvalidStart);
     }
 
-    let free = rows.is_empty()
-        && vars
-            .lower()
-            .iter()
-            .chain(vars.upper())
-            .all(|v| v.is_infinite());
+    let bounded = vars
+        .lower()
+        .iter()
+        .chain(vars.upper())
+        .any(|v| v.is_finite());
 
-    // Both the dense storage and the corresponding CSR entry count must fit.
-    let entries = vars.len().saturating_mul(vars.len());
-
-    if !free
-        && (u32::try_from(entries).is_err() || entries > isize::MAX as usize / size_of::<f64>())
-    {
-        return Err(SqpError::InvalidSubproblem);
-    }
+    let limited_memory = rows.is_empty() && (vars.len() > DENSE_LIMIT || !bounded);
 
     if ![settings.tolerance, settings.step_tolerance]
         .iter()
@@ -663,8 +702,12 @@ pub fn solve_nlp(
 
         let threshold = settings.step_tolerance * (1. + norm(&p.x));
 
-        if free {
-            let step = history.direction(&d.gradient);
+        if limited_memory {
+            let step = if bounded {
+                history.projected_direction(&p, &d, vars)
+            } else {
+                history.direction(&d.gradient, false)
+            };
 
             if norm(&step) <= threshold {
                 break SqpStatus::StepTooSmall;
@@ -680,7 +723,7 @@ pub fn solve_nlp(
                 .zip(&d.gradient)
                 .map(|(a, b)| a - b)
                 .collect();
-            history.update(s, change);
+            history.update_box(&p, &next, bounded.then_some(vars), s, change);
             p = next;
             d = next_d;
             iterations += 1;
@@ -688,38 +731,41 @@ pub fn solve_nlp(
         }
 
         let n = vars.len();
-        let b = hessian.get_or_insert_with(|| identity(n));
-        let step = {
-            // Factor once, checking positive definiteness after the rounded update.
-            let l = cholesky(b, n).unwrap_or_else(|| {
-                *b = identity(n);
-                b.clone()
-            });
-
-            if let Some((step, prices)) = model.active_step(&p, &d.gradient, &d.jacobian, &l) {
-                y = prices;
-                step
-            } else {
-                if let Some(status) = model.stopped() {
-                    break status;
-                }
-                let mut qp = model.qp(&p, &d, b, None)?;
-
-                if qp.status != Status::Optimal && !rows.is_empty() && model.stopped().is_none() {
-                    qp = model.qp(&p, &d, b, Some(norm(&weights).max(10.)))?;
-                }
-                if let Some(status) = model.stopped() {
-                    break status;
-                }
-
-                if qp.status != Status::Optimal {
-                    break SqpStatus::SubproblemFailed(qp.status);
-                }
-
-                y = qp.y;
-                qp.x.truncate(n);
-                qp.x
+        let b = hessian.get_or_insert_with(|| Hessian::new(n));
+        let trial = match b {
+            Hessian::Dense(dense) => {
+                let l = cholesky(dense, n).unwrap_or_else(|| {
+                    *dense = identity(n);
+                    dense.clone()
+                });
+                model.active_step(&p, &d.gradient, &d.jacobian, &l)
             }
+            Hessian::Scaled(beta) => model.sparse_step(&p, &d.gradient, &d.jacobian, *beta),
+        };
+
+        let step = if let Some((step, prices)) = trial {
+            y = prices;
+            step
+        } else {
+            if let Some(status) = model.stopped() {
+                break status;
+            }
+            let mut qp = model.qp(&p, &d, b, None)?;
+
+            if qp.status != Status::Optimal && !rows.is_empty() && model.stopped().is_none() {
+                qp = model.qp(&p, &d, b, Some(norm(&weights).max(10.)))?;
+            }
+            if let Some(status) = model.stopped() {
+                break status;
+            }
+
+            if qp.status != Status::Optimal {
+                break SqpStatus::SubproblemFailed(qp.status);
+            }
+
+            y = qp.y;
+            qp.x.truncate(n);
+            qp.x
         };
 
         if let Some(status) = model.stopped() {
@@ -760,7 +806,7 @@ pub fn solve_nlp(
             .zip(grad.iter())
             .map(|(a, b)| a - b)
             .collect();
-        damped_bfgs(b, &s, change);
+        b.update(&s, change);
 
         p = next;
         d = next_d;

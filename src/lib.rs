@@ -8,7 +8,7 @@
 //! The iteration runs on the [`Device`] and in the [`Precision`] chosen in
 //! [`Settings`]; residuals are always measured in `f64` on the original problem.
 //!
-//! For small smooth nonlinear problems, see [`solve_nlp`] and [`Nlp`].
+//! For smooth nonlinear problems with row and variable bounds, see [`solve_nlp`] and [`Nlp`].
 //!
 //! # Features
 //!

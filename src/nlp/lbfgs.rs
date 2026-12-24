@@ -1,7 +1,7 @@
-//! Two-loop inverse BFGS recursion for problems without rows or bounds.
+//! Two-loop inverse BFGS recursion for problems without rows.
 //! Retain only recent pairs with reliable positive curvature.
 
-use super::{Derivatives, Model, Point, SqpError, dot};
+use super::{Bounds, Derivatives, Model, Point, SqpError, dot};
 use std::collections::VecDeque;
 
 const MEMORY: usize = 32;
@@ -16,7 +16,31 @@ struct Pair {
 pub(super) struct History(VecDeque<Pair>);
 
 impl History {
-    pub(super) fn update(&mut self, step: Vec<f64>, change: Vec<f64>) {
+    // Curvature on a face belongs to its free coordinates. Starting
+    // fresh on a change of face avoids mixing in the normal gradient.
+    pub(super) fn update_box(
+        &mut self,
+        old: &Point,
+        new: &Point,
+        vars: Option<&Bounds>,
+        step: Vec<f64>,
+        mut change: Vec<f64>,
+    ) {
+        if let Some(vars) = vars {
+            for (i, c) in change.iter_mut().enumerate() {
+                let at_bound = |v: f64| v == vars.lower()[i] || v == vars.upper()[i];
+
+                if old.x[i] != new.x[i] && (at_bound(old.x[i]) || at_bound(new.x[i])) {
+                    self.0.clear();
+                    return;
+                }
+
+                if at_bound(new.x[i]) {
+                    *c = 0.;
+                }
+            }
+        }
+
         let curvature = dot(&step, &change);
         let scale = dot(&step, &step).sqrt() * dot(&change, &change).sqrt();
 
@@ -34,7 +58,44 @@ impl History {
         });
     }
 
-    pub(super) fn direction(&self, gradient: &[f64]) -> Vec<f64> {
+    // Restrict both the gradient and the search direction to movable
+    // coordinates. Truncation can destroy descent, so check it again.
+    pub(super) fn projected_direction(
+        &self,
+        p: &Point,
+        d: &Derivatives,
+        vars: &Bounds,
+    ) -> Vec<f64> {
+        let mut grad = d.gradient.clone();
+        let blocked = |i: usize| {
+            (p.x[i] == vars.lower()[i] && d.gradient[i] > 0.)
+                || (p.x[i] == vars.upper()[i] && d.gradient[i] < 0.)
+        };
+
+        for (i, g) in grad.iter_mut().enumerate() {
+            if blocked(i) {
+                *g = 0.;
+            }
+        }
+        let mut step = self.direction(&grad, true);
+
+        for (i, s) in step.iter_mut().enumerate() {
+            if blocked(i)
+                || (p.x[i] == vars.lower()[i] && *s < 0.)
+                || (p.x[i] == vars.upper()[i] && *s > 0.)
+            {
+                *s = 0.;
+            }
+        }
+
+        if dot(&step, &grad) >= 0. {
+            return grad.into_iter().map(|g| -g).collect();
+        }
+
+        step
+    }
+
+    pub(super) fn direction(&self, gradient: &[f64], diagonal: bool) -> Vec<f64> {
         let mut v: Vec<_> = gradient.iter().map(|g| -g).collect();
         let mut alpha = [0.; MEMORY];
 
@@ -49,8 +110,25 @@ impl History {
         if let Some(pair) = self.0.back() {
             let scale = pair.curvature / dot(&pair.change, &pair.change);
 
-            for r in &mut v {
-                *r *= scale;
+            // Use coordinate curvature only when two successive secants
+            // agree. With cross-coupling, retain the scalar initial metric.
+            let prior = self.0.iter().rev().nth(1).filter(|_| diagonal);
+
+            for (i, r) in v.iter_mut().enumerate() {
+                let mut value = scale;
+
+                if let Some(old) = prior {
+                    let current = pair.step[i] / pair.change[i];
+                    let previous = old.step[i] / old.change[i];
+
+                    if (1e-8..=1e8).contains(&current)
+                        && (current - previous).abs() <= 1e-3 * current
+                    {
+                        value = current;
+                    }
+                }
+
+                *r *= value;
             }
         }
 
@@ -98,15 +176,43 @@ impl Model<'_> {
                 return Ok(None);
             }
 
-            let x = p.x.iter().zip(step).map(|(x, s)| x + alpha * s).collect();
+            let mut clipped = false;
+            let x =
+                p.x.iter()
+                    .zip(step)
+                    .enumerate()
+                    .map(|(i, (x, s))| {
+                        let v = x + alpha * s;
+                        let projected = super::project(self.vars, i, v);
+                        clipped |= projected != v;
+                        projected
+                    })
+                    .collect();
             let next = self.evaluate(x);
 
             if self.stopped().is_some() {
                 return Ok(None);
             }
 
+            // Once coordinates clip, only charge the displacement that
+            // actually occurred in the sufficient-decrease test.
+            let descent = |trial: &Point| {
+                let change = if clipped {
+                    trial
+                        .x
+                        .iter()
+                        .zip(&p.x)
+                        .zip(&d.gradient)
+                        .map(|((new, old), g)| (new - old) * g)
+                        .sum()
+                } else {
+                    alpha * slope
+                };
+                change < 0. && trial.objective - p.objective <= 1e-4 * change
+            };
+
             if let Some(trial) = next
-                && trial.objective - p.objective <= 1e-4 * alpha * slope
+                && descent(&trial)
             {
                 let deriv = self.derivatives(&trial.x)?;
 
@@ -114,7 +220,17 @@ impl Model<'_> {
                     return Ok(None);
                 }
 
-                let derivative = dot(&deriv.gradient, step);
+                let derivative = deriv
+                    .gradient
+                    .iter()
+                    .zip(step)
+                    .enumerate()
+                    .filter(|(i, (_, s))| {
+                        !(trial.x[*i] == self.vars.lower()[*i] && **s < 0.
+                            || trial.x[*i] == self.vars.upper()[*i] && **s > 0.)
+                    })
+                    .map(|(_, (g, s))| g * s)
+                    .sum::<f64>();
 
                 if derivative.abs() <= -0.5 * slope {
                     return Ok(Some((trial, deriv)));
@@ -134,6 +250,7 @@ impl Model<'_> {
             } else {
                 hi = alpha;
             }
+
             alpha = if hi.is_finite() {
                 0.5 * (lo + hi)
             } else {
