@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from . import game
 from .model import Constr, LinExpr, Model, QuadExpr, Var, quicksum
 from .sensitivity import (
     ProblemTangent,
@@ -46,7 +47,7 @@ from .types import (
 )
 
 if TYPE_CHECKING:
-    from .layer import QuadraticLayer
+    from .layer import QuadraticLayer as QuadraticLayer
 
 __all__ = [
     "BasisStatus",
@@ -79,6 +80,7 @@ __all__ = [
     "SolverError",
     "Status",
     "Var",
+    "game",
     "has_cuda",
     "has_direct",
     "has_wgpu",

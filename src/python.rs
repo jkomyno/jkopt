@@ -1,6 +1,7 @@
 //! Private extension for the Python package. Only owned data crosses a GIL release.
 
 mod flight;
+mod game;
 
 use crate::{
     BasisStatus, Bounds, Certificate, Control, Csr, Device, Incumbent, Indicator, LayerError,
@@ -28,6 +29,9 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyProblem>()?;
     module.add_class::<PyControl>()?;
     module.add_class::<flight::FlightController>()?;
+    module.add_class::<game::BoardGame>()?;
+    module.add_class::<game::Policy>()?;
+    module.add_function(wrap_pyfunction!(game::game_routes, module)?)?;
     module.add_class::<PyProgress>()?;
     module.add_class::<PyResiduals>()?;
     module.add_class::<PyCertificate>()?;

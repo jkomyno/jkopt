@@ -1,5 +1,6 @@
 """Type stubs for the compiled jkopt._native extension."""
 
+from collections.abc import Sequence
 from typing import TypeAlias
 
 import numpy as np
@@ -344,3 +345,42 @@ class FlightController:
         bool,
         int,
     ]: ...
+
+class Policy:
+    def __init__(
+        self, choices: Sequence[Sequence[int]], probabilities: Sequence[float]
+    ) -> None: ...
+    @property
+    def probabilities(self) -> list[float]: ...
+    @property
+    def choices(self) -> list[list[int]]: ...
+    def sample(self, draw: float) -> list[int]: ...
+
+Team: TypeAlias = Sequence[Sequence[Sequence[int]]]
+
+class BoardGame:
+    @property
+    def taggers(self) -> list[list[list[int]]]: ...
+    @property
+    def runners(self) -> list[list[list[int]]]: ...
+    @property
+    def safe(self) -> list[int]: ...
+    @property
+    def scoring(self) -> str: ...
+    def __init__(
+        self, taggers: Team, runners: Team, safe: list[int], scoring: str
+    ) -> None: ...
+    def solve(
+        self,
+        tolerance: float,
+        iteration_limit: int,
+        seconds: float | None,
+        control: Control | None,
+    ) -> tuple[Policy, Policy, list[list[float]], float, float]: ...
+    def score(
+        self, a: list[int], b: list[int]
+    ) -> tuple[list[int], list[int | None]]: ...
+
+def game_routes(
+    edges: Sequence[Sequence[int]], start: int, safe: list[int], turns: int, limit: int
+) -> list[list[int]]: ...
