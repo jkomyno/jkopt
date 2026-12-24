@@ -103,7 +103,8 @@ Exit status is `0` for optimal, `1` for any other stop reason, and `2` for inval
 | Goal | Start with | Guide |
 | --- | --- | --- |
 | Solve LP, MILP, QP, or SOCP in Python | `jkopt.Model` or `jkopt.Problem` + `jkopt.Solver` | [docs/python.md](docs/python.md) |
-| Plan coordinated planar flight under uncertain motion | Call `flight::Controller::step` | [Simulation and Mathematica forms](docs/flight.md) |
+| Optimize joint trajectories with SQP or sequential convex programming | Implement `trajectory::Model` | [Shooting methods and double integrators](docs/trajectory.md) |
+| Plan coordinated planar flight under uncertain motion | `flight::Controller::step` or [`jkopt.flight.Controller`](docs/python.md#plan-coordinated-flight) | [Simulation and Mathematica forms](docs/flight.md) |
 | Minimize a smooth nonlinear function in Rust | Implement `Nlp` and call `solve_nlp` | [Nonlinear examples and limits](benchmarks/nlp.md) |
 | Plug into existing CVXPY models | `prob.solve(solver=JKOPT())` | [docs/python.md](docs/python.md) |
 | Differentiate LP/QP solutions (JVP/VJP) | `jkopt.solve_and_derivative` / `QpLayer` | [docs/python.md](docs/python.md) |
@@ -121,7 +122,7 @@ Run the cells, then press **Play** or drag the slider to inspect a particular so
 | [LP and certificates](examples/notebooks/01_lp_certificates.ipynb) | Move a capacity limit and follow the optimum. | [![Open LP in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jkomyno/jkopt/blob/main/examples/notebooks/01_lp_certificates.ipynb) |
 | [CVXPY and sensitivity](examples/notebooks/02_cvxpy_and_sensitivity.ipynb) | Compare a derivative with repeated QP solves. | [![Open sensitivity in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jkomyno/jkopt/blob/main/examples/notebooks/02_cvxpy_and_sensitivity.ipynb) |
 | [MILP production planning](examples/notebooks/03_milp_scheduling.ipynb) | Find the fee where expansion stops paying off. | [![Open MILP in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jkomyno/jkopt/blob/main/examples/notebooks/03_milp_scheduling.ipynb) |
-| [Multi-agent flight](examples/notebooks/04_multi_agent_flight.ipynb) | Solve a minimax game and replay five Rust controller updates. | [![Open flight in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jkomyno/jkopt/blob/main/examples/notebooks/04_multi_agent_flight.ipynb) |
+| [Multi-agent flight](examples/notebooks/04_multi_agent_flight.ipynb) | Solve a minimax game and animate five feedback updates. | [![Open flight in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jkomyno/jkopt/blob/main/examples/notebooks/04_multi_agent_flight.ipynb) |
 
 ## Devices and precision
 

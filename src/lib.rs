@@ -9,6 +9,7 @@
 //! [`Settings`]; residuals are always measured in `f64` on the original problem.
 //!
 //! For smooth nonlinear problems with row and variable bounds, see [`solve_nlp`] and [`Nlp`].
+//! Use [`trajectory`] for joint discrete models and [`flight`] for planar tracking.
 //!
 //! # Features
 //!
@@ -57,6 +58,7 @@ mod problem;
 mod python;
 mod scalar;
 mod sparse;
+pub mod trajectory;
 
 pub use mps::{MpsError, MpsErrorKind, MpsModel, parse_mps, parse_qps};
 pub use nlp::{Nlp, SqpError, SqpSettings, SqpSolution, SqpStatus, solve_nlp};

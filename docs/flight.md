@@ -1,4 +1,7 @@
-# Multi-agent trajectory optimization
+# Coordinated planar flight
+
+Flight implements the [joint trajectory interface](trajectory.md). For a smaller
+model with the same callbacks, see [two carts](../examples/double_integrator.rs).
 
 The [Rust simulation](../examples/flight.rs) follows two moving roles for five
 samples. At each sample the evaders can turn left or right. The controller
@@ -14,16 +17,10 @@ and whether the solver started with commands from the previous plan.
 The controller uses the default CPU build.
 
 The [interactive notebook](../examples/notebooks/04_multi_agent_flight.ipynb)
-solves the one-step game in Python and animates the Rust plans alongside
-a zero-input comparison. To regenerate the commands for the replay, run
-
-```sh
-mise exec -- cargo run --locked --quiet --example flight -- --csv
-```
-
-Each row records one agent and stage of the plan at a given tick. Only
-stage zero executes. The notebook includes the CSV so Colab users can
-replay it without compiling Rust.
+solves the one-step game and calls the [Python binding](python.md#plan-coordinated-flight)
+at every update. It verifies the returned plans and animates a comparison
+with coasting. Wheels without `jkopt.flight` use saved plans. The Rust
+example also accepts `--csv` for offline analysis.
 
 ## Motion and observations
 
@@ -89,18 +86,21 @@ $$
 
 The effort weight $\lambda$ acts on raw control components. Choose units
 and scales accordingly. Single shooting propagates the states from the
-observations. The decision vector has $2Hn+1$ entries for $n$ agents.
-The model supplies analytic derivatives to `solve_nlp`. SQP linearizes the
-nonlinear constraints at each iterate. The returned cost uses the largest
-replayed loss, including the effort penalty once.
+observations. The vector has $2Hn$ controls for $n$ agents. The driver adds
+one epigraph variable for two or more distinct paths. It combines identical
+forecasts for the solve and reports ties in the original order of indices.
+The driver propagates analytic derivatives through the dynamics and rows.
+Single shooting with SQP is the default. Use `with_shooting` to add multiple
+shooting nodes or `with_method` to select trust-region SCP.
+The returned cost adds the effort penalty once to the largest replayed loss.
 
 This is a finite, open-loop approximation to a pursuit-evasion differential
 game. Replanning adds feedback at sample times. The worst-case claim covers
-only the supplied trajectories. SQP checks local first-order conditions.
-It can stall at a stationary point. For example, at rest a small turn alone
+only the supplied trajectories. Both solvers check local first-order conditions
+and can stall at a stationary point. At rest a small turn alone
 cannot move an agent toward a role to its side. For an idle agent with an
 all-zero starting sequence, the controller seeds a bounded first turn toward
-the mean first-step role position.
+the first future mean role position distinct from its current position.
 
 ## Separation and communication
 
@@ -129,10 +129,20 @@ depart from its chord.
 ## Feedback and failure
 
 After a successful call, apply `plan.steps[0].inputs` for one sample.
-The next call shifts the control sequence, repeats its last command and
-recomputes the states and worst loss. A change in dimensions or an error
-discards the warm start. Recreate the controller if agent identities change
-or the sampling sequence breaks.
+The controller caches only the time-major thrust and turn pairs in agent
+order. It drops the first frame and repeats the final one. A one-step plan
+therefore repeats unchanged. `warm_start()` exposes this seed. Each call
+reassigns roles, initializes any idle turns and recomputes states, shooting
+nodes and scenario costs. The number, order and content of forecasts can
+change while preserving the seed. The controls remain indexed by agent
+even if a role changes. A different agent count or horizon starts cold,
+including changes that preserve the total number of controls.
+
+Every error discards cached controls. Call `reset()` after reordering agents,
+changing identities or missing a sample. `last_report()` describes the latest
+solver result, including stopped solves. It is empty after reset or a failure
+before a result was available. Check the returned `Plan` for acceptance.
+Replay and the final budget check can still reject a converged iterate.
 
 Set `SqpSettings::time_limit` to budget the update and use `Control` for
 cancellation. The controller checks elapsed time before releasing a plan.

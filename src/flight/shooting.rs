@@ -1,38 +1,57 @@
-//! Time-major thrust and turn pairs followed by one worst-case loss.
+//! Flight dynamics, joint tracking and physical replay.
 
 use super::{
     Budget, Disc, Error, Input, Link, Model, Plan, Scenario, State, Step, difference, dot, finite,
 };
-use crate::{Bounds, Nlp, SqpSettings, SqpStatus, solve_nlp};
+use crate::{
+    Bounds, SqpSettings,
+    trajectory::{self, Dual, Method, Shooting, Terms, Trajectory},
+};
 
 pub(super) struct Problem<'a> {
     pub model: Model,
+    pub margin: f64,
     pub states: &'a [State],
     pub scenarios: &'a [Scenario],
+    pub unique: &'a [usize],
     pub discs: &'a [Disc],
     pub links: &'a [Link],
     pub roles: &'a [usize],
 }
 
-#[derive(Clone, Copy)]
-struct Offset {
-    position: [f64; 2],
-    derivative: [f64; 2],
+impl State {
+    fn components(self) -> [f64; 4] {
+        [self.position[0], self.position[1], self.speed, self.heading]
+    }
 }
 
-impl Offset {
-    fn between(a: (State, State), b: (State, State)) -> Self {
-        Self {
-            position: difference(a.0.position, b.0.position),
-            derivative: difference(a.1.position, b.1.position),
-        }
+impl Model {
+    fn propagate(&self, [x, y, v, angle]: [Dual; 4], [thrust, turn]: [Dual; 2]) -> [Dual; 4] {
+        let speed = v + self.dt * (thrust - self.drag * v.square());
+        let heading = angle + self.dt * turn;
+        let (sin, cos) = heading.sin_cos();
+        [
+            x + self.dt * speed * cos,
+            y + self.dt * speed * sin,
+            speed,
+            heading,
+        ]
     }
 
-    fn product(self, other: Self) -> (f64, f64) {
-        (
-            dot(self.position, other.position),
-            dot(self.derivative, other.position) + dot(self.position, other.derivative),
-        )
+    /// Apply one semi-implicit Euler step without clipping or checking limits.
+    #[must_use]
+    pub fn advance(&self, state: State, input: Input) -> State {
+        let [x, y, speed, heading] = self
+            .propagate(
+                state.components().map(Dual::from),
+                [input.thrust.into(), input.turn_rate.into()],
+            )
+            .map(|v| v.value);
+        State {
+            position: [x, y],
+            speed,
+            heading,
+        }
     }
 }
 
@@ -40,91 +59,98 @@ fn input(&[thrust, turn_rate]: &[f64; 2]) -> Input {
     Input { thrust, turn_rate }
 }
 
-impl Problem<'_> {
-    fn rows(&self, x: &[f64], column: Option<usize>, mut emit: impl FnMut((f64, f64), f64, f64)) {
-        let n = self.states.len();
+fn offset(x: &[Dual], y: &[Dual]) -> [Dual; 2] {
+    [x[0] - y[0], x[1] - y[1]]
+}
+
+fn product(a: [Dual; 2], b: [Dual; 2]) -> Dual {
+    a[0] * b[0] + a[1] * b[1]
+}
+
+impl trajectory::Model for Problem<'_> {
+    fn dynamics(&self, _: usize, x: &[Dual], u: &[Dual], next: &mut [Dual]) {
+        for ((&state, &control), out) in x
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(u.as_chunks::<2>().0)
+            .zip(next.as_chunks_mut::<4>().0)
+        {
+            *out = self.model.propagate(state, control);
+        }
+    }
+
+    fn stage(&self, t: usize, x: &[Dual], u: &[Dual], next: &[Dual], terms: &mut Terms) {
         let m = self.model;
-        let mut current: Vec<_> = self.states.iter().map(|&s| (s, State::default())).collect();
-        let mut next = current.clone();
+        let current = x.as_chunks::<4>().0;
+        let next = next.as_chunks::<4>().0;
 
-        let mut losses = vec![(0., 0.); self.scenarios.len()];
-        let z = x.len() - 1;
-
-        for (t, frame) in x[..z].chunks_exact(2 * n).enumerate() {
-            for (i, pair) in frame.as_chunks::<2>().0.iter().enumerate() {
-                let (s, d) = current[i];
-                let state = m.advance(s, input(pair));
-                let k = 2 * (t * n + i);
-                let speed = d.speed * (1. - 2. * m.dt * m.drag * s.speed)
-                    + m.dt * f64::from(column == Some(k));
-                let heading = d.heading + m.dt * f64::from(column == Some(k + 1));
-                let (sin, cos) = state.heading.sin_cos();
-                let tangent = State {
-                    speed,
-                    heading,
-                    position: [
-                        d.position[0] + m.dt * (speed * cos - state.speed * sin * heading),
-                        d.position[1] + m.dt * (speed * sin + state.speed * cos * heading),
-                    ],
-                };
-                next[i] = (state, tangent);
-                emit((state.speed, speed), 0., m.max_speed);
-
-                for (path, loss) in self.scenarios.iter().zip(&mut losses) {
-                    let delta = difference(state.position, path.positions[t][self.roles[i]]);
-                    loss.0 += dot(delta, delta);
-                    loss.1 += 2. * dot(delta, tangent.position);
-                }
-
-                // a.a, a.b and b.b bound squared distance on the entire chord.
-                // The initial a.a is checked separately. Later ones repeat b.b.
-                let mut clear = |a: Offset, b: Offset, r: f64| {
-                    emit(a.product(b), r * r, f64::INFINITY);
-                    emit(b.product(b), r * r, f64::INFINITY);
-                };
-
-                if m.separation > 0. {
-                    for j in 0..i {
-                        clear(
-                            Offset::between(current[i], current[j]),
-                            Offset::between(next[i], next[j]),
-                            m.separation,
-                        );
-                    }
-                }
-
-                for disc in self.discs {
-                    let fixed = (
-                        State {
-                            position: disc.center,
-                            ..State::default()
-                        },
-                        State::default(),
-                    );
-                    clear(
-                        Offset::between(current[i], fixed),
-                        Offset::between(next[i], fixed),
-                        disc.radius,
-                    );
-                }
-            }
-
-            for link in self.links {
-                let [i, j] = link.agents;
-                let b = Offset::between(next[i], next[j]);
-                emit(b.product(b), f64::NEG_INFINITY, link.range.powi(2));
-            }
-
-            std::mem::swap(&mut current, &mut next);
+        for &v in u {
+            terms.cost(m.effort * v.square());
         }
 
-        for (loss, d) in losses {
-            emit(
-                (loss - x[z], d - f64::from(column == Some(z))),
-                f64::NEG_INFINITY,
+        for (i, state) in next.iter().enumerate() {
+            terms.guarded(
+                "speed",
+                state[2],
                 0.,
+                m.max_speed,
+                [0., self.margin.min(m.max_speed)],
+            );
+
+            for (s, &index) in self.unique.iter().enumerate() {
+                let path = &self.scenarios[index];
+                let target = path.positions[t][self.roles[i]].map(Dual::from);
+                let d = offset(state, &target);
+                terms.loss(s, product(d, d));
+            }
+
+            // The three Bernstein coefficients bound squared chord distance.
+            // The preceding endpoint supplies the first coefficient.
+            let mut clear = |name, a, b, r: f64| {
+                terms.guarded(name, product(a, b), r * r, f64::INFINITY, [self.margin, 0.]);
+                terms.guarded(name, product(b, b), r * r, f64::INFINITY, [self.margin, 0.]);
+            };
+
+            if m.separation > 0. {
+                for j in 0..i {
+                    clear(
+                        "separation",
+                        offset(&current[i], &current[j]),
+                        offset(state, &next[j]),
+                        m.separation,
+                    );
+                }
+            }
+
+            for disc in self.discs {
+                let center = disc.center.map(Dual::from);
+                clear(
+                    "obstacle",
+                    offset(&current[i], &center),
+                    offset(state, &center),
+                    disc.radius,
+                );
+            }
+        }
+
+        for link in self.links {
+            let [i, j] = link.agents;
+            let b = offset(&next[i], &next[j]);
+            terms.guarded(
+                "link",
+                product(b, b),
+                f64::NEG_INFINITY,
+                link.range.powi(2),
+                [0., self.margin.min(link.range.powi(2))],
             );
         }
+    }
+}
+
+impl Problem<'_> {
+    fn initial(&self) -> Vec<f64> {
+        self.states.iter().flat_map(|s| s.components()).collect()
     }
 
     fn replay(&self, x: &[f64]) -> Result<Vec<Step>, Error> {
@@ -202,10 +228,16 @@ impl Problem<'_> {
 
             let mut delta = [0.; 2];
 
-            for path in self.scenarios {
-                let [dx, dy] = difference(path.positions[0][self.roles[i]], state.position);
-                delta[0] += dx;
-                delta[1] += dy;
+            // Look past coincident waypoints for a usable initial bearing.
+            for k in 0..commands.len() / stride {
+                for path in self.scenarios {
+                    let [dx, dy] = difference(path.positions[k][self.roles[i]], state.position);
+                    delta[0] += dx;
+                    delta[1] += dy;
+                }
+                if delta != [0., 0.] {
+                    break;
+                }
             }
 
             if delta != [0., 0.] {
@@ -219,69 +251,44 @@ impl Problem<'_> {
 
     pub(super) fn solve(
         &self,
-        horizon: usize,
-        mut warm: Vec<f64>,
+        mut seed: Vec<f64>,
         budget: &Budget<'_>,
-    ) -> Result<(Plan, Vec<f64>), Error> {
+        method: Method,
+        shooting: Shooting,
+    ) -> Result<trajectory::Solution, Error> {
         self.check_interval(self.states, self.states)?;
-        let stride = 2 * self.states.len();
-        let z = stride * horizon;
-        let warm_started = warm.len() == z;
+        self.seed_idle_turns(&mut seed);
+        let n = self.states.len();
+        let bounds = Bounds::new(
+            [0., -self.model.max_turn].repeat(n),
+            [self.model.max_thrust, self.model.max_turn].repeat(n),
+        )
+        .map_err(|_| Error::Invalid("control bounds"))?;
 
-        if !warm_started {
-            warm = vec![0.; z];
-        }
+        let problem = Trajectory {
+            model: self,
+            initial: &self.initial(),
+            controls: &bounds,
+            scenarios: self.unique.len(),
+            shooting,
+        };
 
-        self.seed_idle_turns(&mut warm);
-        warm.push(0.);
-
-        let mut lower = Vec::new();
-        let mut upper = Vec::new();
-        let mut values = Vec::new();
-        // A tight link and separation bound can share the same distance.
-        let margin = self
-            .links
-            .iter()
-            .map(|link| (link.range.powi(2) - self.model.separation.powi(2)) / 2.)
-            .fold(budget.settings.tolerance, f64::min);
-        self.rows(&warm, None, |(v, _), lo, hi| {
-            values.push(v);
-            let room = |slack: f64| {
-                if slack >= 0. {
-                    margin.min(slack)
-                } else {
-                    margin
-                }
-            };
-            lower.push(if lo > 0. { lo + room(v - lo) } else { lo });
-            upper.push(if hi > 0. {
-                (hi - room(hi - v)).max(0.)
-            } else {
-                hi
-            });
-        });
-        let costs = &values[values.len() - self.scenarios.len()..];
-        warm[z] = costs.iter().copied().fold(0., f64::max);
-        let rows = Bounds::new(lower, upper).map_err(|_| Error::Invalid("row bounds"))?;
-        let mut lower = [0., -self.model.max_turn].repeat(z / 2);
-        let mut upper = [self.model.max_thrust, self.model.max_turn].repeat(z / 2);
-
-        lower.push(0.);
-        upper.push(f64::INFINITY);
-        let vars = Bounds::new(lower, upper).map_err(|_| Error::Invalid("control bounds"))?;
         let settings = SqpSettings {
             time_limit: budget.remaining()?,
             ..budget.settings.clone()
         };
-        let result = solve_nlp(self, &warm, &rows, &vars, settings).map_err(Error::Solver)?;
+        problem
+            .solve(&seed, method, settings)
+            .map_err(Error::Solver)
+    }
 
-        if result.status != SqpStatus::Converged {
-            return Err(Error::Stopped(result.status));
-        }
-
-        let mut commands = result.x;
-        commands.truncate(z);
-        let steps = self.replay(&commands)?;
+    pub(super) fn plan(
+        &self,
+        commands: &[f64],
+        iterations: u64,
+        warm_started: bool,
+    ) -> Result<Plan, Error> {
+        let steps = self.replay(commands)?;
         let (worst_scenario, loss) = self
             .scenarios
             .iter()
@@ -306,17 +313,14 @@ impl Problem<'_> {
             return Err(Error::Unsafe);
         }
 
-        commands.copy_within(stride.., 0);
-
-        let plan = Plan {
+        Ok(Plan {
             roles: self.roles.to_vec(),
             steps,
             worst_scenario,
             cost,
             warm_started,
-            iterations: result.iterations,
-        };
-        Ok((plan, commands))
+            iterations,
+        })
     }
 }
 
@@ -333,41 +337,6 @@ fn clear_segment(a: [f64; 2], b: [f64; 2], radius: f64) -> bool {
         (-dot(a, v) / len).clamp(0., 1.)
     };
     (a[0] + t * v[0]).hypot(a[1] + t * v[1]) >= radius
-}
-
-impl Nlp for Problem<'_> {
-    fn values(&self, x: &[f64], rows: &mut [f64]) -> f64 {
-        let mut outputs = rows.iter_mut();
-        self.rows(x, None, |(v, _), _, _| {
-            *outputs.next().expect("one slot per row") = v
-        });
-        let z = x.len() - 1;
-        x[z] + self.model.effort * x[..z].iter().map(|v| v * v).sum::<f64>()
-    }
-
-    fn derivatives(
-        &self,
-        x: &[f64],
-        gradient: &mut [f64],
-        jacobian: &mut Vec<(usize, usize, f64)>,
-    ) {
-        for (j, g) in gradient.iter_mut().enumerate() {
-            *g = if j == x.len() - 1 {
-                1.
-            } else {
-                2. * self.model.effort * x[j]
-            };
-
-            let mut i = 0;
-            self.rows(x, Some(j), |(_, d), _, _| {
-                if d != 0. {
-                    jacobian.push((i, j, d));
-                }
-
-                i += 1;
-            });
-        }
-    }
 }
 
 #[cfg(test)]
@@ -389,6 +358,8 @@ mod tests {
             },
         ];
         let problem = Problem {
+            margin: 0.,
+            unique: &[0, 1],
             model: Model {
                 drag: 0.1,
                 dt: 0.4,
@@ -415,37 +386,14 @@ mod tests {
         };
 
         let x = [0.6, 0.2, 0.7, -0.1, 0.4, -0.3, 0.5, 0.15, 5.];
-        let mut gradient = [0.; 9];
-        let mut jacobian = Vec::new();
-        problem.derivatives(&x, &mut gradient, &mut jacobian);
-
-        let mut count = 0;
-        problem.rows(&x, None, |_, _, _| count += 1);
-        let mut dense = vec![[0.; 9]; count];
-
-        for (i, j, d) in jacobian {
-            dense[i][j] += d;
-        }
-
-        let h = 1e-5;
-
-        for j in 0..x.len() {
-            let evaluate = |delta: f64| {
-                let mut trial = x;
-                trial[j] += delta;
-
-                let mut values = vec![0.; count];
-                let objective = problem.values(&trial, &mut values);
-                values.push(objective);
-                values
-            };
-            let plus = evaluate(h);
-            let minus = evaluate(-h);
-
-            for (i, row) in dense.iter().chain([&gradient]).enumerate() {
-                let numeric = (plus[i] - minus[i]) / (2. * h);
-                assert!((numeric - row[j]).abs() < 1e-7, "row {i}, column {j}");
-            }
-        }
+        let bounds = Bounds::free(4);
+        let trajectory = Trajectory {
+            model: &problem,
+            initial: &problem.initial(),
+            controls: &bounds,
+            scenarios: 2,
+            shooting: Shooting::Single,
+        };
+        trajectory::check_derivatives(&trajectory, &x);
     }
 }

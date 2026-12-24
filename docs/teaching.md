@@ -47,7 +47,7 @@ Run each notebook in a fresh Python kernel or a Colab CPU runtime. The first cod
 | [`03_milp_scheduling.ipynb`](../examples/notebooks/03_milp_scheduling.ipynb) | Vary the cost of expansion in an indicator MILP. Cancel and restart a solve with `Control`. | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jkomyno/jkopt/blob/main/examples/notebooks/03_milp_scheduling.ipynb) |
 | [`04_multi_agent_flight.ipynb`](../examples/notebooks/04_multi_agent_flight.ipynb) | Solve a one-step game and compare coordinated flight with coasting under two possible turns. | [![Open flight in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jkomyno/jkopt/blob/main/examples/notebooks/04_multi_agent_flight.ipynb) |
 
-The flight notebook includes the plans from the [Rust simulation](flight.md). It checks the assignments, costs and distances as it replays the commands. Only regenerating those plans requires Rust.
+The flight notebook calls the [native controller](python.md#plan-coordinated-flight) on each observation and checks assignments, costs and distances. Older wheels use saved plans from the [Rust simulation](flight.md). The [two-cart example](trajectory.md) introduces the modeling API with simpler dynamics.
 
 ## Citing
 

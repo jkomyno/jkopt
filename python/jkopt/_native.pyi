@@ -1,12 +1,12 @@
 """Type stubs for the compiled jkopt._native extension."""
 
-from __future__ import annotations
+from typing import TypeAlias
 
 import numpy as np
 from numpy.typing import NDArray
 
-F64Array = NDArray[np.float64]
-I64Array = NDArray[np.int64]
+F64Array: TypeAlias = NDArray[np.float64]
+I64Array: TypeAlias = NDArray[np.int64]
 
 def has_direct() -> bool: ...
 def has_wgpu() -> bool: ...
@@ -27,7 +27,9 @@ class Layer:
         tolerance: float,
     ) -> None: ...
     def forward(self, costs: F64Array, targets: F64Array) -> tuple[F64Array, Saved]: ...
-    def adjoint(self, primal: F64Array, dual: F64Array) -> tuple[F64Array, F64Array]: ...
+    def adjoint(
+        self, primal: F64Array, dual: F64Array
+    ) -> tuple[F64Array, F64Array]: ...
     def backward(self, saved: Saved, upstream: F64Array) -> list[F64Array]: ...
 
 class SecondOrderCone:
@@ -307,3 +309,38 @@ def solve_milp(
     threads: int = 1,
     control: Control | None = None,
 ) -> MilpSolution: ...
+
+class FlightController:
+    def __init__(
+        self,
+        model: list[float],
+        links: list[tuple[int, int, float]],
+        method: str,
+        segment: int | None,
+    ) -> None: ...
+    def reset(self) -> None: ...
+    def warm_start(self) -> list[float] | None: ...
+    def last_report(
+        self,
+    ) -> (
+        tuple[
+            str, int, float, float, list[int], tuple[int, int, str, float] | None, float
+        ]
+        | None
+    ): ...
+    def step(
+        self,
+        states: list[list[float]],
+        paths: list[list[list[list[float]]]],
+        discs: list[list[float]],
+        options: tuple[float, float, int, float | None],
+        control: Control | None,
+    ) -> tuple[
+        list[int],
+        list[list[list[float]]],
+        list[list[list[float]]],
+        int,
+        float,
+        bool,
+        int,
+    ]: ...

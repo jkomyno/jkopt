@@ -1,0 +1,111 @@
+# Joint trajectory optimization
+
+Start with [two carts on a track](../examples/double_integrator.rs). Each cart
+has position and velocity, and each command is an acceleration held for one
+second. The rear cart tracks a faster waypoint. The example prints the
+positions, gap and accelerations as the spacing constraint becomes active.
+
+```sh
+mise exec -- cargo run --locked --example double_integrator
+```
+
+The [flight controller](flight.md) uses the same Rust interface for nonlinear
+point masses. It adds a role assignment LP, forecast management and an
+independent check of physical clearance. A generic model supplies its own
+agent ordering, topology and safety checks.
+
+## Define a model
+
+Implement `jkopt::trajectory::Model` on a struct containing your parameters,
+references and any graph edges. Store all agents in one joint state and use
+one control frame per interval. In the cart example these are
+$[p_0,v_0,p_1,v_1]$ and $[a_0,a_1]$. Each pair follows
+$p'=p+v+a/2$ and $v'=v+a$.
+
+| Callback | What to provide |
+| --- | --- |
+| `dynamics(k, x, u, next)` | Write every element of the next state for interval $k$, starting at zero. |
+| `stage(k, x, u, next, terms)` | Add running costs, losses and rows on either endpoint and the command. |
+| `terminal(x, terms)` | Add terminal costs, losses and final-state conditions. |
+
+Use `terms.cost(value)` for a shared objective and `terms.loss(s, value)` to
+accumulate loss for scenario $s$. With $S$ scenarios the objective is
+
+$$
+\phi(x_H) + \sum_{k=0}^{H-1} c_k(x_k,u_k,x_{k+1}) +
+\max_{0\le s<S}\left[L_{H,s}(x_H)+\sum_{k=0}^{H-1} L_{k,s}(x_k,u_k,x_{k+1})\right].
+$$
+
+Zero scenarios omit the maximum. One scenario contributes directly.
+For multiple scenarios a free scalar upper-bounds each total, so losses
+can be negative. All scenarios share a control sequence. For distinct
+state evolution under each scenario, include each copy in the joint state.
+
+`terms.bound("spacing", next[2] - next[0], 1., f64::INFINITY)` requires
+at least one unit of space at the next sample. Equal endpoints define an
+equality. Keep row order, names and endpoints constant throughout the solve.
+Sampled bounds alone give no intersample guarantee.
+
+Use `Dual` arithmetic to propagate derivatives through all callbacks.
+The driver sweeps once per decision variable and stores nonzero Jacobian
+entries. A custom smooth function $g$ applied to a dual number $(v,d)$
+must return $(g(v),g'(v)d)$. Extracting only the value loses its derivative.
+The sweeps can be costly for large joint states and long horizons.
+
+## Solve and check the result
+
+Construct a `Trajectory` with an initial state, bounds for **one** control
+frame, scenario count and shooting mode. Pass a finite, nonempty time-major
+seed of $H$ complete frames to `solve`. The driver clips controls to their
+boxes, propagates the seed and initializes all auxiliary variables.
+
+* `Shooting::Single` propagates from the observation for all $H$ intervals.
+* `Shooting::Multiple(length)` introduces an independent state at each
+  interior multiple of `length`. Equality rows match adjacent segments.
+  This shortens sensitivity chains at the cost of more variables and rows.
+* `Method::Sqp` uses the existing quasi-Newton solver and line search.
+* `Method::Scp(Device::Cpu)` calls `Solver::new_qp` on each linearization
+  with a box trust region and warm-started row multipliers. It compares
+  predicted and actual decreases in the objective plus an absolute row
+  penalty. Poor agreement shrinks the radius and good agreement expands it.
+  The solver can refine small steps on active faces and retry failed QPs
+  with penalized slacks. The final checks still use the original rows.
+
+The SCP subproblem uses the convex quadratic model
+$\nabla f^\top d + d^\top B d/2$, the original variable bounds shifted
+to the current point, linearized row bounds and $\|d\|_\infty\le\Delta$.
+Both methods use damped BFGS on small constrained models. SCP uses a
+diagonal model above 128 variables. Its device applies to the double-precision
+QP solve. Backend support depends on the build and hardware. Grids are
+unsupported, and the synchronous WebAssembly API requires CPU execution.
+
+Check `report.status == SqpStatus::Converged` **and**
+`report.violation <= settings.tolerance`. The KKT residual describes the
+transcription. The driver also rolls controls forward from the observation
+without resetting to shooting nodes. It returns these states and recomputes
+the objective and active scenarios. The reported violation covers both
+evaluations. `worst_row` gives the stage, row number, name and excess.
+Terminal and scenario rows use stage $H$. A stopped solve can still return a
+diagnostic iterate. Invalid dimensions or nonfinite evaluations can return
+`SqpError` instead.
+
+For feedback, apply one command from an accepted plan, obtain a fresh
+observation and use `solution.shifted_controls()` for the next seed. The last
+frame repeats. The driver retains no state between calls. See the
+[flight cache contract](flight.md#feedback-and-failure) for a stateful example.
+Neither method guarantees a global solution, a feasible plan or a hard deadline.
+
+## Measure repeated solves
+
+```sh
+mise exec -- cargo bench --locked --bench trajectory
+```
+
+The [harness](../benchmarks/harnesses/trajectory.rs) runs both CPU methods
+on one, two and four agents crossed with one, two and four forecasts. It
+compares fresh and persistent controllers on the same six scripted observations
+per case, with a three-step horizon, a 250 ms cooperative budget per update
+and default tolerances. The first call of each series is cold. Compare rows
+with matching method, agent count, scenario count and tick. Check `seeded`,
+accepted counts, costs and residuals before comparing iterations or elapsed
+time. Failed calls remain in the TSV and invalidate the next seed.

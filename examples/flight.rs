@@ -1,5 +1,5 @@
 //! Two simulated agents follow moving roles. The evaders can turn either way.
-//! Pass `--csv` to export the successive plans for the flight notebook.
+//! Pass `--csv` to export the successive plans for offline analysis.
 
 use std::time::Duration;
 

@@ -5,6 +5,7 @@
 mod active;
 mod lbfgs;
 mod newton;
+mod scp;
 mod sparse;
 
 use core::fmt;
@@ -426,6 +427,7 @@ impl Model<'_> {
         d: &Derivatives,
         b: &Hessian,
         elastic: Option<f64>,
+        trust: Option<&scp::TrustRegion<'_>>,
     ) -> Result<Solution, SqpError> {
         let n = p.x.len();
         let m = p.g.len();
@@ -480,7 +482,7 @@ impl Model<'_> {
         // The line search charges the penalty times the step's linearized
         // violation, so near convergence that violation must stay below the
         // model decrease, which shrinks with the square of the KKT error.
-        let settings = Settings {
+        let mut settings = Settings {
             tolerance: (self.settings.tolerance * 1e-4).clamp(1e-12, 1e-8),
             iteration_limit: 250_000,
             check_every: 8,
@@ -491,8 +493,25 @@ impl Model<'_> {
             control: self.settings.control.as_ref().map(Control::nested),
             ..Settings::default()
         };
+
+        if let Some(region) = trust {
+            // An absolute gap larger than the local decrease can certify
+            // a zero step even with a nonzero projected gradient.
+            settings.tolerance =
+                (0.01 * self.settings.tolerance.min(region.radius.powi(2))).clamp(1e-13, 1e-7);
+
+            settings.iteration_limit = 10_000;
+            settings.device = region.device;
+        }
+
         let mut solver =
             Solver::new_qp(&problem, settings).map_err(|_| SqpError::InvalidSubproblem)?;
+
+        if let Some(region) = trust {
+            solver
+                .warm_start(&vec![0.; size], region.prices)
+                .map_err(|_| SqpError::InvalidSubproblem)?;
+        }
 
         Ok(solver.solve())
     }
@@ -683,6 +702,17 @@ pub fn solve_nlp(
     vars: &Bounds,
     settings: SqpSettings,
 ) -> Result<SqpSolution, SqpError> {
+    solve_local(nlp, initial, rows, vars, settings, None)
+}
+
+pub(crate) fn solve_local(
+    nlp: &dyn Nlp,
+    initial: &[f64],
+    rows: &Bounds,
+    vars: &Bounds,
+    settings: SqpSettings,
+    trust_device: Option<crate::Device>,
+) -> Result<SqpSolution, SqpError> {
     let start = Instant::now();
 
     if initial.is_empty() || initial.len() != vars.len() || !initial.iter().all(|v| v.is_finite()) {
@@ -718,6 +748,11 @@ pub fn solve_nlp(
         .collect();
     let mut p = model.evaluate(x).ok_or(SqpError::NonFiniteEvaluation)?;
     let mut d = model.derivatives(&p.x)?;
+
+    if let Some(device) = trust_device {
+        return scp::solve(&model, p, d, device);
+    }
+
     let mut hessian = None;
 
     let mut y = vec![0.; rows.len()];
@@ -881,10 +916,10 @@ pub fn solve_nlp(
                 if let Some(status) = model.stopped() {
                     break 'solve status;
                 }
-                let mut qp = model.qp(&p, &d, b, None)?;
+                let mut qp = model.qp(&p, &d, b, None, None)?;
 
                 if qp.status != Status::Optimal && !rows.is_empty() && model.stopped().is_none() {
-                    qp = model.qp(&p, &d, b, Some(norm(&weights).max(10.)))?;
+                    qp = model.qp(&p, &d, b, Some(norm(&weights).max(10.)), None)?;
                 }
                 if let Some(status) = model.stopped() {
                     break 'solve status;

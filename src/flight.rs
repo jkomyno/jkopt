@@ -22,6 +22,7 @@ use std::time::Instant;
 #[cfg(target_family = "wasm")]
 use web_time::Instant;
 
+use crate::trajectory::{Method, Report, Shooting};
 use crate::{Bounds, Csr, Precision, Settings, Solver, SqpError, SqpSettings, SqpStatus, Status};
 
 /// Planar state at a sampling instant. Heading is counterclockwise from the x axis.
@@ -89,7 +90,7 @@ pub enum Error {
     Assignment(Status),
     /// The nonlinear model could not be evaluated.
     Solver(SqpError),
-    /// SQP stopped without convergence, including timeouts and cancellation.
+    /// The optimizer stopped without convergence, including timeouts and cancellation.
     Stopped(SqpStatus),
 }
 
@@ -119,23 +120,6 @@ fn difference(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
 }
 
 impl Model {
-    /// Apply one semi-implicit Euler step without clipping or checking limits.
-    #[must_use]
-    pub fn advance(&self, state: State, input: Input) -> State {
-        let speed = state.speed + self.dt * (input.thrust - self.drag * state.speed.powi(2));
-        let heading = state.heading + self.dt * input.turn_rate;
-        let (sin, cos) = heading.sin_cos();
-
-        State {
-            position: [
-                state.position[0] + self.dt * speed * cos,
-                state.position[1] + self.dt * speed * sin,
-            ],
-            speed,
-            heading,
-        }
-    }
-
     /// Estimate speed and heading from consecutive positions one sample apart.
     /// A stationary sample retains the previous heading.
     ///
@@ -211,14 +195,14 @@ pub struct Plan {
     pub cost: f64,
     /// Whether the solver started with shifted commands from the previous plan.
     pub warm_started: bool,
-    /// Accepted SQP steps.
+    /// Accepted optimization steps.
     pub iterations: u64,
 }
 
 /// Receding-horizon controller for a fixed agent order.
 ///
 /// The assignment LP minimizes the sum of worst first-step squared distances.
-/// For those roles, SQP minimizes the largest total squared tracking error
+/// For those roles, the controller minimizes the largest total squared tracking error
 /// across the supplied joint forecasts plus weighted control effort.
 /// This is a local solve of a finite open-loop game. Each interval uses a
 /// straight chord for collision checks. Conservative rows may exclude turns.
@@ -236,6 +220,9 @@ pub struct Controller {
     model: Model,
     links: Vec<Link>,
     warm: Option<(usize, Vec<f64>)>,
+    report: Option<Report>,
+    method: Method,
+    shooting: Shooting,
 }
 
 fn dot(a: [f64; 2], b: [f64; 2]) -> f64 {
@@ -381,13 +368,52 @@ impl Controller {
             model,
             links,
             warm: None,
+            method: Method::default(),
+            shooting: Shooting::default(),
+            report: None,
         })
+    }
+
+    /// Choose a local optimizer. The default is SQP.
+    #[must_use]
+    pub fn with_method(mut self, method: Method) -> Self {
+        self.method = method;
+        self
+    }
+
+    /// Choose how to split the horizon. The default is single shooting.
+    #[must_use]
+    pub fn with_shooting(mut self, shooting: Shooting) -> Self {
+        self.shooting = shooting;
+        self
+    }
+
+    /// Diagnostics from the latest call, if it reached a solver result.
+    #[must_use]
+    pub fn last_report(&self) -> Option<&Report> {
+        self.report.as_ref()
+    }
+
+    /// Cached time-major thrust and turn pairs in agent order.
+    #[must_use]
+    pub fn warm_start(&self) -> Option<&[f64]> {
+        self.warm.as_ref().map(|(_, x)| x.as_slice())
+    }
+
+    /// Clear cached controls and diagnostics, for example after reordering agents.
+    pub fn reset(&mut self) {
+        self.warm = None;
+        self.report = None;
     }
 
     /// Assign roles, optimize shared commands across scenarios and replay the trajectory.
     ///
     /// Supply one role per agent, the same horizon in every scenario and fresh
-    /// states in stable order. Create a new controller after changing identities.
+    /// states in stable order. Call [`Self::reset`] after changing identities.
+    /// A success shifts commands left one interval and repeats the last frame.
+    /// A different horizon or agent count starts cold. Roles are reassigned on
+    /// every call and forecasts may change order, content or count. Only controls
+    /// carry over. Idle agents with an all-zero seed get a fresh bearing guess.
     /// The wall-clock limit covers this call cooperatively. A late check rejects
     /// the result, but cannot preempt a callback or guarantee a return time.
     ///
@@ -409,6 +435,7 @@ impl Controller {
         };
 
         let warm = self.warm.take();
+        self.report = None;
 
         budget.remaining()?;
 
@@ -448,21 +475,66 @@ impl Controller {
 
         let roles = assign(states, scenarios, &budget)?;
 
+        // Coincident forecasts give identical active epigraph gradients.
+        // Solve once per distinct path and retain the original labels for diagnostics.
+        let mut unique: Vec<usize> = Vec::new();
+
+        for (i, path) in scenarios.iter().enumerate() {
+            if !unique.iter().any(|&j| scenarios[j] == *path) {
+                unique.push(i);
+            }
+        }
+
         let problem = shooting::Problem {
+            unique: &unique,
             model: self.model,
+            // A tight link and separation bound can share the same distance.
+            margin: self
+                .links
+                .iter()
+                .map(|link| (link.range.powi(2) - self.model.separation.powi(2)) / 2.)
+                .fold(settings.tolerance, f64::min),
             states,
             scenarios,
             discs,
             links: &self.links,
             roles: &roles,
         };
-        let (plan, next) = problem.solve(
-            horizon,
-            warm.filter(|(count, _)| *count == n)
-                .map(|(_, x)| x)
-                .unwrap_or_default(),
-            &budget,
-        )?;
+
+        let count = 2 * n * horizon;
+        let cached = warm.filter(|(agents, x)| *agents == n && x.len() == count);
+        let warm_started = cached.is_some();
+        let seed = cached.map(|(_, x)| x).unwrap_or_else(|| vec![0.; count]);
+        let result = problem.solve(seed, &budget, self.method, self.shooting)?;
+        let next = result.shifted_controls();
+        let report = self.report.insert(result.report);
+
+        if unique.len() != scenarios.len() {
+            report.active_scenarios = scenarios
+                .iter()
+                .enumerate()
+                .filter_map(|(i, path)| {
+                    report
+                        .active_scenarios
+                        .iter()
+                        .any(|&s| scenarios[unique[s]] == *path)
+                        .then_some(i)
+                })
+                .collect();
+        }
+
+        budget.remaining()?;
+
+        if report.status != SqpStatus::Converged {
+            return Err(Error::Stopped(report.status));
+        }
+
+        if report.violation > settings.tolerance {
+            return Err(Error::Unsafe);
+        }
+
+        let plan = problem.plan(&result.controls, report.iterations, warm_started)?;
+
         budget.remaining()?;
 
         self.warm = Some((n, next));

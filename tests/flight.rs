@@ -323,3 +323,161 @@ fn turns_toward_a_lateral_role_from_rest() {
     assert!(input.thrust > 0. && input.turn_rate > 0., "{plan:?}");
     assert!(plan.cost < 4.);
 }
+
+#[test]
+fn shift_keeps_agent_order_across_role_and_scenario_changes() {
+    let states = [at(0., 0.), at(0., 3.)];
+    let mut mpc = Controller::new(Model::default(), vec![]).unwrap();
+    let mut path = Scenario {
+        positions: vec![
+            vec![[0.2, 0.], [0.3, 3.]],
+            vec![[1., 0.], [1.5, 3.]],
+            vec![[2.5, 0.], [3., 3.]],
+        ],
+    };
+    let first = mpc
+        .step(
+            &states,
+            &[path.clone(), path.clone()],
+            &[],
+            SqpSettings::default(),
+        )
+        .unwrap();
+    assert_eq!(first.roles, [0, 1]);
+    let expected: Vec<_> = [1, 2, 2]
+        .into_iter()
+        .flat_map(|i| {
+            first.steps[i]
+                .inputs
+                .iter()
+                .flat_map(|u| [u.thrust, u.turn_rate])
+        })
+        .collect();
+    assert_eq!(mpc.warm_start(), Some(expected.as_slice()));
+    assert_eq!(mpc.last_report().unwrap().active_scenarios, [0, 1]);
+
+    for frame in &mut path.positions {
+        frame.reverse();
+    }
+    let next = mpc
+        .step(
+            &states,
+            std::slice::from_ref(&path),
+            &[],
+            SqpSettings::default(),
+        )
+        .unwrap();
+    assert!(next.warm_started);
+    assert_eq!(next.roles, [1, 0]);
+    assert_eq!(mpc.last_report().unwrap().active_scenarios, [0]);
+    path.positions.truncate(1);
+    let resized = mpc
+        .step(&states, &[path], &[], SqpSettings::default())
+        .unwrap();
+    assert!(!resized.warm_started);
+    let single = Scenario {
+        positions: vec![vec![[1., 0.]], vec![[2., 0.]]],
+    };
+    let single = mpc
+        .step(&states[..1], &[single], &[], SqpSettings::default())
+        .unwrap();
+    assert!(!single.warm_started);
+    mpc.reset();
+    assert!(mpc.warm_start().is_none() && mpc.last_report().is_none());
+}
+
+#[test]
+fn both_optimizers_solve_the_minimax_game_and_report_failures() {
+    use jkopt::{Device, SqpStatus, trajectory::Method};
+    let paths = [0., 2.].map(|x| Scenario {
+        positions: vec![vec![[x, 0.]]],
+    });
+
+    for method in [Method::Sqp, Method::Scp(Device::Cpu)] {
+        let mut mpc = Controller::new(Model::default(), vec![])
+            .unwrap()
+            .with_method(method);
+        let plan = mpc
+            .step(&[State::default()], &paths, &[], SqpSettings::default())
+            .unwrap();
+        assert!((plan.cost - 1.1).abs() < 2e-6);
+        assert_eq!(mpc.last_report().unwrap().active_scenarios, [0, 1]);
+        let limited = SqpSettings {
+            iteration_limit: 0,
+            ..SqpSettings::default()
+        };
+        assert_eq!(
+            mpc.step(&[at(0.5, 0.)], &paths, &[], limited),
+            Err(Error::Stopped(SqpStatus::IterationLimit))
+        );
+        assert!(mpc.warm_start().is_none());
+        assert_eq!(mpc.last_report().unwrap().active_scenarios, [0]);
+        assert!(mpc.step(&[], &paths, &[], SqpSettings::default()).is_err());
+        assert!(mpc.last_report().is_none());
+    }
+}
+
+#[test]
+fn trust_region_resolves_tied_forecasts_for_four_agents() {
+    use jkopt::{Device, trajectory::Method};
+    let mut mpc = Controller::new(
+        Model {
+            drag: 0.05,
+            ..Model::default()
+        },
+        vec![],
+    )
+    .unwrap()
+    .with_method(Method::Scp(Device::Cpu));
+
+    let states = [0., 3., 6., 9.].map(|y| State {
+        speed: 0.5,
+        ..at(0.5, y)
+    });
+
+    let paths = [-0.05, 0.05].map(|offset| Scenario {
+        positions: (1..=3)
+            .map(|k| {
+                [9., 6., 3., 0.]
+                    .map(|y| [0.5 + 0.6 * k as f64 + offset, y])
+                    .to_vec()
+            })
+            .collect(),
+    });
+    let plan = mpc
+        .step(&states, &paths, &[], SqpSettings::default())
+        .unwrap();
+    assert_eq!(plan.roles, [3, 2, 1, 0]);
+    assert_eq!(mpc.last_report().unwrap().active_scenarios, [0, 1]);
+}
+
+#[test]
+fn reordered_forecasts_keep_the_seed_and_original_scenario_labels() {
+    let states = [at(0., 0.)];
+    let mut mpc = Controller::new(Model::default(), vec![]).unwrap();
+    let mut paths = [0., 2., 1.].map(|x| Scenario {
+        positions: vec![vec![[x, 0.]]],
+    });
+    mpc.step(&states, &paths, &[], SqpSettings::default())
+        .unwrap();
+    assert_eq!(mpc.last_report().unwrap().active_scenarios, [0, 1]);
+    paths.rotate_right(1);
+    let next = mpc
+        .step(&states, &paths, &[], SqpSettings::default())
+        .unwrap();
+    assert!(next.warm_started);
+    assert_eq!(mpc.last_report().unwrap().active_scenarios, [1, 2]);
+    assert!((next.cost - 1.1).abs() < 2e-6);
+}
+
+#[test]
+fn bearing_seed_looks_beyond_a_coincident_first_reference() {
+    let mut mpc = Controller::new(Model::default(), vec![]).unwrap();
+    let path = Scenario {
+        positions: vec![vec![[0., 0.]], vec![[0., 2.]]],
+    };
+    let plan = mpc
+        .step(&[State::default()], &[path], &[], SqpSettings::default())
+        .unwrap();
+    assert!(plan.cost < 4. && plan.steps[1].states[0].position[1] > 0.);
+}

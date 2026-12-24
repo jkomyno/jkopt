@@ -24,6 +24,40 @@ For NVIDIA CUDA GPUs, install the separate `jkopt-cuda` wheel instead of
 pip install jkopt-cuda
 ```
 
+## Plan coordinated flight
+
+The [flight notebook](../examples/notebooks/04_multi_agent_flight.ipynb)
+calls the native [trajectory controller](flight.md) from Python. If your
+wheel predates `jkopt.flight`, install the current checkout with `pip install .`.
+
+```python
+import numpy as np
+from jkopt.flight import Controller
+
+controller = Controller(method="sqp")
+states = np.zeros((1, 4))
+paths = np.array([[[[0., 0.]]], [[[2., 0.]]]])
+plan = controller.step(states, paths)
+np.testing.assert_allclose(plan.inputs[0, 0], [1., 0.], atol=1e-6)
+print(plan.roles, plan.cost, controller.last_report().active_scenarios)
+```
+
+State columns are `x, y, speed, heading`. Forecast axes are scenario,
+future interval, role and coordinate, starting one interval ahead. The
+controller accepts `links=[(i, j, range)]` at construction and
+`discs=[(x, y, radius)]` at each step. Set `method="scp"` for the CPU
+trust-region path and `segment=2` to split the horizon every two intervals.
+
+`plan.inputs` holds thrust and turn rate in time and agent order.
+`plan.states` contains the corresponding end states. Apply only the first
+frame, then call `step` again with fresh observations. Use `warm_start()`
+to inspect a copy of the shifted commands and `reset()` after changing agent
+identities. A native time limit in seconds and a `jkopt.Control`
+handle are optional. Input conversion occurs outside that budget.
+`InvalidProblemError` and `SolverError` clear the seed. A stopped solve can
+leave diagnostics in `last_report()`. The controller exposes forward solves
+only. LP/QP sensitivity and PyTorch differentiation remain separate APIs.
+
 ## Matrix and session API
 
 ```python
