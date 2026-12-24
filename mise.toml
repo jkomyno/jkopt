@@ -159,7 +159,7 @@ set -eu
 
 [tasks.build-witnesses]
 description = "Build the release solver and certificate examples"
-run = "cargo build --locked --release --bin jkopt --example lean_cone --example lean_rays --example lean_rows"
+run = "cargo build --locked --release --bin jkopt --example lean_cone --example lean_rays --example lean_rows --example escape"
 
 [tasks.lean-controls]
 description = "Reject invalid certificates using the real verifier"

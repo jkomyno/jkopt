@@ -3,7 +3,7 @@
 Run `mise run check-lean` from the repository root. The first run needs
 network access to install Lean 4.36.0, Lake packages and the relevant mathlib
 cache. Subsequent proof checks can use the installed tools and local artifacts.
-The task builds the release CLI and three examples, exercises controls and checks one
+The task builds the release CLI and four examples, exercises controls and checks one
 batch of proofs. This adds no dependency or work to a normal Rust solve.
 
 ## What a pass means
@@ -40,6 +40,22 @@ The resulting tree can differ from the one used during the solve.
 Missing evidence, failed identities, timeouts and
 unexpected axioms leave the claim unverified. Rejecting a witness alone
 does not establish that the solver was wrong.
+
+## Flight and team games
+
+[Games.lean](Games.lean) proves the one-step [flight](../docs/flight.md)
+minimax optimum and a sufficient condition for clearance along a chord.
+It also proves that reaching safety stops scoring, distinct scoring is
+bounded by one per runner, and pure response bounds extend to mixtures.
+For any finite payoff matrix and normalized strategies, `gameSecurity` places
+the expected score between the two pure response bounds.
+The two-corridor game has value one half with uniform play on both sides.
+
+The replay invokes the Rust [escape example](../examples/escape.rs) with
+`--witness`. Lean checks all four payoff entries, four probabilities and two
+bounds as exact values. Negative controls mutate the witness. These checks
+cover the example and the stated mathematical properties. General board
+enumeration, floating-point optimization and language bindings rely on tests.
 
 ## Inspect a replay
 

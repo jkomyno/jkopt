@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from arithmetic import row_proof
 from certificate import (
+    HERE,
     Leaf,
     Problem,
     Split,
@@ -18,6 +19,7 @@ from certificate import (
 )
 from rays import infeasible, unbounded
 from recover import reconstruct, recover
+from replay import game_proof
 
 LP = Problem((1,), (((-1,), -1),))
 GOOD = Witness((1,), 1, 0, ((0, 1),))
@@ -135,6 +137,24 @@ class Recovery(unittest.TestCase):
 
 
 class Controls(unittest.TestCase):
+    def test_incorrect_game_witness(self):
+        for index in (0, 4, 7, 9):
+            words = ["1", "0", "0", "1"] + ["0.5"] * 6
+            words[index] = "0.49999999999999994"
+            with self.subTest(index=index), self.assertRaisesRegex(RuntimeError, "error:"):
+                check("import Jkopt\n" + game_proof(words), ["result"])
+
+    def test_invalid_flight_and_tag_claims(self):
+        source = (HERE / "Games.lean").read_text()
+        for claim in (
+            "example : (1:ℝ) + 1^2/10 < 11/10 := by norm_num",
+            "example : tagScore false [(true, true)] = 1 := by decide",
+            "example : tagScore true [(false, true), (false, true)] = 2 := by decide",
+            "example : (0:ℝ) ≤ (1-1/2)^2 + 2*(1/2)*(-2) + (1/2)^2 := by norm_num",
+        ):
+            with self.subTest(claim=claim), self.assertRaisesRegex(RuntimeError, "error:"):
+                check(source + "\n" + claim, ["flightMinimax"])
+
     def test_feasibility(self):
         # The objective alone looks better than optimal.
         with self.assertRaisesRegex(RuntimeError, "error:"):

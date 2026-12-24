@@ -152,45 +152,19 @@ error without commands. The example stops the simulation on failure.
 A real application needs an independent fallback, sensor validation and
 a timing policy.
 
-## Mathematica forms
+## Lean verification
 
-[flight.wl](../examples/flight.wl) builds Wolfram Language expressions.
-Load the file in Mathematica with the repository root as the working
-directory. The example below has a one-step solution at thrust 1 and cost
-11/10.
-
-```wolfram
-Get["examples/flight.wl"];
-config = <|"dt" -> 1, "drag" -> 0, "maxThrust" -> 2, "maxTurn" -> 1,
-           "maxSpeed" -> 10, "separation" -> 1, "effort" -> 1/10|>;
-initial = {{0, 0, 0, 0}};
-paths = {{{{0, 0}}}, {{{2, 0}}}};
-Print[FlightAssignment[initial, paths, {{w}}]];
-game = FlightProgram[initial, {{{a, 0}}}, paths, {1}, z, config, {}, {}];
-Print[game /. {a -> 1, z -> 1}];
-Minimize[game, {a, z}]
-```
-
-The substitution gives `{11/10, True}`. For any feasible command the worst
-loss bounds every weighted average of the two losses. Choosing weights
-$9/20$ and $11/20$ gives the lower bound
+[Games.lean](../verification/Games.lean) proves the one-step minimax bound.
+For the two endpoints 0 and 2, the epigraph satisfies $z \ge a^2$ and
+$z \ge (a-2)^2$. Weighting these inequalities by $9/20$ and $11/20$ gives
 
 $$
 z+a^2/10 \ge (9/20)a^2 + (11/20)(a-2)^2+a^2/10
 = (11/10)(1+(a-1)^2).
 $$
 
-The feasible command attains this bound. The last line of the example
-targets Mathematica. Mathics3 10.0.1 fails on this constrained `Minimize`
-call. The tests check the substitution and polynomial identity independently.
-
-`FlightStep` takes a state, a control pair, the period and drag coefficient.
-`FlightEstimate` recovers a state from the previous state, the new position
-and the period. `FlightShift` shifts a time-major sequence of commands.
-`FlightAssignment` takes an agent-by-role matrix of decision variables.
-`FlightProgram` takes time-major controls, fixed one-based roles, the
-epigraph variable, configuration, links `{i,j,range}` and discs
-`{{x,y},radius}`. Both programs return `{objective,constraints}`.
-Rust indices start at zero. The symbolic forms use exact physical limits.
-[flight_test.wls](../examples/flight_test.wls) checks the expressions by
-substitution and can run with `wolframscript -file examples/flight_test.wls`.
+The feasible command $a=1$, $z=1$ attains the lower bound. Lean also
+proves that the three clearance inequalities imply clearance throughout
+the interpolated chord. These are mathematical statements over the reals.
+The Rust tests exercise the implementation and floating-point replay.
+Run `mise run check-lean` for the proofs, axiom audit and negative controls.

@@ -242,9 +242,30 @@ def audit_cases():
         yield seed, None
 
 
+def game_proof(lines):
+    """Check all four payoffs, both policies and both security bounds exactly."""
+    values = [number(F(float(line))) for line in lines]
+    if len(values) != 10:
+        raise ValueError("expected ten game witness values")
+    expected = ["1", "0", "0", "1"] + ["1/2"] * 6
+    identities = " ∧ ".join(
+        f"({word} : ℝ) = {target}" for word, target in zip(values, expected)
+    )
+    return f"theorem result : {identities} := by norm_num\n"
+
+
 def replay(binary, save, strict):
     source = (HERE / "Formats.lean").read_text()
+    source += "\n" + (HERE / "Games.lean").read_text().removeprefix("import Jkopt\n")
     names = [
+        "flightMinimax",
+        "flightWitness",
+        "chordClearance",
+        "tagBound",
+        "safeSuffix",
+        "mixedBounds",
+        "gameSecurity",
+        "corridorValue",
         "Jkopt.certify",
         "Jkopt.errorBound",
         "Jkopt.transfer",
@@ -282,6 +303,15 @@ def replay(binary, save, strict):
             names.append(name + "." + extra)
 
     start = time.perf_counter()
+    game = subprocess.run(
+        [binary.parent / "examples" / "escape", "--witness"],
+        text=True,
+        capture_output=True,
+        timeout=10,
+        check=True,
+    )
+    add("Corridors", game_proof(game.stdout.splitlines()))
+    certified.append("Corridors")
     for precision in ("f32", "f64"):
         for label, text, p, columns in [
             ("LP", LP, Problem((1,), (((-1,), -1),)), ["x"]),
