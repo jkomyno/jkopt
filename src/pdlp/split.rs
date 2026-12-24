@@ -27,7 +27,7 @@
 //! like the LP step does.
 
 use super::engine::{
-    Centered, DeviceFailure, DualPass, Engine, Movement, Pending, Steps, cast, halpern_weight,
+    Centered, DeviceFailure, DualPass, Engine, Movement, Pending, Steps, halpern_weight,
 };
 use super::scaling::norm;
 use crate::{Csr, Real};
@@ -208,12 +208,20 @@ impl<T: Real> Engine for SplitEngine<T> {
             self.q_offset[col] += self.candidate_qw[col] - self.q_reflected[col];
         }
 
-        self.objective = cast(problem.objective);
-        self.row_lower = cast(problem.row_lower);
-        self.row_upper = cast(problem.row_upper);
-        self.var_lower = cast(problem.var_lower);
-        self.var_upper = cast(problem.var_upper);
-        self.dual_center = cast(problem.dual_center);
+        // A restart changes the center but preserves every dimension.
+        for (target, values) in [
+            (&mut self.objective, problem.objective),
+            (&mut self.row_lower, problem.row_lower),
+            (&mut self.row_upper, problem.row_upper),
+            (&mut self.var_lower, problem.var_lower),
+            (&mut self.var_upper, problem.var_upper),
+            (&mut self.dual_center, problem.dual_center),
+        ] {
+            debug_assert_eq!(target.len(), values.len());
+            for (slot, &v) in target.iter_mut().zip(values) {
+                *slot = T::from_f64(v);
+            }
+        }
 
         for values in [
             &mut self.x,
@@ -674,6 +682,18 @@ mod tests {
 
         let vectors = Vectors::random(&mut random, rows, cols);
         let mut moving = SplitEngine::<f64>::new(&matrix, &quadratic);
+        let buffers = |engine: &SplitEngine<f64>| {
+            [
+                &engine.objective,
+                &engine.var_lower,
+                &engine.var_upper,
+                &engine.row_lower,
+                &engine.row_upper,
+                &engine.dual_center,
+            ]
+            .map(|v| v.as_ptr())
+        };
+        let initial = buffers(&moving);
         moving.recenter(&vectors.centered());
 
         // Two epochs, so the second recentering already carries an offset.
@@ -699,6 +719,7 @@ mod tests {
             }
             let shifted = shifted(&vectors, &matrix, &quadratic, &center_x, &center_y);
             moving.recenter(&shifted.centered());
+            assert_eq!(initial, buffers(&moving));
             block_on(moving.advance(steps, 1)).unwrap();
 
             let mut fresh = SplitEngine::<f64>::new(&matrix, &quadratic);
@@ -733,6 +754,7 @@ mod tests {
 
             // Continue from the anchor, as after a restart.
             moving.recenter(&shifted.centered());
+            assert_eq!(initial, buffers(&moving));
         }
     }
 
