@@ -1,5 +1,8 @@
 //! Paired timing of devices on a dense assignment LP.
 //!
+//! Add `--updates` to compare fresh and reused library sessions on changing
+//! costs. One CPU thread uses automatic f64 selection, other requests use f32 PDHG.
+//!
 //! Assigning `n` workers to `n` jobs at minimum cost is an LP with `n²`
 //! variables, `2n` equality rows and `2n²` nonzeros, so one number scales it
 //! to any size. Costs are seeded, and the optimum is integral, which makes
@@ -9,7 +12,8 @@
 //! them alike. `cpu:8` names the CPU on eight threads. Run
 //! `cargo bench --bench assignment --features wgpu,threads -- --size 708 --devices cpu,cpu:8,wgpu`.
 
-use jkopt::{Bounds, Csr, Device, Precision, Problem, Settings, Solver};
+use jkopt::{Bounds, Csr, Device, Precision, Problem, Settings, Solver, Status};
+use std::time::{Duration, Instant};
 
 /// A small deterministic generator, so costs are the same on every run.
 struct Random(u64);
@@ -62,6 +66,7 @@ fn median(values: &mut [f64]) -> f64 {
 
 fn main() -> Result<(), String> {
     let mut size = 708_usize;
+    let mut updates = false;
     let mut pairs = 3_usize;
     let mut devices = vec![(Device::Cpu, 1)];
     let mut settings = Settings {
@@ -71,6 +76,11 @@ fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1).filter(|arg| arg != "--bench");
 
     while let Some(arg) = args.next() {
+        if arg == "--updates" {
+            updates = true;
+            continue;
+        }
+
         let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
         let bad = |error: &dyn std::fmt::Display| format!("{arg} {value:?}: {error}");
 
@@ -100,6 +110,10 @@ fn main() -> Result<(), String> {
 
     if size == 0 || pairs == 0 || devices.is_empty() {
         return Err("size, pairs and devices must not be empty".to_owned());
+    }
+
+    if updates {
+        return changed_costs(size, pairs, &devices, settings);
     }
 
     let problem = assignment(size, 1);
@@ -147,6 +161,102 @@ fn main() -> Result<(), String> {
             label(device, threads),
             median / medians[0]
         );
+    }
+    Ok(())
+}
+
+// Shift a permutation of planted row minima. Since the minimum in every
+// row is one and their columns differ, the exact optimum is n. Audit the
+// point independently, including all worker and job sums and original costs.
+fn changed_costs(
+    n: usize,
+    rounds: usize,
+    devices: &[(Device, usize)],
+    settings: Settings,
+) -> Result<(), String> {
+    let mut problem = assignment(n, 1);
+    let mut sessions: Vec<Option<Solver>> = devices.iter().map(|_| None).collect();
+    let mut random = Random(8129);
+
+    println!(
+        "size\tround\tdevice\tprecision\tmode\tstatus\titerations\tmicroseconds\tviolation\tobjective_error\tchecked"
+    );
+    for round in 0..rounds {
+        let cost = (0..n * n)
+            .map(|k| {
+                if k % n == (k / n + round) % n {
+                    1.
+                } else {
+                    1.25 + random.unit()
+                }
+            })
+            .collect();
+        problem.set_objective(cost).map_err(|e| e.to_string())?;
+
+        for i in 0..devices.len() {
+            let index = (round + i) % devices.len();
+            let (device, threads) = devices[index];
+            let precision = if device == Device::Cpu && threads == 1 {
+                Precision::F64
+            } else {
+                Precision::F32
+            };
+
+            let opts = Settings {
+                device,
+                threads,
+                precision,
+                time_limit: Some(Duration::from_secs(3)),
+                ..settings.clone()
+            };
+
+            for reuse in [round % 2 == 1, round % 2 == 0] {
+                let mode = if reuse { "session" } else { "cold" };
+                let start = Instant::now();
+                let mut fresh = None;
+                let slot = if reuse {
+                    &mut sessions[index]
+                } else {
+                    &mut fresh
+                };
+
+                if let Some(s) = slot {
+                    s.set_objective(problem.objective().to_vec())
+                        .map_err(|e| e.to_string())?;
+                } else {
+                    *slot =
+                        Some(Solver::new_lp(&problem, opts.clone()).map_err(|e| e.to_string())?);
+                }
+                let s = slot.as_mut().expect("session just initialized").solve();
+                let micros = start.elapsed().as_micros();
+
+                let mut sums = vec![0.; 2 * n];
+                let mut worst = 0_f64;
+                let mut objective = 0.;
+
+                for (j, (&x, &c)) in s.x.iter().zip(problem.objective()).enumerate() {
+                    sums[j / n] += x;
+                    sums[n + j % n] += x;
+                    worst = worst.max(-x);
+                    objective += c * x;
+                }
+                for v in sums {
+                    worst = worst.max((v - 1.).abs());
+                }
+
+                let error = (objective / n as f64 - 1.).abs();
+                let checked = s.status == Status::Optimal
+                    && error <= settings.tolerance
+                    && worst <= settings.tolerance;
+
+                println!(
+                    "{n}\t{round}\t{}\t{precision}\t{mode}\t{:?}\t{}\t{micros}\t{worst:e}\t{error:e}\t{checked}",
+                    label(device, threads),
+                    s.status,
+                    s.iterations
+                );
+            }
+        }
     }
     Ok(())
 }
