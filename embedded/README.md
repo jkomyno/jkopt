@@ -171,6 +171,7 @@ for run in 1 2 3 4 5; do target/release/examples/mpc; done > /tmp/embedded-mpc.j
 ```sh
 mise exec -- cargo run --locked --release -p jkopt-embedded --example guidance -- --trajectory
 mise exec -- cargo run --locked --release -p jkopt-embedded --example mpc -- --noise
+mise exec -- cargo run --locked --release -p jkopt-embedded --example mpc -- --tune
 mise exec -- cargo run --locked --release --example tune_tracking
 ```
 
@@ -187,6 +188,13 @@ Both estimators use the same positions and start at rest. The two-sample
 difference estimates velocity. The nine-sample moving horizon fits position
 and velocity by least squares over up to 40 ms of observations. Tracking
 and limits use the true simulated state. Timing includes estimation.
+
+The optional `--tune` sweep limits how fast the preview target moves on
+each axis. It runs the embedded plan with a deterministic clock, chooses
+the lowest mean RMS error among settings with no observed limit violations
+on training routes, then scores the original and selected settings on
+held-out routes.
+Use `--noise` for host timing.
 
 The [training example](../examples/tune_tracking.rs) uses a separate f64
 open-loop model with one axis, 20 acceleration commands and soft position

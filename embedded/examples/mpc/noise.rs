@@ -49,6 +49,8 @@ pub(super) struct Trial {
     pub window: usize,
     state: u64,
     amplitude: f32,
+    rate: Option<f32>,
+    reference: [f32; 3],
 }
 
 fn sample(state: &mut u64) -> f32 {
@@ -66,7 +68,22 @@ impl Trial {
             window,
             state,
             amplitude,
+            rate: None,
+            reference: [0.; 3],
         }
+    }
+
+    // Shape the preview only. The plant is scored against the original route.
+    pub(super) fn reference(&mut self, goal: [f32; 3]) -> [f32; 3] {
+        let Some(rate) = self.rate else {
+            return goal;
+        };
+        let step = rate * DT;
+
+        for (r, target) in self.reference.iter_mut().zip(goal) {
+            *r += (target - *r).clamp(-step, step);
+        }
+        self.reference
     }
 
     pub(super) fn observe(&mut self, axes: &mut [Axis; 3]) {
@@ -134,4 +151,124 @@ fn fits_constant_velocity_from_positions_alone() {
             }
         }
     }
+}
+
+#[derive(Default)]
+struct Score {
+    rms: f32,
+    flights: usize,
+    violations: usize,
+    worst_speed: f32,
+    fallbacks: usize,
+    capped: usize,
+}
+
+// Use a deterministic clock to compare the actual f32 plan and its
+// iteration-limit fallback independently of host scheduling jitter.
+fn replay(seed: u64, noise: f32, gust: f32, rate: Option<f32>) -> super::Flight {
+    let mut trial = Trial::new(seed, 9, noise);
+    trial.rate = rate;
+    simulate_route(
+        |_, _| Duration::ZERO,
+        &mut [Duration::ZERO; FRAMES],
+        Controller::Robust,
+        Trace {
+            gust,
+            ..Trace::default()
+        },
+        false,
+        Some(trial),
+    )
+}
+
+fn evaluate(seeds: std::ops::Range<u64>, rate: Option<f32>) -> Score {
+    let mut result = Score::default();
+
+    for seed in seeds {
+        for amplitude in [0., 0.001, 0.003] {
+            for gust in [0., 0.35, 3.] {
+                let flight = replay(seed, amplitude, gust, rate);
+                result.rms += flight.rms();
+                result.flights += 1;
+                result.worst_speed = result.worst_speed.max(flight.speed_excess);
+                result.violations += usize::from(
+                    [
+                        flight.speed_excess,
+                        flight.position_excess,
+                        flight.thrust_excess,
+                        flight.tilt_excess,
+                    ]
+                    .iter()
+                    .any(|&v| v > 0.),
+                );
+
+                result.fallbacks += flight.fallbacks;
+                result.capped += flight.capped;
+            }
+        }
+    }
+
+    result.rms /= result.flights as f32;
+    result
+}
+
+pub(super) fn tune() {
+    println!(
+        "split\trate_m_s\tflights\tmean_rms_m\tviolations\tworst_speed_excess\tfallbacks\tcapped"
+    );
+    let run = |split: &str, seeds, rate| {
+        let s = evaluate(seeds, rate);
+        let label = rate.map_or_else(|| "step".to_string(), |v| v.to_string());
+        println!(
+            "{split}\t{label}\t{}\t{}\t{}\t{}\t{}\t{}",
+            s.flights, s.rms, s.violations, s.worst_speed, s.fallbacks, s.capped
+        );
+        s
+    };
+
+    let mut best = None;
+
+    for rate in [
+        None,
+        Some(1.0),
+        Some(0.9),
+        Some(0.8),
+        Some(0.7),
+        Some(0.6),
+        Some(0.5),
+    ] {
+        let score = run("train", 8121..8129, rate);
+
+        if score.violations == 0 && best.is_none_or(|(loss, _)| score.rms < loss) {
+            best = Some((score.rms, rate));
+        }
+    }
+
+    let (_, rate) = best.expect("no feasible training setting");
+
+    run("test", 8129..8145, None);
+    run("test", 8129..8145, rate);
+}
+
+#[test]
+fn preview_slew_reaches_the_requested_target_without_overshoot() {
+    let mut trial = Trial::new(0, 9, 0.);
+    let goal = [0.012, -0.003, 0.];
+    assert_eq!(trial.reference(goal), goal);
+    trial.rate = Some(1.);
+    assert_eq!(trial.reference(goal), [DT, -0.003, 0.]);
+    assert_eq!(trial.reference(goal), [2. * DT, -0.003, 0.]);
+    assert_eq!(trial.reference(goal), goal);
+}
+
+#[test]
+fn shaped_preview_limits_speed_on_a_noisy_route() {
+    let step = replay(8124, 0.003, 3., None);
+    let limited = replay(8124, 0.003, 3., Some(0.7));
+    assert!(step.speed_excess > 0.1);
+    assert_eq!(limited.speed_excess, 0.);
+    assert_eq!(limited.position_excess, 0.);
+    assert_eq!(limited.thrust_excess, 0.);
+    assert_eq!(limited.tilt_excess, 0.);
+    assert!(limited.rms().is_finite());
 }

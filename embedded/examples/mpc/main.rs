@@ -170,6 +170,7 @@ fn simulate_route(
 
             let window = if let Some(trial) = &mut experiment {
                 trial.observe(&mut measured);
+                goal = trial.reference(goal);
                 trial.window
             } else {
                 2
@@ -265,6 +266,7 @@ fn simulate_route(
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--noise") => return noise::sweep(),
+        Some("--tune") => return noise::tune(),
         Some("--stress") => return stress::sweep(Experiment::Timed),
         Some("--ablation") => return stress::sweep(Experiment::Ablation),
         Some("--grid") => return stress::sweep(Experiment::Grid),
