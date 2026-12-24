@@ -2444,7 +2444,7 @@ the host.
 | The GPU engine | `cargo test --features wgpu`, which compares its steps with the CPU engine, then `cargo bench --bench netlib --features wgpu -- --tier 2 --device wgpu --precision f32 --time-limit 60`. Its solved set and most iteration counts should match the CPU in `f32`. |
 | Speed on a device | `cargo bench --bench assignment --features wgpu,threads -- --devices cpu,cpu:8,wgpu` |
 | The browser build | `scripts/build_web.sh`, then load `examples/web/bench.html` over HTTP. |
-| Simplex | `mise exec -- cargo test --locked --test simplex` and the [simplex comparison](../benchmarks/README.md#simplex). |
+| Simplex | `mise exec -- cargo test --locked --test simplex` and the [simplex comparison](../benchmarks/netlib.md#simplex). |
 | Derivatives | `mise exec -- cargo test --locked --features direct --test sensitivity`, which compares both modes with finite differences. |
 | The C interface | `mise run check-c` |
 | Warm starts or data updates | `cargo bench --bench mpc` |

@@ -1,70 +1,64 @@
 # Repository instructions
 
-## Layout and scope
+Apply shared instructions from `~/.agents/AGENTS.md` when present. Check
+`AGENTS.local.md` for local guidance. Preserve unrelated work and keep local
+instructions private. Commit, push or publish only when asked.
 
-- The root Cargo package holds reusable behavior in `src/lib.rs` and process I/O in
-  `src/main.rs`. `capi/` holds the C interface and all unsafe code, so the solver can
-  forbid it.
-- Add binaries under `src/bin/`. Add a package only when it cannot live in the root one.
-- Keep dependencies and abstractions tied to current requirements. Prefer safe Rust,
-  borrowed inputs, explicit ownership, and typed errors for fallible library APIs.
-- Keep public APIs documented, including executable examples and relevant failure modes.
-- Measure representative workloads before optimizing; keep default build profiles until
-  measurements justify a change.
-- Use mise for local development and CI. Do not introduce Nix configuration or dependencies.
+## Where to work
+
+| Area | Source and tests |
+| --- | --- |
+| Rust library and CLI | Public exports in `src/lib.rs`, process I/O in `src/main.rs`, additional binaries in `src/bin/` |
+| Models and solvers | `src/problem.rs`, `src/sparse.rs`, `src/mps.rs`, `src/pdlp/` and integration tests in `tests/` |
+| Smooth nonlinear optimization | `src/nlp.rs`, `src/nlp/`, `tests/nlp.rs` and `benchmarks/harnesses/nlp.rs` |
+| Bindings and embedded targets | `capi/` for the C ABI, `src/python.rs` and `python/` for Python, `embedded/` for allocation-free kernels |
+| Comparisons | `bench/` runs and renders comparisons. `benchmarks/` holds Rust harnesses, manifests and results. `scripts/` holds input and verification tools. |
+| Certificates | `verification/` holds Lean proofs, replay scripts and negative controls. |
+
+The Cargo workspace contains the root package, `jkopt-capi` and
+`jkopt-embedded`. Keep unsafe FFI code in `capi/`. The solver and embedded
+kernels forbid unsafe Rust. Prefer borrowed inputs, explicit ownership and
+typed errors. Document public APIs with runnable examples and failure modes.
+Add dependencies, abstractions or packages only for concrete needs.
 
 ## Skills
 
-Canonical skills live in `.agents/skills/`. Read the matching `SKILL.md` when needed:
+Read the relevant `SKILL.md` under `.agents/skills/` before working in its area.
+Edit skills there. The entries under `.claude/skills/` are compatibility links.
 
-- `rust-best-practices`: writing or changing Rust; load reference digests only as needed.
-- `rust-review`: reviewing Rust code or a diff.
-- `pytorch-layer`: working on PyTorch integration, gradients or training examples.
-- `gpu-kernel`: optimizing CUDA kernels and checking GPU benchmark claims.
-- `formal-verification` covers Lean certificates, scalar formats and solver result replay.
+- Use `rust-best-practices` for Rust changes and `rust-review` for reviews.
+- Use `pytorch-layer` for PyTorch integration, gradients and training examples.
+- Use `gpu-kernel` for CUDA kernels and GPU performance claims.
+- Use `formal-verification` for scalar formats, certificates and solver replay.
 
-These are guidance, subordinate to the user's request and this repository's rules.
-This starter intentionally uses one package and a small lint set. A skill's suggestions
-do not authorize adding workspaces, dependencies, tools, or configuration without a need.
-Edit skills only in `.agents/skills/`; `.claude/skills/` contains compatibility links.
+## Build and verify
 
-## Verification
+Use mise for local development and CI. Run individual Cargo commands through
+`mise exec -- cargo ...` so they use the Rust toolchain and Mr Boxington from
+[mise.toml](mise.toml). Do not add Nix, an `mbx setup` hook or `rustc-wrapper`.
+Use `mise exec -- mbx clean` for project build state. Never remove `target/`
+manually or run `cargo clean`. Let mbx manage its shared cache budget.
 
-Use `mise run check` after code or build changes, matching CI. It runs:
+Add focused regression tests and run them first. After code or build changes,
+run `mise run check`. It covers formatting, lint, default and threaded tests,
+`direct,threads`, embedded targets, the plan example, selected hook tests and
+rustdoc. Use `mise run lint` for Clippy and statement spacing together.
+Use `mise run fix-spacing` to apply the spacing rules.
 
-```sh
-cargo fmt --all --check
-cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo statement-spacing check --all-features  # through `mise run lint`
-cargo test --locked
-cargo test --locked --features threads
-cargo test --locked --features direct,threads
-RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
-```
+| When changing | Additional checks |
+| --- | --- |
+| Precision, stopping criteria, certificates or exported answers | `mise run check-lean` and the relevant solver tests. [Lean replay](verification/README.md) covers LP, QP, SOCP and MILP witnesses. |
+| C API or public interfaces used by C | `mise run c-header` followed by `mise run check-c` |
+| Python or PyTorch | `mise run check-python` |
+| Browser example | `mise run check-web` |
+| Benchmark runner, renderer or site | `mise run bench-test` |
+| Release workflows or distribution configuration | `mise run check-release` |
+| Rust compatibility | `mise exec -- cargo +1.100.0 test --locked` with the declared MSRV installed |
 
-`mise run lint` runs Clippy and the blank-line check configured in `dylint.toml`.
-Use it instead of calling Clippy alone. Fix spacing with `mise run fix-spacing`.
+Measure representative workloads before optimizing. Preserve default build
+profiles unless measurements justify a change. Follow the [benchmark guide](benchmarks/README.md)
+and compare verified coverage and residuals under the same budgets before
+reporting speedups. Keep timeouts and rejected answers visible.
 
-For changes to precision, solver stopping tests, certificate logic or
-answer exports, run `mise run check-lean` as well. It replays the CPU
-examples and negative controls described in [verification/README.md](verification/README.md).
-
-Contributor setup, prerequisites, tool updates, and pull request guidance live in
-`CONTRIBUTING.md`.
-
-After changing `capi/` or a public API it uses, run `mise run c-header` and
-`mise run check-c`, which lints the package, compares the header and runs a C and a C++
-program against the library.
-
-Run individual Cargo commands through `mise exec -- cargo ...` so Rust and Mr Boxington
-come from `mise.toml`, including in non-interactive agent sessions. An activated mise
-shell also wraps plain Cargo commands. Do not add an `mbx setup` hook or `rustc-wrapper`.
-`target/` is managed by mbx: use `mise exec -- mbx clean` for this project's build state,
-never `rm -rf target/` or `cargo clean`. Let mbx manage its shared cache budget.
-
-For compatibility changes, also run `mise exec -- cargo +1.100.0 test --locked`
-(the declared MSRV; install that toolchain with rustup first).
-If dependencies change, update `Cargo.lock` deliberately before using `--locked`.
-Add tests for changed behavior, regressions, and public contracts. Prefer existing tests;
-do not expand scope for coverage or test trivial wiring. Keep changes focused, preserve
-unrelated work, and report checks that could not run. Do not commit or publish unless asked.
+Update `Cargo.lock` deliberately for dependency changes. Report checks that
+could not run. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and CI details.

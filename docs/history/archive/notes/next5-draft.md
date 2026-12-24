@@ -143,7 +143,7 @@ the five timing rounds and could overlap verification.
 
 @SCREEN@
 
-For the GPU experiment see [paired H100 layer results](../../../../benchmarks/README.md#h100-paired-layer-runs).
+For the GPU experiment see [paired H100 layer results](../../../../benchmarks/layers.md#h100-paired-layer-runs).
 The layer comparison measures complete forward and adjoint passes against
 a CPU reference with planted answers.
 

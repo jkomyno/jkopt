@@ -1,0 +1,661 @@
+# Linear programming benchmarks
+
+[All benchmarks](README.md)
+
+## Netlib
+
+[`netlib.tsv`](netlib.tsv) lists the 91 feasible Netlib linear programs with
+their size, a tier, a reference objective from HiGHS, and the SHA-256 of the
+compressed file. Tier 0 holds 10 tiny instances, tier 1 adds 32 small ones,
+tier 2 adds the remaining 49.
+
+```sh
+python3 -I scripts/fetch_benchmarks.py --tier 2
+mise exec -- cargo bench --bench netlib -- --tier 2 --precision f32 --tolerance 1e-8 --time-limit 10
+```
+
+The harness prints one TSV row per instance to standard output and a summary
+to standard error. Options: `--method auto|pdhg|simplex`, `--suite`, `--tier`, `--device`, `--threads`, `--precision`,
+`--tolerance`, `--time-limit`, `--check-every`, `--only <name>`. A device other
+than one CPU thread needs its feature, for example
+`cargo bench --bench netlib --features wgpu -- --device wgpu --precision f32`.
+
+What the summary reports:
+
+- **Solved.** The solver returned `Optimal`, which means the relative primal
+  residual, dual residual and objective gap, measured in `f64` on the original
+  problem, are all at or below the tolerance.
+- **SGM10 time.** Shifted geometric mean of wall-clock seconds with a shift of
+  10 s. An unsolved instance counts as the time limit.
+- **SGM10 iterations.** The same mean over iteration counts.
+- **Worst objective error.** The largest relative difference from the HiGHS
+  objective among solved instances. It can exceed the tolerance, because the
+  tolerance bounds residuals and not the distance to the optimum.
+
+### Compare CPU solvers locally
+
+Use [the comparison runner](../scripts/compare_netlib.py) with `uv` and
+`mise`. The script pins the Python dependencies. It builds jkopt locally
+with `direct` and uses the default PDHG method. Start with tier 0 before
+running all 91 LPs. Results go to stdout as TSV and summaries to stderr.
+
+```sh
+mkdir -p .cache/runs
+python3 -I scripts/fetch_benchmarks.py --tier 2
+uv run scripts/compare_netlib.py --tier 0 > .cache/runs/smoke.tsv
+uv run scripts/compare_netlib.py --tier 2 --rounds 5 --solvers jkopt highs highs-default > .cache/runs/paired.tsv
+uv run scripts/compare_netlib.py --tier 2 --solvers pdlp > .cache/runs/pdlp.tsv
+```
+
+- All CPU solvers use one thread, fresh sessions and a 10 s budget per LP.
+  `--tolerance` defaults to `1e-4`. `highs` sets primal, dual, optimality and
+  IPM tolerances to that value. `highs-default` keeps HiGHS's internal defaults.
+  `highs-ipm` and `highs-simplex` select the named algorithm with the same
+  tightened settings as `highs`. Both retain HiGHS presolve and IPM keeps
+  its default crossover setting. `auto` runs jkopt with `direct` enabled.
+  PDLP uses the requested absolute and relative tolerances.
+- Time covers solver setup and execution after reading or converting the model.
+  For jkopt the timer starts before `Solver::new`. For the Python bindings it
+  covers the native solve call. Parsing, exporting and scoring are outside the
+  timer. A late result or a failed check costs the full budget in SGM10.
+- HiGHS reads the original LP for scoring. The Rust harness exports named
+  primal and dual values with `--points <existing-empty-directory>`. Python
+  checks the ordering and recomputes Ax, Aᵀy, bound violations, reduced costs
+  and the relative objective gap using NumPy. Every solver needs `Optimal`
+  and all three residuals within the same tolerance. Relative error against
+  the manifest objective is reported separately.
+- Each round reverses the previous solver order. The summary compares paired
+  SGM10 ratios and counts wins using each LP's median charged time. A second
+  timing summary uses only LPs where all solvers pass every round, including
+  the reference objective check. Its membership depends on the solver list. For
+  accuracy it takes the largest of the three residuals in each round and
+  uses the median of those maxima per LP. Pairwise comparisons include
+  only LPs that both solvers verified in every round. At errors near
+  `1e-15`, rounding alone can change which solver has the smaller value.
+  Use `--tier 2 --only greenbea` to investigate a single case. For a local Metal
+  comparison, `--device wgpu` runs jkopt in `f32` with host refinement while
+  the other solvers stay on CPU.
+
+Check the scorer on a small analytic LP, including invalid and late points.
+
+```sh
+uv run --no-project --with highspy==1.16.1 --with ortools==10.0.0rc1 python -B scripts/test_compare_netlib.py
+```
+
+### Seeded LPs with known optima
+
+Use `--generated-seed` to generate temporary MPS files and a manifest
+locally. Each tier adds six LPs. Sizes 32, 192 and 512 each include
+sparse assignment, assignment with explicit flow balance variables, and
+resource packing. Each LP is paired with a copy whose rows and right-hand
+sides are multiplied by powers of two between `2^-8` and `2^8`.
+
+[The generator](../scripts/generated_lps.py) plants a feasible nonnegative
+point `x`, sets `b = Ax`, chooses nonpositive row prices `y`, and sets
+`c = Aᵀy + r` with `r ≥ 0` and `xᵀr = 0`. Thus `cᵀx = bᵀy` certifies the
+reference objective before either solver runs. The comparison uses the
+same point export, unscaled checks and timing rules as Netlib. Record the
+seed and Python version when comparing runs.
+
+```sh
+uv run scripts/compare_netlib.py --generated-seed 20261212 --tier 2 --rounds 5 --time-limit 15 --tolerance 5e-9 --solvers auto simplex highs-default highs highs-ipm highs-simplex > .cache/runs/generated.tsv
+```
+
+### Three-round IPM comparison
+
+On the M1 Pro, `auto` passed 91/91 Netlib LPs in every round. HiGHS IPM
+1.16.1 passed 88/91. `grow15`, `grow22` and `greenbea` exceeded the
+independent primal tolerance. Among the 88 shared passes, jkopt won 74
+per-instance median times with a median speedup of 2.32×. No shared
+case reached 20× on the three-round medians. The shifted geometric mean
+on the shared set favored HiGHS at 65.72 ms versus 94.09 ms for jkopt.
+The worst of the three residuals was smaller for jkopt on 41, larger on
+44 and tied on three. [Netlib results](results/netlib-ipm-m1-pro.tsv).
+
+With [seed 771092](results/generated-771092-m1-pro.tsv), all 18
+generated LPs passed for both solvers. The median speedup was 51.44×,
+with all 18 exceeding 20×. These are three structured families, three
+sizes and their scaled copies. They exercise specialized dispatch.
+
+```sh
+export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+uv run --python 3.15 scripts/compare_netlib.py --solvers auto highs-ipm --tier 2 --time-limit 15 --rounds 3 --tolerance 5e-9
+uv run --python 3.15 scripts/compare_netlib.py --solvers auto highs-ipm --tier 2 --time-limit 15 --rounds 3 --tolerance 5e-9 --generated-seed 771092
+```
+
+In a separate [alternating comparison](results/schur-m1-pro.tsv) with
+three solves per method, the reduced Newton system lowered median
+solve time on `pilot87` from 1.748 to 1.465 s and on `pilot` from 0.754
+to 0.593 s. Both problems kept their original iteration counts.
+
+### Sparse factors on Apple Silicon
+
+The `direct` feature now enables `faer/std` on macOS arm64. This lets
+the dense matrix products inside sparse factorizations use the host
+cache sizes and reuse packing storage on the calling thread. It adds
+no solver threads. The default build still has no CPU dependencies.
+We tested an experimental Apple matrix kernel separately and left it
+out after the initial five-case screen against the standard-library build.
+
+On macOS 27.2.1 with an M1 Pro, an instrumented build spent 3.11 of
+3.76 s in the 33 numerical factorizations on `dfl001`. The table uses
+[three paired trials](results/netlib-dense-kernels-m1-pro.tsv) of
+uninstrumented release binaries with the same five LPs as the workspace
+experiment. Times are medians, with the new build first in rounds one
+and three. Both builds used `direct,wgpu`, `auto` on one CPU thread,
+`f64`, a tolerance of `5e-9` and a 15 s solve limit.
+
+| Model | Before (`1a5bf27`) | After (`75dbeae`) | Iterations for both |
+|---|---:|---:|---:|
+| dfl001 | 3.841 s | 2.654 s | 33 |
+| pilot87 | 1.514 s | 1.049 s | 51 |
+| pilot | 0.613 s | 0.435 s | 59 |
+| maros-r7 | 0.592 s | 0.452 s | 18 |
+| greenbeb | 0.813 s | 0.828 s | 7,925 |
+
+All 30 runs met the solver residual and reference objective checks.
+Maximum process RSS went from 67.00 to 66.03 MiB. The last LP uses
+simplex and ran 1.8% slower. Small changes can reflect machine load.
+
+A [separate full run](results/netlib-dense-kernels-full-m1-pro.tsv)
+used the CPU-only benchmark and independently checked the exported
+primal and dual points in the original units. Both jkopt versions passed all 91 LPs at `5e-9`,
+including the objective comparison. The largest primal residual was
+`4.998e-9` on `greenbea` in both versions. The shifted geometric mean
+with a 10 s shift fell 18.7%, from 96.94 to 78.81 ms. The new build
+ran faster on 61 LPs. The largest slowdown was 18 ms on `greenbeb`.
+Each solver ran once, with the earlier revision labeled `auto-before`.
+
+HiGHS IPM 1.16.1 passed 88 of 91, with primal residuals above tolerance
+on `grow15`, `grow22` and `greenbea`. On those 88 common passes, the new
+build won 73 times with a median speedup of 2.29× and no 20× wins.
+HiGHS had the lower shifted geometric mean with a 10 s shift, 67.84 ms
+versus 76.79 ms. The largest remaining time deficits were 1.26 s on
+`dfl001` and 0.61 s on `greenbeb`. These LPs informed development.
+
+To repeat, build each revision separately and alternate which
+binary runs first in each round. For the full run use `auto` alone
+on the earlier revision and both solvers on the new revision.
+
+```sh
+mise exec -- cargo build --release --locked --features direct,wgpu --bin jkopt
+python3 scripts/run_stress.py netlib --names dfl001 greenbeb pilot87 pilot maros-r7 --method auto --tolerance 5e-9 --seconds 15 --binary target/release/jkopt
+export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+uv run scripts/compare_netlib.py --solvers auto highs-ipm --tier 2 --time-limit 15 --rounds 1 --tolerance 5e-9
+```
+
+### Sparse factorization workspace experiment
+
+On the M1 Pro, [three alternating trials](results/netlib-workspace-m1-pro.tsv)
+compared `a41c74d` with a local variant that shared a single aligned
+buffer between numeric LDLᵀ factorization and triangular solves. The
+variant used the larger of the two scratch requirements when analyzing
+the pattern, then reused the buffer on every refactorization.
+
+All 30 runs passed with identical per-model iteration counts, objectives
+and printed residuals. Median solve times differed by less than 2% on
+each input, including the simplex case `greenbeb`. Median peak RSS rose
+on three inputs, including `pilot87` from 43.72 to 48.12 MiB. The solver
+keeps separate workspaces. The timing differences are too small to
+establish a performance benefit.
+
+```sh
+python3 scripts/run_stress.py netlib --names dfl001 greenbeb pilot87 pilot maros-r7 --method auto --tolerance 5e-9 --seconds 15 --binary target/release/jkopt
+```
+
+### Check infeasibility certificates
+
+[`infeasible.tsv`](infeasible.tsv) lists all 29 LPs in the
+[Netlib infeasible collection](https://netlib.org/lp/infeas/).
+The fetcher checks the SHA-256 of Netlib's [expander](https://netlib.org/lp/data/emps.c)
+before compiling it with `cc`. It also checks each compressed file and the
+expanded MPS. The two suites keep separate copies of `greenbea` because
+[the feasible version has a repair](https://netlib.org/lp/infeas/readme).
+
+```sh
+python3 -I scripts/fetch_benchmarks.py --suite infeasible
+mise exec -- cargo bench --locked --bench netlib --features direct -- --suite infeasible --time-limit 10
+mise exec -- cargo bench --locked --bench netlib --features direct -- --tier 2 --precision f64 --time-limit 10
+```
+
+Each row reports the solve time and whether the solver returned `Infeasible`
+with a Farkas certificate that verifies against the original LP. The command
+fails if any selected LP misses either check. Use `--only <name>` to run one
+case. The feasible sweep also fails if the solver reports an infeasible or
+unbounded LP.
+
+### Automatic LP selection
+
+#### Measuring the 20× target
+
+The runner compares `auto` with the fastest qualifying HiGHS configuration
+**per LP**. A configuration qualifies if every round has a positive time
+within budget, passes the independent KKT checks and meets the reference
+objective tolerance. Divide the smallest qualifying HiGHS median by the
+auto median. Report missing comparisons separately. A solver failure
+never counts as a 20× speedup.
+
+These runs used solver revision `70f4ddd`, an Apple M1 Pro, one CPU thread,
+`f64`, HiGHS 1.16.1, Python 3.15.1, a 15 s limit and tolerance `5e-9`.
+The four HiGHS configurations were defaults, tightened, IPM and simplex.
+All five methods passed every round on the [generated LPs](#seeded-lps-with-known-optima).
+
+| Generated seed | Rounds | Auto faster | At least 20× | Median speedup |
+| --- | ---: | ---: | ---: | ---: |
+| 20261212 (development) | 5 | 18/18 | 15/18 | 42.60× |
+| 82711 | 3 | 18/18 | 15/18 | 43.11× |
+| 432515 | 3 | 18/18 | 12/18 | 29.69× |
+| 962003 | 3 | 18/18 | 16/18 | 40.47× |
+
+The last three seeds were first run after the solver changes. These 54
+cases cover the same three generated families, including scaled copies.
+They test changes in data within a family. They give limited evidence for
+other LP structures.
+
+**Netlib tells a different story.** Across three rounds, auto passed
+91/91. The fastest qualifying HiGHS median was available for 88 LPs.
+Auto was faster on 47/88, reached 20× on 0/88 and had a median speedup
+of 1.10×. On the 86 LPs passed by all five configurations, the median
+round SGM10 was 94.83 ms for auto, 110.11 ms for default HiGHS and
+63.21 ms for HiGHS IPM. On `dfl001`, `pilot87` and `greenbeb`, auto
+took 3.736, 1.721 and 0.775 s. IPM took 1.260, 0.973 and 0.180 s.
+
+The table below gives median milliseconds for the development seed.
+The first two columns of times use three rounds each at `b0d828f` and
+`2b31a29`. The last two use the five-round comparison above.
+
+| LP | Previous auto | Reduced Newton | Final auto | Fastest HiGHS |
+| --- | ---: | ---: | ---: | ---: |
+| `packing-192` | 7.893 | 5.937 | 0.242 | 7.348 |
+| `packing-192-scaled` | 7.664 | 5.270 | 0.226 | 7.706 |
+| `packing-512` | 55.456 | 17.547 | 0.637 | 33.546 |
+| `packing-512-scaled` | 57.236 | 16.387 | 0.643 | 32.306 |
+
+The fixed-point method depends on finding a feasible split among tied
+activities. On seed 432515 the two 512-row packing variants took 18.34
+and 17.62 ms. The scaled case had relative objective error `3.06e-11`.
+On the development seed both 512-row variants had zero measured objective
+error. The separate suites verified 29/29 infeasibility certificates
+and solved 600/600 control LPs.
+
+```sh
+mkdir -p .cache/runs
+for seed in 20261212 82711 432515 962003; do
+  rounds=3
+  if [ "$seed" = 20261212 ]; then rounds=5; fi
+  uv run scripts/compare_netlib.py --tier 2 --generated-seed "$seed" --rounds "$rounds" --time-limit 15 --tolerance 5e-9 --solvers auto highs-default highs highs-ipm highs-simplex > ".cache/runs/auto-$seed.tsv"
+done
+uv run scripts/compare_netlib.py --tier 2 --rounds 3 --time-limit 15 --tolerance 5e-9 --solvers auto highs-default highs highs-ipm highs-simplex > .cache/runs/auto-netlib.tsv
+```
+
+#### Earlier assignment and disjoint sum results
+
+Two LPs that previously ran faster in HiGHS guided these changes. The
+table gives median milliseconds over ten rounds per LP on an Apple M1 Pro,
+one CPU thread, double precision, a 15 s limit and tolerance `5e-9`.
+The previous auto measurements used `62435bf`. The remaining columns
+come from alternating solver order at `ddc68f4` with HiGHS 1.16.1.
+
+| LP | Previous auto | Auto | HiGHS defaults | HiGHS tightened | HiGHS IPM | HiGHS simplex |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `assignment-512` | 49.923 | 0.680 | 25.769 | 25.388 | 22.128 | 25.345 |
+| `czprob` | 34.089 | 11.114 | 18.483 | 17.990 | 30.251 | 18.062 |
+
+For each LP and round, auto was faster than each HiGHS configuration
+and had no larger primal residual, dual residual, relative gap or
+reference objective error. All 80 comparisons passed these componentwise
+checks on the original LPs. On `assignment-512`, a separate check with
+exact rational arithmetic on the exported values found feasible primal
+and dual points with equal objectives of −8,847 for all five methods.
+On `czprob`, eliminating disjoint sums reduced the model from 929 rows
+and 3,523 variables to 486 rows and 2,186 variables. Auto's reconstructed
+point had a relative primal residual of `1.04e-16`. The other three
+errors rounded to zero.
+
+Across all 18 generated LPs (seed `20261212`, Python 3.15.1), all five
+methods passed every check in five rounds. Median SGM10 was 7.73 ms
+for auto, 35.63 ms for default HiGHS and 13.62 ms for HiGHS IPM.
+Auto was faster on 18/18 against defaults and 15/18 against IPM.
+Full Pareto dominance still fails. For example, on `packing-512`,
+IPM took 35.15 ms and auto took 57.22 ms. In a separate single round
+auto passed all 91 Netlib LPs and all 18 generated LPs for each of
+seeds `45`, `451` and `907`.
+
+```sh
+uv run scripts/compare_netlib.py --tier 2 --generated-seed 20261212 --only assignment-512 --rounds 10 --time-limit 15 --tolerance 5e-9 --solvers auto highs-default highs highs-ipm highs-simplex > .cache/runs/assignment-512.tsv
+uv run scripts/compare_netlib.py --tier 2 --only czprob --rounds 10 --time-limit 15 --tolerance 5e-9 --solvers auto highs-default highs highs-ipm highs-simplex > .cache/runs/czprob.tsv
+uv run scripts/compare_netlib.py --tier 2 --generated-seed 20261212 --rounds 5 --time-limit 15 --tolerance 5e-9 --solvers auto highs-default highs highs-ipm highs-simplex > .cache/runs/auto-generated.tsv
+```
+
+#### Before matching and disjoint sum reduction
+
+Five rounds on an Apple M1 Pro used one CPU thread, double precision,
+a 15 s limit per LP and the independent `5e-9` checks. Solver order
+reversed each round. All verified solutions also passed the objective
+check. The common column uses a fixed set of 86 LPs. The final column
+charges 15 s for any failure. Both report the median round SGM10.
+
+| Method | Passed every round | Common 86 | All 91 with penalties |
+| --- | ---: | ---: | ---: |
+| jkopt auto | 91/91 | 95.32 ms | 102.52 ms |
+| HiGHS defaults | 86/91 | 109.77 ms | 625.41 ms |
+| HiGHS tightened | 87/91 | 109.42 ms | 527.30 ms |
+| HiGHS simplex | 87/91 | 111.39 ms | 529.44 ms |
+| HiGHS IPM | 88/91 | 64.15 ms | 374.06 ms |
+
+The earlier [simplex run](#simplex) measured 220.74 ms on the same
+86 LPs in a separate single round. Netlib informed the selection rules.
+On these 86 LPs, jkopt beat default HiGHS on 47 individual median times.
+Its worst residual was lower on 34, higher on 49 and tied on 3. The
+median SGM10 met the 100 ms target on this set. Individual rounds
+ranged from 93.8 to 100.03 ms.
+
+HiGHS 1.16.1 IPM had the lowest aggregate time on that set. Its returned
+points exceeded the primal tolerance on `grow15`, `grow22` and `greenbea`. The largest
+jkopt primal residual was `4.998e-9` on `greenbea`, close to the cutoff.
+The largest relative reference objective error was `2.88e-10` on `dfl001`.
+
+On the 88 cases shared by jkopt and HiGHS IPM, jkopt had the lower
+median time on 72. A few expensive cases account for much of
+the remaining gap. The table gives median seconds for three of them.
+
+| LP | jkopt auto | HiGHS defaults | HiGHS IPM |
+| --- | ---: | ---: | ---: |
+| `dfl001` | 3.750 | 4.522 | 1.268 |
+| `pilot87` | 1.693 | 2.509 | 0.986 |
+| `greenbeb` | 0.772 | 0.366 | 0.180 |
+
+The separate infeasibility suite verified 29/29 certificates. The control
+benchmark solved all 600 LPs across cold, warm and shifted starts. At
+horizon 20 the median warm solve took 0.226 ms and the cold solve took
+1.807 ms. Both horizons used the simplex path.
+
+```sh
+uv run scripts/compare_netlib.py --tier 2 --time-limit 15 --rounds 5 --tolerance 5e-9 --solvers auto highs-default highs highs-ipm highs-simplex > .cache/runs/auto-netlib.tsv
+mise exec -- cargo bench --locked --bench netlib --features direct -- --suite infeasible --method auto --time-limit 2 --tolerance 5e-9
+mise exec -- cargo bench --locked --bench mpc --features direct -- --method auto --horizons 10,20 --steps 100 --tolerance 5e-9
+```
+
+On the [seeded LPs](#seeded-lps-with-known-optima) generated after
+method selection was fixed, all six configurations passed 18/18 in each
+of five rounds. With seed `20261212` and Python 3.15.1 the median SGM10
+was 23.07 ms for jkopt auto, 25.79 ms for jkopt simplex, 35.18 ms for
+default HiGHS, 35.13 ms for tightened HiGHS, 35.25 ms for HiGHS simplex
+and 13.30 ms for HiGHS IPM. The 512-worker assignment took 52 ms in
+auto and 25 ms in default HiGHS. Packing at size 512 took 56 ms in auto
+and 181 ms in default HiGHS. These synthetic families provide a check
+on generalization beyond Netlib. Broader production workloads remain
+untested.
+
+### Simplex
+
+Use `simplex` in the comparison runner to test the dependency-free CPU
+solver. The `jkopt` entry continues to run PDHG with `direct`. For these
+measurements the machine was an M1 Pro and every solver ran on one CPU
+thread in `f64`. The Netlib cases were used during development.
+
+```sh
+uv run scripts/compare_netlib.py --tier 1 --time-limit 2 --rounds 5 --tolerance 1e-8 --solvers simplex jkopt highs highs-default > .cache/runs/simplex-netlib.tsv
+uv run scripts/compare_netlib.py --tier 2 --time-limit 15 --rounds 1 --tolerance 1e-8 --solvers simplex highs-default highs > .cache/runs/simplex-all.tsv
+mise exec -- cargo bench --locked --bench netlib -- --method simplex --suite infeasible --time-limit 2 --tolerance 1e-8
+mise exec -- cargo bench --locked --bench mpc -- --method simplex --horizons 10,20 --steps 100 --tolerance 1e-8
+```
+
+**Small LPs.** Each of five rounds checked the original LP at `1e-8`. Both
+jkopt methods passed all 42 LPs, including the objective check. Both
+HiGHS configurations reported 42 optimal solutions. The independently
+measured primal residuals for `grow15` and `grow22` were about `1.23e-8`
+and `1.22e-8`. To separate speed from the two time penalties, the timing
+column uses only the 40 LPs that passed every check in every round for
+all four configurations.
+
+| Method | Verified | Median SGM10 on common 40 |
+| --- | --- | --- |
+| jkopt revised simplex | 42/42 | 3.13 ms |
+| jkopt PDHG with `direct` | 42/42 | 13.76 ms |
+| HiGHS 1.16.1 defaults | 40/42 | 4.23 ms |
+| HiGHS 1.16.1 at `1e-8` | 40/42 | 4.27 ms |
+
+On the common 40, revised simplex won 29 individual median times against
+default HiGHS. Across all 42 LPs the median SGM10 was 4.68 ms, down from
+8.89 ms for the previous revised simplex implementation and 19.96 ms for
+the dense simplex baseline in separate five-round runs.
+
+**Full Netlib suite.** One round used a 15 s limit per LP and the same
+independent `1e-8` check. Every verified solution also passed the reference
+objective check. Both HiGHS configurations exceeded the primal tolerance
+on `grow15`, `grow22` and `greenbea`. The largest jkopt primal residual
+was `9.9983e-9` on `greenbea`, just inside the limit.
+
+| Method | Verified | SGM10 on common 88 | SGM10 with 15 s per failure |
+| --- | --- | --- | --- |
+| jkopt revised simplex | 91/91 | 225.46 ms | 222.51 ms |
+| HiGHS 1.16.1 defaults | 88/91 | 114.29 ms | 420.58 ms |
+| HiGHS 1.16.1 at `1e-8` | 88/91 | 112.76 ms | 419.05 ms |
+
+HiGHS was faster overall on the 88 shared passes. jkopt won 41 of those
+against default HiGHS. The difference on `dfl001` alone accounted for
+6.72 s of the 13.46 s total time gap. The penalty for failed checks
+explains why jkopt ranked first across all 91.
+
+The previous revised simplex implementation (`429aa18`) verified 90/91
+under the same settings in a separate run. On those 90 LPs, SGM10 fell
+from 257.68 ms to 139.93 ms. The old solver also timed out on `dfl001`
+in a separate 120 s run.
+
+| LP | Previous simplex | Current simplex | Default HiGHS |
+| --- | --- | --- | --- |
+| `dfl001` | >15 s | 11.21 s | 4.50 s |
+| `pilot87` | 7.38 s | 4.45 s | 2.45 s |
+| `pilot` | 2.82 s | 1.25 s | 0.75 s |
+| `d2q06c` | 2.97 s | 1.11 s | 0.60 s |
+| `fit2d` | 1.11 s | 0.056 s | 0.093 s |
+
+**Tighter accuracy.** On the same machine, a separate round at `5e-9`
+with the strict check for open bounds verified 91/91 LPs and their
+reference objectives. Each failed check costs 15 s in the last column.
+
+| Method | Verified | SGM10 on common 86 | SGM10 on all 91 |
+| --- | ---: | ---: | ---: |
+| jkopt revised simplex | 91/91 | 220.74 ms | 227.23 ms |
+| HiGHS 1.16.1 defaults | 86/91 | 110.90 ms | 626.53 ms |
+| HiGHS 1.16.1 at `5e-9` | 87/91 | 107.92 ms | 525.78 ms |
+
+Momentum in the final projection loop recovered `greenbea` with a primal
+residual of `4.998e-9`. Starting pricing at `1e-8` recovered `dfl001` in
+11.44 s after a timeout with strict pricing from the start. The independent
+checker still applied `5e-9` throughout. Reproduce with
+
+```sh
+uv run scripts/compare_netlib.py --tier 2 --time-limit 15 --rounds 1 --tolerance 5e-9 --solvers simplex highs-default highs > .cache/runs/simplex-tight.tsv
+```
+
+**Pricing and rebuild experiments.** The following trials used the same
+settings with `--solvers simplex`. Each row is a single run. All variants verified
+91/91 LPs and passed the objective check. The control and trials predate
+the strict check for improving directions at infinite bounds.
+
+| Variant | SGM10 | `dfl001` | `pilot87` | `maros-r7` |
+| --- | ---: | ---: | ---: | ---: |
+| Control (`4494d7b`) | 221.38 ms | 11.15 s | 4.50 s | 1.40 s |
+| Alternate dual edge (`7f9a3a9`) | 230.89 ms | 10.30 s | 4.22 s | 2.67 s |
+| Sampled inverse defect (`3518d37`) | 235.52 ms | 11.51 s | 4.15 s | 2.69 s |
+| Pivot discrepancy alone | 221.45 ms | 11.51 s | 4.20 s | 1.27 s |
+
+The alternate edge trial priced the runner-up after three consecutive
+zero-price pivots. It took the alternative only if its final breakpoint
+was positive after accounting for bound flips. This saved time on
+`dfl001` and `d2q06c` but cost more overall.
+
+The inverse defect trial measured the effect of an update on `I − BH`,
+where `H` is the stored approximate inverse. For a column `a` replacing
+column `p` and stored update `d`, the increment has spectral norm
+`‖a − Bd‖₂ ‖e_pᵀH‖₂ / |d_p|` in exact arithmetic. The second factor
+divided by the pivot magnitude is already available from the edge weight.
+The trial summed these estimates every 16 updates and whenever the
+two pivot estimates differed by more than `1e-10` relative to the
+forward pivot. It rebuilt above `1e-5`. Sampling can miss errors between
+checks. A separate control rebuilt on a relative pivot discrepancy above
+`1e-8` alone. None showed a suite-wide speed advantage.
+
+**Infeasible LPs.** Revised simplex returned verified certificates on
+all 29 cases within two seconds each. The old dense tableau limit had
+excluded six of these cases.
+
+**Reusing a basis.** The closed-loop control benchmark changes the initial
+state bounds after every step. All 100 solves passed in each mode at
+each horizon. Times exclude setup. Warm and shifted statistics exclude
+the first solve. Each mode runs its own trajectory from the same initial
+state and noise seed.
+
+| Variables | Mode | Median iterations | Median solve | p95 solve |
+| --- | --- | --- | --- | --- |
+| 186 | Cold | 175 | 0.661 ms | 0.776 ms |
+| 186 | Warm | 9 | 0.063 ms | 0.292 ms |
+| 186 | Shifted | 11 | 0.090 ms | 0.295 ms |
+| 366 | Cold | 279 | 1.716 ms | 2.469 ms |
+| 366 | Warm | 19 | 0.226 ms | 0.476 ms |
+| 366 | Shifted | 22 | 0.256 ms | 0.744 ms |
+
+### Local comparison results
+
+All three configurations used one Apple M1 Pro CPU thread, `f64`, 10 s per LP
+and an independent `1e-4` check. Five rounds alternated solver order
+on a working tree based on `04de410`. The objective column counts
+verified solutions within `1e-4` of the HiGHS reference under the relative
+error measure above. The residual column gives the median across LPs of
+each LP's largest residual, summarized across rounds as described above.
+We used these same problems to tune refinement. The results describe this
+machine and this set of problems.
+
+| Solver | Verified | Objective | Median residual | Median SGM10 | SGM10 range |
+| --- | --- | --- | --- | --- | --- |
+| jkopt PDHG with `direct` | 91/91 | 91/91 | 9.04e-16 | 0.1042 s | 0.1039–0.1067 s |
+| HiGHS 1.16.1 defaults | 91/91 | 91/91 | 1.03e-15 | 0.1116 s | 0.1111–0.1130 s |
+| HiGHS 1.16.1 at `1e-4` | 91/91 | 89/91 | 1.46e-15 | 0.1234 s | 0.1224–0.1255 s |
+
+**Time.** jkopt had the lowest SGM10 in every round. Its median paired
+time ratio was 0.935 against default HiGHS and 0.847 against HiGHS at
+`1e-4`. On individual problems jkopt was faster on 11/91 and 10/91,
+respectively. The largest savings against default HiGHS came from
+`dfl001` (1.59 s vs 4.38 s) and `pilot87` (1.36 s vs 2.46 s).
+
+**Accuracy.** jkopt had smaller residuals on 56/91 LPs against default
+HiGHS and 67/91 at matched tolerances. If residuals below `1e-12` count
+as equal, the comparison with default HiGHS becomes 11 wins, 8 losses
+and 72 ties. Both passed `1e-8` on 88/91 LPs. The largest residual was
+1.05e-5 for jkopt on `dfl001` and 1.47e-8 for default HiGHS on `greenbea`.
+The largest relative objective errors were 8.41e-5 and 8.20e-14,
+respectively, against the HiGHS-derived references.
+
+A separate single run of OR-Tools PDLP 10.0.0rc1 verified 84/91, with
+54/91 also within the objective tolerance and SGM10 of 1.226 s. Five LPs
+timed out. PDLP reported `Optimal` for `boeing2` and `sierra`, but the
+independent gap check exceeded `1e-4` on both.
+
+### Before active set refinement of the interior point
+
+In an earlier five-round run, jkopt solved all 91 LPs at the same tolerance
+with a median SGM10 of 0.108 s. Default HiGHS took 0.122 s and HiGHS at
+`1e-4` took 0.133 s. The largest jkopt residual was higher than default
+HiGHS on all 91 LPs. Two jkopt objective errors exceeded `1e-4`, with
+1.28e-3 on `greenbea` and 1.07e-4 on `dfl001`.
+
+### Before early interior point refinement
+
+Before the refinement changes, PDHG with `direct` passed 89/91 at `1e-4`
+in `f64` with 10 s per LP. One local run with setup included measured
+0.714 s SGM10. Earlier solve-only measurements improved from 87/91 to
+89/91. The two additional solves were `fit2d` and `pilot`. The feasible
+versions of `greenbea` and `greenbeb` timed out. There were no false positives,
+and all 29 infeasible LPs had verified certificates. The earlier solve-only
+run took 0.684 s SGM10 with a maximum relative objective error of 2.04e-3.
+
+### Earlier results without refinement
+
+Apple M1 Pro, one thread, 10 s limit per instance, one run each, commit
+`353a1d7`. Solved counts and iteration counts are deterministic. Times were
+taken on a machine with other load and are indicative only.
+
+| Tolerance | Precision | Solved | SGM10 time | SGM10 iterations | Worst objective error |
+| --- | --- | --- | --- | --- | --- |
+| `1e-4` | `f64` | 87 / 91 | 0.86 s | 9467 | 2.0e-3 |
+| `1e-4` | `f32` | 86 / 91 | 0.88 s | 9533 | 2.0e-3 |
+| `1e-8` | `f64` | 82 / 91 | 1.50 s | 21030 | 1.1e-7 |
+| `1e-8` | `f32` | 82 / 91 | 1.50 s | 20986 | 8.5e-8 |
+
+Unsolved at `1e-4` in `f64`: `fit2d`, `pilot`, `greenbea`, `greenbeb`. The
+`f32` run also misses `tuff`. With a 60 s limit `fit2d` and `pilot` solve, in
+11 s and 28 s, and the two `greenbe` instances do not: 89 of 91.
+
+Of the 86 instances that both precisions solve at `1e-4`, 83 take iteration
+counts within 10 percent of each other.
+
+Geometric-mean scaling, added in `353a1d7`, moved single instances a long way
+in both directions. `perold` went from unsolved to 45 thousand iterations.
+`ganges` went from 1.3 thousand to 63 thousand, and `tuff` from 130 thousand
+to 1.03 million. Before it the counts were 85 and 85 at `1e-4` and 79 and 80
+at `1e-8`.
+
+For orientation, OR-Tools PDLP on the same files solved 87 at `1e-4` and 80 at
+`1e-8`, with one thread and a 30 s limit. The limits differ, so the counts are
+not a like-for-like comparison.
+
+### Recorded results on a GPU
+
+Same machine, wgpu on Metal, `f32`, one run each, commit `57c6c75`. The limit
+is longer than on the CPU because these problems are small for a GPU: a step
+costs about 45 microseconds on the smallest instances, against half a
+microsecond on one CPU thread.
+
+| Tolerance | Instances | Limit | Solved | SGM10 time | SGM10 iterations | Worst objective error |
+| --- | --- | --- | --- | --- | --- | --- |
+| `1e-4` | all 91 | 60 s | 89 / 91 | 2.31 s | 10260 | 2.0e-3 |
+| `1e-8` | tiers 0 and 1, 42 | 120 s | 41 / 42 | 2.05 s | 10360 | 2.1e-8 |
+
+- **Same limit on the CPU.** One CPU thread in `f32` with the same 60 s limit
+  also solves 89 of 91, with an SGM10 time of 1.84 s (one run, commit
+  `bf8e273`). The solved sets differ by one instance each way: the CPU solves
+  `tuff` in 50 s and the GPU does not, and the GPU solves `greenbeb` in 52 s
+  and the CPU does not. Both miss `greenbea`. Over the whole set one CPU
+  thread is still the faster device.
+- **The arithmetic agrees.** Of the 88 instances that both solve, 71 take
+  exactly the same number of iterations and 83 are within 10 percent.
+- **Unsolved at `1e-8`**: `tuff`, which the CPU also misses. This run is the
+  check that the device's arithmetic does not break the correction scheme.
+- **Where the GPU already wins.** `dfl001` (36 thousand nonzeros) is 2.1 times
+  faster than one CPU thread, `maros-r7` (145 thousand) 1.5 times, `pilot87`
+  1.2 times. Everything smaller is slower.
+- **Long rows.** Before rows were split (commit `968de0a`) the same run solved
+  86 with an SGM10 time of 3.29 s. Splitting made `d6cube` 12 times faster and
+  `fit2p` 8 times. A threshold of 48 nonzeros instead of 128 was 6 percent
+  slower over the set.
+
+**Check cadence on the GPU**, measured at commit `968de0a`, one run each. A
+check costs one synchronization, so fewer checks pay more than on the CPU.
+
+| `--check-every` | Tiers 0 and 1, SGM10 time | Assignment of 708, solve time |
+| --- | --- | --- |
+| 32 | 1.84 s | |
+| 64 | 1.65 s | 4.97 s |
+| 128 | 1.29 s | 4.56 s |
+| 256 | 1.29 s | 4.71 s |
+| 512 | | 5.52 s |
+
+The default stays at 64, which is the best value on the CPU. Pass
+`--check-every 128` on a GPU.
+
+## Independent infeasibility checks
+
+```sh
+rays=$(mktemp -d)
+mise exec -- cargo bench --locked --features direct --bench netlib -- --method auto --suite infeasible --time-limit 10 --rays "$rays"
+uv run --python 3.15 scripts/verify_rays.py "$rays"
+```
+
+[All 29 rays](results/netlib-rays-m1-pro.tsv) gave strict separation.
+The checker hashes the input, uses HiGHS to parse it and computes
+`min yᵀb − max (Aᵀy)ᵀx` as a rational number on the parsed binary
+floating-point inputs. A positive margin proves separation. Six rays
+needed one to three passes of independent, outward-rounded bound
+propagation to obtain finite endpoints. Only display rounds the margin.

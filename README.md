@@ -103,6 +103,7 @@ Exit status is `0` for optimal, `1` for any other stop reason, and `2` for inval
 | Goal | Start with | Guide |
 | --- | --- | --- |
 | Solve LP, MILP, QP, or SOCP in Python | `jkopt.Model` or `jkopt.Problem` + `jkopt.Solver` | [docs/python.md](docs/python.md) |
+| Minimize a smooth nonlinear function in Rust | Implement `Nlp` and call `solve_nlp` | [Nonlinear examples and limits](benchmarks/nlp.md) |
 | Plug into existing CVXPY models | `prob.solve(solver=JKOPT())` | [docs/python.md](docs/python.md) |
 | Differentiate LP/QP solutions (JVP/VJP) | `jkopt.solve_and_derivative` / `QpLayer` | [docs/python.md](docs/python.md) |
 | Batched GPU quadratic projections in PyTorch | `jkopt.QuadraticLayer` | [docs/research.md](docs/research.md) |
@@ -146,7 +147,7 @@ All runs check residuals independently on the original problem and record per-in
 | **Netlib LP** | 91/91 feasible LPs verified at `1e-4` with `direct` + 29/29 infeasible certificates; faster than HiGHS on large LPs, while HiGHS remains faster on most small LPs (80/91). | [benchmarks/README.md](benchmarks/README.md) |
 | **Maros–Mészáros QP** | 138/138 QPs verified at `1e-4` (10 s limit); 130/138 at `1e-6` (0.5 s limit), winning 93/121 shared timings against PIQP while PIQP keeps a lower median duality gap. | [benchmarks/pareto.md](benchmarks/pareto.md) |
 | **MILP & Indicators** | Branch-and-bound with reusable simplex bases, exact presolve/decomposition, and GPU fixed-charge paths. | [benchmarks/milp.md](benchmarks/milp.md) |
-| **PyTorch Layers** | Sparse CPU/CUDA equality and active-set inequality layers compared against `qpth` and `CVXPYLayers`. | [benchmarks/README.md](benchmarks/README.md#pytorch-layers) |
+| **PyTorch Layers** | Sparse CPU/CUDA equality and active-set inequality layers compared against `qpth` and `CVXPYLayers`. | [Layer benchmarks](benchmarks/layers.md#pytorch-layers) |
 
 Full methodology, regression history, and reproduction commands live in [benchmarks/README.md](benchmarks/README.md), [benchmarks/report](benchmarks/report/README.md), and [docs/history](docs/history/README.md).
 

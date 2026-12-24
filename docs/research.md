@@ -198,7 +198,7 @@ done
 - For this single sum, the correction has a closed form proportional to
   `1 / Dⱼ`. Use that as a baseline. For a small fixed matrix and only
   cost and target gradients, compare against [cached PyTorch
-  Cholesky](../benchmarks/README.md#pytorch-layers). jkopt is useful when
+  Cholesky](../benchmarks/layers.md#pytorch-layers). jkopt is useful when
   you need a sparse representation, trainable shared coefficients, mixed
   hard and soft rows or residual checks. Time your own forward and backward
   passes, especially when optimizer updates invalidate the factor every step.
