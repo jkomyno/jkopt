@@ -15,6 +15,7 @@ struct Model {
     columns: Vec<Vec<usize>>,
     peaks: Vec<usize>,
     allowance: Loads,
+    floor: Loads,
     weights: Vec<Loads>,
 }
 
@@ -193,6 +194,8 @@ impl Model {
         // A byte must hold every partial sum. Prove the peak caps
         // redundant, even for the heaviest possible group.
         let largest = groups.iter().map(|g| g.0).max()?;
+        let smallest = groups.iter().map(|g| g.0).min()?;
+        let mut floor = allowance;
 
         for (r, &j) in peaks.iter().enumerate() {
             let mut values: Vec<_> = weights.iter().map(|w| w[r]).collect();
@@ -205,9 +208,27 @@ impl Model {
             {
                 return None;
             }
+
+            // Among the m*(k-1)+1 heaviest jobs, one group must take
+            // at least k. Price the lightest such k and fill its mandatory
+            // remaining slots with the globally lightest companions.
+            floor[r] = floor[r].max(sum(&values).div_ceil(m as u16) as u8);
+
+            for k in 1..=largest {
+                let end = m * (k - 1) + 1;
+
+                if end > values.len() {
+                    break;
+                }
+
+                let companions = smallest.saturating_sub(k);
+                let bound = sum(&values[end - k..end]) + sum(&values[values.len() - companions..]);
+                floor[r] = floor[r].max(bound as u8);
+            }
         }
 
         Some(Self {
+            floor,
             columns,
             peaks,
             allowance,
@@ -441,7 +462,7 @@ pub(super) fn trial(
 
     let start = State {
         used: 0,
-        peak: model.allowance,
+        peak: model.floor,
         remaining,
     };
 
@@ -510,11 +531,7 @@ pub(super) fn trial(
     } else if let Some(value) = lower {
         f64::from(value)
     } else {
-        remaining
-            .iter()
-            .zip(model.allowance)
-            .map(|(&w, a)| f64::from(w.div_ceil(m as u8).saturating_sub(a)))
-            .sum()
+        f64::from(total(&model.floor) - total(&model.allowance))
     };
 
     Some((point, Some(lower)))
@@ -639,6 +656,40 @@ mod tests {
         // has total weight 153, so its largest load is at least 39.
         assert!(bound.unwrap() >= 47.);
         assert!(bound.unwrap() <= point.objective);
+    }
+
+    #[test]
+    fn interrupted_search_prices_compulsory_companions_of_heavy_jobs() {
+        use std::cell::Cell;
+        // The largest of four loads contains at least two of five heavy
+        // jobs, plus four companions. The second resource breaks symmetry.
+        let weights: Vec<_> = (0..24)
+            .map(|i| vec![if i < 5 { 25 } else { 1 }, (i * 7 + 3) % 17])
+            .collect();
+        let (p, ids) = model(&weights, &[6, 6, 6, 6], 0.);
+        let first = Cell::new(false);
+        let (point, lower) = trial(&p, &ids, || first.get(), || first.set(true)).unwrap();
+        let sum: u32 = weights.iter().map(|w| u32::from(w[1])).sum();
+        assert!(lower.unwrap() >= f64::from(54 + sum.div_ceil(4) - 4));
+        assert!(lower.unwrap() <= point.objective);
+    }
+
+    #[test]
+    fn asymmetric_partition_bound_survives_the_full_job_mask() {
+        use std::cell::Cell;
+        // Six heavy jobs in five groups. Two fit in the short group,
+        // with two light companions. Charging five companions is invalid.
+        let weights: Vec<_> = (0..32)
+            .map(|i| vec![if i < 6 { 25 } else { 1 }, (i * 3) % 13])
+            .collect();
+        let (p, ids) = model(&weights, &[7, 7, 4, 7, 7], 0.);
+        let first = Cell::new(false);
+        let (point, lower) = trial(&p, &ids, || first.get(), || first.set(true)).unwrap();
+        let sum: u32 = weights.iter().map(|w| u32::from(w[1])).sum();
+        assert_eq!(Model::read(&p, &ids).unwrap().floor[0], 52);
+        assert!(lower.unwrap() >= f64::from(52 + sum.div_ceil(5) - 4));
+        assert!(lower.unwrap() <= point.objective);
+        assert_eq!(point.violation, 0.);
     }
 
     #[test]
