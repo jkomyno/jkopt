@@ -1044,3 +1044,163 @@ fn shared_ellipsoid_coordinates_still_use_the_general_solver() {
     assert_eq!(r.status, Status::Optimal);
     assert!((r.objective - core::f64::consts::FRAC_1_SQRT_2).abs() < 1e-7);
 }
+
+#[cfg(feature = "direct")]
+#[test]
+fn sparse_minimax_restores_affine_copies_and_transposed_prices() {
+    // min max(|u - 1|, |v + 3|) subject to u = v. The two norms
+    // are both 2 at u = v = -1 and split the head price equally.
+    let solve = |cost: Vec<f64>,
+                 entries: Vec<(usize, usize, f64)>,
+                 mut rhs: Vec<f64>,
+                 offsets: [f64; 2]| {
+        let n = cost.len();
+        let m = rhs.len();
+        let mut upper = rhs.clone();
+        upper.resize(m + 4, f64::INFINITY);
+        rhs.resize(m + 4, f64::NEG_INFINITY);
+        let p = Problem::minimize(
+            cost,
+            Csr::from_triplets(m + 4, n, entries).unwrap(),
+            Bounds::new(rhs, upper).unwrap(),
+            Bounds::free(n),
+        )
+        .unwrap()
+        .with_cones(
+            offsets
+                .iter()
+                .enumerate()
+                .map(|(i, &b)| SecondOrderCone::new(m + 2 * i, vec![0., b]).unwrap())
+                .collect(),
+        )
+        .unwrap();
+
+        let mut solver = Solver::new_socp(
+            &p,
+            Settings {
+                iteration_limit: 256,
+                tolerance: 1e-9,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let r = solver.solve();
+        assert_eq!(r.status, Status::Optimal, "{r:?}");
+        assert_eq!(solver.solve().iterations, 0);
+
+        r
+    };
+    let affine = solve(
+        vec![1., 0., 0.],
+        vec![
+            (0, 1, 1.),
+            (0, 2, -1.),
+            (1, 0, 1.),
+            (2, 1, 1.),
+            (3, 0, 1.),
+            (4, 2, 1.),
+        ],
+        vec![0.],
+        [-1., 3.],
+    );
+
+    let lifted = solve(
+        vec![1., 0., 0., 0., 0., 0.],
+        vec![
+            (0, 1, 1.),
+            (0, 2, -1.),
+            (1, 1, -1.),
+            (1, 3, 1.),
+            (2, 2, -1.),
+            (2, 4, 1.),
+            (3, 0, -1.),
+            (3, 5, 1.),
+            (4, 0, 1.),
+            (5, 3, 1.),
+            (6, 5, 1.),
+            (7, 4, 1.),
+        ],
+        vec![0., -1., 3., 0.],
+        [0.; 2],
+    );
+
+    for r in [&affine, &lifted] {
+        assert!((r.objective - 2.).abs() < 1e-8);
+        assert!((r.x[1] + 1.).abs() < 1e-8 && (r.x[2] + 1.).abs() < 1e-8);
+
+        for (&v, expected) in r.y[r.y.len() - 4..].iter().zip([0.5, 0.5, 0.5, -0.5]) {
+            assert!((v - expected).abs() < 1e-8);
+        }
+    }
+
+    let mut entries = vec![
+        (0, 1, -1.),
+        (0, 3, -1.),
+        (1, 0, -1.),
+        (1, 2, -1.),
+        (2, 0, 1.),
+        (2, 4, -1.),
+    ];
+
+    for j in 0..4 {
+        entries.extend([(3 + j, 1 + j, -1.), (3 + j, 5 + j, 1.), (7 + j, 5 + j, 1.)]);
+    }
+
+    let dual = solve(
+        vec![0., 0., -1., 0., 3., 0., 0., 0., 0.],
+        entries,
+        vec![-1., 0., 0., 0., 0., 0., 0.],
+        [0.; 2],
+    );
+    assert!((dual.objective + affine.objective).abs() < 1e-8);
+
+    for (&x, &y) in affine.x.iter().zip(&dual.y) {
+        assert!((x - y).abs() < 1e-8);
+    }
+}
+
+#[cfg(feature = "direct")]
+#[test]
+fn scaled_minimax_uses_all_tail_coordinates_and_respects_new_bounds() {
+    // At u = 2/scale the two norms are sqrt(1 + 4 + 4 + 16) = 5.
+    let scale = 4096.;
+    let p = Problem::maximize(
+        vec![-1., 0.],
+        Csr::from_triplets(
+            10,
+            2,
+            [(0, 0, 1.), (1, 1, scale), (5, 0, 1.), (6, 1, scale)],
+        )
+        .unwrap(),
+        Bounds::free(10),
+        Bounds::free(2),
+    )
+    .unwrap()
+    .with_cones(vec![
+        SecondOrderCone::new(0, vec![0., -1., 2., -2., 4.]).unwrap(),
+        SecondOrderCone::new(5, vec![0., -3., 2., -2., 4.]).unwrap(),
+    ])
+    .unwrap();
+
+    let mut solver = Solver::new_socp(
+        &p,
+        Settings {
+            iteration_limit: 256,
+            tolerance: 1e-8,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let r = solver.solve();
+    assert_eq!(r.status, Status::Optimal, "{r:?}");
+    assert!((r.objective + 5.).abs() < 1e-7);
+    assert!((scale * r.x[1] - 2.).abs() < 1e-7, "{r:?}");
+    assert!((r.y[0] + 0.5).abs() < 1e-7);
+    // A bound that excludes the old optimum must bypass this reduction.
+    solver
+        .set_var_bounds(Bounds::new(vec![f64::NEG_INFINITY, 0.], vec![f64::INFINITY, 0.]).unwrap())
+        .unwrap();
+    let fixed = solver.solve();
+    assert_eq!(fixed.status, Status::Optimal, "{fixed:?}");
+    assert!((fixed.objective + 33_f64.sqrt()).abs() < 1e-6);
+}

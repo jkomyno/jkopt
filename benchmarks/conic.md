@@ -1,5 +1,7 @@
 # CBLIB second-order cone programs
 
+[Sparse minimax results](minimax.md) cover the newer automatic solver on this panel.
+
 This CPU snapshot predates the boost and workgroup changes. See the [follow-up review](solver-review.md) for the Metal checks.
 
 This page compares jkopt with Clarabel, SCS and ECOS on 41 public continuous

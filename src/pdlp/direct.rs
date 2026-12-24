@@ -5,6 +5,7 @@
 
 pub(super) mod balls;
 pub(super) mod interior;
+pub(super) mod minimax;
 pub(super) mod projection;
 pub(super) mod regression;
 

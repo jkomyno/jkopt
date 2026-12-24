@@ -603,7 +603,8 @@ impl Solver {
     /// Each pass over the active axes counts as one iteration. Failed
     /// trials fall back to PDHG. With `direct`, a linear load balanced
     /// by independent disks or balls of fixed positive radii can use
-    /// a sparse dual Newton solve.
+    /// a sparse dual Newton solve. Sparse minimax norms with a common
+    /// epigraph variable can use a reduced predictor-corrector solve.
     /// Dense equality systems with disjoint variable cones can try a
     /// primal-dual predictor-corrector step with the same budget.
     /// Each Newton step, refinement step or full assignment pass
@@ -693,6 +694,9 @@ impl Solver {
 
         #[cfg(feature = "direct")]
         if let Some(point) = super::conic::dense::solve(p, settings, start, &mut iterations)
+            .or_else(|| {
+                super::direct::minimax::solve(p, settings, start, &mut iterations, &mut partial)
+            })
             && let Some(result) = self.accept(&point, iterations, start)
         {
             self.center = point;

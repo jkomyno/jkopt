@@ -17,13 +17,13 @@ fn det(x: &[f64]) -> f64 {
 
 // W is the symmetric Nesterov-Todd scaling with W²s = x. Its Lorentz
 // transformation needs only a head and a rank-one update to the tail.
-struct Block {
-    cols: Range<usize>,
-    eta: f64,
+pub(in crate::pdlp) struct Block {
+    pub(in crate::pdlp) cols: Range<usize>,
+    pub(in crate::pdlp) eta: f64,
 }
 
 impl Block {
-    fn scale(&mut self, x: &[f64], s: &[f64], w: &mut [f64]) -> Option<()> {
+    pub(in crate::pdlp) fn scale(&mut self, x: &[f64], s: &[f64], w: &mut [f64]) -> Option<()> {
         let x = &x[self.cols.clone()];
         let s = &s[self.cols.clone()];
         let w = &mut w[self.cols.clone()];
@@ -44,7 +44,14 @@ impl Block {
     }
 
     // Add L(v)⁻¹(σμe − dx ∘ ds) to the scaled affine right hand side.
-    fn center(&self, v: &[f64], dx: &[f64], ds: &[f64], mu: f64, rhs: &mut [f64]) {
+    pub(in crate::pdlp) fn center(
+        &self,
+        v: &[f64],
+        dx: &[f64],
+        ds: &[f64],
+        mu: f64,
+        rhs: &mut [f64],
+    ) {
         let v = &v[self.cols.clone()];
         let dx = &dx[self.cols.clone()];
         let ds = &ds[self.cols.clone()];
@@ -64,7 +71,7 @@ impl Block {
         }
     }
 
-    fn limit(&self, x: &[f64], d: &[f64], mut step: f64) -> f64 {
+    pub(in crate::pdlp) fn limit(&self, x: &[f64], d: &[f64], mut step: f64) -> f64 {
         let x = &x[self.cols.clone()];
         let d = &d[self.cols.clone()];
         let a = det(d);
@@ -81,7 +88,7 @@ impl Block {
     }
 }
 
-fn transform(blocks: &[Block], w: &[f64], z: &mut [f64], inverse: bool) {
+pub(in crate::pdlp) fn transform(blocks: &[Block], w: &[f64], z: &mut [f64], inverse: bool) {
     for block in blocks {
         let w = &w[block.cols.clone()];
         let z = &mut z[block.cols.clone()];
