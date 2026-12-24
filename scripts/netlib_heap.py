@@ -6,7 +6,8 @@ files in --only to trace the pdlp scope at a fixed node limit. Use
 --allow-optimal for an end-to-end comparison including early proofs. For --cblib
 pass harness input files from compare_cblib.jkopt_input in --only.
 Count malloc events under Solver::solve by default. The pdlp scope
-also captures setup and other calls into the solver module. Frees
+also captures setup and other calls into the solver module. The refactor
+scope isolates numeric refactorization when its stack frame is visible. Frees
 are matched by address regardless of the freeing stack. Excludes parsing,
 preexisting buffers, anonymous VM regions and allocator overhead.
 """
@@ -89,7 +90,8 @@ def profile(binary, name, *, maros=False, method="auto", tolerance=None, scope="
             iterations = int(rows[0][status + 1])
         with subprocess.Popen(["malloc_history", graph, "-allEvents"],
                               stdout=subprocess.PIPE, text=True) as history:
-            stats = summarize(history.stdout, "pdlp" if scope == "pdlp" else "6Solver5solve")
+            frame = {"solve": "6Solver5solve", "pdlp": "pdlp", "refactor": "refactor"}[scope]
+            stats = summarize(history.stdout, frame)
             if history.wait():
                 raise RuntimeError("malloc_history failed")
         return iterations, *stats
@@ -119,7 +121,7 @@ def main():
     parser.add_argument("--only", nargs="+")
     parser.add_argument("--method", choices=("auto", "pdhg"), default="auto")
     parser.add_argument("--tolerance")
-    parser.add_argument("--scope", choices=("solve", "pdlp"), default="solve")
+    parser.add_argument("--scope", choices=("solve", "pdlp", "refactor"), default="solve")
     parser.add_argument("--allow-optimal", action="store_true",
                         help="also accept MILP optimality at or before the specified node limit")
     args = parser.parse_args()

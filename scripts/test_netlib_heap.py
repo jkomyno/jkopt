@@ -38,6 +38,16 @@ class HeapTest(unittest.TestCase):
         ]
         self.assertEqual(summarize(events), (3, 14, 12))
 
+    def test_numeric_scope_excludes_symbolic_storage(self):
+        events = [
+            "ALLOC 0x10-0x1f [size=16]: 6Solver5solve symbolic",
+            "ALLOC 0x20-0x27 [size=8]: 6Solver5solve refactor matmul",
+            "FREE 0x20: free",
+            "FREE 0x10: free",
+        ]
+        self.assertEqual(summarize(events, "refactor"), (1, 8, 8))
+        self.assertEqual(summarize(events), (2, 24, 24))
+
     def test_rejects_missing_stacks_and_incomplete_histories(self):
         allocation = "ALLOC 0x20-0x27 [size=8]: 6Solver5solve"
         for events in ([], [allocation], [allocation, allocation, "FREE 0x20: free"]):
