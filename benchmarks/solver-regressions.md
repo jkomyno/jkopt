@@ -28,7 +28,7 @@ objective differed by over 1% on `liswet8` alone. Replaying the
 | # | Failure | Change and check |
 | ---: | --- | --- |
 | 1 | Adding 10²⁰ to a quadratic hid changes in cost. | On rounded ties, use the Wolfe slope test or an estimate from the endpoint gradients with the actual row penalty. A constant slope alone cannot pass the Wolfe test. |
-| 2 | Curvature of 10²⁰ exhausted the line search before the first step. | Use quadratic interpolation for a steep initial overshoot. Both sizes converged in two steps. |
+| 2 | Curvature of 10²⁰ exhausted the line search before the first step. | Use quadratic interpolation when two successive estimates agree after a steep overshoot. Both sizes converged in two steps. |
 | 3 | One fixed variable at 10¹³ made ordinary steps look negligible. | Test displacements per coordinate and cap relative changes in derivative probes. Other coordinates now reach the known minimum. |
 | 4 | Dense models with 96 or 128 rows stalled with uneven curvature. | Permit up to 256 active rows in the bounded dense Newton projection. Verify row prices, bounds and coordinates on mixed models. |
 | 5 | Thousands of overlapping rows exhausted the step budget. | Reuse a band factorization for products in the tangent space. Test up to 32,769 variables and 16,384 rows with three objective shifts. |

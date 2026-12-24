@@ -224,6 +224,8 @@ impl Model<'_> {
         let mut alpha = 1.;
         let mut best: Option<(Point, Derivatives)> = None;
 
+        let mut previous_estimate: Option<f64> = None;
+
         for _ in 0..48 {
             if self.stopped().is_some() {
                 return Ok(None);
@@ -270,7 +272,9 @@ impl Model<'_> {
             let mut fraction = 0.5;
 
             // A steep first direction can take more bisections than
-            // the entire budget. Interpolate the initial quadratic.
+            // the entire budget. A quartic overshoot can look just as
+            // steep, but its quadratic estimate moves as we halve alpha.
+            // Interpolate only if successive estimates agree.
             if lo == 0.
                 && !clipped
                 && let Some(q) = &next
@@ -280,7 +284,14 @@ impl Model<'_> {
                 let scale = 0.5 * ratio / (q.objective - p.objective + ratio);
 
                 if scale.is_normal() && scale < 1e-6 {
-                    fraction = scale;
+                    let estimate = alpha * scale;
+
+                    if previous_estimate
+                        .is_some_and(|last| (estimate - last).abs() <= 0.25 * estimate)
+                    {
+                        fraction = scale;
+                    }
+                    previous_estimate = Some(estimate);
                 }
             }
 

@@ -1071,6 +1071,37 @@ fn irrelevant_coordinates_and_objective_constants_do_not_swamp_real_steps() {
 }
 
 #[test]
+fn quartic_overshoot_preserves_the_bisection_bracket() {
+    struct Quartic;
+
+    impl Nlp for Quartic {
+        fn values(&self, x: &[f64], _: &mut [f64]) -> f64 {
+            256. * (0.25 * x[0].powi(4) + 0.5 * x[0].powi(2))
+        }
+
+        fn derivatives(&self, x: &[f64], g: &mut [f64], _: &mut Jacobian) {
+            g[0] = 256. * (x[0].powi(3) + x[0]);
+        }
+    }
+
+    // The initial slope gives a direction of -512. Bisection reaches
+    // the minimizer at alpha = 1/512 within the first line search.
+    let result = solve_nlp(
+        &Quartic,
+        &[1.],
+        &Bounds::free(0),
+        &Bounds::free(1),
+        SqpSettings {
+            iteration_limit: 1,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(result.status, SqpStatus::Converged);
+    assert!(result.kkt_residual <= 1e-6);
+}
+
+#[test]
 fn rounded_objective_alone_cannot_validate_a_step() {
     struct Linear;
 
