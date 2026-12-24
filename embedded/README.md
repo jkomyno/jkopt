@@ -174,11 +174,12 @@ mise exec -- cargo run --locked --release -p jkopt-embedded --example mpc -- --n
 mise exec -- cargo run --locked --release --example tune_tracking
 ```
 
-The [trajectory](examples/guidance/trajectory.rs) minimizes total length
-over four straight one-second segments through a fixed convex corridor.
-Each segment has a speed limit of 1.5 m/s. A separate calculation projects
-the center of the disk onto each closed segment, including its endpoints,
-and subtracts the radius. The path assumes instantaneous turns at the knots.
+The [trajectory](examples/guidance/trajectory.rs) solves a four-leg SOCP
+on each side of a disk. It then rounds each corner with a quadratic Bézier
+turn lasting 0.8 s. Each four-second path has continuous velocity. The
+example checks the 1.5 m/s speed limit, 1.5 m/s² acceleration limit and
+clearance over every straight and turn. Acceleration can jump at joins.
+The JSON lines include a corridor sign and either a segment or a turn.
 
 The [noise sweep](examples/mpc/noise.rs) runs the existing robust plan on
 eight generated routes. The controller receives only the goal 100 ms ahead.
