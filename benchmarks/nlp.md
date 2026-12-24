@@ -21,14 +21,23 @@ include a pendulum controller, product constraints and cancellation.
 | Unconstrained | Limited-memory BFGS with up to 32 curvature pairs |
 | Constrained, up to 128 variables | Dense damped BFGS with an active set for up to 256 rows |
 | More than 128 variables, bounds only | Projected limited-memory BFGS, restarting when the active bounds change |
-| More than 128 variables with rows | Sparse SQP with a scaled identity Hessian |
+| More than 128 variables with rows | Sparse SQP with a spectral or diagonal Hessian |
 
-Sparse SQP eliminates fixed coordinates and solves for active row multipliers.
+On large models the solver checks how much each gradient component changes
+per unit step. When estimates agree on at least half the coordinates and
+span four orders of magnitude, the solver can use a separate scale on each
+axis. The [conditioning benchmark](conditioning.md) tests both this choice
+and the effect of nearly dependent rows on solution accuracy.
+
+For square equality systems, sparse SQP first tries a pivoted solve of
+the linearized constraints. This avoids squaring the condition number.
+The general projection eliminates fixed coordinates and solves for active row multipliers.
 It uses a banded factorization when rows sharing a free variable are at most
 16 positions apart. Wider couplings use preconditioned conjugate gradients
 without forming the row product matrix. Both paths use storage linear in the
-number of variables, rows and Jacobian entries. If the projection fails its
-residual checks, the general QP solver takes over. Its cost depends on the
+number of variables, rows and Jacobian entries. For fewer equalities than
+variables, a pivoted solve can retry an unsuccessful projection. The
+general QP solver handles remaining failures. Its cost depends on the
 problem. Penalized slacks can recover from an infeasible linearization.
 
 Inspect `status`, `violation` and `kkt_residual`. A `Converged` point
@@ -55,7 +64,7 @@ repeat the target pairs (1, 0), (0, 2) and (0.8, 0.64), respectively.
 The budget fixes the sum of all variables to the variable count.
 
 The [three paired rounds](results/nlp-large.tsv) compare `960c802` with
-the sparse solver using the same Rust harness, default features and one
+the sparse solver in `9392fa7` using the same Rust harness, default features and one
 Apple M5 Pro CPU thread. The order of the builds alternates between rounds.
 Both use binary64, 100 accepted steps and a per-solve budget of two seconds
 for `--large` or 15 seconds for `--million`. A pass requires `Converged`

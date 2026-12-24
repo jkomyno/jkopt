@@ -1,18 +1,47 @@
-//! Spectral SQP for larger models. For B = beta I the QP is a projection
-//! of -g/beta. Eliminate fixed coordinates and solve the active rows in
-//! the dual. A narrow row graph permits a band factor with bounded storage.
+//! Sparse SQP with a spectral or diagonal curvature model. Eliminate fixed
+//! coordinates and solve the active rows in the dual, or use the full
+//! saddle system for nearly dependent equalities.
 
 use super::{Csr, Model, Point, dot};
 
-pub(super) fn curvature(step: &[f64], change: &[f64], previous: f64) -> f64 {
-    let sy = dot(step, change);
-    let ss = dot(step, step);
-    let estimate = sy / ss;
+// Use a diagonal model only when consecutive coordinate secants
+// agree over a broad spectrum. Otherwise retain the spectral step.
+pub(super) struct Metric {
+    beta: f64,
+    previous: Vec<f64>,
+    diagonal: Vec<f64>,
+}
 
-    if estimate.is_finite() && estimate > 0. {
-        estimate.clamp(1e-8, 1e8)
-    } else {
-        previous
+impl Metric {
+    pub(super) fn identity() -> Self {
+        Self {
+            beta: 1.,
+            previous: Vec::new(),
+            diagonal: Vec::new(),
+        }
+    }
+
+    pub(super) fn at(&self, i: usize) -> f64 {
+        self.diagonal.get(i).copied().unwrap_or(self.beta)
+    }
+
+    pub(super) fn update(&mut self, step: &[f64], change: &[f64]) {
+        let estimate = dot(step, change) / dot(step, step);
+
+        if estimate.is_finite() && estimate > 0. {
+            self.beta = estimate.clamp(1e-8, 1e8);
+        }
+
+        let current: Vec<_> = step.iter().zip(change).map(|(s, y)| y / s).collect();
+        self.diagonal.clear();
+        let pairs = current.iter().copied().zip(self.previous.iter().copied());
+
+        if super::wide_spectrum(pairs.clone()) {
+            self.diagonal
+                .extend(pairs.map(|(d, old)| if super::stable(d, old) { d } else { self.beta }));
+        }
+
+        self.previous = current;
     }
 }
 
@@ -214,17 +243,109 @@ fn conjugate_gradient(
     None
 }
 
+// A rounded step may lose digits when large terms cancel. Bound
+// backward error here, then check the nonlinear point in original units.
+fn backward_stable(a: &Csr<f64>, i: usize, x: &[f64], rhs: f64) -> bool {
+    let (js, vs) = a.row(i);
+    let size = js
+        .iter()
+        .zip(vs)
+        .map(|(&j, v)| (v * x[j as usize]).abs())
+        .sum::<f64>();
+
+    let error = (a.row_product(i, x).value() - rhs).abs();
+    size.is_finite()
+        && error.is_finite()
+        && error <= 1e-10 * (1. + rhs.abs()) + 8. * f64::EPSILON * size
+}
+
 impl Model<'_> {
     pub(super) fn sparse_step(
         &self,
         p: &Point,
         g: &[f64],
         a: &Csr<f64>,
-        beta: f64,
+        metric: &Metric,
+    ) -> Option<(Vec<f64>, Vec<f64>)> {
+        // With square equalities, a small normal-equation residual can
+        // still mask a large error in the step. Solve the rows directly.
+        if a.nrows() == a.ncols() {
+            self.pivoted_step(p, g, a, metric)
+                .or_else(|| self.project_rows(p, g, a, metric))
+        } else {
+            self.project_rows(p, g, a, metric)
+                .or_else(|| self.pivoted_step(p, g, a, metric))
+        }
+    }
+
+    fn pivoted_step(
+        &self,
+        p: &Point,
+        g: &[f64],
+        a: &Csr<f64>,
+        metric: &Metric,
+    ) -> Option<(Vec<f64>, Vec<f64>)> {
+        let n = p.x.len();
+
+        if self.rows.lower() != self.rows.upper()
+            || self.rows.len() > n
+            || n > 500_000
+            || a.nnz() > 8 * n
+            || self.stopped().is_some()
+        {
+            return None;
+        }
+
+        let rhs: Vec<_> = g
+            .iter()
+            .map(|v| -v)
+            .chain(self.rows.lower().iter().zip(&p.g).map(|(b, v)| b - v))
+            .collect();
+
+        let h = (0..n).map(|i| (i, i, metric.at(i)));
+        let (s, y) = crate::banded::solve(a, h, &rhs, || self.stopped().is_some())?;
+        let at = a.transpose();
+
+        for (i, &v) in s.iter().enumerate() {
+            let price = metric.at(i) * v;
+
+            if v < self.vars.lower()[i] - p.x[i]
+                || v > self.vars.upper()[i] - p.x[i]
+                || !backward_stable(&at, i, &y, price + g[i])
+            {
+                return None;
+            }
+        }
+        for (i, &r) in rhs[n..].iter().enumerate() {
+            if !backward_stable(a, i, &s, r) {
+                return None;
+            }
+        }
+
+        Some((s, y))
+    }
+
+    fn project_rows(
+        &self,
+        p: &Point,
+        g: &[f64],
+        a: &Csr<f64>,
+        metric: &Metric,
     ) -> Option<(Vec<f64>, Vec<f64>)> {
         let n = p.x.len();
         let m = p.g.len();
+        let beta = metric.beta;
         let at = a.transpose();
+        // D = sqrt(beta / H). Project using A D, but keep the step,
+        // multipliers and all checks in the original coordinates.
+        let scale: Vec<_> = metric.diagonal.iter().map(|d| (beta / d).sqrt()).collect();
+        let scaled = (!scale.is_empty()).then(|| {
+            let mut matrix = a.clone();
+            matrix.scale(&vec![1.; m], &scale);
+            let transpose = matrix.transpose();
+            (matrix, transpose)
+        });
+        let (matrix, transpose) = scaled.as_ref().map_or((a, &at), |(a, at)| (a, at));
         let row = |i: usize| (self.rows.lower()[i] - p.g[i], self.rows.upper()[i] - p.g[i]);
         let var = |j: usize| (self.vars.lower()[j] - p.x[j], self.vars.upper()[j] - p.x[j]);
         let equal = |(l, u)| (l == u).then_some(l);
@@ -243,13 +364,13 @@ impl Model<'_> {
             }
 
             for (j, v) in s.iter_mut().enumerate() {
-                *v = fixed[j].unwrap_or(-g[j] / beta);
+                *v = fixed[j].unwrap_or(-g[j] / metric.at(j));
             }
 
             y.fill(0.);
 
             if faces.iter().any(Option::is_some) {
-                let factor = Band::factor(&at, &fixed, &faces);
+                let factor = Band::factor(transpose, &fixed, &faces);
 
                 let mut rhs = vec![0.; m];
 
@@ -262,7 +383,7 @@ impl Model<'_> {
                     if let Some(band) = &factor {
                         band.solve(&mut rhs);
                     } else if super::norm(&rhs) > 1e-13 {
-                        conjugate_gradient(a, &at, &fixed, &faces, &mut rhs, || {
+                        conjugate_gradient(matrix, transpose, &fixed, &faces, &mut rhs, || {
                             self.stopped().is_some()
                         })?;
                     } else {
@@ -275,7 +396,7 @@ impl Model<'_> {
 
                     for (j, v) in s.iter_mut().enumerate() {
                         if fixed[j].is_none() {
-                            *v += at.row_dot(j, &rhs);
+                            *v += scale.get(j).copied().unwrap_or(1.) * transpose.row_dot(j, &rhs);
                         }
                     }
                 }
@@ -316,7 +437,7 @@ impl Model<'_> {
 
             for (j, lock) in fixed.iter_mut().enumerate() {
                 let (lo, hi) = var(j);
-                let price = g[j] + beta * s[j] - at.row_dot(j, &y);
+                let price = g[j] + metric.at(j) * s[j] - at.row_dot(j, &y);
 
                 if !price.is_finite() {
                     return None;
@@ -330,7 +451,7 @@ impl Model<'_> {
                 } else if s[j] < lo || s[j] > hi {
                     *lock = Some(s[j].clamp(lo, hi));
                     changed = true;
-                } else if price.abs() > 1e-9 * (1. + g[j].abs() + (beta * s[j]).abs()) {
+                } else if price.abs() > 1e-9 * (1. + g[j].abs() + (metric.at(j) * s[j]).abs()) {
                     return None;
                 }
             }

@@ -648,3 +648,152 @@ fn sparse_projection_releases_inactive_rows_and_respects_their_signs() {
         assert!((v - want).abs() < 1e-6 && (y - price).abs() < 1e-6);
     }
 }
+
+#[test]
+fn curvature_spanning_six_orders_of_magnitude_with_and_without_rows() {
+    struct Weighted(bool);
+
+    let n = 1024;
+
+    fn weight(i: usize) -> f64 {
+        2f64.powi(((i / 2) % 21) as i32)
+    }
+
+    impl Nlp for Weighted {
+        fn values(&self, x: &[f64], rows: &mut [f64]) -> f64 {
+            for (p, r) in x.as_chunks::<2>().0.iter().zip(rows) {
+                *r = p[0] + p[1];
+            }
+
+            x.iter()
+                .enumerate()
+                .map(|(i, t)| weight(i) * (0.5 * t * t + 0.25 * t.powi(4)))
+                .sum()
+        }
+
+        fn derivatives(&self, x: &[f64], g: &mut [f64], j: &mut Jacobian) {
+            for (i, v) in g.iter_mut().enumerate() {
+                *v = weight(i) * x[i] * (1. + x[i] * x[i]);
+
+                if self.0 {
+                    j.push((i / 2, i, 1.));
+                }
+            }
+        }
+    }
+
+    for m in [0, n / 2] {
+        let r = solve_nlp(
+            &Weighted(m > 0),
+            &[0.75, -0.75].repeat(n / 2),
+            &Bounds::equal_to(vec![0.; m]).unwrap(),
+            &Bounds::free(n),
+            SqpSettings {
+                tolerance: 1e-8,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(r.status, SqpStatus::Converged);
+        assert!(r.kkt_residual <= 1e-8);
+        assert!(r.x.iter().all(|v| v.abs() < 1e-8));
+    }
+}
+
+#[test]
+fn nearly_dependent_equalities_recover_the_unique_point() {
+    struct Coupled;
+
+    const DELTA: f64 = 1. / 16_777_216.;
+
+    impl Nlp for Coupled {
+        fn values(&self, x: &[f64], r: &mut [f64]) -> f64 {
+            for (i, v) in x.as_chunks::<2>().0.iter().enumerate() {
+                r[i] = v[0] + v[1];
+                r[i + x.len() / 2] = v[0] + (1. + DELTA) * v[1];
+            }
+
+            x.iter().map(|v| 0.5 * (v - 1.).powi(2)).sum()
+        }
+
+        fn derivatives(&self, x: &[f64], g: &mut [f64], j: &mut Jacobian) {
+            for (i, v) in g.iter_mut().enumerate() {
+                *v = x[i] - 1.;
+                j.extend([
+                    (i / 2, i, 1.),
+                    (
+                        i / 2 + x.len() / 2,
+                        i,
+                        if i % 2 == 0 { 1. } else { 1. + DELTA },
+                    ),
+                ]);
+            }
+        }
+    }
+
+    let n = 512;
+    let x: Vec<_> = (0..n).map(|i| (i as f64).cos()).collect();
+    let r = solve_nlp(
+        &Coupled,
+        &x,
+        &Bounds::equal_to(vec![0.; n]).unwrap(),
+        &Bounds::free(n),
+        SqpSettings {
+            tolerance: 1e-8,
+            time_limit: Some(Duration::from_secs(2)),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(r.status, SqpStatus::Converged);
+    assert!(r.kkt_residual <= 1e-8);
+    assert!(r.x.iter().all(|v| v.abs() < 1e-8));
+}
+
+#[test]
+fn short_wolfe_trials_can_expand_on_coupled_valleys() {
+    struct Valleys;
+
+    impl Nlp for Valleys {
+        fn values(&self, x: &[f64], _: &mut [f64]) -> f64 {
+            x.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| Rosenbrock.values(p, &mut []))
+                .sum()
+        }
+
+        fn derivatives(&self, x: &[f64], g: &mut [f64], j: &mut Jacobian) {
+            for (p, d) in x
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .zip(g.as_chunks_mut::<2>().0.iter_mut())
+            {
+                Rosenbrock.derivatives(p, d, j);
+            }
+        }
+    }
+
+    let n = 256;
+
+    for period in 1..=16 {
+        let x: Vec<_> = (0..n / 2)
+            .flat_map(|i| [-1.2 + 0.02 * (i % period) as f64, 1.])
+            .collect();
+
+        let r = solve_nlp(
+            &Valleys,
+            &x,
+            &Bounds::free(0),
+            &Bounds::free(n),
+            SqpSettings {
+                tolerance: 1e-9,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(r.status, SqpStatus::Converged);
+        assert!(r.x.iter().all(|v| (v - 1.).abs() < 1e-8));
+    }
+}

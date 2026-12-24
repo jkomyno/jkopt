@@ -841,3 +841,95 @@ fn warm_optimum_emits_no_steps_and_simplex_rejects_hooks() {
         SettingsError::UnsupportedHook
     );
 }
+
+#[test]
+fn scaled_permuted_lower_rows_recover_both_prices_and_coordinates() {
+    let n = 512;
+    let scale = |i: usize| 2f64.powi((i % 31) as i32 - 15);
+    let entries = (0..n).flat_map(|i| {
+        let j = (i * 17) % n;
+        let s = scale(i);
+        [(i, j, 2. * s), (i, j ^ 1, -s)]
+    });
+
+    let p = Problem::maximize(
+        vec![-1.; n],
+        Csr::from_triplets(n, n, entries).unwrap(),
+        Bounds::at_least((0..n).map(scale).collect()).unwrap(),
+        Bounds::free(n),
+    )
+    .unwrap();
+
+    let mut solver = Solver::new_lp(
+        &p,
+        Settings {
+            tolerance: 1e-10,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let r = solver.solve();
+    assert_eq!(r.status, Status::Optimal);
+    assert!(r.x.iter().all(|x| (x - 1.).abs() < 1e-10));
+    assert!(
+        r.y.iter()
+            .enumerate()
+            .all(|(i, y)| (y * scale(i) + 1.).abs() < 1e-10)
+    );
+    assert_eq!(solver.solve().iterations, 0);
+
+    // Flip the cost. The previous all-active candidate now has the wrong
+    // price signs and the LP is unbounded.
+    solver.set_objective(vec![1.; n]).unwrap();
+    let result = solver.solve();
+    assert_eq!(result.status, Status::Unbounded);
+}
+
+#[test]
+fn inverse_of_a_long_difference_operator_recovers_the_interior() {
+    let n = 2048;
+    let h = (0..n).flat_map(|i| {
+        let mut row = vec![(i, i, 2.)];
+
+        if i > 0 {
+            row.push((i, i - 1, -1.));
+        }
+        if i + 1 < n {
+            row.push((i, i + 1, -1.));
+        }
+        row
+    });
+
+    let mut c = vec![0.; n];
+    c[0] = -1.;
+    c[n - 1] = -1.;
+    let p = Problem::minimize(
+        c,
+        Csr::from_triplets(0, n, []).unwrap(),
+        Bounds::free(0),
+        Bounds::free(n),
+    )
+    .unwrap()
+    .with_quadratic(Csr::from_triplets(n, n, h).unwrap())
+    .unwrap();
+
+    let mut solver = Solver::new_qp(
+        &p,
+        Settings {
+            tolerance: 1e-10,
+            iteration_limit: 256,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let result = solver.solve();
+    assert_eq!(result.status, Status::Optimal);
+    assert!(result.x.iter().all(|x| (x - 1.).abs() < 1e-10));
+    assert_eq!(solver.solve().iterations, 0);
+    solver
+        .set_var_bounds(Bounds::new(vec![0.; n], vec![0.; n]).unwrap())
+        .unwrap();
+    let fixed = solver.solve();
+    assert_eq!(fixed.status, Status::Optimal);
+    assert!(fixed.x.iter().all(|x| x.abs() < 1e-10));
+}

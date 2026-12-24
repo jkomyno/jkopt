@@ -47,6 +47,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod banded;
 mod mps;
 mod nlp;
 mod pdlp;

@@ -58,7 +58,12 @@ impl Model<'_> {
             let trial = previous.as_ref().unwrap_or(initial);
             let projection = match &l {
                 Some(l) => self.active_step(trial, &zeros, &d.jacobian, l),
-                None => self.sparse_step(trial, &zeros, &d.jacobian, 1.),
+                None => self.sparse_step(
+                    trial,
+                    &zeros,
+                    &d.jacobian,
+                    &super::sparse::Metric::identity(),
+                ),
             };
             let Some((correction, _)) = projection else {
                 break;

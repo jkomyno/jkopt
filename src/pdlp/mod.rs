@@ -1039,6 +1039,16 @@ impl Solver {
         &mut self,
         mut hook: impl FnMut(u64, &[f64]) -> bool,
     ) -> Result<Solution, SettingsError> {
+        // A hook requests the ordinary PDHG trajectory even if a QP
+        // session deferred loading its engine for a preliminary solve.
+        #[cfg(not(feature = "direct"))]
+        if matches!(self.backend, Backend::Auto)
+            && self.problem.quadratic().is_some()
+            && self.problem.cones().is_empty()
+        {
+            self.backend =
+                Backend::Pdhg(Pdhg::new(&self.problem, &self.settings, Vec::new()).await?);
+        }
         if matches!(self.backend, Backend::Pdhg(_))
             && let Some(solution) = self.solve_diagonal_box()
         {
@@ -1205,7 +1215,7 @@ impl Solver {
 
         match &mut self.backend {
             Backend::Auto if !self.problem.cones().is_empty() => self.solve_socp().await,
-            Backend::Auto => self.solve_auto(),
+            Backend::Auto => self.solve_auto().await,
             Backend::Simplex(simplex) => simplex.solve(&self.problem, &self.settings),
             Backend::Pdhg(pdhg) => {
                 pdhg.solve(

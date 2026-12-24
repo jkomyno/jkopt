@@ -353,8 +353,77 @@ fn reduction_plan(p: &Problem, iterations: u64) -> Option<ReductionPlan> {
     Some(ReductionPlan::Simplex)
 }
 
+// A square LP can have all rows active. In a convex QP, the Hessian
+// supplies the remaining equations. Reject broad or dense graphs early.
+fn local_system(p: &Problem) -> bool {
+    let n = p.num_vars();
+    let m = p.num_rows();
+    (128..=500_000).contains(&n)
+        && m <= n
+        && (m == n || p.quadratic().is_some())
+        && p.constraints().nnz() <= 8 * n
+        && p.quadratic()
+            .is_none_or(|q| q.nnz() <= 9 * n && (m > 0 || !separable::diagonal(p)))
+        && p.row_bounds()
+            .lower()
+            .iter()
+            .zip(p.row_bounds().upper())
+            .all(|(&lo, &hi)| lo == hi || lo.is_finite() != hi.is_finite())
+}
+
 impl Solver {
+    fn local_trial(&mut self, start: Instant) -> Option<Solution> {
+        let p = &self.problem;
+
+        if self.settings.iteration_limit < 128 || self.settings.expired(start) || !local_system(p) {
+            return None;
+        }
+        let sign = p.sense().sign();
+        let rows = p.row_bounds();
+        let rhs: Vec<_> = p
+            .objective()
+            .iter()
+            .map(|c| -sign * c)
+            .chain(
+                rows.lower()
+                    .iter()
+                    .zip(rows.upper())
+                    .map(|(&l, &u)| if l.is_finite() { l } else { u }),
+            )
+            .collect();
+
+        let h = p.quadratic().into_iter().flat_map(|q| {
+            (0..q.nrows()).flat_map(move |i| {
+                let (js, vs) = q.row(i);
+                js.iter()
+                    .zip(vs)
+                    .map(move |(&j, &v)| (i, j as usize, sign * v))
+            })
+        });
+
+        let (x, y) =
+            crate::banded::solve(p.constraints(), h, &rhs, || self.settings.expired(start))?;
+
+        if y.iter().enumerate().any(|(i, &v)| {
+            (v > 0. && !rows.lower()[i].is_finite()) || (v < 0. && !rows.upper()[i].is_finite())
+        }) {
+            return None;
+        }
+        let point = Point { x, y };
+        let result = self.accept(&point, 1, start)?;
+
+        if self.settings.expired(start) {
+            return None;
+        }
+        self.center = point;
+
+        Some(result)
+    }
+
     /// Selects a method for an LP or convex QP on one CPU thread in `f64`.
+    ///
+    /// Large sparse LPs and QPs can first try a pivoted band solve of
+    /// the all-active equations. The original KKT checks gate acceptance.
     ///
     /// With `direct`, tall dense QPs and compact QPs with dense Hessians
     /// can first try a dual active-set projection. For dense Hessians
@@ -486,7 +555,8 @@ impl Solver {
 
     /// Prepare a convex quadratic program without cones. With the `direct`
     /// feature, one CPU thread in double precision uses [`Self::new_auto`].
-    /// Other builds and configurations use [`Self::new`]. See [`Self::new_lp`]
+    /// Without `direct`, the same CPU configuration may try the band
+    /// solve before PDHG. Other configurations use [`Self::new`]. See [`Self::new_lp`]
     /// for a complete example. A zero Hessian is stored as a linear model.
     ///
     /// # Errors
@@ -504,6 +574,16 @@ impl Solver {
         #[cfg(feature = "direct")]
         if single_cpu_f64(&settings) {
             return Self::auto_qp(problem, settings);
+        }
+        #[cfg(not(feature = "direct"))]
+        if single_cpu_f64(&settings) && settings.iteration_limit >= 128 && local_system(problem) {
+            validate_settings(&settings)?;
+            return Ok(Self {
+                problem: problem.clone(),
+                center: Point::zero(problem),
+                settings,
+                backend: Backend::Auto,
+            });
         }
         Self::new(problem, settings)
     }
@@ -609,6 +689,21 @@ impl Solver {
             return result;
         }
 
+        self.pdhg_fallback(
+            start,
+            iterations,
+            #[cfg(feature = "direct")]
+            partial,
+        )
+        .await
+    }
+
+    async fn pdhg_fallback(
+        &mut self,
+        start: Instant,
+        iterations: u64,
+        #[cfg(feature = "direct")] partial: Option<(Point, kkt::Kkt)>,
+    ) -> Solution {
         // Include scaling, power iteration and any rejected trial in the budget.
         // On fallback the session keeps the PDHG engine and warm starts as usual.
         let status = if self.settings.expired(start) {
@@ -660,6 +755,7 @@ impl Solver {
     #[cfg(feature = "direct")]
     fn auto_qp(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
         if (problem.num_rows() == 0 && separable::diagonal(problem))
+            || (settings.iteration_limit >= 128 && local_system(problem))
             || (settings.iteration_limit >= 128 && separable::candidate(problem))
             || super::direct::projection::candidate(problem)
             || super::direct::regression::bounded(problem).is_some()
@@ -697,7 +793,8 @@ impl Solver {
         validate_lp(problem, &settings)?;
 
         if settings.iteration_limit < 128
-            || !(assignment::candidate(problem)
+            || !(local_system(problem)
+                || assignment::candidate(problem)
                 || super::quota::candidate(problem)
                 || separable::candidate(problem)
                 || active::candidate(problem)
@@ -792,7 +889,7 @@ impl Solver {
         Some(solution)
     }
 
-    pub(super) fn solve_auto(&mut self) -> Solution {
+    pub(super) async fn solve_auto(&mut self) -> Solution {
         let start = Instant::now();
 
         if let Some(result) = self.accept(&self.center, 0, start)
@@ -804,6 +901,15 @@ impl Solver {
         #[cfg(feature = "direct")]
         if self.problem.quadratic().is_some() {
             return self.solve_structured_qp(start);
+        }
+
+        if let Some(result) = self.local_trial(start) {
+            return result;
+        }
+
+        #[cfg(not(feature = "direct"))]
+        if self.problem.quadratic().is_some() {
+            return self.pdhg_fallback(start, 0).await;
         }
 
         if let Some(point) = super::face::trial(&self.problem, || {
@@ -906,6 +1012,14 @@ impl Solver {
         {
             point = Some(candidate);
             iterations = 1;
+        }
+
+        // Preserve specialized reductions and their iteration budgets.
+        if point.is_none()
+            && iterations == 0
+            && let Some(result) = self.local_trial(start)
+        {
+            return result;
         }
 
         // If a reduction declined the model, the ordinary cold trial

@@ -38,7 +38,7 @@ pub trait Nlp {
 pub struct SqpSettings {
     /// Absolute KKT tolerance, defaulting to 1e-6.
     pub tolerance: f64,
-    /// Stop when the infinity norm of the step is at most this value times
+    /// Stop when the infinity norm of an accepted step is at most this value times
     /// one plus the infinity norm of the iterate. Defaults to 1e-10.
     pub step_tolerance: f64,
     /// Maximum number of accepted steps, defaulting to 100.
@@ -166,6 +166,31 @@ fn dot(x: &[f64], y: &[f64]) -> f64 {
 
 fn norm(x: &[f64]) -> f64 {
     x.iter().fold(0., |max, v| max.max(v.abs()))
+}
+
+// A coordinate secant need not approximate curvature on coupled
+// models. Require positive estimates of similar size on successive
+// steps and a wide spread before switching to a diagonal metric.
+fn stable(a: f64, b: f64) -> bool {
+    (1e-8..=1e8).contains(&a) && (0.25..=4.).contains(&(a / b))
+}
+
+fn wide_spectrum(pairs: impl Iterator<Item = (f64, f64)>) -> bool {
+    let mut lo = f64::INFINITY;
+    let mut hi = 0_f64;
+    let mut count = 0;
+    let mut valid = 0;
+
+    for (d, old) in pairs {
+        count += 1;
+
+        if stable(d, old) {
+            valid += 1;
+            lo = lo.min(d);
+            hi = hi.max(d);
+        }
+    }
+    2 * valid >= count && hi >= 1e4 * lo
 }
 
 fn project(bounds: &Bounds, i: usize, v: f64) -> f64 {
@@ -298,7 +323,7 @@ const DENSE_LIMIT: usize = 128;
 
 enum Hessian {
     Dense(Vec<f64>),
-    Scaled(f64),
+    Scaled(sparse::Metric),
 }
 
 impl Hessian {
@@ -306,14 +331,14 @@ impl Hessian {
         if n <= DENSE_LIMIT {
             Self::Dense(identity(n))
         } else {
-            Self::Scaled(1.)
+            Self::Scaled(sparse::Metric::identity())
         }
     }
 
     fn update(&mut self, step: &[f64], change: Vec<f64>) {
         match self {
             Self::Dense(b) => damped_bfgs(b, step, change),
-            Self::Scaled(beta) => *beta = sparse::curvature(step, &change, *beta),
+            Self::Scaled(metric) => metric.update(step, &change),
         }
     }
 }
@@ -432,10 +457,10 @@ impl Model<'_> {
                     .map(|(i, &v)| (i / n, i % n, v));
                 Csr::from_triplets(size, size, entries.chain((n..size).map(|i| (i, i, 1.))))
             }
-            Hessian::Scaled(beta) => Csr::from_triplets(
+            Hessian::Scaled(metric) => Csr::from_triplets(
                 size,
                 size,
-                (0..size).map(|i| (i, i, if i < n { *beta } else { 1. })),
+                (0..size).map(|i| (i, i, if i < n { metric.at(i) } else { 1. })),
             ),
         }
         .map_err(|_| SqpError::InvalidSubproblem)?;
@@ -543,8 +568,10 @@ impl Model<'_> {
                 // before accepting such a step near convergence.
                 if accepted {
                     if next.violation > self.settings.tolerance
-                        && alpha * norm(step)
+                        && (alpha * norm(step)
                             <= self.settings.step_tolerance.sqrt() * (1. + norm(&p.x))
+                            || (p.x.len() > DENSE_LIMIT
+                                && next.violation <= self.settings.tolerance.sqrt()))
                         && let Some(improved) =
                             self.correct(&next, d, 0.5 * alpha * norm(step), |q| {
                                 q.violation < next.violation && accepts(q, alpha)
@@ -574,9 +601,11 @@ impl Model<'_> {
 ///
 /// The starting point is projected onto the variable box. Unconstrained
 /// problems and box-only problems above 128 variables use limited-memory
-/// BFGS with up to 32 curvature pairs. With row constraints, large problems
-/// use a scaled identity in the quadratic model and solve for active row
-/// prices by band factorization or matrix-free conjugate gradients.
+/// BFGS with up to 32 curvature pairs. On large models, consistent
+/// coordinate curvature estimates spanning at least four orders of
+/// magnitude enable diagonal steps. Sparse SQP uses a spectral or diagonal
+/// Hessian, band factorization or matrix-free conjugate gradients. For
+/// nearly dependent equalities a pivoted solve can avoid normal equations.
 /// Small constrained problems use dense damped BFGS. If the active set
 /// cannot supply a step, [`Solver::new_qp`] solves the sparse subproblem,
 /// retrying with penalized slacks if necessary.
@@ -709,7 +738,11 @@ pub fn solve_nlp(
                 history.direction(&d.gradient, false)
             };
 
-            if norm(&step) <= threshold {
+            // Wolfe search can expand a short trial. Test the actual
+            // displacement after the search if the gradient is still large.
+            let length = norm(&step);
+
+            if length == 0. || (length <= threshold && norm(&d.gradient) <= threshold) {
                 break SqpStatus::StepTooSmall;
             }
             let Some((next, next_d)) = model.wolfe(&p, &d, &step)? else {
@@ -740,7 +773,7 @@ pub fn solve_nlp(
                 });
                 model.active_step(&p, &d.gradient, &d.jacobian, &l)
             }
-            Hessian::Scaled(beta) => model.sparse_step(&p, &d.gradient, &d.jacobian, *beta),
+            Hessian::Scaled(metric) => model.sparse_step(&p, &d.gradient, &d.jacobian, metric),
         };
 
         let step = if let Some((step, prices)) = trial {

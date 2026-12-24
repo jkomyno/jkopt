@@ -97,6 +97,45 @@ impl History {
 
     pub(super) fn direction(&self, gradient: &[f64], diagonal: bool) -> Vec<f64> {
         let mut v: Vec<_> = gradient.iter().map(|g| -g).collect();
+
+        if gradient.len() > super::DENSE_LIMIT
+            && let Some(pair) = self.0.back()
+            && let Some(old) = self.0.iter().rev().nth(1)
+        {
+            let secants = |i: usize| (pair.step[i] / pair.change[i], old.step[i] / old.change[i]);
+
+            if super::wide_spectrum((0..gradient.len()).map(secants)) {
+                // Keep an independent secant step on steep axes. Mixing in
+                // earlier corrections can swamp the displacement near a root.
+                let scale = pair.curvature / dot(&pair.change, &pair.change);
+
+                for (i, r) in v.iter_mut().enumerate() {
+                    let (current, previous) = secants(i);
+                    *r *= if super::stable(current, previous) {
+                        current
+                    } else {
+                        self.0
+                            .iter()
+                            .rev()
+                            .skip(1)
+                            .zip(self.0.iter().rev().skip(2))
+                            .find_map(|(a, b)| {
+                                let prev = a.step[i] / a.change[i];
+                                super::stable(prev, b.step[i] / b.change[i]).then_some(prev)
+                            })
+                            .unwrap_or(scale)
+                    };
+                }
+                let slope = dot(&v, gradient);
+
+                if slope.is_finite() && slope < 0. {
+                    return v;
+                }
+
+                v.iter_mut().zip(gradient).for_each(|(r, g)| *r = -g);
+            }
+        }
+
         let mut alpha = [0.; MEMORY];
 
         for (pair, a) in self.0.iter().zip(&mut alpha).rev() {
@@ -167,6 +206,7 @@ impl Model<'_> {
         }
 
         let mut lo = 0.;
+        let mut lo_slope = slope;
         let mut hi = f64::INFINITY;
         let mut alpha = 1.;
         let mut best: Option<(Point, Derivatives)> = None;
@@ -211,6 +251,8 @@ impl Model<'_> {
                 change < 0. && trial.objective - p.objective <= 1e-4 * change
             };
 
+            let mut fraction = 0.5;
+
             if let Some(trial) = next
                 && descent(&trial)
             {
@@ -232,13 +274,20 @@ impl Model<'_> {
                     .map(|(_, (g, s))| g * s)
                     .sum::<f64>();
 
-                if derivative.abs() <= -0.5 * slope {
+                if derivative.abs() <= -0.1 * slope {
                     return Ok(Some((trial, deriv)));
                 }
                 if derivative > 0. {
                     hi = alpha;
+
+                    // Use the secant of the two slopes on a smooth
+                    // bracket. Keep bisection across a clipped face.
+                    if !clipped && lo_slope.is_finite() && derivative.is_finite() {
+                        fraction = (-lo_slope / (derivative - lo_slope)).clamp(0.1, 0.9);
+                    }
                 } else {
                     lo = alpha;
+                    lo_slope = derivative;
                 }
 
                 if best
@@ -252,7 +301,7 @@ impl Model<'_> {
             }
 
             alpha = if hi.is_finite() {
-                0.5 * (lo + hi)
+                lo + fraction * (hi - lo)
             } else {
                 2. * lo
             };
