@@ -1,0 +1,5 @@
+name	build	iterations	allocations	total_bytes	peak_live_bytes
+cvxqp1_s	before	844	168	101532	12536
+cvxqp1_s	after	844	96	58332	8220
+cvxqp2_m	before	830	196	959840	106072
+cvxqp2_m	after	830	112	539840	69792

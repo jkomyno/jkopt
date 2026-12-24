@@ -193,7 +193,7 @@ The optional `--tune` sweep limits how fast the preview target moves on
 each axis. It runs the embedded plan with a deterministic clock, chooses
 the lowest mean RMS error among settings with no observed limit violations
 on training routes, then scores the original and selected settings on
-held-out routes.
+held-out routes. See the [tracking tradeoff](../benchmarks/problems.md#embedded-control).
 Use `--noise` for host timing.
 
 The [training example](../examples/tune_tracking.rs) uses a separate f64

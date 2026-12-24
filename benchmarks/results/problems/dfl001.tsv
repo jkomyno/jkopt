@@ -1,0 +1,5 @@
+scope	name	trial	iterations	allocations	total_bytes	peak_live_bytes
+solve	dfl001	1	35	110468	2724418617	31025327
+solve	dfl001	2	35	110468	2724418617	31025327
+refactor	dfl001	1	35	89137	2685182655	4845939
+refactor	dfl001	2	35	89137	2685182655	4845939

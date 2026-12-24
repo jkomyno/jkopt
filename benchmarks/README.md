@@ -8,6 +8,7 @@ From the repository root, run `mise trust` once in a fresh clone.
 
 | Goal | Command |
 | --- | --- |
+| [Check games, LPs, QPs and MILPs against known optima](problems.md) | `mise exec -- cargo bench --locked --bench known_optima --features direct -- games` (also `continuous` or `mixed`) |
 | [Compare cold and warm trajectory solves](../docs/trajectory.md#measure-repeated-solves) | `mise exec -- cargo bench --locked --bench trajectory` |
 | Test the nonlinear solver without downloads | `mise exec -- cargo bench --locked --bench nlp` |
 | [Check accuracy on ill-conditioned NLPs, LPs and QPs](conditioning.md) | `mise exec -- cargo bench --locked --bench conditioning` |
@@ -19,7 +20,7 @@ From the repository root, run `mise trust` once in a fresh clone.
 The native runner fetches inputs as needed. A full run can take several GB
 and hours to days. Repeat the same command to resume. Open
 `benchmarks/runs/<run>/report/README.md` for per-instance results.
-The four Rust harnesses above run separately and print TSV to standard output.
+The Rust harnesses above run separately and print TSV to standard output.
 
 ## Find results by problem
 
