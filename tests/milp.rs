@@ -1975,3 +1975,174 @@ fn unconditional_rows_can_bound_both_sides_of_an_indicator() {
         assert!((result.incumbent.unwrap().objective - expected).abs() < 1e-10);
     }
 }
+
+#[test]
+fn integer_weight_separation_preserves_the_small_terms() {
+    // At either sign, x ≤ d(1 - z). Only z is discrete. The unit
+    // coefficient must survive scaling even when 1 + d rounds to d.
+    for d in [1e12, 1e20] {
+        for sign in [1., -1.] {
+            let rows = if sign > 0. {
+                Bounds::at_most(vec![d])
+            } else {
+                Bounds::at_least(vec![-d])
+            };
+
+            let p = Problem::maximize(
+                vec![1., 2.],
+                Csr::from_triplets(1, 2, [(0, 0, sign), (0, 1, sign * d)]).unwrap(),
+                rows.unwrap(),
+                Bounds::new(vec![0.; 2], vec![1.; 2]).unwrap(),
+            )
+            .unwrap();
+            let result = solve_milp(&p, &[1], Settings::default(), 10).unwrap();
+            assert_eq!(result.status, MilpStatus::Optimal, "d={d} sign={sign}");
+            assert_eq!(result.incumbent.unwrap().x, [0., 1.]);
+            assert_eq!(result.best_bound, Some(2.));
+        }
+    }
+}
+
+#[test]
+fn opposite_terms_can_cancel_even_with_a_continuous_column() {
+    // x + d|y-z| ≤ 0 forces x = 0 and y = z. Solving either row
+    // without the first term would allow a spurious optimum of 6.
+    for d in [1e12, 1e20] {
+        let p = Problem::maximize(
+            vec![1., 2., 3.],
+            Csr::from_triplets(
+                2,
+                3,
+                [
+                    (0, 0, 1.),
+                    (0, 1, d),
+                    (0, 2, -d),
+                    (1, 0, 1.),
+                    (1, 1, -d),
+                    (1, 2, d),
+                ],
+            )
+            .unwrap(),
+            Bounds::at_most(vec![0.; 2]).unwrap(),
+            Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
+        )
+        .unwrap();
+
+        for ids in [&[0, 1, 2][..], &[0, 1]] {
+            let result = solve_milp(&p, ids, Settings::default(), 10).unwrap();
+            assert_eq!(result.status, MilpStatus::Optimal, "d={d} ids={ids:?}");
+            assert_eq!(result.incumbent.unwrap().x, [0., 1., 1.]);
+            assert_eq!(result.best_bound, Some(5.));
+        }
+    }
+}
+
+#[test]
+fn implied_fixed_switches_need_no_inactive_activity_bound() {
+    for active in [false, true] {
+        let z = f64::from(active);
+        // z ≥ 1/2 or z ≤ 1/2, so the integer switch is fixed.
+        let row = if active { -1. } else { 1. };
+        let p = Problem::maximize(
+            vec![1., 2.],
+            Csr::from_triplets(2, 2, [(0, 0, 1.), (1, 1, row)]).unwrap(),
+            Bounds::at_most(vec![f64::INFINITY, 0.5 * row]).unwrap(),
+            Bounds::new(vec![0.; 2], vec![f64::INFINITY, 1.]).unwrap(),
+        )
+        .unwrap();
+
+        let gate = Indicator {
+            row: 0,
+            column: 1,
+            value: active,
+            lower: f64::NEG_INFINITY,
+            upper: 1.,
+        };
+        let result =
+            solve_milp_with_indicators(&p, &[1], &[gate], Settings::default(), 100).unwrap();
+        assert_eq!(result.status, MilpStatus::Optimal);
+        assert_eq!(result.incumbent.unwrap().x, [1., z]);
+    }
+}
+
+#[test]
+fn indicator_uses_stronger_unconditional_bounds_even_when_box_is_finite() {
+    // The box is much looser than the unconditional cap of 2.
+    let p = Problem::maximize(
+        vec![1., 2.],
+        Csr::from_triplets(2, 2, [(0, 0, 1.), (1, 0, 1.)]).unwrap(),
+        Bounds::at_most(vec![f64::INFINITY, 2.]).unwrap(),
+        Bounds::new(vec![0.; 2], vec![1e16, 1.]).unwrap(),
+    )
+    .unwrap();
+
+    let gate = Indicator {
+        row: 0,
+        column: 1,
+        value: true,
+        lower: f64::NEG_INFINITY,
+        upper: 1.,
+    };
+    let result = solve_milp_with_indicators(&p, &[1], &[gate], Settings::default(), 100).unwrap();
+    assert_eq!(result.status, MilpStatus::Optimal);
+    assert_eq!(result.incumbent.unwrap().x, [1., 1.]);
+    assert_eq!(result.best_bound, Some(3.));
+}
+
+#[test]
+fn indicator_keeps_the_active_rhs_when_big_m_rounds() {
+    // A shared switch controls two rows. With z active the best x+y
+    // is 4. Rounding M towards the wrong endpoint can return 6 or
+    // reject the point even though both caps admit an exact solution.
+    let d = 1e16;
+
+    for active in [true, false] {
+        for maximize in [true, false] {
+            for enforce in [true, false] {
+                let cost = if active == enforce { 4. * d } else { -4. * d };
+                let sign = if maximize { 1. } else { -1. };
+                let build = if maximize {
+                    Problem::maximize
+                } else {
+                    Problem::minimize
+                };
+
+                let p = build(
+                    vec![sign, sign, cost * sign],
+                    Csr::from_triplets(2, 3, [(0, 0, 1.), (1, 1, -1.)]).unwrap(),
+                    Bounds::free(2),
+                    Bounds::new(vec![0.; 3], vec![d, d, 1.]).unwrap(),
+                )
+                .unwrap()
+                .with_offset(if active == enforce { -cost * sign } else { 0. })
+                .unwrap();
+
+                let gates = [
+                    Indicator {
+                        row: 0,
+                        column: 2,
+                        value: active,
+                        lower: f64::NEG_INFINITY,
+                        upper: 1.,
+                    },
+                    Indicator {
+                        row: 1,
+                        column: 2,
+                        value: active,
+                        lower: -3.,
+                        upper: f64::INFINITY,
+                    },
+                ];
+                let result =
+                    solve_milp_with_indicators(&p, &[2], &gates, Settings::default(), 100).unwrap();
+                assert_eq!(result.status, MilpStatus::Optimal);
+                let point = result.incumbent.unwrap();
+                assert_eq!(point.violation, 0.);
+                let z = f64::from(active == enforce);
+                assert_eq!(point.x, if enforce { [1., 3., z] } else { [d, d, z] });
+                assert_eq!(point.objective, sign * if enforce { 4. } else { 2. * d });
+                assert!(result.gap.unwrap() <= 1e-14);
+            }
+        }
+    }
+}

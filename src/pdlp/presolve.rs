@@ -75,7 +75,11 @@ pub(super) fn inspect(
 ) -> Option<Certificate> {
     let expired = || settings.expired(start);
 
-    if let Reduction::Conflict(y) = propagate(problem, Some(center), expired) {
+    // Only the LP may move isolated columns to a cheaper endpoint.
+    // Quadratic terms can still couple those columns to other variables.
+    let center = problem.quadratic().is_none().then_some(center);
+
+    if let Reduction::Conflict(y) = propagate(problem, center, expired) {
         let proof = Certificate::Infeasible { y };
         return proof.verify(problem).then_some(proof);
     }

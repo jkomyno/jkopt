@@ -71,23 +71,16 @@ impl Certificate {
     }
 
     /// Checks the witness against the original model, independently of
-    /// the solver's optimality tolerance. For a QP without cones, only
-    /// improving rays supported on empty Hessian rows are accepted.
-    /// Rejects dimension mismatches and non-finite entries. LP separators also admit
-    /// exact dyadic replay against the original boxes.
+    /// the solver's optimality tolerance. Linear constraints admit Farkas
+    /// separators regardless of the objective. For a QP, an improving
+    /// direction must also satisfy `Qd = 0` exactly. Verification declines
+    /// the direction if checked dyadic accumulation overflows.
+    /// Rejects dimension mismatches and non-finite entries.
     #[must_use]
     pub fn verify(&self, problem: &Problem) -> bool {
-        if let Some(q) = problem.quadratic() {
-            // Symmetry makes every empty row an empty column, so Qd = 0.
-            return matches!(self, Self::Unbounded { feasible, direction }
-                if problem.cones().is_empty()
-                    && improves(problem, direction)
-                    && direction.iter().enumerate().all(|(j, &v)| v == 0. || q.row(j).0.is_empty())
-                    && is_feasible(problem, feasible));
-        }
-
         if !problem.cones().is_empty() {
-            return matches!(self, Self::Infeasible { y } if super::socp_certificate::separates(problem, y));
+            return problem.quadratic().is_none()
+                && matches!(self, Self::Infeasible { y } if super::socp_certificate::separates(problem, y));
         }
 
         match self {
@@ -103,7 +96,10 @@ impl Certificate {
                 numerators,
                 denominator,
                 direction,
-            } => integer::verifies(problem, numerators, *denominator, direction).is_some(),
+            } => {
+                problem.quadratic().is_none()
+                    && integer::verifies(problem, numerators, *denominator, direction).is_some()
+            }
             Self::Unbounded {
                 feasible,
                 direction,
@@ -477,6 +473,9 @@ pub(super) fn improves(problem: &Problem, direction: &[f64]) -> bool {
 
     slope.is_finite()
         && problem.sense().sign() * slope < -1e-10 * magnitude
+        && problem
+            .quadratic()
+            .is_none_or(|q| balance::null_direction(q, direction))
         && (0..problem.num_rows()).all(|row| {
             recedes(
                 problem.row_bounds(),

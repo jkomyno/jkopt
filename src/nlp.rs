@@ -39,8 +39,8 @@ pub trait Nlp {
 pub struct SqpSettings {
     /// Absolute KKT tolerance, defaulting to 1e-6.
     pub tolerance: f64,
-    /// Stop when the infinity norm of an accepted step is at most this value times
-    /// one plus the infinity norm of the iterate. Defaults to 1e-10.
+    /// Stop when each accepted displacement is at most this value times
+    /// one plus the magnitude of its starting coordinate. Defaults to 1e-10.
     pub step_tolerance: f64,
     /// Maximum number of accepted steps, defaulting to 100.
     pub iteration_limit: u64,
@@ -522,14 +522,16 @@ impl Model<'_> {
             return Err(SqpStatus::LineSearchFailed);
         }
 
-        let accepts = |next: &Point, alpha: f64| {
-            let change = next
-                .g
+        let penalty_change = |next: &Point| {
+            next.g
                 .iter()
                 .enumerate()
                 .map(|(i, &v)| merit_change(i, v))
-                .sum::<f64>();
-            next.objective - p.objective + change <= 1e-4 * alpha * slope
+                .sum::<f64>()
+        };
+
+        let accepts = |next: &Point, alpha: f64| {
+            next.objective - p.objective + penalty_change(next) <= 1e-4 * alpha * slope
         };
 
         let mut alpha = 1.;
@@ -562,7 +564,33 @@ impl Model<'_> {
                     alpha *= 0.5;
                     continue;
                 }
-                let accepted = accepts(&next, alpha);
+                let mut accepted = accepts(&next, alpha);
+
+                // An additive constant can round every cost on the
+                // bracket to the same value. On a tie, estimate the
+                // unresolved change by integrating the two gradients.
+                // Keep the actual penalty and require the estimate to
+                // fit within the rounding error of the reported cost.
+                if !accepted && next.objective == p.objective && p.objective != 0. {
+                    let derivative = self.derivatives(&next.x);
+
+                    if let Some(status) = self.stopped() {
+                        return Err(status);
+                    }
+
+                    if let Ok(derivative) = derivative {
+                        let delta = next
+                            .x
+                            .iter()
+                            .enumerate()
+                            .map(|(i, x)| {
+                                (x - p.x[i]) * (0.5 * d.gradient[i] + 0.5 * derivative.gradient[i])
+                            })
+                            .sum::<f64>();
+                        accepted = delta.abs() <= f64::EPSILON * p.objective.abs()
+                            && delta + penalty_change(&next) <= 1e-4 * alpha * slope;
+                    }
+                }
 
                 // Even a tiny displacement can leave a large violation in
                 // the original units of a steep row. Try one projection
@@ -733,7 +761,13 @@ pub fn solve_nlp(
             break SqpStatus::IterationLimit;
         }
 
-        let threshold = settings.step_tolerance * (1. + norm(&p.x));
+        // An unrelated large (possibly fixed) coordinate must not
+        // suppress progress on the other axes.
+        let small_step = |s: &[f64]| {
+            s.iter()
+                .zip(&p.x)
+                .all(|(v, x)| v.abs() <= settings.step_tolerance * (1. + x.abs()))
+        };
 
         if limited_memory {
             // Try curvature products only after the cheaper two-loop
@@ -760,7 +794,7 @@ pub fn solve_nlp(
                 // displacement after the search if the gradient is still large.
                 let length = norm(&step);
 
-                if length == 0. || (length <= threshold && norm(&d.gradient) <= threshold) {
+                if length == 0. || (small_step(&step) && small_step(&d.gradient)) {
                     break SqpStatus::StepTooSmall;
                 }
                 let Some(trial) = model.wolfe(&p, &d, &step)? else {
@@ -770,7 +804,7 @@ pub fn solve_nlp(
             };
 
             let s: Vec<_> = next.x.iter().zip(&p.x).map(|(a, b)| a - b).collect();
-            small = norm(&s) <= threshold;
+            small = small_step(&s);
             let change = next_d
                 .gradient
                 .iter()
@@ -794,7 +828,16 @@ pub fn solve_nlp(
         let (next, grad) = 'step: {
             // Only commit penalty changes for a successful Newton trial.
             // On rejection retry with the ordinary SQP approximation.
-            if iterations >= 5
+            // The sparse projection often converges on its own in a
+            // few cheap iterations. Reserve the costlier tangent solve
+            // for persistent residuals on these larger systems.
+            let delay = if newton::local_rows(&d.jacobian) {
+                16
+            } else {
+                5
+            };
+
+            if iterations >= delay
                 && n > DENSE_LIMIT
                 && let Some((step, prices)) = model.newton_step(&p, &d)
             {
@@ -808,7 +851,7 @@ pub fn solve_nlp(
                 let mut candidate = weights.clone();
                 update_weights(&mut candidate, &prices);
 
-                if norm(&step) > threshold
+                if !small_step(&step)
                     && let Ok(next) = model.search(&p, &d, &step, &candidate)
                 {
                     weights = candidate;
@@ -867,7 +910,7 @@ pub fn solve_nlp(
                 break 'solve SqpStatus::Converged;
             }
 
-            if norm(&step) <= threshold {
+            if small_step(&step) {
                 break 'solve SqpStatus::StepTooSmall;
             }
 
@@ -886,7 +929,7 @@ pub fn solve_nlp(
         }
 
         let s: Vec<_> = next.x.iter().zip(&p.x).map(|(a, b)| a - b).collect();
-        small = norm(&s) <= threshold;
+        small = small_step(&s);
         // Both gradients use the same multipliers to isolate curvature in x.
         let change = next_d
             .lagrangian_gradient(&y)

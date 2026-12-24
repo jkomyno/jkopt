@@ -47,13 +47,17 @@ impl Metric {
 
 // Lower triangle of A_free A_freeᵀ. Slot zero is the diagonal,
 // slot k the entry k columns to its left. Inactive rows use identity.
-struct Band {
+pub(super) struct Band {
     width: usize,
     data: Vec<f64>,
 }
 
 impl Band {
-    fn factor(at: &Csr<f64>, fixed: &[Option<f64>], faces: &[Option<f64>]) -> Option<Self> {
+    pub(super) fn factor(
+        at: &Csr<f64>,
+        fixed: &[Option<f64>],
+        faces: &[Option<f64>],
+    ) -> Option<Self> {
         let mut width = 1;
 
         for (j, lock) in fixed.iter().enumerate() {
@@ -130,7 +134,7 @@ impl Band {
         Some(Self { width, data })
     }
 
-    fn solve(&self, rhs: &mut [f64]) {
+    pub(super) fn solve(&self, rhs: &mut [f64]) {
         let w = self.width;
 
         for i in 0..rhs.len() {

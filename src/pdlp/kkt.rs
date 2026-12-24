@@ -5,7 +5,7 @@
 //! a positive multiplier pushes against a row's lower bound and a negative
 //! one against its upper bound, and the reduced costs are `c − Aᵀy`.
 
-use super::conic::{cone_distance, cone_norm};
+use super::conic::{affine_distance, cone_distance, cone_norm};
 use super::scaling::{bound_norm, norm};
 use crate::problem::Problem;
 use crate::scalar::Dot;
@@ -173,7 +173,7 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
             // Keep the unshifted product for the caller. The offset can
             // cancel its high bits and expose a nonzero cone distance.
             dot.accumulate(1., block.offset()[row - block.rows().start]);
-            cone_values.push(dot.value());
+            cone_values.push(dot);
 
             if quadratic {
                 cone_price.accumulate_scaled(multiplier, dot);
@@ -181,16 +181,16 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
 
             if row + 1 == block.rows().end {
                 let multipliers = &y[block.rows()];
-                let mut miss = cone_distance(cone_values.iter().copied());
+                let mut miss = affine_distance(cone_values.iter().copied());
                 cone_values.clear();
 
                 if let Some(inside) = &projected {
                     let projected_cone = block.rows().zip(block.offset()).map(|(i, b)| {
                         let mut dot = a.row_product(i, inside);
                         dot.accumulate(1., *b);
-                        dot.value()
+                        dot
                     });
-                    miss = worse(miss, cone_distance(projected_cone));
+                    miss = worse(miss, affine_distance(projected_cone));
                 }
 
                 if miss != 0. {
@@ -201,6 +201,10 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
 
                 if dual_miss != 0. {
                     cone_dual = cone_dual.hypot(dual_miss);
+                    // A large cost in an unrelated column cannot validate
+                    // a multiplier outside its own dual cone.
+                    let scale = multipliers.iter().fold(0_f64, |m, v| m.max(v.abs()));
+                    column_dual = worse(column_dual, dual_miss / (1. + scale));
                 }
 
                 // At a zero offset the block scale is one and its
@@ -353,6 +357,10 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
         primal_objective.accumulate_scaled(-1., dual_objective);
         primal_objective.value().abs()
     };
+
+    // Distinguish an exact warm optimum from a positive gap that
+    // underflows after division by a large common objective offset.
+    let relative_gap = gap / divisor;
     let global_primal = if b_norm.is_finite() && cone_primal.is_finite() {
         primal_norm.with_cones(cone_primal) / (1.0 + b_norm)
     } else {
@@ -371,7 +379,11 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
         } else {
             f64::NAN
         },
-        gap: gap / divisor,
+        gap: if gap > 0. && relative_gap == 0. {
+            f64::from_bits(1)
+        } else {
+            relative_gap
+        },
         #[cfg(feature = "direct")]
         complementarity: terms / divisor,
         #[cfg(feature = "direct")]

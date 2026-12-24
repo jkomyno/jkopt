@@ -59,17 +59,17 @@ pub(super) fn reformulate(
 
     let mut entries = Vec::new();
     let (mut lower, mut upper) = (Vec::new(), Vec::new());
-    let mut push = |row: usize, switch: Option<(usize, f64)>, low: f64, high: f64| {
+    let mut push = |row: usize, switch: Option<(usize, usize, f64)>, low: f64, high: f64| {
         let (cols, values) = a.row(row);
         let new = lower.len();
 
         for (&j, &v) in cols.iter().zip(values) {
-            if !switch.is_some_and(|(z, _)| z == j as usize) {
+            if !switch.is_some_and(|(z, _, _)| z == j as usize) {
                 entries.push((new, j as usize, v));
             }
         }
 
-        entries.extend(switch.map(|(z, v)| (new, z, v)));
+        entries.extend(switch.map(|(_, z, v)| (new, z, v)));
         lower.push(low);
         upper.push(high);
     };
@@ -80,7 +80,16 @@ pub(super) fn reformulate(
         }
     }
 
-    let mut implied = None;
+    // Only unconditional rows can tighten inactive bounds and force
+    // switches. A finite but loose box can be just as harmful as an
+    // infinite endpoint when computing the disjunction's coefficient.
+    let implied = presolve::propagate(problem, None, expired);
+    let bounds = match &implied {
+        presolve::Reduction::Tightened(b) => b,
+        _ => vars,
+    };
+
+    let mut complements = std::collections::BTreeMap::new();
 
     for (k, indicator) in indicators.iter().enumerate() {
         let &Indicator {
@@ -102,10 +111,10 @@ pub(super) fn reformulate(
 
         let on = f64::from(value);
 
-        if on < vars.lower()[z] || on > vars.upper()[z] {
+        if on < bounds.lower()[z] || on > bounds.upper()[z] {
             continue;
         }
-        if vars.lower()[z] > 0. || vars.upper()[z] < 1. {
+        if bounds.lower()[z] > 0. || bounds.upper()[z] < 1. {
             push(row, None, low, high);
             continue;
         }
@@ -126,25 +135,11 @@ pub(super) fn reformulate(
                 if j == z {
                     rhs = sum(rhs, -on * coef).1;
                 } else if coef != 0. {
-                    let endpoint = |b: &Bounds| {
-                        if coef > 0. {
-                            b.upper()[j]
-                        } else {
-                            b.lower()[j]
-                        }
+                    let bound = if coef > 0. {
+                        bounds.upper()[j]
+                    } else {
+                        bounds.lower()[j]
                     };
-                    let mut bound = endpoint(vars);
-
-                    if !bound.is_finite() {
-                        // Only unconditional rows may justify the inactive side.
-                        let bounds = implied
-                            .get_or_insert_with(|| presolve::propagate(problem, None, &expired));
-
-                        let presolve::Reduction::Tightened(bounds) = bounds else {
-                            return Err(MilpError::UnboundedIndicator(row));
-                        };
-                        bound = endpoint(bounds);
-                    }
                     limit = sum(limit, product(coef, bound).1).1;
                 }
             }
@@ -156,25 +151,47 @@ pub(super) fn reformulate(
                 continue;
             }
 
-            // z=1 active: limit - coefficient must be at least rhs.
-            // z=0 active: rhs - coefficient must be at least limit.
-            let (bound, other) = if value { (limit, rhs) } else { (rhs, limit) };
-            let coef = sum(bound, -other).0;
+            // If limit - rhs rounds, cancellation at z = 1 can lose the
+            // active side entirely. Use q = 1 - z for these rows, so the
+            // active coefficient vanishes and rhs stays explicit.
+            let (low_m, high_m) = sum(limit, -rhs);
+            let (col, coef, bound) = if !value {
+                (z, -high_m, rhs)
+            } else if low_m == high_m {
+                (z, low_m, limit)
+            } else {
+                let next = problem.num_vars() + complements.len();
+                let q = *complements.entry(z).or_insert(next);
+                (q, -high_m, rhs)
+            };
 
             if !coef.is_finite() {
                 return Err(MilpError::UnboundedIndicator(row));
             }
 
             if sign > 0. {
-                push(row, Some((z, coef)), f64::NEG_INFINITY, bound);
+                push(row, Some((z, col, coef)), f64::NEG_INFINITY, bound);
             } else {
-                push(row, Some((z, -coef)), -bound, f64::INFINITY);
+                push(row, Some((z, col, -coef)), -bound, f64::INFINITY);
             }
         }
     }
 
-    // Every big-M coefficient is finite, so only the matrix size can fail.
-    let matrix = Csr::from_triplets(lower.len(), problem.num_vars(), entries)
+    let mut cost = problem.objective().to_vec();
+    let mut lo = vars.lower().to_vec();
+    let mut hi = vars.upper().to_vec();
+
+    for (z, q) in complements {
+        let i = lower.len();
+        entries.extend([(i, z, 1.), (i, q, 1.)]);
+        lower.push(1.);
+        upper.push(1.);
+        cost.push(0.);
+        lo.push(0.);
+        hi.push(1.);
+    }
+
+    let matrix = Csr::from_triplets(lower.len(), cost.len(), entries)
         .map_err(|_| MilpError::Relaxation(SettingsError::SimplexTooLarge))?;
 
     let build = match problem.sense() {
@@ -183,10 +200,10 @@ pub(super) fn reformulate(
     };
 
     Ok(build(
-        problem.objective().to_vec(),
+        cost,
         matrix,
         Bounds::new(lower, upper).expect("big-M rows have ordered bounds"),
-        vars.clone(),
+        Bounds::new(lo, hi).expect("unit complements preserve ordered bounds"),
     )
     .and_then(|p| p.with_offset(problem.offset()))
     .expect("the objective and variables of a valid problem"))
@@ -366,7 +383,7 @@ mod tests {
                 };
                 let result = reformulate(&p, &[1], &[gate], || false).unwrap();
                 let (cols, coeff) = result.constraints().row(0);
-                assert_eq!(cols, [0, 1]);
+                assert_eq!(cols, [0, if value { 2 } else { 1 }]);
                 assert_eq!(coeff[0], sign);
                 let bound = if sign > 0. {
                     result.row_bounds().upper()[0]
@@ -374,8 +391,11 @@ mod tests {
                     -result.row_bounds().lower()[0]
                 };
 
-                let limit = |z: bool| bound as i128 - (sign * coeff[1]) as i128 * i128::from(z);
-                assert!((1..=2).contains(&limit(value)));
+                let limit = |z: bool| {
+                    bound as i128
+                        - (sign * coeff[1]) as i128 * i128::from(if value { !z } else { z })
+                };
+                assert_eq!(limit(value), 1);
                 assert!(limit(!value) >= 10_000_000_000_000_000);
             }
         }

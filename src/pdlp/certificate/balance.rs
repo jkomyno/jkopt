@@ -65,6 +65,22 @@ impl Sum {
     }
 }
 
+// A positive ray curvature, however small, eventually dominates any
+// linear gain. Check Qd = 0 on the represented coefficients exactly.
+pub(super) fn null_direction(q: &crate::sparse::Csr<f64>, d: &[f64]) -> bool {
+    (0..q.nrows()).all(|i| {
+        let (cols, values) = q.row(i);
+        let dot = cols
+            .iter()
+            .zip(values)
+            .try_fold(Sum::default(), |mut sum, (&j, &a)| {
+                sum.add(Sum::from_float(a)?.times(d[j as usize])?)?;
+                Some(sum)
+            });
+        dot.is_some_and(|sum| sum.value == 0)
+    })
+}
+
 pub(in crate::pdlp) fn verifies(p: &Problem, y: &[f64]) -> bool {
     exact_gap(p, y).is_some_and(|gap| gap.value > 0)
 }

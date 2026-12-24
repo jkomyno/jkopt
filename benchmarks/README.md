@@ -1,6 +1,6 @@
 # Benchmarks
 
-[Recorded comparisons](report/README.md) · [Runner options](../bench/README.md) · [Raw results](results/) · [Experiment history](experiments.md)
+[Recorded comparisons](report/README.md) · [Runner options](../bench/README.md) · [Raw results](results/) · [Twenty solver regressions](solver-regressions.md) · [Experiment history](experiments.md)
 
 ## Run a benchmark
 

@@ -933,3 +933,228 @@ fn inverse_of_a_long_difference_operator_recovers_the_interior() {
     assert_eq!(fixed.status, Status::Optimal);
     assert!(fixed.x.iter().all(|x| x.abs() < 1e-10));
 }
+
+fn quadratic_options() -> Settings {
+    Settings {
+        iteration_limit: 2048,
+        tolerance: 1e-8,
+        ..Settings::default()
+    }
+}
+
+fn quadratic_solvers(p: &Problem) -> Vec<Solver> {
+    vec![
+        Solver::new(p, quadratic_options()).unwrap(),
+        Solver::new_qp(p, quadratic_options()).unwrap(),
+        #[cfg(feature = "direct")]
+        Solver::new_direct(p, quadratic_options()).unwrap(),
+    ]
+}
+
+#[test]
+fn quadratic_conflicts_have_replayable_separators() {
+    let q = Csr::from_triplets(2, 2, [(0, 0, 1.), (1, 1, 1.)]).unwrap();
+    let conflict = Problem::minimize(
+        vec![1., 2.],
+        Csr::from_triplets(1, 2, [(0, 0, 1.), (0, 1, 1.)]).unwrap(),
+        Bounds::at_least(vec![4.]).unwrap(),
+        Bounds::new(vec![0.; 2], vec![1.; 2]).unwrap(),
+    )
+    .unwrap()
+    .with_quadratic(q.clone())
+    .unwrap();
+
+    // Bound propagation cannot tighten either free variable in these parallel rows.
+    let parallel = Problem::minimize(
+        vec![0.; 2],
+        Csr::from_triplets(2, 2, [(0, 0, 1.), (0, 1, 1.), (1, 0, 1.), (1, 1, 1.)]).unwrap(),
+        Bounds::equal_to(vec![1., 2.]).unwrap(),
+        Bounds::free(2),
+    )
+    .unwrap()
+    .with_quadratic(q)
+    .unwrap();
+
+    for mut p in [conflict, parallel] {
+        for mut solver in quadratic_solvers(&p) {
+            let result = solver.solve();
+            assert_eq!(result.status, Status::Infeasible, "{result:?}");
+            let proof = result.certificate.unwrap();
+            assert!(proof.verify(&p));
+            let original = p.row_bounds().clone();
+            p.set_row_bounds(Bounds::equal_to(vec![1.; p.num_rows()]).unwrap())
+                .unwrap();
+            assert!(!proof.verify(&p));
+            p.set_row_bounds(original).unwrap();
+        }
+    }
+}
+
+fn coupled_pair(diagonal: f64, cost: Vec<f64>) -> Problem {
+    Problem::minimize(
+        cost,
+        Csr::from_triplets(0, 2, []).unwrap(),
+        Bounds::free(0),
+        Bounds::free(2),
+    )
+    .unwrap()
+    .with_quadratic(
+        Csr::from_triplets(
+            2,
+            2,
+            [(0, 0, 1.), (1, 1, diagonal), (0, 1, -1.), (1, 0, -1.)],
+        )
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn quadratic_null_rays_require_exact_cancellation() {
+    // The drift [1,1] is flat for the quadratic (x-y)^2/2.
+    for cost in [vec![-1., -1.], vec![-1., 0.]] {
+        let p = coupled_pair(1., cost.clone());
+        let curved = coupled_pair(1_f64.next_up(), cost);
+
+        for mut solver in quadratic_solvers(&p) {
+            let result = solver.solve();
+            assert_eq!(result.status, Status::Unbounded, "{result:?}");
+            let proof = result.certificate.unwrap();
+            assert!(proof.verify(&p));
+            assert!(!proof.verify(&curved));
+        }
+
+        let linear_only = jkopt::Certificate::RationalUnbounded {
+            numerators: vec![0; 2],
+            denominator: 1,
+            direction: vec![1, 0],
+        };
+        assert!(!linear_only.verify(&p));
+        let almost = jkopt::Certificate::Unbounded {
+            feasible: vec![0.; 2],
+            direction: vec![1., 1_f64.next_up()],
+        };
+        assert!(!almost.verify(&p));
+    }
+}
+
+#[test]
+fn quadratic_coupled_small_system_recovers_weak_direction() {
+    let p = coupled_pair(1.0001, vec![-1., -1.]);
+    let result = Solver::new_qp(&p, quadratic_options()).unwrap().solve();
+    assert_eq!(result.status, Status::Optimal, "{result:?}");
+    let y = 2. / (1.0001 - 1.);
+    assert!(
+        (result.x[0] - (y + 1.)).abs() < 1e-8 && (result.x[1] - y).abs() < 1e-8,
+        "{result:?}"
+    );
+}
+
+#[test]
+fn quadratic_offset_or_units_do_not_hide_the_active_budget() {
+    // The last pair has a nonzero objective loss that, when normalized
+    // by the common offset, rounds all the way to zero.
+    for (offset, scale) in [(1e15, 1.), (0., 1e-10), (1e300, 1e-40)] {
+        let p = Problem::minimize(
+            vec![-scale, -4. * scale],
+            Csr::from_triplets(1, 2, [(0, 0, 1.), (0, 1, 1.)]).unwrap(),
+            Bounds::at_most(vec![3.]).unwrap(),
+            Bounds::new(vec![0.; 2], vec![3.; 2]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(offset)
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(2, 2, [(0, 0, scale), (1, 1, scale)]).unwrap())
+        .unwrap();
+        let mut solver = Solver::new_qp(&p, quadratic_options()).unwrap();
+        let result = solver.solve();
+        assert_eq!(result.status, Status::Optimal);
+        assert!(
+            result.x[0].abs() < 1e-9 && (result.x[1] - 3.).abs() < 1e-9,
+            "{result:?}"
+        );
+        assert_eq!(solver.solve().iterations, 0);
+        solver.warm_start(&[1., 2.], &[0.]).unwrap();
+        let repriced = solver.solve();
+        assert_eq!(repriced.status, Status::Optimal);
+        assert_eq!(repriced.x, result.x);
+        solver.set_objective(vec![-4. * scale, -scale]).unwrap();
+        let result = solver.solve();
+        assert!(
+            (result.x[0] - 3.).abs() < 1e-9 && result.x[1].abs() < 1e-9,
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn quadratic_budget_prices_survive_extreme_row_scaling() {
+    for scale in [1e-180, 1e180] {
+        let p = Problem::minimize(
+            vec![-1., -2.],
+            Csr::from_triplets(1, 2, [(0, 0, scale), (0, 1, scale)]).unwrap(),
+            Bounds::equal_to(vec![scale]).unwrap(),
+            Bounds::free(2),
+        )
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(2, 2, [(0, 0, 1.), (1, 1, 1.)]).unwrap())
+        .unwrap();
+        let r = Solver::new_qp(&p, quadratic_options()).unwrap().solve();
+        assert_eq!(r.status, Status::Optimal, "{r:?}");
+        assert!(
+            r.x[0].abs() < 1e-9 && (r.x[1] - 1.).abs() < 1e-9 && (scale * r.y[0] + 1.).abs() < 1e-9,
+            "{r:?}"
+        );
+    }
+}
+
+#[test]
+fn tiny_lp_row_edits_reprice_a_previously_inactive_bound() {
+    for scale in [1e-12, 1e-180, 1e180] {
+        let p = Problem::minimize(
+            vec![-1.],
+            Csr::from_triplets(1, 1, [(0, 0, scale)]).unwrap(),
+            Bounds::at_most(vec![7. * scale]).unwrap(),
+            Bounds::new(vec![0.], vec![5.]).unwrap(),
+        )
+        .unwrap();
+        let mut solver = Solver::new_lp(&p, Settings::default()).unwrap();
+        assert_eq!(solver.solve().x, [5.]);
+        solver
+            .set_row_bounds(Bounds::at_most(vec![2. * scale]).unwrap())
+            .unwrap();
+        let result = solver.solve();
+        assert_eq!(result.status, Status::Optimal);
+        assert_eq!(result.x, [2.]);
+        assert!((scale * result.y[0] + 1.).abs() < 1e-12);
+        assert_eq!(solver.solve().iterations, 0);
+    }
+}
+
+#[cfg(all(feature = "hooks", not(feature = "direct")))]
+#[test]
+fn deferred_quadratic_pricing_validates_settings_and_keeps_pdhg_hooks() {
+    let p = Problem::minimize(
+        vec![-1., -2.],
+        Csr::from_triplets(1, 2, [(0, 0, 1.), (0, 1, 1.)]).unwrap(),
+        Bounds::equal_to(vec![1.]).unwrap(),
+        Bounds::free(2),
+    )
+    .unwrap()
+    .with_quadratic(Csr::from_triplets(2, 2, [(0, 0, 1.), (1, 1, 1.)]).unwrap())
+    .unwrap();
+    let invalid = Settings {
+        check_every: 0,
+        ..quadratic_options()
+    };
+    assert!(matches!(
+        Solver::new_qp(&p, invalid),
+        Err(SettingsError::NotPositive {
+            setting: "check_every"
+        })
+    ));
+    let mut solver = Solver::new_qp(&p, quadratic_options()).unwrap();
+    let result = solver.solve_with_hook(|step, _| step != 3).unwrap();
+    assert_eq!((result.status, result.iterations), (Status::Interrupted, 3));
+    assert_eq!(solver.solve().status, Status::Optimal);
+}

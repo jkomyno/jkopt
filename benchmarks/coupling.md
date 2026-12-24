@@ -80,6 +80,10 @@ residual was below 6.51 × 10⁻¹⁰ and the largest coordinate error below
   and differences between errors along three directed edges per variable.
   Edge weights vary from 1 to 4,096. All costs vanish at the target.
 
+The [extended stress tests](solver-regressions.md#smooth-nonlinear-optimization)
+cover larger row sets, extreme curvature, fixed variables and objective
+offsets. Add `--stress` to either command above to run them separately.
+
 ## Solver choices and limits
 
 Above 128 variables, dense equality systems with 18 to 1,024 rows
@@ -90,8 +94,11 @@ With fewer rows than variables it uses this projection only for a
 scalar curvature approximation. It refines the step and multipliers
 and checks both linear systems in their original units.
 
-The solver can try truncated Newton steps after 16 accepted steps
-without rows or five with up to 64 rows. Without rows, it retains
+The solver can try truncated Newton steps after five accepted steps
+with up to 256 dense rows. With more than 64 sparse rows, it waits
+until 16 accepted steps and can reuse a band factorization across
+products for a much larger active set. Without rows, it also waits
+until 16 steps and retains
 diagonal steps when successive coordinate estimates agree and show a
 wide range of scales. Each conjugate gradient iteration estimates a Hessian product
 using two extra value and derivative evaluations inside the variable box.

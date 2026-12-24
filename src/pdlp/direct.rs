@@ -502,11 +502,8 @@ impl Direct {
         mut iterations: u64,
     ) -> Solution {
         let linear = problem.quadratic().is_none();
-        let mut certificate = if linear {
-            super::presolve::inspect(problem, center, settings, start)
-        } else {
-            None
-        };
+        let mut certificate = super::presolve::inspect(problem, center, settings, start);
+        let mut next_ray_check = 64;
 
         let (x, y) = (&center.x, &center.y);
         let rows = problem.num_rows();
@@ -716,7 +713,8 @@ impl Direct {
             for (y, split) in self.candidate_y.iter_mut().zip(&self.split) {
                 *y = -split.lambda * split.scale;
             }
-            if linear {
+            if linear || iterations >= next_ray_check {
+                next_ray_check = iterations.saturating_mul(2);
                 certificate = super::certificate::detect(
                     problem,
                     center,

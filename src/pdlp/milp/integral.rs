@@ -251,6 +251,164 @@ fn tighten_remainder(
     Some((k, -low?, high?))
 }
 
+// In a badly scaled row d*H + L, H is integral and the box bounds
+// the magnitude of L. For any side k*d + r, an H different from k
+// decides the inequality on its own. At H = k only L and r matter.
+// Replacing d by a smaller spacing D and clipping r to ±D/2 therefore
+// preserves every integer slice when |L| < D/2 and D < d.
+pub(super) fn separate(
+    p: &Problem,
+    i: usize,
+    discrete: &[bool],
+    peak: f64,
+) -> Option<(Vec<f64>, f64, f64)> {
+    use super::rounding::{product, sum};
+
+    let (cols, values) = p.constraints().row(i);
+    // Group dominant integer coefficients by the gcd of their
+    // significands at a common exponent. Decline inexact rescaling.
+    let cutoff = peak / 65536.;
+    let scale = 2f64.powi(peak.log2().floor() as i32 - 52);
+    let mut gcd_units = 0;
+    let mut radius = 0.;
+    let vars = p.var_bounds();
+
+    for (&j, &a) in cols.iter().zip(values) {
+        let j = j as usize;
+
+        if a.abs() >= cutoff {
+            let units = a.abs() / scale;
+
+            if !discrete[j] || units.fract() != 0. || units >= (1u64 << 54) as f64 {
+                return None;
+            }
+            gcd_units = gcd(gcd_units, units as i64);
+        } else {
+            let bound = vars.lower()[j].abs().max(vars.upper()[j].abs());
+            radius = sum(radius, product(a.abs(), bound).1).1;
+        }
+    }
+
+    if !radius.is_finite() {
+        return None;
+    }
+
+    let d = gcd_units as f64 * scale;
+    let spacing = 2f64.powi(radius.max(1.).log2().ceil() as i32 + 2);
+
+    if !(d.is_finite() && radius > 0. && radius < spacing / 2. && spacing < d / 4.) {
+        return None;
+    }
+
+    let exact = |(l, u): (f64, f64)| (l == u && l.is_finite()).then_some(l);
+    let side = |b: f64| {
+        if b.is_infinite() {
+            return Some(b);
+        }
+        let k = (b / d).round();
+        let r = exact(sum(b, -exact(product(k, d))?))?;
+
+        if r.abs() > d / 2. {
+            return None;
+        }
+
+        exact(sum(
+            exact(product(k, spacing))?,
+            r.clamp(-spacing / 2., spacing / 2.),
+        ))
+    };
+
+    let rows = p.row_bounds();
+    let lower = side(rows.lower()[i])?;
+    let upper = side(rows.upper()[i])?;
+    let mut scaled = values.to_vec();
+
+    for a in &mut scaled {
+        if a.abs() >= cutoff {
+            let ratio = (*a / d).round();
+
+            if exact(product(d, ratio))? != *a {
+                return None;
+            }
+
+            *a = exact(product(spacing, ratio))?;
+        }
+    }
+
+    Some((scaled, lower, upper))
+}
+
+// Two rows can bound one integer even if the remaining, much larger
+// terms are continuous. Pair only nearby sparse rows and require every
+// other term to cancel exactly. This handles both orientations of |Ax|.
+fn opposing(
+    p: &Problem,
+    i: usize,
+    discrete: &[bool],
+    lo: &mut [f64],
+    hi: &mut [f64],
+) -> Option<()> {
+    use super::rounding::{quotient, sum};
+    let (cols, a) = p.constraints().row(i);
+
+    if !(2..=32).contains(&cols.len()) {
+        return Some(());
+    }
+
+    let peak = a.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+
+    if a.iter().all(|v| v.abs() >= peak / 65536.) {
+        return Some(());
+    }
+
+    let b = p.row_bounds();
+
+    for t in i.saturating_sub(8)..i {
+        let (other, c) = p.constraints().row(t);
+
+        if other != cols {
+            continue;
+        }
+
+        let mut kept = a
+            .iter()
+            .zip(c)
+            .enumerate()
+            .filter(|(_, (x, y))| **x != -**y);
+        let Some((k, (&v, &w))) = kept.next() else {
+            continue;
+        };
+        let j = cols[k] as usize;
+
+        if !discrete[j] || v != w || kept.next().is_some() || v == 0. || !(2. * v).is_finite() {
+            continue;
+        }
+
+        for (rhs, sign) in [(b.upper(), 1.), (b.lower(), -1.)] {
+            let coef = sign * v;
+            let s = sum(sign * rhs[i], sign * rhs[t]).1;
+
+            if !s.is_finite() {
+                continue;
+            }
+            let end = quotient(s, 2. * coef.abs()).1.floor();
+
+            if end.abs() > (1_u64 << 53) as f64 || !end.is_finite() {
+                continue;
+            }
+            if coef > 0. {
+                hi[j] = hi[j].min(end);
+            } else {
+                lo[j] = lo[j].max(-end);
+            }
+            if lo[j] > hi[j] {
+                return None;
+            }
+        }
+    }
+    Some(())
+}
+
 pub(super) struct Cuts {
     pub rows: Bounds,
     pub matrix: Option<Csr<f64>>,
@@ -302,6 +460,10 @@ impl Cuts {
             let (cols, values) = problem.constraints().row(i);
 
             if cols.iter().any(|&j| !discrete[j as usize]) {
+                if !integers.is_empty() {
+                    opposing(problem, i, &discrete, lo, hi)?;
+                }
+
                 continue;
             }
 

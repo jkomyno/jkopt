@@ -358,7 +358,10 @@ fn reduction_plan(p: &Problem, iterations: u64) -> Option<ReductionPlan> {
 fn local_system(p: &Problem) -> bool {
     let n = p.num_vars();
     let m = p.num_rows();
-    (128..=500_000).contains(&n)
+    // Even a small coupled Hessian can leave PDHG with a nearly flat
+    // direction. A sparse unconstrained system has no active set to guess.
+    n <= 500_000
+        && (n >= 128 || (m == 0 && p.quadratic().is_some()))
         && m <= n
         && (m == n || p.quadratic().is_some())
         && p.constraints().nnz() <= 8 * n
@@ -555,9 +558,10 @@ impl Solver {
 
     /// Prepare a convex quadratic program without cones. With the `direct`
     /// feature, one CPU thread in double precision uses [`Self::new_auto`].
-    /// Without `direct`, the same CPU configuration may try the band
-    /// solve before PDHG. Other configurations use [`Self::new`]. See [`Self::new_lp`]
-    /// for a complete example. A zero Hessian is stored as a linear model.
+    /// Without `direct`, the same CPU configuration may try pricing
+    /// independent rows or a band solve before PDHG. Other configurations
+    /// use [`Self::new`]. See [`Self::new_lp`] for a complete example.
+    /// A zero Hessian is stored as a linear model.
     ///
     /// # Errors
     ///
@@ -576,7 +580,10 @@ impl Solver {
             return Self::auto_qp(problem, settings);
         }
         #[cfg(not(feature = "direct"))]
-        if single_cpu_f64(&settings) && settings.iteration_limit >= 128 && local_system(problem) {
+        if single_cpu_f64(&settings)
+            && settings.iteration_limit >= 128
+            && (local_system(problem) || separable::candidate(problem))
+        {
             validate_settings(&settings)?;
             return Ok(Self {
                 problem: problem.clone(),
@@ -591,15 +598,17 @@ impl Solver {
     /// Prepare a second-order cone program, optionally with a convex
     /// quadratic objective. On one CPU thread in double precision, a linear
     /// objective with at least 64 iterations available can try eliminating
-    /// square epigraphs or reducing conic assignments before setting up
-    /// PDHG. With `direct`, a linear load balanced by independent
-    /// disks or balls of fixed positive radii can use a sparse dual Newton solve.
+    /// square epigraphs, reducing conic assignments or solving disjoint
+    /// diagonal ellipsoids whose centers satisfy the variable bounds.
+    /// Each pass over the active axes counts as one iteration. Failed
+    /// trials fall back to PDHG. With `direct`, a linear load balanced
+    /// by independent disks or balls of fixed positive radii can use
+    /// a sparse dual Newton solve.
     /// Dense equality systems with disjoint variable cones can try a
     /// primal-dual predictor-corrector step with the same budget.
     /// Each Newton step, refinement step or full assignment pass
     /// (including up to 32 sweeps over active choices) counts against the
-    /// same iteration budget. Failed trials fall back to
-    /// [`Self::new`]'s method. See [`Self::new_lp`] for an example.
+    /// same iteration budget. See [`Self::new_lp`] for an example.
     ///
     /// # Errors
     ///
@@ -673,7 +682,8 @@ impl Solver {
             return self.solution_at(&self.center, check, iterations, start, status);
         }
 
-        if let Some(point) = super::conic::epigraph::solve(p, settings, start, &mut iterations)
+        if let Some(point) = super::conic::ellipsoids::solve(p, settings, start, &mut iterations)
+            .or_else(|| super::conic::epigraph::solve(p, settings, start, &mut iterations))
             .or_else(|| super::conic::assignment::solve(p, settings, start, &mut iterations))
             && let Some(result) = self.accept(&point, iterations, start)
         {
@@ -889,10 +899,50 @@ impl Solver {
         Some(solution)
     }
 
+    // Small objective units, large offsets and tiny rows may allow
+    // a stale starting point to meet the relative stopping tests.
+    fn price_independent_rows(&self, initial: Option<&Solution>) -> bool {
+        let p = &self.problem;
+
+        if self.settings.iteration_limit < 128
+            || p.num_rows() == 0
+            || p.constraints().nnz() > p.num_vars()
+        {
+            return false;
+        }
+
+        if let Some(result) = initial {
+            let r = result.residuals;
+            return r.primal > 0. || r.dual > 0. || r.gap > 0.;
+        }
+
+        // Without a direct solver, try the closed form before PDHG.
+        // On scaled rows, also prefer it to a dense active-set trial
+        // whose pivot cutoff may discard a small active coefficient.
+        let tol = self.settings.tolerance;
+
+        p.quadratic().is_some()
+            && (!cfg!(feature = "direct")
+                || p.constraints()
+                    .values()
+                    .iter()
+                    .any(|a| !(tol..=tol.recip()).contains(&a.abs())))
+    }
+
     pub(super) async fn solve_auto(&mut self) -> Solution {
         let start = Instant::now();
+        let initial = self.accept(&self.center, 0, start);
 
-        if let Some(result) = self.accept(&self.center, 0, start)
+        if self.price_independent_rows(initial.as_ref())
+            && let Some(point) = separable::solve(&self.problem, || self.settings.expired(start))
+            && let Some(result) = self.accept(&point, 1, start)
+            && (point.x != self.center.x || point.y != self.center.y)
+        {
+            self.center = point;
+            return result;
+        }
+
+        if let Some(result) = initial
             && (self.problem.quadratic().is_some() || !result.needs_initial_pricing())
         {
             return result;

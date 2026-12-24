@@ -201,10 +201,22 @@ pub(super) fn solve(p: &Problem, expired: impl Fn() -> bool) -> Option<Point> {
 
         let direction = delta.signum();
         let (columns, values) = p.constraints().row(i);
+        // The quadratic load slope contains a squared coefficient.
+        // Price in row-normalized units so even very small or large
+        // coefficients can be squared, then restore the original price.
+        let scale = if p.quadratic().is_some() {
+            values.iter().map(|v| v.abs()).fold(0., f64::max)
+        } else {
+            1.
+        };
+
+        if scale == 0. {
+            return None;
+        }
 
         for (&j, &a) in columns.iter().zip(values) {
             let j = j as usize;
-            let weight = direction * a;
+            let weight = direction * (a / scale);
             let end = if weight > 0. {
                 bounds.upper()[j]
             } else {
@@ -238,8 +250,8 @@ pub(super) fn solve(p: &Problem, expired: impl Fn() -> bool) -> Option<Point> {
             }
         }
 
-        let price = price(&mut events, &mut point.x, delta.abs())?;
-        *y = direction * price.value;
+        let price = price(&mut events, &mut point.x, delta.abs() / scale)?;
+        *y = direction * price.value / scale;
 
         if !y.is_finite() {
             return None;
@@ -262,7 +274,7 @@ pub(super) fn solve(p: &Problem, expired: impl Fn() -> bool) -> Option<Point> {
             // large endpoint can erase the entire remaining coordinate.
             point.x[j] = 0.;
             let rest = crate::pdlp::certificate::activity_minus(p, i, &point.x, target);
-            point.x[j] = -rest / (direction * weight);
+            point.x[j] = -rest / (direction * weight * scale);
 
             if !point.x[j].is_finite()
                 || point.x[j] < bounds.lower()[j]

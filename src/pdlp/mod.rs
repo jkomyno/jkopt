@@ -1514,9 +1514,12 @@ impl Pdhg {
         #[cfg(feature = "direct")]
         let mut tried_phase_one = false;
         let mut next_ray_check = 64;
-        let mut certificate = if linear {
+
+        if linear {
             self.scaling
                 .scale_lp_costs(problem.objective(), problem.var_bounds());
+        }
+        let mut certificate = if problem.cones().is_empty() {
             presolve::inspect(problem, center, settings, start)
         } else {
             None
@@ -1808,6 +1811,17 @@ impl Pdhg {
                         .map(|(a, b)| a - b)
                         .collect();
                     certificate = Certificate::recover_conic_ray(problem, &drift);
+
+                    if certificate.is_some() {
+                        continue;
+                    }
+                }
+
+                // Checking a QP ray may require several exact Hessian products.
+                // Space those checks geometrically as the solve progresses.
+                if !linear && problem.cones().is_empty() && iterations >= next_ray_check {
+                    next_ray_check = iterations.saturating_mul(2);
+                    certificate = certificate::detect(problem, center, &candidate.x, &candidate.y);
 
                     if certificate.is_some() {
                         continue;

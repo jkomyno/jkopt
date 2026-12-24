@@ -1012,3 +1012,142 @@ fn abandoned_curvature_probes_leave_the_accepted_point_intact() {
         }
     }
 }
+
+#[test]
+fn irrelevant_coordinates_and_objective_constants_do_not_swamp_real_steps() {
+    struct Bowl {
+        scale: f64,
+        offset: f64,
+    }
+
+    impl Nlp for Bowl {
+        fn values(&self, x: &[f64], _: &mut [f64]) -> f64 {
+            self.offset + 0.5 * self.scale * x[1..].iter().map(|t| t * t).sum::<f64>()
+        }
+
+        fn derivatives(&self, x: &[f64], g: &mut [f64], _: &mut Jacobian) {
+            g[0] = 0.;
+
+            for (g, x) in g[1..].iter_mut().zip(&x[1..]) {
+                *g = self.scale * x;
+            }
+        }
+    }
+
+    for (fixed, scale, offset, floor) in [
+        (0., 1e20, 0., f64::NEG_INFINITY),
+        (1e13, 3., 0., f64::NEG_INFINITY),
+        (0., 3., 1e20, f64::NEG_INFINITY),
+        (1e13, 3., -1e20, f64::NEG_INFINITY),
+        (0., 3., 1e20, 0.1),
+        (0., 3., -1e20, -0.5),
+    ] {
+        let n = 256;
+        let mut lower = vec![floor; n];
+
+        let mut upper = vec![f64::INFINITY; n];
+        lower[0] = fixed;
+        upper[0] = fixed;
+        let r = solve_nlp(
+            &Bowl { scale, offset },
+            &vec![0.5; n],
+            &Bounds::free(0),
+            &Bounds::new(lower, upper).unwrap(),
+            SqpSettings {
+                tolerance: 1e-8,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            r.status,
+            SqpStatus::Converged,
+            "fixed={fixed}, scale={scale}, offset={offset}"
+        );
+        assert_eq!(r.x[0], fixed);
+        assert!(r.x[1..].iter().all(|v| (v - floor.max(0.)).abs() <= 1e-8));
+        assert!(r.kkt_residual <= 1e-8);
+    }
+}
+
+#[test]
+fn rounded_objective_alone_cannot_validate_a_step() {
+    struct Linear;
+
+    impl Nlp for Linear {
+        fn values(&self, x: &[f64], _: &mut [f64]) -> f64 {
+            1e100 + x[0]
+        }
+
+        fn derivatives(&self, _: &[f64], g: &mut [f64], _: &mut Jacobian) {
+            g[0] = 1.;
+        }
+    }
+
+    let r = solve_nlp(
+        &Linear,
+        &[0.],
+        &Bounds::free(0),
+        &Bounds::free(1),
+        SqpSettings::default(),
+    )
+    .unwrap();
+    assert_eq!(r.status, SqpStatus::LineSearchFailed);
+    assert_eq!(r.x, [0.]);
+    assert_eq!(r.kkt_residual, 1.);
+}
+
+#[test]
+fn many_overlapping_equalities_preserve_prices_even_with_a_cost_shift() {
+    struct Triples(f64);
+
+    impl Nlp for Triples {
+        fn values(&self, x: &[f64], r: &mut [f64]) -> f64 {
+            for (i, t) in r.iter_mut().enumerate() {
+                *t = x[2 * i] + x[2 * i + 1] + 0.5 * x[2 * i + 2];
+            }
+
+            let cost = x
+                .iter()
+                .enumerate()
+                .map(|(i, &t)| (1. + (i * 101 % 4093) as f64) * t * t * (0.5 + 0.125 * t * t))
+                .sum::<f64>();
+            self.0 + (cost + r.iter().sum::<f64>())
+        }
+
+        fn derivatives(&self, x: &[f64], g: &mut [f64], j: &mut Jacobian) {
+            for (i, &v) in x.iter().enumerate() {
+                g[i] = (1. + (i * 101 % 4093) as f64) * v * (1. + 0.5 * v * v);
+            }
+            for i in 0..x.len() / 2 {
+                for (k, a) in [(0, 1.), (1, 1.), (2, 0.5)] {
+                    g[2 * i + k] += a;
+                    j.push((i, 2 * i + k, a));
+                }
+            }
+        }
+    }
+
+    let n = 1025;
+    let x: Vec<_> = (0..n)
+        .map(|i| 0.5 * (i as f64 * 2.35 + 0.4).cos())
+        .collect();
+
+    for shift in [0., 1e20] {
+        let r = solve_nlp(
+            &Triples(shift),
+            &x,
+            &Bounds::equal_to(vec![0.; n / 2]).unwrap(),
+            &Bounds::free(n),
+            SqpSettings {
+                tolerance: 1e-8,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(r.status, SqpStatus::Converged);
+        assert!(r.x.iter().all(|v| v.abs() < 1e-8));
+        assert!(r.y.iter().all(|v| (v - 1.).abs() < 1e-8));
+        assert!(r.kkt_residual <= 1e-8);
+    }
+}

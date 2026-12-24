@@ -261,10 +261,28 @@ impl Model<'_> {
                 } else {
                     alpha * slope
                 };
-                change < 0. && trial.objective - p.objective <= 1e-4 * change
+                change < 0.
+                    && (trial.objective - p.objective <= 1e-4 * change
+                        || (trial.objective == p.objective
+                            && -1e-4 * change <= f64::EPSILON * p.objective.abs()))
             };
 
             let mut fraction = 0.5;
+
+            // A steep first direction can take more bisections than
+            // the entire budget. Interpolate the initial quadratic.
+            if lo == 0.
+                && !clipped
+                && let Some(q) = &next
+                && q.objective > p.objective
+            {
+                let ratio = -alpha * slope;
+                let scale = 0.5 * ratio / (q.objective - p.objective + ratio);
+
+                if scale.is_normal() && scale < 1e-6 {
+                    fraction = scale;
+                }
+            }
 
             if let Some(trial) = next
                 && descent(&trial)
@@ -280,9 +298,14 @@ impl Model<'_> {
                     .iter()
                     .zip(step)
                     .enumerate()
-                    .filter(|(i, (_, s))| {
-                        !(trial.x[*i] == self.vars.lower()[*i] && **s < 0.
-                            || trial.x[*i] == self.vars.upper()[*i] && **s > 0.)
+                    .filter(|(i, (g, s))| {
+                        // On a rounded tie, a clipped coordinate that
+                        // wants to move back into the box still counts
+                        // toward the slope. Otherwise an overshoot
+                        // could look stationary at the wrong face.
+                        (trial.objective == p.objective && **g * **s > 0.)
+                            || !(trial.x[*i] == self.vars.lower()[*i] && **s < 0.
+                                || trial.x[*i] == self.vars.upper()[*i] && **s > 0.)
                     })
                     .map(|(_, (g, s))| g * s)
                     .sum::<f64>();
@@ -303,9 +326,12 @@ impl Model<'_> {
                     lo_slope = derivative;
                 }
 
-                if best
-                    .as_ref()
-                    .is_none_or(|(q, _)| trial.objective < q.objective)
+                // A rounded tie needs the curvature test above. It is
+                // unsafe as a fallback when no derivative decreased.
+                if trial.objective < p.objective
+                    && best
+                        .as_ref()
+                        .is_none_or(|(q, _)| trial.objective < q.objective)
                 {
                     best = Some((trial, deriv));
                 }

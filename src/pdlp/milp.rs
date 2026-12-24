@@ -377,16 +377,44 @@ fn ordered_packing(p: &Problem, integers: &[usize]) -> Option<Problem> {
     with_rows(p, matrix, b.clone())
 }
 
-// Simplex limits its internal scaling. Normalize extreme rows first, but
-// only when every stored coefficient and endpoint round-trips exactly.
-fn equilibrate(problem: &Problem) -> Option<Problem> {
-    let mut factors = Vec::new();
+// Reduce dominant integer weights before simplex scaling. Otherwise
+// normalize extreme rows only when every coefficient and endpoint
+// round-trips exactly. Check incumbents on the original rows.
+fn equilibrate(problem: &Problem, ids: &[usize]) -> Option<Problem> {
+    let mut discrete = Vec::new();
+    let mut changed = None;
     let rows = problem.row_bounds();
+    let copy = || {
+        (
+            problem.constraints().clone(),
+            rows.lower().to_vec(),
+            rows.upper().to_vec(),
+        )
+    };
 
     for i in 0..problem.num_rows() {
         let values = problem.constraints().row(i).1;
         let peak = values.iter().fold(0.0_f64, |m, a| m.max(a.abs()));
 
+        if peak >= 2f64.powi(20)
+            && !ids.is_empty()
+            && values.iter().any(|a| a.abs() < peak / 65536.)
+        {
+            if discrete.is_empty() {
+                discrete.resize(problem.num_vars(), false);
+
+                for &j in ids {
+                    discrete[j] = true;
+                }
+            }
+            if let Some((scaled, l, u)) = integral::separate(problem, i, &discrete, peak) {
+                let (a, lo, hi) = changed.get_or_insert_with(copy);
+                a.row_mut(i).1.copy_from_slice(&scaled);
+                lo[i] = l;
+                hi[i] = u;
+                continue;
+            }
+        }
         if peak == 0. || (2f64.powi(-20)..=2f64.powi(20)).contains(&peak) {
             continue;
         }
@@ -399,23 +427,18 @@ fn equilibrate(problem: &Problem) -> Option<Problem> {
             .chain([rows.lower()[i], rows.upper()[i]])
             .all(|v| (v * factor) / factor == v)
         {
-            if factors.is_empty() {
-                factors.resize(problem.num_rows(), 1.);
+            let (a, lo, hi) = changed.get_or_insert_with(copy);
+            lo[i] *= factor;
+            hi[i] *= factor;
+
+            for v in a.row_mut(i).1 {
+                *v *= factor;
             }
-            factors[i] = factor;
         }
     }
 
-    if factors.is_empty() {
-        return None;
-    }
-
-    let scale = |v: &[f64]| v.iter().zip(&factors).map(|(x, d)| x * d).collect();
-    let rows = Bounds::new(scale(rows.lower()), scale(rows.upper())).ok()?;
-    let mut a = problem.constraints().clone();
-    a.scale(&factors, &vec![1.; problem.num_vars()]);
-
-    with_rows(problem, a, rows)
+    let (a, lo, hi) = changed?;
+    with_rows(problem, a, Bounds::new(lo, hi).ok()?)
 }
 
 fn with_rows(problem: &Problem, a: crate::Csr<f64>, rows: Bounds) -> Option<Problem> {
@@ -575,8 +598,9 @@ fn solve_original(
 ///
 /// Fixed switches enforce or drop the row directly. For a variable switch,
 /// each finite side becomes a big-M inequality rounded outwards using the
-/// other variables' bounds. When an endpoint is missing, propagation can
-/// infer it from unconditional rows. Free rows are left out, and the search runs as in
+/// other variables' bounds. Unconditional rows can tighten endpoints
+/// or fix switches. An auxiliary complement can keep the active side
+/// representable. Free rows are left out, and the search runs as in
 /// [`solve_milp`]. The incumbent is then checked against the indicator rows
 /// themselves, and its objective and violation refer to `problem`. If only
 /// the big-M rows accept it, the solve ends with
@@ -640,10 +664,12 @@ pub fn solve_milp_with_indicators(
         integer_columns,
         settings,
         node_limit,
-        Some((problem, indicators)),
+        // The schedule heuristics return points in original coordinates.
+        (problem.num_vars() == reformulated.num_vars()).then_some((problem, indicators)),
     )?;
 
-    if let Some(point) = result.incumbent.take() {
+    if let Some(mut point) = result.incumbent.take() {
+        point.x.truncate(problem.num_vars());
         result.incumbent =
             indicator::verify(problem, integer_columns, indicators, point.x, tolerance);
 
@@ -1294,6 +1320,10 @@ fn search(
         return Ok(result);
     }
 
+    // Reduce large integer coefficients before eliminating fixed columns.
+    // Substituting a fixed switch first can destroy the small residual.
+    let scaled = equilibrate(problem, integer_columns);
+
     // Preserve specialized bounds and incumbent searches. Re-enter once
     // so that the smaller matrix can expose a specialized solver too.
     if original_search
@@ -1301,7 +1331,8 @@ fn search(
         && result.incumbent.is_none()
         && !integer_columns.is_empty()
         && !expired()
-        && let Some(smaller) = reduce::compress(problem, integer_columns, expired)
+        && let Some(smaller) =
+            reduce::compress(scaled.as_ref().unwrap_or(problem), integer_columns, expired)
     {
         let tolerance = settings.tolerance.min(1e-8);
         let setup = start.elapsed();
@@ -1357,7 +1388,6 @@ fn search(
 
     bound = bound.max(pooled);
     let original = problem;
-    let scaled = equilibrate(problem);
     let problem = scaled.as_ref().unwrap_or(original);
     let mut vars = problem.var_bounds();
     let tightened;

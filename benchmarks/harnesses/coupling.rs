@@ -295,8 +295,158 @@ fn dense(n: usize, m: usize, name: &str) {
     );
 }
 
+// A shift leaves the minimizer and derivatives unchanged, even if
+// the represented objective rounds to a constant on the search path.
+struct Quadratic {
+    scale: f64,
+    offset: f64,
+    target: Vec<f64>,
+}
+
+impl Nlp for Quadratic {
+    fn values(&self, x: &[f64], _: &mut [f64]) -> f64 {
+        self.offset
+            + x.iter()
+                .zip(&self.target)
+                .map(|(x, t)| 0.5 * self.scale * (x - t).powi(2))
+                .sum::<f64>()
+    }
+
+    fn derivatives(&self, x: &[f64], g: &mut [f64], _: &mut Entries) {
+        for ((x, t), v) in x.iter().zip(&self.target).zip(g) {
+            *v = self.scale * (x - t);
+        }
+    }
+}
+
+// Add the sum of the equality residuals to the cost, so the exact
+// solution has unit row prices. Neighboring triples share one variable.
+struct Blocks {
+    overlap: bool,
+    offset: f64,
+}
+
+impl Blocks {
+    fn weight(&self, i: usize) -> f64 {
+        if self.overlap {
+            1. + (i * 101 % 4093) as f64
+        } else {
+            1. + (i * 137 % 1009) as f64
+        }
+    }
+}
+
+impl Nlp for Blocks {
+    fn values(&self, x: &[f64], r: &mut [f64]) -> f64 {
+        for (i, t) in r.iter_mut().enumerate() {
+            *t = x[2 * i] + x[2 * i + 1];
+
+            if self.overlap {
+                *t += 0.5 * x[2 * i + 2];
+            }
+        }
+
+        let cost = x
+            .iter()
+            .enumerate()
+            .map(|(i, &t)| {
+                let quartic = if self.overlap { 0.125 * t * t } else { 0. };
+                self.weight(i) * t * t * (0.5 + quartic)
+            })
+            .sum::<f64>();
+        cost + r.iter().sum::<f64>() + self.offset
+    }
+
+    fn derivatives(&self, x: &[f64], g: &mut [f64], j: &mut Entries) {
+        for (i, &v) in x.iter().enumerate() {
+            let quartic = if self.overlap { 0.5 * v * v } else { 0. };
+            g[i] = self.weight(i) * v * (1. + quartic);
+        }
+        for i in 0..x.len() / 2 {
+            g[2 * i] += 1.;
+            g[2 * i + 1] += 1.;
+            j.extend([(i, 2 * i, 1.), (i, 2 * i + 1, 1.)]);
+
+            if self.overlap {
+                g[2 * i + 2] += 0.5;
+                j.push((i, 2 * i + 2, 0.5));
+            }
+        }
+    }
+}
+
+fn stress() {
+    for n in [256, 8192] {
+        for (name, offset, scale, fixed) in [
+            ("shift", 1e20, 3., false),
+            ("steep", 0., 1e20, false),
+            ("fixed", 0., 3., true),
+        ] {
+            let mut target = vec![0.; n];
+
+            let mut lo = vec![f64::NEG_INFINITY; n];
+
+            let mut hi = vec![f64::INFINITY; n];
+
+            if fixed {
+                target[0] = 1e13;
+                lo[0] = target[0];
+                hi[0] = target[0];
+            }
+            let p = Quadratic {
+                offset,
+                scale,
+                target,
+            };
+            run(
+                name,
+                &p,
+                &p.target,
+                Bounds::free(0),
+                Bounds::new(lo, hi).unwrap(),
+            );
+        }
+
+        run(
+            "blocks",
+            &Blocks {
+                overlap: false,
+                offset: 0.,
+            },
+            &vec![0.; n],
+            Bounds::equal_to(vec![0.; n / 2]).unwrap(),
+            Bounds::free(n),
+        );
+    }
+
+    for m in [96, 128] {
+        for name in ["stiff", "mixed", "faces"] {
+            dense(512, m, name);
+        }
+    }
+
+    for n in [513, 8193, 32769] {
+        for (name, offset) in [("overlap", 0.), ("overlap-12", 1e12), ("overlap-20", 1e20)] {
+            run(
+                name,
+                &Blocks {
+                    overlap: true,
+                    offset,
+                },
+                &vec![0.; n],
+                Bounds::equal_to(vec![0.; n / 2]).unwrap(),
+                Bounds::free(n),
+            );
+        }
+    }
+}
+
 fn main() {
     println!("problem\tn\tm\tstatus\tsteps\tseconds\tobjective\tviolation\tkkt\tpoint_error");
+    if std::env::args().any(|arg| arg == "--stress") {
+        return stress();
+    }
+
     for n in [256, 512, 1024] {
         dense(n, n, "square");
         dense(n, n / 4, "near-rows");

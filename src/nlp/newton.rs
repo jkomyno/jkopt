@@ -1,5 +1,6 @@
 //! Dense row projections and matrix-free truncated Newton directions.
 
+use super::sparse::Band;
 use super::{Csr, Derivatives, Model, Point, dot, norm};
 
 // A = L Q, with orthonormal rows in Q. Avoid forming A Aᵀ, especially
@@ -134,6 +135,130 @@ impl<'a> Basis<'a> {
     }
 }
 
+pub(super) fn local_rows(a: &Csr<f64>) -> bool {
+    a.nrows() > 64 && a.nnz() <= a.ncols().saturating_mul(16)
+}
+
+// A projected Newton solve reuses one factorization for many products.
+// Keep storage linear when a long sequence of rows shares local variables.
+enum Projection<'a> {
+    Dense(&'a Csr<f64>, Basis<'a>),
+    Local {
+        factor: Band,
+        a: &'a Csr<f64>,
+        rows: &'a [usize],
+        fixed: Vec<Option<f64>>,
+    },
+}
+
+impl<'a> Projection<'a> {
+    fn factor(
+        a: &'a Csr<f64>,
+        rows: &'a [usize],
+        fixed: &[(usize, f64)],
+        stop: impl Fn() -> bool,
+    ) -> Option<Self> {
+        if stop() {
+            return None;
+        }
+
+        if rows.len() > 64 && local_rows(a) {
+            let mut active = vec![None; a.nrows()];
+
+            let mut mask = vec![None; a.ncols()];
+
+            for &i in rows {
+                active[i] = Some(0.);
+            }
+
+            for &(j, v) in fixed {
+                mask[j] = Some(v);
+            }
+            if let Some(factor) = Band::factor(&a.transpose(), &mask, &active) {
+                return Some(Self::Local {
+                    factor,
+                    a,
+                    rows,
+                    fixed: mask,
+                });
+            }
+        }
+        if rows.len() > 256 {
+            return None;
+        }
+
+        Basis::factor(a, rows, fixed, stop).map(|q| Self::Dense(a, q))
+    }
+
+    fn prices(&self, g: &[f64]) -> Vec<f64> {
+        match self {
+            Self::Dense(_, q) => q.prices(g),
+            Self::Local {
+                factor,
+                a,
+                rows,
+                fixed,
+            } => {
+                let mut y = vec![0.; a.nrows()];
+
+                for &i in *rows {
+                    let (cols, vals) = a.row(i);
+                    y[i] = cols
+                        .iter()
+                        .zip(vals)
+                        .filter(|(j, _)| fixed[**j as usize].is_none())
+                        .map(|(&j, v)| v * g[j as usize])
+                        .sum();
+                }
+
+                factor.solve(&mut y);
+                y
+            }
+        }
+    }
+
+    // Subtract A_freeᵀ (A_free A_freeᵀ)⁻¹ (Ax - b). For a tangent
+    // direction b is zero and fixed entries of x are already zero.
+    fn apply(&self, x: &mut [f64], rhs: Option<&[f64]>) {
+        match self {
+            Self::Dense(a, q) => {
+                if let Some(b) = rhs {
+                    q.correct(a, b, x);
+                } else {
+                    q.project(x);
+                }
+            }
+            Self::Local {
+                factor,
+                rows,
+                fixed,
+                a,
+            } => {
+                let mut y = vec![0.; a.nrows()];
+
+                for &i in *rows {
+                    y[i] = if let Some(b) = rhs {
+                        a.row_product(i, x).value() - b[i]
+                    } else {
+                        a.row_dot(i, x)
+                    };
+                }
+                factor.solve(&mut y);
+
+                for &i in *rows {
+                    let (cols, vals) = a.row(i);
+
+                    for (&j, &v) in cols.iter().zip(vals) {
+                        if fixed[j as usize].is_none() {
+                            x[j as usize] -= v * y[i];
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 impl Model<'_> {
     pub(super) fn dense_rows(
         &self,
@@ -218,8 +343,15 @@ impl Model<'_> {
     // Difference gradients of a single Lagrangian, keeping the multipliers
     // fixed. Invalid probes discard this trial, never the accepted iterate.
     fn product(&self, p: &Point, y: &[f64], v: &[f64]) -> Option<Vec<f64>> {
-        let radius = f64::EPSILON.cbrt() * (1. + norm(&p.x));
-        let h = radius / norm(v);
+        // Preserve the usual norm-scaled probe on balanced models,
+        // but limit each perturbation to a few relative probe radii.
+        // A large fixed coordinate should not drive the difference.
+        let (size, relative) = v.iter().zip(&p.x).fold((0_f64, 0_f64), |(s, r), (v, x)| {
+            (s.max(v.abs()), r.max(v.abs() / (1. + x.abs())))
+        });
+
+        let unit = f64::EPSILON.cbrt();
+        let h = (unit * (1. + norm(&p.x)) / size).min(4. * unit / relative);
 
         if !h.is_normal() || h <= 0. {
             return None;
@@ -284,7 +416,7 @@ impl Model<'_> {
         let n = p.x.len();
         let m = p.g.len();
 
-        if m > 64 || m >= n {
+        if m >= n || (m > 256 && !local_rows(&d.jacobian)) {
             return None;
         }
 
@@ -365,14 +497,13 @@ impl Model<'_> {
         // Solve again on the predicted face. The gradient of the local
         // quadratic can release a coordinate after its neighbors move.
         for pass in 0..=2 {
-            let basis = Basis::factor(&d.jacobian, rows, &fixed, || self.stopped().is_some())?;
+            let basis = Projection::factor(&d.jacobian, rows, &fixed, || self.stopped().is_some())?;
             let y = basis.prices(&d.gradient);
             let project = |x: &mut [f64]| {
-                basis.project(x);
-
                 for &(i, _) in &fixed {
                     x[i] = 0.;
                 }
+                basis.apply(x, None);
             };
 
             let mut step = vec![0.; n];
@@ -381,11 +512,12 @@ impl Model<'_> {
                 step[i] = v;
             }
 
-            basis.correct(&d.jacobian, rhs, &mut step);
+            basis.apply(&mut step, Some(rhs));
+
             let mut grad = d.gradient.clone();
             self.truncated_cg(p, &y, &mut step, &mut grad, project)?;
 
-            basis.correct(&d.jacobian, rhs, &mut step);
+            basis.apply(&mut step, Some(rhs));
             let prices = basis.prices(&grad);
 
             if !fixed.is_empty() {

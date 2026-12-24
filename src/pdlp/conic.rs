@@ -3,6 +3,7 @@
 pub(super) mod assignment;
 #[cfg(feature = "direct")]
 pub(super) mod dense;
+pub(super) mod ellipsoids;
 pub(super) mod epigraph;
 
 use core::ops::Range;
@@ -11,6 +12,7 @@ use super::engine::{
     Centered, DeviceFailure, Engine, Movement, Pending, Steps, cast, halpern_weight,
 };
 use super::{Instant, Scaling, Settings};
+use crate::scalar::Dot;
 use crate::{Csr, Problem, Real, SecondOrderCone};
 
 pub(super) fn exhausted(settings: &Settings, start: Instant, used: u64) -> bool {
@@ -611,46 +613,99 @@ pub(super) fn cone_norm(values: impl Iterator<Item = f64> + Clone) -> f64 {
     }
 }
 
-// Rationalize norm - head near equality. A power-of-two scale keeps
-// compensated squares finite without rounding the input significands.
-fn boundary_difference(head: f64, tail: f64, values: impl Iterator<Item = f64>) -> f64 {
-    let exponent = head.max(f64::MIN_POSITIVE).to_bits() & (0x7ff_u64 << 52);
-    let unit = f64::from_bits(exponent);
-    let h = head / unit;
-    let mut difference = crate::scalar::Dot::default();
-    difference.accumulate(-h, h);
-
-    for v in values {
-        let t = v / unit;
-        difference.accumulate(t, t);
-    }
-    let delta = difference.value() / (tail / unit + h);
-    delta * unit
+// Accumulating a long tail can lose more than a handful of ulps, even
+// when each product is exact. Use the cheap norm only away from a face.
+fn near_boundary(head: f64, tail: f64, length: usize) -> bool {
+    head > 0. && (tail - head).abs() <= (8. + length as f64) * f64::EPSILON * head
 }
 
-pub(super) fn cone_distance(mut values: impl Iterator<Item = f64> + Clone) -> f64 {
-    let head = values.next().expect("cone dimension validated");
-    let tail = cone_norm(values.clone());
+fn scalar(value: f64) -> Dot {
+    Dot {
+        sum: value,
+        error: 0.,
+    }
+}
+
+// Rationalize norm - head near equality. Use a power of two that
+// preserves small tail entries while keeping all squares finite.
+fn boundary_difference(head: Dot, tail: f64, values: impl Iterator<Item = Dot>) -> f64 {
+    let exponent = head.value().max(f64::MIN_POSITIVE).to_bits() >> 52;
+    // Keep h below 2^510 so h² and the sum of squares have headroom.
+    // Tiny heads are scaled up to the binade of one.
+    let shift = if exponent < 1023 {
+        exponent
+    } else {
+        (exponent - 509).max(1023)
+    };
+
+    let unit = f64::from_bits(shift << 52);
+    let mut difference = Dot::default();
+
+    let mut square = |sign: f64, x: Dot| {
+        // Keep the low part of an affine coordinate even when adding it
+        // to the high part rounds back to the same floating-point value.
+        let high = x.value();
+        let rounded = high - x.sum;
+        let low = (x.sum - (high - rounded)) + (x.error - rounded);
+        let v = high / unit;
+        difference.accumulate(sign * v, v);
+
+        if low != 0. {
+            let w = low / unit;
+            difference.accumulate(2. * sign * v, w);
+            difference.accumulate(sign * w, w);
+        }
+    };
+    square(-1., head);
+
+    for v in values {
+        square(1., v);
+    }
+
+    let divisor = tail / unit + head.value() / unit;
+
+    if unit > 1. {
+        difference.value() / (divisor / unit)
+    } else {
+        (difference.value() / divisor) * unit
+    }
+}
+
+pub(super) fn cone_distance(values: impl ExactSizeIterator<Item = f64> + Clone) -> f64 {
+    affine_distance(values.map(scalar))
+}
+
+pub(super) fn affine_distance(mut values: impl ExactSizeIterator<Item = Dot> + Clone) -> f64 {
+    let first = values.next().expect("cone dimension validated");
+    let head = first.value();
+    let tail = cone_norm(values.clone().map(Dot::value));
 
     if !head.is_finite() {
         f64::NAN
     } else if !tail.is_finite() {
-        if !values.clone().all(f64::is_finite) {
+        if !values.clone().all(|v| v.value().is_finite()) {
             return f64::NAN;
         }
 
         // The norm may overflow even when the distance fits.
         let unit = f64::from_bits(2046_u64 << 52);
-        let scaled = cone_norm(values.map(|v| v / unit));
+        let scaled = cone_norm(values.map(|v| v.value() / unit));
         (scaled - head / unit) * core::f64::consts::FRAC_1_SQRT_2 * unit
-    } else if head > 0. && (tail - head).abs() <= 8. * f64::EPSILON * head {
-        boundary_difference(head, tail, values).max(0.) * core::f64::consts::FRAC_1_SQRT_2
+    } else if near_boundary(head, tail, values.len()) {
+        boundary_difference(first, tail, values).max(0.) * core::f64::consts::FRAC_1_SQRT_2
     } else if tail <= head {
-        0.0
+        0.
     } else if tail <= -head {
         head.hypot(tail)
     } else {
-        (tail - head) * core::f64::consts::FRAC_1_SQRT_2
+        let scale = core::f64::consts::FRAC_1_SQRT_2;
+        let gap = tail - head;
+
+        if gap.is_finite() {
+            gap * scale
+        } else {
+            tail * scale - head * scale
+        }
     }
 }
 
@@ -671,28 +726,47 @@ fn project_cone<T: Real>(values: &mut [T]) {
         norm = cone_norm(tail.iter().map(|v| v.to_f64() / unit));
         t /= unit;
     }
-    if norm <= t {
-        return;
-    }
 
-    // A point close to the negative cone can project to a nonzero
-    // vector even when the rounded tail length equals -t.
-    let new_head = if t < 0. && (norm + t).abs() <= 8. * f64::EPSILON * (-t) {
-        0.5 * boundary_difference(-t, norm, tail.iter().map(|v| v.to_f64() / unit)).max(0.)
+    // A long sum can round either way. Near the positive face the
+    // rounded norm can lie inside the cone, and near the negative face
+    // even an apparent zero projection can have a nonzero head.
+    let new_head = if near_boundary(t.abs(), norm, tail.len()) {
+        let delta = boundary_difference(
+            scalar(t.abs()),
+            norm,
+            tail.iter().map(|v| scalar(v.to_f64() / unit)),
+        )
+        .max(0.);
+
+        if t > 0. && delta == 0. {
+            return;
+        }
+        norm = t.abs() + delta;
+        t.max(0.) + 0.5 * delta
+    } else if norm <= t {
+        return;
     } else if norm <= -t {
         0.
     } else {
-        0.5 * norm + 0.5 * t
+        norm.midpoint(t)
     };
     *head = T::from_f64(new_head * unit);
-    let factor = if new_head == 0. {
-        T::ZERO
-    } else {
-        T::from_f64(new_head / norm)
-    };
+
+    // A small factor may underflow in the working precision even
+    // when the projected components are representable.
+    if new_head == 0. {
+        tail.fill(T::ZERO);
+        return;
+    }
+    let factor = new_head / norm;
 
     for value in tail {
-        *value *= factor;
+        let v = value.to_f64();
+        *value = T::from_f64(if !factor.is_normal() {
+            (v / norm) * new_head
+        } else {
+            v * factor
+        });
     }
 }
 
@@ -700,6 +774,47 @@ fn project_cone<T: Real>(values: &mut [T]) {
 mod tests {
     use super::super::engine::testing::Random;
     use super::*;
+
+    #[test]
+    fn long_tail_energy_survives_rounding_on_both_faces() {
+        let base = 2f64.powi(53);
+        let mut v = vec![2f64.powi(26); 4098];
+        v[0] = base + 512.;
+        v[1] = base;
+        let miss = cone_distance(v.iter().copied());
+        assert!(
+            (miss - 512. * core::f64::consts::FRAC_1_SQRT_2).abs() < 1e-9,
+            "distance={miss}"
+        );
+        let mut projected = v.clone();
+        project_cone(&mut projected);
+        assert_eq!(projected[0], base + 768.);
+        assert_eq!(projected[1], base - 256.);
+        v[0] = -v[0];
+        project_cone(&mut v);
+        assert!((v[0] - 256.).abs() < 1e-9, "head={}", v[0]);
+    }
+
+    #[test]
+    fn distance_remains_finite_when_the_unscaled_difference_overflows() {
+        let miss = cone_distance([-1e308, 1.25e308].into_iter());
+        assert!(
+            (miss / 1e308 - 2.25 * core::f64::consts::FRAC_1_SQRT_2).abs() < 1e-14,
+            "distance={miss}"
+        );
+    }
+
+    #[test]
+    fn narrow_projection_retains_tail_when_factor_underflows() {
+        let mut tiny = [f64::from_bits(1), f64::from_bits(5)];
+        project_cone(&mut tiny);
+        assert_eq!(tiny, [f64::from_bits(3); 2]);
+
+        let s = 2f32.powi(120);
+        let mut point = [-s, s, 1.];
+        project_cone(&mut point);
+        assert_eq!(point, [2f32.powi(-122), 2f32.powi(-122), 0.]);
+    }
 
     #[test]
     fn reject_overflow_in_optional_cone_transforms() {

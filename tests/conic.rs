@@ -895,3 +895,152 @@ fn flat_quadratic_rays_must_respect_the_original_rows() {
     assert!(proof.verify(&p));
     assert!(!proof.verify(&make(0)));
 }
+
+fn cone_at_start(p: &Problem, x: &[f64], y: &[f64]) -> jkopt::Solution {
+    let mut solver = Solver::new(
+        p,
+        Settings {
+            iteration_limit: 0,
+            ..settings(Precision::F64)
+        },
+    )
+    .unwrap();
+    solver.warm_start(x, y).unwrap();
+    solver.solve()
+}
+
+#[test]
+fn rounded_affine_coordinates_cannot_conceal_a_unit_cone_violation() {
+    for (row, delta) in [(0, -1.), (1, 1.)] {
+        let p = Problem::minimize(
+            vec![0.; 2],
+            Csr::from_triplets(2, 2, [(0, 0, 1.), (1, 0, 1.), (row, 1, delta)]).unwrap(),
+            Bounds::free(2),
+            Bounds::free(2),
+        )
+        .unwrap()
+        .with_cones(vec![SecondOrderCone::new(0, vec![0.; 2]).unwrap()])
+        .unwrap();
+        let r = cone_at_start(&p, &[1e16, 1.], &[0.; 2]);
+        assert_eq!(
+            r.status,
+            Status::IterationLimit,
+            "row={row}, residual={:?}",
+            r.residuals
+        );
+        assert!((r.residuals.primal - core::f64::consts::FRAC_1_SQRT_2).abs() < 1e-15);
+    }
+}
+
+#[test]
+fn a_large_cost_elsewhere_cannot_validate_an_invalid_cone_price() {
+    // min -x + 1e12 z, with (x, 0) in K, x <= 2 and z >= 0.
+    // The true optimum is -2. A negative cone head falsely supports zero.
+    let p = Problem::minimize(
+        vec![-1., 1e12],
+        Csr::from_triplets(2, 2, [(0, 0, 1.)]).unwrap(),
+        Bounds::free(2),
+        Bounds::new(vec![f64::NEG_INFINITY, 0.], vec![2., f64::INFINITY]).unwrap(),
+    )
+    .unwrap()
+    .with_cones(vec![SecondOrderCone::new(0, vec![0.; 2]).unwrap()])
+    .unwrap();
+    let r = cone_at_start(&p, &[0.; 2], &[-1., 0.]);
+    assert_eq!(r.status, Status::IterationLimit, "{:?}", r.residuals);
+    assert!(r.residuals.dual >= 0.5);
+    assert_eq!(
+        cone_at_start(&p, &[2., 0.], &[0.; 2]).status,
+        Status::Optimal
+    );
+}
+
+#[test]
+fn shifted_ellipsoid_with_active_bounds_solves_in_a_short_budget() {
+    let n = 8192;
+    let a: Vec<_> = (0..n)
+        .map(|j| (if j % 2 == 0 { 1. } else { -1. }) * 2f64.powi((j % 31) as i32 - 15))
+        .collect();
+
+    let mut offset = vec![0.25; n + 1];
+    // In cone coordinates the maximizer has half its entries at their
+    // cap 1/2 and the other half equal to one, with a common dual price.
+    offset[0] = (0.625 * n as f64).sqrt();
+    let cap: Vec<_> = a
+        .iter()
+        .map(|&v| if v > 0. { 0.25 / v } else { f64::INFINITY })
+        .collect();
+
+    let p = Problem::maximize(
+        a.clone(),
+        Csr::from_triplets(n + 1, n, a.iter().enumerate().map(|(i, &v)| (i + 1, i, v))).unwrap(),
+        Bounds::free(n + 1),
+        Bounds::at_most(cap).unwrap(),
+    )
+    .unwrap()
+    .with_cones(vec![SecondOrderCone::new(0, offset).unwrap()])
+    .unwrap();
+
+    let mut solver = Solver::new_socp(
+        &p,
+        Settings {
+            iteration_limit: 128,
+            tolerance: 1e-10,
+            ..settings(Precision::F64)
+        },
+    )
+    .unwrap();
+    let r = solver.solve();
+    assert_eq!(
+        r.status,
+        Status::Optimal,
+        "objective={} residual={:?} steps={}",
+        r.objective,
+        r.residuals,
+        r.iterations
+    );
+    assert!((r.objective - 0.5 * n as f64).abs() < 1e-8);
+    assert!(
+        r.x.iter()
+            .zip(&a)
+            .all(|(x, a)| (a * x - if *a > 0. { 0.25 } else { 0.75 }).abs() < 1e-10)
+    );
+    assert_eq!(solver.solve().iterations, 0);
+
+    // Cap every coordinate so the entire ball constraint goes slack,
+    // then reverse the objective and let all axes move again.
+    let lo = a
+        .iter()
+        .map(|&v| if v < 0. { 0.25 / v } else { f64::NEG_INFINITY })
+        .collect();
+    solver
+        .set_var_bounds(Bounds::new(lo, p.var_bounds().upper().to_vec()).unwrap())
+        .unwrap();
+    let slack = solver.solve();
+    assert_eq!(slack.status, Status::Optimal);
+    assert_eq!(slack.objective, 0.25 * n as f64);
+    assert!(slack.y.iter().all(|v| *v == 0.));
+    solver
+        .set_objective(a.iter().map(|v| -v).collect())
+        .unwrap();
+    let reversed = solver.solve();
+    assert_eq!(reversed.status, Status::Optimal);
+    assert!((reversed.objective / n as f64 - 0.25 - 0.625_f64.sqrt()).abs() < 1e-10);
+}
+
+#[test]
+fn shared_ellipsoid_coordinates_still_use_the_general_solver() {
+    let p = Problem::maximize(
+        vec![1., 0.],
+        Csr::from_triplets(3, 2, [(1, 0, 1.), (2, 0, 1.)]).unwrap(),
+        Bounds::free(3),
+        Bounds::free(2),
+    )
+    .unwrap()
+    .with_cones(vec![SecondOrderCone::new(0, vec![1., 0., 0.]).unwrap()])
+    .unwrap();
+    let r = Solver::new_socp(&p, settings(Precision::F64))
+        .unwrap()
+        .solve();
+    assert_eq!(r.status, Status::Optimal);
+    assert!((r.objective - core::f64::consts::FRAC_1_SQRT_2).abs() < 1e-7);
+}
