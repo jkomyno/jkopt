@@ -194,3 +194,8 @@ harness = false
 name = "trajectory"
 path = "benchmarks/harnesses/trajectory.rs"
 harness = false
+
+[[bench]]
+name = "known_optima"
+path = "benchmarks/harnesses/known_optima.rs"
+harness = false
