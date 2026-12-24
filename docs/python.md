@@ -100,6 +100,13 @@ for each scenario. Keep callback shapes, labels and bounds fixed across
 evaluations. A `Terms` object expires when the callback returns.
 Use `Dual.square()` and `Dual.sin_cos()` to preserve derivatives.
 
+## Solve team escape games
+
+See the [three-corridor example](games.md#try-three-corridors) for
+`jkopt.game.routes`, `Game.solve`, joint policy sampling and `Game.score`.
+Install the current checkout with `pip install .` if your wheel predates
+these modules.
+
 ## Matrix and session API
 
 ```python

@@ -54,6 +54,10 @@ alone cannot reveal a turn.
 
 ## Assignment and the finite game
 
+For games where both teams choose mixed strategies over routes, see
+[team tag and escape](games.md). The flight controller optimizes against
+a supplied set of motion scenarios.
+
 Each `Scenario` contains one joint forecast. Its positions are indexed by
 future step and role. All forecasts have the same positive horizon $H$ and
 one role per agent. A role can represent an evader or a desired formation

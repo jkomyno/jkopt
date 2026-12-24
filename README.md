@@ -103,13 +103,14 @@ Exit status is `0` for optimal, `1` for any other stop reason, and `2` for inval
 | Goal | Start with | Guide |
 | --- | --- | --- |
 | Solve LP, MILP, QP, or SOCP in Python | `jkopt.Model` or `jkopt.Problem` + `jkopt.Solver` | [docs/python.md](docs/python.md) |
-| Optimize joint trajectories with SQP or sequential convex programming | Implement `trajectory::Model` | [Shooting methods and double integrators](docs/trajectory.md) |
+| Optimize joint trajectories with SQP or sequential convex programming | `trajectory::Model` or [`jkopt.trajectory.Model`](docs/python.md#define-a-trajectory-model) | [Shooting methods and double integrators](docs/trajectory.md) |
+| Solve one-vs-many and team escape games | `game::Game`, `jkopt.game.Game` or [C](capi/README.md#team-games) | [Mixed strategies and safe areas](docs/games.md) |
 | Plan coordinated planar flight under uncertain motion | `flight::Controller::step` or [`jkopt.flight.Controller`](docs/python.md#plan-coordinated-flight) | [Simulation and Lean proofs](docs/flight.md) |
 | Minimize a smooth nonlinear function in Rust | Implement `Nlp` and call `solve_nlp` | [Nonlinear examples and limits](benchmarks/nlp.md) |
 | Plug into existing CVXPY models | `prob.solve(solver=JKOPT())` | [docs/python.md](docs/python.md) |
 | Differentiate LP/QP solutions (JVP/VJP) | `jkopt.solve_and_derivative` / `QpLayer` | [docs/python.md](docs/python.md) |
 | Batched GPU quadratic projections in PyTorch | `jkopt.QuadraticLayer` | [docs/research.md](docs/research.md) |
-| Course assignments and runnable notebooks | [Four interactive notebooks](#interactive-notebooks) | [Teaching guide](docs/teaching.md) |
+| Course assignments and runnable notebooks | [Five interactive notebooks](#interactive-notebooks) | [Teaching guide](docs/teaching.md) |
 | Embed from C or C++ | `jkopt.h` (`libjkopt_c`) | [capi/README.md](capi/README.md) |
 | Replay proofs independently in Lean 4 | `mise run check-lean` | [verification/README.md](verification/README.md) |
 
@@ -123,6 +124,7 @@ Run the cells, then press **Play** or drag the slider to inspect a particular so
 | [CVXPY and sensitivity](examples/notebooks/02_cvxpy_and_sensitivity.ipynb) | Compare a derivative with repeated QP solves. | [![Open sensitivity in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jkomyno/jkopt/blob/main/examples/notebooks/02_cvxpy_and_sensitivity.ipynb) |
 | [MILP production planning](examples/notebooks/03_milp_scheduling.ipynb) | Find the fee where expansion stops paying off. | [![Open MILP in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jkomyno/jkopt/blob/main/examples/notebooks/03_milp_scheduling.ipynb) |
 | [Multi-agent flight](examples/notebooks/04_multi_agent_flight.ipynb) | Solve a minimax game and animate five feedback updates. | [![Open flight in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jkomyno/jkopt/blob/main/examples/notebooks/04_multi_agent_flight.ipynb) |
+| [Team escape games](examples/notebooks/05_escape_games.ipynb) | Compare joint strategies for one-vs-many and team tag games. Animate a run to safety. | [![Open escape games in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jkomyno/jkopt/blob/main/examples/notebooks/05_escape_games.ipynb) |
 
 ## Devices and precision
 
