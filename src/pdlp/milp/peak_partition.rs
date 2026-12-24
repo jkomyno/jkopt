@@ -269,6 +269,8 @@ struct Search<'a> {
     winner: [u32; 5],
     best: u32,
     visited: u32,
+    cutoff: usize,
+    limit: u32,
     stop: &'a dyn Fn() -> bool,
     first: &'a mut dyn FnMut(),
 }
@@ -321,7 +323,7 @@ impl Search<'_> {
     fn bound(&mut self, state: State, mask: u32, load: Loads, groups: usize) -> bool {
         self.visited += 1;
 
-        if self.visited.is_multiple_of(8192) && (self.visited >= 1 << 27 || (self.stop)()) {
+        if self.visited.is_multiple_of(8192) && (self.visited >= self.limit || (self.stop)()) {
             return false;
         }
 
@@ -348,6 +350,11 @@ impl Search<'_> {
         if cost >= self.best {
             return true;
         }
+        if groups == self.cutoff {
+            self.best = cost;
+            return true;
+        }
+
         self.groups[groups - 1] = mask;
         next.used |= mask;
         let unused = u32::MAX >> (WIDTH - self.weights.len()) & !next.used;
@@ -426,6 +433,8 @@ pub(super) fn trial(
         winner: [0; 5],
         best: u32::MAX,
         visited: 0,
+        cutoff: 0,
+        limit: 1 << 27,
         stop: &stop,
         first: &mut first,
     };
@@ -435,14 +444,35 @@ pub(super) fn trial(
         peak: model.allowance,
         remaining,
     };
-    let complete = search.choose(
-        start,
-        0,
-        u32::MAX >> (WIDTH - n),
-        [0; WIDTH],
-        model.first_size as u32,
-        m,
-    );
+
+    let visit = |search: &mut Search<'_>| {
+        search.choose(
+            start,
+            0,
+            u32::MAX >> (WIDTH - n),
+            [0; WIDTH],
+            model.first_size as u32,
+            m,
+        )
+    };
+
+    // Minimize the residual-average bound over the first two groups.
+    // Only an exhaustive pass certifies this stronger lower bound.
+    let mut lower = None;
+
+    if m >= 4 && model.first_size > search.size {
+        search.cutoff = m - 1;
+        search.limit = 1 << 16;
+
+        if visit(&mut search) {
+            lower = Some(search.best - total(&model.allowance));
+        }
+
+        search.best = u32::MAX;
+        search.cutoff = 0;
+        search.limit = 1 << 27;
+    }
+    let complete = visit(&mut search);
 
     if search.best == u32::MAX {
         return None;
@@ -477,6 +507,8 @@ pub(super) fn trial(
 
     let lower = if complete {
         point.objective
+    } else if let Some(value) = lower {
+        f64::from(value)
     } else {
         remaining
             .iter()
@@ -594,6 +626,19 @@ mod tests {
             let (p, ids) = model(&weights, &sizes, 1.);
             assert!(Model::read(&p, &ids).is_none());
         }
+    }
+
+    #[test]
+    fn interrupted_search_prices_the_larger_group_before_averaging() {
+        use std::cell::Cell;
+        let weights: Vec<_> = (0..18).map(|i| vec![2, i]).collect();
+        let (p, ids) = model(&weights, &[6, 4, 4, 4], 0.);
+        let first = Cell::new(false);
+        let (point, bound) = trial(&p, &ids, || first.get(), || first.set(true)).unwrap();
+        // Six jobs incur at least 12 - 2 on the first resource. The second
+        // has total weight 153, so its largest load is at least 39.
+        assert!(bound.unwrap() >= 47.);
+        assert!(bound.unwrap() <= point.objective);
     }
 
     #[test]

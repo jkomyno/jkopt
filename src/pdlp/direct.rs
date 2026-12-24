@@ -19,12 +19,16 @@ use faer::{Conj, MatMut, Par, Side};
 
 use super::kkt::{self, Kkt, Products};
 use super::{Instant, Residuals, Settings, SettingsError, Solution, Status};
-use crate::problem::Problem;
+use crate::{Csr, Problem};
 
 const PIVOT_EPSILON: f64 = 1e-14;
 const PIVOT_DELTA: f64 = 1e-9;
 const PRIMAL_REGULARIZATION: f64 = 1e-6;
 const PENALTY: f64 = 1.0;
+/// A diagonal majorizer adds damping to the primal step. Use a stronger
+/// box penalty and keep the scaled equality shift at 1e-6 to start.
+const MAJORIZED_BOX: f64 = 8.0;
+const MAJORIZED_EQUALITY: f64 = 1e6;
 /// Stronger penalty for the rows whose projection always lands on their fixed value.
 const EQUALITY_PENALTY: f64 = 100.0;
 const RELAXATION: f64 = 1.6;
@@ -166,6 +170,7 @@ impl Factorization {
         equilibration: &Equilibration,
         penalties: &[f64],
         diagonal: &mut [f64],
+        proximal: Option<&Csr<f64>>,
     ) -> Result<(Self, SparseColMat<usize, f64>), SettingsError> {
         let cols = problem.num_vars();
         let rows = problem.num_rows();
@@ -175,13 +180,15 @@ impl Factorization {
 
         // Eliminate the variable-bound duals. Their scaled identity D
         // adds D² R to the primal diagonal without creating any fill.
-        let q = problem.quadratic();
+        let q = problem.quadratic().filter(|_| proximal.is_none());
         let extra = q.map_or(0, |q| q.nnz() / 2);
         let mut upper = Upper::new(size, problem.constraints().nnz() + extra);
 
         for (j, base) in diagonal.iter_mut().enumerate() {
             // Problem validates exact symmetry, so row j supplies column j.
-            if let Some(q) = q {
+            if let Some(scaled) = proximal {
+                *base += scaled.row(j).1.iter().map(|v| v.abs()).sum::<f64>();
+            } else if let Some(q) = q {
                 let (indices, values) = q.row(j);
 
                 for (&i, &v) in indices.iter().zip(values) {
@@ -338,6 +345,7 @@ pub(super) struct Direct {
     /// The factor applied to every setup penalty, kept between solves.
     penalty_scale: f64,
     diagonal: Vec<f64>,
+    proximal: Option<Csr<f64>>,
     var_scale: Vec<f64>,
     objective: Vec<f64>,
     x: Vec<f64>,
@@ -355,13 +363,52 @@ impl Direct {
         // Equality weights are chosen at setup. Keeping them fixed lets a
         // later bound update change the box without changing the factorization.
         let equilibration = Equilibration::new(problem);
+        // For sparse equalities coupled by a much wider Hessian, keep
+        // curvature out of the elimination graph. In scaled coordinates
+        // D = diag(|Q| 1) makes D - Q positive semidefinite by diagonal
+        // dominance. The proximal term (D - Q)(x⁺ - x) vanishes at a fixed point.
+        let proximal = problem
+            .quadratic()
+            .filter(|q| {
+                cols >= 4096
+                    && rows > 0
+                    && rows < cols
+                    && q.nnz() > 2 * cols
+                    && q.nnz() <= 16 * cols
+                    && problem.constraints().nnz() <= 4 * rows
+                    && (0..cols).any(|j| q.row(j).0.iter().any(|&i| j.abs_diff(i as usize) > 64))
+                    && problem.row_bounds().lower() == problem.row_bounds().upper()
+                    && problem
+                        .var_bounds()
+                        .lower()
+                        .iter()
+                        .chain(problem.var_bounds().upper())
+                        .all(|v| v.is_finite())
+            })
+            .map(|q| {
+                let mut scaled = q.clone();
+                let signed: Vec<_> = equilibration
+                    .vars
+                    .iter()
+                    .map(|v| v * problem.sense().sign())
+                    .collect();
+                scaled.scale(&equilibration.vars, &signed);
+                scaled
+            });
+
         // When curvature shrinks the primal coordinates, the corresponding
         // equality rows need larger multipliers to restore feasibility.
         // Cap the increase to keep the negative KKT diagonal away from zero.
         let penalties: Vec<_> = box_bounds(problem)
             .zip(&equilibration.rows)
             .map(|((&lo, &hi), &scale)| {
-                if lo != hi {
+                if proximal.is_some() {
+                    if lo == hi {
+                        MAJORIZED_EQUALITY
+                    } else {
+                        MAJORIZED_BOX
+                    }
+                } else if lo != hi {
                     PENALTY
                 } else if problem.quadratic().is_some() {
                     EQUALITY_PENALTY * scale.powi(2).clamp(1.0, EQUALITY_PENALTY)
@@ -374,8 +421,13 @@ impl Direct {
         // Save the unpenalized diagonal to avoid subtracting nearly
         // equal quantities when the penalty decreases.
         let mut diagonal = vec![PRIMAL_REGULARIZATION; cols];
-        let (factorization, matrix) =
-            Factorization::new(problem, &equilibration, &penalties, &mut diagonal)?;
+        let (factorization, matrix) = Factorization::new(
+            problem,
+            &equilibration,
+            &penalties,
+            &mut diagonal,
+            proximal.as_ref(),
+        )?;
         let size = factorization.symbolic.nrows();
 
         Ok(Self {
@@ -384,6 +436,7 @@ impl Direct {
             matrix,
             penalty_scale: 1.0,
             diagonal,
+            proximal,
             var_scale: equilibration.vars,
             objective: vec![0.0; cols],
             x: vec![0.0; cols],
@@ -407,6 +460,12 @@ impl Direct {
     }
 
     pub(super) fn enable_interior(&mut self, problem: &Problem) {
+        // A Newton trial would restore the full Hessian. Leave it for
+        // the delayed rescue if the cheaper iterations stall.
+        if self.proximal.is_some() {
+            return;
+        }
+
         // Off-diagonal curvature couples columns and can make each Newton
         // step more expensive than many solves on the cached ADMM factor.
         // Only expand the budget when Q adds no edges to the KKT graph.
@@ -777,6 +836,13 @@ impl Direct {
                 + d * (split.penalty * split.z - split.lambda);
         }
 
+        if let Some(q) = &self.proximal {
+            for (j, rhs) in primal.iter_mut().enumerate() {
+                *rhs +=
+                    (self.diagonal[j] - PRIMAL_REGULARIZATION) * self.x[j] - q.row_dot(j, &self.x);
+            }
+        }
+
         for (rhs, split) in dual.iter_mut().zip(&self.split) {
             *rhs = split.z - split.lambda / split.penalty;
         }
@@ -819,7 +885,52 @@ fn box_bounds(problem: &Problem) -> impl Iterator<Item = (&f64, &f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Bounds, Csr};
+    use crate::Bounds;
+
+    #[test]
+    fn coupled_box_majorization_preserves_original_curvature_and_prices() {
+        let n = 4096;
+        let q = Csr::from_triplets(
+            n,
+            n,
+            (0..n).flat_map(|j| {
+                [
+                    (j, j, -4.),
+                    (j, (j + 1031) % n, -1.),
+                    (j, (j + n - 1031) % n, -1.),
+                ]
+            }),
+        )
+        .unwrap();
+
+        let problem = Problem::maximize(
+            (0..n).map(|j| if j % 2 == 0 { -1. } else { 0. }).collect(),
+            Csr::from_triplets(n / 2, n, (0..n).map(|j| (j / 2, j, 1.))).unwrap(),
+            Bounds::equal_to(vec![1.; n / 2]).unwrap(),
+            Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+        )
+        .unwrap()
+        .with_quadratic(q)
+        .unwrap();
+        let mut direct = Direct::new(&problem).unwrap();
+        let mut center = crate::pdlp::Point::zero(&problem);
+        let settings = Settings {
+            tolerance: 1e-9,
+            iteration_limit: 512,
+            ..Settings::default()
+        };
+        let result = direct.solve(&problem, &settings, &mut center);
+        assert_eq!(result.status, Status::Optimal);
+        assert!(
+            result
+                .x
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .all(|pair| (pair[0] - 0.25).abs() < 1e-8 && (pair[1] - 0.75).abs() < 1e-8)
+        );
+        assert!(result.y.iter().all(|v| (v + 3.5).abs() < 1e-8));
+    }
 
     #[test]
     fn slow_consensus_switches_to_newton_within_the_original_budget() {

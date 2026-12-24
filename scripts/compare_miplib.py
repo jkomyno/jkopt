@@ -21,6 +21,7 @@ from time import perf_counter
 
 import highspy
 from check_milp import verify
+from report_miplib import reference_option, reference_rows
 from run_stress import ROOT, measure
 
 TOL = 1e-8
@@ -349,11 +350,11 @@ def compare(row, index, binary, seconds, wall, cap, cache=None, *, others=None, 
         for position, label in enumerate(order, 1):
             point = Path(tmp) / f"{label}.tsv"
             if label == HIGHS:
-                command = worker("highs", path, str(seconds))
+                command = worker("highs", path, str(seconds), point)
             elif label.startswith("Gurobi-"):
                 command = worker("gurobi", path, str(seconds), point)
             elif label.startswith("SCIP-"):
-                command = worker("scip", path, str(seconds))
+                command = worker("scip", path, str(seconds), point)
             else:
                 command = [
                     binary if label == "jkopt" else baseline,
@@ -379,8 +380,9 @@ def compare(row, index, binary, seconds, wall, cap, cache=None, *, others=None, 
             run = dict(failure) if failure else solve(command, path, wall)
             if not failure:
                 run["check"] = audit(row, run, sign, gap=gap)
-                if (label in ("jkopt", "baseline") or label.startswith("Gurobi-")) and "objective" in run and not run["check"]:
-                    run["check"] = check_point(path, point, run["objective"], wall)
+                if "objective" in run:
+                    error = check_point(path, point, run["objective"], wall)
+                    run["check"] = " | ".join(filter(None, (run["check"], error)))
             if "objective" in run and "bound" in run:
                 cost, bound = float(run["objective"]), float(run["bound"])
                 run["gap"] = sign * (cost - bound) / max(1.0, abs(cost))
@@ -434,7 +436,7 @@ def main():
         "--solvers",
         nargs="+",
         choices=["highs", "scip", "gurobi"],
-        help="reference solvers to run beside jkopt (default highs, ignored with --baseline)",
+        help="reference solvers to run beside jkopt (default highs unless --baseline is set)",
     )
     parser.add_argument("--seconds", type=float, default=5.0, help="solver time limit")
     parser.add_argument(
@@ -450,6 +452,7 @@ def main():
         default=256,
         help="report larger expanded inputs as TooLarge without solving (default 256)",
     )
+    reference_option(parser)
     args = parser.parse_args()
     if args.gap is not None and not 0 < args.gap < 1:
         parser.error("expected a gap between 0 and 1")
@@ -470,7 +473,7 @@ def main():
         if args.baseline is not None or args.solvers:
             parser.error("--jkopt-only cannot be combined with --baseline or --solvers")
         others = []
-    elif args.baseline is not None:
+    elif args.baseline is not None and not args.solvers:
         others = ["baseline"]
     else:
         solvers = args.solvers or ["highs"]
@@ -486,8 +489,9 @@ def main():
                 parser.error("use uv run --with gurobipy scripts/compare_miplib.py for Gurobi")
             labels["gurobi"] = "Gurobi-" + ".".join(map(str, gurobipy.gurobi.version()))
         others = [labels[s] for s in dict.fromkeys(solvers)]
-    with args.manifest.open(newline="") as source:
-        rows = list(enumerate(csv.DictReader(source, delimiter="\t")))
+        if args.baseline is not None:
+            others.insert(0, "baseline")
+    rows = list(enumerate(reference_rows(args.manifest, args.exact_references)))
     if args.names:
         missing = set(args.names) - {row["name"] for _, row in rows}
         if missing:

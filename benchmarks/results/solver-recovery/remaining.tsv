@@ -1,0 +1,53 @@
+manifest	name	limit_s	status	relative_gap	largest_residual_or_missing_result	residual_value
+cblib	db-plane-strain-prism	15.0	TimeLimit	0.23721786904939826	gap	0.23721786904939826
+cblib	db-plate-yield-line	15.0	TimeLimit	0.42019071470134356	gap	0.42019071470134356
+cblib	db-plate-yield-line-fox	15.0	TimeLimit	0.34791465271412386	dual	70.14148885190878
+cblib	db-shear-wall	15.0	TimeLimit	0.015458606804858005	gap	0.015458606804858005
+cblib	joint_FC_12	15.0	TimeLimit	0.1227885635176924	gap	0.1227885635176924
+cblib	joint_FC_5	15.0	TimeLimit	0.12290175329714567	gap	0.12290175329714567
+cblib	joint_FC_7	15.0	TimeLimit	0.1317855543639834	gap	0.1317855543639834
+cblib	joint_FC_8	15.0	TimeLimit	0.12276374046962046	gap	0.12276374046962046
+cblib	joint_FC_9	15.0	TimeLimit	0.12290557041480807	gap	0.12290557041480807
+cblib	strictmin_2D_43_dual	15.0	TimeLimit	0.05582842895630307	dual	0.08644685986341005
+cblib	strictmin_2D_43_primal	15.0	TimeLimit	0.0007721425833619025	primal	0.09424794253730516
+difficult	pb-market-split8-70-4	60.0	TimeLimit	-	incumbent	-
+holdout	berlin_5_8_0	5.0	TimeLimit	0.42222222222222205	optimality proof	-
+holdout	bienst2	5.0	TimeLimit	0.7185667710192637	optimality proof	-
+holdout	csched010	5.0	TimeLimit	0.2601897390822879	optimality proof	-
+holdout	misc07	5.0	TimeLimit	0.06939501779359401	optimality proof	-
+holdout	neos-1396125	5.0	TimeLimit	0.33334646035091237	optimality proof	-
+holdout	neos-480878	5.0	TimeLimit	0.024109738627883622	optimality proof	-
+miplib	bppc4-08	5.0	TimeLimit	0.018867924528301886	optimality proof	-
+miplib	csched007	5.0	TimeLimit	0.2490162436403364	optimality proof	-
+miplib	csched008	5.0	TimeLimit	0.011560693641618497	optimality proof	-
+miplib	gen-ip002	5.0	TimeLimit	0.00572731665876436	optimality proof	-
+miplib	gen-ip054	5.0	TimeLimit	0.009570383158638753	optimality proof	-
+miplib	glass4	5.0	TimeLimit	0.6000010771272456	optimality proof	-
+miplib	gmu-35-40	5.0	TimeLimit	0.0006279485744688525	optimality proof	-
+miplib	gmu-35-50	5.0	TimeLimit	0.0012616175300842415	optimality proof	-
+miplib	graphdraw-domain	5.0	TimeLimit	0.542702022773122	optimality proof	-
+miplib	ic97_potential	5.0	TimeLimit	0.04822834645669291	optimality proof	-
+miplib	mad	5.0	TimeLimit	0.17319999999999436	optimality proof	-
+miplib	markshare2	5.0	TimeLimit	1.0	optimality proof	-
+miplib	mas74	5.0	TimeLimit	0.06069839517708803	optimality proof	-
+miplib	mas76	5.0	TimeLimit	0.009425728984605855	optimality proof	-
+miplib	neos-2657525-crna	5.0	TimeLimit	1.0	optimality proof	-
+miplib	neos-3627168-kasai	5.0	TimeLimit	0.05560371755408366	optimality proof	-
+miplib	neos-3754480-nidda	5.0	TimeLimit	48.38027453034085	optimality proof	-
+miplib	neos-4338804-snowy	5.0	TimeLimit	0.6621526967079125	optimality proof	-
+miplib	neos-4954672-berkel	5.0	TimeLimit	0.40551412209899373	optimality proof	-
+miplib	neos-860300	5.0	TimeLimit	0.18312006330055758	optimality proof	-
+miplib	neos17	5.0	TimeLimit	0.13699696273592382	optimality proof	-
+miplib	neos5	5.0	TimeLimit	0.07333333333332925	optimality proof	-
+miplib	pk1	5.0	TimeLimit	0.43639990290805086	optimality proof	-
+miplib	ran14x18-disj-8	5.0	TimeLimit	0.32321522434021743	optimality proof	-
+miplib	timtab1	5.0	TimeLimit	0.6236957811267264	optimality proof	-
+miplib	tr12-30	5.0	TimeLimit	0.13111309677527547	optimality proof	-
+transfer	gen-ip021	5.0	TimeLimit	0.007590639530837125	optimality proof	-
+transfer	neos-2652786-brda	5.0	TimeLimit	1.0	optimality proof	-
+transfer	supportcase20	5.0	TimeLimit	0.8073854374200282	optimality proof	-
+unseen	neos-1430701	5.0	TimeLimit	0.012987012987012988	optimality proof	-
+unseen	neos-2656603-coxs	60.0	TimeLimit	-	infeasibility proof	-
+unseen	neos-5140963-mincio	5.0	TimeLimit	0.20889122688608555	optimality proof	-
+unseen	sp98ir	5.0	TimeLimit	0.020044833359389825	optimality proof	-
+unseen	timtab1CUTS	5.0	TimeLimit	0.3113390919513833	optimality proof	-

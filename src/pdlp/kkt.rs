@@ -59,6 +59,35 @@ fn worse(a: f64, b: f64) -> f64 {
     }
 }
 
+// Keep the fast sum of squares in the ordinary range. Fold exceptional
+// terms into a scaled norm before a square or a partial sum overflows.
+#[derive(Default)]
+struct ResidualNorm {
+    squares: f64,
+    scaled: f64,
+}
+
+impl ResidualNorm {
+    fn add(&mut self, value: f64) {
+        if value == 0. {
+            return;
+        }
+        let square = value * value;
+        let sum = self.squares + square;
+
+        if square.is_normal() && sum.is_finite() {
+            self.squares = sum;
+        } else {
+            self.scaled = self.scaled.hypot(self.squares.sqrt()).hypot(value);
+            self.squares = 0.;
+        }
+    }
+
+    fn with_cones(self, cones: f64) -> f64 {
+        self.squares.sqrt().hypot(self.scaled.hypot(cones))
+    }
+}
+
 /// The two products an evaluation computes, kept for the caller to reuse.
 #[derive(Default)]
 pub(crate) struct Products {
@@ -80,8 +109,8 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
     let a = problem.constraints();
     let (rows, vars) = (problem.row_bounds(), problem.var_bounds());
 
-    let mut primal_sq = 0.0;
-    let mut dual_sq = 0.0;
+    let mut primal_norm = ResidualNorm::default();
+    let mut dual_norm = ResidualNorm::default();
     let mut column_dual = 0.0_f64;
     let mut primal_objective = Dot::default();
     primal_objective.accumulate(sign, problem.offset());
@@ -97,6 +126,8 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
     aty_error.resize(problem.num_vars(), 0.);
     let mut cones = problem.cones().iter();
     let mut cone = cones.next();
+    let mut cone_values = Vec::new();
+    let mut cone_price = Dot::default();
     let mut offset_norm = 0.0_f64;
     let (mut cone_primal, mut cone_dual) = (0.0_f64, 0.0_f64);
     let mut rowwise = 0.0_f64;
@@ -111,13 +142,9 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
         .zip(vars.lower().iter().zip(vars.upper()))
         .any(|(v, (l, u))| v < l || v > u)
         .then(|| {
-            let inside: Vec<f64> = x
-                .iter()
+            x.iter()
                 .zip(vars.lower().iter().zip(vars.upper()))
                 .map(|(v, (&l, &u))| v.clamp(l, u))
-                .collect();
-            (0..a.nrows())
-                .map(|row| a.compensated_row_dot(row, &inside))
                 .collect()
         });
 
@@ -143,16 +170,29 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
         if let Some(block) = cone
             && block.rows().contains(&row)
         {
+            // Keep the unshifted product for the caller. The offset can
+            // cancel its high bits and expose a nonzero cone distance.
+            dot.accumulate(1., block.offset()[row - block.rows().start]);
+            cone_values.push(dot.value());
+
+            if quadratic {
+                cone_price.accumulate_scaled(multiplier, dot);
+            }
+
             if row + 1 == block.rows().end {
                 let multipliers = &y[block.rows()];
-                let distance = |values: &[f64]| {
-                    cone_distance(values.iter().zip(block.offset()).map(|(a, b)| a + b))
-                };
-                let mut miss = distance(&activity[block.rows()]);
+                let mut miss = cone_distance(cone_values.iter().copied());
+                cone_values.clear();
 
-                if let Some(projected) = &projected {
-                    miss = worse(miss, distance(&projected[block.rows()]));
+                if let Some(inside) = &projected {
+                    let projected_cone = block.rows().zip(block.offset()).map(|(i, b)| {
+                        let mut dot = a.row_product(i, inside);
+                        dot.accumulate(1., *b);
+                        dot.value()
+                    });
+                    miss = worse(miss, cone_distance(projected_cone));
                 }
+
                 if miss != 0. {
                     cone_primal = cone_primal.hypot(miss);
                 }
@@ -179,90 +219,81 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
                 }
 
                 if quadratic {
-                    let term: f64 = multipliers
-                        .iter()
-                        .zip(&activity[block.rows()])
-                        .zip(block.offset())
-                        .map(|((y, activity), offset)| y * (activity + offset))
-                        .sum();
-                    terms += term.abs();
+                    terms += cone_price.value().abs();
+                    cone_price = Dot::default();
                 }
 
                 cone = cones.next();
             }
         } else {
             let (lower, upper) = (rows.lower()[row], rows.upper()[row]);
-            let mut judge = |value: f64, clamped: bool| {
-                let bound = value.clamp(lower, upper);
-                let miss = (value - bound).abs();
+            let mut judge = |activity: Dot, point: &[f64]| {
+                let miss = activity.bound_residual(lower, upper).abs();
 
-                // Most rows are satisfied. Pay for the extra reduction only
-                // on violations that could increase the rowwise maximum.
-                if miss > rowwise * (1. + bound.abs()) {
-                    let size: f64 = indices
-                        .iter()
-                        .zip(values)
-                        .map(|(&j, a)| {
-                            let j = j as usize;
-                            let v = if clamped {
-                                x[j].clamp(vars.lower()[j], vars.upper()[j])
-                            } else {
-                                x[j]
-                            };
-                            (a * v).abs()
-                        })
-                        .sum();
-                    rowwise = rowwise.max(miss / (1. + bound.abs() + size));
+                if miss > 0. {
+                    let bound = activity.value().clamp(lower, upper);
+
+                    if miss > rowwise * (1. + bound.abs()) {
+                        let size: f64 = indices
+                            .iter()
+                            .zip(values)
+                            .map(|(&j, a)| (a * point[j as usize]).abs())
+                            .sum();
+                        rowwise = rowwise.max(miss / (1. + bound.abs() + size));
+                    }
                 }
                 miss
             };
-            let mut miss = judge(row_activity, false);
+            let mut miss = judge(dot, x);
 
-            if let Some(projected) = &projected {
-                miss = worse(miss, judge(projected[row], true));
+            if let Some(inside) = &projected {
+                miss = worse(miss, judge(a.row_product(row, inside), inside));
             }
-            primal_sq += miss * miss;
+            primal_norm.add(miss);
 
             price(
                 multiplier,
-                row_activity,
+                dot,
                 lower,
                 upper,
                 &mut dual_objective,
-                &mut dual_sq,
+                &mut dual_norm,
                 &mut terms,
             );
         }
     }
 
-    for (value, error) in aty.iter_mut().zip(aty_error.iter()) {
-        *value += error;
-    }
-
-    qx.clear();
-
-    if let Some(q) = problem.quadratic() {
-        qx.extend((0..x.len()).map(|row| sign * q.compensated_row_dot(row, x)));
-
-        for (&v, &qv) in x.iter().zip(qx.iter()) {
-            primal_objective.accumulate(0.5 * v, qv);
-            dual_objective.accumulate(-0.5 * v, qv);
-        }
-    }
     for col in 0..problem.num_vars() {
         let cost = sign * problem.objective()[col];
         let (lower, upper) = (vars.lower()[col], vars.upper()[col]);
+        let mut stationarity = Dot {
+            sum: -aty[col],
+            error: -aty_error[col],
+        };
+        aty[col] = -stationarity.value();
+        stationarity.accumulate(1., cost);
+
+        let gradient = if let Some(q) = problem.quadratic() {
+            let product = q.row_product(col, x);
+            let half = 0.5 * sign * x[col];
+            primal_objective.accumulate_scaled(half, product);
+            dual_objective.accumulate_scaled(-half, product);
+            stationarity.accumulate_scaled(sign, product);
+            aty_error[col] = sign * product.value();
+            aty_error[col]
+        } else {
+            0.
+        };
+        let reduced = stationarity.value();
+
         primal_objective.accumulate(cost, x[col]);
         let bound = x[col].clamp(lower, upper);
         let miss = (x[col] - bound).abs();
-        primal_sq += miss * miss;
+        primal_norm.add(miss);
 
         if miss > 0. {
             rowwise = rowwise.max(miss / (1. + bound.abs() + x[col].abs()));
         }
-
-        let gradient = qx.get(col).copied().unwrap_or(0.);
-        let reduced = cost + gradient - aty[col];
 
         // An unrelated large cost cannot support a price at an absent bound.
         if (reduced > 0. && lower.is_infinite()) || (reduced < 0. && upper.is_infinite()) {
@@ -272,17 +303,38 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
 
         price(
             reduced,
-            x[col],
+            Dot {
+                sum: x[col],
+                error: 0.,
+            },
             lower,
             upper,
             &mut dual_objective,
-            &mut dual_sq,
+            &mut dual_norm,
             &mut terms,
         );
     }
 
-    let primal_objective = primal_objective.value();
-    let dual_objective = dual_objective.value();
+    if !quadratic {
+        qx.clear();
+    }
+
+    let primal = primal_objective.value();
+    let dual = dual_objective.value();
+    let mut divisor = 1. + primal.abs() + dual.abs();
+
+    // Halving both sides also protects subtraction of opposite signs.
+    if divisor.is_infinite() {
+        divisor = 0.5 * primal.abs() + 0.5 * dual.abs();
+
+        for dot in [&mut primal_objective, &mut dual_objective] {
+            dot.sum *= 0.5;
+            dot.error *= 0.5;
+        }
+
+        terms *= 0.5;
+    }
+
     let b_norm = bound_norm(rows.lower(), rows.upper()).hypot(offset_norm);
     let mut dual_scale = norm(problem.objective());
 
@@ -298,29 +350,30 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
     let gap = if quadratic {
         terms
     } else {
-        (primal_objective - dual_objective).abs()
+        primal_objective.accumulate_scaled(-1., dual_objective);
+        primal_objective.value().abs()
     };
     let global_primal = if b_norm.is_finite() && cone_primal.is_finite() {
-        primal_sq.sqrt().hypot(cone_primal) / (1.0 + b_norm)
+        primal_norm.with_cones(cone_primal) / (1.0 + b_norm)
     } else {
         f64::NAN
     };
     Kkt {
-        primal_objective,
-        dual_objective,
+        primal_objective: primal,
+        dual_objective: dual,
         global_primal,
         primal: worse(global_primal, rowwise),
         dual: if dual_scale.is_finite() && cone_dual.is_finite() {
             worse(
                 column_dual,
-                dual_sq.sqrt().hypot(cone_dual) / (1.0 + dual_scale),
+                dual_norm.with_cones(cone_dual) / (1.0 + dual_scale),
             )
         } else {
             f64::NAN
         },
-        gap: gap / (1.0 + primal_objective.abs() + dual_objective.abs()),
+        gap: gap / divisor,
         #[cfg(feature = "direct")]
-        complementarity: terms / (1.0 + primal_objective.abs() + dual_objective.abs()),
+        complementarity: terms / divisor,
         #[cfg(feature = "direct")]
         primal_scale: 1.0 + b_norm,
         #[cfg(feature = "direct")]
@@ -335,11 +388,11 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
 /// `terms` in magnitude.
 fn price(
     multiplier: f64,
-    value: f64,
+    mut value: Dot,
     lower: f64,
     upper: f64,
     objective: &mut Dot,
-    residual_sq: &mut f64,
+    residual_norm: &mut ResidualNorm,
     terms: &mut f64,
 ) {
     let bound = if multiplier > 0.0 { lower } else { upper };
@@ -347,10 +400,11 @@ fn price(
     if multiplier == 0.0 {
     } else if bound.is_finite() {
         objective.accumulate(bound, multiplier);
-        *terms += (multiplier * (value - bound)).abs();
+        value.accumulate(-1., bound);
+        *terms += (multiplier * value.value()).abs();
     } else {
-        *residual_sq += multiplier * multiplier;
-        *terms += (multiplier * value).abs();
+        residual_norm.add(multiplier);
+        *terms += (multiplier * value.value()).abs();
     }
 }
 
@@ -359,6 +413,154 @@ mod tests {
     use super::*;
     use crate::problem::Bounds;
     use crate::sparse::Csr;
+
+    #[test]
+    fn extreme_row_residuals_keep_their_relative_magnitude() {
+        let p = Problem::minimize(
+            vec![0.],
+            Csr::from_triplets(1, 1, [(0, 0, 1.)]).unwrap(),
+            Bounds::equal_to(vec![1e200]).unwrap(),
+            Bounds::free(1),
+        )
+        .unwrap();
+        let kkt = evaluate(&p, &[0.], &[0.], &mut Products::default());
+        assert_eq!(kkt.global_primal, 1.);
+        let p = Problem::minimize(
+            vec![0.],
+            Csr::from_triplets(1, 1, []).unwrap(),
+            Bounds::free(1),
+            Bounds::free(1),
+        )
+        .unwrap();
+        let kkt = evaluate(&p, &[0.], &[1e-200], &mut Products::default());
+        assert_eq!(kkt.dual, 1e-200);
+    }
+
+    #[test]
+    fn cone_boundary_resolves_a_tail_below_rounding_precision() {
+        for scale in [1e-200, 1., 1e200] {
+            let tail = [scale, scale, scale * 1e-8];
+            let miss = cone_distance(tail.into_iter());
+            let expected = 0.5e-16 * core::f64::consts::FRAC_1_SQRT_2;
+            assert!((miss / scale - expected).abs() < 1e-30, "{miss:e}");
+        }
+    }
+
+    #[test]
+    fn exact_subnormal_side_has_zero_residual() {
+        let tiny = f64::from_bits(1);
+        let p = Problem::minimize(
+            vec![0.],
+            Csr::from_triplets(1, 1, [(0, 0, 1.)]).unwrap(),
+            Bounds::equal_to(vec![tiny]).unwrap(),
+            Bounds::free(1),
+        )
+        .unwrap();
+        let kkt = evaluate(&p, &[tiny], &[0.], &mut Products::default());
+        assert_eq!(kkt.worst(), 0.);
+    }
+
+    #[test]
+    fn large_finite_objectives_do_not_overflow_the_gap_scale() {
+        let p = Problem::minimize(
+            vec![1e307],
+            Csr::from_triplets(0, 1, []).unwrap(),
+            Bounds::free(0),
+            Bounds::nonnegative(1),
+        )
+        .unwrap()
+        .with_offset(1e308)
+        .unwrap();
+        let kkt = evaluate(&p, &[1.], &[], &mut Products::default());
+        assert!((kkt.gap - 1. / 21.).abs() < 1e-16);
+    }
+
+    #[test]
+    fn quadratic_gap_counts_row_slack_smaller_than_one_ulp() {
+        let p = Problem::minimize(
+            vec![-1., -1., 0.],
+            Csr::from_triplets(1, 3, [(0, 0, 1.), (0, 1, 1.)]).unwrap(),
+            Bounds::at_most(vec![1e16]).unwrap(),
+            Bounds::free(3),
+        )
+        .unwrap()
+        .with_offset(1e16)
+        .unwrap()
+        .with_quadratic(Csr::from_triplets(3, 3, [(2, 2, 1.)]).unwrap())
+        .unwrap();
+        let kkt = evaluate(&p, &[1e16, -1., 0.], &[-1.], &mut Products::default());
+        assert_eq!(kkt.primal_objective, 1.);
+        assert_eq!(kkt.dual_objective, 0.);
+        assert_eq!(kkt.gap, 0.5);
+    }
+
+    #[test]
+    fn small_reduced_cost_survives_subtraction_from_column_price() {
+        let p = Problem::minimize(
+            vec![1e16],
+            Csr::from_triplets(2, 1, [(0, 0, 1.), (1, 0, 1.)]).unwrap(),
+            Bounds::nonnegative(2),
+            Bounds::new(vec![0.], vec![10.]).unwrap(),
+        )
+        .unwrap();
+        let kkt = evaluate(&p, &[0.], &[1e16, 1.], &mut Products::default());
+        assert_eq!(kkt.dual_objective, -10.);
+        assert_eq!(kkt.gap, 10. / 11.);
+    }
+
+    #[test]
+    fn quadratic_products_keep_low_bits_through_offset_and_stationarity() {
+        let p = Problem::minimize(
+            vec![-1e16, -2.],
+            Csr::from_triplets(0, 2, []).unwrap(),
+            Bounds::free(0),
+            Bounds::new(vec![0., 0.], vec![2., 2.]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(5e15)
+        .unwrap()
+        .with_quadratic(
+            Csr::from_triplets(2, 2, [(0, 0, 1e16), (0, 1, 1.), (1, 0, 1.), (1, 1, 1.)]).unwrap(),
+        )
+        .unwrap();
+
+        let x = [1., 1.];
+        let kkt = evaluate(&p, &x, &[], &mut Products::default());
+        assert_eq!(p.objective_value(&x), -0.5);
+        assert_eq!(kkt.primal_objective, -0.5);
+        assert_eq!(kkt.dual_objective, -1.5);
+        assert_eq!(kkt.gap, 1. / 3.);
+    }
+
+    #[test]
+    fn a_sub_ulp_miss_at_a_large_row_side_is_still_measured() {
+        let p = Problem::minimize(
+            vec![0., 0.],
+            Csr::from_triplets(1, 2, [(0, 0, 1.), (0, 1, 1.)]).unwrap(),
+            Bounds::at_most(vec![1e16]).unwrap(),
+            Bounds::nonnegative(2),
+        )
+        .unwrap();
+
+        let check = |x| evaluate(&p, &[1e16, x], &[0.], &mut Products::default()).primal;
+        assert_eq!(check(1.), 1e-16);
+        assert_eq!(check(0.), 0.);
+    }
+
+    #[test]
+    fn tiny_lp_gap_survives_a_common_offset() {
+        let p = Problem::minimize(
+            vec![1.],
+            Csr::from_triplets(0, 1, []).unwrap(),
+            Bounds::free(0),
+            Bounds::nonnegative(1),
+        )
+        .unwrap()
+        .with_offset(1e16)
+        .unwrap();
+        let kkt = evaluate(&p, &[1.], &[], &mut Products::default());
+        assert_eq!(kkt.gap, 5e-17);
+    }
 
     /// minimize -x0 - 2 x1  subject to  x0 + x1 <= 4,  0 <= x <= 3.
     fn problem() -> Problem {
@@ -370,6 +572,26 @@ mod tests {
             Bounds::new(vec![0.0, 0.0], vec![3.0, 3.0]).unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn cone_offset_exposes_activity_below_one_ulp() {
+        let p = Problem::minimize(
+            vec![0., 0.],
+            Csr::from_triplets(2, 2, [(0, 0, 1.), (0, 1, 1.)]).unwrap(),
+            Bounds::free(2),
+            Bounds::free(2),
+        )
+        .unwrap()
+        .with_cones(vec![
+            crate::SecondOrderCone::new(0, vec![-1e16, 0.]).unwrap(),
+        ])
+        .unwrap();
+
+        let mut products = Products::default();
+        let kkt = evaluate(&p, &[1e16, -1.], &[0., 0.], &mut products);
+        assert_eq!(kkt.primal, 1e-16);
+        assert_eq!(products.activity, [1e16, 0.]);
     }
 
     #[test]

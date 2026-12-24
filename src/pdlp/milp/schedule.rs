@@ -2,6 +2,8 @@
 //! force one direction of every separation. Dropping the inactive side
 //! leaves a permutation problem with release dates and nondecreasing costs.
 
+pub(super) mod batches;
+
 use super::{Incumbent, Problem, candidate};
 use crate::Sense;
 

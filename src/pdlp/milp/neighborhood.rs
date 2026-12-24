@@ -832,6 +832,64 @@ mod tests {
     }
 
     #[test]
+    fn projected_choices_favor_the_more_costly_delay_before_the_first_lp() {
+        // Only one job can start early. Postponing it costs either two or nine.
+        for shared in [false, true] {
+            let other = if shared { 6 } else { 7 };
+            let p = Problem::minimize(
+                vec![0., 0., 0., 0., 0., 0., 1., 1., 0.],
+                Csr::from_triplets(
+                    7,
+                    9,
+                    [
+                        (0, 0, 1.),
+                        (0, 1, 1.),
+                        (1, 2, 1.),
+                        (1, 3, 1.),
+                        (2, 4, 1.),
+                        (2, 0, -1.),
+                        (2, 1, -3.),
+                        (3, 5, 1.),
+                        (3, 2, -1.),
+                        (3, 3, -10.),
+                        (4, 6, 1.),
+                        (4, 4, -1.),
+                        (5, other, 1.),
+                        (5, 5, -1.),
+                        (6, 8, 1.),
+                        (6, 0, -1.),
+                        (6, 2, -1.),
+                    ],
+                )
+                .unwrap(),
+                Bounds::new(
+                    vec![1., 1., 0., 0., -1., -1., 0.],
+                    vec![1., 1., 0., 0., f64::INFINITY, f64::INFINITY, 0.],
+                )
+                .unwrap(),
+                Bounds::new(vec![0.; 9], vec![1., 1., 1., 1., 3., 10., 10., 10., 1.]).unwrap(),
+            )
+            .unwrap();
+
+            let mut calls = 0;
+            let point = run(
+                &p,
+                &[0, 1, 2, 3],
+                &[0.5; 9],
+                None,
+                &Settings::default(),
+                &mut |solver| {
+                    calls += 1;
+                    (calls == 1).then(|| solver.solve())
+                },
+            )
+            .unwrap();
+            assert_eq!(point.violation, 0.);
+            assert_eq!(point.objective, 2.);
+        }
+    }
+
+    #[test]
     fn swaps_resolve_a_chain_of_continuous_equalities_before_the_first_lp() {
         // s = 1 + 2a and t = s + 3b - 2. Only (a,b) = (0,1)
         // produces t = 2. The dependent row comes first.

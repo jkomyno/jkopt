@@ -399,13 +399,17 @@ impl<T> Csr<T> {
 
 impl Csr<f64> {
     pub(crate) fn compensated_row_dot(&self, row: usize, x: &[f64]) -> f64 {
+        self.row_product(row, x).value()
+    }
+
+    pub(crate) fn row_product(&self, row: usize, x: &[f64]) -> Dot {
         let (cols, values) = self.row(row);
         let mut dot = Dot::default();
 
         for (&j, &a) in cols.iter().zip(values) {
             dot.accumulate(a, x[j as usize]);
         }
-        dot.value()
+        dot
     }
 }
 

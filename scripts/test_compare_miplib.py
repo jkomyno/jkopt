@@ -162,6 +162,23 @@ class AuditTest(unittest.TestCase):
 
 
 class ReportTest(unittest.TestCase):
+    def test_exact_references_are_optional_and_archive_specific(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "panel.tsv"
+            overlay = path.parent / "exact" / path.name
+            overlay.parent.mkdir()
+            header = "name\tstatus\tobjective\tsha256\tdevelopment\n"
+            path.write_text(header + "a\topt\t1.99\tabc\t0\nb\topt\t1\tdef\t1\n")
+            row = "a\topt\t2\tabc\t0\n"
+            overlay.write_text(header + row)
+            self.assertEqual(report_miplib.reference_rows(path)[0]["objective"], "1.99")
+            rows = report_miplib.reference_rows(path, exact=True)
+            self.assertEqual([r["objective"] for r in rows], ["2", "1"])
+            for invalid in [row + row, row.replace("abc", "def"), row.replace("2", "nan")]:
+                overlay.write_text(header + invalid)
+                with self.assertRaises(ValueError):
+                    report_miplib.reference_rows(path, exact=True)
+
     def test_speedups_require_joint_proofs_and_positive_times(self):
         rows = []
         for name, seconds, accepted in [
@@ -487,18 +504,51 @@ class RunTest(unittest.TestCase):
         self.assertEqual(rows[0]["check"], "solution file is missing")
         self.assertEqual(rows[0]["accepted"], "0")
 
-    @unittest.skipUnless(importlib.util.find_spec("gurobipy"), "optional Gurobi worker")
-    def test_gurobi_export_is_independently_verified(self):
-        binary = self.stub("exit 2")
-        _, row = compare(self.row, 0, binary, 1, 10, 1 << 20, others=["Gurobi-test"])
-        if row["status"] == "LicenseError":
-            self.skipTest("no local Gurobi license")
-        self.assertEqual(row["accepted"], 1, row)
-        self.assertEqual(float(row["objective"]), -2)
-        with patch.object(compare_miplib, "check_point", return_value="bad point"):
-            _, row = compare(self.row, 0, binary, 1, 10, 1 << 20, others=["Gurobi-test"])
+    def test_reference_disagreement_does_not_skip_the_point_check(self):
+        binary = self.stub(
+            "echo 'status Optimal'\necho 'objective -2'\necho 'best bound -2'\necho 'time 0.1 s'"
+        )
+        row, = compare(dict(self.row, objective="-3"), 0, binary, 5., 30., 1 << 20, others=[])
+        self.assertIn("bound excludes the reference", row["check"])
+        self.assertIn("solution file is missing", row["check"])
         self.assertEqual(row["accepted"], 0)
-        self.assertEqual(row["check"], "bad point")
+
+    def test_baseline_and_peers_share_the_same_run(self):
+        binary = self.stub("exit 2")
+        manifest = self.tmp / "tiny.tsv"
+        with manifest.open("w") as out:
+            writer = csv.DictWriter(out, self.row, delimiter="\t")
+            writer.writeheader()
+            writer.writerow(self.row)
+        args = ["compare_miplib", str(binary), "--manifest", str(manifest),
+                "--baseline", str(binary), "--solvers", "highs"]
+        with (
+            patch("sys.argv", args),
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+            patch.object(compare_miplib, "unpack", return_value=False),
+        ):
+            compare_miplib.main()
+        rows = list(csv.DictReader(io.StringIO(output.getvalue()), delimiter="\t"))
+        self.assertEqual([r["solver"] for r in rows], ["jkopt", "baseline", HIGHS])
+        self.assertTrue(all(r["status"] == "TooLarge" for r in rows))
+
+    def test_peer_exports_are_independently_verified(self):
+        binary = self.stub("exit 2")
+        peers = [HIGHS]
+        for module, peer in [("gurobipy", "Gurobi-test"), ("pyscipopt", "SCIP-test")]:
+            if importlib.util.find_spec(module):
+                peers.append(peer)
+        for peer in peers:
+            with self.subTest(peer=peer):
+                _, row = compare(self.row, 0, binary, 1, 10, 1 << 20, others=[peer])
+                if row["status"] == "LicenseError":
+                    self.skipTest("no local Gurobi license")
+                self.assertEqual(row["accepted"], 1, row)
+                self.assertEqual(float(row["objective"]), -2)
+                with patch.object(compare_miplib, "check_point", return_value="bad point"):
+                    _, row = compare(self.row, 0, binary, 1, 10, 1 << 20, others=[peer])
+                self.assertEqual(row["accepted"], 0)
+                self.assertEqual(row["check"], "bad point")
 
     def test_baseline_cannot_reuse_the_other_build_export(self):
         report = "echo 'status Optimal'\necho 'objective -2'\necho 'best bound -2'\necho 'time 0.1 s'"

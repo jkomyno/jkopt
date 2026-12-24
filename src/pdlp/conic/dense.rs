@@ -260,18 +260,23 @@ pub(in crate::pdlp) fn solve(
     let mut products = kkt::Products::default();
 
     let mut local = vec![0.; n];
+    let mut accepted: Option<(Point, kkt::Kkt)> = None;
 
-    for _ in 0..64 {
+    'newton: for _ in 0..64 {
         if exhausted(settings, start, *used) {
-            return None;
+            break;
         }
 
         *used += 1;
+        settings.report(*used);
+
         let x = &mut point.x;
         let y = &mut point.y[..cone_start];
 
         for block in &mut blocks {
-            block.scale(x, &s, &mut w)?;
+            if block.scale(x, &s, &mut w).is_none() {
+                break 'newton;
+            }
         }
 
         let mut rd: Vec<_> = p
@@ -313,7 +318,7 @@ pub(in crate::pdlp) fn solve(
             l.norm = local[j].hypot(dot(&local[range.clone()], &local[range.clone()]).sqrt());
 
             if !l.norm.is_finite() || l.norm <= 0. {
-                return None;
+                break 'newton;
             }
             local[j] /= l.norm;
 
@@ -386,7 +391,15 @@ pub(in crate::pdlp) fn solve(
                 dx[j] = rhs[j] - ds[j];
             }
 
-            if correct {
+            // Conditioning can worsen near the cone boundary.
+            // Refine the projected residual twice during polishing.
+            let passes = if correct {
+                1 + usize::from(accepted.is_some())
+            } else {
+                0
+            };
+
+            for _ in 0..passes {
                 let mut correction = Col::zeros(m);
 
                 for i in 0..m {
@@ -450,16 +463,18 @@ pub(in crate::pdlp) fn solve(
                 transform(&blocks, &w, &mut dx, false);
                 transform(&blocks, &w, &mut ds, true);
 
+                let fraction = if accepted.is_some() { 0.99999 } else { 0.99 };
+
                 for j in 0..n {
-                    x[j] += 0.99 * ap * dx[j];
-                    s[j] += 0.99 * ad * ds[j];
+                    x[j] += fraction * ap * dx[j];
+                    s[j] += fraction * ad * ds[j];
                 }
 
                 for i in 0..m {
-                    y[i] += 0.99 * ad * dy[i];
+                    y[i] += fraction * ad * dy[i];
                 }
                 for l in &links {
-                    y[l.row] += 0.99 * ad * l.dual;
+                    y[l.row] += fraction * ad * l.dual;
                 }
             }
         }
@@ -467,15 +482,28 @@ pub(in crate::pdlp) fn solve(
         point.y[cone_start..].copy_from_slice(&s[first..]);
         let check = kkt::evaluate(p, &point.x, &point.y, &mut products);
 
-        if !check.worst().is_finite() || settings.expired(start) {
-            return None;
+        let error = check.worst();
+
+        if !error.is_finite() || settings.expired(start) {
+            break;
+        }
+        if let Some((previous, best)) = accepted {
+            return Some(if error < best.worst() && check.gap <= best.gap {
+                point
+            } else {
+                previous
+            });
         }
 
-        if check.worst() <= settings.tolerance {
-            return Some(point);
+        if error <= settings.tolerance {
+            if check.gap <= 1e-12 || exhausted(settings, start, *used) {
+                return Some(point);
+            }
+            accepted = Some((point.clone(), check));
         }
     }
-    None
+
+    accepted.map(|(point, _)| point)
 }
 
 #[cfg(test)]
@@ -584,11 +612,21 @@ mod tests {
 
         let mut used = 0;
         let point = solve(&p, &settings, Instant::now(), &mut used).unwrap();
-        assert!((p.objective_value(&point.x) - 5.).abs() < 1e-7);
+        assert!((p.objective_value(&point.x) - 5.).abs() < 1e-10);
 
         for (&actual, expected) in point.y.iter().zip([0.6, 0.8, 1., -0.6, -0.8]) {
             assert!((actual - expected).abs() < 1e-4);
         }
+
+        let mut used = 0;
+        let last_step = Settings {
+            tolerance: 1e-6,
+            iteration_limit: 12,
+            ..Settings::default()
+        };
+        let point = solve(&p, &last_step, Instant::now(), &mut used).unwrap();
+        assert_eq!(used, 6);
+        assert!((p.objective_value(&point.x) - 5.).abs() < 5e-6);
 
         let mut used = 31;
         let limited = Settings {

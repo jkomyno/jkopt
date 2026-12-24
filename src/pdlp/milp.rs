@@ -16,6 +16,7 @@ pub use batch::{BatchError, relaxation_batch};
 mod bins;
 mod blocks;
 mod branching;
+mod budget;
 mod bundles;
 mod capacity;
 mod cardinality;
@@ -74,6 +75,7 @@ mod reduce;
 mod repair;
 mod rins;
 mod roster;
+mod routes;
 mod schedule;
 mod set_cover;
 mod siblings;
@@ -1223,6 +1225,33 @@ fn search(
         }
     }
 
+    if original_search
+        && indicators.is_none()
+        && result.incumbent.is_none()
+        && let Some(point) = routes::trial(
+            problem,
+            integer_columns,
+            || {
+                settings.cancelled()
+                    || settings
+                        .time_limit
+                        .is_some_and(|t| start.elapsed() >= t / 4)
+            },
+            |lp| project_prices(lp, &settings, start, node_limit, &mut result),
+        )
+        && sign * point.objective >= bound
+    {
+        result.first_incumbent_time = Some(start.elapsed());
+
+        if let Some(lower) = routes::two_vehicles(problem, integer_columns, expired, |lp| {
+            project_prices(lp, &settings, start, node_limit, &mut result)
+        }) && lower <= sign * point.objective
+        {
+            bound = bound.max(lower);
+        }
+        result.incumbent = Some(point);
+    }
+
     if let Some((p, gates)) = indicators
         && result.incumbent.is_none()
         && let Some((point, proven)) = indicator::project::trial(
@@ -1419,6 +1448,10 @@ fn search(
         bound = bound.max(b);
     }
 
+    if main_tree && let Some(b) = schedule::batches::bound(original, integer_columns, expired) {
+        bound = bound.max(b);
+    }
+
     if let Some((b, point)) = peak::evaluate(original, integer_columns, expired)
         .or_else(|| quota::evaluate(original, integer_columns, expired))
         .or_else(|| overflow::evaluate(original, integer_columns, expired))
@@ -1565,6 +1598,15 @@ fn search(
         && sign * point.objective >= bound
     {
         result.first_incumbent_time = Some(first.unwrap_or_else(|| start.elapsed()));
+        result.incumbent = Some(point);
+    }
+
+    if !nested
+        && let Some(seed) = &result.incumbent
+        && sign * seed.objective > bound
+        && let Some(point) = periodic::shift::improve(original, integer_columns, seed, dive_stop)
+        && sign * point.objective >= bound
+    {
         result.incumbent = Some(point);
     }
 
@@ -1927,7 +1969,10 @@ fn search(
 
             let vars = Bounds::new(lower, upper).expect("nonempty branch");
 
-            if result.nodes == 0
+            // Auxiliary LPs count toward the node budget but can finish
+            // before the root. Keep the root pricing passes in that case.
+            if at_root
+                && !retried
                 && let Some(b) = prices::activation(
                     original,
                     integer_columns,
@@ -1941,7 +1986,8 @@ fn search(
                 bound = bound.max(b);
             }
 
-            if result.nodes == 0
+            if at_root
+                && !retried
                 && let Some(b) = prices::trial(original, &vars, cuts.objective_step, expired)
                 && b <= best
             {
@@ -2109,6 +2155,14 @@ fn search(
                             settings.tolerance.min(1e-8),
                             expired,
                         )
+                        .or_else(|| {
+                            budget::trial(original, integer_columns, &lp.x, || {
+                                settings.cancelled()
+                                    || settings
+                                        .time_limit
+                                        .is_some_and(|t| start.elapsed() >= t / 4)
+                            })
+                        })
                         && sign * point.objective >= bound
                     {
                         result.first_incumbent_time = Some(start.elapsed());

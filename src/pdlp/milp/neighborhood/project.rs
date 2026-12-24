@@ -8,6 +8,7 @@ struct Row {
     hi: f64,
     value: f64,
     weight: f64,
+    price: Option<(usize, f64)>,
 }
 
 impl Row {
@@ -110,6 +111,7 @@ fn project(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Vec<
                 hi: p.var_bounds().upper()[j] - offset,
                 value: 0.,
                 weight: 1.,
+                price: None,
             });
         }
 
@@ -120,6 +122,28 @@ fn project(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Vec<
 
     if values.is_empty() || stop() {
         return None;
+    }
+    for i in 0..p.num_rows() {
+        if i % 128 == 0 && stop() {
+            return None;
+        }
+        let (cols, vs) = p.constraints().row(i);
+
+        if let ([a, b], [c, d]) = (cols, vs)
+            && c.abs() == 1.
+            && *c == -*d
+            && p.row_bounds().lower()[i].is_finite()
+        {
+            let (y, start) = if *c > 0. { (*a, *b) } else { (*b, *a) };
+            let y = y as usize;
+
+            if p.sense().sign() * p.objective()[y] == 1.
+                && let Some(r) = forms[start as usize]
+                && r != SWITCH
+            {
+                rows[r].price = Some((y, offsets[r] + p.row_bounds().lower()[i]));
+            }
+        }
     }
     let columns = Csr::from_raw_parts(rows.len(), n, ptr, indices, values)
         .ok()?
@@ -220,6 +244,88 @@ impl Assignment {
     }
 }
 
+// A charge y >= start + offset can be private to one group (total delay)
+// or shared by all groups (peak). Scores guide swaps, never tree bounds.
+struct Pricing {
+    cost: Vec<f64>,
+    starts: Vec<usize>,
+    peak: bool,
+}
+
+impl Pricing {
+    fn read(
+        p: &Problem,
+        groups: &[(usize, Vec<usize>)],
+        columns: &Csr<f64>,
+        rows: &[Row],
+        stop: &impl Fn() -> bool,
+    ) -> Option<Self> {
+        if groups.len() < 2 || !rows.iter().any(|r| r.price.is_some()) {
+            return None;
+        }
+
+        let mut starts = Vec::new();
+
+        let mut seen = vec![false; rows.len()];
+        let mut charges = Vec::new();
+
+        let mut cost = vec![0.; p.num_vars()];
+
+        for (_, group) in groups {
+            let mut start = None;
+
+            for (k, &j) in group.iter().enumerate() {
+                if k.is_multiple_of(256) && stop() {
+                    return None;
+                }
+
+                let (rs, vs) = columns.row(j);
+
+                for (&r, &v) in rs.iter().zip(vs) {
+                    let i = r as usize;
+
+                    if rows[i].price.is_some() {
+                        if v.fract() != 0. || start.replace(i).is_some_and(|k| k != i) {
+                            return None;
+                        }
+                        cost[j] = v;
+                    }
+                }
+            }
+
+            let i = start?;
+            let (y, offset) = rows[i].price?;
+
+            if std::mem::replace(&mut seen[i], true)
+                || offset.fract() != 0.
+                || p.var_bounds().lower()[y] != 0.
+            {
+                return None;
+            }
+            starts.push(i);
+            charges.push(y);
+
+            for &j in group {
+                cost[j] = (cost[j] + offset).max(0.);
+
+                if !cost[j].is_finite() {
+                    return None;
+                }
+            }
+        }
+
+        charges.sort_unstable();
+        charges.dedup();
+        let peak = charges.len() == 1;
+
+        if !peak && charges.len() != groups.len() {
+            return None;
+        }
+
+        Some(Self { cost, starts, peak })
+    }
+}
+
 pub(super) fn trial(
     p: &Problem,
     ids: &[usize],
@@ -247,18 +353,25 @@ pub(super) fn trial(
         update(&columns, &mut rows, j, 1.);
     }
 
+    let mut winner = None;
+    let mut best = f64::INFINITY;
     let mut budget = 20_000_000usize;
+    let prices = Pricing::read(p, groups, &columns, &rows, &stop);
+    let limits: Vec<_> = rows.iter().map(|r| r.hi).collect();
 
-    for step in 0..20_000 {
-        if stop() {
-            return None;
+    'repair: for step in 0..20_000 {
+        if stop() || budget == 0 {
+            break;
         }
 
         // Sample a violated row uniformly. Repeated violations get a
         // larger penalty, with decay to forget earlier assignments.
         let mut bad = None;
         let mut count = 0;
-        budget = budget.checked_sub(rows.len() + selected.len())?;
+        let Some(left) = budget.checked_sub(rows.len() + selected.len()) else {
+            break;
+        };
+        budget = left;
 
         for (i, r) in rows.iter_mut().enumerate() {
             if step % 100 == 99 {
@@ -277,19 +390,55 @@ pub(super) fn trial(
             }
         }
 
-        let Some(i) = bad else {
-            return Some(Assignment {
-                columns,
-                rows,
-                selected,
-            });
+        let i = if let Some(i) = bad {
+            i
+        } else {
+            let Some(prices) = &prices else {
+                return Some(Assignment {
+                    columns,
+                    rows,
+                    selected,
+                });
+            };
+
+            let values = selected.iter().map(|&j| prices.cost[j]);
+            let cost = if prices.peak {
+                values.fold(0., f64::max)
+            } else {
+                values.sum()
+            };
+
+            if cost < best {
+                best = cost;
+                winner = Some(selected.clone());
+            }
+            if cost == 0. {
+                break;
+            }
+
+            if prices.peak {
+                for &i in &prices.starts {
+                    let (_, offset) = rows[i].price?;
+                    rows[i].hi = rows[i].hi.min(cost - 1. - offset);
+                }
+
+                prices.starts[selected.iter().position(|&j| prices.cost[j] == cost)?]
+            } else {
+                let a = random() % selected.len();
+                let b = random() % selected.len();
+                prices.starts[if prices.cost[selected[a]] > prices.cost[selected[b]] {
+                    a
+                } else {
+                    b
+                }]
+            }
         };
 
         // Remove one contributor before comparing alternatives. Every
         // candidate then pays only its own change in weighted violation.
         let mut pick = None;
         let mut choices = 0;
-        let positive = rows[i].value > rows[i].hi;
+        let positive = bad.is_none() || rows[i].value > rows[i].hi;
 
         for (k, &j) in selected.iter().enumerate() {
             let (rs, vs) = columns.row(j);
@@ -311,13 +460,26 @@ pub(super) fn trial(
 
         let mut best = f64::INFINITY;
 
-        for &j in &groups[k].1 {
+        for (index, &j) in groups[k].1.iter().enumerate() {
+            if index != 0 && index.is_multiple_of(256) && stop() {
+                break 'repair;
+            }
+
             if j == old {
                 continue;
             }
             let (rs, vs) = columns.row(j);
-            budget = budget.checked_sub(rs.len() + 1)?;
+            let Some(left) = budget.checked_sub(rs.len() + 1) else {
+                break 'repair;
+            };
+            budget = left;
             let mut score = 0.5 * random() as f64 / (u32::MAX as f64 + 1.);
+
+            if let Some(prices) = &prices {
+                // A shared peak already tightens the projected limits.
+                // For private charges the move score carries the full bias.
+                score += prices.cost[j] * if prices.peak { 0.1 } else { 2. };
+            }
 
             for (&r, &v) in rs.iter().zip(vs) {
                 let r = &rows[r as usize];
@@ -330,5 +492,19 @@ pub(super) fn trial(
         }
         update(&columns, &mut rows, selected[k], 1.);
     }
-    None
+
+    let selected = winner?;
+
+    for (r, hi) in rows.iter_mut().zip(limits) {
+        r.value = 0.;
+        r.hi = hi;
+    }
+    for &j in &selected {
+        update(&columns, &mut rows, j, 1.);
+    }
+    Some(Assignment {
+        columns,
+        rows,
+        selected,
+    })
 }

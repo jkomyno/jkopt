@@ -563,7 +563,9 @@ fn relax_face(
             .as_ref()
             .is_some_and(|q| q.nnz() > 0 && q.nnz() < q.nrows().div_ceil(2));
 
-    let polish = sparse_start || (trial.is_some() && !normalize && small_equalities(problem));
+    let corrector_only =
+        sparse_start || (trial.is_some() && !normalize && small_equalities(problem));
+
     let mut iterate = if sparse_start {
         system.start_with_margins(x, &prices, COLD_MARGIN, 1e-4)
     } else {
@@ -587,7 +589,8 @@ fn relax_face(
         NewtonSystem::new(&system, 1e-7, 1e-9)?
     };
 
-    newton.refine_corrector_only = polish;
+    newton.refine_corrector_only = corrector_only;
+    let polish = corrector_only || (system.hessian.is_some() && settings.tolerance <= 1e-8);
 
     let mut scratch = Products::default();
     let mut columns = None;
@@ -952,9 +955,13 @@ mod tests {
 
     #[test]
     fn coupled_qp_polishes_active_bounds_within_the_trial_budget() {
+        check_coupled_bounds(32, 1e-6);
+        check_coupled_bounds(1024, 1e-8);
+    }
+
+    fn check_coupled_bounds(n: usize, tolerance: f64) {
         // Each pair sums to one. The even column's cost pushes it to
         // its lower bound, leaving a row price of four.
-        let n = 32;
         let p = Problem::minimize(
             (0..n)
                 .map(|j| if j % 2 == 0 { 4. + j as f64 } else { 0. })
@@ -972,7 +979,7 @@ mod tests {
 
         let run = |iteration_limit| {
             let settings = Settings {
-                tolerance: 1e-6,
+                tolerance,
                 iteration_limit,
                 ..Settings::default()
             };
@@ -994,7 +1001,7 @@ mod tests {
         let (steps, polished) = run(u64::MAX).unwrap();
         assert!(steps <= first + 3);
         assert!(
-            polished <= error && polished < 1e-12,
+            polished <= error && polished < 1e-13,
             "{error:e} {polished:e}"
         );
     }

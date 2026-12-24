@@ -675,12 +675,10 @@ impl Problem {
         let mut value = crate::scalar::Dot::default();
         value.accumulate(1., self.offset);
 
-        if let Some(q) = self.quadratic() {
-            for (row, &v) in x.iter().enumerate() {
-                value.accumulate(0.5 * v, q.compensated_row_dot(row, x));
+        for (row, (&c, &v)) in self.objective.iter().zip(x).enumerate() {
+            if let Some(q) = self.quadratic() {
+                value.accumulate_scaled(0.5 * v, q.row_product(row, x));
             }
-        }
-        for (&c, &v) in self.objective.iter().zip(x) {
             value.accumulate(c, v);
         }
         value.value()

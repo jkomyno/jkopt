@@ -566,15 +566,17 @@ pub(in crate::pdlp) fn solve(
     }
 
     // Minimize (1-eta) L + eta Q on the product of simplices. At
-    // eta=1 the quadratic may already dominate. Otherwise bisect
-    // towards the crossing, where the two epigraph prices can mix.
+    // eta=1 the quadratic may already dominate. Otherwise bracket
+    // the crossing, where the two epigraph prices can mix.
     let (mut low, mut high, mut eta) = (0., 1., 1.);
     let mut left = Endpoint::default();
     let mut right = Endpoint::default();
 
+    let mut polish = None;
+
     for _ in 0..4096 {
         if super::exhausted(settings, start, *used) {
-            return None;
+            break;
         }
 
         *used += 1;
@@ -613,19 +615,38 @@ pub(in crate::pdlp) fn solve(
         let tol = settings.tolerance * (1. + upper.abs());
 
         if !lower.is_finite() || !upper.is_finite() || settings.expired(start) {
-            return None;
+            break;
         }
-        if upper - lower <= tol {
-            let mut answer = model.recover(p, point, eta);
+        let gap = upper - lower;
+
+        if gap <= tol {
             let d = entry(p.constraints(), model.price, model.t);
+            let round = eta == 1. && settings.tolerance < f64::EPSILON * (d * upper).abs();
 
-            if eta == 1. && settings.tolerance < f64::EPSILON * (d * upper).abs() {
-                model.round_primal(p, &mut answer, settings.tolerance);
+            if eta != 1. || round || settings.tolerance <= 1e-10 || gap <= 0.001 * tol {
+                let mut answer = model.recover(p, point, eta);
+
+                if round {
+                    model.round_primal(p, &mut answer, settings.tolerance);
+                }
+                return Some(answer);
             }
-            return Some(answer);
-        }
 
-        if eta * loss + (1. - eta) * linear - lower <= tol * 0.25 {
+            // On the purely quadratic branch keep the smallest gap
+            // while trying up to eight more pricing rounds.
+            let (best, assignment, first) = polish.get_or_insert_with(|| (gap, x.clone(), *used));
+
+            if gap < *best {
+                *best = gap;
+                assignment.clone_from(x);
+            }
+
+            if *used - *first >= 8 {
+                break;
+            }
+        } else if polish.is_some() {
+            break;
+        } else if eta * loss + (1. - eta) * linear - lower <= tol * 0.25 {
             let opposite = if linear > loss {
                 high = eta;
                 right.save(x, linear, loss);
@@ -654,7 +675,14 @@ pub(in crate::pdlp) fn solve(
                 return Some(answer);
             }
 
-            eta = (low + high) / 2.;
+            // The difference between the two costs is monotone in eta.
+            // Interpolate inside the bracket and force progress on ties.
+            let fraction = if left.x.is_empty() || right.x.is_empty() {
+                0.5
+            } else {
+                (left.difference / (left.difference - right.difference)).clamp(0.1, 0.9)
+            };
+            eta = low + fraction * (high - low);
 
             if eta == low || eta == high {
                 return None;
@@ -675,7 +703,10 @@ pub(in crate::pdlp) fn solve(
             }
         }
     }
-    None
+
+    let (_, values, _) = polish?;
+    point.x = values;
+    Some(model.recover(p, point, 1.))
 }
 
 #[cfg(test)]
@@ -771,6 +802,7 @@ mod tests {
     fn both_forms_recover_mixed_prices_and_warm_start() {
         let settings = Settings {
             tolerance: 1e-8,
+            iteration_limit: 64,
             ..Settings::default()
         };
 

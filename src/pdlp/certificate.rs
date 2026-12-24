@@ -125,9 +125,31 @@ impl Dot {
         self.accumulate(a, b);
     }
 
+    // At a large row side, rounding Ax before the subtraction can hide a
+    // violation smaller than one ulp. Use the rounded value only to choose
+    // the side, then subtract it from the original compensated accumulator.
+    pub(super) fn bound_residual(self, lo: f64, hi: f64) -> f64 {
+        let value = self.value();
+
+        if !value.is_finite() {
+            return f64::INFINITY;
+        }
+        if lo < value && value < hi {
+            return 0.;
+        }
+        let side = if value <= lo { lo } else { hi };
+        let residual = self.minus(side);
+
+        if lo != hi && ((side == lo && residual > 0.) || (side == hi && residual < 0.)) {
+            return 0.;
+        }
+
+        residual
+    }
+
     fn minus(mut self, rhs: f64) -> f64 {
         if rhs != 0. {
-            self.add(-1., rhs);
+            self.accumulate(-1., rhs);
         }
         self.value()
     }
@@ -157,29 +179,8 @@ pub(super) fn activity_minus(problem: &Problem, row: usize, x: &[f64], rhs: f64)
     row_dot(problem, row, x).minus(rhs)
 }
 
-// At a large row side, rounding Ax before the subtraction can hide a
-// violation smaller than one ulp. Use the rounded value only to choose
-// the side, then subtract it from the original compensated accumulator.
 pub(super) fn row_residual(problem: &Problem, rows: &Bounds, i: usize, x: &[f64]) -> f64 {
-    let dot = row_dot(problem, i, x);
-    let value = dot.value();
-    let (lo, hi) = (rows.lower()[i], rows.upper()[i]);
-
-    if !value.is_finite() {
-        return f64::INFINITY;
-    }
-    if lo < value && value < hi {
-        return 0.;
-    }
-
-    let side = if value <= lo { lo } else { hi };
-    let residual = dot.minus(side);
-
-    if lo != hi && ((side == lo && residual > 0.) || (side == hi && residual < 0.)) {
-        return 0.;
-    }
-
-    residual
+    row_dot(problem, i, x).bound_residual(rows.lower()[i], rows.upper()[i])
 }
 
 pub(super) fn row_violation(problem: &Problem, rows: &Bounds, i: usize, x: &[f64]) -> f64 {

@@ -15,6 +15,33 @@ def read(path):
         return list(csv.DictReader(source, delimiter="\t"))
 
 
+def reference_rows(path, exact=False):
+    """Apply independently checked objectives only to matching input archives."""
+    rows = read(path)
+    overlay = path.parent / "exact" / path.name
+    if not exact or not overlay.exists():
+        return rows
+    indexed = {r["name"]: r for r in rows}
+    if len(indexed) != len(rows):
+        raise ValueError(f"duplicate input in {path}")
+    seen = set()
+    for correction in read(overlay):
+        name = correction["name"]
+        original = indexed.get(name)
+        if (name in seen or original is None or correction["status"] != "opt"
+                or any(correction[k] != original[k] for k in ("sha256", "status", "development"))
+                or not math.isfinite(float(correction["objective"]))):
+            raise ValueError(f"invalid exact reference for {name} in {overlay}")
+        seen.add(name)
+        original["objective"] = correction["objective"]
+    return rows
+
+
+def reference_option(parser):
+    parser.add_argument("--exact-references", action="store_true",
+                        help="apply matching objectives in exact/ beside each manifest")
+
+
 def usable(row, field):
     return (
         not row["check"] and row.get(field) not in (None, "") and math.isfinite(float(row[field]))
@@ -229,9 +256,10 @@ def main():
     parser.add_argument("--names", nargs="+", help="require exactly these models")
     parser.add_argument("--manifest", type=Path, action="append",
                         help="repeat for disjoint panels (default miplib.tsv)")
+    reference_option(parser)
     args = parser.parse_args()
     rows = read(args.sweep)
-    manifest = [r for path in args.manifest or [MANIFEST] for r in read(path)]
+    manifest = [r for path in args.manifest or [MANIFEST] for r in reference_rows(path, args.exact_references)]
     if args.names:
         names = set(args.names)
         manifest = [r for r in manifest if r["name"] in names]

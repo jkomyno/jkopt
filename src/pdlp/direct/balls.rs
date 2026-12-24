@@ -719,6 +719,7 @@ pub(in crate::pdlp) fn solve(
     settings: &Settings,
     start: Instant,
     used: &mut u64,
+    partial: &mut Option<(Point, kkt::Kkt)>,
 ) -> Option<(Point, kkt::Kkt)> {
     let sys = System::read(p, || exhausted(settings, start, *used))?;
     let mut newton = Newton::new(&sys)?;
@@ -773,9 +774,9 @@ pub(in crate::pdlp) fn solve(
     // triangular solves. Start closer to the unsmoothed problem and
     // allow a larger centering decrement before reducing mu. Linked
     // systems need more centering to control regularization error.
-    let large = !linked && newton.factor.values.len() >= 1 << 20;
+    let large = newton.factor.values.len() >= 1 << 20;
 
-    if large {
+    if large && !linked {
         mu *= 0.5;
     }
 
@@ -784,8 +785,11 @@ pub(in crate::pdlp) fn solve(
     let mut slopes = Vec::with_capacity(sys.balls.len());
 
     // Advance only after a full centering step. The regularized linked
-    // system needs a smaller reduction in smoothing per step.
-    let (rate, threshold) = if linked {
+    // system needs a smaller reduction in smoothing per step. On large
+    // linked factors, smaller changes avoid costly backtracking solves.
+    let (rate, threshold) = if linked && large {
+        (0.65, 0.002)
+    } else if linked {
         (0.5, 0.001)
     } else if large {
         (0.1, 0.1)
@@ -794,8 +798,9 @@ pub(in crate::pdlp) fn solve(
     };
 
     let mut finishing = false;
+    let mut next_check = 0;
 
-    for _ in 0..160 {
+    for iter in 0..160 {
         charge(finishing)?;
 
         if !mu.is_normal() {
@@ -852,20 +857,42 @@ pub(in crate::pdlp) fn solve(
         finishing =
             step == 1. && mu * count <= 0.01 * scale && (gamma - price).abs() <= 0.01 * scale;
 
-        if step == 1. && (gamma - price).abs() <= 2. * settings.tolerance.max(1e-12) * scale {
+        // A large refactor can consume the rest of the trial budget.
+        // Keep a checked iterate for comparison if PDHG also times out.
+        let checkpoint = settings
+            .time_limit
+            .is_some_and(|t| start.elapsed() >= t / 3)
+            && iter >= next_check;
+
+        if checkpoint
+            || (step == 1. && (gamma - price).abs() <= 2. * settings.tolerance.max(1e-12) * scale)
+        {
             sys.recover(&y, &d, gamma, mu, &mut point);
             let result = kkt::evaluate(p, &point.x, &point.y, &mut products);
 
             if result.worst() <= settings.tolerance && !settings.expired(start) {
                 return Some((point, result));
             }
+
+            if checkpoint {
+                next_check = iter + 4;
+            }
+
+            if checkpoint
+                && result.worst().is_finite()
+                && partial
+                    .as_ref()
+                    .is_none_or(|(_, old)| result.worst() < old.worst())
+            {
+                *partial = Some((point.clone(), result));
+            }
         }
 
         if step == 1. && slope.abs() < mu * (count * threshold).max(1.) {
             // Once the smoothing gap is small, a well-centered system
             // without free columns can advance two decades at once.
-            let next = if !linked && mu * count < 1e-4 * gamma.abs() {
-                mu * 0.01
+            let next = if mu * count < 1e-4 * gamma.abs() {
+                mu * if linked { 0.5 } else { 0.01 }
             } else {
                 mu * rate
             };
@@ -944,6 +971,24 @@ mod tests {
     }
 
     #[test]
+    fn retained_trial_reports_original_model_errors() {
+        let p = disk(false);
+        let settings = Settings {
+            tolerance: 1e-10,
+            time_limit: Some(std::time::Duration::from_secs(30)),
+            ..Settings::default()
+        };
+
+        let mut partial = None;
+        let start = Instant::now() - std::time::Duration::from_secs(11);
+        let _ = solve(&p, &settings, start, &mut 0, &mut partial);
+        let (point, check) = partial.unwrap();
+        let actual = kkt::evaluate(&p, &point.x, &point.y, &mut kkt::Products::default());
+        assert_eq!(actual.worst(), check.worst());
+        assert_eq!(actual.primal_objective, check.primal_objective);
+    }
+
+    #[test]
     fn reconstruct_both_sides_in_original_coordinates() {
         for linked in [false, true] {
             let p = disk(linked);
@@ -953,7 +998,7 @@ mod tests {
             };
 
             let mut used = 0;
-            let (point, _) = solve(&p, &settings, Instant::now(), &mut used).unwrap();
+            let (point, _) = solve(&p, &settings, Instant::now(), &mut used, &mut None).unwrap();
             assert!(used > 1);
             assert!((point.x[1] - 0.6).abs() < 1e-8);
             assert!((point.x[2] - 0.8).abs() < 1e-8);
@@ -978,7 +1023,7 @@ mod tests {
             tolerance: 1e-9,
             ..Settings::default()
         };
-        let (point, _) = solve(&p, &settings, Instant::now(), &mut 0).unwrap();
+        let (point, _) = solve(&p, &settings, Instant::now(), &mut 0, &mut None).unwrap();
         let check = kkt::evaluate(&p, &point.x, &point.y, &mut kkt::Products::default());
         assert!(check.worst() <= settings.tolerance);
         assert!((check.primal_objective + 17.).abs() < 1e-7);
@@ -1006,7 +1051,7 @@ mod tests {
                 tolerance: 1e-9,
                 ..Settings::default()
             };
-            let (point, check) = solve(&p, &settings, Instant::now(), &mut 0).unwrap();
+            let (point, check) = solve(&p, &settings, Instant::now(), &mut 0, &mut None).unwrap();
             assert!(check.worst() <= settings.tolerance);
             assert!(
                 (point.x[3] / radius - 5.).abs() < 1e-6,
@@ -1061,7 +1106,7 @@ mod tests {
             tolerance: 1e-9,
             ..Settings::default()
         };
-        let (point, check) = solve(&p, &settings, Instant::now(), &mut 0).unwrap();
+        let (point, check) = solve(&p, &settings, Instant::now(), &mut 0, &mut None).unwrap();
         assert!(check.worst() <= settings.tolerance);
         assert!((point.x[6] - 3.25).abs() < 1e-8);
         assert!((point.y[6] - 0.5).abs() < 1e-8);
@@ -1205,7 +1250,7 @@ mod tests {
             iteration_limit: 4,
             ..Settings::default()
         };
-        assert!(solve(&p, &settings, Instant::now(), &mut used).is_none());
+        assert!(solve(&p, &settings, Instant::now(), &mut used, &mut None).is_none());
         assert_eq!(used, 2);
         let mut upper = vec![f64::INFINITY; 5];
         upper[1] = 0.;

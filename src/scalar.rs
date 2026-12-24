@@ -25,6 +25,11 @@ impl Dot {
         self.sum = next;
     }
 
+    pub(crate) fn accumulate_scaled(&mut self, scale: f64, dot: Self) {
+        self.accumulate(scale, dot.sum);
+        self.accumulate(scale, dot.error);
+    }
+
     pub(crate) fn value(self) -> f64 {
         self.sum + self.error
     }

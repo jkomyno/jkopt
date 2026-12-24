@@ -611,12 +611,40 @@ pub(super) fn cone_norm(values: impl Iterator<Item = f64> + Clone) -> f64 {
     }
 }
 
+// Rationalize norm - head near equality. A power-of-two scale keeps
+// compensated squares finite without rounding the input significands.
+fn boundary_difference(head: f64, tail: f64, values: impl Iterator<Item = f64>) -> f64 {
+    let exponent = head.max(f64::MIN_POSITIVE).to_bits() & (0x7ff_u64 << 52);
+    let unit = f64::from_bits(exponent);
+    let h = head / unit;
+    let mut difference = crate::scalar::Dot::default();
+    difference.accumulate(-h, h);
+
+    for v in values {
+        let t = v / unit;
+        difference.accumulate(t, t);
+    }
+    let delta = difference.value() / (tail / unit + h);
+    delta * unit
+}
+
 pub(super) fn cone_distance(mut values: impl Iterator<Item = f64> + Clone) -> f64 {
     let head = values.next().expect("cone dimension validated");
-    let tail = cone_norm(values);
+    let tail = cone_norm(values.clone());
 
-    if !head.is_finite() || !tail.is_finite() {
+    if !head.is_finite() {
         f64::NAN
+    } else if !tail.is_finite() {
+        if !values.clone().all(f64::is_finite) {
+            return f64::NAN;
+        }
+
+        // The norm may overflow even when the distance fits.
+        let unit = f64::from_bits(2046_u64 << 52);
+        let scaled = cone_norm(values.map(|v| v / unit));
+        (scaled - head / unit) * core::f64::consts::FRAC_1_SQRT_2 * unit
+    } else if head > 0. && (tail - head).abs() <= 8. * f64::EPSILON * head {
+        boundary_difference(head, tail, values).max(0.) * core::f64::consts::FRAC_1_SQRT_2
     } else if tail <= head {
         0.0
     } else if tail <= -head {
@@ -629,28 +657,42 @@ pub(super) fn cone_distance(mut values: impl Iterator<Item = f64> + Clone) -> f6
 #[inline]
 fn project_cone<T: Real>(values: &mut [T]) {
     let (head, tail) = values.split_first_mut().expect("cone dimension validated");
-    let t = head.to_f64();
-    let norm = cone_norm(tail.iter().map(|x| x.to_f64()));
+    let mut t = head.to_f64();
+    let mut norm = cone_norm(tail.iter().map(|x| x.to_f64()));
+    let mut unit = 1.;
 
     if !t.is_finite() || !norm.is_finite() {
-        *head = T::from_f64(f64::NAN);
-        return;
+        if !t.is_finite() || tail.iter().any(|v| !v.to_f64().is_finite()) {
+            *head = T::from_f64(f64::NAN);
+            return;
+        }
+
+        unit = f64::from_bits(2046_u64 << 52);
+        norm = cone_norm(tail.iter().map(|v| v.to_f64() / unit));
+        t /= unit;
     }
     if norm <= t {
         return;
     }
 
-    if norm <= -t {
-        *head = T::ZERO;
-        tail.fill(T::ZERO);
+    // A point close to the negative cone can project to a nonzero
+    // vector even when the rounded tail length equals -t.
+    let new_head = if t < 0. && (norm + t).abs() <= 8. * f64::EPSILON * (-t) {
+        0.5 * boundary_difference(-t, norm, tail.iter().map(|v| v.to_f64() / unit)).max(0.)
+    } else if norm <= -t {
+        0.
     } else {
-        let new_head = 0.5 * norm + 0.5 * t;
-        *head = T::from_f64(new_head);
-        let factor = T::from_f64(new_head / norm);
+        0.5 * norm + 0.5 * t
+    };
+    *head = T::from_f64(new_head * unit);
+    let factor = if new_head == 0. {
+        T::ZERO
+    } else {
+        T::from_f64(new_head / norm)
+    };
 
-        for value in tail {
-            *value *= factor;
-        }
+    for value in tail {
+        *value *= factor;
     }
 }
 
@@ -685,6 +727,23 @@ mod tests {
                 assert!((value / scale - expected).abs() < 1e-14);
             }
         }
+    }
+
+    #[test]
+    fn projection_keeps_small_positive_heads_and_scales_overflowing_norms() {
+        for scale in [1e-200, 1., 1e200] {
+            let mut x = [-scale, scale, scale * 1e-8];
+            project_cone(&mut x);
+            assert!((x[0] / scale - 2.5e-17).abs() < 2e-32);
+            assert!((x[1] / scale - 2.5e-17).abs() < 2e-32);
+        }
+
+        let mut x = [0., f64::MAX, f64::MAX];
+        project_cone(&mut x);
+        assert!((x[0] / f64::MAX - core::f64::consts::FRAC_1_SQRT_2).abs() < 1e-15);
+        assert_eq!(x[1], 0.5 * f64::MAX);
+        let d = cone_distance([f64::MAX, f64::MAX, f64::MAX].into_iter());
+        assert!((d / f64::MAX - (1. - core::f64::consts::FRAC_1_SQRT_2)).abs() < 1e-15);
     }
 
     #[test]

@@ -2152,3 +2152,43 @@ fn translating_an_unrelated_column_preserves_an_improving_ray() {
         assert!(result.certificate.unwrap().verify(&p));
     }
 }
+
+#[test]
+fn independent_balances_bound_open_columns_with_either_sign() {
+    let n = 256;
+    let a = Csr::from_triplets(
+        n,
+        3 * n,
+        (0..n).flat_map(|i| {
+            let s = if i % 2 == 0 { 1. } else { -1. };
+            [(i, 3 * i, -s), (i, 3 * i + 1, 2. * s), (i, 3 * i + 2, s)]
+        }),
+    )
+    .unwrap();
+
+    let rhs = (0..n)
+        .map(|i| if i % 2 == 0 { 10. } else { -10. })
+        .collect();
+
+    let lp = Problem::maximize(
+        [-5., 6., 2.].repeat(n),
+        a,
+        Bounds::equal_to(rhs).unwrap(),
+        Bounds::nonnegative(3 * n),
+    )
+    .unwrap();
+
+    let mut solver = Solver::new_auto(
+        &lp,
+        Settings {
+            iteration_limit: 128,
+            ..settings()
+        },
+    )
+    .unwrap();
+    let result = solver.solve();
+    assert_eq!(result.status, Status::Optimal);
+    assert_eq!(result.objective, 30. * n as f64);
+    assert_eq!(result.dual_objective, result.objective);
+    assert_eq!(result.x, [0., 5., 0.].repeat(n));
+}

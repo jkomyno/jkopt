@@ -28,6 +28,15 @@ fn curvature(p: &Problem, j: usize) -> f64 {
 
 // A linear column with no minimizing endpoint may still be bounded by a row.
 pub(super) fn box_minimum(p: &Problem) -> Result<Point, usize> {
+    let point = box_point(p);
+
+    match point.x.iter().position(|v| !v.is_finite()) {
+        Some(j) => Err(j),
+        None => Ok(point),
+    }
+}
+
+fn box_point(p: &Problem) -> Point {
     let bounds = p.var_bounds();
     let mut point = Point::zero(p);
 
@@ -44,12 +53,8 @@ pub(super) fn box_minimum(p: &Problem) -> Result<Point, usize> {
         } else {
             hi
         };
-
-        if !x.is_finite() {
-            return Err(j);
-        }
     }
-    Ok(point)
+    point
 }
 
 // Moving the price in the direction of the violated side increases the
@@ -113,12 +118,63 @@ fn price(events: &mut [(f64, Change)], x: &mut [f64], mut remaining: f64) -> Opt
     })
 }
 
+// A linear column improving toward infinity forces a tight row side.
+// Price it at the steepest such column and let that column absorb the
+// balance. If a box endpoint blocks this basis, defer to simplex.
+fn open_balance(p: &Problem, row: usize, x: &mut [f64]) -> Option<f64> {
+    if p.quadratic().is_some() {
+        return None;
+    }
+    let sign = p.sense().sign();
+    let (columns, values) = p.constraints().row(row);
+    let entries = columns.iter().zip(values).map(|(&j, &a)| (j as usize, a));
+    let (pivot, weight, y) = entries
+        .clone()
+        .filter(|&(j, _)| x[j].is_infinite())
+        .map(|(j, a)| (j, a, sign * p.objective()[j] / a))
+        .max_by(|a, b| a.2.abs().total_cmp(&b.2.abs()))?;
+
+    let rows = p.row_bounds();
+    let target = if y > 0. {
+        rows.lower()[row]
+    } else {
+        rows.upper()[row]
+    };
+
+    if !target.is_finite() || !y.is_finite() || y == 0. {
+        return None;
+    }
+
+    let bounds = p.var_bounds();
+
+    for (j, a) in entries {
+        let (lo, hi) = (bounds.lower()[j], bounds.upper()[j]);
+        let reduced = sign * p.objective()[j] - a * y;
+        x[j] = if j == pivot {
+            0.
+        } else if reduced > 0. {
+            lo
+        } else if reduced < 0. {
+            hi
+        } else {
+            0_f64.clamp(lo, hi)
+        };
+
+        if !x[j].is_finite() {
+            return None;
+        }
+    }
+    x[pivot] = -crate::pdlp::certificate::activity_minus(p, row, x, target) / weight;
+    (x[pivot].is_finite() && (bounds.lower()[pivot]..=bounds.upper()[pivot]).contains(&x[pivot]))
+        .then_some(y)
+}
+
 pub(super) fn solve(p: &Problem, expired: impl Fn() -> bool) -> Option<Point> {
     if expired() || !candidate(p) {
         return None;
     }
 
-    let mut point = box_minimum(p).ok()?;
+    let mut point = box_point(p);
     let rows = p.row_bounds();
     let bounds = p.var_bounds();
     let mut events = Vec::new();
@@ -129,6 +185,11 @@ pub(super) fn solve(p: &Problem, expired: impl Fn() -> bool) -> Option<Point> {
         }
 
         let load = p.constraints().compensated_row_dot(i, &point.x);
+
+        if !load.is_finite() {
+            *y = open_balance(p, i, &mut point.x)?;
+            continue;
+        }
         let target = load.clamp(rows.lower()[i], rows.upper()[i]);
         let delta = target - load;
 
@@ -212,5 +273,5 @@ pub(super) fn solve(p: &Problem, expired: impl Fn() -> bool) -> Option<Point> {
         }
     }
 
-    (!expired()).then_some(point)
+    (!expired() && point.x.iter().all(|v| v.is_finite())).then_some(point)
 }

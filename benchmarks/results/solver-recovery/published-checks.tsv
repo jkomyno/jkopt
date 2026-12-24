@@ -1,0 +1,11 @@
+manifest	name	solver	reference	status	objective	bound	accepted	check
+miplib	supportcase26	SCIP-10.0	1745.123813	TimeLimit	2201.879396023012	1420.5028971197182	0	-
+miplib	supportcase26	Gurobi-14.0.0	1745.123813	TimeLimit	1861.6807331235536	1436.7162075955014	0	-
+miplib	supportcase26	jkopt	1745.123813	Optimal	1.7451241823460352e3	1.7451241823460266e3	0	bound excludes the reference
+miplib	supportcase26	baseline	1745.123813	Optimal	1.7451241823460352e3	1.7451241823460266e3	0	bound excludes the reference
+miplib	supportcase26	HiGHS-1.16.1	1745.123813	TimeLimit	2146.1768869568646	1417.3495850828656	0	-
+holdout	noswot	baseline	-41.00000885	Optimal	-4.1000000000000000e1	-4.1000000000000000e1	0	bound excludes the reference
+holdout	noswot	HiGHS-1.16.1	-41.00000885	TimeLimit	-41.0	-42.9999999999999	0	-
+holdout	noswot	SCIP-10.0	-41.00000885	TimeLimit	-41.0	-43.0	0	-
+holdout	noswot	Gurobi-14.0.0	-41.00000885	TimeLimit	-41.0	-42.999999999999986	0	-
+holdout	noswot	jkopt	-41.00000885	Optimal	-4.1000000000000000e1	-4.1000000000000000e1	0	bound excludes the reference

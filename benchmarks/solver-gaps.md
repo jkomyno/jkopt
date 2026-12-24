@@ -53,8 +53,9 @@ may still report a partial result when it reaches its time limit. The gap
 columns include these final results, including deadline overruns.
 
 Acceptance requires an on-time optimal or infeasible status and passing the
-reference checks. The harness independently checks exported jkopt and Gurobi
-points. It checks HiGHS and SCIP objectives and bounds against the reference.
+reference checks. These runs independently checked exported jkopt and Gurobi points.
+They checked HiGHS and SCIP objectives and bounds against the reference.
+The [next comparison](solver-audit.md) also checks HiGHS and SCIP points.
 There is no independent replay of the full search trees. Both reports flag
 the [disputed reference](milp-23.md#why-the-official-audit-fails) for
 `supportcase26`. The rational checker gives 1745.1241823460325, while the

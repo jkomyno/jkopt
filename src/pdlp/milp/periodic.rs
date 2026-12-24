@@ -2,6 +2,8 @@
 //! Sample the shared variables on an integer grid. The grid and the
 //! projected costs guide a candidate only and never restrict the LP.
 
+pub(super) mod shift;
+
 use super::{Incumbent, Problem, candidate};
 
 struct Row {

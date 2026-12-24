@@ -1,0 +1,4 @@
+manifest	name	development	reference_status	reference	solver	position	limit_s	wall_limit_s	status	accepted	check	objective	bound	gap	nodes	solve_s	wall_s	peak_mib	sense	first_incumbent_s	root_bound	strengthened_bound	tree_lps	tree_lp_s	mir_rounds	mir_s	detail
+holdout	neos-2626858-aoos	0	inf		jkopt	1	60.0	90.0	Infeasible	1					68255	21.384300042	21.393963	22.8	min		2.3061887535353960e0	6.5435957993844696e0	68231	14.079877690	10	0.009302751	-
+unseen	neos-2656603-coxs	0	inf		jkopt	1	60.0	90.0	TimeLimit	0			0.0000000000000000e0		275206	60.000045291	60.010757	21.89	min		0.0000000000000000e0	0.0000000000000000e0	275182	49.164404663	3	0.001803583	-
+difficult	pb-market-split8-70-4	0	opt	0.0	jkopt	1	60.0	90.0	TimeLimit	0			0.0000000000000000e0		1969659	60.000004959	60.009107	9.31	min		0.0000000000000000e0	0.0000000000000000e0	1969611	39.822620149	3	0.000867083	-

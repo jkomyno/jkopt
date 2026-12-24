@@ -141,6 +141,7 @@ impl Rins {
             ..settings.clone()
         };
 
+        let until = limits.time_limit.map(|t| self.start.elapsed() + t);
         let budget = if local { nodes.min(48) } else { nodes };
         let mut spent = 0;
         let point = match search(
@@ -177,11 +178,16 @@ impl Rins {
             self.allowance.record(budget, spent, improved);
         }
 
-        if improved {
-            result.incumbent = point;
+        if let Some(point) = point {
+            // Lift the neighborhood fixes before shifting linked phases.
+            let shifted = super::periodic::shift::improve(p, integers, &point, || {
+                settings.cancelled() || until.is_some_and(|t| self.start.elapsed() >= t)
+            });
+            result.incumbent = Some(shifted.unwrap_or(point));
         } else if !local {
             self.gap = self.gap.saturating_mul(2);
         }
+
         self.next = result
             .nodes
             .saturating_add(if local { 100 } else { self.gap });

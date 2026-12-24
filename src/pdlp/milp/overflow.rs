@@ -179,14 +179,15 @@ fn costs(bin: &Bin, ceiling: &mut [i64]) -> Vec<i64> {
 // marginal cap above. Thus a singleton or pair minimizes each bin even
 // when larger sets are permitted. All sums fit in 64 bits for 64 bins,
 // 64 jobs, 8 resources and scaled weights below 2^37.
-fn lower(cost: &[Vec<i64>], ceiling: &[i64], stop: &impl Fn() -> bool) -> i64 {
+fn lower(cost: &[Vec<i64>], ceiling: &[i64], target: Option<f64>, stop: &impl Fn() -> bool) -> i64 {
     let n = ceiling.len();
     let mut price = ceiling.to_vec();
 
     let mut gradient = vec![0_i64; n];
     let mut best = 0;
     let scale = *ceiling.iter().max().unwrap() as f64;
-    let steps = (24_000_000 / (cost.len() * n * n)).min(1536);
+    let steps = (320_000_000 / (cost.len() * n * n)).min(12000);
+    let goal = target.map(|v| v * SCALE);
 
     for step in 0..steps {
         if stop() {
@@ -227,6 +228,13 @@ fn lower(cost: &[Vec<i64>], ceiling: &[i64], stop: &impl Fn() -> bool) -> i64 {
         }
 
         let extra = scale * (1. - step as f64 / steps as f64).powi(3);
+
+        // A near-cent bound can already suffice after outward rounding.
+        // The incumbent is only a stopping hint, never a proof.
+        if goal.is_some_and(|v| v - (best as f64) < 0.00999 * SCALE) {
+            break;
+        }
+
         let rate = ((best - value) as f64 + extra) / norm as f64;
 
         for i in 0..n {
@@ -290,6 +298,28 @@ fn pairs(
     result
 }
 
+// Every assignment has a minimum required overload within error of
+// an integer number of hundredths. The positive part is 1-Lipschitz.
+// Sum the deviations even for absent jobs to cover every assignment.
+// Additional costs, restrictions or slack can only raise the objective.
+fn rounded_bound(bins: &[Bin], lower: f64) -> f64 {
+    let mut error = 0.;
+
+    for r in bins.iter().flat_map(|b| &b.resources) {
+        for &v in r.weight.iter().chain([&r.capacity]) {
+            let deviation = v.mul_add(100., -(v * 100.).round()).abs().next_up();
+            error = (error + deviation).next_up();
+
+            if error >= 0.5 {
+                return lower;
+            }
+        }
+    }
+
+    let units = ((lower * 100.).next_down() - error).next_down().ceil();
+    lower.max(((units - error).next_down() / 100.).next_down())
+}
+
 pub(super) fn evaluate(
     p: &Problem,
     ids: &[usize],
@@ -349,15 +379,31 @@ pub(super) fn evaluate(
         candidate(p, x, ids, 1e-10)
     });
 
-    let raw = lower(&cost, &ceiling, &stop);
+    let raw = lower(&cost, &ceiling, point.as_ref().map(|p| p.objective), &stop);
     let bound = (raw + unit - 1) / unit * unit;
-    Some((bound as f64 / SCALE, point))
+    Some((rounded_bound(&bins, bound as f64 / SCALE), point))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    #[test]
+    fn decimal_bound_accounts_for_input_rounding_and_partial_units() {
+        let mut bins = vec![Bin {
+            column: vec![],
+            resources: vec![Resource {
+                slack: 0,
+                capacity: 1.,
+                weight: vec![1.23_f64.next_down()],
+            }],
+        }];
+        let bound = rounded_bound(&bins, 0.222);
+        assert!(bound > 0.229999 && bound <= bins[0].resources[0].weight[0] - 1.);
+        bins[0].resources[0].weight[0] = 1.222;
+        assert!(rounded_bound(&bins, 0.221) <= 1.222 - 1.);
+    }
 
     #[test]
     fn priced_pairs_bound_larger_sets_with_unequal_capacities() {
@@ -379,7 +425,7 @@ mod tests {
 
             let mut ceiling = [i64::MAX; 4];
             let tables: Vec<_> = bins.iter().map(|b| costs(b, &mut ceiling)).collect();
-            let bound = lower(&tables, &ceiling, &|| false) as f64 / SCALE;
+            let bound = lower(&tables, &ceiling, None, &|| false) as f64 / SCALE;
 
             for mask in 1..15 {
                 let mut value = 0.;

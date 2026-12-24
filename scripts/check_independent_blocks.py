@@ -17,6 +17,10 @@ from pathlib import Path
 
 
 def block(kind, i):
+    if kind == "balance":
+        weights = [-1, 2, 3, 4]
+        costs = [5] + [-weights[j] * (1 + (i + j) % 4) for j in range(1, 4)]
+        return costs, [0] * 4, [math.inf] * 4, [(weights, 12)]
     if kind == "milp":
         return ([-6.25, -5.5, -3.25, -5.75, -1.25, -3.5], [0] * 6, [1] * 6,
                 [([5, 4, 2, 4, 1, 1], 7), ([1, 3, 7, 5, 4, 2], 7), ([5, 4, 7, 1, 4, 2], 7)])
@@ -37,6 +41,9 @@ def optimum(kind, data):
         return min(cost(c, h, x) for x in itertools.product((0, 1), repeat=len(c))
                    if all(math.sumprod(a, x) <= b for a, b in rows))
     (a, b), = rows
+    if kind == "balance":
+        # Buying another unit of capacity costs 5. Each unit returns at most 4.
+        return b * min(v / w for v, w in zip(c, a, strict=True) if w > 0)
     if kind == "lp":
         x = [0.] * len(c)
         for j in sorted(range(len(c)), key=lambda j: c[j] / a[j]):
@@ -66,11 +73,12 @@ def write_model(path, kind, blocks):
             cols.append(f" {name} OBJ {v}")
             for k, (a, _) in enumerate(limits):
                 cols.append(f" {name} R{i}_{k} {a[j]}")
-            bounds.append(f" BV B {name}" if kind == "milp" else f" UP B {name} {upper[j]}")
+            if math.isfinite(upper[j]):
+                bounds.append(f" BV B {name}" if kind == "milp" else f" UP B {name} {upper[j]}")
             if h[j]:
                 hessian.append(f" {name} {name} {h[j]}")
     path.write_text("\n".join(["NAME blocks", "ROWS", " N OBJ", *rows, "COLUMNS", *cols,
-                               "RHS", *rhs, "BOUNDS", *bounds,
+                               "RHS", *rhs, *(["BOUNDS", *bounds] if bounds else []),
                                *(["QUADOBJ", *hessian] if hessian else []), "ENDATA", ""]))
 
 
@@ -107,7 +115,8 @@ def main():
                      "nodes", "violation", "objective_error"])
     failed = False
     with tempfile.TemporaryDirectory() as tmp:
-        for kind, count in [("lp", 1000), ("qp", 1000), ("milp", 256), ("milp", 512)]:
+        for kind, count in [("lp", 1000), ("qp", 1000), ("milp", 256), ("milp", 512),
+                            ("balance", 8192)]:
             blocks = [block(kind, i) for i in range(count)]
             reference = math.fsum(optimum(kind, data) for data in blocks)
             case = f"{kind}-{count}"
@@ -119,7 +128,7 @@ def main():
                     point = Path(tmp) / f"{case}-{label}-{trial}.tsv"
                     command = [binary.resolve(), "solve", path, "--solution", point, "--method",
                                "milp" if kind == "milp" else "auto", "--tolerance", "1e-8",
-                               "--time-limit", "1"]
+                               "--time-limit", "5" if kind == "balance" else "1"]
                     start = time.perf_counter()
                     run = subprocess.run(command, text=True, stdout=subprocess.PIPE, timeout=10)
                     wall = time.perf_counter() - start

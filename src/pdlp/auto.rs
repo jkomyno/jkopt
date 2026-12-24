@@ -1,10 +1,14 @@
 //! Automatic LP and QP method selection. Fallback solvers own subsequent solves.
 
+#[cfg(feature = "direct")]
+mod absolute;
 mod active;
 mod assignment;
 #[cfg(feature = "direct")]
 mod band;
 mod corner;
+#[cfg(feature = "direct")]
+mod elliptic;
 #[cfg(feature = "direct")]
 mod equality;
 #[cfg(feature = "direct")]
@@ -12,6 +16,8 @@ mod flow;
 mod groups;
 #[cfg(feature = "direct")]
 mod margin;
+#[cfg(feature = "direct")]
+mod moments;
 mod packing;
 #[cfg(feature = "direct")]
 mod reduce;
@@ -564,8 +570,11 @@ impl Solver {
         let (p, settings) = (&self.problem, &self.settings);
 
         #[cfg(feature = "direct")]
+        let mut partial = None;
+
+        #[cfg(feature = "direct")]
         if let Some((point, check)) =
-            super::direct::balls::solve(p, settings, start, &mut iterations)
+            super::direct::balls::solve(p, settings, start, &mut iterations, &mut partial)
         {
             // An exact row dependency can determine the load even when
             // its multipliers cannot be represented accurately enough.
@@ -616,6 +625,23 @@ impl Solver {
                     iterations,
                 )
                 .await;
+
+            #[cfg(feature = "direct")]
+            if result.status == Status::TimeLimit
+                && let Some((point, check)) = partial
+                && check.worst()
+                    < result
+                        .residuals
+                        .primal
+                        .max(result.residuals.dual)
+                        .max(result.residuals.gap)
+            {
+                self.center = point;
+                let mut retained =
+                    self.solution_at(&self.center, check, result.iterations, start, result.status);
+                retained.restarts = result.restarts;
+                return retained;
+            }
             self.backend = Backend::Pdhg(pdhg);
             return result;
         } else {
@@ -640,6 +666,9 @@ impl Solver {
             || super::direct::regression::anchored(problem)
             || (settings.iteration_limit >= 128 && tiny::candidate(problem))
             || (settings.iteration_limit >= 128 && flow::candidate(problem))
+            || (settings.iteration_limit >= 128 && elliptic::candidate(problem))
+            || (settings.iteration_limit >= 128 && moments::candidate(problem))
+            || (settings.iteration_limit >= 128 && absolute::candidate(problem))
             || (settings.iteration_limit >= 128 && equality::candidate(problem))
             || (settings.iteration_limit >= 128 && states::candidate(problem))
             || (settings.iteration_limit >= 128 && margin::candidate(problem))
@@ -837,6 +866,12 @@ impl Solver {
             )
         } else if self.settings.iteration_limit >= 128 && flow::candidate(&self.problem) {
             flow::solve(&self.problem, &self.settings, start, &mut iterations)
+        } else if self.settings.iteration_limit >= 128 && elliptic::candidate(&self.problem) {
+            elliptic::solve(&self.problem, &self.settings, start, &mut iterations)
+        } else if self.settings.iteration_limit >= 128 && moments::candidate(&self.problem) {
+            moments::solve(&self.problem, &self.settings, start, &mut iterations)
+        } else if self.settings.iteration_limit >= 128 && absolute::candidate(&self.problem) {
+            absolute::solve(&self.problem, &self.settings, start, &mut iterations)
         } else if self.settings.iteration_limit >= 128 && equality::candidate(&self.problem) {
             equality::solve(&self.problem, &self.settings, start, &mut iterations)
         } else if self.settings.iteration_limit >= 128 && states::candidate(&self.problem) {
