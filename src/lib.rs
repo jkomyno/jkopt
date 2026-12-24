@@ -48,6 +48,7 @@
 //! ```
 
 mod banded;
+pub mod flight;
 mod mps;
 mod nlp;
 mod pdlp;

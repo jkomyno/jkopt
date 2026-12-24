@@ -1,0 +1,472 @@
+//! Plan coordinated, constant-altitude point-mass motion in a simulation.
+//!
+//! Positions use metres, time uses seconds and angles use radians.
+//! The caller supplies state estimates at a fixed sampling interval.
+//!
+//! ```
+//! use jkopt::flight::{Input, Model, State};
+//! let model = Model { dt: 0.5, ..Model::default() };
+//! let state = State { speed: 2., ..State::default() };
+//! let next = model.advance(state, Input::default());
+//! let estimate = model.estimate(state, next.position)?;
+//! assert_eq!(estimate.speed, next.speed);
+//! # Ok::<(), jkopt::flight::Error>(())
+//! ```
+
+mod shooting;
+
+use std::fmt;
+use std::time::Duration;
+#[cfg(not(target_family = "wasm"))]
+use std::time::Instant;
+#[cfg(target_family = "wasm")]
+use web_time::Instant;
+
+use crate::{Bounds, Csr, Precision, Settings, Solver, SqpError, SqpSettings, SqpStatus, Status};
+
+/// Planar state at a sampling instant. Heading is counterclockwise from the x axis.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct State {
+    /// Cartesian position.
+    pub position: [f64; 2],
+    /// Forward speed in metres per second.
+    pub speed: f64,
+    /// Direction of travel in radians.
+    pub heading: f64,
+}
+
+/// Command held for one interval.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Input {
+    /// Forward thrust per unit mass in metres per second squared.
+    pub thrust: f64,
+    /// Signed angular velocity in radians per second.
+    pub turn_rate: f64,
+}
+
+/// Shared dynamics, limits and objective weights for a fleet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Model {
+    /// Positive sample interval.
+    pub dt: f64,
+    /// Nonnegative quadratic drag coefficient in inverse metres.
+    pub drag: f64,
+    /// Upper bound on nonnegative thrust per unit mass.
+    pub max_thrust: f64,
+    /// Maximum absolute turn rate.
+    pub max_turn: f64,
+    /// Upper bound on nonnegative speed.
+    pub max_speed: f64,
+    /// Minimum distance between agents throughout each interval.
+    pub separation: f64,
+    /// Nonnegative weight on the sum of squared control components.
+    pub effort: f64,
+}
+
+impl Default for Model {
+    fn default() -> Self {
+        Self {
+            dt: 1.,
+            drag: 0.,
+            max_thrust: 2.,
+            max_turn: 1.,
+            max_speed: 10.,
+            separation: 1.,
+            effort: 0.1,
+        }
+    }
+}
+
+/// A rejected update never contains a command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Error {
+    /// Invalid dimensions, graph, limits or observed data.
+    Invalid(&'static str),
+    /// The initial state or replay violated a physical constraint.
+    Unsafe,
+    /// The LP failed to return an optimal permutation.
+    Assignment(Status),
+    /// The nonlinear model could not be evaluated.
+    Solver(SqpError),
+    /// SQP stopped without convergence, including timeouts and cancellation.
+    Stopped(SqpStatus),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Invalid(field) => write!(f, "invalid flight {field}"),
+            Self::Unsafe => f.write_str("flight constraints violated"),
+            Self::Assignment(status) => write!(f, "role assignment failed ({status:?})"),
+            Self::Solver(error) => error.fmt(f),
+            Self::Stopped(status) => write!(f, "flight planning stopped ({status:?})"),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Solver(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+fn difference(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
+    [a[0] - b[0], a[1] - b[1]]
+}
+
+impl Model {
+    /// Apply one semi-implicit Euler step without clipping or checking limits.
+    #[must_use]
+    pub fn advance(&self, state: State, input: Input) -> State {
+        let speed = state.speed + self.dt * (input.thrust - self.drag * state.speed.powi(2));
+        let heading = state.heading + self.dt * input.turn_rate;
+        let (sin, cos) = heading.sin_cos();
+
+        State {
+            position: [
+                state.position[0] + self.dt * speed * cos,
+                state.position[1] + self.dt * speed * sin,
+            ],
+            speed,
+            heading,
+        }
+    }
+
+    /// Estimate speed and heading from consecutive positions one sample apart.
+    /// A stationary sample retains the previous heading.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid sample intervals and nonfinite measurements or estimates.
+    pub fn estimate(&self, previous: State, position: [f64; 2]) -> Result<State, Error> {
+        let [dx, dy] = difference(position, previous.position);
+        let speed = dx.hypot(dy) / self.dt;
+
+        let heading = if speed == 0. {
+            previous.heading
+        } else {
+            dy.atan2(dx)
+        };
+
+        if !self.dt.is_finite() || self.dt <= 0. || !speed.is_finite() || !heading.is_finite() {
+            return Err(Error::Invalid("measurement"));
+        }
+
+        Ok(State {
+            position,
+            speed,
+            heading,
+        })
+    }
+}
+
+/// Joint forecast for all moving roles under one evader strategy.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scenario {
+    /// Future positions indexed by step, then role. Step zero is one interval ahead.
+    pub positions: Vec<Vec<[f64; 2]>>,
+}
+
+/// Required undirected communication edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Link {
+    /// Distinct zero-based agent indices.
+    pub agents: [usize; 2],
+    /// Maximum distance in metres.
+    pub range: f64,
+}
+
+/// Stationary exclusion zone with clearance already included in its radius.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Disc {
+    /// Cartesian centre.
+    pub center: [f64; 2],
+    /// Positive exclusion radius.
+    pub radius: f64,
+}
+
+/// Commands and resulting states in the caller's agent order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    /// Commands for this interval.
+    pub inputs: Vec<Input>,
+    /// States at the end of the interval.
+    pub states: Vec<State>,
+}
+
+/// Replayed local solution for one observation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plan {
+    /// Zero-based role selected for each agent.
+    pub roles: Vec<usize>,
+    /// Nonempty trajectory. Apply only the first interval before the next observation.
+    pub steps: Vec<Step>,
+    /// Index of a scenario attaining the largest tracking cost.
+    pub worst_scenario: usize,
+    /// Recomputed worst-case tracking cost plus effort.
+    pub cost: f64,
+    /// Whether the solver started with shifted commands from the previous plan.
+    pub warm_started: bool,
+    /// Accepted SQP steps.
+    pub iterations: u64,
+}
+
+/// Receding-horizon controller for a fixed agent order.
+///
+/// The assignment LP minimizes the sum of worst first-step squared distances.
+/// For those roles, SQP minimizes the largest total squared tracking error
+/// across the supplied joint forecasts plus weighted control effort.
+/// This is a local solve of a finite open-loop game. Each interval uses a
+/// straight chord for collision checks. Conservative rows may exclude turns.
+///
+/// ```
+/// use jkopt::{SqpSettings, flight::{Controller, Model, Scenario, State}};
+/// let mut mpc = Controller::new(Model::default(), vec![])?;
+/// let paths = [0., 2.].map(|x| Scenario { positions: vec![vec![[x, 0.]]] });
+/// let plan = mpc.step(&[State::default()], &paths, &[], SqpSettings::default())?;
+/// assert!((plan.steps[0].inputs[0].thrust - 1.).abs() < 1e-5);
+/// # Ok::<(), jkopt::flight::Error>(())
+/// ```
+#[derive(Debug)]
+pub struct Controller {
+    model: Model,
+    links: Vec<Link>,
+    warm: Option<(usize, Vec<f64>)>,
+}
+
+fn dot(a: [f64; 2], b: [f64; 2]) -> f64 {
+    a[0] * b[0] + a[1] * b[1]
+}
+
+fn finite(p: [f64; 2]) -> bool {
+    p.into_iter().all(f64::is_finite)
+}
+
+struct Budget<'a> {
+    start: Instant,
+    settings: &'a SqpSettings,
+}
+
+impl Budget<'_> {
+    fn remaining(&self) -> Result<Option<Duration>, Error> {
+        if self
+            .settings
+            .control
+            .as_ref()
+            .is_some_and(crate::Control::is_cancelled)
+        {
+            return Err(Error::Stopped(SqpStatus::Interrupted));
+        }
+
+        let left = self
+            .settings
+            .time_limit
+            .map(|t| t.saturating_sub(self.start.elapsed()));
+
+        if left.is_some_and(|t| t.is_zero()) {
+            return Err(Error::Stopped(SqpStatus::TimeLimit));
+        }
+        Ok(left)
+    }
+}
+
+fn assign(states: &[State], paths: &[Scenario], budget: &Budget<'_>) -> Result<Vec<usize>, Error> {
+    let n = states.len();
+
+    if n == 1 {
+        return Ok(vec![0]);
+    }
+
+    let invalid = Error::Invalid("assignment");
+    let size = n
+        .checked_mul(n)
+        .filter(|&s| s <= u32::MAX as usize / 2)
+        .ok_or_else(|| invalid.clone())?;
+
+    let mut costs = Vec::with_capacity(size);
+
+    for agent in states {
+        for j in 0..n {
+            let cost = paths
+                .iter()
+                .map(|s| {
+                    let d = difference(agent.position, s.positions[0][j]);
+                    dot(d, d)
+                })
+                .fold(0., f64::max);
+            costs.push(cost);
+        }
+    }
+
+    let entries = (0..size).flat_map(|k| [(k / n, k, 1.), (n + k % n, k, 1.)]);
+    let matrix = Csr::from_triplets(2 * n, size, entries).map_err(|_| invalid.clone())?;
+    let rows = Bounds::equal_to(vec![1.; 2 * n]).map_err(|_| invalid.clone())?;
+    let problem = crate::Problem::minimize(costs, matrix, rows, Bounds::nonnegative(size))
+        .map_err(|_| invalid.clone())?;
+
+    let settings = Settings {
+        precision: Precision::F64,
+        tolerance: 1e-9,
+        time_limit: budget.remaining()?,
+        control: budget.settings.control.clone(),
+        ..Settings::default()
+    };
+    let solution = Solver::new_auto(&problem, settings)
+        .map_err(|_| invalid)?
+        .solve();
+
+    if solution.status != Status::Optimal {
+        return Err(Error::Assignment(solution.status));
+    }
+
+    let mut used = vec![false; n];
+    let mut roles = Vec::with_capacity(n);
+
+    for row in solution.x.chunks_exact(n) {
+        let j = row
+            .iter()
+            .position(|&x| x > 0.5)
+            .ok_or(Error::Assignment(Status::NumericalError))?;
+
+        if used[j]
+            || row
+                .iter()
+                .enumerate()
+                .any(|(i, &x)| !x.is_finite() || (x - f64::from(i == j)).abs() > 1e-6)
+        {
+            return Err(Error::Assignment(Status::NumericalError));
+        }
+        used[j] = true;
+        roles.push(j);
+    }
+
+    Ok(roles)
+}
+
+impl Controller {
+    /// Configure fixed dynamics and connectivity. Agent indices are checked at each update.
+    ///
+    /// # Errors
+    ///
+    /// Rejects nonfinite or negative parameters, zero sample intervals, self-links
+    /// and ranges smaller than the required separation.
+    pub fn new(model: Model, links: Vec<Link>) -> Result<Self, Error> {
+        if model.dt <= 0.
+            || !model.separation.powi(2).is_finite()
+            || [
+                model.dt,
+                model.drag,
+                model.max_speed,
+                model.max_thrust,
+                model.max_turn,
+                model.separation,
+                model.effort,
+            ]
+            .iter()
+            .any(|&v| !v.is_finite() || v < 0.)
+        {
+            return Err(Error::Invalid("model"));
+        }
+
+        if links.iter().any(|e| {
+            e.agents[0] == e.agents[1] || !e.range.powi(2).is_finite() || e.range < model.separation
+        }) {
+            return Err(Error::Invalid("link"));
+        }
+        Ok(Self {
+            model,
+            links,
+            warm: None,
+        })
+    }
+
+    /// Assign roles, optimize shared commands across scenarios and replay the trajectory.
+    ///
+    /// Supply one role per agent, the same horizon in every scenario and fresh
+    /// states in stable order. Create a new controller after changing identities.
+    /// The wall-clock limit covers this call cooperatively. A late check rejects
+    /// the result, but cannot preempt a callback or guarantee a return time.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid observations, unsafe trajectories, failed assignment,
+    /// cancellation, expired budgets and unconverged local solutions. An error
+    /// discards the warm start. The caller owns any fallback policy.
+    pub fn step(
+        &mut self,
+        states: &[State],
+        scenarios: &[Scenario],
+        discs: &[Disc],
+        settings: SqpSettings,
+    ) -> Result<Plan, Error> {
+        let budget = Budget {
+            start: Instant::now(),
+            settings: &settings,
+        };
+
+        let warm = self.warm.take();
+
+        budget.remaining()?;
+
+        let n = states.len();
+        let horizon = scenarios.first().map_or(0, |s| s.positions.len());
+
+        if n == 0
+            || horizon == 0
+            || scenarios.iter().any(|s| {
+                s.positions.len() != horizon
+                    || s.positions
+                        .iter()
+                        .any(|frame| frame.len() != n || !frame.iter().copied().all(finite))
+            })
+        {
+            return Err(Error::Invalid("forecast"));
+        }
+
+        if states.iter().any(|s| {
+            !finite(s.position)
+                || !s.heading.is_finite()
+                || !(0. ..=self.model.max_speed).contains(&s.speed)
+        }) {
+            return Err(Error::Invalid("state"));
+        }
+
+        if discs
+            .iter()
+            .any(|d| !finite(d.center) || d.radius <= 0. || !d.radius.powi(2).is_finite())
+            || self
+                .links
+                .iter()
+                .any(|e| e.agents.into_iter().any(|i| i >= n))
+        {
+            return Err(Error::Invalid("geometry"));
+        }
+
+        let roles = assign(states, scenarios, &budget)?;
+
+        let problem = shooting::Problem {
+            model: self.model,
+            states,
+            scenarios,
+            discs,
+            links: &self.links,
+            roles: &roles,
+        };
+        let (plan, next) = problem.solve(
+            horizon,
+            warm.filter(|(count, _)| *count == n)
+                .map(|(_, x)| x)
+                .unwrap_or_default(),
+            &budget,
+        )?;
+        budget.remaining()?;
+
+        self.warm = Some((n, next));
+
+        Ok(plan)
+    }
+}
