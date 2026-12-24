@@ -1,6 +1,9 @@
-//! Dense damped BFGS with sparse linearizations for small smooth problems.
+//! Quasi-Newton minimization with SQP for constrained problems.
 
 #![forbid(unsafe_code)]
+
+mod active;
+mod lbfgs;
 
 use core::fmt;
 use core::time::Duration;
@@ -149,7 +152,6 @@ struct Point {
     objective: f64,
     g: Vec<f64>,
     violation: f64,
-    l1: f64,
 }
 
 struct Derivatives {
@@ -170,17 +172,25 @@ fn project(bounds: &Bounds, i: usize, v: f64) -> f64 {
 }
 
 impl Derivatives {
-    fn lagrangian_gradient(&self, y: &[f64]) -> Vec<f64> {
-        let mut grad = self.gradient.clone();
+    fn lagrangian_gradient(&self, y: &[f64]) -> std::borrow::Cow<'_, [f64]> {
+        if y.is_empty() {
+            return std::borrow::Cow::Borrowed(&self.gradient);
+        }
+
+        let mut grad: Vec<_> = self
+            .gradient
+            .iter()
+            .map(|&sum| crate::scalar::Dot { sum, error: 0. })
+            .collect();
 
         for (i, price) in y.iter().enumerate() {
             let (cols, values) = self.jacobian.row(i);
 
             for (&j, a) in cols.iter().zip(values) {
-                grad[j as usize] -= price * a;
+                grad[j as usize].accumulate(-price, *a);
             }
         }
-        grad
+        std::borrow::Cow::Owned(grad.into_iter().map(crate::scalar::Dot::value).collect())
     }
 }
 
@@ -212,19 +222,20 @@ impl Model<'_> {
         let mut g = vec![f64::NAN; self.rows.len()];
         let objective = self.nlp.values(&x, &mut g);
         let mut violation = 0_f64;
-        let mut l1 = 0.;
 
         for (i, &v) in g.iter().enumerate() {
             let distance = (v - project(self.rows, i, v)).abs();
             violation = violation.max(distance);
-            l1 += distance;
+
+            if !distance.is_finite() {
+                return None;
+            }
         }
-        (objective.is_finite() && l1.is_finite()).then_some(Point {
+        objective.is_finite().then_some(Point {
             x,
             objective,
             g,
             violation,
-            l1,
         })
     }
 
@@ -292,7 +303,7 @@ fn identity(n: usize) -> Vec<f64> {
 }
 
 // Check the Cholesky pivots before passing a rounded update to the convex solver.
-fn positive_definite(b: &[f64], n: usize) -> bool {
+fn cholesky(b: &[f64], n: usize) -> Option<Vec<f64>> {
     let mut l = b.to_vec();
 
     for i in 0..n {
@@ -300,15 +311,15 @@ fn positive_definite(b: &[f64], n: usize) -> bool {
             let v = b[i * n + j] - dot(&l[i * n..i * n + j], &l[j * n..j * n + j]);
 
             if !v.is_finite() || (i == j && v <= 0.) {
-                return false;
+                return None;
             }
             l[i * n + j] = if i == j { v.sqrt() } else { v / l[j * n + j] };
         }
     }
-    true
+    Some(l)
 }
 
-fn damped_bfgs(b: &mut Vec<f64>, s: &[f64], mut change: Vec<f64>) {
+fn damped_bfgs(b: &mut [f64], s: &[f64], mut change: Vec<f64>) {
     let n = s.len();
     let bs: Vec<_> = b.chunks_exact(n).map(|row| dot(row, s)).collect();
     let curvature = dot(s, &bs);
@@ -332,16 +343,13 @@ fn damped_bfgs(b: &mut Vec<f64>, s: &[f64], mut change: Vec<f64>) {
     if sr <= 0. || !sr.is_finite() {
         return;
     }
+
     for i in 0..n {
         for j in 0..=i {
             let v = b[i * n + j] - bs[i] * bs[j] / curvature + change[i] * change[j] / sr;
             b[i * n + j] = v;
             b[j * n + i] = v;
         }
-    }
-
-    if !positive_definite(b, n) {
-        *b = identity(n);
     }
 }
 
@@ -434,24 +442,35 @@ impl Model<'_> {
         p: &Point,
         d: &Derivatives,
         step: &[f64],
-        penalty: f64,
+        weights: &[f64],
     ) -> Result<Point, SqpStatus> {
         // Convexity of distance to an interval makes the linearized change
         // an upper bound on the directional derivative of the L1 penalty.
-        let linear_l1: f64 =
-            p.g.iter()
-                .enumerate()
-                .map(|(i, g)| {
-                    let v = g + d.jacobian.row_dot(i, step);
-                    (v - project(self.rows, i, v)).abs()
-                })
-                .sum();
+        let merit_change = |i: usize, v: f64| {
+            let distance = |v: f64| (v - project(self.rows, i, v)).abs();
+            weights[i] * (distance(v) - distance(p.g[i]))
+        };
 
-        let slope = dot(&d.gradient, step) + penalty * (linear_l1 - p.l1);
+        let slope = dot(&d.gradient, step)
+            + p.g
+                .iter()
+                .enumerate()
+                .map(|(i, g)| merit_change(i, g + d.jacobian.row_dot(i, step)))
+                .sum::<f64>();
 
         if !slope.is_finite() || slope >= 0. {
             return Err(SqpStatus::LineSearchFailed);
         }
+
+        let accepts = |next: &Point, alpha: f64| {
+            let change = next
+                .g
+                .iter()
+                .enumerate()
+                .map(|(i, &v)| merit_change(i, v))
+                .sum::<f64>();
+            next.objective - p.objective + change <= 1e-4 * alpha * slope
+        };
 
         let mut alpha = 1.;
 
@@ -472,11 +491,35 @@ impl Model<'_> {
                 return Err(status);
             }
 
-            if let Some(next) = trial
-                && next.objective - p.objective + penalty * (next.l1 - p.l1) <= 1e-4 * alpha * slope
-            {
-                return Ok(next);
+            if let Some(next) = trial {
+                let accepted = accepts(&next, alpha);
+
+                // Even a tiny displacement can leave a large violation in
+                // the original units of a steep row. Try one projection
+                // before accepting such a step near convergence.
+                if accepted {
+                    if next.violation > self.settings.tolerance
+                        && alpha * norm(step)
+                            <= self.settings.step_tolerance.sqrt() * (1. + norm(&p.x))
+                        && let Some(improved) =
+                            self.correct(&next, d, 0.5 * alpha * norm(step), |q| {
+                                q.violation < next.violation && accepts(q, alpha)
+                            })?
+                    {
+                        return Ok(improved);
+                    }
+                    return Ok(next);
+                }
+
+                if alpha >= 0.25
+                    && next.violation > 0.
+                    && let Some(corrected) =
+                        self.correct(&next, d, 0.5 * alpha * norm(step), |q| accepts(q, alpha))?
+                {
+                    return Ok(corrected);
+                }
             }
+
             alpha *= 0.5;
         }
         Err(SqpStatus::LineSearchFailed)
@@ -485,13 +528,16 @@ impl Model<'_> {
 
 /// Minimize a smooth objective with two-sided row and variable bounds by SQP.
 ///
-/// Intended for small problems. The Hessian takes quadratic space and its
-/// definiteness check takes cubic time. The starting point is projected onto the
-/// variable box. Each iteration calls [`Solver::new_qp`] with a dense damped
-/// BFGS Hessian and sparse Jacobian. If a constrained QP fails, the search
-/// retries with penalized row slacks. Armijo backtracking uses the objective
-/// plus a multiple of the sum of absolute row violations. Inspect
-/// [`SqpSolution::status`] before using the result. Limits are cooperative,
+/// With no rows and unbounded variables, limited-memory BFGS stores up to
+/// 32 curvature pairs and uses linear space. Constrained problems use
+/// a dense damped BFGS Hessian with quadratic storage and cubic factorization.
+/// The starting point is projected onto the variable box. Small subproblems
+/// use a working set of active constraints. [`Solver::new_qp`] handles larger
+/// or singular systems, with penalized slacks as a fallback. Armijo
+/// backtracking uses the objective plus weighted row violations. A correction
+/// can restore feasibility near curved constraints. Unconstrained steps
+/// also seek the strong Wolfe curvature condition.
+/// Inspect [`SqpSolution::status`] before using the result. Limits are cooperative,
 /// and the initial point and its derivatives are always evaluated.
 ///
 /// # Examples
@@ -534,10 +580,20 @@ pub fn solve_nlp(
     if initial.is_empty() || initial.len() != vars.len() || !initial.iter().all(|v| v.is_finite()) {
         return Err(SqpError::InvalidStart);
     }
+
+    let free = rows.is_empty()
+        && vars
+            .lower()
+            .iter()
+            .chain(vars.upper())
+            .all(|v| v.is_infinite());
+
     // Both the dense storage and the corresponding CSR entry count must fit.
     let entries = vars.len().saturating_mul(vars.len());
 
-    if u32::try_from(entries).is_err() || entries > isize::MAX as usize / size_of::<f64>() {
+    if !free
+        && (u32::try_from(entries).is_err() || entries > isize::MAX as usize / size_of::<f64>())
+    {
         return Err(SqpError::InvalidSubproblem);
     }
 
@@ -565,7 +621,21 @@ pub fn solve_nlp(
     let mut hessian = None;
 
     let mut y = vec![0.; rows.len()];
-    let mut penalty = 1_f64;
+    let mut history = lbfgs::History::default();
+    // Normalize the initial cost of a violation by the Jacobian row.
+    // Keep penalties nondecreasing as multiplier estimates improve.
+    let mut weights: Vec<f64> = (0..rows.len())
+        .map(|i| {
+            let scale = norm(d.jacobian.row(i).1);
+
+            if scale == 0. {
+                1.
+            } else {
+                1. / scale.clamp(1e-12, 1e12)
+            }
+        })
+        .collect();
+
     let mut iterations = 0;
     let mut small = false;
     let status = loop {
@@ -591,50 +661,103 @@ pub fn solve_nlp(
             break SqpStatus::IterationLimit;
         }
 
-        // Initial stops need only the point and first derivatives.
-        let b = hessian.get_or_insert_with(|| identity(vars.len()));
-        let mut qp = model.qp(&p, &d, b, None)?;
+        let threshold = settings.step_tolerance * (1. + norm(&p.x));
 
-        if qp.status != Status::Optimal && !rows.is_empty() && model.stopped().is_none() {
-            qp = model.qp(&p, &d, b, Some(penalty.max(10.)))?;
+        if free {
+            let step = history.direction(&d.gradient);
+
+            if norm(&step) <= threshold {
+                break SqpStatus::StepTooSmall;
+            }
+            let Some((next, next_d)) = model.wolfe(&p, &d, &step)? else {
+                break model.stopped().unwrap_or(SqpStatus::LineSearchFailed);
+            };
+            let s: Vec<_> = next.x.iter().zip(&p.x).map(|(a, b)| a - b).collect();
+            small = norm(&s) <= threshold;
+            let change = next_d
+                .gradient
+                .iter()
+                .zip(&d.gradient)
+                .map(|(a, b)| a - b)
+                .collect();
+            history.update(s, change);
+            p = next;
+            d = next_d;
+            iterations += 1;
+            continue;
         }
+
+        let n = vars.len();
+        let b = hessian.get_or_insert_with(|| identity(n));
+        let step = {
+            // Factor once, checking positive definiteness after the rounded update.
+            let l = cholesky(b, n).unwrap_or_else(|| {
+                *b = identity(n);
+                b.clone()
+            });
+
+            if let Some((step, prices)) = model.active_step(&p, &d.gradient, &d.jacobian, &l) {
+                y = prices;
+                step
+            } else {
+                if let Some(status) = model.stopped() {
+                    break status;
+                }
+                let mut qp = model.qp(&p, &d, b, None)?;
+
+                if qp.status != Status::Optimal && !rows.is_empty() && model.stopped().is_none() {
+                    qp = model.qp(&p, &d, b, Some(norm(&weights).max(10.)))?;
+                }
+                if let Some(status) = model.stopped() {
+                    break status;
+                }
+
+                if qp.status != Status::Optimal {
+                    break SqpStatus::SubproblemFailed(qp.status);
+                }
+
+                y = qp.y;
+                qp.x.truncate(n);
+                qp.x
+            }
+        };
+
         if let Some(status) = model.stopped() {
             break status;
         }
 
-        if qp.status != Status::Optimal {
-            break SqpStatus::SubproblemFailed(qp.status);
-        }
-
         // A zero direction can carry the first accurate multiplier estimate.
-        y = qp.y;
         let grad = d.lagrangian_gradient(&y);
 
         if model.kkt(&p, &grad, &y) <= settings.tolerance {
             break SqpStatus::Converged;
         }
 
-        let step = &qp.x[..vars.len()];
-        let threshold = settings.step_tolerance * (1. + norm(&p.x));
-
-        if norm(step) <= threshold {
+        if norm(&step) <= threshold {
             break SqpStatus::StepTooSmall;
         }
 
-        penalty = penalty.max(1.5 * norm(&y));
-        let next = match model.search(&p, &d, step, penalty) {
+        for (weight, price) in weights.iter_mut().zip(&y) {
+            *weight = weight.max(1.5 * price.abs());
+        }
+        let next = match model.search(&p, &d, &step, &weights) {
             Ok(next) => next,
             Err(status) => break status,
         };
 
+        let next_d = model.derivatives(&next.x)?;
+
+        if let Some(status) = model.stopped() {
+            break status;
+        }
+
         let s: Vec<_> = next.x.iter().zip(&p.x).map(|(a, b)| a - b).collect();
         small = norm(&s) <= threshold;
-        let next_d = model.derivatives(&next.x)?;
         // Both gradients use the same multipliers to isolate curvature in x.
         let change = next_d
             .lagrangian_gradient(&y)
             .iter()
-            .zip(grad)
+            .zip(grad.iter())
             .map(|(a, b)| a - b)
             .collect();
         damped_bfgs(b, &s, change);

@@ -174,3 +174,8 @@ harness = false
 name = "trace"
 path = "benchmarks/harnesses/trace/main.rs"
 harness = false
+
+[[bench]]
+name = "nlp"
+path = "benchmarks/harnesses/nlp.rs"
+harness = false

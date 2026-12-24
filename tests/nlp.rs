@@ -324,3 +324,144 @@ fn bad_jacobian_and_missing_gradient_are_rejected() {
     assert!(matches!(run(1.), Err(SqpError::Jacobian(_))));
     assert_eq!(run(0.), Err(SqpError::NonFiniteEvaluation));
 }
+
+#[test]
+fn unconstrained_step_can_exceed_the_dense_entry_limit() {
+    struct Sphere;
+
+    impl Nlp for Sphere {
+        fn values(&self, x: &[f64], _: &mut [f64]) -> f64 {
+            0.5 * x.iter().map(|v| v * v).sum::<f64>()
+        }
+
+        fn derivatives(&self, x: &[f64], grad: &mut [f64], _: &mut Jacobian) {
+            grad.copy_from_slice(x);
+        }
+    }
+
+    let x = vec![1.; 70_000];
+    let r = converged(&Sphere, &x, Bounds::free(0), Bounds::free(x.len()));
+    assert_eq!(r.iterations, 1);
+    assert_eq!(r.objective, 0.);
+}
+
+#[test]
+fn rotated_circles_and_disks_recover_multipliers_across_scales() {
+    struct Circle {
+        direction: [f64; 2],
+        scale: f64,
+        cost: f64,
+    }
+
+    impl Nlp for Circle {
+        fn values(&self, x: &[f64], rows: &mut [f64]) -> f64 {
+            let defect = x[0] * x[0] + x[1] * x[1] - 1.;
+            rows[0] = self.scale * defect;
+            -self.direction[0] * x[0] - self.direction[1] * x[1] + self.cost * defect
+        }
+
+        fn derivatives(&self, x: &[f64], grad: &mut [f64], jac: &mut Jacobian) {
+            for i in 0..2 {
+                grad[i] = 2. * self.cost * x[i] - self.direction[i];
+                jac.push((0, i, 2. * self.scale * x[i]));
+            }
+        }
+    }
+
+    // The added objective term vanishes on the circle but penalizes
+    // tangent steps away from it. Its derivative changes the multiplier.
+    for (lower, cost) in [(f64::NEG_INFINITY, 0.), (0., 0.), (0., 100.)] {
+        let rows = Bounds::new(vec![lower], vec![0.]).unwrap();
+
+        for i in 1..=100 {
+            let theta = f64::from(i) * 2.39;
+            let start = theta + 1.6 * (f64::from(i) * 1.7).sin();
+            let scale = 10f64.powi(i % 11 - 5);
+            let direction = [theta.cos(), theta.sin()];
+            let r = solve_nlp(
+                &Circle {
+                    direction,
+                    scale,
+                    cost,
+                },
+                &[start.cos(), start.sin()],
+                &rows,
+                &Bounds::free(2),
+                SqpSettings {
+                    tolerance: 1e-8,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                r.status,
+                SqpStatus::Converged,
+                "case {i} scale {scale} cost {cost}: {r:?}"
+            );
+            assert!(r.kkt_residual <= 1e-8 && r.violation <= 1e-8);
+            // Coordinate and price errors differ from the KKT residual.
+            assert!(r.x.iter().zip(direction).all(|(x, t)| (x - t).abs() < 2e-8));
+            assert!((r.y[0] * scale - (cost - 0.5)).abs() < 2e-8);
+        }
+    }
+}
+
+#[test]
+fn an_upper_row_and_lower_box_can_both_be_active() {
+    struct Cut;
+
+    impl Nlp for Cut {
+        fn values(&self, x: &[f64], rows: &mut [f64]) -> f64 {
+            rows[0] = x[0] + x[1];
+            (x[0] - 4.).powi(2) + x[1] * x[1]
+        }
+
+        fn derivatives(&self, x: &[f64], grad: &mut [f64], jac: &mut Jacobian) {
+            grad.copy_from_slice(&[2. * (x[0] - 4.), 2. * x[1]]);
+            jac.extend([(0, 0, 1.), (0, 1, 1.)]);
+        }
+    }
+
+    let r = converged(
+        &Cut,
+        &[0., 2.],
+        Bounds::new(vec![-1.], vec![2.]).unwrap(),
+        Bounds::nonnegative(2),
+    );
+    assert!((r.x[0] - 2.).abs() < 1e-6 && r.x[1] < 1e-6);
+    assert!((r.y[0] + 4.).abs() < 1e-6);
+}
+
+#[test]
+fn cancellation_while_testing_curvature_preserves_the_accepted_point() {
+    struct Cancel(Control);
+
+    impl Nlp for Cancel {
+        fn values(&self, x: &[f64], _: &mut [f64]) -> f64 {
+            0.5 * x[0] * x[0]
+        }
+
+        fn derivatives(&self, x: &[f64], grad: &mut [f64], _: &mut Jacobian) {
+            if x[0] != 1. {
+                self.0.cancel();
+            }
+            grad[0] = x[0];
+        }
+    }
+
+    let control = Control::new();
+    let settings = SqpSettings {
+        control: Some(control.clone()),
+        ..Default::default()
+    };
+    let r = solve_nlp(
+        &Cancel(control),
+        &[1.],
+        &Bounds::free(0),
+        &Bounds::free(1),
+        settings,
+    )
+    .unwrap();
+    assert_eq!((r.status, r.iterations), (SqpStatus::Interrupted, 0));
+    assert_eq!(r.x, [1.]);
+}
