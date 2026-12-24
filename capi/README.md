@@ -53,3 +53,22 @@ int main(void) {
 
 `tests/smoke.c` covers every function. After changing `src/lib.rs`, run
 `mise run c-header` and `mise run check-c`.
+
+## Team games
+
+See [team_game in smoke.c](tests/smoke.c) for a complete one-against-two
+[escape game](../docs/games.md). `JkoptMenus.counts` holds the number of
+routes per member. Flatten squares in member, route, turn order including
+turn zero. Each call borrows these arrays for its duration.
+
+1. Optionally enumerate directed walks with `jkopt_game_routes`. Supply space
+   for `capacity * (turns + 1)` square IDs. An insufficient capacity fails.
+2. Set `JkoptGame.distinct` to 0 for repeated scoring or 1 for unique runners.
+   Call `jkopt_game_solve` with optional settings and control handles.
+3. `jkopt_game_info` borrows the probabilities and row-major payoff matrix.
+   Pass an independent uniform draw to `jkopt_game_sample` for each team,
+   with side 0 for taggers and 1 for runners. Allocate one index per member.
+4. `jkopt_game_score` accepts those index vectors and writes damage and first
+   safe turn per runner. `SIZE_MAX` means the runner never entered safety.
+5. Call `jkopt_game_free` once. All pointers from the information view expire
+   together. Caller-owned sample and score buffers remain valid.

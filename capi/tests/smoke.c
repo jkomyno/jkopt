@@ -209,7 +209,44 @@ static void reject_invalid_input(void) {
     jkopt_problem_free(NULL);
 }
 
+static void team_game(void) {
+    const uint32_t edges[] = {0, 1, 0, 2, 1, 1, 2, 2}, exits[] = {4};
+    const uint32_t runners[] = {3, 1, 4, 3, 2, 4, 3, 1, 4, 3, 2, 4};
+    const size_t counts[] = {2, 2};
+    uint32_t taggers[6];
+    size_t n, a[1], b[2], damage[2], times[2];
+    JkoptGame board = {2, {1, counts, taggers, 6}, {2, counts, runners, 12}, exits, 1, 0};
+    JkoptGameSolution *s = NULL;
+    JkoptGameInfo info;
+
+    CHECK(jkopt_game_routes(edges, 4, 0, NULL, 0, 2, taggers, 1, &n) ==
+          JKOPT_CODE_INVALID_ARGUMENT);
+    CHECK(n == 0);
+    OK(jkopt_game_routes(edges, 4, 0, NULL, 0, 2, taggers, 2, &n));
+    CHECK(n == 2 && taggers[1] == 1 && taggers[4] == 2);
+    OK(jkopt_game_solve(&board, NULL, NULL, &s));
+    OK(jkopt_game_info(s, &info));
+    CHECK(info.rows == 2 && info.cols == 4);
+    CHECK(near(info.lower, 1) && near(info.upper, 1));
+    CHECK(near(info.taggers[0], 0.5) && near(info.runners[0], info.runners[3]));
+    CHECK(info.payoff[0] == 2 && info.payoff[1] == 1 && info.payoff[4] == 0);
+    OK(jkopt_game_sample(s, 0, 0.2, a, 1));
+    OK(jkopt_game_sample(s, 1, 0.8, b, 2));
+    CHECK(a[0] == 0 && b[0] < 2 && b[1] < 2);
+    CHECK(jkopt_game_sample(s, 1, 0.2, b, 1) == JKOPT_CODE_INVALID_ARGUMENT);
+    b[0] = 0;
+    b[1] = 1;
+    OK(jkopt_game_score(&board, a, b, damage, times));
+    CHECK(damage[0] == 1 && damage[1] == 0 && times[0] == 2 && times[1] == 2);
+    jkopt_game_free(s);
+    board.runners.length--;
+    CHECK(jkopt_game_solve(&board, NULL, NULL, &s) == JKOPT_CODE_INVALID_ARGUMENT);
+    CHECK(s == NULL);
+    jkopt_game_free(NULL);
+}
+
 int main(void) {
+    team_game();
     solve_update_and_cancel();
     differentiate();
     search_integers();

@@ -92,6 +92,9 @@ typedef enum JkoptMethod {
 // A handle to cancel a solve and read its progress from any thread.
 typedef struct JkoptControl JkoptControl;
 
+// Owned game results. Release with jkopt_game_free().
+typedef struct JkoptGameSolution JkoptGameSolution;
+
 // A linear, convex quadratic or second-order cone problem.
 typedef struct JkoptProblem JkoptProblem;
 
@@ -199,6 +202,53 @@ typedef struct JkoptProblemGradient {
   // One entry per stored Hessian coefficient.
   double *quadratic;
 } JkoptProblemGradient;
+
+// Route menus in member-major order. All square IDs are unsigned.
+typedef struct JkoptMenus {
+  // Number of members.
+  size_t members;
+  // Number of routes per member, length members.
+  const size_t *counts;
+  // Member, route, turn ordering. Includes each route's starting square.
+  const uint32_t *squares;
+  // Must equal sum(counts) times (turns + 1).
+  size_t length;
+} JkoptMenus;
+
+// Inputs for one simultaneous game. Arrays are borrowed only during the call.
+typedef struct JkoptGame {
+  // Number of moves, excluding the initial position.
+  size_t turns;
+  // Maximizing side.
+  struct JkoptMenus taggers;
+  // Minimizing side.
+  struct JkoptMenus runners;
+  // Absorbing squares. Every runner must reach one if nonempty.
+  const uint32_t *safe;
+  // Number of absorbing squares.
+  size_t num_safe;
+  // Zero for repeated contact, one for distinct runners.
+  uint32_t distinct;
+} JkoptGame;
+
+// All pointers are read-only and valid until the solution is released.
+// Joint actions are in lexicographic order, last member varying fastest.
+typedef struct JkoptGameInfo {
+  // Number of tagger joint actions.
+  size_t rows;
+  // Number of runner joint actions.
+  size_t cols;
+  // Tagger probabilities, length rows.
+  const double *taggers;
+  // Runner probabilities, length cols.
+  const double *runners;
+  // Row-major payoff matrix of length rows times cols.
+  const double *payoff;
+  // Worst expected damage guaranteed by the taggers.
+  double lower;
+  // Worst expected damage conceded by the runners.
+  double upper;
+} JkoptGameInfo;
 
 #ifdef __cplusplus
 extern "C" {
@@ -455,6 +505,65 @@ enum JkoptCode jkopt_sensitivity_vjp(struct JkoptSensitivity *sensitivity,
 // # Safety
 // `sensitivity` must be null or a live handle, which becomes invalid.
 void jkopt_sensitivity_free(struct JkoptSensitivity *sensitivity);
+
+// Solve with single-thread CPU simplex. Null options select defaults.
+// Method and node_limit are ignored. A stopped solve returns an error and no policy.
+//
+// # Safety
+// The descriptor and its arrays must be readable for the stated lengths.
+// Optional settings and control must be live. The output must be writable.
+enum JkoptCode jkopt_game_solve(const struct JkoptGame *raw,
+                                const struct JkoptSettings *options,
+                                const struct JkoptControl *control,
+                                struct JkoptGameSolution **out);
+
+// Borrow the strategies, score matrix and bounds.
+//
+// # Safety
+// The handle must be live and out must be writable.
+enum JkoptCode jkopt_game_info(const struct JkoptGameSolution *solution, struct JkoptGameInfo *out);
+
+// Sample one team using a uniform draw in [0,1). Side 0 selects taggers, 1 runners.
+//
+// # Safety
+// The solution must be live. Choices must be writable for members entries.
+enum JkoptCode jkopt_game_sample(const struct JkoptGameSolution *solution,
+                                 uint32_t side,
+                                 double draw,
+                                 size_t *choices,
+                                 size_t members);
+
+// Replay chosen routes. SIZE_MAX denotes no escape.
+//
+// # Safety
+// The descriptor and arrays must be readable. Choices a and b have one entry per
+// tagger and runner respectively. Both outputs need one writable entry per runner.
+enum JkoptCode jkopt_game_score(const struct JkoptGame *raw,
+                                const size_t *a,
+                                const size_t *b,
+                                size_t *damage,
+                                size_t *escaped_at);
+
+// Enumerate directed routes into caller storage. No partial menu is returned.
+//
+// # Safety
+// edges has two square IDs per edge, safe has num_safe IDs, paths has space
+// for capacity times (turns + 1) IDs and count receives the number of routes.
+enum JkoptCode jkopt_game_routes(const uint32_t *edges,
+                                 size_t num_edges,
+                                 uint32_t start,
+                                 const uint32_t *safe,
+                                 size_t num_safe,
+                                 size_t turns,
+                                 uint32_t *paths,
+                                 size_t capacity,
+                                 size_t *count);
+
+// Release the solution and invalidate all borrowed views.
+//
+// # Safety
+// The handle must be live or null and cannot be used after release.
+void jkopt_game_free(struct JkoptGameSolution *solution);
 
 #ifdef __cplusplus
 }  // extern "C"

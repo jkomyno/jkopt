@@ -4,6 +4,10 @@
 //! result into a code. A panic never crosses into C: it becomes
 //! [`JkoptCode::Panic`], and a handle that was being changed stays unusable.
 
+mod game;
+
+pub use game::*;
+
 use std::any::Any;
 use std::cell::RefCell;
 use std::ffi::{CString, c_char};
@@ -366,7 +370,7 @@ unsafe fn slice<'a, T>(pointer: *const T, len: usize, what: &str) -> Result<&'a 
 ///
 /// # Safety
 /// A nonnull `pointer` must be valid for writes of `values.len()` elements.
-unsafe fn copy(values: &[f64], pointer: *mut f64, what: &str) -> Result<(), Fault> {
+unsafe fn copy<T: Copy>(values: &[T], pointer: *mut T, what: &str) -> Result<(), Fault> {
     if values.is_empty() {
         return Ok(());
     }
