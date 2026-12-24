@@ -1,12 +1,9 @@
 //! Own the controller between calls and release the GIL during planning.
 
+use super::trajectory::{Options, ReportData, modes, report, settings};
 use super::{PyControl, runtime_error, value_error};
-use crate::flight::{Controller, Disc, Error, Link, Model, Scenario, State};
-use crate::trajectory::{Method, Shooting};
-use crate::{Device, SqpSettings};
+use crate::flight::{Controller, Disc, Error, Input, Link, Model, Scenario, State};
 use pyo3::prelude::*;
-use std::num::NonZeroUsize;
-use std::time::Duration;
 
 #[pyclass(module = "jkopt._native")]
 pub(super) struct FlightController(Controller);
@@ -20,16 +17,6 @@ type PlanData = (
     bool,
     u64,
 );
-type ReportData = (
-    String,
-    u64,
-    f64,
-    f64,
-    Vec<usize>,
-    Option<(usize, usize, String, f64)>,
-    f64,
-);
-
 #[pymethods]
 impl FlightController {
     #[new]
@@ -37,26 +24,10 @@ impl FlightController {
         model: [f64; 7],
         links: Vec<(usize, usize, f64)>,
         method: &str,
+        device: &str,
         segment: Option<usize>,
     ) -> PyResult<Self> {
-        let [
-            dt,
-            drag,
-            max_thrust,
-            max_turn,
-            max_speed,
-            separation,
-            effort,
-        ] = model;
-        let model = Model {
-            dt,
-            drag,
-            max_thrust,
-            max_turn,
-            max_speed,
-            separation,
-            effort,
-        };
+        let model = parameters(model);
         let links = links
             .into_iter()
             .map(|(i, j, range)| Link {
@@ -64,17 +35,7 @@ impl FlightController {
                 range,
             })
             .collect();
-        let method = match method {
-            "sqp" => Method::Sqp,
-            "scp" => Method::Scp(Device::Cpu),
-            _ => return Err(value_error("method must be sqp or scp")),
-        };
-        let shooting = match segment {
-            None => Shooting::Single,
-            Some(n) => Shooting::Multiple(
-                NonZeroUsize::new(n).ok_or_else(|| value_error("segment must be positive"))?,
-            ),
-        };
+        let (method, shooting) = modes(method, device, segment)?;
         Ok(Self(
             Controller::new(model, links)
                 .map_err(value_error)?
@@ -92,19 +53,7 @@ impl FlightController {
     }
 
     fn last_report(&self) -> Option<ReportData> {
-        self.0.last_report().map(|r| {
-            (
-                format!("{:?}", r.status),
-                r.iterations,
-                r.kkt_residual,
-                r.violation,
-                r.active_scenarios.clone(),
-                r.worst_row
-                    .as_ref()
-                    .map(|w| (w.stage, w.row, w.name.to_owned(), w.amount)),
-                r.objective,
-            )
-        })
+        self.0.last_report().map(report)
     }
 
     fn step(
@@ -113,21 +62,10 @@ impl FlightController {
         states: Vec<[f64; 4]>,
         paths: Vec<Vec<Vec<[f64; 2]>>>,
         discs: Vec<[f64; 3]>,
-        options: (f64, f64, u64, Option<f64>),
+        options: Options,
         control: Option<&PyControl>,
     ) -> PyResult<PlanData> {
-        let (tolerance, step_tolerance, iteration_limit, seconds) = options;
-        let time_limit = seconds
-            .map(Duration::try_from_secs_f64)
-            .transpose()
-            .map_err(value_error)?;
-        let settings = SqpSettings {
-            tolerance,
-            step_tolerance,
-            iteration_limit,
-            time_limit,
-            control: control.map(|c| c.0.clone()),
-        };
+        let settings = settings(options, control)?;
         let states = states
             .into_iter()
             .map(|[x, y, speed, heading]| State {
@@ -185,4 +123,54 @@ impl FlightController {
             plan.iterations,
         ))
     }
+}
+
+fn parameters(
+    [
+        dt,
+        drag,
+        max_thrust,
+        max_turn,
+        max_speed,
+        separation,
+        effort,
+    ]: [f64; 7],
+) -> Model {
+    Model {
+        dt,
+        drag,
+        max_thrust,
+        max_turn,
+        max_speed,
+        separation,
+        effort,
+    }
+}
+
+#[pyfunction]
+pub(super) fn flight_transition(
+    model: [f64; 7],
+    state: [f64; 4],
+    pair: [f64; 2],
+    estimate: bool,
+) -> PyResult<[f64; 4]> {
+    let m = parameters(model);
+    let [x, y, speed, heading] = state;
+    let previous = State {
+        position: [x, y],
+        speed,
+        heading,
+    };
+    let next = if estimate {
+        m.estimate(previous, pair).map_err(value_error)?
+    } else {
+        m.advance(
+            previous,
+            Input {
+                thrust: pair[0],
+                turn_rate: pair[1],
+            },
+        )
+    };
+    Ok([next.position[0], next.position[1], next.speed, next.heading])
 }

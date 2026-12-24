@@ -27,6 +27,7 @@
 
 mod dual;
 
+use std::borrow::Cow;
 use std::num::NonZeroUsize;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
@@ -74,7 +75,7 @@ pub trait Model {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Row {
-    name: &'static str,
+    name: Cow<'static, str>,
     stage: usize,
     lower: f64,
     upper: f64,
@@ -82,7 +83,7 @@ struct Row {
 }
 
 /// Accumulator passed to the stage and terminal callbacks.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Terms {
     stage: usize,
     objective: Dual,
@@ -108,13 +109,19 @@ impl Terms {
 
     /// Require `lower <= value <= upper`. Equal endpoints specify equality.
     /// Use an infinite endpoint to omit that side.
-    pub fn bound(&mut self, name: &'static str, value: Dual, lower: f64, upper: f64) {
+    pub fn bound(
+        &mut self,
+        name: impl Into<Cow<'static, str>>,
+        value: Dual,
+        lower: f64,
+        upper: f64,
+    ) {
         self.guarded(name, value, lower, upper, [0.; 2]);
     }
 
     pub(crate) fn guarded(
         &mut self,
-        name: &'static str,
+        name: impl Into<Cow<'static, str>>,
         value: Dual,
         lower: f64,
         upper: f64,
@@ -122,7 +129,7 @@ impl Terms {
     ) {
         self.rows.push((
             Row {
-                name,
+                name: name.into(),
                 stage: self.stage,
                 lower,
                 upper,
@@ -155,7 +162,7 @@ pub struct Violation {
     /// Zero-based row index in the full transcription.
     pub row: usize,
     /// Constraint label supplied by the model or the transcription.
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     /// Absolute distance from the allowed interval.
     pub amount: f64,
 }
@@ -410,7 +417,7 @@ impl Trajectory<'_> {
                     worst_row = Some(Violation {
                         stage: r.stage,
                         row: i,
-                        name: r.name,
+                        name: r.name.clone(),
                         amount,
                     });
                 }

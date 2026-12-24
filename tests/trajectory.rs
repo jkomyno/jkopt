@@ -81,7 +81,7 @@ fn diagnostics_replay_the_projected_seed_and_locate_the_violation() {
         assert_eq!(result.states[2], [4.5, 3.]);
         assert_eq!(result.shifted_controls(), [1., 1., -0.25, -0.25]);
         let bad = result.report.worst_row.unwrap();
-        assert_eq!((bad.name, bad.stage, bad.amount), ("speed", 2, 1.));
+        assert_eq!((bad.name.as_ref(), bad.stage, bad.amount), ("speed", 2, 1.));
         let control = jkopt::Control::new();
         control.cancel();
         let settings = SqpSettings {

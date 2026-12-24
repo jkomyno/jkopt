@@ -4,6 +4,10 @@ use std::ops::{Add, Div, Mul, Neg, Sub};
 
 /// A scalar value and its directional derivative. Use ordinary arithmetic in model callbacks.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
+#[cfg_attr(
+    feature = "python",
+    pyo3::pyclass(frozen, from_py_object, get_all, module = "jkopt._native")
+)]
 pub struct Dual {
     /// Primal value.
     pub value: f64,

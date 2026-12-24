@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from . import game
+from . import flight, game, trajectory
 from .model import Constr, LinExpr, Model, QuadExpr, Var, quicksum
 from .sensitivity import (
     ProblemTangent,
@@ -80,6 +80,7 @@ __all__ = [
     "SolverError",
     "Status",
     "Var",
+    "flight",
     "game",
     "has_cuda",
     "has_direct",
@@ -90,6 +91,7 @@ __all__ = [
     "read_model",
     "solve_and_derivative",
     "solve_milp",
+    "trajectory",
 ]
 
 

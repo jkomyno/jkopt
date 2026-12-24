@@ -14,6 +14,10 @@ point masses. It adds a role assignment LP, forecast management and an
 independent check of physical clearance. A generic model supplies its own
 agent ordering, topology and safety checks.
 
+Use the [Python modeling interface](python.md#define-a-trajectory-model) to supply
+the same callbacks from Python. Rust computes derivatives and solves the
+trajectory problem.
+
 ## Define a model
 
 Implement `jkopt::trajectory::Model` on a struct containing your parameters,
@@ -85,6 +89,9 @@ transcription. The driver also rolls controls forward from the observation
 without resetting to shooting nodes. It returns these states and recomputes
 the objective and active scenarios. The reported violation covers both
 evaluations. `worst_row` gives the stage, row number, name and excess.
+Constraint labels can be static strings or owned strings. In Rust,
+`Violation.name` uses `Cow<'static, str>`. Call `name.as_ref()` to borrow it
+as a string slice.
 Terminal and scenario rows use stage $H$. A stopped solve can still return a
 diagnostic iterate. Invalid dimensions or nonfinite evaluations can return
 `SqpError` instead.

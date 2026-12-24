@@ -2,6 +2,7 @@
 
 mod flight;
 mod game;
+mod trajectory;
 
 use crate::{
     BasisStatus, Bounds, Certificate, Control, Csr, Device, Incumbent, Indicator, LayerError,
@@ -29,6 +30,10 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyProblem>()?;
     module.add_class::<PyControl>()?;
     module.add_class::<flight::FlightController>()?;
+    module.add_function(wrap_pyfunction!(flight::flight_transition, module)?)?;
+    module.add_class::<crate::trajectory::Dual>()?;
+    module.add_class::<trajectory::PyTerms>()?;
+    module.add_function(wrap_pyfunction!(trajectory::solve_trajectory, module)?)?;
     module.add_class::<game::BoardGame>()?;
     module.add_class::<game::Policy>()?;
     module.add_function(wrap_pyfunction!(game::game_routes, module)?)?;

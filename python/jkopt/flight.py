@@ -4,14 +4,100 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, NamedTuple
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from . import _native
 from .solver import Control
+from .trajectory import Report, Violation, _report
 from .types import InvalidProblemError, SolverError
+
+__all__ = [
+    "Controller",
+    "Disc",
+    "Input",
+    "Link",
+    "Model",
+    "Plan",
+    "Report",
+    "Scenario",
+    "State",
+    "Step",
+    "Violation",
+]
+
+
+class State(NamedTuple):
+    """Planar state in metres, seconds and radians."""
+
+    x: float = 0.0
+    y: float = 0.0
+    speed: float = 0.0
+    heading: float = 0.0
+
+    @property
+    def position(self) -> tuple[float, float]:
+        return self.x, self.y
+
+
+class Input(NamedTuple):
+    thrust: float = 0.0
+    turn_rate: float = 0.0
+
+
+class Link(NamedTuple):
+    first: int
+    second: int
+    range: float
+
+    @property
+    def agents(self) -> tuple[int, int]:
+        return self.first, self.second
+
+
+class Disc(NamedTuple):
+    x: float
+    y: float
+    radius: float
+
+    @property
+    def center(self) -> tuple[float, float]:
+        return self.x, self.y
+
+
+@dataclass(frozen=True)
+class Scenario:
+    """One forecast indexed by interval, role and coordinate."""
+
+    positions: ArrayLike
+
+
+@dataclass(frozen=True)
+class Step:
+    inputs: NDArray[np.float64]
+    states: NDArray[np.float64]
+
+
+class Model(NamedTuple):
+    """Native planar dynamics and limits. Parameters match Controller."""
+
+    dt: float = 1.0
+    drag: float = 0.0
+    max_thrust: float = 2.0
+    max_turn: float = 1.0
+    max_speed: float = 10.0
+    separation: float = 1.0
+    effort: float = 0.1
+
+    def advance(self, state: Sequence[float], command: Sequence[float]) -> State:
+        """Advance one sample without clipping."""
+        return State(*_native.flight_transition(self, state, command, False))
+
+    def estimate(self, previous: Sequence[float], position: Sequence[float]) -> State:
+        """Infer velocity and heading from one new position measurement."""
+        return State(*_native.flight_transition(self, previous, position, True))
 
 
 @dataclass(frozen=True)
@@ -26,35 +112,16 @@ class Plan:
     warm_started: bool
     iterations: int
 
-
-@dataclass(frozen=True)
-class Violation:
-    """Zero-based interval, row, constraint label and absolute violation."""
-
-    stage: int
-    row: int
-    name: str
-    amount: float
-
-
-@dataclass(frozen=True)
-class Report:
-    """Solver diagnostics, also available after a stopped solve."""
-
-    status: str
-    iterations: int
-    kkt_residual: float
-    violation: float
-    active_scenarios: tuple[int, ...]
-    worst_row: Violation | None
-    objective: float
+    @property
+    def steps(self) -> tuple[Step, ...]:
+        return tuple(Step(u, x) for u, x in zip(self.inputs, self.states, strict=True))
 
 
 class Controller:
     """Maintain one controller per ordered fleet. Links are (i, j, range) triples.
 
     By default the solver uses single shooting. Set segment to a positive
-    interval count for multiple shooting. Both local methods run on CPU.
+    interval count for multiple shooting. Both methods default to CPU. SCP can select a double-precision QP device.
     """
 
     def __init__(
@@ -70,12 +137,14 @@ class Controller:
         links: Sequence[tuple[int, int, float]] = (),
         method: Literal["sqp", "scp"] = "sqp",
         segment: int | None = None,
+        device: str = "cpu",
     ) -> None:
         try:
             self._inner = _native.FlightController(
                 [dt, drag, max_thrust, max_turn, max_speed, separation, effort],
                 list(links),
                 method,
+                device,
                 segment,
             )
         except (ValueError, TypeError, OverflowError) as exc:
@@ -95,21 +164,12 @@ class Controller:
         result = self._inner.last_report()
         if result is None:
             return None
-        status, steps, kkt, violation, active, row, cost = result
-        return Report(
-            status,
-            steps,
-            kkt,
-            violation,
-            tuple(active),
-            None if row is None else Violation(*row),
-            cost,
-        )
+        return _report(result)
 
     def step(
         self,
         states: ArrayLike,
-        scenarios: ArrayLike,
+        scenarios: ArrayLike | Sequence[Scenario],
         discs: ArrayLike = (),
         *,
         tolerance: float = 1e-6,
@@ -131,6 +191,14 @@ class Controller:
         try:
             if control is not None and not isinstance(control, Control):
                 raise TypeError("expected a jkopt.Control handle")
+            if (
+                isinstance(scenarios, Sequence)
+                and len(scenarios)
+                and isinstance(scenarios[0], Scenario)
+            ):
+                if not all(isinstance(s, Scenario) for s in scenarios):
+                    raise TypeError("inconsistent forecast types")
+                scenarios = [s.positions for s in scenarios]
             roles, inputs, predicted, worst, cost, warm, steps = self._inner.step(
                 np.asarray(states, dtype=float).tolist(),
                 np.asarray(scenarios, dtype=float).tolist(),

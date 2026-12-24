@@ -58,6 +58,48 @@ handle are optional. Input conversion occurs outside that budget.
 leave diagnostics in `last_report()`. The controller exposes forward solves
 only. LP/QP sensitivity and PyTorch differentiation remain separate APIs.
 
+The same API accepts `flight.State`, `flight.Scenario`, `flight.Link` and
+`flight.Disc` objects. `plan.steps` pairs inputs with predicted states by
+interval. Create `model = flight.Model()` and use `model.advance(state, command)`
+to propagate a `flight.Input`. For a new observation, call
+`model.estimate(previous, position)`.
+Pass `**model._asdict()` to `Controller` to share model parameters.
+
+## Define a trajectory model
+
+Implement the [trajectory callbacks](trajectory.md) with dual-number arithmetic.
+Here a cart moves toward position one over two intervals.
+
+```python
+import numpy as np
+from jkopt import trajectory
+
+class Cart(trajectory.Model):
+    def dynamics(self, k, x, u):
+        return [x[0] + x[1] + u[0] / 2, x[1] + u[0]]
+
+    def stage(self, k, x, u, next_state, terms):
+        terms.cost(u[0].square() / 2)
+        terms.bound(f"speed {k}", next_state[1], -2, 2)
+
+    def terminal(self, x, terms):
+        terms.cost((1 - x[0]).square() / 2)
+
+problem = trajectory.Trajectory(Cart(), [0, 0], [-1], [1])
+result = problem.solve([0, 0], method="sqp")
+assert result.report.status == "Converged"
+np.testing.assert_allclose(result.controls, [3/7, 1/7], atol=2e-6)
+print(result.states, result.report.violation, result.shifted_controls())
+```
+
+The bounds cover one control frame. The flat time-major seed determines the
+horizon. Use `segment=k` for multiple shooting and `method="scp"` to select
+sequential convex programming. SCP accepts a double-precision QP `device`.
+For a minimax objective set `scenarios=n` and add `terms.loss(index, value)`
+for each scenario. Keep callback shapes, labels and bounds fixed across
+evaluations. A `Terms` object expires when the callback returns.
+Use `Dual.square()` and `Dual.sin_cos()` to preserve derivatives.
+
 ## Matrix and session API
 
 ```python

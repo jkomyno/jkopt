@@ -1,9 +1,22 @@
-"""Exercise both teams in simultaneous escape games."""
+"""Exercise both teams, the shared shooting driver and native flight helpers."""
 
 import unittest
 
 import numpy as np
-from jkopt import Control, InvalidProblemError, SolverError, game
+from jkopt import Control, InvalidProblemError, SolverError, flight, game, trajectory
+
+
+class Cart(trajectory.Model):
+    def dynamics(self, k, x, u):
+        return [x[0] + x[1] + u[0] / 2, x[1] + u[0]]
+
+    def stage(self, k, x, u, next_state, terms):
+        terms.cost(0.5 * u[0].square())
+        terms.bound(f"speed {k}", next_state[1], -2, 2)
+        self.old = terms
+
+    def terminal(self, x, terms):
+        terms.cost((1 - x[0]).square() / 2)
 
 
 class TestGames(unittest.TestCase):
@@ -57,3 +70,54 @@ class TestGames(unittest.TestCase):
             board.score([1], [0])
         with self.assertRaises(InvalidProblemError):
             game.Game([[[0, 1]]], [[[1, 0]]], [2]).solve()
+
+    def test_dynamics(self):
+        model = flight.Model(dt=0.5, drag=0.25)
+        initial = flight.State(1, 2, 2, 0)
+        end = model.advance(initial, flight.Input(2, 1))
+        self.assertEqual(end.speed, 2.5)
+        np.testing.assert_allclose(model.estimate(initial, end.position), end)
+        controller = flight.Controller(**model._asdict(), links=[flight.Link(0, 1, 4)])
+        plan = controller.step(
+            [flight.State(), flight.State(0, 2)],
+            [flight.Scenario([[[1, 0], [1, 2]]])],
+            [flight.Disc(8, 8, 1)],
+        )
+        np.testing.assert_equal(plan.steps[0].inputs, plan.inputs[0])
+
+    def test_callbacks_and_derivatives(self):
+        x = trajectory.Dual(2, 1)
+        self.assertAlmostEqual((2 / x).tangent, -0.5)
+        self.assertAlmostEqual(x.sin_cos()[0].tangent, np.cos(2))
+        for mode in trajectory.Method:
+            for segment in (None, 1):
+                model = Cart()
+                result = trajectory.Trajectory(
+                    model, [0, 0], [-1], [1], segment=segment
+                ).solve([0, 0], mode)
+                self.assertEqual(result.report.status, "Converged")
+                np.testing.assert_allclose(result.controls, [3 / 7, 1 / 7], atol=2e-6)
+                np.testing.assert_allclose(
+                    result.shifted_controls(), [1 / 7, 1 / 7], atol=2e-6
+                )
+                with self.assertRaisesRegex(RuntimeError, "expired"):
+                    model.old.cost(x)
+        limited = trajectory.Trajectory(Cart(), [0, 0], [-1], [1]).solve(
+            [1, 1, 1], iteration_limit=0
+        )
+        self.assertEqual(limited.report.worst_row.name, "speed 2")
+
+    def test_scenarios_and_callback_failure(self):
+        class Pair(trajectory.Model):
+            def dynamics(self, k, x, u):
+                return [x[0] + u[0]]
+
+            def terminal(self, x, terms):
+                terms.loss(0, x[0].square())
+                terms.loss(1, (x[0] - 2).square())
+
+        result = trajectory.Trajectory(Pair(), [0], [0], [2], scenarios=2).solve([0])
+        self.assertEqual(result.report.active_scenarios, (0, 1))
+        self.assertAlmostEqual(result.controls[0], 1, places=5)
+        with self.assertRaises(NotImplementedError):
+            trajectory.Trajectory(trajectory.Model(), [0], [0], [2]).solve([0])
