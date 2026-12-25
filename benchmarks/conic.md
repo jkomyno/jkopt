@@ -1,7 +1,8 @@
 # CBLIB second-order cone programs
 
-For newer automatic solver results see [sparse minimax](minimax.md)
-and [general affine cone programs](#general-affine-cone-programs).
+For newer automatic solver results see [sparse affine SOCPs](#sparse-affine-socps),
+[small affine cone programs](#general-affine-cone-programs) and
+[sparse minimax](minimax.md).
 
 The original CPU snapshot below predates the boost and workgroup changes. See the [follow-up review](solver-review.md) for the Metal checks.
 
@@ -394,4 +395,58 @@ mise exec -- cargo bench --locked --features direct --bench cblib --no-run
 mise exec -- uv run scripts/compare_affine_socp.py "$before" "$after"
 mise exec -- uv run scripts/fetch_cblib.py
 mise exec -- uv run scripts/compare_cblib.py --method auto --jkopt-pair "$before" "$after" --time-limit 1 --tolerance 1e-6
+```
+
+## Sparse affine SOCPs
+
+The [sparse interior-point solver](../src/pdlp/direct/cone.rs) verified
+**31 of 41** public CBLIB models within one second at `1e-6`, up from
+30 on `f5cd139`. The [paired run](results/sparse-cone-cblib.tsv) used
+automatic selection with `direct` on one Apple M5 Pro CPU thread in
+`f64`. Both versions returned identical objectives and residuals for
+the 30 shared successes. The other ten cases timed out on both builds.
+
+In [five more paired runs](results/sparse-cone-repeat.tsv) with the same
+one-second limit, `db-shear-wall` passed five times with a median of
+0.406 s (range 0.402–0.478 s). The baseline timed out five times.
+
+The [ten-second follow-up on two models](results/sparse-cone-focus.tsv)
+compared the same builds. The baseline timed out on both. These two
+models also informed development. Timings include setup and vary across
+runs, particularly near the one-second deadline.
+
+| Model | Variables | 1 s run | 10 s run | Relative gap at 10 s |
+| --- | ---: | ---: | ---: | ---: |
+| `db-shear-wall` | 43,339 | 0.452 s | 1.025 s | 9.59e-7 |
+| `db-plane-strain-prism` | 227,201 | Timeout | 7.129 s | 9.87e-7 |
+
+The [independent checker](#the-check) evaluated the exported points in
+CBF coordinates. Neither model has a reference objective in the manifest.
+Verification here means passing the residual and deadline checks.
+
+### Sparse programs with known optima
+
+The [banded generator](../scripts/compare_affine_socp.py) connects each
+cone to eight adjacent variables on a ring. Successive cones share six
+variables. Every third cone is inactive. The generator constructs and
+checks complementary prices as in the [small affine study](#general-affine-cone-programs).
+Each size has four seeds and three cold runs at `1e-8` with a 250 ms budget.
+The [raw results](results/sparse-cone-banded.tsv) include every timeout.
+
+| Variables | Baseline verified runs | Sparse solver verified runs | Median sparse time |
+| ---: | ---: | ---: | ---: |
+| 256 | 0/12 | 12/12 | 3.45 ms |
+| 512 | 0/12 | 12/12 | 7.46 ms |
+| 1,024 | 0/12 | 12/12 | 18.14 ms |
+
+Save the CBLIB harness from each revision as `before` and `after`.
+Only the public models require a download.
+
+```sh
+mise exec -- cargo bench --locked --features direct --bench cblib --no-run
+mise exec -- uv run scripts/compare_affine_socp.py "$before" "$after" --banded --time-limit .25
+mise exec -- uv run scripts/fetch_cblib.py
+mise exec -- uv run scripts/compare_cblib.py --method auto --jkopt-pair "$before" "$after" --tolerance 1e-6 --time-limit 1
+mise exec -- uv run scripts/compare_cblib.py --method auto --jkopt-pair "$before" "$after" --tolerance 1e-6 --time-limit 1 --only db-shear-wall --rounds 5
+mise exec -- uv run scripts/compare_cblib.py --method auto --jkopt-pair "$before" "$after" --tolerance 1e-6 --time-limit 10 --only db-shear-wall db-plane-strain-prism
 ```

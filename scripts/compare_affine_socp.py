@@ -22,7 +22,14 @@ def generate(n, seed, kind):
     matrices, offsets, prices, cones = [], [], [], []
     for i in range(n // 2 + 1):
         dim = int(rng.integers(3, 9))
-        g = rng.normal(size=(dim, n)) / np.sqrt(n)
+        if kind == "banded":
+            # Overlapping windows on a ring keep the degree bounded as n grows.
+            columns = (2 * i + np.arange(8)) % n
+            g = sparse.csr_matrix((rng.normal(size=dim * 8) / np.sqrt(8),
+                                   np.tile(columns, dim), np.arange(dim + 1) * 8),
+                                  shape=(dim, n))
+        else:
+            g = rng.normal(size=(dim, n)) / np.sqrt(n)
         if kind == "sparse":
             g[rng.random(g.shape) > max(.2, 4 / n)] = 0.
         u = rng.normal(size=dim - 1)
@@ -30,7 +37,7 @@ def generate(n, seed, kind):
         scale = 10. ** rng.uniform(-3., 3.) if kind == "scaled" else 1.
         # (1,u) and (1,-u) are complementary Lorentz cone vectors.
         # A strictly feasible block instead has zero price.
-        slack = kind == "sparse" and i % 3 == 2
+        slack = kind in ("sparse", "banded") and i % 3 == 2
         weight = 0. if slack else rng.uniform(.25, 2.)
         matrices.append(g * scale)
         offsets.append((np.r_[1. + slack, u] - g @ x) * scale)
@@ -42,7 +49,8 @@ def generate(n, seed, kind):
             offsets.append(-row @ x)
             prices.append(rng.normal(size=1))
             cones.append(("L=", 1))
-    a = sparse.csr_matrix(np.vstack(matrices))
+    a = (sparse.vstack(matrices, format="csr") if kind == "banded"
+         else sparse.csr_matrix(np.vstack(matrices)))
     y = np.concatenate(prices)
     c = a.T @ y
     model = Model(1., c, 0., a, np.concatenate(offsets), [("F", n)], cones)
@@ -59,13 +67,16 @@ def main():
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--time-limit", type=float, default=.05)
     parser.add_argument("--tolerance", type=float, default=1e-8)
+    parser.add_argument("--banded", action="store_true",
+                        help="run larger sparse programs with overlapping cone supports")
     parser.set_defaults(precision="f64", device="cpu", method="auto")
     args = parser.parse_args()
     if args.rounds < 1 or not (0 < args.time_limit < math.inf and 0 < args.tolerance < math.inf):
         parser.error("rounds, time limit and tolerance must be positive and finite")
     pair = [("before", args.before.resolve()), ("after", args.after.resolve())]
-    kinds = ("dense", "mixed", "scaled", "sparse")
-    cases = product(range(1, args.rounds + 1), kinds, (4, 16, 48, 96), range(4))
+    kinds = ("banded",) if args.banded else ("dense", "mixed", "scaled", "sparse")
+    sizes = (256, 512, 1024) if args.banded else (4, 16, 48, 96)
+    cases = product(range(1, args.rounds + 1), kinds, sizes, range(4))
     with tempfile.TemporaryDirectory() as work:
         print("round", "kind", "n", "seed", "solver", "status", "seconds", "residual",
               "objective_error", "verified", sep="\t")

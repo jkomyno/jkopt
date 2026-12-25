@@ -144,6 +144,10 @@ In the [354-model study](benchmarks/sampling.md), jkopt passed all 91 LPs,
 72 MILPs. We ran each solver once per model on one Apple M5 Pro CPU thread
 in binary64. The compact MILP set includes development models.
 
+A [subsequent sparse SOCP comparison](benchmarks/conic.md#sparse-affine-socps)
+verified 31 of 41 CBLIB models at one second, including `db-shear-wall`.
+The figures below show the original study.
+
 ![Verified solve counts for jkopt and each competitor, with timing wins on shared successes and sampling error](benchmarks/results/sampling/results.png)
 
 ### How many models passed by each deadline?
