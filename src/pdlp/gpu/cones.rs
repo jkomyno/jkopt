@@ -56,10 +56,15 @@ impl<T: GpuReal> Cones<T> {
         self.shift = Buffer::upload(client, &crate::pdlp::engine::cast(shift));
     }
 
-    pub(super) fn dual(&self, engine: &GpuEngine<T>, activity: Product<'_, T>, steps: Steps) {
+    pub(super) fn dual<M: GpuReal>(
+        &self,
+        engine: &GpuEngine<T, M>,
+        activity: Product<'_, T, M>,
+        steps: Steps,
+    ) {
         let client = &engine.client;
         let (count, dim) = grid(client, engine.rows);
-        row_products::launch::<T>(
+        row_products::launch::<T, M>(
             client,
             count.clone(),
             dim,

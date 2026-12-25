@@ -168,6 +168,139 @@ fn single_precision_iteration_reaches_double_precision_residuals() {
 }
 
 #[test]
+fn mixed_precision_does_not_change_the_requested_device() {
+    let (p, _) = planted(2, 4, 6);
+    let precision = Precision::Mixed;
+    assert_eq!(precision.to_string(), "mixed");
+
+    for device in [Device::Cpu, Device::CpuGrid { rows: 1, cols: 1 }] {
+        let options = Settings {
+            device,
+            precision,
+            ..Settings::default()
+        };
+        assert_eq!(
+            Solver::new(&p, options).unwrap_err(),
+            SettingsError::PrecisionUnsupported { device, precision }
+        );
+    }
+
+    for (device, enabled) in [
+        (Device::Wgpu, cfg!(feature = "wgpu")),
+        (Device::Cuda, cfg!(feature = "cuda")),
+    ] {
+        if !enabled {
+            let options = Settings {
+                device,
+                precision,
+                ..Settings::default()
+            };
+            assert_eq!(
+                Solver::new(&p, options).unwrap_err(),
+                SettingsError::DeviceUnavailable { device }
+            );
+        }
+    }
+}
+
+#[test]
+fn single_step_sessions_can_move_past_an_initial_residual_increase() {
+    let p = Problem::minimize(
+        vec![100.],
+        Csr::from_triplets(1, 1, [(0, 0, 1.)]).unwrap(),
+        Bounds::at_least(vec![1.]).unwrap(),
+        Bounds::nonnegative(1),
+    )
+    .unwrap();
+
+    let mut solver = Solver::new(
+        &p,
+        Settings {
+            iteration_limit: 1,
+            ..settings(Precision::F32, 1e-8)
+        },
+    )
+    .unwrap();
+    let first = solver.solve();
+    assert_eq!(first.status, Status::IterationLimit);
+    assert_eq!(first.y, [0.]);
+    let second = solver.solve();
+    assert!(second.y[0] > 0., "{second:?}");
+}
+
+#[test]
+fn single_precision_returns_the_lowest_residual_at_a_limit() {
+    let p = Problem::maximize(
+        vec![1., 2.],
+        Csr::from_triplets(2, 2, [(0, 0, 1.), (0, 1, 1.), (1, 0, 2.), (1, 1, 1.)]).unwrap(),
+        Bounds::at_most(vec![3., 4.]).unwrap(),
+        Bounds::nonnegative(2),
+    )
+    .unwrap();
+
+    let options = |iteration_limit| Settings {
+        iteration_limit,
+        check_every: 1,
+        ..settings(Precision::F32, 1e-12)
+    };
+    let earlier = Solver::new(&p, options(14)).unwrap().solve();
+    let mut solver = Solver::new(&p, options(15)).unwrap();
+    let limited = solver.solve();
+
+    assert_eq!(
+        (limited.status, limited.iterations),
+        (Status::IterationLimit, 15)
+    );
+    assert_eq!(earlier.restarts, limited.restarts);
+    assert_eq!(earlier.x, limited.x);
+    assert_eq!(earlier.y, limited.y);
+    assert_eq!(earlier.objective, limited.objective);
+    assert_eq!(earlier.dual_objective, limited.dual_objective);
+    assert_eq!(earlier.residuals, limited.residuals);
+    assert!(limited.residuals.primal < 0.022);
+    assert_eq!(p.objective_value(&limited.x), limited.objective);
+
+    let mut regrade = Solver::new(&p, options(0)).unwrap();
+    regrade.warm_start(&limited.x, &limited.y).unwrap();
+    let checked = regrade.solve();
+    assert_eq!(checked.residuals, limited.residuals);
+    assert_eq!(checked.dual_objective, limited.dual_objective);
+
+    #[cfg(feature = "hooks")]
+    {
+        let control = jkopt::Control::new();
+        let mut session = Solver::new(
+            &p,
+            Settings {
+                control: Some(control.clone()),
+                ..options(32)
+            },
+        )
+        .unwrap();
+        let stopped = session
+            .solve_with_hook(|step, _| {
+                if step == 15 {
+                    control.cancel();
+                }
+                true
+            })
+            .unwrap();
+        assert_eq!(
+            (stopped.status, stopped.iterations),
+            (Status::Interrupted, 15)
+        );
+        assert_eq!(stopped.x, earlier.x);
+        assert_eq!(stopped.y, earlier.y);
+        assert_eq!(stopped.residuals, earlier.residuals);
+    }
+
+    solver.set_objective(vec![-1., -2.]).unwrap();
+    let changed = solver.solve();
+    assert_eq!(changed.objective, -changed.x[0] - 2. * changed.x[1]);
+    assert!(changed.objective > -1.);
+}
+
+#[test]
 fn maximizing_mirrors_minimizing_the_negated_objective() {
     let (problem, optimum) = planted(3, 20, 30);
     let negated = Problem::maximize(
@@ -1044,7 +1177,39 @@ fn hooks_observe_each_projected_step_without_changing_restarts() {
         );
 
         for (i, x) in trace.iter().enumerate() {
-            assert_eq!(*x, solve(i as u64 + 1).x);
+            let limit = i as u64 + 1;
+            let limited = solve(limit);
+
+            if precision == Precision::F64 {
+                assert_eq!(*x, limited.x);
+                continue;
+            }
+
+            // The final projected step is observable even when the
+            // single-precision solve returns an earlier checkpoint.
+            let mut prefix = Solver::new(
+                &p,
+                Settings {
+                    iteration_limit: limit,
+                    ..options.clone()
+                },
+            )
+            .unwrap();
+
+            let mut seen = 0;
+            let reported = prefix
+                .solve_with_hook(|step, value| {
+                    assert_eq!(step, seen as u64 + 1);
+                    assert_eq!(trace[seen], value);
+                    seen += 1;
+                    true
+                })
+                .unwrap();
+
+            assert_eq!(seen, i + 1);
+            assert_eq!(reported.x, limited.x);
+            assert_eq!(reported.y, limited.y);
+            assert!(trace[..=i].contains(&limited.x) || limited.x.iter().all(|&v| v == 0.));
         }
 
         let mut session = Solver::new(&p, options).unwrap();

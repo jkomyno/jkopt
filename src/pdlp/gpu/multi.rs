@@ -34,6 +34,7 @@ pub(in crate::pdlp) fn cuda_grid(
     match precision {
         Precision::F32 => build::<f32>(matrix, device, layout, clients),
         Precision::F64 => build::<f64>(matrix, device, layout, clients),
+        Precision::Mixed => Err(SettingsError::PrecisionUnsupported { device, precision }),
     }
 }
 
@@ -94,7 +95,7 @@ impl<T: GpuReal> Exchange<T> {
 
     fn start(&self, client: &Client, product: Product<'_, T>) {
         let (count, dim) = grid(client, self.partial.len);
-        row_products::launch::<T>(
+        row_products::launch::<T, T>(
             client,
             count,
             dim,
@@ -117,13 +118,13 @@ impl<T: GpuReal> Exchange<T> {
         client.sync_collective();
     }
 
-    fn product<'a>(&'a self, matrix: &'a DeviceCsr<T>, vector: &'a Buffer<T>) -> Product<'a, T> {
+    fn product<'a>(&'a self, matrix: &'a DeviceCsr<T>) -> Product<'a, T> {
         // The reduced product has exactly one segment per output element.
         Product {
             ptr: &self.offsets,
             idx: &matrix.idx,
-            val: &self.sum,
-            vector,
+            val: &matrix.val,
+            vector: &self.sum,
             summed: true,
         }
     }
@@ -157,7 +158,7 @@ impl<T: GpuReal> CudaGrid<T> {
         for tile in &self.tiles {
             let e = &tile.local;
             let product = match &tile.gradient {
-                Some(exchange) => exchange.product(&e.transpose, &e.y),
+                Some(exchange) => exchange.product(&e.transpose),
                 None => e.transpose.times(&e.client, &e.y),
             };
             e.primal(steps, weight, product, record);
@@ -170,7 +171,7 @@ impl<T: GpuReal> CudaGrid<T> {
         for tile in &self.tiles {
             let e = &tile.local;
             let product = match &tile.activity {
-                Some(exchange) => exchange.product(&e.matrix, &e.reflected),
+                Some(exchange) => exchange.product(&e.matrix),
                 None => e.matrix.times(&e.client, &e.reflected),
             };
             e.dual(steps, weight, product, record);

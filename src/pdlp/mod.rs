@@ -37,6 +37,9 @@ mod partition;
 mod pcg;
 #[cfg(feature = "direct")]
 mod phase1;
+#[cfg(test)]
+#[path = "../../benchmarks/harnesses/precision.rs"]
+mod precision;
 mod presolve;
 mod quota;
 mod rounding;
@@ -948,10 +951,15 @@ impl Solver {
     /// objective scale. The reported [`Residuals`] retain their relative
     /// definitions. A limit can stop the solve before these extra checks pass.
     ///
-    /// The session keeps the returned point and the adapted primal weight, so
-    /// calling `solve` again resumes, and calling it after a data update warm
-    /// starts. Simplex retains its basis instead. A starting point or basis
-    /// that is already optimal returns without iterating.
+    /// When single-precision PDHG reaches a time or iteration limit,
+    /// it returns the checked point with the smallest maximum residual
+    /// measured in original units. The reported counts include later work.
+    /// The extra assignment checks still apply before reporting optimality.
+    ///
+    /// PDHG resumes from the last checked point and the adapted primal weight,
+    /// even if an earlier point had the best residual. Use [`Self::warm_start`]
+    /// to resume from that earlier point. Data updates keep the warm start.
+    /// Simplex retains its basis. An optimal start returns without iterating.
     ///
     /// # Panics
     ///
@@ -1410,6 +1418,12 @@ impl Pdhg {
         };
 
         let engine: Box<dyn Engine> = match (general, settings.device, settings.precision) {
+            (_, Device::Cpu, Precision::Mixed) => {
+                return Err(SettingsError::PrecisionUnsupported {
+                    device: settings.device,
+                    precision: settings.precision,
+                });
+            }
             (true, Device::Cpu, Precision::F32)
                 if let Some(q) = &quadratic
                     && split.is_some() =>
@@ -1610,6 +1624,7 @@ impl Pdhg {
         // Once feasible, allow a short extension to meet the same tolerance
         // relative to the larger objective alone. Keep the verified fallback.
         let mut fallback = None;
+        let mut best: Option<(Point, Kkt)> = None;
         let mut stop = settings.iteration_limit;
         let mut tried_repair = false;
         #[cfg_attr(not(feature = "hooks"), allow(unused_labels))]
@@ -1650,6 +1665,20 @@ impl Pdhg {
 
             if settings.expired(start) {
                 break Status::TimeLimit;
+            }
+
+            // Save original-unit coordinates and prices together. Leave
+            // the active candidate and restart decisions unchanged.
+            if settings.precision == Precision::F32 {
+                if let Some((point, previous)) = &mut best {
+                    if kkt.worst() < previous.worst() {
+                        point.x.copy_from_slice(&candidate.x);
+                        point.y.copy_from_slice(&candidate.y);
+                        *previous = kkt;
+                    }
+                } else {
+                    best = Some((candidate.clone(), kkt));
+                }
             }
 
             if !tried_repair
@@ -1829,8 +1858,7 @@ impl Pdhg {
                 epoch_error = Some((error, error));
 
                 if iterations >= stop {
-                    // The limit ends the solve on this step, so it is the
-                    // point to report.
+                    // A final step also needs a grade for the limit report.
                     refinement
                         .as_ref()
                         .unwrap_or(&self.engine)
@@ -1999,9 +2027,18 @@ impl Pdhg {
             self.weight = PrimalWeight::INITIAL;
             self.restarted = false;
         } else {
-            // Continue the next solve from the point being returned.
+            // Resume from the last check. Returning to the best point here
+            // could repeat a short batch forever after a temporary increase.
             center.x.copy_from_slice(&candidate.x);
             center.y.copy_from_slice(&candidate.y);
+        }
+
+        if matches!(status, Status::IterationLimit | Status::TimeLimit)
+            && let Some((saved, measured)) = best
+            && measured.worst() < kkt.worst()
+        {
+            candidate = saved;
+            kkt = measured;
         }
 
         self.workspace = Workspace {

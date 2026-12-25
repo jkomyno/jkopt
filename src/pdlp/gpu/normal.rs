@@ -17,7 +17,7 @@ fn gather<F: Float>(
     #[comptime] summed: bool,
 ) -> F {
     if batch == 1 {
-        row_product::<F>(ptr, idx, val, x, pos, summed)
+        row_product::<F, F>(ptr, idx, val, x, pos, summed)
     } else {
         let i = pos / batch;
         let lane = pos % batch;
@@ -158,18 +158,17 @@ pub(in crate::pdlp) fn prepare(
 ) -> Result<Box<dyn Iteration>, LayerError> {
     let client = block_on(super::client(device)).map_err(LayerError::Settings)?;
 
-    if !client.properties().supports_type(match precision {
-        Precision::F32 => f32::cube_type(),
-        Precision::F64 => f64::cube_type(),
-    }) {
-        return Err(LayerError::Settings(SettingsError::PrecisionUnsupported {
+    match precision {
+        Precision::F32 if client.properties().supports_type(f32::cube_type()) => {
+            Ok(Box::new(Cg::<f32>::new(client, op)?))
+        }
+        Precision::F64 if client.properties().supports_type(f64::cube_type()) => {
+            Ok(Box::new(Cg::<f64>::new(client, op)?))
+        }
+        _ => Err(LayerError::Settings(SettingsError::PrecisionUnsupported {
             device,
             precision,
-        }));
-    }
-    match precision {
-        Precision::F32 => Ok(Box::new(Cg::<f32>::new(client, op)?)),
-        Precision::F64 => Ok(Box::new(Cg::<f64>::new(client, op)?)),
+        })),
     }
 }
 

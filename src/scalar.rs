@@ -151,19 +151,34 @@ macro_rules! impl_real {
 impl_real!(f32, Precision::F32);
 impl_real!(f64, Precision::F64);
 
-/// The working precision a solve iterates in.
+/// The storage and arithmetic precision of an iteration.
 ///
-/// Termination is always verified in `f64` against the original problem, so
-/// `F32` trades attainable accuracy for memory and bandwidth, not correctness
-/// of the reported residuals.
+/// The solver grades residuals in `f64` against the original problem.
+/// Narrower storage can reduce the accuracy the iterations attain.
+///
+/// ```
+/// use jkopt::{Device, Precision, Settings};
+/// let settings = Settings {
+///     device: Device::Cuda,
+///     precision: Precision::Mixed,
+///     ..Settings::default()
+/// };
+/// assert_eq!(settings.precision.to_string(), "mixed");
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum Precision {
-    /// Iterate in `f32`. Half the memory traffic; the practical GPU path.
+    /// Store matrix values and iterate vectors in `f32`.
     F32,
-    /// Iterate in `f64`. The default, and required for tight tolerances.
+    /// Store matrix values and iterate vectors in `f64`. The default.
     #[default]
     F64,
+    /// Store the scaled constraint matrix and its transpose in `f32`.
+    /// PDHG widens the coefficients before multiplying and keeps the
+    /// vectors, quadratic term, partial sums and reductions in `f64`.
+    /// Requires a single CUDA or wgpu device with native double precision.
+    /// Unsupported devices return [`crate::SettingsError::PrecisionUnsupported`].
+    Mixed,
 }
 
 impl Display for Precision {
@@ -171,6 +186,7 @@ impl Display for Precision {
         f.write_str(match self {
             Self::F32 => "f32",
             Self::F64 => "f64",
+            Self::Mixed => "mixed",
         })
     }
 }

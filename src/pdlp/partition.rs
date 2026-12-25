@@ -49,6 +49,9 @@ pub(super) async fn engine(
     match (device, precision) {
         (Device::CpuGrid { .. }, Precision::F32) => layout.simulate::<f32>(matrix),
         (Device::CpuGrid { .. }, Precision::F64) => layout.simulate::<f64>(matrix),
+        (Device::CpuGrid { .. }, Precision::Mixed) => {
+            Err(SettingsError::PrecisionUnsupported { device, precision })
+        }
         #[cfg(feature = "cuda")]
         (Device::CudaGrid { .. }, _) => super::gpu::cuda_grid(matrix, device, precision, &layout),
         _ => Err(SettingsError::DeviceUnavailable { device }),
@@ -166,6 +169,7 @@ mod tests {
             let mut cpu: Box<dyn Engine> = match precision {
                 Precision::F32 => Box::new(CpuEngine::<f32>::new(&matrix, 1).unwrap()),
                 Precision::F64 => Box::new(CpuEngine::<f64>::new(&matrix, 1).unwrap()),
+                Precision::Mixed => unreachable!(),
             };
 
             let device = Device::CpuGrid { rows: 3, cols: 4 };

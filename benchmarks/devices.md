@@ -2,6 +2,10 @@
 
 [All benchmarks](README.md)
 
+[PDHG precision and capped solves](precision.md) compares `f32`, `f64` and
+mixed constraint storage on Netlib and assignment LPs. It includes a
+20-permutation test, measured Metal limits and a CubeCL host replay.
+
 ## Single-device CUDA quadratics and cones
 
 ```sh

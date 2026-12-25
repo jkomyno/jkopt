@@ -11,9 +11,9 @@
 //!   nothing back. Only the last step of a batch measures its movement, with
 //!   a tree of chunked sums, and its sums and candidate come back in a single
 //!   read. Waiting for the device costs far more than the bytes.
-//! - **The working type is the device's.** Reductions accumulate in the
-//!   working precision, not in `f64`, because most GPUs have none. The
-//!   controller only uses them to decide restarts.
+//! - **Reductions use the vector precision.** Mixed precision widens
+//!   the constraint coefficients before multiplication. Segment products
+//!   and restart measurements use the same precision as the iterates.
 
 mod cones;
 #[cfg(not(target_family = "wasm"))]
@@ -22,6 +22,9 @@ pub(super) mod flow;
 mod multi;
 #[cfg(not(target_family = "wasm"))]
 pub(super) mod normal;
+#[cfg(all(test, not(target_family = "wasm")))]
+#[path = "../../benchmarks/harnesses/precision_spmv.rs"]
+mod precision_spmv;
 
 #[cfg(feature = "cuda")]
 pub(super) use multi::cuda_grid;
@@ -29,6 +32,7 @@ pub(super) use multi::cuda_grid;
 use core::marker::PhantomData;
 
 use cubecl::calculate_cube_count_elemwise;
+use cubecl::features::TypeUsage;
 use cubecl::prelude::*;
 use cubecl::server::Handle;
 use cubecl::std::tensor::TensorHandle;
@@ -53,18 +57,18 @@ impl GpuReal for f64 {}
 
 /// The product of row `row` of a matrix with `vector`.
 ///
-/// Unsplit, the matrix is in CSR and the row is gathered here. When `summed`
-/// is set the matrix was split: `val` already holds the product of each
-/// segment, `ptr` holds the segments of each row, and only they are added.
+/// A split matrix binds its segment products in the vector slot so they
+/// keep the accumulator precision even when the matrix entries are narrower.
+/// In this case `ptr` indexes segments and `summed` skips the CSR gather.
 #[allow(
     clippy::needless_range_loop,
     reason = "kernels index buffers; they cannot iterate over them"
 )]
 #[cube]
-fn row_product<F: Float>(
+fn row_product<F: Float, M: Float>(
     ptr: &[u32],
     idx: &[u32],
-    val: &[F],
+    val: &[M],
     vector: &[F],
     row: usize,
     #[comptime] summed: bool,
@@ -74,11 +78,11 @@ fn row_product<F: Float>(
     let mut sum = F::new(0.0_f32);
     if summed {
         for k in start..end {
-            sum += val[k];
+            sum += vector[k];
         }
     } else {
         for k in start..end {
-            sum += val[k] * vector[idx[k] as usize];
+            sum += F::cast_from(val[k]) * vector[idx[k] as usize];
         }
     }
     sum
@@ -86,16 +90,17 @@ fn row_product<F: Float>(
 
 /// The product of each row or segment with `vector`.
 #[cube(launch)]
-fn row_products<F: Float>(
+fn row_products<F: Float, M: Float>(
     seg_ptr: &[u32],
     idx: &[u32],
-    val: &[F],
+    val: &[M],
     vector: &[F],
     partial: &mut [F],
     #[comptime] summed: bool,
 ) {
     if ABSOLUTE_POS < partial.len() {
-        partial[ABSOLUTE_POS] = row_product::<F>(seg_ptr, idx, val, vector, ABSOLUTE_POS, summed);
+        partial[ABSOLUTE_POS] =
+            row_product::<F, M>(seg_ptr, idx, val, vector, ABSOLUTE_POS, summed);
     }
 }
 
@@ -113,7 +118,7 @@ fn smooth_cost<F: Float>(
 ) {
     let col = ABSOLUTE_POS;
     if col < x.len() {
-        let curvature = row_product::<F>(ptr, idx, values, x, col, summed);
+        let curvature = row_product::<F, F>(ptr, idx, values, x, col, summed);
         adjusted[3 * col] = cols[3 * col] + curvature;
         adjusted[3 * col + 1] = cols[3 * col + 1];
         adjusted[3 * col + 2] = cols[3 * col + 2];
@@ -123,10 +128,10 @@ fn smooth_cost<F: Float>(
 /// The primal proximal step for one variable. `cols` holds the objective,
 /// lower bound and upper bound of each variable, interleaved.
 #[cube]
-fn primal_proximal<F: Float>(
+fn primal_proximal<F: Float, M: Float>(
     t_ptr: &[u32],
     t_idx: &[u32],
-    t_val: &[F],
+    t_val: &[M],
     y: &[F],
     cols: &[F],
     x: F,
@@ -134,7 +139,7 @@ fn primal_proximal<F: Float>(
     tau: F,
     #[comptime] summed: bool,
 ) -> F {
-    let gradient = cols[col * 3] - row_product::<F>(t_ptr, t_idx, t_val, y, col, summed);
+    let gradient = cols[col * 3] - row_product::<F, M>(t_ptr, t_idx, t_val, y, col, summed);
     clamp(x - tau * gradient, cols[col * 3 + 1], cols[col * 3 + 2])
 }
 
@@ -142,10 +147,10 @@ fn primal_proximal<F: Float>(
 /// `center + y` as in the CPU engine. `rows` holds the lower bound, upper
 /// bound and dual center of each row, interleaved.
 #[cube]
-fn dual_proximal<F: Float>(
+fn dual_proximal<F: Float, M: Float>(
     a_ptr: &[u32],
     a_idx: &[u32],
-    a_val: &[F],
+    a_val: &[M],
     reflected: &[F],
     rows: &[F],
     y: F,
@@ -154,7 +159,7 @@ fn dual_proximal<F: Float>(
     inv_sigma: F,
     #[comptime] summed: bool,
 ) -> F {
-    let activity = row_product::<F>(a_ptr, a_idx, a_val, reflected, row, summed);
+    let activity = row_product::<F, M>(a_ptr, a_idx, a_val, reflected, row, summed);
     box_proximal::<F>(rows, y, row, activity, sigma, inv_sigma)
 }
 
@@ -173,10 +178,10 @@ fn box_proximal<F: Float>(rows: &[F], y: F, row: usize, activity: F, sigma: F, i
 /// A plain primal step: the reflected point for the dual step, and the next
 /// Halpern iterate in place.
 #[cube(launch)]
-fn primal_step<F: Float + LaunchArg>(
+fn primal_step<F: Float + LaunchArg, M: Float>(
     t_ptr: &[u32],
     t_idx: &[u32],
-    t_val: &[F],
+    t_val: &[M],
     y: &[F],
     cols: &[F],
     x: &mut [F],
@@ -189,7 +194,7 @@ fn primal_step<F: Float + LaunchArg>(
     if ABSOLUTE_POS < reflected.len() {
         let old = x[ABSOLUTE_POS];
         let proximal =
-            primal_proximal::<F>(t_ptr, t_idx, t_val, y, cols, old, ABSOLUTE_POS, tau, summed);
+            primal_proximal::<F, M>(t_ptr, t_idx, t_val, y, cols, old, ABSOLUTE_POS, tau, summed);
         let mirrored = F::new(2.0_f32) * proximal - old;
         reflected[ABSOLUTE_POS] = mirrored;
         x[ABSOLUTE_POS] = weight * if smooth { proximal } else { mirrored };
@@ -198,10 +203,10 @@ fn primal_step<F: Float + LaunchArg>(
 
 /// A plain dual step, in place.
 #[cube(launch)]
-fn dual_step<F: Float + LaunchArg>(
+fn dual_step<F: Float + LaunchArg, M: Float>(
     a_ptr: &[u32],
     a_idx: &[u32],
-    a_val: &[F],
+    a_val: &[M],
     reflected: &[F],
     rows: &[F],
     y: &mut [F],
@@ -213,7 +218,7 @@ fn dual_step<F: Float + LaunchArg>(
 ) {
     if ABSOLUTE_POS < y.len() {
         let old = y[ABSOLUTE_POS];
-        let proximal = dual_proximal::<F>(
+        let proximal = dual_proximal::<F, M>(
             a_ptr,
             a_idx,
             a_val,
@@ -236,10 +241,10 @@ fn dual_step<F: Float + LaunchArg>(
 
 /// The first half of a recorded primal step: the candidate, leaving `x`.
 #[cube(launch)]
-fn primal_candidate<F: Float + LaunchArg>(
+fn primal_candidate<F: Float + LaunchArg, M: Float>(
     t_ptr: &[u32],
     t_idx: &[u32],
-    t_val: &[F],
+    t_val: &[M],
     y: &[F],
     cols: &[F],
     x: &[F],
@@ -248,7 +253,7 @@ fn primal_candidate<F: Float + LaunchArg>(
     #[comptime] summed: bool,
 ) {
     if ABSOLUTE_POS < candidate.len() {
-        candidate[ABSOLUTE_POS] = primal_proximal::<F>(
+        candidate[ABSOLUTE_POS] = primal_proximal::<F, M>(
             t_ptr,
             t_idx,
             t_val,
@@ -285,10 +290,10 @@ fn primal_finish<F: Float + LaunchArg>(
 
 /// The first half of a recorded dual step: the candidate, leaving `y`.
 #[cube(launch)]
-fn dual_candidate<F: Float + LaunchArg>(
+fn dual_candidate<F: Float + LaunchArg, M: Float>(
     a_ptr: &[u32],
     a_idx: &[u32],
-    a_val: &[F],
+    a_val: &[M],
     reflected: &[F],
     rows: &[F],
     y: &[F],
@@ -298,7 +303,7 @@ fn dual_candidate<F: Float + LaunchArg>(
     #[comptime] summed: bool,
 ) {
     if ABSOLUTE_POS < candidate.len() {
-        candidate[ABSOLUTE_POS] = dual_proximal::<F>(
+        candidate[ABSOLUTE_POS] = dual_proximal::<F, M>(
             a_ptr,
             a_idx,
             a_val,
@@ -316,10 +321,10 @@ fn dual_candidate<F: Float + LaunchArg>(
 /// The second half of a recorded dual step. For each row it stores the pair
 /// `(Δy², Δy · (A Δx))` and writes the next Halpern iterate in place.
 #[cube(launch)]
-fn dual_finish<F: Float + LaunchArg>(
+fn dual_finish<F: Float + LaunchArg, M: Float>(
     a_ptr: &[u32],
     a_idx: &[u32],
-    a_val: &[F],
+    a_val: &[M],
     delta_x: &[F],
     candidate: &[F],
     y: &mut [F],
@@ -334,7 +339,7 @@ fn dual_finish<F: Float + LaunchArg>(
         let delta = proximal - old;
         movement[ABSOLUTE_POS * 2] = delta * delta;
         movement[ABSOLUTE_POS * 2 + 1] =
-            delta * row_product::<F>(a_ptr, a_idx, a_val, delta_x, ABSOLUTE_POS, summed);
+            delta * row_product::<F, M>(a_ptr, a_idx, a_val, delta_x, ABSOLUTE_POS, summed);
         y[ABSOLUTE_POS] = weight
             * if smooth {
                 proximal
@@ -463,10 +468,10 @@ fn grid(client: &Client, units: usize) -> (CubeCount, CubeDim) {
 /// the longest row. A split matrix cuts every row into segments of about the
 /// square root of that length. One kernel forms the product of each segment,
 /// and the step kernels then add a row's segments instead of gathering.
-struct DeviceCsr<T> {
+struct DeviceCsr<T, M = T> {
     ptr: Buffer<u32>,
     idx: Buffer<u32>,
-    val: Buffer<T>,
+    val: Buffer<M>,
     split: Option<Split<T>>,
 }
 
@@ -483,16 +488,16 @@ struct Split<T> {
 
 /// The buffers from which a kernel forms the products of a matrix's rows
 /// with a vector, in the argument order of [`row_product`].
-struct Product<'a, T> {
+struct Product<'a, T, M = T> {
     ptr: &'a Buffer<u32>,
     idx: &'a Buffer<u32>,
-    val: &'a Buffer<T>,
+    val: &'a Buffer<M>,
     vector: &'a Buffer<T>,
     summed: bool,
 }
 
-impl<T: GpuReal> DeviceCsr<T> {
-    fn upload(client: &Client, matrix: &Csr<T>) -> Self {
+impl<T: GpuReal, M: GpuReal> DeviceCsr<T, M> {
+    fn upload(client: &Client, matrix: &Csr<M>) -> Self {
         Self {
             ptr: Buffer::upload(client, matrix.row_ptr()),
             idx: Buffer::upload(client, matrix.col_idx()),
@@ -503,7 +508,7 @@ impl<T: GpuReal> DeviceCsr<T> {
 
     /// Prepares the products of the rows with `vector`: launches the segment
     /// products if the matrix is split, and names what the step kernel reads.
-    fn times<'a>(&'a self, client: &Client, vector: &'a Buffer<T>) -> Product<'a, T> {
+    fn times<'a>(&'a self, client: &Client, vector: &'a Buffer<T>) -> Product<'a, T, M> {
         let Some(split) = &self.split else {
             return Product {
                 ptr: &self.ptr,
@@ -514,7 +519,7 @@ impl<T: GpuReal> DeviceCsr<T> {
             };
         };
         let (count, dim) = grid(client, split.segments);
-        row_products::launch::<T>(
+        row_products::launch::<T, M>(
             client,
             count,
             dim,
@@ -528,8 +533,8 @@ impl<T: GpuReal> DeviceCsr<T> {
         Product {
             ptr: &split.row_seg,
             idx: &self.idx,
-            val: &split.partial,
-            vector,
+            val: &self.val,
+            vector: &split.partial,
             summed: true,
         }
     }
@@ -646,13 +651,13 @@ impl<T: GpuReal> SumTree<T> {
     }
 }
 
-/// Restarted reflected Halpern PDHG on a CubeCL device, in precision `T`.
-pub(crate) struct GpuEngine<T> {
+/// Restarted reflected Halpern PDHG with iterates in `T` and constraint entries in `M`.
+pub(crate) struct GpuEngine<T, M = T> {
     client: Client,
     rows: usize,
     cols: usize,
-    matrix: DeviceCsr<T>,
-    transpose: DeviceCsr<T>,
+    matrix: DeviceCsr<T, M>,
+    transpose: DeviceCsr<T, M>,
     /// Scaled symmetric Hessian and the scratch objective with curvature.
     quadratic: Option<(DeviceCsr<T>, Buffer<T>)>,
     cones: Option<cones::Cones<T>>,
@@ -680,12 +685,21 @@ pub(crate) struct GpuEngine<T> {
     inner: u32,
 }
 
-impl<T: GpuReal> GpuEngine<T> {
+impl<T: GpuReal, M: GpuReal> GpuEngine<T, M> {
+    fn supported(client: &Client) -> bool {
+        let properties = client.properties();
+        let storage = TypeUsage::Conversion | TypeUsage::Buffer;
+        properties.type_usage(M::cube_type()).is_superset(storage)
+            && properties
+                .type_usage(T::cube_type())
+                .is_superset(storage | TypeUsage::Arithmetic)
+    }
+
     /// Loads the scaled matrix onto the device behind `client`. The engine
     /// is unusable until the first recentering supplies the problem vectors.
     pub(crate) fn new(client: Client, scaled_matrix: &Csr<f64>) -> Self {
         let (rows, cols) = (scaled_matrix.nrows(), scaled_matrix.ncols());
-        let matrix: Csr<T> = scaled_matrix.cast();
+        let matrix: Csr<M> = scaled_matrix.cast();
         Self {
             quadratic: None,
             cones: None,
@@ -731,7 +745,7 @@ impl<T: GpuReal> GpuEngine<T> {
         }
     }
 
-    fn primal(&self, steps: Steps, weight: T, gradient: Product<'_, T>, record: bool) {
+    fn primal(&self, steps: Steps, weight: T, gradient: Product<'_, T, M>, record: bool) {
         let client = &self.client;
         let (count, dim) = grid(client, self.cols);
         let cols = if let Some((matrix, adjusted)) = &self.quadratic {
@@ -754,7 +768,7 @@ impl<T: GpuReal> GpuEngine<T> {
         };
 
         if record {
-            primal_candidate::launch::<T>(
+            primal_candidate::launch::<T, M>(
                 client,
                 count.clone(),
                 dim,
@@ -780,7 +794,7 @@ impl<T: GpuReal> GpuEngine<T> {
                 self.quadratic.is_some(),
             );
         } else {
-            primal_step::launch::<T>(
+            primal_step::launch::<T, M>(
                 client,
                 count,
                 dim,
@@ -799,7 +813,7 @@ impl<T: GpuReal> GpuEngine<T> {
         }
     }
 
-    fn dual(&self, steps: Steps, weight: T, activity: Product<'_, T>, record: bool) {
+    fn dual(&self, steps: Steps, weight: T, activity: Product<'_, T, M>, record: bool) {
         let client = &self.client;
         let (count, dim) = grid(client, self.rows);
 
@@ -819,7 +833,7 @@ impl<T: GpuReal> GpuEngine<T> {
                 return;
             }
         } else if record {
-            dual_candidate::launch::<T>(
+            dual_candidate::launch::<T, M>(
                 client,
                 count.clone(),
                 dim,
@@ -835,7 +849,7 @@ impl<T: GpuReal> GpuEngine<T> {
                 activity.summed,
             );
         } else {
-            dual_step::launch::<T>(
+            dual_step::launch::<T, M>(
                 client,
                 count,
                 dim,
@@ -856,7 +870,7 @@ impl<T: GpuReal> GpuEngine<T> {
         // The segment products are overwritten here, after the kernel
         // above has been queued to read them.
         let moved = self.matrix.times(client, &self.delta_x);
-        dual_finish::launch::<T>(
+        dual_finish::launch::<T, M>(
             client,
             count,
             dim,
@@ -945,7 +959,7 @@ impl<T: GpuReal> GpuEngine<T> {
     }
 }
 
-impl<T: GpuReal> Engine for GpuEngine<T> {
+impl<T: GpuReal, M: GpuReal> Engine for GpuEngine<T, M> {
     fn recenter(&mut self, problem: &Centered<'_>) {
         let interleave = |first: &[f64], second: &[f64], third: &[f64]| -> Vec<T> {
             first
@@ -1047,7 +1061,7 @@ async fn wgpu_client() -> Option<Client> {
     }
 }
 
-async fn client(device: Device) -> Result<Client, SettingsError> {
+pub(super) async fn client(device: Device) -> Result<Client, SettingsError> {
     let unavailable = SettingsError::DeviceUnavailable { device };
     let client = match device {
         #[cfg(feature = "wgpu")]
@@ -1074,15 +1088,16 @@ pub(crate) async fn engine(
 ) -> Result<Box<dyn Engine>, SettingsError> {
     let client = client(device).await?;
 
-    fn checked<T: GpuReal>(
+    fn checked<T: GpuReal, M: GpuReal>(
         client: Client,
         scaled_matrix: &Csr<f64>,
         quadratic: Option<&Csr<f64>>,
         cones: &[crate::SecondOrderCone],
         device: Device,
+        precision: Precision,
     ) -> Result<Box<dyn Engine>, SettingsError> {
-        if client.properties().supports_type(T::cube_type()) {
-            let mut engine = GpuEngine::<T>::new(client, scaled_matrix);
+        if GpuEngine::<T, M>::supported(&client) {
+            let mut engine = GpuEngine::<T, M>::new(client, scaled_matrix);
             engine.cones = cones::Cones::new(&engine.client, engine.rows, cones);
             engine.quadratic = quadratic.map(|q| {
                 (
@@ -1092,20 +1107,24 @@ pub(crate) async fn engine(
             });
             Ok(Box::new(engine))
         } else {
-            Err(SettingsError::PrecisionUnsupported {
-                device,
-                precision: T::PRECISION,
-            })
+            Err(SettingsError::PrecisionUnsupported { device, precision })
         }
     }
 
     match precision {
-        Precision::F32 => checked::<f32>(client, scaled_matrix, quadratic, cones, device),
-        Precision::F64 => checked::<f64>(client, scaled_matrix, quadratic, cones, device),
+        Precision::F32 => {
+            checked::<f32, f32>(client, scaled_matrix, quadratic, cones, device, precision)
+        }
+        Precision::F64 => {
+            checked::<f64, f64>(client, scaled_matrix, quadratic, cones, device, precision)
+        }
+        Precision::Mixed => {
+            checked::<f64, f32>(client, scaled_matrix, quadratic, cones, device, precision)
+        }
     }
 }
 
-#[cfg(all(test, feature = "wgpu"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::pdlp::engine::testing::{Random, Vectors};
@@ -1119,7 +1138,12 @@ mod tests {
     }
 
     /// Advances both engines by `iterations` and compares what they report.
-    fn advance_both(gpu: &mut GpuEngine<f32>, cpu: &mut CpuEngine<f32>, iterations: u32) {
+    fn advance_both<T: GpuReal, M: GpuReal>(
+        gpu: &mut GpuEngine<T, M>,
+        cpu: &mut CpuEngine<T>,
+        iterations: u32,
+        tolerance: f64,
+    ) {
         let steps = Steps {
             primal: 0.11,
             dual: 0.07,
@@ -1130,11 +1154,16 @@ mod tests {
         close(
             on_device.primal_sq,
             on_host.primal_sq,
-            1e-4,
+            tolerance,
             "primal movement",
         );
-        close(on_device.dual_sq, on_host.dual_sq, 1e-4, "dual movement");
-        close(on_device.cross, on_host.cross, 1e-4, "cross movement");
+        close(
+            on_device.dual_sq,
+            on_host.dual_sq,
+            tolerance,
+            "dual movement",
+        );
+        close(on_device.cross, on_host.cross, tolerance, "cross movement");
 
         let (cols, rows) = (gpu.cols, gpu.rows);
         let (mut x, mut y) = (vec![0.0; cols], vec![0.0; rows]);
@@ -1143,20 +1172,15 @@ mod tests {
         cpu.read_candidate(&mut host_x, &mut host_y);
 
         for (index, (found, expected)) in x.iter().zip(&host_x).enumerate() {
-            close(*found, *expected, 1e-4, &format!("x[{index}]"));
+            close(*found, *expected, tolerance, &format!("x[{index}]"));
         }
 
         for (index, (found, expected)) in y.iter().zip(&host_y).enumerate() {
-            close(*found, *expected, 1e-4, &format!("y[{index}]"));
+            close(*found, *expected, tolerance, &format!("y[{index}]"));
         }
     }
 
-    #[test]
-    fn steps_match_the_cpu_engine_in_single_precision() {
-        let client = cubecl::Device::wgpu(cubecl::wgpu::WgpuDeviceKind::DefaultDevice)
-            .expect("a wgpu device")
-            .client();
-
+    fn compare_steps<T: GpuReal, M: GpuReal>(client: &Client, tolerance: f64) {
         // The second shape needs three levels of sums and several workgroups.
         // The last two have rows, then columns, long enough to be split.
         for (rows, cols, per_row) in [
@@ -1173,8 +1197,9 @@ mod tests {
             };
             assert_eq!(split(&matrix), per_row > 4, "rows are split when long");
             assert_eq!(split(&matrix.transpose()), cols == 5, "columns likewise");
-            let mut gpu = GpuEngine::<f32>::new(client.clone(), &matrix);
-            let mut cpu = CpuEngine::<f32>::new(&matrix, 1).expect("one thread");
+            let mut gpu = GpuEngine::<T, M>::new(client.clone(), &matrix);
+            let rounded = matrix.cast::<M>().cast::<f64>();
+            let mut cpu = CpuEngine::<T>::new(&rounded, 1).expect("one thread");
 
             for _ in 0..2 {
                 let vectors = Vectors::random(&mut random, rows, cols);
@@ -1191,9 +1216,14 @@ mod tests {
 
                 for (actual, count) in pair.into_iter().zip([1, 8]) {
                     let expected = block_on(cpu.advance(steps, count)).expect("CPU");
-                    close(actual.primal_sq, expected.primal_sq, 1e-4, "paired primal");
-                    close(actual.dual_sq, expected.dual_sq, 1e-4, "paired dual");
-                    close(actual.cross, expected.cross, 1e-4, "paired cross");
+                    close(
+                        actual.primal_sq,
+                        expected.primal_sq,
+                        tolerance,
+                        "paired primal",
+                    );
+                    close(actual.dual_sq, expected.dual_sq, tolerance, "paired dual");
+                    close(actual.cross, expected.cross, tolerance, "paired cross");
                 }
 
                 // Compare against the original sequence on the same GPU.
@@ -1208,9 +1238,110 @@ mod tests {
                 cpu.recenter(&vectors.centered());
 
                 for iterations in [1, 1, 6] {
-                    advance_both(&mut gpu, &mut cpu, iterations);
+                    advance_both(&mut gpu, &mut cpu, iterations, tolerance);
                 }
             }
         }
+    }
+
+    fn check_mixed(client: &Client) {
+        compare_steps::<f64, f32>(client, 1e-10);
+
+        // Only the first coefficient rounds away its low bits. The vector
+        // perturbation and the middle coefficient survive the cancellation
+        // even when separate segments hold the positive and negative terms.
+        let small = 2_f64.powi(-30);
+
+        for n in [3, 257] {
+            let entries = (0..n).map(|j| {
+                let value = match j {
+                    0 => 1. + small,
+                    1 => small,
+                    _ if j == n - 1 => -1.,
+                    _ => 1.,
+                };
+
+                (0, j, value)
+            });
+            let matrix = Csr::from_triplets(1, n, entries).unwrap();
+            let mut gpu = GpuEngine::<f64, f32>::new(client.clone(), &matrix);
+
+            let mut objective = vec![0.; n];
+            objective[0] = -1. - 2. * small;
+            objective[1] = -1.;
+            objective[n - 1] = -1.;
+            gpu.recenter(&Centered {
+                objective: &objective,
+                var_lower: &vec![0.; n],
+                var_upper: &vec![1.; n],
+                row_lower: &[0.],
+                row_upper: &[0.],
+                dual_center: &[0.],
+                cone_shift: &[],
+            });
+
+            let steps = Steps {
+                primal: 0.5,
+                dual: 1. / 1024.,
+                auxiliary: 0.,
+            };
+            let movement = block_on(gpu.advance(steps, 1)).unwrap();
+
+            let mut x = vec![0.; n];
+            let mut y = [0.];
+            gpu.read_candidate(&mut x, &mut y);
+            assert_eq!(x[0], 0.5 + small, "width {n}");
+            assert_eq!(y[0], -3. * small * steps.dual, "width {n}");
+            assert_eq!(movement.cross, y[0] * 1.5 * small, "width {n}");
+        }
+    }
+
+    #[cfg(feature = "wgpu")]
+    #[test]
+    fn steps_match_the_cpu_engine_in_single_precision() {
+        let client = cubecl::Device::wgpu(cubecl::wgpu::WgpuDeviceKind::DefaultDevice)
+            .expect("a wgpu device")
+            .client();
+        compare_steps::<f32, f32>(&client, 1e-4);
+    }
+
+    #[cfg(feature = "wgpu")]
+    #[test]
+    fn mixed_steps_require_double_precision_on_wgpu() {
+        let client = cubecl::Device::wgpu(cubecl::wgpu::WgpuDeviceKind::DefaultDevice)
+            .expect("a wgpu device")
+            .client();
+
+        if GpuEngine::<f64, f32>::supported(&client) {
+            check_mixed(&client);
+
+            crate::pdlp::precision::check_permutations(Device::Wgpu);
+        } else {
+            let matrix = Csr::from_triplets(1, 1, [(0, 0, 1.)]).unwrap();
+            let requested = Precision::Mixed;
+            let result = block_on(engine(&matrix, None, &[], Device::Wgpu, requested));
+            assert!(matches!(
+                result,
+                Err(SettingsError::PrecisionUnsupported {
+                    device: Device::Wgpu,
+                    precision: Precision::Mixed,
+                })
+            ));
+        }
+    }
+
+    #[cfg(feature = "cuda")]
+    #[test]
+    #[ignore = "requires an NVIDIA device with double precision"]
+    fn mixed_steps_cuda() {
+        check_mixed(&cubecl::Device::cuda(0).expect("a CUDA device").client());
+
+        crate::pdlp::precision::check_permutations(Device::Cuda);
+    }
+
+    #[test]
+    #[ignore = "requires --features wgpu,cubecl/cpu"]
+    fn mixed_steps_cubecl_cpu() {
+        check_mixed(&cubecl::Device::cpu().expect("CubeCL CPU runtime").client());
     }
 }

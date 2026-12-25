@@ -1,0 +1,13 @@
+precision	name	seed	tolerance	trial	device	mode	limit	rows	cols	nnz	status	setup_us	solve_us	iterations	restarts	finite	objective	primal	dual	gap	worst	unit_ok	verified
+precision	assignment-256	0	0.000001	1	wgpu	mixed	16384	512	65536	131072	PrecisionUnsupported { device: Wgpu, precision: Mixed }	7117	NA	NA	NA	false	NA	NA	NA	NA	NA	false	false
+precision	assignment-256	0	0.000001	1	wgpu	f64	16384	512	65536	131072	PrecisionUnsupported { device: Wgpu, precision: F64 }	7153	NA	NA	NA	false	NA	NA	NA	NA	NA	false	false
+precision	assignment-256	0	0.000001	1	wgpu	f32	16384	512	65536	131072	Optimal	9065	240999	1968	16	true	1.5385426234532023	0.00000007585889703427274	0.0000000000007838059958961997	0.0000000009651379453287982	0.00000007585889703427274	true	true
+precision	assignment-256	0	0.00000001	1	wgpu	f32	16384	512	65536	131072	Optimal	9442	215300	2082	18	true	1.538542619847897	0.0000000014361789556025892	0.00000000000007080487445260423	0.00000000006979432352887095	0.0000000014361789556025892	true	true
+precision	assignment-256	0	0.00000001	1	wgpu	f64	16384	512	65536	131072	PrecisionUnsupported { device: Wgpu, precision: F64 }	7127	NA	NA	NA	false	NA	NA	NA	NA	NA	false	false
+precision	assignment-256	0	0.00000001	1	wgpu	mixed	16384	512	65536	131072	PrecisionUnsupported { device: Wgpu, precision: Mixed }	7121	NA	NA	NA	false	NA	NA	NA	NA	NA	false	false
+precision	assignment-708	0	0.000001	1	wgpu	mixed	16384	1416	501264	1002528	PrecisionUnsupported { device: Wgpu, precision: Mixed }	51292	NA	NA	NA	false	NA	NA	NA	NA	NA	false	false
+precision	assignment-708	0	0.000001	1	wgpu	f64	16384	1416	501264	1002528	PrecisionUnsupported { device: Wgpu, precision: F64 }	51584	NA	NA	NA	false	NA	NA	NA	NA	NA	false	false
+precision	assignment-708	0	0.000001	1	wgpu	f32	16384	1416	501264	1002528	Optimal	59426	1733445	5289	17	true	1.537189967670419	0.00000011732063416790834	0.000000000004723316951911542	0.0000000029168802987287297	0.00000011732063416790834	true	true
+precision	assignment-708	0	0.00000001	1	wgpu	f32	16384	1416	501264	1002528	Optimal	57622	1993208	5659	19	true	1.5371899801510407	0.00000000044609419841866735	0.000000000001012070093296293	0.000000000005500518843210437	0.00000000044609419841866735	true	true
+precision	assignment-708	0	0.00000001	1	wgpu	f64	16384	1416	501264	1002528	PrecisionUnsupported { device: Wgpu, precision: F64 }	50837	NA	NA	NA	false	NA	NA	NA	NA	NA	false	false
+precision	assignment-708	0	0.00000001	1	wgpu	mixed	16384	1416	501264	1002528	PrecisionUnsupported { device: Wgpu, precision: Mixed }	50701	NA	NA	NA	false	NA	NA	NA	NA	NA	false	false

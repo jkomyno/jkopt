@@ -1,0 +1,19 @@
+allocator	name	device	mode	status	iterations	batches	idle_bytes	peak_bytes	peak_reserved
+allocator	afiro	wgpu	f32	Optimal	332	24	0	26768	10176256
+allocator	afiro	wgpu	f64	PrecisionUnsupported { device: Wgpu, precision: F64 }	NA	NA	20368	NA	NA
+allocator	afiro	wgpu	mixed	PrecisionUnsupported { device: Wgpu, precision: Mixed }	NA	NA	20368	NA	NA
+allocator	sc50a	wgpu	f32	IterationLimit	512	23	20368	28560	10176256
+allocator	sc50a	wgpu	f64	PrecisionUnsupported { device: Wgpu, precision: F64 }	NA	NA	20336	NA	NA
+allocator	sc50a	wgpu	mixed	PrecisionUnsupported { device: Wgpu, precision: Mixed }	NA	NA	20336	NA	NA
+allocator	sc50b	wgpu	f32	IterationLimit	512	23	20336	27520	10176256
+allocator	sc50b	wgpu	f64	PrecisionUnsupported { device: Wgpu, precision: F64 }	NA	NA	20336	NA	NA
+allocator	sc50b	wgpu	mixed	PrecisionUnsupported { device: Wgpu, precision: Mixed }	NA	NA	20336	NA	NA
+allocator	assignment-64	wgpu	f32	Optimal	506	24	20336	288624	10192640
+allocator	assignment-64	wgpu	f64	PrecisionUnsupported { device: Wgpu, precision: F64 }	NA	NA	20288	NA	NA
+allocator	assignment-64	wgpu	mixed	PrecisionUnsupported { device: Wgpu, precision: Mixed }	NA	NA	20288	NA	NA
+allocator	assignment-256	wgpu	f32	IterationLimit	512	22	20288	4305216	16746240
+allocator	assignment-256	wgpu	f64	PrecisionUnsupported { device: Wgpu, precision: F64 }	NA	NA	20232	NA	NA
+allocator	assignment-256	wgpu	mixed	PrecisionUnsupported { device: Wgpu, precision: Mixed }	NA	NA	20232	NA	NA
+allocator	assignment-708	wgpu	f32	IterationLimit	512	22	20232	32494608	57548800
+allocator	assignment-708	wgpu	f64	PrecisionUnsupported { device: Wgpu, precision: F64 }	NA	NA	20208	NA	NA
+allocator	assignment-708	wgpu	mixed	PrecisionUnsupported { device: Wgpu, precision: Mixed }	NA	NA	20208	NA	NA
