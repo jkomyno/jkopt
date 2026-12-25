@@ -96,6 +96,9 @@ forecasts for the solve and reports ties in the original order of indices.
 The driver propagates analytic derivatives through the dynamics and rows.
 Single shooting with SQP is the default. Use `with_shooting` to add multiple
 shooting nodes or `with_method` to select trust-region SCP.
+`with_adaptive_shooting(span)` enables [forward resets and a switch to
+single shooting](trajectory.md#adaptive-multiple-shooting). Inspect
+`last_adaptation()` to see which changes took effect.
 The returned cost adds the effort penalty once to the largest replayed loss.
 
 This is a finite, open-loop approximation to a pursuit-evasion differential
@@ -179,13 +182,28 @@ shows how to convert a grid that counts contact as capture.
 
 After a successful call, apply `plan.steps[0].inputs` for one sample.
 The controller caches only the time-major thrust and turn pairs in agent
-order. It drops the first frame and repeats the final one. A one-step plan
-therefore repeats unchanged. `warm_start()` exposes this seed. Each call
+order. By default it drops the first frame and repeats the final one.
+A one-step plan therefore repeats unchanged. `warm_start()` exposes this
+shifted candidate. Each call
 reassigns roles, initializes any idle turns and recomputes states, shooting
 nodes and scenario costs. The number, order and content of forecasts can
 change while preserving the seed. The controls remain indexed by agent
 even if a role changes. A different agent count or horizon starts cold,
 including changes that preserve the total number of controls.
+
+Use `with_seed_policy(SeedPolicy::Gated)` to compare a fresh idle start
+against both the shifted controls and the previous controls starting
+at frame zero. The latter can fit observations and forecasts that
+translate together. Idle turns use each distinct forecast once. The gate
+rolls out each distinct candidate under the ordinary time limit and
+discards any that fail physical replay. Among the candidates within one
+solver tolerance of the smallest maximum guarded row violation, it
+minimizes the tracking and effort cost plus the sum of absolute
+violations. If all fail, the solver can still repair the cold start.
+
+Check `last_seed()` for `Cold`, `Shifted` or `Previous`. Both kinds of
+reuse set `plan.warm_started`. In the [paired measurements](../benchmarks/trajectory-seeds.md)
+most of the savings came on ticks when the relative forecast repeated.
 
 Every error discards cached controls. Call `reset()` after reordering agents,
 changing identities or missing a sample. `last_report()` describes the latest

@@ -42,6 +42,8 @@ use std::time::Instant;
 #[cfg(target_family = "wasm")]
 use web_time::Instant;
 
+pub use crate::nlp::lifting::Adaptation;
+use crate::nlp::{LocalMethod, lifting::Lifting};
 use crate::{Bounds, Device, Nlp, SqpError, SqpSettings, SqpStatus};
 pub use dual::Dual;
 
@@ -83,11 +85,30 @@ pub trait Model {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Row {
-    name: Cow<'static, str>,
+    // Only the transcription may omit a name, for matching equalities.
+    name: Option<Cow<'static, str>>,
     stage: usize,
     lower: f64,
     upper: f64,
     margin: [f64; 2],
+}
+
+impl Row {
+    fn bounds_at(&self, seed: f64) -> (f64, f64) {
+        // A safety margin can spend existing slack without displacing
+        // a feasible seed. A violated side needs the full margin.
+        let room = |slack: f64, margin: f64| {
+            if slack >= 0. {
+                margin.min(slack)
+            } else {
+                margin
+            }
+        };
+        (
+            self.lower + room(seed - self.lower, self.margin[0]),
+            self.upper - room(self.upper - seed, self.margin[1]),
+        )
+    }
 }
 
 /// Accumulator passed to the stage and terminal callbacks.
@@ -249,9 +270,20 @@ impl Terms {
         upper: f64,
         margin: [f64; 2],
     ) {
+        self.row(Some(name.into()), value, lower, upper, margin);
+    }
+
+    fn row(
+        &mut self,
+        name: Option<Cow<'static, str>>,
+        value: Dual,
+        lower: f64,
+        upper: f64,
+        margin: [f64; 2],
+    ) {
         self.rows.push((
             Row {
-                name: name.into(),
+                name,
                 stage: self.stage,
                 lower,
                 upper,
@@ -332,6 +364,13 @@ impl Solution {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SeedQuality {
+    pub(crate) objective: f64,
+    pub(crate) violation: f64,
+    pub(crate) total: f64,
+}
+
 struct Transcription<'a> {
     problem: &'a Trajectory<'a>,
     count: usize,
@@ -379,7 +418,7 @@ impl Trajectory<'_> {
 
                 for (j, v) in next.iter_mut().enumerate() {
                     let start = node.map_or(*v, |values| values[j]);
-                    terms.bound("continuity", *v - start, 0., 0.);
+                    terms.row(None, *v - start, 0., 0., [0.; 2]);
                     *v = start;
                 }
             }
@@ -392,10 +431,49 @@ impl Trajectory<'_> {
 
         // A single loss belongs directly in the objective. Introducing
         // an auxiliary variable here creates a needless curved constraint.
-        if self.scenarios == 1 {
+        if terms.losses.len() != self.scenarios {
+            terms.objective = f64::NAN.into();
+        } else if self.scenarios == 1 {
             terms.cost(terms.losses[0]);
         }
         terms
+    }
+
+    pub(crate) fn seed_quality(
+        &self,
+        seed: &[f64],
+        record: impl FnMut(&[Dual]),
+    ) -> Option<SeedQuality> {
+        let inputs: Vec<_> = seed.iter().copied().map(Dual::from).collect();
+        let terms = self.evaluate(&inputs, None, record);
+        let mut quality = SeedQuality {
+            objective: terms.objective.value
+                + if self.scenarios > 1 {
+                    terms.worst()
+                } else {
+                    0.
+                },
+            violation: 0.,
+            total: 0.,
+        };
+
+        if !quality.objective.is_finite() || terms.losses.iter().any(|v| !v.value.is_finite()) {
+            return None;
+        }
+
+        for (row, value) in terms.rows {
+            let (lower, upper) = row.bounds_at(value.value);
+
+            if !value.value.is_finite() || lower.is_nan() || upper.is_nan() || lower > upper {
+                return None;
+            }
+
+            let amount = (lower - value.value).max(value.value - upper).max(0.);
+            quality.violation = quality.violation.max(amount);
+            quality.total += amount;
+        }
+
+        quality.total.is_finite().then_some(quality)
     }
 
     /// Optimize an integral number of control frames. Seeds are projected into
@@ -412,7 +490,50 @@ impl Trajectory<'_> {
         method: Method,
         settings: SqpSettings,
     ) -> Result<Solution, SqpError> {
-        self.optimize(seed, method, settings, None)
+        self.optimize(seed, method, settings, None, None)
+    }
+
+    /// During multiple shooting, try forward state resets and switch to
+    /// single shooting if local convergence stalls near a solution. Returns
+    /// the original transcription's KKT and replay checks. Single shooting
+    /// and horizons without intermediate nodes need no adaptation.
+    ///
+    /// The switch preserves the epigraph, row prices, projected curvature
+    /// and remaining budgets. Large or numerically unusable projections
+    /// keep the multiple-shooting model.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::solve`]. A replacement with invalid derivatives is
+    /// skipped. A nonfinite final evaluation of the original model fails.
+    ///
+    /// ```
+    /// use jkopt::{Bounds, SqpSettings};
+    /// use jkopt::trajectory::{Dual, Method, Model, Shooting, Trajectory};
+    /// use std::num::NonZeroUsize;
+    /// struct Integrator;
+    /// impl Model for Integrator {
+    ///     fn dynamics(&self, _: usize, x: &[Dual], u: &[Dual], next: &mut [Dual]) {
+    ///         next[0] = x[0] + u[0];
+    ///     }
+    /// }
+    /// let problem = Trajectory { model: &Integrator, initial: &[0.],
+    ///     controls: &Bounds::free(1), scenarios: 0,
+    ///     shooting: Shooting::Multiple(NonZeroUsize::MIN) };
+    /// let (plan, changes) = problem.solve_adaptive(&[1., 2.], Method::Sqp, SqpSettings::default())?;
+    /// assert_eq!(plan.states[1], [3.]);
+    /// assert_eq!(changes.resets, 0);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn solve_adaptive(
+        &self,
+        seed: &[f64],
+        method: Method,
+        settings: SqpSettings,
+    ) -> Result<(Solution, Adaptation), SqpError> {
+        let mut changes = Adaptation::default();
+        let solution = self.optimize(seed, method, settings, None, Some(&mut changes))?;
+        Ok((solution, changes))
     }
 
     /// Run SCP with a limit on attempted trust-region steps, including retries.
@@ -441,8 +562,13 @@ impl Trajectory<'_> {
             limit = limit.min(start.elapsed().saturating_add(trial_budget(i)));
             limit.saturating_sub(start.elapsed())
         };
-        let mut solution =
-            self.optimize(seed, Method::Scp(device), settings, Some(&mut remaining))?;
+        let mut solution = self.optimize(
+            seed,
+            Method::Scp(device),
+            settings,
+            Some(&mut remaining),
+            None,
+        )?;
 
         if start.elapsed() >= limit && solution.report.status != SqpStatus::Interrupted {
             solution.report.status = SqpStatus::TimeLimit;
@@ -457,6 +583,7 @@ impl Trajectory<'_> {
         method: Method,
         mut settings: SqpSettings,
         trial_budget: Option<&mut dyn FnMut(u64) -> Duration>,
+        adaptive: Option<&mut Adaptation>,
     ) -> Result<Solution, SqpError> {
         let start = Instant::now();
         let width = self.controls.len();
@@ -512,16 +639,9 @@ impl Trajectory<'_> {
         let mut upper = Vec::new();
 
         for (r, v) in terms.rows {
-            // Optional per-side safety margins cannot displace a feasible seed.
-            let room = |slack: f64, margin: f64| {
-                if slack >= 0. {
-                    margin.min(slack)
-                } else {
-                    margin
-                }
-            };
-            lower.push(r.lower + room(v.value - r.lower, r.margin[0]));
-            upper.push(r.upper - room(r.upper - v.value, r.margin[1]));
+            let (lo, hi) = r.bounds_at(v.value);
+            lower.push(lo);
+            upper.push(hi);
             definitions.push(r);
         }
 
@@ -535,21 +655,86 @@ impl Trajectory<'_> {
         let limit = settings.time_limit;
         let tolerance = settings.tolerance;
         let control = settings.control.clone();
-        settings.time_limit = limit.map(|t| t.saturating_sub(start.elapsed()));
-        let device = match method {
-            Method::Sqp => None,
-            Method::Scp(device) => Some(device),
+        let method = match method {
+            Method::Sqp => LocalMethod::LineSearch {
+                scenarios: self.scenarios,
+            },
+            Method::Scp(device) => LocalMethod::TrustRegion {
+                device,
+                scenarios: self.scenarios,
+                trial_budget,
+            },
         };
 
-        let solved = crate::nlp::solve_local(
-            &transcription,
-            &initial,
-            &rows,
-            &vars,
-            settings,
-            device,
-            trial_budget,
-        )?;
+        let solve = |adaptation| {
+            settings.time_limit = limit.map(|t| t.saturating_sub(start.elapsed()));
+            crate::nlp::solve_local(
+                &transcription,
+                &initial,
+                &rows,
+                &vars,
+                settings,
+                method,
+                adaptation,
+            )
+        };
+
+        let nodes = seed.len()..initial.len() - usize::from(self.scenarios > 1);
+        let solved = if let Some(changes) = adaptive
+            && let Shooting::Multiple(span) = self.shooting
+            && !nodes.is_empty()
+        {
+            let single = Trajectory {
+                shooting: Shooting::Single,
+                ..*self
+            };
+
+            let (matching, kept): (Vec<_>, Vec<_>) =
+                (0..transcription.rows.len()).partition(|&i| transcription.rows[i].name.is_none());
+
+            if matching.len() != nodes.len() {
+                return Err(SqpError::NonFiniteEvaluation);
+            }
+
+            let reduced = Transcription {
+                problem: &single,
+                count: seed.len(),
+                rows: kept
+                    .iter()
+                    .map(|&i| transcription.rows[i].clone())
+                    .collect(),
+            };
+
+            // Preserve the guarded bounds chosen at the original seed.
+            let keep = |bounds: &Bounds, indices: &[usize]| {
+                let select = |side: &[f64]| indices.iter().map(|&i| side[i]).collect();
+                Bounds::new(select(bounds.lower()), select(bounds.upper()))
+                    .map_err(|_| SqpError::InvalidSubproblem)
+            };
+
+            let free: Vec<_> = (0..nodes.start).chain(nodes.end..vars.len()).collect();
+            let reduced_rows = keep(&rows, &kept)?;
+            let reduced_vars = keep(&vars, &free)?;
+            let mut lift = Lifting {
+                nodes,
+                segment: span.get() * width,
+                state: self.initial.len(),
+                matching,
+                kept,
+                reduced: &reduced,
+                rows: &reduced_rows,
+                vars: &reduced_vars,
+                rollout: &|x| transcription.rollout(x),
+                changes: Adaptation::default(),
+            };
+
+            let solution = solve(Some(&mut lift))?;
+            *changes = lift.changes;
+
+            solution
+        } else {
+            solve(None)?
+        };
 
         let mut controls = solved.x;
         let z = controls.last().copied().unwrap_or_default();
@@ -592,7 +777,7 @@ impl Trajectory<'_> {
                     worst_row = Some(Violation {
                         stage: r.stage,
                         row: i,
-                        name: r.name.clone(),
+                        name: r.name.clone().unwrap_or(Cow::Borrowed("continuity")),
                         amount,
                     });
                 }
@@ -644,6 +829,40 @@ impl Terms {
 }
 
 impl Transcription<'_> {
+    fn rollout(&self, x: &[f64]) -> Option<Vec<f64>> {
+        let p = self.problem;
+        let width = p.controls.len();
+        let horizon = self.count / width;
+        let mut full = x[..self.count].to_vec();
+        let mut state: Vec<_> = p.initial.iter().copied().map(Dual::from).collect();
+        let mut next = state.clone();
+        let inputs: Vec<_> = full.iter().copied().map(Dual::from).collect();
+
+        for (k, u) in inputs.chunks_exact(width).enumerate() {
+            next.fill(f64::NAN.into());
+            p.model.dynamics(k, &state, u, &mut next);
+
+            if next
+                .iter()
+                .any(|s| !s.value.is_finite() || !s.tangent.is_finite())
+            {
+                return None;
+            }
+
+            if p.boundary(k + 1, horizon) {
+                full.extend(next.iter().map(|s| s.value));
+            }
+
+            std::mem::swap(&mut state, &mut next);
+        }
+
+        if p.scenarios > 1 {
+            full.push(*x.last()?);
+        }
+
+        Some(full)
+    }
+
     fn valid(&self, terms: &Terms) -> bool {
         let finite = |x: Dual| x.value.is_finite() && x.tangent.is_finite();
         finite(terms.objective)

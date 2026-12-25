@@ -27,8 +27,10 @@ and original tolerances when extending a panel.
   with one to four agents and scenarios. All were accepted. After the
   first tick, shifting increased total SQP iterations from 398 to 410
   and SCP iterations from 388 to 550.
-- [ ] Identify when to discard a shifted seed. Test on changing forecasts
-  and longer horizons with the same acceptance and time limits.
+- [x] [Compare seeds under the same checks and 250 ms budget](benchmarks/trajectory-seeds.md).
+  The opt-in gate replays each candidate and checks guarded row violations
+  before comparing cost. The panel includes forecast changes and horizons
+  of 3, 10 and 20 steps.
 
 ## High priorities
 

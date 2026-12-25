@@ -1,7 +1,9 @@
 //! Check simulated flight through the public controller.
 
 use jkopt::SqpSettings;
-use jkopt::flight::{Controller, Disc, Error, Input, Link, Model, Scenario, State};
+use jkopt::flight::{
+    Controller, Disc, Error, Input, Link, Model, Scenario, SeedPolicy, SeedSource, State,
+};
 
 #[test]
 fn measured_motion_matches_the_drag_and_turn_update() {
@@ -143,11 +145,13 @@ fn feedback_replans_from_observations_and_invalidates_failed_starts() {
         .step(&initial, &paths, &[], SqpSettings::default())
         .unwrap();
     assert!(!first.warm_started);
+    assert_eq!(mpc.last_seed(), Some(SeedSource::Cold));
     let observed = [at(0.8, 0.)];
     let next = mpc
         .step(&observed, &paths, &[], SqpSettings::default())
         .unwrap();
     assert!(next.warm_started);
+    assert_eq!(mpc.last_seed(), Some(SeedSource::Shifted));
     assert_eq!(
         next.steps[0].states[0],
         Model::default().advance(observed[0], next.steps[0].inputs[0])
@@ -162,6 +166,7 @@ fn feedback_replans_from_observations_and_invalidates_failed_starts() {
         mpc.step(&observed, &paths, &[], timeout),
         Err(Error::Stopped(SqpStatus::TimeLimit))
     );
+    assert!(mpc.last_seed().is_none());
     let cold = mpc
         .step(&initial, &paths, &[], SqpSettings::default())
         .unwrap();
@@ -184,6 +189,179 @@ fn feedback_replans_from_observations_and_invalidates_failed_starts() {
         mpc.step(&initial, &paths, &[], limited),
         Err(Error::Stopped(SqpStatus::IterationLimit))
     );
+}
+
+#[test]
+fn gated_reuse_tracks_the_forecast_and_observation() -> Result<(), Error> {
+    let model = Model::default();
+    let mut fleet = Controller::new(model, vec![])?.with_seed_policy(SeedPolicy::Gated);
+    let initial = [State::default()];
+    let path = Scenario {
+        positions: vec![vec![[0.25, 0.]], vec![[1.5, 0.]]],
+    };
+    let first = fleet.step(&initial, &[path.clone(), path], &[], SqpSettings::default())?;
+    assert_eq!(fleet.last_seed(), Some(SeedSource::Cold));
+    assert!(!first.warm_started);
+
+    // Translating the observation and forecast together preserves the optimum.
+    let translated = [Scenario {
+        positions: vec![vec![[3.25, 0.]], vec![[4.5, 0.]]],
+    }];
+    let repeat = fleet.step(&[at(3., 0.)], &translated, &[], SqpSettings::default())?;
+    assert_eq!(fleet.last_seed(), Some(SeedSource::Previous));
+    assert!(repeat.warm_started);
+    assert!((first.cost - repeat.cost).abs() < 1e-6);
+
+    // Apply the first command and extend the forecast by holding the second.
+    let last = &repeat.steps[1];
+    let held = model.advance(last.states[0], last.inputs[0]);
+    let advanced = [Scenario {
+        positions: vec![vec![last.states[0].position], vec![held.position]],
+    }];
+    let shifted = fleet.step(
+        &repeat.steps[0].states,
+        &advanced,
+        &[],
+        SqpSettings::default(),
+    )?;
+    assert_eq!(fleet.last_seed(), Some(SeedSource::Shifted));
+    assert!(shifted.warm_started);
+
+    let stationary = [Scenario {
+        positions: vec![vec![[0.; 2]]; 2],
+    }];
+    let cold = fleet.step(&initial, &stationary, &[], SqpSettings::default())?;
+    assert_eq!(fleet.last_seed(), Some(SeedSource::Cold));
+    assert!(!cold.warm_started);
+    assert_eq!(cold.cost, 0.);
+    Ok(())
+}
+
+#[test]
+fn gate_rejects_an_unsafe_chord_even_inside_row_tolerance() -> Result<(), Error> {
+    use jkopt::SqpStatus;
+
+    let mut fleet = Controller::new(Model::default(), vec![])?.with_seed_policy(SeedPolicy::Gated);
+    let initial = [State::default()];
+    let path = [Scenario {
+        positions: vec![vec![[2., 0.]]],
+    }];
+    let free = fleet.step(&initial, &path, &[], SqpSettings::default())?;
+    assert!(free.steps[0].states[0].position[0] > 1.);
+
+    // Both endpoints are clear. The crossed disc is close enough to the
+    // start that the raw Bernstein row misses its bound by less than 1e-6.
+    let obstacle = Disc {
+        center: [1e-8, 0.],
+        radius: 1e-9,
+    };
+
+    let limited = SqpSettings {
+        iteration_limit: 0,
+        ..SqpSettings::default()
+    };
+    assert_eq!(
+        fleet.step(&initial, &path, &[obstacle], limited),
+        Err(Error::Stopped(SqpStatus::IterationLimit))
+    );
+    assert_eq!(fleet.last_seed(), Some(SeedSource::Cold));
+    assert!(fleet.warm_start().is_none());
+    Ok(())
+}
+
+#[test]
+fn gate_discards_a_safe_chord_that_worsens_constraint_violation() -> Result<(), Error> {
+    let mut fleet = Controller::new(
+        Model {
+            max_turn: 0.,
+            ..Model::default()
+        },
+        vec![],
+    )?
+    .with_seed_policy(SeedPolicy::Gated);
+
+    let initial = [State::default()];
+    let path = [Scenario {
+        positions: vec![vec![[2., 0.]]],
+    }];
+    let free = fleet.step(&initial, &path, &[], SqpSettings::default())?;
+    assert!(free.steps[0].states[0].position[0] > 1.8);
+
+    // The old straight chord clears the disc by 0.05, but violates the
+    // conservative middle Bernstein bound. A cold start satisfies it.
+    let obstacle = Disc {
+        center: [1., 0.25],
+        radius: 0.2,
+    };
+    let plan = fleet.step(&initial, &path, &[obstacle], SqpSettings::default())?;
+    assert_eq!(fleet.last_seed(), Some(SeedSource::Cold));
+    assert!(!plan.warm_started);
+    assert!((1.02..1.023).contains(&plan.steps[0].states[0].position[0]));
+    Ok(())
+}
+
+#[test]
+fn a_gate_with_no_safe_seed_still_allows_solver_repair() -> Result<(), Error> {
+    let mut fleet = Controller::new(Model::default(), vec![])?.with_seed_policy(SeedPolicy::Gated);
+    let initial = [State {
+        speed: 1.,
+        ..State::default()
+    }];
+
+    let path = [Scenario {
+        positions: vec![vec![[2., 0.]]],
+    }];
+    fleet.step(&initial, &path, &[], SqpSettings::default())?;
+
+    // Coasting and accelerating both enter the disc. A turn can avoid it.
+    let obstacle = Disc {
+        center: [1., 0.1],
+        radius: 0.2,
+    };
+    let repaired = fleet.step(&initial, &path, &[obstacle], SqpSettings::default())?;
+    assert_eq!(fleet.last_seed(), Some(SeedSource::Cold));
+    assert!(repaired.steps[0].inputs[0].turn_rate < 0.);
+    Ok(())
+}
+
+#[test]
+fn adaptive_shooting_is_opt_in_and_clears_diagnostics_on_failure() -> Result<(), Error> {
+    use jkopt::{Control, SqpStatus, trajectory::Shooting};
+    use std::num::NonZeroUsize;
+
+    let span = NonZeroUsize::MIN;
+    let mut fleet = Controller::new(Model::default(), vec![])?
+        .with_seed_policy(SeedPolicy::Gated)
+        .with_adaptive_shooting(span);
+
+    let initial = [State::default()];
+    let path = [Scenario {
+        positions: vec![vec![[0.; 2]]; 2],
+    }];
+    fleet.step(&initial, &path, &[], SqpSettings::default())?;
+    assert!(fleet.last_adaptation().is_some());
+
+    let control = Control::new();
+    control.cancel();
+    let cancelled = SqpSettings {
+        control: Some(control),
+        ..SqpSettings::default()
+    };
+    assert_eq!(
+        fleet.step(&initial, &path, &[], cancelled),
+        Err(Error::Stopped(SqpStatus::Interrupted))
+    );
+    assert!(fleet.last_seed().is_none());
+    assert!(fleet.last_adaptation().is_none());
+    assert!(fleet.warm_start().is_none());
+
+    let mut fixed = fleet.with_shooting(Shooting::Multiple(span));
+    fixed.step(&initial, &path, &[], SqpSettings::default())?;
+    assert!(fixed.last_adaptation().is_none());
+    assert_eq!(fixed.last_seed(), Some(SeedSource::Cold));
+    fixed.reset();
+    assert!(fixed.last_seed().is_none());
+    Ok(())
 }
 
 #[test]
@@ -671,5 +849,35 @@ fn growth_after_closest_approach_is_rejected_by_transcription_and_replay() -> Re
     );
     assert!(matches!(result, Err(Error::Stopped(_))), "{result:?}");
     assert_eq!(zone.check_interval(0, [0.; 2], [0.; 2]), Err(Error::Unsafe));
+    Ok(())
+}
+
+#[test]
+fn gated_seed_compares_guarded_margins_even_for_a_safe_chord() -> Result<(), Error> {
+    let mut fleet = Controller::new(
+        Model {
+            max_turn: 0.,
+            ..Model::default()
+        },
+        vec![],
+    )?
+    .with_seed_policy(SeedPolicy::Gated);
+
+    let initial = [State::default()];
+    let path = [Scenario {
+        positions: vec![vec![[2., 0.]]],
+    }];
+    let free = fleet.step(&initial, &path, &[], SqpSettings::default())?;
+    let x = free.steps[0].states[0].position[0];
+
+    // The middle Bernstein coefficient misses the bare row by half
+    // the tolerance. The solver's guard adds another full tolerance.
+    let obstacle = Disc {
+        center: [1., (x - 1. + 0.04 - 5e-7).sqrt()],
+        radius: 0.2,
+    };
+    let plan = fleet.step(&initial, &path, &[obstacle], SqpSettings::default())?;
+    assert_eq!(fleet.last_seed(), Some(SeedSource::Cold));
+    assert!(!plan.warm_started);
     Ok(())
 }

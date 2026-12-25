@@ -19,13 +19,14 @@ mod zone;
 pub use zone::{Zone, clears_chord};
 
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::time::Duration;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
 #[cfg(target_family = "wasm")]
 use web_time::Instant;
 
-use crate::trajectory::{Method, Report, Shooting};
+use crate::trajectory::{Adaptation, Method, Report, Shooting};
 use crate::{Bounds, Csr, Precision, Settings, Solver, SqpError, SqpSettings, SqpStatus, Status};
 
 /// Planar state at a sampling instant. Heading is counterclockwise from the x axis.
@@ -212,10 +213,76 @@ pub struct Plan {
     pub worst_scenario: usize,
     /// Recomputed worst-case tracking cost plus effort.
     pub cost: f64,
-    /// Whether the solver started with shifted commands from the previous plan.
+    /// Whether the solver used commands from the previous plan.
+    /// See [`Controller::last_seed`] for the selected sequence.
     pub warm_started: bool,
     /// Accepted optimization steps.
     pub iterations: u64,
+}
+
+/// How to start the next solve when a plan is available for the same fleet and horizon.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SeedPolicy {
+    /// Drop the first command and repeat the last. Start cold if a moving
+    /// zone is present and the shifted plan fails replay.
+    #[default]
+    Shifted,
+    /// Compare a cold start, the shifted commands and the previous commands
+    /// against the current observation, roles and forecasts. Each distinct
+    /// candidate costs one rollout under the same time limit. Idle turns
+    /// count each distinct forecast once, including on the first call.
+    ///
+    /// Keep safe candidates within the solver tolerance of the smallest
+    /// maximum row violation. Choose the lowest objective plus the sum of
+    /// absolute row violations. If none are safe, start cold and let the
+    /// solver try to restore feasibility.
+    Gated,
+}
+
+/// Origin of the commands used to start the latest solve.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeedSource {
+    /// Zero controls with an initial bearing guess for idle agents.
+    Cold,
+    /// The previous plan shifted by one interval, holding the final command.
+    Shifted,
+    /// The previous plan starting at its first interval.
+    Previous,
+}
+
+#[derive(Debug)]
+struct Cache {
+    agents: usize,
+    // Repeat the final frame so both candidate sequences are contiguous.
+    controls: Vec<f64>,
+}
+
+impl Cache {
+    fn new(agents: usize, mut controls: Vec<f64>) -> Self {
+        controls.extend_from_within(controls.len() - 2 * agents..);
+        Self { agents, controls }
+    }
+
+    fn shifted(&self) -> &[f64] {
+        &self.controls[2 * self.agents..]
+    }
+
+    fn previous(&self) -> &[f64] {
+        &self.controls[..self.controls.len() - 2 * self.agents]
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ShootingPolicy {
+    Fixed(Shooting),
+    Adaptive(NonZeroUsize),
+}
+
+#[derive(Debug)]
+struct Diagnostics {
+    report: Report,
+    seed: SeedSource,
+    adaptation: Option<Adaptation>,
 }
 
 /// Receding-horizon controller for a fixed agent order.
@@ -238,10 +305,11 @@ pub struct Plan {
 pub struct Controller {
     model: Model,
     links: Vec<Link>,
-    warm: Option<(usize, Vec<f64>)>,
-    report: Option<Report>,
+    warm: Option<Cache>,
+    last: Option<Diagnostics>,
     method: Method,
-    shooting: Shooting,
+    shooting: ShootingPolicy,
+    seed_policy: SeedPolicy,
 }
 
 fn dot(a: [f64; 2], b: [f64; 2]) -> f64 {
@@ -388,8 +456,9 @@ impl Controller {
             links,
             warm: None,
             method: Method::default(),
-            shooting: Shooting::default(),
-            report: None,
+            shooting: ShootingPolicy::Fixed(Shooting::default()),
+            seed_policy: SeedPolicy::default(),
+            last: None,
         })
     }
 
@@ -400,29 +469,70 @@ impl Controller {
         self
     }
 
-    /// Choose how to split the horizon. The default is single shooting.
+    /// Choose a fixed split and disable adaptation. The default is single shooting.
     #[must_use]
     pub fn with_shooting(mut self, shooting: Shooting) -> Self {
-        self.shooting = shooting;
+        self.shooting = ShootingPolicy::Fixed(shooting);
+        self
+    }
+
+    /// Start with multiple shooting every `span` intervals and allow
+    /// [adaptive shooting](crate::trajectory::Trajectory::solve_adaptive).
+    ///
+    /// ```
+    /// use jkopt::flight::{Controller, Model, Scenario, SeedPolicy, SeedSource, State};
+    /// use std::num::NonZeroUsize;
+    /// let mut fleet = Controller::new(Model::default(), vec![])?
+    ///     .with_seed_policy(SeedPolicy::Gated)
+    ///     .with_adaptive_shooting(NonZeroUsize::MIN);
+    /// let paths = [Scenario { positions: vec![vec![[0., 0.]]; 2] }];
+    /// fleet.step(&[State::default()], &paths, &[], Default::default())?;
+    /// assert_eq!(fleet.last_seed(), Some(SeedSource::Cold));
+    /// assert!(fleet.last_adaptation().is_some());
+    /// # Ok::<(), jkopt::flight::Error>(())
+    /// ```
+    #[must_use]
+    pub fn with_adaptive_shooting(mut self, span: NonZeroUsize) -> Self {
+        self.shooting = ShootingPolicy::Adaptive(span);
+        self
+    }
+
+    /// Choose how to reuse accepted commands. The default is [`SeedPolicy::Shifted`].
+    #[must_use]
+    pub fn with_seed_policy(mut self, policy: SeedPolicy) -> Self {
+        self.seed_policy = policy;
         self
     }
 
     /// Diagnostics from the latest call, if it reached a solver result.
     #[must_use]
     pub fn last_report(&self) -> Option<&Report> {
-        self.report.as_ref()
+        self.last.as_ref().map(|last| &last.report)
     }
 
-    /// Cached time-major thrust and turn pairs in agent order.
+    /// Selected seed for the latest call, if it reached a solver result.
+    #[must_use]
+    pub fn last_seed(&self) -> Option<SeedSource> {
+        self.last.as_ref().map(|last| last.seed)
+    }
+
+    /// Adaptation diagnostics for the latest call, if it reached an adaptive solver result.
+    #[must_use]
+    pub fn last_adaptation(&self) -> Option<&Adaptation> {
+        self.last.as_ref()?.adaptation.as_ref()
+    }
+
+    /// Shifted time-major thrust and turn pairs in agent order.
+    /// [`SeedPolicy::Gated`] may choose another sequence for the next solve.
     #[must_use]
     pub fn warm_start(&self) -> Option<&[f64]> {
-        self.warm.as_ref().map(|(_, x)| x.as_slice())
+        self.warm.as_ref().map(Cache::shifted)
     }
 
     /// Clear cached controls and diagnostics, for example after reordering agents.
     pub fn reset(&mut self) {
         self.warm = None;
-        self.report = None;
+        self.last = None;
     }
 
     /// Assign roles, optimize shared commands across scenarios and replay the trajectory.
@@ -483,7 +593,7 @@ impl Controller {
         };
 
         let warm = self.warm.take();
-        self.report = None;
+        self.last = None;
 
         budget.remaining()?;
 
@@ -554,14 +664,19 @@ impl Controller {
             roles: &roles,
         };
 
-        let count = 2 * n * horizon;
-        let cached =
-            warm.filter(|(agents, x)| *agents == n && x.len() == count && problem.can_seed(x));
-        let warm_started = cached.is_some();
-        let seed = cached.map(|(_, x)| x).unwrap_or_else(|| vec![0.; count]);
-        let result = problem.solve(seed, &budget, self.method, self.shooting)?;
-        let next = result.shifted_controls();
-        let report = self.report.insert(result.report);
+        let cached = warm
+            .as_ref()
+            .filter(|cache| cache.agents == n && cache.shifted().len() == 2 * n * horizon);
+
+        let (controls, diagnostics) = problem.solve(
+            cached,
+            self.seed_policy,
+            self.method,
+            self.shooting,
+            &budget,
+        )?;
+        let warm_started = diagnostics.seed != SeedSource::Cold;
+        let report = &mut self.last.insert(diagnostics).report;
 
         if unique.len() != scenarios.len() {
             report.active_scenarios = scenarios
@@ -587,11 +702,12 @@ impl Controller {
             return Err(Error::Unsafe);
         }
 
-        let plan = problem.plan(&result.controls, report.iterations, warm_started)?;
+        let plan = problem.plan(&controls, report.iterations, warm_started)?;
+        let next = Cache::new(n, controls);
 
         budget.remaining()?;
 
-        self.warm = Some((n, next));
+        self.warm = Some(next);
 
         Ok(plan)
     }

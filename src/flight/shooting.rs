@@ -1,12 +1,14 @@
 //! Flight dynamics, joint tracking and physical replay.
 
+use std::borrow::Cow;
+
 use super::{
-    Budget, Disc, Error, Input, Link, Model, Plan, Scenario, State, Step, Zone, difference, dot,
-    finite,
+    Budget, Cache, Diagnostics, Disc, Error, Input, Link, Model, Plan, Scenario, SeedPolicy,
+    SeedSource, ShootingPolicy, State, Step, Zone, difference, dot, finite,
 };
 use crate::{
     Bounds, SqpSettings,
-    trajectory::{self, Dual, Method, Shooting, Terms, Trajectory},
+    trajectory::{self, Dual, Method, SeedQuality, Shooting, Terms, Trajectory},
 };
 
 pub(super) struct Problem<'a> {
@@ -24,6 +26,15 @@ pub(super) struct Problem<'a> {
 impl State {
     fn components(self) -> [f64; 4] {
         [self.position[0], self.position[1], self.speed, self.heading]
+    }
+
+    fn from_dual(values: &[Dual; 4]) -> Self {
+        let [x, y, speed, heading] = values.map(|v| v.value);
+        Self {
+            position: [x, y],
+            speed,
+            heading,
+        }
     }
 }
 
@@ -43,17 +54,10 @@ impl Model {
     /// Apply one semi-implicit Euler step without clipping or checking limits.
     #[must_use]
     pub fn advance(&self, state: State, input: Input) -> State {
-        let [x, y, speed, heading] = self
-            .propagate(
-                state.components().map(Dual::from),
-                [input.thrust.into(), input.turn_rate.into()],
-            )
-            .map(|v| v.value);
-        State {
-            position: [x, y],
-            speed,
-            heading,
-        }
+        State::from_dual(&self.propagate(
+            state.components().map(Dual::from),
+            [input.thrust.into(), input.turn_rate.into()],
+        ))
     }
 }
 
@@ -165,7 +169,7 @@ impl Problem<'_> {
         self.states.iter().flat_map(|s| s.components()).collect()
     }
 
-    pub(super) fn can_seed(&self, x: &[f64]) -> bool {
+    fn can_seed(&self, x: &[f64]) -> bool {
         // A newly moving zone can put the old endpoint on the far side.
         // Linearizing there may exclude every feasible turn or stop.
         let moving = self
@@ -249,7 +253,7 @@ impl Problem<'_> {
         Ok(())
     }
 
-    fn seed_idle_turns(&self, commands: &mut [f64]) {
+    fn seed_idle_turns(&self, commands: &mut Cow<'_, [f64]>, policy: SeedPolicy) {
         let stride = 2 * self.states.len();
 
         // At rest, zero controls give no first-order motion towards a lateral role.
@@ -266,11 +270,17 @@ impl Problem<'_> {
 
             // Look past coincident waypoints for a usable initial bearing.
             for k in 0..commands.len() / stride {
-                for path in self.scenarios {
+                let mut add = |path: &Scenario| {
                     let [dx, dy] = difference(path.positions[k][self.roles[i]], state.position);
                     delta[0] += dx;
                     delta[1] += dy;
+                };
+
+                match policy {
+                    SeedPolicy::Shifted => self.scenarios.iter().for_each(add),
+                    SeedPolicy::Gated => self.unique.iter().for_each(|&j| add(&self.scenarios[j])),
                 }
+
                 if delta != [0., 0.] {
                     break;
                 }
@@ -279,21 +289,117 @@ impl Problem<'_> {
             if delta != [0., 0.] {
                 let bearing = delta[1].atan2(delta[0]) - state.heading;
                 let (sin, cos) = bearing.sin_cos();
-                commands[2 * i + 1] = (sin.atan2(cos) / self.model.dt)
+                commands.to_mut()[2 * i + 1] = (sin.atan2(cos) / self.model.dt)
                     .clamp(-self.model.max_turn, self.model.max_turn);
             }
         }
     }
 
+    fn quality(&self, problem: &Trajectory<'_>, seed: &[f64]) -> Option<SeedQuality> {
+        let mut start = self.states.to_vec();
+        let mut end = Vec::with_capacity(start.len());
+        let mut stage = 0;
+        let mut safe = true;
+
+        // Check the same chords as final replay without propagating a second time.
+        let score = problem.seed_quality(seed, |next| {
+            if safe {
+                end.clear();
+                end.extend(next.as_chunks::<4>().0.iter().map(State::from_dual));
+                safe = self.check_interval(Some(stage), &start, &end).is_ok();
+                std::mem::swap(&mut start, &mut end);
+                stage += 1;
+            }
+        })?;
+
+        (safe && (score.objective + score.total).is_finite()).then_some(score)
+    }
+
+    fn gated_seed<'a>(
+        &self,
+        problem: &Trajectory<'_>,
+        cache: &'a Cache,
+        budget: &Budget<'_>,
+    ) -> Result<(SeedSource, Cow<'a, [f64]>), Error> {
+        let mut candidates = [
+            (
+                SeedSource::Cold,
+                Cow::Owned(vec![0.; cache.shifted().len()]),
+            ),
+            (SeedSource::Shifted, Cow::Borrowed(cache.shifted())),
+            (SeedSource::Previous, Cow::Borrowed(cache.previous())),
+        ];
+
+        let mut scores = [None; 3];
+
+        for i in 0..candidates.len() {
+            self.seed_idle_turns(&mut candidates[i].1, SeedPolicy::Gated);
+
+            if candidates[..i]
+                .iter()
+                .any(|(_, seed)| *seed == candidates[i].1)
+            {
+                continue;
+            }
+
+            budget.remaining()?;
+
+            scores[i] = self.quality(problem, &candidates[i].1);
+        }
+
+        // Anchor the tolerance at the most feasible rollout. Pairwise
+        // comparisons could allow a second candidate to spend it twice.
+        let limit = scores
+            .iter()
+            .flatten()
+            .map(|q| q.violation)
+            .fold(f64::INFINITY, f64::min)
+            + budget.settings.tolerance;
+
+        let best = scores
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, score)| {
+                let q = score?;
+                (q.violation <= limit).then_some((i, q.objective + q.total))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or(0, |(i, _)| i);
+
+        let (source, commands) = &mut candidates[best];
+        Ok((*source, std::mem::take(commands)))
+    }
+
+    fn seed<'a>(
+        &self,
+        problem: &Trajectory<'_>,
+        cache: Option<&'a Cache>,
+        policy: SeedPolicy,
+        budget: &Budget<'_>,
+    ) -> Result<(SeedSource, Cow<'a, [f64]>), Error> {
+        let (source, mut seed) = match (policy, cache) {
+            (SeedPolicy::Gated, Some(cache)) => return self.gated_seed(problem, cache, budget),
+            (SeedPolicy::Shifted, Some(cache)) if self.can_seed(cache.shifted()) => {
+                (SeedSource::Shifted, Cow::Borrowed(cache.shifted()))
+            }
+            _ => {
+                let count = problem.controls.len() * self.scenarios[0].positions.len();
+                (SeedSource::Cold, Cow::Owned(vec![0.; count]))
+            }
+        };
+        self.seed_idle_turns(&mut seed, policy);
+        Ok((source, seed))
+    }
+
     pub(super) fn solve(
         &self,
-        mut seed: Vec<f64>,
-        budget: &Budget<'_>,
+        cache: Option<&Cache>,
+        policy: SeedPolicy,
         method: Method,
-        shooting: Shooting,
-    ) -> Result<trajectory::Solution, Error> {
+        shooting: ShootingPolicy,
+        budget: &Budget<'_>,
+    ) -> Result<(Vec<f64>, Diagnostics), Error> {
         self.check_interval(None, self.states, self.states)?;
-        self.seed_idle_turns(&mut seed);
         let n = self.states.len();
         let bounds = Bounds::new(
             [0., -self.model.max_turn].repeat(n),
@@ -306,16 +412,39 @@ impl Problem<'_> {
             initial: &self.initial(),
             controls: &bounds,
             scenarios: self.unique.len(),
-            shooting,
+            shooting: match shooting {
+                ShootingPolicy::Fixed(layout) => layout,
+                ShootingPolicy::Adaptive(span) => Shooting::Multiple(span),
+            },
         };
 
+        let (seed, commands) = self.seed(&problem, cache, policy, budget)?;
         let settings = SqpSettings {
             time_limit: budget.remaining()?,
             ..budget.settings.clone()
         };
-        problem
-            .solve(&seed, method, settings)
-            .map_err(Error::Solver)
+        let (solution, adaptation) = match shooting {
+            ShootingPolicy::Fixed(_) => (
+                problem
+                    .solve(&commands, method, settings)
+                    .map_err(Error::Solver)?,
+                None,
+            ),
+            ShootingPolicy::Adaptive(_) => {
+                let (solution, adaptation) = problem
+                    .solve_adaptive(&commands, method, settings)
+                    .map_err(Error::Solver)?;
+                (solution, Some(adaptation))
+            }
+        };
+        Ok((
+            solution.controls,
+            Diagnostics {
+                report: solution.report,
+                seed,
+                adaptation,
+            },
+        ))
     }
 
     pub(super) fn plan(

@@ -27,6 +27,7 @@ From the repository root, run `mise trust` once in a fresh clone.
 | --- | --- |
 | [Check games, LPs, QPs and MILPs against known optima](problems.md) | `mise exec -- cargo bench --locked --bench known_optima --features direct -- games` (also `continuous` or `mixed`) |
 | [Compare cold and warm trajectory solves](../docs/trajectory.md#measure-repeated-solves) | `mise exec -- cargo bench --locked --bench trajectory` |
+| [Compare gated seeds and adaptive shooting](trajectory-seeds.md) | `mise exec -- cargo bench --locked --bench trajectory -- --seeds` or replace `--seeds` with `--adaptive` |
 | [Compare derivative paths and controller budgets](trajectory.md) | `mise exec -- cargo bench --locked --bench trajectory -- --scaling` |
 | [Compare MILP incumbent hints across cost changes](milp-hints.md) | `mise exec -- cargo test --release --locked --test milp hints_follow_one_cost_change_per_solve -- --nocapture` |
 | [Measure host timing and fallback use at 50 and 200 Hz](onboard.md) | `mise exec -- cargo bench --locked --bench onboard` |

@@ -1,5 +1,8 @@
 //! Matched controller calls. Every method sees the same observations, even after failures.
 
+#[path = "trajectory/seeds.rs"]
+mod seeds;
+
 use jkopt::flight::{Controller, Model, Scenario, State};
 use jkopt::trajectory::Method;
 use jkopt::{Device, SqpSettings};
@@ -550,6 +553,16 @@ fn formation(distributed: bool) {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--seeds") {
+        seeds::run();
+        return;
+    }
+
+    if std::env::args().any(|arg| arg == "--adaptive") {
+        seeds::adaptive();
+        return;
+    }
+
     if std::env::args().any(|arg| arg == "--binding") {
         binding();
         return;

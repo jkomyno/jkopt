@@ -4,12 +4,14 @@
 
 mod active;
 mod lbfgs;
+pub(crate) mod lifting;
 mod newton;
 mod scp;
 mod sparse;
 
 use core::fmt;
 use core::time::Duration;
+use lifting::Lifting;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
 #[cfg(target_family = "wasm")]
@@ -205,6 +207,11 @@ impl Derivatives {
             return std::borrow::Cow::Borrowed(&self.gradient);
         }
 
+        let grad = self.lagrangian_terms(y);
+        std::borrow::Cow::Owned(grad.into_iter().map(crate::scalar::Dot::value).collect())
+    }
+
+    fn lagrangian_terms(&self, y: &[f64]) -> Vec<crate::scalar::Dot> {
         let mut grad: Vec<_> = self
             .gradient
             .iter()
@@ -218,7 +225,7 @@ impl Derivatives {
                 grad[j as usize].accumulate(-price, *a);
             }
         }
-        std::borrow::Cow::Owned(grad.into_iter().map(crate::scalar::Dot::value).collect())
+        grad
     }
 }
 
@@ -329,17 +336,27 @@ enum Hessian {
 }
 
 impl Hessian {
-    fn new(n: usize) -> Self {
+    fn new(n: usize, scale: f64) -> Self {
         if n <= DENSE_LIMIT {
-            Self::Dense(identity(n))
+            let mut matrix = identity(n);
+            matrix[n * n - 1] = scale.recip();
+            Self::Dense(matrix)
         } else {
-            Self::Scaled(sparse::Metric::identity())
+            let mut metric = sparse::Metric::identity();
+
+            if scale != 1. {
+                metric.set_epigraph(n, scale.recip());
+            }
+            Self::Scaled(metric)
         }
     }
 
-    fn update(&mut self, step: &[f64], change: Vec<f64>) {
+    fn update(&mut self, step: &[f64], change: Vec<f64>, lifting: Option<&Lifting<'_>>) {
         match self {
-            Self::Dense(b) => damped_bfgs(b, step, change),
+            Self::Dense(b) => match lifting {
+                Some(lift) => lift.update(b, step, &change),
+                None => damped_bfgs(b, step, change),
+            },
             Self::Scaled(metric) => metric.update(step, &change),
         }
     }
@@ -354,21 +371,45 @@ fn identity(n: usize) -> Vec<f64> {
     b
 }
 
-// Check the Cholesky pivots before passing a rounded update to the convex solver.
-fn cholesky(b: &[f64], n: usize) -> Option<Vec<f64>> {
-    let mut l = b.to_vec();
+// A rounded BFGS update can spoil one pivot. Repair that diagonal in
+// the stored model as well as the factor used by active-set refinement.
+fn cholesky(b: &mut [f64], n: usize) -> Vec<f64> {
+    let mut l = vec![0.; n * n];
 
     for i in 0..n {
         for j in 0..=i {
-            let v = b[i * n + j] - dot(&l[i * n..i * n + j], &l[j * n..j * n + j]);
+            let at = i * n + j;
+            let previous = dot(&l[i * n..i * n + j], &l[j * n..j * n + j]);
+            let mut v = b[at] - previous;
 
-            if !v.is_finite() || (i == j && v <= 0.) {
-                return None;
+            if i == j && v <= 0. && v.is_finite() {
+                let scale = previous.max(b[at].abs()).max(1.);
+                let coupling = norm(&b[at + 1..(i + 1) * n]);
+                let pivot = v.abs().max(coupling).max(f64::EPSILON.sqrt() * scale);
+                b[at] = previous + pivot;
+                v = b[at] - previous;
             }
-            l[i * n + j] = if i == j { v.sqrt() } else { v / l[j * n + j] };
+
+            let entry = if i == j { v.sqrt() } else { v / l[j * n + j] };
+
+            if !entry.is_finite() || (i == j && entry == 0.) {
+                // Overflow leaves no usable curvature for this coordinate.
+                for k in 0..n {
+                    b[i * n + k] = 0.;
+                    b[k * n + i] = 0.;
+                }
+
+                l[i * n..at].fill(0.);
+                b[i * n + i] = 1.;
+                l[i * n + i] = 1.;
+                break;
+            }
+
+            l[at] = entry;
         }
     }
-    Some(l)
+
+    l
 }
 
 fn damped_bfgs(b: &mut [f64], s: &[f64], mut change: Vec<f64>) {
@@ -705,31 +746,42 @@ pub fn solve_nlp(
     vars: &Bounds,
     settings: SqpSettings,
 ) -> Result<SqpSolution, SqpError> {
-    solve_local(nlp, initial, rows, vars, settings, None, None)
+    solve_local(
+        nlp,
+        initial,
+        rows,
+        vars,
+        settings,
+        LocalMethod::LineSearch { scenarios: 0 },
+        None,
+    )
 }
 
-pub(crate) fn solve_local(
-    nlp: &dyn Nlp,
+pub(crate) enum LocalMethod<'a> {
+    LineSearch {
+        scenarios: usize,
+    },
+    TrustRegion {
+        device: crate::Device,
+        scenarios: usize,
+        trial_budget: Option<&'a mut dyn FnMut(u64) -> Duration>,
+    },
+}
+
+pub(crate) fn solve_local<'a>(
+    nlp: &'a dyn Nlp,
     initial: &[f64],
-    rows: &Bounds,
-    vars: &Bounds,
+    rows: &'a Bounds,
+    vars: &'a Bounds,
     settings: SqpSettings,
-    trust_device: Option<crate::Device>,
-    trial_budget: Option<&mut dyn FnMut(u64) -> Duration>,
+    method: LocalMethod<'_>,
+    mut lifting: Option<&mut Lifting<'a>>,
 ) -> Result<SqpSolution, SqpError> {
     let start = Instant::now();
 
     if initial.is_empty() || initial.len() != vars.len() || !initial.iter().all(|v| v.is_finite()) {
         return Err(SqpError::InvalidStart);
     }
-
-    let bounded = vars
-        .lower()
-        .iter()
-        .chain(vars.upper())
-        .any(|v| v.is_finite());
-
-    let limited_memory = rows.is_empty() && (vars.len() > DENSE_LIMIT || !bounded);
 
     if ![settings.tolerance, settings.step_tolerance]
         .iter()
@@ -744,18 +796,65 @@ pub(crate) fn solve_local(
         settings,
         start,
     };
-    let settings = &model.settings;
+
     let x = initial
         .iter()
         .enumerate()
         .map(|(i, &v)| project(vars, i, v))
         .collect();
-    let mut p = model.evaluate(x).ok_or(SqpError::NonFiniteEvaluation)?;
-    let mut d = model.derivatives(&p.x)?;
+    let p = model.evaluate(x).ok_or(SqpError::NonFiniteEvaluation)?;
+    let d = model.derivatives(&p.x)?;
 
-    if let Some(device) = trust_device {
-        return scp::solve(&mut model, p, d, device, trial_budget);
+    let result = match method {
+        LocalMethod::LineSearch { scenarios } => {
+            sqp(&mut model, p, d, scenarios, lifting.as_deref_mut())?
+        }
+        LocalMethod::TrustRegion {
+            device,
+            scenarios,
+            trial_budget,
+        } => scp::solve(
+            &mut model,
+            p,
+            d,
+            device,
+            scenarios,
+            trial_budget,
+            lifting.as_deref_mut(),
+        )?,
+    };
+
+    if let Some(lift) = lifting
+        && lift.changes.condensed_at.is_some()
+    {
+        let original = Model {
+            nlp,
+            rows,
+            vars,
+            ..model
+        };
+        return lift.expand(&original, result);
     }
+
+    Ok(result)
+}
+
+fn sqp<'a>(
+    model: &mut Model<'a>,
+    mut p: Point,
+    mut d: Derivatives,
+    scenarios: usize,
+    mut lifting: Option<&mut Lifting<'a>>,
+) -> Result<SqpSolution, SqpError> {
+    let vars = model.vars;
+    let rows = model.rows;
+    let bounded = vars
+        .lower()
+        .iter()
+        .chain(vars.upper())
+        .any(|v| v.is_finite());
+
+    let limited_memory = rows.is_empty() && (vars.len() > DENSE_LIMIT || !bounded);
 
     let mut hessian = None;
 
@@ -775,9 +874,21 @@ pub(crate) fn solve_local(
         })
         .collect();
 
+    // Scenario prices sum to -1 at an optimum. Initial scaling by
+    // large gradients alone can underprice a violation of the epigraph.
+    if scenarios > 1 {
+        for weight in weights.iter_mut().rev().take(scenarios) {
+            *weight = weight.max(1.5);
+        }
+    }
+
     let mut iterations = 0;
     let mut small = false;
     let status = 'solve: loop {
+        let vars = model.vars;
+        let rows = model.rows;
+        let settings = &model.settings;
+
         if let Some(control) = &settings.control {
             control.report(Progress {
                 iterations,
@@ -788,7 +899,9 @@ pub(crate) fn solve_local(
         if let Some(status) = model.stopped() {
             break status;
         }
-        if model.kkt(&p, &d.lagrangian_gradient(&y), &y) <= settings.tolerance {
+        let previous = model.kkt(&p, &d.lagrangian_gradient(&y), &y);
+
+        if previous <= settings.tolerance {
             break SqpStatus::Converged;
         }
 
@@ -858,13 +971,15 @@ pub(crate) fn solve_local(
         }
 
         let n = vars.len();
-        let b = hessian.get_or_insert_with(|| Hessian::new(n));
+        let b = hessian.get_or_insert_with(|| Hessian::new(n, 1.));
         let update_weights = |weights: &mut [f64], prices: &[f64]| {
             for (weight, price) in weights.iter_mut().zip(prices) {
                 *weight = weight.max(1.5 * price.abs());
             }
         };
-        let (next, grad) = 'step: {
+
+        let previous_price = lifting.as_ref().map_or(0., |_| norm(&y));
+        let (mut next, grad) = 'step: {
             // Only commit penalty changes for a successful Newton trial.
             // On rejection retry with the ordinary SQP approximation.
             // The sparse projection often converges on its own in a
@@ -904,10 +1019,7 @@ pub(crate) fn solve_local(
 
             let trial = match b {
                 Hessian::Dense(dense) => {
-                    let l = cholesky(dense, n).unwrap_or_else(|| {
-                        *dense = identity(n);
-                        dense.clone()
-                    });
+                    let l = cholesky(dense, n);
                     model.active_step(&p, &d.gradient, &d.jacobian, &l)
                 }
                 Hessian::Scaled(metric) => model.sparse_step(&p, &d.gradient, &d.jacobian, metric),
@@ -961,10 +1073,28 @@ pub(crate) fn solve_local(
 
             (next, grad)
         };
-        let next_d = model.derivatives(&next.x)?;
+        let mut next_d = model.derivatives(&next.x)?;
+
+        let reset = lifting.as_deref().and_then(|lift| {
+            let merit = |q: &Point| {
+                q.g.iter()
+                    .enumerate()
+                    .map(|(i, &v)| weights[i] * (v - project(rows, i, v)).abs())
+                    .sum::<f64>()
+            };
+
+            lift.reset(model, (previous, previous_price), &y, &next, &next_d, |q| {
+                q.objective - next.objective + (merit(q) - merit(&next)) <= 0.
+            })
+        });
 
         if let Some(status) = model.stopped() {
             break status;
+        }
+
+        if let (Some(rolled), Some(lift)) = (reset, lifting.as_deref_mut()) {
+            lift.changes.resets += 1;
+            (next, next_d) = rolled;
         }
 
         let s: Vec<_> = next.x.iter().zip(&p.x).map(|(a, b)| a - b).collect();
@@ -976,11 +1106,19 @@ pub(crate) fn solve_local(
             .zip(grad.iter())
             .map(|(a, b)| a - b)
             .collect();
-        b.update(&s, change);
+        b.update(&s, change, lifting.as_deref());
 
         p = next;
         d = next_d;
         iterations += 1;
+
+        if let Some(lift) = lifting.as_deref_mut()
+            && lift.condense(model, (&mut p, &mut d, &mut y), b, previous, iterations)
+        {
+            weights = lift.keep(&weights);
+            small = false;
+            lifting = None;
+        }
     };
 
     Ok(SqpSolution {
@@ -997,6 +1135,40 @@ pub(crate) fn solve_local(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn indefinite_and_overflowing_blocks_leave_good_curvature_intact() {
+        let n = 6;
+        let mut b = identity(n);
+        b[0] = 4.;
+        b[1] = 1.;
+        b[n] = 1.;
+        b[n + 1] = 2.;
+        b[2 * n + 2] = 0.;
+        b[2 * n + 3] = 2.;
+        b[3 * n + 2] = 2.;
+        b[3 * n + 3] = -1.;
+        b[4 * n + 4] = f64::NAN;
+        b[5 * n + 4] = f64::MAX;
+        b[4 * n + 5] = f64::MAX;
+        let l = cholesky(&mut b, n);
+        assert_eq!([b[0], b[1], b[n], b[n + 1]], [4., 1., 1., 2.]);
+        assert_eq!([b[2 * n + 3], b[3 * n + 2]], [2., 2.]);
+        assert_eq!(b[4 * n + 5], 0.);
+
+        for i in 0..n {
+            assert!(l[i * n + i] > 0.);
+
+            for j in 0..n {
+                let q = dot(&l[i * n..(i + 1) * n], &l[j * n..(j + 1) * n]);
+                assert!((b[i * n + j] - q).abs() <= 1e-14);
+            }
+        }
+
+        let repaired = b.clone();
+        assert_eq!(cholesky(&mut b, n), l);
+        assert_eq!(b, repaired);
+    }
 
     #[test]
     fn negative_curvature_is_damped() {

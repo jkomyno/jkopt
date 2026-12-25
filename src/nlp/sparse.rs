@@ -21,6 +21,11 @@ impl Metric {
         }
     }
 
+    pub(super) fn set_epigraph(&mut self, n: usize, curvature: f64) {
+        self.diagonal.resize(n, self.beta);
+        self.diagonal[n - 1] = curvature;
+    }
+
     pub(super) fn at(&self, i: usize) -> f64 {
         self.diagonal.get(i).copied().unwrap_or(self.beta)
     }

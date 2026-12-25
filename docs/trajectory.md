@@ -119,17 +119,30 @@ boxes, propagates the seed and initializes all auxiliary variables.
   interior multiple of `length`. Equality rows match adjacent segments.
   This shortens sensitivity chains at the cost of more variables and rows.
 * `Method::Sqp` uses the existing quasi-Newton solver and line search.
-* `Method::Scp(Device::Cpu)` calls `Solver::new_qp` on each linearization
-  with a box trust region and warm-started row multipliers. It compares
-  predicted and actual decreases in the objective plus an absolute row
-  penalty. Poor agreement shrinks the radius and good agreement expands it.
-  The solver can refine small steps on active faces and retry failed QPs
-  with penalized slacks. The final checks still use the original rows.
+* `Method::Scp(Device::Cpu)` solves each linearization within a box trust
+  region. It compares predicted and actual decreases in the objective plus
+  an absolute row penalty. Poor agreement shrinks the radius and good
+  agreement expands it. On CPU the solver tries an active-set solve first
+  with up to 128 variables and 256 rows. It can pass the same problem to
+  `Solver::new_qp` with warm-started row multipliers, refine small steps
+  and retry failed QPs with penalized slacks. Other devices start with
+  the requested QP backend. Final checks use the original rows.
 
 The SCP subproblem uses the convex quadratic model
 $\nabla f^\top d + d^\top B d/2$, the original variable bounds shifted
 to the current point, linearized row bounds and $\|d\|_\infty\le\Delta$.
-Both methods use damped BFGS on small constrained models. SCP uses a
+The free epigraph coordinate, when present, has a scaled radius
+$\Delta S$ with $S$ the initial absolute worst loss clamped between
+one and the reciprocal square root of machine epsilon. SCP sets its
+initial curvature to $1/S$ and omits this linear coordinate from
+secant updates. It can raise the epigraph within the box to correct a
+violated loss row, checking the same merit ratio. SQP gives each loss
+row an initial penalty of at least 1.5 because the scenario prices sum
+to $-1$ at stationarity.
+
+Both methods use damped BFGS on small constrained models. A nonpositive
+pivot triggers a local diagonal adjustment. Arithmetic overflow
+can isolate a coordinate. Other blocks keep their curvature. SCP uses a
 diagonal model above 128 variables. Its device applies to the double-precision
 QP solve. Backend support depends on the build and hardware. Grids are
 unsupported, and the synchronous WebAssembly API requires CPU execution.
@@ -153,6 +166,38 @@ frame repeats. The driver retains no state between calls. See the
 [flight cache contract](flight.md#feedback-and-failure) for a stateful example.
 Neither method guarantees a global solution, a feasible plan or a hard deadline.
 
+## Adaptive multiple shooting
+
+Use `let (solution, changes) = problem.solve_adaptive(&seed, method, settings)?;`
+on a `Trajectory` with `Shooting::Multiple(span)`. A single segment follows
+the fixed solver. For multiple segments, each dense BFGS block covers the
+segment controls and its free starting state, if present. This lets a step
+update curvature in several segments independently.
+
+The two decisions follow [Lampel and Sager, algorithms 1 and 2](https://optimization-online.org/wp-content/uploads/2026/03/Adaptive_Multiple_Shooting_Strategy.pdf).
+The optimality measure here is the same projected KKT residual used to stop.
+
+* If the next maximum row violation is at most 0.1 and the preceding
+  residual exceeds 0.005, try replacing the shooting states with a
+  rollout. Above 0.1 optimality residual, require a decrease in absolute
+  penalty merit using the previous maximum multiplier magnitude. Closer
+  in, require a smaller KKT residual under the new prices. Both checks
+  also respect the original step acceptance rule. `changes.resets`
+  counts accepted replacements.
+* If the residual stalls below 0.005 and the Euclidean matching error
+  divided by the node norm plus $10^{-16}$ is below 0.005, try single
+  shooting. Keep the existing epigraph and guarded bounds, retain
+  user and scenario prices, and map the curvature to $T^\top B T$ using the
+  rollout derivative $T$. The reduced dimension must fit the dense limit
+  and the tangent workspace must fit 1 MiB. A failed projection leaves
+  the original layout intact. `changes.condensed_at` records the accepted
+  step count at the switch.
+
+The clock, iteration count and cancellation handle span both layouts.
+The solver recovers eliminated prices from state stationarity and checks
+the full transcription before reporting convergence. Forward replay still
+determines the returned states.
+
 ## Measure repeated solves
 
 ```sh
@@ -167,3 +212,7 @@ and default tolerances. The first call of each series is cold. Compare rows
 with matching method, agent count, scenario count and tick. Check `seeded`,
 accepted counts, costs and residuals before comparing iterations or elapsed
 time. Failed calls remain in the TSV and invalidate the next seed.
+
+
+Run the [paired seed and adaptive shooting panels](../benchmarks/trajectory-seeds.md)
+for changing forecasts, longer horizons and a nonlinear pendulum.
