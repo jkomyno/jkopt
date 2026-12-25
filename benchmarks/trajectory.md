@@ -109,3 +109,76 @@ The shorter eight-agent problem timed out on every trial. A shorter
 horizon alone therefore does not guarantee a usable answer in budget.
 These measurements give a centralized reference for comparing
 distributed replanning on the same ten-step workload.
+
+## Per-agent replanning
+
+```sh
+mise exec -- cargo bench --locked --bench trajectory -- --distributed
+mise exec -- cargo bench --locked --bench trajectory -- --binding
+```
+
+With the [per-agent planner](../jkopt-flight/distributed.md) added to
+`603df4b`, the harness repeats the ten-step spatial formation above.
+The earlier 11,897 and 60,510 µs medians at eight and sixteen agents
+exceeded the 5 ms budget. Both planners run cold on a single CPU thread
+in alternating order, with the same two-second deadline and 1e-6
+tolerance. Setup of the controller object precedes timing. The timed
+call includes assignment, all subproblem setup, solution and replay.
+Each solver gets one warmup, then five trials for each cell.
+A second untimed replay checks roles, costs and the three Bernstein
+coefficients of every pair on every interval.
+
+### Ten-step formation
+
+The [30 calls](results/flight-distributed.tsv) all passed. There were
+no solver timeouts or rejections. Times are medians with ranges in µs.
+Each per-agent run took five outer updates and 86 consensus rounds.
+The last column counts local solver sessions and calls to those sessions.
+
+| Agents | Joint SQP µs | Joint updates | Per-agent µs | Largest cost gap | Sessions / calls |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 4293 (3782 to 5520) | 8 | 1027 (842 to 1251) | 7.66e-15 | 20 / 344 |
+| 8 | 12048 (11885 to 13265) | 11 | 1355 (1341 to 1361) | 1.11e-13 | 40 / 688 |
+| 16 | 60273 (59939 to 60602) | 11 | 3386 (3303 to 3471) | 2.31e-13 | 80 / 1376 |
+
+The final disagreement was zero. The dual residual was at most 1.95e-8
+and the largest proposed command change was 3.76e-7 or less. All
+per-agent calls finished within 5 ms here. Pairwise separation had at
+least 4.23 square metres of slack. These timings concern this workload
+on one host. The next comparison exercises active bounds.
+
+### One-step binding limits
+
+Each pair starts at rest two metres apart. The parallel lanes are five
+metres apart. Each reference asks for 0.9 m of travel along a fixed
+heading. Inward motion has a one-metre separation limit. Outward motion
+has a three-metre link limit. The mixed case alternates these directions
+by lane. In either direction the total travel of a pair is at most
+one metre. Symmetry and strict convexity give 0.5 m per agent at the
+optimum, with cost $0.4^2 + 0.1(0.5)^2 = 0.185$ per agent.
+
+The [90 calls](results/flight-binding.tsv) include all rejected answers.
+Each entry shows the result of all five trials, with median µs including
+time to rejection. The last column counts consensus rounds across all
+outer updates in a single call.
+
+| Limit | Agents | Joint SQP result | Joint µs | Per-agent result | Per-agent µs | Rounds |
+| --- | ---: | --- | ---: | --- | ---: | ---: |
+| Separation | 4 | accepted | 66 | accepted | 199 | 132 |
+| Separation | 8 | accepted | 339 | accepted | 368 | 140 |
+| Separation | 16 | QP cap | 1000650 | accepted | 825 | 148 |
+| Mixed | 4 | replay rejected | 69 | accepted | 179 | 132 |
+| Mixed | 8 | replay rejected | 370 | accepted | 355 | 140 |
+| Mixed | 16 | QP cap | 1011704 | accepted | 824 | 148 |
+| Links | 4 | replay rejected | 64 | accepted | 18 | 5 |
+| Links | 8 | replay rejected | 334 | accepted | 40 | 5 |
+| Links | 16 | QP cap | 1027052 | accepted | 126 | 5 |
+
+Joint SQP was faster for both sizes where both planners passed.
+It accepted 10 of 45 calls. Physical replay rejected 20 and the
+QP hit an iteration limit on 15. Neither planner timed out.
+The per-agent planner accepted all 45 and the largest absolute error
+against the analytic cost was 1.84e-7. The ten paired successes
+agreed within 1.19e-7. The two solvers use different stopping tests.
+The raw files report KKT and violation for joint SQP, and agreement,
+dual residual and step size for consensus.

@@ -255,3 +255,11 @@ elastic retry and polishing. Each SCP QP uses the existing 10,000
 iteration limit. Setup, assignment, QPs, callbacks and replay allocate
 or run between checks and can overrun a deadline. See the [host timing
 study](../benchmarks/onboard.md) for observed misses and fallback use.
+
+## Per-agent replanning
+
+For square fleets, [`distributed::Planner`](distributed.md) shares one role
+assignment and one worst-case objective across local QP sessions. It checks
+the joint commands against the physical model before accepting an update.
+The [paired measurements](../benchmarks/trajectory.md#per-agent-replanning)
+include binding separation and link limits as well as a ten-step formation.

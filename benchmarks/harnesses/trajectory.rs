@@ -248,12 +248,221 @@ fn scaling() {
     }
 }
 
-fn formation() {
+fn check_plan(
+    model: jkopt_flight::Model,
+    controller: &jkopt_flight::Controller,
+    states: &[jkopt_flight::State],
+    path: &jkopt_flight::Scenario,
+    plan: &jkopt_flight::Plan,
+) -> f64 {
+    let n = states.len();
+    assert!(plan.roles.iter().copied().eq((0..n).rev()));
+    assert_eq!(plan.steps.len(), path.positions.len());
+    let mut previous = states;
+    let mut cost = 0.;
+    let mut clearance = f64::INFINITY;
+
+    for (step, targets) in plan.steps.iter().zip(&path.positions) {
+        let after = controller.replay(previous, &step.inputs, &[]).unwrap();
+        assert_eq!(after, step.states);
+        for (i, state) in after.iter().enumerate() {
+            let u = step.inputs[i];
+            cost += model.effort
+                * (u.thrust * u.thrust + u.turn_rate * u.turn_rate + u.pitch_rate * u.pitch_rate);
+
+            for (p, t) in state.position.iter().zip(targets[plan.roles[i]]) {
+                cost += (p - t).powi(2);
+            }
+
+            for j in 0..i {
+                let relative = |x: &[jkopt_flight::State]| {
+                    std::array::from_fn::<_, 3, _>(|k| x[i].position[k] - x[j].position[k])
+                };
+                let a = relative(previous);
+                let b = relative(&after);
+
+                for (p, q) in [(a, a), (a, b), (b, b)] {
+                    let product = p.iter().zip(q).map(|(x, y)| x * y).sum::<f64>();
+                    clearance = clearance.min(product - model.separation.powi(2));
+                }
+            }
+        }
+
+        previous = &step.states;
+    }
+
+    assert!(clearance >= 0. && (plan.cost - cost).abs() < 1e-10);
+
+    clearance
+}
+
+fn compare(
+    case: &str,
+    model: jkopt_flight::Model,
+    links: &[jkopt_flight::Link],
+    states: &[jkopt_flight::State],
+    paths: &[jkopt_flight::Scenario],
+    quick: bool,
+) {
+    use jkopt_flight::{
+        Controller,
+        distributed::{Options, Planner},
+    };
+    let mut central = Controller::new(model, links.to_vec()).unwrap();
+    let mut distributed = Planner::new(model, links.to_vec(), Options::default()).unwrap();
+    let n = states.len();
+    let h = paths[0].positions.len();
+
+    for trial in 0..=if quick { 1 } else { 5 } {
+        let mut first = None;
+
+        for split in [trial % 2 == 0, trial % 2 != 0] {
+            let settings = SqpSettings {
+                time_limit: Some(Duration::from_secs(2)),
+                ..Default::default()
+            };
+
+            central.reset();
+            distributed.reset();
+
+            let start = Instant::now();
+            let result = if split {
+                distributed.step(states, paths, &[], settings)
+            } else {
+                central.step(states, paths, &[], settings)
+            };
+
+            let wall = start.elapsed().as_micros();
+            let name = if split { "admm" } else { "central" };
+            let (stats, kkt, violation) = if split {
+                let r = distributed.last_report();
+                (
+                    format!(
+                        "{}\t{}\t{}\t{}\t{}\t{}\t{:e}\t{:e}\t{:e}",
+                        r.outer,
+                        r.rounds,
+                        r.sessions,
+                        r.solves,
+                        r.local_iterations,
+                        r.sweeps,
+                        r.primal,
+                        r.dual,
+                        r.step
+                    ),
+                    f64::NAN,
+                    f64::NAN,
+                )
+            } else {
+                let report = central.last_report();
+                (
+                    ["NA"; 9].join("\t"),
+                    report.map_or(f64::NAN, |r| r.kkt_residual),
+                    report.map_or(f64::NAN, |r| r.violation),
+                )
+            };
+
+            let (status, cost, steps, slack) = match result {
+                Ok(p) => {
+                    let slack = check_plan(model, &central, states, &paths[0], &p);
+
+                    if let Some(other) = first.replace(p.cost) {
+                        assert!((p.cost - other).abs() <= 1e-6);
+                    }
+
+                    if case != "formation" {
+                        assert!((p.cost - 0.185 * n as f64).abs() <= 1e-6);
+                    }
+
+                    (
+                        "accepted".to_string(),
+                        p.cost,
+                        p.iterations.to_string(),
+                        slack,
+                    )
+                }
+                Err(e) => {
+                    let count = central
+                        .last_report()
+                        .map_or_else(|| "NA".to_string(), |r| r.iterations.to_string());
+                    (format!("{e:?}"), f64::NAN, count, f64::NAN)
+                }
+            };
+
+            if trial > 0 {
+                println!(
+                    "{case}\t{n}\t{h}\t{trial}\t{name}\t{status}\t{steps}\t{kkt:e}\t{violation:e}\t{stats}\t{slack:e}\t{cost:e}\t{wall}"
+                );
+            }
+        }
+    }
+}
+
+fn comparison_header() {
+    println!(
+        "case\tagents\thorizon\ttrial\tmethod\tstatus\tsteps\tkkt\tviolation\touter\trounds\tsessions\tsolves\tqp_iters\tsweeps\tprimal\tdual\tstep\tmin_bernstein_slack\tcost\twall_us"
+    );
+}
+
+fn binding() {
+    use jkopt_flight::{Link, Model, Scenario, State};
+    let quick = std::env::args().any(|arg| arg == "--quick");
+    comparison_header();
+
+    let model = Model {
+        max_turn: 0.,
+        max_pitch_rate: 0.,
+        ..Model::default()
+    };
+
+    for n in [4, 8, 16] {
+        for case in ["separation", "mixed", "links"] {
+            let mut states = Vec::new();
+            let mut links = vec![];
+            let mut targets = vec![];
+
+            for i in 0..n {
+                let left = i % 2 == 0;
+                let out = case == "links" || (case == "mixed" && i / 2 % 2 == 1);
+                let x = if left { 0. } else { 2. };
+                let y = (i / 2) as f64 * 5.;
+                let heading = if left == out {
+                    std::f64::consts::PI
+                } else {
+                    0.
+                };
+                states.push(State {
+                    position: [x, y, 0.],
+                    heading,
+                    ..State::default()
+                });
+                targets.push([x + heading.cos() * 0.9, y, 0.]);
+
+                if !left && out {
+                    links.push(Link {
+                        agents: [i - 1, i],
+                        range: 3.,
+                    });
+                }
+            }
+            targets.reverse();
+            let paths = [Scenario {
+                positions: vec![targets],
+            }];
+            compare(case, model, &links, &states, &paths, quick);
+        }
+    }
+}
+
+fn formation(distributed: bool) {
     use jkopt_flight as spatial;
 
     let quick = std::env::args().any(|arg| arg == "--quick");
 
-    println!("agents\thorizon\ttrial\tstatus\tsteps\tkkt\tviolation\tcost\twall_us");
+    if distributed {
+        comparison_header();
+    } else {
+        println!("agents\thorizon\ttrial\tstatus\tsteps\tkkt\tviolation\tcost\twall_us");
+    }
 
     for n in [4, 8, 16] {
         let model = spatial::Model {
@@ -263,7 +472,7 @@ fn formation() {
             ..spatial::Model::default()
         };
 
-        let links = (1..n)
+        let links: Vec<_> = (1..n)
             .map(|i| spatial::Link {
                 agents: [i - 1, i],
                 range: 3.2,
@@ -278,7 +487,7 @@ fn formation() {
             })
             .collect();
 
-        let mut controller = spatial::Controller::new(model, links).unwrap();
+        let mut controller = spatial::Controller::new(model, links.clone()).unwrap();
 
         for h in [5, 10] {
             let paths = [spatial::Scenario {
@@ -295,6 +504,14 @@ fn formation() {
                     })
                     .collect(),
             }];
+
+            if distributed {
+                if h == 10 {
+                    compare("formation", model, &links, &states, &paths, quick);
+                }
+
+                continue;
+            }
 
             for trial in 0..=if quick { 1 } else { 5 } {
                 let settings = SqpSettings {
@@ -333,8 +550,18 @@ fn formation() {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--binding") {
+        binding();
+        return;
+    }
+
+    if std::env::args().any(|arg| arg == "--distributed") {
+        formation(true);
+        return;
+    }
+
     if std::env::args().any(|arg| arg == "--formation") {
-        formation();
+        formation(false);
         return;
     }
 

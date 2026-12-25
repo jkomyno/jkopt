@@ -4,6 +4,7 @@ use jkopt::trajectory::{Method, Report, Shooting};
 use jkopt::{SqpSettings, SqpStatus, Status};
 
 mod assignment;
+pub mod distributed;
 pub mod onboard;
 
 use assignment::assign;
@@ -420,24 +421,7 @@ impl Controller {
 
         self.validate(states, spheres)?;
         let n = states.len();
-        let horizon = paths.first().map_or(0, |p| p.positions.len());
-
-        let roles = paths
-            .first()
-            .and_then(|p| p.positions.first())
-            .map_or(0, Vec::len);
-
-        if horizon == 0
-            || required_roles.is_some_and(|count| roles != count)
-            || paths.iter().any(|p| {
-                p.positions.len() != horizon
-                    || p.positions.iter().any(|frame| {
-                        frame.len() != roles || !frame.iter().flatten().all(|v| v.is_finite())
-                    })
-            })
-        {
-            return Err(Error::Invalid("forecast"));
-        }
+        let horizon = validate_paths(paths, required_roles)?;
 
         for p in pursuers {
             if !p.valid(horizon) {
@@ -453,16 +437,7 @@ impl Controller {
         }
 
         let roles = assign(self.model, states, paths, &budget)?;
-        let mut unique = Vec::new();
-        let mut labels = Vec::with_capacity(paths.len());
-
-        for path in paths {
-            let index = unique.iter().position(|&p| p == path).unwrap_or_else(|| {
-                unique.push(path);
-                unique.len() - 1
-            });
-            labels.push(index);
-        }
+        let (unique, labels) = deduplicate(paths);
 
         let problem = shooting::Problem {
             model: self.model,
@@ -519,11 +494,8 @@ impl Controller {
                 .as_chunks::<3>()
                 .0
                 .iter()
-                .map(|&[thrust, turn_rate, pitch_rate]| Input {
-                    thrust,
-                    turn_rate,
-                    pitch_rate,
-                })
+                .copied()
+                .map(input)
                 .collect();
             let states = self.advance(previous, &inputs, spheres)?;
 
@@ -543,30 +515,8 @@ impl Controller {
             previous = &steps.last().expect("a step was appended").states;
         }
 
-        let (worst_scenario, loss) = paths
-            .iter()
-            .enumerate()
-            .map(|(index, path)| {
-                let mut cost = 0.;
-
-                for (step, targets) in steps.iter().zip(&path.positions) {
-                    for (i, (s, &role)) in step.states.iter().zip(&roles).enumerate() {
-                        let target = role.map_or(states[i].position, |j| targets[j]);
-                        let d = difference(s.position, target);
-                        cost += dot(d, d);
-                    }
-                }
-
-                (index, cost)
-            })
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .ok_or(Error::Invalid("forecast"))?;
-
-        let cost = loss + self.model.effort * result.controls.iter().map(|v| v * v).sum::<f64>();
-
-        if !cost.is_finite() {
-            return Err(Error::Unsafe);
-        }
+        let (worst_scenario, cost) =
+            score(self.model, states, paths, &roles, &steps, &result.controls)?;
 
         budget.remaining()?;
 
@@ -602,4 +552,86 @@ fn clear(a: [f64; 3], b: [f64; 3], radius: f64) -> bool {
     let [x, y, z] = std::array::from_fn(|i| a[i] + t * v[i]);
 
     x.hypot(y).hypot(z) >= radius
+}
+
+fn input([thrust, turn_rate, pitch_rate]: [f64; 3]) -> Input {
+    Input {
+        thrust,
+        turn_rate,
+        pitch_rate,
+    }
+}
+
+fn validate_paths(paths: &[Scenario], required_roles: Option<usize>) -> Result<usize, Error> {
+    let horizon = paths.first().map_or(0, |p| p.positions.len());
+
+    let roles = paths
+        .first()
+        .and_then(|p| p.positions.first())
+        .map_or(0, Vec::len);
+
+    if horizon == 0
+        || required_roles.is_some_and(|count| roles != count)
+        || paths.iter().any(|p| {
+            p.positions.len() != horizon
+                || p.positions.iter().any(|frame| {
+                    frame.len() != roles || !frame.iter().flatten().all(|v| v.is_finite())
+                })
+        })
+    {
+        return Err(Error::Invalid("forecast"));
+    }
+
+    Ok(horizon)
+}
+
+fn deduplicate(paths: &[Scenario]) -> (Vec<&Scenario>, Vec<usize>) {
+    let mut unique = Vec::new();
+    let mut labels = Vec::with_capacity(paths.len());
+
+    for path in paths {
+        let index = unique.iter().position(|&p| p == path).unwrap_or_else(|| {
+            unique.push(path);
+            unique.len() - 1
+        });
+        labels.push(index);
+    }
+
+    (unique, labels)
+}
+
+fn score(
+    model: Model,
+    states: &[State],
+    paths: &[Scenario],
+    roles: &[Option<usize>],
+    steps: &[Step],
+    controls: &[f64],
+) -> Result<(usize, f64), Error> {
+    let (worst_scenario, loss) = paths
+        .iter()
+        .enumerate()
+        .map(|(index, path)| {
+            let mut cost = 0.;
+
+            for (step, targets) in steps.iter().zip(&path.positions) {
+                for (i, (s, &role)) in step.states.iter().zip(roles).enumerate() {
+                    let target = role.map_or(states[i].position, |j| targets[j]);
+                    let d = difference(s.position, target);
+                    cost += dot(d, d);
+                }
+            }
+
+            (index, cost)
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .ok_or(Error::Invalid("forecast"))?;
+
+    let cost = loss + model.effort * controls.iter().map(|v| v * v).sum::<f64>();
+
+    if !cost.is_finite() {
+        return Err(Error::Unsafe);
+    }
+
+    Ok((worst_scenario, cost))
 }

@@ -115,7 +115,7 @@ impl Problem<'_> {
         self.states.iter().flat_map(|s| s.components()).collect()
     }
 
-    fn seed_idle_turns(&self, commands: &mut [f64]) {
+    pub(crate) fn seed_idle_turns(&self, commands: &mut [f64]) {
         let stride = 3 * self.states.len();
         let m = self.model;
 
