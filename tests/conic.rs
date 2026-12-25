@@ -1,5 +1,12 @@
 //! Public QP and affine cone contracts.
 
+#[path = "conic/displacement.rs"]
+mod displacement;
+#[path = "conic/ellipsoid_separation.rs"]
+mod ellipsoid_separation;
+#[path = "conic/gpu_projection.rs"]
+mod gpu_projection;
+
 use jkopt::{
     Bounds, Csr, Precision, Problem, ProblemError, SecondOrderCone, Settings, Solver, Status,
 };

@@ -1,6 +1,6 @@
-"""Exact proofs for linear termination witnesses on the original upper rows."""
+"""Exact proofs for infeasibility and unboundedness in original coordinates."""
 
-from certificate import hypothesis, number
+from certificate import cone_terms, hypothesis, linear_form, number, objective
 
 
 def dot(coefficients, values):
@@ -13,48 +13,50 @@ def dot(coefficients, values):
     )
 
 
-def model(problem):
-    if not problem.linear or problem.quadratic or problem.integers or problem.cones:
-        raise ValueError("expected a continuous linear model")
-    variables = [f"x {i}" for i in range(len(problem.linear))]
-    slacks = [f"({number(b)} - {dot(a, variables)})" for a, b in problem.rows]
-    conditions = " ∧ ".join([*(f"0 ≤ {r}" for r in slacks), "True"])
-    feasible = (
-        f"def feasible ({'x' if slacks else '_x'} : ℕ → ℝ) : Prop := {conditions}"
-    )
-    return feasible, slacks, variables
+def row_slacks(problem):
+    n = len(problem.linear)
+    if not n or problem.integers:
+        raise ValueError("expected a continuous model")
+    return [f"({number(b)} - {linear_form(a, n)})" for a, b in problem.rows]
 
 
-def infeasible(problem, prices):
-    """Use jkopt's nonpositive upper-row multipliers. Include bounds as rows."""
-    feasible, slacks, _ = model(problem)
-    total, constant, proof = "0", "0", "le_refl 0"
-    for i, (slack, (_, rhs), price) in enumerate(
-        zip(slacks, problem.rows, prices, strict=True)
-    ):
+def infeasible(problem, prices, *, dual_cones=()):
+    """Combine nonpositive upper-row prices and dual Lorentz vectors."""
+    slacks = row_slacks(problem)
+    conditions = [f"0 ≤ {r}" for r in slacks]
+    total, proof = "0", "le_refl 0"
+    for i, (slack, price) in enumerate(zip(slacks, prices, strict=True)):
         weight = f"(-{number(price)})"
         total = f"({weight} * {slack} + {total})"
-        constant = f"({weight} * {number(rhs)} + {constant})"
         proof = (
             f"add_nonneg (mul_nonneg (by norm_num [scalar]) {hypothesis(i)}) ({proof})"
         )
+    for condition, term, positive in cone_terms(problem, dual_cones):
+        conditions.append(condition)
+        total = f"({term} + {total})"
+        proof = f"add_nonneg {positive} ({proof})"
+    constraints = " ∧ ".join([*conditions, "True"])
     return f"""
-{feasible}
+def feasible (x : ℕ → ℝ) : Prop := {constraints}
 theorem result : ¬ ∃ x, feasible x := by
   rintro ⟨x, h⟩
-  have pos : 0 ≤ {total} := {proof}
-  have id : {total} = ({constant} : ℝ) := by
-    norm_num [scalar]
+  let total (x : ℕ → ℝ) : ℝ := {total}
+  have pos : 0 ≤ total x := {proof}
+  have id : total x = total (fun _ => 0) := by
+    norm_num [total, pairing, scalar, Finset.sum_range_succ]
     ring1
   rw [id] at pos
-  norm_num [scalar] at pos
+  norm_num [total, pairing, scalar, Finset.sum_range_succ] at pos
 """
 
 
 def unbounded(problem, base, direction):
     """Prove every point on the exported ray feasible and its slope negative."""
-    feasible, slacks, variables = model(problem)
-    if len(base) != len(variables) or len(direction) != len(variables):
+    if problem.cones:
+        raise ValueError("expected linear constraints on a ray")
+    slacks = row_slacks(problem)
+    constraints = " ∧ ".join([*(f"0 ≤ {r}" for r in slacks), "True"])
+    if len(base) != len(problem.linear) or len(direction) != len(problem.linear):
         raise ValueError("invalid ray dimension")
     values = list(map(number, base))
     steps = list(map(number, direction))
@@ -80,8 +82,8 @@ def unbounded(problem, base, direction):
         )
     rows = "\n".join(conditions)
     return f"""
-{feasible}
-noncomputable def cost (x : ℕ → ℝ) : ℝ := {number(problem.offset)} + {dot(problem.linear, variables)}
+def feasible ({"x" if slacks else "_x"} : ℕ → ℝ) : Prop := {constraints}
+noncomputable def cost (x : ℕ → ℝ) : ℝ := {objective(problem)}
 noncomputable def path (t : ℝ) (i : ℕ) : ℝ := {path}0
 theorem result : ∀ bound : ℝ, ∃ x, feasible x ∧ cost x < bound := by
   apply unboundedRay path {dot(problem.linear, steps)}

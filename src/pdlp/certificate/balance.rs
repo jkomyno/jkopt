@@ -1,6 +1,6 @@
-//! Exact Farkas checks for flow balances. A one-ulp imbalance can be
-//! smaller than the relative margin used in floating-point separation.
-//! Compute the support of both boxes with checked dyadic arithmetic.
+//! Checked dyadic arithmetic for box rows, quadratic directions and
+//! Farkas checks. A one-ulp imbalance can be smaller than the relative
+//! margin used in floating-point separation.
 
 use super::{Certificate, Problem};
 
@@ -65,20 +65,49 @@ impl Sum {
     }
 }
 
+fn exact_row(matrix: &crate::sparse::Csr<f64>, row: usize, x: &[f64]) -> Option<Sum> {
+    let (cols, values) = matrix.row(row);
+    let mut dot = Sum::default();
+
+    for (&j, &a) in cols.iter().zip(values) {
+        dot.add(Sum::from_float(a)?.times(x[j as usize])?)?;
+    }
+
+    Some(dot)
+}
+
+/// Checks a box row when interval arithmetic cannot establish feasibility.
+/// A recession direction replaces each finite endpoint by zero.
+pub(in crate::pdlp) fn row_inside(p: &Problem, row: usize, x: &[f64], homogeneous: bool) -> bool {
+    if row >= p.num_rows() || x.len() != p.num_vars() {
+        return false;
+    }
+
+    let Some(dot) = exact_row(p.constraints(), row, x) else {
+        return false;
+    };
+
+    let residual = |endpoint: f64| {
+        let mut difference = dot;
+
+        if !homogeneous {
+            difference.add(Sum::from_float(-endpoint)?)?;
+        }
+
+        Some(difference.value)
+    };
+
+    let bounds = p.row_bounds();
+    let (lo, hi) = (bounds.lower()[row], bounds.upper()[row]);
+
+    (lo.is_infinite() || residual(lo).is_some_and(|v| v >= 0))
+        && (hi.is_infinite() || residual(hi).is_some_and(|v| v <= 0))
+}
+
 // A positive ray curvature, however small, eventually dominates any
 // linear gain. Check Qd = 0 on the represented coefficients exactly.
 pub(super) fn null_direction(q: &crate::sparse::Csr<f64>, d: &[f64]) -> bool {
-    (0..q.nrows()).all(|i| {
-        let (cols, values) = q.row(i);
-        let dot = cols
-            .iter()
-            .zip(values)
-            .try_fold(Sum::default(), |mut sum, (&j, &a)| {
-                sum.add(Sum::from_float(a)?.times(d[j as usize])?)?;
-                Some(sum)
-            });
-        dot.is_some_and(|sum| sum.value == 0)
-    })
+    (0..q.nrows()).all(|i| exact_row(q, i, d).is_some_and(|sum| sum.value == 0))
 }
 
 pub(in crate::pdlp) fn verifies(p: &Problem, y: &[f64]) -> bool {
@@ -335,6 +364,71 @@ fn capacity_conflict(
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    fn box_row([a, b]: [f64; 2], lo: f64, hi: f64) -> Problem {
+        Problem::minimize(
+            vec![0.; 2],
+            Csr::from_triplets(1, 2, [(0, 0, a), (0, 1, b)]).unwrap(),
+            Bounds::new(vec![lo], vec![hi]).unwrap(),
+            Bounds::free(2),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn row_inside_distinguishes_cancellation_from_adjacent_points() {
+        let p = box_row([0.1, -0.1], 0., 0.);
+
+        for (v, homogeneous) in [(1.1_f64, false), (1., true)] {
+            assert!(row_inside(&p, 0, &[v; 2], homogeneous));
+            assert!(!row_inside(&p, 0, &[v.next_up(), v], homogeneous));
+            assert!(!row_inside(&p, 0, &[v.next_down(), v], homogeneous));
+        }
+
+        let upper = box_row([1., f64::EPSILON / 4.], f64::NEG_INFINITY, 1.);
+        assert!(row_inside(&upper, 0, &[1., -1.], false));
+        assert!(!row_inside(&upper, 0, &[1., 1.], false));
+
+        assert!(!row_inside(&p, 0, &[f64::NAN; 2], false));
+        assert!(!row_inside(&p, 0, &[f64::INFINITY; 2], true));
+        assert!(!row_inside(&p, 0, &[1.], false));
+        assert!(!row_inside(&p, 1, &[1.; 2], false));
+    }
+
+    #[test]
+    fn row_inside_zeroes_only_finite_sides_for_directions() {
+        let lower = box_row([1., -1.], 2., f64::INFINITY);
+        let upper = box_row([1., -1.], f64::NEG_INFINITY, -2.);
+        assert!(row_inside(&lower, 0, &[3., 1.], false));
+        assert!(row_inside(&upper, 0, &[1., 3.], false));
+
+        for p in [&lower, &upper] {
+            assert!(!row_inside(p, 0, &[1.; 2], false));
+            assert!(row_inside(p, 0, &[1.; 2], true));
+        }
+
+        assert!(row_inside(&lower, 0, &[1., 0.], true));
+        assert!(!row_inside(&upper, 0, &[1., 0.], true));
+        assert!(!row_inside(&lower, 0, &[0., 1.], true));
+        assert!(row_inside(&upper, 0, &[0., 1.], true));
+    }
+
+    #[test]
+    fn row_inside_keeps_subnormal_products_and_rejects_dyadic_overflow() {
+        let tiny = f64::from_bits(1);
+        let equality = box_row([tiny, -tiny], 0., 0.);
+        assert!(row_inside(&equality, 0, &[tiny; 2], false));
+        assert!(!row_inside(&equality, 0, &[tiny, 0.], false));
+
+        let wide = box_row([2.0_f64.powi(126), 1.], 0., f64::INFINITY);
+        assert!(row_inside(&wide, 0, &[1.; 2], true));
+        assert!(!row_inside(&wide, 0, &[2., 1.], true));
+        assert!(!row_inside(&wide, 0, &[3., 1.], true));
+
+        let bound = box_row([1., 0.], tiny, f64::INFINITY);
+        assert!(!row_inside(&bound, 0, &[1., 0.], false));
+        assert!(row_inside(&bound, 0, &[1., 0.], true));
+    }
 
     fn cycle(rhs: Vec<f64>) -> Problem {
         Problem::minimize(

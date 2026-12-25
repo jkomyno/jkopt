@@ -413,6 +413,7 @@ impl<E: CubeElement + Default> Buffer<E> {
     }
 
     /// A buffer of `len` zeros.
+    #[cfg(not(target_family = "wasm"))]
     fn zeros(client: &Client, len: usize) -> Self {
         Self::upload(client, &vec![E::default(); len])
     }
@@ -431,6 +432,16 @@ impl<E: CubeElement + Default> Buffer<E> {
         TensorHandle::new_contiguous([self.len], self.handle.clone(), E::cube_type())
             .binding()
             .into_buffer_arg()
+    }
+}
+
+impl<T: GpuReal> Buffer<T> {
+    /// Replace the contents of a session vector without changing its binding.
+    fn write(&mut self, client: &Client, values: Vec<T>) {
+        debug_assert_eq!(self.len, values.len().max(1));
+        if !values.is_empty() {
+            client.write(&self.handle, cubecl::bytes::Bytes::from_elems(values));
+        }
     }
 }
 
@@ -705,10 +716,10 @@ impl<T: GpuReal, M: GpuReal> GpuEngine<T, M> {
             cones: None,
             transpose: DeviceCsr::upload(&client, &matrix.transpose()),
             matrix: DeviceCsr::upload(&client, &matrix),
-            col_data: Buffer::zeros(&client, 3 * cols),
-            row_data: Buffer::zeros(&client, 3 * rows),
-            x: Buffer::zeros(&client, cols),
-            y: Buffer::zeros(&client, rows),
+            col_data: Buffer::reserve(&client, 3 * cols),
+            row_data: Buffer::reserve(&client, 3 * rows),
+            x: Buffer::reserve(&client, cols),
+            y: Buffer::reserve(&client, rows),
             reflected: Buffer::reserve(&client, cols),
             candidate_x: Buffer::reserve(&client, cols),
             candidate_y: Buffer::reserve(&client, rows),
@@ -976,16 +987,16 @@ impl<T: GpuReal, M: GpuReal> Engine for GpuEngine<T, M> {
         if let Some(cones) = &mut self.cones {
             cones.recenter(client, problem.cone_shift);
         }
-        self.col_data = Buffer::upload(
+        self.col_data.write(
             client,
-            &interleave(problem.objective, problem.var_lower, problem.var_upper),
+            interleave(problem.objective, problem.var_lower, problem.var_upper),
         );
-        self.row_data = Buffer::upload(
+        self.row_data.write(
             client,
-            &interleave(problem.row_lower, problem.row_upper, problem.dual_center),
+            interleave(problem.row_lower, problem.row_upper, problem.dual_center),
         );
-        self.x = Buffer::zeros(client, self.cols);
-        self.y = Buffer::zeros(client, self.rows);
+        self.x.write(client, vec![T::ZERO; self.cols]);
+        self.y.write(client, vec![T::ZERO; self.rows]);
         self.inner = 0;
     }
 

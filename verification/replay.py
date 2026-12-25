@@ -160,6 +160,28 @@ def cone_answers(binary):
         yield "Cone" + precision, emit(problem, witness, report)
 
 
+def ray_words(line, label, size):
+    status, *words = line.split()
+    if status != label or len(words) != size:
+        raise ValueError(f"unexpected {label} certificate")
+    return tuple(Word("f64", int(w, 16)) for w in words)
+
+
+def qp_ray(line):
+    c, d, a, b, rhs, *hessian, x, y, dx, dy = ray_words(line, "QpUnbounded", 13)
+    rows = (((a, b), rhs), ((-a.exact(), -b.exact()), -rhs.exact()))
+    # Rust stores the full symmetric Q. The Lean objective sums monomials.
+    quadratic = tuple((i // 2, i % 2, q.exact() / 2) for i, q in enumerate(hessian))
+    return unbounded(Problem((c, d), rows, quadratic), (x, y), (dx, dy))
+
+
+def socp_ray(line):
+    *block, t, u, s, v = ray_words(line, "SocpInfeasible", 12)
+    rows = tuple(((a,), b) for a, b in zip(block[::2], block[1::2], strict=True))
+    problem = Problem((0,), (), cones=(rows[:2], rows[2:]))
+    return infeasible(problem, (), dual_cones=((t, u), (s, v)))
+
+
 def ray_answers(binary):
     run = subprocess.run(
         [binary.parent / "examples" / "lean_rays"],
@@ -168,13 +190,11 @@ def ray_answers(binary):
         timeout=10,
         check=True,
     )
-    for label, line in zip(
-        ("Infeasible", "Unbounded"), run.stdout.splitlines(), strict=True
+    *simplex, qp, socp = run.stdout.splitlines()
+    for (label, size), line in zip(
+        (("Infeasible", 6), ("Unbounded", 9)), simplex, strict=True
     ):
-        status, *words = line.split()
-        if status != label or len(words) != (6 if label == "Infeasible" else 9):
-            raise ValueError("unexpected simplex certificate")
-        c, d, a, b, rhs, *witness = (Word("f64", int(w, 16)) for w in words)
+        c, d, a, b, rhs, *witness = ray_words(line, label, size)
         problem = Problem((c, d), (((a, b), rhs), ((-1, 0), 0), ((0, -1), 0)))
         if label == "Infeasible":
             # Supply the implied prices of both nonnegativity bounds.
@@ -184,6 +204,8 @@ def ray_answers(binary):
             yield label, infeasible(problem, prices)
         else:
             yield label, unbounded(problem, witness[:2], witness[2:])
+    yield "QpUnbounded", qp_ray(qp)
+    yield "SocpInfeasible", socp_ray(socp)
 
 
 def mixed_integer_answer(binary):

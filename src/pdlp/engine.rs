@@ -171,11 +171,59 @@ pub(crate) trait Engine: MaybeSend {
     /// Copies the candidate correction out, in scaled coordinates.
     fn read_candidate(&self, x: &mut [f64], y: &mut [f64]);
 
+    /// Copies the signed movement `T(z) − z` of the last measured step in
+    /// scaled coordinates, before reflection and Halpern anchoring. Returns
+    /// false when unavailable, after recentering or after an unmeasured step.
+    fn read_displacement(&self, _dx: &mut [f64], _dy: &mut [f64]) -> bool {
+        false
+    }
+
     /// `ΔwᵀQΔw` for the movement `Δw` of the auxiliary variable of a split
     /// quadratic from the last recentering to the candidate; zero for an
     /// engine without one.
     fn auxiliary_drift_sq(&self) -> f64 {
         0.0
+    }
+}
+
+/// The primal pass already keeps `Δx` for the cross product. Retain the
+/// incoming dual only on checks so reading `Δy` never has to undo anchoring.
+#[derive(Default)]
+pub(super) struct DualSnapshot<T> {
+    values: Vec<T>,
+    // An empty dual is a valid measurement for an unconstrained QP.
+    measured: bool,
+}
+
+impl<T: Real> DualSnapshot<T> {
+    pub(super) fn set(&mut self, incoming: Option<&[T]>) {
+        self.measured = incoming.is_some();
+
+        if let Some(y) = incoming {
+            y.clone_into(&mut self.values);
+        }
+    }
+
+    pub(super) fn displacement(
+        &self,
+        delta_x: &[T],
+        candidate_y: &[T],
+        dx: &mut [f64],
+        dy: &mut [f64],
+    ) -> bool {
+        if !self.measured || dx.len() != delta_x.len() || dy.len() != candidate_y.len() {
+            return false;
+        }
+
+        for (out, delta) in dx.iter_mut().zip(delta_x) {
+            *out = delta.to_f64();
+        }
+
+        for (out, (&proximal, &old)) in dy.iter_mut().zip(candidate_y.iter().zip(&self.values)) {
+            *out = (proximal - old).to_f64();
+        }
+
+        true
     }
 }
 
@@ -442,6 +490,7 @@ pub(crate) struct CpuEngine<T, M = Csr<T>> {
     /// The reflected primal point `2x̂ − x` that the dual step reads.
     reflected: Vec<T>,
     delta_x: Vec<T>,
+    previous_y: DualSnapshot<T>,
     workers: Workers,
     interleaved: bool,
     /// Steps taken since the last recentering.
@@ -523,6 +572,7 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
             candidate_y: vec![T::ZERO; rows],
             reflected: vec![T::ZERO; cols],
             delta_x: vec![T::ZERO; cols],
+            previous_y: DualSnapshot::default(),
             workers,
             interleaved: false,
             inner: 0,
@@ -654,6 +704,11 @@ impl<T: Real, M: RowProduct<T> + Send> CpuEngine<T, M> {
             for _ in 1..iterations {
                 engine.step::<false>(steps, false);
             }
+
+            if engine.curvature.is_some() {
+                engine.previous_y.set(record.then_some(&engine.y));
+            }
+
             engine.step::<CAPTURE>(steps, record)
         };
 
@@ -676,6 +731,7 @@ impl<T: Real, M: RowProduct<T> + Send> Engine for CpuEngine<T, M> {
         self.dual_center = cast(problem.dual_center);
         self.x.fill(T::ZERO);
         self.y.fill(T::ZERO);
+        self.previous_y.set(None);
         self.inner = 0;
     }
 
@@ -708,6 +764,11 @@ impl<T: Real, M: RowProduct<T> + Send> Engine for CpuEngine<T, M> {
         for (out, value) in y.iter_mut().zip(&self.candidate_y) {
             *out = value.to_f64();
         }
+    }
+
+    fn read_displacement(&self, dx: &mut [f64], dy: &mut [f64]) -> bool {
+        self.previous_y
+            .displacement(&self.delta_x, &self.candidate_y, dx, dy)
     }
 }
 
@@ -848,6 +909,54 @@ mod tests {
     use super::testing::{Random, Vectors};
     use super::*;
     use crate::pdlp::scaling::power_iteration;
+
+    #[test]
+    fn diagonal_qp_displacement_tracks_only_the_last_measured_step() {
+        fn check<T: Real>(threads: usize) {
+            let matrix = Csr::from_triplets(1, 1, [(0, 0, 1.0)]).unwrap();
+            let problem = Centered {
+                objective: &[4.0],
+                row_lower: &[f64::NEG_INFINITY],
+                row_upper: &[-3.0],
+                var_lower: &[f64::NEG_INFINITY],
+                var_upper: &[f64::INFINITY],
+                dual_center: &[-1.0],
+                cone_shift: &[],
+            };
+
+            let steps = Steps {
+                primal: 0.25,
+                dual: 0.5,
+                auxiliary: 0.0,
+            };
+
+            let (mut dx, mut dy) = ([0.0], [0.0]);
+            let mut lp = CpuEngine::<T>::new(&matrix, threads).unwrap();
+            lp.recenter(&problem);
+            block_on(lp.advance(steps, 2)).unwrap();
+            assert!(!lp.read_displacement(&mut dx, &mut dy));
+
+            let mut qp = lp.with_curvature(&[4.0]);
+            qp.recenter(&problem);
+            let movement = block_on(qp.advance(steps, 2)).unwrap();
+            // The second step maps (−1/2, −1) to (−7/8, −15/8).
+            assert!(qp.read_displacement(&mut dx, &mut dy));
+            assert_eq!((dx, dy), ([-0.375], [-0.875]));
+            assert_eq!(movement.cross, dx[0] * dy[0]);
+
+            qp.batch::<true>(steps, 3, false);
+            assert!(!qp.read_displacement(&mut dx, &mut dy));
+            block_on(qp.advance(steps, 1)).unwrap();
+            assert!(qp.read_displacement(&mut dx, &mut dy));
+            qp.recenter(&problem);
+            assert!(!qp.read_displacement(&mut dx, &mut dy));
+        }
+
+        check::<f32>(1);
+        check::<f64>(1);
+        #[cfg(feature = "threads")]
+        check::<f32>(3);
+    }
 
     #[test]
     fn interleaved_steps_match_scalar_products_across_recentering() {

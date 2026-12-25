@@ -1,6 +1,5 @@
 //! Check primal and dual witnesses independently of iteration and scaling.
 
-use super::certificate::checked_ray;
 use super::rounding::{product, sum};
 use super::{Bounds, Certificate, Problem};
 
@@ -215,13 +214,26 @@ impl Certificate {
     /// The direction uses minimization signs independent of objective sense.
     /// Returns `None` if no trial proves infeasibility. An iteration or time
     /// limit alone is never evidence of infeasibility.
+    ///
+    /// ```
+    /// use jkopt::{Bounds, Certificate, Csr, Problem, SecondOrderCone};
+    /// // |x − 2| ≤ 1 and |x + 2| ≤ 1 are disjoint.
+    /// let a = Csr::from_triplets(4, 1, [(1, 0, 1.), (3, 0, 1.)])?;
+    /// let p = Problem::minimize(vec![0.], a, Bounds::free(4), Bounds::free(1))?
+    ///     .with_cones(vec![
+    ///         SecondOrderCone::new(0, vec![1., -2.])?,
+    ///         SecondOrderCone::new(2, vec![1., 2.])?,
+    ///     ])?;
+    /// let ray = Certificate::recover_conic_ray(&p, &[1., 1., 1., -1.]).unwrap();
+    /// assert!(ray.verify(&p));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn recover_conic_ray(problem: &Problem, direction: &[f64]) -> Option<Self> {
-        if !supported(problem) || !valid(direction, problem.num_rows()) {
+        if problem.cones().is_empty() || !valid(direction, problem.num_rows()) {
             return None;
         }
 
-        checked_ray(direction.to_vec(), |ray| separates(problem, ray))
-            .map(|y| Self::Infeasible { y })
+        super::certificate::step_prices(problem, direction, || false)
     }
 }
 
@@ -254,11 +266,13 @@ impl Interval {
         self.hi = sum(self.hi, hi).1;
     }
 
-    fn inside(self, bounds: &Bounds, i: usize) -> bool {
+    fn inside(self, bounds: &Bounds, i: usize, homogeneous: bool) -> bool {
+        let lower = bounds.lower()[i];
+        let upper = bounds.upper()[i];
         self.lo.is_finite()
             && self.hi.is_finite()
-            && self.lo >= bounds.lower()[i]
-            && self.hi <= bounds.upper()[i]
+            && (lower.is_infinite() || self.lo >= if homogeneous { 0. } else { lower })
+            && (upper.is_infinite() || self.hi <= if homogeneous { 0. } else { upper })
     }
 
     // The minimum of a linear form over a box is concave in the
@@ -279,13 +293,26 @@ impl Interval {
     }
 }
 
-fn lorentz(mut values: impl Iterator<Item = Interval>) -> bool {
+fn lorentz(mut values: impl ExactSizeIterator<Item = Interval>) -> bool {
     let Some(head) = values.next() else {
         return false;
     };
+
+    if !head.lo.is_finite() || head.lo < 0. || !head.hi.is_finite() {
+        return false;
+    }
+
+    // Squaring equal coordinates can create an artificial gap when
+    // the square is inexact. A two-dimensional cone needs no products.
+    if values.len() == 1 {
+        return values
+            .next()
+            .is_some_and(|tail| tail.lo >= -head.lo && tail.hi <= head.lo);
+    }
+
     let square = product(head.lo, head.lo).0;
 
-    if head.lo < 0. || !square.is_finite() || !head.hi.is_finite() {
+    if !square.is_finite() {
         return false;
     }
 
@@ -304,15 +331,31 @@ fn lorentz(mut values: impl Iterator<Item = Interval>) -> bool {
 }
 
 fn primal(p: &Problem, x: &[f64]) -> Option<f64> {
-    if !supported(p) || !valid(x, p.num_vars()) {
+    if !supported(p) {
+        return None;
+    }
+    linear_bound(p, x, false, p.sense().sign())
+}
+
+pub(super) fn feasible(p: &Problem, x: &[f64]) -> bool {
+    linear_bound(p, x, false, 0.).is_some()
+}
+
+// For every t >= 0, Ax + b + t Ad stays in the cone if both Ax + b
+// and Ad do. The caller checks Qd = 0 separately.
+pub(super) fn descends(p: &Problem, d: &[f64]) -> bool {
+    linear_bound(p, d, true, p.sense().sign()).is_some_and(|slope| slope < 0.)
+}
+
+fn linear_bound(p: &Problem, x: &[f64], homogeneous: bool, sign: f64) -> Option<f64> {
+    if !valid(x, p.num_vars()) {
         return None;
     }
 
-    let sign = p.sense().sign();
-    let mut cost = Interval::exact(sign * p.offset());
+    let mut cost = Interval::exact(if homogeneous { 0. } else { sign * p.offset() });
 
     for (j, &v) in x.iter().enumerate() {
-        if !Interval::exact(v).inside(p.var_bounds(), j) {
+        if !Interval::exact(v).inside(p.var_bounds(), j, homogeneous) {
             return None;
         }
 
@@ -320,7 +363,7 @@ fn primal(p: &Problem, x: &[f64]) -> Option<f64> {
     }
 
     let activity = |row, offset| {
-        let mut value = Interval::exact(offset);
+        let mut value = Interval::exact(if homogeneous { 0. } else { offset });
         let (indices, coefficients) = p.constraints().row(row);
 
         for (&j, &a) in indices.iter().zip(coefficients) {
@@ -330,10 +373,15 @@ fn primal(p: &Problem, x: &[f64]) -> Option<f64> {
         value
     };
 
+    let inside = |i| {
+        activity(i, 0.).inside(p.row_bounds(), i, homogeneous)
+            || super::certificate::balance::row_inside(p, i, x, homogeneous)
+    };
+
     let mut cursor = 0;
 
     for cone in p.cones() {
-        if !(cursor..cone.rows().start).all(|i| activity(i, 0.).inside(p.row_bounds(), i))
+        if !(cursor..cone.rows().start).all(inside)
             || !lorentz(cone.rows().zip(cone.offset()).map(|(i, &b)| activity(i, b)))
         {
             return None;
@@ -342,16 +390,14 @@ fn primal(p: &Problem, x: &[f64]) -> Option<f64> {
         cursor = cone.rows().end;
     }
 
-    (cost.hi.is_finite()
-        && (cursor..p.num_rows()).all(|i| activity(i, 0.).inside(p.row_bounds(), i)))
-    .then_some(cost.hi)
+    (cost.hi.is_finite() && (cursor..p.num_rows()).all(inside)).then_some(cost.hi)
 }
 
 // For z = Ax + b in K, the Lagrangian adds yᵀ(z - Ax - b).
 // Cone rows contribute -bᵀy. Box rows and columns price their finite
 // endpoints. Setting sign to zero removes the objective for a Farkas ray.
 fn dual(p: &Problem, y: &[f64], sign: f64) -> Option<f64> {
-    if !supported(p) || !valid(y, p.num_rows()) {
+    if (sign != 0. && !supported(p)) || !valid(y, p.num_rows()) {
         return None;
     }
 

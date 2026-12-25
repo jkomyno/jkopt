@@ -179,45 +179,65 @@ def branch_proof(problem, witness, slack):
     return "\n".join(lines)
 
 
+def linear_form(a, n):
+    if len(a) != n:
+        raise ValueError("invalid row dimension")
+    return "(" + " + ".join(f"{number(v)} * x {i}" for i, v in enumerate(a)) + ")"
+
+
+def objective(problem):
+    n = len(problem.linear)
+    cost = f"{number(problem.offset)} + {linear_form(problem.linear, n)}"
+    for i, j, weight in problem.quadratic:
+        cost += f" + {number(weight)} * x {index(i, n)} * x {index(j, n)}"
+    return cost
+
+
+def cone_terms(problem, dual_cones):
+    """Pair affine cone blocks with their duals after all linear rows."""
+
+    def tail(entries):
+        body = "".join(f"if i = {i} then {e} else " for i, e in enumerate(entries))
+        return f"(fun i => {body}0)"
+
+    n = len(problem.linear)
+    pairs = zip(problem.cones, dual_cones, strict=True)
+    for i, (block, dual) in enumerate(pairs, start=len(problem.rows)):
+        if len(block) < 2 or len(dual) != len(block):
+            raise ValueError("invalid Lorentz dimension")
+        t, *v = (f"({linear_form(a, n)} + {number(b)})" for a, b in block)
+        s, *w = map(number, dual)
+        primal = f"{len(v)} {t} {tail(v)}"
+        dual_proof = "(by norm_num [Lorentz, scalar, Finset.sum_range_succ])"
+        yield (
+            f"Lorentz {primal}",
+            f"pairing {primal} {s} {tail(w)}",
+            f"(coneNonneg {hypothesis(i)} {dual_proof})",
+        )
+
+
 def emit(problem, witness, reported=None, *, refute=None):
     """Prove the requested bound, optionally also refuting a historical claim."""
     n = len(problem.linear)
     if not n or len(witness.point) != n:
         raise ValueError("invalid point dimension")
 
-    def dot(a):
-        if len(a) != n:
-            raise ValueError("invalid row dimension")
-        return "(" + " + ".join(f"{number(v)} * x {i}" for i, v in enumerate(a)) + ")"
-
-    cost = f"{number(problem.offset)} + {dot(problem.linear)}"
-    for i, j, weight in problem.quadratic:
-        cost += f" + {number(weight)} * x {index(i, n)} * x {index(j, n)}"
-    slack = [f"({number(b)} - {dot(a)})" for a, b in problem.rows]
+    cost = objective(problem)
+    slack = [f"({number(b)} - {linear_form(a, n)})" for a, b in problem.rows]
     conditions = [f"0 ≤ {term}" for term in slack]
     terms = []
     for i, price in witness.prices:
         term = slack[index(i, len(slack))]
         terms.append((price, term, hypothesis(i)))
     for weight, a, b in witness.squares:
-        terms.append((weight, f"({dot(a)} + {number(b)})^2", "(sq_nonneg _)"))
+        terms.append(
+            (weight, f"({linear_form(a, n)} + {number(b)})^2", "(sq_nonneg _)")
+        )
     surplus, positive = weighted_sum(terms)
-
-    def tail(entries):
-        body = "".join(f"if i = {i} then {e} else " for i, e in enumerate(entries))
-        return f"(fun i => {body}0)"
-
-    for block, dual in zip(problem.cones, witness.dual_cones, strict=True):
-        if len(block) < 2 or len(dual) != len(block):
-            raise ValueError("invalid Lorentz dimension")
-        t, *v = (f"({dot(a)} + {number(b)})" for a, b in block)
-        s, *w = map(number, dual)
-        primal = f"{len(v)} {t} {tail(v)}"
-        proof = hypothesis(len(conditions))
-        conditions.append(f"Lorentz {primal}")
-        surplus = f"(pairing {primal} {s} {tail(w)} + {surplus})"
-        dual_proof = "(by norm_num [Lorentz, scalar, Finset.sum_range_succ])"
-        positive = f"add_nonneg (coneNonneg {proof} {dual_proof}) ({positive})"
+    for condition, term, proof in cone_terms(problem, witness.dual_cones):
+        conditions.append(condition)
+        surplus = f"({term} + {surplus})"
+        positive = f"add_nonneg {proof} ({positive})"
     if bool(problem.integers) != (witness.tree is not None):
         raise ValueError("integer constraints require a complete proof tree")
     conditions.extend(f"Integral (x {index(j, n)})" for j in problem.integers)
@@ -261,11 +281,11 @@ theorem report : cost point - {eps} ≤ {value} ∧ {value} ≤ {lo} + {eps} := 
   norm_num [cost, point, scalar]
 """
     if refute is not None:
-        values, objective, tolerance = refute
+        values, old_objective, tolerance = refute
         code += f"""
 noncomputable def badPoint (i : ℕ) : ℝ := {point(values)}
 theorem rejected : ¬ feasible badPoint ∧
-    ∀ x, feasible x → {number(objective)} + {number(tolerance)} < cost x := by
+    ∀ x, feasible x → {number(old_objective)} + {number(tolerance)} < cost x := by
   constructor
   · norm_num [feasible, badPoint, scalar, Lorentz, Finset.sum_range_succ]
   · intro x hx

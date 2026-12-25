@@ -81,7 +81,7 @@ Lean checks the concrete result in each case. The per-batch subprocess has
 a 90-second deadline and uses a single Lean worker with a 4096 MB Lean memory
 limit. The input is trusted local code. This is not a sandbox for arbitrary Lean.
 
-The standard replay runs 84 CPU solves. The claims depend on the returned status and point.
+The standard replay runs 86 CPU solves. The claims depend on the returned status and point.
 
 | Live outputs | Check |
 | --- | --- |
@@ -92,6 +92,7 @@ The standard replay runs 84 CPU solves. The claims depend on the returned status
 | 14 rounded LP vertices | A separate rational optimum, each coordinate of the exported point, its cost and the reported objective are checked. Each difference from the exact optimum must be within 1e-12. Lean also checks the maximum violation and whether the exported point is feasible. |
 | 2 [affine cone solves](../examples/lean_cone.rs) | Minimize t with (t + 2, 3, 4) in the Lorentz cone. Both precisions pass at 1e-8 with the recovered dual (1, −3/5, −4/5). |
 | 2 [simplex witnesses](../examples/lean_rays.rs) | A signed Farkas certificate proves infeasibility. A feasible base point and a direction with negative slope prove unboundedness below. |
+| 2 [PDHG witnesses](../examples/lean_rays.rs) | A coupled QP has an improving ray. A pair of Lorentz vectors excludes every feasible point of an SOCP. |
 | 1 MILP | A two-split proof gives −3/2 for two binaries and a continuous variable. The root relaxation is −2. |
 
 For each rounded vertex, `rowError` proves the largest positive excess
@@ -102,13 +103,17 @@ The other eleven violate at least one row. The largest excess is 1 / 262144 on s
 571892, about 3.815e-6 in original units. A relative tolerance
 does not guarantee a given absolute error.
 
-The [ray checks](rays.py) take linear upper inequalities, including bounds as
-rows. For infeasibility, jkopt returns nonpositive upper-row prices. Lean
-negates them and checks that the weighted sum of slacks is a negative
-constant. For unboundedness it verifies that every point at nonnegative
-distance along the ray satisfies every row and proves a point exists below
-each real cost threshold. Both examples use the actual simplex witnesses.
-A numerical certificate with a small violation may fail this exact test.
+The [ray checks](rays.py) use the binary64 witnesses from Rust. For
+infeasibility, Lean negates nonpositive upper-row prices and adds the
+inner products of affine cone blocks with their dual vectors. It proves
+that the sum is a negative constant. The SOCP has two blocks, (1, x − 2)
+and (1, x + 2). The prices must cancel the free variable exactly.
+
+For unboundedness, Lean checks every row along the entire half-line and
+proves that the objective falls below any proposed lower bound. The QP
+minimizes (x − y)² / 2 − x − y subject to x = y. Lean checks the full
+quadratic identity along the ray. A numerical witness with a small
+violation may fail these exact checks.
 
 Lean also refutes the three [archived simplex answers](../benchmarks/conflict-cuts.md#open-lp-accuracy-failures)
 and proves the four exact optima. It checks all 20 further historical

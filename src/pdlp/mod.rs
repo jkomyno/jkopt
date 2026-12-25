@@ -525,6 +525,7 @@ impl Point {
 struct Workspace {
     correction_x: Vec<f64>,
     correction_y: Vec<f64>,
+    displacement: Option<Point>,
     products: Products,
 }
 
@@ -1563,6 +1564,7 @@ impl Pdhg {
         let Workspace {
             mut correction_x,
             mut correction_y,
+            mut displacement,
             mut products,
         } = core::mem::take(&mut self.workspace);
         correction_x.clear();
@@ -1595,7 +1597,15 @@ impl Pdhg {
         let warm = self.restarted;
         #[cfg(feature = "direct")]
         let mut tried_phase_one = false;
-        let mut next_ray_check = 64;
+        // CPU engines expose individual steps. On the GPU an early
+        // restart can be the only one with a nonzero price difference.
+        let mut next_drift = if settings.device == Device::Cpu {
+            64
+        } else {
+            0
+        };
+
+        let mut next_displacement = 0;
 
         if linear {
             self.scaling
@@ -1893,37 +1903,69 @@ impl Pdhg {
                 || (error <= NECESSARY_DECAY * at_start && error > previous)
                 || epoch_iterations as f64 >= ARTIFICIAL_RESTART * iterations as f64;
 
+            // Sample signed steps independently of restarts. Also try
+            // the longer drift on restart when a single step is noisy.
+            // Geometric spacing amortizes the exact products.
+            let sample = iterations >= next_displacement
+                && (settings.device == Device::Cpu || refinement.is_some());
+            let drift = restart && iterations >= next_drift;
+
+            if !linear
+                && (sample || drift)
+                && kkt.worst() > settings.tolerance
+                && !settings.expired(start)
+            {
+                let step = displacement.get_or_insert_with(|| Point::zero(problem));
+                let expired = || settings.expired(start);
+                let probe = |step: &mut Point| {
+                    certificate::from_step(
+                        problem,
+                        step,
+                        center,
+                        &candidate,
+                        kkt.primal > settings.tolerance,
+                        expired,
+                    )
+                };
+
+                if sample {
+                    next_displacement = iterations.saturating_mul(2);
+
+                    if refinement
+                        .as_ref()
+                        .unwrap_or(&self.engine)
+                        .read_displacement(&mut step.x, &mut step.y)
+                    {
+                        self.scaling.to_original(&mut step.x, &mut step.y);
+                        LorentzBoost::columns(&self.boosts, &mut step.x, false);
+                        LorentzBoost::rows(&self.boosts, &mut step.y, false);
+                        certificate = probe(step);
+                    }
+                }
+
+                // A restart uses only the candidate already on the host.
+                // This is the only probe needed on GPU engines.
+                if drift && certificate.is_none() && !expired() {
+                    next_drift = iterations.saturating_mul(2);
+
+                    for ((v, a), b) in step.x.iter_mut().zip(&candidate.x).zip(&center.x) {
+                        *v = a - b;
+                    }
+
+                    for ((v, a), b) in step.y.iter_mut().zip(&candidate.y).zip(&center.y) {
+                        *v = a - b;
+                    }
+                    certificate = probe(step);
+                }
+
+                if expired() {
+                    certificate = None;
+                } else if certificate.is_some() {
+                    continue;
+                }
+            }
+
             if restart {
-                if !problem.cones().is_empty()
-                    && problem.quadratic().is_none()
-                    && iterations >= next_ray_check
-                    && kkt.primal > settings.tolerance
-                {
-                    next_ray_check = iterations.saturating_mul(2);
-                    let drift: Vec<_> = candidate
-                        .y
-                        .iter()
-                        .zip(&center.y)
-                        .map(|(a, b)| a - b)
-                        .collect();
-                    certificate = Certificate::recover_conic_ray(problem, &drift);
-
-                    if certificate.is_some() {
-                        continue;
-                    }
-                }
-
-                // Checking a QP ray may require several exact Hessian products.
-                // Space those checks geometrically as the solve progresses.
-                if !linear && problem.cones().is_empty() && iterations >= next_ray_check {
-                    next_ray_check = iterations.saturating_mul(2);
-                    certificate = certificate::detect(problem, center, &candidate.x, &candidate.y);
-
-                    if certificate.is_some() {
-                        continue;
-                    }
-                }
-
                 if linear {
                     certificate = certificate::detect(problem, center, &candidate.x, &candidate.y);
 
@@ -1975,6 +2017,15 @@ impl Pdhg {
                     let delta = split.delta();
                     dual_drift = (auxiliary_sq / delta + delta * dual_drift.powi(2)).sqrt();
                     self.step = split.step();
+                }
+                // A cone projection can drop the last rounded dual price
+                // to zero on a feasible face. Treat negligible movement in
+                // the step metric as zero before taking its logarithm.
+                if !problem.cones().is_empty()
+                    && kkt.primal <= RESIDUAL_NOISE
+                    && dual_drift <= f64::EPSILON.sqrt() * self.weight.value * primal_drift
+                {
+                    dual_drift = 0.;
                 }
                 self.weight
                     .update(primal_drift, dual_drift, &kkt, self.exact_diagonal);
@@ -2044,6 +2095,7 @@ impl Pdhg {
         self.workspace = Workspace {
             correction_x,
             correction_y,
+            displacement,
             products,
         };
 

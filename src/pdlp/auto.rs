@@ -600,7 +600,11 @@ impl Solver {
     /// objective with at least 64 iterations available can try eliminating
     /// square epigraphs, reducing conic assignments or solving disjoint
     /// diagonal ellipsoids whose centers satisfy the variable bounds.
-    /// Each pass over the active axes counts as one iteration. Failed
+    /// Each pass over the active axes counts as one iteration. For constant
+    /// objectives with `d + 2` leading equalities, right side `(1,1,0,…)`,
+    /// and identity Lorentz blocks of size `d + 1`, a weighted FISTA trial
+    /// searches for a separating ray. This trial uses at most half the
+    /// iteration budget, capped at 4096 projected steps. Failed
     /// trials fall back to PDHG. With `direct`, a linear load balanced
     /// by independent disks or balls of fixed positive radii can use
     /// a sparse dual Newton solve. Sparse minimax norms with a common
@@ -663,6 +667,29 @@ impl Solver {
         let mut iterations = 0;
 
         let (p, settings) = (&self.problem, &self.settings);
+
+        if let Some(proof) = super::conic::ellipsoids::separate(p, settings, start, &mut iterations)
+        {
+            let check = kkt::evaluate(
+                p,
+                &self.center.x,
+                &self.center.y,
+                &mut kkt::Products::default(),
+            );
+            let mut answer =
+                self.solution_at(&self.center, check, iterations, start, Status::Infeasible);
+
+            if settings.expired(start) {
+                answer.status = if settings.cancelled() {
+                    Status::Interrupted
+                } else {
+                    Status::TimeLimit
+                };
+            } else {
+                answer.certificate = Some(proof);
+            }
+            return answer;
+        }
 
         #[cfg(feature = "direct")]
         let mut partial = None;

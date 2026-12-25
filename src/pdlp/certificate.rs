@@ -24,9 +24,11 @@ use super::{Bounds, Point, Problem, Status, presolve};
 pub enum Certificate {
     /// A Farkas ray. Its sign is independent of the objective sense.
     Infeasible {
-        /// Row multipliers with min yᵀb over the row box greater than
-        /// max (Aᵀy)ᵀx over the variable box. Verification can tighten
-        /// that box by replaying bound propagation on the supplied LP.
+        /// Row multipliers whose minimum over the row set exceeds
+        /// max (Aᵀy)ᵀx over the variable box. A cone row block with
+        /// offset b requires a dual cone multiplier and contributes −bᵀy.
+        /// Verification can tighten the variable box on an LP by
+        /// replaying bound propagation.
         y: Vec<f64>,
     },
     /// A feasible half-line along which the objective improves strictly.
@@ -71,19 +73,20 @@ impl Certificate {
     }
 
     /// Checks the witness against the original model, independently of
-    /// the solver's optimality tolerance. Linear constraints admit Farkas
-    /// separators regardless of the objective. For a QP, an improving
+    /// the solver's optimality tolerance. Affine and conic constraints admit
+    /// separators regardless of the objective. A conic half-line requires
+    /// both `Ax + b` and `Ad` in the cone. For a QP, an improving
     /// direction must also satisfy `Qd = 0` exactly. Verification declines
     /// the direction if checked dyadic accumulation overflows.
     /// Rejects dimension mismatches and non-finite entries.
     #[must_use]
     pub fn verify(&self, problem: &Problem) -> bool {
-        if !problem.cones().is_empty() {
-            return problem.quadratic().is_none()
-                && matches!(self, Self::Infeasible { y } if super::socp_certificate::separates(problem, y));
-        }
-
         match self {
+            Self::Infeasible { y }
+                if !problem.cones().is_empty() || problem.quadratic().is_some() =>
+            {
+                separates(problem, problem.var_bounds(), y)
+            }
             Self::Infeasible { y } => {
                 separates(problem, problem.var_bounds(), y)
                     || balance::verifies(problem, y)
@@ -97,7 +100,8 @@ impl Certificate {
                 denominator,
                 direction,
             } => {
-                problem.quadratic().is_none()
+                problem.cones().is_empty()
+                    && problem.quadratic().is_none()
                     && integer::verifies(problem, numerators, *denominator, direction).is_some()
             }
             Self::Unbounded {
@@ -186,6 +190,10 @@ pub(super) fn row_violation(problem: &Problem, rows: &Bounds, i: usize, x: &[f64
 fn separates(problem: &Problem, vars: &Bounds, y: &[f64]) -> bool {
     if y.len() != problem.num_rows() {
         return false;
+    }
+    if !problem.cones().is_empty() || problem.quadratic().is_some() {
+        return super::socp_certificate::separates(problem, y)
+            || (problem.cones().is_empty() && balance::verifies(problem, y));
     }
     let (gap, magnitude) = box_minimum(problem, vars, y, &[], None);
     gap.is_finite() && gap > 1e-10 * magnitude
@@ -459,6 +467,13 @@ pub(super) fn improves(problem: &Problem, direction: &[f64]) -> bool {
         return false;
     }
 
+    if !problem.cones().is_empty() || problem.quadratic().is_some() {
+        return super::socp_certificate::descends(problem, direction)
+            && problem
+                .quadratic()
+                .is_none_or(|q| balance::null_direction(q, direction));
+    }
+
     let mut slope = Dot::default();
     let mut magnitude = 0.0;
 
@@ -473,9 +488,6 @@ pub(super) fn improves(problem: &Problem, direction: &[f64]) -> bool {
 
     slope.is_finite()
         && problem.sense().sign() * slope < -1e-10 * magnitude
-        && problem
-            .quadratic()
-            .is_none_or(|q| balance::null_direction(q, direction))
         && (0..problem.num_rows()).all(|row| {
             recedes(
                 problem.row_bounds(),
@@ -486,6 +498,10 @@ pub(super) fn improves(problem: &Problem, direction: &[f64]) -> bool {
 }
 
 pub(super) fn is_feasible(problem: &Problem, x: &[f64]) -> bool {
+    if !problem.cones().is_empty() || problem.quadratic().is_some() {
+        return super::socp_certificate::feasible(problem, x);
+    }
+
     let inside = |bounds: &Bounds, i: usize, value: f64| {
         value.is_finite() && value >= bounds.lower()[i] && value <= bounds.upper()[i]
     };
@@ -496,22 +512,22 @@ pub(super) fn is_feasible(problem: &Problem, x: &[f64]) -> bool {
         && (0..problem.num_rows()).all(|i| row_violation(problem, problem.row_bounds(), i, x) == 0.)
 }
 
+fn box_price(bounds: &Bounds, i: usize, price: f64) -> f64 {
+    if (price > 0. && bounds.lower()[i].is_infinite())
+        || (price < 0. && bounds.upper()[i].is_infinite())
+    {
+        0.
+    } else {
+        price
+    }
+}
+
 fn displacement(before: &[f64], after: &[f64], bounds: &Bounds) -> Vec<f64> {
     after
         .iter()
         .zip(before)
         .enumerate()
-        .map(|(i, (end, start))| {
-            let d = end - start;
-
-            if (d > 0.0 && bounds.lower()[i].is_infinite())
-                || (d < 0.0 && bounds.upper()[i].is_infinite())
-            {
-                0.0
-            } else {
-                d
-            }
-        })
+        .map(|(i, (end, start))| box_price(bounds, i, end - start))
         .collect()
 }
 
@@ -612,6 +628,144 @@ fn short_ratio(
 
 pub(super) fn farkas(problem: &Problem, vars: &Bounds, ray: Vec<f64>) -> Option<Certificate> {
     checked_ray(ray, |y| separates(problem, vars, y)).map(|y| Certificate::Infeasible { y })
+}
+
+// A free column needs exact cancellation. Choose two rows whose
+// displacements have opposite contributions a*y_i and b*y_j. The
+// coefficients (b, -a) cancel without dividing rounded prices.
+fn balance_pair(p: &Problem, prices: &[f64]) -> Option<Vec<f64>> {
+    let a = p.constraints();
+    let bounds = p.var_bounds();
+    let (i, col, first) = prices.iter().enumerate().find_map(|(i, &v)| {
+        if v == 0. {
+            return None;
+        }
+
+        let (cols, values) = a.row(i);
+        cols.iter().zip(values).find_map(|(&j, &c)| {
+            let k = j as usize;
+            (c != 0. && bounds.lower()[k].is_infinite() && bounds.upper()[k].is_infinite())
+                .then_some((i, j, c))
+        })
+    })?;
+
+    let sign = prices[i].signum() * first.signum();
+    let (j, second) = prices
+        .iter()
+        .enumerate()
+        .skip(i + 1)
+        .find_map(|(j, &price)| {
+            if price == 0. {
+                return None;
+            }
+
+            let (cols, values) = a.row(j);
+            let b = values[cols.binary_search(&col).ok()?];
+            (b != 0. && b.signum() * price.signum() != sign).then_some((j, b))
+        })?;
+
+    let mut trial = vec![0.; p.num_rows()];
+    trial[i] = second.abs().copysign(prices[i]);
+    trial[j] = first.abs().copysign(prices[j]);
+
+    // A selected cone tail needs a price on its head as well.
+    for cone in p.cones() {
+        let span = cone.rows();
+
+        for row in [i, j] {
+            if span.contains(&row) && span.start != row {
+                trial[span.start] = trial[span.start].max(trial[row].abs());
+            }
+        }
+    }
+    Some(trial)
+}
+
+pub(super) fn step_prices(
+    p: &Problem,
+    prices: &[f64],
+    expired: impl Fn() -> bool,
+) -> Option<Certificate> {
+    let valid = |y: &[f64]| !expired() && separates(p, p.var_bounds(), y);
+    let y = checked_ray(prices.to_vec(), valid).or_else(|| {
+        if expired() {
+            return None;
+        }
+
+        balance_pair(p, prices).filter(|trial| valid(trial))
+    })?;
+    Some(Certificate::Infeasible { y })
+}
+
+// A finite PDHG step only estimates the negative infimal displacement.
+// Either component can suggest a witness. A nonzero primal movement on
+// its own cannot establish that the feasible set is nonempty.
+pub(super) fn from_step(
+    p: &Problem,
+    step: &mut Point,
+    center: &Point,
+    candidate: &Point,
+    check_separator: bool,
+    expired: impl Fn() -> bool,
+) -> Option<Certificate> {
+    if step.x.iter().chain(&step.y).any(|v| !v.is_finite()) {
+        return None;
+    }
+
+    if check_separator {
+        // Cone rows have free box bounds and a separate dual cone.
+        let mut clip = |start: usize, end: usize| {
+            for (i, y) in step.y[start..end].iter_mut().enumerate() {
+                *y = box_price(p.row_bounds(), start + i, *y);
+            }
+        };
+
+        let mut start = 0;
+
+        for cone in p.cones() {
+            clip(start, cone.rows().start);
+            start = cone.rows().end;
+        }
+
+        clip(start, p.num_rows());
+
+        if let Some(proof) = step_prices(p, &step.y, &expired) {
+            return Some(proof);
+        }
+    }
+
+    let bounds = p.var_bounds();
+
+    for (j, d) in step.x.iter_mut().enumerate() {
+        if !recedes(bounds, j, *d) {
+            *d = 0.;
+        }
+    }
+
+    if expired()
+        || !step
+            .x
+            .iter()
+            .zip(p.objective())
+            .any(|(&d, &c)| p.sense().sign() * d * c < 0.)
+    {
+        return None;
+    }
+
+    let direction = checked_ray(step.x.clone(), |d| !expired() && improves(p, d))?;
+    let origin = bounds
+        .lower()
+        .iter()
+        .zip(bounds.upper())
+        .map(|(&l, &u)| 0_f64.clamp(l, u))
+        .collect();
+
+    unbounded(
+        p,
+        [center.x.clone(), candidate.x.clone(), origin],
+        direction,
+        expired,
+    )
 }
 
 pub(super) fn detect(

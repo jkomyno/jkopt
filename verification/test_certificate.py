@@ -19,7 +19,7 @@ from certificate import (
 )
 from rays import infeasible, unbounded
 from recover import reconstruct, recover
-from replay import game_proof
+from replay import game_proof, qp_ray, socp_ray
 
 LP = Problem((1,), (((-1,), -1),))
 GOOD = Witness((1,), 1, 0, ((0, 1),))
@@ -141,7 +141,10 @@ class Controls(unittest.TestCase):
         for index in (0, 4, 7, 9):
             words = ["1", "0", "0", "1"] + ["0.5"] * 6
             words[index] = "0.49999999999999994"
-            with self.subTest(index=index), self.assertRaisesRegex(RuntimeError, "error:"):
+            with (
+                self.subTest(index=index),
+                self.assertRaisesRegex(RuntimeError, "error:"),
+            ):
                 check("import Jkopt\n" + game_proof(words), ["result"])
 
     def test_invalid_flight_and_tag_claims(self):
@@ -152,7 +155,10 @@ class Controls(unittest.TestCase):
             "example : tagScore true [(false, true), (false, true)] = 2 := by decide",
             "example : (0:ℝ) ≤ (1-1/2)^2 + 2*(1/2)*(-2) + (1/2)^2 := by norm_num",
         ):
-            with self.subTest(claim=claim), self.assertRaisesRegex(RuntimeError, "error:"):
+            with (
+                self.subTest(claim=claim),
+                self.assertRaisesRegex(RuntimeError, "error:"),
+            ):
                 check(source + "\n" + claim, ["flightMinimax"])
 
     def test_hji_grid_margins(self):
@@ -179,8 +185,9 @@ theorem gridWitness : 0 < (1/20 - {cell} : ℝ) := by
         verify_grid("1/20", "1/40")
         # A missing proxy error and an exact zero at the cell edge both invalidate escape.
         for proxy, cell in [("0", "1/40"), ("1/20", "1/20")]:
-            with self.subTest(proxy=proxy, cell=cell), self.assertRaisesRegex(
-                RuntimeError, "unsolved goals"
+            with (
+                self.subTest(proxy=proxy, cell=cell),
+                self.assertRaisesRegex(RuntimeError, "unsolved goals"),
             ):
                 verify_grid(proxy, cell)
 
@@ -208,6 +215,40 @@ theorem gridWitness : 0 < (1/20 - {cell} : ℝ) := by
                 code = unbounded(p, base, direction)
                 with self.assertRaisesRegex(RuntimeError, "error:"):
                     check("import Jkopt\nopen Jkopt\n" + code, ["result"])
+
+    def test_coupled_qp_ray(self):
+        def replay(cross, step):
+            data = [-1, -1, 1, -1, 0, 1, cross, cross, 1, 0, 0, 1, step]
+            line = "QpUnbounded " + " ".join(
+                f"{Word.double(v).bits:016x}" for v in data
+            )
+            check("import Jkopt\nopen Jkopt\n" + qp_ray(line), ["result"])
+
+        replay(-1, 1)
+        # A nonzero quadratic term breaks the slope identity even on the equality.
+        with self.assertRaisesRegex(RuntimeError, "error:"):
+            replay(0, 1)
+        with self.assertRaisesRegex(RuntimeError, "error:"):
+            replay(-1, 1 + 2**-52)
+
+    def test_opposing_cone_ray(self):
+        def replay(head, tail):
+            data = [0, 1, 1, -2, 0, 1, 1, 2, head, 1, 1, tail]
+            line = "SocpInfeasible " + " ".join(
+                f"{Word.double(v).bits:016x}" for v in data
+            )
+            check("import Jkopt\nopen Jkopt\n" + socp_ray(line), ["result"])
+
+        replay(1, -1)
+        # The first mutation leaves the dual cone. The second keeps both
+        # duals feasible but leaves a nonzero coefficient on the free column.
+        with self.assertRaisesRegex(RuntimeError, "error:"):
+            replay(1 - 2**-53, -1)
+        with self.assertRaisesRegex(RuntimeError, "error:"):
+            replay(1, -1 + 2**-53)
+        # A zero sum gives no contradiction, even with exact cancellation.
+        with self.assertRaisesRegex(RuntimeError, "error:"):
+            replay(3, -1)
 
     def test_wrong_sign(self):
         # The polynomial identity holds but -x is unbounded below here.

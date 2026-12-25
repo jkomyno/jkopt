@@ -9,7 +9,7 @@ pub(super) mod epigraph;
 use core::ops::Range;
 
 use super::engine::{
-    Centered, DeviceFailure, Engine, Movement, Pending, Steps, cast, halpern_weight,
+    Centered, DeviceFailure, DualSnapshot, Engine, Movement, Pending, Steps, cast, halpern_weight,
 };
 use super::{Instant, Scaling, Settings};
 use crate::scalar::Dot;
@@ -65,6 +65,7 @@ pub(super) struct ConicEngine<T> {
     candidate_x: Vec<T>,
     candidate_y: Vec<T>,
     delta_x: Vec<T>,
+    previous_y: DualSnapshot<T>,
     inner: u32,
 }
 
@@ -98,6 +99,7 @@ impl<T: Real> ConicEngine<T> {
             candidate_x: vec![T::ZERO; cols],
             candidate_y: vec![T::ZERO; rows],
             delta_x: vec![T::ZERO; cols],
+            previous_y: DualSnapshot::default(),
             inner: 0,
         }
     }
@@ -183,6 +185,8 @@ impl<T: Real> ConicEngine<T> {
             }
         }
 
+        self.previous_y.set(record.then_some(&self.y));
+
         for (row, (y, &proximal)) in self.y.iter_mut().zip(&self.candidate_y).enumerate() {
             let delta = proximal - *y;
             *y = weight * (*y + self.reflection * delta);
@@ -223,6 +227,7 @@ impl<T: Real> Engine for ConicEngine<T> {
         self.cone_shift = cast(problem.cone_shift);
         self.x.fill(T::ZERO);
         self.y.fill(T::ZERO);
+        self.previous_y.set(None);
         self.inner = 0;
     }
 
@@ -256,6 +261,11 @@ impl<T: Real> Engine for ConicEngine<T> {
         for (out, value) in y.iter_mut().zip(&self.candidate_y) {
             *out = value.to_f64();
         }
+    }
+
+    fn read_displacement(&self, dx: &mut [f64], dy: &mut [f64]) -> bool {
+        self.previous_y
+            .displacement(&self.delta_x, &self.candidate_y, dx, dy)
     }
 }
 
@@ -772,8 +782,60 @@ fn project_cone<T: Real>(values: &mut [T]) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::engine::block_on;
     use super::super::engine::testing::Random;
     use super::*;
+
+    #[test]
+    fn conic_displacement_precedes_reflection_and_anchoring() {
+        // The linear row rounds to one only in single precision.
+        const LOWER: f64 = 1.0 + f32::EPSILON as f64 / 4.0;
+
+        fn check<T: Real>(box_delta: f64) {
+            let matrix = Csr::from_triplets(4, 1, []).unwrap();
+            let quadratic = Csr::from_triplets(1, 1, [(0, 0, 2.0)]).unwrap();
+            let cones = [SecondOrderCone::new(1, vec![-2.0, 1.0, 0.0]).unwrap()];
+            let problem = Centered {
+                objective: &[4.0],
+                row_lower: &[LOWER, 0.0, 0.0, 0.0],
+                row_upper: &[f64::INFINITY; 4],
+                var_lower: &[f64::NEG_INFINITY],
+                var_upper: &[f64::INFINITY],
+                dual_center: &[1.0, 4.0, 1.0, 0.0],
+                cone_shift: &[0.0, -2.0, 1.0, 0.0],
+            };
+
+            let steps = Steps {
+                primal: 0.25,
+                dual: 1.0,
+                auxiliary: 0.0,
+            };
+
+            // The first step leaves x at −1 with reflection or −1/2
+            // with smooth curvature. The cone price stays interior.
+            for (q, expected) in [(None, -1.0), (Some(&quadratic), -0.75)] {
+                let mut engine = ConicEngine::<T>::new(&matrix, q, &cones);
+                let (mut dx, mut dy) = ([0.0], [0.0; 4]);
+
+                engine.recenter(&problem);
+                let movement = block_on(engine.advance(steps, 2)).unwrap();
+                assert!(engine.read_displacement(&mut dx, &mut dy));
+                assert_eq!(dx, [expected]);
+                assert_eq!(dy, [box_delta, 2.0, -1.0, 0.0]);
+                assert_eq!(movement.primal_sq, dx[0].powi(2));
+                assert_eq!(movement.dual_sq, dy.iter().map(|d| d * d).sum::<f64>());
+                engine.step(steps, false);
+                assert!(!engine.read_displacement(&mut dx, &mut dy));
+                block_on(engine.advance(steps, 1)).unwrap();
+                assert!(engine.read_displacement(&mut dx, &mut dy));
+                engine.recenter(&problem);
+                assert!(!engine.read_displacement(&mut dx, &mut dy));
+            }
+        }
+
+        check::<f32>(1.0);
+        check::<f64>(LOWER);
+    }
 
     #[test]
     fn long_tail_energy_survives_rounding_on_both_faces() {

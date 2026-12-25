@@ -27,7 +27,8 @@
 //! like the LP step does.
 
 use super::engine::{
-    Centered, DeviceFailure, DualPass, Engine, Movement, Pending, Steps, halpern_weight,
+    Centered, DeviceFailure, DualPass, DualSnapshot, Engine, Movement, Pending, Steps,
+    halpern_weight,
 };
 use super::scaling::norm;
 use crate::{Csr, Real};
@@ -85,6 +86,7 @@ pub(super) struct SplitEngine<T> {
     reflected: Vec<T>,
     q_reflected: Vec<T>,
     delta_x: Vec<T>,
+    previous_y: DualSnapshot<T>,
     inner: u32,
 }
 
@@ -117,6 +119,7 @@ impl<T: Real> SplitEngine<T> {
             reflected: zeros(cols),
             q_reflected: zeros(cols),
             delta_x: zeros(cols),
+            previous_y: DualSnapshot::default(),
             inner: 0,
         }
     }
@@ -175,6 +178,8 @@ impl<T: Real> SplitEngine<T> {
                 movement.auxiliary_cross += self.delta_x[col].to_f64() * q_moved;
             }
         }
+
+        self.previous_y.set(record.then_some(&self.y));
 
         let dual = DualPass {
             matrix: &self.matrix,
@@ -235,6 +240,7 @@ impl<T: Real> Engine for SplitEngine<T> {
         }
         self.y.fill(T::ZERO);
         self.candidate_y.fill(T::ZERO);
+        self.previous_y.set(None);
         self.inner = 0;
     }
 
@@ -268,6 +274,11 @@ impl<T: Real> Engine for SplitEngine<T> {
         for (out, value) in y.iter_mut().zip(&self.candidate_y) {
             *out = value.to_f64();
         }
+    }
+
+    fn read_displacement(&self, dx: &mut [f64], dy: &mut [f64]) -> bool {
+        self.previous_y
+            .displacement(&self.delta_x, &self.candidate_y, dx, dy)
     }
 
     fn auxiliary_drift_sq(&self) -> f64 {
@@ -527,6 +538,54 @@ mod tests {
     use super::super::engine::block_on;
     use super::super::engine::testing::{Random, Vectors};
     use super::*;
+
+    #[test]
+    fn split_displacement_keeps_the_null_direction_even_without_rows() {
+        fn check<T: Real>(rows: usize) {
+            // Both Q and A annihilate (1, 1). The two conflicting rows
+            // have opposite price increments and cancel in Aᵀy.
+            let quadratic =
+                Csr::from_triplets(2, 2, [(0, 0, 1.0), (0, 1, -1.0), (1, 0, -1.0), (1, 1, 1.0)])
+                    .unwrap();
+
+            let entries = (0..rows).flat_map(|i| [(i, 0, 1.0), (i, 1, -1.0)]);
+            let matrix = Csr::from_triplets(rows, 2, entries).unwrap();
+            let mut engine = SplitEngine::<T>::new(&matrix, &quadratic);
+            let problem = Centered {
+                objective: &[-2.0; 2],
+                row_lower: &[2.0, f64::NEG_INFINITY][..rows],
+                row_upper: &[f64::INFINITY, -2.0][..rows],
+                var_lower: &[f64::NEG_INFINITY; 2],
+                var_upper: &[f64::INFINITY; 2],
+                dual_center: &[1.0, -1.0][..rows],
+                cone_shift: &[],
+            };
+
+            let steps = Steps {
+                primal: 0.25,
+                dual: 0.5,
+                auxiliary: 0.5,
+            };
+
+            let (mut dx, mut dy) = ([0.0; 2], vec![0.0; rows]);
+            engine.recenter(&problem);
+            block_on(engine.advance(steps, 3)).unwrap();
+            assert!(engine.read_displacement(&mut dx, &mut dy));
+            assert_eq!(dx, [0.5; 2]);
+            assert_eq!(dy, &[1.0, -1.0][..rows]);
+            engine.step(steps, false);
+            assert!(!engine.read_displacement(&mut dx, &mut dy));
+            block_on(engine.advance(steps, 1)).unwrap();
+            assert!(engine.read_displacement(&mut dx, &mut dy));
+            engine.recenter(&problem);
+            assert!(!engine.read_displacement(&mut dx, &mut dy));
+        }
+
+        for rows in [0, 2] {
+            check::<f32>(rows);
+            check::<f64>(rows);
+        }
+    }
 
     /// A random positive semidefinite `BᵀB`, singular when `rank < cols`.
     fn gram(random: &mut Random, rank: usize, cols: usize) -> Csr<f64> {
