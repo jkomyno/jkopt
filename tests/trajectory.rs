@@ -315,6 +315,18 @@ fn guarded_distance_rows_preserve_feasible_seeds_and_reject_invalid_geometry() {
         }
     }
 
+    #[cfg(feature = "trajectory-check")]
+    jkopt::trajectory::check_derivatives(
+        &Trajectory {
+            model: &Terminal(1., 0.1),
+            initial: &[1.],
+            controls: &Bounds::free(1),
+            scenarios: 0,
+            shooting: Shooting::Single,
+        },
+        &[0.2, -0.3, 0.1],
+    );
+
     let solve = |model: Terminal| {
         Trajectory {
             model: &model,
@@ -338,5 +350,245 @@ fn guarded_distance_rows_preserve_feasible_seeds_and_reject_invalid_geometry() {
         Terminal(1., f64::NAN),
     ] {
         assert_eq!(solve(model), Err(jkopt::SqpError::NonFiniteEvaluation));
+    }
+}
+
+#[cfg(feature = "trajectory-check")]
+#[test]
+fn cart_and_distance_derivatives_match_central_differences() {
+    let check = |model: &dyn Model, initial: &[f64], scenarios, point: &[f64]| {
+        jkopt::trajectory::check_derivatives(
+            &Trajectory {
+                model,
+                initial,
+                controls: &Bounds::free(1),
+                scenarios,
+                shooting: Shooting::Single,
+            },
+            point,
+        );
+    };
+
+    let controls = [0.2, -0.35, 0.1, 0.4, -0.3];
+    let rendezvous = Rendezvous {
+        initial_target: 1.,
+        velocity: 0.3,
+        at: 2,
+    };
+
+    check(&Cart, &[0.4, -0.2], 0, &controls);
+    check(&rendezvous, &[0.1], 0, &controls);
+    check(&Approach { pursuer: [2., 1.5] }, &[0.3], 0, &controls);
+    check(&Paths, &[0.1], 2, &[0.2, -0.35, 0.1, 0.4, -0.3, -2.]);
+}
+
+#[cfg(feature = "trajectory-check")]
+#[test]
+fn coupled_dynamics_carry_running_and_terminal_losses_to_controls_and_nodes() {
+    struct Coupled(usize);
+
+    impl Model for Coupled {
+        fn dynamics(&self, _: usize, x: &[Dual], u: &[Dual], next: &mut [Dual]) {
+            next[0] = x[0] + x[1] * u[0];
+            next[1] = x[1] + x[0] * u[1];
+        }
+
+        fn stage(&self, _: usize, x: &[Dual], u: &[Dual], next: &[Dual], terms: &mut Terms) {
+            terms.cost(x[0] * u[1]);
+            terms.bound("coupling", x[1] * next[0] + u[1], -1., 1.);
+
+            for i in 0..self.0 {
+                terms.loss(i, (next[i] - u[i]).square());
+            }
+        }
+
+        fn terminal(&self, x: &[Dual], terms: &mut Terms) {
+            terms.cost(x[1].square());
+            terms.loss(0, x[0] * x[1]);
+            terms.bound("sum", x[0] + x[1], 0., 0.);
+        }
+    }
+
+    let point = [0.1, -0.2, 0.3, 0.4, -0.1, 0.5, 0.2, -0.3, 1.5];
+
+    for scenarios in [1, 2] {
+        let problem = Trajectory {
+            model: &Coupled(scenarios),
+            initial: &[0.3, -0.4],
+            controls: &Bounds::free(2),
+            scenarios,
+            shooting: Shooting::Single,
+        };
+
+        let n = 8 + usize::from(scenarios > 1);
+        jkopt::trajectory::check_derivatives(&problem, &point[..n]);
+    }
+}
+
+#[cfg(feature = "trajectory-check")]
+#[test]
+fn both_derivative_paths_replay_the_same_controls_and_objectives() {
+    use jkopt::trajectory::profile::{self, Path};
+
+    for shooting in [
+        Shooting::Single,
+        Shooting::Multiple(NonZeroUsize::new(2).unwrap()),
+    ] {
+        for (model, initial, scenarios) in [
+            (&Cart as &dyn Model, &[0., 0.][..], 0),
+            (&Paths, &[0.][..], 2),
+        ] {
+            let problem = Trajectory {
+                model,
+                initial,
+                controls: &Bounds::new(vec![-1.], vec![1.]).unwrap(),
+                scenarios,
+                shooting,
+            };
+
+            let run = |path| {
+                let (plan, timings) = profile::measure(path, || {
+                    problem
+                        .solve(&[0.1; 4], Method::Sqp, SqpSettings::default())
+                        .unwrap()
+                });
+                assert_eq!(plan.report.status, SqpStatus::Converged);
+                assert!(plan.report.violation <= 1e-6);
+                assert!(timings.evaluations > 0);
+
+                plan
+            };
+            let f = run(Path::Forward);
+            let s = run(Path::Structured);
+
+            assert!((f.report.objective - s.report.objective).abs() <= 1e-6);
+            assert!(
+                f.controls
+                    .iter()
+                    .zip(s.controls)
+                    .all(|(x, y)| (x - y).abs() <= 1e-6)
+            );
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Cancellation {
+    Gradient,
+    StageTotal,
+}
+
+impl Model for Cancellation {
+    fn dynamics(&self, k: usize, x: &[Dual], u: &[Dual], next: &mut [Dual]) {
+        next[0] = if k == 0 { u[0] } else { x[0] };
+    }
+
+    fn stage(&self, k: usize, _: &[Dual], _: &[Dual], next: &[Dual], terms: &mut Terms) {
+        match (self, k) {
+            (Self::Gradient, 0) => terms.cost(1e16 * next[0]),
+            (Self::Gradient, 1) => terms.cost(-1e16 * next[0]),
+            (Self::StageTotal, 0 | 2) => terms.cost(1e308.into()),
+            (Self::StageTotal, 1) => {
+                terms.cost((-1e308).into());
+                terms.cost((-1e308).into());
+            }
+            _ => {}
+        }
+    }
+
+    fn terminal(&self, x: &[Dual], terms: &mut Terms) {
+        terms.cost((x[0] - 0.5).square());
+    }
+}
+
+fn check_cancellation(model: Cancellation) {
+    let problem = Trajectory {
+        model: &model,
+        initial: &[0.],
+        controls: &Bounds::free(1),
+        scenarios: 0,
+        shooting: Shooting::Single,
+    };
+
+    let run = || problem.solve(&[0.; 24], Method::Sqp, SqpSettings::default());
+    let solution = run().unwrap();
+    assert_eq!(solution.report.status, SqpStatus::Converged);
+    assert!(
+        (solution.controls[0] - 0.5).abs() < 1e-6,
+        "{:?}",
+        solution.report
+    );
+    assert!(solution.report.objective < 1e-12);
+
+    #[cfg(feature = "trajectory-check")]
+    {
+        use jkopt::trajectory::profile::{self, Path};
+
+        assert_eq!(profile::measure(Path::Forward, run).0.unwrap(), solution);
+        let structured = profile::measure(Path::Structured, run).0;
+
+        match model {
+            Cancellation::Gradient => assert_eq!(structured.unwrap(), solution),
+            Cancellation::StageTotal => {
+                assert_eq!(structured, Err(jkopt::SqpError::NonFiniteEvaluation))
+            }
+        }
+    }
+}
+
+#[test]
+fn cancelling_stage_costs_preserve_the_terminal_gradient() {
+    check_cancellation(Cancellation::Gradient);
+}
+
+#[test]
+fn isolated_stage_totals_can_overflow_for_a_finite_rollout() {
+    check_cancellation(Cancellation::StageTotal);
+}
+
+#[test]
+fn scaled_dynamics_can_have_finite_forward_derivatives_when_adjoints_overflow() {
+    struct Scaled;
+
+    impl Model for Scaled {
+        fn dynamics(&self, k: usize, x: &[Dual], u: &[Dual], next: &mut [Dual]) {
+            let scale = 2_f64.powi(514);
+            next[0] = match k {
+                0 => u[0] / scale,
+                1 => x[0] / scale,
+                2 | 3 => x[0] * scale,
+                _ => x[0],
+            };
+        }
+
+        fn terminal(&self, x: &[Dual], terms: &mut Terms) {
+            terms.cost((x[0] - 1.).square());
+        }
+    }
+
+    let problem = Trajectory {
+        model: &Scaled,
+        initial: &[0.],
+        controls: &Bounds::new(vec![-1.], vec![1.]).unwrap(),
+        scenarios: 0,
+        shooting: Shooting::Single,
+    };
+
+    let run = || problem.solve(&[0.; 24], Method::Sqp, SqpSettings::default());
+    let solution = run().unwrap();
+
+    assert_eq!(solution.report.status, SqpStatus::Converged);
+    assert!((solution.controls[0] - 1.).abs() <= 1e-6);
+    assert!(solution.report.objective.abs() <= 1e-12);
+
+    #[cfg(feature = "trajectory-check")]
+    {
+        use jkopt::trajectory::profile::{self, Path};
+
+        assert_eq!(profile::measure(Path::Forward, run).0.unwrap(), solution);
+        assert_eq!(
+            profile::measure(Path::Structured, run).0,
+            Err(jkopt::SqpError::NonFiniteEvaluation)
+        );
     }
 }

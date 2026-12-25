@@ -50,11 +50,38 @@ at least one unit of space at the next sample. Equal endpoints define an
 equality. Keep row order, names and endpoints constant throughout the solve.
 Sampled bounds alone give no intersample guarantee.
 
+## Differentiation
+
 Use `Dual` arithmetic to propagate derivatives through all callbacks.
-The driver sweeps once per decision variable and stores nonzero Jacobian
-entries. A custom smooth function $g$ applied to a dual number $(v,d)$
-must return $(g(v),g'(v)d)$. Extracting only the value loses its derivative.
-The sweeps can be costly for large joint states and long horizons.
+A smooth function $g$ applied to $(v,d)$ must return $(g(v),g'(v)d)$.
+Extracting only the value loses its derivative.
+
+For $n$ decision variables, $p$ state components and $q$ controls per
+interval, the reference path runs $n$ complete rollouts, seeding one
+column at a time. The driver uses that path for $n < 24$ or $n < p + q$.
+The [paired measurements](../benchmarks/trajectory.md) show how the
+cost of assembling blocks affects short horizons.
+
+For larger problems the driver evaluates a stage in each of its $p+q$
+local directions. The first state is fixed and the terminal callback
+has no controls. It chains the sparse transition partials forward into
+constraint rows. A backward pass per objective or scenario total
+accumulates contributions to the controls. At a multiple-shooting
+boundary the preceding segment contributes to a continuity equation.
+The new segment starts from an independent variable, so its adjoint
+stops there. The backward pass carries a rounding correction across
+stages to retain small derivatives when large contributions cancel.
+It reuses the saved partials without calling the model again. If an
+isolated stage total, local derivative or accumulated product overflows,
+automatic selection retries the forward path. That path still rejects
+inconsistent rows and nonfinite evaluations.
+
+Alongside the output Jacobian, the driver keeps sparse transition and
+cost partials across the horizon, local rows for one stage, sensitivities
+for two adjacent states and $O(n+p)$ scratch space. For dense dynamics
+over $H$ intervals, storing transition blocks alone can take
+$O(Hp(p+q))$ entries. Each live state can depend on all controls in its
+segment. Multiple shooting limits that dependence.
 
 ## Capture and clearance
 

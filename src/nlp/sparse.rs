@@ -271,6 +271,9 @@ impl Model<'_> {
         a: &Csr<f64>,
         metric: &Metric,
     ) -> Option<(Vec<f64>, Vec<f64>)> {
+        #[cfg(feature = "trajectory-check")]
+        let _timer = crate::trajectory::profile::Phase::Qp.start();
+
         // Orthogonal projection minimizes the subproblem for a scalar
         // metric. In a square system the rows already determine the step.
         if (a.nrows() == a.ncols() || metric.diagonal.is_empty())

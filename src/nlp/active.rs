@@ -108,6 +108,9 @@ impl Model<'_> {
         jacobian: &Csr<f64>,
         l: &[f64],
     ) -> Option<(Vec<f64>, Vec<f64>)> {
+        #[cfg(feature = "trajectory-check")]
+        let _timer = crate::trajectory::profile::Phase::Qp.start();
+
         let n = p.x.len();
         let m = p.g.len();
 

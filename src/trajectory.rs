@@ -25,7 +25,11 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod adjoint;
 mod dual;
+#[cfg(feature = "trajectory-check")]
+#[doc(hidden)]
+pub mod profile;
 
 use std::borrow::Cow;
 use std::num::NonZeroUsize;
@@ -637,6 +641,39 @@ impl Nlp for Transcription<'_> {
         gradient: &mut [f64],
         jacobian: &mut Vec<(usize, usize, f64)>,
     ) {
+        #[cfg(feature = "trajectory-check")]
+        let _timer = profile::Phase::Jacobian.start();
+        // Below 24 variables the savings did not consistently cover block assembly.
+        let structured =
+            x.len() >= 24 && x.len() >= self.problem.initial.len() + self.problem.controls.len();
+
+        #[cfg(feature = "trajectory-check")]
+        let forced = profile::forced();
+        #[cfg(feature = "trajectory-check")]
+        let (structured, automatic) = (forced.unwrap_or(structured), forced.is_none());
+        #[cfg(not(feature = "trajectory-check"))]
+        let automatic = true;
+
+        if structured {
+            let start = jacobian.len();
+
+            match self.structured(x, gradient, jacobian) {
+                Ok(()) => return,
+                Err(adjoint::Failure::Arithmetic) if automatic => {
+                    jacobian.truncate(start);
+                }
+                Err(_) => {
+                    gradient[0] = f64::NAN;
+                    return;
+                }
+            }
+        }
+        self.forward(x, gradient, jacobian);
+    }
+}
+
+impl Transcription<'_> {
+    fn forward(&self, x: &[f64], gradient: &mut [f64], jacobian: &mut Vec<(usize, usize, f64)>) {
         for (j, g) in gradient.iter_mut().enumerate() {
             let Ok(terms) = self.at(x, Some(j)) else {
                 *g = f64::NAN;
@@ -653,56 +690,93 @@ impl Nlp for Transcription<'_> {
     }
 }
 
-/// Compare model derivatives with central differences at controls and an optional epigraph.
+/// Compare both derivative paths with central differences, including free segment nodes.
 #[cfg(any(test, feature = "trajectory-check"))]
 #[doc(hidden)]
 pub fn check_derivatives(problem: &Trajectory<'_>, x: &[f64]) {
-    let count = x.len() - usize::from(problem.scenarios > 1);
-    let inputs = x[..count]
-        .iter()
-        .copied()
-        .map(Dual::from)
-        .collect::<Vec<_>>();
-    let mut terms = problem.evaluate(&inputs, None, |_| {});
-
-    if problem.scenarios > 1 {
-        terms.epigraph(x[count].into());
-    }
-    let m = terms.rows.len();
-    let nlp = Transcription {
-        problem,
-        count,
-        rows: terms.rows.into_iter().map(|(r, _)| r).collect(),
-    };
-
-    let mut gradient = vec![0.; x.len()];
-    let mut jac = Vec::new();
-    nlp.derivatives(x, &mut gradient, &mut jac);
-    let mut dense = vec![vec![0.; x.len()]; m];
-
-    for (i, j, v) in jac {
-        dense[i][j] += v;
-    }
-    dense.push(gradient);
-
-    let h = 1e-5;
-
-    for j in 0..x.len() {
-        let evaluate = |delta: f64| {
-            let mut trial = x.to_vec();
-            trial[j] += delta;
-
-            let mut values = vec![0.; m];
-            let objective = nlp.values(&trial, &mut values);
-            values.push(objective);
-            values
+    for shooting in [
+        Shooting::Single,
+        Shooting::Multiple(NonZeroUsize::MIN),
+        Shooting::Multiple(NonZeroUsize::new(2).unwrap()),
+    ] {
+        let problem = Trajectory {
+            shooting,
+            ..*problem
         };
-        let plus = evaluate(h);
-        let minus = evaluate(-h);
+        let count = x.len() - usize::from(problem.scenarios > 1);
+        let inputs = x[..count]
+            .iter()
+            .copied()
+            .map(Dual::from)
+            .collect::<Vec<_>>();
 
-        for (i, row) in dense.iter().enumerate() {
-            let numeric = (plus[i] - minus[i]) / (2. * h);
-            assert!((numeric - row[j]).abs() < 1e-7, "row {i}, column {j}");
+        let mut point = x[..count].to_vec();
+        let mut k = 0;
+        let mut terms = problem.evaluate(&inputs, None, |state| {
+            k += 1;
+
+            if problem.boundary(k, count / problem.controls.len()) {
+                point.extend(state.iter().map(|d| d.value));
+            }
+        });
+
+        if problem.scenarios > 1 {
+            point.push(x[count]);
+            terms.epigraph(x[count].into());
+        }
+
+        let nlp = Transcription {
+            problem: &problem,
+            count,
+            rows: terms.rows.into_iter().map(|(r, _)| r).collect(),
+        };
+        let m = nlp.rows.len();
+        let dense = |structured: bool| {
+            let mut rows = vec![vec![0.; point.len()]; m];
+
+            let mut gradient = vec![f64::NAN; point.len()];
+            let mut jac = Vec::new();
+
+            if structured {
+                nlp.structured(&point, &mut gradient, &mut jac).unwrap();
+            } else {
+                nlp.forward(&point, &mut gradient, &mut jac);
+            }
+
+            for (i, j, v) in jac {
+                rows[i][j] += v;
+            }
+            rows.push(gradient);
+            rows
+        };
+        let reference = dense(false);
+        let actual = dense(true);
+        let h = 1e-5;
+
+        for j in 0..point.len() {
+            let evaluate = |delta: f64| {
+                let mut trial = point.clone();
+                trial[j] += delta;
+
+                let mut values = vec![0.; m];
+                let objective = nlp.values(&trial, &mut values);
+                values.push(objective);
+                values
+            };
+            let plus = evaluate(h);
+            let minus = evaluate(-h);
+
+            for i in 0..=m {
+                let numeric = (plus[i] - minus[i]) / (2. * h);
+                let forward = reference[i][j];
+                let structured = actual[i][j];
+                assert!(
+                    (numeric - forward).abs() < 1e-7
+                        && (numeric - structured).abs() < 1e-7
+                        && (forward - structured).abs() < 1e-7,
+                    "{shooting:?}, row {i}, column {j}, numeric {numeric}, forward {forward}, structured {structured}"
+                );
+            }
         }
     }
 }

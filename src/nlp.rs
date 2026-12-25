@@ -429,6 +429,9 @@ impl Model<'_> {
         elastic: Option<f64>,
         trust: Option<&scp::TrustRegion<'_>>,
     ) -> Result<Solution, SqpError> {
+        #[cfg(feature = "trajectory-check")]
+        let _timer = crate::trajectory::profile::Phase::Qp.start();
+
         let n = p.x.len();
         let m = p.g.len();
         let extra = if elastic.is_some() { 2 * m } else { 0 };
