@@ -1182,3 +1182,315 @@ fn many_overlapping_equalities_preserve_prices_even_with_a_cost_shift() {
         assert!(r.kkt_residual <= 1e-8);
     }
 }
+
+mod funnel {
+    use super::*;
+    use jkopt::{SqpGlobalization::Funnel, solve_nlp_with_globalization};
+
+    struct Clearance;
+
+    impl Nlp for Clearance {
+        fn values(&self, x: &[f64], rows: &mut [f64]) -> f64 {
+            rows[0] = x[0] * x[0];
+            100. * x[0]
+        }
+
+        fn derivatives(&self, x: &[f64], grad: &mut [f64], jac: &mut Jacobian) {
+            grad[0] = 100.;
+            jac.push((0, 0, 2. * x[0]));
+        }
+    }
+
+    fn solve_clearance(
+        nlp: &dyn Nlp,
+        start: f64,
+        lower: f64,
+        settings: SqpSettings,
+    ) -> SqpSolution {
+        solve_nlp_with_globalization(
+            nlp,
+            &[start],
+            &Bounds::at_least(vec![lower]).unwrap(),
+            &Bounds::new(vec![0.], vec![2.]).unwrap(),
+            settings,
+            Funnel,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn restoration_recovers_the_original_price_on_a_curved_boundary() {
+        // At x = 1/4 the affine constraint requires x >= 2.125 outside the box.
+        // The large linear cost draws a penalized slack step towards zero.
+        for start in [0.25, 0.01] {
+            let r = solve_clearance(&Clearance, start, 1., SqpSettings::default());
+            assert_eq!(r.status, SqpStatus::Converged, "{r:?}");
+            assert!(r.kkt_residual <= 1e-6 && (r.x[0] - 1.).abs() <= 1e-6);
+            // Stationarity at the minimum gives 100 = 2 x y.
+            assert!((r.y[0] - 50.).abs() <= 1e-5, "{r:?}");
+        }
+    }
+
+    #[test]
+    fn restoration_charges_accepted_steps_and_keeps_slack_prices_private() {
+        let control = Control::new();
+        let settings = SqpSettings {
+            control: Some(control.clone()),
+            iteration_limit: 1,
+            ..SqpSettings::default()
+        };
+        let r = solve_clearance(&Clearance, 0.25, 1., settings);
+        assert_eq!((r.status, r.iterations), (SqpStatus::IterationLimit, 1));
+        assert_eq!(control.progress().iterations, 1);
+        assert!(r.objective > 25. && r.violation < 15. / 16., "{r:?}");
+        assert_eq!(r.y, [0.]);
+    }
+
+    #[test]
+    fn rejected_restoration_trials_preserve_the_accepted_point() {
+        struct Domain(Option<Control>);
+
+        impl Nlp for Domain {
+            fn values(&self, x: &[f64], rows: &mut [f64]) -> f64 {
+                if x[0] > 0.25 {
+                    if let Some(control) = &self.0 {
+                        control.cancel();
+                    } else {
+                        return f64::NAN;
+                    }
+                }
+                Clearance.values(x, rows)
+            }
+
+            fn derivatives(&self, x: &[f64], grad: &mut [f64], jac: &mut Jacobian) {
+                Clearance.derivatives(x, grad, jac);
+            }
+        }
+
+        for status in [
+            SqpStatus::TimeLimit,
+            SqpStatus::Interrupted,
+            SqpStatus::LineSearchFailed,
+        ] {
+            let control = (status == SqpStatus::Interrupted).then(Control::new);
+            let settings = SqpSettings {
+                control: control.clone(),
+                time_limit: (status == SqpStatus::TimeLimit).then_some(Duration::ZERO),
+                ..SqpSettings::default()
+            };
+            let r = solve_clearance(&Domain(control), 0.25, 1., settings);
+            assert_eq!((r.status, r.iterations), (status, 0), "{r:?}");
+            assert_eq!(r.x, [0.25]);
+            assert_eq!(r.y, [0.]);
+            assert_eq!((r.objective, r.violation), (25., 15. / 16.));
+        }
+    }
+
+    #[test]
+    fn stationary_violation_cannot_pass_the_original_kkt_check() {
+        // The first row has zero derivative at the seed but a feasible solution.
+        // The second is impossible anywhere in the box.
+        for (start, lower) in [(0., 1.), (2., 5.)] {
+            let r = solve_clearance(&Clearance, start, lower, SqpSettings::default());
+            assert_ne!(r.status, SqpStatus::Converged, "{r:?}");
+            assert_eq!(r.iterations, 0, "{r:?}");
+            assert_eq!(r.x, [start]);
+            assert_eq!(r.violation, 1.);
+            assert!(r.kkt_residual >= r.violation);
+        }
+    }
+
+    #[test]
+    fn pendulum_replays_from_an_infeasible_seed() {
+        let vars = Bounds::new([-3., -1.].repeat(HORIZON), [3., 1.].repeat(HORIZON)).unwrap();
+        let rows = Bounds::equal_to(vec![0.; HORIZON]).unwrap();
+        let initial = [0.; 2 * HORIZON];
+        let r = solve_nlp_with_globalization(
+            &Pendulum,
+            &initial,
+            &rows,
+            &vars,
+            SqpSettings::default(),
+            Funnel,
+        )
+        .unwrap();
+        assert_eq!(r.status, SqpStatus::Converged, "{r:?}");
+        assert!(r.kkt_residual <= 1e-6);
+        let (mut angle, mut velocity) = (INITIAL, 0.);
+
+        for &[next, torque] in r.x.as_chunks::<2>().0 {
+            assert!(torque.abs() <= 1.);
+            velocity += DT * (torque - angle.sin());
+            angle += DT * velocity;
+            assert!((next - angle).abs() < 1e-5, "{r:?}");
+        }
+
+        let reference = converged(&Pendulum, &initial, rows, vars);
+        assert!((r.objective - reference.objective).abs() < 1e-5);
+    }
+
+    #[test]
+    fn trust_region_recovers_when_the_initial_box_excludes_every_feasible_control() {
+        use jkopt::Device;
+        use jkopt::trajectory::{Dual, Method, Model, Shooting, Terms, Trajectory};
+
+        struct Integrator;
+
+        impl Model for Integrator {
+            fn dynamics(&self, _: usize, x: &[Dual], u: &[Dual], next: &mut [Dual]) {
+                next[0] = x[0] + u[0];
+            }
+
+            fn terminal(&self, x: &[Dual], terms: &mut Terms) {
+                terms.bound("minimum", x[0], 2.5, f64::INFINITY);
+                terms.cost(100. * x[0]);
+            }
+        }
+
+        let problem = Trajectory {
+            model: &Integrator,
+            initial: &[0.],
+            controls: &Bounds::new(vec![0.], vec![4.]).unwrap(),
+            scenarios: 0,
+            shooting: Shooting::Single,
+        };
+        let result = problem
+            .solve_with_globalization(
+                &[0.],
+                Method::Scp(Device::Cpu),
+                SqpSettings::default(),
+                Funnel,
+            )
+            .unwrap();
+        assert_eq!(result.report.status, SqpStatus::Converged, "{result:?}");
+        assert!(result.report.kkt_residual <= 1e-6 && result.report.violation <= 1e-6);
+        assert!((result.controls[0] - 2.5).abs() <= 1e-6, "{result:?}");
+        assert_eq!(result.states[0], result.controls);
+    }
+
+    #[test]
+    fn cancelled_objective_steps_keep_the_last_accepted_prices() {
+        struct Stop(Control);
+
+        impl Nlp for Stop {
+            fn values(&self, x: &[f64], g: &mut [f64]) -> f64 {
+                if x[0] > 0. {
+                    self.0.cancel();
+                }
+                g[0] = x[0];
+                x[0]
+            }
+
+            fn derivatives(&self, _: &[f64], grad: &mut [f64], jac: &mut Jacobian) {
+                grad[0] = 1.;
+                jac.push((0, 0, 1.));
+            }
+        }
+
+        let control = Control::new();
+        let r = solve_clearance(
+            &Stop(control.clone()),
+            0.,
+            1.,
+            SqpSettings {
+                control: Some(control),
+                ..SqpSettings::default()
+            },
+        );
+        assert_eq!(r.status, SqpStatus::Interrupted);
+        assert_eq!(r.iterations, 0);
+        assert_eq!(r.x, [0.]);
+        assert_eq!(r.y, [0.]);
+        assert_eq!(r.kkt_residual, 1.);
+    }
+
+    #[test]
+    fn repeated_line_search_failure_must_make_restoration_progress() {
+        use std::cell::Cell;
+
+        struct Domain(Control, Cell<usize>);
+
+        impl Nlp for Domain {
+            fn values(&self, x: &[f64], g: &mut [f64]) -> f64 {
+                let attempts = self.1.get() + 1;
+                self.1.set(attempts);
+
+                if attempts > 120 {
+                    self.0.cancel();
+                }
+
+                g[0] = x[1];
+
+                if x[0] < 0. { f64::NAN } else { x[0] }
+            }
+
+            fn derivatives(&self, _: &[f64], grad: &mut [f64], jac: &mut Jacobian) {
+                grad.copy_from_slice(&[1., 0.]);
+                jac.push((0, 1, 1.));
+            }
+        }
+
+        let control = Control::new();
+        let start = [0., f64::from_bits(2)];
+        let r = solve_nlp_with_globalization(
+            &Domain(control.clone(), Cell::new(0)),
+            &start,
+            &Bounds::equal_to(vec![0.]).unwrap(),
+            &Bounds::free(2),
+            SqpSettings {
+                control: Some(control),
+                tolerance: f64::from_bits(1),
+                ..SqpSettings::default()
+            },
+            Funnel,
+        )
+        .unwrap();
+        assert_ne!(r.status, SqpStatus::Interrupted);
+        assert_ne!(r.status, SqpStatus::Converged);
+        // A solver retaining subnormals can restore the equality exactly.
+        assert!(r.iterations <= 1);
+        assert_eq!(r.x[0], 0.);
+
+        if r.iterations == 0 {
+            assert_eq!(r.x, start);
+        } else {
+            assert!(r.violation < start[1]);
+        }
+    }
+
+    #[test]
+    fn two_rows_share_one_width_and_objective_failure_requires_backtracking() {
+        struct Curves(f64, f64);
+
+        impl Nlp for Curves {
+            fn values(&self, x: &[f64], g: &mut [f64]) -> f64 {
+                g.fill(self.0 * x[0].powi(2));
+                self.1 * x[0].powi(2) - x[0]
+            }
+
+            fn derivatives(&self, x: &[f64], grad: &mut [f64], jac: &mut Jacobian) {
+                grad[0] = 2. * self.1 * x[0] - 1.;
+
+                for i in 0..2 {
+                    jac.push((i, 0, 2. * self.0 * x[0]));
+                }
+            }
+        }
+
+        for (case, expected) in [(Curves(80., 0.), 0.5), (Curves(0., 2.), 0.25)] {
+            let r = solve_nlp_with_globalization(
+                &case,
+                &[0.],
+                &Bounds::at_most(vec![1.; 2]).unwrap(),
+                &Bounds::free(1),
+                SqpSettings {
+                    iteration_limit: 1,
+                    ..SqpSettings::default()
+                },
+                Funnel,
+            )
+            .unwrap();
+            assert_eq!(r.x, [expected]);
+        }
+    }
+}

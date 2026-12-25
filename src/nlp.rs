@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod active;
+mod funnel;
 mod lbfgs;
 pub(crate) mod lifting;
 mod newton;
@@ -35,6 +36,22 @@ pub trait Nlp {
     /// Jacobian entries as zero-based `(row, variable, derivative)` triplets.
     /// The vector starts empty. Repeated entries are summed.
     fn derivatives(&self, x: &[f64], gradient: &mut [f64], jacobian: &mut Vec<(usize, usize, f64)>);
+}
+
+/// How a local constrained solve decides whether to accept a trial point.
+///
+/// Use with [`solve_nlp_with_globalization`],
+/// [`crate::trajectory::Trajectory::solve_with_globalization`] or
+/// [`crate::flight::Controller::with_globalization`]. Models without
+/// nonlinear rows retain their existing bound-constrained solver.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SqpGlobalization {
+    /// Combine the objective and absolute row violations in a merit function.
+    #[default]
+    Merit,
+    /// Limit total row violation by a narrowing funnel. An inconsistent
+    /// linearization can trigger a phase that only seeks feasibility.
+    Funnel,
 }
 
 /// Options for [`solve_nlp`]. Both tolerances must be finite and positive.
@@ -351,6 +368,21 @@ impl Hessian {
         }
     }
 
+    fn quadratic(&self, step: &[f64]) -> f64 {
+        match self {
+            Hessian::Dense(matrix) => matrix
+                .chunks_exact(step.len())
+                .zip(step)
+                .map(|(row, s)| s * dot(row, step))
+                .sum::<f64>(),
+            Hessian::Scaled(metric) => step
+                .iter()
+                .enumerate()
+                .map(|(i, s)| s * s * metric.at(i))
+                .sum(),
+        }
+    }
+
     fn update(&mut self, step: &[f64], change: Vec<f64>, lifting: Option<&Lifting<'_>>) {
         match self {
             Self::Dense(b) => match lifting {
@@ -461,13 +493,33 @@ fn shifted(bounds: &Bounds, at: &[f64], extra: usize) -> Result<Bounds, SqpError
     .map_err(|_| SqpError::InvalidSubproblem)
 }
 
+enum Subproblem<'a> {
+    Hard(&'a Hessian),
+    Penalized(&'a Hessian, f64),
+    Restoration,
+}
+
 impl Model<'_> {
+    fn primary_step(
+        &self,
+        p: &Point,
+        d: &Derivatives,
+        b: &mut Hessian,
+    ) -> Option<(Vec<f64>, Vec<f64>)> {
+        match b {
+            Hessian::Dense(dense) => {
+                let l = cholesky(dense, p.x.len());
+                self.active_step(p, &d.gradient, &d.jacobian, &l)
+            }
+            Hessian::Scaled(metric) => self.sparse_step(p, &d.gradient, &d.jacobian, metric),
+        }
+    }
+
     fn qp(
         &self,
         p: &Point,
         d: &Derivatives,
-        b: &Hessian,
-        elastic: Option<f64>,
+        subproblem: Subproblem<'_>,
         trust: Option<&scp::TrustRegion<'_>>,
     ) -> Result<Solution, SqpError> {
         #[cfg(feature = "trajectory-check")]
@@ -475,9 +527,19 @@ impl Model<'_> {
 
         let n = p.x.len();
         let m = p.g.len();
+        let (b, elastic) = match subproblem {
+            Subproblem::Hard(b) => (Some(b), None),
+            Subproblem::Penalized(b, weight) => (Some(b), Some(weight)),
+            Subproblem::Restoration => (None, Some(1.)),
+        };
         let extra = if elastic.is_some() { 2 * m } else { 0 };
         let size = n + extra;
-        let mut cost = d.gradient.clone();
+        let mut cost = if b.is_some() {
+            d.gradient.clone()
+        } else {
+            vec![0.; n]
+        };
+
         let a = if let Some(weight) = elastic {
             // Each pair of nonnegative slacks relaxes both sides of one row.
             cost.resize(size, weight);
@@ -496,7 +558,10 @@ impl Model<'_> {
         };
 
         let hessian = match b {
-            Hessian::Dense(b) => {
+            // Restoration minimizes linearized L1 violation plus ½‖step‖².
+            // Slack prices and curvature are independent of the objective.
+            None => Csr::from_triplets(size, size, (0..n).map(|i| (i, i, 1.))),
+            Some(Hessian::Dense(b)) => {
                 let entries = b
                     .iter()
                     .enumerate()
@@ -504,7 +569,7 @@ impl Model<'_> {
                     .map(|(i, &v)| (i / n, i % n, v));
                 Csr::from_triplets(size, size, entries.chain((n..size).map(|i| (i, i, 1.))))
             }
-            Hessian::Scaled(metric) => Csr::from_triplets(
+            Some(Hessian::Scaled(metric)) => Csr::from_triplets(
                 size,
                 size,
                 (0..size).map(|i| (i, i, if i < n { metric.at(i) } else { 1. })),
@@ -551,13 +616,46 @@ impl Model<'_> {
         let mut solver =
             Solver::new_qp(&problem, settings).map_err(|_| SqpError::InvalidSubproblem)?;
 
-        if let Some(region) = trust {
+        // The original multipliers have no role in the feasibility QP.
+        if let Some(region) = trust
+            && b.is_some()
+        {
             solver
                 .warm_start(&vec![0.; size], region.prices)
                 .map_err(|_| SqpError::InvalidSubproblem)?;
         }
 
         Ok(solver.solve())
+    }
+
+    // A large additive constant can round every cost on the bracket to the
+    // same value. Use the integral of the two gradients only when that
+    // estimate fits within the rounding error of the reported cost.
+    fn rounded_change(
+        &self,
+        p: &Point,
+        d: &Derivatives,
+        next: &Point,
+    ) -> Result<Option<f64>, SqpStatus> {
+        if next.objective != p.objective || p.objective == 0. {
+            return Ok(None);
+        }
+
+        let derivative = self.derivatives(&next.x);
+
+        if let Some(status) = self.stopped() {
+            return Err(status);
+        }
+
+        Ok(derivative.ok().and_then(|derivative| {
+            let delta = next
+                .x
+                .iter()
+                .enumerate()
+                .map(|(i, x)| (x - p.x[i]) * (0.5 * d.gradient[i] + 0.5 * derivative.gradient[i]))
+                .sum::<f64>();
+            (delta.abs() <= f64::EPSILON * p.objective.abs()).then_some(delta)
+        }))
     }
 
     fn search(
@@ -629,30 +727,8 @@ impl Model<'_> {
                 }
                 let mut accepted = accepts(&next, alpha);
 
-                // An additive constant can round every cost on the
-                // bracket to the same value. On a tie, estimate the
-                // unresolved change by integrating the two gradients.
-                // Keep the actual penalty and require the estimate to
-                // fit within the rounding error of the reported cost.
-                if !accepted && next.objective == p.objective && p.objective != 0. {
-                    let derivative = self.derivatives(&next.x);
-
-                    if let Some(status) = self.stopped() {
-                        return Err(status);
-                    }
-
-                    if let Ok(derivative) = derivative {
-                        let delta = next
-                            .x
-                            .iter()
-                            .enumerate()
-                            .map(|(i, x)| {
-                                (x - p.x[i]) * (0.5 * d.gradient[i] + 0.5 * derivative.gradient[i])
-                            })
-                            .sum::<f64>();
-                        accepted = delta.abs() <= f64::EPSILON * p.objective.abs()
-                            && delta + penalty_change(&next) <= 1e-4 * alpha * slope;
-                    }
+                if !accepted && let Some(delta) = self.rounded_change(p, d, &next)? {
+                    accepted = delta + penalty_change(&next) <= 1e-4 * alpha * slope;
                 }
 
                 // Even a tiny displacement can leave a large violation in
@@ -746,18 +822,62 @@ pub fn solve_nlp(
     vars: &Bounds,
     settings: SqpSettings,
 ) -> Result<SqpSolution, SqpError> {
-    solve_local(
-        nlp,
-        initial,
-        rows,
-        vars,
-        settings,
-        LocalMethod::LineSearch { scenarios: 0 },
-        None,
-    )
+    solve_nlp_with_globalization(nlp, initial, rows, vars, settings, SqpGlobalization::Merit)
+}
+
+/// Solve a smooth problem with the selected acceptance and restoration rule.
+/// [`solve_nlp`] is equivalent to using [`SqpGlobalization::Merit`].
+/// The step limit includes accepted feasibility steps. A failed
+/// linearization is a local failure and cannot establish infeasibility
+/// of the nonlinear model.
+///
+/// # Errors
+///
+/// As for [`solve_nlp`]. Nonfinite initial total violation is rejected
+/// when the funnel needs that total to set its width.
+///
+/// ```
+/// use jkopt::{Bounds, Nlp, SqpGlobalization, SqpSettings, SqpStatus, solve_nlp_with_globalization};
+/// struct Square;
+/// impl Nlp for Square {
+///     fn values(&self, x: &[f64], g: &mut [f64]) -> f64 {
+///         g[0] = x[0] * x[0];
+///         x[0]
+///     }
+///     fn derivatives(&self, x: &[f64], grad: &mut [f64], jac: &mut Vec<(usize, usize, f64)>) {
+///         grad[0] = 1.;
+///         jac.push((0, 0, 2. * x[0]));
+///     }
+/// }
+/// let r = solve_nlp_with_globalization(&Square, &[0.25], &Bounds::equal_to(vec![1.])?,
+///     &Bounds::new(vec![0.], vec![2.])?, SqpSettings::default(), SqpGlobalization::Funnel)?;
+/// assert_eq!(r.status, SqpStatus::Converged);
+/// assert!((r.x[0] - 1.).abs() <= 1e-6);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn solve_nlp_with_globalization(
+    nlp: &dyn Nlp,
+    initial: &[f64],
+    rows: &Bounds,
+    vars: &Bounds,
+    settings: SqpSettings,
+    globalization: SqpGlobalization,
+) -> Result<SqpSolution, SqpError> {
+    let method = match globalization {
+        SqpGlobalization::Funnel if !rows.is_empty() => LocalMethod::Funnel {
+            trust: None,
+            scenarios: 0,
+        },
+        _ => LocalMethod::LineSearch { scenarios: 0 },
+    };
+    solve_local(nlp, initial, rows, vars, settings, method, None)
 }
 
 pub(crate) enum LocalMethod<'a> {
+    Funnel {
+        trust: Option<crate::Device>,
+        scenarios: usize,
+    },
     LineSearch {
         scenarios: usize,
     },
@@ -806,6 +926,9 @@ pub(crate) fn solve_local<'a>(
     let d = model.derivatives(&p.x)?;
 
     let result = match method {
+        LocalMethod::Funnel { trust, scenarios } => {
+            funnel::solve(&mut model, p, d, trust, scenarios, lifting.as_deref_mut())?
+        }
         LocalMethod::LineSearch { scenarios } => {
             sqp(&mut model, p, d, scenarios, lifting.as_deref_mut())?
         }
@@ -1017,13 +1140,7 @@ fn sqp<'a>(
                 break 'solve status;
             }
 
-            let trial = match b {
-                Hessian::Dense(dense) => {
-                    let l = cholesky(dense, n);
-                    model.active_step(&p, &d.gradient, &d.jacobian, &l)
-                }
-                Hessian::Scaled(metric) => model.sparse_step(&p, &d.gradient, &d.jacobian, metric),
-            };
+            let trial = model.primary_step(&p, &d, b);
 
             let step = if let Some((step, prices)) = trial {
                 y = prices;
@@ -1032,10 +1149,15 @@ fn sqp<'a>(
                 if let Some(status) = model.stopped() {
                     break 'solve status;
                 }
-                let mut qp = model.qp(&p, &d, b, None, None)?;
+                let mut qp = model.qp(&p, &d, Subproblem::Hard(b), None)?;
 
                 if qp.status != Status::Optimal && !rows.is_empty() && model.stopped().is_none() {
-                    qp = model.qp(&p, &d, b, Some(norm(&weights).max(10.)), None)?;
+                    qp = model.qp(
+                        &p,
+                        &d,
+                        Subproblem::Penalized(b, norm(&weights).max(10.)),
+                        None,
+                    )?;
                 }
                 if let Some(status) = model.stopped() {
                     break 'solve status;
@@ -1113,7 +1235,14 @@ fn sqp<'a>(
         iterations += 1;
 
         if let Some(lift) = lifting.as_deref_mut()
-            && lift.condense(model, (&mut p, &mut d, &mut y), b, previous, iterations)
+            && lift.condense(
+                model,
+                (&mut p, &mut d, &mut y),
+                b,
+                previous,
+                iterations,
+                |_, _| true,
+            )
         {
             weights = lift.keep(&weights);
             small = false;

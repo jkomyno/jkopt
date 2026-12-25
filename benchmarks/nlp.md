@@ -54,6 +54,46 @@ maximum. Row multipliers are positive for lower bounds and negative for
 upper bounds. Feasibility and stationarity are checked in the original
 units, so changing units can affect the stopping test.
 
+## Funnel acceptance
+
+`solve_nlp` uses an L1 merit function by default. To try the
+[funnel](../src/nlp/funnel.rs), call
+`solve_nlp_with_globalization(model, seed, rows, vars, settings, SqpGlobalization::Funnel)`.
+This changes constrained steps only. Smooth models without rows use the
+same box or unconstrained solver. The [paired measurements](funnel.md)
+include a curved constraint where the merit search stops at an infeasible
+point and the funnel recovers feasibility.
+
+The rule follows [Kiessling, Leyffer and Vanaret, Algorithm 2](https://optimization-online.org/wp-content/uploads/2024/09/A-Unified-Funnel-Restoration-SQP-Algorithm.pdf#page=9).
+For a box-projected point let $h$ be the sum of distances of all row
+values to their intervals. The initial width is $\tau=\max(100,1.25h)$.
+Every trial must stay inside the width. Compute the predicted objective
+decrease $D=-\nabla f^\top d-d^\top B d/2$ once for the full direction.
+
+* If $D\ge0.999h^2$, require an objective decrease of at least
+  $10^{-4}\alpha D$ and keep the width unchanged.
+* Otherwise require $h_{trial}\le0.99\tau$ and replace the width by
+  $(h_{trial}+\tau)/2$ on acceptance.
+
+Backtracking halves $\alpha$ while retaining the original test. A
+second-order correction or a shooting reset must pass the same test.
+Trust-region steps use $\alpha=1$ and shrink the box on rejection.
+
+If the quadratic subproblem is infeasible, restoration minimizes the
+**linearized** L1 violation plus $\|d\|^2/2$. The same recovery is
+available after search exhaustion with a violated row. Restoration
+requires a decrease in actual L1 violation of at least $10^{-4}\alpha$
+times the predicted reduction in violation. It freezes the curvature
+model and discards slack prices. The original subproblem must become
+feasible again and $h$ must fall to $0.99\min(\tau,h_{entry})$ or
+below before resuming the objective search. On return the width narrows
+as for a feasibility step.
+
+Both phases share time, cancellation and accepted-step limits. Only the
+original KKT check can report convergence. The reported `violation` is
+still the **maximum** row distance. Failure of a local linearization
+cannot prove infeasibility of the nonlinear problem.
+
 ## Large constrained problems
 
 Run the five models at 256, 1,024 and 70,000 variables with `--large`.

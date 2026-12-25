@@ -63,7 +63,10 @@ mod sparse;
 pub mod trajectory;
 
 pub use mps::{MpsError, MpsErrorKind, MpsModel, parse_mps, parse_qps};
-pub use nlp::{Nlp, SqpError, SqpSettings, SqpSolution, SqpStatus, solve_nlp};
+pub use nlp::{
+    Nlp, SqpError, SqpGlobalization, SqpSettings, SqpSolution, SqpStatus, solve_nlp,
+    solve_nlp_with_globalization,
+};
 pub use pdlp::milp::{
     BatchError, Incumbent, Indicator, MilpError, MilpMethod, MilpSolution, MilpStatus,
     relaxation_batch, solve_milp, solve_milp_with_hint, solve_milp_with_indicators,

@@ -377,6 +377,24 @@ impl Model<'_> {
                         return None;
                     }
                 } else if miss > worst {
+                    // Nearly parallel rows can exchange places indefinitely
+                    // over the rounding error of a projected dot product.
+                    // Keep the box exact and respect both residual tolerances.
+                    if k > 0
+                        && i < m
+                        && miss <= self.settings.tolerance.min(1e-10 * (1. + target.abs()))
+                    {
+                        let (js, vs) = jacobian.row(i);
+                        let size = js
+                            .iter()
+                            .zip(vs)
+                            .map(|(&j, v)| (v * z[j as usize]).abs())
+                            .sum::<f64>();
+
+                        if size.is_finite() && miss <= 8. * f64::EPSILON * size {
+                            continue;
+                        }
+                    }
                     worst = miss;
                     add = Some(Face {
                         index: i,
@@ -385,6 +403,7 @@ impl Model<'_> {
                     });
                 }
             }
+
             if let Some(face) = add {
                 active[face.index] = Some(face.target);
                 faces.push(face);
@@ -435,6 +454,34 @@ mod tests {
             let (step, prices) = project_pair(-3., 3., 4. * s).unwrap();
             assert_eq!(step, [s, s]);
             assert_eq!(prices, [0., -3. * s]);
+        }
+    }
+
+    #[test]
+    fn proportional_rows_keep_real_tightenings() {
+        let vars = Bounds::free(2);
+        let jacobian = Csr::from_triplets(2, 2, [(0, 0, 0.1), (1, 0, 0.2)]).unwrap();
+
+        for change in [0., 1e-9] {
+            let rows = Bounds::at_most(vec![0.02 - change, 0.04]).unwrap();
+            let model = Model {
+                nlp: &Pair,
+                rows: &rows,
+                vars: &vars,
+                settings: Default::default(),
+                start: crate::nlp::Instant::now(),
+            };
+            let p = model.evaluate(vec![0.; 2]).unwrap();
+            let (step, y) = model
+                .active_step(&p, &[-1., 0.], &jacobian, &identity(2))
+                .unwrap();
+            assert!((step[0] - (0.2 - 10. * change)).abs() < 1e-15);
+            assert!(y.iter().all(|v| *v <= 0.));
+            assert!((0.1 * y[0] + 0.2 * y[1] - (step[0] - 1.)).abs() < 1e-14);
+
+            if change > 0. {
+                assert_eq!(y[1], 0.);
+            }
         }
     }
 

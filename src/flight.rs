@@ -27,7 +27,10 @@ use std::time::Instant;
 use web_time::Instant;
 
 use crate::trajectory::{Adaptation, Method, Report, Shooting};
-use crate::{Bounds, Csr, Precision, Settings, Solver, SqpError, SqpSettings, SqpStatus, Status};
+use crate::{
+    Bounds, Csr, Precision, Settings, Solver, SqpError, SqpGlobalization, SqpSettings, SqpStatus,
+    Status,
+};
 
 /// Planar state at a sampling instant. Heading is counterclockwise from the x axis.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -308,6 +311,7 @@ pub struct Controller {
     warm: Option<Cache>,
     last: Option<Diagnostics>,
     method: Method,
+    globalization: SqpGlobalization,
     shooting: ShootingPolicy,
     seed_policy: SeedPolicy,
 }
@@ -456,6 +460,7 @@ impl Controller {
             links,
             warm: None,
             method: Method::default(),
+            globalization: SqpGlobalization::default(),
             shooting: ShootingPolicy::Fixed(Shooting::default()),
             seed_policy: SeedPolicy::default(),
             last: None,
@@ -466,6 +471,22 @@ impl Controller {
     #[must_use]
     pub fn with_method(mut self, method: Method) -> Self {
         self.method = method;
+        self
+    }
+
+    /// Apply a step acceptance rule to each local solve. The default is
+    /// [`SqpGlobalization::Merit`]. Assignment and final replay are unchanged.
+    ///
+    /// ```
+    /// use jkopt::{SqpGlobalization, flight::{Controller, Model}};
+    /// let controller = Controller::new(Model::default(), vec![])?
+    ///     .with_globalization(SqpGlobalization::Funnel);
+    /// assert!(controller.last_report().is_none());
+    /// # Ok::<(),jkopt::flight::Error>(())
+    /// ```
+    #[must_use]
+    pub fn with_globalization(mut self, globalization: SqpGlobalization) -> Self {
+        self.globalization = globalization;
         self
     }
 
@@ -672,6 +693,7 @@ impl Controller {
             cached,
             self.seed_policy,
             self.method,
+            self.globalization,
             self.shooting,
             &budget,
         )?;

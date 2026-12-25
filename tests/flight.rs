@@ -881,3 +881,125 @@ fn gated_seed_compares_guarded_margins_even_for_a_safe_chord() -> Result<(), Err
     assert!(!plan.warm_started);
     Ok(())
 }
+
+#[test]
+fn funnel_respects_tight_separation_and_disc_clearance_together() -> Result<(), Error> {
+    use jkopt::{Device, SqpGlobalization, SqpStatus, trajectory::Method};
+
+    let model = Model {
+        max_turn: 0.,
+        ..Model::default()
+    };
+
+    let initial = [at(0., 0.), at(1.5, 0.)];
+    let paths = [Scenario {
+        positions: vec![vec![[1.1, 0.], [1.5, 0.]]],
+    }];
+
+    let disc = Disc {
+        center: [2.2, 0.],
+        radius: 0.5,
+    };
+
+    for method in [Method::Sqp, Method::Scp(Device::Cpu)] {
+        let mut fleet = Controller::new(model, vec![])?
+            .with_method(method)
+            .with_globalization(SqpGlobalization::Funnel);
+        let plan = fleet.step(&initial, &paths, &[disc], SqpSettings::default())?;
+        assert_eq!(plan.roles, [0, 1]);
+        let report = fleet.last_report().unwrap();
+        assert_eq!(report.status, SqpStatus::Converged);
+        assert!(report.violation <= 1e-6 && report.kkt_residual <= 1e-6);
+
+        // The unconstrained thrusts are (1, 0). Separation permits a
+        // difference of 0.5 and the disc caps the leading thrust at 0.2.
+        // Both limits bind at the minimum. The closest point on each
+        // straight chord is its endpoint.
+        let step = &plan.steps[0];
+        let rear = model.advance(initial[0], step.inputs[0]).position[0];
+        let front = model.advance(initial[1], step.inputs[1]).position[0];
+        assert!(
+            (rear - 0.7).abs() < 1e-5 && (front - 1.7).abs() < 1e-5,
+            "{plan:?}"
+        );
+        assert!(front - rear >= model.separation);
+        assert!(disc.center[0] - front >= disc.radius);
+    }
+    Ok(())
+}
+
+#[test]
+fn funnel_cold_start_across_parallel_clearance_rows() -> Result<(), Error> {
+    use jkopt::{SqpGlobalization, SqpStatus};
+    let model = Model {
+        drag: 0.05,
+        ..Model::default()
+    };
+
+    let initial = [0., 1.1].map(|y| State {
+        speed: 0.5,
+        ..at(0., y)
+    });
+
+    let paths = [Scenario {
+        positions: (1..=3)
+            .map(|k| {
+                let x = 0.6 * k as f64;
+                vec![[x, 1.1 - 0.4], [x, 0.4]]
+            })
+            .collect(),
+    }];
+
+    for rule in [SqpGlobalization::Merit, SqpGlobalization::Funnel] {
+        let mut controller = Controller::new(model, vec![])?.with_globalization(rule);
+        let plan = controller.step(&initial, &paths, &[], SqpSettings::default())?;
+        let report = controller.last_report().unwrap();
+        assert_eq!(report.status, SqpStatus::Converged);
+        assert!(report.kkt_residual <= 1e-6);
+
+        for step in &plan.steps {
+            let [x, y] = step.states[0].position;
+            let [u, v] = step.states[1].position;
+            assert!((x - u).hypot(y - v) >= model.separation);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn funnel_adaptive_shooting_replays_every_accepted_segment() -> Result<(), Error> {
+    use jkopt::{Device, SqpGlobalization, SqpStatus, trajectory::Method};
+    use std::num::NonZeroUsize;
+    let model = Model {
+        drag: 0.05,
+        ..Model::default()
+    };
+
+    let initial = State {
+        speed: 0.5,
+        ..at(0., 0.)
+    };
+
+    let paths = [Scenario {
+        positions: (1..=4).map(|k| vec![[0.6 * k as f64, 0.1]]).collect(),
+    }];
+
+    for method in [Method::Sqp, Method::Scp(Device::Cpu)] {
+        let mut fleet = Controller::new(model, vec![])?
+            .with_method(method)
+            .with_globalization(SqpGlobalization::Funnel)
+            .with_adaptive_shooting(NonZeroUsize::MIN);
+        let plan = fleet.step(&[initial], &paths, &[], SqpSettings::default())?;
+        let report = fleet.last_report().unwrap();
+        assert_eq!(report.status, SqpStatus::Converged);
+        assert!(report.iterations > 0 && report.kkt_residual <= 1e-6);
+        assert!(fleet.last_adaptation().is_some());
+        let mut state = initial;
+
+        for step in plan.steps {
+            state = model.advance(state, step.inputs[0]);
+            assert_eq!(state, step.states[0]);
+        }
+    }
+    Ok(())
+}

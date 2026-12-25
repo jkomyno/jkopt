@@ -1,4 +1,8 @@
-//! Smooth nonlinear models with analytically known solutions.
+//! Smooth nonlinear models with known solutions or an independent replay.
+
+#[cfg(feature = "trajectory-check")]
+#[path = "nlp/funnel.rs"]
+mod funnel;
 
 use jkopt::{Bounds, Nlp, SqpSettings, solve_nlp};
 use std::time::{Duration, Instant};
@@ -182,17 +186,23 @@ fn large(n: usize) {
     );
 }
 
-fn run(name: &str, problem: &dyn Nlp, x: &[f64], rows: Bounds, vars: Bounds, target: &[f64]) {
-    let settings = SqpSettings {
+fn settings(n: usize) -> SqpSettings {
+    SqpSettings {
         tolerance: 1e-8,
-        time_limit: Some(Duration::from_secs(if x.len() == 1_000_000 {
-            15
-        } else {
-            2
-        })),
+        time_limit: Some(Duration::from_secs(if n == 1_000_000 { 15 } else { 2 })),
         ..SqpSettings::default()
-    };
+    }
+}
 
+fn point_error(x: &[f64], target: &[f64]) -> f64 {
+    x.iter()
+        .zip(target)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0., f64::max)
+}
+
+fn run(name: &str, problem: &dyn Nlp, x: &[f64], rows: Bounds, vars: Bounds, target: &[f64]) {
+    let settings = settings(x.len());
     let start = Instant::now();
     let r = match solve_nlp(problem, x, &rows, &vars, settings) {
         Ok(r) => r,
@@ -207,11 +217,7 @@ fn run(name: &str, problem: &dyn Nlp, x: &[f64], rows: Bounds, vars: Bounds, tar
     };
 
     let seconds = start.elapsed().as_secs_f64();
-    let error =
-        r.x.iter()
-            .zip(target)
-            .map(|(a, b)| (a - b).abs())
-            .fold(0., f64::max);
+    let error = point_error(&r.x, target);
 
     println!(
         "{name}\t{}\t{:?}\t{}\t{seconds}\t{}\t{}\t{}\t{error}",
@@ -225,6 +231,17 @@ fn run(name: &str, problem: &dyn Nlp, x: &[f64], rows: Bounds, vars: Bounds, tar
 }
 
 fn main() {
+    if std::env::args().any(|a| a == "--funnel") {
+        #[cfg(feature = "trajectory-check")]
+        return funnel::run();
+
+        #[cfg(not(feature = "trajectory-check"))]
+        {
+            eprintln!("--funnel requires --features trajectory-check");
+            std::process::exit(2);
+        }
+    }
+
     println!("problem\tn\tstatus\tsteps\tseconds\tobjective\tviolation\tkkt\tpoint_error");
     if std::env::args().any(|a| a == "--million") {
         large(1_000_000);
@@ -239,6 +256,10 @@ fn main() {
         return;
     }
 
+    small(run);
+}
+
+fn small(mut run: impl FnMut(&str, &dyn Nlp, &[f64], Bounds, Bounds, &[f64])) {
     for n in [2, 32, 256] {
         run(
             "valley",

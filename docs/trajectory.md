@@ -120,7 +120,7 @@ boxes, propagates the seed and initializes all auxiliary variables.
   This shortens sensitivity chains at the cost of more variables and rows.
 * `Method::Sqp` uses the existing quasi-Newton solver and line search.
 * `Method::Scp(Device::Cpu)` solves each linearization within a box trust
-  region. It compares predicted and actual decreases in the objective plus
+  region. By default it compares predicted and actual decreases in the objective plus
   an absolute row penalty. Poor agreement shrinks the radius and good
   agreement expands it. On CPU the solver tries an active-set solve first
   with up to 128 variables and 256 rows. It can pass the same problem to
@@ -146,6 +146,14 @@ can isolate a coordinate. Other blocks keep their curvature. SCP uses a
 diagonal model above 128 variables. Its device applies to the double-precision
 QP solve. Backend support depends on the build and hardware. Grids are
 unsupported, and the synchronous WebAssembly API requires CPU execution.
+
+Both methods default to `SqpGlobalization::Merit`. For problems with
+rows, `solve_with_globalization(seed, method, settings, SqpGlobalization::Funnel)`
+uses a [funnel and feasibility restoration](../benchmarks/nlp.md#funnel-acceptance).
+It limits the sum of row violations and can temporarily put the original
+objective aside when its linearized constraints are infeasible. Each
+accepted restoration step consumes one iteration. The controller also
+supports this option with adaptive shooting.
 
 Check `report.status == SqpStatus::Converged` **and**
 `report.violation <= settings.tolerance`. The KKT residual describes the

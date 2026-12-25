@@ -44,7 +44,7 @@ use web_time::Instant;
 
 pub use crate::nlp::lifting::Adaptation;
 use crate::nlp::{LocalMethod, lifting::Lifting};
-use crate::{Bounds, Device, Nlp, SqpError, SqpSettings, SqpStatus};
+use crate::{Bounds, Device, Nlp, SqpError, SqpGlobalization, SqpSettings, SqpStatus};
 pub use dual::Dual;
 
 /// Local optimization algorithm.
@@ -490,7 +490,37 @@ impl Trajectory<'_> {
         method: Method,
         settings: SqpSettings,
     ) -> Result<Solution, SqpError> {
-        self.optimize(seed, method, settings, None, None)
+        self.solve_with_globalization(seed, method, settings, SqpGlobalization::Merit)
+    }
+
+    /// Choose how to accept SQP line-search or SCP trust-region steps.
+    /// The budget covers feasibility restoration and the final replay.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::solve`] and [`crate::solve_nlp_with_globalization`].
+    ///
+    /// ```
+    /// use jkopt::{Bounds,SqpGlobalization,SqpSettings,trajectory::{Dual,Method,Model,Shooting,Terms,Trajectory}};
+    /// struct Cart;
+    /// impl Model for Cart {
+    ///     fn dynamics(&self, _:usize,x:&[Dual],u:&[Dual],out:&mut [Dual]) { out[0]=x[0]+u[0]; }
+    ///     fn terminal(&self,x:&[Dual],t:&mut Terms) { t.bound("end",x[0],1.,1.); }
+    /// }
+    /// let p=Trajectory { model:&Cart, initial:&[0.], controls:&Bounds::free(1),
+    ///     shooting:Shooting::Single,scenarios:0 };
+    /// let plan=p.solve_with_globalization(&[0.],Method::Sqp,SqpSettings::default(),SqpGlobalization::Funnel)?;
+    /// assert!(plan.report.violation<=1e-6);
+    /// # Ok::<(),jkopt::SqpError>(())
+    /// ```
+    pub fn solve_with_globalization(
+        &self,
+        seed: &[f64],
+        method: Method,
+        settings: SqpSettings,
+        globalization: SqpGlobalization,
+    ) -> Result<Solution, SqpError> {
+        self.optimize(seed, method, settings, globalization, None, None)
     }
 
     /// During multiple shooting, try forward state resets and switch to
@@ -532,7 +562,14 @@ impl Trajectory<'_> {
         settings: SqpSettings,
     ) -> Result<(Solution, Adaptation), SqpError> {
         let mut changes = Adaptation::default();
-        let solution = self.optimize(seed, method, settings, None, Some(&mut changes))?;
+        let solution = self.optimize(
+            seed,
+            method,
+            settings,
+            SqpGlobalization::Merit,
+            None,
+            Some(&mut changes),
+        )?;
         Ok((solution, changes))
     }
 
@@ -566,6 +603,7 @@ impl Trajectory<'_> {
             seed,
             Method::Scp(device),
             settings,
+            SqpGlobalization::Merit,
             Some(&mut remaining),
             None,
         )?;
@@ -577,11 +615,12 @@ impl Trajectory<'_> {
         Ok(solution)
     }
 
-    fn optimize(
+    pub(crate) fn optimize(
         &self,
         seed: &[f64],
         method: Method,
         mut settings: SqpSettings,
+        globalization: SqpGlobalization,
         trial_budget: Option<&mut dyn FnMut(u64) -> Duration>,
         adaptive: Option<&mut Adaptation>,
     ) -> Result<Solution, SqpError> {
@@ -656,6 +695,15 @@ impl Trajectory<'_> {
         let tolerance = settings.tolerance;
         let control = settings.control.clone();
         let method = match method {
+            _ if globalization == SqpGlobalization::Funnel && !rows.is_empty() => {
+                LocalMethod::Funnel {
+                    trust: match method {
+                        Method::Sqp => None,
+                        Method::Scp(device) => Some(device),
+                    },
+                    scenarios: self.scenarios,
+                }
+            }
             Method::Sqp => LocalMethod::LineSearch {
                 scenarios: self.scenarios,
             },

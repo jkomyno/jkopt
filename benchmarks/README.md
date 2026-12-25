@@ -31,6 +31,7 @@ From the repository root, run `mise trust` once in a fresh clone.
 | [Compare derivative paths and controller budgets](trajectory.md) | `mise exec -- cargo bench --locked --bench trajectory -- --scaling` |
 | [Compare MILP incumbent hints across cost changes](milp-hints.md) | `mise exec -- cargo test --release --locked --test milp hints_follow_one_cost_change_per_solve -- --nocapture` |
 | [Measure host timing and fallback use at 50 and 200 Hz](onboard.md) | `mise exec -- cargo bench --locked --bench onboard` |
+| [Compare merit and funnel SQP](funnel.md) | `mise exec -- cargo bench --locked -p jkopt --features trajectory-check --bench nlp -- --funnel` and `mise exec -- cargo bench --locked -p jkopt-flight --bench trajectory -- --funnel` |
 | Test the nonlinear solver without downloads | `mise exec -- cargo bench --locked --bench nlp` |
 | [Check accuracy on ill-conditioned NLPs, LPs and QPs](conditioning.md) | `mise exec -- cargo bench --locked --bench conditioning` |
 | [Replay the three public Orion comparisons](orion.md) | `mise exec -- uv run scripts/check_orion.py` |

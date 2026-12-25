@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use super::{
     Bounds, Derivatives, Hessian, Model, Point, Progress, SqpError, SqpSolution, SqpStatus, Status,
-    cholesky, dot, lifting::Lifting, norm, project,
+    Subproblem, cholesky, dot, lifting::Lifting, norm, project,
 };
 use crate::Device;
 
@@ -12,6 +12,50 @@ pub(super) struct TrustRegion<'a> {
     pub radius: f64,
     pub device: Device,
     pub prices: &'a [f64],
+}
+
+pub(super) fn epigraph_scale(p: &Point, epigraph: bool) -> f64 {
+    // A unit box can spend many steps just lowering a large loss.
+    // Scale the epigraph radius and initial inverse curvature together.
+    if epigraph {
+        p.x[p.x.len() - 1]
+            .abs()
+            .clamp(1., f64::EPSILON.sqrt().recip())
+    } else {
+        1.
+    }
+}
+
+pub(super) fn length(step: &[f64], scale: f64) -> f64 {
+    let last = step.len() - 1;
+    norm(&step[..last]).max(step[last].abs() / scale)
+}
+
+pub(super) fn restrict(
+    model: &Model<'_>,
+    p: &Point,
+    radius: f64,
+    scale: f64,
+) -> Result<Bounds, SqpError> {
+    let half_width = |i| {
+        if i + 1 == p.x.len() {
+            radius * scale
+        } else {
+            radius
+        }
+    };
+
+    Bounds::new(
+        p.x.iter()
+            .enumerate()
+            .map(|(i, x)| model.vars.lower()[i].max(x - half_width(i)))
+            .collect(),
+        p.x.iter()
+            .enumerate()
+            .map(|(i, x)| model.vars.upper()[i].min(x + half_width(i)))
+            .collect(),
+    )
+    .map_err(|_| SqpError::InvalidSubproblem)
 }
 
 pub(super) fn solve<'a>(
@@ -28,21 +72,8 @@ pub(super) fn solve<'a>(
     let mut attempts = 0;
     let mut radius = 1.;
     let epigraph = scenarios > 1;
-    // A unit box can spend many steps just lowering a large loss.
-    // Scale the epigraph radius and initial inverse curvature together.
-    let scale = if epigraph {
-        p.x[p.x.len() - 1]
-            .abs()
-            .clamp(1., f64::EPSILON.sqrt().recip())
-    } else {
-        1.
-    };
-
+    let scale = epigraph_scale(&p, epigraph);
     let mut b = Hessian::new(p.x.len(), scale);
-    let length = |step: &[f64]| {
-        let last = step.len() - 1;
-        norm(&step[..last]).max(step[last].abs() / scale)
-    };
 
     let mut penalty = 2_f64;
     let mut small = false;
@@ -104,17 +135,7 @@ pub(super) fn solve<'a>(
             }
         };
 
-        let bounds = Bounds::new(
-            p.x.iter()
-                .enumerate()
-                .map(|(i, x)| model.vars.lower()[i].max(x - half_width(i)))
-                .collect(),
-            p.x.iter()
-                .enumerate()
-                .map(|(i, x)| model.vars.upper()[i].min(x + half_width(i)))
-                .collect(),
-        )
-        .map_err(|_| SqpError::InvalidSubproblem)?;
+        let bounds = restrict(model, &p, radius, scale)?;
 
         let restricted = Model {
             vars: &bounds,
@@ -137,7 +158,7 @@ pub(super) fn solve<'a>(
                 break 'subproblem step;
             }
 
-            let mut qp = restricted.qp(&p, &d, &b, None, Some(&region))?;
+            let mut qp = restricted.qp(&p, &d, Subproblem::Hard(&b), Some(&region))?;
 
             if let Some(stop) = model.stopped() {
                 break 'solve stop;
@@ -158,7 +179,7 @@ pub(super) fn solve<'a>(
                 if let Some((mut step, prices)) =
                     model.active_step(&p, &d.gradient, &d.jacobian, &l)
                 {
-                    let magnitude = length(&step);
+                    let magnitude = length(&step, scale);
 
                     if magnitude > radius {
                         for s in &mut step {
@@ -171,7 +192,12 @@ pub(super) fn solve<'a>(
             }
 
             if qp.status != Status::Optimal && !p.g.is_empty() && model.stopped().is_none() {
-                qp = restricted.qp(&p, &d, &b, Some(penalty.max(10.)), Some(&region))?;
+                qp = restricted.qp(
+                    &p,
+                    &d,
+                    Subproblem::Penalized(&b, penalty.max(10.)),
+                    Some(&region),
+                )?;
             }
             if let Some(stop) = model.stopped() {
                 break 'solve stop;
@@ -203,20 +229,7 @@ pub(super) fn solve<'a>(
             distance(p.g[i]) - distance(v)
         };
 
-        let quadratic = match &b {
-            Hessian::Dense(matrix) => matrix
-                .chunks_exact(step.len())
-                .zip(step)
-                .map(|(row, s)| s * dot(row, step))
-                .sum::<f64>(),
-            Hessian::Scaled(metric) => step
-                .iter()
-                .enumerate()
-                .map(|(i, s)| s * s * metric.at(i))
-                .sum(),
-        };
-
-        let predicted = -dot(&d.gradient, step) - 0.5 * quadratic
+        let predicted = -dot(&d.gradient, step) - 0.5 * b.quadratic(step)
             + penalty
                 * p.g
                     .iter()
@@ -345,6 +358,7 @@ pub(super) fn solve<'a>(
                         &mut b,
                         previous,
                         iterations,
+                        |_, _| true,
                     )
                 {
                     small = false;
@@ -355,7 +369,7 @@ pub(super) fn solve<'a>(
             }
         }
 
-        radius = 0.5 * radius.min(length(step));
+        radius = 0.5 * radius.min(length(step, scale));
     };
 
     Ok(SqpSolution {

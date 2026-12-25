@@ -130,6 +130,7 @@ impl<'a> Lifting<'a> {
         b: &mut Hessian,
         previous: f64,
         iterations: u64,
+        accepts: impl FnOnce(&Bounds, &Point) -> bool,
     ) -> bool {
         if self.changes.condensed_at.is_some() || previous >= NEAR || model.stopped().is_some() {
             return false;
@@ -175,7 +176,7 @@ impl<'a> Lifting<'a> {
             return false;
         };
 
-        if next.violation >= NEAR || model.stopped().is_some() {
+        if next.violation >= NEAR || !accepts(reduced.rows, &next) || model.stopped().is_some() {
             return false;
         }
 
@@ -481,13 +482,27 @@ mod tests {
         dense[7] = 0.5;
         dense[56] = 0.5;
         let mut b = Hessian::Dense(dense);
-        assert!(!lift.condense(&mut model, (&mut p, &mut d, &mut y), &mut b, 0.003, 2));
+        assert!(!lift.condense(
+            &mut model,
+            (&mut p, &mut d, &mut y),
+            &mut b,
+            0.003,
+            2,
+            |_, _| true
+        ));
         assert_eq!(p.x.len(), 8);
         assert_eq!(y.len(), 8);
         assert_eq!(lift.changes, Adaptation::default());
         // Failure during projection must not replace the live model.
         let mut bad = Hessian::Dense(vec![f64::MAX; 64]);
-        assert!(!lift.condense(&mut model, (&mut p, &mut d, &mut y), &mut bad, 0.001, 3));
+        assert!(!lift.condense(
+            &mut model,
+            (&mut p, &mut d, &mut y),
+            &mut bad,
+            0.001,
+            3,
+            |_, _| true
+        ));
         assert_eq!(model.vars.len(), 8);
         assert_eq!(d.jacobian.ncols(), 8);
         assert_eq!(p.x.len(), 8);
@@ -499,7 +514,25 @@ mod tests {
             panic!()
         };
         assert_eq!(scaled, [7., 0., 0., 1.]);
-        assert!(lift.condense(&mut model, (&mut p, &mut d, &mut y), &mut b, 0.001, 3));
+        assert!(!lift.condense(
+            &mut model,
+            (&mut p, &mut d, &mut y),
+            &mut b,
+            0.001,
+            3,
+            |_, _| false
+        ));
+        assert_eq!(p.x.len(), 8);
+        assert_eq!(model.vars.len(), 8);
+        assert_eq!(lift.changes, Adaptation::default());
+        assert!(lift.condense(
+            &mut model,
+            (&mut p, &mut d, &mut y),
+            &mut b,
+            0.001,
+            3,
+            |_, _| true
+        ));
         assert_eq!(y, [2.998, -4.]);
         assert_eq!(p.x, [0., 0.]);
         assert_eq!(lift.changes.condensed_at, Some(3));

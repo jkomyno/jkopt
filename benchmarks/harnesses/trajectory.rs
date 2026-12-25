@@ -1,5 +1,7 @@
 //! Matched controller calls. Every method sees the same observations, even after failures.
 
+#[path = "trajectory/funnel.rs"]
+mod funnel;
 #[path = "trajectory/seeds.rs"]
 mod seeds;
 
@@ -553,6 +555,11 @@ fn formation(distributed: bool) {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--funnel") {
+        funnel::run();
+        return;
+    }
+
     if std::env::args().any(|arg| arg == "--seeds") {
         seeds::run();
         return;

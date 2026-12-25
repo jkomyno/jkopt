@@ -7,7 +7,7 @@ use super::{
     SeedSource, ShootingPolicy, State, Step, Zone, difference, dot, finite,
 };
 use crate::{
-    Bounds, SqpSettings,
+    Bounds, SqpGlobalization, SqpSettings,
     trajectory::{self, Dual, Method, SeedQuality, Shooting, Terms, Trajectory},
 };
 
@@ -396,6 +396,7 @@ impl Problem<'_> {
         cache: Option<&Cache>,
         policy: SeedPolicy,
         method: Method,
+        globalization: SqpGlobalization,
         shooting: ShootingPolicy,
         budget: &Budget<'_>,
     ) -> Result<(Vec<f64>, Diagnostics), Error> {
@@ -423,20 +424,18 @@ impl Problem<'_> {
             time_limit: budget.remaining()?,
             ..budget.settings.clone()
         };
-        let (solution, adaptation) = match shooting {
-            ShootingPolicy::Fixed(_) => (
-                problem
-                    .solve(&commands, method, settings)
-                    .map_err(Error::Solver)?,
+
+        let mut adaptation = matches!(shooting, ShootingPolicy::Adaptive(_)).then(Default::default);
+        let solution = problem
+            .optimize(
+                &commands,
+                method,
+                settings,
+                globalization,
                 None,
-            ),
-            ShootingPolicy::Adaptive(_) => {
-                let (solution, adaptation) = problem
-                    .solve_adaptive(&commands, method, settings)
-                    .map_err(Error::Solver)?;
-                (solution, Some(adaptation))
-            }
-        };
+                adaptation.as_mut(),
+            )
+            .map_err(Error::Solver)?;
         Ok((
             solution.controls,
             Diagnostics {

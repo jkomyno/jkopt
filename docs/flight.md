@@ -96,6 +96,10 @@ forecasts for the solve and reports ties in the original order of indices.
 The driver propagates analytic derivatives through the dynamics and rows.
 Single shooting with SQP is the default. Use `with_shooting` to add multiple
 shooting nodes or `with_method` to select trust-region SCP.
+`with_globalization(jkopt::SqpGlobalization::Funnel)` selects
+[feasibility restoration](../benchmarks/funnel.md) for either method,
+including adaptive shooting. The default merit search and the funnel
+use the same assignment, clearance margins and physical replay.
 `with_adaptive_shooting(span)` enables [forward resets and a switch to
 single shooting](trajectory.md#adaptive-multiple-shooting). Inspect
 `last_adaptation()` to see which changes took effect.

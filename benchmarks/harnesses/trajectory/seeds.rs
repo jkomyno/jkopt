@@ -23,14 +23,14 @@ fn pilot() -> bool {
         || std::env::args().any(|arg| arg == "--quick")
 }
 
-fn settings() -> SqpSettings {
+pub(super) fn settings() -> SqpSettings {
     SqpSettings {
         time_limit: Some(Duration::from_millis(250)),
         ..SqpSettings::default()
     }
 }
 
-fn model() -> Model {
+pub(super) fn model() -> Model {
     Model {
         drag: 0.05,
         ..Model::default()
@@ -65,7 +65,7 @@ fn metrics(report: Option<&Report>, result: Result<(f64, f64), String>, wall: u1
     format!("{status}\t{steps}\t{kkt:e}\t{violation:e}\t{cost:e}\t{replay:e}\t{first:e}\t{wall}")
 }
 
-fn replay(states: &[State], paths: &[Scenario], plan: &Plan) -> (f64, f64) {
+pub(super) fn replay(states: &[State], paths: &[Scenario], plan: &Plan) -> (f64, f64) {
     assert!(plan.roles.iter().copied().eq((0..states.len()).rev()));
     assert_eq!(plan.steps.len(), paths[0].positions.len());
 
