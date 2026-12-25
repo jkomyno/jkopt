@@ -44,6 +44,8 @@ dist = true
 crate-type = ["rlib", "cdylib"]
 
 [features]
+# Expose the central difference test for downstream trajectory models.
+trajectory-check = []
 # Borrow projected PDHG iterates from CPU steps or GPU checkpoints.
 hooks = []
 # Build the native extension for the Python package.
@@ -83,9 +85,10 @@ js-sys = "0.3.107"
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4"
 
-# Commands act on the solver alone unless they select the C interface.
+# Keep C and embedded checks opt-in.
 [workspace]
-members = ["capi", "embedded"]
+members = ["capi", "embedded", "jkopt-flight"]
+default-members = [".", "jkopt-flight"]
 exclude = [".fuzz"]
 
 # Blank-line lints, run by `mise run lint`. Keep the revision aligned with mise.toml.
@@ -193,11 +196,6 @@ harness = false
 [[bench]]
 name = "coupling"
 path = "benchmarks/harnesses/coupling.rs"
-harness = false
-
-[[bench]]
-name = "trajectory"
-path = "benchmarks/harnesses/trajectory.rs"
 harness = false
 
 [[bench]]

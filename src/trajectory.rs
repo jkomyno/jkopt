@@ -539,8 +539,10 @@ impl Nlp for Transcription<'_> {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn check_derivatives(problem: &Trajectory<'_>, x: &[f64]) {
+/// Compare model derivatives with central differences at controls and an optional epigraph.
+#[cfg(any(test, feature = "trajectory-check"))]
+#[doc(hidden)]
+pub fn check_derivatives(problem: &Trajectory<'_>, x: &[f64]) {
     let count = x.len() - usize::from(problem.scenarios > 1);
     let inputs = x[..count]
         .iter()

@@ -75,7 +75,110 @@ fn run(method: Method, n: usize, count: usize, reuse: bool) {
     eprintln!("{method:?} agents={n} scenarios={count} reuse={reuse} accepted={accepted}/{TICKS}");
 }
 
+fn dimensions() {
+    use jkopt_flight as spatial;
+
+    let pitch = 0.3_f64;
+    let (sin, cos) = pitch.sin_cos();
+    let rotate = |[x, y]: [f64; 2]| [cos * x, y, sin * x];
+
+    println!(
+        "agents\thorizon\tdimensions\ttrial\tstatus\tsteps\tkkt\tviolation\tcost\tmicroseconds"
+    );
+
+    for n in [1, 2, 4] {
+        let (states, paths) = sample(n, 1, 0);
+        let inclined: Vec<_> = states
+            .iter()
+            .map(|state| spatial::State {
+                position: rotate(state.position),
+                speed: state.speed,
+                heading: state.heading,
+                pitch,
+            })
+            .collect();
+
+        let rising = spatial::Scenario {
+            positions: paths[0]
+                .positions
+                .iter()
+                .map(|frame| frame.iter().copied().map(rotate).collect())
+                .collect(),
+        };
+
+        let mut planar = Controller::new(
+            Model {
+                drag: 0.05,
+                ..Model::default()
+            },
+            vec![],
+        )
+        .unwrap();
+
+        let mut fleet = spatial::Controller::new(
+            spatial::Model {
+                drag: 0.05,
+                ..spatial::Model::default()
+            },
+            vec![],
+        )
+        .unwrap();
+
+        for trial in 0..7 {
+            let mut reference = None;
+
+            for dimension in if trial % 2 == 0 { [2, 3] } else { [3, 2] } {
+                let settings = SqpSettings {
+                    time_limit: Some(Duration::from_millis(250)),
+                    ..SqpSettings::default()
+                };
+
+                planar.reset();
+                fleet.reset();
+
+                let start = Instant::now();
+                let (result, report) = if dimension == 2 {
+                    (
+                        planar.step(&states, &paths, &[], settings).map(|p| p.cost),
+                        planar.last_report(),
+                    )
+                } else {
+                    (
+                        fleet
+                            .step(&inclined, std::slice::from_ref(&rising), &[], settings)
+                            .map(|p| p.cost),
+                        fleet.last_report(),
+                    )
+                };
+
+                let micros = start.elapsed().as_micros();
+
+                let (status, cost) = match result {
+                    Ok(cost) => {
+                        let other = reference.get_or_insert(cost);
+                        assert!((cost - *other).abs() <= 1e-6);
+                        ("accepted".to_string(), cost)
+                    }
+                    Err(error) => (format!("{error:?}"), f64::NAN),
+                };
+
+                let steps = report.map_or_else(|| "NA".to_string(), |r| r.iterations.to_string());
+                let kkt = report.map_or(f64::NAN, |r| r.kkt_residual);
+                let violation = report.map_or(f64::NAN, |r| r.violation);
+                println!(
+                    "{n}\t3\t{dimension}\t{trial}\t{status}\t{steps}\t{kkt:e}\t{violation:e}\t{cost:e}\t{micros}"
+                );
+            }
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().any(|arg| arg == "--dimensions") {
+        dimensions();
+        return;
+    }
+
     println!(
         "method\tagents\tscenarios\treuse\ttick\tseeded\tstatus\tsteps\tkkt\tviolation\tcost\tmicroseconds"
     );

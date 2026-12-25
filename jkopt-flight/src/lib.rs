@@ -1,0 +1,20 @@
+//! Coordinate spatial point masses in discrete time. Positions are in metres,
+//! time in seconds and angles in radians. See [`jkopt::flight`] for planar motion.
+//!
+//! ```
+//! use jkopt_flight::{Controller, Model, Scenario, State};
+//! let model = Model::default();
+//! let mut fleet = Controller::new(model, vec![])?;
+//! let paths = [Scenario { positions: vec![vec![[1., 0., 0.5]]] }];
+//! let plan = fleet.step(&[State::default()], &paths, &[], Default::default())?;
+//! assert!(plan.steps[0].states[0].position[2] > 0.);
+//! # Ok::<(), jkopt_flight::Error>(())
+//! ```
+
+mod controller;
+mod model;
+mod shooting;
+
+pub use controller::{Controller, Plan, Scenario, Sphere, Step};
+pub use jkopt::flight::{Error, Link};
+pub use model::{Input, Model, State};
