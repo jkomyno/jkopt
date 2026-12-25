@@ -1874,6 +1874,10 @@ fn search(
     let mut brancher =
         branching::Brancher::new(if learn { problem.num_vars() } else { 0 }, threads)?;
 
+    if reoptimize {
+        brancher.damp_short_steps();
+    }
+
     let mut conflicts = learn.then(|| nogood::Conflicts::new(&lo, &hi, integer_columns));
     let rules = learn.then(|| cardinality::Rules::read(problem, integer_columns, &lo, &hi));
     let mut root_hint = None;

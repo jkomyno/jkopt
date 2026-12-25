@@ -78,9 +78,9 @@ builds on the [plate study](benchmarks/plates.md),
 4. **Choose the [algorithm and device](#algorithm-and-device-selection) on unseen inputs.**
    CPU matching won cold. With [changing costs](benchmarks/solver-progress.md#changing-assignment-batches),
    standalone Metal pulled ahead after six or seven solves at 708
-   and two or three at 768. The library's explicit Metal PDHG route
-   missed 34 of 70 independent checks on a different cost panel.
-   Resolve the discrepancies and repeat on another device.
+   and two or three at 768. The [PDHG replay](benchmarks/problems.md#follow-up-on-december-25)
+   passed 70/70 on Metal after stricter unit-sum checks. Repeat with
+   another GPU and less structured costs before changing dispatch.
 5. **Improve [shared-slot fleet packing](benchmarks/peak-and-grid.md#fleet-scheduling).**
    Both orders of 9702, 9705 and 9902 close at the reference.
    [Two-job exchanges](benchmarks/peak-and-grid.md#two-job-exchanges)
@@ -109,17 +109,34 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   passed all 65 original-cost checks. On 708×708, the first checked
   solve took 33.2 ms and repeats took 10.3 ms including the host audit.
 - [x] **Measure sessions across cost changes.** The [library experiment](benchmarks/problems.md#changing-assignment-costs)
-  covers up to 768×768. CPU passed 70/70 checks. Metal PDHG passed
-  25/35 cold and 11/35 with a persistent session, including initialization.
-- [ ] **Improve GPU reuse.** Check original row sums when replacing
-  objectives, trace buffer and pipeline lifetimes, and repeat with
-  larger batches. Preserve explicit device requests.
+  covers up to 768×768. CPU passed 70/70 checks. Metal PDHG initially
+  passed 25/35 cold and 11/35 with a persistent session.
+- [x] **Check unit sums and costs before accepting PDHG assignments.**
+  [Metal replay](benchmarks/problems.md#follow-up-on-december-25) passed
+  35/35 cold and 35/35 persistent calls. Total iterations rose by 7.7%.
+  All [100 additional cases](benchmarks/results/problems/assignment-extra.tsv)
+  passed on each device.
+- [ ] **Improve GPU reuse.** Trace buffer and pipeline lifetimes and repeat
+  with larger batches. Preserve explicit device requests and accuracy.
 - [x] **Report both comparisons in the [benchmark tables](bench/README.md#reuse-a-measured-route).**
   Show checked device times and matched PDHG ratios when measured.
   The local runner can reuse a validated route on the same input.
 
 ## MILP scorecard
 
+- [ ] **Compare against Orion on unseen inputs.** The [public pilot](benchmarks/orion.md)
+  covers three development models. Freeze a separate manifest before
+  tuning, match hardware and time limits and check the returned points.
+  Compare time to first feasible point, time to 10%, 1%, 0.1% and 0.01%
+  gaps, maximum violation, peak memory and failure counts by family.
+  Treat absent bounds as missing evidence. Report unsupported models
+  and timeouts in the denominator. A lead requires matched measurements
+  on every metric, including comparisons under row and column permutations.
+- [ ] **Improve short integer searches.** Limiting the impact of tiny
+  fractional steps improved all five [100,000-node gaps](benchmarks/orion.md#branch-selection-experiment).
+  Two gaps increased at 10,000 nodes and three bounds weakened at
+  100,000 nodes. Test other general integer families before expanding
+  the change to mixed models.
 - [ ] **Find feasible points earlier.** The [one-second study](benchmarks/choices.md)
   found points on 30 of 88 difficult development inputs and proved two
   results. All three gains came from one scheduling family. Test whether

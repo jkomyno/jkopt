@@ -17,10 +17,8 @@ struct Cost {
 }
 
 impl Cost {
-    fn update(&mut self, gain: f64, step: f64) {
-        let unit = gain / step;
-
-        if unit.is_finite() && step > 1e-7 {
+    fn update(&mut self, unit: f64) {
+        if unit.is_finite() {
             self.total += unit.max(0.);
             self.count += 1;
         }
@@ -58,6 +56,7 @@ pub(super) struct Decision {
 pub(super) struct Brancher {
     prices: Vec<[Cost; 2]>,
     average: [Cost; 2],
+    min_step: f64,
     remaining: usize,
     decisions: usize,
     #[cfg(feature = "threads")]
@@ -94,11 +93,19 @@ impl Brancher {
         Ok(Self {
             prices: vec![[Cost::default(); 2]; n],
             average: [Cost::default(); 2],
+            min_step: 0.,
             remaining: INITIAL_PROBES,
             decisions: 0,
             #[cfg(feature = "threads")]
             pool,
         })
+    }
+
+    // On repeated splits of a general integer, a tiny fractional part
+    // can inflate the predicted gain for later, much larger moves. Cap
+    // the multiplier at 100 for both the column and the shared prior.
+    pub(super) fn damp_short_steps(&mut self) {
+        self.min_step = 0.01;
     }
 
     pub(super) fn observe(&mut self, j: usize, value: f64, up: bool, gain: f64) {
@@ -112,9 +119,12 @@ impl Brancher {
             value - value.floor()
         };
 
-        let side = usize::from(up);
-        self.prices[j][side].update(gain, step);
-        self.average[side].update(gain, step);
+        if step > 1e-7 {
+            let unit = gain / step.max(self.min_step);
+            let side = usize::from(up);
+            self.prices[j][side].update(unit);
+            self.average[side].update(unit);
+        }
     }
 
     fn score(&self, j: usize, v: f64) -> f64 {
@@ -343,6 +353,23 @@ fn evaluate(
 mod tests {
     use super::*;
     use crate::{Csr, MilpStatus, solve_milp};
+
+    #[test]
+    fn short_steps_do_not_dominate_repeated_integer_splits() {
+        let mut brancher = Brancher::new(2, 1).unwrap();
+        brancher.damp_short_steps();
+        brancher.observe(0, 3.000001, false, 0.02);
+        brancher.observe(0, 3.999999, true, 0.01);
+        brancher.observe(1, 0.25, false, 1.);
+        brancher.observe(1, 0.75, true, 1.);
+        assert!(brancher.score(0, 0.5) < brancher.score(1, 0.5));
+        assert_eq!(brancher.average[0].mean(), 3.);
+        assert_eq!(brancher.average[1].mean(), 2.5);
+        brancher.observe(0, 3., false, 100.);
+        brancher.observe(0, 4. - 1e-9, true, 100.);
+        assert_eq!(brancher.prices[0][0].count, 1);
+        assert_eq!(brancher.prices[0][1].count, 1);
+    }
 
     #[test]
     fn probe_finds_a_maximizer_and_rechecks_it_against_the_original_rows() {
