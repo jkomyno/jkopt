@@ -705,7 +705,7 @@ pub fn solve_nlp(
     vars: &Bounds,
     settings: SqpSettings,
 ) -> Result<SqpSolution, SqpError> {
-    solve_local(nlp, initial, rows, vars, settings, None)
+    solve_local(nlp, initial, rows, vars, settings, None, None)
 }
 
 pub(crate) fn solve_local(
@@ -715,6 +715,7 @@ pub(crate) fn solve_local(
     vars: &Bounds,
     settings: SqpSettings,
     trust_device: Option<crate::Device>,
+    trial_budget: Option<&mut dyn FnMut(u64) -> Duration>,
 ) -> Result<SqpSolution, SqpError> {
     let start = Instant::now();
 
@@ -736,7 +737,7 @@ pub(crate) fn solve_local(
     {
         return Err(SqpError::InvalidTolerance);
     }
-    let model = Model {
+    let mut model = Model {
         nlp,
         rows,
         vars,
@@ -753,7 +754,7 @@ pub(crate) fn solve_local(
     let mut d = model.derivatives(&p.x)?;
 
     if let Some(device) = trust_device {
-        return scp::solve(&model, p, d, device);
+        return scp::solve(&mut model, p, d, device, trial_budget);
     }
 
     let mut hessian = None;

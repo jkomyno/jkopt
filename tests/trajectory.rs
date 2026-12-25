@@ -592,3 +592,71 @@ fn scaled_dynamics_can_have_finite_forward_derivatives_when_adjoints_overflow() 
         );
     }
 }
+
+#[test]
+fn bounded_scp_charges_a_rejected_trial_and_checks_before_retrying() {
+    use std::time::Duration;
+
+    struct Steep;
+
+    impl Model for Steep {
+        fn dynamics(&self, _: usize, _: &[Dual], u: &[Dual], next: &mut [Dual]) {
+            next[0] = u[0];
+        }
+
+        fn terminal(&self, x: &[Dual], terms: &mut Terms) {
+            terms.cost(100. * (x[0] - 0.2).square());
+        }
+    }
+
+    let problem = Trajectory {
+        model: &Steep,
+        initial: &[0.],
+        controls: &Bounds::free(1),
+        scenarios: 0,
+        shooting: Shooting::Single,
+    };
+
+    let cap = SqpSettings {
+        iteration_limit: 1,
+        ..SqpSettings::default()
+    };
+
+    // The full first trial jumps from zero to one and increases the cost.
+    let mut calls = Vec::new();
+    let limited = problem
+        .solve_bounded_scp(&[0.], Device::Cpu, cap.clone(), |i| {
+            calls.push(i);
+            Duration::MAX
+        })
+        .unwrap();
+    assert_eq!(calls, [1]);
+    assert_eq!(limited.report.status, SqpStatus::IterationLimit);
+    assert_eq!(limited.report.iterations, 0);
+    assert_eq!(limited.controls, [0.]);
+
+    let ordinary = problem.solve(&[0.], Method::Scp(Device::Cpu), cap).unwrap();
+    assert_eq!(ordinary.report.iterations, 1);
+    assert!(ordinary.report.objective < limited.report.objective);
+
+    let stopped = problem
+        .solve_bounded_scp(&[0.], Device::Cpu, SqpSettings::default(), |i| {
+            if i < 2 { Duration::MAX } else { Duration::ZERO }
+        })
+        .unwrap();
+    assert_eq!(stopped.report.status, SqpStatus::TimeLimit);
+    assert_eq!(stopped.report.iterations, 0);
+
+    let solved = problem
+        .solve_bounded_scp(
+            &[0.2],
+            Device::Cpu,
+            SqpSettings {
+                iteration_limit: 0,
+                ..Default::default()
+            },
+            |_| panic!("already optimal"),
+        )
+        .unwrap();
+    assert_eq!(solved.report.status, SqpStatus::Converged);
+}

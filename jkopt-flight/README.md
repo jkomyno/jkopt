@@ -215,3 +215,43 @@ against a fixed joint response, within the test tolerance of 0.046875.
 Use [the feedback grid](feedback.md) to compute heading-dependent capture
 boundaries, inspect uncertain states and replay a two-player turn-limited
 game. The example also compares four grid spacings with an analytic limit.
+
+## Bounded replanning
+
+[`onboard::Onboard`](src/controller/onboard.rs) runs CPU SCP on the
+standard library. Supply a joint `Observation` with its age and quality,
+one forecast role per agent, the current obstacles, and a closure
+returning time left in this tick. The wall-clock limit is at most
+`model.dt`. A later clock reading cannot extend an earlier deadline.
+Call `reset` after a gap, skipped command or change in agent identity.
+
+The `Policy` sets the age and quality gates, attempt cap and time
+reserve. The session checks the following conditions on each tick.
+
+1. Withhold all commands and clear the queue for stale or invalid
+   observations, insufficient quality, or invalid initial geometry.
+2. Replay the next unused command from the current state against the
+   current obstacles, pairwise separation and links. If it fails,
+   discard the queue. When no cached command remains, check a hold
+   with zero thrust and angular rates. At rest this holds position.
+   With positive speed only drag can slow the agent. A coarse drag
+   update that would produce negative speed fails replay.
+3. When time left exceeds the reserve, try a new plan. Check the
+   clock before each outer trial and after replay. Only a converged,
+   feasible and timely candidate replaces the queue.
+
+Use `Report::selection` to decide what to apply. `Fresh` holds the
+first command of a new plan. `Previous` holds a replayed command and
+`Coast` holds the checked zero input. `Unavailable` means no command
+may be applied from this report. `Report::stop` explains the planning
+outcome separately, including sensor rejection, budget pressure,
+deadline and solver failure. A single clear chord gives no guarantee
+about later intervals.
+
+`Trajectory::solve_bounded_scp` charges a trial whenever the solver
+starts a trust-region subproblem. Rejected trials count. The ordinary
+`solve` method still counts accepted updates. A trial can include an
+elastic retry and polishing. Each SCP QP uses the existing 10,000
+iteration limit. Setup, assignment, QPs, callbacks and replay allocate
+or run between checks and can overrun a deadline. See the [host timing
+study](../benchmarks/onboard.md) for observed misses and fallback use.

@@ -27,3 +27,8 @@ jkopt = { path = "..", features = ["trajectory-check"] }
 name = "trajectory"
 path = "../benchmarks/harnesses/trajectory.rs"
 harness = false
+
+[[bench]]
+name = "onboard"
+path = "../benchmarks/harnesses/onboard.rs"
+harness = false

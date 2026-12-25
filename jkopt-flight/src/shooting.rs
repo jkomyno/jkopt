@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use crate::model::difference;
 use crate::{Error, Link, Model, Pursuer, Scenario, Sphere, State};
 use jkopt::trajectory::{self, Dual, Method, Shooting, Terms, Trajectory};
@@ -167,6 +169,7 @@ impl Problem<'_> {
         method: Method,
         shooting: Shooting,
         settings: SqpSettings,
+        trial_budget: Option<&mut dyn FnMut(u64) -> Duration>,
     ) -> Result<trajectory::Solution, Error> {
         self.seed_idle_turns(&mut seed);
         let n = self.states.len();
@@ -184,9 +187,13 @@ impl Problem<'_> {
             scenarios: self.paths.len(),
             shooting,
         };
-        problem
-            .solve(&seed, method, settings)
-            .map_err(Error::Solver)
+        match (method, trial_budget) {
+            (Method::Scp(device), Some(trial_budget)) => {
+                problem.solve_bounded_scp(&seed, device, settings, trial_budget)
+            }
+            _ => problem.solve(&seed, method, settings),
+        }
+        .map_err(Error::Solver)
     }
 }
 

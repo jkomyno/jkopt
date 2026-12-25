@@ -1,5 +1,7 @@
 //! Sequential convex programming with a box trust region.
 
+use std::time::Duration;
+
 use super::{
     Bounds, Derivatives, Hessian, Model, Point, Progress, SqpError, SqpSolution, SqpStatus, Status,
     cholesky, dot, norm, project,
@@ -13,20 +15,22 @@ pub(super) struct TrustRegion<'a> {
 }
 
 pub(super) fn solve(
-    model: &Model<'_>,
+    model: &mut Model<'_>,
     mut p: Point,
     mut d: Derivatives,
     device: Device,
+    mut trial_budget: Option<&mut dyn FnMut(u64) -> Duration>,
 ) -> Result<SqpSolution, SqpError> {
-    let settings = &model.settings;
-
     let mut y = vec![0.; p.g.len()];
     let mut iterations = 0;
+    let mut attempts = 0;
     let mut radius = 1.;
     let mut b = Hessian::new(p.x.len());
     let mut penalty = 2_f64;
     let mut small = false;
     let status = loop {
+        let settings = &model.settings;
+
         if let Some(control) = &settings.control {
             control.report(Progress {
                 iterations,
@@ -45,10 +49,27 @@ pub(super) fn solve(
             break SqpStatus::StepTooSmall;
         }
 
-        if iterations >= settings.iteration_limit {
+        if iterations >= settings.iteration_limit || attempts >= settings.iteration_limit {
             break SqpStatus::IterationLimit;
         }
 
+        if let Some(trial_budget) = &mut trial_budget {
+            let elapsed = model.start.elapsed();
+            let cutoff = elapsed.saturating_add(trial_budget(attempts + 1));
+            model.settings.time_limit = Some(
+                settings
+                    .time_limit
+                    .map_or(cutoff, |limit| limit.min(cutoff)),
+            );
+
+            if let Some(stop) = model.stopped() {
+                break stop;
+            }
+
+            attempts += 1;
+        }
+
+        let settings = &model.settings;
         let region = TrustRegion {
             radius,
             device,

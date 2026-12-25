@@ -22,6 +22,9 @@
 //! let plan = problem.solve(&[0.], Method::Sqp, SqpSettings::default())?;
 //! assert_eq!(plan.report.status, SqpStatus::Converged);
 //! assert!((plan.controls[0] - 0.75).abs() < 1e-6);
+//! let stop = problem.solve_bounded_scp(&[0.], jkopt::Device::Cpu,
+//!     SqpSettings::default(), |_| std::time::Duration::ZERO)?;
+//! assert_eq!(stop.report.status, SqpStatus::TimeLimit);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
@@ -33,6 +36,7 @@ pub mod profile;
 
 use std::borrow::Cow;
 use std::num::NonZeroUsize;
+use std::time::Duration;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
 #[cfg(target_family = "wasm")]
@@ -406,7 +410,53 @@ impl Trajectory<'_> {
         &self,
         seed: &[f64],
         method: Method,
+        settings: SqpSettings,
+    ) -> Result<Solution, SqpError> {
+        self.optimize(seed, method, settings, None)
+    }
+
+    /// Run SCP with a limit on attempted trust-region steps, including retries.
+    ///
+    /// `settings.iteration_limit` caps attempts. Before each one, `trial_budget` receives
+    /// its one-based index and returns the total time remaining for the solve.
+    /// Each reading can shorten the deadline, including for the next QP.
+    /// Returning zero stops with [`SqpStatus::TimeLimit`].
+    /// An already converged seed needs no attempts. The report still counts
+    /// accepted updates. Inner QPs, setup and replay use cooperative time checks
+    /// and allocate on the heap. This provides no hard wall-clock guarantee.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::solve`]. The device must support SCP.
+    pub fn solve_bounded_scp(
+        &self,
+        seed: &[f64],
+        device: Device,
+        settings: SqpSettings,
+        mut trial_budget: impl FnMut(u64) -> Duration,
+    ) -> Result<Solution, SqpError> {
+        let start = Instant::now();
+        let mut limit = Duration::MAX;
+        let mut remaining = |i| {
+            limit = limit.min(start.elapsed().saturating_add(trial_budget(i)));
+            limit.saturating_sub(start.elapsed())
+        };
+        let mut solution =
+            self.optimize(seed, Method::Scp(device), settings, Some(&mut remaining))?;
+
+        if start.elapsed() >= limit && solution.report.status != SqpStatus::Interrupted {
+            solution.report.status = SqpStatus::TimeLimit;
+        }
+
+        Ok(solution)
+    }
+
+    fn optimize(
+        &self,
+        seed: &[f64],
+        method: Method,
         mut settings: SqpSettings,
+        trial_budget: Option<&mut dyn FnMut(u64) -> Duration>,
     ) -> Result<Solution, SqpError> {
         let start = Instant::now();
         let width = self.controls.len();
@@ -491,8 +541,15 @@ impl Trajectory<'_> {
             Method::Scp(device) => Some(device),
         };
 
-        let solved =
-            crate::nlp::solve_local(&transcription, &initial, &rows, &vars, settings, device)?;
+        let solved = crate::nlp::solve_local(
+            &transcription,
+            &initial,
+            &rows,
+            &vars,
+            settings,
+            device,
+            trial_budget,
+        )?;
 
         let mut controls = solved.x;
         let z = controls.last().copied().unwrap_or_default();

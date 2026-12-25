@@ -4,6 +4,7 @@ use jkopt::trajectory::{Method, Report, Shooting};
 use jkopt::{SqpSettings, SqpStatus, Status};
 
 mod assignment;
+pub mod onboard;
 
 use assignment::assign;
 
@@ -106,9 +107,18 @@ pub struct Controller {
 struct Budget<'a> {
     start: Instant,
     settings: &'a SqpSettings,
+    trial_budget: Option<&'a mut dyn FnMut(u64) -> Duration>,
 }
 
-impl Budget<'_> {
+impl<'a> Budget<'a> {
+    fn new(settings: &'a SqpSettings) -> Self {
+        Self {
+            start: Instant::now(),
+            settings,
+            trial_budget: None,
+        }
+    }
+
     fn remaining(&self) -> Result<Option<Duration>, Error> {
         if self
             .settings
@@ -307,7 +317,14 @@ impl Controller {
         spheres: &[Sphere],
         settings: SqpSettings,
     ) -> Result<Plan, Error> {
-        let plan = self.plan(states, paths, spheres, &[], Some(states.len()), settings)?;
+        let plan = self.plan(
+            states,
+            paths,
+            spheres,
+            &[],
+            Some(states.len()),
+            Budget::new(&settings),
+        )?;
         let roles = plan
             .roles
             .into_iter()
@@ -348,7 +365,7 @@ impl Controller {
         spheres: &[Sphere],
         settings: SqpSettings,
     ) -> Result<RectangularPlan, Error> {
-        self.plan(states, paths, spheres, &[], None, settings)
+        self.plan(states, paths, spheres, &[], None, Budget::new(&settings))
     }
 
     /// Rectangular assignment with a swept miss-distance constraint for
@@ -376,7 +393,14 @@ impl Controller {
         pursuers: &[Pursuer],
         settings: SqpSettings,
     ) -> Result<RectangularPlan, Error> {
-        self.plan(states, paths, spheres, pursuers, None, settings)
+        self.plan(
+            states,
+            paths,
+            spheres,
+            pursuers,
+            None,
+            Budget::new(&settings),
+        )
     }
 
     fn plan(
@@ -386,13 +410,9 @@ impl Controller {
         spheres: &[Sphere],
         pursuers: &[Pursuer],
         required_roles: Option<usize>,
-        settings: SqpSettings,
+        mut budget: Budget<'_>,
     ) -> Result<RectangularPlan, Error> {
-        let budget = Budget {
-            start: Instant::now(),
-            settings: &settings,
-        };
-
+        let settings = budget.settings;
         let warm = self.warm.take();
         self.report = None;
 
@@ -471,6 +491,7 @@ impl Controller {
                 time_limit: budget.remaining()?,
                 ..settings.clone()
             },
+            budget.trial_budget.take(),
         )?;
         let shifted = result.shifted_controls();
         let report = self.report.insert(result.report);
