@@ -95,3 +95,32 @@ theorem gameSecurity {n m : ℕ} (a : Fin n → Fin m → ℝ)
       _ ≤ ∑ i, p i * hi := Finset.sum_le_sum fun i _ =>
         mul_le_mul_of_nonneg_left (upper i) (hp i)
       _ = hi := by rw [← Finset.sum_mul, sp, one_mul]
+
+-- The evader fixes one action. Each pursuer response must have a sampled
+-- proxy covering both the interval minimum and the remaining horizon.
+theorem hjiResponseBound {n : ℕ} {Response : Type}
+    (chord future : Fin n → ℝ) (actualChord actualFuture : Response → ℝ)
+    (lower error : ℝ)
+    (samples : ∀ i, lower ≤ min (chord i) (future i))
+    (near : ∀ u, ∃ i, chord i ≤ actualChord u + error ∧ future i ≤ actualFuture u + error) :
+    ∀ u, lower - error ≤ min (actualChord u) (actualFuture u) := by
+  intro u
+  obtain ⟨i, hchord, hfuture⟩ := near u
+  obtain ⟨left, right⟩ := le_min_iff.mp (samples i)
+  exact le_min (sub_le_iff_le_add.mpr (left.trans hchord))
+    (sub_le_iff_le_add.mpr (right.trans hfuture))
+
+-- The cover includes the outer edge of every cell whose centre lower
+-- bound might fall to zero within the cell. Beyond the grid, reach is
+-- the capture radius plus an upper bound on relative travel.
+theorem hjiGridEscape {n : ℕ} (lower edge : Fin n → ℝ)
+    (margin cover reach distance value : ℝ)
+    (covers : ∀ i, lower i ≤ margin → edge i ≤ cover)
+    (enclosure : (∃ i, distance ≤ edge i ∧ lower i - margin ≤ value) ∨
+      (reach < distance ∧ distance - reach ≤ value))
+    (outside : cover < distance) : 0 < value := by
+  rcases enclosure with ⟨i, cell, sound⟩ | ⟨far, sound⟩
+  · have safe : margin < lower i := lt_of_not_ge fun h =>
+      (not_le_of_gt outside) (cell.trans (covers i h))
+    exact lt_of_lt_of_le (sub_pos.mpr safe) sound
+  · exact lt_of_lt_of_le (sub_pos.mpr far) sound

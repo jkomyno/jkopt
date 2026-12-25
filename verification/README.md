@@ -57,6 +57,14 @@ bounds as exact values. Negative controls mutate the witness. These checks
 cover the example and the stated mathematical properties. General board
 enumeration, floating-point optimization and language bindings rely on tests.
 
+For the [planar feedback grid](../jkopt-flight/feedback.md),
+`hjiResponseBound` discounts a sampled lower bound by a supplied error for
+each possible reply. `hjiGridEscape` proves that points strictly outside
+the disc have positive value given valid cell bounds and a bound on
+relative travel. The controls omit a required response error and let
+the value reach zero at a cell edge. Both must fail. Establishing these
+hypotheses for floating-point grid values remains outside the proof.
+
 ## Inspect a replay
 
 After building, with the pinned Lean and Lake on PATH, run

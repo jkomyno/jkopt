@@ -209,3 +209,9 @@ two policies on this simulation. Separately, the discrete three-corridor
 test checked every pure response against the lower bound of 2. In 16,384
 seeded draws the mean was 2.0000 against the mixed policy and 1.9902
 against a fixed joint response, within the test tolerance of 0.046875.
+
+## Planar feedback
+
+Use [the feedback grid](feedback.md) to compute heading-dependent capture
+boundaries, inspect uncertain states and replay a two-player turn-limited
+game. The example also compares four grid spacings with an analytic limit.

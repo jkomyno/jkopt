@@ -13,6 +13,7 @@
 
 pub mod bridge;
 mod controller;
+pub mod hji;
 mod model;
 pub mod motion;
 mod shooting;

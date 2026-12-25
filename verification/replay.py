@@ -261,6 +261,8 @@ def replay(binary, save, strict):
         "flightMinimax",
         "flightWitness",
         "chordClearance",
+        "hjiResponseBound",
+        "hjiGridEscape",
         "tagBound",
         "safeSuffix",
         "mixedBounds",

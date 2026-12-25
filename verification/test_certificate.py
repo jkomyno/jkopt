@@ -155,6 +155,35 @@ class Controls(unittest.TestCase):
             with self.subTest(claim=claim), self.assertRaisesRegex(RuntimeError, "error:"):
                 check(source + "\n" + claim, ["flightMinimax"])
 
+    def test_hji_grid_margins(self):
+        source = (HERE / "Games.lean").read_text()
+
+        def verify_grid(proxy, cell):
+            proof = f"""
+theorem gridWitness : 0 < (1/20 - {cell} : ℝ) := by
+  have response := hjiResponseBound (n := 1) (Response := Unit)
+    (fun _ => 1/10) (fun _ => 1) (fun _ => 1/20) (fun _ => 1)
+    (1/10) ({proxy}) (by intro i; norm_num [min_def])
+    (by intro u; exact ⟨0, by norm_num, by norm_num⟩) ()
+  have bound : 1/10 - ({proxy} : ℝ) ≤ 1/20 :=
+    response.trans (min_le_left _ _)
+  apply hjiGridEscape (n := 1) (fun _ => 1/10 - {proxy}) (fun _ => 2)
+    ({cell}) 1 3 2 _
+  · intro i
+    norm_num
+  · exact Or.inl ⟨0, le_rfl, sub_le_sub bound le_rfl⟩
+  · norm_num
+"""
+            check(source + proof, ["hjiResponseBound", "hjiGridEscape", "gridWitness"])
+
+        verify_grid("1/20", "1/40")
+        # A missing proxy error and an exact zero at the cell edge both invalidate escape.
+        for proxy, cell in [("0", "1/40"), ("1/20", "1/20")]:
+            with self.subTest(proxy=proxy, cell=cell), self.assertRaisesRegex(
+                RuntimeError, "unsolved goals"
+            ):
+                verify_grid(proxy, cell)
+
     def test_feasibility(self):
         # The objective alone looks better than optimal.
         with self.assertRaisesRegex(RuntimeError, "error:"):
