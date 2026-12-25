@@ -80,6 +80,92 @@ after updates. This measures library sessions and leaves the standalone
 [auction comparison](speed.md#gpu-assignment) separate. Keep dispatch
 unchanged pending accuracy work and measurements on another GPU.
 
+### Follow-up on December 25
+
+The unmodified [assignment harness](harnesses/assignment.rs) reproduced
+the 34 misses on `ece0fa2` with the same iteration counts, constraint
+violations and objective errors. The hardware probe reported Metal on
+an Apple M5 Pro. A CPU control with two threads and f32 PDHG reproduced
+the first miss at iteration 239. Both devices had a worst row error near
+1.099e-4 at tolerance 1e-4. The f64 CPU comparison above uses matching.
+
+The relative row test divides an error by
+`1 + |bound| + Σ |aⱼ xⱼ|`. For a sum near one with nonnegative terms,
+the divisor is close to three. An error of 2.98e-6 can therefore pass
+that test at 1e-6. All 34 misses exceeded the absolute row threshold.
+One also missed the objective threshold. This explains why a cold solve
+could fail just like a session after a cost change.
+
+[PDHG](../src/pdlp/mod.rs) now requires an additional check when every
+variable is nonnegative and every LP row reduces to a sum equal to one.
+The solver recognizes rescaled rows again after edits. It checks each
+sum directly using compensated f64 arithmetic, including at the initial
+point and after refinement. A failed check continues the iteration within
+the existing limits. No CPU matching pass, rounding to a permutation or
+change in device selection is involved.
+
+For primal and dual objective estimates P and D, the extra check starts
+with |P − D|. It adds each absolute mass error times the absolute price
+of a unit of that row. A negative reduced cost at a missing upper bound
+does not contribute to D. Each feasible row carries one unit, so the
+largest such deficit in the row bounds its contribution. The check adds
+these maxima, conservatively counting overlaps, and compares the total
+with `tolerance × max(1, min(|P|, |D|))`. This is a stopping safeguard.
+The public residuals keep their relative definitions and the estimates
+remain subject to floating-point error.
+
+The [regression tests](../tests/solver.rs) also compare 1,000 successive
+signed 3×3 maximizations on each device against all six permutations.
+Their row scales include negative and fractional values. Without a floor
+on the adaptive weight, CPU round 10 exhausted 20,000 iterations after
+the previous solve left the weight at 0.00082. The existing PDHG safeguard
+now also protects unit-sum systems on solves that inherit a previous
+restart. Once the residuals have been balanced within a factor of two,
+it keeps at least one quarter of the best balanced weight while the primal
+residual dominates. Both devices completed the sequence. Other tests
+cover exact fractional solutions, changed bounds, zero iteration budgets
+and an overpriced feasible warm start.
+
+| Metal f32 | Cold | Session including initialization | Worst mass error | Worst relative cost error |
+| --- | ---: | ---: | ---: | ---: |
+| 1e-4, before | 10/15 | 5/15 | 2.273e-4 | 1.059e-4 |
+| 1e-4, after | 15/15 | 15/15 | 9.795e-5 | 7.780e-5 |
+| 1e-6, before | 15/20 | 6/20 | 2.981e-6 | 8.717e-7 |
+| 1e-6, after | 20/20 | 20/20 | 9.867e-7 | 5.294e-7 |
+
+The [paired measurements](results/problems/assignment-replay.tsv) use the
+same five rounds, costs, three-second budget and independent checks as
+above. All three post-fix runs matched on status, iteration counts,
+violations and objective errors. Metal took 42,355 iterations per run,
+up from 39,337. CPU matching passed 70/70 in every run. These shared-host
+timings do not establish a speed comparison.
+An [additional panel](results/problems/assignment-extra.tsv)
+uses sizes 7, 31, 65, 191 and 513 at 1e-5 and 1e-7. All 100 Metal
+and 100 CPU matching calls passed. These checks cover one GPU.
+
+For a separate control, the [random-cost assignments](assignment.tsv) have
+no planted minimum. I verified the input hashes and checked the exported
+points against the reference objectives, nonnegativity and all row and
+column sums. [All six solves](results/problems/assignment-random.tsv)
+passed at sizes 64, 256 and 708, with 15 s per solve and tolerances
+1e-4 and 1e-6. Applying the weight floor on cold starts as well increased
+the iteration count on the 708 case at 1e-4 from 4,791 to 44,948.
+Restricting the floor to reused sessions restored 4,791. The additional
+accuracy checks still apply to every start.
+
+To reproduce the random-cost control, build the `trace` harness with
+`wgpu,threads` and set `TRACE` to its executable. For example, with the
+cached 708 model and a fresh output path, run
+
+```sh
+JKOPT_DEVICE=wgpu JKOPT_PRECISION=f32 JKOPT_METHOD=pdhg "$TRACE" lp \
+  .cache/benchmarks/assignment/assignment-708.mps 15 1e-4 0 "$POINT"
+```
+
+The first line of the output file gives elapsed seconds. Reshape the
+following 501,264 named primal values in row-major order. Compare the
+original objective with 1.5371899801168762 using relative error.
+
 ## Mixed integer search
 
 For each resource, sort weights from heaviest to lightest. Among the

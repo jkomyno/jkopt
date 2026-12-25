@@ -385,6 +385,246 @@ fn a_device_this_build_lacks_is_rejected() {
     }
 }
 
+fn assignment(n: usize) -> Problem {
+    let entries = (0..n * n).flat_map(|j| [(j / n, j, 1.), (n + j % n, j, 1.)]);
+    Problem::minimize(
+        vec![1.; n * n],
+        Csr::from_triplets(2 * n, n * n, entries).unwrap(),
+        Bounds::equal_to(vec![1.; 2 * n]).unwrap(),
+        Bounds::nonnegative(n * n),
+    )
+    .unwrap()
+}
+
+#[test]
+fn assignment_checks_the_initial_point_before_accepting_or_saving_it() {
+    let n = 8;
+    let tol = 1e-6;
+    let mut p = assignment(n);
+
+    let mut exact = vec![0.; n * n];
+
+    for i in 0..n {
+        exact[i * n + i] = 1.;
+    }
+
+    p.set_objective(exact.iter().map(|x| 2. - x).collect())
+        .unwrap();
+    let solve = |x: &[f64]| {
+        let options = Settings {
+            iteration_limit: 0,
+            ..settings(Precision::F32, tol)
+        };
+        let mut solver = Solver::new(&p, options).unwrap();
+        solver.warm_start(x, &vec![0.5; 2 * n]).unwrap();
+        solver.solve()
+    };
+
+    assert_eq!(solve(&exact).status, Status::Optimal);
+    // Two rows miss by twice the tolerance. Both relative measures pass.
+    let mut unbalanced = exact.clone();
+    unbalanced[0] += 2. * tol;
+    let limited = solve(&unbalanced);
+    assert_eq!(limited.status, Status::IterationLimit);
+    assert_eq!(limited.iterations, 0);
+    assert_eq!(limited.x, unbalanced);
+
+    // Every row is exact but a symmetric relative gap masks the cost excess.
+    let mut expensive = exact;
+
+    for i in 0..n {
+        expensive[i * n + i] -= 1.5 * tol;
+        expensive[i * n + (i + 1) % n] = 1.5 * tol;
+    }
+    assert_eq!(solve(&expensive).status, Status::IterationLimit);
+}
+
+#[test]
+fn assignment_recognition_follows_bound_updates_and_preserves_fractional_optima() {
+    let n = 4;
+    let mut p = assignment(n);
+    p.set_objective(vec![0.; n * n]).unwrap();
+    let options = Settings {
+        iteration_limit: 0,
+        ..settings(Precision::F32, 1e-6)
+    };
+    let mut solver = Solver::new(&p, options).unwrap();
+
+    let mut point = vec![0.25; n * n];
+    point[0] += 2e-6;
+    solver.warm_start(&point, &[0.; 8]).unwrap();
+    assert_eq!(solver.solve().status, Status::IterationLimit);
+
+    solver
+        .set_row_bounds(Bounds::equal_to(vec![2.; 8]).unwrap())
+        .unwrap();
+    solver.warm_start(&[0.5; 16], &[0.; 8]).unwrap();
+    assert_eq!(solver.solve().status, Status::Optimal);
+
+    solver.set_row_bounds(p.row_bounds().clone()).unwrap();
+    solver.warm_start(&point, &[0.; 8]).unwrap();
+    assert_eq!(solver.solve().status, Status::IterationLimit);
+    solver.warm_start(&[0.25; 16], &[0.; 8]).unwrap();
+    let result = solver.solve();
+    assert_eq!(result.status, Status::Optimal);
+    assert_eq!(result.x, [0.25; 16]);
+}
+
+#[test]
+fn assignment_prices_unbounded_columns_at_a_warm_start() {
+    // At the identity permutation the prices exactly match its cost.
+    // The cheaper cyclic shift leaves small negative reduced costs that
+    // are absent from the reported dual objective (no upper bounds).
+    let n = 8;
+    let tol = 1e-6;
+    let mut p = assignment(n);
+
+    let mut costs = vec![2.; n * n];
+
+    let mut x = vec![0.; n * n];
+
+    for i in 0..n {
+        x[i * n + i] = 1.;
+        costs[i * n + i] = 1.;
+        costs[i * n + (i + 1) % n] = 1. - 1.5 * tol;
+    }
+    p.set_objective(costs).unwrap();
+
+    let options = Settings {
+        iteration_limit: 0,
+        ..settings(Precision::F32, tol)
+    };
+    let mut solver = Solver::new(&p, options).unwrap();
+    solver.warm_start(&x, &vec![0.5; 2 * n]).unwrap();
+    assert_eq!(solver.solve().status, Status::IterationLimit);
+}
+
+fn check_assignment_updates(device: Device) {
+    let n = 32;
+    let mut p = assignment(n);
+
+    for tol in [1e-4, 1e-6] {
+        let mut random = Random(8129);
+        let options = Settings {
+            device,
+            ..settings(Precision::F32, tol)
+        };
+        let mut session = Solver::new_lp(&p, options.clone()).unwrap();
+
+        for round in 0..5 {
+            let costs = (0..n * n)
+                .map(|j| {
+                    if j % n == (j / n + round) % n {
+                        1.
+                    } else {
+                        1.25 + random.unit()
+                    }
+                })
+                .collect::<Vec<_>>();
+            p.set_objective(costs.clone()).unwrap();
+            session.set_objective(costs).unwrap();
+
+            let mut cold = Solver::new_lp(&p, options.clone()).unwrap();
+
+            for solver in [&mut cold, &mut session] {
+                let s = solver.solve();
+                assert_eq!(s.status, Status::Optimal);
+                assert!(s.x.iter().all(|&x| x >= 0.));
+                for i in 0..2 * n {
+                    let sum = p.constraints().row_dot(i, &s.x);
+                    assert!(
+                        (sum - 1.).abs() <= tol,
+                        "{device:?} round {round} row {i}: {sum} at {tol}"
+                    );
+                }
+
+                let cost: f64 = p.objective().iter().zip(&s.x).map(|(c, x)| c * x).sum();
+                assert!((cost / n as f64 - 1.).abs() <= tol, "{cost} at {tol}");
+                let again = solver.solve();
+                assert_eq!(again.status, Status::Optimal);
+                assert_eq!(again.iterations, 0);
+                assert_eq!(again.x, s.x);
+            }
+        }
+    }
+}
+
+fn check_scaled_assignments(device: Device) {
+    // All six permutations are cheap to enumerate. Mixed signs, tied
+    // objectives and scaled rows exercise cases without planted minima.
+    let scale = [2., -0.5, 1., -4., 0.25, 1.];
+    let entries = (0..9).flat_map(|j| {
+        let (i, k) = (j / 3, 3 + j % 3);
+        [(i, j, scale[i]), (k, j, scale[k])]
+    });
+
+    let p = Problem::maximize(
+        vec![0.; 9],
+        Csr::from_triplets(6, 9, entries).unwrap(),
+        Bounds::equal_to(scale.to_vec()).unwrap(),
+        Bounds::nonnegative(9),
+    )
+    .unwrap();
+
+    let tolerance = 1e-6;
+    let mut solver = Solver::new(
+        &p,
+        Settings {
+            device,
+            iteration_limit: 20_000,
+            ..settings(Precision::F32, tolerance)
+        },
+    )
+    .unwrap();
+
+    let mut random = Random(48951);
+
+    for round in 0..1_000 {
+        let costs: Vec<_> = (0..9)
+            .map(|_| (random.below(17) as f64 - 8.) / 4.)
+            .collect();
+
+        let best = [
+            [0, 4, 8],
+            [0, 5, 7],
+            [1, 3, 8],
+            [1, 5, 6],
+            [2, 3, 7],
+            [2, 4, 6],
+        ]
+        .map(|[a, b, c]| costs[a] + costs[b] + costs[c])
+        .into_iter()
+        .fold(f64::NEG_INFINITY, f64::max);
+        solver.set_objective(costs.clone()).unwrap();
+        let s = solver.solve();
+        assert_eq!(s.status, Status::Optimal, "round {round}");
+        for (i, &b) in scale.iter().enumerate() {
+            assert!((p.constraints().row_dot(i, &s.x) / b - 1.).abs() <= tolerance);
+        }
+
+        let value: f64 = costs.iter().zip(&s.x).map(|(c, x)| c * x).sum();
+        assert!(
+            (value - best).abs() <= tolerance * best.abs().max(1.),
+            "round {round}: {value} vs {best}"
+        );
+    }
+}
+
+#[test]
+fn assignment_updates_on_cpu() {
+    check_assignment_updates(Device::Cpu);
+
+    check_scaled_assignments(Device::Cpu);
+}
+
+#[cfg(feature = "wgpu")]
+#[test]
+fn assignment_updates_on_wgpu() {
+    check_assignment_updates(Device::Wgpu);
+
+    check_scaled_assignments(Device::Wgpu);
+}
+
 /// These need a GPU, so they only run with `cargo test --features wgpu`.
 #[cfg(feature = "wgpu")]
 mod wgpu {

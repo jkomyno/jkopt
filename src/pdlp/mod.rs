@@ -169,7 +169,9 @@ pub struct Settings {
     /// Precision of the iteration. Residuals are always measured in `f64`.
     pub precision: Precision,
     /// Relative tolerance on the primal residual, dual residual and
-    /// objective gap. Defaults to `1e-4`.
+    /// objective gap. Defaults to `1e-4`. On nonnegative LPs consisting
+    /// of unit-sum equalities, PDHG also checks each sum against one
+    /// with this absolute tolerance. See [`Solver::solve`].
     pub tolerance: f64,
     /// Stop after this many iterations. Defaults to no limit.
     /// Each CPU PDHG sweep to repair a quadratic point counts as one step.
@@ -432,7 +434,7 @@ impl PrimalWeight {
         }
     }
 
-    // On a cone face the dual drift can vanish while equality rows
+    // On a cone or assignment face, dual drift can vanish while rows
     // still need work. A collapsing weight then shrinks every dual
     // step. Once residuals have agreed within a factor of two, keep
     // at least a quarter of that weight while primal error dominates.
@@ -939,6 +941,12 @@ impl Solver {
     /// may also use the check on a bounded box when the gap, including
     /// priced row violations, exceeds tolerance on a single objective scale.
     ///
+    /// For nonnegative LPs where every row normalizes to a sum of
+    /// variables equal to one, PDHG checks the absolute mass error of
+    /// each row and applies an additional objective check on a single
+    /// objective scale. The reported [`Residuals`] retain their relative
+    /// definitions. A limit can stop the solve before these extra checks pass.
+    ///
     /// The session keeps the returned point and the adapted primal weight, so
     /// calling `solve` again resumes, and calling it after a data update warm
     /// starts. Simplex retains its basis instead. A starting point or basis
@@ -1271,6 +1279,59 @@ fn validate_settings(settings: &Settings) -> Result<(), SettingsError> {
     Ok(())
 }
 
+// An assignment is a collection of probability vectors. Each row, even
+// after rescaling, prescribes one unit of mass. Recheck after bound edits.
+fn unit_sums(problem: &Problem) -> bool {
+    let rows = problem.row_bounds();
+    !rows.is_empty()
+        && rows.lower() == rows.upper()
+        && rows
+            .lower()
+            .iter()
+            .enumerate()
+            .all(|(i, &b)| b != 0. && problem.constraints().row(i).1.iter().all(|&a| a == b))
+        && problem.var_bounds().lower().iter().all(|&l| l >= 0.)
+}
+
+// The relative row denominator is about three even for a unit row.
+// Also price mass errors individually so they cannot cancel in the gap.
+fn unit_sum_accuracy(
+    problem: &Problem,
+    point: &Point,
+    kkt: &Kkt,
+    products: &Products,
+    tolerance: f64,
+) -> bool {
+    let (p, d) = (kkt.primal_objective, kkt.dual_objective);
+    let allowed = tolerance * p.abs().min(d.abs()).max(1.);
+    let mut error = (p - d).abs();
+    let sign = problem.sense().sign();
+
+    for (i, &b) in problem.row_bounds().lower().iter().enumerate() {
+        let mut mass = certificate::Dot::default();
+        let mut deficit = 0_f64;
+
+        // A negative reduced cost at an infinite upper bound contributes
+        // nothing to d. Each feasible row carries one unit, so its largest
+        // such deficit covers the whole row. Overlap is conservative.
+        for &j in problem.constraints().row(i).0 {
+            let j = j as usize;
+            mass.accumulate(1., point.x[j]);
+
+            if problem.var_bounds().upper()[j].is_infinite() {
+                deficit = deficit.max(products.aty[j] - sign * problem.objective()[j]);
+            }
+        }
+        let miss = mass.bound_residual(1., 1.).abs();
+
+        if miss > tolerance {
+            return false;
+        }
+        error += (point.y[i] * b).abs() * miss + deficit;
+    }
+    error.is_finite() && error <= allowed
+}
+
 impl Pdhg {
     /// Scales `problem` after applying `boosts`, and loads the engine.
     async fn new(
@@ -1505,11 +1566,17 @@ impl Pdhg {
         let mut rebalanced = REBALANCE_START;
         let mut since_rebalance = start;
         let linear = problem.quadratic().is_none() && problem.cones().is_empty();
+        let unit = linear && unit_sums(problem);
+        let accepted = |point: &Point, measured: &Kkt, products: &Products| {
+            measured.worst() <= settings.tolerance
+                && (!unit
+                    || unit_sum_accuracy(problem, point, measured, products, settings.tolerance))
+        };
+
         #[cfg(feature = "direct")]
         let mut boost = boost::Boost::default();
         // A previous solve already supplied a center. Let its first restart
         // use refinement without waiting for a fresh identification period.
-        #[cfg(feature = "direct")]
         let warm = self.restarted;
         #[cfg(feature = "direct")]
         let mut tried_phase_one = false;
@@ -1558,7 +1625,7 @@ impl Pdhg {
                 break Status::NumericalError;
             }
 
-            if kkt.worst() <= settings.tolerance {
+            if accepted(&candidate, &kkt, &products) {
                 let (p, d) = (kkt.primal_objective, kkt.dual_objective);
 
                 if !cfg!(feature = "direct")
@@ -1856,10 +1923,10 @@ impl Pdhg {
                             start,
                         )
                     {
-                        let measured =
-                            kkt::evaluate(problem, &point.x, &point.y, &mut Products::default());
+                        let mut trial = Products::default();
+                        let measured = kkt::evaluate(problem, &point.x, &point.y, &mut trial);
 
-                        if measured.worst() <= settings.tolerance {
+                        if accepted(&point, &measured, &trial) {
                             candidate = point;
                             kkt = measured;
                             break Status::Optimal;
@@ -1883,7 +1950,11 @@ impl Pdhg {
                 self.weight
                     .update(primal_drift, dual_drift, &kkt, self.exact_diagonal);
 
-                if !problem.cones().is_empty() && problem.quadratic().is_none() {
+                // A weight inherited from another objective can collapse
+                // when the active assignment changes. Cold starts need
+                // freedom to find their own scale on sparse optimal faces.
+                if (unit && warm) || (!problem.cones().is_empty() && problem.quadratic().is_none())
+                {
                     self.weight.protect_feasibility(&kkt);
                 }
                 self.restarted = true;
