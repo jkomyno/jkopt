@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.5](https://github.com/jkomyno/jkopt/compare/v0.1.4...v0.1.5) - 2026-12-25
+
+### Added
+
+- *(socp)* solve sparse affine cones with a regularized primal-dual method
+- *(socp)* dualize general affine cones for dense predictor-corrector solves
+- *(bench)* sample paired solver panels and calibrate pass-rate estimates
+- *(python)* share trajectory callbacks and diagnostics with flight control
+- *(python)* expose team routes, policies and game outcomes
+- *(verification)* replace Wolfram examples with Lean flight and game proofs
+- *(game)* solve simultaneous team escape games over joint routes
+- *(trajectory)* generalize shooting and expose flight control in Python
+- *(flight)* add multi-agent trajectory control and interactive notebooks
+- *(socp)* solve sparse minimax norms with a predictor-corrector method
+- *(nlp)* solve dense equalities and refine coupled steps with projected Newton iterations
+- *(solver)* improve conditioning and refine sparse NLP, LP and QP solutions
+- *(nlp)* scale constrained solves with sparse projections and bounded L-BFGS
+- *(nlp)* add limited-memory optimization and refine constrained SQP steps
+- *(solver)* improve structured QP coverage, cone precision and integer bounds
+
+### Fixed
+
+- *(pdhg)* verify assignment mass and objective accuracy across updates
+- *(nlp)* guard quadratic interpolation against quartic overshoot
+- *(solver)* improve accuracy on scaled nonlinear, quadratic, conic and integer models
+
+### Other
+
+- *(socp)* compare sparse solves on CBLIB and banded affine cones
+- *(bench)* highlight coverage, timing and sampling error with figures
+- *(milp)* damp short-step pseudocosts and record the Orion comparison
+- *(problems)* update verified baselines and remaining experiments
+- *(solvers)* check games and optimization models against known optima
+- *(assignment)* audit cold and reused sessions under changing costs
+- *(pdhg)* reuse bounds and prices when recentering split QPs
+- *(milp)* tighten peak partition bounds for heavy jobs and mandatory slots
+- *(games)* demonstrate team strategies in an interactive Colab notebook
+- simplify benchmark navigation and refresh workspace guidance
+
 ## [0.1.4](https://github.com/jkomyno/jkopt/compare/v0.1.3...v0.1.4) - 2026-12-23
 
 ### Added
