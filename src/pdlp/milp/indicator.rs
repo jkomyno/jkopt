@@ -31,31 +31,57 @@ pub struct Indicator {
     pub upper: f64,
 }
 
-/// Sizes each inequality over the box with the switch substituted.
-/// Outward rounding may relax a row, so recheck the original before
-/// accepting a point. Inward rounding could silently lose the optimum.
-pub(super) fn reformulate(
+pub(super) fn validate(
     problem: &Problem,
     integer_columns: &[usize],
     indicators: &[Indicator],
-    expired: impl Fn() -> bool,
-) -> Result<Problem, MilpError> {
+) -> Result<(), MilpError> {
     if problem.quadratic().is_some() || !problem.cones().is_empty() {
         return Err(MilpError::Relaxation(
             SettingsError::UnsupportedSimplexProblem,
         ));
     }
-    let a = problem.constraints();
-    let rows = problem.row_bounds();
     let vars = problem.var_bounds();
 
     let mut integral = vec![false; problem.num_vars()];
 
     for &j in integer_columns {
-        if let Some(flag) = integral.get_mut(j) {
-            *flag = true;
+        *integral.get_mut(j).ok_or(MilpError::InvalidColumn(j))? = true;
+    }
+
+    for (k, indicator) in indicators.iter().enumerate() {
+        let &Indicator {
+            row,
+            column: z,
+            lower: low,
+            upper: high,
+            ..
+        } = indicator;
+
+        if row >= problem.num_rows()
+            || !integral.get(z).is_some_and(|&flag| flag)
+            || vars.lower()[z] < 0.
+            || vars.upper()[z] > 1.
+            || !(low <= high && low < f64::INFINITY && high > f64::NEG_INFINITY)
+        {
+            return Err(MilpError::InvalidIndicator(k));
         }
     }
+    Ok(())
+}
+
+/// Sizes each inequality over the box with the switch substituted.
+/// Outward rounding may relax a row, so recheck the original before
+/// accepting a point. Inward rounding could silently lose the optimum.
+pub(super) fn reformulate(
+    problem: &Problem,
+    indicators: &[Indicator],
+    hint: Option<&mut Incumbent>,
+    expired: impl Fn() -> bool,
+) -> Result<Problem, MilpError> {
+    let a = problem.constraints();
+    let rows = problem.row_bounds();
+    let vars = problem.var_bounds();
 
     let mut entries = Vec::new();
     let (mut lower, mut upper) = (Vec::new(), Vec::new());
@@ -91,24 +117,14 @@ pub(super) fn reformulate(
 
     let mut complements = std::collections::BTreeMap::new();
 
-    for (k, indicator) in indicators.iter().enumerate() {
-        let &Indicator {
-            row,
-            column: z,
-            value,
-            lower: low,
-            upper: high,
-        } = indicator;
-
-        if row >= problem.num_rows()
-            || !integral.get(z).is_some_and(|&flag| flag)
-            || vars.lower()[z] < 0.
-            || vars.upper()[z] > 1.
-            || !(low <= high && low < f64::INFINITY && high > f64::NEG_INFINITY)
-        {
-            return Err(MilpError::InvalidIndicator(k));
-        }
-
+    for &Indicator {
+        row,
+        column: z,
+        value,
+        lower: low,
+        upper: high,
+    } in indicators
+    {
         let on = f64::from(value);
 
         if on < bounds.lower()[z] || on > bounds.upper()[z] {
@@ -180,6 +196,14 @@ pub(super) fn reformulate(
     let mut cost = problem.objective().to_vec();
     let mut lo = vars.lower().to_vec();
     let mut hi = vars.upper().to_vec();
+
+    if let Some(point) = hint {
+        point.x.resize(problem.num_vars() + complements.len(), 0.);
+
+        for (&z, &q) in &complements {
+            point.x[q] = 1. - point.x[z];
+        }
+    }
 
     for (z, q) in complements {
         let i = lower.len();
@@ -381,7 +405,7 @@ mod tests {
                     lower: if sign < 0. { -rhs } else { f64::NEG_INFINITY },
                     upper: if sign > 0. { rhs } else { f64::INFINITY },
                 };
-                let result = reformulate(&p, &[1], &[gate], || false).unwrap();
+                let result = reformulate(&p, &[gate], None, || false).unwrap();
                 let (cols, coeff) = result.constraints().row(0);
                 assert_eq!(cols, [0, if value { 2 } else { 1 }]);
                 assert_eq!(coeff[0], sign);

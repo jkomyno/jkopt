@@ -66,7 +66,8 @@ pub use mps::{MpsError, MpsErrorKind, MpsModel, parse_mps, parse_qps};
 pub use nlp::{Nlp, SqpError, SqpSettings, SqpSolution, SqpStatus, solve_nlp};
 pub use pdlp::milp::{
     BatchError, Incumbent, Indicator, MilpError, MilpMethod, MilpSolution, MilpStatus,
-    relaxation_batch, solve_milp, solve_milp_with_indicators,
+    relaxation_batch, solve_milp, solve_milp_with_hint, solve_milp_with_indicators,
+    solve_milp_with_indicators_and_hint,
 };
 pub use pdlp::misocp::{MisocpMethod, MisocpSolution, solve_misocp};
 pub use pdlp::{

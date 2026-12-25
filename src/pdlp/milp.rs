@@ -171,6 +171,8 @@ pub enum MilpError {
     UnsupportedDeviceModel,
     /// A zero-based integer column is missing.
     InvalidColumn(usize),
+    /// The hint is incomplete, nonfinite, infeasible, or fractional in an integer column.
+    InvalidHint,
     /// A finite integer bound lies beyond ±2⁵³ after reductions.
     InvalidDomain(usize),
     /// The relative gap tolerance must be finite and strictly between zero and one.
@@ -191,6 +193,9 @@ impl fmt::Display for MilpError {
                 f.write_str("GPU MILP requires a supported fixed-charge flow model")
             }
             Self::InvalidColumn(j) => write!(f, "integer column {j} is out of range"),
+            Self::InvalidHint => {
+                f.write_str("MILP hint must be a complete feasible mixed-integer point")
+            }
             Self::InvalidDomain(j) => {
                 write!(f, "integer column {j} has a finite bound beyond ±2^53")
             }
@@ -507,7 +512,34 @@ fn feasible_node(
     None
 }
 
+fn checked_hint(
+    problem: &Problem,
+    integer_columns: &[usize],
+    indicators: &[Indicator],
+    x: &[f64],
+) -> Result<Incumbent, MilpError> {
+    if let Some(&j) = integer_columns.iter().find(|&&j| j >= problem.num_vars()) {
+        return Err(MilpError::InvalidColumn(j));
+    }
+
+    if x.len() != problem.num_vars()
+        || x.iter().any(|v| !v.is_finite())
+        || integer_columns.iter().any(|&j| x[j].fract() != 0.)
+    {
+        return Err(MilpError::InvalidHint);
+    }
+
+    if indicators.is_empty() {
+        candidate(problem, x.to_vec(), integer_columns, 0.)
+    } else {
+        indicator::verify(problem, integer_columns, indicators, x.to_vec(), 0.)
+    }
+    .ok_or(MilpError::InvalidHint)
+}
+
 /// Solves a linear program with discrete columns.
+///
+/// To supply a feasible point, use [`solve_milp_with_hint`].
 ///
 /// The CPU recognizes small fixed-charge flow paths and can solve
 /// bounded integer blocks linked by up to three shared constraints
@@ -555,46 +587,52 @@ pub fn solve_milp(
     settings: Settings,
     node_limit: u64,
 ) -> Result<MilpSolution, MilpError> {
-    solve_original(problem, integer_columns, settings, node_limit, None)
+    solve_milp_with_hint(problem, integer_columns, settings, node_limit, None)
 }
 
-fn solve_original(
+/// Solves a MILP with an optional feasible point in original column order.
+///
+/// Pass `None` for a cold solve. The solver checks each supplied point with
+/// zero feasibility tolerance and recomputes its objective with the current
+/// costs and offset. A previous solution with a nonzero residual can fail
+/// this check. The solver keeps the better of the hint and any point found
+/// during presolve. Proving optimality still requires an independent bound.
+///
+/// # Examples
+///
+/// ```
+/// use jkopt::{Bounds, Csr, MilpStatus, Problem, Settings, solve_milp, solve_milp_with_hint};
+/// let a = Csr::from_triplets(1, 1, [(0, 0, 2.)])?;
+/// let mut p = Problem::maximize(vec![1.], a, Bounds::at_most(vec![5.])?,
+///     Bounds::new(vec![0.], vec![4.])?)?;
+/// let first = solve_milp(&p, &[0], Settings::default(), 100)?;
+/// p.set_objective(vec![2.])?;
+/// let hint = first.incumbent.as_ref().map(|point| point.x.as_slice());
+/// let next = solve_milp_with_hint(&p, &[0], Settings::default(), 0, hint)?;
+/// assert_eq!(next.status, MilpStatus::NodeLimit);
+/// assert_eq!(next.incumbent.map(|point| point.objective), Some(4.));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// # Errors
+///
+/// Returns the errors of [`solve_milp`] or [`MilpError::InvalidHint`] if the
+/// point has a wrong length, a nonfinite value or objective, a fractional
+/// integer coordinate, or any violation.
+pub fn solve_milp_with_hint(
     problem: &Problem,
     integer_columns: &[usize],
-    mut settings: Settings,
+    settings: Settings,
     node_limit: u64,
-    indicators: Option<(&Problem, &[Indicator])>,
+    hint: Option<&[f64]>,
 ) -> Result<MilpSolution, MilpError> {
-    let control = settings.control.take();
-    settings.control = control.as_ref().map(Control::nested);
-
-    let report = |progress| {
-        if let Some(control) = &control {
-            control.report(progress);
-        }
-    };
-    report(Progress::default());
-
-    let mut result = search(
-        problem,
-        integer_columns,
-        settings,
-        node_limit,
-        report,
-        Origin::Original(indicators),
-    )?;
-    report(result.progress());
-
-    // The search treats a cancellation as an expired time limit.
-    if result.status == MilpStatus::TimeLimit && control.is_some_and(|c| c.is_cancelled()) {
-        result.status = MilpStatus::Interrupted;
-    }
-
-    Ok(result)
+    solve_milp_with_indicators_and_hint(problem, integer_columns, &[], settings, node_limit, hint)
 }
 
 /// Solves a mixed-integer program whose indicator rows hold only while a
 /// binary column takes one value.
+///
+/// To supply a feasible point, use [`solve_milp_with_indicators_and_hint`].
 ///
 /// Fixed switches enforce or drop the row directly. For a variable switch,
 /// each finite side becomes a big-M inequality rounded outwards using the
@@ -633,59 +671,164 @@ pub fn solve_milp_with_indicators(
     problem: &Problem,
     integer_columns: &[usize],
     indicators: &[Indicator],
-    mut settings: Settings,
+    settings: Settings,
     node_limit: u64,
 ) -> Result<MilpSolution, MilpError> {
-    if indicators.is_empty() {
-        return solve_milp(problem, integer_columns, settings, node_limit);
+    solve_milp_with_indicators_and_hint(
+        problem,
+        integer_columns,
+        indicators,
+        settings,
+        node_limit,
+        None,
+    )
+}
+
+/// Solves an indicator MILP with a point checked against every active indicator.
+///
+/// The same zero-tolerance checks as [`solve_milp_with_hint`] apply to the
+/// original variables and active rows. The solver constructs any auxiliary
+/// columns internally. Pass `None` for a cold solve.
+///
+/// # Examples
+///
+/// ```
+/// use jkopt::{Bounds, Csr, Indicator, Problem, Settings, solve_milp_with_indicators_and_hint};
+/// let a = Csr::from_triplets(1, 2, [(0, 0, 1.)])?;
+/// let p = Problem::maximize(vec![1., -1.], a, Bounds::free(1),
+///     Bounds::new(vec![0., 0.], vec![4., 1.])?)?;
+/// let cap = Indicator { row: 0, column: 1, value: false, lower: f64::NEG_INFINITY, upper: 1. };
+/// let result = solve_milp_with_indicators_and_hint(
+///     &p, &[1], &[cap], Settings::default(), 0, Some(&[4., 1.]))?;
+/// assert_eq!(result.incumbent.map(|point| point.objective), Some(3.));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// # Errors
+///
+/// Returns the errors of [`solve_milp_with_indicators`] and [`solve_milp_with_hint`].
+/// A point that violates an active indicator returns [`MilpError::InvalidHint`].
+pub fn solve_milp_with_indicators_and_hint(
+    problem: &Problem,
+    integer_columns: &[usize],
+    indicators: &[Indicator],
+    mut settings: Settings,
+    node_limit: u64,
+    hint: Option<&[f64]>,
+) -> Result<MilpSolution, MilpError> {
+    let start = Instant::now();
+    let control = settings.control.take();
+    settings.control = control.as_ref().map(Control::nested);
+
+    if !indicators.is_empty() {
+        indicator::validate(problem, integer_columns, indicators)?;
     }
 
-    let start = Instant::now();
-    let control = settings.control.clone();
-    let tolerance = settings.tolerance.min(1e-8);
-    let reformulated = match indicator::reformulate(problem, integer_columns, indicators, || {
-        settings.expired(start)
-    }) {
-        Err(MilpError::UnboundedIndicator(_)) if settings.expired(start) => {
-            let status = if settings.cancelled() {
-                MilpStatus::Interrupted
-            } else {
-                MilpStatus::TimeLimit
-            };
-            return Ok(MilpSolution::presolve(status, start.elapsed()));
+    let mut hint = hint
+        .map(|x| checked_hint(problem, integer_columns, indicators, x))
+        .transpose()?;
+    let first = hint.as_ref().map(|_| start.elapsed());
+    let sign = problem.sense().sign();
+    let cutoff = hint.as_ref().map(|p| p.objective);
+    let report = |mut progress: Progress| {
+        if let Some(control) = &control {
+            if let Some(cost) = cutoff
+                && progress
+                    .incumbent
+                    .is_none_or(|old| sign * cost < sign * old)
+            {
+                progress.incumbent = Some(cost);
+            }
+            control.report(progress);
         }
-        result => result?,
+    };
+    report(Progress::default());
+
+    let tolerance = settings.tolerance.min(1e-8);
+    let reformulated;
+    let model = if indicators.is_empty() {
+        problem
+    } else {
+        reformulated = match indicator::reformulate(problem, indicators, hint.as_mut(), || {
+            settings.expired(start)
+        }) {
+            Err(MilpError::UnboundedIndicator(_)) if settings.expired(start) => {
+                let status = if settings.cancelled() {
+                    MilpStatus::Interrupted
+                } else {
+                    MilpStatus::TimeLimit
+                };
+
+                let mut stopped = MilpSolution::presolve(status, start.elapsed());
+                stopped.incumbent = hint;
+                stopped.first_incumbent_time = first;
+                return Ok(stopped);
+            }
+            result => result?,
+        };
+        &reformulated
     };
 
     let setup = start.elapsed();
     settings.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
-    let mut result = solve_original(
-        &reformulated,
+    let gates = (!indicators.is_empty() && problem.num_vars() == model.num_vars())
+        .then_some((problem, indicators));
+
+    let mut result = search(
+        model,
         integer_columns,
         settings,
         node_limit,
-        // The schedule heuristics return points in original coordinates.
-        (problem.num_vars() == reformulated.num_vars()).then_some((problem, indicators)),
+        report,
+        Origin::Original {
+            indicators: gates,
+            hint: hint.as_ref(),
+        },
     )?;
 
-    if let Some(mut point) = result.incumbent.take() {
-        point.x.truncate(problem.num_vars());
-        result.incumbent =
-            indicator::verify(problem, integer_columns, indicators, point.x, tolerance);
+    if result.status == MilpStatus::TimeLimit && control.as_ref().is_some_and(Control::is_cancelled)
+    {
+        result.status = MilpStatus::Interrupted;
+    }
 
-        if result.incumbent.is_none() {
+    result = result.postsolve(start, setup, |mut point| {
+        if indicators.is_empty() {
+            return Some(point);
+        }
+
+        point.x.truncate(problem.num_vars());
+        indicator::verify(problem, integer_columns, indicators, point.x, tolerance)
+    });
+
+    if let Some(mut seed) = hint {
+        result.first_incumbent_time = first;
+
+        if result.status == MilpStatus::Infeasible
+            || result
+                .best_bound
+                .is_some_and(|bound| sign * bound > sign * seed.objective)
+        {
             result.status = MilpStatus::NumericalError;
-            result.first_incumbent_time = None;
+            result.best_bound = None;
             result.gap = None;
+        }
+
+        if result
+            .incumbent
+            .as_ref()
+            .is_none_or(|p| sign * seed.objective < sign * p.objective)
+        {
+            seed.x.truncate(problem.num_vars());
+            result.gap = result
+                .best_bound
+                .map(|b| (seed.objective - b).abs() / seed.objective.abs().max(1.));
+
+            result.incumbent = Some(seed);
         }
     }
 
-    result.first_incumbent_time = result.first_incumbent_time.map(|t| setup + t);
     result.solve_time = start.elapsed();
-
-    if let Some(control) = control {
-        control.report(result.progress());
-    }
+    report(result.progress());
 
     Ok(result)
 }
@@ -738,8 +881,11 @@ impl MilpSolution {
 }
 
 enum Origin<'a> {
-    Original(Option<(&'a Problem, &'a [Indicator])>),
-    Reduced,
+    Original {
+        indicators: Option<(&'a Problem, &'a [Indicator])>,
+        hint: Option<&'a Incumbent>,
+    },
+    Reduced(Option<&'a Incumbent>),
     Projection,
     Neighborhood(Incumbent),
 }
@@ -782,8 +928,6 @@ fn project_prices(
     Some(solution)
 }
 
-// Given an incumbent, this is a neighborhood search: it starts from that
-// point and runs no improvement searches of its own.
 fn search(
     problem: &Problem,
     integer_columns: &[usize],
@@ -819,16 +963,14 @@ fn search(
         return Err(MilpError::InvalidTolerance);
     }
 
-    let main_tree = matches!(origin, Origin::Original(_) | Origin::Reduced);
+    let main_tree = matches!(origin, Origin::Original { .. } | Origin::Reduced(_));
 
-    let original_search = matches!(origin, Origin::Original(_));
-    let indicators = match &origin {
-        Origin::Original(data) => *data,
-        _ => None,
-    };
-    let incumbent = match origin {
-        Origin::Neighborhood(point) => Some(point),
-        _ => None,
+    let original_search = matches!(origin, Origin::Original { .. });
+    let (indicators, hint, incumbent) = match origin {
+        Origin::Original { indicators, hint } => (indicators, hint, None),
+        Origin::Reduced(hint) => (None, hint, None),
+        Origin::Projection => (None, None, None),
+        Origin::Neighborhood(point) => (None, None, Some(point)),
     };
 
     let nested = incumbent.is_some();
@@ -1007,7 +1149,7 @@ fn search(
             settings,
             node_limit.saturating_sub(answer.nodes),
             report,
-            Origin::Reduced,
+            Origin::Reduced(hint),
         )?;
         full.nodes += answer.nodes;
         full.iterations += answer.iterations;
@@ -1028,7 +1170,7 @@ fn search(
             settings,
             node_limit,
             report,
-            Origin::Reduced,
+            Origin::Reduced(None),
         )?;
 
         answer.iterations += result.iterations;
@@ -1360,13 +1502,21 @@ fn search(
         settings.threads = threads;
         settings.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
         settings.iteration_limit -= result.iterations;
+        let reduced_hint = hint.and_then(|point| {
+            let x = (0..smaller.problem.num_vars())
+                .map(|j| point.x[smaller.original(j)])
+                .collect();
+            candidate(&smaller.problem, x, &smaller.integers, 0.)
+                .filter(|reduced| reduced.objective == point.objective)
+        });
+
         let mut answer = search(
             &smaller.problem,
             &smaller.integers,
             settings,
             node_limit,
             report,
-            Origin::Reduced,
+            Origin::Reduced(reduced_hint.as_ref()),
         )
         .map_err(|error| match error {
             MilpError::InvalidDomain(j) => MilpError::InvalidDomain(smaller.original(j)),
@@ -1889,6 +2039,17 @@ fn search(
     // The partition queue keeps its own frontier.
     let mut pool = (!implied_upper && !unit_covered).then(nodes::Pool::default);
     let mut closed = f64::INFINITY;
+
+    let mut root_start = hint.filter(|point| {
+        result
+            .incumbent
+            .as_ref()
+            .is_none_or(|old| sign * point.objective < sign * old.objective)
+    });
+    if let Some(point) = root_start {
+        result.incumbent = Some(point.clone());
+    }
+
     let mut best = result
         .incumbent
         .as_ref()
@@ -2048,6 +2209,12 @@ fn search(
             solver
                 .set_var_bounds(vars)
                 .expect("same number of variables");
+
+            if let Some(seed) = root_start.take()
+                && let super::Backend::Simplex(simplex) = &mut solver.backend
+            {
+                simplex.warm_start(&solver.problem, &seed.x);
+            }
 
             if reoptimize && let super::Backend::Simplex(simplex) = &mut solver.backend {
                 simplex.retain_pricing();

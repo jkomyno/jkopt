@@ -2,7 +2,7 @@
 
 use jkopt::{
     Bounds, Csr, Indicator, MilpError, MilpStatus, Problem, Settings, parse_mps, solve_milp,
-    solve_milp_with_indicators,
+    solve_milp_with_hint, solve_milp_with_indicators, solve_milp_with_indicators_and_hint,
 };
 use std::time::Duration;
 
@@ -14,6 +14,266 @@ fn one(capacity: f64) -> Problem {
         Bounds::new(vec![0.], vec![4.]).unwrap(),
     )
     .unwrap()
+}
+
+#[test]
+fn hints_must_be_complete_finite_and_feasible_before_rounding() {
+    let p = one(5.);
+
+    for x in [
+        &[][..],
+        &[1., 0.],
+        &[f64::NAN],
+        &[f64::INFINITY],
+        &[-1.],
+        &[2. + 1e-10],
+        &[3.],
+    ] {
+        assert_eq!(
+            solve_milp_with_hint(&p, &[0], Settings::default(), 0, Some(x)).unwrap_err(),
+            MilpError::InvalidHint,
+            "{x:?}",
+        );
+    }
+
+    assert_eq!(
+        solve_milp_with_hint(&p, &[1], Settings::default(), 0, Some(&[1.])).unwrap_err(),
+        MilpError::InvalidColumn(1)
+    );
+    let mut p = one(5.);
+    p.set_objective(vec![f64::MAX]).unwrap();
+    assert_eq!(
+        solve_milp_with_hint(&p, &[0], Settings::default(), 0, Some(&[2.])).unwrap_err(),
+        MilpError::InvalidHint
+    );
+    let p = one(4. - 1e-10);
+    assert_eq!(
+        solve_milp_with_hint(&p, &[0], Settings::default(), 100, Some(&[2.])).unwrap_err(),
+        MilpError::InvalidHint
+    );
+}
+
+#[test]
+fn hints_survive_limits_without_proving_a_bound() {
+    let p = one(5.).with_offset(-3.).unwrap();
+
+    for (status, nodes, iterations, time) in [
+        (MilpStatus::NodeLimit, 0, 100, None),
+        (MilpStatus::IterationLimit, 100, 0, None),
+        (MilpStatus::TimeLimit, 100, 100, Some(Duration::ZERO)),
+        (MilpStatus::Interrupted, 100, 100, None),
+    ] {
+        let control = jkopt::Control::new();
+
+        if status == MilpStatus::Interrupted {
+            control.cancel();
+        }
+        let settings = Settings {
+            control: Some(control.clone()),
+            iteration_limit: iterations,
+            time_limit: time,
+            ..Settings::default()
+        };
+        let r = solve_milp_with_hint(&p, &[0, 0], settings, nodes, Some(&[1.])).unwrap();
+        assert_eq!(r.status, status);
+        assert_eq!((r.nodes, r.iterations), (0, 0));
+        assert_eq!((r.best_bound, r.gap), (None, None));
+        assert_eq!(r.incumbent.unwrap().objective, -2.);
+        assert!(r.first_incumbent_time.unwrap() <= r.solve_time);
+        assert_eq!(control.progress().incumbent, Some(-2.));
+    }
+}
+
+#[test]
+fn hints_keep_the_independent_root_bound_and_can_be_improved() {
+    for sign in [1., -1.] {
+        let build = if sign > 0. {
+            Problem::minimize
+        } else {
+            Problem::maximize
+        };
+
+        let p = build(
+            vec![-sign, 0.125 * sign],
+            Csr::from_triplets(1, 2, [(0, 0, 2.), (0, 1, 1.)]).unwrap(),
+            Bounds::at_most(vec![5.5]).unwrap(),
+            Bounds::new(vec![0., 0.], vec![4., 1.]).unwrap(),
+        )
+        .unwrap();
+
+        let solve = |limit| {
+            solve_milp_with_hint(&p, &[0], Settings::default(), limit, Some(&[2., 0.5])).unwrap()
+        };
+        let root = solve(1);
+        assert_eq!(root.best_bound, Some(-2.75 * sign));
+        let cost = sign * root.incumbent.unwrap().objective;
+        assert!((-2.0..=-1.9375).contains(&cost));
+        assert_eq!(root.gap, Some((cost + 2.75) / cost.abs()));
+        let full = solve(100);
+        assert_eq!(full.status, MilpStatus::Optimal);
+        assert_eq!(full.incumbent.unwrap().x, [2., 0.]);
+        assert_eq!(full.gap, Some(0.));
+    }
+}
+
+#[test]
+fn indicator_hints_use_original_columns_and_active_rows() {
+    let p = Problem::maximize(
+        vec![1., 0.],
+        Csr::from_triplets(1, 2, [(0, 0, 1.)]).unwrap(),
+        Bounds::free(1),
+        Bounds::new(vec![0.; 2], vec![1e16, 1.]).unwrap(),
+    )
+    .unwrap();
+
+    let cap = Indicator {
+        row: 0,
+        column: 1,
+        value: true,
+        lower: f64::NEG_INFINITY,
+        upper: 1.,
+    };
+
+    let solve = |x: &[f64], limit| {
+        solve_milp_with_indicators_and_hint(&p, &[1], &[cap], Settings::default(), limit, Some(x))
+    };
+    assert_eq!(solve(&[2., 1.], 0).unwrap_err(), MilpError::InvalidHint);
+    assert_eq!(solve(&[1., 1., 0.], 0).unwrap_err(), MilpError::InvalidHint);
+    let invalid = solve_milp_with_indicators_and_hint(
+        &p,
+        &[1, 2],
+        &[cap],
+        Settings::default(),
+        0,
+        Some(&[1., 1.]),
+    );
+    assert_eq!(invalid.unwrap_err(), MilpError::InvalidColumn(2));
+    let invalid = solve_milp_with_indicators_and_hint(
+        &p,
+        &[1],
+        &[Indicator { row: 1, ..cap }],
+        Settings::default(),
+        0,
+        Some(&[1., 1.]),
+    );
+    assert_eq!(invalid.unwrap_err(), MilpError::InvalidIndicator(0));
+
+    for x in [[1., 1.], [2., 0.]] {
+        let stopped = solve(&x, 0).unwrap();
+        assert_eq!(stopped.status, MilpStatus::NodeLimit);
+        assert_eq!(stopped.incumbent.unwrap().x, x);
+        let full = solve(&x, 100).unwrap();
+        assert_eq!(full.status, MilpStatus::Optimal);
+        assert_eq!(full.incumbent.unwrap().x, [1e16, 0.]);
+    }
+}
+
+#[test]
+fn hints_follow_one_cost_change_per_solve() {
+    use std::time::Instant;
+
+    const N: usize = 16;
+    let ids = (0..N).collect::<Vec<_>>();
+    let mut costs = (0..N)
+        .map(|j| (10 + 13 * j % 29) as f64)
+        .collect::<Vec<_>>();
+
+    let entries = (0..3 * N).map(|k| (k / N, k % N, (5 + (k * k + 17 * k) % 29) as f64));
+    let mut p = Problem::maximize(
+        costs.clone(),
+        Csr::from_triplets(3, N, entries).unwrap(),
+        Bounds::at_most(vec![150., 140., 145.]).unwrap(),
+        Bounds::new(vec![0.; N], vec![1.; N]).unwrap(),
+    )
+    .unwrap();
+
+    let feasible = |p: &Problem, x: &[f64]| {
+        x.iter().all(|&v| v == 0. || v == 1.)
+            && (0..3).all(|i| p.constraints().row_dot(i, x) <= p.row_bounds().upper()[i])
+    };
+
+    let choices = (0..1_u32 << N)
+        .map(|mask| std::array::from_fn::<_, N, _>(|j| f64::from((mask >> j) & 1)))
+        .filter(|x| feasible(&p, x))
+        .collect::<Vec<_>>();
+
+    let mut previous = solve_milp(&p, &ids, Settings::default(), 4000)
+        .unwrap()
+        .incumbent
+        .unwrap();
+
+    println!("step\tmode\tlimit\tstatus\tnodes\tus\tlp_us\tmir_us\tgap");
+
+    for j in 0..N {
+        costs[j] = 45. - costs[j];
+        p.set_objective(costs.clone()).unwrap();
+        let best = choices
+            .iter()
+            .map(|x| p.objective_value(x))
+            .fold(0., f64::max);
+
+        for limit in [8, 4000] {
+            for hinted in [j % 2 == 0, j % 2 != 0] {
+                let control = jkopt::Control::new();
+                let settings = Settings {
+                    tolerance: 1e-8,
+                    control: Some(control.clone()),
+                    ..Settings::default()
+                };
+
+                let start = Instant::now();
+                let result = if hinted {
+                    solve_milp_with_hint(&p, &ids, settings, limit, Some(&previous.x))
+                } else {
+                    solve_milp(&p, &ids, settings, limit)
+                }
+                .unwrap();
+
+                let elapsed = start.elapsed();
+                let progress = control.progress();
+                let mode = if hinted { "hint" } else { "cold" };
+                println!(
+                    "{j}\t{mode}\t{limit}\t{:?}\t{}\t{}\t{}\t{}\t{:?}",
+                    result.status,
+                    result.nodes,
+                    elapsed.as_micros(),
+                    progress.tree_lp_time.as_micros(),
+                    progress.mir_time.as_micros(),
+                    result.gap
+                );
+                assert!(result.nodes <= limit);
+                assert_eq!(progress.best_bound, result.best_bound);
+                assert_eq!(
+                    progress.incumbent,
+                    result.incumbent.as_ref().map(|p| p.objective)
+                );
+                assert!(result.best_bound.is_none_or(|b| b >= best - 1e-8));
+
+                if hinted {
+                    assert!(
+                        result.incumbent.as_ref().unwrap().objective
+                            >= p.objective_value(&previous.x)
+                    );
+                }
+
+                if let Some(point) = &result.incumbent {
+                    assert!(feasible(&p, &point.x));
+                    assert_eq!(point.objective, p.objective_value(&point.x));
+                }
+
+                if result.status == MilpStatus::Optimal {
+                    assert_eq!(result.incumbent.as_ref().unwrap().objective, best);
+                    assert!(result.gap.unwrap() <= 1e-8);
+                } else {
+                    assert_eq!((limit, result.status), (8, MilpStatus::NodeLimit));
+                }
+
+                if limit == 4000 && hinted {
+                    previous = result.incumbent.unwrap();
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -832,6 +1092,10 @@ fn mandatory_integer_cost_is_signed_in_the_reported_root_bound() {
         .unwrap();
         let limited = solve_milp(&p, &[0, 1], Settings::default(), 1).unwrap();
         assert!((7.24999..=7.25).contains(&(sign * limited.best_bound.unwrap())));
+        let hinted =
+            solve_milp_with_hint(&p, &[0, 1], Settings::default(), 1, Some(&[1., 0., 1.])).unwrap();
+        assert_eq!(hinted.status, MilpStatus::Optimal);
+        assert_eq!(hinted.incumbent.unwrap().objective, sign * 7.25);
     }
 }
 
