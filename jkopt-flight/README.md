@@ -155,3 +155,57 @@ tracking comparison.
 ```sh
 mise exec -- cargo test --locked -p jkopt-flight --test rectangular --test evasion
 ```
+
+## From game routes to flight forecasts
+
+`bridge::Bridge` borrows a [game](../docs/games.md) and its solution.
+`sample([tagger_draw, runner_draw], locate)` takes one uniform draw per
+team. Keep the two draws independent. Each picks a complete joint action,
+preserving correlations among teammates. The returned `outcome` replays
+the two choices with `Game::score`. The chosen team's routes supply one
+role each. The `locate` function maps a square to finite coordinates.
+Turn zero is the observation and turn one is the first forecast frame.
+
+`support` converts each positive-probability action into a separate
+scenario. To project an opponent of a different size, use
+`support_mapped` with a function from controlled role to opponent member.
+The trajectory controller minimizes the worst loss over these scenarios
+without probability weights. It can reassign roles. The game's security
+bound covers one commitment to the original discrete routes. Neither
+reassignment, physical tracking nor replanning inherits that bound.
+
+```sh
+mise exec -- cargo run --release --locked --example corridors -- 42 32 > corridors.csv
+mise exec -- cargo test --locked -p jkopt-flight --test bridge --test corridors
+```
+
+The [example](examples/corridors/simulation.rs) follows two taggers
+through separate two-lane corridors. A gate prevents leaving the right
+lane at the second fork. After each turn, the nearest legal destination
+to the continuous state becomes the observed square. Runners follow the
+sampled graph moves. Open-loop play applies all three controls from one
+solve. Feedback rebuilds the menus from both teams' observed squares
+with the remaining turn count and applies only the first command.
+A menu is limited to eight routes. The largest game has 1,296 action
+pairs and 20,736 units of enumeration work, below the solver limits of
+one million and 64 million.
+
+The [32 paired runs](../benchmarks/results/flight-corridors.csv) use
+seeds 42 through 73 on `47aeb8b` with the bridge added. Each mode
+completed all 96 intervals under a two-second cooperative limit per
+flight solve. The first draw and first physical step match within each
+pair. The CSV's `full_draw_damage` and `game_lower` describe the whole
+game solved at `planned_at`. Only `contacts` and `tracking_cost` are
+per-turn quantities. The cost includes effort and uses each mode's own
+references.
+
+| Mode | Mean observed contacts per run | Mean tracking cost per run |
+| --- | ---: | ---: |
+| Commitment | 3.0625 | 0.010310 |
+| Replanning | 2.8750 | 0.024155 |
+
+Observed contact totals differed in 19 pairs. These outcomes compare
+two policies on this simulation. Separately, the discrete three-corridor
+test checked every pure response against the lower bound of 2. In 16,384
+seeded draws the mean was 2.0000 against the mixed policy and 1.9902
+against a fixed joint response, within the test tolerance of 0.046875.

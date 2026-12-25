@@ -11,6 +11,7 @@
 //! # Ok::<(), jkopt_flight::Error>(())
 //! ```
 
+pub mod bridge;
 mod controller;
 mod model;
 pub mod motion;
