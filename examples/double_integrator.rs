@@ -26,6 +26,7 @@ impl Model for Carts {
     }
 
     fn terminal(&self, x: &[Dual], terms: &mut Terms) {
+        terms.capture("front arrival", &[x[2] - 5.], 0.15, 1e-6);
         terms.cost((x[1] - 0.5).square() + (x[3] - 0.5).square());
     }
 }

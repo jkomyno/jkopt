@@ -107,6 +107,71 @@ class TestGames(unittest.TestCase):
         )
         self.assertEqual(limited.report.worst_row.name, "speed 2")
 
+    def test_capture_uses_squared_margin_and_expires_after_the_callback(self):
+        class Intercept(trajectory.Model):
+            def dynamics(self, k, x, u):
+                return [x[0] + u[0]]
+
+            def terminal(self, x, terms):
+                terms.cost(x[0].square())
+                terms.capture("goal", (x[0] - 1, 0.0), 0.5, margin=0.09)
+                self.saved = terms
+
+        model = Intercept()
+        problem = trajectory.Trajectory(model, [0], [0], [2])
+        result = problem.solve([0])
+        self.assertEqual(result.report.status, "Converged")
+        self.assertAlmostEqual(result.controls[0], 0.6, places=5)
+        limited = problem.solve([0], iteration_limit=0)
+        row = limited.report.worst_row
+        self.assertEqual((row.name, row.stage), ("goal", 1))
+        self.assertAlmostEqual(row.amount, 0.84)
+        with self.assertRaisesRegex(RuntimeError, "expired"):
+            model.saved.capture("late", [0.0], 1)
+        with self.assertRaisesRegex(RuntimeError, "expired"):
+            model.saved.miss_distance("late", [0.0], 1)
+        with self.assertRaisesRegex(RuntimeError, "expired"):
+            model.saved.miss_distance_chord("late", [0.0], [1.0], 1)
+
+    def test_chord_finds_a_crossing_between_clear_samples(self):
+        class Passage(trajectory.Model):
+            def dynamics(self, k, x, u):
+                return [x[0] + u[0]]
+
+            def stage(self, k, x, u, end, terms):
+                terms.miss_distance_chord("crossing", x, end, 0.5)
+
+            def terminal(self, x, terms):
+                terms.miss_distance("endpoint", x, 0.75)
+
+        problem = trajectory.Trajectory(Passage(), [-1], [0], [2])
+        for seed, name, stage, amount in [
+            (2, "crossing", 0, 1.25),
+            (1, "endpoint", 1, 0.5625),
+        ]:
+            result = problem.solve([seed], iteration_limit=0)
+            self.assertEqual(result.report.status, "IterationLimit")
+            row = result.report.worst_row
+            self.assertEqual((row.name, row.stage), (name, stage))
+            self.assertAlmostEqual(row.amount, amount)
+
+    def test_invalid_distance_geometry_rejects_the_solve(self):
+        class Invalid(Cart):
+            def terminal(self, x, terms):
+                self.emit(terms, x)
+
+        model = Invalid()
+        problem = trajectory.Trajectory(model, [0, 0], [-1], [1])
+        for emit in (
+            lambda t, x: t.capture("empty", [], 1),
+            lambda t, x: t.miss_distance("radius", x, -1),
+            lambda t, x: t.capture("margin", x, 1, margin=np.nan),
+            lambda t, x: t.miss_distance_chord("shape", x, x[:1], 1),
+        ):
+            model.emit = emit
+            with self.assertRaises(ValueError):
+                problem.solve([0])
+
     def test_scenarios_and_callback_failure(self):
         class Pair(trajectory.Model):
             def dynamics(self, k, x, u):

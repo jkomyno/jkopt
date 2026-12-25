@@ -375,6 +375,28 @@ class Terms:
     def bound(
         self, name: str, value: Dual | float, lower: float, upper: float
     ) -> None: ...
+    def capture(
+        self,
+        name: str,
+        offset: Sequence[Dual | float],
+        radius: float,
+        margin: float = 0.0,
+    ) -> None: ...
+    def miss_distance(
+        self,
+        name: str,
+        offset: Sequence[Dual | float],
+        radius: float,
+        margin: float = 0.0,
+    ) -> None: ...
+    def miss_distance_chord(
+        self,
+        name: str,
+        start: Sequence[Dual | float],
+        end: Sequence[Dual | float],
+        radius: float,
+        margin: float = 0.0,
+    ) -> None: ...
 
 def solve_trajectory(
     model: object,

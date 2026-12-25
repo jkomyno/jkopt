@@ -56,6 +56,30 @@ entries. A custom smooth function $g$ applied to a dual number $(v,d)$
 must return $(g(v),g'(v)d)$. Extracting only the value loses its derivative.
 The sweeps can be costly for large joint states and long horizons.
 
+## Capture and clearance
+
+Express each offset as the agent position minus the other position at the
+same instant. Both positions may depend on the controls. In `terminal`,
+`terms.capture("front arrival", &[x[2] - 5.], 0.15, 1e-6)` brings the
+front cart within 0.15 of 5. For a moving reference, call `capture` in
+`stage` when `k + 1` equals the chosen arrival step. Subtract the predicted
+position at that step from the corresponding components of `next`.
+
+Use `miss_distance` for a lower bound at one sample. To cover a window,
+call `miss_distance_chord(name, start, end, radius, margin)` at every
+interval in it. The helper bounds $a^T a$, $a^T b$ and $b^T b$ below by
+the squared radius for relative offsets $a,b$. This covers the full
+[linear chord](flight.md#separation-and-communication) and can exclude
+a safe turn. A chord between two points inside a capture ball stays inside
+by convexity.
+
+Offsets must have the same positive dimension. Radii and margins must be
+finite and nonnegative. The squared radius must be representable. The
+margin tightens the bound in squared distance units, up to the slack of
+an already feasible seed. The solver checks the tightened bounds again
+on replay. Inspect the located row in a stopped result before using any
+controls. Python exposes the same methods with a default margin of zero.
+
 ## Solve and check the result
 
 Construct a `Trajectory` with an initial state, bounds for **one** control

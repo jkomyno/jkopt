@@ -1,4 +1,18 @@
-"""Joint shooting with Python models and native Rust derivatives and solvers."""
+"""Joint shooting with Python models and native Rust derivatives and solvers.
+
+Pass relative positions to the distance methods on ``Terms``. For example,
+``terms.capture("goal", [x[0] - 2, x[1]], 0.5)`` in ``terminal`` requires the
+last position to be within 0.5 of (2, 0). Use ``terms.miss_distance`` for a
+minimum distance at a sample.
+
+In each interval of a chosen window, call
+``terms.miss_distance_chord("clearance", start, end, radius, margin=1e-6)``.
+Subtract the moving object's position at each corresponding endpoint. The
+three conservative rows cover the straight chord between those offsets.
+Offsets must be nonempty vectors of the same dimension. The radius is a
+distance. The optional margin is in squared distance units. Invalid geometry
+raises ``ValueError`` during the solve.
+"""
 
 from __future__ import annotations
 

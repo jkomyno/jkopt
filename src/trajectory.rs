@@ -91,6 +91,16 @@ pub struct Terms {
     rows: Vec<(Row, Dual)>,
 }
 
+fn product(a: &[Dual], b: &[Dual]) -> Dual {
+    if a.is_empty() || a.len() != b.len() {
+        return f64::NAN.into();
+    }
+
+    a.iter()
+        .zip(b)
+        .fold(Dual::default(), |sum, (&x, &y)| sum + x * y)
+}
+
 impl Terms {
     /// Add a scalar to the objective, outside the maximum over scenarios.
     pub fn cost(&mut self, value: Dual) {
@@ -117,6 +127,110 @@ impl Terms {
         upper: f64,
     ) {
         self.guarded(name, value, lower, upper, [0.; 2]);
+    }
+
+    /// Require the norm of `offset` (position minus target) to be at most
+    /// `radius` at this sample. Call from the selected stage or from `terminal`.
+    /// The upper bound on squared distance reserves up to `margin` of slack.
+    ///
+    /// ```
+    /// use jkopt::trajectory::{Dual, Terms};
+    /// let mut terms = Terms::default();
+    /// let x = Dual::from(2.);
+    /// terms.capture("arrival", &[x - 2.1], 0.25, 1e-6);
+    /// ```
+    ///
+    /// Empty offsets, invalid radii or invalid margins fail the model evaluation.
+    pub fn capture(
+        &mut self,
+        name: impl Into<Cow<'static, str>>,
+        offset: &[Dual],
+        radius: f64,
+        margin: f64,
+    ) {
+        if let Some(limit) = self.distance_limit(radius, margin) {
+            self.guarded(
+                name,
+                product(offset, offset),
+                f64::NEG_INFINITY,
+                limit,
+                [0., margin.min(limit)],
+            );
+        }
+    }
+
+    /// Keep a relative displacement outside a radius at one sample.
+    /// The nonnegative margin is in squared distance units. Use
+    /// [`Self::miss_distance_chord`] to cover the interval between samples.
+    /// Invalid data fails the evaluation as in [`Self::capture`].
+    pub fn miss_distance(
+        &mut self,
+        name: impl Into<Cow<'static, str>>,
+        offset: &[Dual],
+        radius: f64,
+        margin: f64,
+    ) {
+        if let Some(limit) = self.distance_limit(radius, margin) {
+            self.guarded(
+                name,
+                product(offset, offset),
+                limit,
+                f64::INFINITY,
+                [margin, 0.],
+            );
+        }
+    }
+
+    /// Keep a relative chord outside a radius over the entire interval.
+    /// Pass agent minus pursuer at the start and end of the interval. Require
+    /// all three Bernstein coefficients of squared distance to clear the
+    /// squared radius. This sufficient condition can exclude safe chords.
+    ///
+    /// ```
+    /// use jkopt::trajectory::{Dual, Terms};
+    /// let mut terms = Terms::default();
+    /// let a = [Dual::from(1.), Dual::from(-1.)];
+    /// let b = [Dual::from(2.), Dual::from(1.)];
+    /// terms.miss_distance_chord("clearance", &a, &b, 0.5, 1e-6);
+    /// ```
+    ///
+    /// Mismatched dimensions or invalid data as in [`Self::capture`] fail
+    /// the evaluation. The margin is in squared distance units.
+    pub fn miss_distance_chord(
+        &mut self,
+        name: impl Into<Cow<'static, str>>,
+        start: &[Dual],
+        end: &[Dual],
+        radius: f64,
+        margin: f64,
+    ) {
+        if let Some(limit) = self.distance_limit(radius, margin) {
+            let name = name.into();
+
+            for (a, b) in [(start, start), (start, end), (end, end)] {
+                self.guarded(
+                    name.clone(),
+                    product(a, b),
+                    limit,
+                    f64::INFINITY,
+                    [margin, 0.],
+                );
+            }
+        }
+    }
+
+    fn distance_limit(&mut self, radius: f64, margin: f64) -> Option<f64> {
+        let limit = radius * radius;
+
+        if radius < 0.
+            || margin < 0.
+            || !(limit + margin).is_finite()
+            || (radius > 0. && limit == 0.)
+        {
+            self.cost(f64::NAN.into());
+            return None;
+        }
+        Some(limit)
     }
 
     pub(crate) fn guarded(

@@ -78,6 +78,10 @@ fn scalar(v: &Bound<'_, PyAny>) -> PyResult<Dual> {
     }
 }
 
+fn displacement(values: &Bound<'_, PyAny>) -> PyResult<Vec<Dual>> {
+    values.try_iter()?.map(|value| scalar(&value?)).collect()
+}
+
 #[pymethods]
 impl Dual {
     #[new]
@@ -152,6 +156,51 @@ impl PyTerms {
         upper: f64,
     ) -> PyResult<()> {
         self.active()?.bound(name, scalar(value)?, lower, upper);
+        Ok(())
+    }
+    /// Require the offset to lie within the capture radius at this sample.
+    #[pyo3(signature = (name, offset, radius, margin=0.0))]
+    fn capture(
+        &mut self,
+        name: String,
+        offset: &Bound<'_, PyAny>,
+        radius: f64,
+        margin: f64,
+    ) -> PyResult<()> {
+        self.active()?
+            .capture(name, &displacement(offset)?, radius, margin);
+        Ok(())
+    }
+    /// Require at least the given radius of separation at this sample.
+    #[pyo3(signature = (name, offset, radius, margin=0.0))]
+    fn miss_distance(
+        &mut self,
+        name: String,
+        offset: &Bound<'_, PyAny>,
+        radius: f64,
+        margin: f64,
+    ) -> PyResult<()> {
+        self.active()?
+            .miss_distance(name, &displacement(offset)?, radius, margin);
+        Ok(())
+    }
+    /// Bound separation along the chord between two relative positions.
+    #[pyo3(signature = (name, start, end, radius, margin=0.0))]
+    fn miss_distance_chord(
+        &mut self,
+        name: String,
+        start: &Bound<'_, PyAny>,
+        end: &Bound<'_, PyAny>,
+        radius: f64,
+        margin: f64,
+    ) -> PyResult<()> {
+        self.active()?.miss_distance_chord(
+            name,
+            &displacement(start)?,
+            &displacement(end)?,
+            radius,
+            margin,
+        );
         Ok(())
     }
 }
