@@ -218,12 +218,21 @@ if [ "${usage_large:-false}" = true ]; then
 fi
 """
 
+[tasks.bench-deps]
+description = "Prepare the pinned benchmark runner dependencies"
+tools = { bun = "1.5.0" }
+sources = ["bench/package.json", "bench/bun.lock"]
+outputs = ["bench/node_modules/knotkit/package.json"]
+run = "bun install --cwd bench --frozen-lockfile --ignore-scripts --silent"
+
 [tasks.bench]
-description = "Run or resume native solver comparisons (--quick for a sample, --modal for paid CUDA)"
+depends = ["bench-deps"]
+description = "Run or resume solver comparisons (--profile sample for a short CPU run)"
 tools = { bun = "1.5.0", uv = "0.13.13" }
 run = "bun bench/src/run.ts"
 
 [tasks.bench-render]
+depends = ["bench-deps"]
 description = "Render benchmarks/runs into markdown tables in benchmarks/report"
 tools = { bun = "1.5.0" }
 run = "bun bench/src/render.ts"

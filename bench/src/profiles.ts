@@ -12,6 +12,7 @@ export interface SolverSpec {
 
 /** A grid of suites, solvers, tolerances, time limits and trials. */
 export interface Profile {
+  tier?: import("./sampling.ts").Tier;
   description: string;
   suites: readonly string[];
   solvers: readonly SolverSpec[];
@@ -92,7 +93,23 @@ const SMOKE: Profile = {
   limits_s: { lp: [10], qp: [10], socp: [10], milp: [10] },
 };
 
+const PANEL = {
+  suites: ["netlib", "maros", "cblib", "miplib", "holdout", "unseen", "transfer", "difficult"],
+  solvers: [
+    SOLVERS.jkopt, SOLVERS.highsIpm,
+    { solver: "highs", variant: "simplex", families: ["lp"] },
+    SOLVERS.piqp, SOLVERS.osqp, { ...SOLVERS.clarabel, families: ["socp"] }, SOLVERS.scs,
+    { ...SOLVERS.highs, families: ["milp"] }, SOLVERS.scip,
+  ],
+  trials: 1,
+  tolerances: { lp: [1e-8], qp: [1e-6], socp: [1e-6], milp: [1e-8] },
+  limits_s: { lp: [3], qp: [1.8], socp: [1], milp: [1] },
+} as const satisfies Omit<Profile, "description">;
+
 export const PROFILES: Record<string, Profile> = {
+  sample: { ...PANEL, tier: "sample", description: "24 models per family plus the small NLP suite (CPU)" },
+  calibrated: { ...PANEL, tier: "calibrated", description: "Larger stratified CPU comparison, calibrated for pass rates" },
+  panel: { ...PANEL, tier: "panel", description: "All 342 short-budget models plus the small NLP suite (CPU)" },
   all: {
     description: "All native comparison categories, checkpointed by instance (default)",
     suites: ["netlib", "maros", "cblib", "lots", "assignment", "infeasible", "convex", "generated",

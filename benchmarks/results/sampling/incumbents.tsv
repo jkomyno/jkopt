@@ -1,0 +1,7 @@
+group	solver	feasible_models	valid_point_at_return	point_and_gap_10pct	point_and_gap_1pct	point_and_gap_0_1pct	accepted_optimal	time_overshoot
+pilot	jkopt	17	16	8	4	4	4	12
+pilot	HiGHS	17	13	7	4	3	3	10
+pilot	SCIP	17	14	7	1	1	1	13
+panel	jkopt	64	61	35	23	20	20	41
+panel	HiGHS	64	56	29	13	10	9	47
+panel	SCIP	64	54	28	13	10	10	44

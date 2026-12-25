@@ -32,6 +32,8 @@ const ADAPTER = join(ROOT, "bench/solve.py");
 const { values: args } = parseArgs({
   options: {
     profile: { type: "string" },
+    seed: { type: "string" },
+    expand: { type: "boolean" },
     "route-from": { type: "string" },
     quick: { type: "boolean" },
     balanced: { type: "boolean" },
@@ -53,7 +55,9 @@ if (args.help) {
   console.log(`mise run bench [-- OPTIONS]
 
   --quick              Compare solvers on nine small problems
-  --profile NAME       Select a category (default all)
+  --profile NAME       Select a category (default all, also called full)
+  --seed N             Rotate sample or calibrated models with a 32-bit unsigned seed
+  --expand             Follow a close sample with a separate calibrated run
   --balanced           Start with one complete model per selected family
   --route-from DIR     Reuse checked local routes from a completed gpu profile
   --cpu                Skip local GPU probing
@@ -76,6 +80,7 @@ if (args.list || args.help) {
 if (args.resume && !/^[a-zA-Z0-9_-]+$/.test(args.resume)) throw new Error("Expected a run ID");
 if (args.quick && args.profile) throw new Error("Choose either --quick or --profile");
 args.profile ??= args.modal ? "local" : args.quick ? "smoke" : "all";
+if (args.profile === "full") args.profile = "all";
 const calibration = args["route-from"];
 if (calibration && (args.modal || args.profile !== "gpu" || args.cpu)) {
   throw new Error("--route-from requires a local --profile gpu run");
@@ -83,6 +88,16 @@ if (calibration && (args.modal || args.profile !== "gpu" || args.cpu)) {
 const chosen: Profile | undefined = PROFILES[args.profile!];
 if (!chosen) throw new Error(`unknown profile ${args.profile}; try --list`);
 const profile: Profile = chosen;
+const seed = args.seed === undefined ? undefined : Number(args.seed);
+if (seed !== undefined && (!["sample", "calibrated"].includes(args.profile!) ||
+    !/^\d+$/.test(args.seed!) || !Number.isSafeInteger(seed) || seed > 0xffffffff)) {
+  throw new Error("--seed requires sample or calibrated and an unsigned 32-bit integer");
+}
+const draw = profile.tier ? (await import("./sampling.ts")).draw(profile.tier, seed) : undefined;
+const includeNlp = !!draw && !args.suite && !args.instance && !args.solver;
+if (args.expand && (profile.tier !== "sample" || !includeNlp || args.out || args.trials)) {
+  throw new Error("--expand requires an unfiltered sample with default output and trials");
+}
 
 const pick = <T,>(items: readonly T[], keep: string[] | undefined, key: (t: T) => string) =>
   keep ? items.filter((t) => keep.includes(key(t))) : items;
@@ -213,7 +228,12 @@ const instances = new Map<string, Instance[]>();
 for (const suite of suites) {
   const keep = args.instance ?? profile.instances?.[suite];
   const listed = (await json(adapter(null, "list", "--suite", suite))) as Instance[];
+  const selected = draw?.filter((m) => m.suite === suite);
+  if (selected?.some((m) => !listed.some((i) => i.family === m.family && i.instance === m.instance))) {
+    throw new Error("Missing panel model in " + suite);
+  }
   instances.set(suite, listed.filter((i) =>
+    (!selected || selected.some((m) => m.instance === i.instance)) &&
     (!keep || keep.includes(i.instance)) && (profile.tolerances[i.family]?.length ?? 0) > 0));
 }
 
@@ -238,7 +258,7 @@ async function prepare(spec: SolverSpec) {
 let gpuName: string | null = null;
 const continuous = [...instances].some(([suite, items]) =>
   items.some((i) => settings(profile, suite, i.family).eligible(SOLVERS.jkoptWgpu)));
-if (!args.cpu && !args.modal && continuous &&
+if (!profile.tier && !args.cpu && !args.modal && continuous &&
     solvers.some((s) => s.solver === "jkopt")) {
   const devices = candidates(platform(), Boolean(Bun.which("nvidia-smi")) || existsSync("/dev/nvidiactl") ||
     existsSync("/dev/dxg"), existsSync("/dev/dri") || Boolean(process.env.VK_ICD_FILENAMES));
@@ -284,6 +304,8 @@ if (args.balanced) {
   console.error(BALANCED_ORDER, ...names);
 }
 if (args["dry-run"]) {
+  if (args.expand) console.log("Close comparisons add one calibrated run (684 native cells and 12 NLP pairs)");
+  if (includeNlp) console.log("Plus 12 small NLP pairs (one trial, separate report)");
   console.log(`${plan.length} cells in ${args.out ?? root}`);
   for (const [suite, group] of Map.groupBy(plan, (c) => c.suite)) console.log(`${suite}  ${group.length}`);
   for (const c of plan.slice(0, 50)) {
@@ -314,6 +336,8 @@ const manifest: Manifest = {
   machine: host!,
   solvers: versions,
   config: { ...profile, suites, solvers, overrideTrials: trials, filter: args.instance, modal: Boolean(args.modal),
+    ...(draw && { sampling: { seed: seed ?? "published", includeNlp,
+      models: draw.filter((m) => instances.get(m.suite)?.some((i) => i.instance === m.instance)) } }),
     scheduledByFamily, ...(calibration && { calibration }), ...(args.balanced && { order: BALANCED_ORDER }),
     schedule: Bun.hash(JSON.stringify(plan.map(key))).toString() },
 };
@@ -374,6 +398,12 @@ if (args.modal) {
     const result = await prepare(SOLVERS.jkopt);
     if (result.code !== 0) throw new Error(result.stderr.slice(-800));
   }
+  if (includeNlp && !existsSync(join(dir, "nlp.tsv"))) {
+    console.error("Comparing the twelve small NLP models…");
+    const result = await exec(["uv", "run", "--quiet", "--python", "3.14", "--script", "bench/nonlinear.py"]);
+    if (result.code !== 0) throw new Error(result.stderr.slice(-1000));
+    await publish(join(dir, "nlp.tsv"), result.stdout);
+  }
   const started = performance.now();
   let suite = "";
   let batch = offset;
@@ -409,3 +439,17 @@ if (args.modal) {
   await save(plan.length, plan.at(-1)!.suite, true);
 }
 console.error(`Report: ${join(report, "README.md")}`);
+
+if (args.expand) {
+  const { closePairs } = await import("./panel-report.ts");
+  const [pilot] = await load([dir]);
+  const close = closePairs(pilot?.panel?.comparisons ?? []);
+  if (close.length) {
+    console.error("Remeasuring at calibrated size for", close.join(", "));
+    const command = [process.execPath, import.meta.path, "--profile", "calibrated"];
+    if (args.balanced) command.push("--balanced");
+    if (seed !== undefined) command.push("--seed", String(seed));
+    const child = Bun.spawn(command, { cwd: ROOT, stdout: "inherit", stderr: "inherit" });
+    if (await child.exited !== 0) throw new Error("Calibrated run failed");
+  }
+}
