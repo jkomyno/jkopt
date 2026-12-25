@@ -4,10 +4,230 @@
 
 Each table compares solvers on the same machine, inputs, tolerance and time limit.
 
-Run `mise run bench -- --list` for the profiles and [bench/README.md](../../bench/README.md) for the method.
+Run `mise run bench -- --list` for the profiles and [bench/README.md](https://github.com/jkomyno/jkopt/blob/main/bench/README.md) for the method.
 
-Solved means every trial passed an independent check of feasibility,
-optimality and the claimed status at the stated tolerance, outside the timed region.
+## Apple M5 Pro, 15 cores, 48 GiB, darwin 27.3.0 arm64, Apple M5 Pro
+
+| Run | Profile | Date | Commit | Solvers |
+| --- | --- | --- | --- | --- |
+| 20261225134413311-sample | sample | 2026-12-25 | ece0fa2 (dirty) | jkopt 0.1.4+ece0fa2, highs 1.16.1, piqp 0.8.2, osqp 1.1.3, clarabel 0.11.1, scs 3.3.2, scip 6.3.0 |
+
+**288 / 288 measurements saved**
+
+### Weighted panel results
+
+![On-time pass rates](coverage.svg)
+
+Draw `published`. Each model represents its stratum size divided by the number drawn. Only complete families with available peers appear. MILP also requires reference agreement. The separate NLP comparison uses all twelve small models once. Detailed suite counts below are unweighted.
+
+| Family | Peer | Pairs | jkopt | Peer pass | Difference (pp) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| lp | highs/ipm | 24 | 100.0% | 95.9% | 4.1 |
+| lp | highs/simplex | 24 | 100.0% | 91.8% | 8.2 |
+| qp | piqp/default | 24 | 100.0% | 83.3% | 16.7 |
+| qp | osqp/default | 24 | 100.0% | 37.5% | 62.5 |
+| socp | clarabel/default | 24 | 78.0% | 44.1% | 33.9 |
+| socp | scs/default | 24 | 78.0% | 25.9% | 52.2 |
+| milp | highs/default | 24 | 29.2% | 22.9% | 6.3 |
+| milp | scip/default | 24 | 29.2% | 11.1% | 18.1 |
+| nlp | L-BFGS-B | 5 | 100.0% | 80.0% | 20.0 |
+| nlp | SLSQP | 7 | 100.0% | 85.7% | 14.3 |
+
+| Raw trials by family | Scheduled | Saved | Available | Checked (including late) |
+| --- | ---: | ---: | ---: | ---: |
+| lp | 72 | 72 | 72 | 69 |
+| qp | 72 | 72 | 72 | 53 |
+| socp | 72 | 72 | 72 | 37 |
+| milp | 72 | 72 | 72 | 20 |
+
+### Linear programs
+
+Per-instance tables: [lp.md](lp.md).
+
+#### netlib, tolerance 1e-8, 3 s limit, 24 instances
+
+| Against | CPU f64 |
+| --- | ---: |
+| HiGHS simplex | 2.49× (22) |
+| HiGHS ipm | 4.75× (23) |
+
+| Solver | Solved / available | Time SGM | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median duality gap | Median primal residual | Median dual residual | Median iterations |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| jkopt/cpu-f64 0.1.4+ece0fa2 | 24/24 | 5.06 ms | 1.00× | - | - | 1.5e-16 | 6.6e-17 | 9.4e-15 | 8.5e-17 | 318 |
+| highs/simplex 1.16.1 | 22/24 | 19.9 ms | 3.93× | 2.49× (22) | 22 · 0 · 0 | 0 | 6.1e-17 | 1.1e-15 | 1.7e-16 | 297 |
+| highs/ipm 1.16.1 | 23/24 | 20.5 ms | 4.06× | 4.75× (23) | 23 · 0 · 0 | 0 | 0 | 1.0e-15 | 2.0e-16 | 25 |
+
+### Convex quadratic programs
+
+Per-instance tables: [qp.md](qp.md).
+
+#### maros, tolerance 1e-6, 1.8 s limit, 24 instances
+
+| Against | CPU f64 |
+| --- | ---: |
+| PIQP | 1.57× (20) |
+| OSQP | 5.69× (9) |
+
+| Solver | Solved / available | Time SGM | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median duality gap | Median primal residual | Median dual residual | Median iterations |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| jkopt/cpu-f64 0.1.4+ece0fa2 | 24/24 | 5.1 ms | 1.00× | - | - | 1.1e-8 | 1.1e-10 | 3.9e-15 | 1.7e-15 | 10.5 |
+| piqp/default 0.8.2 | 20/24 | 27 ms | 5.28× | 1.57× (20) | 12 · 2 · 6 | 5.6e-9 | 1.6e-10 | 8.5e-15 | 5.4e-14 | - |
+| osqp/default 1.1.3 | 9/24 | 287 ms | 56.25× | 5.69× (9) | 9 · 0 · 0 | 4.0e-9 | 2.2e-10 | 2.5e-11 | 4.9e-15 | 125 |
+
+### Second-order cone programs
+
+Per-instance tables: [socp.md](socp.md).
+
+#### cblib, tolerance 1e-6, 1 s limit, 24 instances
+
+| Against | CPU f64 |
+| --- | ---: |
+| Clarabel | 20.57× (10) |
+| SCS | 61.13× (7) |
+
+| Solver | Solved / available | Time SGM | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median duality gap | Median primal residual | Median dual residual | Median iterations |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| jkopt/cpu-f64 0.1.4+ece0fa2 | 19/24 | 43.5 ms | 1.00× | - | - | 3.9e-8 | 1.1e-10 | 1.5e-16 | 3.0e-15 | 15 |
+| clarabel/default 0.11.1 | 11/24 | 400 ms | 9.20× | 20.57× (10) | 10 · 0 · 0 | 5.2e-7 | 4.1e-8 | 1.1e-8 | 1.8e-9 | 15 |
+| scs/default 3.3.2 | 7/24 | 480 ms | 11.05× | 61.13× (7) | 7 · 0 · 0 | 3.8e-8 | 5.2e-9 | 3.9e-9 | 9.0e-9 | 275 |
+
+### Mixed-integer linear programs
+
+Per-instance tables: [milp.md](milp.md).
+
+#### difficult, tolerance 1e-8, 1 s limit, 1 instance
+
+| Against | CPU f64 |
+| --- | ---: |
+| HiGHS | — |
+| SCIP | — |
+
+| Solver | Solved / available | Time SGM | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median MIP gap | Median primal residual | Median iterations | Median nodes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| jkopt/cpu-f64 0.1.4+ece0fa2 | 0/1 | 1000 ms | 1.00× | - | - | - | - | - | - | - |
+| highs/default 1.16.1 | 0/1 | 1000 ms | 1.00× | - | 0 · 0 · 0 | - | - | - | - | - |
+| scip/default 6.3.0 | 0/1 | 1000 ms | 1.00× | - | 0 · 0 · 0 | - | - | - | - | - |
+
+| Solver | Gap closed | Valid points | Reference matches | Of which infeasible | Proofs replayed | Late returns |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| jkopt/cpu-f64 | 0 | 0 | 0 | 0 | 0 | 1 |
+| highs/default | 0 | 0 | 0 | 0 | 0 | 1 |
+| scip/default | 0 | 0 | 0 | 0 | 0 | 1 |
+
+| Against | Objective | Bound | Gap |
+| --- | ---: | ---: | ---: |
+| highs/default | 0 · 0 · 0 (0 / 0) | 0 · 0 · 0 (0 / 0) | 0 · 0 · 0 (0 / 0) |
+| scip/default | 0 · 0 · 0 (0 / 0) | 0 · 0 · 0 (0 / 0) | 0 · 0 · 0 (0 / 0) |
+
+#### holdout, tolerance 1e-8, 1 s limit, 5 instances
+
+| Against | CPU f64 |
+| --- | ---: |
+| HiGHS | 25.88× (1) |
+| SCIP | 75.41× (1) |
+
+| Solver | Solved / available | Time SGM | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median MIP gap | Median primal residual | Median iterations | Median nodes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| jkopt/cpu-f64 0.1.4+ece0fa2 | 2/5 | 520 ms | 1.00× | - | - | 0 | 0 | 0 | 16.5 | 5 |
+| highs/default 1.16.1 | 1/5 | 743 ms | 1.43× | 25.88× (1) | 1 · 0 · 0 | - | - | - | - | 1 |
+| scip/default 6.3.0 | 1/5 | 748 ms | 1.44× | 75.41× (1) | 1 · 0 · 0 | - | - | - | - | 205 |
+
+| Solver | Gap closed | Valid points | Reference matches | Of which infeasible | Proofs replayed | Late returns |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| jkopt/cpu-f64 | 1 | 1 | 2 | 1 | 0 | 3 |
+| highs/default | 0 | 0 | 1 | 1 | 0 | 4 |
+| scip/default | 0 | 0 | 1 | 1 | 0 | 4 |
+
+| Against | Objective | Bound | Gap |
+| --- | ---: | ---: | ---: |
+| highs/default | 0 · 0 · 0 (1 / 0) | 0 · 0 · 0 (1 / 0) | 0 · 0 · 0 (1 / 0) |
+| scip/default | 0 · 0 · 0 (1 / 0) | 0 · 0 · 0 (1 / 0) | 0 · 0 · 0 (1 / 0) |
+
+#### miplib, tolerance 1e-8, 1 s limit, 11 instances
+
+| Against | CPU f64 |
+| --- | ---: |
+| HiGHS | 545× (1) |
+| SCIP | 1,918× (1) |
+
+| Solver | Solved / available | Time SGM | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median MIP gap | Median primal residual | Median iterations | Median nodes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| jkopt/cpu-f64 0.1.4+ece0fa2 | 3/11 | 656 ms | 1.00× | - | - | 0 | 0 | 0 | 0 | 0 |
+| highs/default 1.16.1 | 1/11 | 890 ms | 1.36× | 545× (1) | 1 · 0 · 0 | - | - | - | - | 1 |
+| scip/default 6.3.0 | 1/11 | 918 ms | 1.40× | 1,918× (1) | 1 · 0 · 0 | - | - | - | - | 428 |
+
+| Solver | Gap closed | Valid points | Reference matches | Of which infeasible | Proofs replayed | Late returns |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| jkopt/cpu-f64 | 1 | 1 | 3 | 2 | 0 | 8 |
+| highs/default | 0 | 0 | 1 | 1 | 0 | 10 |
+| scip/default | 0 | 0 | 1 | 1 | 0 | 10 |
+
+| Against | Objective | Bound | Gap |
+| --- | ---: | ---: | ---: |
+| highs/default | 0 · 0 · 0 (1 / 0) | 0 · 0 · 0 (1 / 0) | 0 · 0 · 0 (1 / 0) |
+| scip/default | 0 · 0 · 0 (1 / 0) | 0 · 0 · 0 (1 / 0) | 0 · 0 · 0 (1 / 0) |
+
+#### transfer, tolerance 1e-8, 1 s limit, 3 instances
+
+| Against | CPU f64 |
+| --- | ---: |
+| HiGHS | 6.52× (2) |
+| SCIP | 5.93× (2) |
+
+| Solver | Solved / available | Time SGM | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median MIP gap | Median primal residual | Median iterations | Median nodes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| jkopt/cpu-f64 0.1.4+ece0fa2 | 2/3 | 266 ms | 1.00× | - | - | 0 | 0 | 0 | 387 | 1.5 |
+| highs/default 1.16.1 | 3/3 | 225 ms | 0.85× | 6.52× (2) | 1 · 0 · 1 | 1.1e-15 | 0 | 1.9e-10 | - | 1 |
+| scip/default 6.3.0 | 2/3 | 371 ms | 1.40× | 5.93× (2) | 1 · 0 · 1 | 0 | 0 | 1.3e-15 | - | 0.5 |
+
+| Solver | Gap closed | Valid points | Reference matches | Of which infeasible | Proofs replayed | Late returns |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| jkopt/cpu-f64 | 1 | 1 | 2 | 1 | 0 | 1 |
+| highs/default | 2 | 2 | 3 | 1 | 0 | 0 |
+| scip/default | 1 | 1 | 2 | 1 | 0 | 1 |
+
+| Against | Objective | Bound | Gap |
+| --- | ---: | ---: | ---: |
+| highs/default | 0 · 1 · 0 (0 / 1) | 0 · 1 · 0 (0 / 1) | 0 · 1 · 0 (0 / 1) |
+| scip/default | 0 · 1 · 0 (0 / 0) | 0 · 1 · 0 (0 / 0) | 0 · 1 · 0 (0 / 0) |
+
+#### unseen, tolerance 1e-8, 1 s limit, 4 instances
+
+| Against | CPU f64 |
+| --- | ---: |
+| HiGHS | 1,174× (2) |
+| SCIP | — |
+
+| Solver | Solved / available | Time SGM | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median MIP gap | Median primal residual | Median iterations | Median nodes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| jkopt/cpu-f64 0.1.4+ece0fa2 | 2/4 | 414 ms | 1.00× | - | - | 0 | 0 | 0 | 0 | 0 |
+| highs/default 1.16.1 | 2/4 | 668 ms | 1.61× | 1,174× (2) | 2 · 0 · 0 | 1.4e-16 | 0 | 5.2e-14 | - | 158 |
+| scip/default 6.3.0 | 0/4 | 1000 ms | 2.41× | - | 0 · 0 · 0 | - | - | - | - | - |
+
+| Solver | Gap closed | Valid points | Reference matches | Of which infeasible | Proofs replayed | Late returns |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| jkopt/cpu-f64 | 1 | 1 | 2 | 1 | 0 | 2 |
+| highs/default | 1 | 1 | 2 | 1 | 0 | 2 |
+| scip/default | 0 | 0 | 0 | 0 | 0 | 4 |
+
+| Against | Objective | Bound | Gap |
+| --- | ---: | ---: | ---: |
+| highs/default | 0 · 1 · 0 (0 / 0) | 0 · 1 · 0 (0 / 0) | 0 · 1 · 0 (0 / 0) |
+| scip/default | 0 · 0 · 0 (1 / 0) | 0 · 0 · 0 (1 / 0) | 0 · 0 · 0 (1 / 0) |
+
+## Reading the tables
+
+**jkopt speedup** is competitor time divided by jkopt time. Above 1× favors jkopt.
+Parentheses show how many inputs both solved. Empty device cells mean no measurement.
+Native wgpu uses Metal on macOS and Vulkan on Linux. No browser timing is included.
+
+Available counts complete instance blocks with no unavailable trials. Solved requires
+every planned trial to pass the check and return within budget. Time SGM is omitted
+when coverage is incomplete. MILP counts overlap. A checked point with a closed
+reported gap or a corroborated infeasibility can count as solved. Reference agreement
+and independent proof replay are separate. Late final values are diagnostic only.
+MILP quality tables show jkopt wins · ties · losses on each metric's shared support
+and (jkopt only / peer only) among available pairs. Rankings exclude flagged values.
 Time SGM is the shifted geometric mean of the median solve time, shift 10 ms for
 continuous families and 1000 ms for MILP, counting unsolved instances at the time
 limit. Time / jkopt divides it by `jkopt/cpu-f64`; above 1 means slower than jkopt.
@@ -16,73 +236,3 @@ solved, with their count. The next column counts those instances by whether jkop
 faster, tied or slower. With several trials, only nonoverlapping ranges count.
 TL, IL, NL, ML and err mark time, iteration, node and memory limits and errors.
 Bold marks the fastest solved configuration.
-
-## Apple M1 Pro, 10 cores, 32 GiB, darwin 27.2.0 arm64, Apple M1 Pro
-
-| Run | Profile | Date | Commit | Solvers |
-| --- | --- | --- | --- | --- |
-| 202612191917-smoke | smoke | 2026-12-19 | f8cbba9 | jkopt 0.1.0+f8cbba9, highs 1.16.1, pdlp 10.0.0rc1, clarabel 0.11.1, osqp 1.1.3, scip 6.3.0, gurobi 14.0.0 |
-
-### Linear programs
-
-Per-instance tables: [lp.md](lp.md).
-
-#### infeasible, tolerance 1e-6, 10 s limit, 1 instances
-
-| Solver | Solved | Time SGM (ms) | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median duality gap | Median iterations |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| jkopt/cpu-f64 0.1.0+f8cbba9 | 1/1 | 0.0434 | 1.00× | - | - | - | - | 3 |
-| highs/ipm 1.16.1 | 1/1 | 0.0657 | 1.51× | 1.51× (1) | 1 · 0 · 0 | - | - | 0 |
-| highs/default 1.16.1 | 1/1 | 0.0679 | 1.56× | 1.56× (1) | 1 · 0 · 0 | - | - | 0 |
-| pdlp/default 10.0.0rc1 | 1/1 | 1.22 | 28.07× | 28.07× (1) | 1 · 0 · 0 | - | - | 64 |
-| clarabel/default 0.11.1 | 0/1 | 10,000 | 230,330× | - | 0 · 0 · 0 | - | - | - |
-| gurobi/default 14.0.0 | 0/1 | 10,000 | 230,330× | - | 0 · 0 · 0 | - | - | - |
-
-#### netlib, tolerance 1e-6, 10 s limit, 3 instances
-
-| Solver | Solved | Time SGM (ms) | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median duality gap | Median iterations |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| jkopt/cpu-f64 0.1.0+f8cbba9 | 3/3 | 0.571 | 1.00× | - | - | 1.3e-16 | 6.1e-17 | 46 |
-| clarabel/default 0.11.1 | 3/3 | 0.665 | 1.16× | 1.39× (3) | 2 · 0 · 1 | 1.3e-9 | 5.7e-10 | 10 |
-| highs/ipm 1.16.1 | 3/3 | 1.31 | 2.30× | 2.73× (3) | 2 · 0 · 1 | 0 | 6.1e-17 | 8 |
-| gurobi/default 14.0.0 | 3/3 | 1.36 | 2.38× | 2.27× (3) | 2 · 0 · 1 | 0 | 0 | - |
-| highs/default 1.16.1 | 3/3 | 1.44 | 2.52× | 2.17× (3) | 2 · 0 · 1 | 0 | 6.1e-17 | 23 |
-| pdlp/default 10.0.0rc1 | 2/3 | 158 | 276× | 24.33× (2) | 2 · 0 · 0 | 1.5e-8 | 8.7e-8 | 10,336 |
-
-### Convex quadratic programs
-
-Per-instance tables: [qp.md](qp.md).
-
-#### maros, tolerance 1e-6, 10 s limit, 2 instances
-
-| Solver | Solved | Time SGM (ms) | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median duality gap | Median iterations |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| jkopt/cpu-f64 0.1.0+f8cbba9 | 2/2 | 0.238 | 1.00× | - | - | 5.6e-10 | 2.0e-16 | 3 |
-| highs/default 1.16.1 | 2/2 | 0.248 | 1.04× | 2.19× (2) | 1 · 0 · 1 | 5.6e-10 | 1.1e-7 | 5.5 |
-| osqp/default 1.1.3 | 2/2 | 0.376 | 1.58× | 3.20× (2) | 2 · 0 · 0 | 7.2e-10 | 3.5e-10 | 62.5 |
-| clarabel/default 0.11.1 | 2/2 | 0.42 | 1.76× | 2.47× (2) | 2 · 0 · 0 | 4.6e-9 | 5.6e-9 | 7.5 |
-| gurobi/default 14.0.0 | 2/2 | 6.24 | 26.19× | 42.76× (2) | 2 · 0 · 0 | 3.6e-9 | 2.6e-7 | 9 |
-
-### Second-order cone programs
-
-Per-instance tables: [socp.md](socp.md).
-
-#### cblib, tolerance 1e-6, 10 s limit, 1 instances
-
-| Solver | Solved | Time SGM (ms) | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median duality gap | Median iterations |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| jkopt/cpu-f64 0.1.0+f8cbba9 | 1/1 | 1.42 | 1.00× | - | - | 2.8e-10 | 5.8e-16 | 7 |
-| clarabel/default 0.11.1 | 1/1 | 56.7 | 39.91× | 39.91× (1) | 1 · 0 · 0 | 1.6e-8 | 3.1e-8 | 8 |
-
-### Mixed-integer linear programs
-
-Per-instance tables: [milp.md](milp.md).
-
-#### lots, tolerance 1e-6, 10 s limit, 2 instances
-
-| Solver | Solved | Time SGM (ms) | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median MIP gap | Median iterations | Median nodes |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| jkopt/cpu-f64 0.1.0+f8cbba9 | 2/2 | 0.295 | 1.00× | - | - | 0 | 0 | 0 | 0 |
-| gurobi/default 14.0.0 | 2/2 | 3.97 | 13.44× | 24.72× (2) | 2 · 0 · 0 | 0 | 0 | - | 1 |
-| scip/default 6.3.0 | 2/2 | 4.43 | 14.99× | 30.94× (2) | 2 · 0 · 0 | 0 | 0 | - | 1 |
-| highs/default 1.16.1 | 2/2 | 10.8 | 36.66× | 94.34× (2) | 2 · 0 · 0 | 0 | 0 | - | 1 |

@@ -10,7 +10,7 @@ Solve linear, mixed-integer linear, convex quadratic, and second-order cone
 programs in Python, Rust, C, or a browser. Safe Rust core, MIT license, no
 license server.
 
-[Python API](docs/python.md) · [Teaching & Notebooks](docs/teaching.md) · [PyTorch Layers](docs/research.md) · [C/C++](capi/README.md) · [Benchmarks](benchmarks/README.md) · [Embedded MPC](embedded/README.md) · [Lean Proofs](verification/README.md) · [Architecture](docs/architecture.md)
+[Python API](docs/python.md) · [Teaching & Notebooks](docs/teaching.md) · [PyTorch Layers](docs/research.md) · [C/C++](capi/README.md) · [Benchmarks](#solver-benchmarks) · [Embedded MPC](embedded/README.md) · [Lean Proofs](verification/README.md) · [Architecture](docs/architecture.md)
 
 ## Why jkopt?
 
@@ -137,34 +137,58 @@ Run the cells, then press **Play** or drag the slider to inspect a particular so
 
 Iterative solves run in `f32` or `f64`, keep the iterate in `f64`, and always check residuals in `f64` on the original problem. Asking for an unavailable device returns an error instead of falling back silently. See [docs/architecture.md](docs/architecture.md) for device crossover guidance and browser WebGPU builds.
 
-## Run benchmarks locally
+## Solver benchmarks
 
-With [mise](https://mise.jdx.dev/) and a C compiler installed, run `mise trust` once in a fresh clone. Then run one command from the repository root.
+In the [354-model study](benchmarks/sampling.md), jkopt passed all 91 LPs,
+138 convex QPs and 12 small smooth NLPs, plus 30 of 41 SOCPs and 26 of
+72 MILPs. We ran each solver once per model on one Apple M5 Pro CPU thread
+in binary64. The compact MILP set includes development models.
+
+![Verified solve counts for jkopt and each competitor, with timing wins on shared successes and sampling error](benchmarks/results/sampling/results.png)
+
+### How many models passed by each deadline?
+
+The curves keep timeouts and rejected answers in the denominator. Each
+curve ends at the solver's time limit. The separate NLP checks used 2 s.
+
+![Share of models passing within each time budget for jkopt and family-specific competitors](benchmarks/results/sampling/deadlines.png)
+
+### Where was jkopt faster?
+
+Each dot represents a model both solvers passed. Ratios above 1× favor
+jkopt. The comparison with PIQP spans 121 QPs, while the MILP comparison
+with HiGHS rests on just 13 shared successes.
+
+![Per-model competitor time divided by jkopt time, with median ratios and shared pair counts](benchmarks/results/sampling/paired.png)
+
+<details>
+<summary>How sample size affects the estimated pass-rate difference</summary>
+
+Across 5,000 simulated draws per size, we measured the larger error against
+the two peers in each family. The dashed line marks the five-percentage-point
+target used to choose the calibrated sample sizes for this panel.
+
+![95th-percentile error in the estimated pass-rate difference as sample size increases for LP, QP, SOCP and MILP](benchmarks/results/sampling/sampling.png)
+
+</details>
+
+### Run benchmarks locally
+
+After `mise trust` in a fresh clone, choose a profile.
 
 ```sh
-mise run bench
+mise run bench -- --quick --cpu           # Nine-model setup check
+mise run bench -- --profile sample       # 108 models, all five families
+mise run bench -- --profile calibrated   # 240 models, tighter pass-rate estimates
+mise run bench -- --profile panel        # All 354 models and a fresh sampling check
+mise run bench                           # Full native grid, several GB and hours to days
 ```
 
-This runs the full native comparison against **HiGHS, Gurobi and other solvers** across linear, quadratic, conic and mixed-integer problems. It fetches inputs as needed. Allow several GB of disk space and hours to days for a full run. For a nine-problem check, use `mise run bench -- --quick`.
+[Sample results and figures](benchmarks/report/README.md) · [Sampling error](benchmarks/sampling.md#what-the-sample-tells-us) · [Runner options](bench/README.md) · [All benchmark suites](benchmarks/README.md)
 
-**To resume, run the same command again.** Each measurement is saved immediately. After each batch, open `benchmarks/runs/<run>/report/README.md` for paired speedups, verified solve counts and precision, with links to the per-instance tables.
-
-The runner keeps a CPU baseline and probes for a native GPU. Apple Silicon uses Metal, NVIDIA prefers CUDA, and Linux can use Vulkan on AMD or Intel. Missing devices leave empty cells. Browser WebGPU is separate. Only an explicit `--modal` can start a paid remote GPU run.
-
-See the [runner guide](bench/README.md) for individual categories, time limits, licensing and how to interpret the tables.
-
-## Benchmarks at a glance
-
-All runs check residuals independently on the original problem and record per-instance JSON rows.
-
-| Suite | Summary (Apple M1 Pro, CPU `f64` unless noted) | Details |
-| --- | --- | --- |
-| **Netlib LP** | 91/91 feasible LPs verified at `1e-4` with `direct` + 29/29 infeasible certificates; faster than HiGHS on large LPs, while HiGHS remains faster on most small LPs (80/91). | [benchmarks/README.md](benchmarks/README.md) |
-| **Maros–Mészáros QP** | 138/138 QPs verified at `1e-4` (10 s limit); 130/138 at `1e-6` (0.5 s limit), winning 93/121 shared timings against PIQP while PIQP keeps a lower median duality gap. | [benchmarks/pareto.md](benchmarks/pareto.md) |
-| **MILP & Indicators** | Branch-and-bound with reusable simplex bases, exact presolve/decomposition, and GPU fixed-charge paths. | [benchmarks/milp.md](benchmarks/milp.md) |
-| **PyTorch Layers** | Sparse CPU/CUDA equality and active-set inequality layers compared against `qpth` and `CVXPYLayers`. | [Layer benchmarks](benchmarks/layers.md#pytorch-layers) |
-
-Full methodology, regression history, and reproduction commands live in [benchmarks/README.md](benchmarks/README.md), [benchmarks/report](benchmarks/report/README.md), and [docs/history](docs/history/README.md).
+Repeat the same command to resume. Each run writes tables and measurements to
+`benchmarks/runs/<run>/`. The three panel profiles run locally on CPU. The full
+grid probes local GPUs. Paid remote runs require an explicit `--modal`.
 
 ## Citing
 

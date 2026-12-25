@@ -1,6 +1,15 @@
 # Benchmarks
 
-[Recorded comparisons](report/README.md) · [Runner options](../bench/README.md) · [Raw results](results/) · [Twenty solver regressions](solver-regressions.md) · [Experiment history](experiments.md)
+[Sampling study](sampling.md) · [Latest sample](report/README.md) · [Runner options](../bench/README.md) · [Raw results](results/) · [Twenty solver regressions](solver-regressions.md) · [Experiment history](experiments.md)
+
+## Compare solvers by family
+
+![Accepted solves and paired speed wins on the 354-model panel](results/sampling/results.png)
+
+Start with `mise run bench -- --profile sample`. It selects 24 models per native
+family and compares all twelve small NLPs. For a closer comparison run
+`--profile calibrated` with the same seed. The [sampling study](sampling.md)
+explains the error estimates, limits and solver choices.
 
 ## Run a benchmark
 
@@ -12,9 +21,11 @@ From the repository root, run `mise trust` once in a fresh clone.
 | [Compare cold and warm trajectory solves](../docs/trajectory.md#measure-repeated-solves) | `mise exec -- cargo bench --locked --bench trajectory` |
 | Test the nonlinear solver without downloads | `mise exec -- cargo bench --locked --bench nlp` |
 | [Check accuracy on ill-conditioned NLPs, LPs and QPs](conditioning.md) | `mise exec -- cargo bench --locked --bench conditioning` |
+| [Replay the three public Orion comparisons](orion.md) | `mise exec -- uv run scripts/check_orion.py` |
 | [Test dense rows and coupled nonlinear objectives](coupling.md) | `mise exec -- cargo bench --locked --bench coupling` |
-| Preview a short CPU comparison | `mise run bench -- --quick --cpu --dry-run` |
-| Run the short CPU comparison | `mise run bench -- --quick --cpu` |
+| Check setup on nine models | `mise run bench -- --quick --cpu` |
+| Preview a reproducible rotation | `mise run bench -- --profile sample --seed 42 --dry-run` |
+| Remeasure the panel and check sampling error | `mise run bench -- --profile panel` |
 | Run or resume the full native comparison | `mise run bench` |
 
 The native runner fetches inputs as needed. A full run can take several GB
@@ -37,8 +48,8 @@ The Rust harnesses above run separately and print TSV to standard output.
 
 ## Read a comparison
 
-Start with [coverage and remaining timeouts](solver-recovery.md) for the
-latest paired LP, QP, cone and MILP results. Check the tolerance, time
+Start with the [weighted sample report](report/README.md) and [full panel](sampling.md).
+[Earlier solver recovery runs](solver-recovery.md) use different limits. Check the tolerance, time
 limit, hardware and verification criteria before comparing timings.
 A small median gap can hide missing results. Check shared cases and the
 ranking with missing results last. For nonlinear models, a small KKT

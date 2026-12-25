@@ -14,15 +14,53 @@ solve as a JSON row, and render the rows into markdown tables and a web page.
 
 ## Run
 
+From the repository root, run `mise trust` once in a new clone. The runner
+installs its locked dependencies and prepares missing benchmark inputs.
+Repeat the same command to resume an interrupted run.
+
+| Goal | Command |
+| --- | --- |
+| Check setup on nine models | `mise run bench -- --quick --cpu` |
+| Compare 108 models across five families | `mise run bench -- --profile sample` |
+| Expand the same draw to 240 models | `mise run bench -- --profile calibrated` |
+| Measure all 354 models and check the sample sizes | `mise run bench -- --profile panel` |
+| Run the full native grid | `mise run bench` or `mise run bench -- --profile full` |
+
+Add `--dry-run` to preview counts without solving or preparing datasets.
+The full grid (`all`) can use several GB and take hours to days.
+
+### Reproduce a draw
+
+The [sampling study](../benchmarks/sampling.md) specifies the CPU limits,
+competitors and strata. The default order replays the published sample.
+To rotate it, run both commands with the same unsigned 32-bit seed.
+
 ```sh
-mise run bench
+mise run bench -- --profile sample --seed 42
+mise run bench -- --profile calibrated --seed 42
 ```
 
-The same command starts or resumes the full native solver comparison. First
-run `mise trust` in a new clone. Inputs are fetched and verified as each suite
-starts. Allow several GB for datasets and hours to days for a full run.
-Use `mise run bench -- --quick` to test the setup on nine problems. Use
-`--dry-run` to preview CPU counts without downloading datasets or starting jobs.
+Use `mise run bench -- --profile sample --expand` to launch a separate
+calibrated run if any absolute pass-rate difference falls within the pilot's
+historical 95th-percentile error for that family. The thresholds are 6.1,
+15.8, 11.3 and 16 percentage points for LP, QP, SOCP and MILP respectively.
+This optional check repeats the same seed and adds at most one run. It
+requires the default output and trial count without filters. A close result
+still warrants a full panel before making claims.
+
+The [sampler](src/sampling.ts) uses [Knotkit](https://github.com/jkomyno/knotkit/tree/main/packages/sampling)
+to shuffle within strata. A larger run starts a new measurement of every
+selected model. The manifest records the seed, membership, group sizes,
+weights and schedule. Changing the seed prevents accidental resume.
+
+Unfiltered panel profiles include one separate [NLP comparison](nonlinear.py)
+in `nlp.tsv`. The native grid still records LP, QP, SOCP and MILP in
+`rows.jsonl`. A suite, instance or solver filter narrows the native draw
+and skips NLP and population estimates. `--trials N` repeats native cells.
+For a complete family, the report adds weighted pass rates and their
+difference in percentage points. Missing peers suppress that comparison.
+The full panel checks the two sample budgets with 5,000 new stratified
+draws. Keep rare failures and application benchmarks under separate review.
 
 ### Cover every family early
 
@@ -54,7 +92,7 @@ checkout and manifest for an older run.
 
 ## Categories
 
-The default includes all four categories and the HSD experiment. For a single
+The default full grid includes all four native categories and the HSD experiment. For a single
 category, append a profile such as `-- --profile qp`.
 
 | Profile | Problems | Trials per tolerance | Limit per trial |
@@ -80,6 +118,8 @@ solution replay and warm-update experiments have separate protocols.
 | --- | --- |
 | `manifest.json` | Machine, revision, solver versions and settings |
 | `rows.jsonl` | One unrounded measurement per completed solve, including failures |
+| `nlp.tsv` | Small analytical comparisons in unfiltered panel profiles |
+| `report/coverage.svg` | Weighted pass rates for complete families in a single panel run |
 | `checkpoint.json` | Progress through the last reported batch |
 | `report/README.md` | Speedups, accuracy and coverage by suite and tolerance |
 | `report/{lp,qp,socp,milp}.md` | Per-instance times, errors, gaps, residuals and iterations or nodes |
@@ -93,6 +133,8 @@ revision, machine and solver versions. A finished run stays intact and the next
 invocation starts a fresh one. For a custom `--out` directory also supply
 `--resume <run>`. Use `mise run bench-render` to regenerate the combined report.
 Each run has its own tables so revisions and machines stay separate.
+To regenerate the checked-in sample report use
+`mise run bench-render -- benchmarks/results/sampling/run`.
 
 Counts by family refer to trials, including each scheduled appearance of an
 input. Suite comparisons stay separate. Thirteen stress inputs repeat an
@@ -103,7 +145,7 @@ sources and avoid pooling their results across suites.
 
 ## GPU selection
 
-Local runs keep CPU results for comparison. Add `--cpu` to skip GPU probing. On macOS, the runner probes Metal
+The three panel profiles use CPU only. Other local runs keep CPU results for comparison. Add `--cpu` to skip GPU probing. On macOS, the runner probes Metal
 through wgpu. On Linux it tries CUDA first when NVIDIA devices or tools are
 present, then wgpu for Vulkan-capable GPUs including AMD and Intel. Software
 renderers are excluded. CUDA uses `f64` and wgpu uses `f32`. If initialization
@@ -178,8 +220,8 @@ several trials, only nonoverlapping timing ranges count as faster or slower.
 
 ### MILP evidence
 
-New comparisons use a relative gap target of `1e-6` for all solvers and the
-audit. Feasibility, bound direction and agreement with known optima have
+The full grid targets a relative gap of `1e-6`. The panel profiles use
+`1e-8` and also require reference agreement for their weighted pass rates. Feasibility, bound direction and agreement with known optima have
 separate checks. Legacy comparison scripts retain their `1e-8` study default.
 Schema 1 remains readable. Start a fresh run for schema 2.
 

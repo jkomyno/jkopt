@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="608" viewBox="0 0 830 608" role="img">
+<title>Weighted share of models passing within budget, by family and solver</title>
+<rect width="830" height="608" fill="white"/>
+<g font-family="system-ui,sans-serif" font-size="15" fill="#163048">
+<text x="20" y="34" font-weight="bold" font-size="20">On-time pass rates by family</text>
+<text x="660" y="58" fill="#007566">jkopt</text><text x="745" y="58" fill="#4659a3">Peer</text>
+<text x="20" y="90">LP</text><text x="90" y="90">HiGHS IPM</text>
+<rect x="235" y="72" width="390" height="11" fill="#e6edf2"/>
+<rect x="235" y="72" width="390.00" height="11" fill="#007566"/>
+<text x="660" y="90" fill="#007566">100.0%</text>
+<rect x="235" y="87" width="390" height="11" fill="#e6edf2"/>
+<rect x="235" y="87" width="373.93" height="11" fill="#4659a3"/>
+<text x="745" y="90" fill="#4659a3">95.9%</text>
+<text x="20" y="142">LP</text><text x="90" y="142">HiGHS simplex</text>
+<rect x="235" y="124" width="390" height="11" fill="#e6edf2"/>
+<rect x="235" y="124" width="390.00" height="11" fill="#007566"/>
+<text x="660" y="142" fill="#007566">100.0%</text>
+<rect x="235" y="139" width="390" height="11" fill="#e6edf2"/>
+<rect x="235" y="139" width="357.86" height="11" fill="#4659a3"/>
+<text x="745" y="142" fill="#4659a3">91.8%</text>
+<text x="20" y="194">QP</text><text x="90" y="194">PIQP</text>
+<rect x="235" y="176" width="390" height="11" fill="#e6edf2"/>
+<rect x="235" y="176" width="390.00" height="11" fill="#007566"/>
+<text x="660" y="194" fill="#007566">100.0%</text>
+<rect x="235" y="191" width="390" height="11" fill="#e6edf2"/>
+<rect x="235" y="191" width="325.00" height="11" fill="#4659a3"/>
+<text x="745" y="194" fill="#4659a3">83.3%</text>
+<text x="20" y="246">QP</text><text x="90" y="246">OSQP</text>
+<rect x="235" y="228" width="390" height="11" fill="#e6edf2"/>
+<rect x="235" y="228" width="390.00" height="11" fill="#007566"/>
+<text x="660" y="246" fill="#007566">100.0%</text>
+<rect x="235" y="243" width="390" height="11" fill="#e6edf2"/>
+<rect x="235" y="243" width="146.25" height="11" fill="#4659a3"/>
+<text x="745" y="246" fill="#4659a3">37.5%</text>
+<text x="20" y="298">SOCP</text><text x="90" y="298">Clarabel</text>
+<rect x="235" y="280" width="390" height="11" fill="#e6edf2"/>
+<rect x="235" y="280" width="304.39" height="11" fill="#007566"/>
+<text x="660" y="298" fill="#007566">78.0%</text>
+<rect x="235" y="295" width="390" height="11" fill="#e6edf2"/>
+<rect x="235" y="295" width="172.17" height="11" fill="#4659a3"/>
+<text x="745" y="298" fill="#4659a3">44.1%</text>
+<text x="20" y="350">SOCP</text><text x="90" y="350">SCS</text>
+<rect x="235" y="332" width="390" height="11" fill="#e6edf2"/>
+<rect x="235" y="332" width="304.39" height="11" fill="#007566"/>
+<text x="660" y="350" fill="#007566">78.0%</text>
+<rect x="235" y="347" width="390" height="11" fill="#e6edf2"/>
+<rect x="235" y="347" width="100.83" height="11" fill="#4659a3"/>
+<text x="745" y="350" fill="#4659a3">25.9%</text>
+<text x="20" y="402">MILP</text><text x="90" y="402">HiGHS</text>
+<rect x="235" y="384" width="390" height="11" fill="#e6edf2"/>
+<rect x="235" y="384" width="113.75" height="11" fill="#007566"/>
+<text x="660" y="402" fill="#007566">29.2%</text>
+<rect x="235" y="399" width="390" height="11" fill="#e6edf2"/>
+<rect x="235" y="399" width="89.38" height="11" fill="#4659a3"/>
+<text x="745" y="402" fill="#4659a3">22.9%</text>
+<text x="20" y="454">MILP</text><text x="90" y="454">SCIP</text>
+<rect x="235" y="436" width="390" height="11" fill="#e6edf2"/>
+<rect x="235" y="436" width="113.75" height="11" fill="#007566"/>
+<text x="660" y="454" fill="#007566">29.2%</text>
+<rect x="235" y="451" width="390" height="11" fill="#e6edf2"/>
+<rect x="235" y="451" width="43.33" height="11" fill="#4659a3"/>
+<text x="745" y="454" fill="#4659a3">11.1%</text>
+<text x="20" y="506">NLP</text><text x="90" y="506">L-BFGS-B</text>
+<rect x="235" y="488" width="390" height="11" fill="#e6edf2"/>
+<rect x="235" y="488" width="390.00" height="11" fill="#007566"/>
+<text x="660" y="506" fill="#007566">100.0%</text>
+<rect x="235" y="503" width="390" height="11" fill="#e6edf2"/>
+<rect x="235" y="503" width="312.00" height="11" fill="#4659a3"/>
+<text x="745" y="506" fill="#4659a3">80.0%</text>
+<text x="20" y="558">NLP</text><text x="90" y="558">SLSQP</text>
+<rect x="235" y="540" width="390" height="11" fill="#e6edf2"/>
+<rect x="235" y="540" width="390.00" height="11" fill="#007566"/>
+<text x="660" y="558" fill="#007566">100.0%</text>
+<rect x="235" y="555" width="390" height="11" fill="#e6edf2"/>
+<rect x="235" y="555" width="334.29" height="11" fill="#4659a3"/>
+<text x="745" y="558" fill="#4659a3">85.7%</text></g></svg>
