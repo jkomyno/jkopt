@@ -74,11 +74,42 @@ the negative equality prices give the original primal point. Subtracting
 upper from lower multipliers recovers ranged row prices. Each candidate
 must pass the original feasibility, stationarity and gap tests.
 
-The trial requires at least 64 iterations in the caller's budget and
+The dense trial requires at least 64 iterations in the caller's budget and
 allows up to 192 variables, 16,384 input rows and one million dense
 matrix entries. It needs at least as many slack coordinates as variables.
-The trial shares the existing Newton budget and leaves PDHG as the
-fallback for unsupported models or unsuccessful solves.
+
+### Sparse augmented systems
+
+When the earlier trials do not produce a solution, the
+[sparse solver](../src/pdlp/direct/cone.rs) can keep the original variables
+and treat equalities `Ex = b` separately. It adds a nonnegative coordinate
+per finite side of each inequality. Fixed variables become equalities.
+With `z = Gx + h`, cone prices `s`, equality prices `y` and Nesterov–Todd
+scaling `W²s = z`, the unregularized Newton equations are
+
+```text
+[ 0  Gᵀ  Eᵀ ] [dx]   [c − Gᵀs − Eᵀy    ]
+[ G  W²   0 ] [ds] = [z − Gx − h + W r ]
+[ E   0   0 ] [dy]   [b − Ex           ]
+```
+
+Only `r` changes between predictor and corrector. The solver analyzes
+the sparse pattern once and shares each numerical LDLᵀ factorization
+between the two directions. It shifts the primal and dual diagonals
+with opposite signs. A failed factorization can trigger up to two retries
+with stronger shifts. Tight solves and retries refine directions against
+the unshifted equations.
+
+The sparse trial allows up to 600,000 variables and rows combined and
+two million input coefficients. It caps the estimated off-diagonal
+storage and the numeric factor separately at 8,388,608 values each.
+Large individual cones can exceed this budget because their scaling
+blocks are dense. A factorization can run past a deadline.
+Newton steps, retries and refinement solves share the iteration budget.
+A trial can use half the iterations and half the wall time, extending to
+three quarters of the wall time near convergence. PDHG gets the remaining
+budget. If time expires, a better checked trial point can be returned
+with timeout status. See the [paired measurements](../benchmarks/conic.md#sparse-affine-socps).
 
 ## Automatic LP selection
 

@@ -1,0 +1,603 @@
+//! Sparse infeasible-start predictor-corrector for linear objectives with
+//! affine Lorentz cones, ranged rows and bounds. Keep equality prices free
+//! and factor the augmented system to avoid forming a dense normal matrix.
+
+use super::super::{
+    Point,
+    conic::{
+        dense::{Block, transform},
+        trial_exhausted,
+    },
+    kkt,
+};
+use super::{
+    Factorization, Instant, MAX_REFINEMENT_VALUES, Problem, Settings, SparseColMat, Upper,
+};
+
+// Static regularization in equilibrated coordinates. Only increase it
+// after a rejected factorization, and refine against the unshifted system.
+const RIDGE: f64 = 1e-8;
+
+// An axis represents a row of Gx + h = z or Ex + h = 0. Indices after
+// the original rows refer to identity rows for variable bounds.
+struct Axis {
+    source: usize,
+    weight: f64,
+    offset: f64,
+}
+
+struct Model {
+    axes: Vec<Axis>,
+    blocks: Vec<Block>,
+    scales: Vec<f64>,
+    cone_len: usize,
+}
+
+impl Model {
+    fn new(p: &Problem) -> Option<(Self, SparseColMat<u32, f64>)> {
+        let n = p.num_vars();
+        let m = p.num_rows();
+
+        // Bound symbolic work before allocating the KKT sparsity pattern.
+        if n == 0
+            || p.cones().is_empty()
+            || p.quadratic().is_some()
+            || n.saturating_add(m) > 600_000
+            || p.constraints().nnz() > 2_000_000
+        {
+            return None;
+        }
+        let mut entries = 2 * p.constraints().nnz() + 2 * n;
+        let mut axes = Vec::new();
+        let mut blocks = Vec::new();
+
+        for cone in p.cones() {
+            let start = axes.len();
+            let dim = cone.rows().len();
+            entries = entries.checked_add(dim.checked_mul(dim - 1)? / 2)?;
+
+            if entries > MAX_REFINEMENT_VALUES {
+                return None;
+            }
+
+            axes.extend(cone.rows().zip(cone.offset()).map(|(i, &offset)| Axis {
+                source: i,
+                weight: 1.,
+                offset,
+            }));
+            blocks.push(Block {
+                cols: start..axes.len(),
+                eta: 1.,
+            });
+        }
+
+        let mut equalities = Vec::new();
+
+        for (base, bounds) in [(0, p.row_bounds()), (m, p.var_bounds())] {
+            for (i, (&lo, &hi)) in bounds.lower().iter().zip(bounds.upper()).enumerate() {
+                let source = base + i;
+
+                if lo == hi {
+                    equalities.push(Axis {
+                        source,
+                        weight: 1.,
+                        offset: -lo,
+                    });
+                    continue;
+                }
+                for (weight, offset) in [(1., -lo), (-1., hi)] {
+                    if offset.is_finite() {
+                        let j = axes.len();
+                        axes.push(Axis {
+                            source,
+                            weight,
+                            offset,
+                        });
+                        blocks.push(Block {
+                            cols: j..j + 1,
+                            eta: 1.,
+                        });
+                    }
+                }
+            }
+        }
+        let cone_len = axes.len();
+        axes.extend(equalities);
+        let mut upper = Upper::<u32>::new(n + axes.len(), entries);
+
+        let mut scales = vec![0_f64; n];
+
+        for _ in 0..n {
+            upper.diagonal(-RIDGE);
+        }
+
+        // Normalize a whole cone at once. Append the triangle of W²
+        // after each column's coefficients, leaving its pattern fixed.
+        let mut start = 0;
+
+        for end in blocks
+            .iter()
+            .map(|b| b.cols.end)
+            .chain(cone_len + 1..=axes.len())
+        {
+            let mut norm = 0_f64;
+
+            for a in &axes[start..end] {
+                norm = norm.max(a.offset.abs());
+
+                if a.source < m {
+                    for &v in p.constraints().row(a.source).1 {
+                        norm = norm.max(v.abs());
+                    }
+                } else {
+                    norm = norm.max(1.);
+                }
+            }
+            if norm == 0. {
+                norm = 1.;
+            }
+            if !norm.recip().is_finite() {
+                return None;
+            }
+            for (k, a) in axes[start..end].iter_mut().enumerate() {
+                a.weight /= norm;
+                a.offset /= norm;
+
+                if a.source < m {
+                    let (cols, vals) = p.constraints().row(a.source);
+
+                    for (&j, &v) in cols.iter().zip(vals) {
+                        let j = j as usize;
+                        let value = a.weight * v;
+                        upper.push(j, value);
+                        scales[j] = scales[j].max(value.abs());
+                    }
+                } else {
+                    let j = a.source - m;
+                    upper.push(j, a.weight);
+                    scales[j] = scales[j].max(a.weight.abs());
+                }
+                for i in 0..k {
+                    upper.push(n + start + i, 0.);
+                }
+                upper.diagonal(RIDGE);
+            }
+            start = end;
+        }
+
+        for (j, scale) in scales.iter().enumerate() {
+            if !scale.is_normal() || !(p.objective()[j] / scale).is_finite() {
+                return None;
+            }
+        }
+
+        for (&j, v) in upper.rows[n..].iter().zip(&mut upper.values[n..]) {
+            if let Some(scale) = scales.get(j as usize) {
+                *v /= scale;
+            }
+        }
+
+        Some((
+            Self {
+                axes,
+                blocks,
+                scales,
+                cone_len,
+            },
+            upper.finish(),
+        ))
+    }
+
+    fn recover(&self, x: &[f64], y: &[f64], point: &mut Point) {
+        for ((u, v), d) in point.x.iter_mut().zip(x).zip(&self.scales) {
+            *u = v / d;
+        }
+
+        point.y.fill(0.);
+
+        for (a, v) in self.axes.iter().zip(y) {
+            if let Some(price) = point.y.get_mut(a.source) {
+                *price += a.weight * v;
+            }
+        }
+    }
+}
+
+struct Newton {
+    matrix: SparseColMat<u32, f64>,
+    signs: Vec<i8>,
+    factor: Factorization<u32>,
+    ridge: f64,
+}
+
+impl Newton {
+    // [ -δI   Gᵀ     Eᵀ ] [dx]   [c - Gᵀs - Eᵀy]
+    // [  G   W²+δI    0 ] [ds] = [z - Gx - h + W r]
+    // [  E    0      δI ] [dy]   [-Ex - h]
+    // W² = η²(2wwᵀ - diag(1,-I)). The same factors serve both steps.
+    fn update(
+        &mut self,
+        model: &Model,
+        w: &[f64],
+        charge: &mut impl FnMut() -> Option<()>,
+    ) -> Option<()> {
+        let n = model.scales.len();
+
+        for block in &model.blocks {
+            let eta2 = block.eta * block.eta;
+            let first = block.cols.start;
+
+            for j in block.cols.clone() {
+                let end = self.matrix.col_range(n + j).end;
+                let vals = &mut self.matrix.val_mut()[end - 1 - (j - first)..end];
+
+                for (v, &wi) in vals.iter_mut().zip(&w[first..=j]) {
+                    *v = 2. * eta2 * w[j] * wi;
+                }
+                vals[j - first] += if j == first { -eta2 } else { eta2 };
+                vals[j - first] += self.ridge;
+            }
+        }
+
+        if self.matrix.val().iter().any(|v| !v.is_finite()) {
+            return None;
+        }
+
+        while self
+            .factor
+            .refactor(&self.matrix, Some(&self.signs))
+            .is_err()
+        {
+            if self.ridge >= 1e-6 {
+                return None;
+            }
+
+            charge()?;
+
+            let next = 10. * self.ridge;
+
+            for (j, &sign) in self.signs.iter().enumerate() {
+                let diag = self.matrix.col_range(j).end - 1;
+                self.matrix.val_mut()[diag] += (next - self.ridge) * f64::from(sign);
+            }
+            self.ridge = next;
+        }
+        Some(())
+    }
+
+    fn solve(
+        &mut self,
+        rhs: &mut [f64],
+        tolerance: f64,
+        charge: &mut impl FnMut() -> Option<()>,
+    ) -> Option<()> {
+        if tolerance > self.ridge && self.ridge == RIDGE {
+            self.factor.solve_in_place(rhs);
+            return rhs.iter().all(|v| v.is_finite()).then_some(());
+        }
+
+        let b = rhs.to_vec();
+        self.factor.solve_in_place(rhs);
+
+        let mut r = b.clone();
+        let tolerance = 1e-10 * (1. + b.iter().map(|v| v.abs()).fold(0., f64::max));
+
+        for _ in 0..2 {
+            r.copy_from_slice(&b);
+
+            for (j, &x) in rhs.iter().enumerate() {
+                r[j] += self.ridge * f64::from(self.signs[j]) * x;
+
+                for k in self.matrix.col_range(j) {
+                    let i = self.matrix.row_idx()[k] as usize;
+                    let a = self.matrix.val()[k];
+                    r[i] -= x * a;
+
+                    if i != j {
+                        r[j] -= rhs[i] * a;
+                    }
+                }
+            }
+
+            if r.iter().all(|v| v.abs() <= tolerance) {
+                break;
+            }
+
+            charge()?;
+
+            self.factor.solve_in_place(&mut r);
+
+            for (v, d) in rhs.iter_mut().zip(&r) {
+                *v += d;
+            }
+        }
+
+        rhs.iter().all(|v| v.is_finite()).then_some(())
+    }
+}
+
+pub(in crate::pdlp) fn solve(
+    p: &Problem,
+    settings: &Settings,
+    start: Instant,
+    used: &mut u64,
+    partial: &mut Option<(Point, kkt::Kkt)>,
+) -> Option<Point> {
+    let expired = |n, finishing| trial_exhausted(settings, start.elapsed(), n, finishing);
+
+    if expired(*used, false) {
+        return None;
+    }
+
+    let (mut model, matrix) = Model::new(p)?;
+
+    if expired(*used, false) {
+        return None;
+    }
+
+    let n = p.num_vars();
+    let m = model.axes.len();
+    let cone_len = model.cone_len;
+    let factor = Factorization::analyze(&matrix, MAX_REFINEMENT_VALUES).ok()?;
+
+    let mut signs = vec![1; n + m];
+    signs[..n].fill(-1);
+    let mut newton = Newton {
+        matrix,
+        factor,
+        signs,
+        ridge: RIDGE,
+    };
+
+    let mut x = vec![0.; n];
+
+    let mut y = vec![0.; m];
+
+    let mut z = vec![0.; cone_len];
+
+    for b in &model.blocks {
+        z[b.cols.start] = 1.;
+        y[b.cols.start] = 1.;
+    }
+
+    let mut residual = vec![0.; n + m];
+
+    let mut step = vec![0.; n + m];
+
+    let mut dz = vec![0.; cone_len];
+
+    let mut ds = vec![0.; cone_len];
+
+    let mut w = vec![0.; cone_len];
+
+    let mut v = vec![0.; cone_len];
+
+    let mut rhs = vec![0.; cone_len];
+    let mut point = Point::zero(p);
+    let mut products = kkt::Products::default();
+    let mut finishing = false;
+    let cost: Vec<_> = p
+        .objective()
+        .iter()
+        .zip(&model.scales)
+        .map(|(c, d)| p.sense().sign() * c / d)
+        .collect();
+
+    for iteration in 0..64 {
+        let mut charge = || {
+            if expired(*used, finishing) {
+                return None;
+            }
+
+            *used += 1;
+            settings.report(*used);
+            Some(())
+        };
+        charge()?;
+
+        for b in &mut model.blocks {
+            b.scale(&z, &y, &mut w)?;
+        }
+
+        let gap: f64 = z.iter().zip(&y).map(|(a, b)| a * b).sum();
+
+        if !gap.is_finite() || gap <= 0. {
+            return None;
+        }
+
+        v.copy_from_slice(&y[..cone_len]);
+        transform(&model.blocks, &w, &mut v, false);
+        residual[..n].copy_from_slice(&cost);
+
+        for (i, a) in model.axes.iter().enumerate() {
+            let mut r = z.get(i).copied().unwrap_or(0.) - a.offset;
+
+            for k in newton.matrix.col_range(n + i) {
+                let j = newton.matrix.row_idx()[k] as usize;
+
+                if j >= n {
+                    break;
+                }
+
+                let value = newton.matrix.val()[k];
+                residual[j] -= y[i] * value;
+                r -= x[j] * value;
+            }
+            residual[n + i] = r;
+        }
+        newton.update(&model, &w, &mut charge)?;
+
+        let mut mu = 0.;
+
+        for correct in [false, true] {
+            if expired(0, finishing) {
+                return None;
+            }
+
+            for (r, value) in rhs.iter_mut().zip(&v) {
+                *r = -value;
+            }
+            if correct {
+                for b in &model.blocks {
+                    b.center(&v, &dz, &ds, mu, &mut rhs);
+                }
+            }
+            transform(&model.blocks, &w, &mut rhs, false);
+            step.copy_from_slice(&residual);
+
+            for (a, r) in step[n..].iter_mut().zip(&rhs) {
+                *a += r;
+            }
+            newton.solve(&mut step, settings.tolerance, &mut charge)?;
+            ds.copy_from_slice(&step[n..n + cone_len]);
+
+            for (i, d) in dz.iter_mut().enumerate() {
+                *d = -residual[n + i];
+
+                for k in newton.matrix.col_range(n + i) {
+                    let j = newton.matrix.row_idx()[k] as usize;
+
+                    if j >= n {
+                        break;
+                    }
+
+                    *d += newton.matrix.val()[k] * step[j];
+                }
+            }
+
+            let (mut ap, mut ad) = (1., 1.);
+
+            for b in &model.blocks {
+                ap = b.limit(&z, &dz, ap);
+                ad = b.limit(&y, &ds, ad);
+            }
+
+            if !correct {
+                let affine: f64 = (0..cone_len)
+                    .map(|i| (z[i] + ap * dz[i]) * (y[i] + ad * ds[i]))
+                    .sum();
+                mu = (affine / gap).clamp(0., 1.).powi(3) * gap / model.blocks.len() as f64;
+                transform(&model.blocks, &w, &mut dz, true);
+                transform(&model.blocks, &w, &mut ds, false);
+            } else {
+                for (x, d) in x.iter_mut().zip(&step) {
+                    *x += 0.99 * ap * d;
+                }
+
+                for (z, d) in z.iter_mut().zip(&dz) {
+                    *z += 0.99 * ap * d;
+                }
+
+                for (y, d) in y.iter_mut().zip(&step[n..]) {
+                    *y += 0.99 * ad * d;
+                }
+            }
+        }
+
+        // Screen far-away iterates using complementarity. This only
+        // controls the cost of checking, never acceptance or the tolerance.
+        if !finishing && iteration % 4 != 3 && !expired(*used, false) {
+            let objective = x.iter().zip(&cost).map(|(v, c)| v * c).sum::<f64>();
+
+            if gap > 1e-3 * (1. + objective.abs() + p.offset().abs()) {
+                continue;
+            }
+        }
+
+        model.recover(&x, &y, &mut point);
+        let check = kkt::evaluate(p, &point.x, &point.y, &mut products);
+        let error = check.worst();
+
+        if !error.is_finite() || settings.expired(start) {
+            return None;
+        }
+        if error <= settings.tolerance {
+            return Some(point);
+        }
+        finishing = error < 1e-2;
+
+        if partial.as_ref().is_none_or(|(_, old)| error < old.worst()) {
+            *partial = Some((point.clone(), check));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Bounds, Csr, SecondOrderCone};
+    use std::time::Duration;
+
+    #[test]
+    fn fixed_column_and_ranged_row_recover_signed_prices() {
+        // min t ± u, t + 2 >= ||(x, 3, 4, 0, 0)||, x = 0, 1 <= u <= 4.
+        for sign in [1., -1.] {
+            let mut low = vec![f64::NEG_INFINITY; 7];
+            let mut high = vec![f64::INFINITY; 7];
+            low[0] = 1.;
+            high[0] = 4.;
+            let p = Problem::minimize(
+                vec![1., sign, 0.],
+                Csr::from_triplets(7, 3, [(0, 1, 1.), (1, 0, 1.), (2, 2, 1.)]).unwrap(),
+                Bounds::new(low, high).unwrap(),
+                Bounds::new(
+                    vec![f64::NEG_INFINITY, 0., 0.],
+                    vec![f64::INFINITY, 10., 0.],
+                )
+                .unwrap(),
+            )
+            .unwrap()
+            .with_cones(vec![
+                SecondOrderCone::new(1, vec![2., 0., 3., 4., 0., 0.]).unwrap(),
+            ])
+            .unwrap();
+
+            let settings = Settings {
+                tolerance: 1e-9,
+                ..Settings::default()
+            };
+
+            let mut used = 0;
+            let point = solve(&p, &settings, Instant::now(), &mut used, &mut None).unwrap();
+            assert!((point.x[0] - 3.).abs() < 1e-7);
+            assert!((point.x[1] - if sign > 0. { 1. } else { 4. }).abs() < 1e-7);
+            assert!((point.y[0] - sign).abs() < 1e-7);
+            assert!((point.y[1] - 1.).abs() < 1e-7);
+            assert!((point.y[3] + 0.6).abs() < 1e-5);
+            assert!((point.y[4] + 0.8).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn infeasible_trial_reserves_fallback_budget_and_obeys_deadline() {
+        let p = Problem::minimize(
+            vec![1.],
+            Csr::from_triplets(3, 1, [(1, 0, 1.), (2, 0, 1.)]).unwrap(),
+            Bounds::free(3),
+            Bounds::at_least(vec![1.]).unwrap(),
+        )
+        .unwrap()
+        .with_cones(vec![SecondOrderCone::new(0, vec![1., 0., 0.]).unwrap()])
+        .unwrap();
+
+        let mut settings = Settings {
+            iteration_limit: 64,
+            ..Settings::default()
+        };
+
+        let mut used = 0;
+        let mut partial = None;
+        assert!(solve(&p, &settings, Instant::now(), &mut used, &mut partial).is_none());
+        assert!((1..=32).contains(&used));
+
+        if let Some((_, check)) = partial {
+            assert!(check.worst() > settings.tolerance);
+        }
+
+        settings.time_limit = Some(Duration::ZERO);
+        used = 0;
+        assert!(solve(&p, &settings, Instant::now(), &mut used, &mut None).is_none());
+        assert_eq!(used, 0);
+    }
+}

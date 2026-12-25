@@ -1301,3 +1301,78 @@ fn scaled_affine_cones_with_shared_variables_and_interleaved_rows() {
         }
     }
 }
+
+#[cfg(feature = "direct")]
+#[test]
+fn sparse_coupled_affine_cones_with_a_shared_balance_and_bound_edits() {
+    // At fixed sum(x), convexity gives the minimum at uniform x.
+    // The cone heads are t_i + 1 and the tails are
+    // (0.75 x_i + 0.25 x_{i+1}, 4). Each block uses its own units.
+    let n = 160;
+    let m = 1 + 3 * n;
+    let mut entries = Vec::new();
+    let mut cones = Vec::new();
+
+    let mut cost = vec![0.; 2 * n];
+
+    let mut lo = vec![f64::NEG_INFINITY; 2 * n];
+
+    let mut hi = vec![f64::INFINITY; 2 * n];
+
+    for i in 0..n {
+        let scale = [0.01, 1., 100.][i % 3];
+        let k = 1 + 3 * i;
+        entries.extend([
+            (0, i, 1.),
+            (k, n + i, scale),
+            (k + 1, i, 0.75 * scale),
+            (k + 1, (i + 1) % n, 0.25 * scale),
+        ]);
+        cones.push(SecondOrderCone::new(k, vec![scale, 0., 4. * scale]).unwrap());
+        cost[n + i] = -1.;
+        lo[i] = -6.;
+        hi[i] = 6.;
+    }
+
+    let balance = |mean: f64| {
+        let mut lower = vec![f64::NEG_INFINITY; m];
+
+        let mut upper = vec![f64::INFINITY; m];
+        lower[0] = mean * n as f64;
+        upper[0] = lower[0];
+        Bounds::new(lower, upper).unwrap()
+    };
+    let p = Problem::maximize(
+        cost,
+        Csr::from_triplets(m, 2 * n, entries).unwrap(),
+        balance(3.),
+        Bounds::new(lo, hi).unwrap(),
+    )
+    .unwrap()
+    .with_cones(cones)
+    .unwrap();
+
+    let mut solver = Solver::new_socp(
+        &p,
+        Settings {
+            iteration_limit: 128,
+            tolerance: 1e-8,
+            ..Settings::default()
+        },
+    )
+    .unwrap();
+
+    for mean in [3., -3.] {
+        solver.set_row_bounds(balance(mean)).unwrap();
+        let r = solver.solve();
+        assert_eq!(r.status, Status::Optimal, "{:?}", r.residuals);
+        assert!((r.objective + 4. * n as f64).abs() < 2e-5);
+        assert!((r.y[0] + mean / 5.).abs() < 1e-4);
+
+        for i in 0..n {
+            assert!((r.y[1 + 3 * i] * [0.01, 1., 100.][i % 3] + 1.).abs() < 1e-6);
+        }
+
+        assert_eq!(solver.solve().iterations, 0);
+    }
+}

@@ -609,6 +609,9 @@ impl Solver {
     /// primal-dual predictor-corrector step with the same budget.
     /// Small affine cone programs can also use this method on the dual,
     /// including shared variables, offsets and two-sided bounds.
+    /// A sparse augmented system handles larger affine programs within
+    /// limits on input size, cone storage and factor fill. Each retry
+    /// with stronger diagonal regularization counts as an iteration.
     /// Each Newton step, refinement step or full assignment pass
     /// (including up to 32 sweeps over active choices) counts against the
     /// same iteration budget. See [`Self::new_lp`] for an example.
@@ -700,6 +703,9 @@ impl Solver {
                 super::direct::minimax::solve(p, settings, start, &mut iterations, &mut partial)
             })
             .or_else(|| super::conic::dense::solve_affine(p, settings, start, &mut iterations))
+            .or_else(|| {
+                super::direct::cone::solve(p, settings, start, &mut iterations, &mut partial)
+            })
             && let Some(mut result) = self.accept(&point, iterations, start)
         {
             // Polishing and the final original-model check share the deadline.
@@ -771,6 +777,17 @@ impl Solver {
             &self.center.y,
             &mut kkt::Products::default(),
         );
+
+        // A sparse factorization can consume the remaining deadline
+        // before PDHG starts. Keep the best checked point in that case too.
+        #[cfg(feature = "direct")]
+        if status == Status::TimeLimit
+            && let Some((point, candidate)) = partial
+            && candidate.worst() < check.worst()
+        {
+            self.center = point;
+            return self.solution_at(&self.center, candidate, iterations, start, status);
+        }
         self.solution_at(&self.center, check, iterations, start, status)
     }
 
@@ -1330,6 +1347,39 @@ impl Solver {
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    #[test]
+    fn expired_cone_fallback_keeps_the_better_point_without_claiming_success() {
+        let p = Problem::minimize(
+            vec![1.],
+            Csr::from_triplets(2, 1, [(0, 0, 1.)]).unwrap(),
+            Bounds::free(2),
+            Bounds::free(1),
+        )
+        .unwrap()
+        .with_cones(vec![crate::SecondOrderCone::new(0, vec![0., 1.]).unwrap()])
+        .unwrap();
+
+        let mut solver = Solver::new_socp(
+            &p,
+            Settings {
+                time_limit: Some(std::time::Duration::ZERO),
+                ..Settings::default()
+            },
+        )
+        .unwrap();
+
+        let mut point = Point::zero(&p);
+        point.x[0] = 1.01;
+        point.y.copy_from_slice(&[1., -1.]);
+        let check = kkt::evaluate(&p, &point.x, &point.y, &mut kkt::Products::default());
+        let result =
+            super::super::block_on(solver.pdhg_fallback(Instant::now(), 7, Some((point, check))));
+        assert_eq!(result.status, Status::TimeLimit);
+        assert_eq!(result.iterations, 7);
+        assert_eq!(result.x, [1.01]);
+        assert_eq!(result.x, solver.center.x);
+    }
 
     #[test]
     fn anchored_convex_fit_checks_prices_and_respects_both_endpoints() {

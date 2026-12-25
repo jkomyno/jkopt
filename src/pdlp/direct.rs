@@ -4,6 +4,7 @@
 //! The identity block makes variable bounds part of the same projection as row bounds.
 
 pub(super) mod balls;
+pub(super) mod cone;
 pub(super) mod interior;
 pub(super) mod minimax;
 pub(super) mod projection;
