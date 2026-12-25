@@ -14,6 +14,9 @@
 //! ```
 
 mod shooting;
+mod zone;
+
+pub use zone::{Zone, clears_chord};
 
 use std::fmt;
 use std::time::Duration;
@@ -164,12 +167,28 @@ pub struct Link {
     pub range: f64,
 }
 
+impl Link {
+    /// Check the offset between two positions, allowing equality at the range.
+    /// Invalid ranges, nonfinite offsets and empty coordinates return false.
+    ///
+    /// ```
+    /// use jkopt::flight::Link;
+    /// let link = Link { agents: [0, 1], range: 7. };
+    /// assert!(link.in_range([2., 6., 3.]));
+    /// assert!(!link.in_range([2., 6., 4.]));
+    /// ```
+    #[must_use]
+    pub fn in_range<const N: usize>(&self, offset: [f64; N]) -> bool {
+        zone::compare_radius(offset, self.range).is_some_and(std::cmp::Ordering::is_le)
+    }
+}
+
 /// Stationary exclusion zone with clearance already included in its radius.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Disc {
     /// Cartesian centre.
     pub center: [f64; 2],
-    /// Positive exclusion radius.
+    /// Positive radius for stationary obstacles. A [`Zone`] also accepts zero.
     pub radius: f64,
 }
 
@@ -429,6 +448,35 @@ impl Controller {
         discs: &[Disc],
         settings: SqpSettings,
     ) -> Result<Plan, Error> {
+        self.step_with_zones(states, scenarios, discs, &[], settings)
+    }
+
+    /// As [`Self::step`], with additional moving or growing exclusion discs.
+    /// Each track starts at the observation and continues through every
+    /// forecast frame. Centres and radii interpolate linearly.
+    ///
+    /// ```
+    /// use jkopt::flight::{Controller, Disc, Model, Scenario, State, Zone};
+    /// let mut fleet = Controller::new(Model::default(), vec![])?;
+    /// let zone = Zone { samples: [2.4, 2.].map(|x| Disc { center: [x, 0.], radius: 0.5 }).into() };
+    /// let paths = [Scenario { positions: vec![vec![[1., 0.]]] }];
+    /// let plan = fleet.step_with_zones(&[State::default()], &paths, &[], &[zone], Default::default())?;
+    /// assert!(plan.steps[0].states[0].position[0] <= 1.5);
+    /// # Ok::<(), jkopt::flight::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::step`]. Also rejects malformed tracks and any replay
+    /// that enters an interpolated disc between samples.
+    pub fn step_with_zones(
+        &mut self,
+        states: &[State],
+        scenarios: &[Scenario],
+        discs: &[Disc],
+        zones: &[Zone],
+        settings: SqpSettings,
+    ) -> Result<Plan, Error> {
         let budget = Budget {
             start: Instant::now(),
             settings: &settings,
@@ -473,6 +521,10 @@ impl Controller {
             return Err(Error::Invalid("geometry"));
         }
 
+        for zone in zones {
+            zone.validate(horizon)?;
+        }
+
         let roles = assign(states, scenarios, &budget)?;
 
         // Coincident forecasts give identical active epigraph gradients.
@@ -497,12 +549,14 @@ impl Controller {
             states,
             scenarios,
             discs,
+            zones,
             links: &self.links,
             roles: &roles,
         };
 
         let count = 2 * n * horizon;
-        let cached = warm.filter(|(agents, x)| *agents == n && x.len() == count);
+        let cached =
+            warm.filter(|(agents, x)| *agents == n && x.len() == count && problem.can_seed(x));
         let warm_started = cached.is_some();
         let seed = cached.map(|(_, x)| x).unwrap_or_else(|| vec![0.; count]);
         let result = problem.solve(seed, &budget, self.method, self.shooting)?;

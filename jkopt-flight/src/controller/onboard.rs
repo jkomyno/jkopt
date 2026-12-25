@@ -253,9 +253,14 @@ impl Onboard {
             ..Budget::new(&settings)
         };
 
-        let candidate =
-            self.controller
-                .plan(states, paths, spheres, &[], Some(states.len()), budget);
+        let candidate = self.controller.plan(
+            states,
+            paths,
+            spheres,
+            super::Moving::default(),
+            Some(states.len()),
+            budget,
+        );
         let iterations = self.controller.last_report().map_or(0, |r| r.iterations);
         let allowance = left();
         let stop = match candidate {

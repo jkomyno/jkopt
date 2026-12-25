@@ -263,3 +263,42 @@ assignment and one worst-case objective across local QP sessions. It checks
 the joint commands against the physical model before accepting an update.
 The [paired measurements](../benchmarks/trajectory.md#per-agent-replanning)
 include binding separation and link limits as well as a ten-step formation.
+
+## Moving exclusion zones
+
+Both `jkopt_flight::planar::Controller` and the spatial `Controller`
+accept [disc tracks](../docs/flight.md#moving-exclusion-discs) through
+`step_with_zones`. The planar controller still accepts stationary discs
+and the spatial controller still accepts spheres. In three dimensions,
+each additional disc excludes a vertical cylinder at every altitude.
+Use `replay_with_zones` to check a spatial command at a selected interval.
+
+```sh
+mise exec -- cargo run --release --locked --example zones
+mise exec -- cargo test --locked --test flight --test zones
+```
+
+The [four-tick example](examples/zones/simulation.rs) calls
+`Grid::capture_zone` on the observed centre and its predicted positions.
+For $H$ intervals, sample $k$ uses `cover_radius(H - k)` plus a positive
+buffer. The game counts contact as capture and flight permits tangency.
+The buffer must strictly increase each radius. The example uses 2 cm.
+It replans from each new position and shortens the horizon to keep the
+same terminal time.
+
+The [free-steering grid](feedback.md#measurements) has 0.04 m radial
+spacing. Its all-heading cover exceeds the analytic capture radius
+by 0 to 8 cm across these five layers. This gives one disc per sample,
+or eight extra rows in the first solve for one agent. The cover assumes
+the fixed-speed game at sample times. The flight check covers the
+interpolated discs on the supplied path. A change to that path or to
+the game kinematics requires a new assessment.
+
+In the [recorded run](../benchmarks/results/flight-zones.csv) the
+agent starts at the origin heading along the positive x axis at 1 m/s.
+The centre starts at (1.68, 1.80) m and travels west at 1.5 m/s.
+Straight travel would end 12.58 cm inside the last padded disc. The
+replanned path ends 0.98 cm outside it. The smallest clearance along
+the chords is 2.56 mm, about 71% of the way through interval three.
+The CSV reports endpoint clearance and contains both endpoint positions
+and discs for independent interval checks.

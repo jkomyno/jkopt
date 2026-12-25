@@ -10,7 +10,7 @@ pub mod onboard;
 use assignment::assign;
 
 use crate::model::{difference, dot};
-use crate::{Error, Input, Link, Model, State, shooting};
+use crate::{Error, Input, Link, Model, State, Zone, shooting};
 
 /// Joint role forecast. The first frame is one interval ahead.
 #[derive(Clone, Debug, PartialEq)]
@@ -103,6 +103,23 @@ pub struct Controller {
     shooting: Shooting,
     warm: Option<(usize, Vec<f64>)>,
     report: Option<Report>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Moving<'a> {
+    pursuers: &'a [Pursuer],
+    zones: &'a [Zone],
+}
+
+fn check_zones(zones: &[Zone], stage: usize, start: &[State], end: &[State]) -> Result<(), Error> {
+    for zone in zones {
+        for (a, b) in start.iter().zip(end) {
+            let [x, y, _] = a.position;
+            let [u, v, _] = b.position;
+            zone.check_interval(stage, [x, y], [u, v])?;
+        }
+    }
+    Ok(())
 }
 
 struct Budget<'a> {
@@ -235,6 +252,26 @@ impl Controller {
         self.advance(states, inputs, spheres)
     }
 
+    /// Replay one command against spheres and a selected interval of
+    /// vertical exclusion cylinders. Stage zero starts at observation time.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::replay`]. Also rejects missing or invalid zone samples
+    /// at this stage and any chord that enters a cylinder.
+    pub fn replay_with_zones(
+        &self,
+        states: &[State],
+        inputs: &[Input],
+        spheres: &[Sphere],
+        zones: &[Zone],
+        stage: usize,
+    ) -> Result<Vec<State>, Error> {
+        let next = self.replay(states, inputs, spheres)?;
+        check_zones(zones, stage, states, &next)?;
+        Ok(next)
+    }
+
     fn advance(
         &self,
         states: &[State],
@@ -295,9 +332,9 @@ impl Controller {
 
         for link in &self.links {
             let [i, j] = link.agents;
-            let [x, y, z] = difference(end[i].position, end[j].position);
+            let offset = difference(end[i].position, end[j].position);
 
-            if x.hypot(y).hypot(z) > link.range {
+            if !link.in_range(offset) {
                 return Err(Error::Unsafe);
             }
         }
@@ -318,11 +355,46 @@ impl Controller {
         spheres: &[Sphere],
         settings: SqpSettings,
     ) -> Result<Plan, Error> {
+        self.step_with_zones(states, paths, spheres, &[], settings)
+    }
+
+    /// Track one role per agent while avoiding moving vertical cylinders.
+    /// Each [`Zone`] restricts horizontal motion at every altitude. Its
+    /// samples include the observation and every forecast frame.
+    ///
+    /// ```
+    /// use jkopt_flight::{Controller, Disc, Model, Scenario, State, Zone};
+    /// let mut fleet = Controller::new(Model::default(), vec![])?;
+    /// let zone = Zone { samples: [2.4, 2.].map(|x| Disc { center: [x, 0.], radius: 0.5 }).into() };
+    /// let states = [State::default()];
+    /// let paths = [Scenario { positions: vec![vec![[1., 0., 0.]]] }];
+    /// let zones = [zone];
+    /// let plan = fleet.step_with_zones(&states, &paths, &[], &zones, Default::default())?;
+    /// let first = &plan.steps[0];
+    /// assert_eq!(first.states, fleet.replay_with_zones(&states, &first.inputs, &[], &zones, 0)?);
+    /// # Ok::<(), jkopt_flight::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::step`]. Also rejects malformed tracks and intersections
+    /// with any zone at the observation or along a replayed chord.
+    pub fn step_with_zones(
+        &mut self,
+        states: &[State],
+        paths: &[Scenario],
+        spheres: &[Sphere],
+        zones: &[Zone],
+        settings: SqpSettings,
+    ) -> Result<Plan, Error> {
         let plan = self.plan(
             states,
             paths,
             spheres,
-            &[],
+            Moving {
+                zones,
+                ..Moving::default()
+            },
             Some(states.len()),
             Budget::new(&settings),
         )?;
@@ -366,7 +438,14 @@ impl Controller {
         spheres: &[Sphere],
         settings: SqpSettings,
     ) -> Result<RectangularPlan, Error> {
-        self.plan(states, paths, spheres, &[], None, Budget::new(&settings))
+        self.plan(
+            states,
+            paths,
+            spheres,
+            Moving::default(),
+            None,
+            Budget::new(&settings),
+        )
     }
 
     /// Rectangular assignment with a swept miss-distance constraint for
@@ -398,10 +477,55 @@ impl Controller {
             states,
             paths,
             spheres,
-            pursuers,
+            Moving {
+                pursuers,
+                ..Moving::default()
+            },
             None,
             Budget::new(&settings),
         )
+    }
+
+    fn replay_controls(
+        &self,
+        states: &[State],
+        commands: &[f64],
+        spheres: &[Sphere],
+        moving: Moving<'_>,
+    ) -> Result<Vec<Step>, Error> {
+        let n = states.len();
+        let Moving { pursuers, zones } = moving;
+        let mut steps = Vec::with_capacity(commands.len() / (3 * n));
+        let mut previous = states;
+
+        for (k, frame) in commands.chunks_exact(3 * n).enumerate() {
+            let inputs: Vec<_> = frame
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .copied()
+                .map(input)
+                .collect();
+            let states = self.advance(previous, &inputs, spheres)?;
+            check_zones(zones, k, previous, &states)?;
+
+            for p in pursuers {
+                for (a, b) in previous.iter().zip(&states) {
+                    if !clear(
+                        difference(a.position, p.positions[k]),
+                        difference(b.position, p.positions[k + 1]),
+                        p.radius,
+                    ) {
+                        return Err(Error::Unsafe);
+                    }
+                }
+            }
+
+            steps.push(Step { inputs, states });
+            previous = &steps.last().expect("a step was appended").states;
+        }
+
+        Ok(steps)
     }
 
     fn plan(
@@ -409,7 +533,7 @@ impl Controller {
         states: &[State],
         paths: &[Scenario],
         spheres: &[Sphere],
-        pursuers: &[Pursuer],
+        moving: Moving<'_>,
         required_roles: Option<usize>,
         mut budget: Budget<'_>,
     ) -> Result<RectangularPlan, Error> {
@@ -422,6 +546,16 @@ impl Controller {
         self.validate(states, spheres)?;
         let n = states.len();
         let horizon = validate_paths(paths, required_roles)?;
+        let Moving { pursuers, zones } = moving;
+
+        for zone in zones {
+            zone.validate(horizon)?;
+
+            for state in states {
+                let [x, y, _] = state.position;
+                zone.check_start([x, y])?;
+            }
+        }
 
         for p in pursuers {
             if !p.valid(horizon) {
@@ -446,6 +580,7 @@ impl Controller {
             roles: &roles,
             spheres,
             pursuers,
+            zones,
             margin: settings.tolerance,
             links: &self.links,
         };
@@ -455,7 +590,12 @@ impl Controller {
             .and_then(|v| v.checked_mul(horizon))
             .filter(|&v| v <= u32::MAX as usize)
             .ok_or(Error::Invalid("horizon"))?;
-        let cached = warm.filter(|(agents, x)| *agents == n && x.len() == count);
+
+        let cached = warm.filter(|(agents, x)| {
+            *agents == n
+                && x.len() == count
+                && (zones.is_empty() || self.replay_controls(states, x, spheres, moving).is_ok())
+        });
         let warm_started = cached.is_some();
         let seed = cached.map_or_else(|| vec![0.; count], |(_, x)| x);
         let result = problem.solve(
@@ -486,34 +626,7 @@ impl Controller {
         }
 
         let iterations = report.iterations;
-        let mut steps = Vec::with_capacity(horizon);
-        let mut previous = states;
-
-        for (k, frame) in result.controls.chunks_exact(3 * n).enumerate() {
-            let inputs: Vec<_> = frame
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .copied()
-                .map(input)
-                .collect();
-            let states = self.advance(previous, &inputs, spheres)?;
-
-            for p in pursuers {
-                for (a, b) in previous.iter().zip(&states) {
-                    if !clear(
-                        difference(a.position, p.positions[k]),
-                        difference(b.position, p.positions[k + 1]),
-                        p.radius,
-                    ) {
-                        return Err(Error::Unsafe);
-                    }
-                }
-            }
-
-            steps.push(Step { inputs, states });
-            previous = &steps.last().expect("a step was appended").states;
-        }
+        let steps = self.replay_controls(states, &result.controls, spheres, moving)?;
 
         let (worst_scenario, cost) =
             score(self.model, states, paths, &roles, &steps, &result.controls)?;
@@ -534,24 +647,7 @@ impl Controller {
 }
 
 fn clear(a: [f64; 3], b: [f64; 3], radius: f64) -> bool {
-    let v = difference(b, a);
-    let scale = v.into_iter().map(f64::abs).fold(0., f64::max);
-
-    if !scale.is_finite() {
-        return false;
-    }
-
-    let t = if scale == 0. {
-        0.
-    } else {
-        let direction = v.map(|x| x / scale);
-        let start = a.map(|x| x / scale);
-        (-dot(start, direction) / dot(direction, direction)).clamp(0., 1.)
-    };
-
-    let [x, y, z] = std::array::from_fn(|i| a[i] + t * v[i]);
-
-    x.hypot(y).hypot(z) >= radius
+    jkopt::flight::clears_chord(a, b, radius, radius)
 }
 
 fn input([thrust, turn_rate, pitch_rate]: [f64; 3]) -> Input {

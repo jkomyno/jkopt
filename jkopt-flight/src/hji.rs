@@ -23,7 +23,7 @@
 
 mod interpolation;
 
-use crate::Error;
+use crate::{Disc, Error, Zone};
 use std::f64::consts::{PI, TAU};
 
 /// A player moves at a fixed speed and can change heading in either direction.
@@ -286,6 +286,55 @@ impl Grid {
     #[must_use]
     pub fn mesh(&self) -> Mesh {
         self.mesh
+    }
+
+    /// Cover every heading pair with one disc at each supplied centre.
+    ///
+    /// Start with the observed centre and supply one prediction per game
+    /// interval. The requested horizon counts down to zero at the last
+    /// centre. Positive padding in metres keeps tangency to the exported
+    /// disc outside the contact set. Only the sampled discs inherit the
+    /// assumptions of [`Self::cover_radius`]. Between samples the flight
+    /// controller checks the specified linear interpolation.
+    ///
+    /// ```
+    /// use jkopt_flight::hji::{Game, Mesh, Player};
+    /// let player = Player { speed: 1., max_turn: 1. };
+    /// let game = Game { evader: player, pursuer: player, radius: 0.5, dt: 0.1 };
+    /// let grid = game.solve(Mesh {
+    ///     steps: 2, spacing: 0.1, cells: 20, bearings: 8, turn_samples: 1,
+    /// })?;
+    /// let zone = grid.capture_zone(&[[0., 0.], [0.1, 0.]], 0.02)?;
+    /// assert_eq!(zone.samples[1].radius, 0.52);
+    /// # Ok::<(), jkopt_flight::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Requires one or more intervals within this grid, finite centres
+    /// and a buffer that strictly increases every representable radius.
+    pub fn capture_zone(&self, centers: &[[f64; 2]], padding: f64) -> Result<Zone, Error> {
+        let horizon = centers.len().saturating_sub(1);
+
+        if horizon == 0 || horizon > self.mesh.steps || !padding.is_finite() || padding <= 0. {
+            return Err(Error::Invalid("capture zone"));
+        }
+
+        let mut samples = Vec::with_capacity(centers.len());
+
+        for (stage, &center) in centers.iter().enumerate() {
+            let cover = self.cover_radius(horizon - stage)?;
+            let radius = cover + padding;
+
+            if radius <= cover {
+                return Err(Error::Invalid("capture padding"));
+            }
+            samples.push(Disc { center, radius });
+        }
+        let zone = Zone { samples };
+        zone.validate(horizon)?;
+
+        Ok(zone)
     }
 
     fn moves(&self, player: Player, heading: f64) -> Vec<Move> {

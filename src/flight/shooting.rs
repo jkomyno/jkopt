@@ -1,7 +1,8 @@
 //! Flight dynamics, joint tracking and physical replay.
 
 use super::{
-    Budget, Disc, Error, Input, Link, Model, Plan, Scenario, State, Step, difference, dot, finite,
+    Budget, Disc, Error, Input, Link, Model, Plan, Scenario, State, Step, Zone, difference, dot,
+    finite,
 };
 use crate::{
     Bounds, SqpSettings,
@@ -15,6 +16,7 @@ pub(super) struct Problem<'a> {
     pub scenarios: &'a [Scenario],
     pub unique: &'a [usize],
     pub discs: &'a [Disc],
+    pub zones: &'a [Zone],
     pub links: &'a [Link],
     pub roles: &'a [usize],
 }
@@ -132,6 +134,16 @@ impl trajectory::Model for Problem<'_> {
                     disc.radius,
                 );
             }
+
+            for zone in self.zones {
+                zone.constrain_interval(
+                    t,
+                    [current[i][0], current[i][1]],
+                    [state[0], state[1]],
+                    self.margin,
+                    terms,
+                );
+            }
         }
 
         for link in self.links {
@@ -153,18 +165,28 @@ impl Problem<'_> {
         self.states.iter().flat_map(|s| s.components()).collect()
     }
 
+    pub(super) fn can_seed(&self, x: &[f64]) -> bool {
+        // A newly moving zone can put the old endpoint on the far side.
+        // Linearizing there may exclude every feasible turn or stop.
+        let moving = self
+            .zones
+            .iter()
+            .any(|z| z.samples.windows(2).any(|p| p[0] != p[1]));
+        !moving || self.replay(x).is_ok()
+    }
+
     fn replay(&self, x: &[f64]) -> Result<Vec<Step>, Error> {
         let mut steps = Vec::new();
         let mut previous = self.states;
 
-        for frame in x.chunks_exact(2 * self.states.len()) {
+        for (stage, frame) in x.chunks_exact(2 * self.states.len()).enumerate() {
             let inputs: Vec<_> = frame.as_chunks::<2>().0.iter().map(input).collect();
             let states = previous
                 .iter()
                 .zip(&inputs)
                 .map(|(&s, &u)| self.model.advance(s, u))
                 .collect::<Vec<_>>();
-            self.check_interval(previous, &states)?;
+            self.check_interval(Some(stage), previous, &states)?;
             steps.push(Step { inputs, states });
             previous = &steps.last().expect("just appended a step").states;
         }
@@ -172,7 +194,12 @@ impl Problem<'_> {
         Ok(steps)
     }
 
-    fn check_interval(&self, start: &[State], end: &[State]) -> Result<(), Error> {
+    fn check_interval(
+        &self,
+        stage: Option<usize>,
+        start: &[State],
+        end: &[State],
+    ) -> Result<(), Error> {
         for (i, b) in end.iter().enumerate() {
             if !finite(b.position)
                 || !b.heading.is_finite()
@@ -187,26 +214,35 @@ impl Problem<'_> {
                 let p = difference(a, start[j].position);
                 let q = difference(b.position, end[j].position);
 
-                if !clear_segment(p, q, self.model.separation) {
+                if !super::clears_chord(p, q, self.model.separation, self.model.separation) {
                     return Err(Error::Unsafe);
                 }
             }
 
             for disc in self.discs {
-                if !clear_segment(
+                if !super::clears_chord(
                     difference(a, disc.center),
                     difference(b.position, disc.center),
+                    disc.radius,
                     disc.radius,
                 ) {
                     return Err(Error::Unsafe);
                 }
             }
+
+            for zone in self.zones {
+                if let Some(k) = stage {
+                    zone.check_interval(k, a, b.position)?;
+                } else {
+                    zone.check_start(a)?;
+                }
+            }
         }
         for link in self.links {
             let [i, j] = link.agents;
-            let [dx, dy] = difference(end[i].position, end[j].position);
+            let offset = difference(end[i].position, end[j].position);
 
-            if dx.hypot(dy) > link.range {
+            if !link.in_range(offset) {
                 return Err(Error::Unsafe);
             }
         }
@@ -256,7 +292,7 @@ impl Problem<'_> {
         method: Method,
         shooting: Shooting,
     ) -> Result<trajectory::Solution, Error> {
-        self.check_interval(self.states, self.states)?;
+        self.check_interval(None, self.states, self.states)?;
         self.seed_idle_turns(&mut seed);
         let n = self.states.len();
         let bounds = Bounds::new(
@@ -324,21 +360,6 @@ impl Problem<'_> {
     }
 }
 
-fn clear_segment(a: [f64; 2], b: [f64; 2], radius: f64) -> bool {
-    let v = difference(b, a);
-    let len = dot(v, v);
-
-    if !len.is_finite() {
-        return false;
-    }
-    let t = if len == 0. {
-        0.
-    } else {
-        (-dot(a, v) / len).clamp(0., 1.)
-    };
-    (a[0] + t * v[0]).hypot(a[1] + t * v[1]) >= radius
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,6 +395,14 @@ mod tests {
                     positions: vec![vec![[1., 3.], [1., 1.]], vec![[2., 3.], [2., 1.]]],
                 },
             ],
+            zones: &[Zone {
+                samples: [0., 1., 2.]
+                    .map(|k| Disc {
+                        center: [k + 1., -2.],
+                        radius: 0.3 + 0.1 * k,
+                    })
+                    .into(),
+            }],
             discs: &[Disc {
                 center: [3., 1.],
                 radius: 0.5,

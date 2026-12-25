@@ -408,3 +408,55 @@ fn the_maximum_speed_measurement_keeps_the_shifted_plan_usable() -> Result<(), E
     }
     Ok(())
 }
+
+#[test]
+fn the_closest_point_need_not_be_representable_as_a_step_fraction() -> Result<(), Error> {
+    for (scale, radius) in [(1., 5e-17), (2_f64.powi(54), 1.)] {
+        let model = Model {
+            max_speed: 50. * scale,
+            ..Model::default()
+        };
+        let fleet = Controller::new(model, vec![])?;
+        let start = State {
+            position: [-scale, 0., 0.],
+            speed: 49. * scale,
+            ..State::default()
+        };
+
+        let obstacle = Sphere {
+            center: [0.; 3],
+            radius,
+        };
+        let result = fleet.replay(&[start], &[Input::default()], &[obstacle]);
+        assert_eq!(result, Err(Error::Unsafe));
+    }
+    Ok(())
+}
+
+#[test]
+fn link_replay_distinguishes_tangency_from_an_adjacent_range() {
+    for (position, distance) in [([2., 6., 3.], 7_f64), ([3., 12., 4.], 13.)] {
+        let states = [
+            State::default(),
+            State {
+                position,
+                ..State::default()
+            },
+        ];
+
+        let replay = |range| {
+            let link = jkopt_flight::Link {
+                agents: [0, 1],
+                range,
+            };
+            Controller::new(Model::default(), vec![link])?.replay(
+                &states,
+                &[Input::default(); 2],
+                &[],
+            )
+        };
+
+        assert!(replay(distance).is_ok());
+        assert_eq!(replay(distance.next_down()), Err(Error::Unsafe));
+    }
+}

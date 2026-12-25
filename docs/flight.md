@@ -130,6 +130,51 @@ the original limits on replay, including the closest point of each relative
 segment. These checks cover the sampled model. A curved physical path can
 depart from its chord.
 
+## Moving exclusion discs
+
+Keep using `step` for stationary discs. The Rust method
+`step_with_zones(states, scenarios, discs, zones, settings)` adds one
+[`Zone`](../src/flight/zone.rs) per moving disc. Supply $H+1$ samples
+for an $H$-interval forecast. The first disc is the observation. Each
+subsequent sample belongs to the same zone. Multiple tracks form a union.
+A radius can be zero. Two successive zero radii impose no restriction
+on that interval. The centres must be finite and the squared radii must
+be representable. A moving track that invalidates a shifted plan causes
+a cold start.
+
+For relative positions $a,b$ and radii $r,s$ at the two ends of the
+interval, the controller linearly interpolates both centre and radius.
+The Bernstein coefficients of squared distance minus squared radius are
+
+$$
+a^T a-r^2,\qquad a^T b-rs,\qquad b^T b-s^2.
+$$
+
+The observation or the preceding endpoint supplies the first bound.
+Each agent adds at most two guarded rows per interval and zone.
+The controller checks the observation against sample zero alone.
+A zone can enter a position an agent has vacated.
+
+[`Zone::check_interval`](../src/flight/zone.rs) independently checks the
+endpoints and the interior minimum of the quadratic. The closest point
+to the centre can occur before a growing disc reaches the agent.
+Call the three coefficients $A,B,C$. With $A,C$ nonnegative, the chord
+is clear exactly when $B\geq 0$ or $AC\geq B^2$. To see why, write the
+quadratic as
+
+$$
+((1-t)\sqrt A-t\sqrt C)^2 + 2t(1-t)(B+\sqrt{AC}).
+$$
+
+If the second term is negative, the quadratic dips below zero where
+the square vanishes, or just inside the interval if an endpoint is tight.
+Replay checks the signs of the products using the integer significands
+and exponents of the supplied floating-point offsets and radii. Tangency
+passes. This comparison preserves the values supplied to replay, including
+any earlier rounding in the motion model or coordinate subtraction. The
+[feedback example](../jkopt-flight/README.md#moving-exclusion-zones)
+shows how to convert a grid that counts contact as capture.
+
 ## Feedback and failure
 
 After a successful call, apply `plan.steps[0].inputs` for one sample.

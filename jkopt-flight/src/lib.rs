@@ -20,5 +20,6 @@ mod shooting;
 
 pub use controller::{Controller, Plan, Pursuer, RectangularPlan, Scenario, Sphere, Step};
 pub use controller::{distributed, onboard};
-pub use jkopt::flight::{Error, Link};
+pub use jkopt::flight as planar;
+pub use jkopt::flight::{Disc, Error, Link, Zone};
 pub use model::{Input, Model, State};

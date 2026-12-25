@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use crate::model::difference;
-use crate::{Error, Link, Model, Pursuer, Scenario, Sphere, State};
+use crate::{Error, Link, Model, Pursuer, Scenario, Sphere, State, Zone};
 use jkopt::trajectory::{self, Dual, Method, Shooting, Terms, Trajectory};
 use jkopt::{Bounds, SqpSettings};
 
@@ -13,6 +13,7 @@ pub(crate) struct Problem<'a> {
     pub pursuers: &'a [Pursuer],
     pub margin: f64,
     pub spheres: &'a [Sphere],
+    pub zones: &'a [Zone],
     pub links: &'a [Link],
 }
 
@@ -62,6 +63,15 @@ impl trajectory::Model for Problem<'_> {
                 terms.cost(product(d, d));
             }
 
+            for zone in self.zones {
+                zone.constrain_interval(
+                    t,
+                    [current[i][0], current[i][1]],
+                    [state[0], state[1]],
+                    self.margin,
+                    terms,
+                );
+            }
             for pursuer in self.pursuers {
                 let start = pursuer.positions[t].map(Dual::from);
                 let end = pursuer.positions[t + 1].map(Dual::from);
@@ -235,6 +245,14 @@ mod tests {
             }],
             roles: &[Some(1), Some(0)],
             margin: 1e-6,
+            zones: &[Zone {
+                samples: [0., 1., 2.]
+                    .map(|k| crate::Disc {
+                        center: [k + 1., -2.],
+                        radius: 0.3 + 0.1 * k,
+                    })
+                    .into(),
+            }],
             pursuers: &[Pursuer {
                 positions: vec![[-2., 3., 0.], [-1.9, 3., 0.], [-1.8, 3., 0.]],
                 radius: 0.4,

@@ -481,3 +481,195 @@ fn bearing_seed_looks_beyond_a_coincident_first_reference() {
         .unwrap();
     assert!(plan.cost < 4. && plan.steps[1].states[0].position[1] > 0.);
 }
+
+mod zones {
+    use super::*;
+    use jkopt::flight::Zone;
+
+    fn disc(x: f64, radius: f64) -> Disc {
+        Disc {
+            center: [x, 0.],
+            radius,
+        }
+    }
+
+    #[test]
+    fn repeating_a_disc_preserves_cold_and_warm_plans() -> Result<(), Error> {
+        let mut fixed = Controller::new(Model::default(), vec![])?;
+        let mut moving = Controller::new(Model::default(), vec![])?;
+        let states = [State::default()];
+        let paths = [Scenario {
+            positions: vec![vec![[2., 0.]]],
+        }];
+
+        let obstacle = disc(1.5, 0.5);
+        let zones = [Zone {
+            samples: vec![obstacle; 2],
+        }];
+
+        for warm in [false, true] {
+            let expected = fixed.step(&states, &paths, &[obstacle], SqpSettings::default())?;
+            let plan =
+                moving.step_with_zones(&states, &paths, &[], &zones, SqpSettings::default())?;
+            assert_eq!(plan, expected);
+            assert_eq!(plan.warm_started, warm);
+            assert!((0.999..=1.).contains(&plan.steps[0].states[0].position[0]));
+        }
+
+        let blocked = moving.step_with_zones(
+            &states,
+            &paths,
+            &[disc(0., 0.5)],
+            &zones,
+            SqpSettings::default(),
+        );
+        assert_eq!(blocked, Err(Error::Unsafe));
+        assert!(moving.warm_start().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_tracks_are_invalid_before_planning() -> Result<(), Error> {
+        let mut fleet = Controller::new(Model::default(), vec![])?;
+        let paths = [Scenario {
+            positions: vec![vec![[1., 0.]]],
+        }];
+
+        let start = disc(3., 0.5);
+
+        for samples in [
+            vec![],
+            vec![start],
+            vec![start; 3],
+            vec![start, disc(f64::NAN, 0.5)],
+            vec![disc(f64::INFINITY, 0.5), start],
+            vec![start, disc(4., -0.5)],
+            vec![start, disc(4., f64::NAN)],
+            vec![start, disc(4., f64::INFINITY)],
+        ] {
+            let result = fleet.step_with_zones(
+                &[State::default()],
+                &paths,
+                &[],
+                &[Zone { samples }],
+                SqpSettings::default(),
+            );
+            assert!(matches!(result, Err(Error::Invalid(_))), "{result:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_zone_can_enter_vacated_space_but_cannot_cross_the_next_chord() -> Result<(), Error> {
+        let model = Model {
+            max_thrust: 0.,
+            max_turn: 0.,
+            ..Model::default()
+        };
+        let mut fleet = Controller::new(model, vec![])?;
+        let states = [State {
+            speed: 2.,
+            ..State::default()
+        }];
+
+        let paths = [Scenario {
+            positions: vec![vec![[2., 0.]], vec![[4., 0.]]],
+        }];
+
+        let mut zones = [
+            Zone {
+                samples: vec![disc(-1., 0.5), disc(0., 0.5), disc(1., 0.5)],
+            },
+            Zone {
+                samples: vec![disc(-1., 0.), disc(0., 0.), disc(6., 0.)],
+            },
+        ];
+        let plan = fleet.step_with_zones(&states, &paths, &[], &zones, SqpSettings::default())?;
+        assert_eq!(plan.steps[1].states[0].position, [4., 0.]);
+
+        zones[1].samples[2].radius = 0.5;
+        let result = fleet.step_with_zones(&states, &paths, &[], &zones, SqpSettings::default());
+        assert!(
+            matches!(result, Err(Error::Stopped(_) | Error::Unsafe)),
+            "{result:?}"
+        );
+        assert!(fleet.warm_start().is_none());
+        Ok(())
+    }
+}
+
+#[test]
+fn a_new_moving_zone_discards_a_shifted_seed_on_the_far_side() -> Result<(), Error> {
+    let mut fleet = Controller::new(
+        Model {
+            max_turn: 0.,
+            ..Model::default()
+        },
+        vec![],
+    )?;
+
+    let start = [State::default()];
+    let path = [Scenario {
+        positions: vec![vec![[2., 0.]]],
+    }];
+
+    let track = jkopt::flight::Zone {
+        samples: vec![
+            Disc {
+                center: [1.7, 0.],
+                radius: 0.1,
+            },
+            Disc {
+                center: [1.4, 0.],
+                radius: 0.4,
+            },
+        ],
+    };
+
+    let free = fleet.step(&start, &path, &[], SqpSettings::default())?;
+    assert!(free.steps[0].states[0].position[0] > 1.8);
+    let planned = fleet.step_with_zones(&start, &path, &[], &[track], SqpSettings::default())?;
+    assert!(!planned.warm_started);
+    assert!((0.999..=1.).contains(&planned.steps[0].states[0].position[0]));
+    Ok(())
+}
+
+#[test]
+fn growth_after_closest_approach_is_rejected_by_transcription_and_replay() -> Result<(), Error> {
+    let zone = jkopt::flight::Zone {
+        samples: vec![
+            Disc {
+                center: [1., -0.52],
+                radius: 0.1,
+            },
+            Disc {
+                center: [-1., -0.52],
+                radius: 0.9,
+            },
+        ],
+    };
+
+    let mut fleet = Controller::new(
+        Model {
+            max_thrust: 0.,
+            max_turn: 0.,
+            ..Model::default()
+        },
+        vec![],
+    )?;
+
+    let path = [Scenario {
+        positions: vec![vec![[0.; 2]]],
+    }];
+
+    let result = fleet.step_with_zones(
+        &[State::default()],
+        &path,
+        &[],
+        std::slice::from_ref(&zone),
+        SqpSettings::default(),
+    );
+    assert!(matches!(result, Err(Error::Stopped(_))), "{result:?}");
+    assert_eq!(zone.check_interval(0, [0.; 2], [0.; 2]), Err(Error::Unsafe));
+    Ok(())
+}

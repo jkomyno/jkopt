@@ -203,6 +203,7 @@ impl Planner {
             paths: &unique,
             spheres,
             pursuers: &[],
+            zones: &[],
             // The loss is summed over agents. Share the numerical clearance
             // allowance so it does not grow with the number of binding pairs.
             margin: settings.tolerance / n as f64,
