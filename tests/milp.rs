@@ -197,12 +197,27 @@ fn hints_follow_one_cost_change_per_solve() {
         .filter(|x| feasible(&p, x))
         .collect::<Vec<_>>();
 
-    let mut previous = solve_milp(&p, &ids, Settings::default(), 4000)
+    let seed = |limit| {
+        solve_milp(
+            &p,
+            &ids,
+            Settings {
+                tolerance: 1e-8,
+                ..Settings::default()
+            },
+            limit,
+        )
         .unwrap()
         .incumbent
-        .unwrap();
+        .unwrap()
+        .x
+    };
+    let mut limited = seed(8);
+    let mut proven = seed(4000);
 
-    println!("step\tmode\tlimit\tstatus\tnodes\tus\tlp_us\tmir_us\tgap");
+    println!(
+        "step\tmode\tlimit\tprior_limit\tstatus\tnodes\tus\tlp_us\tmir_us\tgap\tprior_cost\tcost\tbound\toptimum"
+    );
 
     for j in 0..N {
         costs[j] = 45. - costs[j];
@@ -212,7 +227,16 @@ fn hints_follow_one_cost_change_per_solve() {
             .map(|x| p.objective_value(x))
             .fold(0., f64::max);
 
-        for limit in [8, 4000] {
+        let prior_limited = limited.clone();
+        let prior_proven = proven.clone();
+
+        for (limit, prior_limit, previous) in [
+            (8, 8, &prior_limited),
+            (8, 4000, &prior_proven),
+            (4000, 4000, &prior_proven),
+        ] {
+            let prior_cost = p.objective_value(previous);
+
             for hinted in [j % 2 == 0, j % 2 != 0] {
                 let control = jkopt::Control::new();
                 let settings = Settings {
@@ -223,7 +247,7 @@ fn hints_follow_one_cost_change_per_solve() {
 
                 let start = Instant::now();
                 let result = if hinted {
-                    solve_milp_with_hint(&p, &ids, settings, limit, Some(&previous.x))
+                    solve_milp_with_hint(&p, &ids, settings, limit, Some(previous))
                 } else {
                     solve_milp(&p, &ids, settings, limit)
                 }
@@ -232,44 +256,46 @@ fn hints_follow_one_cost_change_per_solve() {
                 let elapsed = start.elapsed();
                 let progress = control.progress();
                 let mode = if hinted { "hint" } else { "cold" };
+                let point = result.incumbent.as_ref().unwrap();
+                let bound = result.best_bound.unwrap();
+                let gap = result.gap.unwrap();
                 println!(
-                    "{j}\t{mode}\t{limit}\t{:?}\t{}\t{}\t{}\t{}\t{:?}",
+                    "{j}\t{mode}\t{limit}\t{prior_limit}\t{:?}\t{}\t{}\t{}\t{}\t{gap}\t{prior_cost}\t{}\t{bound}\t{best}",
                     result.status,
                     result.nodes,
                     elapsed.as_micros(),
                     progress.tree_lp_time.as_micros(),
                     progress.mir_time.as_micros(),
-                    result.gap
+                    point.objective,
                 );
                 assert!(result.nodes <= limit);
-                assert_eq!(progress.best_bound, result.best_bound);
-                assert_eq!(
-                    progress.incumbent,
-                    result.incumbent.as_ref().map(|p| p.objective)
-                );
-                assert!(result.best_bound.is_none_or(|b| b >= best - 1e-8));
+                assert_eq!(progress.best_bound, Some(bound));
+                assert_eq!(progress.incumbent, Some(point.objective));
+                assert!(bound >= best - 1e-8);
+                assert!(feasible(&p, &point.x));
+                assert_eq!(point.objective, p.objective_value(&point.x));
+                assert!(point.objective <= best);
+                let expected = (bound - point.objective).abs() / point.objective.abs().max(1.);
+                assert!((gap - expected).abs() < 1e-12);
 
                 if hinted {
-                    assert!(
-                        result.incumbent.as_ref().unwrap().objective
-                            >= p.objective_value(&previous.x)
-                    );
-                }
-
-                if let Some(point) = &result.incumbent {
-                    assert!(feasible(&p, &point.x));
-                    assert_eq!(point.objective, p.objective_value(&point.x));
+                    assert!(point.objective >= prior_cost);
                 }
 
                 if result.status == MilpStatus::Optimal {
-                    assert_eq!(result.incumbent.as_ref().unwrap().objective, best);
-                    assert!(result.gap.unwrap() <= 1e-8);
+                    assert_eq!(point.objective, best);
+                    assert!(gap <= 1e-8);
                 } else {
                     assert_eq!((limit, result.status), (8, MilpStatus::NodeLimit));
                 }
 
-                if limit == 4000 && hinted {
-                    previous = result.incumbent.unwrap();
+                if limit == prior_limit && hinted {
+                    let history = if limit == 8 {
+                        &mut limited
+                    } else {
+                        &mut proven
+                    };
+                    *history = result.incumbent.unwrap().x;
                 }
             }
         }
