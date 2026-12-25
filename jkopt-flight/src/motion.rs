@@ -9,7 +9,7 @@
 //! ```
 
 use crate::model::{difference, dot};
-use crate::{Error, Scenario};
+use crate::{Error, Pursuer, Scenario};
 
 const MAX_POSITIONS: usize = 262_144;
 const MAX_HYPOTHESES: usize = 256;
@@ -194,6 +194,47 @@ pub struct Forecast {
     pub pursuers: Vec<Vec<[f64; 3]>>,
     /// Original zero-based draw indices producing this identical joint forecast.
     pub labels: Vec<usize>,
+}
+
+impl Forecast {
+    /// Combine the observed pursuers and this draw's future centres for
+    /// [`crate::Controller::step_avoiding`]. Keep the same pursuer order.
+    ///
+    /// # Errors
+    ///
+    /// Rejects inconsistent frame sizes, invalid centres and nonpositive
+    /// or unrepresentable squared radii.
+    pub fn tracks(&self, observed: &[Body], radius: f64) -> Result<Vec<Pursuer>, Error> {
+        let horizon = self.roles.positions.len();
+
+        if horizon == 0
+            || !Pursuer::valid_radius(radius)
+            || self.pursuers.len() != horizon
+            || self
+                .pursuers
+                .iter()
+                .any(|frame| frame.len() != observed.len())
+        {
+            return Err(Error::Invalid("pursuer forecast"));
+        }
+
+        observed
+            .iter()
+            .enumerate()
+            .map(|(i, body)| {
+                let track = Pursuer {
+                    positions: std::iter::once(body.position)
+                        .chain(self.pursuers.iter().map(|frame| frame[i]))
+                        .collect(),
+                    radius,
+                };
+                track
+                    .valid(horizon)
+                    .then_some(track)
+                    .ok_or(Error::Invalid("pursuer"))
+            })
+            .collect()
+    }
 }
 
 /// Parameters of a reproducible set of maneuver hypotheses.

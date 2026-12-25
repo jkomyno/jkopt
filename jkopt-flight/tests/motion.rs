@@ -261,3 +261,30 @@ fn an_indeterminate_gain_cannot_become_a_maximum_command() {
         Err(Error::Invalid(_))
     ));
 }
+
+#[test]
+fn tracks_start_at_the_observation_and_require_complete_finite_frames() {
+    let observed = [Body {
+        position: [2., 1., 0.],
+        ..Body::default()
+    }];
+
+    let mut draw = jkopt_flight::motion::Forecast {
+        roles: jkopt_flight::Scenario {
+            positions: vec![vec![], vec![]],
+        },
+        pursuers: vec![vec![[2., 2., 0.]], vec![[3., 2., 0.]]],
+        labels: vec![0],
+    };
+    let track = draw.tracks(&observed, 0.6).unwrap().remove(0);
+
+    assert_eq!(track.positions, [[2., 1., 0.], [2., 2., 0.], [3., 2., 0.]]);
+    assert_eq!(track.radius, 0.6);
+    assert!(draw.tracks(&[], 0.6).is_err());
+    assert!(draw.tracks(&observed, f64::NAN).is_err());
+
+    draw.pursuers[1][0][2] = f64::INFINITY;
+    assert!(draw.tracks(&observed, 0.6).is_err());
+    draw.pursuers.pop();
+    assert!(draw.tracks(&observed, 0.6).is_err());
+}

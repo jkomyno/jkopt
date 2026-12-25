@@ -16,6 +16,6 @@ mod model;
 pub mod motion;
 mod shooting;
 
-pub use controller::{Controller, Plan, Scenario, Sphere, Step};
+pub use controller::{Controller, Plan, Pursuer, RectangularPlan, Scenario, Sphere, Step};
 pub use jkopt::flight::{Error, Link};
 pub use model::{Input, Model, State};

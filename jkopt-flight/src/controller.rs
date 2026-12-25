@@ -1,7 +1,11 @@
 use std::time::{Duration, Instant};
 
 use jkopt::trajectory::{Method, Report, Shooting};
-use jkopt::{Bounds, Csr, Precision, Settings, Solver, SqpSettings, SqpStatus, Status};
+use jkopt::{SqpSettings, SqpStatus, Status};
+
+mod assignment;
+
+use assignment::assign;
 
 use crate::model::{difference, dot};
 use crate::{Error, Input, Link, Model, State, shooting};
@@ -48,6 +52,45 @@ pub struct Plan {
     pub iterations: u64,
 }
 
+/// A distinct role or a hold objective for each agent.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RectangularPlan {
+    /// Zero-based role per agent. A holding agent has no role.
+    pub roles: Vec<Option<usize>>,
+    /// Commands and replayed states in agent order.
+    pub steps: Vec<Step>,
+    /// Original index of a worst forecast.
+    pub worst_scenario: usize,
+    /// Worst tracking loss plus squared displacement of idle agents and command effort.
+    pub cost: f64,
+    /// Whether this solve reused the shifted previous controls.
+    pub warm_started: bool,
+    /// Accepted optimizer updates.
+    pub iterations: u64,
+}
+
+/// One prescribed pursuer trajectory. Every agent must clear every trajectory.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pursuer {
+    /// Observed centre followed by one predicted centre per control interval.
+    pub positions: Vec<[f64; 3]>,
+    /// Positive miss distance, in metres.
+    pub radius: f64,
+}
+
+impl Pursuer {
+    pub(crate) fn valid_radius(radius: f64) -> bool {
+        let squared = radius * radius;
+        radius > 0. && squared.is_finite() && squared > 0.
+    }
+
+    pub(crate) fn valid(&self, horizon: usize) -> bool {
+        self.positions.len() == horizon + 1
+            && Self::valid_radius(self.radius)
+            && self.positions.iter().flatten().all(|v| v.is_finite())
+    }
+}
+
 /// Stateful planner for a fleet in stable order. Each update solves a first-frame
 /// assignment LP, then a local minimax trajectory problem with fixed roles.
 #[derive(Debug)]
@@ -86,80 +129,6 @@ impl Budget<'_> {
         }
         Ok(left)
     }
-}
-
-fn assign(states: &[State], paths: &[Scenario], budget: &Budget<'_>) -> Result<Vec<usize>, Error> {
-    let n = states.len();
-
-    if n == 1 {
-        return Ok(vec![0]);
-    }
-
-    let invalid = Error::Invalid("assignment");
-    let size = n
-        .checked_mul(n)
-        .filter(|&s| s <= u32::MAX as usize / 2)
-        .ok_or_else(|| invalid.clone())?;
-    let mut costs = Vec::with_capacity(size);
-
-    for agent in states {
-        for j in 0..n {
-            let cost = paths
-                .iter()
-                .map(|s| {
-                    let d = difference(agent.position, s.positions[0][j]);
-                    dot(d, d)
-                })
-                .fold(0., f64::max);
-            costs.push(cost);
-        }
-    }
-
-    let entries = (0..size).flat_map(|k| [(k / n, k, 1.), (n + k % n, k, 1.)]);
-    let matrix = Csr::from_triplets(2 * n, size, entries).map_err(|_| invalid.clone())?;
-    let rows = Bounds::equal_to(vec![1.; 2 * n]).map_err(|_| invalid.clone())?;
-    let problem = jkopt::Problem::minimize(costs, matrix, rows, Bounds::nonnegative(size))
-        .map_err(|_| invalid.clone())?;
-
-    let solution = Solver::new_auto(
-        &problem,
-        Settings {
-            precision: Precision::F64,
-            tolerance: 1e-9,
-            time_limit: budget.remaining()?,
-            control: budget.settings.control.clone(),
-            ..Settings::default()
-        },
-    )
-    .map_err(|_| invalid)?
-    .solve();
-
-    if solution.status != Status::Optimal {
-        return Err(Error::Assignment(solution.status));
-    }
-
-    let mut used = vec![false; n];
-    let mut roles = Vec::with_capacity(n);
-
-    for row in solution.x.chunks_exact(n) {
-        let j = row
-            .iter()
-            .position(|&x| x > 0.5)
-            .ok_or(Error::Assignment(Status::NumericalError))?;
-
-        if used[j]
-            || row
-                .iter()
-                .enumerate()
-                .any(|(i, &x)| !x.is_finite() || (x - f64::from(i == j)).abs() > 1e-6)
-        {
-            return Err(Error::Assignment(Status::NumericalError));
-        }
-        used[j] = true;
-        roles.push(j);
-    }
-
-    Ok(roles)
 }
 
 impl Controller {
@@ -338,6 +307,87 @@ impl Controller {
         spheres: &[Sphere],
         settings: SqpSettings,
     ) -> Result<Plan, Error> {
+        let plan = self.plan(states, paths, spheres, &[], Some(states.len()), settings)?;
+        let roles = plan
+            .roles
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .ok_or(Error::Assignment(Status::NumericalError))?;
+
+        Ok(Plan {
+            roles,
+            steps: plan.steps,
+            worst_scenario: plan.worst_scenario,
+            cost: plan.cost,
+            warm_started: plan.warm_started,
+            iterations: plan.iterations,
+        })
+    }
+
+    /// Assign as many distinct roles as possible. Spare agents minimize
+    /// displacement from this observation while obeying the same physical limits.
+    ///
+    /// ```
+    /// use jkopt_flight::{Controller, Model, Scenario, State};
+    /// let mut fleet = Controller::new(Model::default(), vec![])?;
+    /// let states = [State::default(), State { position: [0., 4., 0.], ..State::default() }];
+    /// let paths = [Scenario { positions: vec![vec![[1., 0., 0.]]] }];
+    /// let plan = fleet.step_rectangular(&states, &paths, &[], Default::default())?;
+    /// assert_eq!(plan.roles, [Some(0), None]);
+    /// # Ok::<(), jkopt_flight::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::step`]. All forecast frames must have the same number
+    /// of roles. Empty frames request a hold objective for the entire fleet.
+    pub fn step_rectangular(
+        &mut self,
+        states: &[State],
+        paths: &[Scenario],
+        spheres: &[Sphere],
+        settings: SqpSettings,
+    ) -> Result<RectangularPlan, Error> {
+        self.plan(states, paths, spheres, &[], None, settings)
+    }
+
+    /// Rectangular assignment with a swept miss-distance constraint for
+    /// every supplied pursuer hypothesis. Recheck reactive motion at each tick.
+    ///
+    /// ```
+    /// use jkopt_flight::{Controller, Model, Pursuer, Scenario, State};
+    /// let mut fleet = Controller::new(Model::default(), vec![])?;
+    /// let paths = [Scenario { positions: vec![vec![[1.9, 0., 0.]]] }];
+    /// let track = Pursuer { radius: 0.75, positions: vec![[2.1, 0., 0.], [2., 0., 0.]] };
+    /// let plan = fleet.step_avoiding(&[State::default()], &paths, &[], &[track], Default::default())?;
+    /// assert!(plan.steps[0].states[0].position[0] <= 1.25);
+    /// # Ok::<(), jkopt_flight::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::step_rectangular`]. Also rejects malformed tracks,
+    /// initial overlaps and chords violating the physical miss distance.
+    pub fn step_avoiding(
+        &mut self,
+        states: &[State],
+        paths: &[Scenario],
+        spheres: &[Sphere],
+        pursuers: &[Pursuer],
+        settings: SqpSettings,
+    ) -> Result<RectangularPlan, Error> {
+        self.plan(states, paths, spheres, pursuers, None, settings)
+    }
+
+    fn plan(
+        &mut self,
+        states: &[State],
+        paths: &[Scenario],
+        spheres: &[Sphere],
+        pursuers: &[Pursuer],
+        required_roles: Option<usize>,
+        settings: SqpSettings,
+    ) -> Result<RectangularPlan, Error> {
         let budget = Budget {
             start: Instant::now(),
             settings: &settings,
@@ -352,18 +402,37 @@ impl Controller {
         let n = states.len();
         let horizon = paths.first().map_or(0, |p| p.positions.len());
 
+        let roles = paths
+            .first()
+            .and_then(|p| p.positions.first())
+            .map_or(0, Vec::len);
+
         if horizon == 0
+            || required_roles.is_some_and(|count| roles != count)
             || paths.iter().any(|p| {
                 p.positions.len() != horizon
                     || p.positions.iter().any(|frame| {
-                        frame.len() != n || !frame.iter().flatten().all(|v| v.is_finite())
+                        frame.len() != roles || !frame.iter().flatten().all(|v| v.is_finite())
                     })
             })
         {
             return Err(Error::Invalid("forecast"));
         }
 
-        let roles = assign(states, paths, &budget)?;
+        for p in pursuers {
+            if !p.valid(horizon) {
+                return Err(Error::Invalid("pursuer"));
+            }
+            for state in states {
+                let d = difference(state.position, p.positions[0]);
+
+                if !clear(d, d, p.radius) {
+                    return Err(Error::Unsafe);
+                }
+            }
+        }
+
+        let roles = assign(self.model, states, paths, &budget)?;
         let mut unique = Vec::new();
         let mut labels = Vec::with_capacity(paths.len());
 
@@ -381,10 +450,16 @@ impl Controller {
             paths: &unique,
             roles: &roles,
             spheres,
+            pursuers,
+            margin: settings.tolerance,
             links: &self.links,
         };
 
-        let count = 3 * n * horizon;
+        let count = n
+            .checked_mul(3)
+            .and_then(|v| v.checked_mul(horizon))
+            .filter(|&v| v <= u32::MAX as usize)
+            .ok_or(Error::Invalid("horizon"))?;
         let cached = warm.filter(|(agents, x)| *agents == n && x.len() == count);
         let warm_started = cached.is_some();
         let seed = cached.map_or_else(|| vec![0.; count], |(_, x)| x);
@@ -418,7 +493,7 @@ impl Controller {
         let mut steps = Vec::with_capacity(horizon);
         let mut previous = states;
 
-        for frame in result.controls.chunks_exact(3 * n) {
+        for (k, frame) in result.controls.chunks_exact(3 * n).enumerate() {
             let inputs: Vec<_> = frame
                 .as_chunks::<3>()
                 .0
@@ -430,6 +505,19 @@ impl Controller {
                 })
                 .collect();
             let states = self.advance(previous, &inputs, spheres)?;
+
+            for p in pursuers {
+                for (a, b) in previous.iter().zip(&states) {
+                    if !clear(
+                        difference(a.position, p.positions[k]),
+                        difference(b.position, p.positions[k + 1]),
+                        p.radius,
+                    ) {
+                        return Err(Error::Unsafe);
+                    }
+                }
+            }
+
             steps.push(Step { inputs, states });
             previous = &steps.last().expect("a step was appended").states;
         }
@@ -441,11 +529,13 @@ impl Controller {
                 let mut cost = 0.;
 
                 for (step, targets) in steps.iter().zip(&path.positions) {
-                    for (s, &j) in step.states.iter().zip(&roles) {
-                        let d = difference(s.position, targets[j]);
+                    for (i, (s, &role)) in step.states.iter().zip(&roles).enumerate() {
+                        let target = role.map_or(states[i].position, |j| targets[j]);
+                        let d = difference(s.position, target);
                         cost += dot(d, d);
                     }
                 }
+
                 (index, cost)
             })
             .max_by(|a, b| a.1.total_cmp(&b.1))
@@ -461,7 +551,7 @@ impl Controller {
 
         self.warm = Some((n, shifted));
 
-        Ok(Plan {
+        Ok(RectangularPlan {
             roles,
             steps,
             worst_scenario,

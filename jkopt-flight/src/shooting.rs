@@ -1,5 +1,5 @@
 use crate::model::difference;
-use crate::{Error, Link, Model, Scenario, Sphere, State};
+use crate::{Error, Link, Model, Pursuer, Scenario, Sphere, State};
 use jkopt::trajectory::{self, Dual, Method, Shooting, Terms, Trajectory};
 use jkopt::{Bounds, SqpSettings};
 
@@ -7,7 +7,9 @@ pub(crate) struct Problem<'a> {
     pub model: Model,
     pub states: &'a [State],
     pub paths: &'a [&'a Scenario],
-    pub roles: &'a [usize],
+    pub roles: &'a [Option<usize>],
+    pub pursuers: &'a [Pursuer],
+    pub margin: f64,
     pub spheres: &'a [Sphere],
     pub links: &'a [Link],
 }
@@ -46,10 +48,28 @@ impl trajectory::Model for Problem<'_> {
             terms.bound("speed", state[3], 0., m.max_speed);
             terms.bound("pitch", state[5], -m.max_pitch, m.max_pitch);
 
-            for (s, path) in self.paths.iter().enumerate() {
-                let target = path.positions[t][self.roles[i]].map(Dual::from);
-                let d = offset(state, &target);
-                terms.loss(s, product(d, d));
+            if let Some(role) = self.roles[i] {
+                for (s, path) in self.paths.iter().enumerate() {
+                    let target = path.positions[t][role].map(Dual::from);
+                    let d = offset(state, &target);
+                    terms.loss(s, product(d, d));
+                }
+            } else {
+                let hold = self.states[i].position.map(Dual::from);
+                let d = offset(state, &hold);
+                terms.cost(product(d, d));
+            }
+
+            for pursuer in self.pursuers {
+                let start = pursuer.positions[t].map(Dual::from);
+                let end = pursuer.positions[t + 1].map(Dual::from);
+                terms.miss_distance_chord(
+                    "pursuer",
+                    &offset(&current[i], &start),
+                    &offset(state, &end),
+                    pursuer.radius,
+                    self.margin,
+                );
             }
 
             // The observation or preceding endpoint supplies the first coefficient.
@@ -98,6 +118,10 @@ impl Problem<'_> {
         let m = self.model;
 
         for (i, state) in self.states.iter().enumerate() {
+            let Some(role) = self.roles[i] else {
+                continue;
+            };
+
             if state.speed != 0.
                 || commands
                     .chunks_exact(stride)
@@ -110,7 +134,7 @@ impl Problem<'_> {
                 let mut delta = [0.; 3];
 
                 for path in self.paths {
-                    let d = difference(path.positions[k][self.roles[i]], state.position);
+                    let d = difference(path.positions[k][role], state.position);
 
                     for (sum, v) in delta.iter_mut().zip(d) {
                         *sum += v;
@@ -202,7 +226,12 @@ mod tests {
                 agents: [0, 1],
                 range: 4.,
             }],
-            roles: &[1, 0],
+            roles: &[Some(1), Some(0)],
+            margin: 1e-6,
+            pursuers: &[Pursuer {
+                positions: vec![[-2., 3., 0.], [-1.9, 3., 0.], [-1.8, 3., 0.]],
+                radius: 0.4,
+            }],
         };
         let trajectory = Trajectory {
             model: &problem,

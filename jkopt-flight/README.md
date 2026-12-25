@@ -37,7 +37,7 @@ that motion reproduces the observation within roundoff. The unclipped
 `Model::advance` can produce a negative speed for coarse drag steps.
 `Controller::replay` rejects that result.
 
-Each agent gets one distinct role. The assignment LP minimizes the sum of
+With `Controller::step`, each agent gets a distinct role. The LP minimizes the sum of
 worst first-frame squared distances in all three coordinates. The local
 trajectory solve minimizes the largest cumulative tracking loss over the
 supplied joint forecasts plus squared command effort. The controller
@@ -106,3 +106,52 @@ Only the first command is applied before the next observation.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Planar | 50/50 | 49 | 0.014446 | 7.72 | 5.21e-9 |
 | Spatial | 50/50 | 49 | 0.014841 | 7.70 | 5.56e-9 |
+
+## Different numbers of roles and agents
+
+`Controller::step` requires one role per agent and returns a permutation.
+`step_rectangular` accepts a common number of roles across all forecast
+frames. The assignment LP matches exactly the smaller of the two counts.
+Each agent and role row sums to one. The larger side also has one slack
+variable per row. The controller checks all matches and slacks for
+integrality, checks uniqueness and counts the matches before planning.
+
+An unfilled role costs zero. Holding agent $i$ costs $R_i^2$ in the LP,
+where $R_i$ bounds how far the agent could travel over $H$ intervals
+if it used full thrust without drag or turning.
+
+$$
+R_i=h\sum_{k=1}^H \min(v_{\max}, v_i + kh a_{\max}).
+$$
+
+This favours assigning an agent with greater reach when first-frame
+distances tie. Reach is an optimistic bound. Only the subsequent solve
+and replay check feasibility. The LP penalty affects assignment alone.
+The trajectory objective charges every `None` agent squared displacement
+from its observation at each future sample, plus the same effort cost as
+other agents. An empty role frame asks everyone to hold. An agent already
+in motion can drift because thrust cannot be negative. Separation, links,
+obstacles and all motion limits remain active.
+
+## Miss distance during a replan
+
+Use `Forecast::tracks` to prepend observations to each forecast's pursuer
+positions. Pass all resulting tracks to `step_avoiding` along with the role
+forecasts. The solver enforces the three
+[relative chord coefficients](../docs/trajectory.md#capture-and-clearance)
+against every track. It reserves up to the solver tolerance in squared
+distance units and replays closest approach independently. These bounds
+cover the supplied chords. A reactive pursuer may move differently in
+the simulated world.
+
+The [combined test](tests/evasion.rs) checks the first actual interval
+against proportional navigation after each of 50 replans. Two agents
+track the turning and climbing roles and two hold within 1 mm of their
+starting positions. The test checks a 1 m miss distance against two
+pursuers, two forecasts and the actual motion. It uses seed 42, then
+increments the seed per tick, with the same horizon and limits as the
+tracking comparison.
+
+```sh
+mise exec -- cargo test --locked -p jkopt-flight --test rectangular --test evasion
+```
