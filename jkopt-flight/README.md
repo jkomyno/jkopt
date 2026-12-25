@@ -66,3 +66,43 @@ phase.
 | 1 | 36 (32 to 322) | 78 (74 to 144) |
 | 2 | 129 (123 to 257) | 258 (248 to 278) |
 | 4 | 449 (394 to 549) | 931 (817 to 1085) |
+
+## Forecasts and repeated solves
+
+`motion::Body` predicts constant velocity, constant acceleration and
+horizontal turns. A turn at rate $w$ rotates the horizontal velocity by
+$wh$ and integrates the circular arc. A maneuver follows the initial
+velocity until the declared zero-based onset interval. Vertical velocity
+stays constant during a turn.
+
+`motion::Sampler` draws a speed factor, signed rate and onset per body
+from a local seeded stream. A forecast contains one frame per interval,
+starting one sample ahead. Each frame separates roles from pursuers.
+Identical joint forecasts retain all their draw indices in `labels`.
+Generation accepts up to 256 draws and 262,144 positions before merging.
+The forecast pursuers follow prescribed maneuvers. In the simulated world,
+`Guidance::advance` instead reacts to observed relative motion each tick.
+The acceleration is proportional to the closing speed and the rate of
+change of the line of sight, with a magnitude limit.
+
+```sh
+mise exec -- cargo run --release --locked --example tracking -- 42
+```
+
+The [tick log](../benchmarks/results/flight-tracking.tsv) was recorded
+on the same host with the motion module added to `1767ec0`. Four agents
+track four roles turning at 0.04 rad/s with a sign change every 12 ticks.
+The spatial roles also climb at 0.08 m/s. Two reactive pursuers provide
+observations of nearest sampled distance. Tracking alone imposes no
+miss distance. The example coasts in the simulation on a rejected tick
+and records the rejection.
+
+Each 0.4 s tick samples two joint forecasts of two intervals, with rates
+up to 0.06 rad/s in magnitude and speed changes up to 1.5%. The controller
+gets at most 80 SQP updates, a 1e-5 tolerance and a cooperative 2 s limit.
+Only the first command is applied before the next observation.
+
+| Controller | Accepted | Warm starts | Mean cost | Mean updates | Maximum violation |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Planar | 50/50 | 49 | 0.014446 | 7.72 | 5.21e-9 |
+| Spatial | 50/50 | 49 | 0.014841 | 7.70 | 5.56e-9 |

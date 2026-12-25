@@ -13,6 +13,7 @@
 
 mod controller;
 mod model;
+pub mod motion;
 mod shooting;
 
 pub use controller::{Controller, Plan, Scenario, Sphere, Step};

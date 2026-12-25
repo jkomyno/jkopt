@@ -172,3 +172,10 @@ proves that the three clearance inequalities imply clearance throughout
 the interpolated chord. These are mathematical statements over the reals.
 The Rust tests exercise the implementation and floating-point replay.
 Run `mise run check-lean` for the proofs, axiom audit and negative controls.
+
+## Forecasts and spatial tracking
+
+The [flight workspace crate](../jkopt-flight/README.md) adds pitch, spherical
+obstacles, seeded motion forecasts and a [tracking loop](../jkopt-flight/examples/tracking/main.rs).
+Run `mise exec -- cargo run --release --locked --example tracking -- 42` to
+compare 50 planar and 50 spatial updates with the same seed.
