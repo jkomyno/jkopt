@@ -86,6 +86,16 @@ nonzero (`row column value`) and cone (`first_row offset...`), in that order.
 Indices start at zero. Use `-inf inf` for cone row bounds. The offset count
 sets the block length. See [waypoint.cone](examples/guidance/waypoint.cone).
 
+## Check an integer point from a host
+
+For a fixed plan, pass the host point and zero-based integer columns to
+[`Mcu::integer_feasible`](src/kernel.rs). The checker uses the plan's
+normalized primal tolerance for bounds and cones. It requires each designated
+coordinate to be integral in the stored precision. Check that the conversion
+to that precision preserved the integer values. The host still owns the
+[integer search and objective bound](../benchmarks/misocp.md).
+The [host allocation test](tests/no_alloc.rs) covers this check.
+
 ## Stopping and fallback
 
 `StaticSolver::solve` with `Mcu` checks the warm point and every completed

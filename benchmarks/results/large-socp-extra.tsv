@@ -1,0 +1,5 @@
+round	solver	name	tolerance	limit	status	claimed	seconds	primal	cone	dual	gap	objective	objective_error	kkt_pass	bound_error	verified
+1	jkopt-direct-f64-auto	2013_firL2Linfeps	1e-06	1.0	TimeLimit	False	1.745940334	0.5	0.0	0.6988283582327686	0.0	0.0	0.01014135618165217	False		False
+1	clarabel	2013_firL2Linfeps	1e-06	1.0	Killed	False	inf	inf	inf	inf	inf	nan	nan	False		False
+1	scs	2013_firL2Linfeps	1e-06	1.0	Killed	False	inf	inf	inf	inf	inf	nan	nan	False		False
+1	ecos	2013_firL2Linfeps	1e-06	1.0	Killed	False	inf	inf	inf	inf	inf	nan	nan	False		False

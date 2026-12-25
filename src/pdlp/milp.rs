@@ -264,7 +264,7 @@ fn binary(p: &Problem, integers: &[usize]) -> bool {
         .all(|&j| !std::mem::replace(&mut seen[j], true))
 }
 
-fn candidate(
+pub(super) fn candidate(
     problem: &Problem,
     x: Vec<f64>,
     integers: &[usize],

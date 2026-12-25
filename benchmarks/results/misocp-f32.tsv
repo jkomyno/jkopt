@@ -1,0 +1,5 @@
+round	name	solver	method	device	precision	limit	node_limit	tolerance	status	nodes	seconds	cuts	objective	bound	linear	cone	integrality	objective_error	gap	reference_error	feasible	accepted
+1	pp-n100-d10	jkopt	auto	cpu	f32	1.0	100000	0.0001	TimeLimit	4476	1.000063959	166									False	False
+1	shortfall_100_0	jkopt	auto	cpu	f32	1.0	100000	0.0001	TimeLimit	1400	1.000098375	8	-1.0	-1.1800477098814135	0.0	0.0	0.0	0.0	0.1800477098814135	0.1024243725933799	True	False
+1	pp-n100-d10	jkopt	auto	wgpu	f32	1.0	100000	0.0001	TimeLimit	4773	1.000050375	100									False	False
+1	shortfall_100_0	jkopt	auto	wgpu	f32	1.0	100000	0.0001	TimeLimit	1386	1.000109959	8	-1.0	-1.1800476645749414	0.0	0.0	0.0	0.0	0.18004766457494137	0.1024243725933799	True	False

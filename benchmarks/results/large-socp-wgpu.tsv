@@ -1,0 +1,2 @@
+round	solver	name	tolerance	limit	status	claimed	seconds	primal	cone	dual	gap	objective	objective_error	kkt_pass	bound_error	verified
+1	jkopt-wgpu-f32	chainsing-50000-3	0.0001	1.0	TimeLimit	False	1.230795375	0.0004548779588781567	0.0002697489406668559	0.4794213917001154	0.4304170107610993	1246.6571946343865	0.17626104843005544	False		False

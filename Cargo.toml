@@ -181,6 +181,11 @@ path = "benchmarks/harnesses/nlp.rs"
 harness = false
 
 [[bench]]
+name = "mittelmann"
+path = "benchmarks/mittelmann.rs"
+harness = false
+
+[[bench]]
 name = "conditioning"
 path = "benchmarks/harnesses/conditioning.rs"
 harness = false
@@ -198,4 +203,9 @@ harness = false
 [[bench]]
 name = "known_optima"
 path = "benchmarks/harnesses/known_optima.rs"
+harness = false
+
+[[bench]]
+name = "misocp"
+path = "benchmarks/harnesses/misocp.rs"
 harness = false

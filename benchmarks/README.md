@@ -2,6 +2,14 @@
 
 [Sampling study](sampling.md) · [Latest sample](report/README.md) · [Runner options](../bench/README.md) · [Raw results](results/) · [Twenty solver regressions](solver-regressions.md) · [Experiment history](experiments.md)
 
+## Mittelmann benchmarks
+
+| Suite | Local runner and results |
+| --- | --- |
+| [Large SOCP](large-socp.md) | 18 CBLIB models, with a resumable downloader and comparisons against Clarabel, SCS and ECOS |
+| [MISOCP](misocp.md) | 47 mixed-integer models, automatic selection and SCIP, with [independent objective intervals for eight shipping models](misocp.md#independent-shipping-check) |
+| [LPfeas, LPopt, MILP, convex QP and NLP](mittelmann.md) | Selected public inputs, LP basis checks and two translated AMPL problems |
+
 ## Compare solvers by family
 
 ![Accepted solves and paired speed wins on the 354-model panel](results/sampling/results.png)

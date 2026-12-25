@@ -1,0 +1,7 @@
+suite	instance	solver	version	device	precision	trial	limit_s	tolerance	status	solve_ms	objective	primal	dual	gap	basis	error	checked	accepted
+lpfeas	qap15	jkopt	0.1.5+12d2b50	wgpu	f32	1	1.0	0.0001	Optimal	954.8965000000001	1040.992970786658	5.959204130712142e-06	8.252171986826485e-08	5.234771175562949e-07			True	True
+lpfeas	qap15	highs	1.16.1	cpu	f64	1	1.0	0.0001	TimeLimit	1001.6636660147924	0.0						False	False
+qp	cvxqp1_s	highs	1.16.1	cpu	f64	1	1.0	0.0001	Optimal	0.9862500010058284	11590.718119426765	3.3241881379279817e-16	0.0	2.081835744764625e-09			True	True
+qp	cvxqp1_s	jkopt	0.1.5+12d2b50	wgpu	f32	1	1.0	0.0001	Optimal	277.052625	11590.711523009253	4.2158967854060586e-07	0.0	9.705216147346671e-05			True	True
+qp	cvxqp2_l	jkopt	0.1.5+12d2b50	wgpu	f32	1	1.0	0.0001	TimeLimit	1023.007416	2250225.0000000005						False	False
+qp	cvxqp2_l	highs	1.16.1	cpu	f64	1	1.0	0.0001	TimeLimit	1002.7542920142878	110531677.3750828						False	False

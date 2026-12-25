@@ -201,6 +201,40 @@ impl<
         update_dual(plan, inputs, self.work, plan.dual_step())
     }
 
+    /// Checks an integer candidate returned by a host on this plan.
+    ///
+    /// Tests exact integrality in the stored precision and the same normalized
+    /// primal violation as [`Self::residuals`]. Does not inspect duals, solve
+    /// the integer problem, or establish optimality.
+    ///
+    /// # Errors
+    /// Returns [`KernelError::Arithmetic`] for an invalid index, nonfinite
+    /// point, invalid tolerance or failure of checked arithmetic.
+    pub fn integer_feasible(
+        &mut self,
+        inputs: &Inputs<'_, S, N, M>,
+        point: &Point<S, N, M>,
+        columns: &[usize],
+        tolerance: S,
+    ) -> Result<bool, KernelError>
+    where
+        S: core::ops::Rem<Output = S>,
+    {
+        if tolerance.validate()? < S::ZERO || columns.iter().any(|&j| j >= N) {
+            return Err(ArithmeticError::InvalidValue.into());
+        }
+
+        for &v in &point.x {
+            v.validate()?;
+        }
+
+        if columns.iter().any(|&j| point.x[j] % S::ONE != S::ZERO) {
+            return Ok(false);
+        }
+
+        Ok(primal_residual(self.plan, inputs, point, self.work)? <= tolerance)
+    }
+
     /// Evaluates independent residual measures at `point`.
     ///
     /// # Errors
@@ -609,9 +643,7 @@ fn cone_distance<S: Scalar>(values: &[S]) -> Result<S, ArithmeticError> {
     let negative_head = S::ZERO.sub(head)?;
 
     if norm <= negative_head {
-        let mut sum = S::mac(S::WIDE_ZERO, head, head)?;
-        sum = S::mac(sum, norm, norm)?;
-        return S::sqrt_sum(sum);
+        return cone_norm(&[head, norm]);
     }
 
     let difference = norm.sub(head)?;

@@ -1,4 +1,5 @@
-//! A solver for mixed-integer linear, continuous linear, convex quadratic, and second-order cone programs.
+//! Linear, convex quadratic, and second-order cone optimization.
+//! For integer columns, see [`solve_milp`] and [`solve_misocp`].
 //!
 //! A [`Problem`] is a linear objective with two-sided bounds on rows and
 //! variables. A [`Solver`] is a session on one problem: it solves, keeps the
@@ -67,6 +68,7 @@ pub use pdlp::milp::{
     BatchError, Incumbent, Indicator, MilpError, MilpMethod, MilpSolution, MilpStatus,
     relaxation_batch, solve_milp, solve_milp_with_indicators,
 };
+pub use pdlp::misocp::{MisocpMethod, MisocpSolution, solve_misocp};
 pub use pdlp::{
     BasisStatus, Certificate, Control, Device, LayerError, LayerGradients, LayerOutput, Progress,
     QuadraticLayer, Residuals, Settings, SettingsError, SocpCertificate, Solution, Solver, Status,

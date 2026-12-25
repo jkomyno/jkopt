@@ -4,7 +4,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use jkopt_embedded::{
-    Inputs, Interval, Mcu, Plan, Selection, State, StaticSolver, Stop, Workspace,
+    Inputs, Interval, Mcu, Plan, Point, Selection, State, StaticSolver, Stop, Workspace,
 };
 
 struct CountingAllocator;
@@ -103,18 +103,30 @@ fn one_solve_does_not_allocate_after_setup() {
         cone_offset: &cone_offset,
     };
 
-    let kernel = Mcu::<_, 2, 2, 4, 0, 0, 20_000>::new(&plan, &mut workspace);
-    let mut solver = StaticSolver::new(kernel, &mut state, 1e-2).expect("valid solver");
+    let mut kernel = Mcu::<_, 2, 2, 4, 0, 0, 20_000>::new(&plan, &mut workspace);
+
     let mut ticks = unlimited;
 
     ALLOCATIONS.store(0, Ordering::SeqCst);
 
     ARMED.store(true, Ordering::SeqCst);
+
+    let feasible = kernel.integer_feasible(
+        &inputs,
+        &Point {
+            x: [1., 1.],
+            y: [0.; 2],
+        },
+        &[0, 1],
+        1e-6,
+    );
+    let mut solver = StaticSolver::new(kernel, &mut state, 1e-2).expect("valid solver");
     let report = solver.solve(&inputs, &mut ticks, |_, _| true);
     ARMED.store(false, Ordering::SeqCst);
 
     let allocations = ALLOCATIONS.load(Ordering::SeqCst);
 
+    assert_eq!(feasible, Ok(true));
     assert_eq!(allocations, 0, "solve allocated {allocations} times");
     assert_eq!(report.stop, Stop::Converged);
     assert_eq!(report.selection, Selection::Fresh);

@@ -14,7 +14,7 @@ license server.
 
 ## Why jkopt?
 
-- **Four problem families in one solver.** Solve LPs, MILPs (with indicator constraints), convex QPs, and SOCPs in bounded form.
+- **Bounded-form models.** Solve LPs, MILPs with indicators, convex QPs and SOCPs. The Rust API also supports [mixed-integer SOCPs](benchmarks/misocp.md).
 - **Runs where you work.** Default Python wheels ship with sparse direct factorization (`direct`) and GPU support for Apple Silicon (Metal), Vulkan, and DirectX 12 (`wgpu`). Install `jkopt-cuda` for NVIDIA GPUs, or compile to WebGPU (`wasm32`) for the browser.
 - **Differentiable out of the box.** Compute exact LP and QP implicit derivatives (`solve_and_derivative` JVP/VJP), embed arbitrary sparse LP/QP layers (`QpLayer`), or run batched GPU quadratic projections (`QuadraticLayer`) in PyTorch.
 - **Independently verifiable.** Every reported residual is measured in `f64` on the original problem. Rust checks LP certificates and [SOCP objective bounds and infeasibility rays](benchmarks/socp-certificates.md). [`verification/`](verification/README.md) replays LP, QP, SOCP, and MILP proofs in Lean 4.
@@ -22,7 +22,7 @@ license server.
 
 ## Problem formulation
 
-jkopt solves convex programs in bounded form, with optional integer variables and indicator rows for MILPs:
+jkopt uses the bounded form below. With a linear objective, Rust callers can specify integer columns for MILPs and MISOCPs. Indicator rows are available for MILPs.
 
 $$
 \begin{aligned}
@@ -102,6 +102,7 @@ Exit status is `0` for optimal, `1` for any other stop reason, and `2` for inval
 
 | Goal | Start with | Guide |
 | --- | --- | --- |
+| Solve an MISOCP in Rust | `solve_misocp` and `MisocpMethod::Auto` | [Example and limits](benchmarks/misocp.md#rust-solver) |
 | Solve LP, MILP, QP, or SOCP in Python | `jkopt.Model` or `jkopt.Problem` + `jkopt.Solver` | [docs/python.md](docs/python.md) |
 | Optimize joint trajectories with SQP or sequential convex programming | `trajectory::Model` or [`jkopt.trajectory.Model`](docs/python.md#define-a-trajectory-model) | [Shooting methods and double integrators](docs/trajectory.md) |
 | Solve one-vs-many and team escape games | `game::Game`, `jkopt.game.Game` or [C](capi/README.md#team-games) | [Mixed strategies and safe areas](docs/games.md) |
@@ -149,6 +150,11 @@ verified 31 of 41 CBLIB models at one second, including `db-shear-wall`.
 The figures below show the original study.
 
 ![Verified solve counts for jkopt and each competitor, with timing wins on shared successes and sampling error](benchmarks/results/sampling/results.png)
+
+The separate Mittelmann benchmarks cover [large SOCPs](benchmarks/large-socp.md),
+[47 mixed-integer cone models](benchmarks/misocp.md) and
+[LP, MILP, QP and NLP selections](benchmarks/mittelmann.md).
+The one-second runs use local hardware and stopping criteria.
 
 ### How many models passed by each deadline?
 

@@ -36,10 +36,20 @@ def read(text, *, number=float):
 
     Raise Unsupported for integer, PSD, power or exponential models.
     """
+    return _read(text, number, mixed=False)[0]
+
+
+def read_mixed(text, *, number=float):
+    """Return a CBF model and its zero-based integer columns, including an empty list for SOCP."""
+    return _read(text, number, mixed=True)
+
+
+def _read(text, number, *, mixed):
     lines = (line.strip() for line in text.splitlines())
     lines = (line for line in lines if line and not line.startswith("#"))
     sense, n, m, c0 = None, None, 0, 0.0
     var_cones, con_cones, c, a, b = [], [], [], [], []
+    integers = []
 
     def cones():
         total, count = map(int, next(lines).split())
@@ -75,8 +85,13 @@ def read(text, *, number=float):
         elif keyword == "CON":
             m, con_cones = cones()
         elif keyword == "INT":
-            if int(next(lines)):
+            count = int(next(lines))
+            if count < 0:
+                raise ValueError("negative INT count")
+            if count and not mixed:
                 raise Unsupported("INT")
+            for _ in range(count):
+                integers.append(int(next(lines)))
         elif keyword == "OBJACOORD":
             c = list(entries(1))
         elif keyword == "OBJBCOORD":
@@ -89,10 +104,12 @@ def read(text, *, number=float):
             raise ValueError(f"unknown keyword {keyword}")
     if sense is None or n is None:
         raise ValueError("missing OBJSENSE or VAR")
+    if len(set(integers)) != len(integers) or any(not 0 <= j < n for j in integers):
+        raise ValueError("duplicate or out-of-range INT column")
     if any(not 0 <= j < n for j, _ in c) or any(not (0 <= i < m and 0 <= j < n) for i, j, _ in a) \
             or any(not 0 <= i < m for i, _ in b):
         raise ValueError("coordinate out of range")
     for kind, size in var_cones + con_cones:
         if kind == "Q" and size < 1 or kind == "QR" and size < 2:
             raise ValueError(f"{kind} cone of size {size}")
-    return Cbf(sense, n, m, var_cones, con_cones, c, c0, a, b)
+    return Cbf(sense, n, m, var_cones, con_cones, c, c0, a, b), integers

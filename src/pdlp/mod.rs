@@ -29,6 +29,7 @@ mod hsd;
 mod kkt;
 mod layer;
 pub mod milp;
+pub mod misocp;
 
 pub use layer::{LayerError, LayerGradients, LayerOutput, QuadraticLayer};
 

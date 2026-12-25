@@ -1,0 +1,33 @@
+round	solver	name	tolerance	limit	status	claimed	seconds	primal	cone	dual	gap	objective	objective_error	kkt_pass	bound_error	verified
+1	jkopt-direct-f64-auto	chainsing-50000-1	1e-06	1.0	Optimal	True	0.038360041000000004	1.0951610626669752e-19	2.4488056048528345e-17	9.18980571656051e-17	1.652083337052807e-15	1513.4129932375822	1.0464028605283816e-09	True		True
+1	clarabel	chainsing-50000-1	1e-06	1.0	MaxTime	False	1.4004866659815889	8.117415506281405e-08	1.5726782423779248e-06	1.5423586768098527e-07	9.38808535024191e-05	1513.4702514519286	3.7832786491584566e-05	False		False
+1	scs	chainsing-50000-1	1e-06	1.0	solved (inaccurate - reached time_limit_secs)	False	1.543333999987226	6.634169272433797e-06	2.891536570922211e-05	1.4545265806738559e-06	7.57709217476452e-05	1511.27525919463	0.001412526279281999	False		False
+1	ecos	chainsing-50000-1	1e-06	1.0	Optimal solution found	True	1.9032656670024153	3.1750387592428946e-12	2.4837033701507573e-09	1.511525464852516e-12	1.8086329967651868e-08	1513.4128446926748	9.919866398756685e-08	False		False
+1	clarabel	chainsing-50000-2	1e-06	1.0	MaxTime	False	1.3957753750146367	0.016511988191514934	0.6427911980322629	6.8337947748661004e-15	0.02850355247355419	-29698.89081903874	20.623783906771795	False		False
+1	scs	chainsing-50000-2	1e-06	1.0	solved (inaccurate - reached time_limit_secs)	False	1.338478749996284	0.004441458144117296	0.0026873656447187724	2.796745448712874e-05	0.0006638421032975673	822.5690028381919	0.4564808343024881	False		False
+1	ecos	chainsing-50000-2	1e-06	1.0	Killed	False	inf	inf	inf	inf	inf	nan	nan	False		False
+1	jkopt-direct-f64-auto	chainsing-50000-2	1e-06	1.0	Optimal	True	0.030558708	1.2209308216416483e-19	2.7299751074587216e-17	1.3694523650706628e-16	2.665861748426124e-13	1513.412993237986	4.303311614597013e-08	True		True
+1	scs	chainsing-50000-3	1e-06	1.0	solved (inaccurate - reached time_limit_secs)	False	1.2364377079939004	4.885294357035912e-06	0.0019599044926933104	0.00027400669275974874	5.783473726218689e-05	855.7113445070983	0.4345817207772909	False		False
+1	ecos	chainsing-50000-3	1e-06	1.0	Killed	False	inf	inf	inf	inf	inf	nan	nan	False		False
+1	jkopt-direct-f64-auto	chainsing-50000-3	1e-06	1.0	Optimal	True	0.022502291	1.403284353008995e-19	0.0	1.4071467402297232e-14	1.1713270859704422e-12	1513.4129932393553	3.0248035904783834e-08	True		True
+1	clarabel	chainsing-50000-3	1e-06	1.0	MaxTime	False	1.2601849580241833	0.06988614505197983	0.0003148486464744929	4.117843345740061e-13	0.9879876612355053	47.30713306341721	0.9687414243794039	False		False
+1	ecos	db-joint-soerensen	1e-06	1.0	Killed	False	inf	inf	inf	inf	inf	nan	nan	False		False
+1	jkopt-direct-f64-auto	db-joint-soerensen	1e-06	1.0	TimeLimit	False	1.130750541	37.96080573223507	0.7845222764577375	0.008991652905372287	0.9830093536895331	0.0	nan	False		False
+1	clarabel	db-joint-soerensen	1e-06	1.0	Killed	False	inf	inf	inf	inf	inf	nan	nan	False		False
+1	scs	db-joint-soerensen	1e-06	1.0	Killed	False	inf	inf	inf	inf	inf	nan	nan	False		False
+1	jkopt-direct-f64-auto	db-plate-yield-line	1e-06	1.0	TimeLimit	False	1.034597292	3.8742465111157665	0.005653126434712092	1.320814967976884	0.8465045722940666	-489.98927807194235	nan	False		False
+1	clarabel	db-plate-yield-line	1e-06	1.0	MaxTime	False	1.5457437080040108	9.411177806926975e-15	0.0	0.028783825160897412	0.0023501360575985605	0.04731187447411818	nan	False		False
+1	scs	db-plate-yield-line	1e-06	1.0	solved (inaccurate - reached time_limit_secs)	False	1.4275573750201147	0.00044144161988630146	6.399506762459578e-05	0.32327617750557114	0.0010296063547503439	0.023222846980365138	nan	False		False
+1	ecos	db-plate-yield-line	1e-06	1.0	Killed	False	inf	inf	inf	inf	inf	nan	nan	False		False
+1	jkopt-direct-f64-auto	beam7	1e-06	1.0	TimeLimit	False	1.1881814590000002	0.5227040423965511	0.0	0.0	0.0	0.0	nan	False		False
+1	clarabel	beam7	1e-06	1.0	Killed	False	inf	inf	inf	inf	inf	nan	nan	False		False
+1	scs	beam7	1e-06	1.0	Killed	False	inf	inf	inf	inf	inf	nan	nan	False		False
+1	ecos	beam7	1e-06	1.0	Killed	False	inf	inf	inf	inf	inf	nan	nan	False		False
+1	jkopt-direct-f64-auto	2013_firL1Linfeps	1e-06	1.0	TimeLimit	False	1.158718542	0.5	0.0	0.6980018073568736	0.0	0.0	0.01525493991336033	False		False
+1	clarabel	2013_firL1Linfeps	1e-06	1.0	Killed	False	inf	inf	inf	inf	inf	nan	nan	False		False
+1	scs	2013_firL1Linfeps	1e-06	1.0	Killed	False	inf	inf	inf	inf	inf	nan	nan	False		False
+1	ecos	2013_firL1Linfeps	1e-06	1.0	Killed	False	inf	inf	inf	inf	inf	nan	nan	False		False
+1	jkopt-direct-f64-auto	2013_firL2L1alph	1e-06	1.0	TimeLimit	False	1.318800292	0.5	0.0	0.6980292101267416	0.0	0.0	0.2444066035745932	False		False
+1	clarabel	2013_firL2L1alph	1e-06	1.0	Killed	False	inf	inf	inf	inf	inf	nan	nan	False		False
+1	scs	2013_firL2L1alph	1e-06	1.0	Killed	False	inf	inf	inf	inf	inf	nan	nan	False		False
+1	ecos	2013_firL2L1alph	1e-06	1.0	Killed	False	inf	inf	inf	inf	inf	nan	nan	False		False

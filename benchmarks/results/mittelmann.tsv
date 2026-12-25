@@ -1,0 +1,15 @@
+suite	instance	solver	version	device	precision	trial	limit_s	tolerance	status	solve_ms	objective	primal	dual	gap	basis	error	checked	accepted
+lpfeas	qap15	jkopt	0.1.5+12d2b50	cpu	f64	1	1.0	1e-06	TimeLimit	1001.7463340000002	119.99999999957784						False	False
+lpfeas	qap15	highs	1.16.1	cpu	f64	1	1.0	1e-06	TimeLimit	1001.5842079883441	0.0						False	False
+lpopt	qap15	highs	1.16.1	cpu	f64	1	1.0	1e-06	Time limit reached	1001.520249992609	0.0						False	False
+lpopt	qap15	jkopt	0.1.5+12d2b50	cpu	f64	1	1.0	1e-06	TimeLimit	1001.8536250000001	119.99999999884662						False	False
+milp	enlight_hard	jkopt	0.1.5+12d2b50	cpu	f64	1	1.0	1e-06	Optimal	0.913458	37.0	0.0		0.0			True	True
+milp	enlight_hard	highs	1.16.1	cpu	f64	1	1.0	1e-06	TimeLimit	1000.5074579999999	37.0	0.0		0.2972972972972973			False	False
+milp	markshare_4_0	highs	1.16.1	cpu	f64	1	1.0	1e-06	TimeLimit	1000.2655	5.0	0.0		1.0			False	False
+milp	markshare_4_0	jkopt	0.1.5+12d2b50	cpu	f64	1	1.0	1e-06	Optimal	9.011166000000001	1.0	0.0		0.0			True	True
+qp	cvxqp1_s	jkopt	0.1.5+12d2b50	cpu	f64	1	1.0	1e-06	Optimal	0.715917	11590.718119426765	1.488964195422234e-16	0.0	1.229102825679004e-15			True	True
+qp	cvxqp1_s	highs	1.16.1	cpu	f64	1	1.0	1e-06	Optimal	1.1140000133309513	11590.718119426765	3.3241881379279817e-16	0.0	2.081835744764625e-09			True	True
+qp	cvxqp2_l	highs	1.16.1	cpu	f64	1	1.0	1e-06	TimeLimit	1002.5962920044549	100423148.28895526						False	False
+qp	cvxqp2_l	jkopt	0.1.5+12d2b50	cpu	f64	1	1.0	1e-06	Optimal	42.766999999999996	81842458.26287867	3.0562489107233256e-09	0.0	8.306301675154378e-09			True	True
+nlp	bearing_400	jkopt	0.1.5+12d2b50	cpu	f64	1	1.0	1e-06	TimeLimit	1000.385458	26.49769031833612	0.0	0.05911710386257374				False	False
+nlp	elec_400	jkopt	0.1.5+12d2b50	cpu	f64	1	1.0	1e-06	TimeLimit	1000.0443750000001	75584.65153529432	4.1389114358025836e-13	4.33823209125525				False	False

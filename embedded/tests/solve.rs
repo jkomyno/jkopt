@@ -400,3 +400,55 @@ fn deadline_interrupts_iterations_and_acceptance() {
     assert_eq!(late.selection, Selection::Unavailable);
     assert!(solver.certified().is_none());
 }
+
+#[test]
+fn integer_cone_check_rejects_fractional_and_infeasible_device_points() {
+    let plan = socp_plan();
+    let mut work = Workspace::new();
+    let mut kernel = Mcu::<_, 1, 2, 1, 0, 1, 0>::new(&plan, &mut work);
+    let free = Interval {
+        lower: None,
+        upper: None,
+    };
+    let inputs = Inputs {
+        objective: &[-1.],
+        variables: &[free],
+        rows: &[free; 2],
+        cone_offset: &[1., 0.],
+    };
+
+    let mut check = |x, columns: &[usize]| {
+        kernel.integer_feasible(&inputs, &Point { x: [x], y: [0.; 2] }, columns, 1e-6)
+    };
+    assert_eq!(check(1., &[0]), Ok(true));
+    assert_eq!(check(0.5, &[0]), Ok(false));
+    assert_eq!(check(2., &[0]), Ok(false));
+    assert!(check(1., &[1]).is_err());
+    assert!(check(f32::NAN, &[0]).is_err());
+}
+
+#[test]
+fn small_negative_head_does_not_disappear_when_squared() {
+    let plan = socp_plan();
+    let mut work = Workspace::new();
+    let mut kernel = Mcu::<_, 1, 2, 1, 0, 1, 0>::new(&plan, &mut work);
+    let free = Interval {
+        lower: None,
+        upper: None,
+    };
+    let inputs = Inputs {
+        objective: &[-1.],
+        variables: &[free],
+        rows: &[free; 2],
+        cone_offset: &[-1e-30, 0.],
+    };
+
+    let point = Point {
+        x: [0.],
+        y: [0.; 2],
+    };
+    assert_eq!(
+        kernel.integer_feasible(&inputs, &point, &[0], 1e-31),
+        Ok(false)
+    );
+}

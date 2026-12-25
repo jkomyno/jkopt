@@ -4,6 +4,7 @@
 # ///
 """Fetch the continuous CBLIB second-order cone programs pinned in benchmarks/cblib.tsv.
 
+Use --large-socp for the separate 18-model Mittelmann selection.
 With --select, rebuild the manifest instead. The selection scans every CBLIB instance
 whose compressed file is at most --max-bytes and keeps, ordered by name, each one that
 scripts/cbf.py can express and that has at least one Q or QR cone: no integer variables,
@@ -25,6 +26,7 @@ from pathlib import Path
 
 import cbf
 import certifi
+import large_socp
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / ".cache/benchmarks/cblib"
@@ -137,6 +139,21 @@ def rows():
                                    delimiter="\t"))
 
 
+def fetch_large(cases):
+    CACHE.mkdir(parents=True, exist_ok=True)
+    failures = 0
+    for case in cases:
+        path = CACHE / f"{case['name']}.cbf.gz"
+        try:
+            digest = large_socp.fetch(path, case, SOURCE + path.name, CONTEXT)
+        except (OSError, EOFError, ValueError) as error:
+            print(f"{path.name}: {error}", file=sys.stderr)
+            failures += 1
+            continue
+        print(f"{digest}  {path}", flush=True)
+    return failures
+
+
 def fetch(only=None):
     CACHE.mkdir(parents=True, exist_ok=True)
     failures = 0
@@ -157,11 +174,20 @@ def fetch(only=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--select", action="store_true", help="rescan CBLIB and rewrite the manifest")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--large-socp", action="store_true",
+                       help="fetch the 18 Mittelmann models (about 4.2 GiB), with resume")
+    group.add_argument("--select", action="store_true", help="rescan CBLIB and rewrite the manifest")
     parser.add_argument("--max-bytes", type=int, default=2**24, help="compressed size cap for --select")
     parser.add_argument("--jobs", type=int, default=4, help="parallel downloads for --select")
     parser.add_argument("--only", nargs="+", help="fetch only these pinned instances")
     options = parser.parse_args()
+    if options.large_socp:
+        try:
+            cases = large_socp.selection(options.only)
+        except ValueError as error:
+            parser.error(str(error))
+        return 1 if fetch_large(cases) else 0
     if options.only:
         if options.select:
             parser.error("--only cannot be used with --select")

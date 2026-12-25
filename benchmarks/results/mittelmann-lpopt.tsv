@@ -1,0 +1,3 @@
+suite	instance	solver	version	device	precision	trial	limit_s	tolerance	status	solve_ms	objective	primal	dual	gap	basis	error	checked	accepted
+lpopt	qap15	jkopt	0.1.5+12d2b50	cpu	f64	1	12.0	1e-06	TimeLimit	12002.835292	696.6280436877321						False	False
+lpopt	qap15	highs	1.16.1	cpu	f64	1	12.0	1e-06	Time limit reached	12053.055166994454	732.414104509389						False	False

@@ -16,6 +16,7 @@ import argparse
 import csv
 import gzip
 import hashlib
+import io
 import math
 import multiprocessing
 import os
@@ -24,6 +25,7 @@ import sys
 import tempfile
 from functools import cache
 from importlib.metadata import version
+from itertools import islice
 from pathlib import Path
 from statistics import median
 from time import perf_counter
@@ -31,6 +33,7 @@ from typing import NamedTuple
 
 import bench_binary
 import cbf
+import large_socp
 import numpy as np
 from scipy import sparse
 
@@ -67,8 +70,36 @@ def model(raw):
     return Model(sign, sign * c, sign * raw.c0, a, b, raw.var_cones, raw.con_cones)
 
 
+def large_model(source):
+    """Read the matrix directly into compact arrays, keeping CBF semantics elsewhere."""
+    lines = (line.strip() for line in source)
+    lines = (line for line in lines if line and not line.startswith("#"))
+    metadata = []
+    entries = None
+    for line in lines:
+        if line != "ACOORD":
+            metadata.append(line)
+            continue
+        if entries is not None:
+            raise ValueError("duplicate ACOORD")
+        count = int(next(lines))
+        # The largest input has over 120 million triples. Avoid Python tuple lists.
+        entries = np.loadtxt(islice(lines, count), dtype="i4,i4,f8", ndmin=1)
+        if len(entries) != count:
+            raise ValueError("truncated ACOORD")
+    m = model(cbf.read("\n".join(metadata)))
+    if entries is None:
+        raise ValueError("missing ACOORD")
+    matrix = sparse.csr_matrix((entries["f2"], (entries["f0"], entries["f1"])), shape=m.a.shape)
+    return m._replace(a=matrix)
+
+
 def load(case):
     path = CACHE / f"{case['name']}.cbf.gz"
+    if "crc32" in case:
+        large_socp.validate(path, case)
+        with gzip.open(path, "rt") as handle:
+            return large_model(handle)
     with path.open("rb") as source:
         if hashlib.file_digest(source, "sha256").hexdigest() != case["sha256"]:
             raise ValueError(f"{path.name} differs from the pinned CBLIB archive")
@@ -305,7 +336,8 @@ class Worker:
             self.connection.send((case, options.tolerance, options.time_limit))
             # Imports, model conversion and adapter setup precede the timer.
             # A failed worker must not block the remaining cases indefinitely.
-            if not self.connection.poll(3 * options.time_limit + 30):
+            setup = 600 if "crc32" in case else 30
+            if not self.connection.poll(3 * options.time_limit + setup):
                 self.stop()
                 return "SetupTimeout", False, math.inf, None, None
             message = self.connection.recv()
@@ -334,10 +366,11 @@ def rotation(cones, size):
     return sparse.csr_matrix((values, (rows, cols)), shape=(size, size))
 
 
-def jkopt_input(m):
+def jkopt_input(m, *, output=None):
     """jkopt rows: linear CBF rows as bounds, cone blocks as affine cones, variable cones as rows.
 
     Returns the harness text and a function mapping jkopt multipliers to CBF multipliers.
+    When output is given, stream the text to that file and return None in its place.
     """
     n, size = m.c.size, m.b.size
     lower, upper = np.full(n, -math.inf), np.full(n, math.inf)
@@ -373,21 +406,28 @@ def jkopt_input(m):
     matrix = sparse.vstack((turn @ m.a, var_turn @ picked)).tocoo()
     keep = matrix.data != 0
     rows = size + len(var_rows)
-    lines = [f"{n} {rows} {keep.sum()} {len(offsets)}"]
-    lines += [f"{c!r} {lo!r} {hi!r}" for c, lo, hi in zip(m.c.tolist(), lower.tolist(), upper.tolist())]
-    lines += [f"{lo!r} {hi!r}" for lo, hi in zip(row_lo.tolist(), row_hi.tolist())]
-    lines += ["-inf inf"] * len(var_rows)
-    lines += [f"{i} {j} {v!r}" for i, j, v in zip(matrix.row[keep].tolist(), matrix.col[keep].tolist(),
-                                                  matrix.data[keep].tolist())]
-    lines += [" ".join([str(first), *map(repr, offset.tolist())])
-              for first, offset in sorted(offsets.items())]
-    return "\n".join(lines) + "\n", lambda y: turn @ np.asarray(y[:size], dtype=float)
+    stream = output if output is not None else io.StringIO()
+    stream.write(f"{n} {rows} {keep.sum()} {len(offsets)}\n")
+    stream.writelines(f"{c!r} {lo!r} {hi!r}\n"
+                      for c, lo, hi in zip(m.c.tolist(), lower.tolist(), upper.tolist()))
+    stream.writelines(f"{lo!r} {hi!r}\n" for lo, hi in zip(row_lo.tolist(), row_hi.tolist()))
+    stream.write("-inf inf\n" * len(var_rows))
+    # Limit temporary lists to one block of triples, even for the 120M-entry case.
+    for first in range(0, matrix.nnz, 100_000):
+        indices = np.flatnonzero(keep[first:first + 100_000]) + first
+        triples = zip(matrix.row[indices].tolist(), matrix.col[indices].tolist(),
+                      matrix.data[indices].tolist())
+        stream.writelines(f"{i} {j} {v!r}\n" for i, j, v in triples)
+    for first, offset in sorted(offsets.items()):
+        stream.write(" ".join([str(first), *map(repr, offset.tolist())]) + "\n")
+    text = stream.getvalue() if output is None else None
+    return text, lambda y: turn @ np.asarray(y[:size], dtype=float)
 
 
 def run_jkopt(binary, m, options, directory):
-    text, multipliers = jkopt_input(m)
     problem, point = directory / "problem.txt", directory / "point.txt"
-    problem.write_text(text)
+    with problem.open("w") as output:
+        _, multipliers = jkopt_input(m, output=output)
     point.unlink(missing_ok=True)
     command = [binary, problem, "--tolerance", str(options.tolerance), "--time-limit",
                str(options.time_limit), "--precision", options.precision,
@@ -396,7 +436,7 @@ def run_jkopt(binary, m, options, directory):
         command.extend(["--method", "auto"])
     try:  # The harness enforces the limit; this only guards against a hang.
         result = subprocess.run(command, capture_output=True, text=True, check=False,
-                                timeout=3 * options.time_limit + 30)
+                                timeout=3 * options.time_limit + (600 if m.a.nnz > 5_000_000 else 30))
     except subprocess.TimeoutExpired:
         return "Killed", False, math.inf, None, None
     row = next(csv.DictReader(result.stdout.splitlines(), delimiter="\t"), None)
@@ -462,6 +502,8 @@ def summarize(samples, options):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--large-socp", action="store_true",
+                        help="select the 18 large Mittelmann SOCPs instead of the 41-model panel")
     parser.add_argument("--only", nargs="+", help="instance names")
     parser.add_argument("--method", choices=("pdhg", "auto"), default="pdhg", help="jkopt only")
     parser.add_argument("--direct", action="store_true",
@@ -492,14 +534,20 @@ def main():
         parser.error("rounds, time limit and tolerance must be positive and finite")
     if len(set(options.solvers)) != len(options.solvers):
         parser.error("duplicate solver")
-    with (ROOT / "benchmarks/cblib.tsv").open() as handle:
-        lines = (line for line in handle if not line.startswith("#"))
-        cases = [case for case in csv.DictReader(lines, delimiter="\t")
-                 if options.only is None or case["name"] in options.only]
-    if options.only:
-        missing = set(options.only) - {case["name"] for case in cases}
-        if missing:
-            parser.error(f"unknown instances {sorted(missing)}")
+    if options.large_socp:
+        try:
+            cases = large_socp.selection(options.only)
+        except ValueError as error:
+            parser.error(str(error))
+    else:
+        with (ROOT / "benchmarks/cblib.tsv").open() as handle:
+            lines = (line for line in handle if not line.startswith("#"))
+            cases = [case for case in csv.DictReader(lines, delimiter="\t")
+                     if options.only is None or case["name"] in options.only]
+        if options.only:
+            missing = set(options.only) - {case["name"] for case in cases}
+            if missing:
+                parser.error(f"unknown instances {sorted(missing)}")
     for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS",
                      "RAYON_NUM_THREADS"):
         os.environ[variable] = "1"  # Inherited by every solver process.
