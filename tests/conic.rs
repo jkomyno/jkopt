@@ -1204,3 +1204,100 @@ fn scaled_minimax_uses_all_tail_coordinates_and_respects_new_bounds() {
     assert_eq!(fixed.status, Status::Optimal, "{fixed:?}");
     assert!((fixed.objective + 33_f64.sqrt()).abs() < 1e-6);
 }
+
+#[cfg(feature = "direct")]
+#[test]
+fn scaled_affine_cones_with_shared_variables_and_interleaved_rows() {
+    // At u = 2 both heads equal t and both tails are (v,w).
+    // Weighting their supporting planes by 8/13 and 5/13 cancels u,
+    // giving t >= (3v + 4w)/5 >= 5. Also u + q = 3 and r <= 7.
+    for (a, b) in [(1., 1.), (1e-3, 1e3), (1e3, 1e-3)] {
+        for sign in [1., -1.] {
+            let build = if sign > 0. {
+                Problem::minimize
+            } else {
+                Problem::maximize
+            };
+
+            let mut lo = vec![f64::NEG_INFINITY; 8];
+            let mut hi = vec![f64::INFINITY; 8];
+            lo[3] = -12.;
+            hi[3] = -8.;
+            lo[7] = 3.;
+            hi[7] = 3.;
+            let p = build(
+                vec![sign, 2. * sign, 0., 0., 2. * sign, -sign],
+                Csr::from_triplets(
+                    8,
+                    6,
+                    [
+                        (0, 0, a),
+                        (0, 1, a),
+                        (1, 2, a),
+                        (2, 3, a),
+                        (3, 3, -2.),
+                        (4, 0, b),
+                        (4, 1, -b),
+                        (5, 1, b),
+                        (5, 2, b),
+                        (6, 3, b),
+                        (7, 1, 1.),
+                        (7, 4, 1.),
+                    ],
+                )
+                .unwrap(),
+                Bounds::new(lo, hi).unwrap(),
+                Bounds::new(
+                    vec![f64::NEG_INFINITY, -5., 3., -10., -10., 0.],
+                    vec![f64::INFINITY, 5., 7., 10., 10., 7.],
+                )
+                .unwrap(),
+            )
+            .unwrap()
+            .with_cones(vec![
+                SecondOrderCone::new(0, vec![-2. * a, 0., 0.]).unwrap(),
+                SecondOrderCone::new(4, vec![2. * b, -2. * b, 0.]).unwrap(),
+            ])
+            .unwrap();
+
+            let mut solver = Solver::new_socp(
+                &p,
+                Settings {
+                    iteration_limit: 64,
+                    tolerance: 1e-9,
+                    ..Settings::default()
+                },
+            )
+            .unwrap();
+            let r = solver.solve();
+            assert_eq!(r.status, Status::Optimal, "{r:?}");
+            assert!((r.objective - 4. * sign).abs() < 1e-7);
+            assert!((r.dual_objective - 4. * sign).abs() < 1e-7);
+            assert!((a * r.y[0] - sign * 8. / 13.).abs() < 1e-5);
+            assert!((b * r.y[4] - sign * 5. / 13.).abs() < 1e-5);
+            assert!((r.y[3] + sign * 0.4).abs() < 1e-5);
+            assert!((r.y[7] - sign * 2.).abs() < 1e-7);
+            assert_eq!(solver.solve().iterations, 0);
+
+            // Reflect w and tighten the cap on r. The opposite side of
+            // the ranged row must now carry the price.
+            let mut rows = p.row_bounds().lower().to_vec();
+            let mut upper = p.row_bounds().upper().to_vec();
+            rows[3] = 8.;
+            upper[3] = 12.;
+            solver
+                .set_row_bounds(Bounds::new(rows, upper).unwrap())
+                .unwrap();
+
+            let mut caps = p.var_bounds().upper().to_vec();
+            caps[5] = 6.;
+            solver
+                .set_var_bounds(Bounds::new(p.var_bounds().lower().to_vec(), caps).unwrap())
+                .unwrap();
+            let edited = solver.solve();
+            assert_eq!(edited.status, Status::Optimal, "{edited:?}");
+            assert!((edited.objective - 5. * sign).abs() < 1e-7);
+            assert!((edited.y[3] - sign * 0.4).abs() < 1e-5);
+        }
+    }
+}

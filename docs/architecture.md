@@ -2,7 +2,7 @@
 
 jkopt solves linear, convex quadratic, and second-order cone programs. PDHG
 runs on CPU or GPU. Quadratic objectives and cones use one CPU thread or
-one device. An optional direct CPU solver supports LPs and QPs. Every reported
+one device. The optional `direct` feature supports LPs, QPs and SOCPs. Every reported
 residual is measured in `f64` on the original problem.
 
 This guide says which module owns what, how a solve flows, and where to check a
@@ -38,7 +38,8 @@ offset. The model is always `f64`.
 | [`pdlp`](../src/pdlp/mod.rs) | `Solver`, the session. It owns the solve loop: restarts, the primal weight, termination, and the `f64` center. |
 | [`pdlp::engine`](../src/pdlp/engine.rs) | The `Engine` trait and `CpuEngine`. An engine owns the scaled matrix and the iterates in its working precision. |
 | [`pdlp::conic`](../src/pdlp/conic.rs) | CPU Condat–Vũ steps and second-order cone projections. |
-| [`pdlp::auto`](../src/pdlp/auto.rs) | CPU LP method selection, reversible equality pivots and original-unit recovery. |
+| [`pdlp::conic::dense`](../src/pdlp/conic/dense.rs) | Predictor-corrector iterations for standard cone programs and [affine duals](../src/pdlp/conic/dense/affine.rs). |
+| [`pdlp::auto`](../src/pdlp/auto.rs) | CPU method selection, reversible equality pivots and original-unit recovery. |
 | [`pdlp::simplex`](../src/pdlp/simplex.rs) | Bounded-variable primal and dual revised simplex with a reusable sparse factorization. |
 | [`pdlp::direct`](../src/pdlp/direct.rs) | Sparse LDLᵀ factorization and ADMM with cached factors. |
 | [`pdlp::sensitivity`](../src/pdlp/sensitivity.rs) | Forward and reverse derivatives of LP and QP solutions. |
@@ -57,6 +58,27 @@ all unsafe code of the project, and the solver forbids it.
 Process I/O lives in [`src/main.rs`](../src/main.rs). Benchmark programs live
 in [`benchmarks/harnesses/`](../benchmarks/harnesses) and use only the public
 interface.
+
+## Affine SOCPs
+
+With `direct`, `Solver::new_socp` can solve small affine cone programs on
+one CPU thread in `f64`. It tries the dual after the existing reductions.
+For a linear objective in minimization form, write each finite lower or
+upper bound as a nonnegative slack. Stack those slacks and the affine cone
+blocks into `Gx + h ∈ K`. Variables can appear in any number of blocks.
+
+The dual minimizes `hᵀz` subject to `Gᵀz = c` and `z ∈ K`. Its Newton
+system has one equation per original variable. The solver scales each
+cone as a unit and each equation independently. After undoing scaling,
+the negative equality prices give the original primal point. Subtracting
+upper from lower multipliers recovers ranged row prices. Each candidate
+must pass the original feasibility, stationarity and gap tests.
+
+The trial requires at least 64 iterations in the caller's budget and
+allows up to 192 variables, 16,384 input rows and one million dense
+matrix entries. It needs at least as many slack coordinates as variables.
+The trial shares the existing Newton budget and leaves PDHG as the
+fallback for unsupported models or unsuccessful solves.
 
 ## Automatic LP selection
 

@@ -607,6 +607,8 @@ impl Solver {
     /// epigraph variable can use a reduced predictor-corrector solve.
     /// Dense equality systems with disjoint variable cones can try a
     /// primal-dual predictor-corrector step with the same budget.
+    /// Small affine cone programs can also use this method on the dual,
+    /// including shared variables, offsets and two-sided bounds.
     /// Each Newton step, refinement step or full assignment pass
     /// (including up to 32 sweeps over active choices) counts against the
     /// same iteration budget. See [`Self::new_lp`] for an example.
@@ -697,8 +699,14 @@ impl Solver {
             .or_else(|| {
                 super::direct::minimax::solve(p, settings, start, &mut iterations, &mut partial)
             })
-            && let Some(result) = self.accept(&point, iterations, start)
+            .or_else(|| super::conic::dense::solve_affine(p, settings, start, &mut iterations))
+            && let Some(mut result) = self.accept(&point, iterations, start)
         {
+            // Polishing and the final original-model check share the deadline.
+            if settings.expired(start) {
+                result.status = Status::TimeLimit;
+            }
+
             self.center = point;
             return result;
         }

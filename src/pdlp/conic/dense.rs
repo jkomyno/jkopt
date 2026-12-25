@@ -2,6 +2,10 @@
 //! of nonnegative and Lorentz cones. Factor the small equality system once
 //! per iteration, then reuse it for both directions.
 
+mod affine;
+
+pub(in crate::pdlp) use affine::solve as solve_affine;
+
 use super::super::{Instant, Point, Problem, Settings, kkt};
 use super::exhausted;
 use core::ops::Range;
@@ -192,7 +196,7 @@ pub(in crate::pdlp) fn solve(
         return None;
     }
 
-    let (cone_start, mut blocks) = structure(p)?;
+    let (cone_start, blocks) = structure(p)?;
     let n = p.num_vars();
     let first = blocks.iter().find(|b| b.cols.len() > 1)?.cols.start;
     let mut links = Vec::new();
@@ -253,12 +257,57 @@ pub(in crate::pdlp) fn solve(
         }
     }
 
+    let system = System {
+        at,
+        blocks,
+        links,
+        cost: p.objective().iter().map(|c| p.sense().sign() * c).collect(),
+        bounds: &p.row_bounds().lower()[..cone_start],
+    };
+
+    newton(system, p, settings, start, used, |x, y, s, point| {
+        point.x.copy_from_slice(x);
+        point.y[..cone_start].copy_from_slice(y);
+        point.y[cone_start..].copy_from_slice(&s[first..]);
+    })
+}
+
+// Standard form min costᵀx, A x = b, x in a product of self-dual cones.
+// Only the unprojected equations are stored in Aᵀ.
+struct System<'a> {
+    at: Mat<f64>,
+    blocks: Vec<Block>,
+    links: Vec<Link>,
+    cost: Vec<f64>,
+    bounds: &'a [f64],
+}
+
+fn newton(
+    system: System<'_>,
+    p: &Problem,
+    settings: &Settings,
+    start: Instant,
+    used: &mut u64,
+    mut recover: impl FnMut(&[f64], &[f64], &[f64], &mut Point),
+) -> Option<Point> {
+    let System {
+        at,
+        mut blocks,
+        mut links,
+        cost,
+        bounds,
+    } = system;
+    let (n, m) = (at.nrows(), at.ncols());
     let mut point = Point::zero(p);
+
+    let mut primal = vec![0.; n];
+
+    let mut prices = vec![0.; bounds.len()];
 
     let mut s = vec![0.; n];
 
     for block in &blocks {
-        point.x[block.cols.start] = 1.;
+        primal[block.cols.start] = 1.;
         s[block.cols.start] = 1.;
     }
 
@@ -277,8 +326,8 @@ pub(in crate::pdlp) fn solve(
         *used += 1;
         settings.report(*used);
 
-        let x = &mut point.x;
-        let y = &mut point.y[..cone_start];
+        let x = &mut primal;
+        let y = &mut prices;
 
         for block in &mut blocks {
             if block.scale(x, &s, &mut w).is_none() {
@@ -286,18 +335,13 @@ pub(in crate::pdlp) fn solve(
             }
         }
 
-        let mut rd: Vec<_> = p
-            .objective()
-            .iter()
-            .zip(&s)
-            .map(|(c, s)| p.sense().sign() * c - s)
-            .collect();
+        let mut rd: Vec<_> = cost.iter().zip(&s).map(|(c, s)| c - s).collect();
 
         let mut rp = vec![0.; m];
 
         for i in 0..m {
             let a = at.col_as_slice(i);
-            rp[i] = p.row_bounds().lower()[i] - dot(a, x);
+            rp[i] = bounds[i] - dot(a, x);
 
             for (r, coef) in rd.iter_mut().zip(a) {
                 *r -= y[i] * coef;
@@ -333,7 +377,7 @@ pub(in crate::pdlp) fn solve(
                 local[k] /= l.norm;
             }
 
-            l.rhs = (p.row_bounds().lower()[l.row] - x[j] + x[h]) / l.norm;
+            l.rhs = (bounds[l.row] - x[j] + x[h]) / l.norm;
 
             for (i, r) in rp.iter_mut().enumerate() {
                 let col = scaled.col_as_slice_mut(i);
@@ -486,7 +530,7 @@ pub(in crate::pdlp) fn solve(
             }
         }
 
-        point.y[cone_start..].copy_from_slice(&s[first..]);
+        recover(x, y, &s, &mut point);
         let check = kkt::evaluate(p, &point.x, &point.y, &mut products);
 
         let error = check.worst();
