@@ -40,7 +40,7 @@ The Rust harnesses above run separately and print TSV to standard output.
 | Smooth nonlinear | [SQP and L-BFGS](nlp.md) | [Large constrained problems](nlp.md#large-constrained-problems) |
 | Linear | [Netlib](netlib.md) | [Simplex](netlib.md#simplex) · [Infeasibility checks](netlib.md#independent-infeasibility-checks) |
 | Quadratic | [Maros–Mészáros](maros.md) | [Solver comparisons](maros-comparison.md) |
-| Second-order cone | [CBLIB](conic.md) | [Certificates](socp-certificates.md) |
+| Second-order cone | [CBLIB](conic.md) | [Affine cones](conic.md#general-affine-cone-programs) · [Certificates](socp-certificates.md) |
 | Mixed integer | [MIPLIB](milp.md) | [Gap comparisons](solver-recovery.md#mixed-integer-results) · [Holdout](holdout.md) |
 | Control | [MPC and clearance](control.md) | [Robust MPC](robust-mpc.md) |
 | PyTorch | [Layers](layers.md) | [Higher derivatives](layers.md#higher-derivatives-and-replay) · [H100](layers.md#h100-paired-layer-runs) |

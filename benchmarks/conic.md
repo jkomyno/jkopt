@@ -1,15 +1,16 @@
 # CBLIB second-order cone programs
 
-[Sparse minimax results](minimax.md) cover the newer automatic solver on this panel.
+For newer automatic solver results see [sparse minimax](minimax.md)
+and [general affine cone programs](#general-affine-cone-programs).
 
-This CPU snapshot predates the boost and workgroup changes. See the [follow-up review](solver-review.md) for the Metal checks.
+The original CPU snapshot below predates the boost and workgroup changes. See the [follow-up review](solver-review.md) for the Metal checks.
 
 This page compares jkopt with Clarabel, SCS and ECOS on 41 public continuous
 second-order cone programs from [CBLIB](https://cblib.zib.de). Before this run,
 jkopt's cone support had been measured on one synthetic SOCP only (see "Control QP
 and clearance SOCP" in [README.md](README.md)). No solver was tuned for this page.
 
-## Result
+## Original result
 
 jkopt verified 9 of 41 instances at `1e-6` and 14 of 41 at `1e-4`. Clarabel and ECOS
 each verified 18 at `1e-6`. SCS verified 11 at `1e-6` and 13 at `1e-4`. Every
@@ -349,3 +350,48 @@ uv run --no-project --python 3.14 --with clarabel==0.11.1 --with ecos==2.0.14 --
   It is dominated by a few families: nine `chainsing`, eight `sched`, eight
   `nql`/`qssp` and five `joint_FC`.
 - ECOS's iteration limit (100) was left at its default.
+
+## General affine cone programs
+
+The [affine dual solver](../docs/architecture.md#affine-socps) verified
+**64 of 64** small generated models, up from **45** on `d7aa357`.
+Both builds used `direct`, automatic selection, one Apple M5 Pro CPU thread,
+`f64`, 50 ms including setup, and tolerance `1e-8`. A model counts only
+when it passed all three cold runs. Solver order alternates by seed and
+round. [Raw runs](results/affine-socp.tsv) include every timeout.
+
+| Generated models | Before | After |
+| --- | ---: | ---: |
+| Dense overlapping cones | 11/16 | 16/16 |
+| Interleaved equalities | 12/16 | 16/16 |
+| Cone scales from 10⁻³ to 10³ | 10/16 | 16/16 |
+| Sparse coefficients and inactive cones | 12/16 | 16/16 |
+
+In each round the baseline timed out on 16 models. Three more reported
+`Optimal` with acceptable residuals but missed the known objective by
+more than the relative tolerance. All 192 new runs passed both checks.
+
+On the 45 models verified by both builds, the median paired speedup was
+**4.72×**. Each pair compares the medians of its three setup and solve
+times. These cases isolate the effect of dualization on small programs.
+On the [41 public CBLIB models](results/affine-cblib.tsv) with a one-second
+budget and tolerance `1e-6`, both builds verified the same 30 with identical
+objectives and residuals. The other 11 timed out in both runs.
+
+The [generator](../scripts/compare_affine_socp.py) uses four seeds at each
+of 4, 16, 48 and 96 variables. It chooses a feasible point and constructs
+complementary cone values `(1,u)` and prices proportional to `(1,−u)`
+for unit vectors `u`. Inactive cones have zero prices. Setting the cost to
+`Gᵀz` makes the chosen point optimal. The script checks this reference at
+`1e-12` before solving. It applies the [independent residual check](#the-check)
+and also requires `|p − p*| / (1 + |p| + |p*|) ≤ 1e-8`.
+
+Build the CBLIB harness on each revision and save the executable paths
+as `before` and `after`. The generated cases require no model downloads.
+
+```sh
+mise exec -- cargo bench --locked --features direct --bench cblib --no-run
+mise exec -- uv run scripts/compare_affine_socp.py "$before" "$after"
+mise exec -- uv run scripts/fetch_cblib.py
+mise exec -- uv run scripts/compare_cblib.py --method auto --jkopt-pair "$before" "$after" --time-limit 1 --tolerance 1e-6
+```
