@@ -12,7 +12,6 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
-    Envelope,
     Ramps(Demand),
     Bound,
 }
@@ -184,6 +183,95 @@ impl Unit {
         tangent.mul_add(end, intercept).next_down()
     }
 
+    fn estimate(&self, price: f64, w: f64) -> f64 {
+        self.fixed + (self.linear + self.square * 0.5 * w) * w - price * (self.low + self.range * w)
+    }
+
+    // Only the price proposals use independent period envelopes. Preprice
+    // the full range and the few distances where either ramp clips it.
+    fn envelope_price(&self, prices: &[f64]) -> (f64, u64) {
+        let h = prices.len();
+        let wanted: Vec<_> = prices
+            .iter()
+            .map(|&v| ((v * self.range - self.linear) / self.square).clamp(0., 1.))
+            .collect();
+        let cost = |t: usize, hi: f64| {
+            let lo = self.minimum(t);
+
+            if lo > hi || hi < 0. {
+                return f64::INFINITY;
+            }
+
+            let w = wanted[t].min(hi / self.range).max(lo / self.range);
+            self.estimate(prices[t], w)
+        };
+
+        let rise: Vec<_> = (0..h)
+            .map(|d| self.forward(0, d, false))
+            .take_while(|&v| v < self.range)
+            .collect();
+        let fall: Vec<_> = (0..h)
+            .map(|d| (d as f64 * self.fall).next_up())
+            .take_while(|&v| v < self.range)
+            .collect();
+        let mut table = Vec::with_capacity((1 + rise.len() + fall.len()) * h);
+
+        for &cap in std::iter::once(&self.range).chain(&rise).chain(&fall) {
+            for t in 0..h {
+                table.push(cost(t, cap));
+            }
+        }
+
+        let shutdown = &table[(1 + rise.len()) * h..];
+        let mut current = None;
+        let mut caps = vec![0.; h];
+        let mut prefix = vec![0.; h + 1];
+
+        self.plan(|start, end, initial| {
+            // All runs beginning together share the same prefix before
+            // the shutdown ramp binds. Keep the original addition order.
+            if current != Some(start) {
+                current = Some(start);
+                prefix[start] = 0.;
+
+                for t in start..h {
+                    let period = if initial {
+                        caps[t] = self.range.min(self.forward(0, t, true));
+                        cost(t, caps[t])
+                    } else if let Some(&v) = rise.get(t - start) {
+                        caps[t] = v;
+                        table[(1 + t - start) * h + t]
+                    } else {
+                        caps[t] = self.range;
+                        table[t]
+                    };
+
+                    prefix[t + 1] = prefix[t] + period;
+                }
+            }
+
+            let mut first = end;
+
+            if end < h {
+                while first > start && fall.get(end - first).is_some_and(|&v| v < caps[first - 1]) {
+                    first -= 1;
+                }
+            }
+
+            let mut value = prefix[first];
+
+            for t in first..end {
+                value += shutdown[(end - 1 - t) * h + t];
+            }
+
+            if initial {
+                value
+            } else {
+                (value + self.fee).next_down()
+            }
+        })
+    }
+
     fn price(&self, prices: &[f64], mode: Mode) -> (f64, u64) {
         self.price_intervals(prices, mode, |_, _, _| {})
     }
@@ -251,9 +339,7 @@ impl Unit {
                 }
                 let w = periods[t].desired.min(hi / self.range).max(lo / self.range);
 
-                if mode != Mode::Envelope {
-                    bounds.push((lo, hi));
-                }
+                bounds.push((lo, hi));
                 if matches!(mode, Mode::Ramps(_)) {
                     let q = w * self.range;
                     ramp |= t > start && (q - prev > self.rise || prev - q > self.fall);
@@ -263,8 +349,7 @@ impl Unit {
                 if mode == Mode::Bound {
                     value = (value + self.lower(prices[t], w, lo, hi)).next_down();
                 } else {
-                    value += self.fixed + (self.linear + self.square * 0.5 * w) * w
-                        - prices[t] * (self.low + self.range * w);
+                    value += self.estimate(prices[t], w);
                 }
             }
 
@@ -402,7 +487,7 @@ impl Fleet {
                     return None;
                 }
 
-                let (v, mask) = unit.price(&trial, Mode::Envelope);
+                let (v, mask) = unit.envelope_price(&trial);
 
                 if pool.len() < 16 && !pool.contains(&mask) {
                     pool.push(mask);
@@ -703,6 +788,59 @@ mod tests {
     use super::{Demand, Mode};
 
     #[test]
+    fn run_prices_match_direct_startup_and_shutdown_costs() {
+        for (initial, hold, rise, fall) in [
+            (false, 0, 1., 1.),
+            (false, 2, 2., 0.75),
+            (true, 0, 0.75, 2.),
+            (true, 4, 2.5, 0.5),
+            (false, 0, 5., 5.),
+        ] {
+            let mut unit = generator(7, initial, hold);
+            unit.rise = rise;
+            unit.fall = fall;
+            unit.to = if initial { unit.from + rise } else { 0. };
+
+            for prices in [
+                [8.; 7],
+                [0., 4., 11., -2., 1., 9., -4.],
+                [-4., 9., 1., 0., 5., 4., 6.],
+            ] {
+                let (price, mask) = unit.envelope_price(&prices);
+                let direct = unit.plan(|start, end, initial| {
+                    let mut cost = 0.;
+
+                    for t in start..end {
+                        let lo = unit.minimum(t);
+                        let mut hi = unit.range.min(unit.forward(start, t, initial));
+
+                        if end < prices.len() {
+                            hi = hi.min((unit.fall * (end - 1 - t) as f64).next_up());
+                        }
+                        if hi < lo {
+                            return f64::INFINITY;
+                        }
+
+                        let output = (prices[t] - 1.).clamp(lo, hi);
+                        cost += 3. + output + 0.5 * output * output - prices[t] * (1. + output);
+                    }
+
+                    if initial {
+                        cost
+                    } else {
+                        (cost + 2.).next_down()
+                    }
+                });
+
+                assert!(
+                    (price - direct.0).abs() < 1e-10,
+                    "{prices:?}: {price} vs {direct:?}, {mask}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn two_period_ramp_tightens_the_price_bound_in_both_directions() {
         let g = generator(2, true, 2);
 
@@ -711,7 +849,7 @@ mod tests {
             // With it, optimal excess outputs are 2 and 3, in price order.
             let (lower, mask) = g.price(&prices, Mode::Bound);
             assert_eq!(mask, 3);
-            assert!(g.price(&prices, Mode::Envelope).0 < lower - 0.4);
+            assert!(g.envelope_price(&prices).0 < lower - 0.4);
             assert!((-9.5000000001..=-9.5).contains(&lower), "{lower}");
         }
     }
@@ -930,6 +1068,7 @@ mod tests {
             }
         }
     }
+
     #[test]
     fn second_load_can_force_another_start() {
         let fleet = Fleet {
