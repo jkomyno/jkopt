@@ -4153,3 +4153,92 @@ mise exec -- uv run --no-project scripts/compare_cblib.py \
   --tolerance 1e-6 --rounds 5 --counters > paired-cones.tsv
 mise exec -- python3 scripts/report_cblib.py paired-cones.tsv
 ```
+
+## Final one-second mixed-integer cone comparison
+
+On the [full set of 47 models](misocp.tsv), the strict count rose
+from **26 to 29 in every round**. Five alternating pairs compared
+`1c9a633` with `e0a0a96`. The [complete results](results/climb/misocp-final.tsv)
+include a further three column orders on the ten power schedules.
+Both workers used the default release build, automatic method, CPU
+f64, one thread, one second, 100,000 nodes and 1e-6 tolerance.
+
+| Original order, five rounds | Before | After |
+| --- | ---: | ---: |
+| On-time feasible points | 235/235 | 235/235 |
+| Numerical closures | 185 | 224 |
+| Closed outside the published objective tolerance | 55 | 79 |
+| Strict passes | 130 | 145 |
+| Time limit | 50 | 11 |
+| Total solver time per round, median | 11.413 s | 8.302 s |
+| Total solver time per round, range | 11.303 to 11.478 s | 8.072 to 8.656 s |
+| Process instructions per round, median | 244.68 billion | 170.40 billion |
+
+The median paired reduction was 27.3% in solver time and 30.5% in
+instructions. All five totals fell on both measures. Instructions
+cover the full process. The comparison re-evaluates the objective
+and constraints in the original coordinates. The largest scaled
+linear and cone violations were below 1.55e-16 and 7.68e-17.
+All integer coordinates were integral. The largest relative objective
+reconstruction error was below 2.21e-16.
+
+Numerical closure requires a feasible point, optimal status, a
+reconstructed objective and a small reported gap. Strict acceptance
+also requires an on-time return and agreement with the published
+objective. Neither check independently proves the lower bound.
+The eleven earlier discrepancies on service and shipping models
+repeated in all five rounds. Five more schedules closed at costs
+below the published values in 24 calls. The [separate decimal
+replay](#replaying-all-ten-power-schedules) checks feasibility and
+cost for the saved schedules.
+
+### The ten power schedules
+
+Every original-order pair improved both the incumbent and the
+bound. The median sum of the ten absolute gaps fell from 99,891.27
+to 4,082.12. Across 50 trials the largest relative gap fell from
+0.1588% to 0.0235%. `50_0_2_w`, `50_0_3_w` and `100_0_3_w` passed
+the strict check five times each. `100_0_2_w` and `100_0_4_w` timed
+out in all five trials. `100_0_1_w` missed once, in round three,
+with a relative gap of 1.64e-6. All 185 paired objectives and bounds
+outside this family tied within 1e-9 absolute or 1e-12 relative error.
+
+| Column order, 50 calls per build | Closures before → after | Strict passes before → after | New time limits | New node limits |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 0 → 39 | 0 → 15 | 11 | 0 |
+| Reversed | 0 → 40 | 0 → 15 | 1 | 9 |
+| Seed 317601 | 0 → 40 | 0 → 15 | 5 | 5 |
+| Seed 317602 | 0 → 40 | 0 → 15 | 5 | 5 |
+
+All 200 paired costs and all 200 paired lower bounds improved.
+All 400 calls returned feasible points within the deadline. The
+first build timed out 200 times. The final build closed 159 gaps,
+of which 60 passed the strict comparison. It stopped 22 times at
+the time limit and 19 times at the node limit. These counts apply
+to the recorded machine load. The [earlier comparisons](#consistent-generator-order)
+include slower runs and the separate five-second controls.
+
+The two build labels retain their meaning when the execution order
+rotates. The result table uses `original` for the unpermuted input.
+The harness undoes each permutation before scoring the point.
+To reproduce on macOS, use the `misocp` release harness from the
+two revisions as `before` and `after`. Omit `--instructions` on
+hosts without the macOS counters.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 RAYON_NUM_THREADS=1
+for order in original reverse 317601 317602; do
+  set --
+  if test "$order" != original; then
+    set -- --column-order "$order"
+    for size in 50 100; do
+      for index in 1 2 3 4 5; do
+        set -- "$@" --case "${size}_0_${index}_w"
+      done
+    done
+  fi
+  mise exec -- uv run --no-project scripts/compare_misocp.py \
+    --jkopt-pair "$before" "$after" --solver jkopt --time-limit 1 \
+    --node-limit 100000 --rounds 5 --instructions "$@" > "$order.tsv"
+done
+```

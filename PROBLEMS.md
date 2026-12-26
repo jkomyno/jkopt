@@ -117,10 +117,12 @@ builds on the [plate study](benchmarks/plates.md),
    remain. In [15 more pairs per order](benchmarks/hillclimb.md#replaying-both-orders-on-fresh-schedules),
    median costs tied on 10727 and 10942 in both orders. All 120
    calls timed out. Reserve seeds above 10950.
-6. **Close the ten remaining [MISOCP gaps](#mixed-integer-conic-programs).**
-   Every remaining timeout is a unit-commitment model. Test stronger bounds
-   for partial schedules while retaining the checked incumbent and sharing
-   the original time, node and iteration budgets.
+6. **Close the remaining [unit-commitment gaps](#mixed-integer-conic-programs).**
+   On [four column layouts](benchmarks/hillclimb.md#consistent-generator-order)
+   eight of ten models closed at 100,000 nodes with a five-second
+   ceiling. Three passed the strict comparison. Tighten the bounds
+   on `100_0_2_w` and `100_0_4_w`. Retain the checked schedules
+   and test the one-second limit separately.
 
 ## Algorithm and device selection
 
@@ -279,10 +281,11 @@ bounds have no Lean optimality proof.
   All 28 points remained feasible on time with the same 18 closed gaps.
   At 50 ms and separately at two nodes, all ten unit-commitment models
   returned feasible schedules.
-- [ ] Close the [ten unit-commitment gaps](benchmarks/misocp-search.md#remaining-unit-commitment-gaps).
-  Across three rounds the median gap fell from 24.18% to 0.0732% and the
-  median difference from the reference fell from 11.11% to 0.0126%.
-  All ten still time out. Start with `50_0_1_w`, the widest gap at 0.1588%.
+- [ ] Close the remaining gaps in the [ten original unit-commitment cases](benchmarks/misocp-search.md#remaining-unit-commitment-gaps).
+  Across the first three rounds the median gap fell from 24.18% to
+  0.0732% and the median difference from the reference fell from
+  11.11% to 0.0126%. All ten timed out in that study. The widest
+  gap was 0.1588% on `50_0_1_w`.
   [Initial capacity and ramp pricing](benchmarks/hillclimb.md#five-paired-commitment-trials)
   reduced the median gap to 0.0430% and the widest to 0.0935% over
   five pairs. All ten median bounds and costs improved. The 50 ms
@@ -322,7 +325,7 @@ bounds have no Lean optimality proof.
   closed `100_0_5_w`. Per-capacity bounds retained all five
   closures and 15/15 reordered repeats. The checked cost is 35.38
   below the reference. Four of ten gaps closed and two passed
-  the strict comparison. Six gaps remain open.
+  the strict comparison. Six gaps remained open at that stage.
   [Hourly imbalance prices](benchmarks/hillclimb.md#pricing-unmet-hourly-demand)
   and [consistent column ordering](benchmarks/hillclimb.md#consistent-generator-order)
   now close eight gaps on each of four column layouts at 100,000
@@ -331,6 +334,12 @@ bounds have no Lean optimality proof.
   3,526.52 and 380.38 wide. Sorting weakened the first model's bound
   under all three reordered layouts. At one second the four layouts
   together improved from 96/200 to 112/200 numerical closures.
+  The [full one-second comparison](benchmarks/hillclimb.md#final-one-second-mixed-integer-cone-comparison)
+  raised strict passes from 26 to 29 of 47 in every round.
+  Numerical closures rose from 185 to 224 of 235. All points
+  were feasible and on time. Median total solve time fell from
+  11.41 to 8.30 s. Seventy-nine closures missed the published
+  objective tolerance.
 - [x] Test these reductions on unseen models and permuted columns. Include
   non-dominant service tiers, correlated risk columns and varying ramp
   limits. Check small cases by enumeration and preserve the general
