@@ -273,6 +273,7 @@ struct Embedding {
     cost: Vec<f64>,
     var_lower: Vec<f64>,
     var_upper: Vec<f64>,
+    common_bounds: Option<(f64, f64)>,
     scale_columns: Option<Vec<usize>>,
     row_lower: Vec<f64>,
     row_upper: Vec<f64>,
@@ -286,6 +287,16 @@ impl Embedding {
         vars: (Vec<f64>, Vec<f64>),
         rows: (Vec<f64>, Vec<f64>),
     ) -> Self {
+        let uniform = |bounds: &[f64]| {
+            let &first = bounds.first()?;
+
+            bounds
+                .iter()
+                .all(|b| b.to_bits() == first.to_bits())
+                .then_some(first)
+        };
+        let common_bounds = uniform(&vars.0).zip(uniform(&vars.1));
+
         // Row terms cost less than column terms, so gathering their
         // indices pays off only on sparser systems.
         let scale_columns = scale_terms(&vars.0, &vars.1, cost.len() / 2, |j| cost[j] != 0.);
@@ -297,6 +308,7 @@ impl Embedding {
             cost,
             var_lower: vars.0,
             var_upper: vars.1,
+            common_bounds,
             scale_columns,
             row_lower: rows.0,
             row_upper: rows.1,
@@ -420,15 +432,23 @@ impl Embedding {
             self.primal_scale(&out.x, steps, tau_tilde, histories[1].start());
         histories[1].push(tau);
 
-        for (((x, &c), &lower), &upper) in out
-            .x
-            .iter_mut()
-            .zip(&self.cost)
-            .zip(&self.var_lower)
-            .zip(&self.var_upper)
-        {
+        if let Some((lower, upper)) = self.common_bounds {
             let (lo, hi) = scaled_box(lower, upper, tau);
-            *x = (*x - eta * c * tau).clamp(lo, hi);
+
+            for (x, &c) in out.x.iter_mut().zip(&self.cost) {
+                *x = (*x - eta * c * tau).clamp(lo, hi);
+            }
+        } else {
+            for (((x, &c), &lower), &upper) in out
+                .x
+                .iter_mut()
+                .zip(&self.cost)
+                .zip(&self.var_lower)
+                .zip(&self.var_upper)
+            {
+                let (lo, hi) = scaled_box(lower, upper, tau);
+                *x = (*x - eta * c * tau).clamp(lo, hi);
+            }
         }
 
         out.tau = tau;
@@ -3503,6 +3523,36 @@ mod tests {
                 (s - expected).abs() <= 1e-6 * (1.0 + expected),
                 "{s} vs {expected}"
             );
+        }
+    }
+
+    #[test]
+    fn uniform_bounds_scale_with_the_implicit_primal_step() {
+        let steps = Steps {
+            primal: 0.5,
+            dual: 0.5,
+            homogeneous: 0.5,
+        };
+        let z = Homogeneous {
+            tau: 0.5,
+            x: vec![-1., 0.5, 1.5, 2.25],
+            alpha: 0.,
+            y: vec![0.],
+        };
+
+        // With upper bound 2 the last coordinate pushes τ from 0.5
+        // to (0.5 + 2 × 2.25) / (1 + 4). An open box leaves τ alone.
+        for (upper, tau, last) in [(2., 1., 2.), (f64::INFINITY, 0.5, 2.25)] {
+            let embedding = Embedding::new(
+                Csr::from_triplets(1, 4, []).unwrap(),
+                vec![0.; 4],
+                (vec![0.; 4], vec![upper; 4]),
+                (vec![0.], vec![0.]),
+            );
+            let next = image(&embedding, steps, &z);
+
+            assert_eq!(next.tau, tau);
+            assert_eq!(next.x, [0., 0.5, 1.5, last]);
         }
     }
 
