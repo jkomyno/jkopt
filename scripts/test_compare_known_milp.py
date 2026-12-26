@@ -1,0 +1,63 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["highspy==1.16.1", "numpy==2.5.5"]
+# ///
+import csv
+import io
+import unittest
+from contextlib import redirect_stdout
+from fractions import Fraction
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from compare_known_milp import run_panel
+
+
+class KnownPanel(unittest.TestCase):
+    def run_models(self, check):
+        def cases(suite, seed, count):
+            yield seed, 7, Fraction(2, 3)
+
+        def mps(case, order=None):
+            return f"{case}:{order}"
+
+        def worker(binary, path, reference, nodes, point):
+            self.assertEqual(reference["original"], "7:None")
+            self.assertEqual(path.read_text(), "7:13")
+            self.assertFalse(point.exists())
+            point.write_text(binary.name)
+            return {"status": "NodeLimit", "check": check}
+
+        options = SimpleNamespace(
+            binaries=[Path("a"), Path("b")],
+            suite="test",
+            seed=1,
+            count=1,
+            nodes=[1, 1],
+            orders=["13"],
+            rounds=2,
+        )
+        self.output = io.StringIO()
+        with (
+            patch("compare_known_milp.solve_checked", worker),
+            redirect_stdout(self.output),
+        ):
+            run_panel(options, cases, mps, lambda case: {"jobs": case})
+
+    def test_orders_positions_and_fresh_paths(self):
+        self.run_models("")
+        rows = list(csv.DictReader(self.output.getvalue().splitlines(), delimiter="\t"))
+        self.assertEqual([r["build"] for r in rows], list("10011001"))
+        self.assertEqual([r["position"] for r in rows], list("12121212"))
+        self.assertTrue(all(r["exact"] == "2/3" and r["jobs"] == "7" for r in rows))
+        self.assertTrue(all(r["bound"] == r["check"] == "-" for r in rows))
+
+    def test_report_every_failure_before_exit(self):
+        with self.assertRaisesRegex(SystemExit, "8 failed claims"):
+            self.run_models("bad bound")
+        self.assertEqual(self.output.getvalue().count("bad bound"), 8)
+
+
+if __name__ == "__main__":
+    unittest.main()

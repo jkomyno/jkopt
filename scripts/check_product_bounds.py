@@ -11,14 +11,9 @@ The small panel enumerates assignments. The larger one enumerates vertices
 in a different space and minimizes over bits by sorting.
 """
 
-import argparse
-import csv
-import sys
 from fractions import Fraction
 from itertools import accumulate, combinations
-from pathlib import Path
 from random import Random
-from tempfile import TemporaryDirectory
 from typing import NamedTuple
 
 # Intercept, u coefficient, v coefficient.
@@ -329,111 +324,12 @@ def cases(suite, seed, count):
             yield seed + i, p, sorted_optimum(p)
 
 
-def main():
-    from compare_miplib import solve_checked
-
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binaries", type=Path, nargs="+")
-    parser.add_argument(
-        "--suite", choices=["small", "overlap", "dyadic", "grouped"], default="small"
-    )
-    parser.add_argument("--seed", type=int, default=472010)
-    parser.add_argument("--count", type=int, default=24)
-    parser.add_argument("--rounds", type=int, default=1)
-    parser.add_argument("--orders", nargs="+", default=["original", "reverse"])
-    parser.add_argument("--nodes", type=int, nargs="+", default=[1, 100000])
-    opts = parser.parse_args()
-    if min(opts.count, opts.rounds, *opts.nodes) < 1:
-        parser.error("counts, rounds and node limits must be positive")
-    builds = [p.resolve() for p in opts.binaries]
-    orders = []
-    for label in opts.orders:
-        if label == "original":
-            orders.append(None)
-        elif label == "reverse":
-            orders.append(label)
-        else:
-            try:
-                orders.append(int(label))
-            except ValueError:
-                parser.error("orders must be original, reverse or an integer seed")
-
-    fields = [
-        "suite",
-        "seed",
-        "size",
-        "axes",
-        "order",
-        "node_limit",
-        "round",
-        "position",
-        "build",
-        "exact",
-        "status",
-        "objective",
-        "bound",
-        "gap",
-        "nodes",
-        "iterations",
-        "first_incumbent_s",
-        "solve_s",
-        "wall_s",
-        "peak_mib",
-        "residual",
-        "root_bound",
-        "strengthened_bound",
-        "verified",
-        "accepted",
-        "check",
-    ]
-    out = csv.DictWriter(
-        sys.stdout,
-        fields,
-        delimiter="\t",
-        lineterminator="\n",
-        extrasaction="ignore",
-        restval="-",
-    )
-    out.writeheader()
-    errors = 0
-    for seed, case, exact in cases(opts.suite, opts.seed, opts.count):
-        reference = {
-            "status": "opt",
-            "objective": format(float(exact), ".17g"),
-            "original": mps(case),
-        }
-        for label, order in zip(opts.orders, orders, strict=True):
-            text = mps(case, order)
-            for nodes in opts.nodes:
-                for repeat in range(opts.rounds):
-                    with TemporaryDirectory() as work:
-                        path = Path(work) / "shortfall.mps"
-                        path.write_text(text)
-                        for pos in range(len(builds)):
-                            index = (pos + seed + repeat) % len(builds)
-                            point = path.with_name(f"point{index}.tsv")
-                            result = solve_checked(
-                                builds[index], path, reference, nodes, point
-                            )
-                            errors += bool(result["check"])
-                            result.update(
-                                suite=opts.suite,
-                                seed=seed,
-                                size=len(case.switches),
-                                axes=1 + int(case.caps[1] > 0),
-                                order=label,
-                                node_limit=nodes,
-                                round=repeat + 1,
-                                position=pos + 1,
-                                build=index,
-                                exact=str(exact),
-                                check=result["check"] or "-",
-                            )
-                            out.writerow(result)
-                            sys.stdout.flush()
-    if errors:
-        raise SystemExit(f"{errors} failed claims")
+def dimensions(case):
+    return {"size": len(case.switches), "axes": 1 + int(case.caps[1] > 0)}
 
 
 if __name__ == "__main__":
-    main()
+    from compare_known_milp import panel_options, run_panel
+
+    opts = panel_options(__doc__, ("small", "overlap", "dyadic", "grouped"), 472010)
+    run_panel(opts, cases, mps, dimensions)

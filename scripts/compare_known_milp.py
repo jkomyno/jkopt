@@ -1,0 +1,114 @@
+"""Rotate fresh MILP workers against exact optima and the original MPS rows."""
+
+import argparse
+import csv
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from compare_miplib import solve_checked
+
+
+def panel_options(description, suites, seed):
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("binaries", type=Path, nargs="+")
+    parser.add_argument("--suite", choices=suites, default=suites[0])
+    parser.add_argument("--seed", type=int, default=seed)
+    parser.add_argument("--count", type=int, default=24)
+    parser.add_argument("--rounds", type=int, default=1)
+    parser.add_argument("--orders", nargs="+", default=["original", "reverse"])
+    parser.add_argument("--nodes", type=int, nargs="+", default=[1, 100000])
+    opts = parser.parse_args()
+    if min(opts.count, opts.rounds, *opts.nodes) < 1:
+        parser.error("counts, rounds and node limits must be positive")
+    for label in opts.orders:
+        if label not in ("original", "reverse"):
+            try:
+                int(label)
+            except ValueError:
+                parser.error("orders must be original, reverse or an integer seed")
+    return opts
+
+
+RESULT_FIELDS = (
+    "order",
+    "node_limit",
+    "round",
+    "position",
+    "build",
+    "exact",
+    "status",
+    "objective",
+    "bound",
+    "gap",
+    "nodes",
+    "iterations",
+    "first_incumbent_s",
+    "solve_s",
+    "wall_s",
+    "peak_mib",
+    "residual",
+    "root_bound",
+    "strengthened_bound",
+    "verified",
+    "accepted",
+    "check",
+)
+
+
+def run_panel(opts, cases, mps, dimensions):
+    builds = [p.resolve() for p in opts.binaries]
+    errors = 0
+    out = None
+    for seed, case, exact in cases(opts.suite, opts.seed, opts.count):
+        fields = dimensions(case)
+        if out is None:
+            out = csv.DictWriter(
+                sys.stdout,
+                ("suite", "seed", *fields, *RESULT_FIELDS),
+                delimiter="\t",
+                lineterminator="\n",
+                restval="-",
+                extrasaction="ignore",
+            )
+            out.writeheader()
+        reference = {
+            "status": "opt",
+            "objective": format(float(exact), ".17g"),
+            "original": mps(case),
+        }
+        for label in opts.orders:
+            if label == "original":
+                text = reference["original"]
+            else:
+                text = mps(case, label if label == "reverse" else int(label))
+            with TemporaryDirectory() as work:
+                path = Path(work) / "model.mps"
+                path.write_text(text)
+                for cap_id, nodes in enumerate(opts.nodes):
+                    for repeat in range(opts.rounds):
+                        for pos in range(len(builds)):
+                            index = (pos + seed + repeat) % len(builds)
+                            point = path.with_name(
+                                f"point-{cap_id}-{repeat}-{index}.tsv"
+                            )
+                            result = solve_checked(
+                                builds[index], path, reference, nodes, point
+                            )
+                            errors += bool(result["check"])
+                            result.update(
+                                fields,
+                                suite=opts.suite,
+                                seed=seed,
+                                order=label,
+                                node_limit=nodes,
+                                round=repeat + 1,
+                                position=pos + 1,
+                                build=index,
+                                exact=str(exact),
+                                check=result["check"] or "-",
+                            )
+                            out.writerow(result)
+                            sys.stdout.flush()
+    if errors:
+        raise SystemExit(f"{errors} failed claims")
