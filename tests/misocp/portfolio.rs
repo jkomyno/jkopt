@@ -130,6 +130,19 @@ fn collinear_risks_close_within_five_nodes_in_every_layout() {
 }
 
 #[test]
+fn mixed_risk_pairs_close_within_ten_nodes() {
+    let ret = [1., 1.16, 1.15, 1.22, 1.24, 1.07, 1.18];
+    let risk = [0.1, 0., 0.63, 0.6, 0.35, 0.56, 0.];
+    let shared = [0.1, 0.24, 0.11, 0.18, 0.4, 0.25, 0.38];
+    let p = model(&ret, &risk, &shared, Sense::Maximize, 1., 0.);
+    let optimum = p.offset() + enumerate(&ret, &risk, &shared);
+    let ids = [7, 8, 9, 10, 11, 12, 13];
+    let s = solve_misocp(&p, &ids, settings(), 10, MisocpMethod::Auto).unwrap();
+    check_optimum(&p, &ids, &s, optimum);
+    assert_eq!(s.cuts, 0);
+}
+
+#[test]
 fn priced_portfolio_switches_need_outer_approximation() {
     let ret = [1.03, 1.16, 1.23];
     let risk = [0.12, 0.38, 0.46];

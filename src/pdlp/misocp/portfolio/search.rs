@@ -260,7 +260,7 @@ impl Tree<'_> {
         self.best.value + self.margin
     }
 
-    fn last_slot(&mut self, ids: &mut [usize], fixed: usize, state: &Prices) -> bool {
+    fn last_slot(&mut self, ids: &[usize], fixed: usize, state: &mut Prices) -> bool {
         let cap = fixed + 1;
         let mut basis = Prefix::default();
         let target = self.target();
@@ -274,8 +274,12 @@ impl Tree<'_> {
             None
         };
 
-        for i in fixed..ids.len() {
-            let j = ids[i];
+        let mut last = [0; MAX_SUPPORT];
+        let last = &mut last[..cap];
+        last[..fixed].copy_from_slice(&ids[..fixed]);
+        let mut priced = false;
+
+        for &j in &ids[fixed..] {
             if let Some((mut interval, ref x)) = screen
                 && interval.include(
                     &self.market,
@@ -286,17 +290,25 @@ impl Tree<'_> {
             {
                 continue;
             }
-            ids.swap(fixed, i);
-            let last = &mut ids[..cap];
+            last[fixed] = j;
 
-            let excluded = valid
+            if valid
                 && basis.append(&self.market, last, target)
-                && basis.screen(&self.market, last, target).is_some();
-            if !excluded && !self.visit(last, cap, cap, &mut state.clone()) {
-                return false;
+                && basis.screen(&self.market, last, target).is_some()
+            {
+                continue;
             }
 
-            ids.swap(fixed, i);
+            // Only a surviving candidate needs the full relaxation. Its
+            // prices also warm-start the remaining candidates.
+            if !priced && self.market.relax(ids, target, state, 12) {
+                return true;
+            }
+            priced = true;
+
+            if !self.visit(last, cap, cap, &mut state.clone()) {
+                return false;
+            }
         }
         true
     }
@@ -318,11 +330,11 @@ impl Tree<'_> {
                 return self.market.relax(active, self.target(), state, 128);
             }
 
-            if self.market.relax(active, self.target(), state, 12) {
-                return true;
-            }
             if fixed + 1 == cap {
                 return self.last_slot(active, fixed, state);
+            }
+            if self.market.relax(active, self.target(), state, 12) {
+                return true;
             }
             let mut k = fixed;
 
