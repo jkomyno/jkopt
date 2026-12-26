@@ -1256,6 +1256,18 @@ fn recover_anchor(
     }
 
     let mut simplex = super::simplex::Simplex::new(&phase).ok()?;
+
+    // On wide equality systems, short columns can supply a feasible
+    // anchor without a long sequence of activity pivots.
+    #[cfg(feature = "direct")]
+    if phase.num_vars() / 2 >= phase.num_rows()
+        && phase.constraints().nnz() <= phase.num_vars().saturating_mul(3)
+        && budget.iteration_limit - spent.0 >= phase.num_rows() as u64
+        && !budget.expired(start)
+    {
+        spent.0 += simplex.start_triangular(&phase);
+    }
+
     let result = simplex.solve_after(&phase, &budget, start, spent.0);
     spent.0 = result.iterations;
 
@@ -2955,6 +2967,30 @@ mod tests {
                 assert_eq!(point, [initial]);
             }
         }
+    }
+
+    #[cfg(feature = "direct")]
+    #[test]
+    fn short_columns_give_the_recession_ray_a_feasible_start() {
+        let n = 8;
+        let entries = (0..n).flat_map(|i| [(i, i, 1.), (i, (i + 1) % n, -1.), (i, i + n, 0.5)]);
+        let mut upper = vec![f64::INFINITY; 2 * n + 1];
+        upper[..n].fill(0.25);
+        let mut cost = vec![0.; 2 * n + 1];
+        cost[2 * n] = -1.;
+        let problem = Problem::minimize(
+            cost,
+            Csr::from_triplets(n, 2 * n + 1, entries).unwrap(),
+            Bounds::equal_to(vec![1.; n]).unwrap(),
+            Bounds::new(vec![0.; 2 * n + 1], upper).unwrap(),
+        )
+        .unwrap();
+        let mut spent = (0, 0);
+        let proof =
+            recession_proof(&problem, &Settings::default(), Instant::now(), &mut spent).unwrap();
+        assert!(matches!(proof, Certificate::Unbounded { .. }));
+        assert!(proof.verify(&problem));
+        assert!(spent.0 <= 2 * n as u64);
     }
 
     #[test]
