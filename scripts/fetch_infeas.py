@@ -60,8 +60,11 @@ def select(max_nonzeros: int, seed: int) -> list[dict]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--select", action="store_true",
-                        help="rebuild the manifest from the live catalogue instead of downloading")
+    panel = parser.add_mutually_exclusive_group()
+    panel.add_argument("--select", action="store_true",
+                       help="rebuild the manifest from the live catalogue instead of downloading")
+    panel.add_argument("--additional", action="store_true",
+                       help="download the independent panel in miplib-infeas-next.tsv")
     parser.add_argument("--max-nonzeros", type=int, default=MAX_NONZEROS)
     parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--only", nargs="+", help="fetch only these pinned instances")
@@ -80,7 +83,8 @@ def main() -> int:
 
     args.cache.mkdir(parents=True, exist_ok=True)
     failures = 0
-    with MANIFEST.open(newline="") as f:
+    manifest = MANIFEST.with_name("miplib-infeas-next.tsv") if args.additional else MANIFEST
+    with manifest.open(newline="") as f:
         rows = list(csv.DictReader(f, delimiter="\t"))
     for row in rows:
         if args.only and row["name"] not in args.only:
@@ -88,7 +92,12 @@ def main() -> int:
         path = args.cache / f"{row['name']}.mps.gz"
         if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == row["sha256"]:
             continue
-        data = get(row["url"])
+        try:
+            data = get(row["url"])
+        except OSError as error:
+            print(f"{row['name']}: {error}", file=sys.stderr)
+            failures += 1
+            continue
         if hashlib.sha256(data).hexdigest() != row["sha256"]:
             print(f"{row['name']}: checksum mismatch", file=sys.stderr)
             failures += 1
