@@ -2135,6 +2135,19 @@ fn finish(
     }
 }
 
+/// Sum the magnitude of priced row violations before they cancel in the gap.
+fn priced_row_error(rows: &Bounds, activity: &[f64], prices: &[f64]) -> f64 {
+    activity
+        .iter()
+        .zip(prices)
+        .enumerate()
+        .map(|(i, (&a, &y))| {
+            let feasible = a.clamp(rows.lower()[i], rows.upper()[i]);
+            (y * (a - feasible)).abs()
+        })
+        .sum()
+}
+
 /// The state of one solve.
 struct Session {
     scaling: Scaling,
@@ -2345,15 +2358,19 @@ impl Session {
                 let resolved = settings.tolerance * 0.01;
                 let suspect = converged && kkt.primal > resolved && kkt.global_dual <= resolved;
 
-                // A basis has one column per row. Even at convergence,
-                // small row errors can accumulate in the objective.
-                // Keep a second budget for HSD if the basis fails.
+                // A basis has one column per row. Before one step per
+                // row, require proportionally larger priced violations.
+                // Only a converged evaluation leaves Ax in original units.
                 let active = iterations - spent.0;
                 let reserve = settings.iteration_limit - iterations >= 2 * pivots;
-                let early = active >= rows as u64
-                    && reserve
+                let early = reserve
                     && kkt.primal > resolved
-                    && kkt.global_dual <= settings.tolerance;
+                    && kkt.global_dual <= settings.tolerance
+                    && (active >= rows as u64
+                        || (converged
+                            && priced_row_error(problem.row_bounds(), &work.activity, &y)
+                                / kkt.primal_objective.abs().max(1.)
+                                > settings.tolerance * (rows as f64 / active as f64)));
 
                 let near = kkt.worst() > resolved
                     && ((active >= pivots && kkt.worst() <= 8. * settings.tolerance)
@@ -3790,23 +3807,31 @@ mod tests {
 
     #[test]
     fn first_differences_recover_the_price_of_an_exactly_balanced_point() {
-        // Each group of eight variables has a common value and two
-        // opposite prices. The exact objective is zero.
-        let n = 192;
-        let point = |i: usize| [0.375, 0.125, 0.875, 0.625][i / 8 % 4];
+        check_balanced_differences(192, 4, [0.375, 0.125, 0.875, 0.625]);
+    }
+
+    #[test]
+    fn priced_row_errors_can_accumulate_before_one_step_per_row() {
+        check_balanced_differences(768, 3, [0.25, 0., 0.75, 0.5]);
+    }
+
+    fn check_balanced_differences(n: usize, stride: usize, values: [f64; 4]) {
+        // Each group has a common value and two opposite prices.
+        // The exact objective is zero.
+        let point = |i: usize| values[i / (2 * stride) % 4];
+        let upper = (0..n)
+            .map(|i| if point(i) == 0. { 0. } else { f64::INFINITY })
+            .collect();
+
         let rhs = (0..n)
             .map(|i| point(i) - if i == 0 { 0. } else { point(i - 1) })
             .collect();
 
-        let cost = (0..n)
-            .map(|i| match i % 16 {
-                0 => -1.,
-                4 => 1.,
-                8 => 0.5,
-                12 => -0.5,
-                _ => 0.,
-            })
-            .collect();
+        let mut cost = vec![0.; n];
+
+        for (i, c) in cost.iter_mut().step_by(stride).enumerate() {
+            *c = [-1., 1., 0.5, -0.5][i % 4];
+        }
 
         let entries = (0..n)
             .map(|i| (i, i, 1.))
@@ -3816,7 +3841,7 @@ mod tests {
             cost,
             Csr::from_triplets(n, n, entries).unwrap(),
             Bounds::equal_to(rhs).unwrap(),
-            Bounds::nonnegative(n),
+            Bounds::new(vec![0.; n], upper).unwrap(),
         )
         .unwrap();
 
