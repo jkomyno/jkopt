@@ -11,6 +11,7 @@ mod prices;
 mod regions;
 #[cfg(test)]
 mod tests;
+mod vertices;
 
 struct Model {
     shared: [Option<usize>; 2],
@@ -315,10 +316,17 @@ pub(super) fn trial(
         bound: f64::NEG_INFINITY,
     };
 
-    if model.switches.iter().map(|s| s.losses.len()).sum::<usize>() <= 128
+    let n = model.switches.iter().map(|s| s.losses.len()).sum::<usize>();
+    let result = if ids.len() <= 8 && n <= 12 {
+        vertices::trial(&model, p, ids, &stop, &mut found)
+    } else if n <= 128
         && let Some(counts) = counts::Counts::read(&model.budget)
-        && let Some((point, bound)) = regions::trial(&model, p, ids, counts, &stop, &mut found)
     {
+        regions::trial(&model, p, ids, counts, &stop, &mut found)
+    } else {
+        None
+    };
+    if let Some((point, bound)) = result {
         if stop()
             || bound
                 .is_some_and(|b| point.objective - b <= tolerance * point.objective.abs().max(1.))
