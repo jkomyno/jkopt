@@ -305,6 +305,10 @@ bounds have no Lean optimality proof.
   time from 32.05 to 20.70 s at 1e-4 and from 45.48 to 28.17 s
   at 1e-8. On fresh flows the loose step count rose 0.21%.
   All 127 archive proofs still verified, 105 at the first limit.
+  [Testing zero objectives](benchmarks/hillclimb.md#starting-a-feasible-basis-and-proving-conflicts)
+  raised the three-second Netlib result from 28/29 to 29/29.
+  On six additional cycles four proofs finished, up from zero.
+  Both versions passed all feasible controls.
 - [ ] **Improve general SOCP coverage.** The [paired audit](benchmarks/results/conic-assignments.tsv)
   at 1e-6 and 0.5 s added eight schedules and retained nine chainsing
   models and sambal. Test assignment recovery on unseen inputs and

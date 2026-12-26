@@ -1843,3 +1843,57 @@ for panel in triangular flow; do
 done
 mise exec -- uv run --no-project scripts/test_replay_hsd_controls.py
 ```
+
+### Starting a feasible basis and proving conflicts
+
+A recession direction needs a feasible anchor. The direct build now
+uses a triangular starting basis on wide, sparse equality systems
+when the short columns fit. Each exchange consumes the existing
+iteration budget. In [five alternating pairs](results/climb/hsd-starts.tsv)
+at three seconds, `tbfp-network_ub` returned a checked proof 4/5
+times before and 5/5 after. In the four completed pairs, steps fell
+from 8,307 to 5,871 and median process instructions from 22.43 to
+10.28 billion. The other ten pairs on `neos9_ub` and
+`lr1dr04vc05v17a-t360_ub` all passed with unchanged steps.
+The table keeps the interrupted pilot separate from those five
+rounds. All 32 generated wide models have explicit feasible slacks
+and one independent improving direction. Both builds proved all 32.
+
+With zero objective a ray can keep the homogeneous scale at zero.
+That leaves no candidate to test for the usual stagnation signal.
+After two checks without a candidate, the solver can now try its
+ordinary phase I search with the ray as a price hint. The three-second
+Netlib replay improved from 28 to 29 checked proofs out of 29.
+Both builds reached 29 after a 30-second retry.
+
+| Model | Before, steps | After, steps | Fewer instructions |
+| --- | ---: | ---: | ---: |
+| `klein1` | 107,400 | 541 | 98.23% |
+| `klein2` | 126,600 | 729 | 98.90% |
+| `klein3` | 753,200 | 1,047 | 99.77% |
+
+The instruction counts come from a separate 30-second pair for
+each model. At three seconds `klein3` went from 0/3 to 3/3. Both
+builds proved all 24 generated weighted contradictions. Six cycles
+with geometric multipliers improved from zero proofs to four.
+Two still timed out. The [feasible controls](results/climb/hsd-starts-controls.tsv)
+passed 92/92 checks at 1e-4 and 1e-8.
+
+Use release `trace` workers with `direct,threads`. For the wide tests
+compare the parent of `90a24fb` with that commit. For the zero-cost
+tests compare the parent of `40a42b6` with that commit. The
+`--instructions` option requires macOS.
+
+```sh
+mise exec -- uv run --no-project scripts/replay_infeas.py \
+  "$before" "$after" --additional --only tbfp-network_ub neos9_ub --rounds 5 --instructions
+mise exec -- uv run --no-project scripts/replay_infeas.py \
+  "$before" "$after" --netlib --seconds 3 30
+mise exec -- uv run --no-project scripts/replay_infeas.py \
+  "$before" "$after" --netlib --only klein1 klein2 klein3 --seconds 30 --instructions
+for panel in wide zero balanced; do
+  mise exec -- uv run --no-project scripts/replay_infeas.py "$before" "$after" --generated "$panel"
+done
+mise exec -- uv run --no-project scripts/replay_hsd_controls.py \
+  "$before" "$after" --panel balanced --seconds 3 --tolerance 1e-4 1e-8
+```

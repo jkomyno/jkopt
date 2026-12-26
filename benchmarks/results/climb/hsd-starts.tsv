@@ -1,0 +1,280 @@
+round	position	instructions	name	reference	build	limit	status	iterations	seconds	rust_replay	agreement	on_time	fraction_replay	margin	passes	paired	decimal_slope	accepted	error	experiment
+1	1	22445079674	tbfp-network_ub	unbounded	0	3.0	Unbounded	8307	1.274783541	unbounded	True	True	unbounded	24769797950537731/2251799813685248	0	False		True	-	tri-counter
+1	2	10279541481	tbfp-network_ub	unbounded	1	3.0	Unbounded	5871	0.483253	unbounded	True	True	unbounded	24769797950537731/2251799813685248	0	False		True	-	tri-counter
+1	1	4504073769	neos9_ub	unbounded	1	3.0	Unbounded	18570	0.181793959	unbounded	True	True	unbounded	2	0	False		True	-	tri-counter
+1	2	4502278060	neos9_ub	unbounded	0	3.0	Unbounded	18570	0.177192	unbounded	True	True	unbounded	2	0	False		True	-	tri-counter
+1	1	1023388122	lr1dr04vc05v17a-t360_ub	unbounded	0	3.0	Unbounded	2	0.014872584	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-	tri-counter
+1	2	1028062314	lr1dr04vc05v17a-t360_ub	unbounded	1	3.0	Unbounded	2	0.014432583	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-	tri-counter
+2	1	10263355595	tbfp-network_ub	unbounded	1	3.0	Unbounded	5871	0.489553125	unbounded	True	True	unbounded	24769797950537731/2251799813685248	0	False		True	-	tri-counter
+2	2	22410328338	tbfp-network_ub	unbounded	0	3.0	Unbounded	8307	1.2163	unbounded	True	True	unbounded	24769797950537731/2251799813685248	0	False		True	-	tri-counter
+2	1	4505171528	neos9_ub	unbounded	0	3.0	Unbounded	18570	0.201828958	unbounded	True	True	unbounded	2	0	False		True	-	tri-counter
+2	2	4506420743	neos9_ub	unbounded	1	3.0	Unbounded	18570	0.213662334	unbounded	True	True	unbounded	2	0	False		True	-	tri-counter
+2	1	1026320331	lr1dr04vc05v17a-t360_ub	unbounded	1	3.0	Unbounded	2	0.01615575	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-	tri-counter
+2	2	1031280283	lr1dr04vc05v17a-t360_ub	unbounded	0	3.0	Unbounded	2	0.016090209	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-	tri-counter
+3	1	22472354834	tbfp-network_ub	unbounded	0	3.0	Unbounded	8307	1.442864375	unbounded	True	True	unbounded	24769797950537731/2251799813685248	0	False		True	-	tri-counter
+3	2	10300078102	tbfp-network_ub	unbounded	1	3.0	Unbounded	5871	0.551225333	unbounded	True	True	unbounded	24769797950537731/2251799813685248	0	False		True	-	tri-counter
+3	1	4526649508	neos9_ub	unbounded	1	3.0	Unbounded	18570	0.25934075	unbounded	True	True	unbounded	2	0	False		True	-	tri-counter
+3	2	4516179702	neos9_ub	unbounded	0	3.0	Unbounded	18570	0.233340334	unbounded	True	True	unbounded	2	0	False		True	-	tri-counter
+3	1	1026739566	lr1dr04vc05v17a-t360_ub	unbounded	0	3.0	Unbounded	2	0.020505625	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-	tri-counter
+3	2	1033592144	lr1dr04vc05v17a-t360_ub	unbounded	1	3.0	Unbounded	2	0.018126791	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-	tri-counter
+4	1	10290793232	tbfp-network_ub	unbounded	1	3.0	Unbounded	5871	0.597091584	unbounded	True	True	unbounded	24769797950537731/2251799813685248	0	False		True	-	tri-counter
+4	2	48335914436	tbfp-network_ub	unbounded	0	3.0	TimeLimit	10307	3.005956417			False						False	-	tri-counter
+4	1	4510933538	neos9_ub	unbounded	0	3.0	Unbounded	18570	0.242619917	unbounded	True	True	unbounded	2	0	False		True	-	tri-counter
+4	2	4503351333	neos9_ub	unbounded	1	3.0	Unbounded	18570	0.22996025	unbounded	True	True	unbounded	2	0	False		True	-	tri-counter
+4	1	1022274022	lr1dr04vc05v17a-t360_ub	unbounded	1	3.0	Unbounded	2	0.016461375	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-	tri-counter
+4	2	1025476681	lr1dr04vc05v17a-t360_ub	unbounded	0	3.0	Unbounded	2	0.016176167	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-	tri-counter
+5	1	22411281955	tbfp-network_ub	unbounded	0	3.0	Unbounded	8307	1.435545125	unbounded	True	True	unbounded	24769797950537731/2251799813685248	0	False		True	-	tri-counter
+5	2	10272503038	tbfp-network_ub	unbounded	1	3.0	Unbounded	5871	0.549652208	unbounded	True	True	unbounded	24769797950537731/2251799813685248	0	False		True	-	tri-counter
+5	1	4504615032	neos9_ub	unbounded	1	3.0	Unbounded	18570	0.229575583	unbounded	True	True	unbounded	2	0	False		True	-	tri-counter
+5	2	4499788145	neos9_ub	unbounded	0	3.0	Unbounded	18570	0.219988833	unbounded	True	True	unbounded	2	0	False		True	-	tri-counter
+5	1	1025338382	lr1dr04vc05v17a-t360_ub	unbounded	0	3.0	Unbounded	2	0.015799625	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-	tri-counter
+5	2	1026385598	lr1dr04vc05v17a-t360_ub	unbounded	1	3.0	Unbounded	2	0.015502417	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-	tri-counter
+1	1	22403133340	tbfp-network_ub	unbounded	0	3.0	Unbounded	8307	1.496881417	unbounded	True	True	unbounded	24769797950537731/2251799813685248	0	False		True	-	tri-counter-paused
+1	2	10249517336	tbfp-network_ub	unbounded	1	3.0	Unbounded	5871	0.590495375	unbounded	True	True	unbounded	24769797950537731/2251799813685248	0	False		True	-	tri-counter-paused
+1	1	4494998281	neos9_ub	unbounded	1	3.0	Unbounded	18570	0.21995925	unbounded	True	True	unbounded	2	0	False		True	-	tri-counter-paused
+1	2	4500552483	neos9_ub	unbounded	0	3.0	Unbounded	18570	0.243801875	unbounded	True	True	unbounded	2	0	False		True	-	tri-counter-paused
+1	1	1021827867	lr1dr04vc05v17a-t360_ub	unbounded	0	3.0	Unbounded	2	0.017367792	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-	tri-counter-paused
+1	2	1021355033	lr1dr04vc05v17a-t360_ub	unbounded	1	3.0	Unbounded	2	0.016669625	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-	tri-counter-paused
+2	1	10250663191	tbfp-network_ub	unbounded	1	3.0	Unbounded	5871	0.572979209	unbounded	True	True	unbounded	24769797950537731/2251799813685248	0	False		True	-	tri-counter-paused
+2	2	45058008294	tbfp-network_ub	unbounded	0	3.0	TimeLimit	9991	3.03402025			False						False	-	tri-counter-paused
+2	1	4498261479	neos9_ub	unbounded	0	3.0	Unbounded	18570	0.255789125	unbounded	True	True	unbounded	2	0	False		True	-	tri-counter-paused
+2	2	4495337451	neos9_ub	unbounded	1	3.0	Unbounded	18570	0.249299917	unbounded	True	True	unbounded	2	0	False		True	-	tri-counter-paused
+2	1	1022065171	lr1dr04vc05v17a-t360_ub	unbounded	1	3.0	Unbounded	2	0.018816417	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-	tri-counter-paused
+2	2	1023361585	lr1dr04vc05v17a-t360_ub	unbounded	0	3.0	Unbounded	2	0.017962833	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-	tri-counter-paused
+3	1	44233469814	tbfp-network_ub	unbounded	0	3.0	TimeLimit	9796	3.03029125			False						False	-	tri-counter-paused
+3	2	10253396889	tbfp-network_ub	unbounded	1	3.0	Unbounded	5871	0.650176166	unbounded	True	True	unbounded	24769797950537731/2251799813685248	0	False		True	-	tri-counter-paused
+1	1		tbfp-network_ub	unbounded	0	3.0	Unbounded	8307	1.112748167	unbounded	True	True	unbounded	24769797950537731/2251799813685248	0	False		True	-	tri-focus
+1	2		tbfp-network_ub	unbounded	1	3.0	Unbounded	5871	0.430244333	unbounded	True	True	unbounded	24769797950537731/2251799813685248	0	False		True	-	tri-focus
+1	1		neos9_ub	unbounded	1	3.0	Unbounded	18570	0.170776042	unbounded	True	True	unbounded	2	0	False		True	-	tri-focus
+1	2		neos9_ub	unbounded	0	3.0	Unbounded	18570	0.172200583	unbounded	True	True	unbounded	2	0	False		True	-	tri-focus
+1	1		lr1dr04vc05v17a-t360_ub	unbounded	0	3.0	Unbounded	2	0.013047041	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-	tri-focus
+1	2		lr1dr04vc05v17a-t360_ub	unbounded	1	3.0	Unbounded	2	0.013563875	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-	tri-focus
+2	1		tbfp-network_ub	unbounded	1	3.0	Unbounded	5871	0.437983042	unbounded	True	True	unbounded	24769797950537731/2251799813685248	0	False		True	-	tri-focus
+2	2		tbfp-network_ub	unbounded	0	3.0	Unbounded	8307	1.141716416	unbounded	True	True	unbounded	24769797950537731/2251799813685248	0	False		True	-	tri-focus
+2	1		neos9_ub	unbounded	0	3.0	Unbounded	18570	0.180904292	unbounded	True	True	unbounded	2	0	False		True	-	tri-focus
+2	2		neos9_ub	unbounded	1	3.0	Unbounded	18570	0.183482208	unbounded	True	True	unbounded	2	0	False		True	-	tri-focus
+2	1		lr1dr04vc05v17a-t360_ub	unbounded	1	3.0	Unbounded	2	0.01315375	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-	tri-focus
+2	2		lr1dr04vc05v17a-t360_ub	unbounded	0	3.0	Unbounded	2	0.013113583	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-	tri-focus
+3	1		tbfp-network_ub	unbounded	0	3.0	Unbounded	8307	1.126905083	unbounded	True	True	unbounded	24769797950537731/2251799813685248	0	False		True	-	tri-focus
+3	2		tbfp-network_ub	unbounded	1	3.0	Unbounded	5871	0.450717166	unbounded	True	True	unbounded	24769797950537731/2251799813685248	0	False		True	-	tri-focus
+3	1		neos9_ub	unbounded	1	3.0	Unbounded	18570	0.181862292	unbounded	True	True	unbounded	2	0	False		True	-	tri-focus
+3	2		neos9_ub	unbounded	0	3.0	Unbounded	18570	0.185480833	unbounded	True	True	unbounded	2	0	False		True	-	tri-focus
+3	1		lr1dr04vc05v17a-t360_ub	unbounded	0	3.0	Unbounded	2	0.013057416	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-	tri-focus
+3	2		lr1dr04vc05v17a-t360_ub	unbounded	1	3.0	Unbounded	2	0.013873166	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-	tri-focus
+1	1		tbfp-network_if	infeasible	0	3.0	TimeLimit	14088	3.118890375			False						False	-	tri-other
+1	1		tbfp-network_if	infeasible	0	30.0	Infeasible	52164	8.395762125	infeasible	True	True	infeasible	1688849860253013/281474976710656	0	False		True	-	tri-other
+1	2		tbfp-network_if	infeasible	1	3.0	TimeLimit	14587	3.123916708			False						False	-	tri-other
+1	2		tbfp-network_if	infeasible	1	30.0	Infeasible	52164	7.892228584	infeasible	True	True	infeasible	1688849860253013/281474976710656	0	False		True	-	tri-other
+1	1		neos-885524_if	infeasible	1	3.0	Infeasible	911	0.416503042	infeasible	True	True	infeasible	86209359143991399882226195107/1267650600228229401496703205376	0	False		True	-	tri-other
+1	2		neos-885524_if	infeasible	0	3.0	Infeasible	911	0.420121625	infeasible	True	True	infeasible	86209359143991399882226195107/1267650600228229401496703205376	0	False		True	-	tri-other
+1	1		chemcom	infeasible	0	3.0	Infeasible	0	7.0917e-05	infeasible	True	True	infeasible	17745533611727963393/4503599627370496	0	False		True	-	tri-other
+1	2		chemcom	infeasible	1	3.0	Infeasible	0	6.9333e-05	infeasible	True	True	infeasible	17745533611727963393/4503599627370496	0	False		True	-	tri-other
+1	1		woodinfe	infeasible	1	3.0	Infeasible	0	2.675e-05	infeasible	True	True	infeasible	5	0	False		True	-	tri-other
+1	2		woodinfe	infeasible	0	3.0	Infeasible	0	2.8375e-05	infeasible	True	True	infeasible	5	0	False		True	-	tri-other
+1	1		wide-17-cycle-0.25	unbounded	1	3	Unbounded	17	9.6708e-05	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-17-cycle-0.25	unbounded	0	3	Unbounded	50	8.1917e-05	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-17-cycle-0.5	unbounded	0	3	Unbounded	50	7.8542e-05	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-17-cycle-0.5	unbounded	1	3	Unbounded	17	8.8875e-05	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-17-positive-0.25	unbounded	1	3	Unbounded	17	8.15e-05	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-17-positive-0.25	unbounded	0	3	Unbounded	34	8.3167e-05	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-17-positive-0.5	unbounded	0	3	Unbounded	17	8.1291e-05	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-17-positive-0.5	unbounded	1	3	Unbounded	17	8.7583e-05	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-17-weighted-0.25	unbounded	1	3	Unbounded	17	8.5625e-05	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-17-weighted-0.25	unbounded	0	3	Unbounded	34	8.5542e-05	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-17-weighted-0.5	unbounded	0	3	Unbounded	34	8.3208e-05	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-17-weighted-0.5	unbounded	1	3	Unbounded	17	9.425e-05	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-17-band-0.25	unbounded	1	3	Unbounded	17	8.8834e-05	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-17-band-0.25	unbounded	0	3	Unbounded	50	8.6416e-05	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-17-band-0.5	unbounded	0	3	Unbounded	50	8.8416e-05	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-17-band-0.5	unbounded	1	3	Unbounded	17	9.5875e-05	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-33-cycle-0.25	unbounded	1	3	Unbounded	33	0.000116792	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-33-cycle-0.25	unbounded	0	3	Unbounded	98	0.000112709	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-33-cycle-0.5	unbounded	0	3	Unbounded	98	0.000111	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-33-cycle-0.5	unbounded	1	3	Unbounded	33	0.000102958	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-33-positive-0.25	unbounded	1	3	Unbounded	33	0.000105834	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-33-positive-0.25	unbounded	0	3	Unbounded	66	0.000108458	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-33-positive-0.5	unbounded	0	3	Unbounded	33	9.4959e-05	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-33-positive-0.5	unbounded	1	3	Unbounded	33	0.000113959	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-33-weighted-0.25	unbounded	1	3	Unbounded	33	9.9083e-05	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-33-weighted-0.25	unbounded	0	3	Unbounded	66	0.000104417	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-33-weighted-0.5	unbounded	0	3	Unbounded	66	0.000111458	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-33-weighted-0.5	unbounded	1	3	Unbounded	33	0.00011175	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-33-band-0.25	unbounded	1	3	Unbounded	33	0.000100375	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-33-band-0.25	unbounded	0	3	Unbounded	98	0.000112292	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-33-band-0.5	unbounded	0	3	Unbounded	98	0.000116833	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-33-band-0.5	unbounded	1	3	Unbounded	33	0.000109125	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-65-cycle-0.25	unbounded	1	3	Unbounded	65	0.000123958	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-65-cycle-0.25	unbounded	0	3	Unbounded	194	0.00015275	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-65-cycle-0.5	unbounded	0	3	Unbounded	194	0.000149125	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-65-cycle-0.5	unbounded	1	3	Unbounded	65	0.000131459	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-65-positive-0.25	unbounded	1	3	Unbounded	65	0.0001295	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-65-positive-0.25	unbounded	0	3	Unbounded	130	0.000146292	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-65-positive-0.5	unbounded	0	3	Unbounded	65	0.000126167	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-65-positive-0.5	unbounded	1	3	Unbounded	65	0.000129125	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-65-weighted-0.25	unbounded	1	3	Unbounded	65	0.000266542	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-65-weighted-0.25	unbounded	0	3	Unbounded	130	0.00014975	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-65-weighted-0.5	unbounded	0	3	Unbounded	130	0.000151	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-65-weighted-0.5	unbounded	1	3	Unbounded	65	0.000128417	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-65-band-0.25	unbounded	1	3	Unbounded	65	0.000124208	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-65-band-0.25	unbounded	0	3	Unbounded	194	0.000151791	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-65-band-0.5	unbounded	0	3	Unbounded	194	0.000152666	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-65-band-0.5	unbounded	1	3	Unbounded	65	0.000131833	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-257-cycle-0.25	unbounded	1	3	Unbounded	257	0.000315416	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-257-cycle-0.25	unbounded	0	3	Unbounded	770	0.000608291	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-257-cycle-0.5	unbounded	0	3	Unbounded	770	0.00059375	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-257-cycle-0.5	unbounded	1	3	Unbounded	257	0.000320958	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-257-positive-0.25	unbounded	1	3	Unbounded	257	0.00029375	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-257-positive-0.25	unbounded	0	3	Unbounded	514	0.0005355	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-257-positive-0.5	unbounded	0	3	Unbounded	257	0.000427958	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-257-positive-0.5	unbounded	1	3	Unbounded	257	0.000280583	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-257-weighted-0.25	unbounded	1	3	Unbounded	257	0.000291	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-257-weighted-0.25	unbounded	0	3	Unbounded	514	0.000599125	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-257-weighted-0.5	unbounded	0	3	Unbounded	514	0.000608667	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-257-weighted-0.5	unbounded	1	3	Unbounded	257	0.000310834	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-257-band-0.25	unbounded	1	3	Unbounded	257	0.000312417	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-257-band-0.25	unbounded	0	3	Unbounded	770	0.000621125	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1		wide-257-band-0.5	unbounded	0	3	Unbounded	770	0.000647083	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	2		wide-257-band-0.5	unbounded	1	3	Unbounded	257	0.000312167	unbounded	True	True	unbounded	1	0	False		True	-	tri-wide
+1	1	2442532467	klein1	infeasible	0	30.0	Infeasible	107400	0.079669209	infeasible	True	True	infeasible	13683020680699938265/4611686018427387904	0	False		True	-	zero-counter
+1	2	43153124	klein1	infeasible	1	30.0	Infeasible	541	0.00097125	infeasible	True	True	infeasible	24095629733181428425/140737488355328	0	False		True	-	zero-counter
+1	1	180251458	klein2	infeasible	1	30.0	Infeasible	729	0.007077916	infeasible	True	True	infeasible	116908109874915704268469112099/154742504910672534362390528	0	False		True	-	zero-counter
+1	2	16333374709	klein2	infeasible	0	30.0	Infeasible	126600	0.641113167	infeasible	True	True	infeasible	12089472194993754049/1152921504606846976	0	False		True	-	zero-counter
+1	1	239370936242	klein3	infeasible	0	30.0	Infeasible	753200	9.691411833	infeasible	True	True	infeasible	11368856994335910905/288230376151711744	0	False		True	-	zero-counter
+1	2	555301319	klein3	infeasible	1	30.0	Infeasible	1047	0.0233305	infeasible	True	True	infeasible	6380408118345887560171226889713/154742504910672534362390528	0	False		True	-	zero-counter
+1	1		klein1	infeasible	0	3.0	Infeasible	107400	0.089796791	infeasible	True	True	infeasible	13683020680699938265/4611686018427387904	0	False		True	-	zero-focus
+1	2		klein1	infeasible	1	3.0	Infeasible	541	0.00140575	infeasible	True	True	infeasible	24095629733181428425/140737488355328	0	False		True	-	zero-focus
+1	1		klein2	infeasible	1	3.0	Infeasible	729	0.008535917	infeasible	True	True	infeasible	116908109874915704268469112099/154742504910672534362390528	0	False		True	-	zero-focus
+1	2		klein2	infeasible	0	3.0	Infeasible	126600	0.715448125	infeasible	True	True	infeasible	12089472194993754049/1152921504606846976	0	False		True	-	zero-focus
+1	1		klein3	infeasible	0	3.0	TimeLimit	205000	3.00182925			False						False	-	zero-focus
+1	2		klein3	infeasible	1	3.0	Infeasible	1047	0.027572167	infeasible	True	True	infeasible	6380408118345887560171226889713/154742504910672534362390528	0	False		True	-	zero-focus
+2	1		klein1	infeasible	1	3.0	Infeasible	541	0.001081166	infeasible	True	True	infeasible	24095629733181428425/140737488355328	0	False		True	-	zero-focus
+2	2		klein1	infeasible	0	3.0	Infeasible	107400	0.089493125	infeasible	True	True	infeasible	13683020680699938265/4611686018427387904	0	False		True	-	zero-focus
+2	1		klein2	infeasible	0	3.0	Infeasible	126600	0.702658417	infeasible	True	True	infeasible	12089472194993754049/1152921504606846976	0	False		True	-	zero-focus
+2	2		klein2	infeasible	1	3.0	Infeasible	729	0.008355375	infeasible	True	True	infeasible	116908109874915704268469112099/154742504910672534362390528	0	False		True	-	zero-focus
+2	1		klein3	infeasible	1	3.0	Infeasible	1047	0.026771417	infeasible	True	True	infeasible	6380408118345887560171226889713/154742504910672534362390528	0	False		True	-	zero-focus
+2	2		klein3	infeasible	0	3.0	TimeLimit	206600	3.0013315			False						False	-	zero-focus
+3	1		klein1	infeasible	0	3.0	Infeasible	107400	0.095183167	infeasible	True	True	infeasible	13683020680699938265/4611686018427387904	0	False		True	-	zero-focus
+3	2		klein1	infeasible	1	3.0	Infeasible	541	0.001274666	infeasible	True	True	infeasible	24095629733181428425/140737488355328	0	False		True	-	zero-focus
+3	1		klein2	infeasible	1	3.0	Infeasible	729	0.010752792	infeasible	True	True	infeasible	116908109874915704268469112099/154742504910672534362390528	0	False		True	-	zero-focus
+3	2		klein2	infeasible	0	3.0	Infeasible	126600	0.730803875	infeasible	True	True	infeasible	12089472194993754049/1152921504606846976	0	False		True	-	zero-focus
+3	1		klein3	infeasible	0	3.0	TimeLimit	188600	3.000561875			False						False	-	zero-focus
+3	2		klein3	infeasible	1	3.0	Infeasible	1047	0.026956208	infeasible	True	True	infeasible	6380408118345887560171226889713/154742504910672534362390528	0	False		True	-	zero-focus
+1	1		bgdbg1	infeasible	0	3.0	Infeasible	0	4.1e-05	infeasible	True	True	infeasible	30	0	False		True	-	zero-netinf
+1	2		bgdbg1	infeasible	1	3.0	Infeasible	0	4.3916e-05	infeasible	True	True	infeasible	30	0	False		True	-	zero-netinf
+1	1		bgetam	infeasible	1	3.0	Infeasible	600	0.004276875	infeasible	True	True	infeasible	513146439233597462741012388101988686111963198134641055/46768052394588893382517914646921056628989841375232	0	False		True	-	zero-netinf
+1	2		bgetam	infeasible	0	3.0	Infeasible	600	0.004593209	infeasible	True	True	infeasible	513146439233597462741012388101988686111963198134641055/46768052394588893382517914646921056628989841375232	0	False		True	-	zero-netinf
+1	1		bgindy	infeasible	0	3.0	Infeasible	0	0.000629542	infeasible	True	True	infeasible	61520	0	False		True	-	zero-netinf
+1	2		bgindy	infeasible	1	3.0	Infeasible	0	0.000685125	infeasible	True	True	infeasible	61520	0	False		True	-	zero-netinf
+1	1		bgprtr	infeasible	1	3.0	Infeasible	0	2.9875e-05	infeasible	True	True	infeasible	3415200	0	False		True	-	zero-netinf
+1	2		bgprtr	infeasible	0	3.0	Infeasible	0	2.4042e-05	infeasible	True	True	infeasible	3415200	0	False		True	-	zero-netinf
+1	1		box1	infeasible	0	3.0	Infeasible	600	0.003034959	infeasible	True	True	infeasible	1	0	False		True	-	zero-netinf
+1	2		box1	infeasible	1	3.0	Infeasible	600	0.003079042	infeasible	True	True	infeasible	1	0	False		True	-	zero-netinf
+1	1		ceria3d	infeasible	1	3.0	Infeasible	0	0.000386042	infeasible	True	True	infeasible	1/4	0	False		True	-	zero-netinf
+1	2		ceria3d	infeasible	0	3.0	Infeasible	0	0.000370292	infeasible	True	True	infeasible	1/4	0	False		True	-	zero-netinf
+1	1		chemcom	infeasible	0	3.0	Infeasible	0	5.6333e-05	infeasible	True	True	infeasible	17745533611727963393/4503599627370496	0	False		True	-	zero-netinf
+1	2		chemcom	infeasible	1	3.0	Infeasible	0	6.2916e-05	infeasible	True	True	infeasible	17745533611727963393/4503599627370496	0	False		True	-	zero-netinf
+1	1		cplex1	infeasible	1	3.0	Infeasible	0	0.000290334	infeasible	True	True	infeasible	4979501468515687126649347571839/2417851639229258349412352	0	False		True	-	zero-netinf
+1	2		cplex1	infeasible	0	3.0	Infeasible	0	0.000303416	infeasible	True	True	infeasible	4979501468515687126649347571839/2417851639229258349412352	0	False		True	-	zero-netinf
+1	1		cplex2	infeasible	0	3.0	Infeasible	599	0.003177666	infeasible	True	True	infeasible	1836807361202389260919373357/20282409603651670423947251286016	0	False		True	-	zero-netinf
+1	2		cplex2	infeasible	1	3.0	Infeasible	599	0.002916166	infeasible	True	True	infeasible	1836807361202389260919373357/20282409603651670423947251286016	0	False		True	-	zero-netinf
+1	1		ex72a	infeasible	1	3.0	Infeasible	1400	0.004131167	infeasible	True	True	infeasible	1	0	False		True	-	zero-netinf
+1	2		ex72a	infeasible	0	3.0	Infeasible	1400	0.004098584	infeasible	True	True	infeasible	1	0	False		True	-	zero-netinf
+1	1		ex73a	infeasible	0	3.0	Infeasible	1000	0.004365209	infeasible	True	True	infeasible	1	0	False		True	-	zero-netinf
+1	2		ex73a	infeasible	1	3.0	Infeasible	1000	0.004389375	infeasible	True	True	infeasible	1	0	False		True	-	zero-netinf
+1	1		forest6	infeasible	1	3.0	Infeasible	800	0.000816	infeasible	True	True	infeasible	56576797446450247049670922845499375/10141204801825835211973625643008	0	False		True	-	zero-netinf
+1	2		forest6	infeasible	0	3.0	Infeasible	800	0.000961958	infeasible	True	True	infeasible	56576797446450247049670922845499375/10141204801825835211973625643008	0	False		True	-	zero-netinf
+1	1		galenet	infeasible	0	3.0	Infeasible	0	2.1e-05	infeasible	True	True	infeasible	10	0	False		True	-	zero-netinf
+1	2		galenet	infeasible	1	3.0	Infeasible	0	2.6708e-05	infeasible	True	True	infeasible	10	0	False		True	-	zero-netinf
+1	1		gosh	infeasible	1	3.0	Infeasible	3097	0.244888	infeasible	True	True	infeasible	103794014202111296480847266074025/1298074214633706907132624082305024	0	False		True	-	zero-netinf
+1	2		gosh	infeasible	0	3.0	Infeasible	3097	0.243272959	infeasible	True	True	infeasible	103794014202111296480847266074025/1298074214633706907132624082305024	0	False		True	-	zero-netinf
+1	1		gran	infeasible	0	3.0	Infeasible	0	0.000309209	infeasible	True	True	infeasible	281474977/35184372088832	0	False		True	-	zero-netinf
+1	2		gran	infeasible	1	3.0	Infeasible	0	0.000304916	infeasible	True	True	infeasible	281474977/35184372088832	0	False		True	-	zero-netinf
+1	1		greenbea	infeasible	1	3.0	Infeasible	0	0.000318708	infeasible	True	True	infeasible	320	0	False		True	-	zero-netinf
+1	2		greenbea	infeasible	0	3.0	Infeasible	0	0.000319208	infeasible	True	True	infeasible	320	0	False		True	-	zero-netinf
+1	1		itest2	infeasible	0	3.0	Infeasible	0	2.4625e-05	infeasible	True	True	infeasible	11	0	False		True	-	zero-netinf
+1	2		itest2	infeasible	1	3.0	Infeasible	0	2.1458e-05	infeasible	True	True	infeasible	11	0	False		True	-	zero-netinf
+1	1		itest6	infeasible	1	3.0	Infeasible	0	2.225e-05	infeasible	True	True	infeasible	8444249301319680625/281474976710656	0	False		True	-	zero-netinf
+1	2		itest6	infeasible	0	3.0	Infeasible	0	2.075e-05	infeasible	True	True	infeasible	8444249301319680625/281474976710656	0	False		True	-	zero-netinf
+1	1		klein1	infeasible	0	3.0	Infeasible	107400	0.085923834	infeasible	True	True	infeasible	13683020680699938265/4611686018427387904	0	False		True	-	zero-netinf
+1	2		klein1	infeasible	1	3.0	Infeasible	541	0.001039041	infeasible	True	True	infeasible	24095629733181428425/140737488355328	0	False		True	-	zero-netinf
+1	1		klein2	infeasible	1	3.0	Infeasible	729	0.007050666	infeasible	True	True	infeasible	116908109874915704268469112099/154742504910672534362390528	0	False		True	-	zero-netinf
+1	2		klein2	infeasible	0	3.0	Infeasible	126600	0.671858667	infeasible	True	True	infeasible	12089472194993754049/1152921504606846976	0	False		True	-	zero-netinf
+1	1		klein3	infeasible	0	3.0	TimeLimit	215400	3.000328084			False						False	-	zero-netinf
+1	1		klein3	infeasible	0	30.0	Infeasible	753200	10.47362275	infeasible	True	True	infeasible	11368856994335910905/288230376151711744	0	False		True	-	zero-netinf
+1	2		klein3	infeasible	1	3.0	Infeasible	1047	0.02523425	infeasible	True	True	infeasible	6380408118345887560171226889713/154742504910672534362390528	0	False		True	-	zero-netinf
+1	1		mondou2	infeasible	1	3.0	Infeasible	964	0.006403959	infeasible	True	True	infeasible	5579	0	False		True	-	zero-netinf
+1	2		mondou2	infeasible	0	3.0	Infeasible	964	0.006764833	infeasible	True	True	infeasible	5579	0	False		True	-	zero-netinf
+1	1		pang	infeasible	0	3.0	Infeasible	669	0.005367542	infeasible	True	True	infeasible	138697343138541996347036702775114794597022590121/11417981541647679048466287755595961091061972992	2	False		True	-	zero-netinf
+1	2		pang	infeasible	1	3.0	Infeasible	669	0.004567958	infeasible	True	True	infeasible	138697343138541996347036702775114794597022590121/11417981541647679048466287755595961091061972992	2	False		True	-	zero-netinf
+1	1		pilot4i	infeasible	1	3.0	Infeasible	0	9.725e-05	infeasible	True	True	infeasible	8539950793401303/562949953421312	0	False		True	-	zero-netinf
+1	2		pilot4i	infeasible	0	3.0	Infeasible	0	8.6416e-05	infeasible	True	True	infeasible	8539950793401303/562949953421312	0	False		True	-	zero-netinf
+1	1		qual	infeasible	0	3.0	Infeasible	1255	0.009363708	infeasible	True	True	infeasible	16214440468032400207037987772866486328870255578309084871/11692013098647223345629478661730264157247460343808	3	False		True	-	zero-netinf
+1	2		qual	infeasible	1	3.0	Infeasible	1255	0.009334	infeasible	True	True	infeasible	16214440468032400207037987772866486328870255578309084871/11692013098647223345629478661730264157247460343808	3	False		True	-	zero-netinf
+1	1		reactor	infeasible	1	3.0	Infeasible	0	6.0375e-05	infeasible	True	True	infeasible	1	0	False		True	-	zero-netinf
+1	2		reactor	infeasible	0	3.0	Infeasible	0	5.7542e-05	infeasible	True	True	infeasible	1	0	False		True	-	zero-netinf
+1	1		refinery	infeasible	0	3.0	Infeasible	1045	0.005963292	infeasible	True	True	infeasible	23131469396498859357417894058198111787168060988271332905140362537/803469022129495137770981046170581301261101496891396417650688	3	False		True	-	zero-netinf
+1	2		refinery	infeasible	1	3.0	Infeasible	1045	0.006404375	infeasible	True	True	infeasible	23131469396498859357417894058198111787168060988271332905140362537/803469022129495137770981046170581301261101496891396417650688	3	False		True	-	zero-netinf
+1	1		vol1	infeasible	1	3.0	Infeasible	1254	0.009773292	infeasible	True	True	infeasible	1003372682200977637786433532356357769848101230614028020448756341731/822752278660603021077484591278675252491367932816789931674304512	3	False		True	-	zero-netinf
+1	2		vol1	infeasible	0	3.0	Infeasible	1254	0.009243916	infeasible	True	True	infeasible	1003372682200977637786433532356357769848101230614028020448756341731/822752278660603021077484591278675252491367932816789931674304512	3	False		True	-	zero-netinf
+1	1		woodinfe	infeasible	0	3.0	Infeasible	0	3.0833e-05	infeasible	True	True	infeasible	5	0	False		True	-	zero-netinf
+1	2		woodinfe	infeasible	1	3.0	Infeasible	0	2.875e-05	infeasible	True	True	infeasible	5	0	False		True	-	zero-netinf
+1	1		zero-11-linear-1	infeasible	1	3	Infeasible	400	0.000104	infeasible	True	True	infeasible	5099239141772755/144115188075855872	0	False		True	-	zero-unseen
+1	2		zero-11-linear-1	infeasible	0	3	Infeasible	400	0.000107041	infeasible	True	True	infeasible	5099239141772755/144115188075855872	0	False		True	-	zero-unseen
+1	1		zero-11-linear-2	infeasible	0	3	Infeasible	200	7.2e-05	infeasible	True	True	infeasible	7566013989159001/36893488147419103232	0	False		True	-	zero-unseen
+1	2		zero-11-linear-2	infeasible	1	3	Infeasible	200	7.0166e-05	infeasible	True	True	infeasible	7566013989159001/36893488147419103232	0	False		True	-	zero-unseen
+1	1		zero-11-periodic-1	infeasible	1	3	Infeasible	200	7.1625e-05	infeasible	True	True	infeasible	2713604560263603/18446744073709551616	0	False		True	-	zero-unseen
+1	2		zero-11-periodic-1	infeasible	0	3	Infeasible	200	0.000115084	infeasible	True	True	infeasible	2713604560263603/18446744073709551616	0	False		True	-	zero-unseen
+1	1		zero-11-periodic-2	infeasible	0	3	Infeasible	200	6.6834e-05	infeasible	True	True	infeasible	5497799182708837/36893488147419103232	0	False		True	-	zero-unseen
+1	2		zero-11-periodic-2	infeasible	1	3	Infeasible	200	6.8417e-05	infeasible	True	True	infeasible	5497799182708837/36893488147419103232	0	False		True	-	zero-unseen
+1	1		zero-11-scrambled-1	infeasible	1	3	Infeasible	400	0.000108542	infeasible	True	True	infeasible	5050412421207173/288230376151711744	0	False		True	-	zero-unseen
+1	2		zero-11-scrambled-1	infeasible	0	3	Infeasible	400	0.000105167	infeasible	True	True	infeasible	5050412421207173/288230376151711744	0	False		True	-	zero-unseen
+1	1		zero-11-scrambled-2	infeasible	0	3	Infeasible	400	9.75e-05	infeasible	True	True	infeasible	1042472899719151/36028797018963968	0	False		True	-	zero-unseen
+1	2		zero-11-scrambled-2	infeasible	1	3	Infeasible	400	9.725e-05	infeasible	True	True	infeasible	1042472899719151/36028797018963968	0	False		True	-	zero-unseen
+1	1		zero-19-linear-1	infeasible	1	3	Infeasible	400	0.000136125	infeasible	True	True	infeasible	1125099222787597/144115188075855872	0	False		True	-	zero-unseen
+1	2		zero-19-linear-1	infeasible	0	3	Infeasible	400	0.000137125	infeasible	True	True	infeasible	1125099222787597/144115188075855872	0	False		True	-	zero-unseen
+1	1		zero-19-linear-2	infeasible	0	3	Infeasible	400	0.000133583	infeasible	True	True	infeasible	8006098663759675/288230376151711744	0	False		True	-	zero-unseen
+1	2		zero-19-linear-2	infeasible	1	3	Infeasible	400	0.000142667	infeasible	True	True	infeasible	8006098663759675/288230376151711744	0	False		True	-	zero-unseen
+1	1		zero-19-periodic-1	infeasible	1	3	Infeasible	400	0.000132542	infeasible	True	True	infeasible	5107055046307305/36028797018963968	0	False		True	-	zero-unseen
+1	2		zero-19-periodic-1	infeasible	0	3	Infeasible	400	0.000148583	infeasible	True	True	infeasible	5107055046307305/36028797018963968	0	False		True	-	zero-unseen
+1	1		zero-19-periodic-2	infeasible	0	3	Infeasible	200	0.000513042	infeasible	True	True	infeasible	15290442443382623/73786976294838206464	0	False		True	-	zero-unseen
+1	2		zero-19-periodic-2	infeasible	1	3	Infeasible	200	0.000132917	infeasible	True	True	infeasible	15290442443382623/73786976294838206464	0	False		True	-	zero-unseen
+1	1		zero-19-scrambled-1	infeasible	1	3	Infeasible	400	0.000141875	infeasible	True	True	infeasible	4851108685772783/576460752303423488	0	False		True	-	zero-unseen
+1	2		zero-19-scrambled-1	infeasible	0	3	Infeasible	400	0.000152834	infeasible	True	True	infeasible	4851108685772783/576460752303423488	0	False		True	-	zero-unseen
+1	1		zero-19-scrambled-2	infeasible	0	3	Infeasible	400	0.000146292	infeasible	True	True	infeasible	4186160483314853/144115188075855872	0	False		True	-	zero-unseen
+1	2		zero-19-scrambled-2	infeasible	1	3	Infeasible	400	0.000143333	infeasible	True	True	infeasible	4186160483314853/144115188075855872	0	False		True	-	zero-unseen
+1	1		zero-25-linear-1	infeasible	1	3	Infeasible	400	0.000170041	infeasible	True	True	infeasible	4209241375612483/1152921504606846976	0	False		True	-	zero-unseen
+1	2		zero-25-linear-1	infeasible	0	3	Infeasible	400	0.000170583	infeasible	True	True	infeasible	4209241375612483/1152921504606846976	0	False		True	-	zero-unseen
+1	1		zero-25-linear-2	infeasible	0	3	Infeasible	400	0.000175084	infeasible	True	True	infeasible	7642432497133909/576460752303423488	0	False		True	-	zero-unseen
+1	2		zero-25-linear-2	infeasible	1	3	Infeasible	400	0.000170958	infeasible	True	True	infeasible	7642432497133909/576460752303423488	0	False		True	-	zero-unseen
+1	1		zero-25-periodic-1	infeasible	1	3	Infeasible	400	0.000169084	infeasible	True	True	infeasible	5200211524424543/72057594037927936	0	False		True	-	zero-unseen
+1	2		zero-25-periodic-1	infeasible	0	3	Infeasible	400	0.000179042	infeasible	True	True	infeasible	5200211524424543/72057594037927936	0	False		True	-	zero-unseen
+1	1		zero-25-periodic-2	infeasible	0	3	Infeasible	200	0.000115708	infeasible	True	True	infeasible	10277041179719665/36893488147419103232	0	False		True	-	zero-unseen
+1	2		zero-25-periodic-2	infeasible	1	3	Infeasible	200	0.000118917	infeasible	True	True	infeasible	10277041179719665/36893488147419103232	0	False		True	-	zero-unseen
+1	1		zero-25-scrambled-1	infeasible	1	3	Infeasible	400	0.000179041	infeasible	True	True	infeasible	3757919253009615/576460752303423488	0	False		True	-	zero-unseen
+1	2		zero-25-scrambled-1	infeasible	0	3	Infeasible	400	0.000171333	infeasible	True	True	infeasible	3757919253009615/576460752303423488	0	False		True	-	zero-unseen
+1	1		zero-25-scrambled-2	infeasible	0	3	Infeasible	400	0.000166333	infeasible	True	True	infeasible	6608407400773513/288230376151711744	0	False		True	-	zero-unseen
+1	2		zero-25-scrambled-2	infeasible	1	3	Infeasible	400	0.000166958	infeasible	True	True	infeasible	6608407400773513/288230376151711744	0	False		True	-	zero-unseen
+1	1		zero-37-linear-1	infeasible	1	3	Infeasible	400	0.000213708	infeasible	True	True	infeasible	50700884227895/36028797018963968	0	False		True	-	zero-unseen
+1	2		zero-37-linear-1	infeasible	0	3	Infeasible	400	0.000217375	infeasible	True	True	infeasible	50700884227895/36028797018963968	0	False		True	-	zero-unseen
+1	1		zero-37-linear-2	infeasible	0	3	Infeasible	400	0.000233459	infeasible	True	True	infeasible	5198785908698237/1152921504606846976	0	False		True	-	zero-unseen
+1	2		zero-37-linear-2	infeasible	1	3	Infeasible	400	0.000220667	infeasible	True	True	infeasible	5198785908698237/1152921504606846976	0	False		True	-	zero-unseen
+1	1		zero-37-periodic-1	infeasible	1	3	Infeasible	400	0.000219625	infeasible	True	True	infeasible	1141832709497939/36028797018963968	0	False		True	-	zero-unseen
+1	2		zero-37-periodic-1	infeasible	0	3	Infeasible	400	0.000218958	infeasible	True	True	infeasible	1141832709497939/36028797018963968	0	False		True	-	zero-unseen
+1	1		zero-37-periodic-2	infeasible	0	3	Infeasible	400	0.000207833	infeasible	True	True	infeasible	4092336772830633/72057594037927936	0	False		True	-	zero-unseen
+1	2		zero-37-periodic-2	infeasible	1	3	Infeasible	400	0.00021075	infeasible	True	True	infeasible	4092336772830633/72057594037927936	0	False		True	-	zero-unseen
+1	1		zero-37-scrambled-1	infeasible	1	3	Infeasible	400	0.000218625	infeasible	True	True	infeasible	4110591227125033/1152921504606846976	0	False		True	-	zero-unseen
+1	2		zero-37-scrambled-1	infeasible	0	3	Infeasible	400	0.0002205	infeasible	True	True	infeasible	4110591227125033/1152921504606846976	0	False		True	-	zero-unseen
+1	1		zero-37-scrambled-2	infeasible	0	3	Infeasible	400	0.000228583	infeasible	True	True	infeasible	3758660010240795/288230376151711744	0	False		True	-	zero-unseen
+1	2		zero-37-scrambled-2	infeasible	1	3	Infeasible	400	0.000218917	infeasible	True	True	infeasible	3758660010240795/288230376151711744	0	False		True	-	zero-unseen
+1	1		balanced-6	infeasible	1	3	Infeasible	405	0.000114416	infeasible	True	True	infeasible	26	0	False		True	-	zero-rings
+1	2		balanced-6	infeasible	0	3	TimeLimit	38975400	3.000050375			False						False	-	zero-rings
+1	1		balanced-8	infeasible	0	3	TimeLimit	31763800	3.000030917			False						False	-	zero-rings
+1	2		balanced-8	infeasible	1	3	Infeasible	407	0.000123083	infeasible	True	True	infeasible	130	0	False		True	-	zero-rings
+1	1		balanced-10	infeasible	1	3	Infeasible	409	0.000124209	infeasible	True	True	infeasible	242	0	False		True	-	zero-rings
+1	2		balanced-10	infeasible	0	3	TimeLimit	29482800	3.000045542			False						False	-	zero-rings
+1	1		balanced-12	infeasible	0	3	TimeLimit	24848000	3.000032083			False						False	-	zero-rings
+1	2		balanced-12	infeasible	1	3	TimeLimit	25871011	3.000036083			False						False	-	zero-rings
+1	1		balanced-14	infeasible	1	3	Infeasible	413	0.00013825	infeasible	True	True	infeasible	2186	0	False		True	-	zero-rings
+1	2		balanced-14	infeasible	0	3	TimeLimit	23437000	3.000043292			False						False	-	zero-rings
+1	1		balanced-16	infeasible	0	3	TimeLimit	22344400	3.000037834			False						False	-	zero-rings
+1	2		balanced-16	infeasible	1	3	TimeLimit	21083815	3.000059542			False						False	-	zero-rings
