@@ -18,106 +18,27 @@ pub(super) fn project(p: &Problem, prices: &mut [f64]) {
     }
 }
 
-// The cheapest completion of every integer assignment lies on the cost grid.
-// Recompute the dual minimum without the offset, rounding outwards after
-// each fused operation. A one-ulp overestimate must never cross a multiple.
-fn objective_cut(p: &Problem, vars: &Bounds, y: &[f64], step: f64) -> Option<f64> {
-    let sign = p.sense().sign();
-    let mut reduced: Vec<_> = p.objective().iter().map(|&c| [sign * c; 2]).collect();
-    let mut lower = 0.;
+// The cheapest completion of an integer assignment lies on the cost grid.
+// The box minimum rounds once to nearest. Its predecessor is a lower
+// enclosure, even when adding the offset rounded the minimum upwards.
+// Round down through every operation around the integer ceiling.
+fn objective_cut(bound: f64, offset: f64, step: f64) -> f64 {
+    use super::rounding::{product, quotient, sum};
 
-    for (i, &price) in y.iter().enumerate() {
-        if price == 0. {
-            continue;
-        }
+    let lower = sum(bound.next_down(), -offset).0;
+    let units = quotient(lower, step).0.ceil();
+    let cut = sum(product(units, step).0, offset).0;
 
-        let rows = p.row_bounds();
-        let rhs = if price > 0. {
-            rows.lower()[i]
-        } else {
-            rows.upper()[i]
-        };
-        lower = price.mul_add(rhs, lower).next_down();
-        let (cols, values) = p.constraints().row(i);
-
-        for (&j, &a) in cols.iter().zip(values) {
-            let [l, h] = &mut reduced[j as usize];
-
-            // Widening an exact cancellation would charge an infinite
-            // endpoint even though the reduced cost is zero.
-            if a.abs() == 1. && *l == *h && *l == price * a {
-                *l = 0.;
-                *h = 0.;
-            } else {
-                *l = (-price).mul_add(a, *l).next_down();
-                *h = (-price).mul_add(a, *h).next_up();
-            }
-        }
-    }
-
-    for (j, [l, h]) in reduced.into_iter().enumerate() {
-        if !l.is_finite() || !h.is_finite() {
-            return None;
-        }
-        if l == 0. && h == 0. {
-            continue;
-        }
-
-        let at = |x: f64| {
-            let cost = if x < 0. { h } else { l };
-
-            if cost == 0. {
-                lower
-            } else {
-                cost.mul_add(x, lower).next_down()
-            }
-        };
-        let a = at(vars.lower()[j]);
-        let b = at(vars.upper()[j]);
-
-        if a.is_nan() || b.is_nan() {
-            return None;
-        }
-        lower = a.min(b);
-    }
-
-    if !lower.is_finite() || lower.abs() > (1_u64 << 51) as f64 {
-        return None;
-    }
-
-    let offset = sign * p.offset();
-
-    if step.fract() != 0. {
-        use super::rounding::{product, quotient, sum};
-
-        // An inexact quotient must never round up past an attainable cost.
-        let units = quotient(lower, step).0.ceil();
-        let cut = sum(product(units, step).0, offset).0;
-        return cut.is_finite().then_some(cut);
-    }
-
-    let step = step as i64;
-    let rhs = lower.ceil() as i64;
-    let multiple = (-(-rhs).div_euclid(step) * step) as f64;
-    let cut = multiple + offset;
-
-    if offset.fract() == 0. && offset.abs() <= (1_u64 << 51) as f64 {
-        Some(cut)
+    if cut.is_finite() {
+        bound.max(cut)
     } else {
-        Some(cut.next_down())
+        bound
     }
 }
 
 pub(super) fn bound(p: &Problem, vars: &Bounds, y: &[f64], step: Option<f64>) -> Option<f64> {
     let b = certificate::lower_bound(p, vars, y)?;
-
-    if let Some(step) = step
-        && (b - p.sense().sign() * p.offset()) % step != 0.
-        && let Some(cut) = objective_cut(p, vars, y, step)
-    {
-        return Some(b.max(cut));
-    }
-    Some(b)
+    Some(step.map_or(b, |s| objective_cut(b, p.sense().sign() * p.offset(), s)))
 }
 
 // For a row v*x >= rhs the box minimum switches endpoints at
@@ -494,7 +415,7 @@ mod tests {
             )
             .unwrap();
 
-            objective_cut(&p, p.var_bounds(), &[price], 1.)
+            bound(&p, p.var_bounds(), &[price], Some(1.))
         };
 
         let a = 1_f64.next_up();
@@ -505,6 +426,26 @@ mod tests {
         assert_eq!(cut(a, price), None);
         assert_eq!(cut(1., a), None);
         assert_eq!(cut(1., 1.), Some(1.));
+    }
+
+    #[test]
+    fn rounded_prices_cannot_skip_an_attainable_objective() {
+        for step in [2_f64.powi(-20), 0.125, 1., 1.25, 3., 1_000_000.] {
+            for offset in [-1e20, -0.1, 0., 0.1, 1.5 * f64::EPSILON, 1e20] {
+                for k in -32..=32 {
+                    let cost = f64::from(k) * step + offset;
+                    assert_eq!(objective_cut(cost, offset, step), cost);
+
+                    let lower = cost.next_down();
+                    let cut = objective_cut(lower, offset, step);
+                    assert!((lower..=cost).contains(&cut));
+                }
+            }
+        }
+
+        assert_eq!(objective_cut(3.75, 0.5, 1.25), 4.25);
+        assert_eq!(objective_cut(-3.75, -0.5, 1.25), -3.);
+        assert_eq!(objective_cut(-f64::MAX, 0., 1.), -f64::MAX);
     }
 
     #[test]
