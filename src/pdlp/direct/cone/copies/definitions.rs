@@ -18,6 +18,7 @@ const SMALL: Limits = Limits {
     predecessors: 3,
     support: 8,
 };
+
 const LARGE: Limits = Limits {
     degree: 8,
     predecessors: 8,
@@ -63,6 +64,7 @@ fn select(p: &Problem, large: bool, expired: &impl Fn() -> bool) -> Option<Defin
     }
 
     let mut fixed = vec![false; n];
+
     let mut roots = vec![false; n];
 
     for j in 0..n {
@@ -95,6 +97,7 @@ fn select(p: &Problem, large: bool, expired: &impl Fn() -> bool) -> Option<Defin
     }
 
     let mut pivots = vec![None; n];
+
     let mut removed = vec![false; m];
     let mut upper_rows = Vec::new();
 
@@ -259,6 +262,7 @@ fn assemble(
     let mut values = Vec::with_capacity(capacity);
     let mut products = 0;
     let mut terms = Vec::new();
+
     offsets.push(0);
 
     for (i, &source) in rows.iter().enumerate() {
@@ -267,6 +271,7 @@ fn assemble(
         }
 
         let (ids, coefficients) = a.row(source);
+
         terms.clear();
 
         for (&j, &v) in ids.iter().zip(coefficients) {
@@ -354,6 +359,7 @@ impl Copies {
 
         let mut columns = Vec::with_capacity(n - count - fixed_count);
         let mut pivots = Vec::with_capacity(count);
+
         let mut ranges = vec![0..0; n];
         let mut expansion: Vec<(usize, f64)> = Vec::with_capacity(n);
         let mut terms = Vec::new();
@@ -686,6 +692,7 @@ mod tests {
         .unwrap()
         .with_cones(vec![SecondOrderCone::new(41, vec![0., 0., 6.]).unwrap()])
         .unwrap();
+
         let settings = Settings {
             tolerance: 1e-8,
             ..Settings::default()
@@ -716,6 +723,7 @@ mod tests {
             ],
         )
         .unwrap();
+
         let ranges = [0..1, 1..2, 2..3, 3..4];
         let expansion = [(1, 1.), (1, 1.), (1, 1.), (0, 1.)];
         let matrix = assemble(&a, &[0, 1, 2], 2, &ranges, &expansion, &|| false).unwrap();

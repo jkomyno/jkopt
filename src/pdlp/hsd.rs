@@ -2242,6 +2242,7 @@ impl Session {
                     self.scaling.to_original(&mut [], &mut ray);
                     &ray
                 };
+
                 let before = iterations;
                 tried_phase = true;
 
@@ -2891,6 +2892,7 @@ mod tests {
     fn phase_one_uses_the_point_to_reach_a_conflict_with_few_pivots() {
         let n = 16;
         let entries = (0..n).map(|i| (i, i, 1.)).chain([(n, 0, -1.)]);
+
         let mut lower = vec![1.; n + 1];
         lower[0] = 0.75;
         lower[n] = -0.25;
@@ -2907,6 +2909,7 @@ mod tests {
             iteration_limit: 408,
             ..Settings::default()
         };
+
         let mut iterations = 400;
         let proof = phase_one_proof(
             &problem,
@@ -2996,6 +2999,7 @@ mod tests {
             Bounds::nonnegative(4),
         )
         .unwrap();
+
         let settings = Settings {
             tolerance: 1e-4,
             iteration_limit: 1000,
@@ -3091,6 +3095,7 @@ mod tests {
     fn short_columns_give_the_recession_ray_a_feasible_start() {
         let n = 8;
         let entries = (0..n).flat_map(|i| [(i, i, 1.), (i, (i + 1) % n, -1.), (i, i + n, 0.5)]);
+
         let mut upper = vec![f64::INFINITY; 2 * n + 1];
         upper[..n].fill(0.25);
         let mut cost = vec![0.; 2 * n + 1];
@@ -3102,6 +3107,7 @@ mod tests {
             Bounds::new(vec![0.; 2 * n + 1], upper).unwrap(),
         )
         .unwrap();
+
         let mut spent = (0, 0);
         let proof =
             recession_proof(&problem, &Settings::default(), Instant::now(), &mut spent).unwrap();
