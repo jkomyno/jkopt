@@ -467,7 +467,16 @@ impl Fleet {
         let mut planes = Vec::new();
 
         // Even a small budget should leave room for a repair sweep.
-        for _ in 0..192.min(work.limit.div_ceil(2)) {
+        // On longer searches check a bound halfway through the full
+        // proposal budget so a deadline can interrupt later proposals.
+        const PASSES: u64 = 192;
+        let mut saved = None;
+
+        'pricing: for pass in 0..PASSES.min(work.limit.div_ceil(2)) {
+            if pass == PASSES / 2 && work.take() {
+                saved = self.price_bound(&center, work);
+            }
+
             if !work.take() {
                 break;
             }
@@ -478,7 +487,7 @@ impl Fleet {
 
             for (unit, pool) in self.units.iter().zip(&mut choices) {
                 if (work.stop)() {
-                    return None;
+                    break 'pricing;
                 }
 
                 let (v, mask) = unit.envelope_price(&trial);
@@ -519,10 +528,25 @@ impl Fleet {
             return None;
         }
 
+        let lower = match self.price_bound(&center, work) {
+            Some(value) => saved.map_or(value, |bound| bound.max(value)),
+            None => saved?,
+        };
+
+        Some(Pricing {
+            center,
+            step,
+            masks: schedule,
+            lower,
+            choices,
+        })
+    }
+
+    fn price_bound(&self, prices: &[f64], work: &Work<'_>) -> Option<f64> {
         let mut lower = self
             .demand
             .iter()
-            .zip(&center)
+            .zip(prices)
             .fold(0., |s, (d, p)| d.mul_add(*p, s).next_down());
 
         for g in &self.units {
@@ -530,15 +554,10 @@ impl Fleet {
                 return None;
             }
 
-            lower = (lower + g.price(&center, Mode::Bound).0).next_down();
+            lower = (lower + g.price(prices, Mode::Bound).0).next_down();
         }
-        lower.is_finite().then_some(Pricing {
-            center,
-            step,
-            masks: schedule,
-            lower,
-            choices,
-        })
+
+        lower.is_finite().then_some(lower)
     }
 
     // Start a fresh bundle at the original prices, now using ramp
@@ -902,6 +921,31 @@ mod tests {
         sampled_by_first(g, prices)
             .into_iter()
             .fold(f64::INFINITY, f64::min)
+    }
+
+    #[test]
+    fn interrupted_price_search_keeps_a_complete_bound() {
+        let fleet = Fleet {
+            units: vec![generator(2, false, 0)],
+            demand: vec![1., 2.],
+        };
+
+        let remaining = std::cell::Cell::new(300_u32);
+        let mut work = Work {
+            limit: 1_000,
+            nodes: 0,
+            stop: &|| {
+                remaining.set(remaining.get().saturating_sub(1));
+                remaining.get() == 0
+            },
+        };
+
+        // A start costs 2, two periods cost 6, and the second period
+        // needs one extra unit of power for 1 + 1/2.
+        let price = fleet.prices(&mut work).unwrap();
+
+        assert_eq!(remaining.get(), 0);
+        assert!(price.lower > 0. && price.lower <= 9.5, "{}", price.lower);
     }
 
     #[test]
