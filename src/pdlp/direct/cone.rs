@@ -769,11 +769,13 @@ mod tests {
         .unwrap()
         .with_cones(vec![SecondOrderCone::new(5, vec![1., 0.]).unwrap()])
         .unwrap();
+
         let settings = Settings {
             tolerance: 1e-8,
             time_limit: Some(Duration::from_secs(12)),
             ..Settings::default()
         };
+
         let start = Instant::now() - Duration::from_secs(4);
         let mut used = 0;
         assert!(trial(&p, &settings, start, &mut used, &mut None, true).is_none());

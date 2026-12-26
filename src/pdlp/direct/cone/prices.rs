@@ -96,12 +96,15 @@ fn homogeneous_prices(
         settings.report(*used);
 
         point.x.fill(0.);
+
         for (i, row) in rows.iter().enumerate() {
             if i.is_multiple_of(4096) && stop() {
                 break 'steps;
             }
+
             if row.direction != 0. {
                 let (cols, values) = matrix.row(row.index);
+
                 for (&col, &value) in cols.iter().zip(values) {
                     point.x[col as usize] += row.direction * value;
                 }
@@ -109,6 +112,7 @@ fn homogeneous_prices(
         }
 
         let mut square = 0.;
+
         for (j, value) in point.x.iter_mut().enumerate() {
             if j.is_multiple_of(4096) && stop() {
                 break 'steps;
@@ -117,15 +121,18 @@ fn homogeneous_prices(
             if fixed(j) {
                 *value = 0.;
             }
+
             square += *value * *value;
         }
 
         let alpha = rho / square;
+
         if !alpha.is_finite() || alpha <= 0. {
             break;
         }
 
         let mut next = 0.;
+
         for (i, row) in rows.iter_mut().enumerate() {
             if i.is_multiple_of(4096) && stop() {
                 break 'steps;
@@ -136,6 +143,7 @@ fn homogeneous_prices(
         }
 
         let beta = next / rho;
+
         if !beta.is_finite() || stop() {
             break;
         }
@@ -153,6 +161,7 @@ fn homogeneous_prices(
 
         completed = true;
         rho = next;
+
         if rho == 0. {
             break;
         }
@@ -189,6 +198,7 @@ pub(in crate::pdlp) fn solve_with_origin(
     let Some(check) = origin else {
         return super::solve(p, settings, start, used, partial);
     };
+
     let point = trial(p, settings, start, used, partial, true);
 
     if point.is_some() || partial.is_some() {
@@ -212,6 +222,7 @@ pub(in crate::pdlp) fn solve_with_origin(
     }
 
     let candidate = kkt::evaluate(p, &point.x, &point.y, &mut kkt::Products::default());
+
     if !settings.expired(start)
         && candidate.primal == 0.
         && candidate.gap == 0.
@@ -221,6 +232,7 @@ pub(in crate::pdlp) fn solve_with_origin(
         if candidate.dual <= settings.tolerance {
             return Some(point);
         }
+
         *partial = Some((point, candidate));
     }
     None
@@ -292,6 +304,7 @@ mod tests {
             control: Some(control.clone()),
             ..Settings::default()
         };
+
         let mut used = 0;
         let first = homogeneous_prices(&p, &settings, &mut used, || false).unwrap();
         assert_eq!(used, 1);
@@ -328,6 +341,7 @@ mod tests {
                 Bounds::free(1),
             )
             .unwrap();
+
             let mut used = 0;
             assert!(homogeneous_prices(&p, &Settings::default(), &mut used, || false).is_none());
             assert_eq!(used, 0);
@@ -356,9 +370,11 @@ mod tests {
                 check_every: k as u32,
                 ..Settings::default()
             };
+
             let mut used = 0;
             let point = homogeneous_prices(&p, &settings, &mut used, || false).unwrap();
             assert_eq!(used, k as u64);
+
             for (i, &price) in point.y.iter().enumerate() {
                 let expected = k.saturating_sub(i) as f64 / (k + 1) as f64;
                 assert!((price - expected).abs() < 1e-14);

@@ -827,6 +827,7 @@ mod tests {
             });
             engine
         };
+
         let steps = Steps {
             primal: 0.4,
             dual: 0.5,

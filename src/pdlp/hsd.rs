@@ -3711,6 +3711,7 @@ mod tests {
             let j = (i + 1) % n;
             [(i, i, weights[j]), (j, i, -weights[i])]
         });
+
         let mut rhs = vec![9., -4., 6., -8., 10., -6.];
         let mut problem = Problem::minimize(
             vec![0.; n],
@@ -3719,6 +3720,7 @@ mod tests {
             Bounds::free(n),
         )
         .unwrap();
+
         let settings = Settings {
             tolerance: 1e-4,
             iteration_limit: 2_000,
@@ -3747,6 +3749,7 @@ mod tests {
             let (a, b) = if i < n / 2 { (7., 9.) } else { (9., 7.) };
             [(i, i, a), (i, (i + 1) % n, -b)]
         });
+
         let mut problem = Problem::minimize(
             vec![0.; n],
             Csr::from_triplets(n, n, entries).unwrap(),
@@ -3754,6 +3757,7 @@ mod tests {
             Bounds::nonnegative(n),
         )
         .unwrap();
+
         let settings = Settings {
             tolerance: 1e-4,
             iteration_limit: 2_000,

@@ -1639,6 +1639,7 @@ impl Pdhg {
             && settings.device == Device::Cpu
             && problem.quadratic().is_none()
             && !problem.cones().is_empty();
+
         // Fixed-point error at the start of the epoch and at the previous
         // check; `None` until the first step of an epoch has measured it.
         let mut epoch_error: Option<(f64, f64)> = None;
@@ -2521,6 +2522,7 @@ mod tests {
             crate::SecondOrderCone::new(0, vec![2., 0., 0.]).unwrap(),
         ])
         .unwrap();
+
         let solve = |iteration_limit, control| {
             let settings = Settings {
                 iteration_limit,

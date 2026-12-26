@@ -597,6 +597,7 @@ fn short_ratio(
     if expired() {
         return None;
     }
+
     for (v, &a) in trial.iter_mut().zip(ray) {
         *v = a / unit;
     }
