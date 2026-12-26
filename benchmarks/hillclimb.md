@@ -1482,3 +1482,64 @@ mise exec -- uv run --no-project scripts/compare_cblib.py \
 mise exec -- uv run --no-project scripts/compare_affine_socp.py \
   "$compact" "$projected" --copies --rounds 1 --time-limit 2
 ```
+
+## First checked unit-commitment closure
+
+`50_0_3_w` passed the unchanged 1e-6 check in five alternating
+one-second trials and three column permutations. The five original
+solves took a median 234 ms (232–263 ms) and 2,240 charged nodes each.
+The objective was 9,061,792.892066, the lower bound 9,061,792.884447
+and the relative gap 8.41e-10. The reference error was 4.59e-9 or
+less. Nine other models still timed out.
+
+[Repricing the incumbent](results/climb/commitment-polish.tsv) fixes
+the switches, then projects each generator's output onto its ramp
+limits. The repaired point goes through the original model check.
+Over five pairs on ten models it lowered 45 costs with five ties.
+Each round saved 166.02 cost units. All bounds held. The median of
+the ten per-model median gaps fell from 0.020875% to 0.020715%.
+With reordered columns 26 costs fell and four held.
+
+[Searching the remaining schedules](results/climb/commitment-complete.tsv)
+keeps distinct choices even when they offer equal capacity at peak
+hours. The bound from clearing a single schedule applies only to
+those switches. The global search takes the minimum over completed
+schedules and the cheapest unexplored branch. At one second 20 of
+50 bounds strengthened and 10 costs fell. None worsened. The sum of
+open costs across ten cases fell from 28,199.84 to a median 25,104.60
+(25,071.03–25,117.16). The median relative gap held at 0.020715%.
+Three column permutations yielded 11 stronger bounds and six cheaper
+schedules with no losses.
+
+All 820 calls in both studies returned feasible points within budget.
+Eight passed the strict check, 200 stopped at the node limit and
+612 at the time limit. Two-node answers matched. At 50 ms the first
+change weakened the median bound on `100_0_1_w` by 505.75. In five
+further pairs that loss disappeared, the median bound on `100_0_5_w`
+rose by 130.31 and one individual incumbent cost rose. The second
+change kept all 50 short bounds and lowered one cost.
+
+Use the [seven-hour commands](#seven-peak-hours-in-unit-commitment)
+with the dispatch changes from `a266d22` and `eb2e43b` in sequence.
+For a separate [audit of the price bounds](results/climb/commitment-prices.tsv)
+use the code at `142502d` in a clean checkout. Apply the diagnostic
+patch there and save the resulting benchmark executable as `$instrumented`.
+
+```sh
+git apply benchmarks/results/climb/trace-dispatch.patch
+mise exec -- cargo build --locked --release --bench misocp --message-format=json
+mise exec -- uv run --no-project scripts/check_dispatch_prices.py "$instrumented" \
+  --case 50_0_3_w --trace prices.log
+git apply -R benchmarks/results/climb/trace-dispatch.patch
+```
+
+The diagnostic has ten seconds to allow for logging. It must still
+pass the original point and reference checks. The audit evaluates
+the exact minimum of each quadratic over its printed output interval
+at the reported prices, using fractions of binary64 values. It includes
+startup fees, load prices and the penalties for ramp multipliers.
+All 714 run bounds held over 12,866 hours. The smallest margin
+between the recomputed and reported schedule bounds was 1.13575e-7
+across 14 evaluations. This checks the arithmetic given the emitted
+intervals. The separate search tests cover branch enumeration and
+interruption. A formal optimality proof remains open.

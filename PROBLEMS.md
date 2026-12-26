@@ -247,7 +247,9 @@ bounds have no Lean optimality proof.
   0.42% of the open cost. [Seven peak hours](benchmarks/hillclimb.md#seven-peak-hours-in-unit-commitment)
   cut the median gap to 0.020875%. All 50 paired lower bounds
   improved, with 22 gains and eight ties under column permutations.
-  The original costs held. All ten still time out.
+  The original costs held. [Pricing surviving schedules](benchmarks/hillclimb.md#first-checked-unit-commitment-closure)
+  closed `50_0_3_w` in five original trials and three permutations.
+  Nine models still timed out.
 - [x] Test these reductions on unseen models and permuted columns. Include
   non-dominant service tiers, correlated risk columns and varying ramp
   limits. Check small cases by enumeration and preserve the general
