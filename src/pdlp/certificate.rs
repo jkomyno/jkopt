@@ -492,11 +492,15 @@ pub(super) fn checked_ray(mut ray: Vec<f64>, valid: impl Fn(&[f64]) -> bool) -> 
         }
     }
 
-    for scale in [1.0, 10.0, 100.0] {
-        let y: Vec<_> = ray.iter().map(|v| (v / norm * scale).round()).collect();
+    let mut trial = vec![0.0; ray.len()];
 
-        if valid(&y) {
-            return Some(y);
+    for scale in [1.0, 10.0, 100.0] {
+        for (price, &v) in trial.iter_mut().zip(&ray) {
+            *price = (v / norm * scale).round();
+        }
+
+        if valid(&trial) {
+            return Some(trial);
         }
     }
     None
@@ -805,6 +809,23 @@ mod tests {
             assert!(ray(-sign * 1e-6).verify(&p));
             assert!(!ray(sign * 1e-6).verify(&p));
         }
+    }
+
+    #[test]
+    fn finer_rounding_recovers_only_a_separating_multiplier() {
+        let p = Problem::minimize(
+            vec![0.],
+            Csr::from_triplets(2, 1, [(0, 0, 37.), (1, 0, 100.)]).unwrap(),
+            Bounds::equal_to(vec![1., 0.]).unwrap(),
+            Bounds::free(1),
+        )
+        .unwrap();
+
+        // Only the finest grid cancels the free column, with prices (100, -37).
+        let proof = farkas(&p, p.var_bounds(), vec![1., -0.371]).unwrap();
+        assert!(proof.verify(&p));
+        assert!(farkas(&p, p.var_bounds(), vec![1., -0.381]).is_none());
+        assert!(farkas(&p, p.var_bounds(), vec![-1., 0.371]).is_none());
     }
 
     #[test]
