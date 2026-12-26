@@ -9,6 +9,10 @@ use std::{
 
 use super::{Fleet, Mode, Unit, Work};
 
+mod balance;
+
+use balance::Balance;
+
 // Each additional period can multiply the number of distinct offers.
 // Limit both the vector width and the memory of this optional refinement.
 const PROJECTED: usize = 7;
@@ -397,17 +401,18 @@ impl Curve {
     }
 }
 
-// Retain the last choice and only the earlier deviations from each
-// unit's cheapest mask. Parent links are one-based, with zero at the
-// root. Both the prefix count and the unit count are at most MAX_STATES.
+// Keep only the last choice and earlier departures from each unit's
+// cheapest mask. Parent links are one-based, with zero at the root.
+// Unit and offer positions in the sorted cover fit in MAX_STATES.
 #[derive(Clone, Copy, Default)]
 struct Choice {
     parent: u32,
     unit: u32,
-    mask: u64,
+    offer: u32,
 }
 
 struct State {
+    pending: Option<f64>,
     choice: Choice,
     unit: usize,
     low: Capacity,
@@ -501,6 +506,7 @@ impl Restriction {
 }
 
 struct Cover {
+    balance: Option<Balance>,
     units: Vec<Choices>,
     suffix: Vec<[Curve; PEAKS]>,
     prices: Capacity,
@@ -508,7 +514,16 @@ struct Cover {
 }
 
 impl Cover {
-    fn lower(&self, state: &State) -> f64 {
+    fn price(&self, state: &mut State) {
+        let projected = self.projected(state);
+
+        // Only the unadjusted projection can receive another balance
+        // correction. An inherited bound may already include one.
+        state.pending = self.balance.as_ref().map(|_| projected);
+        state.lower = state.lower.max(projected);
+    }
+
+    fn projected(&self, state: &State) -> f64 {
         let mut lower = state.spent;
 
         // The smaller residual load relaxes the cover. Subtract the
@@ -534,7 +549,7 @@ impl Cover {
                 break;
             }
         }
-        lower.max(state.lower)
+        lower
     }
 
     // Bound the charges that remain after removing one unit's
@@ -564,6 +579,7 @@ impl Cover {
 
                 let q = offer.capacity;
                 let state = State {
+                    pending: None,
                     choice: Choice::default(),
                     unit: 0,
                     low: std::array::from_fn(|j| {
@@ -576,7 +592,7 @@ impl Cover {
                     lower: floor,
                 };
 
-                let lower = self.lower(&state);
+                let lower = self.projected(&state).max(floor);
                 cost.minimum = cost.minimum.min(lower);
                 cost.by_capacity.insert(q.map(f64::to_bits), lower);
             }
@@ -612,6 +628,7 @@ impl Cover {
         mut pass: Pass<'_, '_>,
     ) -> f64 {
         let mut root = State {
+            pending: None,
             choice: Choice::default(),
             unit: 0,
             low: demand,
@@ -619,7 +636,7 @@ impl Cover {
             spent: floor,
             lower: floor,
         };
-        root.lower = self.lower(&root);
+        self.price(&mut root);
         let mut queue = BinaryHeap::from([root]);
 
         let mut answer = self.target;
@@ -634,9 +651,31 @@ impl Cover {
         let mut masks = cheapest.clone();
         let (tail, extra) = self.uniform_tail();
 
-        while let Some(node) = queue.pop() {
+        let mut scratch = Vec::new();
+
+        while let Some(mut node) = queue.pop() {
             if node.lower >= answer {
                 break;
+            }
+
+            // Refine only states that reach the front of the queue.
+            // If another state is now cheaper, settle it first.
+            if let Some((balance, projected)) = self.balance.as_ref().zip(node.pending.take()) {
+                if (work.stop)() {
+                    return node.lower;
+                }
+
+                let correction = balance.correction(&node, &prefixes, &mut scratch);
+                node.lower = node.lower.max((projected + correction).next_down());
+
+                if node.lower >= answer {
+                    continue;
+                }
+
+                if queue.peek().is_some_and(|b| b.lower < node.lower) {
+                    queue.push(node);
+                    continue;
+                }
             }
 
             // The projected search stops when each remaining unit
@@ -652,7 +691,8 @@ impl Cover {
                     let mut choice = node.choice;
 
                     loop {
-                        masks[choice.unit as usize] = choice.mask;
+                        let unit = &self.units[choice.unit as usize];
+                        masks[unit.index] = unit.offers[choice.offer as usize].mask;
 
                         if choice.parent == 0 {
                             break;
@@ -688,7 +728,7 @@ impl Cover {
 
             let mut parent = node.choice.parent;
 
-            if node.unit > 0 && node.choice.mask != cheapest[node.choice.unit as usize] {
+            if node.choice.offer != 0 {
                 if prefixes.len() == MAX_STATES {
                     return node.lower;
                 }
@@ -698,7 +738,7 @@ impl Cover {
 
             let choices = &self.units[node.unit];
 
-            for offer in &choices.offers {
+            for (k, offer) in choices.offers.iter().enumerate() {
                 let spent = (node.spent + offer.reduced).next_down();
 
                 if spent >= answer {
@@ -706,10 +746,11 @@ impl Cover {
                 }
 
                 let mut child = State {
+                    pending: None,
                     choice: Choice {
                         parent,
-                        unit: choices.index as u32,
-                        mask: offer.mask,
+                        unit: node.unit as u32,
+                        offer: k as u32,
                     },
                     unit: node.unit + 1,
                     low: std::array::from_fn(|j| (node.low[j] - offer.capacity[j]).next_down()),
@@ -717,7 +758,7 @@ impl Cover {
                     spent,
                     lower: node.lower,
                 };
-                child.lower = self.lower(&child);
+                self.price(&mut child);
 
                 if child.lower < answer && queue.len() == MAX_STATES {
                     // The preliminary cover leaves time for primal
@@ -741,7 +782,9 @@ impl Cover {
 
 // The legal runs, prices and root bound do not depend on the target.
 // Reuse those inputs if a narrower cutoff requires smaller tables.
-struct Relaxation {
+struct Relaxation<'a> {
+    market: Vec<f64>,
+    fleet: &'a Fleet,
     paths: Vec<Paths>,
     demand: Capacity,
     premiums: Capacity,
@@ -820,7 +863,7 @@ impl Fleet {
         target: f64,
         work: &mut Work<'_>,
         count: usize,
-    ) -> Option<Relaxation> {
+    ) -> Option<Relaxation<'_>> {
         let marginal = self.marginal();
         let mut candidates: Vec<_> = prices
             .iter()
@@ -894,7 +937,7 @@ impl Fleet {
         peaks: &[Peak],
         target: f64,
         work: &mut Work<'_>,
-    ) -> Option<Relaxation> {
+    ) -> Option<Relaxation<'_>> {
         if !target.is_finite() || peaks.len() > PEAKS || !work.take() {
             return None;
         }
@@ -946,6 +989,8 @@ impl Fleet {
             .next_up()
             .is_finite()
             .then_some(Relaxation {
+                market: prices.to_vec(),
+                fleet: self,
                 paths,
                 demand,
                 premiums,
@@ -955,7 +1000,7 @@ impl Fleet {
     }
 }
 
-impl Relaxation {
+impl Relaxation<'_> {
     fn solve(&self, target: f64, work: &mut Work<'_>, pass: Pass<'_, '_>) -> Option<f64> {
         let complete = matches!(pass, Pass::Complete(_));
 
@@ -1031,7 +1076,14 @@ impl Relaxation {
         }
         suffix.reverse();
 
+        let balance = if complete {
+            Balance::new(self.fleet, &units, &self.market, work)
+        } else {
+            None
+        };
+
         let cover = Cover {
+            balance,
             units,
             suffix,
             prices: premiums,
@@ -1074,6 +1126,7 @@ mod tests {
             .collect();
 
         let cover = Cover {
+            balance: None,
             units,
             suffix,
             prices,
@@ -1139,6 +1192,7 @@ mod tests {
             ];
 
             let cover = Cover {
+                balance: None,
                 units: vec![Choices::new(0, offers, prices, 6., true)],
                 suffix: vec![
                     std::array::from_fn(|j| {
@@ -1246,6 +1300,35 @@ mod tests {
     }
 
     #[test]
+    fn restoring_the_load_strengthens_a_fixed_run_before_dispatch() {
+        let fleet = Fleet {
+            units: vec![generator(1, true, 1)],
+            demand: vec![2.5],
+        };
+
+        // At price three the unit would supply three, leaving
+        // a bound of 5.5. Lowering the price to 2.5 matches the
+        // required output and recovers the exact quadratic cost.
+        for (complete, cost) in [(false, 5.5), (true, 5.625)] {
+            let mut work = Work {
+                nodes: 0,
+                limit: 1,
+                stop: &|| false,
+            };
+
+            let mut stop = |_: &[u64], _: &mut Work<'_>| None;
+            let visit: Option<&mut super::PriceSchedule<'_>> =
+                if complete { Some(&mut stop) } else { None };
+
+            let lower = fleet
+                .cover_hours(&[3.], &[], 10., &mut work, visit)
+                .unwrap();
+            assert!(lower <= cost && cost - lower < 1e-10);
+            assert_eq!(work.nodes, 1);
+        }
+    }
+
+    #[test]
     fn conditioning_zero_capacity_excludes_a_costly_idle_mask() {
         use super::{Choices, Cover, Curve, Offer};
         let work = Work {
@@ -1289,6 +1372,7 @@ mod tests {
         }
 
         let cover = Cover {
+            balance: None,
             units,
             suffix: vec![curves],
             prices,
@@ -1382,6 +1466,7 @@ mod tests {
         }];
 
         let cover = Cover {
+            balance: None,
             units: vec![
                 Choices::new(1, bids, prices, 10., false),
                 Choices::new(0, fixed, prices, 10., false),
@@ -1528,6 +1613,7 @@ mod tests {
         let mut queue: BinaryHeap<_> = [2., 4., 1., 3., 1., 5.]
             .into_iter()
             .map(|lower| State {
+                pending: None,
                 choice: Choice::default(),
                 unit: 1,
                 low: [0.; PEAKS],
