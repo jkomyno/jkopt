@@ -426,3 +426,34 @@ do
     --fresh-only --fresh 10551 --count 12
 done
 ```
+
+## Unit commitment
+
+The [stage measurements](results/climb/dispatch-progress.tsv) use the
+ten remaining unit-commitment models from the [MISOCP comparison](misocp-search.md).
+Each build runs on CPU in f64 with one thread and tolerance 1e-6.
+The normal budget is one second and 100,000 nodes. The short controls
+limit time to 50 ms or nodes to two, separately. A gap uses the
+computed lower bound. Reference error compares the checked objective
+to the published value. Neither establishes exact optimality.
+
+```sh
+mise exec -- cargo build --release --locked --bench misocp
+mise exec -- uv run --no-project scripts/compare_misocp.py --solver jkopt \
+  --binary "$worker" --method auto --device cpu --precision f64 \
+  --case 50_0_1_w --time-limit 1 --node-limit 100000 --tolerance 1e-6
+```
+
+### Prices at saturated output
+
+The price shift for two adjacent periods depends on which generator
+output can still move. At the crossing, only the tighter of the two
+upper limits can bind, and likewise for the lower limits. Outward
+rounding avoids a large price adjustment when a saturated output
+misses a ramp by one ulp. A four-period example now reaches the
+enumerated lower bound of −41 to within 1e-10.
+
+From `before` to `shift`, the median gap fell from 0.073179% to
+0.064301%. All ten bounds improved, with identical schedules by cost.
+Both builds returned ten checked points in each control.
+All ten normal runs per build reached the time limit.

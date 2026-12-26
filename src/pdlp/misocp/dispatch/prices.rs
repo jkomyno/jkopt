@@ -70,14 +70,24 @@ fn next(planes: &mut Vec<Plane>, center: &[f64], step: f64) -> Vec<f64> {
     trial
 }
 
-// Find s such that clip(b-s) - clip(a+s) = limit. The unconstrained
-// crossing is the midpoint. If one output clips, solve for the other.
+// At a crossing, clip(b - s) = clip(a + s) + limit. Only the tighter
+// of the two upper bounds can clip at that point. The same holds for
+// the lower bounds. Round reach outward as in the startup envelope so
+// a one-ulp excess cannot force a large shift between saturated outputs.
 fn shift(a: f64, (lo, hi): (f64, f64), b: f64, (min, max): (f64, f64), limit: f64) -> f64 {
-    ((b - a - limit) * 0.5)
-        .max(b - hi - limit)
-        .max(min - a - limit)
-        .min(b - lo - limit)
-        .min(max - a - limit)
+    let midpoint = (b - a - limit) * 0.5;
+    let step = if max > (hi + limit.next_up()).next_up() {
+        midpoint.max(b - hi - limit)
+    } else {
+        midpoint.min(max - a - limit)
+    };
+
+    let step = if min > (lo + limit.next_up()).next_up() {
+        step.max(min - a - limit)
+    } else {
+        step.min(b - lo - limit)
+    };
+    step.max(0.)
 }
 
 impl Unit {
@@ -379,6 +389,17 @@ mod tests {
             best = best.min(value);
         }
         best
+    }
+
+    #[test]
+    fn saturated_startup_keeps_the_following_ramp_price() {
+        let g = generator(4, false, 0);
+        let prices = [10., 10., 10., 1.];
+        let (bound, mask) = g.price::<true>(&prices);
+
+        assert_eq!(mask, 15);
+        assert_eq!(sampled(&g, &prices), -41.);
+        assert!((-41.0000000001..=-41.).contains(&bound), "{bound}");
     }
 
     #[test]
