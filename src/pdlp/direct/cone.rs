@@ -34,6 +34,7 @@ struct Axis {
 
 struct Model {
     axes: Vec<Axis>,
+    zero_columns: Vec<usize>,
     blocks: Vec<Block>,
     scales: Vec<f64>,
     // The nonnegative orthant follows the Lorentz cones and precedes equalities.
@@ -116,6 +117,9 @@ impl Model {
 
         // Normalize a whole cone at once. Append the triangle of W²
         // after each column's coefficients, leaving its pattern fixed.
+        let fixed_zero =
+            |j: usize| p.var_bounds().lower()[j] == 0. && p.var_bounds().upper()[j] == 0.;
+        let mut zero_columns = Vec::new();
         let mut start = 0;
 
         for end in blocks
@@ -123,14 +127,21 @@ impl Model {
             .map(|b| b.cols.end)
             .chain(linear_start + 1..=axes.len())
         {
+            let cone = start < linear_start;
             let mut norm = 0_f64;
 
             for a in &axes[start..end] {
                 norm = norm.max(a.offset.abs());
 
                 if a.source < m {
-                    for &v in p.constraints().row(a.source).1 {
-                        norm = norm.max(v.abs());
+                    // A fixed zero does not contribute to any cone
+                    // coordinate, even when its coefficient dominates.
+                    let (ids, vals) = p.constraints().row(a.source);
+
+                    for (&j, &v) in ids.iter().zip(vals) {
+                        if !cone || !fixed_zero(j as usize) {
+                            norm = norm.max(v.abs());
+                        }
                     }
                 } else {
                     norm = norm.max(1.);
@@ -151,6 +162,12 @@ impl Model {
 
                     for (&j, &v) in cols.iter().zip(vals) {
                         let j = j as usize;
+
+                        if cone && fixed_zero(j) {
+                            zero_columns.push(j);
+                            continue;
+                        }
+
                         let value = a.weight * v;
                         upper.push(j, value);
                         scales[j] = scales[j].max(value.abs());
@@ -183,6 +200,7 @@ impl Model {
         Some((
             Self {
                 axes,
+                zero_columns,
                 blocks,
                 scales,
                 linear,
@@ -194,6 +212,11 @@ impl Model {
     fn recover(&self, x: &[f64], y: &[f64], point: &mut Point) {
         for ((u, v), d) in point.x.iter_mut().zip(x).zip(&self.scales) {
             *u = v / d;
+        }
+
+        // Preserve the exact bound before checking the original cones.
+        for &j in &self.zero_columns {
+            point.x[j] = 0.;
         }
 
         point.y.fill(0.);
@@ -701,6 +724,41 @@ mod tests {
             assert!((point.y[3] + 0.6).abs() < 1e-5);
             assert!((point.y[4] + 0.8).abs() < 1e-5);
         }
+    }
+
+    #[test]
+    fn zero_bound_removes_a_large_coefficient_from_cone_scaling() {
+        let p = Problem::minimize(
+            vec![1., 7., 0.],
+            Csr::from_triplets(4, 3, [(0, 2, 1.), (1, 0, 1.), (2, 1, 1e60), (2, 2, 1.)]).unwrap(),
+            Bounds::new(
+                vec![3., f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY],
+                vec![3., f64::INFINITY, f64::INFINITY, f64::INFINITY],
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![f64::NEG_INFINITY, 0., f64::NEG_INFINITY],
+                vec![f64::INFINITY, 0., f64::INFINITY],
+            )
+            .unwrap(),
+        )
+        .unwrap()
+        .with_cones(vec![SecondOrderCone::new(1, vec![0., 0., 4.]).unwrap()])
+        .unwrap();
+
+        let settings = Settings {
+            tolerance: 1e-8,
+            ..Settings::default()
+        };
+
+        let mut used = 0;
+        let point = solve(&p, &settings, Instant::now(), &mut used, &mut None).unwrap();
+        assert_eq!(point.x[1], 0.);
+        assert!((point.x[0] - 5.).abs() < 1e-7);
+        assert!((point.x[2] - 3.).abs() < 1e-7);
+        assert!((point.y[0] - 0.6).abs() < 1e-4);
+        assert!((point.y[1] - 1.).abs() < 1e-7);
+        assert!((point.y[3] + 0.8).abs() < 1e-4);
     }
 
     #[test]
