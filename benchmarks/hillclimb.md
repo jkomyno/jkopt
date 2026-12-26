@@ -2204,3 +2204,91 @@ reached the node limit. All returned feasible points on time.
 Repeat the [seven-hour commands](#seven-peak-hours-in-unit-commitment)
 with the dispatch code before and after `876d1c2`. For fixed work
 use `--node-limit 61000 --time-limit 5 --instructions`.
+
+### Sharing generator costs across hours
+
+The eight hourly covers can choose different offers for the same
+generator. At a given capacity, the least charge across all offers
+is safe to use. That minimum can leave some of each offer's reduced
+cost unused. In decreasing price order, raise each hourly charge
+by at most the smallest amount still available in every offer
+using that capacity. Keep the cheapest path's capacities free of
+extra charges. A zero price also gets no charge.
+
+[Five alternating pairs](results/climb/commitment-share.tsv) at one
+second and 100,000 nodes increased 30 of 50 lower bounds and reduced
+five costs. The other comparisons tied. The median of ten per-model
+median gaps fell from 71.93 to 43.79 ppm. The median reduction in
+total open cost was 3,276.22 per round (3,224.11–3,536.47). All
+five cost gains were on `50_0_1_w`. Its new
+[exact feasible point](#exact-feasible-points-below-the-reference)
+costs 183.74 less than the published reference.
+
+Both builds closed 15 of 50 gaps and passed ten strict checks.
+Time limits fell from 21 to 17 and node limits rose from 14 to 18.
+On the three column permutations 20 of 30 bounds rose, seven
+costs fell and the rest tied. At 50 ms one cost improved. At two
+nodes all values matched. All 360 calls returned feasible points
+within budget.
+
+### Tightening the limit for each generator
+
+When the full list of commitments overflows, group offers with the
+same capacity vector. For an offer of capacity $q$ and cheapest
+capacity $b$, replace $q$ by $b$ and shift demand by $b-q$. The
+surplus in that hour stays the same, and the replacement has no
+surcharge. Minimize over the generator's offers to bound what
+everyone else must pay. Subtract this lower bound from the target
+before enumerating the original commitments again. If the retry
+also overflows, the existing smaller-target search still applies.
+
+In [five one-second pairs](results/climb/commitment-offset.tsv)
+on `50_0_4_w`, the cost held at 8,391,124.70 and the lower bound
+rose from 8,389,321.73 to 8,390,118.46. The gap fell from 214.87
+to 119.92 ppm every time. The old search stopped at the time limit
+after 17,773 nodes in a median 902 ms. The retry reached the 100,000
+node cap in 478 ms (470–485). Five pairs at five seconds had the
+same bound gain and different stopping reasons. These timings
+include different amounts of work.
+
+Across the ten original models all 50 costs held. Ten bounds rose,
+35 held and five fell by up to 25.73 on `100_0_1_w` and
+`100_0_4_w`. The median decrease in total open cost was 795.50
+(771.61–800.02), while the median gap barely moved (42.739 to
+42.733 ppm). Again, each build closed 15 gaps and passed ten
+strict checks. Time limits fell from 15 to ten. Node limits rose
+from 20 to 25. On three column permutations `50_0_4_w` gained
+639.26 to 749.91. There were seven gains and three losses across
+the 30 bounds, with the largest loss 29.35. Costs held. Both short
+controls matched. All 370 calls returned feasible points on time.
+
+### Checking the charges and limits
+
+[Exact replay](results/climb/commitment-offers.tsv) used the five
+50-generator instances plus three permutations of `50_0_4_w`.
+It summed 1,888,000 binary64 terms as fractions to check 236,000
+offer budgets. No baseline or unpriced capacity incurred a positive
+charge. For the four overflows it checked all 200 tightened limits
+by querying the original hourly curves with exact demand offsets.
+Across 48,289 offers and 385,047 queries, the smallest exact bound
+minus the solver's limit was 5.98e-9. This checks the allocation
+and demand shifts given the curves. The
+[operating interval check](#checking-the-extra-load-and-the-reported-prices)
+tests the individual inputs to pricing separately.
+
+Repeat the [seven-hour commands](#seven-peak-hours-in-unit-commitment)
+on the dispatch code before and after `c83719e` and `d4b076d`.
+For the longer comparison use just `--case 50_0_4_w --time-limit 5
+--node-limit 100000 --instructions`. For the diagnostic build apply
+only the offer trace to `d4b076d` in a clean checkout. Use the latest
+scripts with the resulting benchmark executable. The diagnostic
+run allows 30 seconds for the trace and keeps the original node cap.
+
+```sh
+git apply --unidiff-zero "$results/trace-offers.patch"
+mise exec -- cargo build --locked --release --bench misocp --message-format=json
+mise exec -- uv run --no-project "$scripts/check_dispatch_offers.py" "$instrumented"
+mise exec -- uv run --no-project "$scripts/check_dispatch_offers.py" "$instrumented" \
+  --case 50_0_4_w --order reverse --order 317601 --order 317602
+mise exec -- python3 "$scripts/test_check_dispatch_offers.py"
+```

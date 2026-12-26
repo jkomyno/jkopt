@@ -276,8 +276,11 @@ bounds have no Lean optimality proof.
   [An eighth demand](benchmarks/hillclimb.md#third-unit-commitment-closure)
   closed `50_0_5_w` in five trials and three permutations, with a
   feasible cost 143.85 below the reference. The strict test still
-  accepts only two cases. Seven gaps remain open, with a median
-  across all ten of 0.00719%.
+  accepts only two cases. [Sharing generator costs](benchmarks/hillclimb.md#sharing-generator-costs-across-hours)
+  reduced the median gap from 0.00719% to 0.00438% across all ten.
+  [Tighter generator limits](benchmarks/hillclimb.md#tightening-the-limit-for-each-generator)
+  cut the gap on `50_0_4_w` from 0.02149% to 0.01199%.
+  Five other timed bounds weakened. Seven gaps remain open.
 - [x] Test these reductions on unseen models and permuted columns. Include
   non-dominant service tiers, correlated risk columns and varying ramp
   limits. Check small cases by enumeration and preserve the general
