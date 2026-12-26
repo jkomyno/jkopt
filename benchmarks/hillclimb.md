@@ -2173,3 +2173,31 @@ mise exec -- uv run --no-project "$scripts/check_dispatch_arcs.py" "$instrumente
 Here `results` is the absolute path to `benchmarks/results/climb`,
 `scripts` is the directory with both Python price checkers and
 `instrumented` is the executable from the Cargo build.
+
+### Reusing costs before shutdown
+
+A later shutdown leaves the early production limits unchanged.
+Cache the running price and last output through the final hour
+whose upper limit is independent of shutdown. Keep the ramp check
+on the boundary between the saved and recomputed periods. A
+shorter interval discards any part of the prefix that could change.
+The cached and direct computations agreed exactly on 1,797,864
+generated prices covering 26,821,752 periods.
+
+At 61,000 nodes, [five alternating pairs](results/climb/commitment-interval.tsv)
+matched on all 50 objectives, bounds, statuses and node counts.
+Median total solve time over the ten models fell from 5.677 s
+(5.658–5.838) to 5.449 s (5.420–5.561). The paired reduction
+was 4.09% (3.70–4.75%). Median process instructions fell from
+123.53 to 116.54 billion.
+
+At one second, 15 of 50 bounds rose and 35 tied. The three
+column permutations gained ten bounds and held 20. Costs held
+in all 80 pairs. At 50 ms, five costs improved and 45 tied.
+The two-node results matched. Across all 460 calls, 68 closed
+numerically, 52 passed the strict score, 161 timed out and 231
+reached the node limit. All returned feasible points on time.
+
+Repeat the [seven-hour commands](#seven-peak-hours-in-unit-commitment)
+with the dispatch code before and after `876d1c2`. For fixed work
+use `--node-limit 61000 --time-limit 5 --instructions`.
