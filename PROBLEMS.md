@@ -439,6 +439,11 @@ bounds have no Lean optimality proof.
   models still timed out at half a second. Their median dual residual
   fell from 0.260 to 0.0182. The two 180-size grids had some worse
   residuals. All 30 longer calls on `joint_FC` kept their scores.
+  The [final comparison](benchmarks/hillclimb.md#final-half-second-cone-comparison)
+  retained 31/41 in every round. Returns more than 20 ms late
+  fell from 18 to zero. Peak RSS rose from 497 to 578 MB. Of
+  50 shared timeouts, 45 had a lower worst residual or gap and
+  one `qssp180` run got worse.
 - [x] **Reduce LP factorization cost.** [Nested dissection](benchmarks/solver-replay.md#sparse-lps)
   took `dfl001` from 1.388 to 0.811 s and peak live solver heap from
   46.34 to 35.23 MB. All 91 Netlib cases and five permutations passed.

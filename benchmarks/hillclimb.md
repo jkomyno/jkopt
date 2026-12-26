@@ -4104,3 +4104,52 @@ mise exec -- python3 scripts/report_miplib_progress.py compact "$work"/*.tsv \
   --combine > "$work/combined.txt"
 mise exec -- python3 scripts/report_miplib_progress.py compact "$work/combined.txt"
 ```
+
+## Final half-second cone comparison
+
+The [410 calls](results/climb/cone-final.tsv) compare `1c9a633` with
+`e0a0a96` on all [41 inputs](cblib.tsv). Both used the automatic CPU
+method, one thread and the same 1e-6 checks on the original input.
+Every round added `db-shear-wall` with no loss of a previous pass.
+The five new passes took 311 to 344 ms, with a median of 334 ms.
+
+| Five alternating rounds | Before | After |
+| --- | ---: | ---: |
+| Verified in each round | 30/41 | 31/41 |
+| Timeouts | 55 | 50 |
+| Returns more than 20 ms late | 18 | 0 |
+| Median delay on timeouts | 10.394 ms | 6.113 ms |
+| Worst delay | 78.613 ms | 17.800 ms |
+| Sum of solver times per round, median | 7.227 s | 6.863 s |
+| Sum of solver times per round, range | 7.041 to 7.292 s | 6.773 to 6.917 s |
+| Median shifted geometric mean, 10 s shift | 0.1671 s | 0.1637 s |
+| Highest resident memory | 497.2 MB | 578.4 MB |
+
+The median total fell 5.0%. The common passes alone showed no
+reliable speedup. The median paired change in total time for those
+30 cases was −0.23%. The memory peak rose 16.3%, moving from
+`joint_FC_7` to `db-plate-yield-line-fox`. Overruns can still happen.
+
+Of 150 paired passes, 146 had identical primal, cone, dual and gap
+scores. Four `strictmin_2D_43_primal` runs took different iteration
+counts. Two had smaller worst scores and two larger ones. Across all
+passes the largest dual residual rose from 4.07e-10 to 2.73e-8 and
+the largest gap rose from 1.17e-7 to 8.53e-7. The largest linear and
+cone violations stayed below 1.54e-9 and 2.55e-14.
+
+Among the 50 shared timeouts, the largest of the four scores fell
+in 45 pairs and tied in four. It increased on the second `qssp180`
+pair, from 0.114 to 1.036. The prism, both yield-line models, both
+180 grids and five `joint_FC` models missed the deadline in all
+five rounds. The shifted mean charges the full limit for every miss.
+
+Use the `cblib` release harness from each revision with
+`--features direct,threads`. The [plate bounds](results/plates/bounds.tsv)
+apply only to a matching binary64 input hash.
+
+```sh
+mise exec -- uv run --no-project scripts/compare_cblib.py \
+  --method auto --jkopt-pair "$before" "$after" --time-limit .5 \
+  --tolerance 1e-6 --rounds 5 --counters > paired-cones.tsv
+mise exec -- python3 scripts/report_cblib.py paired-cones.tsv
+```
