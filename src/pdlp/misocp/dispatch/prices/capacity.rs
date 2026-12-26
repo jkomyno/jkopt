@@ -14,6 +14,13 @@ const MAX_STATES: usize = 65_536;
 type Capacity = [f64; PEAKS];
 type PriceSchedule<'a> = dyn FnMut(&[u64], &mut Work<'_>) -> Option<f64> + 'a;
 
+// A projected solution suggests one commitment. Only a complete
+// search may use the conditional cost of a schedule in its proof.
+enum Pass<'a, 'b> {
+    Projected(&'a mut Vec<u64>),
+    Complete(&'a mut PriceSchedule<'b>),
+}
+
 #[derive(Clone, Copy)]
 struct Peak {
     hour: usize,
@@ -386,7 +393,7 @@ impl Cover {
         demand: Capacity,
         floor: f64,
         work: &mut Work<'_>,
-        mut price: Option<&mut PriceSchedule<'_>>,
+        mut pass: Pass<'_, '_>,
     ) -> f64 {
         let mut root = State {
             choice: Choice::default(),
@@ -401,14 +408,11 @@ impl Cover {
 
         let mut answer = self.target;
         let mut prefixes = Vec::<Choice>::new();
-        let mut cheapest = Vec::new();
 
-        if price.is_some() {
-            cheapest.resize(self.units.len(), 0);
+        let mut cheapest = vec![0; self.units.len()];
 
-            for unit in &self.units {
-                cheapest[unit.index] = unit.offers[0].mask;
-            }
+        for unit in &self.units {
+            cheapest[unit.index] = unit.offers[0].mask;
         }
 
         let mut masks = cheapest.clone();
@@ -422,10 +426,6 @@ impl Cover {
             // most one period. In the complete search each has only one
             // eligible commitment, so the entire mask vector is fixed.
             if !self.units.get(node.unit).is_some_and(|u| u.joint) {
-                let Some(visit) = &mut price else {
-                    return node.lower;
-                };
-
                 masks.copy_from_slice(&cheapest);
 
                 if node.unit > 0 {
@@ -440,6 +440,17 @@ impl Cover {
                         choice = prefixes[choice.parent as usize - 1];
                     }
                 }
+
+                let visit = match &mut pass {
+                    Pass::Projected(proposal) => {
+                        // Unassigned units use their cheapest masks.
+                        // The caller must still check every hour and
+                        // verify the solution in the original model.
+                        **proposal = masks;
+                        return node.lower;
+                    }
+                    Pass::Complete(visit) => visit,
+                };
 
                 // A fixed-schedule bound covers just this leaf. Keep the
                 // least of all settled bounds and the unexamined frontier.
@@ -457,10 +468,7 @@ impl Cover {
 
             let mut parent = node.choice.parent;
 
-            if price.is_some()
-                && node.unit > 0
-                && node.choice.mask != cheapest[node.choice.unit as usize]
-            {
+            if node.unit > 0 && node.choice.mask != cheapest[node.choice.unit as usize] {
                 if prefixes.len() == MAX_STATES {
                     return node.lower;
                 }
@@ -494,7 +502,7 @@ impl Cover {
                 if child.lower < answer && queue.len() == MAX_STATES {
                     // The preliminary cover leaves time for primal
                     // repair. Continue narrowing in the final search.
-                    if price.is_none() {
+                    if matches!(pass, Pass::Projected(_)) {
                         return node.lower;
                     }
 
@@ -536,7 +544,7 @@ impl Fleet {
         let graph = self.capacity_graph(prices, startup_price, target, work)?;
 
         loop {
-            if let Some(lower) = graph.solve(target, work, Some(price)) {
+            if let Some(lower) = graph.solve(target, work, Pass::Complete(price)) {
                 return Some(lower);
             }
 
@@ -556,10 +564,10 @@ impl Fleet {
         startup_price: f64,
         target: f64,
         work: &mut Work<'_>,
-        price: Option<&mut PriceSchedule<'_>>,
+        proposal: &mut Vec<u64>,
     ) -> Option<f64> {
         self.capacity_graph(prices, startup_price, target, work)?
-            .solve(target, work, price)
+            .solve(target, work, Pass::Projected(proposal))
     }
 
     fn capacity_graph(
@@ -605,8 +613,14 @@ impl Fleet {
         work: &mut Work<'_>,
         price: Option<&mut PriceSchedule<'_>>,
     ) -> Option<f64> {
+        let mut proposal = Vec::new();
+        let pass = match price {
+            Some(visit) => Pass::Complete(visit),
+            None => Pass::Projected(&mut proposal),
+        };
+
         self.graph(prices, peaks, target, work)?
-            .solve(target, work, price)
+            .solve(target, work, pass)
     }
 
     fn graph(
@@ -668,24 +682,20 @@ impl Fleet {
 }
 
 impl Relaxation {
-    fn solve(
-        &self,
-        target: f64,
-        work: &mut Work<'_>,
-        price: Option<&mut PriceSchedule<'_>>,
-    ) -> Option<f64> {
+    fn solve(&self, target: f64, work: &mut Work<'_>, pass: Pass<'_, '_>) -> Option<f64> {
         let gap = (target - self.floor).next_up();
 
         if gap <= 0. {
             return Some(target);
         }
 
+        let complete = matches!(pass, Pass::Complete(_));
         let premiums = self.premiums;
         let mut units = Vec::with_capacity(self.paths.len());
         let mut choices = 0;
 
         for path in &self.paths {
-            let offers = path.offers(gap, price.is_some(), work)?;
+            let offers = path.offers(gap, complete, work)?;
 
             choices += offers.len();
 
@@ -696,13 +706,7 @@ impl Relaxation {
             if offers.is_empty() {
                 return Some(target);
             }
-            units.push(Choices::new(
-                units.len(),
-                offers,
-                premiums,
-                gap,
-                price.is_some(),
-            ));
+            units.push(Choices::new(units.len(), offers, premiums, gap, complete));
         }
 
         units.sort_unstable_by(|a, b| b.joint.cmp(&a.joint).then(b.impact.total_cmp(&a.impact)));
@@ -740,14 +744,14 @@ impl Relaxation {
             target,
         };
 
-        Some(cover.search(self.demand, self.floor, work, price))
+        Some(cover.search(self.demand, self.floor, work, pass))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::super::generator;
-    use super::{Fleet, PEAKS, Peak, Work};
+    use super::{Fleet, PEAKS, Pass, Peak, Work};
 
     #[test]
     fn default_choices_are_restored_between_reordered_schedules() {
@@ -805,11 +809,59 @@ mod tests {
         // Four independent binary choices, with the cheaper mask
         // setting a different bit for each generator.
         assert_eq!(
-            cover.search([0.; PEAKS], 0., &mut work, Some(&mut price)),
+            cover.search([0.; PEAKS], 0., &mut work, Pass::Complete(&mut price)),
             10.
         );
         assert!(visited.into_iter().all(|v| v));
         assert_eq!(work.nodes, 15);
+    }
+
+    #[test]
+    fn projected_leaf_suggests_masks_in_fleet_order() {
+        use super::{Choices, Cover, Curve, Offer};
+
+        // The second generator must supply every peak. The first
+        // has a single mask, so reaching a leaf does not branch on it.
+        let prices = [1.; PEAKS];
+        let bids = vec![
+            Offer::default(),
+            Offer {
+                capacity: [1.; PEAKS],
+                reduced: 1.,
+                mask: (1 << PEAKS) - 1,
+            },
+        ];
+
+        let fixed = vec![Offer {
+            mask: 1,
+            ..Offer::default()
+        }];
+
+        let cover = Cover {
+            units: vec![
+                Choices::new(1, bids, prices, 10., false),
+                Choices::new(0, fixed, prices, 10., false),
+            ],
+            suffix: vec![
+                std::array::from_fn(|_| Curve(Box::new([(1., 1.)]))),
+                std::array::from_fn(|_| Curve(Box::new([(0., 0.)]))),
+            ],
+            prices,
+            target: 10.,
+        };
+
+        let mut work = Work {
+            nodes: 0,
+            limit: 1,
+            stop: &|| false,
+        };
+
+        let mut proposal = Vec::new();
+        let lower = cover.search([1.; PEAKS], 0., &mut work, Pass::Projected(&mut proposal));
+
+        assert_eq!(proposal, [1, (1 << PEAKS) - 1]);
+        assert!(lower <= 1. && 1. - lower < 1e-10);
+        assert_eq!(work.nodes, 1);
     }
 
     #[test]

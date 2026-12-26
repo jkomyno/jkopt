@@ -768,6 +768,8 @@ impl Fleet {
             }
         }
 
+        let mut proposal = Vec::new();
+
         if let Some(lower) = bound
             && value.is_finite()
             && value - lower > tol * value.abs().max(1.)
@@ -793,7 +795,7 @@ impl Fleet {
                 let target = (b.midpoint(value) - p.offset()).next_up();
 
                 if let Some(lower) =
-                    self.capacity_bound(&prices.center, startup_price, target, work, None)
+                    self.capacity_bound(&prices.center, startup_price, target, work, &mut proposal)
                 {
                     bound = Some(b.max((lower + p.offset()).next_down()));
                 }
@@ -805,7 +807,7 @@ impl Fleet {
             && work.nodes < work.limit
             && !(work.stop)()
         {
-            let masks: Vec<_> = self
+            let mut masks: Vec<_> = self
                 .units
                 .iter()
                 .map(|g| {
@@ -841,6 +843,20 @@ impl Fleet {
             // The incumbent's own bound is conditional on its masks.
             // A global bound must also account for every other schedule.
             refine(&masks, &mut value, work);
+
+            // The projected cover can already suggest the optimum.
+            // Verify its commitment before trying more local exchanges.
+            if !proposal.is_empty()
+                && proposal != masks
+                && bound.is_some_and(|b| value - b > tol * value.abs().max(1.))
+            {
+                let previous = value;
+                refine(&proposal, &mut value, work);
+
+                if value < previous {
+                    masks = proposal;
+                }
+            }
 
             // One shutdown can require two simultaneous starts. Check
             // this larger neighborhood only around the best commitment.
