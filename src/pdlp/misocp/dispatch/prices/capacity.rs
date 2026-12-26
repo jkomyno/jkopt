@@ -226,7 +226,12 @@ impl Choices {
     // Split each extra reduced cost among just the hours changed from
     // the cheapest path. Each hour can then choose a different offer.
     // The shares sum to at most the original extra cost.
-    fn project(&self, prices: Capacity, work: &Work<'_>) -> Option<[Vec<(f64, f64)>; PEAKS]> {
+    fn project(
+        &self,
+        prices: Capacity,
+        complete: bool,
+        work: &Work<'_>,
+    ) -> Option<[Vec<(f64, f64)>; PEAKS]> {
         let base = self.offers[0].capacity;
         let mut columns = std::array::from_fn(|_| Vec::<(f64, f64)>::new());
         let mut rows = Vec::with_capacity(self.offers.len());
@@ -236,23 +241,43 @@ impl Choices {
                 return None;
             }
 
-            let mut total = 0.;
+            // The complete search can charge large changes more,
+            // while the first cover keeps its original proposal order.
+            // Square roots temper large changes. Only the ratio of
+            // these nonnegative weights matters for the bound.
+            let weights: Capacity = std::array::from_fn(|j| {
+                let price = prices[j];
 
-            for j in 0..PEAKS {
-                if offer.capacity[j] != base[j] && prices[j] > 0. {
-                    total = (total + prices[j]).next_up();
+                if price == 0. || offer.capacity[j] == base[j] {
+                    return 0.;
                 }
-            }
+
+                if complete {
+                    let change = (offer.capacity[j] - base[j]).abs();
+                    let weight = price * change.sqrt();
+
+                    if weight.is_finite() {
+                        return weight;
+                    }
+                }
+
+                price
+            });
+
+            let total = weights
+                .iter()
+                .filter(|&&w| w > 0.)
+                .fold(0., |s, w| (s + w).next_up());
 
             // One index per hour, at most MAX_STATES distinct offers.
             let mut row = [0_u16; PEAKS];
 
             for j in 0..PEAKS {
                 let q = offer.capacity[j];
-                let share = if q == base[j] || prices[j] == 0. {
+                let share = if weights[j] == 0. {
                     0.
                 } else {
-                    ((offer.reduced / total).next_down() * prices[j])
+                    ((offer.reduced / total).next_down() * weights[j])
                         .next_down()
                         .max(0.)
                 };
@@ -904,7 +929,7 @@ impl Relaxation {
                 return None;
             }
 
-            let columns = unit.project(premiums, work)?;
+            let columns = unit.project(premiums, complete, work)?;
             let tail = suffix.last()?;
             let mut curves = Vec::with_capacity(PEAKS);
 
@@ -1002,6 +1027,46 @@ mod tests {
     }
 
     #[test]
+    fn large_capacity_changes_can_carry_more_of_a_shared_startup() {
+        use super::{Choices, Offer};
+
+        // An extra twelve buys one unit of power in the first
+        // hour and nine in the next. At equal premiums, the two
+        // charges above capacity should be three and nine.
+        let mut capacity = [0.; PEAKS];
+        capacity[..2].copy_from_slice(&[1., 9.]);
+
+        let prices = [1.; PEAKS];
+        let bids = Choices::new(
+            0,
+            vec![
+                Offer::default(),
+                Offer {
+                    capacity,
+                    reduced: 12.,
+                    mask: 3,
+                },
+            ],
+            prices,
+            13.,
+            true,
+        );
+
+        let work = Work {
+            nodes: 0,
+            limit: 1,
+            stop: &|| false,
+        };
+
+        let columns = bids.project(prices, true, &work).unwrap();
+        let first = columns[0][1].1 - 1.;
+        let second = columns[1][1].1 - 9.;
+        assert!((first - 3.).abs() < 1e-10);
+        assert!((second - 9.).abs() < 1e-10);
+        assert!(first + second <= 12.);
+    }
+
+    #[test]
     fn cheaper_single_hour_offer_leaves_room_to_charge_the_second_hour() {
         use super::{Choices, Offer};
 
@@ -1034,7 +1099,7 @@ mod tests {
             limit: 1,
             stop: &|| false,
         };
-        let projection = bids.project(prices, &work).unwrap();
+        let projection = bids.project(prices, true, &work).unwrap();
 
         // Subtract the capacity premiums at exact demand.
         let both = projection[0][1].1 + projection[1][1].1 - 2.;
