@@ -5,11 +5,46 @@ use super::super::{PIVOT_DELTA, PIVOT_EPSILON};
 use super::{Factorization, SparseColMat};
 use faer::sparse::linalg::cholesky::SymbolicCholeskyRaw;
 
-#[derive(Clone, Default)]
-struct Entry {
-    column: u32,
-    slot: u32,
-    input: u32,
+// A variable has at most two bound rows, and a row has at most two
+// sides. Three times the system limit fits in 21 bits. A simplicial
+// column and its later neighbors form a clique, so a 4097-wide column
+// alone would require more than 8,388,608 factor slots. Check both limits
+// before packing, leaving 31 bits for the input position or a fill mark.
+const COLUMN_BITS: u32 = 21;
+const OFFSET_BITS: u32 = 12;
+const COLUMN_LIMIT: usize = 1 << COLUMN_BITS;
+const OFFSET_LIMIT: usize = 1 << OFFSET_BITS;
+const INPUT_SHIFT: u32 = COLUMN_BITS + OFFSET_BITS;
+const FILL: usize = (u64::MAX >> INPUT_SHIFT) as usize;
+
+#[derive(Clone, Copy, Default)]
+struct Entry(u64);
+
+impl Entry {
+    fn new(column: usize, offset: usize) -> Self {
+        debug_assert!(column < COLUMN_LIMIT && offset < OFFSET_LIMIT);
+        Self((u64::MAX << INPUT_SHIFT) | ((offset as u64) << COLUMN_BITS) | column as u64)
+    }
+
+    fn column(&self) -> usize {
+        self.0 as usize & (COLUMN_LIMIT - 1)
+    }
+
+    fn offset(&self) -> usize {
+        (self.0 >> COLUMN_BITS) as usize & (OFFSET_LIMIT - 1)
+    }
+
+    fn input(&self) -> usize {
+        (self.0 >> INPUT_SHIFT) as usize
+    }
+
+    fn set_input(&mut self, index: usize) -> Option<()> {
+        if self.input() != FILL || index >= FILL {
+            return None;
+        }
+        self.0 = (self.0 & ((1 << INPUT_SHIFT) - 1)) | ((index as u64) << INPUT_SHIFT);
+        Some(())
+    }
 }
 
 pub(in crate::pdlp::direct) struct Pattern {
@@ -51,9 +86,13 @@ impl Pattern {
         let n = matrix.ncols();
         let fill = factor.values.len();
 
-        // Each off-diagonal entry uses three u32 indices. Each row has
-        // one end offset. Dense factors stay on the general faer path.
-        if fill > 16 * n || (3 * (fill - n) + n).div_ceil(2) > spare {
+        // One location and one input per off-diagonal, plus one row end.
+        // Dense factors stay on the general faer path.
+        if n > COLUMN_LIMIT
+            || matrix.val().len() > FILL
+            || fill > 16 * n
+            || fill - n + n.div_ceil(2) > spare
+        {
             return None;
         }
 
@@ -64,7 +103,13 @@ impl Pattern {
         let mut ends = vec![0_u32; n];
 
         for j in 0..n {
-            for &r in &rows[ptr[j].zx() + 1..ptr[j + 1].zx()] {
+            let column = &rows[ptr[j].zx() + 1..ptr[j + 1].zx()];
+
+            if column.len() > OFFSET_LIMIT {
+                return None;
+            }
+
+            for &r in column {
                 ends[r.zx()] += 1;
             }
         }
@@ -82,18 +127,11 @@ impl Pattern {
         let mut entries = vec![Entry::default(); fill - n];
 
         for j in 0..n {
-            for (slot, &i) in rows
-                .iter()
-                .enumerate()
-                .take(ptr[j + 1].zx())
-                .skip(ptr[j].zx() + 1)
-            {
+            let column = &rows[ptr[j].zx() + 1..ptr[j + 1].zx()];
+
+            for (offset, &i) in column.iter().enumerate() {
                 let end = &mut ends[i.zx()];
-                entries[*end as usize] = Entry {
-                    column: j as u32,
-                    slot: slot as u32,
-                    input: u32::MAX,
-                };
+                entries[*end as usize] = Entry::new(j, offset);
 
                 *end += 1;
             }
@@ -113,15 +151,9 @@ impl Pattern {
                     // The larger of two distinct indices is at least one.
                     let i = a.max(b);
                     let row = &mut entries[ends[i - 1] as usize..ends[i] as usize];
-                    let pos = row
-                        .binary_search_by_key(&(a.min(b) as u32), |e| e.column)
-                        .ok()?;
+                    let pos = row.binary_search_by_key(&a.min(b), Entry::column).ok()?;
 
-                    if row[pos].input != u32::MAX {
-                        return None;
-                    }
-
-                    row[pos].input = u32::try_from(k).ok()?;
+                    row[pos].set_input(k)?;
                 }
             }
         }
@@ -175,16 +207,16 @@ impl Pattern {
             begin = end as usize;
 
             for e in row {
-                x[e.column as usize] = matrix.val().get(e.input as usize).copied().unwrap_or(0.);
+                x[e.column()] = matrix.val().get(e.input()).copied().unwrap_or(0.);
             }
 
             for e in row {
-                let j = e.column as usize;
-                let slot = e.slot as usize;
+                let j = e.column();
                 let weighted = x[j];
                 let coefficient = weighted * values[ptr[j].zx()].recip();
 
                 let start = ptr[j].zx() + 1;
+                let slot = start + e.offset();
 
                 // Sparse Cholesky rows are strictly increasing in each
                 // column. For a consecutive run the two endpoints suffice
@@ -260,10 +292,10 @@ mod tests {
 
     #[test]
     fn cone_pattern_needs_whole_slots_for_the_last_index() {
-        let mut upper = Upper::<u32>::new(4, 3);
+        let mut upper = Upper::<u32>::new(5, 4);
         upper.diagonal(2.);
 
-        for i in 0..3 {
+        for i in 0..4 {
             upper.push(i, -1.);
             upper.diagonal(2.);
         }
@@ -274,11 +306,24 @@ mod tests {
         let bytes = size_of_val(plan.entries.as_slice()) + size_of_val(plan.ends.as_slice());
         assert_eq!(
             bytes,
-            (3 * (factor.values.len() - 4) + 4) * size_of::<u32>()
+            (2 * (factor.values.len() - 5) + 5) * size_of::<u32>()
         );
         let slots = bytes.div_ceil(size_of::<f64>());
         assert!(Pattern::build(&factor, &a, slots - 1).is_none());
         assert!(Pattern::build(&factor, &a, slots).is_some());
+    }
+
+    #[test]
+    fn predecessor_limits_preserve_the_position_and_reject_duplicate_sources() {
+        let mut entry = Entry::new(COLUMN_LIMIT - 1, OFFSET_LIMIT - 1);
+        assert_eq!(entry.input(), FILL);
+        assert!(entry.set_input(FILL).is_none());
+        entry.set_input(FILL - 1).unwrap();
+        assert_eq!(entry.column(), COLUMN_LIMIT - 1);
+        assert_eq!(entry.offset(), OFFSET_LIMIT - 1);
+        assert_eq!(entry.input(), FILL - 1);
+        assert!(entry.set_input(0).is_none());
+        assert_eq!(entry.input(), FILL - 1);
     }
 
     #[test]
