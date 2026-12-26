@@ -10,6 +10,7 @@ use super::{Incumbent, Problem, candidate};
 mod model;
 
 const LIFE: usize = 8;
+
 type Stock = [[u8; LIFE]; 2];
 
 struct Class {
@@ -60,7 +61,9 @@ impl Period {
         let [a, b] = std::array::from_fn(|i| {
             self.classes[i].capacity * u32::from(stock[i].iter().sum::<u8>())
         });
+
         let mut cost = prior;
+
         for (c, units) in self.classes.iter().zip(self.shortage(a, b)) {
             if units > c.allowance {
                 return None;
@@ -80,11 +83,13 @@ impl Model {
 
         for (t, (period, stock)) in self.periods.iter().zip(path).enumerate() {
             let mut output = [0; 2];
+
             for (i, c) in period.classes.iter().enumerate() {
                 let quantity = &stock[i];
                 let age = c.active.len();
                 output[i] = u32::from(quantity.iter().sum::<u8>()) * c.capacity;
                 x[c.buy] = f64::from(quantity[0]);
+
                 if let Some(j) = c.setup {
                     x[j] = f64::from(quantity[0] > 0);
                 }
@@ -104,9 +109,11 @@ impl Model {
             }
 
             let shortage = period.shortage(output[0], output[1]);
+
             for (c, q) in period.classes.iter().zip(shortage) {
                 x[c.shortage] = f64::from(q);
             }
+
             old = stock;
         }
 
@@ -121,6 +128,7 @@ fn cumulative(stock: Stock) -> u128 {
 
     for (group, slots) in stock.iter().zip(counts.as_chunks_mut::<LIFE>().0) {
         let mut n = 0;
+
         for (slot, &q) in slots.iter_mut().zip(group) {
             n += q;
             *slot = n;
@@ -152,6 +160,7 @@ struct Frontier<'a, F> {
 impl<F: Fn() -> bool> Frontier<'_, F> {
     fn spend(&mut self, n: usize) -> Option<()> {
         self.work += n;
+
         if self.work % 16384 < n && (self.work > 128_000_000 || (self.stop)()) {
             return None;
         }
@@ -170,6 +179,7 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
                     continue;
                 }
                 cash += class.credit[j] * i64::from(q);
+
                 if j + 1 < class.active.len() {
                     choices.push((g, j + 1, q.min(class.initial_cap[j + 1])));
                 }
@@ -197,11 +207,14 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
             } else {
                 count
             };
+
             for q in 0..=top {
                 let left = cash - price * i64::from(q);
+
                 if left < 0 {
                     break;
                 }
+
                 stock[g][j] = q;
                 self.retain(parent, cost, rest, left, stock)?;
             }
@@ -221,6 +234,7 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
         // always be sold again in the following period.
         for second in 0..=u32::from(b.limit).min(room) {
             let left = cash - i64::from(second) * b.purchase - if second > 0 { b.fixed } else { 0 };
+
             if left < 0 {
                 break;
             }
@@ -231,7 +245,9 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
                 continue;
             };
             self.spend(1 + 2 * self.labels.len())?;
+
             let counts = cumulative(*stock);
+
             if self
                 .labels
                 .iter()
@@ -248,6 +264,7 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
                 cost,
                 counts,
             });
+
             if self.labels.len() == 4096 {
                 return None;
             }
@@ -284,6 +301,7 @@ impl Model {
                 work: 0,
                 stop: &stop,
             };
+
             for (i, label) in levels.last()?.iter().enumerate() {
                 search.advance(i, label)?;
             }
@@ -292,6 +310,7 @@ impl Model {
         let cost = levels.last()?[0].cost;
         let mut parent = 0;
         let mut path = Vec::new();
+
         for level in levels[1..].iter().rev() {
             let label = &level[parent];
             path.push(label.stock);
@@ -311,6 +330,7 @@ pub(super) fn trial(
     if stop() {
         return None;
     }
+
     let model = Model::read(p, ids)?;
     let (path, lower) = model.solve(stop)?;
     let point = model.point(p, ids, tol, &path)?;

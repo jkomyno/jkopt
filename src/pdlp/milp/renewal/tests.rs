@@ -16,6 +16,7 @@ fn budget(seed: usize, day: usize) -> usize {
 fn fixture(seed: usize, inverted: bool) -> Problem {
     let n = 14 * DAYS + 4;
     let mut cost = vec![0.; n];
+
     let mut upper = vec![2.; n];
     let mut entries = Vec::new();
     let mut lo = Vec::new();
@@ -26,10 +27,12 @@ fn fixture(seed: usize, inverted: bool) -> Problem {
         hi.push(h);
         entries.extend(terms.into_iter().map(|(j, v)| (r, j, v)));
     };
+
     for t in 0..DAYS {
         let [total, a, b] = demand(t);
         let mut load = Vec::new();
         let mut bill = Vec::new();
+
         for g in 0..2 {
             let buy = 14 * t + 7 * g;
             let young = buy + 1;
@@ -43,6 +46,7 @@ fn fixture(seed: usize, inverted: bool) -> Problem {
             cost[lack] = if g == 0 { 3. } else { 1. };
             row(0., 0., vec![(young, 1.), (buy, -1.)]);
             row(f64::NEG_INFINITY, 0., vec![(buy, 1.), (flag, -2.)]);
+
             if t == 0 {
                 row(1., 1., vec![(old, 1.), (sale, 1.)]);
             } else {
@@ -50,18 +54,22 @@ fn fixture(seed: usize, inverted: bool) -> Problem {
                 row(0., 0., vec![(old - 14, 1.), (exit, -1.)]);
                 bill.push((exit, if inverted { -9. } else { g as f64 - 2. }));
             }
+
             if t + 1 == DAYS {
                 for (i, col) in [young, old].into_iter().enumerate() {
                     let terms = vec![(col, 1.), (14 * DAYS + 2 * g + i, -1.)];
                     row(0., 0., terms.clone());
+
                     if i == 1 {
                         row(0., 0., terms);
                     }
                 }
             }
+
             let q = if g == 0 { 4. } else { 3. };
             let group = vec![(young, q), (old, q), (lack, 1.)];
             load.extend_from_slice(&group);
+
             if g == 0 {
                 row(a as f64, f64::INFINITY, group);
             } else {
@@ -76,9 +84,11 @@ fn fixture(seed: usize, inverted: bool) -> Problem {
                 (flag, 2. - g as f64),
             ]);
         }
+
         row(total as f64, f64::INFINITY, load);
         row(f64::NEG_INFINITY, budget(seed, t) as f64, bill);
     }
+
     Problem::minimize(
         cost,
         Csr::from_triplets(lo.len(), n, entries).unwrap(),
@@ -94,11 +104,13 @@ fn enumerate(seed: usize, t: usize, [a, old_a, b, old_b]: [usize; 4]) -> usize {
     }
     let [total, minimum, maximum] = demand(t);
     let mut best = usize::MAX;
+
     for sell_a in 0..=a {
         for sell_b in 0..=b {
             let left = a - sell_a;
             let right = b - sell_b;
             let cash = budget(seed, t) + 4 * sell_a + 3 * sell_b + 2 * old_a + old_b;
+
             for x in 0..=2 {
                 for y in 0..=2 {
                     let spend = 8 * x
@@ -106,9 +118,11 @@ fn enumerate(seed: usize, t: usize, [a, old_a, b, old_b]: [usize; 4]) -> usize {
                         + 2 * (left + right)
                         + 2 * usize::from(x > 0)
                         + usize::from(y > 0);
+
                     if spend > cash {
                         continue;
                     }
+
                     let first = 4 * (left + x);
                     let second = 3 * (right + y);
                     let Some(fee) = (second..=maximum)
@@ -127,12 +141,14 @@ fn enumerate(seed: usize, t: usize, [a, old_a, b, old_b]: [usize; 4]) -> usize {
             }
         }
     }
+
     best
 }
 
 #[test]
 fn replacing_a_unit_respects_setup_resale_and_both_demands() {
     let mut positive = 0;
+
     for seed in 0..17 {
         let p = fixture(seed, false);
         let ids = (0..p.num_vars()).rev().collect::<Vec<_>>();

@@ -44,13 +44,16 @@ fn markets(p: &Problem) -> Option<Vec<Market>> {
 
     for r in 0..p.num_rows() {
         let n = p.constraints().row(r).0.len();
+
         if !(3..=2 * (LIFE + 1)).contains(&n) {
             continue;
         }
+
         let mut priced = entries(p, r).filter(|&(j, _)| p.objective()[j] > 0.);
         let Some((j, 1.)) = priced.next() else {
             continue;
         };
+
         match priced.next() {
             None if n <= LIFE + 1 => groups[j] = Some(r),
             Some((other, 1.)) if priced.next().is_none() => pairs.push((r, j, other)),
@@ -72,12 +75,14 @@ fn markets(p: &Problem) -> Option<Vec<Market>> {
         if p.objective()[j] < p.objective()[k] {
             return None;
         }
+
         let group = |shortage: usize, needs: &[f64]| -> Option<Group> {
             let row = groups[shortage]?;
             let items: Vec<_> = entries(p, row)
                 .filter(|&(col, _)| col != shortage)
                 .collect();
             let capacity = integer(items.first()?.1)?;
+
             if capacity == 0 || items.iter().any(|&(_, v)| v != f64::from(capacity)) {
                 return None;
             }
@@ -91,11 +96,15 @@ fn markets(p: &Problem) -> Option<Vec<Market>> {
         };
 
         let groups = [group(j, rb.lower())?, group(k, rb.upper())?];
+
         let mut combined = vec![(j, 1.), (k, 1.)];
+
         for g in &groups {
             combined.extend(g.items.iter().map(|&col| (col, f64::from(g.capacity))));
         }
+
         combined.sort_unstable_by_key(|&(col, _)| col);
+
         if !entries(p, r).eq(combined.iter().copied()) {
             return None;
         }
@@ -116,6 +125,7 @@ fn markets(p: &Problem) -> Option<Vec<Market>> {
             budget,
         });
     }
+
     Some(markets)
 }
 
@@ -143,20 +153,28 @@ fn coefficient(p: &Problem, r: usize, j: usize) -> Option<f64> {
 // order. Each unit is bought once, then kept or sold each period.
 fn links(p: &Problem, markets: &[Market], owner: &[Option<(usize, usize)>]) -> Option<Links> {
     let mut incoming = vec![None; p.num_vars()];
+
     let mut next = vec![None; p.num_vars()];
+
     let mut exit = vec![None; p.num_vars()];
+
     let mut follows = vec![None; markets.len()];
+
     let mut previous = vec![None; markets.len()];
+
     for r in 0..p.num_rows() {
         let value = p.row_bounds().lower()[r];
+
         if value != p.row_bounds().upper()[r] || !(2..=3).contains(&p.constraints().row(r).0.len())
         {
             continue;
         }
+
         let mut goods = entries(p, r).filter(|&(col, _)| owner[col].is_some());
         let Some((j, v)) = goods.next() else { continue };
         let (extra, sign) = entries(p, r).find(|&(col, _)| owner[col].is_none())?;
         let (t, g) = owner[j]?;
+
         if sign.abs() != 1. || v.abs() != 1. {
             return None;
         }
@@ -165,7 +183,9 @@ fn links(p: &Problem, markets: &[Market], owner: &[Option<(usize, usize)>]) -> O
             if y != -v || value != 0. {
                 return None;
             }
+
             let (s, h) = owner[k]?;
+
             if t == s || g != h {
                 return None;
             }
@@ -174,12 +194,14 @@ fn links(p: &Problem, markets: &[Market], owner: &[Option<(usize, usize)>]) -> O
             } else {
                 (j, k, t, s)
             };
+
             if follows[a].replace(b).is_some_and(|earlier| earlier != b)
                 || previous[b].replace(a).is_some_and(|earlier| earlier != a)
                 || next[from].replace(to).is_some()
             {
                 return None;
             }
+
             (to, Source::Held(from, extra))
         } else if p.constraints().row(r).0.len() == 2 {
             if sign == v {
@@ -191,6 +213,7 @@ fn links(p: &Problem, markets: &[Market], owner: &[Option<(usize, usize)>]) -> O
                     if exit[j].replace(extra).is_some_and(|other| other != extra) {
                         return None;
                     }
+
                     continue;
                 }
             } else {
@@ -199,18 +222,23 @@ fn links(p: &Problem, markets: &[Market], owner: &[Option<(usize, usize)>]) -> O
         } else {
             return None;
         };
+
         if incoming[dest].replace(source).is_some() {
             return None;
         }
     }
+
     let mut ordered = Vec::new();
     let mut now = previous.iter().position(Option::is_none)?;
+
     loop {
         ordered.push(now);
         let Some(t) = follows[now] else { break };
+
         if ordered.len() == markets.len() {
             return None;
         }
+
         now = t;
     }
     (ordered.len() == markets.len()).then_some(Links {
@@ -225,9 +253,11 @@ impl Links {
     fn initial(&self, g: &Group) -> Option<Vec<usize>> {
         let life = g.items.len();
         let mut order = vec![None; life];
+
         for &col in &g.items {
             let mut j = col;
             let mut age = life - 1;
+
             while let Some(k) = self.next[j] {
                 age = age.checked_sub(1)?;
                 j = k;
@@ -248,7 +278,9 @@ fn setup(p: &Problem, buy: usize) -> Option<usize> {
         {
             continue;
         }
+
         let (flag, rate) = entries(p, r).find(|&(j, _)| j != buy)?;
+
         if rate < 0. && p.var_bounds().upper()[flag] == 1. {
             return Some(flag);
         }
@@ -276,8 +308,10 @@ impl Ledger<'_> {
         let mut sale = Vec::new();
         let mut initial_cap = [127; LIFE];
         let life = g.items.len();
+
         if old.is_empty() {
             active = self.links.initial(g)?;
+
             for (j, &col) in active.iter().enumerate().skip(1) {
                 let Source::Initial(n, s) = self.links.incoming[col]? else {
                     return None;
@@ -290,16 +324,19 @@ impl Ledger<'_> {
             if old.len() != life {
                 return None;
             }
+
             let purchase = *g
                 .items
                 .iter()
                 .find(|&&j| matches!(self.links.incoming[j], Some(Source::Purchase(_))))?;
             active.push(purchase);
+
             for &col in &old[..life - 1] {
                 let next = self.links.next[col]?;
                 let Source::Held(parent, s) = self.links.incoming[next]? else {
                     return None;
                 };
+
                 if col != parent || !g.items.contains(&next) {
                     return None;
                 }
@@ -308,11 +345,13 @@ impl Ledger<'_> {
             }
             sale.push(self.links.exit[old[life - 1]]?);
         }
+
         let Source::Purchase(buy) = self.links.incoming[active[0]]? else {
             return None;
         };
         let limit =
             count(self.p.var_bounds().upper()[buy].min(self.p.var_bounds().upper()[active[0]]))?;
+
         let setup = setup(self.p, buy);
         let fixed = if let Some(j) = setup {
             self.price(j)?
@@ -325,6 +364,7 @@ impl Ledger<'_> {
 
         for (i, &j) in sale.iter().enumerate() {
             credit[i] = -self.price(j)?;
+
             if credit[i] < 0 || (i > 0 && credit[i - 1] < credit[i]) {
                 return None;
             }
@@ -332,14 +372,17 @@ impl Ledger<'_> {
 
         for (i, &j) in active.iter().enumerate() {
             keep[i] = self.price(j)?;
+
             if keep[i] < 0 || (i > 0 && keep[i - 1] > keep[i]) {
                 return None;
             }
         }
         let purchase = purchase + keep[0];
+
         if purchase <= 0 || fixed < 0 {
             return None;
         }
+
         for i in 1..life {
             keep[i] += credit[i - 1];
         }
@@ -366,6 +409,7 @@ impl Ledger<'_> {
 impl Model {
     pub(super) fn read(p: &Problem, ids: &[usize]) -> Option<Self> {
         let n = p.num_vars();
+
         if n != ids.len()
             || !(16..=2048).contains(&n)
             || p.num_rows() > 2048
@@ -379,7 +423,9 @@ impl Model {
             return None;
         }
         let markets = markets(p)?;
+
         let mut owner = vec![None; n];
+
         let mut used = vec![false; n];
 
         for (t, m) in markets.iter().enumerate() {
@@ -403,30 +449,37 @@ impl Model {
             charged: used,
             prices: vec![None; n],
         };
+
         let mut periods = Vec::<Period>::new();
         let mut start = Stock::default();
         let mut max = Stock::default();
 
         for &idx in &links.ordered {
             let m = &markets[idx];
+
             ledger.prices.fill(None);
+
             for (j, x) in entries(p, m.budget) {
                 ledger.prices[j] = Some(x);
             }
+
             let mut make = |i: usize| {
                 let previous = periods
                     .last()
                     .map_or(&[][..], |p| p.classes[i].active.as_slice());
                 let class = ledger.class(&m.groups[i], &mut start[i], previous)?;
+
                 if previous.is_empty() {
                     max[i] = start[i];
                 }
                 max[i].rotate_right(1);
                 max[i][0] = class.limit;
                 max[i][class.active.len()..].fill(0);
+
                 if max[i].iter().map(|&x| u16::from(x)).sum::<u16>() > 127 {
                     return None;
                 }
+
                 Some(class)
             };
             let classes = [make(0)?, make(1)?];
@@ -448,9 +501,11 @@ impl Model {
         }
 
         let mut final_sales = [Vec::new(), Vec::new()];
+
         for (class, sales) in periods.last()?.classes.iter().zip(&mut final_sales) {
             for &col in &class.active {
                 let j = links.exit[col]?;
+
                 if std::mem::replace(&mut ledger.charged[j], true) {
                     return None;
                 }
