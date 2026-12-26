@@ -151,6 +151,105 @@ mise exec -- uv run --no-project scripts/replay_infeas.py "$before" "$after" \
 mise exec -- uv run --no-project scripts/test_replay_infeas.py
 ```
 
+## Additional archive replays
+
+We froze [67 more LPs](miplib-infeas-next.tsv) from the
+[archive](https://github.com/MIT-Lu-Lab/MIPLIB2017-Infeas). The
+collection labels 45 infeasible and 22 unbounded. It adds 52 distinct
+model names. These became development cases once we inspected the
+misses. The original 60 remain regression controls.
+
+**All 127 binary64 witnesses passed independent fraction replay** at
+`10d851f`. Of these, 124 matched the archive and three disagreed.
+All three disagreements have separate exact decimal proofs above.
+The final run contains 88 infeasibility and 39 unboundedness proofs.
+
+| Panel | Verified at 3 s, start | Verified at 3 s, final | Verified after retries, start | Verified after retries, final | Final strict matches |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Original 60](results/climb/hsd-orig-replay.tsv) | 51 | 53 | 59 | 60 | 58 |
+| [Additional 67](results/climb/hsd-extra-replay.tsv) | 38 | 55 | 49 | 67 | 66 |
+
+We used fresh CPU f64 `trace` processes, one solver thread and 1e-4.
+Each LP started with three seconds. Only an absent Rust proof triggered
+a new solve with a 30-second limit. Each table cell counts models once.
+The exports include every attempt. Nineteen final calls reached their
+first limit, seven original and twelve additional. Every retry returned
+a proof within the new limit. The strict score requires an on-time
+matching label and successful replay. Times exclude file I/O and replay.
+
+Build 0 of the [original](results/climb/hsd-orig-pair.tsv) and
+[additional](results/climb/hsd-extra-pair.tsv) pairs is `1c9a633`.
+Build 1 is the intermediate `bb864ad`. We alternated their order by
+model. The final replay above used a separate run after fixing a
+regression, so use the counts for coverage only. At the start we saw
+17 final timeouts, an incorrect optimum on `satellites2-25_if` and an
+invalid half-line on `leo1_ub`. The latter raised an error during
+independent replay. The runner preserved the rejected result.
+
+### Checking the witnesses
+
+At 1e-4 the starting worker reported an optimum on `satellites2-25_if`
+in both attempts. HSD now checks for an unusually small aggregate
+dual residual together with a material primal mismatch before
+accepting such a point. It gives the auxiliary feasibility search a
+chance to find a separator. If the budget ends during that check,
+the worker reports the limit. The 30-second replay proved infeasibility
+in 37,302 steps.
+
+The exact product signs and integer recovery above fixed the invalid
+`leo1_ub` point. For a separating price vector the verifier also has
+a wider fallback after an overflowing sum. A large finite row bound
+remains finite even when the external reader would usually interpret
+it as infinity.
+
+### Recovering missing proofs
+
+- When the embedding repeatedly sees a large primal mismatch, a
+  zero-cost phase I problem can supply prices on an open variable box.
+  Sparse groups of heavily priced rows can expose a smaller contradiction.
+  Every proposed price vector goes back through the original rows.
+- If propagation fixes enough additional variables, minimize a common
+  slack on all finite row sides. Subtract the upper-side price from
+  the lower-side price before trying the original separation test.
+  This recovered `neos-4409277-trave_if` in 4,096 iterations.
+- An improving ray also needs a feasible anchor. Unit-sum constraints
+  can admit a short exact correction around an interior point. For
+  tall systems with many free columns, the [projection](../src/pdlp/certificate/integer/projection.rs)
+  substitutes unit equalities before combining pairs of opposite
+  inequalities. It caps fill, solves the reduced system and lifts
+  the result with checked integer arithmetic. On `stockholm_ub`
+  the replayed direction improves the objective by exactly one.
+
+On `eva1aprime6x6opt_if`, an early search for an improving ray
+prevented a much smaller feasibility problem from running. The
+[four-worker comparison](results/climb/hsd-paired-bounds.tsv)
+isolates the regression. Builds 0 and 1 (`8c9abfe` and `6b31a46`)
+needed 9,243 iterations. Build 2 (`bb864ad`) timed out at three seconds
+and also missed 30 seconds in the paired run. Build 3 (`10d851f`) checks
+for finite implied bounds first and again used 9,243 iterations.
+A new test reproduces this failure with four free variables and a
+400-iteration limit.
+
+On the [77 feasible LPs](results/climb/hsd-feasible.tsv) at 1e-4 and
+1e-8, builds 0 and 1 of the archive pair each passed 154/154 independent
+checks at 60 seconds. The intermediate build spent 36,342 more iterations
+at the loose tolerance and 34,201 more at the tight tolerance. The
+auxiliary searches still have a cost on feasible problems.
+
+Use the release `trace` binary from `10d851f` for the final replay.
+The runner hashes the inputs before solving. Both witness directories
+must be new. The first call uses the original panel.
+
+```sh
+mise exec -- cargo build --locked --release --features direct,threads --bench trace --message-format=json
+mise exec -- python3 scripts/fetch_infeas.py
+mise exec -- python3 scripts/fetch_infeas.py --additional
+mise exec -- uv run --no-project scripts/replay_infeas.py "$trace" \
+  --seconds 3 30 --witnesses original
+mise exec -- uv run --no-project scripts/replay_infeas.py "$trace" \
+  --additional --seconds 3 30 --witnesses additional
+```
+
 ## Reproduction
 
 Use the solver changes in `eda2705` and the default-feature release `trace` harness, one solver thread and

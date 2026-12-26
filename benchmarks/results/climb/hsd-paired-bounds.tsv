@@ -1,0 +1,5 @@
+name	reference	build	limit	status	iterations	seconds	rust_replay	agreement	on_time	fraction_replay	margin	passes	paired	decimal_slope	accepted	error
+eva1aprime6x6opt_if	infeasible	0	3.0	Infeasible	9243	0.579783208	infeasible	True	True	infeasible	970351260686992205461837463520456211419868345459/11692013098647223345629478661730264157247460343808	1	True		True	-
+eva1aprime6x6opt_if	infeasible	1	3.0	Infeasible	9243	0.579428625	infeasible	True	True	infeasible	970351260686992205461837463520456211419868345459/11692013098647223345629478661730264157247460343808	1	True		True	-
+eva1aprime6x6opt_if	infeasible	2	3.0	TimeLimit	12589	3.049291625			False						False	-
+eva1aprime6x6opt_if	infeasible	3	3.0	Infeasible	9243	0.514027542	infeasible	True	True	infeasible	970351260686992205461837463520456211419868345459/11692013098647223345629478661730264157247460343808	1	True		True	-

@@ -1,0 +1,138 @@
+name	reference	build	limit	status	iterations	seconds	rust_replay	agreement	on_time	fraction_replay	margin	passes	paired	decimal_slope	accepted	error
+neos-738098_if	infeasible	0	3.0	TimeLimit	19913	3.026076792			False						False	-
+neos-738098_if	infeasible	0	30.0	Infeasible	30621	5.859947875	infeasible	True	True	infeasible	121562156071351382120432038528425416761/170141183460469231731687303715884105728	0	False		True	-
+neos-738098_if	infeasible	1	3.0	TimeLimit	19492	3.008117875			False						False	-
+neos-738098_if	infeasible	1	30.0	Infeasible	26400	6.608319708	infeasible	True	True	infeasible	4503599627368967/1125899906842624	0	False		True	-
+neos-578379_if	infeasible	1	3.0	Infeasible	15535	2.39846725	infeasible	True	True	infeasible	1120623292704777233/37778931862957161709568	0	False		True	-
+neos-578379_if	infeasible	0	3.0	Infeasible	16069	2.397206	infeasible	True	True	infeasible	1120623292704777233/37778931862957161709568	0	False		True	-
+neos-950242_if	infeasible	0	3.0	Infeasible	5062	1.079249375	infeasible	True	True	infeasible	1125899906842585/2251799813685248	0	False		True	-
+neos-950242_if	infeasible	1	3.0	Infeasible	5062	1.224961583	infeasible	True	True	infeasible	1125899906842585/2251799813685248	0	False		True	-
+neos-1593097_if	infeasible	1	3.0	Infeasible	2406	0.264707709	infeasible	True	True	infeasible	68454714336030787/36028797018963968	0	False		True	-
+neos-1593097_if	infeasible	0	3.0	Infeasible	2406	0.258252042	infeasible	True	True	infeasible	68454714336030787/36028797018963968	0	False		True	-
+neos-3372571-onahau_if	infeasible	0	3.0	Infeasible	2000	0.707080667	infeasible	True	True	infeasible	1	0	False		True	-
+neos-3372571-onahau_if	infeasible	1	3.0	Infeasible	2173	0.359608708	infeasible	True	True	infeasible	1	0	False		True	-
+ns1631475_if	infeasible	1	3.0	TimeLimit	16488	3.009924042			False						False	-
+ns1631475_if	infeasible	1	30.0	Infeasible	74769	20.115353666	infeasible	True	True	infeasible	21143254177798754648739/1152921504606846976	0	False		True	-
+ns1631475_if	infeasible	0	3.0	TimeLimit	9601	3.029964167			False						False	-
+ns1631475_if	infeasible	0	30.0	Infeasible	42001	14.002941833	infeasible	True	True	infeasible	21143254177798754648739/1152921504606846976	0	False		True	-
+blp-ic97_if	infeasible	0	3.0	Infeasible	7200	1.35706525	infeasible	True	True	infeasible	2508547536923579431736258162466779/81129638414606681695789005144064	0	False		True	-
+blp-ic97_if	infeasible	1	3.0	Infeasible	803	0.110583833	infeasible	True	True	infeasible	7	0	False		True	-
+shipsched_if	infeasible	1	3.0	Infeasible	4475	0.496476917	infeasible	True	True	infeasible	2253	0	False		True	-
+shipsched_if	infeasible	0	3.0	Infeasible	5600	2.05111825	infeasible	True	True	infeasible	3168	0	False		True	-
+satellites2-60-fs_if	infeasible	0	3.0	Infeasible	2200	0.743535834	infeasible	True	True	infeasible	2247852041558277303/576460752303423488	0	False		True	-
+satellites2-60-fs_if	infeasible	1	3.0	Infeasible	9240	0.621591083	infeasible	True	True	infeasible	1	0	False		True	-
+cmflsp40-24-10-7_if	infeasible	1	3.0	Infeasible	30958	1.3020635	infeasible	True	True	infeasible	3865532946421042673740699523611043/10141204801825835211973625643008	0	False		True	-
+cmflsp40-24-10-7_if	infeasible	0	3.0	Infeasible	30958	1.277334125	infeasible	True	True	infeasible	3865532946421042673740699523611043/10141204801825835211973625643008	0	False		True	-
+dws012-01_if	infeasible	0	3.0	Infeasible	1248	1.044179375	infeasible	True	True	infeasible	1396115884484847/4503599627370496	0	False		True	-
+dws012-01_if	infeasible	1	3.0	Infeasible	1248	1.048608917	infeasible	True	True	infeasible	1396115884484847/4503599627370496	0	False		True	-
+t1722_if	infeasible	1	3.0	Infeasible	16358	0.856185375	infeasible	True	True	infeasible	158456325022415555096893631011/9903520314283042199192993792	0	False		True	-
+t1722_if	infeasible	0	3.0	Infeasible	16358	0.867199	infeasible	True	True	infeasible	158456325022415555096893631011/9903520314283042199192993792	0	False		True	-
+reblock420_if	infeasible	0	3.0	Infeasible	1400	0.733745625	infeasible	True	True	infeasible	19943987528964480538602279752720174025/633825300114114700748351602688	0	False		True	-
+reblock420_if	infeasible	1	3.0	Infeasible	1400	0.738212125	infeasible	True	True	infeasible	19943987528964480538602279752720174025/633825300114114700748351602688	0	False		True	-
+mzzv42z_if	infeasible	1	3.0	Infeasible	1228	0.334632291	infeasible	True	True	infeasible	2251799813685257/562949953421312	0	False		True	-
+mzzv42z_if	infeasible	0	3.0	Infeasible	1228	0.321249833	infeasible	True	True	infeasible	2251799813685257/562949953421312	0	False		True	-
+gmut-76-40_if	infeasible	0	3.0	TimeLimit	10800	3.044271375			False						False	-
+gmut-76-40_if	infeasible	0	30.0	Infeasible	11000	3.105193375	infeasible	True	True	infeasible	1765082082867594859883653383749/77371252455336267181195264	0	False		True	-
+gmut-76-40_if	infeasible	1	3.0	Infeasible	1390	0.260347875	infeasible	True	True	infeasible	329635888490746007357478641144929403648936041379/2854495385411919762116571938898990272765493248	1	False		True	-
+physiciansched5-3_if	infeasible	1	3.0	TimeLimit	18060	3.0321685			False						False	-
+physiciansched5-3_if	infeasible	1	30.0	Infeasible	15512	1.697902625	infeasible	True	True	infeasible	1/2	0	False		True	-
+physiciansched5-3_if	infeasible	0	3.0	Infeasible	6001	2.056435208	infeasible	True	True	infeasible	5	0	False		True	-
+supportcase23_if	infeasible	0	3.0	Infeasible	1400	0.873885667	infeasible	True	True	infeasible	69489318429558351361314581051615845438237804047/11417981541647679048466287755595961091061972992	0	False		True	-
+supportcase23_if	infeasible	1	3.0	Infeasible	5879	1.758229833	infeasible	True	True	infeasible	69489318429558351361314581051615845438237804047/11417981541647679048466287755595961091061972992	0	False		True	-
+eva1aprime6x6opt_if	infeasible	1	3.0	TimeLimit	10589	3.053221083			False						False	-
+eva1aprime6x6opt_if	infeasible	1	30.0	TimeLimit	95789	30.023515875			False						False	-
+eva1aprime6x6opt_if	infeasible	0	3.0	Infeasible	9243	0.674573	infeasible	True	True	infeasible	970351260686992205461837463520456211419868345459/11692013098647223345629478661730264157247460343808	1	True		True	-
+neos-1122047_if	infeasible	0	3.0	Infeasible	0	0.002858583	infeasible	True	True	infeasible	46224034596406121/281474976710656	0	False		True	-
+neos-1122047_if	infeasible	1	3.0	Infeasible	0	0.003007375	infeasible	True	True	infeasible	46224034596406121/281474976710656	0	False		True	-
+neos-5193246-nerang_if	infeasible	1	3.0	Infeasible	4910	0.804983375	infeasible	True	True	infeasible	2	0	False		True	-
+neos-5193246-nerang_if	infeasible	0	3.0	Infeasible	3400	1.549631583	infeasible	True	True	infeasible	5059973326939226360706251907955734736914186131336623812741/784637716923335095479473677900958302012794430558004314112	0	False		True	-
+ns1430538_if	infeasible	0	3.0	TimeLimit	5000	3.051758583			False						False	-
+ns1430538_if	infeasible	0	30.0	Infeasible	16400	8.892311958	infeasible	True	True	infeasible	15851382233674068525413/36893488147419103232	0	False		True	-
+ns1430538_if	infeasible	1	3.0	TimeLimit	14747	3.078266584			False						False	-
+ns1430538_if	infeasible	1	30.0	Infeasible	22797	4.576443625	infeasible	True	True	infeasible	28727692049829635/281474976710656	0	False		True	-
+neos-4300652-rahue_if	infeasible	1	3.0	Infeasible	3200	3.0541175	infeasible	True	False	infeasible	14660930731024874073/147573952589676412928	0	False		False	-
+neos-4300652-rahue_if	infeasible	0	3.0	Infeasible	3200	2.947578584	infeasible	True	True	infeasible	14660930731024874073/147573952589676412928	0	False		True	-
+neos-1354092_if	infeasible	0	3.0	TimeLimit	39968	3.044267583			False						False	-
+neos-1354092_if	infeasible	0	30.0	Infeasible	114298	14.198701625	infeasible	True	True	infeasible	312723852743247/2199023255552	0	False		True	-
+neos-1354092_if	infeasible	1	3.0	TimeLimit	39074	3.019138			False						False	-
+neos-1354092_if	infeasible	1	30.0	Infeasible	115204	15.640505708	infeasible	True	True	infeasible	312723852743247/2199023255552	0	False		True	-
+d20200_if	infeasible	1	3.0	Infeasible	802	0.272945458	infeasible	True	True	infeasible	4215046572736551/147573952589676412928	0	False		True	-
+d20200_if	infeasible	0	3.0	Infeasible	802	0.290117375	infeasible	True	True	infeasible	4215046572736551/147573952589676412928	0	False		True	-
+piperout-d20_if	infeasible	0	3.0	Infeasible	16940	1.333051	infeasible	True	True	infeasible	1	0	False		True	-
+piperout-d20_if	infeasible	1	3.0	Infeasible	16940	1.261623375	infeasible	True	True	infeasible	1	0	False		True	-
+blp-ic98_if	infeasible	1	3.0	Infeasible	772	0.202292875	infeasible	True	True	infeasible	7205759403792793/72057594037927936	0	False		True	-
+blp-ic98_if	infeasible	0	3.0	TimeLimit	11200	3.026537042			False						False	-
+blp-ic98_if	infeasible	0	30.0	Infeasible	11400	3.072313833	infeasible	True	True	infeasible	3420532638410569355793707332876883/1267650600228229401496703205376	0	False		True	-
+ns1456591_if	infeasible	0	3.0	Infeasible	6953	0.269146167	infeasible	True	True	infeasible	61524866897862568767120439774055/1267650600228229401496703205376	0	False		True	-
+ns1456591_if	infeasible	1	3.0	Infeasible	6953	0.2622715	infeasible	True	True	infeasible	61524866897862568767120439774055/1267650600228229401496703205376	0	False		True	-
+neos-662469_if	infeasible	1	3.0	Infeasible	16284	0.647090125	infeasible	True	True	infeasible	1397614590786341/562949953421312	0	False		True	-
+neos-662469_if	infeasible	0	3.0	Infeasible	16284	0.651643833	infeasible	True	True	infeasible	1397614590786341/562949953421312	0	False		True	-
+blp-ar98_if	infeasible	0	3.0	Infeasible	7000	2.071976208	infeasible	True	True	infeasible	1	0	False		True	-
+blp-ar98_if	infeasible	1	3.0	Infeasible	1072	0.239003417	infeasible	True	True	infeasible	6923062477979786561702235299613171/41538374868278621028243970633760768	0	False		True	-
+nursesched-sprint-late03_if	infeasible	1	3.0	Infeasible	5228	0.43909075	infeasible	True	True	infeasible	1	0	False		True	-
+nursesched-sprint-late03_if	infeasible	0	3.0	Infeasible	5228	0.430832958	infeasible	True	True	infeasible	1	0	False		True	-
+supportcase33_if	infeasible	0	3.0	Infeasible	1560	0.314998542	infeasible	True	True	infeasible	3602879701896391/18014398509481984	0	False		True	-
+supportcase33_if	infeasible	1	3.0	Infeasible	1560	0.315806292	infeasible	True	True	infeasible	3602879701896391/18014398509481984	0	False		True	-
+supportcase41_if	infeasible	1	3.0	Infeasible	1979	0.36120625	infeasible	True	True	infeasible	1243985084851810068389477115094407/1298074214633706907132624082305024	0	False		True	-
+supportcase41_if	infeasible	0	3.0	Infeasible	1979	0.358016042	infeasible	True	True	infeasible	1243985084851810068389477115094407/1298074214633706907132624082305024	0	False		True	-
+nsrand-ipx_if	infeasible	0	3.0	Infeasible	3400	0.926377334	infeasible	True	True	infeasible	5	0	False		True	-
+nsrand-ipx_if	infeasible	1	3.0	Infeasible	658	0.195405375	infeasible	True	True	infeasible	1	0	False		True	-
+rmine11_if	infeasible	1	3.0	Infeasible	3976	0.507386	infeasible	True	True	infeasible	382128449409439788117746511430043/20282409603651670423947251286016	3	False		True	-
+rmine11_if	infeasible	0	3.0	Infeasible	3976	0.4651065	infeasible	True	True	infeasible	382128449409439788117746511430043/20282409603651670423947251286016	3	False		True	-
+neos-5221106-oparau_if	infeasible	0	3.0	TimeLimit	8400	3.02298825			False						False	-
+neos-5221106-oparau_if	infeasible	0	30.0	Infeasible	15600	5.621500166	infeasible	True	True	infeasible	665658908291947359068817418572495929/5192296858534827628530496329220096	0	False		True	-
+neos-5221106-oparau_if	infeasible	1	3.0	Infeasible	1982	0.258330791	infeasible	True	True	infeasible	4064947325198053399219758404349/309485009821345068724781056	0	False		True	-
+atlanta-ip_if	infeasible	1	3.0	Infeasible	10060	2.215165667	infeasible	True	True	infeasible	8837841136404940703406262752160321/40564819207303340847894502572032	0	False		True	-
+atlanta-ip_if	infeasible	0	3.0	Infeasible	10060	2.190383375	infeasible	True	True	infeasible	8837841136404940703406262752160321/40564819207303340847894502572032	0	False		True	-
+neos-4408804-prosna_if	infeasible	0	3.0	Infeasible	11376	0.416690333	infeasible	True	True	infeasible	15	2	False		True	-
+neos-4408804-prosna_if	infeasible	1	3.0	Infeasible	11376	0.430016	infeasible	True	True	infeasible	15	2	False		True	-
+sing326_if	infeasible	1	3.0	TimeLimit	16981	3.121711458			False						False	-
+sing326_if	infeasible	1	30.0	Infeasible	43605	8.262905375	infeasible	True	True	infeasible	1621804778644055799437139232505473/20282409603651670423947251286016	0	False		True	-
+sing326_if	infeasible	0	3.0	TimeLimit	19042	3.060230416			False						False	-
+sing326_if	infeasible	0	30.0	Infeasible	36897	9.564668125	infeasible	True	True	infeasible	3073431239871761759669424853826550653683/649037107316853453566312041152512	0	False		True	-
+satellites2-25_if	infeasible	0	3.0	Optimal	5000	2.045249292			True						False	-
+satellites2-25_if	infeasible	0	30.0	Optimal	5000	2.043459708			True						False	-
+satellites2-25_if	infeasible	1	3.0	TimeLimit	17635	3.004108458			False						False	-
+satellites2-25_if	infeasible	1	30.0	Infeasible	37302	9.167726292	infeasible	True	True	infeasible	733926806590467232031163847432465/40564819207303340847894502572032	2	False		True	-
+sp97ar_if	infeasible	1	3.0	Infeasible	552	0.197918292	infeasible	True	True	infeasible	1	0	False		True	-
+sp97ar_if	infeasible	0	3.0	Infeasible	552	0.201742834	infeasible	True	True	infeasible	1	0	False		True	-
+30n20b8_ub	unbounded	0	3.0	Unbounded	239	0.006229042	unbounded	True	True	unbounded	7046817866640000	0	False		True	-
+30n20b8_ub	unbounded	1	3.0	Unbounded	239	0.009897417	unbounded	True	True	unbounded	7046817866640000	0	False		True	-
+lr1dr04vc05v17a-t360_ub	unbounded	1	3.0	Unbounded	2	0.01316	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-
+lr1dr04vc05v17a-t360_ub	unbounded	0	3.0	Unbounded	2	0.00778625	unbounded	True	True	unbounded	631821499457330135/562949953421312	0	False		True	-
+t1722_ub	unbounded	0	3.0	Unbounded	2	0.006602792	unbounded	True	True	unbounded	4472	0	False		True	-
+t1722_ub	unbounded	1	3.0	Unbounded	2	0.006248	unbounded	True	True	unbounded	4472	0	False		True	-
+fhnw-schedule-paira200_ub	unbounded	1	3.0	Unbounded	586	0.153398875	unbounded	True	True	unbounded	2114173907436969/2251799813685248	0	False		True	-
+fhnw-schedule-paira200_ub	unbounded	0	3.0	Unbounded	586	0.117939958	unbounded	True	True	unbounded	2114173907436969/2251799813685248	0	False		True	-
+shipsched_ub	unbounded	0	3.0	Unbounded	7461	0.355306209	unbounded	True	True	unbounded	73464	0	False		True	-
+shipsched_ub	unbounded	1	3.0	Unbounded	7461	0.390023167	unbounded	True	True	unbounded	73464	0	False		True	-
+neos-1171448_ub	unbounded	1	3.0	Unbounded	600	0.050903166	unbounded	True	True	unbounded	1474260913953866198562840791/2475880078570760549798248448	0	False		True	-
+neos-1171448_ub	unbounded	0	3.0	Unbounded	600	0.044956334	unbounded	True	True	unbounded	1474260913953866198562840791/2475880078570760549798248448	0	False		True	-
+pb-grow22_ub	unbounded	0	3.0	Unbounded	2	0.002737458	unbounded	True	True	unbounded	22267/8	0	False		True	-
+pb-grow22_ub	unbounded	1	3.0	Unbounded	2	0.002935416	unbounded	True	True	unbounded	22267/8	0	False		True	-
+neos-5266653-tugela_ub	unbounded	1	3.0	Unbounded	8446	0.359992125	unbounded	True	True	unbounded	5008678780503033/137438953472	0	False		True	-
+neos-5266653-tugela_ub	unbounded	0	3.0	Unbounded	8446	0.335632125	unbounded	True	True	unbounded	5008678780503033/137438953472	0	False		True	-
+neos-662469_ub	unbounded	0	3.0	Unbounded	15801	0.321977	unbounded	True	True	unbounded	70022	0	False		True	-
+neos-662469_ub	unbounded	1	3.0	Unbounded	5731	0.150990875	unbounded	True	True	unbounded	70022	0	False		True	-
+n2seq36q_ub	unbounded	1	3.0	Unbounded	93	0.006745042	unbounded	True	True	unbounded	1800	0	False		True	-
+n2seq36q_ub	unbounded	0	3.0	Unbounded	93	0.005635375	unbounded	True	True	unbounded	1800	0	False		True	-
+bppc6-02_ub	unbounded	0	3.0	Unbounded	40	0.004464875	unbounded	True	True	unbounded	3013920	0	False		True	-
+bppc6-02_ub	unbounded	1	3.0	Unbounded	40	0.005048209	unbounded	True	True	unbounded	3013920	0	False		True	-
+ns1456591_ub	unbounded	1	3.0	Unbounded	2	0.006429875	unbounded	True	True	unbounded	4878522618054541/35184372088832	0	False		True	-
+ns1456591_ub	unbounded	0	3.0	Unbounded	2	0.007633792	unbounded	True	True	unbounded	4878522618054541/35184372088832	0	False		True	-
+nsrand-ipx_ub	unbounded	0	3.0	Unbounded	40	0.00626375	unbounded	True	True	unbounded	800	0	False		True	-
+nsrand-ipx_ub	unbounded	1	3.0	Unbounded	40	0.007150292	unbounded	True	True	unbounded	800	0	False		True	-
+graphdraw-opmanager_ub	unbounded	1	3.0	Unbounded	3844	0.127246291	unbounded	True	True	unbounded	4240593324	0	False		True	-
+graphdraw-opmanager_ub	unbounded	0	3.0	Unbounded	3844	0.093111458	unbounded	True	True	unbounded	4240593324	0	False		True	-
+neos6_ub	unbounded	0	3.0	Unbounded	17196	0.435601334	unbounded	True	True	unbounded	1	0	False		True	-
+neos6_ub	unbounded	1	3.0	Unbounded	17196	0.429534666	unbounded	True	True	unbounded	1	0	False		True	-
+neos-885086_ub	unbounded	1	3.0	Unbounded	800	0.205599375	unbounded	True	True	unbounded	525410467729798724559399/2417851639229258349412352	0	False		True	-
+neos-885086_ub	unbounded	0	3.0	Unbounded	800	0.193310042	unbounded	True	True	unbounded	525410467729798724559399/2417851639229258349412352	0	False		True	-
+ns1690781_ub	unbounded	0	3.0	Unbounded	600	0.05898825	unbounded	True	True	unbounded	575293194100027699/1125899906842624	0	False		True	-
+ns1690781_ub	unbounded	1	3.0	Unbounded	600	0.065574084	unbounded	True	True	unbounded	575293194100027699/1125899906842624	0	False		True	-
+atlanta-ip_ub	unbounded	1	3.0	Infeasible	0	0.013880625	infeasible	False	True	infeasible	1/9007199254740992	0	False	-2011/78125000	False	-
+atlanta-ip_ub	unbounded	0	3.0	Infeasible	0	0.014189583	infeasible	False	True	infeasible	1/9007199254740992	0	False	-2011/78125000	False	-
+dws012-02_ub	unbounded	0	3.0	Infeasible	0	0.014174625	infeasible	False	True	infeasible	1/562949953421312	0	False	-71210241744249082819028428667223/947039719181870000000000000	False	-
+dws012-02_ub	unbounded	1	3.0	Infeasible	0	0.014366084	infeasible	False	True	infeasible	1/562949953421312	0	False	-71210241744249082819028428667223/947039719181870000000000000	False	-
+s55_ub	unbounded	1	3.0	Unbounded	6677	0.152531666	unbounded	True	True	unbounded	264797623714336929/73786976294838206464	0	False		True	-
+s55_ub	unbounded	0	3.0	Unbounded	6677	0.112823083	unbounded	True	True	unbounded	264797623714336929/73786976294838206464	0	False		True	-

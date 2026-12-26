@@ -70,7 +70,12 @@ builds on the [plate study](benchmarks/plates.md),
    and 2⁻⁵³. The scorecard separates replay, agreement and input
    rounding. [Replays](benchmarks/problems.md#certificates-and-continuous-solvers)
    confirmed both disagreements and the three-second `atlanta-ip_if`
-   control. Test new witnesses on unseen archives.
+   control. [An additional 67 archives](benchmarks/hsd-exact.md#additional-archive-replays)
+   raised the total to 127/127 fraction-checked binary64 proofs, with
+   108 at three seconds and 19 on a 30-second retry. Only 124 match
+   the archive. The third discrepancy, `dws008-03_ub`, separates by
+   2⁻⁵¹ after rounding. Keep replay, reference agreement and timing
+   separate when extending the panel.
 3. **Expand [SOCP coverage](benchmarks/packing-and-plates.md#socp).**
    The [sparse minimax study](benchmarks/minimax.md) reached 30/41
    at 1e-6 and 0.5 seconds. The remaining cases include four `db`,
