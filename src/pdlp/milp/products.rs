@@ -326,6 +326,7 @@ pub(super) fn trial(
     } else {
         None
     };
+
     if let Some((point, bound)) = result {
         if stop()
             || bound

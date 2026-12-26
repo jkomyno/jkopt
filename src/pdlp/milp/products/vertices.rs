@@ -18,6 +18,7 @@ type Rectangle = [[f64; 2]; 2];
 impl Plane {
     fn at(self, bounds: Rectangle, high: bool) -> f64 {
         let mut value = self.intercept;
+
         for (pair, rate) in bounds.into_iter().zip(self.slope) {
             let y = rate.mul_add(pair[usize::from((rate >= 0.) == high)], value);
             value = if high { y.next_up() } else { y.next_down() };
@@ -47,6 +48,7 @@ fn determinant(rows: [[f64; 4]; 3], [i, j, k]: [usize; 3]) -> [[f64; 3]; 6] {
 fn add(a: f64, b: f64) -> f64 {
     let s = a + b;
     let t = s - a;
+
     if (a - (s - t)) + (b - t) < 0. {
         s.next_down()
     } else {
@@ -65,21 +67,26 @@ fn value(terms: [[f64; 3]; 6], integral: bool) -> f64 {
 fn meet(rows: [[f64; 4]; 3], cap: [f64; 2], integral: bool) -> Option<Rectangle> {
     let terms = determinant(rows, [0, 1, 2]);
     let den = value(terms, integral);
+
     if den == 0. && (integral || product_sum_sign(terms.into_iter()) == Ordering::Equal) {
         return None;
     }
+
     let mut bounds = cap.map(|c| [0., c]);
     let div = den.abs();
+
     if div.next_down() <= 0. {
         return Some(bounds);
     }
     for (j, cols) in [[3, 1, 2], [0, 3, 2]].into_iter().enumerate() {
         let y = value(determinant(rows, cols), integral) * den.signum();
+
         if y < 0. {
             return None;
         }
         let lo = (y.next_down() / div.next_up()).next_down().max(0.);
         let hi = (y.next_up() / div.next_down()).next_up().min(cap[j]);
+
         if lo > hi {
             return None;
         }
@@ -117,20 +124,25 @@ fn price(
     sums: &mut [f64],
 ) -> (f64, usize) {
     sums[0] = base;
+
     for (i, s) in slots.iter().enumerate() {
         let mut costs = [0., s.cost.at(bounds, false)];
+
         for &(losses, w) in &s.losses {
             for (p, l) in costs.iter_mut().zip(losses) {
                 let excess = (l.at(bounds, false) - high).next_down().max(0.);
                 *p = w.mul_add(excess, *p).next_down();
             }
         }
+
         let bit = 1 << i;
+
         for m in 0..bit {
             sums[m + bit] = (sums[m] + costs[1]).next_down();
             sums[m] = (sums[m] + costs[0]).next_down();
         }
     }
+
     masks.iter().fold((f64::INFINITY, 0), |best, &m| {
         if sums[m] < best.0 { (sums[m], m) } else { best }
     })
@@ -149,16 +161,20 @@ pub(super) fn trial(
         intercept,
     };
     let fixed = linear(model.shared, p.offset());
+
     let mut rows = vec![
         [1., 0., 0., 0.],
         [1., 0., 0., model.cap[0]],
         [0., 1., 0., 0.],
         [0., 1., 0., model.cap[1]],
     ];
+
     let mut lines = vec![Plane::default()];
     let mut slots = Vec::new();
+
     for s in &model.switches {
         let mut losses = Vec::new();
+
         for r in &s.losses {
             // The factors are nonnegative. Rounding each coefficient
             // downward gives a single lower plane valid on the box.
@@ -175,6 +191,7 @@ pub(super) fn trial(
             lines.extend(both);
             losses.push((both, c[r.slack]));
         }
+
         slots.push(Term {
             cost: linear(s.product, c[s.bit]),
             losses,
@@ -188,37 +205,47 @@ pub(super) fn trial(
         .copied()
         .chain(lines.iter().flat_map(|l| l.row()))
         .all(|x| x.fract() == 0. && x.abs() <= 65536.);
+
     let total = 1usize << ids.len();
     let masks: Vec<_> = (0..total).filter(|&m| model.budget.feasible(m)).collect();
+
     if masks.is_empty() {
         return None;
     }
+
     let mut sums = vec![0.; total];
     let mut lower = f64::INFINITY;
     let mut best = None::<Incumbent>;
+
     for line in lines {
         let k = line.row();
+
         for (j, &b) in rows.iter().enumerate() {
             if stop() {
                 return Some((best?, None));
             }
+
             for &a in &rows[..j] {
                 let Some(bounds) = meet([a, b, k], model.cap, integral) else {
                     continue;
                 };
                 let high = line.at(bounds, true);
+
                 if high < 0. {
                     continue;
                 }
+
                 let low = line.at(bounds, false).max(0.);
                 let base = c[model.threshold]
                     .mul_add(low, fixed.at(bounds, false))
                     .next_down();
                 let (value, mask) = price(&slots, bounds, high, base, &masks, &mut sums);
+
                 if value >= lower && best.is_some() {
                     continue;
                 }
                 lower = lower.min(value);
+
                 if let Some(pt) =
                     model.point(p, ids, mask as u128, bounds.map(|[a, b]| a.midpoint(b)))
                     && best.as_ref().is_none_or(|old| pt.objective < old.objective)
@@ -232,6 +259,7 @@ pub(super) fn trial(
         }
         rows.push(k);
     }
+
     Some((best?, lower.is_finite().then_some(lower)))
 }
 
@@ -257,6 +285,7 @@ mod tests {
                 integral,
             )
             .unwrap();
+
             for [lo, hi] in vertex {
                 assert!(lo < 0.6 && 0.6 < hi && hi - lo < 1e-14);
             }

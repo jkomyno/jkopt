@@ -64,6 +64,7 @@ impl Pattern {
         if fill > 262_144 || spare < 2 * fill - matrix.ncols() {
             return None;
         }
+
         Self::build(&factor.symbolic, matrix, spare, || false)
     }
 
@@ -423,6 +424,7 @@ mod tests {
     fn dense_factors_retain_the_default_numeric_workspace() {
         let n = 40;
         let mut upper = Upper::<u32>::new(n, n * (n - 1) / 2);
+
         let mut rhs = vec![2.; n];
 
         for j in 0..n {

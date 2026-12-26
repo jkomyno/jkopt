@@ -3533,6 +3533,7 @@ mod tests {
             dual: 0.5,
             homogeneous: 0.5,
         };
+
         let z = Homogeneous {
             tau: 0.5,
             x: vec![-1., 0.5, 1.5, 2.25],

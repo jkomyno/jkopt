@@ -493,6 +493,7 @@ pub(in crate::pdlp) fn solve(
         })?;
 
     let (factor, pattern) = Pattern::for_cones(symbolic, &matrix, MAX_REFINEMENT_VALUES, stop)?;
+
     let mut signs = vec![1; n + m];
     signs[..n].fill(-1);
 
@@ -731,9 +732,11 @@ mod tests {
             control: Some(control.clone()),
             ..Settings::default()
         };
+
         let stopped = |p: &ProjectionProgress, ms, used, finishing| {
             p.exhausted(&settings, Duration::from_millis(ms), used, finishing)
         };
+
         let mut progress = ProjectionProgress::default();
         progress.observe(true, 0.001, 0.25);
         progress.observe(false, 0.001, 0.09);
