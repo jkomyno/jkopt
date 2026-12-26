@@ -5,7 +5,8 @@ use std::process::Command;
 #[test]
 fn require_a_deliberate_relaxation() {
     let path = std::env::temp_dir().join(format!("jkopt-binary-{}.mps", std::process::id()));
-    std::fs::write(&path, "NAME binary\nROWS\n N cost\n L cap\nCOLUMNS\n x cost -1 cap 2\n y cap 1\nRHS\n rhs cap 1\nBOUNDS\n BV b x\n UP b y 1\nENDATA\n").unwrap();
+    let model = "NAME binary\nROWS\n N cost\n L cap\nCOLUMNS\n x cost -1 cap 2\n y cap 1\nRHS\n rhs cap 1\nBOUNDS\n BV b x\n UP b y 1\nENDATA\n";
+    std::fs::write(&path, model).unwrap();
     let solve = |args: &[&str]| {
         let run = Command::new(env!("CARGO_BIN_EXE_jkopt"))
             .arg("solve")
@@ -37,9 +38,20 @@ fn require_a_deliberate_relaxation() {
     assert_eq!(objective(&mip), 0.);
     assert!(lp.contains("dual estimate"));
     assert!(mip.contains("best bound"));
+
+    // The integer objective rounds the root bound up to the repaired point.
+    let (code, report) = solve(&["--method", "milp", "--node-limit", "1"]);
+    assert_eq!(code, 0);
+    assert!(report.contains("Optimal"));
+    assert_eq!(objective(&report), 0.);
+
+    // Pricing the continuous variable keeps a genuine gap at the same limit.
+    std::fs::write(&path, model.replace("y cap", "y cost -0.25 cap")).unwrap();
     let (code, report) = solve(&["--method", "milp", "--node-limit", "1"]);
     assert_eq!(code, 1);
     assert!(report.contains("NodeLimit"));
+    assert_eq!(objective(&report), -0.25);
+    assert!(report.contains("best bound  -5.0000000000000000e-1"));
     std::fs::remove_file(path).unwrap();
 }
 
