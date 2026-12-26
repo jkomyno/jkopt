@@ -216,6 +216,17 @@ Use [the feedback grid](feedback.md) to compute heading-dependent capture
 boundaries, inspect uncertain states and replay a two-player turn-limited
 game. The example also compares four grid spacings with an analytic limit.
 
+## Moving-horizon games
+
+Use [the feedback game](gnep.md) when each player tracks its own goal.
+The planar and spatial models share acceleration, spacing and terminal
+constraints. The example compares continuous feedback, commitment and
+repeated finite games with and without a velocity disturbance.
+
+```sh
+mise exec -- cargo run --release --locked -p jkopt-flight --example gnep > gnep.tsv
+```
+
 ## Bounded replanning
 
 [`onboard::Onboard`](src/controller/onboard.rs) runs CPU SCP on the
