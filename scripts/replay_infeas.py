@@ -16,6 +16,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import hsd_alternatives
 import verify_decimal_hsd
 import verify_hsd
 
@@ -160,6 +161,18 @@ def archive(path, case):
     return data if netlib else gzip.decompress(data)
 
 
+def generated(panel):
+    for name, (n, m, nnz), text, _ in hsd_alternatives.cases(panel):
+        yield {
+            "name": name,
+            "subset": "dual" if panel == "wide" else "primal",
+            "n_vars": n,
+            "n_cons": m,
+            "nnz": nnz,
+            "text": text,
+        }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workers", type=Path, nargs="+", help="saved trace workers")
@@ -168,6 +181,7 @@ def main():
     suite.add_argument(
         "--netlib", action="store_true", help="use Netlib's 29 infeasible LPs"
     )
+    suite.add_argument("--generated", choices=hsd_alternatives.PANELS)
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument(
@@ -200,8 +214,11 @@ def main():
     cache = args.cache or ROOT / ".cache/benchmarks" / (
         "infeasible" if args.netlib else "miplib2017-infeas"
     )
-    with (ROOT / "benchmarks" / manifest).open() as f:
-        cases = list(csv.DictReader(f, delimiter="\t"))
+    if args.generated:
+        cases = list(generated(args.generated))
+    else:
+        with (ROOT / "benchmarks" / manifest).open() as f:
+            cases = list(csv.DictReader(f, delimiter="\t"))
     if args.netlib:
         for case in cases:
             case.update(subset="primal", n_vars=case["cols"], n_cons=case["rows"])
@@ -227,7 +244,10 @@ def main():
             case = cases[i]
             name = case["name"]
             mps = directory / "input.mps"
-            mps.write_bytes(archive(cache, case))
+            if args.generated:
+                mps.write_text(case["text"])
+            else:
+                mps.write_bytes(archive(cache, case))
             order = -1 if (rep + i) % 2 else 1
             for position, (build, binary) in enumerate(workers[::order], 1):
                 for seconds in args.seconds:

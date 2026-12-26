@@ -13,6 +13,7 @@ import tempfile
 from itertools import islice, product
 from pathlib import Path
 
+import hsd_alternatives
 import trace_solvers
 from check_network_optima import network, solve
 
@@ -23,14 +24,20 @@ def triangular(index):
     n = (63, 127, 255, 383)[index % 4]
     point = [rng.randrange(1, 17) / 16 for _ in range(n)]
     cost = [rng.randrange(1, 17) / 8 for _ in range(n)]
-    scale = [1.] * n
-    scale[rng.randrange(n)] = (64., 512., 2048.)[index // 4 % 3]
-    coupling = [0.] + [rng.randint(-2, 2) / 4 for _ in range(1, n)]
-    lines = ["NAME coupled", "ROWS", " N COST", *(f" E R{i}" for i in range(n)), "COLUMNS"]
+    scale = [1.0] * n
+    scale[rng.randrange(n)] = (64.0, 512.0, 2048.0)[index // 4 % 3]
+    coupling = [0.0] + [rng.randint(-2, 2) / 4 for _ in range(1, n)]
+    lines = [
+        "NAME coupled",
+        "ROWS",
+        " N COST",
+        *(f" E R{i}" for i in range(n)),
+        "COLUMNS",
+    ]
     for i, c in enumerate(cost):
         lines.append(f" X{i} COST {c} R{i} {scale[i]}")
         if i + 1 < n and coupling[i + 1]:
-            lines.append(f" X{i} R{i+1} {coupling[i+1]}")
+            lines.append(f" X{i} R{i + 1} {coupling[i + 1]}")
     lines.append("RHS")
     for i, x in enumerate(point):
         rhs = x * scale[i] + point[i - 1] * coupling[i]
@@ -40,12 +47,20 @@ def triangular(index):
 
 
 def generated(panel):
-    if panel == "triangular":
+    if panel in hsd_alternatives.FEASIBLE:
+        cases = hsd_alternatives.cases(panel, feasible=True)
+        for i, (name, _, text, optimum) in enumerate(cases):
+            yield name, i, (text, optimum)
+    elif panel == "triangular":
         for i in range(24):
             yield f"tri{i}", i, triangular(i)
     else:
         for n, seed, scaled in product((32, 128, 512), range(874331, 874335), (0, 1)):
-            yield f"flow{n}-{seed}-{scaled}", seed + scaled, network(n, seed, False, scaled)
+            yield (
+                f"flow{n}-{seed}-{scaled}",
+                seed + scaled,
+                network(n, seed, False, scaled),
+            )
 
 
 def main():
@@ -54,8 +69,11 @@ def main():
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--seconds", type=float, default=60)
     parser.add_argument("--tolerance", type=float, nargs="+", default=[1e-8, 1e-4])
-    parser.add_argument("--panel", choices=("netlib", "triangular", "flow"), default="netlib")
-    parser.add_argument("--only", nargs="+", help="restrict to named cases in the panel")
+    panels = ("netlib", "triangular", "flow", *hsd_alternatives.FEASIBLE)
+    parser.add_argument("--panel", choices=panels, default="netlib")
+    parser.add_argument(
+        "--only", nargs="+", help="restrict to named cases in the panel"
+    )
     parser.add_argument(
         "--instructions", action="store_true", help="count full process work on macOS"
     )
