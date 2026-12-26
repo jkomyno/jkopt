@@ -339,6 +339,20 @@ impl PartialEq for State {
 
 impl Eq for State {}
 
+// Keep the most promising half of a full frontier. The least bound
+// of the omitted subtrees still contributes to the final minimum.
+fn narrow(queue: &mut BinaryHeap<State>) -> f64 {
+    let mut states = std::mem::take(queue).into_vec();
+    let keep = states.len() / 2;
+    let (_, first, _) = states.select_nth_unstable_by(keep, |a, b| a.lower.total_cmp(&b.lower));
+    let lower = first.lower;
+
+    states.truncate(keep);
+    *queue = BinaryHeap::from(states);
+
+    lower
+}
+
 struct Cover {
     units: Vec<Choices>,
     suffix: Vec<[Curve; PEAKS]>,
@@ -457,10 +471,17 @@ impl Cover {
                 };
                 child.lower = self.lower(&child);
 
-                if child.lower < answer {
-                    if queue.len() == MAX_STATES {
+                if child.lower < answer && queue.len() == MAX_STATES {
+                    // The preliminary cover leaves time for primal
+                    // repair. Continue narrowing in the final search.
+                    if price.is_none() {
                         return node.lower;
                     }
+
+                    answer = answer.min(narrow(&mut queue));
+                }
+
+                if child.lower < answer {
                     queue.push(child);
                 }
             }
@@ -628,6 +649,33 @@ impl Fleet {
 mod tests {
     use super::super::super::generator;
     use super::{Fleet, PEAKS, Peak, Work};
+
+    #[test]
+    fn discarded_subtrees_still_limit_the_global_bound() {
+        use super::{BinaryHeap, Choice, State, narrow};
+
+        let mut queue: BinaryHeap<_> = [2., 4., 1., 3., 1., 5.]
+            .into_iter()
+            .map(|lower| State {
+                choice: Choice::default(),
+                unit: 1,
+                low: [0.; PEAKS],
+                high: [0.; PEAKS],
+                spent: 0.,
+                lower,
+            })
+            .collect();
+
+        let omitted = narrow(&mut queue);
+
+        // Even if pricing raises every retained bound to ten, one
+        // unexamined subtree still has a bound of three.
+        assert_eq!(omitted, 3.);
+        assert_eq!(queue.len(), 3);
+        assert_eq!(queue.pop().unwrap().lower, 1.);
+        assert_eq!(queue.pop().unwrap().lower, 1.);
+        assert_eq!(queue.pop().unwrap().lower, 2.);
+    }
 
     #[test]
     fn one_continuous_run_covers_every_hour_with_one_start() {
