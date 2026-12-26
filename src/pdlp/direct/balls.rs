@@ -15,6 +15,9 @@ use super::{
     Factorization, Instant, MAX_REFINEMENT_VALUES, Problem, Settings, SparseColMat, Upper,
 };
 use core::ops::Range;
+use elimination::Elimination;
+
+mod elimination;
 
 // A two-dimensional disk uses a zero third component.
 type Axis = [f64; 3];
@@ -469,12 +472,14 @@ fn linearized(s: Axis, d: Axis, mu: f64) -> Axis {
 }
 
 const RIDGE: f64 = 1e-6;
+const LARGE_FACTOR: usize = 1 << 20;
 
 struct Newton {
     matrix: SparseColMat<u32, f64>,
     slots: Vec<u32>,
     signs: Vec<i8>,
     factor: Factorization<u32>,
+    elimination: Option<Elimination>,
     m: usize,
     scale: f64,
 }
@@ -582,7 +587,17 @@ impl Newton {
             }
         }
 
-        let factor = Factorization::analyze(&matrix, 2 * MAX_REFINEMENT_VALUES).ok()?;
+        let (elimination, factor) = if m < n
+            && matrix.val().len() >= LARGE_FACTOR
+            && let Some((plan, factor)) = Elimination::analyze(&matrix, m)
+        {
+            (Some(plan), factor)
+        } else {
+            (
+                None,
+                Factorization::analyze(&matrix, 2 * MAX_REFINEMENT_VALUES).ok()?,
+            )
+        };
 
         let mut signs = vec![1i8; n];
         signs[m..].fill(-1);
@@ -591,6 +606,7 @@ impl Newton {
             slots,
             signs,
             factor,
+            elimination,
             m,
             scale: 1.,
         })
@@ -645,14 +661,23 @@ impl Newton {
             }
         }
 
-        self.factor.refactor(&self.matrix, Some(&self.signs)).ok()
+        let matrix = match &mut self.elimination {
+            Some(plan) => plan.condense(&mut self.matrix, &self.signs)?,
+            None => &self.matrix,
+        };
+        self.factor
+            .refactor(matrix, Some(&self.signs[..matrix.ncols()]))
+            .ok()
     }
 
     fn solve(&mut self, rhs: &mut [f64]) {
         for x in &mut rhs[..self.m] {
             *x *= self.scale;
         }
-        self.factor.solve_in_place(rhs);
+        match &self.elimination {
+            Some(plan) => plan.solve(&self.matrix, &mut self.factor, rhs),
+            None => self.factor.solve_in_place(rhs),
+        }
 
         for x in &mut rhs[self.m..] {
             *x /= self.scale;
@@ -774,7 +799,7 @@ pub(in crate::pdlp) fn solve(
     // triangular solves. Start closer to the unsmoothed problem and
     // allow a larger centering decrement before reducing mu. Linked
     // systems need more centering to control regularization error.
-    let large = newton.factor.values.len() >= 1 << 20;
+    let large = newton.factor.values.len() >= LARGE_FACTOR;
 
     if large && !linked {
         mu *= 0.5;
