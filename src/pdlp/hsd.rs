@@ -34,6 +34,8 @@ use crate::sparse::Csr;
 const HOMOGENEOUS_STEP: f64 = 0.99;
 /// Steps between restart and termination checks.
 const CHECK_EVERY: u64 = 200;
+/// Maximum pivots for the open-box feasibility search.
+const OPEN_PHASE_PIVOTS: u64 = 32_768;
 /// Relative tolerance and iteration cap of the scalar root finds.
 const NEWTON_TOLERANCE: f64 = 1e-6;
 const NEWTON_ITERATIONS: u32 = 100;
@@ -1633,6 +1635,15 @@ fn open_box(problem: &Problem) -> bool {
         .any(|v| !v.is_finite())
 }
 
+fn fixed_columns(problem: &Problem) -> usize {
+    let vars = problem.var_bounds();
+    vars.lower()
+        .iter()
+        .zip(vars.upper())
+        .filter(|(l, u)| l == u)
+        .count()
+}
+
 fn mostly_free(problem: &Problem) -> bool {
     let vars = problem.var_bounds();
     vars.lower()
@@ -1784,7 +1795,7 @@ fn phase_one_proof(
     // Scale this probe with size while preserving the half-budget cap.
     let open = open_box(problem);
     let pivots = if open {
-        32_768
+        OPEN_PHASE_PIVOTS
     } else {
         (2 * (problem.num_rows() as u64 + problem.num_vars() as u64)).clamp(32_768, 65_536)
     };
@@ -1853,11 +1864,8 @@ fn elastic_proof(
 ) -> Option<Certificate> {
     let n = problem.num_vars();
     let vars = problem.var_bounds();
-    let fixed = (0..n)
-        .filter(|&j| vars.lower()[j] == vars.upper()[j])
-        .count();
 
-    if fixed <= n / 8 || !open_box(problem) {
+    if fixed_columns(problem) <= n / 8 || !open_box(problem) {
         return None;
     }
 
@@ -2116,6 +2124,9 @@ impl Session {
             settings.tolerance
         };
 
+        let pivots = 4 * (rows as u64 + cols as u64);
+        let prefer_polish =
+            open && pivots <= OPEN_PHASE_PIVOTS && fixed_columns(problem) <= cols / 2;
         let mut tried_phase = false;
         let mut best: Option<(Vec<f64>, Vec<f64>, Kkt)> = None;
 
@@ -2176,17 +2187,20 @@ impl Session {
             if let (Some((x, y)), Some(kkt)) = (evaluation.candidate, evaluation.kkt) {
                 let converged = kkt.worst() <= settings.tolerance;
 
-                // On an open box a ray can compete with the search for
-                // feasibility. Wait for two primal misses above 10% and
-                // little evidence for a ray. The first candidate can
-                // arrive after a failed recession search or a restart.
+                // When polishing fits in the phase I budget, wait for two
+                // primal violations above 1 + ‖b‖. A tenfold drop in τ
+                // suggests a ray. With most columns fixed, phase I can
+                // also be much cheaper than its cap.
+                let wait = prefer_polish && image.tau >= 0.1 * anchor.tau;
+                let missed = |k: &Kkt| k.primal > threshold && (!wait || k.global_primal > 1.);
+
                 if !tried_phase
                     && (open || iterations == 2 * CHECK_EVERY)
-                    && kkt.primal > threshold
+                    && missed(&kkt)
                     && evaluation.ratio < 0.1
                     && best
                         .as_ref()
-                        .is_some_and(|(_, _, previous)| previous.primal > threshold)
+                        .is_some_and(|(_, _, previous)| missed(previous))
                     && settings.iteration_limit - iterations >= 2 * CHECK_EVERY
                     && !settings.expired(start)
                 {
@@ -2201,7 +2215,6 @@ impl Session {
                     spent.0 += iterations - before;
                 }
 
-                let pivots = 4 * (rows as u64 + cols as u64);
                 // A well-resolved normwise dual with a material primal
                 // residual can hide inconsistent rows. The local price
                 // error still counts for convergence.
@@ -2843,6 +2856,31 @@ mod tests {
     }
 
     #[test]
+    fn a_scaled_equality_can_converge_within_the_open_box_budget() {
+        let n = 256;
+        let entries = (0..n).map(|i| (i, i, if i == 0 { 2048. } else { 1. }));
+        let problem = Problem::minimize(
+            vec![1.; n],
+            Csr::from_triplets(n, n, entries).unwrap(),
+            Bounds::equal_to(vec![1.; n]).unwrap(),
+            Bounds::nonnegative(n),
+        )
+        .unwrap();
+        let settings = Settings {
+            tolerance: 1e-4,
+            iteration_limit: 1200,
+            ..Settings::default()
+        };
+        let result = Solver::new_hsd(&problem, settings).unwrap().solve();
+
+        assert_eq!(result.status, Status::Optimal);
+        assert!(result.iterations <= 1200);
+        assert!((2048. * result.x[0] - 1.).abs() <= 1e-4);
+        assert!(result.x[1..].iter().all(|v| (v - 1.).abs() <= 1e-4));
+        assert!((result.objective - (255. + 1. / 2048.)).abs() <= 1e-4);
+    }
+
+    #[test]
     fn stalled_open_box_proves_the_odd_cycle_conflict_within_budget() {
         // Summing the pair inequalities gives 2 sum(x) >= 17.
         // The last row requires sum(x) <= 8.
@@ -2869,6 +2907,12 @@ mod tests {
         assert!(result.iterations <= settings.iteration_limit);
         let proof = result.certificate.unwrap();
         assert!(proof.verify(&p));
+
+        p.set_offset(1e9).unwrap();
+        let shifted = Solver::new_hsd(&p, settings.clone()).unwrap().solve();
+        assert_eq!(shifted.status, Status::Infeasible);
+        assert!(shifted.certificate.unwrap().verify(&p));
+        p.set_offset(0.).unwrap();
 
         // The half assignment is feasible after relaxing the last row.
         lower[17] = -8.5;
