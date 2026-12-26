@@ -384,14 +384,26 @@ impl Embedding {
         steps: Steps,
         work: &mut Products,
     ) -> f64 {
-        let dx: Vec<f64> = image.x.iter().zip(&z.x).map(|(a, b)| a - b).collect();
-        let dy: Vec<f64> = image.y.iter().zip(&z.y).map(|(a, b)| a - b).collect();
-        let (dtau, dalpha) = (image.tau - z.tau, image.alpha - z.alpha);
+        let dx = &mut work.aty;
+        let mut dx_squared = 0.0;
 
-        self.a.mul_vec(&dx, &mut work.activity);
-        let cross: f64 = dy.iter().zip(&work.activity).map(|(a, b)| a * b).sum();
-        let squared = dx.iter().map(|v| v * v).sum::<f64>() / steps.primal
-            + (dy.iter().map(|v| v * v).sum::<f64>() + dalpha * dalpha) / steps.dual
+        for ((delta, a), b) in dx.iter_mut().zip(&image.x).zip(&z.x) {
+            *delta = a - b;
+            dx_squared += *delta * *delta;
+        }
+
+        self.a.mul_vec(dx, &mut work.activity);
+        let (mut dy_squared, mut cross) = (0.0, 0.0);
+
+        for ((a, b), ax) in image.y.iter().zip(&z.y).zip(&work.activity) {
+            let dy = a - b;
+            dy_squared += dy * dy;
+            cross += dy * ax;
+        }
+
+        let (dtau, dalpha) = (image.tau - z.tau, image.alpha - z.alpha);
+        let squared = dx_squared / steps.primal
+            + (dy_squared + dalpha * dalpha) / steps.dual
             + dtau * dtau / steps.homogeneous
             - 2.0 * (dtau * dalpha + cross);
 
@@ -2476,6 +2488,26 @@ mod tests {
             &mut out,
         );
         out
+    }
+
+    #[test]
+    fn restart_error_matches_the_pdhg_metric() {
+        let mut rng = Rng(31);
+
+        for (rows, cols) in [(3, 7), (11, 4)] {
+            let e = rng.embedding(rows, cols);
+            let steps = Steps::new(STEP_SAFETY / scaling::spectral_bound(&e.a), 2.0);
+            let mut work = e.work();
+
+            for _ in 0..20 {
+                let z = rng.point(rows, cols);
+                let next = image(&e, steps, &z);
+                let delta = difference(&next, &z);
+                let expected = metric(&e, steps, &delta, &delta).sqrt();
+                let error = e.fixed_point_error(&z, &next, steps, &mut work);
+                assert!((error - expected).abs() <= 1e-12 * (1.0 + expected));
+            }
+        }
     }
 
     #[test]
