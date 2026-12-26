@@ -340,11 +340,9 @@ impl Unit {
                 let w = periods[t].desired.min(hi / self.range).max(lo / self.range);
 
                 bounds.push((lo, hi));
-                if matches!(mode, Mode::Ramps(_)) {
-                    let q = w * self.range;
-                    ramp |= t > start && (q - prev > self.rise || prev - q > self.fall);
-                    prev = q;
-                }
+                let q = w * self.range;
+                ramp |= t > start && (q - prev > self.rise || prev - q > self.fall);
+                prev = q;
 
                 if mode == Mode::Bound {
                     value = (value + self.lower(prices[t], w, lo, hi)).next_down();
@@ -353,17 +351,13 @@ impl Unit {
                 }
             }
 
-            // During price selection only, skip a ramp solve when the
-            // cheaper relaxation already loses to another interval. The
-            // final lower bound always prices every interval independently.
+            // Every checked interval has its own rounded tangent bound.
+            // A cutoff can skip tightening that bound, never the interval
+            // itself. The first run can be needed to cover startup demand.
             let fee = if initial { 0. } else { self.fee };
+            let first = start == 0 && mode != Mode::Ramps(Demand::Relaxed);
 
-            // Covering the first load can require a locally losing interval.
-            let first = start == 0 && mode == Mode::Ramps(Demand::InitialCover);
-
-            if bounds.len() > 1
-                && (mode == Mode::Bound || (ramp && (first || value + fee < cutoff)))
-            {
+            if ramp && (first || value + fee < cutoff) {
                 value = value.max(self.ramp_bound(&prices[start..end], &bounds));
             }
             if initial {
@@ -646,7 +640,7 @@ impl Fleet {
     }
 
     // Only proposals trace the selected schedules to estimate a supply
-    // mismatch. The checked bound reprices all intervals without cutoffs.
+    // mismatch. The checked bound reprices every interval independently.
     fn cover_cost(
         &self,
         prices: &[f64],
