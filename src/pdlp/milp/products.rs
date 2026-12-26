@@ -5,8 +5,10 @@
 use super::{Incumbent, Problem, candidate};
 use crate::scalar::products::rounded_dot;
 
+mod counts;
 mod model;
 mod prices;
+mod regions;
 #[cfg(test)]
 mod tests;
 
@@ -282,12 +284,31 @@ pub(super) fn trial(
     }
     let model = model::read(p, ids)?;
     let mut best = None;
-    let first = Interval {
+    let mut first = Interval {
         lo: -model.cap[1],
         hi: model.cap[0],
         bound: f64::NEG_INFINITY,
     };
-    let mut pending = vec![model.bound(p, ids, first, &stop, &mut best, &mut found)?];
+
+    if model.switches.iter().map(|s| s.losses.len()).sum::<usize>() <= 128
+        && let Some(counts) = counts::Counts::read(&model.budget)
+        && let Some((point, bound)) = regions::trial(&model, p, ids, counts, &stop, &mut found)
+    {
+        if stop()
+            || bound
+                .is_some_and(|b| point.objective - b <= tolerance * point.objective.abs().max(1.))
+        {
+            return Some((point, bound));
+        }
+        first.bound = bound.unwrap_or(f64::NEG_INFINITY);
+        best = Some(point);
+    }
+
+    let mut pending = vec![
+        model
+            .bound(p, ids, first, &stop, &mut best, &mut found)
+            .unwrap_or(first),
+    ];
 
     let splits = if ids.len() <= 12 { 4 } else { 64 };
     for _ in 0..splits {
