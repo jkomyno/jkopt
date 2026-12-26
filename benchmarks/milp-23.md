@@ -19,10 +19,35 @@ time. The new search used zero LP nodes and finished in 0.38–0.41 ms.
 
 The MIPLIB v38 reference of 1745.123813 falls below the computed
 lower bound of 1745.1241823460266. All five official audits reject
-the claim. The reason for the reference discrepancy is unknown.
+the claim. The archived solution explains the discrepancy.
 The published manifest, audit tolerance and historical results are
 unchanged. Five separate runs using the [exact reference](exact/miplib.tsv)
 passed the bound, gap and exported-point checks.
+
+The [MIPLIB download page](https://miplib.zib.de/download.html) links
+the solution archive separately from the table of objective values.
+In `solutions/supportcase26/1/`, the 40 start times among the 436
+coordinates sum to 1745.1238130144. The archive reports
+`objval` 1745.123813 and `exactobjval` 1745.12418234603249688.
+The maximum row violation is 1.21577e-10 on `c38`.
+
+The only fractional switch is `B43(2)` at 1.5389178e-9. Row `c477`
+requires `C0(46) - C21(39) + 10000 B43(2) >= 4.1231056256176606`.
+Rounding that switch to zero leaves a deficit of 0.0000153892176606.
+With all 396 rounded choices fixed, the earliest starts in the
+archived order satisfy every row. Their exact decimal cost equals
+both `exactobjval` and the minimum over all orders. The published
+objective reflects a tolerance-feasible point. The strict comparison
+still rejects the bound and stays outside the proof count.
+
+Replay the archived point with the pinned MPS already in the benchmark cache.
+The checker verifies the decompressed point digest, column names, violations,
+and both objective fields.
+
+```sh
+curl -fL https://miplib.zib.de/downloads/solutions.zip -o .cache/solutions.zip
+mise exec -- python3 scripts/check_chain_schedule.py --solutions .cache/solutions.zip
+```
 
 The [independent checker](../scripts/check_chain_schedule.py) reads the
 pinned MPS and uses rational arithmetic. There are 18 jobs in one chain

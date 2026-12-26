@@ -163,14 +163,13 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   fourteen worsened relative to the release. On the mixed panel, the
   first node left 22 total objective excess and 75.57 total bound
   shortfall. All 16 closed within 2,500 nodes.
-- [ ] **Resolve the `supportcase26` audit discrepancy.** MIPLIB v38 gives
-  1745.123813. The [independent checker](scripts/check_chain_schedule.py)
-  gives about 1745.124182346033. Reconcile the input, reference solution
-  and objective conventions. Keep the [rejected bound](benchmarks/milp-23.md#why-the-official-audit-fails)
-  outside proof counts until the discrepancy is explained. The
-  [decimal replay](benchmarks/speed.md#mixed-integer-programs) still differs.
-  A [fresh comparison](benchmarks/problems.md#mixed-integer-search)
-  still lacks the matching reference point.
+- [x] **Resolve the `supportcase26` audit discrepancy.** The
+  [archived solution replay](benchmarks/milp-23.md#why-the-official-audit-fails)
+  found a fractional switch. Rounding it leaves row `c477` short by
+  1.54e-5. The earliest feasible starts in the same order cost
+  1745.12418234603249688, matching the archive's exact objective and
+  the independent decimal optimum. Keep the strict v38 comparison
+  against 1745.123813 outside proof counts.
 
 ## Mixed-integer conic programs
 
