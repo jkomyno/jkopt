@@ -53,7 +53,10 @@ builds on the [plate study](benchmarks/plates.md),
    on fresh partitions near the visit cap. [Repeated exchanges](benchmarks/hillclimb.md#repeated-exchanges)
    proved 125/125 fresh planted trials by 40 ms. On 45 random load
    matrices the median incumbent improved on 16 and worsened on one.
-   The 150 timeouts still need stronger residual bounds. Keep the
+   [Partial group bounds](benchmarks/hillclimb.md#bounding-incomplete-groups)
+   cut instructions on `assign1-5-8` by 34.9%. On another 45 random
+   cases they improved five median costs and one bound. Of 225 calls,
+   145 still timed out. Keep the
    [pump time share](benchmarks/speed.md#mixed-integer-programs)
    and weighted branching until a change improves both incumbent and
    bound quality on unseen inputs.

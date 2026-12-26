@@ -224,6 +224,44 @@ mise exec -- uv run --no-project scripts/compare_miplib_root.py "$control" "$aft
   --gap 1e-6 --seconds 10 --repeat 5
 ```
 
+### Bounding incomplete groups
+
+With one or two positions left in a group, the remaining jobs are a
+subset of a suffix in the search order. Cache the lightest and heaviest
+possible completions of that size per resource. The lightest bounds
+this group's load from below. Subtracting the heaviest leaves a lower
+bound on the load that the other groups must absorb. Take the larger of
+these estimates, after dividing the remainder by the number of groups
+left and rounding up, and the peak already required. Including previously
+used jobs in the suffix can only weaken this bound. Partial checks count
+against the same visit limit.
+
+On [fresh partitions](results/climb/peak-suffix.tsv), the build at
+`266d9cc` and the new bound both proved 125/125 planted cases in 40 ms.
+On 45 fresh random load matrices with five trials each, on-time optima
+rose from 75 to 80 out of 225. Timeouts fell from 150 to 145. Five
+median costs improved and one median bound rose by seven, with no
+median losses. All 700 exported schedules passed their original rows.
+
+[All 44 MIPLIB checks](results/climb/peak-suffix-controls.tsv) retained
+the optima 212 and −12, including four reorderings. Seven separate
+[process measurements](results/climb/peak-suffix-work.tsv) with
+`/usr/bin/time -l` on macOS showed that median instructions retired
+on `assign1-5-8` fell from 14.56 to 9.48 billion (34.9%). Median
+peak RSS rose from 4.33 to 4.37 MB. Median solve time fell from 1.25
+to 1.11 seconds, with overlapping ranges of 1.06–1.37 and 0.94–1.17.
+The workload reduction was more consistent than the timing change.
+
+Use the commands for repeated exchanges with `--seed 261411 --count 5`
+for the planted panel, `--seed 92760` for random loads and seven MIPLIB
+repeats. For the process counters run the command below in alternating
+build order with the uncompressed input.
+
+```sh
+/usr/bin/time -l "$binary" solve assign1-5-8.mps --method milp \
+  --node-limit 2500 --iteration-limit 10000000 --time-limit 10 --tolerance 1e-6
+```
+
 ## Split PDHG on quadratic programs
 
 Each change was isolated on `1c9a633` with `direct` enabled, using

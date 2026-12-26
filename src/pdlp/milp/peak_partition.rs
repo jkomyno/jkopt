@@ -282,9 +282,49 @@ struct State {
     remaining: Loads,
 }
 
+// For each suffix and each resource, bound the weight of the last one
+// or two jobs of a group. Ignoring jobs already used by earlier groups
+// enlarges the range, so no feasible completion can be excluded.
+#[derive(Clone, Copy, Default)]
+struct Completion {
+    lightest: Loads,
+    heaviest: Loads,
+}
+
+fn suffixes(weights: &[Loads]) -> Vec<[Completion; 2]> {
+    let n = weights.len();
+    let mut result = vec![[Completion::default(); 2]; n + 1];
+
+    for i in (0..n).rev() {
+        for k in 0..2.min(n - i) {
+            let mut range = if k == 0 {
+                Completion::default()
+            } else {
+                result[i + 1][0]
+            };
+            let skip = result[i + 1][k];
+
+            for (r, &v) in weights[i].iter().enumerate() {
+                range.lightest[r] += v;
+                range.heaviest[r] += v;
+
+                if n - i > k + 1 {
+                    range.lightest[r] = range.lightest[r].min(skip.lightest[r]);
+                    range.heaviest[r] = range.heaviest[r].max(skip.heaviest[r]);
+                }
+            }
+
+            result[i][k] = range;
+        }
+    }
+
+    result
+}
+
 struct Search<'a> {
     weights: Vec<Loads>,
     earlier: Vec<u32>,
+    suffix: Vec<[Completion; 2]>,
     size: usize,
     groups: [u32; 5],
     winner: [u32; 5],
@@ -301,7 +341,35 @@ fn total(v: &Loads) -> u32 {
     v.iter().map(|&x| u32::from(x)).sum()
 }
 
+fn residual_average(rest: u8, groups: usize) -> u8 {
+    match groups {
+        2 => rest,
+        3 => rest.div_ceil(2),
+        4 => rest.div_ceil(3),
+        _ => rest.div_ceil(4),
+    }
+}
+
 impl Search<'_> {
+    fn interrupted(&mut self) -> bool {
+        self.visited += 1;
+        self.visited.is_multiple_of(8192) && (self.visited >= self.limit || (self.stop)())
+    }
+
+    // One bound charges the lightest completion to this group. The
+    // other spreads the least possible remainder over the other groups.
+    fn partial(state: State, load: Loads, range: Completion, groups: usize) -> u32 {
+        let mut minimum = [0; WIDTH];
+
+        for (r, &v) in load.iter().enumerate() {
+            let peak = state.peak[r].max(v + range.lightest[r]);
+            let rest = state.remaining[r].saturating_sub(v + range.heaviest[r]);
+            minimum[r] = peak.max(residual_average(rest, groups));
+        }
+
+        total(&minimum)
+    }
+
     // Exchange one job between two groups, preserving their cardinalities.
     // Once the first complete assignment exists, a cheap improvement lets
     // the residual-average test discard more of the tree.
@@ -439,6 +507,19 @@ impl Search<'_> {
         left: u32,
         groups: usize,
     ) -> bool {
+        if left <= 2 && self.best != u32::MAX && available.count_ones() >= left {
+            if self.interrupted() {
+                return false;
+            }
+
+            let start = available.trailing_zeros() as usize;
+            let range = self.suffix[start][left as usize - 1];
+
+            if Self::partial(state, load, range, groups) >= self.best {
+                return true;
+            }
+        }
+
         while available.count_ones() >= left {
             let i = available.trailing_zeros() as usize;
             available &= available - 1;
@@ -468,9 +549,7 @@ impl Search<'_> {
 
     #[inline(always)]
     fn bound(&mut self, state: State, mask: u32, load: Loads, groups: usize) -> bool {
-        self.visited += 1;
-
-        if self.visited.is_multiple_of(8192) && (self.visited >= self.limit || (self.stop)()) {
+        if self.interrupted() {
             return false;
         }
 
@@ -484,13 +563,7 @@ impl Search<'_> {
             let rest = state.remaining[r] - v;
             next.peak[r] = peak;
             next.remaining[r] = rest;
-            let average = match groups {
-                2 => rest,
-                3 => rest.div_ceil(2),
-                4 => rest.div_ceil(3),
-                _ => rest.div_ceil(4),
-            };
-            minimum[r] = peak.max(average);
+            minimum[r] = peak.max(residual_average(rest, groups));
         }
         let cost = total(&minimum);
 
@@ -580,8 +653,10 @@ pub(super) fn trial(
 
     let n = order.len();
     let m = model.columns.len();
+    let weights: Vec<_> = order.iter().map(|&j| model.weights[j]).collect();
     let mut search = Search {
-        weights: order.iter().map(|&j| model.weights[j]).collect(),
+        suffix: suffixes(&weights),
+        weights,
         earlier,
         size: (n - model.first_size) / (m - 1),
         groups: [0; 5],
@@ -757,14 +832,14 @@ mod tests {
     #[test]
     fn exchanges_keep_unequal_group_sizes_and_improve_the_first_schedule() {
         let weights = [9, 8, 7, 6, 5, 4, 3];
+        let rows = weights.map(|w| {
+            let mut row = [0; WIDTH];
+            row[0] = w;
+            row
+        });
         let mut search = Search {
-            weights: weights
-                .map(|w| {
-                    let mut row = [0; WIDTH];
-                    row[0] = w;
-                    row
-                })
-                .to_vec(),
+            suffix: suffixes(&rows),
+            weights: rows.to_vec(),
             earlier: vec![0; 7],
             size: 2,
             groups: [0; 5],
@@ -818,6 +893,36 @@ mod tests {
             assert_eq!(bound, Some(point.objective));
             let (p, ids) = model(&weights, &sizes, 1.);
             assert!(Model::read(&p, &ids).is_none());
+        }
+    }
+
+    #[test]
+    fn suffix_bounds_allow_used_jobs_between_the_remaining_choices() {
+        let sizes = [3, 3, 3];
+
+        // Heavy jobs for one resource are light for the next. With
+        // earlier groups removed the suffix can contain unavailable jobs.
+        let mut weights = vec![
+            vec![70, 0, 1],
+            vec![2, 45, 50],
+            vec![1, 0, 60],
+            vec![80, 5, 0],
+            vec![2, 12, 0],
+            vec![45, 42, 3],
+            vec![1, 20, 51],
+            vec![34, 11, 3],
+            vec![20, 23, 8],
+        ];
+        let optimum = f64::from(enumerate(&weights, &sizes));
+
+        for _ in 0..3 {
+            let (p, ids) = model(&weights, &sizes, 0.);
+            let (point, bound) = trial(&p, &ids, || false, || {}).unwrap();
+
+            assert_eq!(point.violation, 0.);
+            assert_eq!(point.objective, optimum);
+            assert_eq!(bound, Some(optimum));
+            weights.rotate_left(1);
         }
     }
 
