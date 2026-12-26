@@ -14,6 +14,87 @@ fn settings() -> Settings {
     }
 }
 
+fn column_layouts(p: Problem, integers: std::ops::Range<usize>) -> [(Problem, Vec<usize>); 2] {
+    let n = p.num_vars();
+    let position: Vec<_> = (0..n).step_by(2).rev().chain((1..n).step_by(2)).collect();
+    let permute = |values: &[f64]| {
+        let mut reordered = vec![0.; n];
+
+        for (&j, &v) in position.iter().zip(values) {
+            reordered[j] = v;
+        }
+        reordered
+    };
+    let mut entries = Vec::new();
+
+    for r in 0..p.num_rows() {
+        let (cols, a) = p.constraints().row(r);
+        entries.extend(
+            cols.iter()
+                .zip(a)
+                .map(|(&j, &v)| (r, position[j as usize], v)),
+        );
+    }
+
+    let a = Csr::from_triplets(p.num_rows(), n, entries).unwrap();
+    let vars = Bounds::new(
+        permute(p.var_bounds().lower()),
+        permute(p.var_bounds().upper()),
+    )
+    .unwrap();
+    let build = match p.sense() {
+        jkopt::Sense::Minimize => Problem::minimize,
+        jkopt::Sense::Maximize => Problem::maximize,
+    };
+    let other = build(permute(p.objective()), a, p.row_bounds().clone(), vars)
+        .unwrap()
+        .with_cones(p.cones().to_vec())
+        .unwrap()
+        .with_offset(p.offset())
+        .unwrap();
+    let ids = integers.clone().map(|j| position[j]).collect();
+
+    [(p, integers.collect()), (other, ids)]
+}
+
+fn check_optimum(p: &Problem, ids: &[usize], s: &jkopt::MisocpSolution, optimum: f64) {
+    assert_eq!(s.status, MilpStatus::Optimal, "{s:?} vs {optimum}");
+    let point = s.incumbent.as_ref().unwrap();
+    let bound = s.best_bound.unwrap();
+    assert!(point.violation < 1e-8, "{s:?}");
+    assert!(ids.iter().all(|&j| point.x[j].fract() == 0.), "{point:?}");
+    assert!(
+        (p.objective_value(&point.x) - optimum).abs() < 1e-7,
+        "{s:?} vs {optimum}"
+    );
+    assert!(
+        (point.objective - optimum).abs() < 1e-7,
+        "{s:?} vs {optimum}"
+    );
+    assert!(
+        p.sense().sign() * (optimum - bound) >= -1e-10,
+        "{s:?} vs {optimum}"
+    );
+    assert!(
+        (point.objective - bound).abs() <= settings().tolerance * point.objective.abs().max(1.),
+        "{s:?}"
+    );
+}
+
+fn check_outer_approximation(p: Problem, integers: std::ops::Range<usize>, optimum: f64) {
+    for (p, ids) in column_layouts(p, integers) {
+        for method in [MisocpMethod::Auto, MisocpMethod::OuterApproximation] {
+            let options = Settings {
+                tolerance: 1e-9,
+                ..settings()
+            };
+            let s = solve_misocp(&p, &ids, options, 1000, method).unwrap();
+            check_optimum(&p, &ids, &s, optimum);
+            assert!(s.cuts > 0, "{method:?} {s:?}");
+        }
+    }
+}
+
 // Maximize x + y over the disk of radius 2 with x integral.
 fn disk() -> Problem {
     Problem::maximize(

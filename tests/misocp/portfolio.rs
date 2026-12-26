@@ -1,18 +1,19 @@
 use super::{
-    Bounds, Csr, MilpStatus, MisocpMethod, Problem, SecondOrderCone, Settings, settings,
-    solve_misocp,
+    Bounds, Csr, MilpStatus, MisocpMethod, Problem, SecondOrderCone, Settings, check_optimum,
+    check_outer_approximation, column_layouts, settings, solve_misocp,
 };
 use jkopt::Sense;
 
-fn model(ret: &[f64], risk: &[f64], sense: Sense, mass: f64, fee: f64) -> Problem {
+fn model(ret: &[f64], risk: &[f64], shared: &[f64], sense: Sense, mass: f64, fee: f64) -> Problem {
     let n = ret.len();
     let mut entries = Vec::new();
     let head = 2 * n;
-    let first = 2 * n + 3;
-    let mut lo = vec![f64::NEG_INFINITY; first + n + 1];
+    let dim = n + 1 + usize::from(!shared.is_empty());
+    let first = n + 2 + dim;
+    let mut lo = vec![f64::NEG_INFINITY; first + dim];
     let mut hi = vec![f64::INFINITY; lo.len()];
 
-    let mut costs = vec![0.; 3 * n + 1];
+    let mut costs = vec![0.; head + dim];
 
     for i in 0..n {
         costs[i] = -sense.sign() * ret[i];
@@ -31,7 +32,11 @@ fn model(ret: &[f64], risk: &[f64], sense: Sense, mass: f64, fee: f64) -> Proble
     hi[n] = mass;
     hi[n + 1] = 2.;
 
-    for i in 0..=n {
+    for (i, &v) in shared.iter().enumerate() {
+        entries.push((first - 1, i, v));
+    }
+
+    for i in 0..dim {
         entries.extend([(n + 2 + i, head + i, -1.), (first + i, head + i, 1.)]);
         lo[n + 2 + i] = if i == 0 { 0.8 } else { 0. };
         hi[n + 2 + i] = lo[n + 2 + i];
@@ -45,28 +50,33 @@ fn model(ret: &[f64], risk: &[f64], sense: Sense, mass: f64, fee: f64) -> Proble
         Sense::Maximize => Problem::maximize(costs, a, rows, vars),
     }
     .unwrap()
-    .with_cones(vec![SecondOrderCone::new(first, vec![0.; n + 1]).unwrap()])
+    .with_cones(vec![SecondOrderCone::new(first, vec![0.; dim]).unwrap()])
     .unwrap()
     .with_offset(0.35)
     .unwrap()
 }
 
 // Solve each two-asset risk inequality in the weight of the first asset.
-fn enumerate(ret: &[f64], risk: &[f64]) -> f64 {
+fn enumerate(ret: &[f64], risk: &[f64], shared: &[f64]) -> f64 {
     let mut best = f64::NEG_INFINITY;
 
     for (i, &r) in ret.iter().enumerate() {
         for j in 0..i {
-            let a = risk[i].powi(2) + risk[j].powi(2) - (r - ret[j]).powi(2);
-            let b = risk[j].powi(2) + (r - ret[j]) * (ret[j] - 0.8);
-            let c = risk[j].powi(2) - (ret[j] - 0.8).powi(2);
+            let base = shared.get(j).copied().unwrap_or_default();
+            let slope = shared.get(i).copied().unwrap_or_default() - base;
+            let a = risk[i].powi(2) + risk[j].powi(2) + slope.powi(2) - (r - ret[j]).powi(2);
+            let b = risk[j].powi(2) - slope * base + (r - ret[j]) * (ret[j] - 0.8);
+            let c = risk[j].powi(2) + base.powi(2) - (ret[j] - 0.8).powi(2);
             let root = (b * b - a * c).sqrt();
 
             for w in [(b + root) / a, (b - root) / a, 0., 1.] {
                 let value = w * r + (1. - w) * ret[j];
 
                 if (0. ..=1.).contains(&w)
-                    && (risk[i] * w).hypot(risk[j] * (1. - w)) <= value - 0.8 + 1e-12
+                    && (risk[i] * w)
+                        .hypot(risk[j] * (1. - w))
+                        .hypot(base + slope * w)
+                        <= value - 0.8 + 1e-12
                 {
                     best = best.max(value);
                 }
@@ -77,25 +87,50 @@ fn enumerate(ret: &[f64], risk: &[f64]) -> f64 {
 }
 
 #[test]
+fn correlated_portfolios_match_every_pair_in_both_column_orders() {
+    let ret = [1.03, 1.16, 1.23, 1.12, 1.09];
+    let risk = [0.12, 0.38, 0.46, 0.29, 0.31];
+
+    for shared in [
+        [0.08, 0.12, 0.21, 0.16, 0.19],
+        [0.14, 0.2, 0.08, 0.03, 0.17],
+    ] {
+        for sense in [Sense::Minimize, Sense::Maximize] {
+            let p = model(&ret, &risk, &shared, sense, 1., 0.);
+            let optimum = p.offset() - sense.sign() * enumerate(&ret, &risk, &shared);
+
+            for (p, ids) in column_layouts(p, 5..10) {
+                let s = solve_misocp(&p, &ids, settings(), 50, MisocpMethod::Auto).unwrap();
+                check_optimum(&p, &ids, &s, optimum);
+                assert_eq!(s.cuts, 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn priced_portfolio_switches_need_outer_approximation() {
+    let ret = [1.03, 1.16, 1.23];
+    let risk = [0.12, 0.38, 0.46];
+    let shared = [0.08, 0.12, 0.21];
+    let fee = 0.15;
+    let p = model(&ret, &risk, &shared, Sense::Maximize, 1., fee);
+    let optimum = p.offset() + 2. * fee + enumerate(&ret, &risk, &shared);
+
+    check_outer_approximation(p, 3..6, optimum);
+}
+
+#[test]
 fn cardinality_bound_matches_all_pairs_and_counts_cash() {
     let ret = [1.01, 1.14, 1.19, 1.07, 1.11];
     let gates = [8, 6, 9, 7, 5];
 
     for d in [[0.19, 0.42, 0.53, 0.33, 0.38], [0., 0.71, 0.53, 0.66, 0.52]] {
         for sense in [Sense::Minimize, Sense::Maximize] {
-            let p = model(&ret, &d, sense, 1., 0.);
+            let p = model(&ret, &d, &[], sense, 1., 0.);
             let sol = solve_misocp(&p, &gates, settings(), 50, MisocpMethod::Auto).unwrap();
-            let optimum = 0.35 - sense.sign() * enumerate(&ret, &d);
-            assert_eq!(sol.status, MilpStatus::Optimal, "{sol:?}");
-            let pt = sol.incumbent.unwrap();
-            assert!(pt.violation < 1e-8);
-            assert!((pt.objective - optimum).abs() < 1e-7, "{pt:?} {optimum}");
-            let bound = sol.best_bound.unwrap();
-            assert!(
-                sense.sign() * (optimum - bound) >= -1e-10,
-                "{optimum} vs {bound}"
-            );
-            assert!((bound - pt.objective).abs() <= 1e-6 * pt.objective.abs().max(1.));
+            let optimum = 0.35 - sense.sign() * enumerate(&ret, &d, &[]);
+            check_optimum(&p, &gates, &sol, optimum);
             assert_eq!(sol.cuts, 0);
         }
     }
@@ -105,7 +140,7 @@ fn cardinality_bound_matches_all_pairs_and_counts_cash() {
 fn partial_portfolio_search_keeps_a_valid_bound() {
     let ret = [1.01, 1.14, 1.19, 1.07, 1.11];
     let d = [0.19, 0.42, 0.53, 0.33, 0.38];
-    let p = model(&ret, &d, Sense::Maximize, 1., 0.);
+    let p = model(&ret, &d, &[], Sense::Maximize, 1., 0.);
 
     for (limit, iterations, status) in [
         (1, 100, MilpStatus::NodeLimit),
@@ -124,7 +159,7 @@ fn partial_portfolio_search_keeps_a_valid_bound() {
         .unwrap();
         assert_eq!(s.status, status, "{s:?}");
         assert_eq!((s.nodes, s.iterations), (1, 1));
-        assert!(s.best_bound.unwrap() >= 0.35 + enumerate(&ret, &d));
+        assert!(s.best_bound.unwrap() >= 0.35 + enumerate(&ret, &d, &[]));
         assert!(s.incumbent.is_some());
     }
 }
@@ -148,8 +183,8 @@ fn portfolio_bounds_enclose_enumerated_frontiers() {
             d.push(0.27 + 0.4 * draw());
         }
         let ids: Vec<_> = (n..2 * n).rev().collect();
-        let p = model(&ret, &d, Sense::Maximize, 1., 0.);
-        let opt = 0.35 + enumerate(&ret, &d);
+        let p = model(&ret, &d, &[], Sense::Maximize, 1., 0.);
+        let opt = 0.35 + enumerate(&ret, &d, &[]);
         let s = solve_misocp(&p, &ids, settings(), 80, MisocpMethod::Auto).unwrap();
         let pt = s.incumbent.as_ref().unwrap();
         assert!(pt.objective <= opt + 1e-8, "{trial}: {s:?} vs {opt}");
@@ -167,7 +202,7 @@ fn portfolio_requires_unit_mass_and_unpriced_switches() {
     let d = [0.19, 0.42, 0.53, 0.33, 0.38];
 
     for (mass, fee) in [(1.25, 0.), (1., 0.15)] {
-        let p = model(&r, &d, Sense::Maximize, mass, fee);
+        let p = model(&r, &d, &[], Sense::Maximize, mass, fee);
         let s = solve_misocp(
             &p,
             &[5, 6, 7, 8, 9],
