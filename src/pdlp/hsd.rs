@@ -239,6 +239,7 @@ struct Embedding {
     cost: Vec<f64>,
     var_lower: Vec<f64>,
     var_upper: Vec<f64>,
+    scale_columns: Option<Vec<usize>>,
     row_lower: Vec<f64>,
     row_upper: Vec<f64>,
 }
@@ -250,12 +251,20 @@ impl Embedding {
         vars: (Vec<f64>, Vec<f64>),
         rows: (Vec<f64>, Vec<f64>),
     ) -> Self {
+        // An unpriced column with only zero or infinite bounds contributes
+        // zero to both Newton sums. Retain the original order of additions.
+        let nonzero = |v: f64| v != 0. && !v.is_infinite();
+        let columns =
+            (0..cost.len()).filter(|&j| cost[j] != 0. || nonzero(vars.0[j]) || nonzero(vars.1[j]));
+        let scale_columns = (columns.clone().count() <= cost.len() / 2).then(|| columns.collect());
+
         Self {
             at: a.transpose(),
             a,
             cost,
             var_lower: vars.0,
             var_upper: vars.1,
+            scale_columns,
             row_lower: rows.0,
             row_upper: rows.1,
         }
@@ -273,16 +282,14 @@ impl Embedding {
     /// complementarity condition of eq. 42, where `x(τ) = clamp(x̃ − ηcτ, ℓτ, uτ)`.
     fn primal_scale(&self, xt: &[f64], steps: Steps, tau_tilde: f64, start: f64) -> (f64, u32) {
         let (eta, mu) = (steps.primal, steps.homogeneous);
+        let columns = self.scale_columns.as_deref().filter(|_| {
+            eta > 0. && eta.is_finite() && start.is_finite() && xt.iter().all(|v| v.is_finite())
+        });
 
         root(start, 1.0 / mu, tau_tilde, |s| {
             let (mut value, mut slope) = ((tau_tilde - s) / mu, 1.0 / mu);
 
-            for (((&xt, &c), &lower), &upper) in xt
-                .iter()
-                .zip(&self.cost)
-                .zip(&self.var_lower)
-                .zip(&self.var_upper)
-            {
+            let mut add = |xt: f64, c: f64, lower: f64, upper: f64| {
                 let shifted = xt - eta * c * s;
                 let (lo, hi) = scaled_box(lower, upper, s);
 
@@ -295,6 +302,21 @@ impl Embedding {
                 } else {
                     value += c * shifted;
                     slope += c * c * eta;
+                }
+            };
+
+            if let Some(columns) = columns {
+                for &j in columns {
+                    add(xt[j], self.cost[j], self.var_lower[j], self.var_upper[j]);
+                }
+            } else {
+                for (((&xt, &c), &lower), &upper) in xt
+                    .iter()
+                    .zip(&self.cost)
+                    .zip(&self.var_lower)
+                    .zip(&self.var_upper)
+                {
+                    add(xt, c, lower, upper);
                 }
             }
             (value, slope)
@@ -3401,6 +3423,43 @@ mod tests {
             assert!(
                 (s - expected).abs() <= 1e-6 * (1.0 + expected),
                 "{s} vs {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn unpriced_homogeneous_bounds_still_project_each_coordinate() {
+        let inf = f64::INFINITY;
+        let embedding = Embedding::new(
+            Csr::from_triplets(1, 8, []).unwrap(),
+            vec![0., 1., 0., 0., 0., 0., 0., 0.],
+            (
+                vec![-inf, -inf, 0., 2., -inf, 0., -inf, -inf],
+                vec![inf, inf, inf, inf, 0., 0., -1., inf],
+            ),
+            (vec![0.], vec![0.]),
+        );
+        let steps = Steps {
+            primal: 0.5,
+            dual: 0.5,
+            homogeneous: 0.5,
+        };
+
+        // Only columns 1, 3 and 6 enter the implicit scale equation
+        // 2(τ̃ − τ) + 1.5 − 0.5τ − 4(1 + 2τ) − 2(1 + τ) = 0.
+        for (start, tau) in [(8.5, 1.), (1., 0.)] {
+            let z = Homogeneous {
+                tau: start,
+                x: vec![3., 1.5, -2., -1., 4., -4., 1., -5.],
+                alpha: 0.,
+                y: vec![0.],
+            };
+            let next = image(&embedding, steps, &z);
+
+            assert_eq!(next.tau, tau);
+            assert_eq!(
+                next.x,
+                [3., 1.5 - 0.5 * tau, 0., 2. * tau, 0., 0., -tau, -5.]
             );
         }
     }
