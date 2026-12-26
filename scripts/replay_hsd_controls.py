@@ -6,6 +6,7 @@
 
 import argparse
 import csv
+import hashlib
 import math
 import random
 import sys
@@ -16,6 +17,16 @@ from pathlib import Path
 import hsd_alternatives
 import trace_solvers
 from check_network_optima import network, solve
+
+
+def point_digest(path):
+    """Compare the original named primal and dual coordinates, excluding elapsed time."""
+    if not path.is_file():
+        return None, None
+    _, _, data = path.read_bytes().partition(b"\n")
+    if not data:
+        return None, None
+    return len(data.splitlines()), hashlib.sha256(data).hexdigest()
 
 
 def triangular(index):
@@ -75,13 +86,14 @@ def differences(magnitude, signs, scales, cost, bounds):
     )
 
 
-def sparse(n, stride, block):
+def sparse(n, stride, block, *, transfer=False):
     """Control the density of nonzero prices and finite nonzero bounds."""
-    rng = random.Random((n * 100 + stride) * 100 + block)
+    seed, step, offset = (107003, 3, 5) if transfer else (0, 5, 3)
+    rng = random.Random(seed + (n * 100 + stride) * 100 + block)
     charge = set(rng.sample(range(n), n // stride))
     signs = [rng.choice((-1, 1)) for _ in range(n)]
     scales = [rng.choice((-1, 1)) * 2.0 ** rng.randint(-3, 3) for _ in range(n)]
-    magnitude = [((j // block) * 5 + 3) % 8 / 8.0 for j in range(n)]
+    magnitude = [((j // block) * step + offset) % 8 / 8.0 for j in range(n)]
     cost = [0.0] * n
     bounds = []
     for j in range(n):
@@ -128,6 +140,14 @@ def generated(panel):
         shapes = product((64, 128, 256, 512), (1, 2, 8, 64), (1, 2, 16))
         for i, (n, stride, block) in enumerate(shapes):
             yield f"sparse-{n}-{stride}-{block}", i + 1, sparse(n, stride, block)
+    elif panel == "transfer":
+        shapes = product((96, 192, 384, 768), (3, 6, 12, 24), (3, 6, 12))
+        for i, (n, stride, block) in enumerate(shapes):
+            yield (
+                f"held-{n}-{stride}-{block}",
+                i + 1,
+                sparse(n, stride, block, transfer=True),
+            )
     elif panel == "prices":
         sizes = (16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512)
         shapes = product(sizes, (1, 2, 4, 8), (2, 8, 64), range(4))
@@ -157,6 +177,7 @@ def main():
         "triangular",
         "flow",
         "sparse",
+        "transfer",
         "prices",
         *hsd_alternatives.FEASIBLE,
     )
@@ -166,6 +187,11 @@ def main():
     )
     parser.add_argument(
         "--instructions", action="store_true", help="count full process work on macOS"
+    )
+    parser.add_argument(
+        "--point-digest",
+        action="store_true",
+        help="count and hash exported coordinates in original order",
     )
     args = parser.parse_args()
     if args.rounds < 1 or not 0 < args.seconds < math.inf:
@@ -194,6 +220,8 @@ def main():
     ]
     if args.instructions:
         fields.append("instructions")
+    if args.point_digest:
+        fields.extend(("coordinates", "point_sha256"))
     output = csv.DictWriter(sys.stdout, fields, delimiter="\t", lineterminator="\n")
     workers = list(enumerate(args.workers))
     count = passed = 0
@@ -237,6 +265,10 @@ def main():
                             args.seconds,
                             instructions=args.instructions,
                         )
+                        if args.point_digest:
+                            row["coordinates"], row["point_sha256"] = point_digest(
+                                path.with_suffix(".point")
+                            )
                         output.writerow(
                             dict(
                                 row,

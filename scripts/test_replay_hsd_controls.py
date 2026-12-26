@@ -12,7 +12,7 @@ from pathlib import Path
 
 import highspy
 import hsd_alternatives
-from replay_hsd_controls import generated
+from replay_hsd_controls import generated, point_digest
 from replay_infeas import generated as alternatives
 
 
@@ -51,9 +51,30 @@ class GeneratedControls(unittest.TestCase):
                         )
                         self.assertEqual(solver.getModelStatus(), expected)
 
+    def test_only_elapsed_time_is_excluded_from_coordinate_comparison(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "lp.point"
+            self.assertEqual(point_digest(path), (None, None))
+            path.write_bytes(b"0.10\n")
+            self.assertEqual(point_digest(path), (None, None))
+            path.write_bytes(b"0.10\nx\t2\ny\t3\n")
+            expected = point_digest(path)
+            self.assertEqual(expected[0], 2)
+            path.write_bytes(b"0.14\nx\t2\ny\t3\n")
+            self.assertEqual(point_digest(path), expected)
+            for change in (b"x\t2\ny\t4\n", b"a\t2\ny\t3\n", b"y\t3\nx\t2\n"):
+                path.write_bytes(b"0.10\n" + change)
+                self.assertNotEqual(point_digest(path), expected)
+
     def test_panel_sizes_and_paired_order(self):
         names = set()
-        counts = {"triangular": 24, "flow": 24, "sparse": 48, "prices": 528}
+        counts = {
+            "triangular": 24,
+            "flow": 24,
+            "sparse": 48,
+            "transfer": 48,
+            "prices": 528,
+        }
         for panel, count in counts.items():
             trials = list(generated(panel))
             self.assertEqual(len(trials), count)
@@ -64,7 +85,7 @@ class GeneratedControls(unittest.TestCase):
     def test_difference_optima_by_rational_forward_substitution(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "differences.mps"
-            for panel in ("sparse", "prices"):
+            for panel in ("sparse", "transfer", "prices"):
                 for name, _, (text, optimum) in generated(panel):
                     with self.subTest(name=name):
                         path.write_text(text)
