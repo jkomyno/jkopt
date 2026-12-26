@@ -622,10 +622,12 @@ mod tests {
     fn paired_transfer_moves_tight_ramps_together() {
         let mut a = generator(3, true, 3);
         let mut b = generator(3, true, 3);
-        a.from = 0.;
-        b.from = 0.;
+        for unit in [&mut a, &mut b] {
+            unit.from = 1.;
+            unit.to = 2.;
+        }
         b.linear = 44.;
-        let caps = [2., 3., 4.];
+        let caps = a.envelope(0b111);
         let mut left = [1., 2., 3.];
         let mut right = left;
 

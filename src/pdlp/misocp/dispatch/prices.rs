@@ -608,14 +608,20 @@ mod tests {
                 let power = (code % 6) as i32;
                 code /= 6;
 
-                if (power - last).abs() > 1 {
+                // Starting or shutting down requires a minimum-power
+                // period. The two ramp rates apply while online.
+                if last == 0 || power == 0 {
+                    if last.max(power) > 1 {
+                        continue 'schedule;
+                    }
+                } else if f64::from(power - last) > g.rise || f64::from(last - power) > g.fall {
                     continue 'schedule;
                 }
                 if (last == 0) != (power == 0) {
                     if t < locked {
                         continue 'schedule;
                     }
-                    locked = t + 2;
+                    locked = t + if power > 0 { g.up } else { g.down };
 
                     if power > 0 {
                         value += 2.;
@@ -696,9 +702,21 @@ mod tests {
             stop: &|| false,
         };
 
-        for (initial, hold) in [(false, 0), (false, 2), (true, 0), (true, 4)] {
+        for (initial, hold, rise, fall) in [
+            (false, 0, 1., 1.),
+            (false, 2, 1., 1.),
+            (true, 0, 1., 1.),
+            (true, 4, 1., 1.),
+            (false, 0, 2., 0.75),
+            (true, 0, 0.75, 2.),
+            (true, 1, 2.5, 0.5),
+        ] {
+            let mut unit = generator(4, initial, hold);
+            unit.rise = rise;
+            unit.fall = fall;
+            unit.to = if initial { unit.from + rise } else { 0. };
             let mut fleet = Fleet {
-                units: vec![generator(4, true, 0), generator(4, initial, hold)],
+                units: vec![generator(4, true, 0), unit],
                 demand: vec![1.; 4],
             };
 
