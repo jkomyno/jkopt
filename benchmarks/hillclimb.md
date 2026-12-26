@@ -4216,6 +4216,52 @@ proposal improved the starting cost there from 15,005.91 to
 On `markshare2` only the main root made a successful proposal.
 Omitting nested flips did not change that result.
 
+### Testing whether to skip nested repairs
+
+The [candidate patch](results/climb/mixed-nested.patch) omitted
+ranked flips only in the RINS subproblem. Both builds retained
+the existing disjoint choice repair and the main root heuristic.
+The [paired trials](results/climb/mixed-nested.tsv) use `baseline`
+for `e0a0a96` and `jkopt` for the candidate built with the patch.
+Both used `direct,threads` with one solver thread and 1e-8 tolerance.
+
+The `shared` series used the 36 caps above with a three-second
+ceiling for one pair each. All 72 calls reached their caps.
+`mas74` gained on both cost and bound. The only other difference
+was a weaker bound on `neos-3627168-kasai`. Its cap was 753 nodes.
+RINS requires 50 nodes from a 1/20 share, so this run could not
+exercise the changed code.
+
+The `orders` series used `markshare2`, `mas74` and `mas76` with
+each full cap and half that cap, rounded down. It used the original
+layout, both axes reversed, and both axes shuffled with seed 475831.
+All 180 calls reached their caps in three seconds. Five alternating
+pairs per combination gave these counts for the candidate.
+
+| At equal node counts | Wins | Ties | Losses |
+| --- | ---: | ---: | ---: |
+| Cost | 10 | 80 | 0 |
+| Bound | 15 | 55 | 20 |
+| Gap | 20 | 55 | 15 |
+
+All ten cost gains came from the original layout of `mas74`.
+The candidate lost bound quality on that model at 14,592 nodes and
+on its shuffle at 29,184. Both caps lost on reversed `mas76`. Each
+loss repeated five times.
+
+The `time` series added `neos-3627168-kasai` and `pk1` to those three
+models. It used the original layout and five alternating pairs per
+model with a one-second limit. All 50 calls timed out, finishing
+0.21 to 5.90 ms over the limit. The candidate improved one cost,
+tied 21 and lost three. The five median costs tied. Median bounds
+weakened on `mas74`, `mas76` and `pk1` and improved only on
+`neos-3627168-kasai`. All 302 exported points across the three
+series passed the original input checks.
+
+The repeated bound losses at equal node counts outweighed the
+cost gains on a single layout. The solver keeps ranked flips in
+nested searches. The patch is included only to reproduce the trial.
+
 ### Repeating the compact comparison
 
 Use the release CLI from each revision as `before` and `after`. The

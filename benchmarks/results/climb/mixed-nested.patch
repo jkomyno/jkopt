@@ -1,0 +1,19 @@
+diff --git a/src/pdlp/milp.rs b/src/pdlp/milp.rs
+index acd6045..3fade98 100644
+--- a/src/pdlp/milp.rs
++++ b/src/pdlp/milp.rs
+@@ -2629,7 +2629,13 @@ fn search(
+                             repair::roundings(original, integer_columns, &lp.x, best, expired)
+                         } else {
+                             repair::choices(original, integer_columns, &lp.x, expired).or_else(
+-                                || repair::neighbors(original, integer_columns, &lp, best, expired),
++                                || {
++                                    if nested {
++                                        return None;
++                                    }
++
++                                    repair::neighbors(original, integer_columns, &lp, best, expired)
++                                },
+                             )
+                         }
+                         && sign * point.objective < best
