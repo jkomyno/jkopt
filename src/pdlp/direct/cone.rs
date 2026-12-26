@@ -383,6 +383,50 @@ impl Newton {
     }
 }
 
+const CHECK_INTERVAL: usize = 4;
+const FINISHING_ERROR: f64 = 1e-2;
+
+#[derive(Default)]
+struct ProjectionProgress {
+    previous: Option<f64>,
+    contracting: bool,
+}
+
+impl ProjectionProgress {
+    // Compare full original-model checks at equal Newton intervals. Early
+    // gap screens can trigger additional checks between these checkpoints.
+    fn observe(&mut self, checkpoint: bool, feasibility: f64, error: f64) {
+        if checkpoint {
+            self.contracting = self
+                .previous
+                .replace(error)
+                .is_some_and(|e| 2. * error <= e);
+        }
+
+        self.contracting &= feasibility < FINISHING_ERROR && error < FINISHING_ERROR.sqrt();
+    }
+
+    fn exhausted(
+        &self,
+        settings: &Settings,
+        elapsed: std::time::Duration,
+        used: u64,
+        finishing: bool,
+    ) -> bool {
+        if !self.contracting || !finishing {
+            return trial_exhausted(settings, elapsed, used, finishing || self.contracting);
+        }
+
+        // Halve the time reserve again while the full residual is falling.
+        // Leave the iteration reserve and cancellation checks unchanged.
+        used >= settings.iteration_limit / 2
+            || settings.cancelled()
+            || settings
+                .time_limit
+                .is_some_and(|limit| elapsed >= limit - limit / 8)
+    }
+}
+
 pub(in crate::pdlp) fn solve(
     p: &Problem,
     settings: &Settings,
@@ -399,9 +443,8 @@ pub(in crate::pdlp) fn solve(
     // Prefer a scalar copy chain above the size limit. If this fails,
     // a bounded expansion of homogeneous definitions may still fit.
     let stop = || expired(*used, false);
-    let mut copies = if p.num_vars().saturating_add(p.num_rows()) > MAX_SYSTEM
-        && let Some(scalar) = Copies::reduce(p, stop)
-    {
+    let oversized = p.num_vars().saturating_add(p.num_rows()) > MAX_SYSTEM;
+    let mut copies = if oversized && let Some(scalar) = Copies::reduce(p, stop) {
         Some(scalar)
     } else {
         Copies::condense(p, stop)
@@ -490,6 +533,7 @@ pub(in crate::pdlp) fn solve(
     let mut point = Point::zero(p);
     let mut products = kkt::Products::default();
     let mut finishing = false;
+    let mut progress = ProjectionProgress::default();
     let cost: Vec<_> = q
         .objective()
         .iter()
@@ -498,8 +542,9 @@ pub(in crate::pdlp) fn solve(
         .collect();
 
     for iteration in 0..64 {
+        let stop = |n| progress.exhausted(settings, start.elapsed(), n, finishing);
         let mut charge = || {
-            if expired(*used, finishing) {
+            if stop(*used) {
                 return None;
             }
 
@@ -545,7 +590,7 @@ pub(in crate::pdlp) fn solve(
         let mut mu = 0.;
 
         for correct in [false, true] {
-            if expired(0, finishing) {
+            if stop(0) {
                 return None;
             }
 
@@ -631,7 +676,9 @@ pub(in crate::pdlp) fn solve(
 
         // Screen far-away iterates using complementarity. This only
         // controls the cost of checking, never acceptance or the tolerance.
-        if !finishing && iteration % 4 != 3 && !expired(*used, false) {
+        let checkpoint = iteration % CHECK_INTERVAL == CHECK_INTERVAL - 1;
+
+        if !finishing && !checkpoint && !expired(*used, false) {
             let objective = x.iter().zip(&cost).map(|(v, c)| v * c).sum::<f64>();
 
             if gap > 1e-3 * (1. + objective.abs() + offset.abs()) {
@@ -655,7 +702,11 @@ pub(in crate::pdlp) fn solve(
         if error <= settings.tolerance {
             return Some(point);
         }
-        finishing = error < 1e-2;
+        finishing = error < FINISHING_ERROR;
+
+        if oversized && copies.is_some() {
+            progress.observe(checkpoint, check.primal.max(check.dual), error);
+        }
 
         if partial.as_ref().is_none_or(|(_, old)| error < old.worst()) {
             *partial = Some((point.clone(), check));
@@ -669,6 +720,38 @@ mod tests {
     use super::*;
     use crate::{Bounds, Csr, SecondOrderCone};
     use std::time::Duration;
+
+    #[test]
+    fn only_a_contracting_projection_can_use_more_of_the_time_reserve() {
+        let control = crate::Control::new();
+        let settings = Settings {
+            iteration_limit: 64,
+            time_limit: Some(Duration::from_millis(800)),
+            control: Some(control.clone()),
+            ..Settings::default()
+        };
+        let stopped = |p: &ProjectionProgress, ms, used, finishing| {
+            p.exhausted(&settings, Duration::from_millis(ms), used, finishing)
+        };
+        let mut progress = ProjectionProgress::default();
+        progress.observe(true, 0.001, 0.25);
+        progress.observe(false, 0.001, 0.09);
+        assert!(stopped(&progress, 400, 18, false));
+        progress.observe(true, 0.001, 0.06);
+        assert!(!stopped(&progress, 400, 18, false));
+        assert!(stopped(&progress, 600, 18, false));
+        progress.observe(true, 0.001, 0.005);
+        assert!(!stopped(&progress, 699, 18, true));
+        assert!(stopped(&progress, 700, 18, true));
+        assert!(stopped(&progress, 600, 32, true));
+
+        progress.observe(true, 0.001, 0.0049);
+        assert!(stopped(&progress, 600, 18, true));
+        progress.observe(true, 0.001, 0.002);
+        assert!(!stopped(&progress, 600, 18, true));
+        control.cancel();
+        assert!(stopped(&progress, 0, 0, true));
+    }
 
     #[test]
     fn compact_factor_respects_the_budget_and_solves_the_original_matrix() {
