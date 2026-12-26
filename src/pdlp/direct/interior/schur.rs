@@ -1,5 +1,7 @@
 //! Sparse Schur solve for diagonal primal blocks and short columns.
 
+mod blocks;
+
 use super::{Csr, Factorization, SparseColMat};
 use faer::sparse::SymbolicSparseColMat;
 
@@ -7,6 +9,9 @@ pub(super) struct Schur {
     transpose: Csr<f64>,
     reduced: SparseColMat<usize, f64>,
     factor: Factorization,
+    // A scheduled factor reserves only diagonal and solve scratch. Route
+    // every numeric refresh through the same schedule that sized it.
+    blocks: Option<blocks::Blocks>,
     weights: Vec<f64>,
     rows: Vec<(f64, f64)>,
     bounds: Vec<f64>,
@@ -79,7 +84,7 @@ impl Schur {
         let values = vec![0.; indices.len()];
         let pattern = SymbolicSparseColMat::new_checked(m, m, ptr, None, indices);
         let reduced = SparseColMat::new(pattern, values);
-        let factor = if separate && let Some(order) = super::separator::order(&reduced) {
+        let (factor, blocks) = if separate && let Some(order) = super::separator::order(&reduced) {
             let mut inv = vec![0; m];
 
             for (i, &j) in order.iter().enumerate() {
@@ -92,15 +97,16 @@ impl Schur {
                 faer::sparse::linalg::cholesky::SymmetricOrdering::Custom(perm),
             )
             .ok()?;
-            Factorization::allocate(symbolic)
+            blocks::Blocks::allocate(symbolic, &reduced)
         } else {
-            Factorization::analyze(&reduced, limit).ok()?
+            (Factorization::analyze(&reduced, limit).ok()?, None)
         };
 
         Some(Self {
             transpose,
             reduced,
             factor,
+            blocks,
             weights: vec![0.; n],
             rows: vec![(0., 0.); m],
             bounds: vec![0.; a.nrows() - m],
@@ -162,7 +168,10 @@ impl Schur {
             }
         }
 
-        self.factor.refactor(&self.reduced, None).ok()
+        match &mut self.blocks {
+            Some(blocks) => blocks.refactor(&mut self.factor, &self.reduced),
+            None => self.factor.refactor(&self.reduced, None).ok(),
+        }
     }
 
     // With diagonal primal, row and bound blocks P, -R and -B and
