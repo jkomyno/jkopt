@@ -491,6 +491,15 @@ impl Cover {
     }
 }
 
+// The legal runs, prices and root bound do not depend on the target.
+// Reuse those inputs if a narrower cutoff requires smaller tables.
+struct Relaxation {
+    paths: Vec<Paths>,
+    demand: Capacity,
+    premiums: Capacity,
+    floor: f64,
+}
+
 impl Fleet {
     // A wide cutoff can leave too many distinct commitments to store.
     // Narrow it toward the last verified bound and try again. A failed
@@ -504,21 +513,16 @@ impl Fleet {
         price: &mut PriceSchedule<'_>,
     ) -> Option<f64> {
         let mut target = gap.end;
+        let graph = self.capacity_graph(prices, startup_price, target, work)?;
 
         loop {
-            let before = work.nodes;
-
-            if let Some(lower) =
-                self.capacity_bound(prices, startup_price, target, work, Some(price))
-            {
+            if let Some(lower) = graph.solve(target, work, Some(price)) {
                 return Some(lower);
             }
 
-            // No pass was started if the model has too few peak hours
-            // or the remaining budget cannot pay for another pass.
             let next = gap.start.midpoint(target);
 
-            if work.nodes == before || !(gap.start < next && next < target) || (work.stop)() {
+            if !(gap.start < next && next < target) || !work.take() {
                 return None;
             }
 
@@ -534,6 +538,17 @@ impl Fleet {
         work: &mut Work<'_>,
         price: Option<&mut PriceSchedule<'_>>,
     ) -> Option<f64> {
+        self.capacity_graph(prices, startup_price, target, work)?
+            .solve(target, work, price)
+    }
+
+    fn capacity_graph(
+        &self,
+        prices: &[f64],
+        startup_price: f64,
+        target: f64,
+        work: &mut Work<'_>,
+    ) -> Option<Relaxation> {
         let marginal = self.marginal();
         let mut candidates: Vec<_> = prices
             .iter()
@@ -558,9 +573,10 @@ impl Fleet {
                 trial[p.hour] = marginal;
             }
         }
-        self.cover_hours(&trial, peaks, target, work, price)
+        self.graph(&trial, peaks, target, work)
     }
 
+    #[cfg(test)]
     fn cover_hours(
         &self,
         prices: &[f64],
@@ -569,6 +585,17 @@ impl Fleet {
         work: &mut Work<'_>,
         price: Option<&mut PriceSchedule<'_>>,
     ) -> Option<f64> {
+        self.graph(prices, peaks, target, work)?
+            .solve(target, work, price)
+    }
+
+    fn graph(
+        &self,
+        prices: &[f64],
+        peaks: &[Peak; PEAKS],
+        target: f64,
+        work: &mut Work<'_>,
+    ) -> Option<Relaxation> {
         if !target.is_finite() || !work.take() {
             return None;
         }
@@ -607,19 +634,37 @@ impl Fleet {
             .iter()
             .zip(demand)
             .fold(base, |s, (p, d)| p.mul_add(d, s).next_down());
-        let gap = (target - floor).next_up();
 
-        if !gap.is_finite() {
-            return None;
-        }
+        (target - floor)
+            .next_up()
+            .is_finite()
+            .then_some(Relaxation {
+                paths,
+                demand,
+                premiums,
+                floor,
+            })
+    }
+}
+
+impl Relaxation {
+    fn solve(
+        &self,
+        target: f64,
+        work: &mut Work<'_>,
+        price: Option<&mut PriceSchedule<'_>>,
+    ) -> Option<f64> {
+        let gap = (target - self.floor).next_up();
+
         if gap <= 0. {
             return Some(target);
         }
 
-        let mut units = Vec::with_capacity(paths.len());
+        let premiums = self.premiums;
+        let mut units = Vec::with_capacity(self.paths.len());
         let mut choices = 0;
 
-        for path in paths {
+        for path in &self.paths {
             let offers = path.offers(gap, price.is_some(), work)?;
 
             choices += offers.len();
@@ -675,7 +720,7 @@ impl Fleet {
             target,
         };
 
-        Some(cover.search(demand, floor, work, price))
+        Some(cover.search(self.demand, self.floor, work, price))
     }
 }
 
@@ -683,6 +728,31 @@ impl Fleet {
 mod tests {
     use super::super::super::generator;
     use super::{Fleet, PEAKS, Peak, Work};
+
+    #[test]
+    fn an_infeasible_initial_ramp_does_not_retry_at_a_lower_target() {
+        // The initial unit would have to drop two units to minimum
+        // in one hour, but its downward ramp allows only one.
+        let mut g = generator(7, true, 1);
+        g.to = 0.;
+        let fleet = Fleet {
+            units: vec![g],
+            demand: vec![1.; 7],
+        };
+
+        let mut work = Work {
+            nodes: 0,
+            limit: 100,
+            stop: &|| false,
+        };
+
+        let prices = [6.; 7];
+
+        let result = fleet.complete_bound(&prices, 7., 0.0..1000., &mut work, &mut |_, _| None);
+
+        assert!(result.is_none());
+        assert_eq!(work.nodes, 1);
+    }
 
     #[test]
     fn complete_bound_can_recover_from_an_overfull_mask_list() {
