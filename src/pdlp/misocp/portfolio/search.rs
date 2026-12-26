@@ -43,6 +43,7 @@ impl Market<'_> {
             error,
             norm,
         };
+
         prices
             .all(|(j, p)| interval.include(self, j, target, p))
             .then_some(interval)
@@ -101,6 +102,7 @@ impl Market<'_> {
                     norm2 += state.x[j] * price[j];
                 }
             }
+
             let prices = ids.iter().map(|&j| (j, price[j]));
 
             if self.interval(prices, target, norm2, motion).is_some() {
@@ -273,6 +275,7 @@ impl Tree<'_> {
         let mut last = [0; MAX_SUPPORT];
         let last = &mut last[..cap];
         last[..fixed].copy_from_slice(&ids[..fixed]);
+
         let mut priced = false;
 
         for &j in &ids[fixed..] {
@@ -332,6 +335,7 @@ impl Tree<'_> {
             if self.market.relax(active, self.target(), state, 12) {
                 return true;
             }
+
             let mut k = fixed;
 
             for i in fixed + 1..end {

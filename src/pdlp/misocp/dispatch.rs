@@ -105,9 +105,11 @@ impl Unit {
         } else {
             self.hold
         };
+
         let starts = (earliest..h)
             .rev()
             .map(move |start| (start, (start + self.up).min(h)..=h, false));
+
         let end = self.hold.max(usize::from(self.from > 0.));
 
         starts.chain(self.initial.then_some((0, end..=h, true)))
@@ -139,6 +141,7 @@ impl Unit {
                 if i == 0 {
                     first(end, v, mask);
                 }
+
                 if v < suffix[i].0 {
                     suffix[i] = (v, mask);
                 }
@@ -149,6 +152,7 @@ impl Unit {
         }
         let (value, mask) = suffix[self.hold.max(1)];
         first(0, value, mask);
+
         suffix[self.hold]
     }
 

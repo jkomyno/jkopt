@@ -302,6 +302,7 @@ fn suffixes(weights: &[Loads]) -> Vec<[Completion; 2]> {
             } else {
                 result[i + 1][0]
             };
+
             let skip = result[i + 1][k];
 
             for (r, &v) in weights[i].iter().enumerate() {
@@ -869,6 +870,7 @@ mod tests {
             row[0] = w;
             row
         });
+
         let mut search = Search {
             suffix: suffixes(&rows),
             weights: rows.to_vec(),

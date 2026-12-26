@@ -235,6 +235,7 @@ fn residual_beyond_compensated_precision_rejects_both_parts_of_a_half_line() {
         Bounds::nonnegative(6),
     )
     .unwrap();
+
     let valid = vec![1., 1., 0., 1., 1., 1.];
     let mut invalid = valid.clone();
     invalid[2] = small;

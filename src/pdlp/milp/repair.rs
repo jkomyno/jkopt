@@ -412,6 +412,7 @@ pub(super) fn roundings(
         if cutoff.is_finite() {
             break;
         }
+
         if let Some((j, _)) = shift {
             x[j] = root[j].round();
         }
@@ -495,6 +496,7 @@ pub(super) fn neighbors(
         if mask % 16 == 0 && stop() {
             break;
         }
+
         let mut x = start.clone();
 
         for (k, &j) in order[..width].iter().enumerate() {

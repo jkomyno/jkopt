@@ -195,6 +195,7 @@ impl Unit {
             .iter()
             .map(|&v| ((v * self.range - self.linear) / self.square).clamp(0., 1.))
             .collect();
+
         let cost = |t: usize, hi: f64| {
             let lo = self.minimum(t);
 
@@ -210,6 +211,7 @@ impl Unit {
             .map(|d| self.forward(0, d, false))
             .take_while(|&v| v < self.range)
             .collect();
+
         let fall: Vec<_> = (0..h)
             .map(|d| (d as f64 * self.fall).next_up())
             .take_while(|&v| v < self.range)
@@ -224,7 +226,9 @@ impl Unit {
 
         let shutdown = &table[(1 + rise.len()) * h..];
         let mut current = None;
+
         let mut caps = vec![0.; h];
+
         let mut prefix = vec![0.; h + 1];
 
         self.plan(|start, end, initial| {
@@ -340,6 +344,7 @@ impl Unit {
                 let w = periods[t].desired.min(hi / self.range).max(lo / self.range);
 
                 bounds.push((lo, hi));
+
                 let q = w * self.range;
                 ramp |= t > start && (q - prev > self.rise || prev - q > self.fall);
                 prev = q;
@@ -573,6 +578,7 @@ impl Fleet {
             Demand::Relaxed => 64,
             Demand::InitialCover => 32,
         };
+
         let passes = (work.limit - work.nodes).saturating_sub(1).min(limit);
 
         if passes == 0 {
@@ -592,6 +598,7 @@ impl Fleet {
             let value = match demand {
                 Demand::Relaxed => {
                     let mut value = dot(&trial, &self.demand);
+
                     for unit in &self.units {
                         if (work.stop)() {
                             return None;
@@ -623,6 +630,7 @@ impl Fleet {
         if demand == Demand::Relaxed {
             self.adjust_startup(center);
         }
+
         if !work.take() {
             return None;
         }
@@ -678,6 +686,7 @@ impl Fleet {
         } else {
             Mode::Bound
         };
+
         let h = prices.len();
 
         let mut remaining = vec![0.; self.units.len() + 1];
@@ -703,6 +712,7 @@ impl Fleet {
             parent: 0,
             mask: 0,
         }];
+
         let mut links = Vec::new();
         let mut offers = Vec::new();
         let mut next = Vec::new();
@@ -784,9 +794,11 @@ impl Fleet {
 
         if let Some(slope) = mismatch {
             let mut link = best.parent;
+
             for unit in self.units.iter().rev() {
                 let (parent, mask) = links[link];
                 unit.mismatch(prices, mask, slope);
+
                 link = parent;
             }
         }
@@ -1012,6 +1024,7 @@ mod tests {
             units: vec![generator(2, false, 0), generator(2, false, 0)],
             demand: vec![2., 4.],
         };
+
         let mut work = Work {
             limit: 33,
             nodes: 0,
@@ -1175,6 +1188,7 @@ mod tests {
                         if !value.is_finite() {
                             continue;
                         }
+
                         fleet.demand[0] = (i / 11) as f64;
                         fleet.demand[t] = (i % 11) as f64;
                         let upper = value + super::dot(&prices, &fleet.demand);

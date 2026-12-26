@@ -129,6 +129,7 @@ fn small_gap(p: &Problem, y: &[f64]) -> Option<bool> {
         }
         let weight = Sum::from_float(w)?;
         let rhs = if w > 0. { b.lower()[i] } else { b.upper()[i] };
+
         if !rhs.is_finite() {
             return Some(false);
         }
@@ -150,6 +151,7 @@ fn small_gap(p: &Problem, y: &[f64]) -> Option<bool> {
             } else {
                 vars.lower()[j]
             };
+
             if !end.is_finite() {
                 return Some(false);
             }

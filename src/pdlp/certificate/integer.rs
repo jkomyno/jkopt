@@ -40,6 +40,7 @@ fn product(coefficient: f64, value: i128) -> impl Iterator<Item = [f64; 2]> + Cl
         let digit = f64::from(magnitude as u32) * scale;
         magnitude >>= 32;
         scale *= f64::from(u32::MAX) + 1.;
+
         Some([coefficient, digit])
     })
 }
@@ -232,6 +233,7 @@ fn reconstruct(
             .filter_map(|(j, &s)| endpoint(p.var_bounds(), j, s)),
     )?;
     let denominator = integer(1., fixed)?;
+
     let mut x = vec![0; cols.len()];
     let mut k = 0;
 
@@ -254,6 +256,7 @@ fn reconstruct(
         let rhs = endpoint(p.row_bounds(), i, s)?;
         let (js, a) = p.constraints().row(i);
         let bits = scale(a.iter().copied().chain([rhs]))?;
+
         let mut row = vec![0; n + 1];
         row[n] = integer(rhs, bits)?.checked_mul(denominator)?;
 
@@ -346,6 +349,7 @@ pub(in crate::pdlp) fn anchor(
         .iter()
         .map(|&d| integer(d, bits))
         .collect::<Option<_>>()?;
+
     let proof = Certificate::RationalUnbounded {
         numerators,
         denominator,
@@ -436,6 +440,7 @@ mod tests {
             Bounds::new(vec![0.5, 0.], vec![0.5, f64::INFINITY]).unwrap(),
         )
         .unwrap();
+
         let unit = 1_i128 << 110;
         assert!(verifies(&p, &[unit, 0], 2 * unit, &[0, 1]).is_some());
         assert!(verifies(&p, &[unit - 1, 0], 2 * unit, &[0, 1]).is_none());
@@ -485,6 +490,7 @@ mod tests {
             Bounds::free(3),
         )
         .unwrap();
+
         let q = i128::MAX;
         let x = [q, q, q];
         assert!(verifies(&p, &x, q, &[q, q, 1]).is_some());

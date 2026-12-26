@@ -2048,6 +2048,7 @@ fn dyadic_prices_round_the_root_bound_before_adding_the_offset() {
         } else {
             Problem::minimize
         };
+
         let p = build(
             vec![1.25 * sign; 2],
             Csr::from_triplets(2, 2, [(0, 0, 2.), (0, 1, 1.), (1, 0, 1.), (1, 1, 2.)]).unwrap(),
@@ -2059,6 +2060,7 @@ fn dyadic_prices_round_the_root_bound_before_adding_the_offset() {
         .unwrap();
         let result =
             solve_milp_with_hint(&p, &[0, 1], Settings::default(), 1, Some(&[2., 1.])).unwrap();
+
         let expected = 3.75 * sign - 0.125;
         assert_eq!(result.status, MilpStatus::Optimal, "{result:?}");
         assert_eq!(result.incumbent.unwrap().objective, expected);
@@ -2165,6 +2167,7 @@ fn rounding_counts_in_opposite_directions_covers_both_demands_at_the_root() {
         Bounds::new(vec![0.; 8], vec![3.; 8]).unwrap(),
     )
     .unwrap();
+
     let ids = (0..8).collect::<Vec<_>>();
     let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
     assert_eq!(result.status, MilpStatus::Optimal, "{result:?}");
@@ -2181,6 +2184,7 @@ fn an_unused_supplier_can_cover_the_shortfall_after_rounding() {
     let entries = [(0, 0, 2.), (0, 3, 1.), (1, 1, 2.), (1, 4, 1.)]
         .into_iter()
         .chain((0..8).map(|j| (2, j, 1.)));
+
     let p = Problem::minimize(
         vec![1., 1., 2., 3., 4., 5., 6., 7.],
         Csr::from_triplets(3, 8, entries).unwrap(),
@@ -2192,6 +2196,7 @@ fn an_unused_supplier_can_cover_the_shortfall_after_rounding() {
         Bounds::new(vec![0.; 8], vec![3.; 8]).unwrap(),
     )
     .unwrap();
+
     let ids = (0..8).collect::<Vec<_>>();
     let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
     assert_eq!(result.status, MilpStatus::NodeLimit, "{result:?}");

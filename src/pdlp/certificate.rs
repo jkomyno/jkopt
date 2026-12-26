@@ -408,9 +408,11 @@ fn linear_rows_hold(problem: &Problem, point: &[f64], homogeneous: bool) -> bool
                 .iter()
                 .zip(values)
                 .map(|(&j, &a)| [a, point[j as usize]]);
+
             let rhs = if homogeneous { 0. } else { side };
             crate::scalar::products::product_sum_sign(terms.chain([[-rhs, 1.]]))
         };
+
         let (lo, hi) = (rows.lower()[i], rows.upper()[i]);
 
         if lo.is_finite() && hi.is_finite() && (homogeneous || lo == hi) {

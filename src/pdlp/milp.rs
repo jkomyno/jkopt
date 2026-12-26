@@ -1708,6 +1708,7 @@ fn search(
         if expired() {
             return Ok(result.presolve_timeout(sign, bound, start.elapsed()));
         }
+
         if let presolve::Reduction::Conflict(y) = tightened {
             if !(super::Certificate::Infeasible { y }).verify(problem) {
                 result.status = NumericalError;
@@ -3197,6 +3198,7 @@ mod tests {
                 objective: sign * 8.,
                 violation: 0.,
             });
+
             found.first_incumbent_time = Some(Duration::ZERO);
 
             let stopped = found.presolve_timeout(sign, 6., time);

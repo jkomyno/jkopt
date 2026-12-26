@@ -436,6 +436,7 @@ fn objective_step(p: &Problem, discrete: &[bool], expired: &impl Fn() -> bool) -
         {
             return None;
         }
+
         scale = (1_u64 << 20) as f64;
     }
 

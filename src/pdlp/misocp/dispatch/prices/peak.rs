@@ -30,6 +30,7 @@ impl Unit {
     fn offers(&self, prices: &[f64], peak: usize) -> Option<Vec<Offer>> {
         let h = prices.len();
         let mut cost = self.interval_cost(prices, Mode::Bound);
+
         let mut suffix = vec![vec![Offer::default()]; h + 1];
 
         for (start, ends, initial) in self.runs() {
@@ -104,6 +105,7 @@ fn prune(states: &mut Vec<Offer>) {
         if k > 0 && curve[k - 1].1 <= v.cost {
             return false;
         }
+
         let end = k + curve[k..].partition_point(|(_, c)| *c >= v.cost);
         curve.splice(k..end, [(v.peak, v.cost)]);
         true
@@ -123,6 +125,7 @@ impl Fleet {
             .iter()
             .map(|g| (g.linear + g.square) / g.range)
             .fold(0., f64::max);
+
         let mut order: Vec<_> = (1..prices.len())
             .filter(|&t| prices[t] > marginal)
             .collect();
@@ -159,6 +162,7 @@ impl Fleet {
         if !target.is_finite() {
             return None;
         }
+
         let mut first = self.demand[0];
         let mut peak = self.demand[t];
         let mut units = Vec::with_capacity(self.units.len());
@@ -221,17 +225,21 @@ impl Fleet {
             .iter()
             .zip(prices)
             .fold(0., |s, (d, p)| d.mul_add(*p, s).next_down());
+
         let mut states = vec![Offer {
             cost,
             ..Offer::default()
         }];
+
         let mut next = Vec::new();
 
         for (i, list) in units.iter().enumerate() {
             if (work.stop)() || states.len() * list.len() > 65536 {
                 return None;
             }
+
             next.clear();
+
             let rest = remaining[i + 1];
 
             for old in &states {
@@ -249,9 +257,11 @@ impl Fleet {
                     let floor = peak_price.mul_add(b, floor).next_down();
 
                     let lower = (state.cost + floor).next_down();
+
                     if !lower.is_finite() {
                         return None;
                     }
+
                     if lower < target {
                         next.push(state);
                     }

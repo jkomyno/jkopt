@@ -107,6 +107,7 @@ pub(super) fn sublevel_bound(
     if !cutoff.is_finite() || expired() {
         return None;
     }
+
     let sign = p.sense().sign();
     // Bound the available increase above the cheapest box corner.
     let mut slack = (cutoff - sign * p.offset()).next_up();
@@ -126,6 +127,7 @@ pub(super) fn sublevel_bound(
     if !(slack >= 0. && slack.is_finite()) {
         return None;
     }
+
     let mut lo = vars.lower().to_vec();
     let mut hi = vars.upper().to_vec();
 
@@ -404,6 +406,7 @@ mod tests {
         .unwrap()
         .with_offset(7.)
         .unwrap();
+
         let bound =
             |prices: &[f64], cutoff| sublevel_bound(&p, p.var_bounds(), prices, cutoff, || false);
 

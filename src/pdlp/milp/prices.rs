@@ -42,6 +42,7 @@ fn objective_cut(p: &Problem, vars: &Bounds, y: &[f64], step: f64) -> Option<f64
 
         for (&j, &a) in cols.iter().zip(values) {
             let [l, h] = &mut reduced[j as usize];
+
             // Widening an exact cancellation would charge an infinite
             // endpoint even though the reduced cost is zero.
             if a.abs() == 1. && *l == *h && *l == price * a {
@@ -92,7 +93,6 @@ fn objective_cut(p: &Problem, vars: &Bounds, y: &[f64], step: f64) -> Option<f64
         // An inexact quotient must never round up past an attainable cost.
         let units = quotient(lower, step).0.ceil();
         let cut = sum(product(units, step).0, offset).0;
-
         return cut.is_finite().then_some(cut);
     }
 
@@ -496,6 +496,7 @@ mod tests {
 
             objective_cut(&p, p.var_bounds(), &[price], 1.)
         };
+
         let a = 1_f64.next_up();
         let price = 1_f64.next_down();
 

@@ -581,6 +581,7 @@ pub fn solve_misocp(
             if result.status == Infeasible {
                 r.status = NumericalError;
             }
+
             break;
         }
 
@@ -620,6 +621,7 @@ pub fn solve_misocp(
 
                     if !polishing && r.status == Optimal && added > 0 && stop(&r).is_none() {
                         polishing = true;
+
                         report(&r);
                         continue;
                     }

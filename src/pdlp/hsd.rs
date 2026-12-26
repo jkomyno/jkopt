@@ -2848,6 +2848,7 @@ mod tests {
             Bounds::nonnegative(1),
         )
         .unwrap();
+
         let settings = Settings {
             iteration_limit: 399,
             ..Settings::default()
@@ -2869,6 +2870,7 @@ mod tests {
         for price in [10., 100.] {
             let mut cost = vec![price; 150];
             let mut lower = vec![0.; cost.len()];
+
             let mut upper = vec![2.; cost.len()];
             cost[1] = 1.;
             lower[1] = f64::NEG_INFINITY;
@@ -2880,6 +2882,7 @@ mod tests {
                 [(0, 0, 1.), (0, 1, 1.), (1, 0, 1.), (1, 1, 1.)],
             )
             .unwrap();
+
             let problem = Problem::minimize(
                 cost,
                 matrix,
@@ -2887,6 +2890,7 @@ mod tests {
                 Bounds::new(lower, upper).unwrap(),
             )
             .unwrap();
+
             let settings = Settings {
                 tolerance: 1e-4,
                 iteration_limit: 3000,
