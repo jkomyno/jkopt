@@ -187,6 +187,10 @@ pub(super) fn trial(
                 if cost >= lower && best.is_some() {
                     continue;
                 }
+                if stop() {
+                    return Some((best?, None));
+                }
+
                 lower = lower.min(cost);
                 let mut point = [0.; 2];
                 point[axis] = d[0].midpoint(d[1]);

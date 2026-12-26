@@ -204,6 +204,20 @@ struct Search<'a, F> {
 }
 
 impl<F: FnMut(&[u32])> Search<'_, F> {
+    // Checking a candidate touches the original matrix, including
+    // side constraints that the placement search has relaxed.
+    fn record(&mut self, cost: usize, stop: &impl Fn() -> bool) -> bool {
+        if cost < self.gap {
+            if stop() {
+                return false;
+            }
+
+            self.gap = cost;
+            (self.accept)(&self.pick);
+        }
+        true
+    }
+
     fn visit(
         &mut self,
         rows: &[Row<'_>],
@@ -235,12 +249,8 @@ impl<F: FnMut(&[u32])> Search<'_, F> {
             }
             let cost = above + below + diff.unsigned_abs();
 
-            if cost < self.gap {
-                self.gap = cost;
-                self.pick[row.index] = free;
-                (self.accept)(&self.pick);
-            }
-            return true;
+            self.pick[row.index] = free;
+            return self.record(cost, stop);
         }
         for &(delta, masks) in &row.groups {
             let plus = above + delta.max(0) as usize;
@@ -295,11 +305,7 @@ impl<F: FnMut(&[u32])> Search<'_, F> {
                 .map(|(b, &q)| (q * self.model.denominator).abs_diff(total * b.part))
                 .sum();
 
-            if cost < self.gap {
-                self.gap = cost;
-                (self.accept)(&self.pick);
-            }
-            return true;
+            return self.record(cost, stop);
         }
 
         for (i, bin) in bins.iter().enumerate() {

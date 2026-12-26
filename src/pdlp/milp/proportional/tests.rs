@@ -183,3 +183,20 @@ fn the_two_search_orders_agree_whenever_the_load_cover_closes() {
     }
     assert!(matched >= 40);
 }
+
+#[test]
+fn cancel_at_a_leaf_before_validating_the_full_matrix() {
+    let (p, ids, _) = fixture(11, 0.);
+    let model = Model::read(&p, &ids).unwrap();
+    let mut search = Search {
+        model: &model,
+        gap: usize::MAX,
+        target: 0,
+        checked: 0,
+        pick: vec![0; model.bins.len()],
+        accept: |_: &[u32]| panic!("validation after cancellation"),
+    };
+    assert_eq!(search.solve(&|| true), 0);
+    assert_eq!(search.gap, usize::MAX);
+    assert!(search.checked < 1024);
+}

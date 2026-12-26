@@ -244,6 +244,10 @@ pub(super) fn trial(
                 if value >= lower && best.is_some() {
                     continue;
                 }
+                if stop() {
+                    return Some((best?, None));
+                }
+
                 lower = lower.min(value);
 
                 if let Some(pt) =
