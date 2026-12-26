@@ -14,7 +14,8 @@ use super::super::{
 };
 use super::interior::sparse::Pattern;
 use super::{
-    Factorization, Instant, MAX_REFINEMENT_VALUES, Problem, Settings, SparseColMat, Upper,
+    Factorization, Instant, MAX_REFINEMENT_VALUES, Problem, Settings, SparseColMat,
+    SymbolicCholesky, SymmetricOrdering, Upper,
 };
 use copies::Copies;
 
@@ -236,8 +237,8 @@ impl Model {
 fn compact_factor(
     matrix: &SparseColMat<u32, f64>,
     max_values: usize,
-) -> Option<Factorization<u32>> {
-    use super::{CholeskySymbolicParams, Side, SymmetricOrdering, factorize_symbolic_cholesky};
+) -> Option<SymbolicCholesky<u32>> {
+    use super::{CholeskySymbolicParams, Side, factorize_symbolic_cholesky};
 
     let mut params = CholeskySymbolicParams::default();
     params.supernodal_params.relax = Some(&[(4, 0.25), (16, 0.1)]);
@@ -250,7 +251,7 @@ fn compact_factor(
     )
     .ok()?;
 
-    (symbolic.len_val() <= max_values).then(|| Factorization::allocate(symbolic))
+    (symbolic.len_val() <= max_values).then_some(symbolic)
 }
 
 struct Newton {
@@ -481,7 +482,7 @@ pub(in crate::pdlp) fn solve(
     let linear = model.linear.clone();
     let cone_len = linear.end;
     let block_count = (model.blocks.len() + linear.len()) as f64;
-    let factor = Factorization::analyze(&matrix, MAX_REFINEMENT_VALUES)
+    let symbolic = Factorization::symbolic(&matrix, MAX_REFINEMENT_VALUES, SymmetricOrdering::Amd)
         .ok()
         .or_else(|| {
             if copies.is_none() || expired(*used, false) {
@@ -491,10 +492,10 @@ pub(in crate::pdlp) fn solve(
             compact_factor(&matrix, MAX_REFINEMENT_VALUES)
         })?;
 
+    let (factor, pattern) = Pattern::for_cones(symbolic, &matrix, MAX_REFINEMENT_VALUES, stop)?;
     let mut signs = vec![1; n + m];
     signs[..n].fill(-1);
 
-    let pattern = Pattern::for_cones(&factor, &matrix);
     let mut newton = Newton {
         matrix,
         factor,
@@ -779,7 +780,7 @@ mod tests {
 
         let matrix = upper.finish();
         let limit = Factorization::analyze(&matrix, n * n).unwrap().values.len() - 1;
-        let mut factor = compact_factor(&matrix, limit).unwrap();
+        let mut factor = Factorization::allocate(compact_factor(&matrix, limit).unwrap());
         assert!(compact_factor(&matrix, factor.values.len() - 1).is_none());
         factor.refactor(&matrix, None).unwrap();
         factor.solve_in_place(&mut rhs);

@@ -1,7 +1,7 @@
 //! Reuse the rows of a simplicial LDLᵀ factor during Newton steps.
 //! Only the diagonal and the cone scaling blocks change between steps.
 
-use super::super::{PIVOT_DELTA, PIVOT_EPSILON};
+use super::super::{MemBuffer, PIVOT_DELTA, PIVOT_EPSILON, Par, SymbolicCholesky};
 use super::{Factorization, SparseColMat};
 use faer::sparse::linalg::cholesky::SymbolicCholeskyRaw;
 
@@ -63,28 +63,58 @@ impl Pattern {
         if fill > 262_144 || spare < 2 * fill - matrix.ncols() {
             return None;
         }
-        Self::build(factor, matrix, spare)
+        Self::build(&factor.symbolic, matrix, spare, || false)
     }
 
     pub(in crate::pdlp::direct) fn for_cones(
-        factor: &Factorization<u32>,
+        symbolic: SymbolicCholesky<u32>,
         matrix: &SparseColMat<u32, f64>,
-    ) -> Option<Self> {
-        let spare = super::super::MAX_REFINEMENT_VALUES.checked_sub(factor.values.len())?;
-        Self::build(factor, matrix, spare)
+        max_values: usize,
+        stop: impl Fn() -> bool,
+    ) -> Option<(Factorization<u32>, Option<Self>)> {
+        // The row plan refactors into the fixed pattern with the Newton
+        // step as scratch. It only needs faer's triangular solve workspace.
+        // Credit the bytes released from the default numeric workspace,
+        // rounding down. The factor itself must still fit the original cap.
+        let fill = symbolic.len_val();
+        let spare = max_values.checked_sub(fill)?;
+
+        if stop() {
+            return None;
+        }
+
+        let solve = symbolic.solve_in_place_scratch::<f64>(1, Par::Seq);
+        let numeric = symbolic.factorize_numeric_ldlt_scratch::<f64>(Par::Seq, Default::default());
+        let full = solve.or(numeric);
+        let released = (full.size_bytes() - solve.size_bytes()) / size_of::<f64>();
+        let plan = Self::build(&symbolic, matrix, spare.saturating_add(released), &stop);
+
+        if stop() {
+            return None;
+        }
+
+        let workspace = MemBuffer::new(if plan.is_some() { solve } else { full });
+        let factor = Factorization {
+            symbolic,
+            values: vec![0.; fill],
+            workspace,
+        };
+
+        Some((factor, plan))
     }
 
     fn build<I: faer::Index>(
-        factor: &Factorization<I>,
+        symbolic: &SymbolicCholesky<I>,
         matrix: &SparseColMat<I, f64>,
         spare: usize,
+        stop: impl Fn() -> bool,
     ) -> Option<Self> {
-        let SymbolicCholeskyRaw::Simplicial(l) = factor.symbolic.raw() else {
+        let SymbolicCholeskyRaw::Simplicial(l) = symbolic.raw() else {
             return None;
         };
 
         let n = matrix.ncols();
-        let fill = factor.values.len();
+        let fill = symbolic.len_val();
 
         // One location and one input per off-diagonal, plus one row end.
         // Dense factors stay on the general faer path.
@@ -96,13 +126,17 @@ impl Pattern {
             return None;
         }
 
-        let (_, inverse) = factor.symbolic.perm()?.arrays();
+        let (_, inverse) = symbolic.perm()?.arrays();
         let rows = l.row_idx();
         let ptr = l.col_ptr();
 
         let mut ends = vec![0_u32; n];
 
         for j in 0..n {
+            if j.is_multiple_of(4096) && stop() {
+                return None;
+            }
+
             let column = &rows[ptr[j].zx() + 1..ptr[j + 1].zx()];
 
             if column.len() > OFFSET_LIMIT {
@@ -127,6 +161,10 @@ impl Pattern {
         let mut entries = vec![Entry::default(); fill - n];
 
         for j in 0..n {
+            if j.is_multiple_of(4096) && stop() {
+                return None;
+            }
+
             let column = &rows[ptr[j].zx() + 1..ptr[j + 1].zx()];
 
             for (offset, &i) in column.iter().enumerate() {
@@ -140,6 +178,10 @@ impl Pattern {
         // A missing input denotes fill. Other entries read the current
         // coefficient, including cone blocks that change between steps.
         for (j, &b) in inverse.iter().enumerate() {
+            if j.is_multiple_of(4096) && stop() {
+                return None;
+            }
+
             let b = b.zx();
             let column = matrix.col_range(j);
 
@@ -265,7 +307,70 @@ impl Pattern {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pdlp::direct::Upper;
+    use crate::pdlp::direct::{SymmetricOrdering, Upper};
+
+    fn symbolic(matrix: &SparseColMat<u32, f64>) -> SymbolicCholesky<u32> {
+        Factorization::symbolic(matrix, usize::MAX, SymmetricOrdering::Amd).unwrap()
+    }
+
+    fn cached(matrix: &SparseColMat<u32, f64>) -> (Factorization<u32>, Pattern) {
+        let symbolic = symbolic(matrix);
+        let limit = symbolic.len_val();
+        let (factor, plan) = Pattern::for_cones(symbolic, matrix, limit, || false).unwrap();
+        (factor, plan.unwrap())
+    }
+
+    #[test]
+    fn cached_rows_use_only_the_scratch_released_by_the_factor() {
+        let mut upper = Upper::<u32>::new(64, 63);
+        upper.diagonal(2.);
+
+        for i in 0..63 {
+            upper.push(i, -1.);
+            upper.diagonal(2.);
+        }
+
+        let a = upper.finish();
+        let full = Factorization::allocate(symbolic(&a));
+        let fill = full.values.len();
+        assert!(Pattern::for_cones(symbolic(&a), &a, fill - 1, || false).is_none());
+        let (factor, plan) = cached(&a);
+        let bytes = size_of_val(plan.entries.as_slice()) + size_of_val(plan.ends.as_slice());
+        assert_eq!(factor.values.len(), fill);
+        assert!(factor.workspace.len() + bytes <= full.workspace.len());
+
+        let checks = core::cell::Cell::new(0);
+        let stop = || {
+            checks.set(checks.get() + 1);
+            checks.get() >= 3
+        };
+        assert!(Pattern::for_cones(symbolic(&a), &a, fill, stop).is_none());
+    }
+
+    #[test]
+    fn dense_factors_retain_the_default_numeric_workspace() {
+        let n = 40;
+        let mut upper = Upper::<u32>::new(n, n * (n - 1) / 2);
+        let mut rhs = vec![2.; n];
+
+        for j in 0..n {
+            for i in 0..j {
+                let v = 1. / 64.;
+                upper.push(i, v);
+                rhs[i] += v;
+                rhs[j] += v;
+            }
+
+            upper.diagonal(2.);
+        }
+
+        let a = upper.finish();
+        let (mut factor, plan) = Pattern::for_cones(symbolic(&a), &a, n * n, || false).unwrap();
+        assert!(plan.is_none());
+        factor.refactor(&a, None).unwrap();
+        factor.solve_in_place(&mut rhs);
+        assert!(rhs.iter().all(|v| (v - 1.).abs() < 1e-12));
+    }
 
     #[test]
     fn small_pivots_preserve_primal_and_dual_signs() {
@@ -301,16 +406,15 @@ mod tests {
         }
 
         let a = upper.finish();
-        let factor = Factorization::analyze(&a, usize::MAX).unwrap();
-        let plan = Pattern::for_cones(&factor, &a).unwrap();
+        let (factor, plan) = cached(&a);
         let bytes = size_of_val(plan.entries.as_slice()) + size_of_val(plan.ends.as_slice());
         assert_eq!(
             bytes,
             (2 * (factor.values.len() - 5) + 5) * size_of::<u32>()
         );
         let slots = bytes.div_ceil(size_of::<f64>());
-        assert!(Pattern::build(&factor, &a, slots - 1).is_none());
-        assert!(Pattern::build(&factor, &a, slots).is_some());
+        assert!(Pattern::build(&factor.symbolic, &a, slots - 1, || false).is_none());
+        assert!(Pattern::build(&factor.symbolic, &a, slots, || false).is_some());
     }
 
     #[test]
@@ -345,8 +449,7 @@ mod tests {
         upper.diagonal(1.);
 
         let mut a = upper.finish();
-        let mut factor = Factorization::analyze(&a, usize::MAX).unwrap();
-        let plan = Pattern::for_cones(&factor, &a).unwrap();
+        let (mut factor, plan) = cached(&a);
         let signs = [-1, -1, -1, 1, 1, 1];
         let expected = [1., -2., 3., 1., 0.25, -0.5];
 
@@ -415,8 +518,9 @@ mod tests {
             }
 
             let a = upper.finish();
-            let mut factor = Factorization::analyze(&a, usize::MAX).unwrap();
-            let plan = Pattern::for_cones(&factor, &a).unwrap();
+            let symbolic = symbolic(&a);
+            let (mut factor, plan) = Pattern::for_cones(symbolic, &a, N * N * 2, || false).unwrap();
+            let plan = plan.unwrap();
             plan.factor_cones(&mut factor, &a, &signs, &mut [f64::NAN; N])
                 .unwrap();
             factor.solve_in_place(&mut rhs);
