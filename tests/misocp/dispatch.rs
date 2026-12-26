@@ -1,6 +1,6 @@
 use super::{
-    Bounds, Csr, MilpStatus, MisocpMethod, Problem, SecondOrderCone, Settings, column_layouts,
-    settings, solve_misocp,
+    Bounds, Csr, MilpStatus, MisocpMethod, Problem, SecondOrderCone, Settings, check_optimum,
+    column_layouts, settings, solve_misocp,
 };
 
 fn grid(first_load: f64, omit_transition: bool) -> Problem {
@@ -172,6 +172,31 @@ fn varying_ramps_match_enumeration_after_column_permutations() {
             }
             assert_eq!(s.cuts, 0);
         }
+    }
+}
+
+#[test]
+fn slow_shutdown_can_require_starting_the_expensive_unit_first() {
+    let limits = [(2, 1), (2, 3)];
+    let optimum = enumerate(limits);
+    let p = with_ramps(1., false, limits);
+
+    for (p, ids) in column_layouts(p, 0..8) {
+        let short = solve_misocp(&p, &ids, settings(), 80, MisocpMethod::Auto).unwrap();
+        let point = short.incumbent.as_ref().unwrap();
+        assert_eq!((point.x[ids[0]], point.x[ids[4]]), (0., 1.));
+        assert!(point.violation < 1e-8, "{short:?}");
+        assert!((point.objective - optimum).abs() < 1e-8, "{short:?}");
+        assert!(
+            short
+                .best_bound
+                .is_some_and(|b| b > 50. && b <= optimum + 1e-10),
+            "{short:?}"
+        );
+        assert!(short.nodes <= 80);
+
+        let s = solve_misocp(&p, &ids, settings(), 400, MisocpMethod::Auto).unwrap();
+        check_optimum(&p, &ids, &s, optimum);
     }
 }
 

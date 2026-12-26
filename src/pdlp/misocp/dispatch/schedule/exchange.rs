@@ -78,6 +78,22 @@ impl Plan {
 }
 
 impl Fleet {
+    // A cheaper startup order can leave too much power on a slow ramp.
+    // Keep the number of online generators but try a different pair.
+    pub(super) fn swap_plans(&self, plans: &mut [Plan], order: &[usize]) -> bool {
+        for pair in order.windows(2) {
+            let (i, j) = (pair[0], pair[1]);
+            let (a, b) = (plans[i].mask, plans[j].mask);
+
+            if a != b && self.units[i].legal(b) && self.units[j].legal(a) {
+                plans[i] = Plan::new(&self.units[i], b);
+                plans[j] = Plan::new(&self.units[j], a);
+                return true;
+            }
+        }
+        false
+    }
+
     pub(super) fn exchange(
         &self,
         plans: &mut [Plan],

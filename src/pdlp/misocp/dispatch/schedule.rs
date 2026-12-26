@@ -525,9 +525,20 @@ impl Fleet {
                     break;
                 }
             }
-            if !(work.stop)()
-                && let Some(x) = self.balance(&plan, p.num_vars())
-                && let Some(mut pt) = lift(p, ints, x, tol)
+            if (work.stop)() {
+                break;
+            }
+            let mut candidate = self.balance(&plan, p.num_vars());
+
+            if candidate.is_none()
+                && point.is_none()
+                && self.swap_plans(&mut plan, &order)
+                && work.take()
+            {
+                candidate = self.balance(&plan, p.num_vars());
+            }
+
+            if let Some(mut pt) = candidate.and_then(|x| lift(p, ints, x, tol))
                 && pt.objective < score
             {
                 score = pt.objective;
