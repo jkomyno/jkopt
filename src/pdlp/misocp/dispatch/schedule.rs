@@ -232,7 +232,10 @@ impl Fleet {
             .take_while(|&d| unit.fall * (d as f64) < reach)
             .count();
 
-        for (t, &load) in self.demand.iter().enumerate() {
+        let earliest = unit.earliest_start();
+        let locked = if unit.initial { 0 } else { earliest };
+
+        for (t, &load) in self.demand.iter().enumerate().skip(locked) {
             let curve = supply[t]
                 .get_or_insert_with(|| Supply::new(&self.units, plans, t))
                 .without(unit, &plans[i], t, penalty);
@@ -251,13 +254,25 @@ impl Fleet {
             };
             let free = dispatch_cost(want);
             let cost = |cap: f64| if cap < want { dispatch_cost(cap) } else { free };
-            first[t + 1] = first[t] + cost(unit.forward(0, t, true));
+            // The first hour after startup and the last hour
+            // before shutdown both have zero output above minimum.
+            let zero = cost(0.);
 
-            for a in 0..=t {
-                prefix[(t + 1) * h + a] = prefix[t * h + a] + cost(unit.rise * (t - a) as f64);
+            if unit.initial {
+                first[t + 1] = first[t] + cost(unit.forward(0, t, true));
             }
 
-            for b in t + 1..(t + 1 + tail).min(h) {
+            for a in earliest..t {
+                prefix[(t + 1) * h + a] = prefix[t * h + a] + cost(unit.rise * (t - a) as f64);
+            }
+            if t >= earliest {
+                prefix[(t + 1) * h + t] = unit.fee + zero;
+            }
+
+            if t + 1 < h {
+                down[t * h + t + 1] = zero;
+            }
+            for b in t + 2..(t + 1 + tail).min(h) {
                 down[t * h + b] = cost(unit.fall * (b - 1 - t) as f64);
             }
         }
@@ -1062,9 +1077,16 @@ mod tests {
         let h = demand.len();
         let penalty = 100.;
 
-        for initial in [false, true] {
+        for (initial, hold) in [
+            (false, 0),
+            (false, 3),
+            (false, h),
+            (true, 0),
+            (true, 3),
+            (true, h),
+        ] {
             for fall in [0.5, 1., 1.25, 4., 8.] {
-                let mut g = generator(h, initial, 0);
+                let mut g = generator(h, initial, hold);
                 g.fall = fall;
 
                 // With no other supplier, any imbalance pays the penalty.
@@ -1100,7 +1122,10 @@ mod tests {
 
                 let mut cache: Vec<_> = (0..h).map(|_| None).collect();
                 fleet.replace(&mut plans, 0, penalty, &mut cache);
-                assert_eq!(plans[0].mask, expected, "initial {initial}, fall {fall}");
+                assert_eq!(
+                    plans[0].mask, expected,
+                    "initial {initial}, hold {hold}, fall {fall}"
+                );
             }
         }
     }

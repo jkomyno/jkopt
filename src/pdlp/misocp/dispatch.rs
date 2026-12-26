@@ -95,18 +95,22 @@ impl Unit {
         self.intervals(|i, j, initial, _| cost(i, j, initial), |_, _, _| {})
     }
 
+    // A unit already on at the horizon must first be shut down
+    // for the minimum number of periods before another startup.
+    fn earliest_start(&self) -> usize {
+        if self.initial {
+            self.hold + self.down
+        } else {
+            self.hold
+        }
+    }
+
     // Visit later starts first, so that each legal continuation is
     // already priced. An initial run can end immediately only if the
     // unit was at minimum before the horizon.
     fn runs(&self) -> impl Iterator<Item = (usize, std::ops::RangeInclusive<usize>, bool)> {
         let h = self.cells.len();
-        let earliest = if self.initial {
-            self.hold + self.down
-        } else {
-            self.hold
-        };
-
-        let starts = (earliest..h)
+        let starts = (self.earliest_start()..h)
             .rev()
             .map(move |start| (start, (start + self.up).min(h)..=h, false));
 
