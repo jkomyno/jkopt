@@ -123,7 +123,7 @@ impl<T: Real> SplitEngine<T> {
         }
     }
 
-    fn step(&mut self, steps: Steps, record: bool) -> Movement {
+    fn step<const CAPTURE: bool>(&mut self, steps: Steps, record: bool) -> Movement {
         let weight: T = halpern_weight(self.inner + 1);
         let tau = T::from_f64(steps.primal);
         let beta = T::from_f64(steps.auxiliary);
@@ -146,12 +146,15 @@ impl<T: Real> SplitEngine<T> {
                 .min(self.var_upper[col]);
 
             let delta = proximal - old;
-            self.candidate_x[col] = proximal;
-            self.delta_x[col] = delta;
             self.reflected[col] = proximal + delta;
             *x = weight * (old + two * delta);
 
+            if CAPTURE || record {
+                self.candidate_x[col] = proximal;
+            }
+
             if record {
+                self.delta_x[col] = delta;
                 movement.primal_sq += delta.to_f64().powi(2);
             }
         }
@@ -249,14 +252,14 @@ impl<T: Real> Engine for SplitEngine<T> {
         iterations: u32,
     ) -> Pending<'_, Result<Movement, DeviceFailure>> {
         for _ in 1..iterations {
-            self.step(steps, false);
+            self.step::<false>(steps, false);
         }
-        Box::pin(core::future::ready(Ok(self.step(steps, true))))
+        Box::pin(core::future::ready(Ok(self.step::<false>(steps, true))))
     }
 
     #[cfg(feature = "hooks")]
     fn observed_step(&mut self, steps: Steps, record: bool, x: &mut [f64]) -> Option<Movement> {
-        let movement = self.step(steps, record);
+        let movement = self.step::<true>(steps, record);
 
         for (out, value) in x.iter_mut().zip(&self.candidate_x) {
             *out = value.to_f64();
@@ -572,7 +575,7 @@ mod tests {
             assert!(engine.read_displacement(&mut dx, &mut dy));
             assert_eq!(dx, [0.5; 2]);
             assert_eq!(dy, &[1.0, -1.0][..rows]);
-            engine.step(steps, false);
+            engine.step::<false>(steps, false);
             assert!(!engine.read_displacement(&mut dx, &mut dy));
             block_on(engine.advance(steps, 1)).unwrap();
             assert!(engine.read_displacement(&mut dx, &mut dy));
@@ -584,6 +587,46 @@ mod tests {
             check::<f32>(rows);
             check::<f64>(rows);
         }
+    }
+
+    #[cfg(feature = "hooks")]
+    #[test]
+    fn split_hooks_see_intermediate_candidates_without_recording_movement() {
+        fn check<T: Real>() {
+            const ROWS: usize = 4;
+            const COLS: usize = 7;
+
+            let mut random = Random(21);
+            let matrix = random.matrix(ROWS, COLS, 3);
+            let quadratic = gram(&mut random, 5, COLS);
+            let mut observed = SplitEngine::<T>::new(matrix.cast(), quadratic.cast());
+            let mut control = SplitEngine::<T>::new(matrix.cast(), quadratic.cast());
+            let data = Vectors::random(&mut random, ROWS, COLS);
+            observed.recenter(&data.centered());
+            control.recenter(&data.centered());
+
+            let steps = Steps {
+                primal: 0.1,
+                dual: 0.2,
+                auxiliary: 0.1,
+            };
+
+            let mut candidate = [0.0; COLS];
+            let mut expected = [0.0; COLS];
+            let mut dual = [0.0; ROWS];
+
+            for iteration in 1..=6 {
+                observed
+                    .observed_step(steps, iteration % 3 == 0, &mut candidate)
+                    .unwrap();
+                block_on(control.advance(steps, 1)).unwrap();
+                control.read_candidate(&mut expected, &mut dual);
+                assert_eq!(candidate, expected);
+            }
+        }
+
+        check::<f32>();
+        check::<f64>();
     }
 
     /// A random positive semidefinite `BᵀB`, singular when `rank < cols`.
@@ -673,7 +716,7 @@ mod tests {
                 engine.qw = product(&quadratic, w, cols);
                 engine.y.copy_from_slice(y);
                 engine.inner = 0;
-                let movement = engine.step(steps, true);
+                let movement = engine.step::<false>(steps, true);
                 let tx = engine.candidate_x.clone();
                 let tw = engine.candidate_w.clone();
                 let ty = engine.candidate_y.clone();
@@ -787,7 +830,7 @@ mod tests {
             fresh.w.copy_from_slice(&full_w);
             quadratic.mul_vec(&full_w, &mut fresh.qw);
             fresh.inner = 0;
-            fresh.step(steps, true);
+            fresh.step::<false>(steps, true);
 
             for col in 0..cols {
                 let found = center_x[col] + moving.candidate_x[col];

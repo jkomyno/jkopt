@@ -221,3 +221,18 @@ variable bounds across restarts. On `cvxqp1_s` the solve went from
 it went from 139 to 70 and 599,840 bytes to 311,840. Both peaks fell.
 The 120 checks matched the same [KKT values](results/climb/split-kkt.tsv).
 Reusing the solver after changing row and variable bounds also passed.
+
+### Intermediate split steps
+
+The unobserved steps between movement checks can skip storing both
+primal arrays. Hooks still receive the intermediate candidate and the
+last step still records both arrays. A test counter multiplied skipped
+steps by twice the column count. These [logical writes](results/climb/split-writes.tsv)
+fell from 1,660,000 to 104,000 on `cvxqp2_m` at 1e-6. They measure
+source-level array updates. The hardware traffic remains unmeasured.
+
+The five paired rounds passed all 120 checks. In ten additional rounds
+at 1e-6, each build passed 59/60 and timed out once on `qsctap3`.
+One solve trace on `cvxqp1_s` recorded an extra 128 bytes after the
+change. Three more paired profiles each recorded 64 allocations
+and 38,332 bytes on both builds. There is no consistent heap change.

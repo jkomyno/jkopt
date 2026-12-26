@@ -15,3 +15,11 @@ bounds	solve	cvxqp1_s	before	844	123	69532	9736
 bounds	solve	cvxqp1_s	after	844	64	38332	9336
 bounds	solve	cvxqp2_m	before	830	139	599840	80072
 bounds	solve	cvxqp2_m	after	830	70	311840	78072
+store	pdlp	cvxqp1_s	before	844	167	158492	58848
+store	pdlp	cvxqp1_s	after	844	167	158492	58848
+store	pdlp	cvxqp2_m	before	830	186	1237424	505072
+store	pdlp	cvxqp2_m	after	830	186	1237424	505072
+store	solve	cvxqp1_s	before	844	64	38332	9336
+store	solve	cvxqp1_s	after	844	65	38460	9336
+store	solve	cvxqp2_m	before	830	70	311840	78072
+store	solve	cvxqp2_m	after	830	70	311840	78072
