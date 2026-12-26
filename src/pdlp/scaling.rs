@@ -174,6 +174,7 @@ impl Scaling {
     }
 
     /// Scales row multipliers.
+    #[cfg(any(test, feature = "direct"))]
     pub(crate) fn duals(&self, values: impl Iterator<Item = f64>) -> Vec<f64> {
         values
             .zip(&self.row)
