@@ -669,3 +669,31 @@ For each build, use the command above with `--case` repeated for the
 five `50_0_i_w` and five `100_0_i_w` models, with i from 1 to 5.
 For the short controls change only `--time-limit` to .05 or only
 `--node-limit` to 2. Omit `--case` for the full suite.
+
+### Conic checks in original coordinates
+
+The [small service](../tests/misocp/service.rs), [risk](../tests/misocp/portfolio.rs)
+and [commitment](../tests/misocp/dispatch.rs) tests compare search with
+enumeration. In addition to reversing or interleaving variables, they
+vary the cost and capacity trade-off between service tiers, correlated
+exposures and startup and shutdown ramps. The service search closed
+24/24 cases at 64 steps, up from zero. The commitment search recovered
+12/12 optima at 80 steps, up from one, and closed all 12 at 400 steps.
+The priced portfolio switch test checks that unsupported objectives
+still reach outer approximation. A separate diagnostic forcing outer
+approximation on twelve single-job tier models returned twelve numerical
+errors at 1e-9, even though automatic selection closed all twelve.
+
+For the [archived models](results/climb/misocp-orders.tsv) we moved whole
+cone blocks and individual scalar columns, then inverted the permutation
+before computing residuals, integer errors and objective values. On the
+same CPU limits as above all 188 points passed feasibility on time.
+Original and reversed columns both gave 37/47 closed gaps and 26/47
+accepted objectives. Both shuffles gave 36/47 and 25/47 respectively.
+On each shuffle `shortfall_100_2` returned the correct objective with
+a 9.44% open gap. The other ten timeouts and eleven reference rejections
+persisted. These are single trials per order on a shared machine.
+
+Run the 47-model command above with `--column-order reverse`, then with
+`--column-order 317601` and `--column-order 317602`. For the small cases
+run `mise exec -- cargo test --locked --test misocp`.

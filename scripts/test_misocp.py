@@ -69,6 +69,24 @@ class Misocp(unittest.TestCase):
             with self.subTest(invalid), self.assertRaises(ValueError):
                 cbf.read_mixed(CBF.replace("INT\n1\n2", f"INT\n{invalid}"))
 
+    def test_column_orders_preserve_cone_axes_and_original_coordinates(self):
+        data = CBF.replace("3 1\nQR 3", "7 3\nQR 3\nF 2\nL+ 2")
+        raw, _ = cbf.read_mixed(data)
+        original = continuous.model(raw)
+        integers = [2, 4, 6]
+        x = np.array([1., 1., 1., -2.5, 0., 0.25, 2.])
+        for order in ["reverse", "317601", "317602"]:
+            model, ids, inverse = mixed.permute_columns(original, integers, order)
+            self.assertEqual(ids, sorted(inverse[integers]))
+            self.assertEqual(list(inverse[:3]), list(range(inverse[0], inverse[0] + 3)))
+            moved = x[np.argsort(inverse)]
+            np.testing.assert_array_equal(moved[inverse], x)
+            np.testing.assert_array_equal(model.a @ moved, original.a @ x)
+            self.assertEqual(model.c @ moved, original.c @ x)
+            for kind, block in continuous.blocks(model.var_cones):
+                self.assertEqual(continuous.distance(kind, moved[block]), 0.)
+            self.assertEqual(model.var_cones.count(("QR", 3)), 1)
+
     def test_check(self):
         result = mixed.Result("Optimal", 1, 0.1, -1, -1, 0, np.array([1., 1., 1.]))
 

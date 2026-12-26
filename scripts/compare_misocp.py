@@ -49,6 +49,33 @@ def load(case):
     return continuous.model(raw), integers
 
 
+def permute_columns(model, integers, order):
+    """Reorder scalar variables and whole cone blocks, keeping cone axes intact."""
+    groups = []
+    for kind, block in continuous.blocks(model.var_cones):
+        if kind in cbf.LINEAR:
+            groups.extend((kind, range(i, i + 1)) for i in range(block.start, block.stop))
+        else:
+            groups.append((kind, range(block.start, block.stop)))
+    if order == "reverse":
+        groups.reverse()
+    else:
+        np.random.default_rng(int(order)).shuffle(groups)
+    cones = []
+    columns = []
+    for kind, indices in groups:
+        columns.extend(indices)
+        if kind in cbf.LINEAR and cones and cones[-1][0] == kind:
+            cones[-1] = (kind, cones[-1][1] + len(indices))
+        else:
+            cones.append((kind, len(indices)))
+    inverse = np.argsort(columns)
+    matrix = model.a[:, columns]
+    matrix.sort_indices()
+    reordered = model._replace(c=model.c[columns], a=matrix, var_cones=cones)
+    return reordered, sorted(inverse[integers].tolist()), inverse
+
+
 class Result(NamedTuple):
     """Solver output in minimization form, excluding the constant objective offset."""
 
@@ -182,12 +209,15 @@ def main():
     parser.add_argument("--time-limit", type=float, default=1.0)
     parser.add_argument("--node-limit", type=int, default=100000)
     parser.add_argument("--rounds", type=int, default=1)
+    parser.add_argument("--column-order", help="reverse or a nonnegative seed for shuffling columns")
     parser.add_argument("--tolerance", type=float, default=1e-6)
     parser.add_argument("--device", choices=("cpu", "wgpu", "cuda"), default="cpu")
     parser.add_argument("--precision", choices=("f32", "f64"), default="f64")
     parser.add_argument("--method", choices=("auto", "oa", "separated"), action="append")
     parser.add_argument("--solver", choices=("jkopt", "scip"), nargs="+", default=["jkopt", "scip"])
     args = parser.parse_args()
+    if args.column_order not in (None, "reverse") and not args.column_order.isdecimal():
+        parser.error("--column-order must be reverse or a nonnegative integer")
     if not (0 < args.time_limit < math.inf and 0 < args.tolerance < 1 and
             args.node_limit > 0 and args.rounds > 0):
         parser.error("limits and rounds must be positive, with tolerance in (0, 1)")
@@ -211,11 +241,16 @@ def main():
             features = [] if args.device == "cpu" else [args.device]
             binary = bench_binary.build(directory, "misocp", features)
         writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
+        extra = ["column_order"] if args.column_order else []
         writer.writerow(["round", "name", "solver", "method", "device", "precision", "limit",
-                         "node_limit", "tolerance", "status", "nodes", "seconds", "cuts", *Score._fields])
+                         "node_limit", "tolerance", "status", "nodes", "seconds", "cuts", *Score._fields,
+                         *extra])
         for trial in range(args.rounds):
             for i, case in enumerate(selected):
-                model, integers = load(case)
+                original, ids = load(case)
+                model, integers, inverse = original, ids, None
+                if args.column_order:
+                    model, integers, inverse = permute_columns(original, ids, args.column_order)
                 offset = (trial + i) % len(solvers)
                 for method in solvers[offset:] + solvers[:offset]:
                     if method == "scip":
@@ -224,10 +259,12 @@ def main():
                     else:
                         config = ["jkopt", method, args.device, args.precision]
                         result = jkopt(binary, model, integers, method, args, directory)
-                    checked = score(model, integers, result, float(case["copt_objective"]), args)
+                    if inverse is not None and result.x is not None and result.x.shape == model.c.shape:
+                        result = result._replace(x=result.x[inverse])
+                    checked = score(original, ids, result, float(case["copt_objective"]), args)
                     writer.writerow([trial + 1, case["name"], *config, args.time_limit, args.node_limit,
                                      args.tolerance, result.status, result.nodes, result.seconds,
-                                     result.cuts, *checked])
+                                     result.cuts, *checked, *([args.column_order] if extra else [])])
                     sys.stdout.flush()
 
 

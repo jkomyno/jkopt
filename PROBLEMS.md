@@ -217,10 +217,16 @@ bounds have no Lean optimality proof.
   five pairs. All ten median bounds and costs improved. The 50 ms
   and two-node controls retained 50/50 on-time points each. All ten
   one-second cases still need stronger bounds and feasible schedules.
-- [ ] Test these reductions on unseen models and permuted columns. Include
+- [x] Test these reductions on unseen models and permuted columns. Include
   non-dominant service tiers, correlated risk columns and varying ramp
   limits. Check small cases by enumeration and preserve the general
   outer-approximation fallback for unsupported structure.
+  [Small enumeration and four column orders](benchmarks/hillclimb.md#conic-checks-in-original-coordinates)
+  retained 188/188 feasible points. Both shuffles lost one numerical
+  closure on `shortfall_100_2`.
+- [ ] Investigate forced outer approximation on single-job service
+  models with several tiers. At 1e-9 it reported numerical errors
+  on twelve examples that automatic selection solved.
 
 ## Continuous solvers
 
