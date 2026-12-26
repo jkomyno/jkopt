@@ -2324,12 +2324,13 @@ impl Session {
                 let resolved = settings.tolerance * 0.01;
                 let suspect = converged && kkt.primal > resolved && kkt.global_dual <= resolved;
 
-                // A basis has one column per row. After that many HSD
-                // steps, try it early if the normwise dual is within
-                // tolerance. Keep a second budget for HSD on failure.
+                // A basis has one column per row. Even at convergence,
+                // small row errors can accumulate in the objective.
+                // Keep a second budget for HSD if the basis fails.
                 let active = iterations - spent.0;
+                let reserve = settings.iteration_limit - iterations >= 2 * pivots;
                 let early = active >= rows as u64
-                    && !converged
+                    && reserve
                     && kkt.primal > resolved
                     && kkt.global_dual <= settings.tolerance;
 
@@ -2337,7 +2338,7 @@ impl Session {
                     && ((active >= pivots && kkt.worst() <= 8. * settings.tolerance)
                         || ((early || active >= (4 * pivots).max(2 * CHECK_EVERY))
                             && kkt.worst() <= 0.01))
-                    && (converged || settings.iteration_limit - iterations >= 2 * pivots);
+                    && (converged || reserve);
 
                 if !tried_basis
                     && (suspect || near)
@@ -3730,6 +3731,45 @@ mod tests {
         for (i, &x) in result.x.iter().enumerate() {
             assert!((x - f64::from(i % 2 == 1)).abs() <= 1e-4);
         }
+    }
+
+    #[test]
+    fn first_differences_recover_the_price_of_an_exactly_balanced_point() {
+        // Each group of eight variables has a common value and two
+        // opposite prices. The exact objective is zero.
+        let n = 192;
+        let point = |i: usize| [0.375, 0.125, 0.875, 0.625][i / 8 % 4];
+        let rhs = (0..n)
+            .map(|i| point(i) - if i == 0 { 0. } else { point(i - 1) })
+            .collect();
+        let cost = (0..n)
+            .map(|i| match i % 16 {
+                0 => -1.,
+                4 => 1.,
+                8 => 0.5,
+                12 => -0.5,
+                _ => 0.,
+            })
+            .collect();
+        let entries = (0..n)
+            .map(|i| (i, i, 1.))
+            .chain((1..n).map(|i| (i, i - 1, -1.)));
+        let problem = Problem::minimize(
+            cost,
+            Csr::from_triplets(n, n, entries).unwrap(),
+            Bounds::equal_to(rhs).unwrap(),
+            Bounds::nonnegative(n),
+        )
+        .unwrap();
+
+        let settings = Settings {
+            tolerance: 1e-4,
+            ..Settings::default()
+        };
+        let result = Solver::new_hsd(&problem, settings).unwrap().solve();
+
+        assert_eq!(result.status, Status::Optimal);
+        assert!(result.objective.abs() <= 1e-4, "{}", result.objective);
     }
 
     #[test]
