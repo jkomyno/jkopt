@@ -178,6 +178,52 @@ do
 done
 ```
 
+### Repeated exchanges
+
+Several groups can tie for the highest load. A single exchange may
+leave that peak unchanged. With at least 16 jobs, the solver tries
+up to 127 more starts. Each start moves eight pairs in the best
+assignment found so far and repeats the improving exchanges. Each
+restart preserves group sizes and the best schedule. When every
+resource reaches its proven floor, the assignment proves optimality
+without further enumeration.
+
+The [paired trials](results/climb/peak-restarts.tsv) compare a single
+start (build 0) to repeated starts (build 1) at 40 ms. Each model
+has five trials per build. The fresh seeds were first run after choosing
+the number of starts. Both builds returned checked points on all rows.
+
+| Panel | Cases | On time before | On time after | Lower / tied / higher median cost |
+| --- | ---: | ---: | ---: | ---: |
+| Planted | 15 | 15/75 | 75/75 | 12 / 3 / 0 |
+| Random loads | 45 | 63/225 | 75/225 | 15 / 30 / 0 |
+| Fresh planted | 25 | 30/125 | 125/125 | 19 / 6 / 0 |
+| Fresh random loads | 45 | 65/225 | 75/225 | 16 / 28 / 1 |
+
+All on-time returns were optimal claims. All bounds stayed the same
+by case median. Each random panel still had 150 timeouts per build.
+Build 0 also had 12 and 10 late optimal claims on the two random panels.
+On the eight-resource case with seed 92692 and group sizes 4,7,7,7,7,
+both builds returned costs 249 and 250 at 40 ms. The median rose from
+249 to 250. With the same one-node cap and a ten-second allowance,
+all ten calls ended at the node limit with cost 249 and bound 242
+to displayed precision.
+
+[Five pairs and four row reorderings](results/climb/peak-miplib.tsv)
+from `8cafcdd` to the repeated exchanges still proved 212 and −12 on
+`assign1-5-8` and `cod105`. On the original assignment order, median
+time rose from 560 to 615 ms. The large improvement on planted cases
+does not extend to every workload.
+
+```sh
+mise exec -- python3 scripts/check_peak_partitions.py "$before" "$after" \
+  --seconds .04 --rounds 5 --seed 261301 --count 5
+# For the fresh random panel, use the loop above with --seed 92690.
+mise exec -- uv run --no-project scripts/compare_miplib_root.py "$control" "$after" \
+  --names assign1-5-8 cod105 --nodes 2500 --iterations 10000000 \
+  --gap 1e-6 --seconds 10 --repeat 5
+```
+
 ## Split PDHG on quadratic programs
 
 Each change was isolated on `1c9a633` with `direct` enabled, using
@@ -253,48 +299,54 @@ Both tolerance runs for all six models matched the iteration count,
 KKT residuals and objective error in each of the five baseline runs.
 The counts above use the solve scope at 1e-6. They exclude setup.
 
-### Repeated exchanges
+### Full panels and fresh networks
 
-Several groups can tie for the highest load. A single exchange may
-leave that peak unchanged. With at least 16 jobs, the solver tries
-up to 127 more starts. Each start moves eight pairs in the best
-assignment found so far and repeats the improving exchanges. Each
-restart preserves group sizes and the best schedule. When every
-resource reaches its proven floor, the assignment proves optimality
-without further enumeration.
+The [automatic run](results/climb/maros-auto.tsv) retained 138/138
+Maros checks at 1e-8 within two seconds. All iteration counts and
+independently recomputed KKT values matched. For [explicit PDHG](results/climb/maros-split.tsv)
+on 83 nondiagonal models, five alternating pairs at 1e-6 and 0.5 s
+gave 330/415 on time before and 331/415 after. There were 84 and 83
+timeouts and one late optimal claim per build (`qe226` and `qscrs8`).
+Only `qscrs8` gained an acceptance. The 62 models that passed every
+time had identical iterations and KKT values. Their median ratio of
+per-model median times was 0.976. These runs do not establish a speedup.
 
-The [paired trials](results/climb/peak-restarts.tsv) compare a single
-start (build 0) to repeated starts (build 1) at 40 ms. Each model
-has five trials per build. The fresh seeds were first run after choosing
-the number of starts. Both builds returned checked points on all rows.
+[Fresh flow networks](results/climb/network-qp.tsv) used three arcs
+per node, mixed row senses, unit bounds and a tridiagonal Hessian.
+[The generator](../scripts/check_network_optima.py) plants complementary
+prices and bound multipliers at a known flow. It computes the optimum
+from weighted squared differences of flows. HiGHS independently reads
+the QPS and the checker recomputes primal and dual residuals, the gap
+and the objective from the exported point. Changing the reference by
+ten rejected a valid solve in both LP and QP negative controls.
 
-| Panel | Cases | On time before | On time after | Lower / tied / higher median cost |
-| --- | ---: | ---: | ---: | ---: |
-| Planted | 15 | 15/75 | 75/75 | 12 / 3 / 0 |
-| Random loads | 45 | 63/225 | 75/225 | 15 / 30 / 0 |
-| Fresh planted | 25 | 30/125 | 125/125 | 19 / 6 / 0 |
-| Fresh random loads | 45 | 65/225 | 75/225 | 16 / 28 / 1 |
+Build 0 is `1c9a633` and build 1 is `32b81a3`. Both used CPU f64 with
+one thread and the `direct,threads` features. All 960 solves passed
+within one second including solver construction and any fallback.
+Model parsing and verification are outside the timer. The table shows
+medians in ms for build 1, taking the median of five trials first,
+then the median across four seeds with and without row scaling.
 
-All on-time returns were optimal claims. All bounds stayed the same
-by case median. Each random panel still had 150 timeouts per build.
-Build 0 also had 12 and 10 late optimal claims on the two random panels.
-On the eight-resource case with seed 92692 and group sizes 4,7,7,7,7,
-both builds returned costs 249 and 250 at 40 ms. The median rose from
-249 to 250. With the same one-node cap and a ten-second allowance,
-all ten calls ended at the node limit with cost 249 and bound 242
-to displayed precision.
+| Nodes | Automatic 1e-6 | Split 1e-6 | Automatic 1e-8 | Split 1e-8 |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 0.392 | 1.209 | 0.405 | 1.331 |
+| 128 | 2.645 | 5.872 | 3.542 | 6.470 |
+| 512 | 40.105 | 24.313 | 63.945 | 29.016 |
 
-[Five pairs and four row reorderings](results/climb/peak-miplib.tsv)
-from `8cafcdd` to the repeated exchanges still proved 212 and −12 on
-`assign1-5-8` and `cod105`. On the original assignment order, median
-time rose from 560 to 615 ms. The large improvement on planted cases
-does not extend to every workload.
+Both builds favored automatic selection on every 32- and 128-node
+network and explicit PDHG on every 512-node network. This comparison
+covers one Hessian and constraint family on one CPU.
 
 ```sh
-mise exec -- python3 scripts/check_peak_partitions.py "$before" "$after" \
-  --seconds .04 --rounds 5 --seed 261301 --count 5
-# For the fresh random panel, use the loop above with --seed 92690.
-mise exec -- uv run --no-project scripts/compare_miplib_root.py "$control" "$after" \
-  --names assign1-5-8 cod105 --nodes 2500 --iterations 10000000 \
-  --gap 1e-6 --seconds 10 --repeat 5
+mise exec -- cargo build --locked --release --features direct,threads \
+  --bench trace --bench maros
+# Save each revision's workers in its own directory.
+mise exec -- uv run --no-project scripts/check_network_optima.py \
+  --kind qp --seed 262701 --rounds 5 "$before/trace" "$after/trace"
+mise exec -- uv run --no-project scripts/compare_qp_splitting.py \
+  "before=$before/maros" "after=$after/maros" --method auto --subset all \
+  --tolerance 1e-8 --time-limit 2 --jobs 1
+mise exec -- uv run --no-project scripts/compare_qp_splitting.py \
+  "before=$before/maros" "after=$after/maros" --method pdhg --subset nondiagonal \
+  --tolerance 1e-6 --time-limit .5 --jobs 1 --rounds 5
 ```
