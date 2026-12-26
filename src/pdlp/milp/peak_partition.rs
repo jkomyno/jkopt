@@ -289,6 +289,7 @@ struct Search<'a> {
     groups: [u32; 5],
     winner: [u32; 5],
     best: u32,
+    floor: Loads,
     visited: u32,
     cutoff: usize,
     limit: u32,
@@ -301,6 +302,80 @@ fn total(v: &Loads) -> u32 {
 }
 
 impl Search<'_> {
+    // Exchange one job between two groups, preserving their cardinalities.
+    // Once the first complete assignment exists, a cheap improvement lets
+    // the residual-average test discard more of the tree.
+    fn improve(&mut self) {
+        let mut loads = [[0; WIDTH]; 5];
+        let jobs = |mask: u32| (0..self.weights.len()).filter(move |&i| mask & (1 << i) != 0);
+
+        for (load, &mask) in loads.iter_mut().zip(&self.winner) {
+            for i in jobs(mask) {
+                for (v, &w) in load.iter_mut().zip(&self.weights[i]) {
+                    *v += w;
+                }
+            }
+        }
+
+        for _ in 0..self.weights.len() {
+            if (self.stop)() {
+                break;
+            }
+
+            let mut swap = None;
+            let mut cost = self.best;
+
+            for (g, &mask) in self.winner.iter().enumerate() {
+                if mask == 0 {
+                    break;
+                }
+
+                for (h, &other) in self.winner[..g].iter().enumerate() {
+                    let mut fixed = self.floor;
+
+                    for (k, load) in loads.iter().enumerate() {
+                        if k != g && k != h {
+                            for (v, &w) in fixed.iter_mut().zip(load) {
+                                *v = (*v).max(w);
+                            }
+                        }
+                    }
+
+                    for i in jobs(mask) {
+                        for j in jobs(other) {
+                            let mut peak = fixed;
+
+                            for (r, v) in peak.iter_mut().enumerate() {
+                                let x = loads[g][r] - self.weights[i][r] + self.weights[j][r];
+                                let y = loads[h][r] - self.weights[j][r] + self.weights[i][r];
+                                *v = (*v).max(x).max(y);
+                            }
+
+                            let next = total(&peak);
+
+                            if next < cost {
+                                swap = Some((g, h, i, j));
+                                cost = next;
+                            }
+                        }
+                    }
+                }
+            }
+
+            let Some((g, h, i, j)) = swap else { break };
+            let mask = (1 << i) | (1 << j);
+            self.winner[g] ^= mask;
+            self.winner[h] ^= mask;
+
+            for r in 0..WIDTH {
+                loads[g][r] = loads[g][r] - self.weights[i][r] + self.weights[j][r];
+                loads[h][r] = loads[h][r] - self.weights[j][r] + self.weights[i][r];
+            }
+
+            self.best = cost;
+        }
+    }
+
     // Enumerate a group in increasing job order. Permuting unassigned
     // twins leaves the previously assigned jobs fixed, so always use
     // the first available representatives of each equivalence class.
@@ -381,12 +456,20 @@ impl Search<'_> {
         let unused = u32::MAX >> (WIDTH - self.weights.len()) & !next.used;
 
         if groups == 2 {
-            if self.best == u32::MAX {
+            let initial = self.best == u32::MAX;
+
+            if initial {
                 (self.first)();
             }
+
             self.best = cost;
             self.groups[0] = unused;
             self.winner = self.groups;
+
+            if initial {
+                self.improve();
+            }
+
             return true;
         }
 
@@ -453,6 +536,7 @@ pub(super) fn trial(
         groups: [0; 5],
         winner: [0; 5],
         best: u32::MAX,
+        floor: model.floor,
         visited: 0,
         cutoff: 0,
         limit: 1 << 27,
@@ -614,6 +698,44 @@ mod tests {
         }
 
         best
+    }
+
+    #[test]
+    fn exchanges_keep_unequal_group_sizes_and_improve_the_first_schedule() {
+        let weights = [9, 8, 7, 6, 5, 4, 3];
+        let mut search = Search {
+            weights: weights
+                .map(|w| {
+                    let mut row = [0; WIDTH];
+                    row[0] = w;
+                    row
+                })
+                .to_vec(),
+            earlier: vec![0; 7],
+            size: 2,
+            groups: [0; 5],
+            winner: [0b11, 0b1100, 0b1110000, 0, 0],
+            best: 17,
+            floor: [0; WIDTH],
+            visited: 0,
+            cutoff: 0,
+            limit: 0,
+            stop: &|| false,
+            first: &mut || {},
+        };
+
+        search.improve();
+        assert_eq!(search.winner.map(u32::count_ones), [2, 2, 3, 0, 0]);
+        assert_eq!(search.winner.iter().fold(0, |all, mask| all | mask), 0x7f);
+        let loads = search.winner.map(|mask| {
+            (0..weights.len())
+                .filter(|&j| mask & (1 << j) != 0)
+                .map(|j| u32::from(weights[j]))
+                .sum::<u32>()
+        });
+
+        assert_eq!(search.best, *loads.iter().max().unwrap());
+        assert!(search.best < 17);
     }
 
     #[test]

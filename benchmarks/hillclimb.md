@@ -143,3 +143,37 @@ and gaps on all 75. Both binaries used `--features direct`.
 ```sh
 mise exec -- python3 scripts/check_peak_partitions.py "$before" "$after" --seconds .04 --rounds 5
 ```
+
+### Exchanging jobs
+
+A search that first tried to meet all resource floors proved 75/75
+on the planted inputs at 40 ms. In a separate screen, 13 of 45
+random load matrices got worse incumbents. That version was discarded.
+
+The next version improves the first complete assignment by swapping
+one pair of jobs at a time. Each exchange must reduce total peak cost.
+Group sizes stay fixed, and the solver checks the winner on the original
+model. It stops after at most one exchange per job.
+
+In [five alternating pairs](results/climb/peak-exchange.tsv) at 40 ms,
+the 15 planted cases gave 5/75 on-time proofs on build 0 (`0e2f1d0`)
+and 15/75 on build 1. The other 70 and 60 runs returned late with valid
+points. Fourteen case medians improved and one tied.
+
+The random controls use independent weights from 1 through 8 with
+[3](results/climb/peak-exchange-3.tsv), [8](results/climb/peak-exchange-8.tsv)
+or [24](results/climb/peak-exchange-24.tsv) resources. The checker
+recomputes each point and tests that the highest bound stays below
+or at the cheapest observed point. These inputs lack independent
+optima. Across 45 cases the median objective improved on 20 and tied
+on 25. No median bound changed. Both builds had 60 on-time returns
+in 225 calls. Build 0 had 160 timeouts and 5 late optimal claims.
+Build 1 had 150 timeouts and 15 late optimal claims.
+
+```sh
+for resources in 3 8 24
+do
+  mise exec -- python3 scripts/check_peak_partitions.py "$before" "$after" \
+    --random-resources "$resources" --seed 92650 --seconds .04 --rounds 5
+done
+```

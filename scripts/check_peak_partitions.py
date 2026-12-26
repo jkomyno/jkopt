@@ -1,4 +1,4 @@
-"""Compare peak partitions with independently known optima, including interrupted runs."""
+"""Audit planted peak optima or compare incumbents on random load matrices."""
 
 import argparse
 import csv
@@ -110,8 +110,8 @@ def solve(binary, path, weights, sizes, optimum, seconds):
             and status in {"Optimal", "TimeLimit", "NodeLimit"}
             and 0 <= elapsed < math.inf
             and audit(point, weights, sizes) == value
-            and value >= optimum
-            and (status != "Optimal" or value == optimum == bound)
+            and (optimum is None or value >= optimum)
+            and (status != "Optimal" or value == bound)
         )
         if bound is None:
             valid &= gap is None
@@ -119,7 +119,8 @@ def solve(binary, path, weights, sizes, optimum, seconds):
             expected = (value - bound) / max(1.0, abs(value))
             valid &= (
                 math.isfinite(bound)
-                and bound <= optimum + 1e-8
+                and bound <= value
+                and (optimum is None or bound <= optimum + 1e-8)
                 and gap is not None
                 and math.isclose(gap, expected, abs_tol=1e-10)
             )
@@ -146,6 +147,12 @@ def main():
     parser.add_argument("--seed", type=int, default=261201)
     parser.add_argument("--count", type=int, default=3)
     parser.add_argument("--rounds", type=int, default=1)
+    parser.add_argument(
+        "--random-resources",
+        type=int,
+        choices=range(1, 33),
+        help="use independent loads with no planted optimum",
+    )
     parser.add_argument("--seconds", type=float, default=0.4)
     args = parser.parse_args()
     if min(args.count, args.rounds) < 1 or not 0 < args.seconds < math.inf:
@@ -170,12 +177,21 @@ def main():
         ]
     )
     failures = 0
+    intervals = {}
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "peak.mps"
         for trial in range(args.rounds):
             for shape, sizes in enumerate(SHAPES):
                 for seed in range(args.seed, args.seed + args.count):
-                    weights, optimum = instance(seed, sizes)
+                    if args.random_resources:
+                        rng = random.Random(seed)
+                        weights = [
+                            [rng.randrange(1, 9) for _ in range(args.random_resources)]
+                            for _ in range(sum(sizes))
+                        ]
+                        optimum = None
+                    else:
+                        weights, optimum = instance(seed, sizes)
                     path.write_text(mps(weights, sizes))
                     builds = list(enumerate(args.binaries))
                     if (trial + shape + seed) % 2:
@@ -185,6 +201,11 @@ def main():
                             binary, path, weights, sizes, optimum, args.seconds
                         )
                         failures += not result[-1]
+                        if result[-1]:
+                            lo, hi = intervals.get((shape, seed), (-math.inf, math.inf))
+                            if result[2] is not None:
+                                lo = max(lo, result[2])
+                            intervals[shape, seed] = lo, min(hi, result[1])
                         writer.writerow(
                             [
                                 trial + 1,
@@ -197,6 +218,10 @@ def main():
                             ]
                         )
                         sys.stdout.flush()
+    for key, (lo, hi) in intervals.items():
+        if lo > hi:
+            print(f"{key} bound {lo} exceeds a checked point {hi}", file=sys.stderr)
+            failures += 1
     print(f"{failures} failed checks", file=sys.stderr)
     return int(failures > 0)
 
