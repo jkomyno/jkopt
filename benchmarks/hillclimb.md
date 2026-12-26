@@ -1566,3 +1566,39 @@ Repeat the [large cone comparison](#large-sparse-cone-systems) at
 `62582fb` and with the `5421bfc` change to `cone.rs`. Use
 `--only db-plate-yield-line-fox` at 12 seconds and add
 `db-shear-wall` for the half-second control.
+
+## Scaling cones with fixed variables
+
+For each copy of the cone `(r, 3 + a z, 4)`, fixing `z` to zero makes
+the minimum radius five for any finite `a`. A coefficient of 1e60
+previously set the scale of the entire cone and hid both the radius
+and the variable fixed to three. Ignoring just the zero term in cone
+normalization and assembly keeps the original equality and the index
+of every variable. Recovery sets the fixed value to exactly zero
+before the original residual check.
+
+[Five alternating trials](results/climb/cone-zero-scale.tsv) with 112
+and 256 cones and six coefficients from 1 to 1e60 went from 35/60
+to 60/60 at 0.1 s and 1e-8. All 25 misses were timeouts. The largest
+new residual or objective error was below 1.26e-9. A [second panel](results/climb/cone-zero-links.tsv)
+used banded cones, additional variables fixed to zero, and scaled
+equalities in both orders. It went from 35/36 to 36/36 at 0.4 s.
+The generators check an explicit primal and dual pair for each case.
+
+An earlier attempt to eliminate whole variables changed the
+shear-wall solve and was dropped. In this [paired control](results/climb/cone-zero-shear.tsv)
+the half-second passes went from 1/5 to 2/5 under load, then held at
+5/5 on both builds with less contention. Both passed 5/5 at two seconds.
+Each accepted solve used 57 steps. Timing is inconclusive.
+
+Build the `cblib` harness with `direct,threads` just before and after
+`b706446`. The control labels `smaller3` and `terms` identify the two
+versions in that order. Use the same one-thread environment as in
+the [large sparse tests](#large-sparse-cone-systems).
+
+```sh
+mise exec -- uv run --no-project scripts/compare_affine_socp.py \
+  "$before" "$after" --fixed-terms scale --time-limit .1 --rounds 5
+mise exec -- uv run --no-project scripts/compare_affine_socp.py \
+  "$before" "$after" --fixed-terms links --time-limit .4 --rounds 1
+```
