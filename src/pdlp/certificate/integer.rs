@@ -1,8 +1,9 @@
-//! Fraction-free recovery for small bases of integral LPs. Simplex
+//! Fraction-free recovery for small LP bases. Simplex
 //! proposes the active rows. Replay uses only the original model and
 //! the three integers or integer vectors defining a feasible half-line.
 
 use super::super::{Instant, simplex::Simplex};
+use super::balance::Sum;
 use super::{Bounds, Certificate, Problem};
 use crate::{BasisStatus, Settings, Status};
 
@@ -12,13 +13,32 @@ fn integer(x: f64) -> Option<i128> {
     (x.abs() <= (1u64 << 53) as f64 && x.fract() == 0.).then_some(x as i128)
 }
 
-fn within(bounds: &Bounds, i: usize, x: i128, q: i128) -> Option<bool> {
-    let lo = bounds.lower()[i];
-    let hi = bounds.upper()[i];
-    Some(
-        (lo == f64::NEG_INFINITY || integer(lo)?.checked_mul(q)? <= x)
-            && (hi == f64::INFINITY || integer(hi)?.checked_mul(q)? >= x),
-    )
+// Keep powers of two out of the significand. A common denominator can
+// introduce many trailing zeros when only one row has fractional prices.
+fn product(coefficient: f64, value: i128) -> Option<Sum> {
+    if value == 0 {
+        return Some(Sum::default());
+    }
+    let factor = Sum::from_float(coefficient)?;
+    let shift = value.trailing_zeros();
+    Some(Sum {
+        value: factor.value.checked_mul(value >> shift)?,
+        exponent: factor.exponent + shift as i32,
+    })
+}
+
+fn within(bounds: &Bounds, i: usize, x: Sum, q: i128) -> Option<()> {
+    let compare = |side: f64| {
+        let mut difference = x;
+        difference.add(product(-side, q)?)?;
+        Some(difference.value)
+    };
+    let (lo, hi) = (bounds.lower()[i], bounds.upper()[i]);
+
+    if (lo.is_finite() && compare(lo)? < 0) || (hi.is_finite() && compare(hi)? > 0) {
+        return None;
+    }
+    Some(())
 }
 
 // q = 0 replaces every finite endpoint with zero for recession.
@@ -27,20 +47,16 @@ fn contains(p: &Problem, x: &[i128], q: i128) -> Option<()> {
         return None;
     }
     for (j, &v) in x.iter().enumerate() {
-        if !within(p.var_bounds(), j, v, q)? {
-            return None;
-        }
+        within(p.var_bounds(), j, product(1., v)?, q)?;
     }
     for i in 0..p.num_rows() {
         let (cols, a) = p.constraints().row(i);
-        let mut sum = 0i128;
+        let mut sum = Sum::default();
 
         for (&j, &v) in cols.iter().zip(a) {
-            sum = sum.checked_add(integer(v)?.checked_mul(x[j as usize])?)?;
+            sum.add(product(v, x[j as usize])?)?;
         }
-        if !within(p.row_bounds(), i, sum, q)? {
-            return None;
-        }
+        within(p.row_bounds(), i, sum, q)?;
     }
     Some(())
 }
@@ -52,15 +68,15 @@ pub(super) fn verifies(p: &Problem, x: &[i128], q: i128, d: &[i128]) -> Option<(
     contains(p, x, q)?;
     contains(p, d, 0)?;
 
-    let mut slope = 0i128;
+    let mut slope = Sum::default();
 
     for (&c, &v) in p.objective().iter().zip(d) {
-        slope = slope.checked_add(integer(c)?.checked_mul(v)?)?;
+        slope.add(product(c, v)?)?;
     }
     (if p.sense().sign() > 0. {
-        slope < 0
+        slope.value < 0
     } else {
-        slope > 0
+        slope.value > 0
     })
     .then_some(())
 }
@@ -346,6 +362,30 @@ mod tests {
         ] {
             assert!(!altered.verify(&p));
         }
+    }
+
+    #[test]
+    fn replay_uses_the_represented_coefficients_and_fractional_bounds() {
+        let p = Problem::minimize(
+            vec![0., -0.5],
+            Csr::from_triplets(1, 2, [(0, 0, 0.1)]).unwrap(),
+            Bounds::equal_to(vec![0.05]).unwrap(),
+            Bounds::new(vec![0.5, 0.], vec![0.5, f64::INFINITY]).unwrap(),
+        )
+        .unwrap();
+        let unit = 1_i128 << 110;
+        assert!(verifies(&p, &[unit, 0], 2 * unit, &[0, 1]).is_some());
+        assert!(verifies(&p, &[unit - 1, 0], 2 * unit, &[0, 1]).is_none());
+        assert!(verifies(&p, &[unit, 0], 2 * unit, &[1, 1]).is_none());
+
+        let rounded = Problem::minimize(
+            vec![0., -1.],
+            Csr::from_triplets(1, 2, [(0, 0, 0.1)]).unwrap(),
+            Bounds::equal_to(vec![0.3]).unwrap(),
+            Bounds::free(2),
+        )
+        .unwrap();
+        assert!(verifies(&rounded, &[3, 0], 1, &[0, 1]).is_none());
     }
 
     #[test]

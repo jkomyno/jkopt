@@ -41,10 +41,10 @@ pub enum Certificate {
         /// An improving recession direction.
         direction: Vec<f64>,
     },
-    /// A feasible half-line on an integral LP, checked with integer arithmetic.
+    /// A feasible half-line on an LP, checked with integer arithmetic.
     /// The point at parameter `t >= 0` is `numerators / denominator + t * direction`.
-    /// Coefficients and finite bounds must be integers with magnitude at most
-    /// 2^53. Replay fails if a product or sum overflows an `i128`.
+    /// Replay uses the exact binary64 coefficients and finite bounds.
+    /// It fails if a required signed significand overflows an `i128`.
     ///
     /// ```
     /// use jkopt::{Bounds, Certificate, Csr, Problem};

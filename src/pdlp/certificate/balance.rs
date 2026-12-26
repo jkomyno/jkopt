@@ -7,13 +7,13 @@ use super::{Certificate, Problem};
 /// value × 2^exponent. Exponents come from at most three binary64
 /// factors, so only the signed significand needs checked arithmetic.
 #[derive(Clone, Copy, Default)]
-struct Sum {
-    value: i128,
-    exponent: i32,
+pub(super) struct Sum {
+    pub(super) value: i128,
+    pub(super) exponent: i32,
 }
 
 impl Sum {
-    fn from_float(x: f64) -> Option<Self> {
+    pub(super) fn from_float(x: f64) -> Option<Self> {
         if !x.is_finite() {
             return None;
         }
@@ -41,7 +41,7 @@ impl Sum {
         })
     }
 
-    fn add(&mut self, term: Self) -> Option<()> {
+    pub(super) fn add(&mut self, term: Self) -> Option<()> {
         if term.value == 0 {
             return Some(());
         }
