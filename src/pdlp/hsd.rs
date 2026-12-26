@@ -1753,13 +1753,6 @@ impl Session {
         (x, y)
     }
 
-    /// Maps a scaled ray to original units; only its direction matters.
-    fn ray(&self, x: &[f64], y: &[f64]) -> (Vec<f64>, Vec<f64>) {
-        let (mut x, mut y) = (x.to_vec(), y.to_vec());
-        self.scaling.to_original(&mut x, &mut y);
-        (x, y)
-    }
-
     fn run(
         &mut self,
         problem: &Problem,
@@ -2063,10 +2056,10 @@ impl Session {
 
         let mut scaled_aty = vec![0.0; cols];
 
-        for (x, y) in rays {
+        for (mut x, mut y) in rays {
             embedding.at.mul_vec(&y, &mut scaled_aty);
             embedding.a.mul_vec(&x, &mut scaled_ax);
-            let (x, y) = self.ray(&x, &y);
+            self.scaling.to_original(&mut x, &mut y);
             self.scaling
                 .original_products(&mut scaled_ax, &mut scaled_aty);
             let (ax, aty) = (&scaled_ax, &scaled_aty);
