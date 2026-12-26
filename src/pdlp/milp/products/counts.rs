@@ -16,6 +16,7 @@ impl Group {
         self.negative = self.changes.partition_point(|v| v.0 < 0.);
         let mut cost = 0.;
         let mut mask = 0;
+
         for term in &mut self.changes {
             cost = (cost + term.0).next_down();
             mask |= term.1;
@@ -25,6 +26,7 @@ impl Group {
 
     fn price(&self, minimum: usize, maximum: usize) -> Option<(f64, u128)> {
         let maximum = maximum.min(self.changes.len());
+
         if minimum > maximum {
             return None;
         }
@@ -50,22 +52,27 @@ impl Counts {
         let mut group = vec![0; n];
         let mut lower = [0; 2];
         let mut upper = [n; 2];
+
         for i in 0..2 {
             let mut sign = None;
+
             for (g, w) in group.iter_mut().zip(&rows.columns) {
                 if w[i] != 0. {
                     if w[i].abs() != 1. || sign.replace(w[i]).is_some_and(|s| s != w[i]) {
                         return None;
                     }
+
                     *g |= 1 << i;
                 }
             }
+
             if sign == Some(-1.) {
                 lower[i] = (-rows.upper[i]).ceil() as usize;
             } else {
                 upper[i] = rows.upper[i].floor() as usize;
             }
         }
+
         Some(Self {
             group,
             choices: Default::default(),
@@ -80,6 +87,7 @@ impl Counts {
         }
 
         let mut base = 0.;
+
         for (i, (&[off, on], &g)) in cost.iter().zip(&self.group).enumerate() {
             base = (base + off).next_down();
             self.choices[g]
@@ -95,23 +103,28 @@ impl Counts {
         base = (base + cost).next_down();
         let mut best = (f64::INFINITY, 0);
         let last = both.changes.len().min(self.upper[0]).min(self.upper[1]);
+
         for shared in 0..=last {
             let Some((a, x)) =
                 first.price(self.lower[0].saturating_sub(shared), self.upper[0] - shared)
             else {
                 continue;
             };
+
             let Some((b, y)) =
                 second.price(self.lower[1].saturating_sub(shared), self.upper[1] - shared)
             else {
                 continue;
             };
+
             let (c, z) = both.price(shared, shared).unwrap();
             let total = [a, b, c].into_iter().fold(base, |p, q| (p + q).next_down());
+
             if total < best.0 {
                 best = (total, mask | x | y | z);
             }
         }
+
         best
     }
 }
@@ -132,6 +145,7 @@ mod tests {
             [8., 8.],
             [-5., -7.],
         ];
+
         for signs in [[1., 1.], [-1., 1.], [1., -1.], [-1., -1.]] {
             let columns: Vec<_> = (0..terms.len())
                 .map(|i| {
@@ -152,13 +166,16 @@ mod tests {
                         ],
                     };
                     let mut counts = Counts::read(&budget).unwrap();
+
                     for costs in [terms, terms.map(|[a, b]| [b, a])] {
                         let (bound, mask) = counts.minimize(&costs);
                         let cost = |bits: u128| {
                             let mut slack = budget.upper;
                             let mut value = 0.;
+
                             for (i, pair) in costs.iter().enumerate() {
                                 let on = bits & (1 << i) != 0;
+
                                 if on {
                                     for (v, w) in slack.iter_mut().zip(columns[i]) {
                                         *v -= w;
@@ -166,6 +183,7 @@ mod tests {
                                 }
                                 value += pair[usize::from(on)];
                             }
+
                             if slack[0].min(slack[1]) < 0. {
                                 f64::INFINITY
                             } else {
@@ -175,6 +193,7 @@ mod tests {
                         let optimum = (0..256).map(cost).fold(f64::INFINITY, f64::min);
                         assert_eq!(cost(mask), optimum);
                         assert!(bound <= optimum);
+
                         if optimum.is_finite() {
                             assert!(optimum - bound < 1e-10);
                         }

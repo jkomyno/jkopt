@@ -319,6 +319,7 @@ impl Embedding {
                     add(xt, c, lower, upper);
                 }
             }
+
             (value, slope)
         })
     }
@@ -3439,6 +3440,7 @@ mod tests {
             ),
             (vec![0.], vec![0.]),
         );
+
         let steps = Steps {
             primal: 0.5,
             dual: 0.5,

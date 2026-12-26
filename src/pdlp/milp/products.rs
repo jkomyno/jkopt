@@ -104,23 +104,29 @@ impl Model {
     // intersection for the current assignment before bisecting.
     fn split(&self, p: &Problem, interval: Interval, best: Option<&Incumbent>) -> f64 {
         let mid = interval.lo.midpoint(interval.hi);
+
         if interval.lo < 0. && interval.hi > 0. {
             return 0.;
         }
+
         let Some(pt) = best else {
             return mid;
         };
 
         let mut lines = Vec::new();
+
         for s in &self.switches {
             let on = pt.x[s.bit] == 1.;
+
             for loss in &s.losses {
                 lines.push(loss.line(on, mid));
             }
         }
+
         lines.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
         let k = p.objective()[self.threshold] as usize;
         let count = k.min(lines.iter().take_while(|(v, _)| *v > 0.).count());
+
         if count == 0 {
             return mid;
         }
@@ -130,7 +136,9 @@ impl Model {
             .copied()
             .filter(|x| x.0 > 0.)
             .unwrap_or_default();
+
         let d = mid + (c - a) / (b - e);
+
         if (d - mid).abs() <= 0.45 * (interval.hi - interval.lo) {
             d
         } else {
@@ -148,26 +156,32 @@ impl Model {
         incumbent: Option<&Incumbent>,
     ) -> Vec<[Option<&Loss>; 2]> {
         let mut order = Vec::new();
+
         let mut support = vec![[None; 2]; self.switches.len()];
 
         for (i, s) in self.switches.iter().enumerate() {
             let mut rows = [None; 2];
             let mut values = [0.; 2];
+
             for loss in &s.losses {
                 for j in 0..2 {
                     let v = loss.line(j == 1, d).0;
+
                     if v > values[j] {
                         rows[j] = Some(loss);
                         values[j] = v;
                     }
                 }
             }
+
             let rank = incumbent.map_or(values[0].min(values[1]), |pt| {
                 values[usize::from(pt.x[s.bit] == 1.)]
             });
             order.push((rank, i, rows));
         }
+
         order.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+
         for (_, i, rows) in order
             .into_iter()
             .take(p.objective()[self.threshold] as usize)
@@ -180,6 +194,7 @@ impl Model {
     fn point(&self, p: &Problem, ids: &[usize], mask: u128, x: [f64; 2]) -> Option<Incumbent> {
         let mut z = vec![0.; p.num_vars()];
         let mut residuals = Vec::new();
+
         for (j, v) in self.shared.iter().zip(x) {
             if let Some(j) = j {
                 z[*j] = v;
@@ -187,8 +202,10 @@ impl Model {
         }
         for (i, s) in self.switches.iter().enumerate() {
             let on = mask & (1u128 << i) != 0;
+
             if on {
                 z[s.bit] = 1.;
+
                 for (j, v) in s.product.iter().zip(x) {
                     if let Some(j) = j {
                         z[*j] = v;
@@ -199,11 +216,13 @@ impl Model {
                 residuals.push((loss.value(on, x).next_up().max(0.), loss.slack));
             }
         }
+
         residuals.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
         let t = residuals
             .get(p.objective()[self.threshold] as usize)
             .map_or(0., |r| r.0);
         z[self.threshold] = t;
+
         for (r, j) in residuals {
             if r > t {
                 z[j] = (r - t).next_up();
@@ -230,6 +249,7 @@ impl Model {
         for d in [interval.lo, interval.hi] {
             for v in [bottom, top] {
                 let mut terms = Vec::new();
+
                 for (s, rows) in self.switches.iter().zip(&support) {
                     let on = linear(costs, s.product, d, v, costs[s.bit]);
                     terms.push([
@@ -251,20 +271,24 @@ impl Model {
                         self.cap[1].min(self.cap[0] - d).max((-d).max(0.)),
                     );
                     let u = (d + v).clamp(0., self.cap[0]);
+
                     if let Some(pt) = self.point(p, ids, mask, [u, v])
                         && best.as_ref().is_none_or(|old| pt.objective < old.objective)
                     {
                         if best.is_none() {
                             found();
                         }
+
                         *best = Some(pt);
                     }
                 }
+
                 if bottom == top {
                     break;
                 }
             }
         }
+
         Some(Interval {
             bound: lower.max(interval.bound),
             ..interval
@@ -282,6 +306,7 @@ pub(super) fn trial(
     if stop() {
         return None;
     }
+
     let model = model::read(p, ids)?;
     let mut best = None;
     let mut first = Interval {
@@ -311,12 +336,14 @@ pub(super) fn trial(
     ];
 
     let splits = if ids.len() <= 12 { 4 } else { 64 };
+
     for _ in 0..splits {
         let (i, &interval) = pending
             .iter()
             .enumerate()
             .min_by(|a, b| a.1.bound.total_cmp(&b.1.bound))?;
         let mid = model.split(p, interval, best.as_ref());
+
         if stop()
             || mid <= interval.lo
             || mid >= interval.hi
@@ -352,6 +379,7 @@ pub(super) fn trial(
         ) else {
             break;
         };
+
         pending[i] = left;
         pending.push(right);
     }
@@ -360,5 +388,6 @@ pub(super) fn trial(
         .iter()
         .map(|t| t.bound)
         .fold(f64::INFINITY, f64::min);
+
     Some((best?, lower.is_finite().then_some(lower)))
 }

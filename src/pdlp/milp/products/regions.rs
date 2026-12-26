@@ -41,6 +41,7 @@ impl Line {
         } else {
             (other, self)
         };
+
         if a.slope == b.slope || b.intercept <= a.intercept {
             return None;
         }
@@ -78,11 +79,13 @@ impl Region {
                 [0.; 2],
             )
         };
+
         let mut lines = vec![Line::default()];
         let mut terms = Vec::new();
 
         for s in &model.switches {
             let mut losses = Vec::new();
+
             for r in &s.losses {
                 let both = [
                     Line::lower(axis, h, r.offset, 0., r.shared, [0.; 2]),
@@ -115,21 +118,28 @@ impl Region {
             .slope
             .mul_add(d[usize::from(line.slope >= 0.)], line.intercept)
             .next_up();
+
         if high < 0. {
             return None;
         }
+
         let low = line.minimum(d).max(0.);
+
         costs.clear();
+
         for t in &self.terms {
             let mut price = [0., t.price.minimum(d)];
+
             for &(pair, weight) in &t.losses {
                 for (value, l) in price.iter_mut().zip(pair) {
                     let excess = (l.minimum(d) - high).next_down().max(0.);
                     *value = weight.mul_add(excess, *value).next_down();
                 }
             }
+
             costs.push(price);
         }
+
         let (cost, mask) = counts.minimize(costs);
         let fixed = self
             .threshold
@@ -153,27 +163,34 @@ pub(super) fn trial(
 
     for axis in 0..2 {
         let cap = model.cap[axis];
+
         if cap == 0. {
             continue;
         }
+
         let region = Region::new(model, p, axis);
+
         for (i, &line) in region.lines.iter().enumerate() {
             if stop() {
                 return Some((best?, None));
             }
+
             let crossings = region.lines[..i]
                 .iter()
                 .filter_map(|&l| line.crossing(l, cap));
+
             for d in [[0.; 2], [cap; 2]].into_iter().chain(crossings) {
                 let Some((cost, mask)) = region.price(d, line, &mut costs, &mut counts) else {
                     continue;
                 };
+
                 if cost >= lower && best.is_some() {
                     continue;
                 }
                 lower = lower.min(cost);
                 let mut point = [0.; 2];
                 point[axis] = d[0].midpoint(d[1]);
+
                 if let Some(pt) = model.point(p, ids, mask, point)
                     && best.as_ref().is_none_or(|old| pt.objective < old.objective)
                 {
@@ -185,6 +202,7 @@ pub(super) fn trial(
             }
         }
     }
+
     Some((best?, lower.is_finite().then_some(lower)))
 }
 
@@ -203,6 +221,7 @@ mod tests {
                 intercept: 0.,
                 slope: rise,
             };
+
             let b = Line {
                 intercept,
                 slope: 0.,

@@ -1518,6 +1518,7 @@ fn search(
                 if !original_search || indicators.is_some() {
                     return None;
                 }
+
                 products::trial(
                     problem,
                     integer_columns,

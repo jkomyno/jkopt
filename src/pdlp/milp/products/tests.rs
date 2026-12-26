@@ -12,6 +12,7 @@ fn example(weight: f64, upper: f64) -> Problem {
         bounds.push((lo, hi));
         entries.extend(terms.iter().map(|&(j, a)| (row, j, a)));
     };
+
     let inf = f64::INFINITY;
 
     // u, v, t, s0, s1, b0*u, b1*u, b0*v, b1*v, b0, b1
@@ -24,6 +25,7 @@ fn example(weight: f64, upper: f64) -> Problem {
             add(&[(z, -1.), (j, 1.), (b, 5.)], -inf, upper);
         }
     }
+
     add(&[(2, 1.), (3, 1.), (9, 5.), (5, 1.), (7, -1.)], 10., inf);
     add(
         &[(2, 1.), (4, 1.), (0, -1.), (1, 1.), (6, -1.), (8, 1.)],
@@ -36,7 +38,9 @@ fn example(weight: f64, upper: f64) -> Problem {
     caps[9..].fill(1.);
     let mut cost = vec![0.; 11];
     cost[2..5].fill(1.);
+
     let (lo, hi): (Vec<_>, Vec<_>) = bounds.into_iter().unzip();
+
     Problem::minimize(
         cost,
         Csr::from_triplets(lo.len(), 11, entries).unwrap(),
@@ -75,12 +79,14 @@ fn product_equalities_need_all_three_facets() {
 #[test]
 fn an_interrupted_product_pass_cannot_claim_unvisited_regions() {
     let p = example(1., 5.);
+
     for limit in 0..16 {
         let checks = Cell::new(0);
         let stop = || {
             checks.set(checks.get() + 1);
             checks.get() > limit
         };
+
         if let Some((point, lower)) = trial(&p, &[9, 10], 1e-8, stop, || {}) {
             assert!(lower.is_none_or(|b| b <= 3.));
             assert!(point.objective >= 3. && point.violation == 0.);
@@ -95,6 +101,7 @@ fn priced_switches_bound_every_feasible_assignment() {
         state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
         ((state >> 32) % 23) as f64 - 11.
     };
+
     for n in 2..=10 {
         for _ in 0..18 {
             let columns = (0..n).map(|_| [sample(), sample()]).collect();
@@ -105,22 +112,27 @@ fn priced_switches_bound_every_feasible_assignment() {
             };
             let (bound, chosen) = budget.minimize(&cost, &|| false).unwrap();
             let mut optimum = f64::INFINITY;
+
             for mask in 0..1_u128 << n {
                 let mut value = 0.;
                 let mut slack = budget.upper;
+
                 for (i, pair) in cost.iter().enumerate() {
                     let on = mask & (1 << i) != 0;
                     value += pair[usize::from(on)];
+
                     if on {
                         for (v, w) in slack.iter_mut().zip(budget.columns[i]) {
                             *v -= w;
                         }
                     }
                 }
+
                 if slack.into_iter().all(|v| v >= 0.) {
                     optimum = optimum.min(value);
                 }
             }
+
             assert!(chosen.is_some());
             assert!(bound <= optimum && optimum - bound < 1e-10);
         }

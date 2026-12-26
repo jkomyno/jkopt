@@ -17,11 +17,13 @@ impl Budget {
             .zip(&self.columns)
             .map(|(z, &b)| (z[1] - z[0], b))
             .collect();
+
         let mut best = f64::NEG_INFINITY;
         let mut prices = [0.; 2];
         let mut try_price = |mu: [f64; 2]| {
             if mu.iter().all(|v| (0. ..=1e80).contains(v)) {
                 let mut value = -lagrange(self.upper, mu);
+
                 for &(delta, b) in &terms {
                     value += (delta + lagrange(b, mu)).min(0.);
                 }
@@ -37,19 +39,23 @@ impl Budget {
             if i.is_multiple_of(16) && stop() {
                 return None;
             }
+
             if a != 0. {
                 try_price([-ci / a, 0.]);
             }
+
             if b != 0. {
                 try_price([0., -ci / b]);
             }
             for &(cj, [d, e]) in &terms[..i] {
                 let det = a * e - b * d;
+
                 if det != 0. {
                     try_price([(b * cj - e * ci) / det, (d * ci - a * cj) / det]);
                 }
             }
         }
+
         Some(prices)
     }
 
@@ -65,6 +71,7 @@ impl Budget {
             cost: 0.,
             violation: self.upper.map(|b| -b),
         };
+
         let mut changes = Vec::with_capacity(cost.len());
 
         for (j, (&[off, on], &b)) in cost.iter().zip(&self.columns).enumerate() {
@@ -74,11 +81,13 @@ impl Budget {
             let delta = if chosen { off - on } else { on - off };
             let bit = 1u128 << j;
             floor = (floor + off.min(yes)).next_down();
+
             if chosen {
                 base.add(bit, on, b);
             } else {
                 base.cost = (base.cost + off).next_down();
             }
+
             changes.push(Change {
                 bit,
                 cost: delta.next_down(),
@@ -86,6 +95,7 @@ impl Budget {
                 penalty: (yes - off).abs().next_down().max(0.),
             });
         }
+
         changes.sort_unstable_by(|a, b| a.penalty.total_cmp(&b.penalty));
 
         // A subset is excluded as infeasible only when its downward-
@@ -123,6 +133,7 @@ impl State {
     fn add(&mut self, bit: u128, delta: f64, weight: [f64; 2]) {
         self.mask ^= bit;
         self.cost = (self.cost + delta).next_down();
+
         for (v, w) in self.violation.iter_mut().zip(weight) {
             *v = (*v + w).next_down();
         }
@@ -137,18 +148,23 @@ fn enumerate(
     best: &mut (f64, Option<u128>),
 ) -> f64 {
     *remaining -= 1;
+
     if state.cost < best.0 && state.violation.iter().all(|&v| v <= 0.) {
         *best = (state.cost, Some(state.mask));
     }
+
     let mut omitted = f64::INFINITY;
+
     for (i, c) in changes.iter().enumerate() {
         let lower = (floor + c.penalty).next_down();
+
         if lower >= best.0 {
             break;
         }
         if *remaining == 0 {
             return omitted.min(lower);
         }
+
         let mut next = state;
         next.add(c.bit, c.cost, c.weight);
         omitted = omitted.min(enumerate(&changes[i + 1..], next, lower, remaining, best));

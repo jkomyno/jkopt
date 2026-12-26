@@ -50,6 +50,7 @@ pub(super) fn read(p: &Problem, ids: &[usize]) -> Option<Model> {
 
     let mut role = vec![Role::Unknown; n];
     let mut switches = Vec::new();
+
     for (i, &j) in ids.iter().enumerate() {
         if p.var_bounds().upper()[j] != 1. || role[j] != Role::Unknown {
             return None;
@@ -61,30 +62,38 @@ pub(super) fn read(p: &Problem, ids: &[usize]) -> Option<Model> {
             losses: Vec::new(),
         });
     }
+
     let columns = a.transpose();
     let mut shared = [None; 2];
     let mut cap = [0.; 2];
+
     for r in 0..p.num_rows() {
         let (cols, vs) = a.row(r);
+
         if bounds.upper()[r] != 0. || cols.len() != 2 {
             continue;
         }
+
         let k = usize::from(vs[0] != 1.);
         let z = cols[k] as usize;
         let bit = cols[1 - k] as usize;
         let max = -vs[1 - k];
         let Role::Bit(i) = role[bit] else { continue };
+
         if vs[k] != 1. || max <= 0. || role[z] != Role::Unknown {
             continue;
         }
 
         let rows = columns.row(z).0;
+
         for &idx in rows {
             let (pair, _) = a.row(idx as usize);
+
             if pair.len() != 2 {
                 continue;
             }
             let other = pair[usize::from(pair[0] as usize == z)] as usize;
+
             if !matches!(role[other], Role::Unknown | Role::Shared(_))
                 || !shows(p, idx as usize, &[(z, 1.), (other, -1.)], 0.)
                 || !rows
@@ -106,6 +115,7 @@ pub(super) fn read(p: &Problem, ids: &[usize]) -> Option<Model> {
                     axis
                 }
             };
+
             if switches[i].product[axis].replace(z).is_some() {
                 return None;
             }
@@ -113,12 +123,16 @@ pub(super) fn read(p: &Problem, ids: &[usize]) -> Option<Model> {
             break;
         }
     }
+
     shared[0]?;
+
     let mut threshold = None;
     let mut slacks = Vec::new();
+
     for j in 0..n {
         if role[j] == Role::Unknown {
             let (rows, values) = columns.row(j);
+
             if costs[j] < 1. {
                 return None;
             }
@@ -133,6 +147,7 @@ pub(super) fn read(p: &Problem, ids: &[usize]) -> Option<Model> {
         }
     }
     let threshold = threshold?;
+
     for (r, slack) in slacks {
         if !bounds.lower()[r].is_finite() {
             return None;
@@ -142,9 +157,11 @@ pub(super) fn read(p: &Problem, ids: &[usize]) -> Option<Model> {
             offset: bounds.lower()[r],
             ..Loss::default()
         };
+
         let mut group = None;
         let mut has_threshold = false;
         let (cols, vs) = a.row(r);
+
         for (&j, &v) in cols.iter().zip(vs) {
             let j = j as usize;
             let index = match role[j] {
@@ -167,13 +184,16 @@ pub(super) fn read(p: &Problem, ids: &[usize]) -> Option<Model> {
                 Role::Unknown if j == slack => continue,
                 _ => return None,
             };
+
             if group.replace(index).is_some_and(|old| old != index) {
                 return None;
             }
         }
+
         if !has_threshold {
             return None;
         }
+
         switches[group?].losses.push(loss);
     }
 
@@ -181,9 +201,12 @@ pub(super) fn read(p: &Problem, ids: &[usize]) -> Option<Model> {
         columns: vec![[0.; 2]; ids.len()],
         upper: [0.; 2],
     };
+
     let mut count = 0;
+
     for r in 0..p.num_rows() {
         let (cols, vs) = a.row(r);
+
         if cols.is_empty()
             || !cols
                 .iter()
@@ -191,6 +214,7 @@ pub(super) fn read(p: &Problem, ids: &[usize]) -> Option<Model> {
         {
             continue;
         }
+
         let sign = if bounds.upper()[r].is_finite() {
             budget.upper[count] = bounds.upper()[r];
             1.
@@ -200,16 +224,20 @@ pub(super) fn read(p: &Problem, ids: &[usize]) -> Option<Model> {
         } else {
             continue;
         };
+
         for (&j, &v) in cols.iter().zip(vs) {
             if let Role::Bit(i) = role[j as usize] {
                 budget.columns[i][count] = sign * v;
             }
         }
+
         count += 1;
+
         if count == 2 {
             break;
         }
     }
+
     Some(Model {
         cap,
         shared,
