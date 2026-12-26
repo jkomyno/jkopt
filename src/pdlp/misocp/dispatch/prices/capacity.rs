@@ -8,7 +8,8 @@ use super::{Fleet, Mode, Unit, Work};
 
 // Each additional period can multiply the number of distinct offers.
 // Limit both the vector width and the memory of this optional refinement.
-const PEAKS: usize = 7;
+const PROJECTED: usize = 7;
+const PEAKS: usize = PROJECTED + 1;
 const MAX_STATES: usize = 65_536;
 
 type Capacity = [f64; PEAKS];
@@ -45,7 +46,7 @@ struct Paths {
 }
 
 impl Unit {
-    fn paths(&self, prices: &[f64], peaks: &[Peak; PEAKS]) -> Option<Paths> {
+    fn paths(&self, prices: &[f64], peaks: &[Peak]) -> Option<Paths> {
         let h = prices.len();
         let mut cost = self.interval_cost(prices, Mode::Bound);
         let mut runs: Vec<Vec<Run>> = (0..h).map(|_| Vec::new()).collect();
@@ -65,10 +66,11 @@ impl Unit {
                     continue;
                 }
 
-                let capacity = peaks.map(|p| self.run_capacity(start, end, initial, p.hour));
+                let mut capacity = [0.; PEAKS];
 
-                for (p, q) in peaks.iter().zip(capacity) {
-                    reduced = (-p.premium).mul_add(q, reduced).next_down();
+                for (p, q) in peaks.iter().zip(&mut capacity) {
+                    *q = self.run_capacity(start, end, initial, p.hour);
+                    reduced = (-p.premium).mul_add(*q, reduced).next_down();
                 }
 
                 if !reduced.is_finite() {
@@ -235,7 +237,7 @@ impl Choices {
 
             for j in 0..PEAKS {
                 let q = offer.capacity[j];
-                let share = if q == base[j] {
+                let share = if q == base[j] || prices[j] == 0. {
                     0.
                 } else {
                     ((offer.reduced / total).next_down() * prices[j])
@@ -541,7 +543,7 @@ impl Fleet {
         price: &mut PriceSchedule<'_>,
     ) -> Option<f64> {
         let mut target = gap.end;
-        let graph = self.capacity_graph(prices, startup_price, target, work)?;
+        let graph = self.capacity_graph(prices, startup_price, target, work, PEAKS)?;
 
         loop {
             if let Some(lower) = graph.solve(target, work, Pass::Complete(price)) {
@@ -566,7 +568,7 @@ impl Fleet {
         work: &mut Work<'_>,
         proposal: &mut Vec<u64>,
     ) -> Option<f64> {
-        self.capacity_graph(prices, startup_price, target, work)?
+        self.capacity_graph(prices, startup_price, target, work, PROJECTED)?
             .solve(target, work, Pass::Projected(proposal))
     }
 
@@ -576,28 +578,44 @@ impl Fleet {
         startup_price: f64,
         target: f64,
         work: &mut Work<'_>,
+        count: usize,
     ) -> Option<Relaxation> {
         let marginal = self.marginal();
         let mut candidates: Vec<_> = prices
             .iter()
             .enumerate()
-            .filter_map(|(hour, &price)| {
+            .map(|(hour, &price)| {
                 let premium = if hour == 0 {
                     startup_price - price
                 } else {
                     price - marginal
                 };
 
-                (premium > 0.).then_some(Peak { hour, premium })
+                Peak {
+                    hour,
+                    premium: premium.max(0.),
+                }
             })
             .collect();
 
-        candidates.sort_unstable_by(|a, b| b.premium.total_cmp(&a.premium));
-        let peaks = candidates.first_chunk::<PEAKS>()?;
+        // Keep the preliminary search small. The final pass can
+        // reject a whole subtree by checking one more load, even at
+        // zero premium. Prefer the larger market price in that case.
+        candidates.sort_unstable_by(|a, b| {
+            b.premium
+                .total_cmp(&a.premium)
+                .then_with(|| prices[b.hour].total_cmp(&prices[a.hour]))
+        });
+
+        if candidates.get(PROJECTED - 1)?.premium == 0. {
+            return None;
+        }
+
+        let peaks = &candidates[..count.min(candidates.len())];
         let mut trial = prices.to_vec();
 
         for p in peaks {
-            if p.hour != 0 {
+            if p.hour != 0 && p.premium > 0. {
                 trial[p.hour] = marginal;
             }
         }
@@ -608,7 +626,7 @@ impl Fleet {
     fn cover_hours(
         &self,
         prices: &[f64],
-        peaks: &[Peak; PEAKS],
+        peaks: &[Peak],
         target: f64,
         work: &mut Work<'_>,
         price: Option<&mut PriceSchedule<'_>>,
@@ -626,11 +644,11 @@ impl Fleet {
     fn graph(
         &self,
         prices: &[f64],
-        peaks: &[Peak; PEAKS],
+        peaks: &[Peak],
         target: f64,
         work: &mut Work<'_>,
     ) -> Option<Relaxation> {
-        if !target.is_finite() || !work.take() {
+        if !target.is_finite() || peaks.len() > PEAKS || !work.take() {
             return None;
         }
 
@@ -662,8 +680,15 @@ impl Fleet {
         // Every feasible schedule supplies each load. After discounting
         // capacities, both the excess capacity charge and each unit's
         // extra cost above its cheapest path are nonnegative.
-        let demand = peaks.map(|p| self.demand[p.hour]);
-        let premiums = peaks.map(|p| p.premium);
+        // Empty slots contribute neither demand nor capacity.
+        let mut demand = [0.; PEAKS];
+        let mut premiums = [0.; PEAKS];
+
+        for (j, p) in peaks.iter().enumerate() {
+            demand[j] = self.demand[p.hour];
+            premiums[j] = p.premium;
+        }
+
         let floor = premiums
             .iter()
             .zip(demand)
@@ -751,7 +776,7 @@ impl Relaxation {
 #[cfg(test)]
 mod tests {
     use super::super::super::generator;
-    use super::{Fleet, PEAKS, Pass, Peak, Work};
+    use super::{Fleet, PEAKS, PROJECTED, Pass, Peak, Work};
 
     #[test]
     fn default_choices_are_restored_between_reordered_schedules() {
@@ -968,7 +993,7 @@ mod tests {
             demand: vec![1.; 7],
         };
 
-        let peaks = std::array::from_fn(|hour| Peak { hour, premium: 1. });
+        let peaks: [Peak; PROJECTED] = std::array::from_fn(|hour| Peak { hour, premium: 1. });
         let mut work = Work {
             nodes: 0,
             limit: 1,
@@ -1020,7 +1045,7 @@ mod tests {
             demand: vec![2.; 7],
         };
 
-        let peaks = std::array::from_fn(|hour| Peak { hour, premium: 1. });
+        let peaks: [Peak; PROJECTED] = std::array::from_fn(|hour| Peak { hour, premium: 1. });
         let mut work = Work {
             nodes: 0,
             limit: 100_000,
@@ -1077,6 +1102,35 @@ mod tests {
     }
 
     #[test]
+    fn complete_cover_checks_the_last_load_even_at_zero_premium() {
+        let fleet = Fleet {
+            units: vec![generator(8, false, 0)],
+            demand: vec![0., 0., 0., 0., 0., 0., 0., 1.],
+        };
+
+        // Only the first seven prices carry a positive premium.
+        // The last hour requires the unit to start, at cost 2 + 3.
+        let prices = [6., 6., 6., 6., 6., 6., 6., 0.];
+        let mut work = Work {
+            nodes: 0,
+            limit: 10000,
+            stop: &|| false,
+        };
+
+        let mut visited = 0;
+        let lower = fleet
+            .complete_bound(&prices, 7., 0.0..100., &mut work, &mut |masks, _| {
+                assert_ne!(masks[0] & (1 << 7), 0);
+                visited += 1;
+                Some(5.)
+            })
+            .unwrap();
+
+        assert!(visited > 0);
+        assert!(lower <= 5. && 5. - lower < 1e-10);
+    }
+
+    #[test]
     fn seven_hour_cover_bounds_sampled_switches_and_ramps() {
         // Enumerate each unit directly at outputs 0, 1 and 2. The initially
         // online unit starts at 3 and may shut down after the first hour.
@@ -1122,7 +1176,7 @@ mod tests {
             demand: vec![0.; 7],
         };
 
-        let peaks = std::array::from_fn(|hour| Peak {
+        let peaks: [Peak; PROJECTED] = std::array::from_fn(|hour| Peak {
             hour,
             premium: [7., 8., 1., 0.5, 0.75, 4., 2.][hour],
         });
@@ -1139,7 +1193,7 @@ mod tests {
         let pairs = left.iter().cycle().zip(right.iter().rev().cycle());
 
         for (&(x, a), &(y, b)) in pairs.take(left.len().max(right.len())) {
-            for j in 0..PEAKS {
+            for j in 0..PROJECTED {
                 fleet.demand[j] = x[j] + y[j];
             }
             let lower = fleet
