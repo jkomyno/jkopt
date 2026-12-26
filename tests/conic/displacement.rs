@@ -298,13 +298,14 @@ fn an_affine_recession_ray_needs_a_base_and_a_homogeneous_direction() {
     );
 
     let curved = flat_cone();
-    let null_ray = |d| Certificate::Unbounded {
+    let null_ray = |dx, dy| Certificate::Unbounded {
         feasible: vec![1., 1.],
-        direction: vec![d, 1.],
+        direction: vec![dx, dy],
     };
-    assert!(null_ray(1.).verify(&curved));
-    assert!(!null_ray(1_f64.next_up()).verify(&curved));
-    assert!(!null_ray(1_f64.next_down()).verify(&curved));
+    assert!(null_ray(1., 1.).verify(&curved));
+    assert!(null_ray(0.1, 0.1).verify(&curved));
+    assert!(!null_ray(1_f64.next_up(), 1.).verify(&curved));
+    assert!(!null_ray(1_f64.next_down(), 1.).verify(&curved));
     assert!(!ray(1., 1.).verify(&curved));
 }
 

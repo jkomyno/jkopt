@@ -302,8 +302,6 @@ fn lorentz(mut values: impl ExactSizeIterator<Item = Interval>) -> bool {
         return false;
     }
 
-    // Squaring equal coordinates can create an artificial gap when
-    // the square is inexact. A two-dimensional cone needs no products.
     if values.len() == 1 {
         return values
             .next()

@@ -185,6 +185,10 @@ def linear_form(a, n):
     return "(" + " + ".join(f"{number(v)} * x {i}" for i, v in enumerate(a)) + ")"
 
 
+def linear_slacks(rows, n):
+    return [f"({number(b)} - {linear_form(a, n)})" for a, b in rows]
+
+
 def objective(problem):
     n = len(problem.linear)
     cost = f"{number(problem.offset)} + {linear_form(problem.linear, n)}"
@@ -223,7 +227,7 @@ def emit(problem, witness, reported=None, *, refute=None):
         raise ValueError("invalid point dimension")
 
     cost = objective(problem)
-    slack = [f"({number(b)} - {linear_form(a, n)})" for a, b in problem.rows]
+    slack = linear_slacks(problem.rows, n)
     conditions = [f"0 ≤ {term}" for term in slack]
     terms = []
     for i, price in witness.prices:

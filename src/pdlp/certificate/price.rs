@@ -130,8 +130,6 @@ pub(super) fn box_minimum(
     (bound.unwrap_or(f64::NEG_INFINITY), magnitude)
 }
 
-// Only an unresolved price needs column access. Choose the exact minimizing
-// endpoints before accumulating all products in the original coordinates.
 fn exact_minimum(p: &Problem, vars: &Bounds, y: &[f64], tail: &[f64], sign: f64) -> Option<f64> {
     if !y.iter().chain(tail).all(|v| v.is_finite()) {
         return None;

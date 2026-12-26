@@ -1,6 +1,6 @@
 """Exact proofs for infeasibility and unboundedness in original coordinates."""
 
-from certificate import cone_terms, hypothesis, linear_form, number, objective
+from certificate import cone_terms, hypothesis, linear_slacks, number, objective
 
 
 def dot(coefficients, values):
@@ -17,7 +17,7 @@ def row_slacks(problem):
     n = len(problem.linear)
     if not n or problem.integers:
         raise ValueError("expected a continuous model")
-    return [f"({number(b)} - {linear_form(a, n)})" for a, b in problem.rows]
+    return linear_slacks(problem.rows, n)
 
 
 def infeasible(problem, prices, *, dual_cones=()):

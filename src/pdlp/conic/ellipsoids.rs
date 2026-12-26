@@ -1,6 +1,6 @@
 //! Ellipsoid separation and linear objectives over independent diagonal ellipsoids.
 
-use super::super::{Instant, Point, Problem, Settings, rounding};
+use super::super::{Instant, Point, Problem, Settings, rounding, socp_certificate};
 use super::{cone_norm, exhausted, project_cone};
 use crate::{Certificate, Csr};
 
@@ -146,10 +146,10 @@ impl<'a> Separation<'a> {
             return None;
         }
 
+        let mut y = vec![0.; p.num_rows()];
+
         for bits in [30, 22, 14] {
             let grid = f64::from(1 << bits);
-
-            let mut y = vec![0.; p.num_rows()];
             let (prices, cones) = y.split_at_mut(v.len());
 
             for (price, &value) in prices.iter_mut().zip(&v) {
@@ -162,10 +162,8 @@ impl<'a> Separation<'a> {
                 *value = -*value;
             }
 
-            let proof = Certificate::Infeasible { y };
-
-            if proof.verify(p) {
-                return Some(proof);
+            if socp_certificate::separates(p, &y) {
+                return Some(Certificate::Infeasible { y });
             }
         }
 

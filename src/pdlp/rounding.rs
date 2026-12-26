@@ -58,6 +58,15 @@ pub(super) struct FilteredDot {
 }
 
 impl FilteredDot {
+    pub(super) fn from_terms(terms: impl IntoIterator<Item = [f64; 2]>) -> Self {
+        let mut dot = Self::default();
+
+        for [a, b] in terms {
+            dot.add(a, b);
+        }
+        dot
+    }
+
     #[inline]
     pub(super) fn add(&mut self, a: f64, b: f64) {
         if (a * b).abs() < TINY && a != 0. && b != 0. {

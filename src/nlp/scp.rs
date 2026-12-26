@@ -31,19 +31,17 @@ pub(super) fn length(step: &[f64], scale: f64) -> f64 {
     norm(&step[..last]).max(step[last].abs() / scale)
 }
 
+fn half_widths(n: usize, radius: f64, scale: f64) -> impl Fn(usize) -> f64 {
+    move |i| if i + 1 == n { radius * scale } else { radius }
+}
+
 pub(super) fn restrict(
     model: &Model<'_>,
     p: &Point,
     radius: f64,
     scale: f64,
 ) -> Result<Bounds, SqpError> {
-    let half_width = |i| {
-        if i + 1 == p.x.len() {
-            radius * scale
-        } else {
-            radius
-        }
-    };
+    let half_width = half_widths(p.x.len(), radius, scale);
 
     Bounds::new(
         p.x.iter()
@@ -125,14 +123,6 @@ pub(super) fn solve<'a>(
             radius,
             device,
             prices: &y,
-        };
-
-        let half_width = |i| {
-            if i + 1 == p.x.len() {
-                radius * scale
-            } else {
-                radius
-            }
         };
 
         let bounds = restrict(model, &p, radius, scale)?;
@@ -296,6 +286,7 @@ pub(super) fn solve<'a>(
                 let mut next = model.derivatives(&q.x)?;
                 let mut agreement = agreement;
                 let reset = lifting.as_deref().and_then(|lift| {
+                    let half_width = half_widths(p.x.len(), radius, scale);
                     lift.reset(model, (previous, previous_price), &y, &q, &next, |trial| {
                         let score = ratio(trial);
                         score.is_finite()
@@ -328,24 +319,13 @@ pub(super) fn solve<'a>(
                         .zip(&q.x)
                         .all(|(a, b)| (a - b).abs() <= settings.step_tolerance * (1. + a.abs()));
 
-                let mut displacement: Vec<_> = q.x.iter().zip(&p.x).map(|(a, b)| a - b).collect();
-                let change = next
-                    .lagrangian_gradient(&y)
-                    .iter()
-                    .zip(d.lagrangian_gradient(&y).iter())
-                    .map(|(a, b)| a - b)
-                    .collect();
-
-                // The Lagrangian is affine in the epigraph. Its change
-                // carries no information about curvature in the controls.
-                if epigraph {
-                    displacement[p.x.len() - 1] = 0.;
-                }
-                b.update(&displacement, change, lifting.as_deref());
-
-                if epigraph && let Hessian::Scaled(metric) = &mut b {
-                    metric.set_epigraph(p.x.len(), scale.recip());
-                }
+                b.update_accepted(
+                    (&p, &d),
+                    (&q, &next),
+                    &y,
+                    epigraph.then_some(scale),
+                    lifting.as_deref(),
+                );
 
                 d = next;
                 p = q;

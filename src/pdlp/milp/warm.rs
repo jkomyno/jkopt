@@ -246,8 +246,6 @@ fn transfer(previous: &Problem, next: &Problem) -> Transfer {
     let a = previous.var_bounds();
     let b = next.var_bounds();
 
-    // Only a proper subproblem can use the stronger weight. Repeating
-    // an identical box can repeat the same probes in the new tree.
     if a != b
         && previous.objective() == next.objective()
         && previous.row_bounds() == next.row_bounds()
@@ -284,6 +282,35 @@ mod tests {
     use super::*;
     use crate::{Bounds, Csr};
 
+    fn bounded_column(upper: f64) -> Problem {
+        Problem::maximize(
+            vec![1.],
+            Csr::from_triplets(1, 1, [(0, 0, 1.)]).unwrap(),
+            Bounds::at_most(vec![2.]).unwrap(),
+            Bounds::new(vec![0.], vec![upper]).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn only_a_strict_variable_bounds_restriction_gets_full_weight() {
+        let p = bounded_column(3.);
+        let mut restricted = bounded_column(1.);
+
+        assert!(matches!(transfer(&p, &p), Transfer::Drift));
+        assert!(matches!(transfer(&p, &restricted), Transfer::Restriction));
+        assert!(matches!(transfer(&restricted, &p), Transfer::Drift));
+
+        let mut changed_row = restricted.clone();
+        changed_row
+            .set_row_bounds(Bounds::at_most(vec![0.]).unwrap())
+            .unwrap();
+        assert!(matches!(transfer(&p, &changed_row), Transfer::Drift));
+
+        restricted.set_objective(vec![2.]).unwrap();
+        assert!(matches!(transfer(&p, &restricted), Transfer::Drift));
+    }
+
     #[test]
     fn cosine_handles_extreme_scales_and_the_default_boundary() {
         let tiny = f64::from_bits(1);
@@ -297,14 +324,7 @@ mod tests {
 
     #[test]
     fn stored_points_are_never_rounded_to_obtain_a_cutoff() {
-        let p = Problem::maximize(
-            vec![1.],
-            Csr::from_triplets(1, 1, [(0, 0, 1.)]).unwrap(),
-            Bounds::at_most(vec![2.]).unwrap(),
-            Bounds::new(vec![0.], vec![3.]).unwrap(),
-        )
-        .unwrap();
-
+        let p = bounded_column(3.);
         let mut state = MilpWarmState::new();
         state.solve(&p, &[0], Settings::default(), 100).unwrap();
         state.last.as_mut().unwrap().pool[0].x[0] = 2. - 1e-12;

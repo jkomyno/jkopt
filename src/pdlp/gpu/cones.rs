@@ -21,10 +21,9 @@ pub(super) struct Cones<T> {
     // every member of these blocks, including the head, is marked as tail.
     long: Option<(Buffer<u32>, u32)>,
     medium: Option<(Buffer<u32>, u32)>,
-    scalar: bool,
     row_grid: (CubeCount, CubeDim),
     // 0 on box rows, 1 on tails, exclusive end on each head (always >= 2).
-    end: Buffer<u32>,
+    scalar_end: Option<Buffer<u32>>,
     shift: Buffer<T>,
 }
 
@@ -95,9 +94,8 @@ impl<T: GpuReal> Cones<T> {
         Some(Self {
             long: (!long.is_empty()).then(|| (Buffer::upload(client, &long), block)),
             medium: (!medium.is_empty()).then(|| (Buffer::upload(client, &medium), width)),
-            scalar: scalar_rows != 0,
             row_grid: grid(client, rows),
-            end: Buffer::upload(client, &end),
+            scalar_end: (scalar_rows != 0).then(|| Buffer::upload(client, &end)),
             shift: Buffer::reserve(client, rows),
         })
     }
@@ -113,18 +111,7 @@ impl<T: GpuReal> Cones<T> {
         steps: Steps,
     ) {
         let client = &engine.client;
-        let (count, dim) = self.row_grid.clone();
-        row_products::launch::<T, M>(
-            client,
-            count,
-            dim,
-            activity.ptr.arg(),
-            activity.idx.arg(),
-            activity.val.arg(),
-            activity.vector.arg(),
-            engine.candidate_y.arg(),
-            activity.summed,
-        );
+        activity.launch(client, self.row_grid.clone(), &engine.candidate_y);
 
         self.project(
             client,
@@ -178,16 +165,16 @@ impl<T: GpuReal> Cones<T> {
                 T::from_f64(sigma),
             );
         }
-        if !self.scalar {
+        let Some(end) = &self.scalar_end else {
             return;
-        }
+        };
 
         let (count, dim) = self.row_grid.clone();
         project::launch::<T>(
             client,
             count,
             dim,
-            self.end.arg(),
+            end.arg(),
             self.shift.arg(),
             rows.arg(),
             y.arg(),

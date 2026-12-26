@@ -507,6 +507,22 @@ struct Product<'a, T, M = T> {
     summed: bool,
 }
 
+impl<T: GpuReal, M: GpuReal> Product<'_, T, M> {
+    fn launch(&self, client: &Client, (count, dim): (CubeCount, CubeDim), output: &Buffer<T>) {
+        row_products::launch::<T, M>(
+            client,
+            count,
+            dim,
+            self.ptr.arg(),
+            self.idx.arg(),
+            self.val.arg(),
+            self.vector.arg(),
+            output.arg(),
+            self.summed,
+        );
+    }
+}
+
 impl<T: GpuReal, M: GpuReal> DeviceCsr<T, M> {
     fn upload(client: &Client, matrix: &Csr<M>) -> Self {
         Self {

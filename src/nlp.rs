@@ -392,6 +392,34 @@ impl Hessian {
             Self::Scaled(metric) => metric.update(step, &change),
         }
     }
+
+    fn update_accepted(
+        &mut self,
+        (p, d): (&Point, &Derivatives),
+        (q, next): (&Point, &Derivatives),
+        prices: &[f64],
+        epigraph_scale: Option<f64>,
+        lifting: Option<&Lifting<'_>>,
+    ) {
+        let mut displacement: Vec<_> = q.x.iter().zip(&p.x).map(|(a, b)| a - b).collect();
+        let change = next
+            .lagrangian_gradient(prices)
+            .iter()
+            .zip(d.lagrangian_gradient(prices).iter())
+            .map(|(a, b)| a - b)
+            .collect();
+
+        // The Lagrangian is affine in the epigraph. Its change
+        // carries no information about curvature in the controls.
+        if epigraph_scale.is_some() {
+            displacement[p.x.len() - 1] = 0.;
+        }
+        self.update(&displacement, change, lifting);
+
+        if let (Some(scale), Self::Scaled(metric)) = (epigraph_scale, self) {
+            metric.set_epigraph(p.x.len(), scale.recip());
+        }
+    }
 }
 
 fn identity(n: usize) -> Vec<f64> {

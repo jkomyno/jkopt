@@ -217,19 +217,18 @@ theorem gridWitness : 0 < (1/20 - {cell} : ℝ) := by
                     check("import Jkopt\nopen Jkopt\n" + code, ["result"])
 
     def test_coupled_qp_ray(self):
-        def replay(cross, step):
-            data = [-1, -1, 1, -1, 0, 1, cross, cross, 1, 0, 0, 1, step]
+        def replay(*, cross=-1, row_coefficient=-1):
+            data = [-1, -1, 1, row_coefficient, 0, 1, cross, cross, 1, 0, 0, 1, 1]
             line = "QpUnbounded " + " ".join(
                 f"{Word.double(v).bits:016x}" for v in data
             )
             check("import Jkopt\nopen Jkopt\n" + qp_ray(line), ["result"])
 
-        replay(-1, 1)
-        # A nonzero quadratic term breaks the slope identity even on the equality.
+        replay()
         with self.assertRaisesRegex(RuntimeError, "error:"):
-            replay(0, 1)
+            replay(cross=0)
         with self.assertRaisesRegex(RuntimeError, "error:"):
-            replay(-1, 1 + 2**-52)
+            replay(row_coefficient=-1 + 2**-53)
 
     def test_opposing_cone_ray(self):
         def replay(head, tail):

@@ -483,24 +483,13 @@ pub(super) fn solve<'a>(
             #[cfg(feature = "trajectory-check")]
             crate::trajectory::profile::restored();
         } else {
-            let mut displacement: Vec<_> = q.x.iter().zip(&p.x).map(|(a, b)| a - b).collect();
-            let change = next
-                .lagrangian_gradient(&y)
-                .iter()
-                .zip(d.lagrangian_gradient(&y).iter())
-                .map(|(a, b)| a - b)
-                .collect();
-
-            if scenarios > 1 {
-                displacement[p.x.len() - 1] = 0.;
-            }
-            b.update(&displacement, change, lifting.as_deref());
-
-            if scenarios > 1
-                && let Hessian::Scaled(metric) = &mut b
-            {
-                metric.set_epigraph(p.x.len(), scale.recip());
-            }
+            b.update_accepted(
+                (&p, &d),
+                (&q, &next),
+                &y,
+                (scenarios > 1).then_some(scale),
+                lifting.as_deref(),
+            );
         }
 
         if trust.is_some() && scp::length(&search.step, scale) >= 0.8 * radius {

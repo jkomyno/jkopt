@@ -688,19 +688,17 @@ pub(super) fn from_step(
     }
 
     let direction = checked_ray(step.x.clone(), |d| !expired() && improves(p, d))?;
-    let origin = bounds
-        .lower()
-        .iter()
-        .zip(bounds.upper())
-        .map(|(&l, &u)| 0_f64.clamp(l, u))
-        .collect();
+    let origin = std::iter::once_with(|| {
+        bounds
+            .lower()
+            .iter()
+            .zip(bounds.upper())
+            .map(|(&l, &u)| 0_f64.clamp(l, u))
+            .collect()
+    });
+    let bases = [&center.x, &candidate.x].into_iter().cloned().chain(origin);
 
-    unbounded(
-        p,
-        [center.x.clone(), candidate.x.clone(), origin],
-        direction,
-        expired,
-    )
+    unbounded(p, bases, direction, expired)
 }
 
 pub(super) fn detect(

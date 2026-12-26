@@ -1677,8 +1677,6 @@ impl Pdhg {
                 break Status::TimeLimit;
             }
 
-            // Save original-unit coordinates and prices together. Leave
-            // the active candidate and restart decisions unchanged.
             if settings.precision == Precision::F32 {
                 if let Some((point, previous)) = &mut best {
                     if kkt.worst() < previous.worst() {
@@ -1868,7 +1866,6 @@ impl Pdhg {
                 epoch_error = Some((error, error));
 
                 if iterations >= stop {
-                    // A final step also needs a grade for the limit report.
                     refinement
                         .as_ref()
                         .unwrap_or(&self.engine)
@@ -2078,8 +2075,6 @@ impl Pdhg {
             self.weight = PrimalWeight::INITIAL;
             self.restarted = false;
         } else {
-            // Resume from the last check. Returning to the best point here
-            // could repeat a short batch forever after a temporary increase.
             center.x.copy_from_slice(&candidate.x);
             center.y.copy_from_slice(&candidate.y);
         }

@@ -652,7 +652,7 @@ mod tests {
 
         let mut brancher = Brancher::new(9, 1).unwrap();
         assert_eq!(brancher.import(&history, None, Transfer::Drift), 9);
-        brancher
+        let decision = brancher
             .choose(
                 &p,
                 &parent,
@@ -669,7 +669,7 @@ mod tests {
                 },
             )
             .unwrap();
-        assert_eq!(result.nodes, 6);
+        assert_eq!(decision.children, [5., 5.]);
     }
 
     #[test]

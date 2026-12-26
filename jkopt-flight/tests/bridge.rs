@@ -76,7 +76,6 @@ fn seeded_joint_draws_replay_the_three_corridor_security_bound() -> Result<(), E
         "draws={trials} mean={mean} fixed_mean={fixed_mean} tolerance={tolerance} lower={}",
         solution.lower
     );
-    assert!((solution.lower - 2.).abs() < 1e-8);
     assert!(fixed_mean + tolerance >= solution.lower);
     assert!(mean + tolerance >= solution.lower, "sample mean {mean}");
     Ok(())

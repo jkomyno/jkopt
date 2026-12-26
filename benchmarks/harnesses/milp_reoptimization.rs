@@ -50,8 +50,27 @@ fn optimum(p: &Problem, activities: &[[f64; ROWS]]) -> f64 {
     best
 }
 
-fn series(family: &str, activities: &[[f64; ROWS]]) -> Vec<(Problem, f64)> {
-    let n = N + usize::from(family == "bounds");
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Family {
+    Objective,
+    Rhs,
+    Bounds,
+}
+
+impl Family {
+    const ALL: [Self; 3] = [Self::Objective, Self::Rhs, Self::Bounds];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Objective => "objective",
+            Self::Rhs => "rhs",
+            Self::Bounds => "bounds",
+        }
+    }
+}
+
+fn series(family: Family, activities: &[[f64; ROWS]]) -> Vec<(Problem, f64)> {
+    let n = N + usize::from(family == Family::Bounds);
     let entries =
         (0..ROWS).flat_map(|i| (0..n).map(move |j| (i, j, if j == N { 1. } else { weight(i, j) })));
     let matrix = Csr::from_triplets(ROWS, n, entries).unwrap();
@@ -60,7 +79,7 @@ fn series(family: &str, activities: &[[f64; ROWS]]) -> Vec<(Problem, f64)> {
 
     let mut upper = vec![1.; n];
 
-    if family == "bounds" {
+    if family == Family::Bounds {
         costs.push(EXTRA_PROFIT);
         upper[N] = 51.;
     }
@@ -69,11 +88,11 @@ fn series(family: &str, activities: &[[f64; ROWS]]) -> Vec<(Problem, f64)> {
         .map(|step| {
             if step > 0 {
                 match family {
-                    "objective" => {
+                    Family::Objective => {
                         let j = 5 * step % N;
                         costs[j] = 10. + (costs[j] - 10. + 13.) % 29.;
                     }
-                    "rhs" => {
+                    Family::Rhs => {
                         let i = step % ROWS;
                         rhs[i] += if (step / ROWS + 3 * i) % 14 < 7 {
                             4.
@@ -81,8 +100,7 @@ fn series(family: &str, activities: &[[f64; ROWS]]) -> Vec<(Problem, f64)> {
                             -4.
                         };
                     }
-                    "bounds" => upper[N] -= 1.,
-                    _ => unreachable!(),
+                    Family::Bounds => upper[N] -= 1.,
                 }
             }
 
@@ -370,16 +388,15 @@ fn trial(cases: &[(Problem, f64)], family: &str, budget: Budget, trial: usize) {
     }
 }
 
-// Apply each recorded schedule to both methods. Start two empty histories
-// and let them evolve independently through the same sequence of limits.
 fn replay(schedules: &str, activities: &[[f64; ROWS]]) {
     println!(
         "trial\tfamily\tschedule\tpool_error\twarm_error\tstronger\ttied\tweaker\tpool_proofs\twarm_proofs"
     );
     let mut count = 0;
 
-    for family in ["objective", "rhs", "bounds"] {
+    for family in Family::ALL {
         let cases = series(family, activities);
+        let family = family.name();
         let ids = (0..cases[0].0.num_vars()).collect::<Vec<_>>();
 
         for line in schedules.lines().skip(1) {
@@ -485,12 +502,12 @@ fn main() {
         "trial\tfamily\tbudget\tmode\tfrom\tto\tnodes\tseconds\tsolved\tproof_s\treltime\tgap\tnofeas\tscore\tdual_error\tseeded\treused\trejected"
     );
 
-    for family in ["objective", "rhs", "bounds"] {
+    for family in Family::ALL {
         let cases = series(family, &activities);
 
         for budget in budgets {
             for number in 1..=trials {
-                trial(&cases, family, budget, number);
+                trial(&cases, family.name(), budget, number);
             }
         }
     }

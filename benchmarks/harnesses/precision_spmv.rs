@@ -16,20 +16,10 @@ fn sample<T: GpuReal, M: GpuReal>(client: &Client, matrix: &Csr<f64>, repeats: u
         .collect();
     let input = Buffer::upload(client, &x);
     let output = Buffer::<T>::reserve(client, matrix.nrows());
-    let (count, dim) = grid(client, matrix.nrows());
+    let row_grid = grid(client, matrix.nrows());
     let launch = || {
-        let p = a.times(client, &input);
-        row_products::launch::<T, M>(
-            client,
-            count.clone(),
-            dim,
-            p.ptr.arg(),
-            p.idx.arg(),
-            p.val.arg(),
-            p.vector.arg(),
-            output.arg(),
-            p.summed,
-        );
+        a.times(client, &input)
+            .launch(client, row_grid.clone(), &output)
     };
     launch();
 

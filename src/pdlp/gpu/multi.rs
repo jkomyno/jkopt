@@ -94,18 +94,7 @@ impl<T: GpuReal> Exchange<T> {
     }
 
     fn start(&self, client: &Client, product: Product<'_, T>) {
-        let (count, dim) = grid(client, self.partial.len);
-        row_products::launch::<T, T>(
-            client,
-            count,
-            dim,
-            product.ptr.arg(),
-            product.idx.arg(),
-            product.val.arg(),
-            product.vector.arg(),
-            self.partial.arg(),
-            product.summed,
-        );
+        product.launch(client, grid(client, self.partial.len), &self.partial);
         client.clone().all_reduce(
             self.partial.handle.clone(),
             self.sum.handle.clone(),

@@ -7,9 +7,7 @@ use world::{Space, budget, run};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let seed = std::env::args()
         .nth(1)
-        .map(|s| s.parse::<u64>())
-        .transpose()?
-        .unwrap_or(42);
+        .map_or(Ok(42), |s| s.parse::<u64>())?;
 
     println!(
         "seed\tspace\ttick\tstatus\tcost\tworst\twarm\titerations\tviolation\tx\ty\tz\tnearest_pursuer"

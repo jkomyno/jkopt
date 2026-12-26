@@ -70,11 +70,13 @@ fn choose_the_best_repriced_point_among_eight_distinct_incumbents() {
 #[test]
 fn changed_column_domains_matrix_or_sense_start_fresh() {
     let mut state = MilpWarmState::default();
-    let p = one(5.);
+    let p = one(4.);
     let lp = state.solve(&p, &[], Settings::default(), 100).unwrap();
-    assert_eq!(lp.incumbent.unwrap().x, [2.5]);
+    assert_eq!(lp.incumbent.unwrap().x, [2.]);
+    assert_eq!(state.pool_len(), 1);
     let integer = state.solve(&p, &[0], Settings::default(), 0).unwrap();
     assert!(integer.incumbent.is_none());
+    assert_eq!(state.similarity(), None);
     assert_eq!(state.pool_len(), 0);
 
     // Both models still admit x = 2.
@@ -122,26 +124,35 @@ fn indicator_errors_preserve_the_pool_and_changed_switches_invalidate_it() {
     };
 
     let mut state = MilpWarmState::new();
-    let mut solve =
-        |gate, limit| state.solve_with_indicators(&p, &[1], &[gate], Settings::default(), limit);
+    let solve = |state: &mut MilpWarmState, gate, limit| {
+        state.solve_with_indicators(&p, &[1], &[gate], Settings::default(), limit)
+    };
 
     // Rounding the big-M coefficient requires an internal complement column.
-    assert_eq!(solve(cap, 100).unwrap().incumbent.unwrap().x, [1e16, 0.]);
+    let first = solve(&mut state, cap, 100).unwrap().incumbent.unwrap();
+    assert_eq!(first.x, [1e16, 0.]);
     assert_eq!(
-        solve(Indicator { row: 1, ..cap }, 0).unwrap_err(),
+        solve(&mut state, Indicator { row: 1, ..cap }, 0).unwrap_err(),
         MilpError::InvalidIndicator(0)
     );
-    assert_eq!(solve(cap, 0).unwrap().incumbent.unwrap().x, [1e16, 0.]);
-    let switched = solve(
-        Indicator {
-            value: false,
-            ..cap
-        },
-        0,
-    )
-    .unwrap();
-    assert!(switched.incumbent.is_none());
-    assert_eq!(state.pool_len(), 0);
+
+    let relaxed = Indicator { upper: 1e16, ..cap };
+    let flipped = Indicator {
+        value: false,
+        ..relaxed
+    };
+
+    for (current, limit, changed) in [(cap, 0, relaxed), (relaxed, 100, flipped)] {
+        let point = solve(&mut state, current, limit)
+            .unwrap()
+            .incumbent
+            .unwrap();
+        assert_eq!(point.x[0], first.x[0]);
+        let fresh = solve(&mut state, changed, 0).unwrap();
+        assert!(fresh.incumbent.is_none());
+        assert_eq!(state.similarity(), None);
+        assert_eq!(state.pool_len(), 0);
+    }
 }
 
 const N: usize = 16;

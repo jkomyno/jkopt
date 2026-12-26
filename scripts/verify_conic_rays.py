@@ -9,6 +9,7 @@ from itertools import product
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "benchmarks" / "results"
+SOLVERS = ("before", "after")
 
 
 def words(field):
@@ -90,88 +91,82 @@ def separation(row):
     return True
 
 
-def fixtures(check):
-    """Return each expected solve and whether exhausting the cap is allowed."""
-    for solver in ("before", "after"):
-        if check is displacement:
-            cases = {
-                "Infeasible": (
-                    "coupled",
-                    "diagonal",
-                    "offset",
-                    "opposing",
-                    "scaled",
-                    "curved",
-                ),
-                "Unbounded": ("half_line", "maximize", "flat", "flat_cone"),
-                "Optimal": ("touching", "bounded"),
-            }
-            for status, names in cases.items():
-                for case, precision, spacing, cap in product(
-                    names, ("f32", "f64"), ("1", "64"), ("2", "32", "4096")
-                ):
-                    limited = cap == "2" or (solver == "before" and status != "Optimal")
-                    yield (solver, case, precision, spacing, cap), (status, limited)
-        else:
-            for method, frame, h, trial in product(
-                ("pdhg", "auto"),
-                ("Axial", "Rotated"),
-                (0.25, 0.0625, 0.015625, 0.00390625, 0, -0.125),
-                range(6),
+def displacement_fixtures():
+    cases = {
+        "Infeasible": ("coupled", "diagonal", "offset", "opposing", "scaled", "curved"),
+        "Unbounded": ("half_line", "maximize", "flat", "flat_cone"),
+        "Optimal": ("touching", "bounded"),
+    }
+    for solver in SOLVERS:
+        for status, names in cases.items():
+            for case, precision, spacing, cap in product(
+                names, ("f32", "f64"), ("1", "64"), ("2", "32", "4096")
             ):
-                status = "Infeasible" if h > 0 else "Optimal"
-                limited = 0 < h < 0.25 and (solver == "before" or method == "pdhg")
-                yield (solver, method, frame, str(h), str(trial)), (status, limited)
+                limited = cap == "2" or (solver == "before" and status != "Optimal")
+                yield (solver, case, precision, spacing, cap), (status, limited)
 
 
-def replay(path, check):
+def separation_fixtures():
+    for solver, method, frame, h, trial in product(
+        SOLVERS,
+        ("pdhg", "auto"),
+        ("Axial", "Rotated"),
+        (0.25, 0.0625, 0.015625, 0.00390625, 0, -0.125),
+        range(6),
+    ):
+        status = "Infeasible" if h > 0 else "Optimal"
+        limited = 0 < h < 0.25 and (solver == "before" or method == "pdhg")
+        yield (solver, method, frame, str(h), str(trial)), (status, limited)
+
+
+def separation_limit(row, location):
+    cap = 4096
+    if (
+        int(row["iteration_limit"]) != cap
+        or row["check_every"] != "1"
+        or row["limit_ms"] != "2000"
+        or row["within_budget"] != "true"
+    ):
+        raise ValueError(f"{location} unexpected separation budget")
+    return cap
+
+
+def replay(path, check, fixtures, *, fields, payload, limit, label=None):
+    """Verify every expected solve, allowing only the declared iteration limits."""
     counts = Counter()
-    remaining = dict(fixtures(check))
+    remaining = dict(fixtures)
     with path.open() as handle:
         for index, row in enumerate(csv.DictReader(handle, delimiter="\t"), 2):
             solver = row["solver"]
             counts[solver, "rows"] += 1
-            if check is displacement:
-                fields = ("case", "precision", "check_every", "limit")
-                payload = ("prices", "base", "direction")
-                cap = int(row["limit"])
-            else:
-                fields = ("method", "frame", "half_gap", "trial")
-                payload = ("prices",)
-                cap = 4096
-                if (
-                    int(row["iteration_limit"]) != cap
-                    or row["check_every"] != "1"
-                    or row["limit_ms"] != "2000"
-                    or row["within_budget"] != "true"
-                ):
-                    raise ValueError(f"{path}:{index} unexpected separation budget")
+            location = f"{path}:{index}"
+            cap = limit(row, location)
             key = (solver, *(row[field] for field in fields))
             if key not in remaining:
-                raise ValueError(f"{path}:{index} duplicate or unknown {key}")
+                raise ValueError(f"{location} duplicate or unknown {key}")
             expected, limited = remaining.pop(key)
             iterations = int(row["iterations"])
             if not 0 <= iterations <= cap or float(row["tolerance"]) != 1e-8:
-                raise ValueError(f"{path}:{index} invalid limit or tolerance")
+                raise ValueError(f"{location} invalid limit or tolerance")
             if row["status"] != expected and not (
                 limited and row["status"] == "IterationLimit" and iterations == cap
             ):
-                raise ValueError(f"{path}:{index} unexpected outcome for {key}")
-            if check is displacement and row["expected"] != expected:
-                raise ValueError(f"{path}:{index} wrong fixture label")
+                raise ValueError(f"{location} unexpected outcome for {key}")
+            if label is not None and row[label] != expected:
+                raise ValueError(f"{location} wrong fixture label")
             ray = row["status"] in {"Infeasible", "Unbounded"}
             if row["verified_ray"] != str(ray).lower():
-                raise ValueError(f"{path}:{index} inconsistent status")
+                raise ValueError(f"{location} inconsistent status")
             if ray:
                 if not check(row):
-                    raise ValueError(f"{path}:{index} invalid {row['status']} witness")
+                    raise ValueError(f"{location} invalid {row['status']} witness")
                 counts[solver, "rays"] += 1
             elif any(row[k] != "NA" for k in payload):
-                raise ValueError(f"{path}:{index} unexpected witness")
+                raise ValueError(f"{location} unexpected witness")
 
     if remaining:
         raise ValueError(f"{path} missing {len(remaining)} solves")
-    for solver in ("before", "after"):
+    for solver in SOLVERS:
         total = counts[solver, "rows"]
         print(
             f"{path.name} {solver} verified {counts[solver, 'rays']} rays in {total} solves"
@@ -182,5 +177,20 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results", type=Path, default=ROOT)
     options = parser.parse_args()
-    replay(options.results / "displacement.tsv", displacement)
-    replay(options.results / "ellipsoid-separation.tsv", separation)
+    replay(
+        options.results / "displacement.tsv",
+        displacement,
+        displacement_fixtures(),
+        fields=("case", "precision", "check_every", "limit"),
+        payload=("prices", "base", "direction"),
+        limit=lambda row, _: int(row["limit"]),
+        label="expected",
+    )
+    replay(
+        options.results / "ellipsoid-separation.tsv",
+        separation,
+        separation_fixtures(),
+        fields=("method", "frame", "half_gap", "trial"),
+        payload=("prices",),
+        limit=separation_limit,
+    )

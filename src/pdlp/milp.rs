@@ -287,13 +287,8 @@ fn point_objective(p: &Problem, x: &[f64]) -> f64 {
         .map(|(&c, &v)| [c, v])
         .chain([[p.offset(), 1.]]);
 
-    let mut dot = rounding::FilteredDot::default();
-
-    for [a, b] in terms.clone() {
-        dot.add(a, b);
-    }
-
-    dot.rounded(p.num_vars() + 1)
+    rounding::FilteredDot::from_terms(terms.clone())
+        .rounded(p.num_vars() + 1)
         .unwrap_or_else(|| rounded_dot(terms))
 }
 
@@ -306,11 +301,7 @@ fn row_distance(p: &Problem, x: &[f64], i: usize, lower: f64, upper: f64) -> f64
         .zip(values)
         .map(|(&j, &a)| [a, x[j as usize]]);
 
-    let mut dot = rounding::FilteredDot::default();
-
-    for [a, b] in terms.clone() {
-        dot.add(a, b);
-    }
+    let dot = rounding::FilteredDot::from_terms(terms.clone());
 
     if let Some(value) = dot.rounded(indices.len())
         && lower < value
