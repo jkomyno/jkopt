@@ -1264,3 +1264,88 @@ mise exec -- cargo build --locked --release --features direct --bench trace --me
 mise exec -- uv run --no-project scripts/replay_hsd_controls.py \
   "$before/trace" "$after/trace" --tolerance 1e-4 --rounds 5 --instructions
 ```
+
+## Periodic timetables
+
+Some MILPs link event times through equalities of the form
+`departure − arrival + wait − period × count = offset`. We tested
+three changes separately and then compared `1c9a633` with `8f0e785`
+on the same inputs.
+
+1. `428ecb1` uses the equalities to propose a timetable. It scales
+   prices for the search, then checks the unrounded model, including
+   every side constraint, before accepting an incumbent.
+2. `4298d5f` adds cuts on the continuous times. Eliminating a shared
+   event from two equations preserves a congruence modulo the common
+   divisor of the integer coefficients. Let the nonnegative distances
+   from the chosen endpoints contribute P − N, with remainder r modulo
+   d. Either P ≥ r or N ≥ d − r. This gives
+   (d − r)P + rN ≥ r(d − r). The cut needs exact small integer input.
+   The grid heuristic can run without this assumption.
+3. `07a53bc` moves linked events together. It ranks moves by feasibility
+   first, then price. A seed that passed the full model stays available
+   if a joint move violates a side row or reaches the deadline.
+
+The cuts alone raised one median cost on `timtab1` from 958,965 to
+970,920 while improving its bound. The group move recovered that loss.
+On [96 small cases](results/climb/timetable-tiny.tsv), both builds
+reached all enumerated optima. Median nodes fell from 45 to 5.
+For a fixed vector of period counts the remaining incidence matrix
+with slack columns has integral vertices. This permits enumerating
+integer phases even though the exported variables are continuous.
+The panel includes shifted, reflected and reordered inputs.
+
+### Public schedules and transfer
+
+[Public results](results/climb/timetable-public.tsv) below are medians
+of five alternating pairs with one second per solve at 1e-8. Both
+builds used CPU f64 with `direct,threads` and one solver thread.
+The initial LP bounds matched. For example, on `timtab1` both started
+at 28,694. Cuts raised that bound to 459,365 before and 659,762 after.
+The table reports the bound at interruption. Each column has its own
+median. A missing incumbent has no gap.
+
+| Input | First point before / after, ms | Cost before / after | Bound before / after | Gap before / after |
+| --- | ---: | ---: | ---: | ---: |
+| timtab1 | 262.1 / 8.7 | 1,223,909 / 859,557 | 482,839 / 678,693 | 60.93% / 21.04% |
+| timtab1CUTS | 198.4 / 9.1 | 1,134,312 / 859,557 | 652,144 / 687,047 | 42.51% / 20.07% |
+| timtab1 reordered | 253.5 / 9.1 | 1,289,054 / 798,251 | 483,041 / 670,295 | 62.53% / 16.03% |
+| timtab1CUTS reordered | 262.5 / 25.6 | 1,190,565 / 894,964 | 649,529 / 670,661 | 45.55% / 25.06% |
+| timtab2 | missing / 28.0 | missing / 1,318,043 | 435,884 / 848,262 | missing / 35.64% |
+| ic97_potential | 1.51 / 1.58 | 4,064 / 4,064 | 3,868 / 3,868 | 4.82% / 4.82% |
+
+All 60 public calls timed out. The starting worker returned 25 points,
+missing `timtab2` in all five pairs. The new one returned 30.
+The independent checker read every exported point in the original
+model and measured at most 2.63e-13 violation on the new build.
+The [MIPLIB 2003 table](https://miplib2010.zib.de/miplib2003/miplib2003.php)
+lists 1,096,560 for `timtab2`. We first opened it after freezing the
+initial repair, before the final two changes.
+
+We reserved [six generated schedules](results/climb/timetable-transfer.tsv)
+until all three changes were frozen. Each has 22–57 events and 64–171
+links. Their planted costs are feasible upper bounds. Their optima are
+unknown. Both builds returned checked points on all 30 calls. All 30
+pairs improved the bound and gap, 25 improved cost and five tied.
+The mean of six median gaps fell from 54.69% to 18.25%. All calls
+timed out. Median time to the first point across the 30 calls fell
+from 37.50 to 6.42 ms. The [development cases](results/climb/timetable-development.tsv)
+retained five proofs and 25 timeouts per build. On seed 829 the median
+first point took longer, 42.9 to 72.4 ms, despite a smaller final gap.
+On the small cases 13 of 96 first points also took longer.
+
+The [runner](../scripts/check_timetables.py) checks cached public
+models by digest. Extract `timtab2.mps.gz` from the
+[2003 archive](https://miplib2010.zib.de/miplib2003/download/miplib2003.tar)
+without recompressing it. Use the same binary pair for each suite.
+
+```sh
+mise exec -- cargo build --locked --release --features direct,threads --bin jkopt
+mise exec -- uv run --no-project scripts/test_check_timetables.py
+for suite in tiny development transfer; do
+  mise exec -- uv run --no-project scripts/check_timetables.py \
+    --baseline "$before" --binary "$after" --suite "$suite"
+done
+mise exec -- uv run --no-project scripts/check_timetables.py \
+  --baseline "$before" --binary "$after" --suite public --timtab2 timtab2.mps.gz
+```

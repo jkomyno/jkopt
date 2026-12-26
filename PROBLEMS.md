@@ -183,8 +183,11 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   where an empty assignment is infeasible. A [32-model extension](benchmarks/hillclimb.md#repair-at-the-first-node)
   now requires at least ten selections. On the combined 48, the first
   node reached 48 optimal objectives, up from 26, with 16 proofs.
-  Both versions found 48 feasible points. Time to first feasibility on
-  other mixed families remains open.
+  Both versions found 48 feasible points. [Periodic timetables](benchmarks/hillclimb.md#periodic-timetables)
+  gained five points on `timtab2` in five one-second trials, up from zero.
+  All 30 fresh schedule pairs found points on both builds, with median
+  first point time down from 37.50 to 6.42 ms. On development seed 829
+  it rose from 42.9 to 72.4 ms. Test other mixed families.
 - [ ] **Improve incumbent quality and bounds.** On [72 compact models](benchmarks/choices.md#four-solvers-on-72-compact-models),
   Gurobi won 31 paired objective comparisons to jkopt's six and 35 bound
   comparisons to 11. HiGHS and SCIP each won 27 bound comparisons.
@@ -197,7 +200,10 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   first node left 22 total objective excess and 75.57 total bound
   shortfall. All 16 closed within 2,500 nodes. The [extended trial](benchmarks/hillclimb.md#integral-overtime-costs)
   cut the shortfall across 48 cases from 136.59 to 118.64 and
-  total nodes from 877 to 618. Test the changes on other families.
+  total nodes from 877 to 618. [Periodic cuts and joint shifts](benchmarks/hillclimb.md#public-schedules-and-transfer)
+  reduced the mean of six fresh median gaps from 54.69% to 18.25%.
+  All 30 pairs have stronger bounds. All 60 calls still timed out.
+  Test the remaining families separately.
 - [x] **Resolve the `supportcase26` audit discrepancy.** The
   [archived solution replay](benchmarks/milp-23.md#why-the-official-audit-fails)
   found a fractional switch. Rounding it leaves row `c477` short by
