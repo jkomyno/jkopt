@@ -497,6 +497,12 @@ impl Fleet {
         }
 
         let mut changed = false;
+        let mut starts: Vec<_> = self
+            .units
+            .iter()
+            .enumerate()
+            .map(|(i, g)| TransferStarts::new(g, &output[i], &caps[i]))
+            .collect();
 
         for _ in 0..16 {
             if !work.take() {
@@ -514,7 +520,23 @@ impl Fleet {
 
                 for (j, q) in right.iter_mut().enumerate() {
                     let k = i + 1 + j;
-                    moved |= transfer(a, &mut left[i], &caps[i], &self.units[k], q, &caps[k]);
+                    let candidates = starts[i].against(starts[k]);
+
+                    if candidates != 0
+                        && transfer(
+                            a,
+                            &mut left[i],
+                            &caps[i],
+                            &self.units[k],
+                            q,
+                            &caps[k],
+                            candidates,
+                        )
+                    {
+                        moved = true;
+                        starts[i] = TransferStarts::new(a, &left[i], &caps[i]);
+                        starts[k] = TransferStarts::new(&self.units[k], q, &caps[k]);
+                    }
                 }
             }
             if !moved {
@@ -859,6 +881,36 @@ impl Fleet {
     }
 }
 
+// A block can start only if its first output can move away from
+// minimum or maximum without violating the previous ramp. Interior
+// ramps need no test here. Both adjacent outputs move together.
+#[derive(Clone, Copy)]
+struct TransferStarts {
+    up: u64,
+    down: u64,
+}
+
+impl TransferStarts {
+    fn new(g: &Unit, output: &[f64], cap: &[f64]) -> Self {
+        let mut up = 0;
+        let mut down = 0;
+
+        for (t, &x) in output.iter().enumerate() {
+            if x < cap[t] && (t == 0 || output[t - 1] - x + g.rise > 0.) {
+                up |= 1 << t;
+            }
+            if x > g.minimum(t) && (t == 0 || output[t - 1] - x - g.fall < 0.) {
+                down |= 1 << t;
+            }
+        }
+        Self { up, down }
+    }
+
+    fn against(self, other: Self) -> u64 {
+        (self.up & other.down) | (self.down & other.up)
+    }
+}
+
 // Add delta to p and subtract it from q throughout [start,end). This
 // preserves the load and all interior ramps. Clip the one-dimensional
 // quadratic minimizer by each output range and the two boundary ramps.
@@ -869,12 +921,16 @@ fn transfer(
     b: &Unit,
     q: &mut [f64],
     cap_b: &[f64],
+    mut starts: u64,
 ) -> bool {
     let (ca, cb) = (a.supply_slope().recip(), b.supply_slope().recip());
     let mut gain = 0.;
     let mut best = None;
 
-    for start in 0..p.len() {
+    while starts != 0 {
+        let start = starts.trailing_zeros() as usize;
+        starts &= starts - 1;
+
         let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
 
         if start > 0 {
@@ -932,7 +988,7 @@ fn transfer(
 #[cfg(test)]
 mod tests {
     use super::super::generator;
-    use super::{Fleet, Plan, Supply, transfer};
+    use super::{Fleet, Plan, Supply, TransferStarts, transfer};
 
     #[test]
     fn paired_transfer_moves_tight_ramps_together() {
@@ -950,10 +1006,54 @@ mod tests {
 
         // Both generators rise at the limit. Moving only one period
         // would violate one of those ramps.
-        assert!(transfer(&a, &mut left, &caps, &b, &mut right, &caps));
+        let active =
+            TransferStarts::new(&a, &left, &caps).against(TransferStarts::new(&b, &right, &caps));
+
+        assert_eq!(active, 1);
+        assert!(transfer(
+            &a, &mut left, &caps, &b, &mut right, &caps, active
+        ));
         assert_eq!(left, [2., 3., 4.]);
         assert_eq!(right, [0., 1., 2.]);
-        assert!(!transfer(&a, &mut left, &caps, &b, &mut right, &caps));
+        let active =
+            TransferStarts::new(&a, &left, &caps).against(TransferStarts::new(&b, &right, &caps));
+
+        assert!(!transfer(
+            &a, &mut left, &caps, &b, &mut right, &caps, active
+        ));
+    }
+
+    #[test]
+    fn block_transfers_match_all_starting_hours() {
+        let a = generator(3, true, 3);
+        let mut b = generator(3, true, 3);
+        b.linear = 8.;
+        let cap = a.envelope(0b111);
+
+        let runs: Vec<_> = (0..125)
+            .map(|n| [(n % 5) as f64, (n / 5 % 5) as f64, (n / 25) as f64])
+            .filter(|p| {
+                p[0] >= a.minimum(0)
+                    && p[0] <= cap[0]
+                    && p.windows(2).all(|pair| (pair[0] - pair[1]).abs() <= 1.)
+            })
+            .collect();
+
+        for &p in &runs {
+            for &q in &runs {
+                let active =
+                    TransferStarts::new(&a, &p, &cap).against(TransferStarts::new(&b, &q, &cap));
+
+                let shift = |starts| {
+                    let mut left = p;
+                    let mut right = q;
+                    let moved = transfer(&a, &mut left, &cap, &b, &mut right, &cap, starts);
+                    (moved, left, right)
+                };
+
+                assert_eq!(shift(active), shift(0b111));
+            }
+        }
     }
 
     #[test]
