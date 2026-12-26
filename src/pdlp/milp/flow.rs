@@ -2,6 +2,8 @@
 //! the remaining problem is a network flow with integral bounds and supply.
 //! An integral optimal flow exists even when production and stock are continuous.
 
+use std::collections::VecDeque;
+
 use super::{Device, MilpError, MilpSolution, MilpStatus, Problem, candidate};
 
 const INF: u32 = 1_000_000_000;
@@ -25,8 +27,59 @@ fn small(v: f64) -> Option<u32> {
     (v.fract() == 0. && (0.0..=65535.).contains(&v)).then_some(v as u32)
 }
 
+// For ending stock t and demand d, a positive order requires prior
+// stock s in [d+t-cap, d+t). Its cost depends on s only through
+// before[s] - unit*s. Retain the cheapest entries in this moving
+// interval, charging a setup only for a strictly positive order.
+fn wide_step(
+    before: &[u32],
+    after: &mut [u32],
+    stage: &Stage,
+    choices: &mut VecDeque<(usize, i64)>,
+) {
+    let [demand, cap, fixed, unit, hold, _] = stage.data;
+    let mut next = 0;
+
+    choices.clear();
+
+    for (stock, cost) in after.iter_mut().enumerate() {
+        let required = demand as usize + stock;
+        let lower = required.saturating_sub(cap as usize);
+
+        while choices.front().is_some_and(|&(s, _)| s < lower) {
+            choices.pop_front();
+        }
+
+        next = next.max(lower);
+
+        while next < required.min(before.len()) {
+            let prior = before[next];
+
+            if prior < INF {
+                let key = i64::from(prior) - i64::from(unit) * next as i64;
+
+                while choices.back().is_some_and(|&(_, v)| v >= key) {
+                    choices.pop_back();
+                }
+                choices.push_back((next, key));
+            }
+
+            next += 1;
+        }
+        let mut best = before.get(required).copied().unwrap_or(INF);
+
+        if let Some(&(s, _)) = choices.front() {
+            best = best.min(before[s] + fixed + unit * (required - s) as u32);
+        }
+
+        if best < INF {
+            *cost = best + hold * stock as u32;
+        }
+    }
+}
+
 impl Flow {
-    pub fn recognize(problem: &Problem, integers: &[usize]) -> Option<Self> {
+    pub fn recognize(problem: &Problem, integers: &[usize], device: Device) -> Option<Self> {
         let n = integers.len();
         let vars = problem.var_bounds();
         let rows = problem.row_bounds();
@@ -117,7 +170,10 @@ impl Flow {
                 + u64::from(unit) * u64::from(cap)
                 + u64::from(hold) * u64::from(limit);
 
-            if width > 128 || maximum >= u64::from(INF) {
+            if (width > 128 && device != Device::Cpu)
+                || width * n > 4_194_304
+                || maximum >= u64::from(INF)
+            {
                 return None;
             }
 
@@ -165,6 +221,7 @@ impl Flow {
     fn cpu(&self, expired: impl Fn() -> bool) -> Option<Vec<u32>> {
         let w = self.width;
         let mut table = vec![INF; self.stages.len() * w];
+        let mut choices = VecDeque::new();
 
         let mut initial = vec![INF; w];
         initial[0] = 0;
@@ -186,6 +243,11 @@ impl Flow {
 
                 let [demand, cap, fixed, unit, hold, limit] = stage.data;
                 let after = &mut rest[..=limit as usize];
+
+                if w > 128 {
+                    wide_step(before, after, stage, &mut choices);
+                    continue;
+                }
 
                 for (stock, &prior) in before.iter().enumerate() {
                     if prior == INF {
@@ -325,5 +387,63 @@ impl Flow {
             result.status = MilpStatus::Optimal;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moving_minimum_matches_enumeration_with_gaps_and_empty_windows() {
+        let mut queue = VecDeque::new();
+
+        for width in [1, 2, 12, 129, 257] {
+            for id in 0..96 {
+                let before = (0..width)
+                    .map(|i| {
+                        if (i * 7 + id) % 11 < 4 {
+                            INF
+                        } else {
+                            ((i * 93 + id * 17) % 173) as u32
+                        }
+                    })
+                    .collect::<Vec<_>>();
+
+                let demand = [0, 1, 7, 17, 139, 513][id % 6];
+                let cap = [0, 1, 31, 255, 360, 600, 65535][id % 7];
+                let unit = [0, 1, 29, 10000][id / 5 % 4];
+                let hold = (id % 5) as u32;
+                let fixed = (id / 5) as u32;
+                let limit = if id % 5 == 1 { 0 } else { (width - 1) as u32 };
+                let stage = Stage {
+                    produce: 0,
+                    switch: 1,
+                    stock: None,
+                    data: [demand, cap, fixed, unit, hold, limit],
+                };
+
+                let mut after = vec![INF; limit as usize + 1];
+                wide_step(&before, &mut after, &stage, &mut queue);
+
+                for (t, &cost) in after.iter().enumerate() {
+                    let expected = before
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, &prior)| {
+                            let amount = (demand + t as u32).checked_sub(i as u32)?;
+                            (amount <= cap && prior < INF).then_some(
+                                prior
+                                    + unit * amount
+                                    + if amount == 0 { 0 } else { fixed }
+                                    + hold * t as u32,
+                            )
+                        })
+                        .min()
+                        .unwrap_or(INF);
+                    assert_eq!(cost, expected, "width={width} step={id} stock={t}");
+                }
+            }
+        }
     }
 }

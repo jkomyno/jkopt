@@ -1177,7 +1177,7 @@ fn search(
         return Ok(result);
     }
 
-    if let Some(flow) = flow::Flow::recognize(problem, integer_columns) {
+    if let Some(flow) = flow::Flow::recognize(problem, integer_columns, device) {
         result.method = MilpMethod::FixedChargeFlow(device);
         flow.solve(problem, integer_columns, &mut result, device, expired)?;
         result.first_incumbent_time = result.incumbent.as_ref().map(|_| start.elapsed());
