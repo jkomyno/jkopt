@@ -69,6 +69,7 @@ mod pool;
 mod precedence;
 mod prices;
 mod pricing;
+mod products;
 mod propagator;
 mod pump;
 mod quota;
@@ -1513,6 +1514,18 @@ fn search(
                 })
             })
             .or_else(|| chains::trial(problem, integer_columns, expired))
+            .or_else(|| {
+                if !original_search || indicators.is_some() {
+                    return None;
+                }
+                products::trial(
+                    problem,
+                    integer_columns,
+                    settings.tolerance.min(1e-8),
+                    expired,
+                    || first = Some(start.elapsed()),
+                )
+            })
             .or_else(|| {
                 bundles::trial(
                     problem,

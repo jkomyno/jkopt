@@ -1,0 +1,128 @@
+use super::{Budget, model, trial};
+use crate::{Bounds, Csr, Problem};
+use std::cell::Cell;
+
+fn example(weight: f64, upper: f64) -> Problem {
+    // At b0 = 1, b1 = 0 the two losses are 5 - d and 1 + d
+    // with d = u - v. Otherwise the first loss can be 10.
+    let mut bounds = Vec::new();
+    let mut entries = Vec::new();
+    let mut add = |terms: &[(usize, f64)], lo, hi| {
+        let row = bounds.len();
+        bounds.push((lo, hi));
+        entries.extend(terms.iter().map(|&(j, a)| (row, j, a)));
+    };
+    let inf = f64::INFINITY;
+
+    // u, v, t, s0, s1, b0*u, b1*u, b0*v, b1*v, b0, b1
+    for j in 0..2 {
+        for i in 0..2 {
+            let z = 5 + 2 * j + i;
+            let b = 9 + i;
+            add(&[(z, 1.), (b, -5.)], -inf, 0.);
+            add(&[(z, 1.), (j, -1.)], -inf, 0.);
+            add(&[(z, -1.), (j, 1.), (b, 5.)], -inf, upper);
+        }
+    }
+    add(&[(2, 1.), (3, 1.), (9, 5.), (5, 1.), (7, -1.)], 10., inf);
+    add(
+        &[(2, 1.), (4, 1.), (0, -1.), (1, 1.), (6, -1.), (8, 1.)],
+        1.,
+        inf,
+    );
+    add(&[(9, weight), (10, 1.)], 1., inf);
+    add(&[(9, 1.), (10, 1.)], -inf, 1.);
+    let mut caps = vec![inf; 11];
+    caps[9..].fill(1.);
+    let mut cost = vec![0.; 11];
+    cost[2..5].fill(1.);
+    let (lo, hi): (Vec<_>, Vec<_>) = bounds.into_iter().unzip();
+    Problem::minimize(
+        cost,
+        Csr::from_triplets(lo.len(), 11, entries).unwrap(),
+        Bounds::new(lo, hi).unwrap(),
+        Bounds::new(vec![0.; 11], caps).unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn product_trial_brackets_a_loss_crossing_and_returns_original_units() {
+    for weight in [1., 2.] {
+        let p = example(weight, 5.);
+        let ids = [9, 10];
+        let mut first = 0;
+        let (pt, bound) = trial(&p, &ids, 1e-8, || false, || first += 1).unwrap();
+        assert_eq!(first, 1);
+        assert!(bound.unwrap() <= 3.);
+        assert!((3.0..=3.000001).contains(&pt.objective), "{:?}", pt.x);
+        assert_eq!(pt.violation, 0.);
+        assert_eq!(&pt.x[9..], &[1., 0.]);
+        assert_eq!(
+            (pt.x[5], pt.x[6], pt.x[7], pt.x[8]),
+            (pt.x[0], 0., pt.x[1], 0.)
+        );
+    }
+}
+
+#[test]
+fn product_equalities_need_all_three_facets() {
+    assert!(model::read(&example(1., 5.), &[9, 10]).is_some());
+    assert!(model::read(&example(1., 5_f64.next_up()), &[9, 10]).is_none());
+    assert!(model::read(&example(1., 5.), &[9]).is_none());
+}
+
+#[test]
+fn an_interrupted_product_pass_cannot_claim_unvisited_regions() {
+    let p = example(1., 5.);
+    for limit in 0..16 {
+        let checks = Cell::new(0);
+        let stop = || {
+            checks.set(checks.get() + 1);
+            checks.get() > limit
+        };
+        if let Some((point, lower)) = trial(&p, &[9, 10], 1e-8, stop, || {}) {
+            assert!(lower.is_none_or(|b| b <= 3.));
+            assert!(point.objective >= 3. && point.violation == 0.);
+        }
+    }
+}
+
+#[test]
+fn priced_switches_bound_every_feasible_assignment() {
+    let mut state = 0x34232618_u64;
+    let mut sample = || {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        ((state >> 32) % 23) as f64 - 11.
+    };
+    for n in 2..=10 {
+        for _ in 0..18 {
+            let columns = (0..n).map(|_| [sample(), sample()]).collect();
+            let cost: Vec<_> = (0..n).map(|_| [sample() / 8., sample() / 8.]).collect();
+            let budget = Budget {
+                columns,
+                upper: [sample().abs(), sample().abs()],
+            };
+            let (bound, chosen) = budget.minimize(&cost, &|| false).unwrap();
+            let mut optimum = f64::INFINITY;
+            for mask in 0..1_u128 << n {
+                let mut value = 0.;
+                let mut slack = budget.upper;
+                for (i, pair) in cost.iter().enumerate() {
+                    let on = mask & (1 << i) != 0;
+                    value += pair[usize::from(on)];
+                    if on {
+                        for (v, w) in slack.iter_mut().zip(budget.columns[i]) {
+                            *v -= w;
+                        }
+                    }
+                }
+                if slack.into_iter().all(|v| v >= 0.) {
+                    optimum = optimum.min(value);
+                }
+            }
+            assert!(chosen.is_some());
+            assert!(bound <= optimum && optimum - bound < 1e-10);
+        }
+    }
+}
