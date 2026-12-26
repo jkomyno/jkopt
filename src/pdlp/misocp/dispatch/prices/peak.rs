@@ -50,17 +50,7 @@ impl Unit {
                     return None;
                 }
 
-                let mut cap = 0.;
-
-                if (start..end).contains(&peak) {
-                    let mut hi = self.range.min(self.forward(start, peak, initial));
-
-                    if end < h {
-                        hi = hi.min((self.fall * (end - 1 - peak) as f64).next_up());
-                    }
-
-                    cap = (self.low + hi).next_up();
-                }
+                let cap = self.run_capacity(start, end, initial, peak);
 
                 for tail in &suffix[h.min(end + self.down)] {
                     let offer = Offer {
@@ -120,11 +110,7 @@ impl Fleet {
         target: f64,
         work: &mut Work<'_>,
     ) -> Option<f64> {
-        let marginal = self
-            .units
-            .iter()
-            .map(|g| (g.linear + g.square) / g.range)
-            .fold(0., f64::max);
+        let marginal = self.marginal();
 
         let mut order: Vec<_> = (1..prices.len())
             .filter(|&t| prices[t] > marginal)

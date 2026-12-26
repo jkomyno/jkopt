@@ -1,0 +1,665 @@
+//! Cover several peak loads together. Relaxing the other periods leaves
+//! a choice of one capacity vector per unit. Independent one-period
+//! covers bound the cost of completing each partial choice.
+
+use std::{cmp::Ordering, collections::BinaryHeap};
+
+use super::{Fleet, Mode, Unit, Work};
+
+// Each additional period can multiply the number of distinct offers.
+// Limit both the vector width and the memory of this optional refinement.
+const PEAKS: usize = 7;
+const MAX_STATES: usize = 65_536;
+
+type Capacity = [f64; PEAKS];
+
+#[derive(Clone, Copy)]
+struct Peak {
+    hour: usize,
+    premium: f64,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Offer {
+    capacity: Capacity,
+    reduced: f64,
+}
+
+struct Run {
+    next: usize,
+    offer: Offer,
+}
+
+struct Paths {
+    runs: Vec<Vec<Run>>,
+    suffix: Vec<f64>,
+}
+
+impl Unit {
+    fn paths(&self, prices: &[f64], peaks: &[Peak; PEAKS]) -> Option<Paths> {
+        let h = prices.len();
+        let mut cost = self.interval_cost(prices, Mode::Bound);
+        let mut runs: Vec<Vec<Run>> = (0..h).map(|_| Vec::new()).collect();
+
+        for (start, ends, initial) in self.runs() {
+            if !initial {
+                runs[start].push(Run {
+                    next: start + 1,
+                    offer: Offer::default(),
+                });
+            }
+
+            for end in ends {
+                let mut reduced = cost(start, end, initial, f64::INFINITY);
+
+                if reduced == f64::INFINITY {
+                    continue;
+                }
+
+                let capacity = peaks.map(|p| self.run_capacity(start, end, initial, p.hour));
+
+                for (p, q) in peaks.iter().zip(capacity) {
+                    reduced = (-p.premium).mul_add(q, reduced).next_down();
+                }
+
+                if !reduced.is_finite() {
+                    return None;
+                }
+
+                runs[start].push(Run {
+                    next: h.min(end + self.down),
+                    offer: Offer { capacity, reduced },
+                });
+            }
+        }
+
+        if !self.initial && self.hold > 0 {
+            runs[0].push(Run {
+                next: self.hold,
+                offer: Offer::default(),
+            });
+        }
+
+        let mut suffix = vec![f64::INFINITY; h + 1];
+        suffix[h] = 0.;
+
+        for (t, list) in runs.iter().enumerate().rev() {
+            for run in list {
+                let value = (run.offer.reduced + suffix[run.next]).next_down();
+                suffix[t] = suffix[t].min(value);
+            }
+        }
+
+        suffix[0].is_finite().then_some(Paths { runs, suffix })
+    }
+}
+
+impl Paths {
+    // All paths starting at the same hour have the same continuations.
+    // Merge only equal capacities and keep the cheaper prefix. A path
+    // above the cutoff cannot be part of a schedule below the target.
+    fn offers(&self, gap: f64, work: &Work<'_>) -> Option<Vec<Offer>> {
+        let mut labels = vec![Vec::new(); self.suffix.len()];
+        labels[0].push(Offer::default());
+
+        let cutoff = (self.suffix[0] + gap).next_up();
+        let mut generated = 0;
+
+        for start in 0..labels.len() {
+            if (work.stop)() {
+                return None;
+            }
+
+            let mut list = std::mem::take(&mut labels[start]);
+            list.sort_unstable_by_key(|v| v.capacity.map(f64::to_bits));
+            list.dedup_by(|a, b| {
+                if a.capacity != b.capacity {
+                    return false;
+                }
+
+                b.reduced = b.reduced.min(a.reduced);
+                true
+            });
+
+            let Some(runs) = self.runs.get(start) else {
+                for offer in &mut list {
+                    offer.reduced = (offer.reduced - self.suffix[0]).next_down().max(0.);
+                }
+
+                list.sort_unstable_by(|a, b| a.reduced.total_cmp(&b.reduced));
+                return Some(list);
+            };
+
+            for run in runs {
+                let next = &mut labels[run.next];
+
+                for prefix in &list {
+                    let reduced = (prefix.reduced + run.offer.reduced).next_down();
+
+                    if (reduced + self.suffix[run.next]).next_down() > cutoff {
+                        continue;
+                    }
+
+                    generated += 1;
+
+                    if generated > MAX_STATES {
+                        return None;
+                    }
+
+                    // Disjoint runs cannot both supply the same peak.
+                    let capacity =
+                        std::array::from_fn(|j| prefix.capacity[j].max(run.offer.capacity[j]));
+                    next.push(Offer { capacity, reduced });
+                }
+            }
+        }
+        None
+    }
+}
+
+struct Choices {
+    offers: Vec<Offer>,
+    joint: bool,
+    impact: f64,
+}
+
+impl Choices {
+    fn new(offers: Vec<Offer>, prices: Capacity, gap: f64) -> Self {
+        let base = offers[0].capacity;
+        let mut varies = [false; PEAKS];
+        let mut impact = 0_f64;
+
+        for offer in &offers {
+            let mut delta = 0.;
+
+            for j in 0..PEAKS {
+                varies[j] |= offer.capacity[j] != base[j];
+                delta += prices[j] * (offer.capacity[j] - base[j]).abs();
+            }
+            // Prefer large capacity changes at a small extra cost.
+            impact = impact.max(delta / (gap + offer.reduced));
+        }
+
+        Self {
+            offers,
+            joint: varies.into_iter().filter(|v| *v).count() > 1,
+            impact,
+        }
+    }
+
+    // Split each extra reduced cost among just the hours changed from
+    // the cheapest path. Each hour can then choose a different offer.
+    // The shares sum to at most the original extra cost.
+    fn project(&self, prices: Capacity) -> [Vec<(f64, f64)>; PEAKS] {
+        let base = self.offers[0].capacity;
+        let mut columns = std::array::from_fn(|_| Vec::<(f64, f64)>::new());
+
+        for offer in &self.offers {
+            let mut total = 0.;
+
+            for j in 0..PEAKS {
+                if offer.capacity[j] != base[j] {
+                    total = (total + prices[j]).next_up();
+                }
+            }
+
+            for j in 0..PEAKS {
+                let q = offer.capacity[j];
+                let share = if q == base[j] {
+                    0.
+                } else {
+                    ((offer.reduced / total).next_down() * prices[j])
+                        .next_down()
+                        .max(0.)
+                };
+
+                let cost = prices[j].mul_add(q, share).next_down();
+
+                if let Some((_, v)) = columns[j].iter_mut().find(|(cap, _)| *cap == q) {
+                    *v = v.min(cost);
+                } else {
+                    columns[j].push((q, cost));
+                }
+            }
+        }
+
+        columns
+    }
+}
+
+struct Curve(Box<[(f64, f64)]>);
+
+impl Curve {
+    fn extend(&self, bids: &[(f64, f64)], premium: f64, gap: f64) -> Option<Self> {
+        if self.0.len() * bids.len() > MAX_STATES {
+            return None;
+        }
+
+        let mut points = Vec::new();
+
+        for &(x, c) in bids {
+            for &(y, v) in &self.0 {
+                let cap = (x + y).next_up();
+                let cost = (c + v).next_down();
+
+                if (-premium).mul_add(cap, cost).next_down() <= gap {
+                    points.push((cap, cost));
+                }
+            }
+        }
+
+        points.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.total_cmp(&b.1)));
+        let mut best = f64::INFINITY;
+
+        points.retain(|&(_, v)| {
+            if v < best {
+                best = v;
+                true
+            } else {
+                false
+            }
+        });
+
+        Some(Self(points.into_boxed_slice()))
+    }
+
+    fn cost(&self, demand: f64) -> f64 {
+        let k = self.0.partition_point(|(q, _)| *q >= demand);
+
+        if k == 0 {
+            f64::INFINITY
+        } else {
+            self.0[k - 1].1
+        }
+    }
+}
+
+struct State {
+    unit: usize,
+    low: Capacity,
+    high: Capacity,
+    spent: f64,
+    lower: f64,
+}
+
+// Expand the smallest lower bound first. Break ties in favor of a
+// more complete schedule. Equal priorities retain both alternatives.
+impl Ord for State {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other
+            .lower
+            .total_cmp(&self.lower)
+            .then(self.unit.cmp(&other.unit))
+    }
+}
+
+impl PartialOrd for State {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for State {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for State {}
+
+struct Cover {
+    units: Vec<Choices>,
+    suffix: Vec<[Curve; PEAKS]>,
+    prices: Capacity,
+    target: f64,
+}
+
+impl Cover {
+    fn lower(&self, state: &State) -> f64 {
+        let mut lower = state.spent;
+
+        // The smaller residual load relaxes the cover. Subtract the
+        // larger one to round the excess-capacity charge downward.
+        for j in 0..PEAKS {
+            let cost = self.suffix[state.unit][j].cost(state.low[j]);
+            let extra = (-self.prices[j]).mul_add(state.high[j], cost).next_down();
+
+            lower = (lower + extra.max(0.)).next_down();
+
+            if lower >= self.target {
+                break;
+            }
+        }
+        lower.max(state.lower)
+    }
+
+    fn search(&self, demand: Capacity, floor: f64, work: &mut Work<'_>) -> f64 {
+        let mut root = State {
+            unit: 0,
+            low: demand,
+            high: demand,
+            spent: floor,
+            lower: floor,
+        };
+        root.lower = self.lower(&root);
+        let mut queue = BinaryHeap::from([root]);
+
+        while let Some(node) = queue.pop() {
+            if node.lower >= self.target {
+                break;
+            }
+
+            // The projections cover all remaining choices once each unit
+            // varies in at most one hour. If interrupted earlier, the least
+            // open bound still covers every unexamined schedule.
+            let Some(choices) = self.units.get(node.unit) else {
+                return node.lower;
+            };
+
+            if !choices.joint || !work.take() {
+                return node.lower;
+            }
+
+            for offer in &choices.offers {
+                let spent = (node.spent + offer.reduced).next_down();
+
+                if spent >= self.target {
+                    break;
+                }
+
+                let mut child = State {
+                    unit: node.unit + 1,
+                    low: std::array::from_fn(|j| (node.low[j] - offer.capacity[j]).next_down()),
+                    high: std::array::from_fn(|j| (node.high[j] - offer.capacity[j]).next_up()),
+                    spent,
+                    lower: node.lower,
+                };
+                child.lower = self.lower(&child);
+
+                if child.lower < self.target {
+                    if queue.len() == MAX_STATES {
+                        return node.lower;
+                    }
+                    queue.push(child);
+                }
+            }
+        }
+
+        self.target
+    }
+}
+
+impl Fleet {
+    pub(in super::super) fn capacity_bound(
+        &self,
+        prices: &[f64],
+        startup_price: f64,
+        target: f64,
+        work: &mut Work<'_>,
+    ) -> Option<f64> {
+        let marginal = self.marginal();
+        let mut candidates: Vec<_> = prices
+            .iter()
+            .enumerate()
+            .filter_map(|(hour, &price)| {
+                let premium = if hour == 0 {
+                    startup_price - price
+                } else {
+                    price - marginal
+                };
+
+                (premium > 0.).then_some(Peak { hour, premium })
+            })
+            .collect();
+
+        candidates.sort_unstable_by(|a, b| b.premium.total_cmp(&a.premium));
+        let peaks = candidates.first_chunk::<PEAKS>()?;
+        let mut trial = prices.to_vec();
+
+        for p in peaks {
+            if p.hour != 0 {
+                trial[p.hour] = marginal;
+            }
+        }
+        self.cover_hours(&trial, peaks, target, work)
+    }
+
+    fn cover_hours(
+        &self,
+        prices: &[f64],
+        peaks: &[Peak; PEAKS],
+        target: f64,
+        work: &mut Work<'_>,
+    ) -> Option<f64> {
+        if !target.is_finite() || !work.take() {
+            return None;
+        }
+
+        let mut base = self
+            .demand
+            .iter()
+            .zip(prices)
+            .fold(0., |s, (d, p)| d.mul_add(*p, s).next_down());
+
+        let mut paths = Vec::with_capacity(self.units.len());
+        let mut runs = 0;
+
+        for unit in &self.units {
+            if (work.stop)() {
+                return None;
+            }
+
+            let path = unit.paths(prices, peaks)?;
+            runs += path.runs.iter().map(Vec::len).sum::<usize>();
+
+            if runs > 4 * MAX_STATES {
+                return None;
+            }
+
+            base = (base + path.suffix[0]).next_down();
+            paths.push(path);
+        }
+
+        // Every feasible schedule supplies each load. After discounting
+        // capacities, both the excess capacity charge and each unit's
+        // extra cost above its cheapest path are nonnegative.
+        let demand = peaks.map(|p| self.demand[p.hour]);
+        let premiums = peaks.map(|p| p.premium);
+        let floor = premiums
+            .iter()
+            .zip(demand)
+            .fold(base, |s, (p, d)| p.mul_add(d, s).next_down());
+        let gap = (target - floor).next_up();
+
+        if !gap.is_finite() {
+            return None;
+        }
+        if gap <= 0. {
+            return Some(target);
+        }
+
+        let mut units = Vec::with_capacity(paths.len());
+        let mut choices = 0;
+
+        for path in paths {
+            let offers = path.offers(gap, work)?;
+
+            choices += offers.len();
+
+            if choices > MAX_STATES {
+                return None;
+            }
+
+            if offers.is_empty() {
+                return Some(target);
+            }
+            units.push(Choices::new(offers, premiums, gap));
+        }
+
+        units.sort_unstable_by(|a, b| b.joint.cmp(&a.joint).then(b.impact.total_cmp(&a.impact)));
+        let mut suffix = vec![std::array::from_fn(|_| Curve(Box::new([(0., 0.)])))];
+
+        let mut points = 0;
+
+        for unit in units.iter().rev() {
+            if (work.stop)() {
+                return None;
+            }
+
+            let columns = unit.project(premiums);
+            let tail = suffix.last()?;
+            let mut curves = Vec::with_capacity(PEAKS);
+
+            for j in 0..PEAKS {
+                let curve = tail[j].extend(&columns[j], premiums[j], gap)?;
+                points += curve.0.len();
+
+                if points > 16 * MAX_STATES {
+                    return None;
+                }
+
+                curves.push(curve);
+            }
+            suffix.push(curves.try_into().ok()?);
+        }
+        suffix.reverse();
+
+        let cover = Cover {
+            units,
+            suffix,
+            prices: premiums,
+            target,
+        };
+
+        Some(cover.search(demand, floor, work))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::generator;
+    use super::{Fleet, PEAKS, Peak, Work};
+
+    #[test]
+    fn one_continuous_run_covers_every_hour_with_one_start() {
+        let fleet = Fleet {
+            units: vec![generator(7, false, 0), generator(7, false, 0)],
+            demand: vec![1.; 7],
+        };
+
+        let peaks = std::array::from_fn(|hour| Peak { hour, premium: 1. });
+        let mut work = Work {
+            nodes: 0,
+            limit: 1,
+            stop: &|| false,
+        };
+
+        let partial = fleet
+            .cover_hours(&[0.; 7], &peaks, 100., &mut work)
+            .unwrap();
+        assert!(partial <= 23.);
+        assert_eq!(work.nodes, 1);
+        assert!(
+            fleet
+                .cover_hours(&[0.; 7], &peaks, 100., &mut work)
+                .is_none()
+        );
+
+        // At least one generator must run every hour at cost 3. Keeping
+        // the first one online attains that cost with a single start at 2.
+        work.limit = 1000;
+
+        for target in [22., 23., 100.] {
+            let lower = fleet
+                .cover_hours(&[0.; 7], &peaks, target, &mut work)
+                .unwrap();
+
+            let expected = target.min(23.);
+
+            assert!(
+                lower <= expected && expected - lower < 1e-10,
+                "{lower} vs {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn seven_hour_cover_bounds_sampled_switches_and_ramps() {
+        // Enumerate each unit directly at outputs 0, 1 and 2. The initially
+        // online unit starts at 3 and may shut down after the first hour.
+        let schedules = |initial: bool| {
+            let mut legal = Vec::new();
+
+            'schedule: for mut code in 0..3_usize.pow(7) {
+                let mut output = [0.; 7];
+                let mut cost = 0.;
+                let mut locked = usize::from(initial);
+                let mut previous: i32 = if initial { 3 } else { 0 };
+
+                for (t, q) in output.iter_mut().enumerate() {
+                    let power = (code % 3) as i32;
+                    code /= 3;
+
+                    if (power - previous).abs() > 1 {
+                        continue 'schedule;
+                    }
+                    if (power == 0) != (previous == 0) {
+                        if t < locked {
+                            continue 'schedule;
+                        }
+                        locked = t + 2;
+
+                        if power > 0 {
+                            cost += 2.;
+                        }
+                    }
+
+                    *q = f64::from(power);
+                    cost += [0., 3., 4.5][power as usize];
+                    previous = power;
+                }
+                legal.push((output, cost));
+            }
+
+            legal
+        };
+
+        let mut fleet = Fleet {
+            units: vec![generator(7, true, 1), generator(7, false, 0)],
+            demand: vec![0.; 7],
+        };
+
+        let peaks = std::array::from_fn(|hour| Peak {
+            hour,
+            premium: [7., 8., 1., 0.5, 0.75, 4., 2.][hour],
+        });
+
+        let mut work = Work {
+            nodes: 0,
+            limit: u64::MAX,
+            stop: &|| false,
+        };
+
+        // Pair each legal schedule with a schedule of the other unit.
+        let left = schedules(true);
+        let right = schedules(false);
+        let pairs = left.iter().cycle().zip(right.iter().rev().cycle());
+
+        for (&(x, a), &(y, b)) in pairs.take(left.len().max(right.len())) {
+            for j in 0..PEAKS {
+                fleet.demand[j] = x[j] + y[j];
+            }
+            let lower = fleet
+                .cover_hours(
+                    &[1., 6., 2., -3., 5., 4., 3.],
+                    &peaks,
+                    a + b + 1.,
+                    &mut work,
+                )
+                .unwrap();
+
+            assert!(lower <= a + b, "{x:?} + {y:?}, {lower} > {}", a + b);
+        }
+        assert!(work.nodes > 0);
+    }
+}

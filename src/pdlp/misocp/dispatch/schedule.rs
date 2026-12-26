@@ -639,6 +639,20 @@ impl Fleet {
             for estimate in [peak, joint, refined].into_iter().flatten() {
                 bound = bound.map(|b| b.max((estimate + p.offset()).next_down()));
             }
+
+            // Ask the joint cover for half the remaining gap. Keep each
+            // completed estimate if building its tables hits a limit.
+            if let Some(b) = bound
+                && value - b > tol * value.abs().max(1.)
+            {
+                let target = (b.midpoint(value) - p.offset()).next_up();
+
+                if let Some(lower) =
+                    self.capacity_bound(&prices.center, startup_price, target, work)
+                {
+                    bound = Some(b.max((lower + p.offset()).next_down()));
+                }
+            }
         }
 
         (point, bound)

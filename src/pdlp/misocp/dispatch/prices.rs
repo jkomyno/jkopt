@@ -4,6 +4,7 @@
 
 use super::{Fleet, Pricing, Unit, Work};
 
+mod capacity;
 mod peak;
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
@@ -431,6 +432,24 @@ impl Unit {
         price
     }
 
+    fn run_capacity(&self, start: usize, end: usize, initial: bool, hour: usize) -> f64 {
+        if !(start..end).contains(&hour) {
+            return 0.;
+        }
+
+        if hour == 0 {
+            return self.initial_capacity(end);
+        }
+
+        let mut hi = self.range.min(self.forward(start, hour, initial));
+
+        if end < self.cells.len() {
+            hi = hi.min((self.fall * (end - 1 - hour) as f64).next_up());
+        }
+
+        (self.low + hi).next_up()
+    }
+
     // A startup produces exactly the minimum. An initially online unit
     // may produce more, but must return to minimum before shutting down.
     fn initial_capacity(&self, end: usize) -> f64 {
@@ -452,6 +471,13 @@ impl Unit {
 }
 
 impl Fleet {
+    fn marginal(&self) -> f64 {
+        self.units
+            .iter()
+            .map(|g| (g.linear + g.square) / g.range)
+            .fold(0., f64::max)
+    }
+
     pub(super) fn prices(&self, work: &mut Work<'_>) -> Option<Pricing> {
         let total = self.units.iter().map(|g| g.range + g.low).sum::<f64>();
         let average = self
