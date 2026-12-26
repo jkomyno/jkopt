@@ -22,45 +22,37 @@ impl Market<'_> {
         &self.gram[j * n..(j + 1) * n]
     }
 
-    // Write y as a combination of unit columns W_j = V_j / ||V_j||.
-    // Check an interval of admissible multipliers, including zero-risk
-    // columns, without relying on convergence of the pricing iteration.
-    fn separates(&self, ids: &[usize], target: f64, price: &[f64], norm2: f64, mass: f64) -> bool {
+    fn interval(
+        &self,
+        ids: &[usize],
+        target: f64,
+        price: &[f64],
+        norm2: f64,
+        mass: f64,
+    ) -> Option<Interval> {
         // At most 511 terms in a Gram entry and 256 * 128 updates to a
         // price. Bound absolute dot errors by the total coefficient motion.
         let error = 1e-10 * mass.max(1.);
         let norm = (norm2 + error * mass.max(1.)).sqrt().next_up();
 
         if !norm.is_normal() {
-            return false;
+            return None;
         }
+        let mut interval = Interval {
+            lo: 0.,
+            hi: f64::INFINITY,
+            error,
+            norm,
+        };
+        ids.iter()
+            .zip(price)
+            .all(|(&j, &p)| interval.include(self, j, target, p))
+            .then_some(interval)
+    }
 
-        let mut lo = 0_f64;
-        let mut hi = f64::INFINITY;
-
-        for (&j, &p) in ids.iter().zip(price) {
-            let r = self.ret[j];
-            let dot = (((p - error).next_down() / norm).next_down() * self.scale[j]).next_down();
-            let slack = ((dot + self.floor).next_down() - r).next_down();
-            let delta = (r - target).next_up();
-
-            if !slack.is_finite() || !delta.is_finite() {
-                return false;
-            }
-            if delta < 0. {
-                lo = lo.max((slack / delta).next_up());
-            } else if delta == 0. {
-                if slack <= 0. {
-                    return false;
-                }
-            } else {
-                hi = hi.min((slack / delta).next_down());
-            }
-            if lo >= hi {
-                return false;
-            }
-        }
-        true
+    fn price(&self, j: usize, ids: &[usize], x: &[f64]) -> f64 {
+        let row = self.row(j);
+        ids.iter().zip(x).map(|(&k, a)| row[k] * a).sum()
     }
 
     // Coordinate descent on the squared norm minus twice the required
@@ -116,7 +108,7 @@ impl Market<'_> {
                     norm2 += state.x[j] * price[j];
                 }
             }
-            if self.separates(ids, target, &values, norm2, motion) {
+            if self.interval(ids, target, &values, norm2, motion).is_some() {
                 return true;
             }
             if curvature == 0. || (sweeps <= 12 && sweep >= 4 && norm2 > 1.003) {
@@ -125,6 +117,39 @@ impl Market<'_> {
             state.lambda = (state.lambda - 0.65 * slope / curvature).max(minimum);
         }
         false
+    }
+}
+
+// A direction made from unit columns W_j = V_j / ||V_j|| can admit
+// several multipliers. Each asset, including cash, narrows this interval.
+#[derive(Clone, Copy)]
+struct Interval {
+    lo: f64,
+    hi: f64,
+    error: f64,
+    norm: f64,
+}
+
+impl Interval {
+    fn include(&mut self, m: &Market<'_>, j: usize, target: f64, p: f64) -> bool {
+        let r = m.ret[j];
+        let dot = (((p - self.error).next_down() / self.norm).next_down() * m.scale[j]).next_down();
+        let slack = ((dot + m.floor).next_down() - r).next_down();
+        let delta = (r - target).next_up();
+
+        if !slack.is_finite() || !delta.is_finite() {
+            return false;
+        }
+        if delta < 0. {
+            self.lo = self.lo.max((slack / delta).next_up());
+        } else if delta == 0. {
+            if slack <= 0. {
+                return false;
+            }
+        } else {
+            self.hi = self.hi.min((slack / delta).next_down());
+        }
+        self.lo < self.hi
     }
 }
 
@@ -179,10 +204,12 @@ impl Prefix {
         true
     }
 
-    fn excludes(&mut self, m: &Market<'_>, ids: &[usize], target: f64) -> bool {
-        if !self.append(m, ids, target) {
-            return false;
-        }
+    fn screen(
+        &self,
+        m: &Market<'_>,
+        ids: &[usize],
+        target: f64,
+    ) -> Option<(Interval, [f64; MAX_SUPPORT])> {
         let n = ids.len();
         // Minimize ||L^-1 (u + lambda v)||^2 over lambda >= 0.
         let dot = self.u[..n]
@@ -208,12 +235,13 @@ impl Prefix {
         let mut norm = 0.;
 
         for (i, &j) in ids.iter().enumerate() {
-            let row = m.row(j);
-            q[i] = ids.iter().zip(&x).map(|(&k, a)| row[k] * a).sum();
+            q[i] = m.price(j, ids, &x);
             norm += x[i] * q[i];
         }
 
-        m.separates(ids, target, &q, norm, x[..n].iter().map(|v| v.abs()).sum())
+        let mass = x[..n].iter().map(|v| v.abs()).sum();
+        let interval = m.interval(ids, target, &q, norm, mass)?;
+        Some((interval, x))
     }
 }
 
@@ -238,13 +266,33 @@ impl Tree<'_> {
         let target = self.target();
         let valid = (1..=fixed).all(|n| basis.append(&self.market, &ids[..n], target));
 
+        // One direction for the fixed assets may also separate many choices
+        // for the last slot. Each gets its own copy of the multiplier interval.
+        let screen = if valid && fixed != 0 {
+            basis.screen(&self.market, &ids[..fixed], target)
+        } else {
+            None
+        };
+
         for i in fixed..ids.len() {
+            let j = ids[i];
+            if let Some((mut interval, ref x)) = screen
+                && interval.include(
+                    &self.market,
+                    j,
+                    target,
+                    self.market.price(j, &ids[..fixed], x),
+                )
+            {
+                continue;
+            }
             ids.swap(fixed, i);
             let last = &mut ids[..cap];
 
-            if !(valid && basis.excludes(&self.market, last, target))
-                && !self.visit(last, cap, cap, &mut state.clone())
-            {
+            let excluded = valid
+                && basis.append(&self.market, last, target)
+                && basis.screen(&self.market, last, target).is_some();
+            if !excluded && !self.visit(last, cap, cap, &mut state.clone()) {
                 return false;
             }
 

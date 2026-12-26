@@ -109,6 +109,27 @@ fn correlated_portfolios_match_every_pair_after_column_permutations() {
 }
 
 #[test]
+fn collinear_risks_close_within_five_nodes_in_every_layout() {
+    // All but two assets share the same risk axis. Pairs on that axis
+    // have a singular Gram matrix.
+    let ret = [1., 1.11, 1.16, 1.06, 1.03, 1.02, 1.03];
+    let risk = [0.1, 0., 0., 0., 0.47, 0., 0.];
+    let shared = [0.1, 0.4, 0.38, 0.42, 0.45, 0.56, 0.54];
+
+    for sense in [Sense::Minimize, Sense::Maximize] {
+        let p = model(&ret, &risk, &shared, sense, 1., 0.);
+        let optimum = p.offset() - sense.sign() * enumerate(&ret, &risk, &shared);
+
+        for (p, mut ids) in column_layouts(p, 7..14) {
+            ids.sort_unstable();
+            let s = solve_misocp(&p, &ids, settings(), 5, MisocpMethod::Auto).unwrap();
+            check_optimum(&p, &ids, &s, optimum);
+            assert_eq!(s.cuts, 0);
+        }
+    }
+}
+
+#[test]
 fn priced_portfolio_switches_need_outer_approximation() {
     let ret = [1.03, 1.16, 1.23];
     let risk = [0.12, 0.38, 0.46];
