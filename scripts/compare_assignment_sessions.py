@@ -7,7 +7,6 @@
 import argparse
 import csv
 import io
-import math
 import subprocess
 import sys
 import tempfile
@@ -20,22 +19,24 @@ from assignment_updates import cases
 
 
 def choose(history, size, levels, count, device="auto"):
-    """Use a nearby measured size for this cost alphabet and batch length."""
+    """Require evidence at both sizes bracketing the unmeasured assignment."""
     if device != "auto":
         return device
     sizes = {n for n, k, length, _ in history if k == levels and length == count}
     if not sizes or size < min(sizes) or size > max(sizes):
         return "cpu"
-    nearest = min(sizes, key=lambda n: (abs(math.log(size / n)), n))
-    cpu, metal = (history.get((nearest, levels, count, name), [])
-                  for name in ("cpu", "metal"))
-    if len(cpu) != len(metal) or len(metal) < 5 or any(t is None for t in metal):
-        return "cpu"
-    if any(t is None for t in cpu):
-        return "metal"
-    # Require a measurable saving and a majority of paired wins.
-    wins = sum(m < c for c, m in zip(cpu, metal, strict=True))
-    return "metal" if wins * 2 > len(cpu) and median(metal) < .9 * median(cpu) else "cpu"
+    lower = max(n for n in sizes if n <= size)
+    upper = min(n for n in sizes if n >= size)
+    for n in {lower, upper}:
+        cpu, metal = (history.get((n, levels, count, name), []) for name in ("cpu", "metal"))
+        if len(cpu) != len(metal) or len(metal) < 5 or any(t is None for t in metal):
+            return "cpu"
+        if any(t is None for t in cpu):
+            continue
+        wins = sum(m < c for c, m in zip(cpu, metal, strict=True))
+        if wins * 2 <= len(cpu) or median(metal) >= .9 * median(cpu):
+            return "cpu"
+    return "metal"
 
 
 def record(row, size, index, device):

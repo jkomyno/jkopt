@@ -32,6 +32,16 @@ class Calibration(unittest.TestCase):
             data[128, 32, 4, "metal"] = timings
             self.assertEqual(choose(data, 192, 32, 4), "cpu")
 
+    def test_require_the_farther_neighbor_to_agree(self):
+        data = training()
+        data[128, 32, 4, "metal"] = [.12] * 5
+        self.assertEqual(choose(data, 448, 32, 4), "cpu")
+        self.assertEqual(choose(data, 512, 32, 4), "metal")
+        data = training()
+        data[512, 32, 4, "metal"][-1] = None
+        self.assertEqual(choose(data, 160, 32, 4), "cpu")
+        self.assertEqual(choose(data, 160, 32, 4, "metal"), "metal")
+
     def test_total_includes_audit_and_rejects_mismatches(self):
         row = dict(size="8", mode="session", round="0", device="cpu:1", precision="f64",
                    status="Optimal", checked="true", violation="0", objective_error="0",
