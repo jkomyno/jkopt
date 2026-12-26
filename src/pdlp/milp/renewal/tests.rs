@@ -1,0 +1,180 @@
+use super::{Model, Stock, cumulative, dominates, trial};
+use crate::{Bounds, Csr, Problem};
+
+const DAYS: usize = 3;
+
+fn demand(day: usize) -> [usize; 3] {
+    [[7, 5, 3], [10, 4, 6], [14, 8, 6]][day]
+}
+
+fn budget(seed: usize, day: usize) -> usize {
+    6 + (seed * (1 + day) + 3 * day) % 17
+}
+
+// Each class has a purchase, two active ages, two sale columns,
+// a setup bit and a shortage. Units retire after the second age.
+fn fixture(seed: usize, inverted: bool) -> Problem {
+    let n = 14 * DAYS + 4;
+    let mut cost = vec![0.; n];
+    let mut upper = vec![2.; n];
+    let mut entries = Vec::new();
+    let mut lo = Vec::new();
+    let mut hi = Vec::new();
+    let mut row = |l, h, terms: Vec<(usize, f64)>| {
+        let r = lo.len();
+        lo.push(l);
+        hi.push(h);
+        entries.extend(terms.into_iter().map(|(j, v)| (r, j, v)));
+    };
+    for t in 0..DAYS {
+        let [total, a, b] = demand(t);
+        let mut load = Vec::new();
+        let mut bill = Vec::new();
+        for g in 0..2 {
+            let buy = 14 * t + 7 * g;
+            let young = buy + 1;
+            let old = buy + 2;
+            let sale = buy + 3;
+            let exit = buy + 4;
+            let flag = buy + 5;
+            let lack = buy + 6;
+            upper[flag] = 1.;
+            upper[lack] = if g == 0 { 18. } else { b as f64 };
+            cost[lack] = if g == 0 { 3. } else { 1. };
+            row(0., 0., vec![(young, 1.), (buy, -1.)]);
+            row(f64::NEG_INFINITY, 0., vec![(buy, 1.), (flag, -2.)]);
+            if t == 0 {
+                row(1., 1., vec![(old, 1.), (sale, 1.)]);
+            } else {
+                row(0., 0., vec![(old, 1.), (sale, 1.), (young - 14, -1.)]);
+                row(0., 0., vec![(old - 14, 1.), (exit, -1.)]);
+                bill.push((exit, if inverted { -9. } else { g as f64 - 2. }));
+            }
+            if t + 1 == DAYS {
+                for (i, col) in [young, old].into_iter().enumerate() {
+                    let terms = vec![(col, 1.), (14 * DAYS + 2 * g + i, -1.)];
+                    row(0., 0., terms.clone());
+                    if i == 1 {
+                        row(0., 0., terms);
+                    }
+                }
+            }
+            let q = if g == 0 { 4. } else { 3. };
+            let group = vec![(young, q), (old, q), (lack, 1.)];
+            load.extend_from_slice(&group);
+            if g == 0 {
+                row(a as f64, f64::INFINITY, group);
+            } else {
+                row(f64::NEG_INFINITY, b as f64, group);
+            }
+            let purchase = if g == 0 { 7. } else { 4. };
+            bill.extend([
+                (buy, purchase),
+                (young, 1.),
+                (old, 2.),
+                (sale, g as f64 - 4.),
+                (flag, 2. - g as f64),
+            ]);
+        }
+        row(total as f64, f64::INFINITY, load);
+        row(f64::NEG_INFINITY, budget(seed, t) as f64, bill);
+    }
+    Problem::minimize(
+        cost,
+        Csr::from_triplets(lo.len(), n, entries).unwrap(),
+        Bounds::new(lo, hi).unwrap(),
+        Bounds::new(vec![0.; n], upper).unwrap(),
+    )
+    .unwrap()
+}
+
+fn enumerate(seed: usize, t: usize, [a, old_a, b, old_b]: [usize; 4]) -> usize {
+    if t == DAYS {
+        return 0;
+    }
+    let [total, minimum, maximum] = demand(t);
+    let mut best = usize::MAX;
+    for sell_a in 0..=a {
+        for sell_b in 0..=b {
+            let left = a - sell_a;
+            let right = b - sell_b;
+            let cash = budget(seed, t) + 4 * sell_a + 3 * sell_b + 2 * old_a + old_b;
+            for x in 0..=2 {
+                for y in 0..=2 {
+                    let spend = 8 * x
+                        + 5 * y
+                        + 2 * (left + right)
+                        + 2 * usize::from(x > 0)
+                        + usize::from(y > 0);
+                    if spend > cash {
+                        continue;
+                    }
+                    let first = 4 * (left + x);
+                    let second = 3 * (right + y);
+                    let Some(fee) = (second..=maximum)
+                        .map(|service| {
+                            let missing = minimum
+                                .max(total.saturating_sub(service))
+                                .saturating_sub(first);
+                            3 * missing + service - second
+                        })
+                        .min()
+                    else {
+                        continue;
+                    };
+                    best = best.min(fee + enumerate(seed, t + 1, [x, left, y, right]));
+                }
+            }
+        }
+    }
+    best
+}
+
+#[test]
+fn replacing_a_unit_respects_setup_resale_and_both_demands() {
+    let mut positive = 0;
+    for seed in 0..17 {
+        let p = fixture(seed, false);
+        let ids = (0..p.num_vars()).rev().collect::<Vec<_>>();
+        let expected = enumerate(seed, 0, [1, 0, 1, 0]) as f64;
+        positive += usize::from(expected > 0.);
+        let (point, bound) = trial(&p, &ids, 1e-9, || false).unwrap();
+        assert_eq!(point.violation, 0.);
+        assert_eq!(point.objective, expected);
+        let bound = bound.unwrap();
+        assert!(bound <= expected && expected - bound < 1e-12);
+    }
+    assert!(positive > 0);
+}
+
+#[test]
+fn a_more_valuable_older_unit_prevents_age_dominance() {
+    let p = fixture(3, true);
+    let ids = (0..p.num_vars()).collect::<Vec<_>>();
+    assert!(Model::read(&p, &ids).is_none());
+}
+
+#[test]
+fn cancellation_during_one_period_does_not_certify_an_incomplete_search() {
+    let p = fixture(2, false);
+    let ids = (0..p.num_vars()).collect::<Vec<_>>();
+    let probes = std::cell::Cell::new(0);
+    let stop = || {
+        probes.set(probes.get() + 1);
+        probes.get() > 1
+    };
+    assert!(trial(&p, &ids, 1e-8, stop).is_none());
+    assert!(probes.get() > 1);
+}
+
+#[test]
+fn cumulative_counts_compare_all_ages_without_carrying_across_classes() {
+    let mut one = Stock::default();
+    let mut two = one;
+    one[0][0] = 127;
+    two[0][7] = 127;
+    assert!(dominates(cumulative(one), cumulative(two)));
+    assert!(!dominates(cumulative(two), cumulative(one)));
+    two[1][0] = 1;
+    assert!(!dominates(cumulative(one), cumulative(two)));
+}

@@ -75,6 +75,7 @@ mod proportional;
 mod pump;
 mod quota;
 mod reduce;
+mod renewal;
 mod repair;
 mod rins;
 mod roster;
@@ -1518,6 +1519,22 @@ fn search(
             .or_else(|| {
                 if !original_search || indicators.is_some() {
                     return None;
+                }
+
+                if problem.num_vars() == integer_columns.len()
+                    && let Some(result) = renewal::trial(
+                        problem,
+                        integer_columns,
+                        settings.tolerance.min(1e-8),
+                        || {
+                            expired()
+                                || settings
+                                    .time_limit
+                                    .is_some_and(|t| start.elapsed() >= t / 4)
+                        },
+                    )
+                {
+                    return Some(result);
                 }
 
                 proportional::trial(
