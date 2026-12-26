@@ -121,3 +121,146 @@ mise exec -- python3 scripts/test_trace_assignment.py
 With a fresh log path for each process, set `CUBECL_DEBUG_LOG`
 to its absolute path and repeat with one and four pairs, counting
 `START_KERNEL_COMPILATION` records and kernel names.
+
+## Exact prices in the Metal auction
+
+The [standalone auction](metal_auction.swift) uses an integer scale
+of 2²⁸. With input levels 32 or 65,536, every scaled cost is a multiple
+of the spacing `U = 2²⁸ / levels`. A full assignment after an auction
+pass with bid increment ε has row regrets at most ε. Stop at the
+largest scheduled increment with `n ε < U`. A cheaper assignment would
+have to save at least U. The following construction gives a separate
+dual check at the original costs.
+
+For a row, let A be its chosen cost plus its column price. Let B be
+the smallest cost plus price in the row. Rounding prices down to
+multiples of U after adding one common integer shift preserves
+optimality in the row if `floor((A + shift)/U) = floor((B + shift)/U)`.
+The forbidden shifts start at `−A mod U` and occupy A − B consecutive
+integers modulo U. Their total length over all rows is below U.
+A sweep finds an uncovered shift. After rounding, the host rechecks
+a bijection and recomputes both objective sums. It requires zero
+duality gap and exact agreement with the independent assignment cost.
+The arbitrary-cost benchmark retains its original fine passes and
+error check.
+
+The first changing-cost run hit the 8,192-round cap 10 times in 1,920
+calls. All failures were on 32-level costs. Across the nine affected
+batches, the earlier code completed 134/144 calls. The new auction
+completed 144/144 with zero gap, retaining the cap. The 65 original
+outputs still matched in assignment cost, dual gap and rounds.
+Tests include exhaustive 2×2 cost combinations, independent permutation
+optima up to size seven, repeated changes of scale, sizes on both sides
+of 512, a wrong reference and malformed inputs.
+
+### Time outside the GPU solver
+
+The first fresh comparison favored Metal for long sessions when
+counting solver initialization, all solves and host audits. Across
+60 test batches, that choice took 6.879 s against 9.652 s for CPU.
+Measuring the entire process reversed the result at 12.715 s against
+12.013 s, including input parsing. These are historical measurements
+from panel 3 below.
+
+[Five alternating parser trials](results/climb/assignment-parser.tsv)
+used eight 16-call batches per round with the same integer files as
+the CPU matching test. Each call retained its status, objective,
+duality gap and number of bids. Both trials include peak process
+RSS and macOS instructions retired.
+
+| Parser experiment | Median process sum, seconds | Median paired change | Peak RSS, MB |
+| --- | ---: | ---: | ---: |
+| Copy into a byte array | 2.082 → 1.589 | −23.7% | 64.6 → 111.2 |
+| Borrow the mapped bytes | 1.952 → 1.449 | −27.5% | 64.5 → 64.4 |
+
+Keep the borrowed input. It reduced process instructions from 18.89
+to 6.64 billion and won 37/40 paired process times. Total audited
+solve times overlapped. Each version passed all 640 calls in each
+comparison.
+
+## Choosing a device before seeing the costs
+
+The [calibration runner](../scripts/compare_assignment_sessions.py)
+compares the Rust CPU matcher with the standalone Metal auction.
+Each trial starts a fresh process for each device, alternating order
+by trial. For each size and price distribution, train on five batches
+at sizes 64, 128, 256, 512, 708 and 768. Choose a device for each
+unseen size before generating its costs or checking any of its
+answers. Both devices still solve every batch for comparison.
+
+* `choice` counts first use, updates, solves and independent host audits
+  on the first 1, 4 or 16 calls. Data generation, file I/O, preparation
+  of the original LP and process startup are outside that timer.
+* `process_choice` uses whole-process time for a complete batch. It
+  includes file reads and parsing. A shorter prefix shares the same
+  process and has no separate process measurement.
+* For a given number of calls and price levels, require five or more
+  paired timings at both sizes bracketing the new size. Metal must
+  pass every check at both sizes. Where CPU passes all trials,
+  require Metal to win a majority of pairs with a median more than
+  10% below the CPU median. Use CPU outside the calibrated range.
+  Explicit device requests skip calibration.
+
+[Seven panels](results/climb/assignment-calibration.tsv) retain all
+measured results, including the 11 failed calls. Each row for a shorter
+prefix repeats the full process time. Count the longest prefix once.
+The test sizes for panels 1–4 were 96, 192, 320, 480, 640 and 736.
+Panels 5–6 used 80, 160, 368, 448, 560, 680 and 744. The last panel
+used ten new sizes and fresh costs.
+
+| Panel | Seed | Version | Metal checks, train | Metal checks, test |
+| --- | ---: | --- | ---: | ---: |
+| 1 | 540124 | Full bid schedule | 957/960 | 953/960 |
+| 2 | 540124 | Exact dual prices | 960/960 | 960/960 |
+| 3 | 645921 | Fresh costs | 960/960 | 960/960 |
+| 4 | 645921 | Mapped input | 960/960 | 960/960 |
+| 5 | 732687 | New sizes | 960/960 | 1,119/1,120 |
+| 6 | 732687 | Final increment and two neighbors | 960/960 | 1,120/1,120 |
+| 7 | 807871 | Fresh sizes and costs | 960/960 | 1,600/1,600 |
+
+CPU passed every call. Earlier panels chose the nearest measured
+size on a logarithmic scale. Panel 4 improved whole-process time
+from 11.948 to 9.101 s on the same inputs as panel 3. Panel 5
+selected Metal too early on some sizes. One selected 448-worker
+call with 32 price levels hit the cap on three further replays
+(seed 741664, zero-based index 3). The final bid schedule permits
+any power of two satisfying the exact regret condition on its last
+pass. Previously its exponent had to be divisible by three.
+This solved that case in 6,347 rounds. Requiring both neighboring
+calibrations to agree also kept CPU on that size. The failed
+batch has no valid total time.
+
+### Fresh device test
+
+Panel 7 chose CPU for all one- and four-call prefixes. For 16
+calls it chose CPU at 112, 208, 304, 400 and 472 workers and
+Metal at 520, 608, 664, 728 and 752. Across five rounds each of
+the 20 combinations of size and distribution contributed one
+batch per round. Each process paid for initialization.
+
+| Time per round | CPU median, seconds (range) | Selected median, seconds (range) | Median paired change | Metal wins among selections |
+| --- | ---: | ---: | ---: | ---: |
+| Setup through audit | 3.453 (3.399–3.467) | 2.696 (2.642–2.729) | −21.3% | 47/50 |
+| Entire process | 4.343 (4.296–4.383) | 3.550 (3.505–3.613) | −18.0% | 49/50 |
+
+These figures exclude calibration time. They apply to one shared
+machine and the stated input distribution. The benchmark leaves the
+library device policy unchanged. Another GPU still needs a matched
+comparison.
+
+Build the Rust assignment harness with default features and save
+the executable as `$cpu`. Use the optimized Swift binary for `$metal`.
+The original auction is at `6228c91`, the exact price audit at
+`cb03644`, mapped input at `daf7c68` and the final pass at `06b93bf`.
+Panels 1–3 used the runner from `b1c0323`, panels 4–5 from `ca9f580`
+and panels 6–7 from `66dcbbc`.
+
+```sh
+mise exec -- cargo build --locked --release --bench assignment --message-format=json
+xcrun swiftc -O benchmarks/metal_auction.swift -o "$metal"
+mise exec -- python3 scripts/test_metal_auction.py "$metal"
+mise exec -- uv run --no-project scripts/test_assignment_sessions.py
+mise exec -- uv run --no-project scripts/compare_assignment_sessions.py \
+  --cpu "$cpu" --metal "$metal" --seed 807871 \
+  --test 112 208 304 400 472 520 608 664 728 752
+```

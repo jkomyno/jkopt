@@ -135,6 +135,11 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
 - [ ] **Make automatic dispatch hardware-aware.** Recognize exploitable
   structure before choosing a device. Compare total time and accuracy across
   problem sizes while preserving explicit device requests.
+  [Calibration on one GPU](benchmarks/assignment-sessions.md#fresh-device-test)
+  passed all 1,600 held-out assignments on each backend. Over five
+  rounds of 16-call batches, median paired process time fell 18.0%
+  against CPU. The standalone auction won 49/50 process comparisons
+  where selected. Repeat on another GPU before changing defaults.
 - [x] **Test parallel auction algorithms on GPU.** The [Metal experiment](benchmarks/speed.md#gpu-assignment)
   passed all 65 original-cost checks. On 708×708, the first checked
   solve took 33.2 ms and repeats took 10.3 ms including the host audit.
