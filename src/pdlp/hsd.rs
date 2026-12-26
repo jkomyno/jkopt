@@ -2229,6 +2229,7 @@ impl Session {
         let (mut initial_error, mut last_error) = (f64::INFINITY, f64::INFINITY);
         let mut measure_initial = false;
         let mut tried_basis = false;
+        let zero_cost = problem.objective().iter().all(|&c| c == 0.);
         let open = open_box(problem);
         let threshold = if open {
             settings.tolerance.max(0.1)
@@ -2312,10 +2313,13 @@ impl Session {
                         && missed(previous)
                 }
                 // A zero objective rules out improving directions. A ray
-                // can keep τ at zero and prevent either candidate check.
-                (None, None) => {
-                    iterations - spent.0 == 2 * CHECK_EVERY
-                        && problem.objective().iter().all(|&c| c == 0.)
+                // can prevent the first two checks or keep τ at zero across
+                // a restart after an earlier finite candidate.
+                (None, previous) if zero_cost => {
+                    (previous.is_none() && iterations - spent.0 == 2 * CHECK_EVERY)
+                        || (anchor.tau == 0.
+                            && image.tau == 0.
+                            && evaluation.ratio > CERTIFICATE_GATE)
                 }
                 _ => false,
             };
@@ -3695,6 +3699,45 @@ mod tests {
         assert!(delta.verify(&p));
         let rounded = evaluate(1., vec![1., -0.999], vec![1., -0.999]).unwrap();
         assert!(rounded.verify(&p));
+    }
+
+    #[test]
+    fn zero_cost_ray_can_follow_a_finite_candidate() {
+        // Multipliers 1 through 6 cancel the columns. The right-hand sides
+        // come from alternating ±1, then the first is raised by one.
+        let weights = [1., 2., 3., 4., 5., 6.];
+        let n = weights.len();
+        let columns = (0..n).flat_map(|i| {
+            let j = (i + 1) % n;
+            [(i, i, weights[j]), (j, i, -weights[i])]
+        });
+        let mut rhs = vec![9., -4., 6., -8., 10., -6.];
+        let mut problem = Problem::minimize(
+            vec![0.; n],
+            Csr::from_triplets(n, n, columns).unwrap(),
+            Bounds::at_least(rhs.clone()).unwrap(),
+            Bounds::free(n),
+        )
+        .unwrap();
+        let settings = Settings {
+            tolerance: 1e-4,
+            iteration_limit: 2_000,
+            ..Settings::default()
+        };
+        let result = Solver::new_hsd(&problem, settings).unwrap().solve();
+        assert_eq!(result.status, Status::Infeasible);
+        let proof = result.certificate.unwrap();
+        assert!(proof.verify(&problem));
+
+        rhs[0] -= 1.;
+        problem
+            .set_row_bounds(Bounds::at_least(rhs).unwrap())
+            .unwrap();
+        assert!(certificate::is_feasible(
+            &problem,
+            &[1., -1., 1., -1., 1., -1.]
+        ));
+        assert!(!proof.verify(&problem));
     }
 
     #[test]
