@@ -253,6 +253,9 @@ bounds have no Lean optimality proof.
   closed `50_0_2_w` as well. Eight models still timed out.
   [Exact decimal replay](benchmarks/hillclimb.md#exact-feasible-points-below-the-reference)
   found checked feasible costs below the archive on three of those eight.
+  [Reusing ramp limits](benchmarks/hillclimb.md#reusing-generator-limits-across-pricing-passes)
+  reduced fixed-work time by 5.2% and improved 28 of 50 costs at
+  50 ms. Five one-second bounds fell across the four column orders.
 - [x] Test these reductions on unseen models and permuted columns. Include
   non-dominant service tiers, correlated risk columns and varying ramp
   limits. Check small cases by enumeration and preserve the general

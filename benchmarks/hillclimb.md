@@ -1677,3 +1677,26 @@ The checked-in compressed files are unmodified benchmark exports
 with elapsed time on the first line. Only the reconstruction uses
 a threshold to propose active rows. Replay uses exact fractions for
 the archive and coordinates, with no residual tolerance.
+
+### Reusing generator limits across pricing passes
+
+The ramp limits stay fixed when the trial prices change. Keeping
+the startup and shutdown tables for each unit avoids rebuilding
+them on each of up to 192 passes. In five [alternating pairs](results/climb/commitment-startup.tsv)
+at 480 nodes, all 50 pairs matched in objective, bound and status.
+The median ten-model sum fell from 1.593 s (1.575–1.644) to
+1.510 s (1.493–1.557), down 5.2%. Median process instructions
+fell from 37.056 to 34.905 billion.
+
+At 50 ms, 28 costs fell and 19 bounds rose, with no losses. The
+median of the ten median gaps fell from 3.248% to 0.117%. At one
+second the same two gaps closed in every trial. Costs held and 18
+bounds rose. Two fell on `100_0_1_w`, by 33.55 and 3.21. The three
+column permutations gained six bounds and lost three by at most
+6.08. All two-node results held. Of 460 calls, 32 closed, 202
+stopped at the node limit and 226 timed out. Every call returned
+a checked feasible point within budget.
+
+Repeat the [seven-hour commands](#seven-peak-hours-in-unit-commitment)
+with the pricing change in `ff7ff6b` applied to the queue
+comparison build.
