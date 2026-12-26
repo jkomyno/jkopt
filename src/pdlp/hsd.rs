@@ -3698,6 +3698,38 @@ mod tests {
     }
 
     #[test]
+    fn weighted_cycle_needs_exactly_cancelling_row_prices() {
+        let n = 10;
+        let entries = (0..n).flat_map(|i| {
+            let (a, b) = if i < n / 2 { (7., 9.) } else { (9., 7.) };
+            [(i, i, a), (i, (i + 1) % n, -b)]
+        });
+        let mut problem = Problem::minimize(
+            vec![0.; n],
+            Csr::from_triplets(n, n, entries).unwrap(),
+            Bounds::at_least(vec![1.; n]).unwrap(),
+            Bounds::nonnegative(n),
+        )
+        .unwrap();
+        let settings = Settings {
+            tolerance: 1e-4,
+            iteration_limit: 2_000,
+            ..Settings::default()
+        };
+        let result = Solver::new_hsd(&problem, settings).unwrap().solve();
+        assert_eq!(result.status, Status::Infeasible);
+        let proof = result.certificate.unwrap();
+        assert!(proof.verify(&problem));
+
+        let rhs = (0..n).map(|i| if i < n / 2 { -2. } else { 2. }).collect();
+        problem
+            .set_row_bounds(Bounds::at_least(rhs).unwrap())
+            .unwrap();
+        assert!(certificate::is_feasible(&problem, &vec![1.; n]));
+        assert!(!proof.verify(&problem));
+    }
+
+    #[test]
     fn infeasible_lps_end_with_a_verified_farkas_ray() {
         // x0 + x1 >= 3 with 0 <= x <= 1.
         let boxed = Problem::minimize(

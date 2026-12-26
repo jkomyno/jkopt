@@ -302,6 +302,22 @@ fn denominator(v: f64, tolerance: f64, limit: f64) -> Option<f64> {
     }
 }
 
+// Scale all components together so that rounding preserves rational ratios.
+// This proposes a trial only. The original model still decides validity.
+fn round_ratios(trial: &mut [f64]) -> Option<f64> {
+    let mut scale = 1.;
+
+    for &v in trial.iter() {
+        scale *= denominator(v * scale, 1e-9 * scale, (1u64 << 24) as f64 / scale)?;
+    }
+
+    for value in trial {
+        *value = (*value * scale).round();
+    }
+
+    Some(scale)
+}
+
 // A simplex ray has arbitrary scale. Normalize its smallest significant
 // entry to one, then look for a common denominator of the remaining
 // components. Only the original box, rows and slope can accept a trial.
@@ -338,16 +354,7 @@ fn rescale_direction(
         return Some(trial);
     }
 
-    let mut scale = 1.;
-
-    for &v in &trial {
-        scale *= denominator(v * scale, 1e-9 * scale, (1u64 << 24) as f64 / scale)?;
-    }
-
-    for value in &mut trial {
-        *value = (*value * scale).round();
-    }
-
+    round_ratios(&mut trial)?;
     improves(problem, &trial).then_some(trial)
 }
 
@@ -550,6 +557,8 @@ fn short_ratio(
     valid: impl Fn(&[f64]) -> bool,
     expired: impl Fn() -> bool,
 ) -> Option<Vec<f64>> {
+    const DIRECT_SCALES: u32 = 64;
+
     if problem.num_rows() > 4096
         || problem.num_vars() > 16384
         || problem.constraints().nnz() > 65536
@@ -570,7 +579,7 @@ fn short_ratio(
 
     let mut trial = vec![0.; ray.len()];
 
-    for k in 1..=64 {
+    for k in 1..=DIRECT_SCALES {
         if expired() {
             return None;
         }
@@ -582,7 +591,17 @@ fn short_ratio(
             return Some(trial);
         }
     }
-    None
+
+    // A chain of small ratios can need a much larger common denominator.
+    // Try at most one more scale, skipping those already checked above.
+    if expired() {
+        return None;
+    }
+    for (v, &a) in trial.iter_mut().zip(ray) {
+        *v = a / unit;
+    }
+    let scale = round_ratios(&mut trial)?;
+    (scale > f64::from(DIRECT_SCALES) && !expired() && valid(&trial)).then_some(trial)
 }
 
 pub(super) fn farkas(problem: &Problem, vars: &Bounds, ray: Vec<f64>) -> Option<Certificate> {
@@ -868,6 +887,35 @@ mod tests {
         assert!(proof.verify(&p));
         assert!(!proof.verify(&model(-1.)));
         assert!(recover_ratio(&model(-1.), &noisy, || false).is_none());
+    }
+
+    #[test]
+    fn coprime_price_denominators_require_a_common_multiplier() {
+        // The last two rows imply x ≤ 1 and z ≤ 1. Cancelling both free
+        // variables requires multipliers proportional to (143, 169, 187).
+        let model = |rhs| {
+            Problem::minimize(
+                vec![0.; 2],
+                Csr::from_triplets(3, 2, [(0, 0, 13.), (0, 1, 17.), (1, 0, -11.), (2, 1, -13.)])
+                    .unwrap(),
+                Bounds::at_least(vec![rhs, -11., -13.]).unwrap(),
+                Bounds::free(2),
+            )
+            .unwrap()
+        };
+        let conflict = model(30. + 2.0_f64.powi(-20));
+        let ray = [1., (13.0_f64 / 11.).next_up(), (17.0_f64 / 13.).next_down()];
+        assert!(farkas(&conflict, conflict.var_bounds(), ray.to_vec()).is_none());
+        assert!(recover_ratio(&conflict, &ray, || true).is_none());
+        let proof = recover_ratio(&conflict, &ray, || false).unwrap();
+        assert!(proof.verify(&conflict));
+
+        for rhs in [30., 30.0_f64.next_down()] {
+            let feasible = model(rhs);
+            assert!(is_feasible(&feasible, &[1., 1.]));
+            assert!(!proof.verify(&feasible));
+            assert!(recover_ratio(&feasible, &ray, || false).is_none());
+        }
     }
 
     #[test]
