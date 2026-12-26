@@ -4,6 +4,10 @@ use super::{
 };
 
 fn grid(first_load: f64, omit_transition: bool) -> Problem {
+    with_ramps(first_load, omit_transition, [(4, 4); 2])
+}
+
+fn with_ramps(first_load: f64, omit_transition: bool, limits: [(i32, i32); 2]) -> Problem {
     let mut lo = vec![];
     let mut hi = vec![];
     let mut entries = vec![];
@@ -29,6 +33,7 @@ fn grid(first_load: f64, omit_transition: bool) -> Problem {
     }
 
     for i in 0..8 {
+        let (ramp_up, ramp_down) = limits[i / 4];
         let start = 8 + i;
         let flow = 16 + i;
         let cap = 24 + i;
@@ -51,14 +56,14 @@ fn grid(first_load: f64, omit_transition: bool) -> Problem {
 
         let mut rise = vec![(i, 1.), (start, -1.), (flow, 4.)];
 
-        let mut fall = vec![(i, -4.), (start, -1.), (flow, -4.)];
+        let mut fall = vec![(i, -f64::from(ramp_down)), (start, -1.), (flow, -4.)];
 
         if i % 4 != 0 {
             charge.push((i - 1, 2.));
             transition.push((i - 1, -1.));
             up.push((start - 1, 1.));
             down.push((i - 1, 1.));
-            rise.extend([(i - 1, -5.), (flow - 1, -4.)]);
+            rise.extend([(i - 1, -f64::from(1 + ramp_up)), (flow - 1, -4.)]);
             fall.push((flow - 1, 4.));
         }
         row(0., inf, charge);
@@ -92,6 +97,80 @@ fn grid(first_load: f64, omit_transition: bool) -> Problem {
     .unwrap()
     .with_offset(-3.)
     .unwrap()
+}
+
+// Demand 7 requires both units above minimum, hence on since period 1.
+// The first two outputs are integral because a start supplies exactly 1.
+// The last two changes exhaust both ramps, forcing integral outputs too.
+fn enumerate(limits: [(i32, i32); 2]) -> f64 {
+    let mut best = f64::INFINITY;
+
+    'schedule: for mut code in 0..6_i32.pow(4) {
+        let mut total = -3.;
+        let mut previous = [0; 2];
+        let mut started = [false; 2];
+
+        for demand in [1, 3, 7, 3] {
+            let first = code % 6;
+            code /= 6;
+
+            for (i, output) in [first, demand - first].into_iter().enumerate() {
+                let prev = previous[i];
+                let (up, down) = limits[i];
+                let start = prev == 0 && output > 0;
+
+                if !(0..=5).contains(&output)
+                    || (start && output != 1)
+                    || (output == 0 && (started[i] || prev > 1))
+                    || (prev > 0 && output > 0 && !(-down..=up).contains(&(output - prev)))
+                {
+                    continue 'schedule;
+                }
+                if output > 0 {
+                    let extra = f64::from(output - 1);
+                    total += [5., 8.][i] + 2. * f64::from(start) + extra + extra * extra / 4.;
+                }
+                previous[i] = output;
+                started[i] = start;
+            }
+        }
+        best = best.min(total);
+    }
+    best
+}
+
+#[test]
+fn varying_ramps_match_enumeration() {
+    for limits in [[(1, 1), (3, 3)], [(3, 3), (1, 1)]] {
+        let optimum = enumerate(limits);
+        let p = with_ramps(1., false, limits);
+        let ids = (0..8).collect::<Vec<_>>();
+        let options = Settings {
+            iteration_limit: 80,
+            ..settings()
+        };
+        let s = solve_misocp(&p, &ids, options, 80, MisocpMethod::Auto).unwrap();
+        assert!(
+            matches!(s.status, MilpStatus::Optimal | MilpStatus::NodeLimit),
+            "{limits:?} {s:?}"
+        );
+        let point = s.incumbent.as_ref().unwrap();
+        assert!(point.violation < 1e-8, "{limits:?} {s:?}");
+        assert!(
+            (point.objective - optimum).abs() < 1e-8,
+            "{limits:?} {s:?} vs {optimum}"
+        );
+        assert!((p.objective_value(&point.x) - optimum).abs() < 1e-8);
+        let bound = s.best_bound.unwrap();
+        assert!(
+            bound <= optimum + 1e-10 && bound > 0.95 * optimum,
+            "{limits:?} {s:?}"
+        );
+        if s.status == MilpStatus::Optimal {
+            assert!((bound - optimum).abs() <= settings().tolerance * optimum);
+        }
+        assert_eq!(s.cuts, 0);
+    }
 }
 
 #[test]

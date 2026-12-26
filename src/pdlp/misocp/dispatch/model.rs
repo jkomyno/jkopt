@@ -125,7 +125,13 @@ impl Rows<'_> {
             let hi = self.p.row_bounds().upper()[r];
 
             if cols.len() >= 2 && cols.len() <= h + 1 {
-                if hi == 0. && cols[0] as usize == last.gate && a[0] == -1. {
+                if hi == 0.
+                    && cols.contains(&(last.gate as u32))
+                    && cols
+                        .iter()
+                        .zip(a)
+                        .all(|(&j, &v)| v == if j as usize == last.gate { -1. } else { 1. })
+                {
                     up = Some(cols.len() - 1);
                 }
 
