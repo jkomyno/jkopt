@@ -143,6 +143,7 @@ impl Unit {
             let v = (cost(0, end, true, best.0 - tail) + tail).next_down();
 
             first(end, v);
+
             if v < best.0 {
                 best = (v, mask | ((1 << end) - 1));
             }

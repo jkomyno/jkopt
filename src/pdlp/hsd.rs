@@ -393,6 +393,7 @@ impl Embedding {
         }
 
         self.a.mul_vec(dx, &mut work.activity);
+
         let (mut dy_squared, mut cross) = (0.0, 0.0);
 
         for ((a, b), ax) in image.y.iter().zip(&z.y).zip(&work.activity) {
@@ -424,6 +425,7 @@ impl Embedding {
                 )
             })
             .collect();
+
         let y = (0..image.y.len())
             .map(|i| {
                 multiplier(
@@ -2057,6 +2059,7 @@ impl Session {
         let direct = candidate.is_some()
             || ratio > CERTIFICATE_GATE
             || image.tau / scaling::norm(&image.x).max(scaling::norm(&image.y)) < 1e-10;
+
         let mut certificate = None;
         let ax = &mut products.activity;
         let aty: &mut [f64] = if candidate.is_some() {

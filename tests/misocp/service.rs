@@ -48,6 +48,7 @@ fn tiered_service(strong: bool, scale: f64, loads: &[f64], tiers: [&[(f64, f64)]
             .enumerate()
             .map(|(i, &a)| (2 * i + s, a))
             .collect();
+
         let mut gates = vec![];
 
         for &(rate, fee) in choices {
@@ -75,6 +76,7 @@ fn tiered_service(strong: bool, scale: f64, loads: &[f64], tiers: [&[(f64, f64)]
             row(f64::NEG_INFINITY, f64::INFINITY, vec![(w, scale)]);
             cones.push(SecondOrderCone::new(first, vec![0.; 3]).unwrap());
         }
+
         row(0., 0., balance);
 
         if gates.len() > 1 {
@@ -112,6 +114,7 @@ fn enumerate(loads: &[f64], tiers: [&[(f64, f64)]; 2]) -> f64 {
             total += COSTS[i][s];
             w[s] += load;
         }
+
         for (choices, load) in tiers.into_iter().zip(w) {
             if load > 0. {
                 total += choices
@@ -121,8 +124,10 @@ fn enumerate(loads: &[f64], tiers: [&[(f64, f64)]; 2]) -> f64 {
                     .fold(f64::INFINITY, f64::min);
             }
         }
+
         best = best.min(total);
     }
+
     best
 }
 

@@ -167,9 +167,11 @@ fn varying_ramps_match_enumeration_after_column_permutations() {
                 bound <= optimum + 1e-10 && bound > 0.95 * optimum,
                 "{limits:?} {s:?}"
             );
+
             if s.status == MilpStatus::Optimal {
                 assert!((bound - optimum).abs() <= settings().tolerance * optimum);
             }
+
             assert_eq!(s.cuts, 0);
 
             let full = solve_misocp(&p, &ids, settings(), 400, MisocpMethod::Auto).unwrap();

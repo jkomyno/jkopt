@@ -59,6 +59,7 @@ impl Rows<'_> {
             if !(2..=3).contains(&cols.len()) {
                 continue;
             }
+
             let mut other = cols
                 .iter()
                 .map(|&j| j as usize)
@@ -104,6 +105,7 @@ impl Rows<'_> {
                 _ => {}
             }
         }
+
         let (start, initial) = start?;
         let (charge, fee, rhs) = charge?;
 
@@ -357,6 +359,7 @@ pub(super) fn detect(p: &Problem, ints: &[usize]) -> Option<Fleet> {
     };
 
     let mut balances = Vec::new();
+
     let mut next = vec![None; p.num_vars()];
     let mut first = gate.clone();
 
@@ -396,6 +399,7 @@ pub(super) fn detect(p: &Problem, ints: &[usize]) -> Option<Fleet> {
     }
 
     let count = n / h;
+
     let mut balance = vec![None; p.num_vars()];
 
     for &r in &balances {
@@ -407,6 +411,7 @@ pub(super) fn detect(p: &Problem, ints: &[usize]) -> Option<Fleet> {
         }
         for &j in cols {
             let j = j as usize;
+
             if gate[j] && balance[j].replace(r).is_some() {
                 return None;
             }
@@ -415,12 +420,14 @@ pub(super) fn detect(p: &Problem, ints: &[usize]) -> Option<Fleet> {
 
     let mut used = vec![false; p.num_vars()];
     let mut units = Vec::new();
+
     let mut timeline = vec![None; h];
 
     for (i, &root) in first.iter().enumerate() {
         if !root {
             continue;
         }
+
         let mut current = Some(i);
         let mut cells = Vec::new();
         let mut previous = None;
@@ -449,6 +456,7 @@ pub(super) fn detect(p: &Problem, ints: &[usize]) -> Option<Fleet> {
             previous = Some(j);
             current = next[j];
         }
+
         if current.is_some() {
             return None;
         }
@@ -460,6 +468,7 @@ pub(super) fn detect(p: &Problem, ints: &[usize]) -> Option<Fleet> {
     if units.len() != count {
         return None;
     }
+
     let demand = timeline
         .into_iter()
         .map(|r| equality(p, r?))

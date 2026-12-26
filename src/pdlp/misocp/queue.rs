@@ -153,6 +153,7 @@ pub(super) fn solve(
     }
 
     let mut definitions = vec![None; p.num_vars()];
+
     let mut delays = vec![None; p.num_vars()];
 
     for r in 0..p.num_rows() {

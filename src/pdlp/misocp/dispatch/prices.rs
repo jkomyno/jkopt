@@ -187,6 +187,7 @@ impl Unit {
         first: impl FnMut(usize, f64),
     ) -> (f64, u64) {
         let h = prices.len();
+
         // A start or shutdown cap depends only on distance to the
         // boundary. Reuse its outward rounding across all intervals.
         struct Period {
@@ -196,6 +197,7 @@ impl Unit {
             rise: f64,
             fall: f64,
         }
+
         let periods: Vec<_> = prices
             .iter()
             .enumerate()
@@ -212,6 +214,7 @@ impl Unit {
         let cost = |start: usize, end: usize, initial, cutoff| {
             let mut ramp = false;
             let mut prev = 0.;
+
             bounds.clear();
 
             let mut value = 0.;
@@ -248,10 +251,12 @@ impl Unit {
                         - prices[t] * (self.low + self.range * w);
                 }
             }
+
             // During price selection only, skip a ramp solve when the
             // cheaper relaxation already loses to another interval. The
             // final lower bound always prices every interval independently.
             let fee = if initial { 0. } else { self.fee };
+
             if bounds.len() > 1 && (mode == Mode::Bound || (ramp && value + fee < cutoff)) {
                 value = value.max(self.ramp_bound(&prices[start..end], &bounds));
             }
@@ -261,6 +266,7 @@ impl Unit {
                 (value + self.fee).next_down()
             }
         };
+
         self.intervals(cost, first)
     }
 
@@ -279,6 +285,7 @@ impl Unit {
             }
 
             let start = t;
+
             bounds.clear();
 
             while mask & (1 << t) != 0 {
@@ -295,6 +302,7 @@ impl Unit {
                 mismatch[start + i] -= self.low + (w * self.range).clamp(lo, hi);
             }
         }
+
         cost
     }
 
@@ -308,6 +316,7 @@ impl Unit {
 
         for &p in &prices[1..] {
             power -= self.fall;
+
             if power <= 0. {
                 break;
             }
@@ -322,6 +331,7 @@ impl Unit {
         if end == 0 {
             return 0.;
         }
+
         if !self.initial {
             return self.low;
         }
@@ -443,6 +453,7 @@ impl Fleet {
         if passes == 0 {
             return None;
         }
+
         let mut trial = center.clone();
         let mut best = f64::NEG_INFINITY;
         let mut planes = Vec::new();
@@ -459,6 +470,7 @@ impl Fleet {
                 if (work.stop)() {
                     return None;
                 }
+
                 value += unit.response(&trial, &mut slope);
             }
             if !value.is_finite() {
@@ -487,6 +499,7 @@ impl Fleet {
         if !work.take() {
             return None;
         }
+
         // With only startups, each unit supplies its full initial capacity.
         // A negative price penalizes excess capacity in the relaxed cover.
         let startup_price = prices[0].min(0.);
@@ -501,6 +514,7 @@ impl Fleet {
 
     fn cover(&self, prices: &[f64], work: &Work<'_>) -> Option<f64> {
         let h = prices.len();
+
         let mut remaining = vec![0.; self.units.len() + 1];
 
         for (i, unit) in self.units.iter().enumerate().rev() {
@@ -517,6 +531,7 @@ impl Fleet {
             .iter()
             .zip(prices)
             .fold(0., |s, (d, p)| d.mul_add(*p, s).next_down());
+
         let mut states = vec![(0_f64, base)];
         let mut offers = Vec::new();
         let mut next = Vec::new();
@@ -529,17 +544,21 @@ impl Fleet {
             offers.clear();
             unit.price_intervals(prices, Mode::Bound, |end, cost| {
                 let cap = unit.initial_capacity(end);
+
                 if offers.iter().any(|&(c, v)| c >= cap && v <= cost) {
                     return;
                 }
+
                 offers.retain(|&(c, v)| c > cap || v < cost);
                 offers.push((cap, cost));
             });
+
             // A large frontier can grow exponentially. Abandon the
             // entire refinement instead of truncating a valid choice.
             if states.len() * offers.len() > 16384 {
                 return None;
             }
+
             next.clear();
 
             for &(capacity, cost) in &offers {
@@ -567,11 +586,13 @@ impl Fleet {
                     false
                 }
             });
+
             if next.is_empty() {
                 return None;
             }
             std::mem::swap(&mut states, &mut next);
         }
+
         let lower = states.last()?.1;
         lower.is_finite().then_some(lower)
     }
@@ -660,6 +681,7 @@ mod tests {
             units: vec![g],
             demand: vec![3., 4.],
         };
+
         let mut work = Work {
             limit: 1,
             nodes: 0,
@@ -680,6 +702,7 @@ mod tests {
             units: vec![generator(2, false, 0), generator(2, false, 0)],
             demand: vec![2., 2.],
         };
+
         let mut work = Work {
             limit: 1,
             nodes: 0,
@@ -732,6 +755,7 @@ mod tests {
                         if !(a + b).is_finite() {
                             continue;
                         }
+
                         fleet.demand[0] = (i + j) as f64;
 
                         let lower = fleet.cover(&prices, &work).unwrap();

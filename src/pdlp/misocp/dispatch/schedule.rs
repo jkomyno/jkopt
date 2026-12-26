@@ -52,6 +52,7 @@ struct Supply {
 impl Supply {
     fn new(units: &[Unit], plan: &[Plan], t: usize) -> Self {
         let mut events = Vec::with_capacity(units.len() * 2);
+
         let mut minimum = vec![0.; units.len()];
 
         for (i, (g, p)) in units.iter().zip(plan).enumerate() {
@@ -70,6 +71,7 @@ impl Supply {
         }
 
         events.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+
         Self { events, minimum }
     }
 
@@ -81,6 +83,7 @@ impl Supply {
             .filter(|&(i, _)| Some(i) != skip)
             .map(|(_, v)| v)
             .sum();
+
         let mut segments = Vec::with_capacity(self.events.len());
         let (mut volume, mut cost, mut slope) = (min, 0., 0.);
         let mut price = 0.;
@@ -89,6 +92,7 @@ impl Supply {
             if Some(i) == skip {
                 continue;
             }
+
             if slope > 1e-10 && next > price {
                 segments.push(Segment {
                     volume,
@@ -215,11 +219,13 @@ impl Fleet {
             return false;
         }
         let new = Plan::new(unit, mask);
+
         for (t, cached) in supply.iter_mut().enumerate() {
             if plans[i].on(t) != new.on(t) || plans[i].cap[t] != new.cap[t] {
                 *cached = None;
             }
         }
+
         plans[i] = new;
         true
     }
@@ -338,12 +344,14 @@ impl Fleet {
             if !work.take() {
                 break;
             }
+
             let mut moved = false;
 
             for (i, a) in self.units.iter().enumerate() {
                 if (work.stop)() {
                     return None;
                 }
+
                 let (left, right) = output.split_at_mut(i + 1);
 
                 for (j, q) in right.iter_mut().enumerate() {
@@ -354,12 +362,14 @@ impl Fleet {
             if !moved {
                 break;
             }
+
             changed = true;
         }
 
         if !changed || (work.stop)() {
             return None;
         }
+
         let mut candidate = x.to_vec();
 
         for (unit, power) in self.units.iter().zip(output) {
@@ -439,6 +449,7 @@ impl Fleet {
             if work.nodes >= work.limit || (work.stop)() {
                 return None;
             }
+
             self.redispatch(x, work)
                 .and_then(|candidate| lift(p, ints, candidate, tol))
         };
@@ -459,6 +470,7 @@ impl Fleet {
                     value = pt.objective;
                     point = Some(pt.x);
                 }
+
                 let lower = self
                     .reprice(prices.center.clone(), prices.step, work)
                     .map_or(lower, |b| lower.max(b));
@@ -483,6 +495,7 @@ impl Fleet {
                     plan[j] = init[j].clone();
                 }
             }
+
             let mut supply: Vec<_> = (0..self.demand.len()).map(|_| None).collect();
 
             for pass in 0..6 {
@@ -528,6 +541,7 @@ impl Fleet {
             if (work.stop)() {
                 break;
             }
+
             let mut candidate = self.balance(&plan, p.num_vars());
 
             if candidate.is_none()
@@ -542,6 +556,7 @@ impl Fleet {
                 && pt.objective < score
             {
                 score = pt.objective;
+
                 if trial >= FIRST_TRIALS
                     && let Some(improved) = polish(&pt.x, work)
                     && improved.objective < pt.objective
@@ -552,9 +567,11 @@ impl Fleet {
                     value = pt.objective;
                     point = Some(pt.x);
                 }
+
                 best = plan;
             }
         }
+
         (point, bound)
     }
 }
@@ -583,14 +600,17 @@ fn transfer(
             lo = (prev - a.fall).max(other - b.rise);
             hi = (prev + a.rise).min(other + b.fall);
         }
+
         let mut gradient = 0.;
 
         for t in start..p.len() {
             lo = lo.max(a.minimum(t) - p[t]).max(q[t] - cap_b[t]);
             hi = hi.min(cap_a[t] - p[t]).min(q[t] - b.minimum(t));
+
             if lo >= hi {
                 break;
             }
+
             gradient += a.linear / a.range + ca * p[t] - b.linear / b.range - cb * q[t];
             let (mut l, mut u) = (lo, hi);
 
@@ -607,6 +627,7 @@ fn transfer(
             let curvature = (ca + cb) * (t + 1 - start) as f64;
             let delta = (-gradient / curvature).clamp(l, u);
             let saving = -delta * (gradient + 0.5 * curvature * delta);
+
             if saving > gain {
                 gain = saving;
                 best = Some((start..=t, delta));
@@ -617,6 +638,7 @@ fn transfer(
     let Some((range, delta)) = best else {
         return false;
     };
+
     for t in range {
         p[t] += delta;
         q[t] -= delta;
@@ -633,6 +655,7 @@ mod tests {
     fn paired_transfer_moves_tight_ramps_together() {
         let mut a = generator(3, true, 3);
         let mut b = generator(3, true, 3);
+
         for unit in [&mut a, &mut b] {
             unit.from = 1.;
             unit.to = 2.;

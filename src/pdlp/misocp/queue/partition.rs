@@ -49,6 +49,7 @@ fn tiers(
         else {
             return None;
         };
+
         let Definition::Sum {
             delay,
             gate: switch,
@@ -56,6 +57,7 @@ fn tiers(
         else {
             return None;
         };
+
         let Definition::Gate(y) = definitions[u]? else {
             return None;
         };
@@ -220,6 +222,7 @@ impl Site {
     // Minimum of fee + penalty*w/(rate-w) - price*w, also allowing closure.
     fn floor(&self, price: f64) -> f64 {
         let mut floor = 0_f64;
+
         for offer in &self.offers {
             let d = ((price * offer.rate).next_up().sqrt().next_up()
                 - self.penalty.sqrt().next_down())
@@ -257,6 +260,7 @@ impl Catalog<'_> {
         if remaining <= 0. {
             return true;
         }
+
         let cost = if mask == 0 {
             -self.floor
         } else {
@@ -264,6 +268,7 @@ impl Catalog<'_> {
 
             for offer in &s.offers {
                 let space = (offer.rate - lo).next_up();
+
                 if space <= 0. {
                     break;
                 }
@@ -433,6 +438,7 @@ impl Cover<'_> {
         if reachable != self.all {
             return true;
         }
+
         let remaining = open ^ (1 << next);
 
         for k in 0..self.tables[next].len() {

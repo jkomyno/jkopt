@@ -38,6 +38,7 @@ fn reorder_columns(
         }
         reordered
     };
+
     let mut entries = Vec::new();
 
     for r in 0..p.num_rows() {
@@ -55,16 +56,19 @@ fn reorder_columns(
         permute(p.var_bounds().upper()),
     )
     .unwrap();
+
     let build = match p.sense() {
         jkopt::Sense::Minimize => Problem::minimize,
         jkopt::Sense::Maximize => Problem::maximize,
     };
+
     let other = build(permute(p.objective()), a, p.row_bounds().clone(), vars)
         .unwrap()
         .with_cones(p.cones().to_vec())
         .unwrap()
         .with_offset(p.offset())
         .unwrap();
+
     let ids = integers.map(|j| position[j]).collect();
 
     (other, ids)

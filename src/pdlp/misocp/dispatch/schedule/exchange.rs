@@ -46,6 +46,7 @@ impl Change {
             let Some(unit) = units.get(self.unit) else {
                 return vec![[0.; 9]; prices.len()];
             };
+
             let old = &plans[self.unit];
             let new = Plan::new(unit, self.mask);
             prices
@@ -136,6 +137,7 @@ impl Fleet {
                 for i in 0..9 {
                     let cost = old.cost(unit, t, prices[t][i]);
                     base[t][i] += cost;
+
                     if i == 4 {
                         current[t] = cost;
                     }
@@ -166,6 +168,7 @@ impl Fleet {
                         continue;
                     }
                     capacity[t] = new.available(unit, t) - old.available(unit, t);
+
                     if slack[t] + capacity[t] < -1e-8 {
                         deficit |= 1 << t;
                     }
