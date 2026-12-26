@@ -433,6 +433,8 @@ impl Cover<'_> {
         if reachable != self.all {
             return true;
         }
+        let remaining = open ^ (1 << next);
+
         for k in 0..self.tables[next].len() {
             let group = self.tables[next][k];
             let cost = (value + group.cost).next_down();
@@ -440,10 +442,10 @@ impl Cover<'_> {
             if cost >= self.best {
                 break;
             }
-            if group.mask & used == 0 {
+            if group.mask & used == 0 && (remaining != 0 || used | group.mask == self.all) {
                 self.path[next] = group.mask;
 
-                if !self.visit(open ^ (1 << next), used | group.mask, cost) {
+                if !self.visit(remaining, used | group.mask, cost) {
                     return false;
                 }
             }

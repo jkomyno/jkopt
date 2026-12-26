@@ -132,20 +132,21 @@ fn non_dominant_service_tiers_match_every_assignment_and_rate() {
         let offers = [(0.8, 0.2), (1.6, fast_fee)];
         let tiers: [&[(f64, f64)]; 2] = [&offers, &[(1.2, 120.)]];
 
-        let loads = &[0.4];
-        let optimum = enumerate(loads, tiers);
+        for loads in [&[0.4][..], &[0.4, 0.32, 0.24, 0.21]] {
+            let optimum = enumerate(loads, tiers);
 
-        for strong in [false, true] {
-            let p = tiered_service(strong, 1., loads, tiers);
+            for strong in [false, true] {
+                let p = tiered_service(strong, 1., loads, tiers);
 
-            for (p, ids) in column_layouts(p, 0..2 * loads.len() + 3) {
-                let options = Settings {
-                    iteration_limit: 64,
-                    ..settings()
-                };
-                let s = solve_misocp(&p, &ids, options, 64, MisocpMethod::Auto).unwrap();
-                check_optimum(&p, &ids, &s, optimum);
-                assert_eq!(s.cuts, 0);
+                for (p, ids) in column_layouts(p, 0..2 * loads.len() + 3) {
+                    let options = Settings {
+                        iteration_limit: 64,
+                        ..settings()
+                    };
+                    let s = solve_misocp(&p, &ids, options, 64, MisocpMethod::Auto).unwrap();
+                    check_optimum(&p, &ids, &s, optimum);
+                    assert_eq!(s.cuts, 0);
+                }
             }
         }
     }
