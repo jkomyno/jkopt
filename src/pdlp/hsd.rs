@@ -1595,15 +1595,21 @@ fn phase_one_proof(
 
     budget.time_limit = settings.time_limit.map(|t| {
         let elapsed = start.elapsed().min(t);
-        elapsed + ((t - elapsed) / 3 * 2).min(std::time::Duration::from_secs(2))
+        let third = (t - elapsed) / 3;
+
+        if *iterations > 0 && open_box(problem) {
+            elapsed + third
+        } else {
+            elapsed + (third * 2).min(std::time::Duration::from_secs(2))
+        }
     });
 
     let (phase, rows) =
         if let Some((phase, rows)) = reduced_phase(problem, || budget.expired(start)) {
             (phase, Some(rows))
         } else {
-            // The open-box probe must earn its cost with a reduction.
-            if open_box(problem) || budget.expired(start) {
+            // Before the first HSD step, require a reduction to justify a probe.
+            if (*iterations == 0 && open_box(problem)) || budget.expired(start) {
                 return None;
             }
 
@@ -1803,6 +1809,13 @@ impl Session {
         let (mut initial_error, mut last_error) = (f64::INFINITY, f64::INFINITY);
         let mut measure_initial = false;
         let mut tried_basis = false;
+        let open = open_box(problem);
+        let threshold = if open {
+            settings.tolerance.max(0.1)
+        } else {
+            settings.tolerance
+        };
+        let mut tried_phase = false;
         let mut best: Option<(Vec<f64>, Vec<f64>, Kkt)> = None;
 
         let (status, certificate) = loop {
@@ -1862,23 +1875,22 @@ impl Session {
             if let (Some((x, y)), Some(kkt)) = (evaluation.candidate, evaluation.kkt) {
                 let converged = kkt.worst() <= settings.tolerance;
 
-                // A finite box rules out recession. When two checks
-                // still miss primal feasibility and the embedding gives
-                // little evidence for a ray, remove the cost once to
-                // look for a separating multiplier.
-                if spent.0 == 0
-                    && iterations == 2 * CHECK_EVERY
-                    && !converged
-                    && kkt.primal > settings.tolerance
+                // On an open box a ray can compete with the search for
+                // feasibility. Wait for two primal misses above 10% and
+                // little evidence for a ray. The first candidate can
+                // arrive after a failed recession search or a restart.
+                if !tried_phase
+                    && (open || iterations == 2 * CHECK_EVERY)
+                    && kkt.primal > threshold
                     && evaluation.ratio < 0.1
                     && best
                         .as_ref()
-                        .is_some_and(|(_, _, previous)| previous.primal > settings.tolerance)
+                        .is_some_and(|(_, _, previous)| previous.primal > threshold)
                     && settings.iteration_limit - iterations >= 2 * CHECK_EVERY
-                    && !open_box(problem)
                     && !settings.expired(start)
                 {
                     let before = iterations;
+                    tried_phase = true;
 
                     if let Some(proof) = phase_one_proof(problem, settings, start, &mut iterations)
                     {
@@ -2360,6 +2372,42 @@ mod tests {
             .unwrap();
         assert!(!proof.verify(&p));
         assert!(phase_one_proof(&p, &settings, Instant::now(), &mut iterations).is_none());
+    }
+
+    #[test]
+    fn stalled_open_box_proves_the_odd_cycle_conflict_within_budget() {
+        // Summing the pair inequalities gives 2 sum(x) >= 17.
+        // The last row requires sum(x) <= 8.
+        let entries = (0..17).flat_map(|i| [(i, i, 1.), (i, (i + 1) % 17, 1.), (17, i, -1.)]);
+        let mut lower = vec![1.; 18];
+        lower[17] = -8.;
+        let mut cost = vec![1.; 17];
+        cost[0] = 100_000.;
+        let mut p = Problem::minimize(
+            cost,
+            Csr::from_triplets(18, 17, entries).unwrap(),
+            Bounds::at_least(lower.clone()).unwrap(),
+            Bounds::at_most(vec![2.; 17]).unwrap(),
+        )
+        .unwrap();
+        let settings = Settings {
+            tolerance: 1e-4,
+            iteration_limit: 1000,
+            ..Settings::default()
+        };
+        let result = Solver::new_hsd(&p, settings.clone()).unwrap().solve();
+        assert_eq!(result.status, Status::Infeasible);
+        assert!(result.iterations <= settings.iteration_limit);
+        let proof = result.certificate.unwrap();
+        assert!(proof.verify(&p));
+
+        // The half assignment is feasible after relaxing the last row.
+        lower[17] = -8.5;
+        p.set_row_bounds(Bounds::at_least(lower).unwrap()).unwrap();
+        assert!(!proof.verify(&p));
+        let result = Solver::new_hsd(&p, settings.clone()).unwrap().solve();
+        assert!(result.iterations <= settings.iteration_limit);
+        assert!(result.certificate.is_none());
     }
 
     #[test]
