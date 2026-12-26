@@ -2,6 +2,8 @@
 //!
 //! Add `--updates` to compare fresh and reused library sessions on changing
 //! costs. One CPU thread uses automatic f64 selection, other requests use f32 PDHG.
+//! Supply `--cost-file PATH` from `scripts/assignment_updates.py` for random
+//! objectives with independent optima. File parsing is outside the timer.
 //!
 //! Assigning `n` workers to `n` jobs at minimum cost is an LP with `n²`
 //! variables, `2n` equality rows and `2n²` nonzeros, so one number scales it
@@ -13,6 +15,8 @@
 //! `cargo bench --bench assignment --features wgpu,threads -- --size 708 --devices cpu,cpu:8,wgpu`.
 
 use jkopt::{Bounds, Csr, Device, Precision, Problem, Settings, Solver, Status};
+use std::fs::File;
+use std::io::{BufRead, BufReader};
 use std::time::{Duration, Instant};
 
 /// A small deterministic generator, so costs are the same on every run.
@@ -67,6 +71,7 @@ fn median(values: &mut [f64]) -> f64 {
 fn main() -> Result<(), String> {
     let mut size = 708_usize;
     let mut updates = false;
+    let mut cost_file = None;
     let mut pairs = 3_usize;
     let mut devices = vec![(Device::Cpu, 1)];
     let mut settings = Settings {
@@ -90,6 +95,7 @@ fn main() -> Result<(), String> {
             "--tolerance" => settings.tolerance = value.parse().map_err(|e| bad(&e))?,
             "--check-every" => settings.check_every = value.parse().map_err(|e| bad(&e))?,
             "--iteration-limit" => settings.iteration_limit = value.parse().map_err(|e| bad(&e))?,
+            "--cost-file" => cost_file = Some(value),
             "--devices" => {
                 devices = value
                     .split(',')
@@ -113,7 +119,14 @@ fn main() -> Result<(), String> {
     }
 
     if updates {
-        return changed_costs(size, pairs, &devices, settings);
+        let input = cost_file
+            .map(File::open)
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        return changed_costs(size, pairs, &devices, settings, input);
+    }
+    if cost_file.is_some() {
+        return Err("--cost-file requires --updates".to_owned());
     }
 
     let problem = assignment(size, 1);
@@ -165,6 +178,33 @@ fn main() -> Result<(), String> {
     Ok(())
 }
 
+fn read_costs(line: &str, n: usize) -> Result<(Vec<f64>, f64), String> {
+    let mut fields = line.split_ascii_whitespace().map(|s| {
+        s.parse::<u64>()
+            .map_err(|_| "expected unsigned integer costs".to_owned())
+    });
+    let missing = || "missing scale or optimum".to_owned();
+    let scale = fields.next().ok_or_else(missing)??;
+    let optimum = fields.next().ok_or_else(missing)??;
+    if !matches!(scale, 32 | 65_536) || !(n as u64..=scale * n as u64).contains(&optimum) {
+        return Err("invalid scale or optimum".to_owned());
+    }
+
+    let mut costs = Vec::with_capacity(n * n);
+    for value in fields {
+        let v = value?;
+        if v == 0 || v > scale || costs.len() >= n * n {
+            return Err("cost out of range or too many costs".to_owned());
+        }
+        costs.push(v as f64 / scale as f64);
+    }
+    if costs.len() != n * n {
+        return Err("incomplete cost matrix".to_owned());
+    }
+
+    Ok((costs, optimum as f64 / scale as f64))
+}
+
 // Shift a permutation of planted row minima. Since the minimum in every
 // row is one and their columns differ, the exact optimum is n. Audit the
 // point independently, including all worker and job sums and original costs.
@@ -173,7 +213,9 @@ fn changed_costs(
     rounds: usize,
     devices: &[(Device, usize)],
     settings: Settings,
+    input: Option<File>,
 ) -> Result<(), String> {
+    let mut records = input.map(|file| BufReader::new(file).lines());
     let mut problem = assignment(n, 1);
     let mut sessions: Vec<Option<Solver>> = devices.iter().map(|_| None).collect();
     let mut random = Random(8129);
@@ -182,15 +224,25 @@ fn changed_costs(
         "size\tround\tdevice\tprecision\tmode\tstatus\titerations\tmicroseconds\tviolation\tobjective_error\tchecked"
     );
     for round in 0..rounds {
-        let cost = (0..n * n)
-            .map(|k| {
-                if k % n == (k / n + round) % n {
-                    1.
-                } else {
-                    1.25 + random.unit()
-                }
-            })
-            .collect();
+        let (cost, optimum) = if let Some(lines) = &mut records {
+            let line = lines
+                .next()
+                .ok_or_else(|| format!("no costs for round {round}"))?
+                .map_err(|e| e.to_string())?;
+            read_costs(&line, n)?
+        } else {
+            let cost = (0..n * n)
+                .map(|k| {
+                    if k % n == (k / n + round) % n {
+                        1.
+                    } else {
+                        1.25 + random.unit()
+                    }
+                })
+                .collect();
+
+            (cost, n as f64)
+        };
         problem.set_objective(cost).map_err(|e| e.to_string())?;
 
         for i in 0..devices.len() {
@@ -228,7 +280,8 @@ fn changed_costs(
                         Some(Solver::new_lp(&problem, opts.clone()).map_err(|e| e.to_string())?);
                 }
                 let s = slot.as_mut().expect("session just initialized").solve();
-                let micros = start.elapsed().as_micros();
+                let elapsed = start.elapsed();
+                let micros = elapsed.as_micros();
 
                 let mut sums = vec![0.; 2 * n];
                 let mut worst = 0_f64;
@@ -244,8 +297,10 @@ fn changed_costs(
                     worst = worst.max((v - 1.).abs());
                 }
 
-                let error = (objective / n as f64 - 1.).abs();
+                let error = (objective / optimum - 1.).abs();
                 let checked = s.status == Status::Optimal
+                    && elapsed <= Duration::from_secs(3)
+                    && s.x.len() == n * n
                     && error <= settings.tolerance
                     && worst <= settings.tolerance;
 
