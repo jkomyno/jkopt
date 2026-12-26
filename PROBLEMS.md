@@ -396,6 +396,10 @@ bounds have no Lean optimality proof.
   5.454 s in a second comparison. Allowing more time during rapid
   convergence gained five passes at 7.5 s. All new half-second
   prism and `joint_FC_5` trials still timed out.
+  [Five complete rounds](benchmarks/hillclimb.md#rechecking-41-cone-models-at-half-a-second)
+  verified 31/41 each time, up from 30. All five gains were on
+  `db-shear-wall`. The 150 common passes retained every residual.
+  Peak RSS across the panel rose from 495 to 668 MB.
 - [x] **Reduce LP factorization cost.** [Nested dissection](benchmarks/solver-replay.md#sparse-lps)
   took `dfl001` from 1.388 to 0.811 s and peak live solver heap from
   46.34 to 35.23 MB. All 91 Netlib cases and five permutations passed.

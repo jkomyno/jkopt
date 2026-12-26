@@ -3109,3 +3109,70 @@ mise exec -- uv run --no-project scripts/compare_cblib.py \
   --method auto --jkopt-pair "$paired" "$compact" --rounds 5 --time-limit 0.5 \
   --only db-plane-strain-prism db-shear-wall qssp90 joint_FC_5 --counters
 ```
+
+## Rechecking 41 cone models at half a second
+
+The [five paired rounds](results/climb/cone-integration.tsv) used the
+automatic CPU solver at 1e-6 with `direct,threads`. Each round verified
+30/41 at `1c9a633` and 31/41 at `623553b`. All five additional passes
+came from `db-shear-wall`, which finished in a median 298 ms. There
+were no lost passes or rejected optimality claims. The 150 jointly
+verified pairs had identical primal, cone, dual and gap scores.
+On that subset the median paired change in total solve time was
++1.05% and instructions changed by +0.017%.
+
+The median shifted geometric mean with a ten-second shift and
+failures charged at the limit fell from 165.43 to 160.66 ms. The
+prism, both yield-line models, all five `joint_FC` models, `nql180`
+and `qssp180` still timed out every time. The 55 and 50 timeouts
+on the two sides overran by a median 16.66 and 8.79 ms respectively.
+Worst overruns were 86.91 and 48.61 ms. The largest peak RSS in
+each panel rose from 495.1 MB on `joint_FC_5` to 668.4 MB on
+`joint_FC_12`. In the 50 pairs that timed out on both sides, the
+unfinished dual error increased 30 times and fell 15 times.
+A zero gap alone cannot verify a partial point.
+
+### Integrating the fallback changes
+
+The other series use `d4b076d` as the earlier build. This comparison
+includes multiple changes through `623553b`. The [compact map](#storing-only-the-original-sparse-inputs)
+is a subsequent experiment. For `joint_FC_5` at 15 seconds, all
+ten points verified. The median fell from 8.350 to 5.853 s.
+The candidate took less time in every pair. Median paired changes
+were −29.08% in time, −31.68% in instructions and +1.07% in
+peak memory. It used 85 steps instead of 88. The gap increased
+from 4.92e-7 to 5.28e-7 and the dual error fell from 2.76e-9 to
+2.73e-9. At 7.5 seconds the result was zero passes versus five.
+The candidate took 6.234–6.500 s.
+
+One additional pair per `joint_FC` input at 15 seconds passed all
+ten checks. The sum of times fell from 43.23 to 31.27 seconds.
+Steps rose from 422 to 427. The gap increased on three of five
+inputs, reaching 9.92e-7 on `joint_FC_8`. The prism and shear wall
+each passed all five pairs at 12 seconds. The prism median fell
+from 1.294 to 1.124 s, and the shear-wall median fell from 327
+to 317 ms.
+
+The `loaded-short` series ran under heavy contention. All 40
+half-second calls timed out. On `joint_FC_5` the medians were
+973 and 512 ms. With the other experiments paused, the `short`
+series verified all 20 shear-wall and `qssp90` points. The prism
+and `joint_FC_5` still missed every deadline. Median elapsed time
+on `joint_FC_5` was then 541 and 505 ms. The data retains both
+runs separately.
+
+Build the CBLIB benchmark at each revision with the [earlier
+commands](#generated-sparse-factors). The first command below
+reproduces the full comparison. For `short` use `previous` as the
+first binary, select the four named inputs and keep the half-second
+limit. For `reserve` and `work` select `joint_FC_5` and use 7.5
+and 15 seconds respectively. For `medium` select just the prism
+and shear wall at 12 seconds.
+
+```sh
+mise exec -- uv run --no-project scripts/compare_cblib.py \
+  --method auto --jkopt-pair "$start" "$integrated" --rounds 5 --time-limit .5 --counters
+mise exec -- uv run --no-project scripts/compare_cblib.py \
+  --method auto --jkopt-pair "$previous" "$integrated" --rounds 1 --time-limit 15 \
+  --only joint_FC_5 joint_FC_7 joint_FC_8 joint_FC_9 joint_FC_12 --counters
+```
