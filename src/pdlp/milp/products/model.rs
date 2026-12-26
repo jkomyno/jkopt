@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::{Budget, Loss, Model, Switch};
 use crate::{Problem, Sense};
 
@@ -10,21 +12,69 @@ enum Role {
     Threshold,
 }
 
-fn shows(p: &Problem, row: usize, terms: &[(usize, f64)], rhs: f64) -> bool {
-    let (indices, values) = p.constraints().row(row);
-    indices.len() == terms.len()
-        && p.row_bounds().upper()[row] == rhs
-        && terms.iter().all(|&(j, v)| {
-            indices
-                .iter()
-                .zip(values)
-                .any(|(&k, &x)| k as usize == j && x == v)
-        })
+// Index each z <= M*b and z <= x once. An x - z + M*b <= M
+// row identifies both lookups, even when M is one. Sorting by
+// the two row numbers preserves the original choice of products.
+fn facets(p: &Problem, roles: &[Role], stop: impl Fn() -> bool) -> Option<Vec<(usize, usize)>> {
+    let a = p.constraints();
+    let mut upper = BTreeMap::new();
+
+    for (r, &rhs) in p.row_bounds().upper().iter().enumerate() {
+        if r.is_multiple_of(128) && stop() {
+            return None;
+        }
+        let (cols, vs) = a.row(r);
+
+        if rhs == 0. && cols.len() == 2 {
+            let k = usize::from(vs[0] != 1.);
+
+            if vs[k] == 1. && vs[1 - k] < 0. {
+                upper
+                    .entry((cols[k], cols[1 - k], (-vs[1 - k]).to_bits()))
+                    .or_insert(r);
+            }
+        }
+    }
+
+    let mut found = Vec::new();
+
+    for (r, &rhs) in p.row_bounds().upper().iter().enumerate() {
+        if r.is_multiple_of(128) && stop() {
+            return None;
+        }
+        let (cols, vs) = a.row(r);
+
+        if cols.len() != 3 || rhs <= 0. {
+            continue;
+        }
+
+        let mut z = None;
+        let mut x = None;
+        let mut bit = None;
+
+        for (&j, &v) in cols.iter().zip(vs) {
+            match roles[j as usize] {
+                Role::Bit(_) if v == rhs => bit = Some(j),
+                Role::Unknown if v == 1. => x = Some(j),
+                Role::Unknown if v == -1. => z = Some(j),
+                _ => {}
+            }
+        }
+        if let (Some(z), Some(x), Some(bit)) = (z, x, bit)
+            && let Some(&gate) = upper.get(&(z, bit, rhs.to_bits()))
+            && let Some(&link) = upper.get(&(z, x, 1_f64.to_bits()))
+        {
+            found.push((gate, link));
+        }
+    }
+    found.sort_unstable();
+    found.dedup();
+    Some(found)
 }
 
 // For b in {0,1}, 0 <= z <= M*b, z <= x and x-z <= M*(1-b)
 // imply z = b*x and both x and z lie in [0,M].
-pub(super) fn read(p: &Problem, ids: &[usize]) -> Option<Model> {
+pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Model> {
     let n = p.num_vars();
     let a = p.constraints();
     let bounds = p.row_bounds();
@@ -63,69 +113,51 @@ pub(super) fn read(p: &Problem, ids: &[usize]) -> Option<Model> {
         });
     }
 
-    let columns = a.transpose();
     let mut shared = [None; 2];
     let mut cap = [0.; 2];
 
-    for r in 0..p.num_rows() {
-        let (cols, vs) = a.row(r);
-
-        if bounds.upper()[r] != 0. || cols.len() != 2 {
-            continue;
-        }
-
+    for (gate, link) in facets(p, &role, &stop)? {
+        let (cols, vs) = a.row(gate);
         let k = usize::from(vs[0] != 1.);
         let z = cols[k] as usize;
-        let bit = cols[1 - k] as usize;
-        let max = -vs[1 - k];
-        let Role::Bit(i) = role[bit] else { continue };
+        let Role::Bit(i) = role[cols[1 - k] as usize] else {
+            return None;
+        };
 
-        if vs[k] != 1. || max <= 0. || role[z] != Role::Unknown {
+        let max = -vs[1 - k];
+        let (pair, _) = a.row(link);
+        let other = pair[usize::from(pair[0] as usize == z)] as usize;
+
+        if role[z] != Role::Unknown {
             continue;
         }
-
-        let rows = columns.row(z).0;
-
-        for &idx in rows {
-            let (pair, _) = a.row(idx as usize);
-
-            if pair.len() != 2 {
-                continue;
+        let axis = match role[other] {
+            Role::Shared(axis) => {
+                cap[axis] = f64::min(cap[axis], max);
+                axis
             }
-            let other = pair[usize::from(pair[0] as usize == z)] as usize;
-
-            if !matches!(role[other], Role::Unknown | Role::Shared(_))
-                || !shows(p, idx as usize, &[(z, 1.), (other, -1.)], 0.)
-                || !rows
-                    .iter()
-                    .any(|&r| shows(p, r as usize, &[(other, 1.), (z, -1.), (bit, max)], max))
-            {
-                continue;
+            Role::Unknown => {
+                let axis = shared.iter().position(Option::is_none)?;
+                shared[axis] = Some(other);
+                cap[axis] = max;
+                role[other] = Role::Shared(axis);
+                axis
             }
-            let axis = match role[other] {
-                Role::Shared(axis) => {
-                    cap[axis] = f64::min(cap[axis], max);
-                    axis
-                }
-                _ => {
-                    let axis = shared.iter().position(Option::is_none)?;
-                    shared[axis] = Some(other);
-                    cap[axis] = max;
-                    role[other] = Role::Shared(axis);
-                    axis
-                }
-            };
+            _ => continue,
+        };
 
-            if switches[i].product[axis].replace(z).is_some() {
-                return None;
-            }
-            role[z] = Role::Product(i, axis);
-            break;
+        if switches[i].product[axis].replace(z).is_some() {
+            return None;
         }
+        role[z] = Role::Product(i, axis);
     }
-
     shared[0]?;
 
+    if stop() {
+        return None;
+    }
+
+    let columns = a.transpose();
     let mut threshold = None;
     let mut slacks = Vec::new();
 

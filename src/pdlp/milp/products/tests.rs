@@ -71,9 +71,9 @@ fn product_trial_brackets_a_loss_crossing_and_returns_original_units() {
 
 #[test]
 fn product_equalities_need_all_three_facets() {
-    assert!(model::read(&example(1., 5.), &[9, 10]).is_some());
-    assert!(model::read(&example(1., 5_f64.next_up()), &[9, 10]).is_none());
-    assert!(model::read(&example(1., 5.), &[9]).is_none());
+    assert!(model::read(&example(1., 5.), &[9, 10], || false).is_some());
+    assert!(model::read(&example(1., 5_f64.next_up()), &[9, 10], || false).is_none());
+    assert!(model::read(&example(1., 5.), &[9], || false).is_none());
 }
 
 #[test]
@@ -137,4 +137,32 @@ fn priced_switches_bound_every_feasible_assignment() {
             assert!(bound <= optimum && optimum - bound < 1e-10);
         }
     }
+}
+
+#[test]
+fn repeated_incomplete_products_allow_cancellation_during_recognition() {
+    // All candidate gates and shared upper bounds touch z. There is
+    // no third row that forces z = x when the switch is on.
+    let m = 2048;
+    let entries = (0..m).flat_map(|i| {
+        let other = if i < m / 3 { 2 } else { 1 };
+        [(i, 0, 1.), (i, other, -1.)]
+    });
+
+    let p = Problem::minimize(
+        vec![0., 1., 0.],
+        Csr::from_triplets(m, 3, entries).unwrap(),
+        Bounds::at_most(vec![0.; m]).unwrap(),
+        Bounds::new(vec![0.; 3], vec![8., 8., 1.]).unwrap(),
+    )
+    .unwrap();
+
+    let calls = Cell::new(0);
+    let stopped = || {
+        calls.set(calls.get() + 1);
+        calls.get() >= 3
+    };
+    assert!(trial(&p, &[2], 1e-8, stopped, || panic!("incomplete facets")).is_none());
+    assert_eq!(calls.get(), 3);
+    assert!(trial(&p, &[2], 1e-8, || false, || panic!("incomplete facets")).is_none());
 }

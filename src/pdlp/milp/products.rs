@@ -308,7 +308,7 @@ pub(super) fn trial(
         return None;
     }
 
-    let model = model::read(p, ids)?;
+    let model = model::read(p, ids, &stop)?;
     let mut best = None;
     let mut first = Interval {
         lo: -model.cap[1],
