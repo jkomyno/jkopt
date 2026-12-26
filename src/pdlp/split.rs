@@ -92,14 +92,13 @@ pub(super) struct SplitEngine<T> {
 
 impl<T: Real> SplitEngine<T> {
     /// Loads the scaled constraint matrix and the scaled, symmetric `Q`.
-    pub(super) fn new(matrix: &Csr<f64>, quadratic: &Csr<f64>) -> Self {
-        let matrix: Csr<T> = matrix.cast();
+    pub(super) fn new(matrix: Csr<T>, quadratic: Csr<T>) -> Self {
         let (rows, cols) = (matrix.nrows(), matrix.ncols());
         let zeros = |len| vec![T::ZERO; len];
         Self {
             transpose: matrix.transpose(),
             matrix,
-            quadratic: quadratic.cast(),
+            quadratic,
             objective: zeros(cols),
             row_lower: zeros(rows),
             row_upper: zeros(rows),
@@ -550,7 +549,7 @@ mod tests {
 
             let entries = (0..rows).flat_map(|i| [(i, 0, 1.0), (i, 1, -1.0)]);
             let matrix = Csr::from_triplets(rows, 2, entries).unwrap();
-            let mut engine = SplitEngine::<T>::new(&matrix, &quadratic);
+            let mut engine = SplitEngine::<T>::new(matrix.cast(), quadratic.cast());
             let problem = Centered {
                 objective: &[-2.0; 2],
                 row_lower: &[2.0, f64::NEG_INFINITY][..rows],
@@ -645,7 +644,7 @@ mod tests {
             steps.primal * weight.q_norm > 1.0,
             "the test must exceed the old cap"
         );
-        let mut engine = SplitEngine::<f64>::new(&matrix, &quadratic);
+        let mut engine = SplitEngine::<f64>::new(matrix.clone(), quadratic.clone());
         let product = |m: &Csr<f64>, v: &[f64], len: usize| {
             let mut out = vec![0.0; len];
             m.mul_vec(v, &mut out);
@@ -740,7 +739,7 @@ mod tests {
         };
 
         let vectors = Vectors::random(&mut random, rows, cols);
-        let mut moving = SplitEngine::<f64>::new(&matrix, &quadratic);
+        let mut moving = SplitEngine::<f64>::new(matrix.clone(), quadratic.clone());
         let buffers = |engine: &SplitEngine<f64>| {
             [
                 &engine.objective,
@@ -781,7 +780,7 @@ mod tests {
             assert_eq!(initial, buffers(&moving));
             block_on(moving.advance(steps, 1)).unwrap();
 
-            let mut fresh = SplitEngine::<f64>::new(&matrix, &quadratic);
+            let mut fresh = SplitEngine::<f64>::new(matrix.clone(), quadratic.clone());
             fresh.recenter(&vectors.centered());
             fresh.x.copy_from_slice(&center_x);
             fresh.y.copy_from_slice(&center_y);

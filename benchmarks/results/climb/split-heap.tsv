@@ -1,0 +1,9 @@
+step	scope	name	build	iterations	allocations	total_bytes	peak_live_bytes
+move	pdlp	cvxqp1_s	before	844	232	200140	59248
+move	pdlp	cvxqp1_s	after	844	226	189692	59248
+move	pdlp	cvxqp2_m	before	830	261	1623036	507072
+move	pdlp	cvxqp2_m	after	830	255	1525424	507072
+move	solve	cvxqp1_s	before	844	123	69532	9736
+move	solve	cvxqp1_s	after	844	123	69532	9736
+move	solve	cvxqp2_m	before	830	139	599840	80072
+move	solve	cvxqp2_m	after	830	139	599840	80072

@@ -1429,13 +1429,13 @@ impl Pdhg {
                 if let Some(q) = &quadratic
                     && split.is_some() =>
             {
-                Box::new(split::SplitEngine::<f32>::new(&matrix, q))
+                Box::new(split::SplitEngine::<f32>::new(matrix.cast(), q.cast()))
             }
             (true, Device::Cpu, Precision::F64)
-                if let Some(q) = &quadratic
-                    && split.is_some() =>
+                if split.is_some()
+                    && let Some(q) = quadratic =>
             {
-                Box::new(split::SplitEngine::<f64>::new(&matrix, q))
+                Box::new(split::SplitEngine::new(matrix, q))
             }
             (true, Device::Cpu, Precision::F32) => Box::new(ConicEngine::<f32>::new(
                 &matrix,

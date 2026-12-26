@@ -177,3 +177,38 @@ do
     --random-resources "$resources" --seed 92650 --seconds .04 --rounds 5
 done
 ```
+
+## Split PDHG on quadratic programs
+
+Each change was isolated on `1c9a633` with `direct` enabled, using
+explicit CPU PDHG. The six [Maros controls](results/climb/split-kkt.tsv)
+have nondiagonal Hessians. The [allocation counts](results/climb/split-heap.tsv)
+use the macOS heap tracer. The `pdlp` scope includes setup. The `solve`
+scope counts the solve itself. Peak live bytes in either scope exclude
+allocations outside the traced call stacks.
+
+```sh
+for scope in pdlp solve
+do
+  mise exec -- python3 scripts/netlib_heap.py "$before" "$after" \
+    --maros --method pdhg --scope "$scope" --only cvxqp1_s cvxqp2_m
+done
+for tolerance in 1e-6 1e-8
+do
+  mise exec -- uv run --no-project scripts/compare_qp_splitting.py \
+    "before=$before" "after=$after" --method pdhg --tolerance "$tolerance" \
+    --rounds 5 --time-limit 2 --jobs 1 \
+    --only cvxqp1_s cvxqp2_m qsctap3 cvxqp1_m cvxqp2_s cvxqp3_s
+done
+```
+
+### Owning scaled matrices
+
+Moving the two scaled f64 matrices into the split engine saved six
+allocations. Total PDHG bytes went from 200,140 to 189,692 on
+`cvxqp1_s` and from 1,623,036 to 1,525,424 on `cvxqp2_m`. Peak live
+bytes held steady. All 120 paired solves passed. The table gives
+the iteration counts, KKT residuals and objective errors common to
+all five runs of each build. A separate experiment sharing the
+matrices through reference counts slowed all six medians and was
+discarded. Timing ranges overlap for the retained change.
