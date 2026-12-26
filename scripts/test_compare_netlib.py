@@ -1,6 +1,8 @@
 """Check the independent Netlib scorer against an LP with a known optimum."""
 
 import csv
+import gzip
+import hashlib
 import io
 import math
 import tempfile
@@ -18,6 +20,7 @@ from compare_netlib import (
     jointly_accurate,
     load,
     measure,
+    permuted_manifest,
     rational_primal,
     residual_medians,
     run_jkopt,
@@ -54,6 +57,41 @@ class ComparisonTest(unittest.TestCase):
         row_lower_=[-math.inf], row_upper_=[2.0], col_lower_=[0.0], col_upper_=[math.inf],
         a_matrix_=SimpleNamespace(start_=[0, 1], index_=[0], value_=[1.0]),
     )
+
+    def test_permutation_batches_preserve_records_and_continue_the_previous_order(self):
+        data = (
+            b"NAME tiny\nROWS\n N cost\n L cap\n G floor\nCOLUMNS\n"
+            b" x cost 5 cap 1\n x floor 1\n y cost 3\n z cap 1\nRHS\n b cap 1\nENDATA\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp, patch("compare_netlib.ROOT", Path(tmp)):
+            base = Path(tmp)
+            (base / "benchmarks").mkdir()
+            source = base / ".cache/benchmarks/netlib/tiny.mps.gz"
+            source.parent.mkdir(parents=True)
+            source.write_bytes(gzip.compress(data))
+            digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            (base / "benchmarks/netlib.tsv").write_text(
+                "name\ttier\trows\tcols\tnnz\tobjective\tsha256\n"
+                f"tiny\t0\t2\t3\t3\t0\t{digest}\n"
+            )
+            with permuted_manifest(base, "tiny", 400, 4).open() as manifest:
+                cases = list(csv.DictReader(manifest, delimiter="\t"))
+            self.assertEqual(len(cases), 4)
+            rows = [b" L cap", b" G floor"]
+            columns = [b" x cost 5 cap 1\n x floor 1", b" y cost 3", b" z cap 1"]
+            for seed, case in enumerate(cases, 400):
+                rng = Random(seed)
+                rng.shuffle(rows)
+                rng.shuffle(columns)
+                self.assertEqual(case["name"], f"tiny-{seed}")
+                content = (base / f"tiny-{seed}.mps").read_bytes()
+                self.assertEqual(content.splitlines()[:3], data.splitlines()[:3])
+                self.assertIn(b"\n".join(rows + [b"COLUMNS"] + columns), content)
+                self.assertEqual(hashlib.sha256(content).hexdigest(), case["sha256"])
+                self.assertEqual(sorted(content.splitlines()), sorted(data.splitlines()))
+            source.write_bytes(gzip.compress(b"not the pinned model"))
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                permuted_manifest(base, "tiny", 400, 1)
     options = SimpleNamespace(tolerance=1e-4, time_limit=10.0)
 
     def check_point(self, x, y, seconds=1.0, status="Optimal"):

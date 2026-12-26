@@ -1,7 +1,7 @@
 """Permute named MPS records without rewriting their decimal coefficients."""
 
 import random
-from itertools import chain
+from itertools import chain, groupby
 
 
 def reorder_rows(source, target, order):
@@ -79,3 +79,27 @@ def reorder_columns(source, target, order):
         raise ValueError(f"no column records in {source.name}")
     flush()
     target.write_bytes(b"".join(lines))
+
+
+def netlib_permutations(text, start_seed, count):
+    """Shuffle the previous order at each seed, as in the original Netlib traces."""
+    lines = text.splitlines()
+    start, end = lines.index("COLUMNS"), lines.index("RHS")
+    positions = [i for i in range(lines.index("ROWS") + 1, start) if lines[i].split()[0] != "N"]
+    rows = [lines[i] for i in positions]
+    columns = [
+        list(group)
+        for _, group in groupby(
+            lines[start + 1 : end], key=lambda v: v.split()[0]
+        )
+    ]
+    for seed in range(start_seed, start_seed + count):
+        rng = random.Random(seed)
+        rng.shuffle(rows)
+        for i, row in zip(positions, rows, strict=True):
+            lines[i] = row
+        rng.shuffle(columns)
+        entries = chain.from_iterable(columns)
+        yield seed, "\n".join(
+            [*lines[:start + 1], *entries, *lines[end:], ""]
+        ).encode()

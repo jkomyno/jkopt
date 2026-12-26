@@ -9,11 +9,9 @@ import csv
 import gzip
 import hashlib
 import io
-import itertools
 import json
 import math
 import os
-import random
 import subprocess
 import tempfile
 from collections import Counter
@@ -29,6 +27,7 @@ import numpy as np
 import trace_cases
 import verify_maros
 from compare_netlib import ROOT, measure, rational_primal, read_point
+from mps_order import netlib_permutations
 
 CACHE = ROOT / ".cache/benchmarks"
 BIN = ROOT / ".cache/trace/bin"
@@ -60,27 +59,8 @@ def permutations(root, model="stocfor2", label="forest", count=10, *, start_seed
         pair for pair in cases("netlib", root) if pair[0]["name"] == model
     )
     original, _ = prepare(case, source, root, 128 << 20)
-    lines = original.read_text().splitlines()
-    start, end = lines.index("COLUMNS"), lines.index("RHS")
-    positions = [i for i in range(lines.index("ROWS") + 1, start) if lines[i].split()[0] != "N"]
-    rows = [lines[i] for i in positions]
-    columns = [
-        list(group)
-        for _, group in itertools.groupby(
-            lines[start + 1 : end], key=lambda v: v.split()[0]
-        )
-    ]
     path = root / f"{label}.mps"
-    for seed in range(start_seed, start_seed + count):
-        rng = random.Random(seed)
-        rng.shuffle(rows)
-        for i, row in zip(positions, rows, strict=True):
-            lines[i] = row
-        rng.shuffle(columns)
-        entries = itertools.chain.from_iterable(columns)
-        data = "\n".join(
-            [*lines[:start + 1], *entries, *lines[end:], ""]
-        ).encode()
+    for seed, data in netlib_permutations(original.read_text(), start_seed, count):
         path.write_bytes(data)
         yield (
             dict(case, name=f"{label}-{seed}", sha256=hashlib.sha256(data).hexdigest()),

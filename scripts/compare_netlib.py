@@ -6,6 +6,8 @@
 
 import argparse
 import csv
+import gzip
+import hashlib
 import math
 import subprocess
 import sys
@@ -426,6 +428,29 @@ def compare(options, cases, writer):
               file=sys.stderr)
 
 
+def permuted_manifest(directory, model, seed, count):
+    """Create one batch of paired row and column permutations from a pinned LP."""
+    from mps_order import netlib_permutations
+
+    with (ROOT / "benchmarks/netlib.tsv").open() as source:
+        rows = csv.DictReader(source, delimiter="\t")
+        original = next((r for r in rows if r["name"] == model), None)
+    if original is None:
+        raise ValueError(f"unknown Netlib model {model}")
+    packed = (ROOT / ".cache/benchmarks/netlib" / f"{model}.mps.gz").read_bytes()
+    if hashlib.sha256(packed).hexdigest() != original["sha256"]:
+        raise ValueError(f"archive digest mismatch for {model}")
+    manifest = directory / "cases.tsv"
+    with manifest.open("w") as out:
+        writer = csv.DictWriter(out, original, delimiter="\t", lineterminator="\n")
+        writer.writeheader()
+        for i, data in netlib_permutations(gzip.decompress(packed).decode(), seed, count):
+            name = f"{model}-{i}"
+            (directory / f"{name}.mps").write_bytes(data)
+            writer.writerow(dict(original, name=name, sha256=hashlib.sha256(data).hexdigest()))
+    return manifest
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tier", type=int, choices=(0, 1, 2), default=0)
@@ -435,6 +460,10 @@ def main():
     parser.add_argument("--generated-seed", type=int,
                         help="use seeded LPs with known optima instead of Netlib")
     family = parser.add_mutually_exclusive_group()
+    family.add_argument(
+        "--permutations", type=int, metavar="COUNT",
+        help="shuffle the Netlib LP in --only, starting at --generated-seed",
+    )
     family.add_argument("--narrow-only", action="store_true",
                         help="use only the generated signed narrow LP scale pairs")
     family.add_argument("--narrow-sizes", type=int, nargs="+", metavar="ROWS",
@@ -474,6 +503,10 @@ def main():
             or options.mixed_only or options.small_mixed_only or options.cascade_only
             or options.chains_only):
         parser.error("generated families require --generated-seed")
+    if options.permutations is not None and (
+        options.permutations < 1 or not options.only or options.generated_seed is None
+    ):
+        parser.error("--permutations needs a positive count, --only and --generated-seed")
     if options.narrow_sizes and (
             len(options.narrow_sizes) > 3 or min(options.narrow_sizes) < 24
             or len(set(options.narrow_sizes)) != len(options.narrow_sizes)):
@@ -487,6 +520,12 @@ def main():
         if options.generated_seed is None:
             options.directory = ROOT / ".cache" / "benchmarks" / "netlib"
             manifest = ROOT / "benchmarks/netlib.tsv"
+        elif options.permutations:
+            options.directory = Path(tmp)
+            manifest = permuted_manifest(
+                options.directory, options.only, options.generated_seed, options.permutations,
+            )
+            options.only = None
         else:
             from generated_lps import generate
             options.directory = Path(tmp)
