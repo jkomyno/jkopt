@@ -244,8 +244,10 @@ bounds have no Lean optimality proof.
   [Joint capacity bounds](benchmarks/hillclimb.md#joint-capacity-bounds-for-unit-commitment)
   reduced the median gap to 0.0375%, with all 50 paired lower bounds
   stronger. Reoptimizing production after fixing the switches recovered
-  0.42% of the open cost. Try different starts and multiple peak loads.
-  All ten still time out.
+  0.42% of the open cost. [Seven peak hours](benchmarks/hillclimb.md#seven-peak-hours-in-unit-commitment)
+  cut the median gap to 0.020875%. All 50 paired lower bounds
+  improved, with 22 gains and eight ties under column permutations.
+  The original costs held. All ten still time out.
 - [x] Test these reductions on unseen models and permuted columns. Include
   non-dominant service tiers, correlated risk columns and varying ramp
   limits. Check small cases by enumeration and preserve the general

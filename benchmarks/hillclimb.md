@@ -1349,3 +1349,72 @@ done
 mise exec -- uv run --no-project scripts/check_timetables.py \
   --baseline "$before" --binary "$after" --suite public --timtab2 timtab2.mps.gz
 ```
+
+## Seven peak hours in unit commitment
+
+At a one-second limit, [joint pricing](results/climb/commitment-seven.tsv)
+reduced the median gap from 0.037498% to 0.020875% and the widest gap
+from 0.05850% to 0.04286%. The ten schedules kept their costs. In every
+round the sum of open costs fell from 44,636.67 to 28,365.85. All 50
+paired lower bounds improved. The sum of node counts per round rose
+from 9,347 to 111,266. The search now counts many partial combinations
+of offers. Every solve stayed within its own 100,000-node budget.
+All ten models still timed out.
+
+The [capacity calculation](../src/pdlp/misocp/dispatch/prices/capacity.rs)
+checks the seven periods with the largest positive premiums. Each
+generator offers a set of feasible run patterns, each carrying an upper
+bound on its output in those periods. Subtracting the premiums times
+the capacities gives a discounted cost. Restoring the premiums times
+demand gives a lower bound because a feasible schedule covers every
+load. Charging for excess capacity can strengthen that bound.
+
+The search tests a target halfway through the remaining gap. At each
+partial choice, it distributes the remaining generators' extra costs
+among the affected hours. It can then cover the hours independently
+for a lower bound. It visits the cheapest lower bound first and keeps
+a bound for all open choices if the search is interrupted. The separate
+one-hour estimates and the original feasible schedule remain available.
+This is a numerical calculation with directed rounding. There is no
+Lean optimality proof for mixed-integer cone models.
+
+Two other changes reduce the cost of searching for a feasible schedule.
+At a fixed 480 nodes with a five-second ceiling, both retained every
+objective, bound and status over five alternating pairs on ten models.
+Times and instruction counts below are medians of ten-model sums.
+
+| Change | Before, seconds | After, seconds | Process instructions, billions |
+| --- | ---: | ---: | ---: |
+| [Reuse the aggregate supply curve](results/climb/commitment-market.tsv) | 1.713 (1.707–1.722) | 1.538 (1.535–1.539) | 45.162 → 39.814 |
+| [Reuse startup costs until shutdown limits output](results/climb/commitment-ramp.tsv) | 1.721 (1.676–1.790) | 1.599 (1.542–1.665) | 39.809 → 36.999 |
+
+The first change invalidates only hours whose available production
+changed. The second keeps the summation order through the startup
+and shutdown ramps. An initial version disagreed by one floating-point
+step at a crossing. Including the last rounded startup distance restored
+bitwise agreement on 1,590,976 generated run costs.
+
+Across all three comparisons, 1,280/1,280 calls returned feasible
+schedules within their time budgets. The node limit stopped 500 and
+the time limit stopped 780. The two-node answers matched. At 50 ms
+all objectives matched. One supply-curve bound rose 505.75 and one
+fell 57.94. One seven-hour bound fell 130.31. On three column
+permutations, the seven-hour change improved 22 of 30 bounds with
+eight ties. The other changes had two gains and 58 ties combined.
+
+Each pair isolates one change on a branch starting at `4eca0c7`.
+Apply the dispatch changes from `e37dcb6`, `49e17e7` and `8f0e785`
+in that order. Save the default-feature release `misocp` benchmark
+before and after each step. Use one solver thread and the ten `--case`
+arguments from the [two-hour comparison](#what-remains-after-fixing-the-switches).
+
+```sh
+mise exec -- cargo build --locked --release --bench misocp --message-format=json
+mise exec -- uv run --no-project scripts/compare_misocp.py \
+  --jkopt-pair "$before" "$after" --rounds 5 "$@"
+```
+
+For the short controls append `--time-limit 0.05` or `--node-limit 2`.
+For fixed work append `--node-limit 480 --time-limit 5 --instructions`
+on macOS. For permutations use one round each with `--column-order`
+set to `reverse`, `317601` and `317602`.
