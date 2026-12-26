@@ -3,6 +3,7 @@
 //! and factor the augmented system to avoid forming a dense normal matrix.
 
 mod copies;
+mod prices;
 
 use super::super::{
     Point,
@@ -18,6 +19,7 @@ use super::{
     SymbolicCholesky, SymmetricOrdering, Upper,
 };
 use copies::Copies;
+pub(in crate::pdlp) use prices::price_origin;
 
 // Static regularization in equilibrated coordinates. Only increase it
 // after a rejected factorization, and refine against the unshifted system.

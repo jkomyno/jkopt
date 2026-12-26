@@ -734,6 +734,17 @@ impl Solver {
             .or_else(|| {
                 super::direct::cone::solve(p, settings, start, &mut iterations, &mut partial)
             })
+            .or_else(|| {
+                super::direct::cone::price_origin(
+                    p,
+                    settings,
+                    start,
+                    &mut iterations,
+                    &self.center,
+                    initial,
+                    &mut partial,
+                )
+            })
             && let Some(mut result) = self.accept(&point, iterations, start)
         {
             // Polishing and the final original-model check share the deadline.
