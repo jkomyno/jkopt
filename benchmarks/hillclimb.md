@@ -2292,3 +2292,49 @@ mise exec -- uv run --no-project "$scripts/check_dispatch_offers.py" "$instrumen
   --case 50_0_4_w --order reverse --order 317601 --order 317602
 mise exec -- python3 "$scripts/test_check_dispatch_offers.py"
 ```
+
+## Deadlines during cone fallback
+
+An unsuccessful direct solve can use most of the time budget.
+The automatic cone fallback now checks the running clock between
+scaling and norm passes. If setup ends early, it discards the
+private matrix and retains the warm start. Its initial optimality
+check also remains valid when that center has stayed unchanged.
+The next solve can start with a fresh budget.
+
+[Five alternating pairs per change and limit](results/climb/cone-deadlines.tsv)
+on `joint_FC_5` measured excess time including setup. Each row uses
+its own control. Both builds timed out in **every** pair, with equal
+iterations, objective, primal, cone, dual and gap values within each
+pair. The 500 ms check of the second change was mixed. Two pairs
+started PDHG and returned a worst residual of about 2,490.
+
+| Change | Limit | Median excess before | Median excess after | Earlier returns |
+| --- | ---: | ---: | ---: | ---: |
+| Check the clock during setup | 250 ms | 202.16 ms | 18.41 ms | 5/5 |
+| Check the clock during setup | 500 ms | 75.21 ms | 16.65 ms | 5/5 |
+| Reuse the center check | 250 ms | 16.78 ms | 5.18 ms | 5/5 |
+| Reuse the center check | 500 ms | 18.14 ms | 10.17 ms | 3/5 |
+
+The combined changes retained 5/5 verified answers each on
+`db-shear-wall` and `qssp90` at 500 ms. The prism still missed
+5/5 on both builds. Its median overrun fell from 26.72 to 5.05 ms.
+The process was sharing the machine with other jobs. A long
+individual pass can still overrun its deadline.
+
+Save the release `cblib` worker with `direct,threads` using the cone
+code at the parent of `344d895`, then that change, then `bf45604`.
+The corresponding worker names are `rowwise`, `independent-setup`
+and `independent-center`. Compare each consecutive pair, then run
+the controls across the whole change.
+
+```sh
+for limit in 0.25 0.5; do
+  mise exec -- uv run --no-project scripts/compare_cblib.py \
+    --jkopt-pair "$before" "$after" --method auto --rounds 5 \
+    --only joint_FC_5 --time-limit "$limit"
+done
+mise exec -- uv run --no-project scripts/compare_cblib.py \
+  --jkopt-pair "$rowwise" "$center" --method auto --rounds 5 \
+  --only db-plane-strain-prism db-shear-wall qssp90 --time-limit 0.5
+```

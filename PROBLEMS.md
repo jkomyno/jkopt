@@ -354,6 +354,10 @@ bounds have no Lean optimality proof.
   let all five `joint_FC` cases pass at 15 s once. A second run
   under load passed 3/5. All five still miss 0.5 s. Six generated
   systems with known prices rose from 0/30 to 30/30 at 0.5 s.
+  [Interruptible fallback](benchmarks/hillclimb.md#deadlines-during-cone-fallback)
+  cut median overrun on `joint_FC_5` at 250 ms from 202 to 18 ms.
+  Reusing the center check reduced it from 17 to 5 ms in a second
+  comparison. All 40 short runs on this model timed out.
 - [x] **Reduce LP factorization cost.** [Nested dissection](benchmarks/solver-replay.md#sparse-lps)
   took `dfl001` from 1.388 to 0.811 s and peak live solver heap from
   46.34 to 35.23 MB. All 91 Netlib cases and five permutations passed.

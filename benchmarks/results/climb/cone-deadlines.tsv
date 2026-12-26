@@ -1,0 +1,71 @@
+round	solver	name	tolerance	limit	iterations	setup	solve	status	claimed	seconds	primal	cone	dual	gap	objective	objective_error	kkt_pass	bound_error	verified	series
+1	rowwise	joint_FC_5	1e-06	0.25	0	0.002465	0.419045	TimeLimit	False	0.42151058399999997	0.0	0.0	0.5	0.0	0.0	nan	False		False	independent-limits.25
+1	independent-setup	joint_FC_5	1e-06	0.25	0	0.002381	0.267840	TimeLimit	False	0.270220917	0.0	0.0	0.5	0.0	0.0	nan	False		False	independent-limits.25
+2	independent-setup	joint_FC_5	1e-06	0.25	0	0.002813	0.265977	TimeLimit	False	0.268790292	0.0	0.0	0.5	0.0	0.0	nan	False		False	independent-limits.25
+2	rowwise	joint_FC_5	1e-06	0.25	0	0.003062	0.488029	TimeLimit	False	0.491090917	0.0	0.0	0.5	0.0	0.0	nan	False		False	independent-limits.25
+3	rowwise	joint_FC_5	1e-06	0.25	0	0.003085	0.497127	TimeLimit	False	0.500212251	0.0	0.0	0.5	0.0	0.0	nan	False		False	independent-limits.25
+3	independent-setup	joint_FC_5	1e-06	0.25	0	0.002409	0.264130	TimeLimit	False	0.26653925	0.0	0.0	0.5	0.0	0.0	nan	False		False	independent-limits.25
+4	independent-setup	joint_FC_5	1e-06	0.25	0	0.002481	0.265930	TimeLimit	False	0.268410375	0.0	0.0	0.5	0.0	0.0	nan	False		False	independent-limits.25
+4	rowwise	joint_FC_5	1e-06	0.25	0	0.002252	0.449912	TimeLimit	False	0.45216399900000004	0.0	0.0	0.5	0.0	0.0	nan	False		False	independent-limits.25
+5	rowwise	joint_FC_5	1e-06	0.25	0	0.002508	0.447981	TimeLimit	False	0.450488917	0.0	0.0	0.5	0.0	0.0	nan	False		False	independent-limits.25
+5	independent-setup	joint_FC_5	1e-06	0.25	0	0.002029	0.264058	TimeLimit	False	0.266087625	0.0	0.0	0.5	0.0	0.0	nan	False		False	independent-limits.25
+1	rowwise	joint_FC_5	1e-06	0.5	1	0.002161	0.573053	TimeLimit	False	0.5752141669999999	0.0	0.0	0.5	0.0	0.0	nan	False		False	independent-limits.5
+1	independent-setup	joint_FC_5	1e-06	0.5	1	0.002124	0.515357	TimeLimit	False	0.517481124	0.0	0.0	0.5	0.0	0.0	nan	False		False	independent-limits.5
+2	independent-setup	joint_FC_5	1e-06	0.5	1	0.002300	0.512966	TimeLimit	False	0.515266084	0.0	0.0	0.5	0.0	0.0	nan	False		False	independent-limits.5
+2	rowwise	joint_FC_5	1e-06	0.5	1	0.002004	0.553755	TimeLimit	False	0.555758957	0.0	0.0	0.5	0.0	0.0	nan	False		False	independent-limits.5
+3	rowwise	joint_FC_5	1e-06	0.5	1	0.002368	0.568342	TimeLimit	False	0.570709875	0.0	0.0	0.5	0.0	0.0	nan	False		False	independent-limits.5
+3	independent-setup	joint_FC_5	1e-06	0.5	1	0.002279	0.515390	TimeLimit	False	0.517669667	0.0	0.0	0.5	0.0	0.0	nan	False		False	independent-limits.5
+4	independent-setup	joint_FC_5	1e-06	0.5	1	0.002478	0.513683	TimeLimit	False	0.516160792	0.0	0.0	0.5	0.0	0.0	nan	False		False	independent-limits.5
+4	rowwise	joint_FC_5	1e-06	0.5	1	0.002520	0.584922	TimeLimit	False	0.5874420419999999	0.0	0.0	0.5	0.0	0.0	nan	False		False	independent-limits.5
+5	rowwise	joint_FC_5	1e-06	0.5	1	0.002630	0.577264	TimeLimit	False	0.5798943750000001	0.0	0.0	0.5	0.0	0.0	nan	False		False	independent-limits.5
+5	independent-setup	joint_FC_5	1e-06	0.5	1	0.002373	0.514276	TimeLimit	False	0.516648251	0.0	0.0	0.5	0.0	0.0	nan	False		False	independent-limits.5
+1	independent-setup	joint_FC_5	1e-06	0.25	0	0.002221	0.264621	TimeLimit	False	0.266841583	0.0	0.0	0.5	0.0	0.0	nan	False		False	center-limits.25
+1	independent-center	joint_FC_5	1e-06	0.25	0	0.002010	0.250961	TimeLimit	False	0.2529715	0.0	0.0	0.5	0.0	0.0	nan	False		False	center-limits.25
+2	independent-center	joint_FC_5	1e-06	0.25	0	0.001938	0.253244	TimeLimit	False	0.255182833	0.0	0.0	0.5	0.0	0.0	nan	False		False	center-limits.25
+2	independent-setup	joint_FC_5	1e-06	0.25	0	0.002054	0.264725	TimeLimit	False	0.266779708	0.0	0.0	0.5	0.0	0.0	nan	False		False	center-limits.25
+3	independent-setup	joint_FC_5	1e-06	0.25	0	0.003011	0.267286	TimeLimit	False	0.270297083	0.0	0.0	0.5	0.0	0.0	nan	False		False	center-limits.25
+3	independent-center	joint_FC_5	1e-06	0.25	0	0.002712	0.255296	TimeLimit	False	0.25800824899999997	0.0	0.0	0.5	0.0	0.0	nan	False		False	center-limits.25
+4	independent-center	joint_FC_5	1e-06	0.25	0	0.002103	0.251603	TimeLimit	False	0.253705334	0.0	0.0	0.5	0.0	0.0	nan	False		False	center-limits.25
+4	independent-setup	joint_FC_5	1e-06	0.25	0	0.002518	0.263854	TimeLimit	False	0.266372625	0.0	0.0	0.5	0.0	0.0	nan	False		False	center-limits.25
+5	independent-setup	joint_FC_5	1e-06	0.25	0	0.002320	0.264184	TimeLimit	False	0.266504583	0.0	0.0	0.5	0.0	0.0	nan	False		False	center-limits.25
+5	independent-center	joint_FC_5	1e-06	0.25	0	0.002321	0.253710	TimeLimit	False	0.256031042	0.0	0.0	0.5	0.0	0.0	nan	False		False	center-limits.25
+1	independent-setup	joint_FC_5	1e-06	0.5	1	0.002382	0.515758	TimeLimit	False	0.518139291	0.0	0.0	0.5	0.0	0.0	nan	False		False	center-limits.5
+1	independent-center	joint_FC_5	1e-06	0.5	1	0.002204	0.502762	TimeLimit	False	0.5049659999999999	0.0	0.0	0.5	0.0	0.0	nan	False		False	center-limits.5
+2	independent-center	joint_FC_5	1e-06	0.5	1	0.001997	0.501892	TimeLimit	False	0.503888417	0.0	0.0	0.5	0.0	0.0	nan	False		False	center-limits.5
+2	independent-setup	joint_FC_5	1e-06	0.5	1	0.002092	0.510267	TimeLimit	False	0.512358917	0.0	0.0	0.5	0.0	0.0	nan	False		False	center-limits.5
+3	independent-setup	joint_FC_5	1e-06	0.5	1	0.001982	0.503758	TimeLimit	False	0.505740749	0.0	0.0	0.5	0.0	0.0	nan	False		False	center-limits.5
+3	independent-center	joint_FC_5	1e-06	0.5	1	0.002167	0.508000	TimeLimit	False	0.510167	0.0	0.0	0.5	0.0	0.0	nan	False		False	center-limits.5
+4	independent-center	joint_FC_5	1e-06	0.5	10	0.001892	0.543812	TimeLimit	False	0.545704125	2490.284682837172	2.3817033467184205	0.06450063748428463	0.9996614872277795	-376696.9261386325	nan	False		False	center-limits.5
+4	independent-setup	joint_FC_5	1e-06	0.5	10	0.001901	0.541746	TimeLimit	False	0.543647043	2490.284682837172	2.3817033467184205	0.06450063748428463	0.9996614872277795	-376696.9261386325	nan	False		False	center-limits.5
+5	independent-setup	joint_FC_5	1e-06	0.5	10	0.001989	0.544113	TimeLimit	False	0.546101625	2490.284682837172	2.3817033467184205	0.06450063748428463	0.9996614872277795	-376696.9261386325	nan	False		False	center-limits.5
+5	independent-center	joint_FC_5	1e-06	0.5	10	0.001923	0.540107	TimeLimit	False	0.54203025	2490.284682837172	2.3817033467184205	0.06450063748428463	0.9996614872277795	-376696.9261386325	nan	False		False	center-limits.5
+1	rowwise	db-plane-strain-prism	1e-06	0.5	49	0.001262	0.525461	TimeLimit	False	0.526723416	1.5089343522621754e-08	0.0	0.0193797282597386	0.6180629957534541	-8.333592114981093	nan	False		False	center-controls
+1	independent-center	db-plane-strain-prism	1e-06	0.5	49	0.001210	0.515831	TimeLimit	False	0.517041792	1.5089343522621754e-08	0.0	0.0193797282597386	0.6180629957534541	-8.333592114981093	nan	False		False	center-controls
+2	independent-center	db-plane-strain-prism	1e-06	0.5	49	0.000935	0.510787	TimeLimit	False	0.5117219590000001	1.5089343522621754e-08	0.0	0.0193797282597386	0.6180629957534541	-8.333592114981093	nan	False		False	center-controls
+2	rowwise	db-plane-strain-prism	1e-06	0.5	49	0.000837	0.509302	TimeLimit	False	0.510138958	1.5089343522621754e-08	0.0	0.0193797282597386	0.6180629957534541	-8.333592114981093	nan	False		False	center-controls
+3	rowwise	db-plane-strain-prism	1e-06	0.5	49	0.001207	0.525686	TimeLimit	False	0.526892374	1.5089343522621754e-08	0.0	0.0193797282597386	0.6180629957534541	-8.333592114981093	nan	False		False	center-controls
+3	independent-center	db-plane-strain-prism	1e-06	0.5	49	0.000889	0.504163	TimeLimit	False	0.505052333	1.5089343522621754e-08	0.0	0.0193797282597386	0.6180629957534541	-8.333592114981093	nan	False		False	center-controls
+4	independent-center	db-plane-strain-prism	1e-06	0.5	49	0.000922	0.502628	TimeLimit	False	0.503549958	1.5089343522621754e-08	0.0	0.0193797282597386	0.6180629957534541	-8.333592114981093	nan	False		False	center-controls
+4	rowwise	db-plane-strain-prism	1e-06	0.5	49	0.000931	0.532091	TimeLimit	False	0.533022125	1.5089343522621754e-08	0.0	0.0193797282597386	0.6180629957534541	-8.333592114981093	nan	False		False	center-controls
+5	rowwise	db-plane-strain-prism	1e-06	0.5	49	0.000891	0.504421	TimeLimit	False	0.505312499	1.5089343522621754e-08	0.0	0.0193797282597386	0.6180629957534541	-8.333592114981093	nan	False		False	center-controls
+5	independent-center	db-plane-strain-prism	1e-06	0.5	49	0.000837	0.500758	TimeLimit	False	0.501595126	1.5089343522621754e-08	0.0	0.0193797282597386	0.6180629957534541	-8.333592114981093	nan	False		False	center-controls
+1	rowwise	db-shear-wall	1e-06	0.5	57	0.000154	0.327302	Optimal	True	0.32745533299999996	6.157260133883077e-13	0.0	2.732429025148907e-08	8.529283885456939e-07	-6.226283101055236	nan	True		True	center-controls
+1	independent-center	db-shear-wall	1e-06	0.5	57	0.000205	0.331921	Optimal	True	0.332125333	6.157260133883077e-13	0.0	2.732429025148907e-08	8.529283885456939e-07	-6.226283101055236	nan	True		True	center-controls
+2	independent-center	db-shear-wall	1e-06	0.5	57	0.000180	0.332026	Optimal	True	0.332205584	6.157260133883077e-13	0.0	2.732429025148907e-08	8.529283885456939e-07	-6.226283101055236	nan	True		True	center-controls
+2	rowwise	db-shear-wall	1e-06	0.5	57	0.000164	0.327349	Optimal	True	0.327512792	6.157260133883077e-13	0.0	2.732429025148907e-08	8.529283885456939e-07	-6.226283101055236	nan	True		True	center-controls
+3	rowwise	db-shear-wall	1e-06	0.5	57	0.000190	0.327514	Optimal	True	0.327703666	6.157260133883077e-13	0.0	2.732429025148907e-08	8.529283885456939e-07	-6.226283101055236	nan	True		True	center-controls
+3	independent-center	db-shear-wall	1e-06	0.5	57	0.000174	0.323864	Optimal	True	0.324038749	6.157260133883077e-13	0.0	2.732429025148907e-08	8.529283885456939e-07	-6.226283101055236	nan	True		True	center-controls
+4	independent-center	db-shear-wall	1e-06	0.5	57	0.000184	0.325538	Optimal	True	0.325722208	6.157260133883077e-13	0.0	2.732429025148907e-08	8.529283885456939e-07	-6.226283101055236	nan	True		True	center-controls
+4	rowwise	db-shear-wall	1e-06	0.5	57	0.000170	0.335149	Optimal	True	0.33531875	6.157260133883077e-13	0.0	2.732429025148907e-08	8.529283885456939e-07	-6.226283101055236	nan	True		True	center-controls
+5	rowwise	db-shear-wall	1e-06	0.5	57	0.000161	0.340847	Optimal	True	0.341008125	6.157260133883077e-13	0.0	2.732429025148907e-08	8.529283885456939e-07	-6.226283101055236	nan	True		True	center-controls
+5	independent-center	db-shear-wall	1e-06	0.5	57	0.000178	0.328826	Optimal	True	0.329004	6.157260133883077e-13	0.0	2.732429025148907e-08	8.529283885456939e-07	-6.226283101055236	nan	True		True	center-controls
+1	rowwise	qssp90	1e-06	0.5	17	0.000432	0.258619	Optimal	True	0.259051042	7.656534200384897e-17	0.0	4.5084019636467905e-15	2.500940966281058e-09	-6.594401653090222	2.335734003646142e-05	True	1.94877446793573e-09	True	center-controls
+1	independent-center	qssp90	1e-06	0.5	17	0.000378	0.260682	Optimal	True	0.261059875	7.656534200384897e-17	0.0	4.5084019636467905e-15	2.500940966281058e-09	-6.594401653090222	2.335734003646142e-05	True	1.94877446793573e-09	True	center-controls
+2	independent-center	qssp90	1e-06	0.5	17	0.000400	0.253057	Optimal	True	0.2534575	7.656534200384897e-17	0.0	4.5084019636467905e-15	2.500940966281058e-09	-6.594401653090222	2.335734003646142e-05	True	1.94877446793573e-09	True	center-controls
+2	rowwise	qssp90	1e-06	0.5	17	0.000417	0.257826	Optimal	True	0.258243208	7.656534200384897e-17	0.0	4.5084019636467905e-15	2.500940966281058e-09	-6.594401653090222	2.335734003646142e-05	True	1.94877446793573e-09	True	center-controls
+3	rowwise	qssp90	1e-06	0.5	17	0.000389	0.273285	Optimal	True	0.27367375	7.656534200384897e-17	0.0	4.5084019636467905e-15	2.500940966281058e-09	-6.594401653090222	2.335734003646142e-05	True	1.94877446793573e-09	True	center-controls
+3	independent-center	qssp90	1e-06	0.5	17	0.000478	0.310424	Optimal	True	0.310902	7.656534200384897e-17	0.0	4.5084019636467905e-15	2.500940966281058e-09	-6.594401653090222	2.335734003646142e-05	True	1.94877446793573e-09	True	center-controls
+4	independent-center	qssp90	1e-06	0.5	17	0.000438	0.270346	Optimal	True	0.270783916	7.656534200384897e-17	0.0	4.5084019636467905e-15	2.500940966281058e-09	-6.594401653090222	2.335734003646142e-05	True	1.94877446793573e-09	True	center-controls
+4	rowwise	qssp90	1e-06	0.5	17	0.000408	0.258737	Optimal	True	0.25914454200000003	7.656534200384897e-17	0.0	4.5084019636467905e-15	2.500940966281058e-09	-6.594401653090222	2.335734003646142e-05	True	1.94877446793573e-09	True	center-controls
+5	rowwise	qssp90	1e-06	0.5	17	0.000417	0.256923	Optimal	True	0.257340001	7.656534200384897e-17	0.0	4.5084019636467905e-15	2.500940966281058e-09	-6.594401653090222	2.335734003646142e-05	True	1.94877446793573e-09	True	center-controls
+5	independent-center	qssp90	1e-06	0.5	17	0.000416	0.257788	Optimal	True	0.258204168	7.656534200384897e-17	0.0	4.5084019636467905e-15	2.500940966281058e-09	-6.594401653090222	2.335734003646142e-05	True	1.94877446793573e-09	True	center-controls
