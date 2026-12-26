@@ -4,6 +4,8 @@
 //! costs. One CPU thread uses automatic f64 selection, other requests use f32 PDHG.
 //! Supply `--cost-file PATH` from `scripts/assignment_updates.py` for random
 //! objectives with independent optima. File parsing is outside the timer.
+//! Add `--session-only` to include first use in a single session. The last
+//! column then includes the independent check of sums and original costs.
 //!
 //! Assigning `n` workers to `n` jobs at minimum cost is an LP with `n²`
 //! variables, `2n` equality rows and `2n²` nonzeros, so one number scales it
@@ -71,6 +73,7 @@ fn median(values: &mut [f64]) -> f64 {
 fn main() -> Result<(), String> {
     let mut size = 708_usize;
     let mut updates = false;
+    let mut session_only = false;
     let mut cost_file = None;
     let mut pairs = 3_usize;
     let mut devices = vec![(Device::Cpu, 1)];
@@ -83,6 +86,10 @@ fn main() -> Result<(), String> {
     while let Some(arg) = args.next() {
         if arg == "--updates" {
             updates = true;
+            continue;
+        }
+        if arg == "--session-only" {
+            session_only = true;
             continue;
         }
 
@@ -123,9 +130,12 @@ fn main() -> Result<(), String> {
             .map(File::open)
             .transpose()
             .map_err(|e| e.to_string())?;
-        return changed_costs(size, pairs, &devices, settings, input);
+        return changed_costs(size, pairs, &devices, settings, input, session_only);
     }
 
+    if session_only {
+        return Err("--session-only requires --updates".to_owned());
+    }
     if cost_file.is_some() {
         return Err("--cost-file requires --updates".to_owned());
     }
@@ -219,14 +229,21 @@ fn changed_costs(
     devices: &[(Device, usize)],
     settings: Settings,
     input: Option<File>,
+    session_only: bool,
 ) -> Result<(), String> {
     let mut records = input.map(|file| BufReader::new(file).lines());
     let mut problem = assignment(n, 1);
     let mut sessions: Vec<Option<Solver>> = devices.iter().map(|_| None).collect();
     let mut random = Random(8129);
 
+    let extra = if session_only {
+        "\taudited_microseconds"
+    } else {
+        ""
+    };
+
     println!(
-        "size\tround\tdevice\tprecision\tmode\tstatus\titerations\tmicroseconds\tviolation\tobjective_error\tchecked"
+        "size\tround\tdevice\tprecision\tmode\tstatus\titerations\tmicroseconds\tviolation\tobjective_error\tchecked{extra}"
     );
     for round in 0..rounds {
         let (cost, optimum) = if let Some(lines) = &mut records {
@@ -268,6 +285,10 @@ fn changed_costs(
             };
 
             for reuse in [round % 2 == 1, round % 2 == 0] {
+                if session_only && !reuse {
+                    continue;
+                }
+
                 let mode = if reuse { "session" } else { "cold" };
                 let start = Instant::now();
                 let mut fresh = None;
@@ -303,14 +324,22 @@ fn changed_costs(
                 }
 
                 let error = (objective / optimum - 1.).abs();
+                let audited = start.elapsed();
                 let checked = s.status == Status::Optimal
                     && elapsed <= Duration::from_secs(3)
+                    && (!session_only || audited <= Duration::from_secs(3))
                     && s.x.len() == n * n
                     && error <= settings.tolerance
                     && worst <= settings.tolerance;
 
+                let extra = if session_only {
+                    format!("\t{}", audited.as_micros())
+                } else {
+                    String::new()
+                };
+
                 println!(
-                    "{n}\t{round}\t{}\t{precision}\t{mode}\t{:?}\t{}\t{micros}\t{worst:e}\t{error:e}\t{checked}",
+                    "{n}\t{round}\t{}\t{precision}\t{mode}\t{:?}\t{}\t{micros}\t{worst:e}\t{error:e}\t{checked}{extra}",
                     label(device, threads),
                     s.status,
                     s.iterations
