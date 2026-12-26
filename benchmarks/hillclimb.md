@@ -4124,6 +4124,55 @@ of 10%, 1%, 0.1% and 0.01% by one second. A crossing measures progress
 during the solve. The strict acceptance count also requires an on-time
 return. The largest overruns were 4.94 and 4.44 ms.
 
+### Equal node counts on the 36 shared timeouts
+
+All five one-second pairs timed out with checked gaps on 36 models.
+For each model the [second comparison](results/climb/mip-nodes.tsv)
+set the cap at 80% of the smallest node count seen in those ten
+runs, rounded down. Caps ranged from 44 to 78,700. Every call reached
+its cap within one second. Each build visited 424,680 nodes per round.
+This controls the number of nodes. Time spent in repair, cuts and LP
+solves can still differ. The solver also uses elapsed time to limit
+some of those steps.
+
+| Final build compared to the starting build | Wins | Ties | Losses | Missing pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Cost at one second | 18 | 153 | 9 | 0 |
+| Cost at the same cap | 16 | 152 | 11 | 1 |
+| Bound at one second | 34 | 103 | 43 | 0 |
+| Bound at the same cap | 29 | 138 | 13 | 0 |
+| Gap at one second | 35 | 102 | 43 | 0 |
+| Gap at the same cap | 29 | 138 | 12 | 1 |
+
+Every exported point passed. The starting build returned a bound
+without a point on `timtab1` in the fourth capped round. The shared
+median gap was unchanged between builds in each comparison, 16.67%
+at one second and 16.87% at equal caps.
+
+Eleven median final bounds weakened at one second. At equal node
+counts only `aligninq` and `mas74` of those eleven still had weaker
+medians. `neos17` also lost ground at equal caps. Five median bounds
+improved. Two median costs rose at equal caps, 28 to 41 on
+`markshare2` and 11,801.19 to 11,978.80 on `mas74`. Among the 35
+cases with five paired points, three median costs fell and 30 tied.
+
+At one second, total nodes fell 3.80% at the median of five paired
+rounds. At equal caps, the median paired total solve time rose 2.78%
+with all five increases between 1.50% and 3.15%. The ranges overlapped,
+26.70 to 28.10 s before and 27.10 to 28.97 s after. More time at
+equal caps accompanied better gaps on both `timtab1` variants. On
+`markshare2` the median paired time rose 16.0% and the gap remained
+100% because the lower bound stayed at zero.
+
+Recompute the caps from the saved one-second inputs. The worker order
+alternates for every model. Use the same binaries and thread settings
+as in the [full comparison](#repeating-the-compact-comparison).
+
+```sh
+mise exec -- uv run --no-project scripts/check_miplib_nodes.py \
+  "$before" "$after" benchmarks/results/climb/mip-cumulative.tsv > nodes.tsv
+```
+
 ### Repeating the compact comparison
 
 Use the release CLI from each revision as `before` and `after`. The

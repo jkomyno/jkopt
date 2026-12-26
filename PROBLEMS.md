@@ -255,6 +255,10 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   case was lost. Median gap on 300 comparable pairs fell from 1.83%
   to 1.26%. Eleven median final bounds weakened despite no median
   root loss. The median objective rose from 28 to 41 on `markshare2`.
+  At [matched node limits](benchmarks/hillclimb.md#equal-node-counts-on-the-36-shared-timeouts)
+  on the 36 shared timeouts, three median bounds weakened and five
+  improved. Median paired total time rose 2.78%. Investigate
+  `markshare2` and `mas74`, where median costs rose at equal caps.
 - [x] **Resolve the `supportcase26` audit discrepancy.** The
   [archived solution replay](benchmarks/milp-23.md#why-the-official-audit-fails)
   found a fractional switch. Rounding it leaves row `c477` short by
