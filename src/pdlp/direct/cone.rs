@@ -273,7 +273,7 @@ impl Newton {
     }
 
     fn refactor(&mut self, scratch: &mut [f64]) -> Option<()> {
-        if let Some(plan) = &mut self.pattern {
+        if let Some(plan) = &self.pattern {
             plan.factor_cones(&mut self.factor, &self.matrix, &self.signs, scratch)
         } else {
             self.factor.refactor(&self.matrix, Some(&self.signs)).ok()
@@ -360,7 +360,7 @@ pub(in crate::pdlp) fn solve(
     let mut signs = vec![1; n + m];
     signs[..n].fill(-1);
 
-    let pattern = Pattern::for_cones(&factor, &matrix, n);
+    let pattern = Pattern::for_cones(&factor, &matrix);
     let mut newton = Newton {
         matrix,
         factor,

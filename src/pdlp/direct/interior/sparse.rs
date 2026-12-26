@@ -9,19 +9,12 @@ use faer::sparse::linalg::cholesky::SymbolicCholeskyRaw;
 struct Entry {
     column: u32,
     slot: u32,
-    input: f64,
-}
-
-#[derive(Clone, Default)]
-struct Row {
-    end: u32,
-    diagonal: u32,
+    input: u32,
 }
 
 pub(in crate::pdlp::direct) struct Pattern {
-    plan: Vec<Row>,
+    ends: Vec<u32>,
     entries: Vec<Entry>,
-    updates: Vec<(u32, u32)>,
 }
 
 impl Pattern {
@@ -30,26 +23,26 @@ impl Pattern {
         matrix: &SparseColMat<usize, f64>,
         spare: usize,
     ) -> Option<Self> {
-        if factor.values.len() > 262_144 {
+        let fill = factor.values.len();
+
+        if fill > 262_144 || spare < 2 * fill - matrix.ncols() {
             return None;
         }
-        Self::build(factor, matrix, spare, matrix.ncols())
+        Self::build(factor, matrix, spare)
     }
 
     pub(in crate::pdlp::direct) fn for_cones(
         factor: &Factorization<u32>,
         matrix: &SparseColMat<u32, f64>,
-        primal: usize,
     ) -> Option<Self> {
         let spare = super::super::MAX_REFINEMENT_VALUES.checked_sub(factor.values.len())?;
-        Self::build(factor, matrix, spare, primal)
+        Self::build(factor, matrix, spare)
     }
 
     fn build<I: faer::Index>(
         factor: &Factorization<I>,
         matrix: &SparseColMat<I, f64>,
         spare: usize,
-        primal: usize,
     ) -> Option<Self> {
         let SymbolicCholeskyRaw::Simplicial(l) = factor.symbolic.raw() else {
             return None;
@@ -58,27 +51,9 @@ impl Pattern {
         let n = matrix.ncols();
         let fill = factor.values.len();
 
-        // Bound extra storage for the transpose. Dense fronts use faer.
-        // Each off-diagonal entry costs two f64 slots and each row one.
-        // The fill cap also bounds all factor offsets well below u32::MAX.
-        if fill > 16 * n || spare < 2 * fill - n {
-            return None;
-        }
-
-        // Every upper-triangular dual entry above the diagonal belongs
-        // to a cone scaling block. Each changing value needs two u32 slots.
-        let changes = if primal == n {
-            0
-        } else {
-            matrix
-                .row_idx()
-                .iter()
-                .filter(|&&i| i.zx() >= primal)
-                .count()
-                - (n - primal)
-        };
-
-        if changes > spare - (2 * fill - n) {
+        // Each off-diagonal entry uses three u32 indices. Each row has
+        // one end offset. Dense factors stay on the general faer path.
+        if fill > 16 * n || (3 * (fill - n) + n).div_ceil(2) > spare {
             return None;
         }
 
@@ -86,11 +61,11 @@ impl Pattern {
         let rows = l.row_idx();
         let ptr = l.col_ptr();
 
-        let mut plan = vec![Row::default(); n];
+        let mut ends = vec![0_u32; n];
 
         for j in 0..n {
             for &r in &rows[ptr[j].zx() + 1..ptr[j + 1].zx()] {
-                plan[r.zx()].end += 1;
+                ends[r.zx()] += 1;
             }
         }
 
@@ -98,9 +73,9 @@ impl Pattern {
         // leaves sorted predecessors and the exclusive end of every row.
         let mut total = 0;
 
-        for row in &mut plan {
-            let count = row.end;
-            row.end = total;
+        for end in &mut ends {
+            let count = *end;
+            *end = total;
             total += count;
         }
 
@@ -113,24 +88,22 @@ impl Pattern {
                 .take(ptr[j + 1].zx())
                 .skip(ptr[j].zx() + 1)
             {
-                let row = &mut plan[i.zx()];
-                entries[row.end as usize] = Entry {
+                let end = &mut ends[i.zx()];
+                entries[*end as usize] = Entry {
                     column: j as u32,
                     slot: slot as u32,
-                    input: 0.,
+                    input: u32::MAX,
                 };
 
-                row.end += 1;
+                *end += 1;
             }
         }
 
-        // Assemble constant inputs in factor order. Fill entries start at zero.
-        let mut updates = Vec::with_capacity(changes);
-
+        // A missing input denotes fill. Other entries read the current
+        // coefficient, including cone blocks that change between steps.
         for (j, &b) in inverse.iter().enumerate() {
             let b = b.zx();
             let column = matrix.col_range(j);
-            plan[b].diagonal = u32::try_from(column.end - 1).ok()?;
 
             for k in column {
                 let original = matrix.row_idx()[k].zx();
@@ -139,24 +112,21 @@ impl Pattern {
                 if a != b {
                     // The larger of two distinct indices is at least one.
                     let i = a.max(b);
-                    let row = &mut entries[plan[i - 1].end as usize..plan[i].end as usize];
+                    let row = &mut entries[ends[i - 1] as usize..ends[i] as usize];
                     let pos = row
                         .binary_search_by_key(&(a.min(b) as u32), |e| e.column)
                         .ok()?;
-                    row[pos].input += matrix.val()[k];
 
-                    if original >= primal {
-                        updates.push((plan[i - 1].end + pos as u32, k as u32));
+                    if row[pos].input != u32::MAX {
+                        return None;
                     }
+
+                    row[pos].input = u32::try_from(k).ok()?;
                 }
             }
         }
 
-        Some(Self {
-            plan,
-            entries,
-            updates,
-        })
+        Some(Self { ends, entries })
     }
 
     pub(super) fn factor(
@@ -170,16 +140,12 @@ impl Pattern {
     }
 
     pub(in crate::pdlp::direct) fn factor_cones(
-        &mut self,
+        &self,
         factor: &mut Factorization<u32>,
         matrix: &SparseColMat<u32, f64>,
         signs: &[i8],
         x: &mut [f64],
     ) -> Option<()> {
-        for &(dst, src) in &self.updates {
-            self.entries[dst as usize].input = matrix.val()[src as usize];
-        }
-
         self.refactor(factor, matrix, |j| f64::from(signs[j]), x)
     }
 
@@ -203,13 +169,13 @@ impl Pattern {
 
         let mut begin = 0;
 
-        for (i, (&original, info)) in order.iter().zip(&self.plan).enumerate() {
-            let mut d = matrix.val()[info.diagonal as usize];
-            let row = &self.entries[begin..info.end as usize];
-            begin = info.end as usize;
+        for (i, (&original, &end)) in order.iter().zip(&self.ends).enumerate() {
+            let mut d = matrix.val()[matrix.col_range(original.zx()).end - 1];
+            let row = &self.entries[begin..end as usize];
+            begin = end as usize;
 
             for e in row {
-                x[e.column as usize] = e.input;
+                x[e.column as usize] = matrix.val().get(e.input as usize).copied().unwrap_or(0.);
             }
             for e in row {
                 let j = e.column as usize;
@@ -271,6 +237,29 @@ mod tests {
     }
 
     #[test]
+    fn cone_pattern_needs_whole_slots_for_the_last_index() {
+        let mut upper = Upper::<u32>::new(4, 3);
+        upper.diagonal(2.);
+
+        for i in 0..3 {
+            upper.push(i, -1.);
+            upper.diagonal(2.);
+        }
+
+        let a = upper.finish();
+        let factor = Factorization::analyze(&a, usize::MAX).unwrap();
+        let plan = Pattern::for_cones(&factor, &a).unwrap();
+        let bytes = size_of_val(plan.entries.as_slice()) + size_of_val(plan.ends.as_slice());
+        assert_eq!(
+            bytes,
+            (3 * (factor.values.len() - 4) + 4) * size_of::<u32>()
+        );
+        let slots = bytes.div_ceil(size_of::<f64>());
+        assert!(Pattern::build(&factor, &a, slots - 1).is_none());
+        assert!(Pattern::build(&factor, &a, slots).is_some());
+    }
+
+    #[test]
     fn changing_cone_blocks_solve_the_original_signed_system() {
         let mut upper = Upper::<u32>::new(6, 8);
 
@@ -290,7 +279,7 @@ mod tests {
 
         let mut a = upper.finish();
         let mut factor = Factorization::analyze(&a, usize::MAX).unwrap();
-        let mut plan = Pattern::for_cones(&factor, &a, 3).unwrap();
+        let plan = Pattern::for_cones(&factor, &a).unwrap();
         let signs = [-1, -1, -1, 1, 1, 1];
         let expected = [1., -2., 3., 1., 0.25, -0.5];
 
