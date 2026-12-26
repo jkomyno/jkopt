@@ -1,6 +1,6 @@
 //! Necessary packing conditions for a single balanced load profile.
 
-use super::{Job, slots};
+use super::{Job, Quote, slots};
 use std::ops::Range;
 
 // Keep each job set once even if it admits many distinct schedules.
@@ -27,23 +27,28 @@ fn pack(jobs: &[Choices], masks: &[u128], set: u64, used: u128, work: &mut usize
     Some(false)
 }
 
+struct Enumeration {
+    patterns: Vec<u64>,
+    work: usize,
+}
+
 fn subsets(
     jobs: &[Choices],
     masks: &[u128],
     start: usize,
     remaining: usize,
     set: u64,
-    out: &mut Vec<u64>,
-    work: &mut usize,
+    out: &mut Enumeration,
+    keep: &impl Fn(u64) -> bool,
 ) -> Option<()> {
-    *work = work.checked_sub(1)?;
+    out.work = out.work.checked_sub(1)?;
 
     if remaining == 0 {
-        if pack(jobs, masks, set, 0, work)? {
-            if out.len() == 32_768 {
+        if keep(set) && pack(jobs, masks, set, 0, &mut out.work)? {
+            if out.patterns.len() == 32_768 {
                 return None;
             }
-            out.push(set);
+            out.patterns.push(set);
         }
         return Some(());
     }
@@ -61,7 +66,7 @@ fn subsets(
                 remaining - job.load,
                 set | (1 << i),
                 out,
-                work,
+                keep,
             )?;
         }
     }
@@ -187,12 +192,16 @@ pub(super) fn solve(
     loads: &[usize],
     x: &mut [f64],
     prices: &mut [i32; 64],
+    quote: Option<&Quote<'_>>,
     stop: &impl Fn() -> bool,
 ) -> Option<bool> {
     // Check cancellation between machines. Charge both the outer
     // subset tree and inner placement trees against the same visit cap.
-    let mut work = 2_097_152;
-    let mut patterns = Vec::new();
+    let mut out = Enumeration {
+        patterns: Vec::new(),
+        work: 2_097_152,
+    };
+
     let mut groups = Vec::with_capacity(loads.len());
     let mut choices = Vec::with_capacity(jobs.len());
     let mut masks = Vec::new();
@@ -206,12 +215,12 @@ pub(super) fn solve(
         choices.clear();
         masks.clear();
 
-        for job in jobs {
+        for (i, job) in jobs.iter().enumerate() {
             let start = masks.len();
             masks.extend(
                 job.options
                     .iter()
-                    .filter(|o| o.machine == m)
+                    .filter(|o| o.machine == m && quote.is_none_or(|q| q.accepts(i, job, o)))
                     .map(|o| o.conflicts),
             );
             choices.push(Choices {
@@ -235,15 +244,20 @@ pub(super) fn solve(
             }
         }
 
-        let start = patterns.len();
-        subsets(&choices, &masks, 0, load, 0, &mut patterns, &mut work)?;
+        let start = out.patterns.len();
+        let limit = quote.map(|q| q.limits(loads, 1 << m));
+        subsets(&choices, &masks, 0, load, 0, &mut out, &|set| {
+            limit.as_ref().is_none_or(|keep| keep(set))
+        })?;
 
-        if start == patterns.len() {
+        if start == out.patterns.len() {
             return Some(false);
         }
 
-        groups.push((m, start..patterns.len()));
+        groups.push((m, start..out.patterns.len()));
     }
+
+    let mut patterns = out.patterns;
 
     // A neighboring profile's prices are only a starting guess. Even
     // if its jobs changed, every inequality is recomputed below.
@@ -322,6 +336,7 @@ pub(super) fn solve(
 
     if pair {
         let ((a, left), (b, right)) = (&groups[0], &groups[1]);
+        let limit = quote.map(|q| q.limits(loads, (1 << a) | (1 << b)));
         let mut joint = [0; 16];
         let available = (slots_used[*a] | slots_used[*b]).count_ones();
         let mut minimum = [0; 64];
@@ -343,7 +358,10 @@ pub(super) fn solve(
                 }
                 fuel -= 1;
 
-                if u & v != 0 || needed + length > available {
+                if u & v != 0
+                    || needed + length > available
+                    || limit.as_ref().is_some_and(|keep| !keep(u | v))
+                {
                     continue;
                 }
 
@@ -393,7 +411,7 @@ mod tests {
     use super::*;
 
     fn incompatible(jobs: &[&Job], loads: &[usize], stop: &impl Fn() -> bool) -> bool {
-        solve(jobs, loads, &mut [0.; 1], &mut [0; 64], stop) == Some(false)
+        solve(jobs, loads, &mut [0.; 1], &mut [0; 64], None, stop) == Some(false)
     }
 
     #[test]
@@ -409,6 +427,7 @@ mod tests {
                 &[3, 3, 0],
                 &mut x,
                 &mut prices,
+                None,
                 &|| false
             ),
             Some(false)
@@ -419,6 +438,7 @@ mod tests {
                 &[2, 1, 1],
                 &mut x,
                 &mut prices,
+                None,
                 &|| false
             ),
             Some(true)
@@ -434,13 +454,13 @@ mod tests {
         b.options[0].column = 1;
         let mut x = [0.; 2];
         assert_eq!(
-            solve(&[&a, &b], &[1, 1], &mut x, &mut [0; 64], &|| false),
+            solve(&[&a, &b], &[1, 1], &mut x, &mut [0; 64], None, &|| false),
             None
         );
         assert_eq!(x, [0.; 2]);
         b.options[0].conflicts = 2;
         assert_eq!(
-            solve(&[&a, &b], &[1, 1], &mut x, &mut [0; 64], &|| false),
+            solve(&[&a, &b], &[1, 1], &mut x, &mut [0; 64], None, &|| false),
             Some(true)
         );
         assert_eq!(x, [1.; 2]);
@@ -470,7 +490,7 @@ mod tests {
         let jobs = [&a, &b, &c, &d, &e];
         let loads = [1; 5];
         assert_eq!(
-            solve(&jobs, &loads, &mut x, &mut [0; 64], &|| false),
+            solve(&jobs, &loads, &mut x, &mut [0; 64], None, &|| false),
             Some(true)
         );
         assert_eq!(x, [0., 1., 1., 0., 1., 1., 0., 1.]);
@@ -490,7 +510,14 @@ mod tests {
             b.options[1 - first].conflicts = 1;
             let mut x = [0.; 5];
             assert_eq!(
-                solve(&[&a, &b, &c], &[1, 1, 1], &mut x, &mut [0; 64], &|| false),
+                solve(
+                    &[&a, &b, &c],
+                    &[1, 1, 1],
+                    &mut x,
+                    &mut [0; 64],
+                    None,
+                    &|| false
+                ),
                 Some(true)
             );
             assert_eq!(x[first], 0.);
@@ -523,7 +550,14 @@ mod tests {
         heavy.options[0].column = 1;
         let mut x = [0.; 2];
         assert_eq!(
-            solve(&[&light, &heavy], &[63], &mut x, &mut [0; 64], &|| false),
+            solve(
+                &[&light, &heavy],
+                &[63],
+                &mut x,
+                &mut [0; 64],
+                None,
+                &|| false
+            ),
             Some(true)
         );
         assert_eq!(x, [1.; 2]);

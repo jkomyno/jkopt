@@ -778,32 +778,82 @@ impl Separator {
         Self { machine, slot }
     }
 
-    fn excludes(&self, jobs: &[&Job], loads: &[usize]) -> bool {
+    fn charge(&self, mask: u128) -> i64 {
+        slots(mask).map(|i| self.slot[i]).sum()
+    }
+
+    fn price(&self, job: &Job, opt: &Placement) -> i64 {
+        self.charge(opt.conflicts) - job.load as i64 * self.machine[opt.machine]
+    }
+
+    fn quote(&self, jobs: &[&Job], loads: &[usize]) -> Option<Quote<'_>> {
         // Summed over a schedule the machine terms cancel exactly.
         // Every slot has a nonnegative price and can be used at most once.
-        let mut cost = loads
-            .iter()
-            .zip(&self.machine)
-            .map(|(&load, &price)| load as i64 * price)
-            .sum::<i64>();
+        let mut slack = self.slot.iter().sum::<i64>();
+        let mut minimum = [0; 64];
+        let mut reachable = [0; 16];
 
-        for job in jobs {
-            let Some(minimum) = job
+        for (&load, &price) in loads.iter().zip(&self.machine) {
+            slack -= load as i64 * price;
+        }
+
+        for (i, job) in jobs.iter().enumerate() {
+            minimum[i] = job
                 .options
                 .iter()
                 .filter(|opt| loads[opt.machine] >= job.load)
                 .map(|opt| {
-                    let charge = slots(opt.conflicts).map(|i| self.slot[i]).sum::<i64>();
-                    charge - job.load as i64 * self.machine[opt.machine]
+                    reachable[opt.machine] |= opt.conflicts;
+                    self.price(job, opt)
                 })
-                .min()
-            else {
-                return true;
-            };
-            cost += minimum;
+                .min()?;
+            slack -= minimum[i];
         }
 
-        cost > self.slot.iter().sum::<i64>()
+        (slack >= 0).then_some(Quote {
+            prices: self,
+            minimum,
+            reachable,
+            slack,
+        })
+    }
+}
+
+struct Quote<'a> {
+    prices: &'a Separator,
+    minimum: [i64; 64],
+    reachable: [u128; 16],
+    slack: i64,
+}
+
+impl Quote<'_> {
+    fn accepts(&self, i: usize, job: &Job, opt: &Placement) -> bool {
+        self.prices.price(job, opt) <= self.minimum[i] + self.slack
+    }
+
+    fn limits(&self, loads: &[usize], group: u16) -> impl Fn(u64) -> bool + '_ {
+        let mut inside = 0;
+        let mut outside = 0;
+        let mut charge = 0;
+
+        for (i, &load) in loads.iter().enumerate() {
+            if group & (1 << i) != 0 {
+                inside |= self.reachable[i];
+                charge += self.prices.machine[i] * load as i64;
+            } else {
+                outside |= self.reachable[i];
+            }
+        }
+
+        // Other machines cannot use this group's private slots. Their
+        // unused price plus all departures from job minima fit in slack.
+        let low = self.prices.charge(inside & !outside) - self.slack;
+        let high = self.prices.charge(inside);
+
+        move |set| {
+            let needed = slots(u128::from(set)).map(|i| self.minimum[i]).sum::<i64>() + charge;
+            (low..=high).contains(&needed)
+        }
     }
 }
 
@@ -877,13 +927,14 @@ impl Profiles<'_> {
                 }
             }
 
-            if self
-                .separator
-                .as_ref()
-                .is_some_and(|cut| cut.excludes(&jobs, loads))
-            {
-                return false;
-            }
+            let quote = if let Some(cut) = &self.separator {
+                let Some(quote) = cut.quote(&jobs, loads) else {
+                    return false;
+                };
+                Some(quote)
+            } else {
+                None
+            };
 
             // A completed probe excludes this profile. After a cutoff
             // spend only a few short probes on each equal-price alternative.
@@ -905,9 +956,14 @@ impl Profiles<'_> {
                         return false;
                     }
 
-                    if let Some(solved) =
-                        patterns::solve(&jobs, loads, &mut self.x, &mut self.prices, stop)
-                    {
+                    if let Some(solved) = patterns::solve(
+                        &jobs,
+                        loads,
+                        &mut self.x,
+                        &mut self.prices,
+                        quote.as_ref(),
+                        stop,
+                    ) {
                         return solved;
                     }
                 }
@@ -1260,8 +1316,8 @@ mod tests {
         assert_eq!(trial.iterations, 0);
         trial.settings.iteration_limit = 100;
         let cut = trial.separator(&jobs, &[1, 1, 0]).unwrap();
-        assert!(cut.excludes(&jobs, &[1, 1, 0]));
-        assert!(!cut.excludes(&jobs, &[1, 0, 1]));
+        assert!(cut.quote(&jobs, &[1, 1, 0]).is_none());
+        assert!(cut.quote(&jobs, &[1, 0, 1]).is_some());
         let first = trial.iterations;
         assert!(first > 0);
         assert!(trial.separator(&jobs, &[1, 0, 1]).is_none());
@@ -1537,12 +1593,21 @@ mod tests {
                     for first in &a.options {
                         let mut loads = [0; 2];
                         loads[first.machine] = a.load;
-                        assert!(!cut.excludes(&[a], &loads));
+                        assert!(cut.quote(&[a], &loads).is_some());
 
                         for second in &b.options {
                             if first.conflicts & second.conflicts == 0 {
                                 loads[second.machine] += b.load;
-                                assert!(!cut.excludes(&[b, a], &loads));
+                                let quote = cut.quote(&[b, a], &loads).unwrap();
+                                assert!(quote.accepts(0, b, second));
+                                assert!(quote.accepts(1, a, first));
+
+                                for group in 1..=3 {
+                                    let set = u64::from(group & (1 << second.machine) != 0)
+                                        | (u64::from(group & (1 << first.machine) != 0) << 1);
+                                    assert!(quote.limits(&loads, group)(set));
+                                }
+
                                 loads[second.machine] -= b.load;
                             }
                         }
@@ -1550,6 +1615,43 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_shared_pair_can_claim_each_priced_slot_only_once() {
+        let options = |start, masks: [u128; 3]| Job {
+            load: 1,
+            skip: None,
+            options: masks
+                .into_iter()
+                .enumerate()
+                .map(|(machine, conflicts)| Placement {
+                    machine,
+                    conflicts,
+                    column: start + machine,
+                })
+                .collect(),
+        };
+        let first = options(0, [1, 1, 2]);
+        let second = options(3, [1, 1, 2]);
+        let last = options(6, [0, 0, 3]);
+        let jobs = [&first, &second, &last];
+        let loads = [1; 3];
+        let cut = Separator::new(&[0., 0., 0., -1., -1.], 3);
+        let quote = cut.quote(&jobs, &loads).unwrap();
+        let pair = quote.limits(&loads, 0b011);
+        assert!(pair(0b101));
+        assert!(!pair(0b011));
+        assert!(!quote.accepts(2, &last, &last.options[2]));
+
+        let mut x = [0.; 9];
+        assert_eq!(
+            patterns::solve(&jobs, &loads, &mut x, &mut [0; 64], Some(&quote), &|| false),
+            Some(true)
+        );
+        assert_eq!(x[2] + x[5], 1.);
+        assert_eq!(x[6] + x[7], 1.);
+        assert_eq!(x[8], 0.);
     }
 
     #[test]
