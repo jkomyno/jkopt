@@ -1048,3 +1048,96 @@ done
 mise exec -- uv run --no-project scripts/check_network_optima.py \
   --kind lp --seed 318301 --rounds 5 "$start/trace" "$after/trace"
 ```
+
+## Repairing shared fleet schedules
+
+The remaining nine-vehicle losses in the [larger replay](#larger-fleet-replay)
+came from packing jobs into a fixed set of slots. Two vehicles share
+a resource. Jobs that fit their own machines can still collide.
+We first try reassigning jobs, then use prices from unsuccessful
+placement searches to reject impossible combinations. A price vector
+only cuts a combination after a fresh integer inequality proves it
+cannot fit. The repair spends part of the existing visit allowance.
+
+[Individual comparisons](results/climb/fleet-slots.tsv) use release
+`direct,threads` workers based on `98c3ea2`. Apply the corresponding
+changes in order to reproduce each build. Labels A and B in the files
+denote the earlier and later worker in each comparison. Timeouts count
+against the proof rate. Each worker had 250 ms, a million nodes and
+a tolerance of 1e-6. We checked every returned schedule in original
+coordinates and compared costs and bounds with HiGHS optima.
+
+| Build | Change | On-time optima on 42 difficult orders × 5 |
+| --- | --- | ---: |
+| rebalance | `d463910` moves conflicting jobs | 80 → 135 |
+| prices | `a40c80b` checks price inequalities | 140 → 150 |
+| groups | `a4a21f2` filters one or two groups at a time | 150 → 170 |
+| early | `67dea85` tries reassignment before cover search | 170 → 180 |
+| defer | `763210a` defers reassignment on independent slots | 180 → 180 |
+
+The starting counts move between pairs because the cutoff is timed.
+On a [direct comparison](results/climb/fleet-paired.tsv) of base and
+early, proofs rose from 84 to 180 out of 210. Timeouts fell from 126
+to 30. Eighteen median costs and four median bounds improved. None
+worsened. The nine-vehicle subset went from 5/70 to 70/70, with zero
+cost excess and zero bound shortfall. In the table, times are medians
+of the five early solves in each order. All 30 earlier calls timed out.
+
+| Nine-vehicle seed | Checked optimum | Forward, ms | Reversed, ms |
+| --- | ---: | ---: | ---: |
+| 10554 | 683 | 32.219 | 4.084 |
+| 10559 | 654 | 5.282 | 38.642 |
+| 10631 | 648 | 30.753 | 29.487 |
+
+### Replaying both orders on fresh schedules
+
+Each comparison below used one pass with both orders of each seed.
+Cost excess is the sum of the returned costs less the reference.
+Bound shortfall sums reference less lower bound. No late proofs or
+invalid points occurred. The six remaining development timeouts were
+on the smaller fleets.
+
+| Cases | Proofs, base → early | Cost excess | Bound shortfall |
+| --- | ---: | ---: | ---: |
+| 7–9 vehicles, seeds 10551–10650 | 575 → 594 of 600 | 226 → 49 | 16 → 6 |
+| 9 vehicles only, same seeds | 187 → 200 of 200 | 127 → 0 | 2 → 0 |
+| 9 vehicles, new seeds 10651–10950 | 571 → 583 of 600 | 359 → 240 | 0 → 0 |
+
+On the [16 slow new seeds](results/climb/fleet-slow-nine.tsv) five
+alternating pairs raised the count from 15/160 to 75/160. Twelve
+orders improved in median cost and two worsened. Reversed 10727 went
+from 640 to 642 and forward 10942 from 643 to 646. Across 15 further
+pairs the medians tied at 644 and 646. All 120 calls in the latter
+check timed out. The two reference values are 633 and 641.
+
+### Independent slots
+
+The early search slowed down the [456 independent
+orders](results/climb/fleet-independent-panel.tsv). We moved
+the placement buffers out of the recursive search and deferred
+reassignment when no two machines can claim the same slot. In five
+pairs the median time per 456 orders fell from 126.67 ms
+(126.00–128.24) to 92.35 ms (92.11–92.60). The original build
+and the deferred version took 92.60 and 90.65 ms in a separate
+comparison. Both solved 2,280/2,280. On [another 200
+orders](results/climb/fleet-unseen-independent.tsv) they took
+30.89 and 30.93 ms with overlapping ranges and 1,000/1,000 each.
+
+Retesting early against defer kept 594/600 and 583/600 on the two
+shared panels. All costs and bounds matched within each pair. The
+first panel had total excess 52 in that replay, up from 49 in the
+previous comparison. The older eight schedules retained 80/80.
+
+```sh
+mise exec -- cargo build --locked --release --features direct,threads --bin jkopt
+# Save each revision's executable before moving to the next revision.
+mise exec -- uv run --no-project scripts/replay_fleet_panel.py "$base" "$early" \
+  --panel benchmarks/results/climb/fleet-panel.tsv
+mise exec -- uv run --no-project scripts/replay_fleet.py "$base" "$early" \
+  --no-reference-presolve --share-first-pair --shape 9 45 12 \
+  --fresh-only --fresh 10651 --count 300
+mise exec -- uv run --no-project scripts/replay_fleet_panel.py "$base" "$early" \
+  --panel benchmarks/results/climb/fleet-slow-nine.tsv
+mise exec -- uv run --no-project scripts/replay_fleet_panel.py "$early" "$defer" \
+  --independent-jobs 24 --panel benchmarks/results/climb/fleet-independent-panel.tsv
+```

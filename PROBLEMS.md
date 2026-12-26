@@ -105,8 +105,11 @@ builds on the [plate study](benchmarks/plates.md),
    with five repeats, on-time optima rose from 57/80 to 80/80.
    [Fresh schedules](benchmarks/hillclimb.md#larger-fleet-replay)
    improved from 566/600 to 574/600 orders proved. Nine-vehicle cost
-   excess rose from 153 to 165. Recheck seeds 10554, 10559 and 10631.
-   Reserve seeds above 10650.
+   excess rose from 153 to 165. [Reassigning conflicting jobs](benchmarks/hillclimb.md#repairing-shared-fleet-schedules)
+   now proves both orders of 10554, 10559 and 10631. The 200
+   nine-vehicle orders all closed. On 300 new nine-vehicle seeds,
+   on-time optima rose from 571 to 583 of 600. Seventeen timeouts
+   remain. Recheck 10727 and 10942. Reserve seeds above 10950.
 6. **Close the ten remaining [MISOCP gaps](#mixed-integer-conic-programs).**
    Every remaining timeout is a unit-commitment model. Test stronger bounds
    for partial schedules while retaining the checked incumbent and sharing
