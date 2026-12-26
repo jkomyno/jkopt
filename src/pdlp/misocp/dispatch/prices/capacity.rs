@@ -9,7 +9,8 @@ use super::{Fleet, Mode, Unit, Work};
 // Each additional period can multiply the number of distinct offers.
 // Limit both the vector width and the memory of this optional refinement.
 const PROJECTED: usize = 7;
-const PEAKS: usize = PROJECTED + 1;
+const PRICED: usize = PROJECTED + 1;
+const PEAKS: usize = PRICED + 2;
 const MAX_STATES: usize = 65_536;
 
 type Capacity = [f64; PEAKS];
@@ -70,7 +71,10 @@ impl Unit {
 
                 for (p, q) in peaks.iter().zip(&mut capacity) {
                     *q = self.run_capacity(start, end, initial, p.hour);
-                    reduced = (-p.premium).mul_add(*q, reduced).next_down();
+
+                    if p.premium > 0. {
+                        reduced = (-p.premium).mul_add(*q, reduced).next_down();
+                    }
                 }
 
                 if !reduced.is_finite() {
@@ -235,7 +239,7 @@ impl Choices {
             let mut total = 0.;
 
             for j in 0..PEAKS {
-                if offer.capacity[j] != base[j] {
+                if offer.capacity[j] != base[j] && prices[j] > 0. {
                     total = (total + prices[j]).next_up();
                 }
             }
@@ -434,6 +438,17 @@ impl Cover {
         // larger one to round the excess-capacity charge downward.
         for j in 0..PEAKS {
             let cost = self.suffix[state.unit][j].cost(state.low[j]);
+
+            // Unpriced hours only test whether the remaining units
+            // can supply the residual demand.
+            if self.prices[j] == 0. {
+                if cost == f64::INFINITY {
+                    return self.target;
+                }
+
+                continue;
+            }
+
             let extra = (-self.prices[j]).mul_add(state.high[j], cost).next_down();
 
             lower = (lower + extra.max(0.)).next_down();
@@ -720,9 +735,9 @@ impl Fleet {
             })
             .collect();
 
-        // Keep the preliminary search small. The final pass can
-        // reject a whole subtree by checking one more load, even at
-        // zero premium. Prefer the larger market price in that case.
+        // Keep the preliminary cover small. A complete search
+        // also checks the next most expensive loads. Prefer higher
+        // market prices when the premiums tie.
         candidates.sort_unstable_by(|a, b| {
             b.premium
                 .total_cmp(&a.premium)
@@ -731,6 +746,12 @@ impl Fleet {
 
         if candidates.get(PROJECTED - 1)?.premium == 0. {
             return None;
+        }
+
+        // The last two periods supply capacity checks only. Keep
+        // their market prices in the original cost of every run.
+        for p in candidates.iter_mut().skip(PRICED) {
+            p.premium = 0.;
         }
 
         let peaks = &candidates[..count.min(candidates.len())];
@@ -814,6 +835,7 @@ impl Fleet {
         let floor = premiums
             .iter()
             .zip(demand)
+            .filter(|(p, _)| **p > 0.)
             .fold(base, |s, (p, d)| p.mul_add(d, s).next_down());
 
         (target - floor)
@@ -1350,6 +1372,39 @@ mod tests {
 
         assert!(visited > 0);
         assert!(lower <= 5. && 5. - lower < 1e-10);
+    }
+
+    #[test]
+    fn complete_cover_screens_both_loads_beyond_the_priced_hours() {
+        let mut demand = vec![0.; 10];
+        demand[8..].fill(1.);
+        let fleet = Fleet {
+            units: vec![generator(10, false, 0)],
+            demand,
+        };
+
+        // One startup at hour eight covers the last two periods
+        // for 2 + 3 + 3. No schedule missing either period may
+        // reach the conditional cost callback.
+        let mut prices = [6.; 10];
+        prices[8..].fill(0.);
+        let mut work = Work {
+            nodes: 0,
+            limit: 10000,
+            stop: &|| false,
+        };
+
+        let mut visits = 0;
+        let lower = fleet
+            .complete_bound(&prices, 7., 0.0..100., &mut work, &mut |masks, _| {
+                assert_eq!(masks[0] >> 8, 3);
+                visits += 1;
+                Some(8.)
+            })
+            .unwrap();
+
+        assert!(visits > 0);
+        assert!(lower <= 8. && 8. - lower < 1e-10);
     }
 
     #[test]
