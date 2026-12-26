@@ -7,10 +7,17 @@ const LOADS: [f64; 5] = [0.4, 0.7, 0.6, 0.55, 0.32];
 const COSTS: [[f64; 2]; 5] = [[1., 3.], [2., 4.], [4., 2.], [1., 2.], [1., 6.]];
 const RATES: [f64; 2] = [2.5, 2.25];
 
-// Columns for each server are the switch, delay, utilization, and three
-// rotated-cone coordinates. The two forms differ on inactive servers.
 fn service(strong: bool, scale: f64, rates: [f64; 2], fee: f64) -> Problem {
-    let n = LOADS.len() * 2;
+    tiered_service(
+        strong,
+        scale,
+        &LOADS,
+        [&[(rates[0], fee)], &[(rates[1], fee)]],
+    )
+}
+
+fn tiered_service(strong: bool, scale: f64, loads: &[f64], tiers: [&[(f64, f64)]; 2]) -> Problem {
+    let n = loads.len() * 2;
     let mut entries = Vec::new();
     let mut lo = Vec::new();
     let mut hi = Vec::new();
@@ -23,52 +30,62 @@ fn service(strong: bool, scale: f64, rates: [f64; 2], fee: f64) -> Problem {
         i
     };
 
-    let mut cost = vec![0.; n + 12];
+    let count = tiers[0].len() + tiers[1].len();
+    let mut cost = vec![0.; n + 2 + 5 * count];
 
-    for (i, c) in COSTS.iter().enumerate() {
+    for (i, c) in COSTS[..loads.len()].iter().enumerate() {
         cost[2 * i..2 * i + 2].copy_from_slice(c);
         row(1., 1., vec![(2 * i, 1.), (2 * i + 1, 1.)]);
     }
 
     let mut cones = vec![];
 
-    for (s, &rate) in rates.iter().enumerate() {
-        let g = n + s;
-        let t = g + 2;
-        let u = t + 2;
-        let h = u + 2;
-        let z = h + 2;
-        let w = z + 2;
-        cost[g] = fee;
+    for (s, choices) in tiers.into_iter().enumerate() {
+        let t = n + count + s;
         cost[t] = 100.;
-        let mut balance: Vec<_> = LOADS
+        let mut balance: Vec<_> = loads
             .iter()
             .enumerate()
             .map(|(i, &a)| (2 * i + s, a))
             .collect();
-        balance.push((u, -rate));
-        row(0., 0., balance);
-        row(f64::NEG_INFINITY, 0., vec![(g, -1.), (u, 1.)]);
-        row(0., 0., vec![(t, -1.), (u, 1.), (h, 2.)]);
+        let mut gates = vec![];
 
-        if strong {
-            row(0., 0., vec![(g, -1.), (t, -1.), (z, 1.)]);
-        } else {
-            row(1., 1., vec![(t, -1.), (z, 1.)]);
+        for &(rate, fee) in choices {
+            let g = n + cones.len();
+            let u = g + count + 2;
+            let h = u + count;
+            let z = h + count;
+            let w = z + count;
+            cost[g] = fee;
+            gates.push((g, 1.));
+            balance.push((u, -rate));
+            row(f64::NEG_INFINITY, 0., vec![(g, -1.), (u, 1.)]);
+            row(0., 0., vec![(t, -1.), (u, 1.), (h, 2.)]);
+
+            if strong {
+                row(0., 0., vec![(g, -1.), (t, -1.), (z, 1.)]);
+            } else {
+                row(1., 1., vec![(t, -1.), (z, 1.)]);
+            }
+
+            row(0., 0., vec![(t, -1.), (w, 1.)]);
+            let a = std::f64::consts::FRAC_1_SQRT_2;
+            let first = row(f64::NEG_INFINITY, f64::INFINITY, vec![(z, a), (h, a)]);
+            row(f64::NEG_INFINITY, f64::INFINITY, vec![(z, a), (h, -a)]);
+            row(f64::NEG_INFINITY, f64::INFINITY, vec![(w, scale)]);
+            cones.push(SecondOrderCone::new(first, vec![0.; 3]).unwrap());
         }
+        row(0., 0., balance);
 
-        row(0., 0., vec![(t, -1.), (w, 1.)]);
-        let a = std::f64::consts::FRAC_1_SQRT_2;
-        let first = row(f64::NEG_INFINITY, f64::INFINITY, vec![(z, a), (h, a)]);
-        row(f64::NEG_INFINITY, f64::INFINITY, vec![(z, a), (h, -a)]);
-        row(f64::NEG_INFINITY, f64::INFINITY, vec![(w, scale)]);
-        cones.push(SecondOrderCone::new(first, vec![0.; 3]).unwrap());
+        if gates.len() > 1 {
+            row(f64::NEG_INFINITY, 1., gates);
+        }
     }
 
     let a = Csr::from_triplets(lo.len(), cost.len(), entries).unwrap();
 
     let mut bounds = vec![f64::INFINITY; cost.len()];
-    bounds[..n + 2].fill(1.);
+    bounds[..n + count].fill(1.);
     let vars = Bounds::new(vec![0.; cost.len()], bounds).unwrap();
 
     Problem::minimize(cost, a, Bounds::new(lo, hi).unwrap(), vars)
@@ -80,27 +97,58 @@ fn service(strong: bool, scale: f64, rates: [f64; 2], fee: f64) -> Problem {
 }
 
 fn optimum(rates: [f64; 2], fee: f64) -> f64 {
+    enumerate(&LOADS, [&[(rates[0], fee)], &[(rates[1], fee)]])
+}
+
+fn enumerate(loads: &[f64], tiers: [&[(f64, f64)]; 2]) -> f64 {
     let mut best = f64::INFINITY;
 
-    for mask in 0..1 << LOADS.len() {
+    for mask in 0..1 << loads.len() {
         let mut total = -3.;
         let mut w = [0.; 2];
 
-        for (i, load) in LOADS.iter().enumerate() {
+        for (i, load) in loads.iter().enumerate() {
             let s = (mask >> i) & 1;
             total += COSTS[i][s];
             w[s] += load;
         }
-        for (&rate, load) in rates.iter().zip(w) {
-            if load >= rate {
-                total = f64::INFINITY;
-            } else if load > 0. {
-                total += fee + 100. * load / (rate - load);
+        for (choices, load) in tiers.into_iter().zip(w) {
+            if load > 0. {
+                total += choices
+                    .iter()
+                    .filter(|&&(rate, _)| rate > load)
+                    .map(|&(rate, fee)| fee + 100. * load / (rate - load))
+                    .fold(f64::INFINITY, f64::min);
             }
         }
         best = best.min(total);
     }
     best
+}
+
+#[test]
+fn non_dominant_service_tiers_match_every_assignment_and_rate() {
+    for fast_fee in [60., 100.] {
+        let offers = [(0.8, 0.2), (1.6, fast_fee)];
+        let tiers: [&[(f64, f64)]; 2] = [&offers, &[(1.2, 120.)]];
+
+        let loads = &[0.4];
+        let optimum = enumerate(loads, tiers);
+
+        for strong in [false, true] {
+            let p = tiered_service(strong, 1., loads, tiers);
+
+            for (p, ids) in column_layouts(p, 0..2 * loads.len() + 3) {
+                let options = Settings {
+                    iteration_limit: 64,
+                    ..settings()
+                };
+                let s = solve_misocp(&p, &ids, options, 64, MisocpMethod::Auto).unwrap();
+                check_optimum(&p, &ids, &s, optimum);
+                assert_eq!(s.cuts, 0);
+            }
+        }
+    }
 }
 
 #[test]

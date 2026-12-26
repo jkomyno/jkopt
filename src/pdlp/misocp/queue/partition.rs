@@ -10,10 +10,14 @@ struct Tier {
     delay: usize,
 }
 
-struct Site {
+struct Offer {
     rate: f64,
-    penalty: f64,
     fee: f64,
+}
+
+struct Site {
+    offers: Vec<Offer>,
+    penalty: f64,
     costs: Vec<f64>,
 }
 
@@ -98,7 +102,7 @@ pub(super) fn detect(
     for server in servers {
         let (cols, a) = p.constraints().row(server.balance);
         let mut gates = Vec::new();
-        let fee = p.objective()[server.gate];
+        let mut offers = Vec::new();
         let penalty = p.objective()[server.delay];
 
         if penalty <= 0. || used[server.delay] || tiers[server.utilization]?.gate != server.gate {
@@ -116,16 +120,15 @@ pub(super) fn detect(
             } else {
                 let t = tiers[j]?;
 
-                if v >= 0.
-                    || -v > server.rate
-                    || t.delay != server.delay
-                    || p.objective()[t.gate] < fee
-                    || used[t.gate]
-                {
+                if v >= 0. || -v > server.rate || t.delay != server.delay || used[t.gate] {
                     return None;
                 }
                 used[t.gate] = true;
                 gates.push(t.gate);
+                offers.push(Offer {
+                    rate: -v,
+                    fee: p.objective()[t.gate],
+                });
             }
         }
         gates.sort_unstable();
@@ -141,10 +144,17 @@ pub(super) fn detect(
             return None;
         }
 
+        offers.sort_unstable_by(|a, b| b.rate.total_cmp(&a.rate).then(a.fee.total_cmp(&b.fee)));
+        let mut cheapest = f64::INFINITY;
+        offers.retain(|offer| {
+            let improves = offer.fee < cheapest;
+            cheapest = cheapest.min(offer.fee);
+            improves
+        });
+
         sites.push(Site {
-            rate: server.rate,
+            offers,
             penalty,
-            fee,
             costs: Vec::new(),
         });
     }
@@ -192,19 +202,32 @@ pub(super) struct Result {
 // u <= (1 + e*t) t/(1+t), with e = 1 - 2/factor². Inflate the rate
 // outward to account for the binary64 representation of sqrt(2).
 impl Site {
+    fn fastest(&self) -> f64 {
+        self.offers[0].rate
+    }
+
     fn relax(&mut self, cutoff: f64) {
         let factor = std::f64::consts::SQRT_2;
         let e = ((factor * factor).next_up() * 0.5 - 1.).next_up();
         let t = (cutoff / self.penalty).next_up();
-        self.rate = (self.rate * (1. + (e * t).next_up()).next_up()).next_up();
+        let inflation = (1. + (e * t).next_up()).next_up();
+
+        for offer in &mut self.offers {
+            offer.rate = (offer.rate * inflation).next_up();
+        }
     }
 
     // Minimum of fee + penalty*w/(rate-w) - price*w, also allowing closure.
     fn floor(&self, price: f64) -> f64 {
-        let d = ((price * self.rate).next_up().sqrt().next_up() - self.penalty.sqrt().next_down())
+        let mut floor = 0_f64;
+        for offer in &self.offers {
+            let d = ((price * offer.rate).next_up().sqrt().next_up()
+                - self.penalty.sqrt().next_down())
             .next_up()
             .max(0.);
-        (self.fee - (d * d).next_up()).next_down().min(0.)
+            floor = floor.min((offer.fee - (d * d).next_up()).next_down());
+        }
+        floor
     }
 }
 
@@ -229,7 +252,7 @@ impl Catalog<'_> {
             return false;
         }
         let s = self.site;
-        let remaining = (s.rate - lo).next_up();
+        let remaining = (s.fastest() - lo).next_up();
 
         if remaining <= 0. {
             return true;
@@ -237,15 +260,25 @@ impl Catalog<'_> {
         let cost = if mask == 0 {
             -self.floor
         } else {
-            let wait = ((lo * s.penalty).next_down() / remaining).next_down();
-            let fixed = (s.fee - self.floor).next_down();
-            let net = (wait - (self.price * hi).next_up()).next_down();
-            (regret + (net + fixed).next_down()).next_down().max(0.)
+            let mut best = f64::INFINITY;
+
+            for offer in &s.offers {
+                let space = (offer.rate - lo).next_up();
+                if space <= 0. {
+                    break;
+                }
+                let wait = ((lo * s.penalty).next_down() / space).next_down();
+                let fixed = (offer.fee - self.floor).next_down();
+                let net = (wait - (self.price * hi).next_up()).next_down();
+                best = best.min((net + fixed).next_down());
+            }
+            (regret + best).next_down().max(0.)
         };
 
+        // For w < R, the slope M*R/(R-w)^2 is smallest at the highest rate.
         if cost <= self.slack {
             self.groups.push(Group { mask, cost });
-        } else if (s.rate * s.penalty).next_down()
+        } else if (s.fastest() * s.penalty).next_down()
             >= (self.price * (remaining * remaining).next_up()).next_up()
         {
             return true;
@@ -438,15 +471,20 @@ impl Model {
 
         for s in &mut self.sites {
             s.relax(cutoff);
-            total += (s.rate * s.penalty).sqrt();
-            spare += s.rate;
+            total += (s.fastest() * s.penalty).sqrt();
+            spare += s.fastest();
         }
         if spare <= 0. || !spare.is_finite() {
             return result;
         }
         let price = (total / spare).powi(2);
 
-        if !price.is_finite() || self.sites.iter().any(|s| !(price * s.rate).is_finite()) {
+        if !price.is_finite()
+            || self
+                .sites
+                .iter()
+                .any(|s| !(price * s.fastest()).is_finite())
+        {
             return result;
         }
 

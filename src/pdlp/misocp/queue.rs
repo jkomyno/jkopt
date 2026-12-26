@@ -81,6 +81,29 @@ impl Server {
         }
         p.objective()[self.delay] * load / (self.rate - load)
     }
+
+    fn choose_tier(&mut self, p: &Problem, definitions: &[Option<Definition>]) {
+        let (cols, a) = p.constraints().row(self.balance);
+        let mut best = p.objective()[self.gate] + self.cost(p, self.load);
+
+        for (&j, &v) in cols.iter().zip(a) {
+            let rate = -v;
+
+            if rate > self.load
+                && let Some(Definition::Gate(gate)) = definitions[j as usize]
+            {
+                let cost = p.objective()[gate]
+                    + p.objective()[self.delay] * self.load / (rate - self.load);
+
+                if cost < best {
+                    best = cost;
+                    self.rate = rate;
+                    self.gate = gate;
+                    self.utilization = j as usize;
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn solve(
@@ -260,7 +283,11 @@ pub(super) fn solve(
         }
     }
 
-    for s in servers {
+    for mut s in servers {
+        if bound.is_some() && s.load > 0. {
+            s.choose_tier(p, &definitions);
+        }
+
         x[s.gate] = f64::from(bound.is_none() || s.load > 0.);
         x[s.utilization] = s.load.max(0.) / s.rate;
         x[s.delay] = s.load.max(0.) / (s.rate - s.load);
