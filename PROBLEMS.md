@@ -312,6 +312,14 @@ bounds have no Lean optimality proof.
   closures and 15/15 reordered repeats. The checked cost is 35.38
   below the reference. Four of ten gaps closed and two passed
   the strict comparison. Six gaps remain open.
+  [Hourly imbalance prices](benchmarks/hillclimb.md#pricing-unmet-hourly-demand)
+  and [consistent column ordering](benchmarks/hillclimb.md#consistent-generator-order)
+  now close eight gaps on each of four column layouts at 100,000
+  nodes with a five-second ceiling. Three pass the strict comparison.
+  On `100_0_2_w` and `100_0_4_w` the remaining cost intervals are
+  3,526.52 and 380.38 wide. Sorting weakened the first model's bound
+  under all three reordered layouts. At one second the four layouts
+  together improved from 96/200 to 112/200 numerical closures.
 - [x] Test these reductions on unseen models and permuted columns. Include
   non-dominant service tiers, correlated risk columns and varying ramp
   limits. Check small cases by enumeration and preserve the general

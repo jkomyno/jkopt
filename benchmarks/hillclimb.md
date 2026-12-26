@@ -3942,3 +3942,65 @@ mise exec -- python3 scripts/check_commitment_points.py --points "$r" --case 100
 mise exec -- python3 scripts/check_commitment_points.py --points "$r/loaded" \
   --case 100_0_3_w --case 100_0_4_w
 ```
+
+## Consistent generator order
+
+[The 640 paired trials](results/climb/commitment-stable.tsv)
+test smaller price changes (`steps`, `f6537ca` to `ce3bf55`)
+and ordering units by the constraint rows of their first startup
+(`stable`, `ce3bf55` to `3026511`). All 1,280 calls returned
+verified feasible points within their budgets. Of 401 numerical
+closures, 159 passed the unchanged reference check. There were
+524 time limits and 355 node limits.
+
+The smaller steps use 75% of the previous price scale. On the ten
+original cases at one second they closed 20 of 50 trials, up from
+15, with ten strict matches on both builds. `50_0_1_w` closed five
+times at 77,978 nodes. With a five-second ceiling and the same
+100,000-node limit, `100_0_1_w` fell from 60,939 to 38,087 nodes
+and used 23.44% fewer instructions in the median pair. It took
+1.128 s at the median under load. `100_0_3_w` grew from 62,827 to
+64,004 nodes and used 4.67% more instructions. A comparison from
+another load period can give very different one-second counts.
+
+Before sorting, renumbering columns could change the order of
+repair moves and the result of a tie. The sort makes every
+generator use the same place in the sum and repair sequence
+across the four column layouts tested here. Row order is fixed.
+The regression with identical units checks their individual
+on/off decisions after mapping back to the original coordinates.
+
+| Layout test | Numerical closures | Strict matches |
+| --- | ---: | ---: |
+| Five one-second pairs per model, original | 20 → 20 of 50 | 10 → 10 |
+| Five one-second pairs per model, three other orders | 76 → 92 of 150 | 36 → 37 |
+| One pair at 100,000 nodes, four orders | 29 → 32 of 40 | 12 → 12 |
+
+With a five-second ceiling every order now takes 553,617 total
+nodes, matches the original bounds and costs and closes eight of
+ten cases. Only `50_0_2_w`, `50_0_3_w` and `100_0_3_w` also match
+the strict reference. The other five numerical closures have
+[checked schedules below the references](#replaying-all-ten-power-schedules).
+`100_0_2_w` and `100_0_4_w` retain open costs of 3,526.52 and
+380.38, respectively. All 80 calls finished within five seconds.
+The reordered fixed-work controls overlapped builds, so use them
+for nodes and scores.
+
+Five additional fixed-work pairs per reordered model confirmed
+all 15 new closures of `50_0_4_w`, each at 80,488 nodes. Seed 317602
+used 26.23% more instructions for that case. The same seed gained
+1,443.14 on cost and 62.12 on the bound for `100_0_4_w`. It lost
+181.53 on cost and 156.17 on the bound for `100_0_2_w`. In all
+three alternate orders the latter model lost between 143 and 157
+on the bound. The sum of open costs over all ten cases fell by
+6,873.24 in reverse, 6,360.91 for seed 317601 and 1,782.04 for
+317602. At one second on 317602, `100_0_4_w` initially cost
+2,033.94 more under load. The five repeats at lighter load all
+recovered the fixed-work gain. Both sets remain in the table.
+
+Use the [price comparison command](#pricing-unmet-hourly-demand)
+with each series' recorded cases and limits, adding `--instructions`
+for fixed-work comparisons on macOS and `--column-order` for
+reorders. `normal` uses one second, `short` uses 50 ms, `two` caps
+the search at two nodes, and `all-fixed` covers all ten cases.
+The one-second comparisons exclude trace instrumentation.
