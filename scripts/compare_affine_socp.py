@@ -16,7 +16,34 @@ from scipy import sparse
 from compare_cblib import Model, check, run_jkopt
 
 
+def copies(model, x, y, seed, reverse, minimum=300_000):
+    """Keep the cost on x₀, move the cones to xₖ and link consecutive copies."""
+    n = len(x)
+    depth = minimum // n + 1
+    count = n * depth
+    rows = np.arange(count)
+    links = sparse.csr_matrix((np.r_[np.ones(count), -np.ones(count)],
+                               (np.r_[rows, rows], np.r_[rows, rows + n])),
+                              shape=(count, count + n))
+    bias = np.random.default_rng(seed + 713).integers(-2, 3, size=count) / 16.
+    shift = bias.reshape(depth, n).cumsum(axis=0)
+    tail = sparse.hstack([sparse.csr_matrix((len(y), count)), model.a])
+    step = -1 if reverse else 1
+    lifted = model._replace(
+        a=sparse.vstack([links[::step], tail], format="csr"),
+        b=np.r_[bias[::step], model.b - model.a @ shift[-1]],
+        c=np.r_[model.c, np.zeros(count)],
+        var_cones=[("F", count + n)],
+        con_cones=[("L=", count), *model.con_cones],
+    )
+    # Each link passes the same objective gradient to the next copy.
+    return lifted, np.r_[x, (x + shift).ravel()], np.r_[np.tile(model.c, depth)[::step], y]
+
+
 def generate(n, seed, kind):
+    order = kind if kind in ("forward", "reversed") else None
+    if order:
+        kind = "banded"
     rng = np.random.default_rng(seed)
     x = rng.normal(size=n)
     matrices, offsets, prices, cones = [], [], [], []
@@ -54,6 +81,8 @@ def generate(n, seed, kind):
     y = np.concatenate(prices)
     c = a.T @ y
     model = Model(1., c, 0., a, np.concatenate(offsets), [("F", n)], cones)
+    if order:
+        model, x, y = copies(model, x, y, seed, order == "reversed")
     *errors, optimum = check(model, x, y)
     if not all(r <= 1e-12 for r in errors):
         raise ValueError(f"invalid reference point for {kind=} {n=} {seed=}")
@@ -67,8 +96,11 @@ def main():
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--time-limit", type=float, default=.05)
     parser.add_argument("--tolerance", type=float, default=1e-8)
-    parser.add_argument("--banded", action="store_true",
-                        help="run larger sparse programs with overlapping cone supports")
+    suite = parser.add_mutually_exclusive_group()
+    suite.add_argument("--banded", action="store_true",
+                       help="run larger sparse programs with overlapping cone supports")
+    suite.add_argument("--copies", action="store_true",
+                       help="link shifted copies of banded models in both equality orders")
     parser.set_defaults(precision="f64", device="cpu", method="auto")
     args = parser.parse_args()
     if args.rounds < 1 or not (0 < args.time_limit < math.inf and 0 < args.tolerance < math.inf):
@@ -76,13 +108,18 @@ def main():
     pair = [("before", args.before.resolve()), ("after", args.after.resolve())]
     kinds = ("banded",) if args.banded else ("dense", "mixed", "scaled", "sparse")
     sizes = (256, 512, 1024) if args.banded else (4, 16, 48, 96)
-    cases = product(range(1, args.rounds + 1), kinds, sizes, range(4))
+    if args.copies:
+        panel = [(order, n, seed) for n, seed in ((256, 25713), (1024, 21584))
+                 for order in ("forward", "reversed")]
+    else:
+        panel = list(product(kinds, sizes, range(4)))
     with tempfile.TemporaryDirectory() as work:
         print("round", "kind", "n", "seed", "solver", "status", "seconds", "residual",
               "objective_error", "verified", sep="\t")
-        for round_id, kind, n, seed in cases:
+        for round_id, (kind, n, seed) in product(range(1, args.rounds + 1), panel):
             model, optimum = generate(n, seed, kind)
-            order = pair if (seed + round_id) % 2 else reversed(pair)
+            parity = kind == "reversed" if args.copies else seed
+            order = pair if (parity + round_id) % 2 else reversed(pair)
             for name, binary in order:
                 status, ok, seconds, x, y = run_jkopt(binary, model, args, Path(work))
                 *errors, value = check(model, x, y)
