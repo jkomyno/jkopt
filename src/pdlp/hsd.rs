@@ -2197,37 +2197,55 @@ impl Session {
                 break (proof.status(), Some(proof));
             }
 
+            let probe = match (&evaluation.kkt, &best) {
+                (Some(kkt), Some((_, _, previous))) => {
+                    // When polishing fits in the phase I budget, wait for two
+                    // primal violations above 1 + ‖b‖. A tenfold drop in τ
+                    // suggests a ray. With most columns fixed, phase I can
+                    // also be much cheaper than its cap.
+                    let wait = prefer_polish && image.tau >= 0.1 * anchor.tau;
+                    let missed = |k: &Kkt| k.primal > threshold && (!wait || k.global_primal > 1.);
+
+                    (open || iterations == 2 * CHECK_EVERY)
+                        && missed(kkt)
+                        && evaluation.ratio < 0.1
+                        && missed(previous)
+                }
+                // A zero objective rules out improving directions. A ray
+                // can keep τ at zero and prevent either candidate check.
+                (None, None) => {
+                    iterations - spent.0 == 2 * CHECK_EVERY
+                        && problem.objective().iter().all(|&c| c == 0.)
+                }
+                _ => false,
+            };
+
+            if !tried_phase
+                && probe
+                && settings.iteration_limit - iterations >= 2 * CHECK_EVERY
+                && !settings.expired(start)
+            {
+                let mut ray;
+                let prices = if let Some((_, y)) = &evaluation.candidate {
+                    y
+                } else {
+                    ray = image.y.clone();
+                    self.scaling.to_original(&mut [], &mut ray);
+                    &ray
+                };
+                let before = iterations;
+                tried_phase = true;
+
+                if let Some(proof) =
+                    phase_one_proof(problem, Some(prices), settings, start, &mut iterations)
+                {
+                    break (Status::Infeasible, Some(proof));
+                }
+                spent.0 += iterations - before;
+            }
+
             if let (Some((x, y)), Some(kkt)) = (evaluation.candidate, evaluation.kkt) {
                 let converged = kkt.worst() <= settings.tolerance;
-
-                // When polishing fits in the phase I budget, wait for two
-                // primal violations above 1 + ‖b‖. A tenfold drop in τ
-                // suggests a ray. With most columns fixed, phase I can
-                // also be much cheaper than its cap.
-                let wait = prefer_polish && image.tau >= 0.1 * anchor.tau;
-                let missed = |k: &Kkt| k.primal > threshold && (!wait || k.global_primal > 1.);
-
-                if !tried_phase
-                    && (open || iterations == 2 * CHECK_EVERY)
-                    && missed(&kkt)
-                    && evaluation.ratio < 0.1
-                    && best
-                        .as_ref()
-                        .is_some_and(|(_, _, previous)| missed(previous))
-                    && settings.iteration_limit - iterations >= 2 * CHECK_EVERY
-                    && !settings.expired(start)
-                {
-                    let before = iterations;
-                    tried_phase = true;
-
-                    if let Some(proof) =
-                        phase_one_proof(problem, Some(&y), settings, start, &mut iterations)
-                    {
-                        break (Status::Infeasible, Some(proof));
-                    }
-                    spent.0 += iterations - before;
-                }
-
                 // A well-resolved normwise dual with a material primal
                 // residual can hide inconsistent rows. The local price
                 // error still counts for convergence.
@@ -2898,6 +2916,47 @@ mod tests {
         assert!((2048. * result.x[0] - 1.).abs() <= 1e-4);
         assert!(result.x[1..].iter().all(|v| (v - 1.).abs() <= 1e-4));
         assert!((result.objective - (255. + 1. / 2048.)).abs() <= 1e-4);
+    }
+
+    #[test]
+    fn zero_cost_cycle_gets_a_proof_without_a_primal_candidate() {
+        // Multipliers (1, 3, 3, 1) sum these rows to 0 >= 8.
+        let entries = [
+            (0, 0, 1.),
+            (0, 1, -3.),
+            (1, 1, 1.),
+            (1, 2, -3.),
+            (2, 2, 3.),
+            (2, 3, -1.),
+            (3, 3, 3.),
+            (3, 0, -1.),
+        ];
+        let mut problem = Problem::minimize(
+            vec![0.; 4],
+            Csr::from_triplets(4, 4, entries).unwrap(),
+            Bounds::at_least(vec![1.; 4]).unwrap(),
+            Bounds::nonnegative(4),
+        )
+        .unwrap();
+        let settings = Settings {
+            tolerance: 1e-4,
+            iteration_limit: 1000,
+            ..Settings::default()
+        };
+        let result = Solver::new_hsd(&problem, settings.clone()).unwrap().solve();
+
+        assert_eq!(result.status, Status::Infeasible);
+        assert!(result.iterations <= settings.iteration_limit);
+        let proof = result.certificate.unwrap();
+        assert!(proof.verify(&problem));
+
+        problem
+            .set_row_bounds(Bounds::at_least(vec![0.; 4]).unwrap())
+            .unwrap();
+        assert!(!proof.verify(&problem));
+        let result = Solver::new_hsd(&problem, settings).unwrap().solve();
+        assert_eq!(result.status, Status::Optimal);
+        assert!(result.certificate.is_none());
     }
 
     #[test]
