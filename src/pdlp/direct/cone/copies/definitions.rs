@@ -242,6 +242,75 @@ fn expand(
     Some(true)
 }
 
+// Substitution already visits rows in order. Sort only the current row,
+// sum duplicates with compensation and store no exact zeros. Count every
+// raw product against the work limit, including ones that cancel.
+fn assemble(
+    a: &Csr<f64>,
+    rows: &[usize],
+    columns: usize,
+    ranges: &[Range<usize>],
+    expansion: &[(usize, f64)],
+    expired: &impl Fn() -> bool,
+) -> Option<Csr<f64>> {
+    let capacity = a.nnz().min(MAX_COEFFICIENTS);
+    let mut offsets = Vec::with_capacity(rows.len() + 1);
+    let mut indices = Vec::with_capacity(capacity);
+    let mut values = Vec::with_capacity(capacity);
+    let mut products = 0;
+    let mut terms = Vec::new();
+    offsets.push(0);
+
+    for (i, &source) in rows.iter().enumerate() {
+        if i.is_multiple_of(4096) && expired() {
+            return None;
+        }
+
+        let (ids, coefficients) = a.row(source);
+        terms.clear();
+
+        for (&j, &v) in ids.iter().zip(coefficients) {
+            let expression = &expansion[ranges[j as usize].clone()];
+            products += expression.len();
+
+            if products > MAX_COEFFICIENTS {
+                return None;
+            }
+
+            terms.extend(expression.iter().map(|&(col, w)| (col, v * w)));
+        }
+
+        terms.sort_unstable_by_key(|&(col, _)| col);
+
+        for group in terms.chunk_by(|x, y| x.0 == y.0) {
+            let value = if group.len() == 1 {
+                group[0].1
+            } else {
+                let mut dot = Dot::default();
+
+                for &(_, v) in group {
+                    dot.accumulate(1., v);
+                }
+
+                dot.value()
+            };
+
+            if value != 0. {
+                indices.push(u32::try_from(group[0].0).ok()?);
+                values.push(value);
+            }
+        }
+
+        offsets.push(u32::try_from(values.len()).ok()?);
+    }
+
+    if expired() {
+        return None;
+    }
+
+    Csr::from_raw_parts(rows.len(), columns, offsets, indices, values).ok()
+}
+
 impl Copies {
     pub(in crate::pdlp::direct::cone) fn condense(
         p: &Problem,
@@ -317,31 +386,7 @@ impl Copies {
             return None;
         }
 
-        let mut entries = Vec::with_capacity(a.nnz().min(MAX_COEFFICIENTS));
-
-        for (i, &source) in rows.iter().enumerate() {
-            if i.is_multiple_of(4096) && expired() {
-                return None;
-            }
-
-            let (ids, values) = a.row(source);
-
-            for (&j, &v) in ids.iter().zip(values) {
-                for &(col, w) in &expansion[ranges[j as usize].clone()] {
-                    if entries.len() == MAX_COEFFICIENTS {
-                        return None;
-                    }
-
-                    entries.push((i, col, v * w));
-                }
-            }
-        }
-
-        if expired() {
-            return None;
-        }
-
-        let matrix = Csr::from_triplets(rows.len(), columns.len(), entries).ok()?;
+        let matrix = assemble(a, &rows, columns.len(), &ranges, &expansion, &expired)?;
         let mut lower = Vec::with_capacity(columns.len());
         let mut upper = Vec::with_capacity(columns.len());
         let mut norm = 0_f64;
@@ -651,5 +696,32 @@ mod tests {
         assert!(check.worst() <= settings.tolerance, "{check:?}");
         assert!(point.x[18..41].iter().all(|v| (v - 8.).abs() < 1e-6));
         assert!((check.primal_objective - 10.).abs() < 1e-6);
+    }
+
+    #[test]
+    fn projected_rows_accumulate_in_original_precision() {
+        let a = Csr::from_triplets(
+            4,
+            4,
+            [
+                (0, 0, 1e16),
+                (0, 1, 1.),
+                (0, 2, -1e16),
+                (0, 3, 5.),
+                (1, 0, 3.),
+                (1, 2, -3.),
+                (2, 1, -2.),
+                (3, 0, f64::MAX),
+                (3, 1, f64::MAX),
+            ],
+        )
+        .unwrap();
+        let ranges = [0..1, 1..2, 2..3, 3..4];
+        let expansion = [(1, 1.), (1, 1.), (1, 1.), (0, 1.)];
+        let matrix = assemble(&a, &[0, 1, 2], 2, &ranges, &expansion, &|| false).unwrap();
+        assert_eq!(matrix.row(0), (&[0, 1][..], &[5., 1.][..]));
+        assert!(matrix.row(1).0.is_empty());
+        assert_eq!(matrix.row(2), (&[1][..], &[-2.][..]));
+        assert!(assemble(&a, &[3], 2, &ranges, &expansion, &|| false).is_none());
     }
 }
