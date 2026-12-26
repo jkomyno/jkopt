@@ -4,6 +4,8 @@
 
 use super::{Fleet, Pricing, Unit, Work};
 
+mod peak;
+
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
@@ -192,6 +194,14 @@ impl Unit {
         mode: Mode,
         first: impl FnMut(usize, f64, u64),
     ) -> (f64, u64) {
+        self.intervals(self.interval_cost(prices, mode), first)
+    }
+
+    fn interval_cost<'a>(
+        &'a self,
+        prices: &'a [f64],
+        mode: Mode,
+    ) -> impl FnMut(usize, usize, bool, f64) -> f64 + 'a {
         let h = prices.len();
 
         // A start or shutdown cap depends only on distance to the
@@ -217,7 +227,7 @@ impl Unit {
             .collect();
 
         let mut bounds = Vec::new();
-        let cost = |start: usize, end: usize, initial, cutoff| {
+        move |start: usize, end: usize, initial: bool, cutoff: f64| {
             let mut ramp = false;
             let mut prev = 0.;
 
@@ -276,9 +286,7 @@ impl Unit {
             } else {
                 (value + self.fee).next_down()
             }
-        };
-
-        self.intervals(cost, first)
+        }
     }
 
     // Price proposals use the output at the shifted marginal prices.
@@ -710,11 +718,12 @@ mod tests {
 
     // Enumerate zero (offline) and five possible online power levels.
     // Check transitions directly, independently of the interval recurrence.
-    fn sampled_by_first(g: &Unit, prices: &[f64]) -> [f64; 6] {
-        let mut best = [f64::INFINITY; 6];
+    fn sampled_by_load(g: &Unit, prices: &[f64], peak: usize) -> [[f64; 6]; 6] {
+        let mut best = [[f64::INFINITY; 6]; 6];
 
         'schedule: for mut code in 0..6_usize.pow(prices.len() as u32) {
             let first = code % 6;
+            let load = code / 6_usize.pow(peak as u32) % 6;
             let mut last = if g.initial { 3_i32 } else { 0 };
             let mut locked = g.hold;
             let mut value = 0.;
@@ -748,9 +757,13 @@ mod tests {
                 }
                 last = power;
             }
-            best[first] = best[first].min(value);
+            best[first][load] = best[first][load].min(value);
         }
         best
+    }
+
+    fn sampled_by_first(g: &Unit, prices: &[f64]) -> [f64; 6] {
+        sampled_by_load(g, prices, 0).map(|row| row.into_iter().fold(f64::INFINITY, f64::min))
     }
 
     fn sampled(g: &Unit, prices: &[f64]) -> f64 {
@@ -913,6 +926,90 @@ mod tests {
                     let (lower, _) = g.price(&prices, Mode::Bound);
                     let upper = sampled(&g, &prices);
                     assert!(lower <= upper + 1e-10, "{prices:?}: {lower} > {upper}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn second_load_can_force_another_start() {
+        let fleet = Fleet {
+            units: vec![generator(2, false, 0), generator(2, false, 0)],
+            demand: vec![1., 3.],
+        };
+
+        let mut work = Work {
+            nodes: 0,
+            limit: 1,
+            stop: &|| false,
+        };
+
+        // Starting one unit costs 8 over both periods. It can supply
+        // only 2 in the second period, forcing a second start at cost 5.
+        let prices = [0.; 2];
+        assert!(fleet.cover(&prices, &work).unwrap() <= 8.);
+        let lower = fleet.cover_peak(&prices, 1, [7., 11.], 20., &work).unwrap();
+        assert!((12.9999999999..=13.).contains(&lower), "{lower}");
+        let cutoff = fleet.cover_peak(&prices, 1, [7., 11.], 10., &work).unwrap();
+        assert_eq!(cutoff, 10.);
+        let upper = 14.5;
+        let bound = fleet.peak_bound(&[0., 9.], 7., 20., &mut work).unwrap();
+        assert!(bound <= upper, "{bound}");
+        assert_eq!(work.nodes, 1);
+        assert!(fleet.peak_bound(&[0., 9.], 7., 20., &mut work).is_none());
+    }
+
+    #[test]
+    fn peak_cover_bounds_every_sampled_pair() {
+        let work = Work {
+            nodes: 0,
+            limit: 1,
+            stop: &|| false,
+        };
+
+        for (initial, hold, rise, fall) in [
+            (false, 0, 1., 1.),
+            (false, 2, 2., 0.75),
+            (true, 0, 0.75, 2.),
+            (true, 4, 2.5, 0.5),
+        ] {
+            let mut unit = generator(4, initial, hold);
+            unit.rise = rise;
+            unit.fall = fall;
+            unit.to = if initial { unit.from + rise } else { 0. };
+            let mut fleet = Fleet {
+                units: vec![generator(4, true, 0), unit],
+                demand: vec![1.; 4],
+            };
+
+            for t in 1..4 {
+                for prices in [[0.; 4], [11., 9., 7., -3.], [-1., 5., -4., 8.]] {
+                    let left = sampled_by_load(&fleet.units[0], &prices, t);
+                    let right = sampled_by_load(&fleet.units[1], &prices, t);
+                    let mut samples = [[f64::INFINITY; 11]; 11];
+
+                    for (i, &a) in left.iter().flatten().enumerate() {
+                        for (j, &b) in right.iter().flatten().enumerate() {
+                            let entry = &mut samples[i / 6 + j / 6][i % 6 + j % 6];
+                            *entry = entry.min(a + b);
+                        }
+                    }
+
+                    for (i, value) in samples.iter().flatten().enumerate() {
+                        if !value.is_finite() {
+                            continue;
+                        }
+                        fleet.demand[0] = (i / 11) as f64;
+                        fleet.demand[t] = (i % 11) as f64;
+                        let upper = value + super::dot(&prices, &fleet.demand);
+                        let lower = fleet
+                            .cover_peak(&prices, t, [9., 4.], upper + 1., &work)
+                            .unwrap();
+                        assert!(
+                            lower <= upper,
+                            "{t} {:?}, {prices:?}, {lower} > {upper}",
+                            fleet.demand
+                        );
+                    }
                 }
             }
         }

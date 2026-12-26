@@ -420,6 +420,7 @@ impl Fleet {
         let Some(mut prices) = self.prices(work) else {
             return (point, None);
         };
+        let startup_price = prices.center[0];
         let mut bound = Some((prices.lower + p.offset()).next_down());
         let init: Vec<_> = self
             .units
@@ -573,13 +574,22 @@ impl Fleet {
             }
         }
 
-        // Preserve the checked point and earlier bounds if this more
-        // expensive refinement runs out of time.
-        if bound.is_some_and(|b| value - b > tol * value.abs().max(1.))
-            && let Some(lower) =
-                self.reprice(&mut prices.center, prices.step, Demand::InitialCover, work)
+        if let Some(lower) = bound
+            && value.is_finite()
+            && value - lower > tol * value.abs().max(1.)
         {
-            bound = bound.map(|b| b.max((lower + p.offset()).next_down()));
+            // Bounding half the open gap gives a useful pruning cutoff
+            // even when a complete cover would exceed the work limit.
+            let target = (value.midpoint(lower) - p.offset()).next_up();
+            let peak = self.peak_bound(&prices.center, startup_price, target, work);
+            let joint = self.reprice(&mut prices.center, prices.step, Demand::InitialCover, work);
+
+            let refined =
+                joint.and_then(|_| self.peak_bound(&prices.center, startup_price, target, work));
+
+            for estimate in [peak, joint, refined].into_iter().flatten() {
+                bound = bound.map(|b| b.max((estimate + p.offset()).next_down()));
+            }
         }
 
         (point, bound)

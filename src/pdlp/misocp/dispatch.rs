@@ -95,6 +95,24 @@ impl Unit {
         self.intervals(|i, j, initial, _| cost(i, j, initial), |_, _, _| {})
     }
 
+    // Visit later starts first, so that each legal continuation is
+    // already priced. An initial run can end immediately only if the
+    // unit was at minimum before the horizon.
+    fn runs(&self) -> impl Iterator<Item = (usize, std::ops::RangeInclusive<usize>, bool)> {
+        let h = self.cells.len();
+        let earliest = if self.initial {
+            self.hold + self.down
+        } else {
+            self.hold
+        };
+        let starts = (earliest..h)
+            .rev()
+            .map(move |start| (start, (start + self.up).min(h)..=h, false));
+        let end = self.hold.max(usize::from(self.from > 0.));
+
+        starts.chain(self.initial.then_some((0, end..=h, true)))
+    }
+
     // Also report the cheapest continuation of each possible initial on
     // interval. End zero means the first period is offline. The cutoff
     // is only a hint for choosing trial prices, never a proof of cost.
@@ -106,50 +124,32 @@ impl Unit {
         let h = self.cells.len();
         let mut suffix = vec![(0_f64, 0_u64); h + 1];
 
-        // An initially online unit needs a full shutdown before restarting.
-        let earliest = if self.initial {
-            self.hold + self.down
-        } else {
-            self.hold
-        };
+        for (i, ends, initial) in self.runs() {
+            suffix[i] = if initial {
+                (f64::INFINITY, 0)
+            } else {
+                suffix[i + 1]
+            };
 
-        for i in (earliest..h).rev() {
-            suffix[i] = suffix[i + 1];
-
-            for end in (i + self.up).min(h)..=h {
+            for end in ends {
                 let (tail, mask) = suffix[h.min(end + self.down)];
-                let v = (cost(i, end, false, suffix[i].0 - tail) + tail).next_down();
+                let v = (cost(i, end, initial, suffix[i].0 - tail) + tail).next_down();
+                let mask = mask | ((1 << end) - (1 << i));
 
                 if i == 0 {
-                    first(end, v, mask | ((1 << end) - 1));
+                    first(end, v, mask);
                 }
                 if v < suffix[i].0 {
-                    suffix[i] = (v, mask | ((1 << end) - (1 << i)));
+                    suffix[i] = (v, mask);
                 }
             }
         }
-        if !self.initial {
-            let (value, mask) = suffix[self.hold.max(1)];
-            first(0, value, mask);
-            return suffix[self.hold];
+        if self.initial {
+            return suffix[0];
         }
-
-        let mut best = (f64::INFINITY, 0);
-
-        for end in self.hold..=h {
-            if end == 0 && self.from > 0. {
-                continue;
-            }
-            let (tail, mask) = suffix[h.min(end + self.down)];
-            let v = (cost(0, end, true, best.0 - tail) + tail).next_down();
-
-            first(end, v, mask | ((1 << end) - 1));
-
-            if v < best.0 {
-                best = (v, mask | ((1 << end) - 1));
-            }
-        }
-        best
+        let (value, mask) = suffix[self.hold.max(1)];
+        first(0, value, mask);
+        suffix[self.hold]
     }
 
     fn envelope(&self, mask: u64) -> Vec<f64> {
