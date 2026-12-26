@@ -254,7 +254,10 @@ bounds have no Lean optimality proof.
   or seeds and exact oracle outputs before diagnosing them. The separate
   [two-million-case audit](benchmarks/lean-certificates.md) cannot resolve
   those reports. A further [50,000 fresh exact checks](benchmarks/speed.md#certificates-and-cones)
-  and [1,500 more](benchmarks/results/problems/lp.tsv) passed.
+  and [1,500 more](benchmarks/results/problems/lp.tsv) passed. The
+  [December 26 replay](benchmarks/hillclimb.md#simplex-replay) verified
+  the separate review corpus and 50,000 new cases. The original
+  models and oracle outputs are still missing.
 
 ## Further experiments
 

@@ -40,3 +40,25 @@ of 48 bounds improved, none weakened and all objectives stayed the
 same. The sum of bound shortfalls fell from 136.593793 to 122.856587.
 Proofs rose from 13 to 14. With a 2,500-node cap, all 48 still closed
 and total nodes fell from 877 to 680. These are counts of search work.
+
+## Simplex replay
+
+I could not identify the two missing LPs in the repository history.
+The [handoff](https://github.com/jkomyno/jkopt/blob/b8a9279/PROBLEMS.md#L18-L29)
+mentions a 3.3e-15 row residual on one case and a conflict with four
+correct answers on the other. It gives no models, generator
+with the seeds or the corresponding exact oracle outputs. The later
+[review](results/review-oracle.tsv) names 152 exceptions from a separate
+experiment. Its exact optima all match the regenerated inputs.
+
+[All 6,000 review cases and 50,000 new cases](results/climb/simplex.tsv)
+passed the existing 1e-8 objective, point-cost and row-scaled checks.
+On the new seeds the largest scaled violation was 4.925e-14 and the
+largest absolute violation was 2.8610e-6, on different seeds. This audit
+leaves the two original reports open.
+
+```sh
+mise exec -- cargo build --locked --release -p jkopt --example audit_simplex
+mise exec -- python3 scripts/check_small_lp.py target/release/examples/audit_simplex --batch --point --start 0 --seeds 6000
+mise exec -- python3 scripts/check_small_lp.py target/release/examples/audit_simplex --batch --point --start 5300000 --seeds 50000
+```
