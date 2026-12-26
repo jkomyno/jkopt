@@ -6,6 +6,7 @@
 //! and sell any unmatched units at the next opportunity.
 
 use super::{Incumbent, Problem, candidate};
+use std::collections::HashMap;
 
 mod model;
 
@@ -153,6 +154,7 @@ struct Label {
 struct Frontier<'a, F> {
     period: &'a Period,
     labels: Vec<Label>,
+    best: HashMap<Stock, i64>,
     work: usize,
     stop: F,
 }
@@ -171,57 +173,86 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
         // Start by selling every old unit. Retaining one forgoes
         // its resale value and charges its maintenance.
         let mut cash = self.period.budget;
-        let mut choices = Vec::new();
+        let mut kept = Stock::default();
 
-        for (g, class) in self.period.classes.iter().enumerate().rev() {
+        for (g, c) in self.period.classes.iter().enumerate() {
             for (j, &q) in old.stock[g].iter().enumerate() {
-                if q == 0 {
-                    continue;
-                }
-                cash += class.credit[j] * i64::from(q);
+                cash += c.credit[j] * i64::from(q);
 
-                if j + 1 < class.active.len() {
-                    choices.push((g, j + 1, q.min(class.initial_cap[j + 1])));
+                if g == 0 && j + 1 < c.active.len() {
+                    let k = q.min(c.initial_cap[j + 1]);
+                    kept[g][j + 1] = k;
+                    cash -= c.keep[j + 1] * i64::from(k);
                 }
             }
         }
-        self.retain(parent, old.cost, &choices, cash, &mut Stock::default())
+        let room = self.period.maximum / self.period.classes[1].capacity;
+        self.keep_capped(parent, old, cash, &mut kept, 1, room)
     }
 
-    fn retain(
+    fn keep_capped(
         &mut self,
         parent: usize,
-        cost: f64,
-        choices: &[(usize, usize, u8)],
+        old: &Label,
         cash: i64,
         stock: &mut Stock,
+        j: usize,
+        room: u32,
     ) -> Option<()> {
+        let c = &self.period.classes[1];
+
+        if j == c.active.len() || room == 0 {
+            return self.retain(parent, old.cost, cash, stock);
+        }
+        let limit = old.stock[1][j - 1].min(c.initial_cap[j]);
+        let price = c.keep[j];
+
+        for q in 0..=u32::from(limit).min(room) {
+            stock[1][j] = q as u8;
+            self.keep_capped(
+                parent,
+                old,
+                cash - i64::from(q) * price,
+                stock,
+                j + 1,
+                room - q,
+            )?;
+        }
+        stock[1][j] = 0;
+        Some(())
+    }
+
+    fn retain(&mut self, parent: usize, cost: f64, cash: i64, stock: &mut Stock) -> Option<()> {
         self.spend(1)?;
 
-        if let Some((&(g, j, count), rest)) = choices.split_first() {
-            let price = self.period.classes[g].keep[j];
-            let top = if g == 1 {
-                let b = &self.period.classes[1];
-                let used = u32::from(stock[1][1..].iter().sum::<u8>());
-                u32::from(count).min(self.period.maximum / b.capacity - used) as u8
-            } else {
-                count
-            };
+        // Parent schedules arrive in increasing cost order. At
+        // identical holdings an earlier visit with at least this
+        // much cash covers every way to sell further units too.
+        if self.best.len() >= 131_072 {
+            return None;
+        }
+        let best = self.best.entry(*stock).or_insert(i64::MIN);
 
-            for q in 0..=top {
-                let left = cash - price * i64::from(q);
-
-                if left < 0 {
-                    break;
-                }
-
-                stock[g][j] = q;
-                self.retain(parent, cost, rest, left, stock)?;
-            }
-            stock[g][j] = 0;
+        if cash <= *best {
             return Some(());
         }
 
+        *best = cash;
+
+        if cash >= 0 {
+            self.buy(parent, cost, cash, *stock)?;
+        }
+        for j in 1..self.period.classes[0].active.len() {
+            if stock[0][j] != 0 {
+                stock[0][j] -= 1;
+                self.retain(parent, cost, cash + self.period.classes[0].keep[j], stock)?;
+                stock[0][j] += 1;
+            }
+        }
+        Some(())
+    }
+
+    fn buy(&mut self, parent: usize, cost: f64, cash: i64, mut stock: Stock) -> Option<()> {
         let [a, b] = &self.period.classes;
         let held = u32::from(stock[1][1..].iter().sum::<u8>());
         let room = (self.period.maximum / b.capacity).checked_sub(held);
@@ -241,12 +272,12 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
             let first = ((left - a.fixed).max(0) / a.purchase).min(i64::from(a.limit));
             stock[0][0] = first as u8;
             stock[1][0] = second as u8;
-            let Some(cost) = self.period.charge(stock, cost) else {
+            let Some(cost) = self.period.charge(&stock, cost) else {
                 continue;
             };
             self.spend(1 + 2 * self.labels.len())?;
 
-            let counts = cumulative(*stock);
+            let counts = cumulative(stock);
 
             if self
                 .labels
@@ -259,7 +290,7 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
             self.labels
                 .retain(|e| e.cost < cost || !dominates(counts, e.counts));
             self.labels.push(Label {
-                stock: *stock,
+                stock,
                 parent,
                 cost,
                 counts,
@@ -298,15 +329,35 @@ impl Model {
             let mut search = Frontier {
                 period,
                 labels: Vec::new(),
+                best: HashMap::new(),
                 work: 0,
                 stop: &stop,
             };
 
-            for (i, label) in levels.last()?.iter().enumerate() {
-                search.advance(i, label)?;
+            let prev = levels.last()?;
+            // Ties with greater liquidation value first make
+            // more later visits redundant.
+            let mut prices = Vec::with_capacity(prev.len());
+
+            for (i, label) in prev.iter().enumerate() {
+                let value = period
+                    .classes
+                    .iter()
+                    .zip(&label.stock)
+                    .flat_map(|(c, stock)| c.credit.iter().zip(stock))
+                    .map(|(&price, &units)| price * i64::from(units))
+                    .sum::<i64>();
+                prices.push((label.cost, -value, i));
+            }
+
+            prices.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+
+            for (_, _, i) in prices {
+                search.advance(i, &prev[i])?;
             }
             levels.push(search.finish()?);
         }
+
         let cost = levels.last()?[0].cost;
         let mut parent = 0;
         let mut path = Vec::new();
