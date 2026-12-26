@@ -9,16 +9,33 @@ import unittest
 import numpy as np
 from scipy import sparse
 
-from compare_affine_socp import LINKS, Model, check, copies, generate
+from compare_affine_socp import DEFINITIONS, LINKS, Model, check, copies, definitions, generate
 
 
 class LinkedCopies(unittest.TestCase):
     def test_fixed_columns_preserve_cost_and_dual(self):
         _, optimum = generate(32, 51645, "banded")
-        for kind in LINKS:
+        for kind in LINKS + DEFINITIONS:
             with self.subTest(kind=kind):
                 _, cost = generate(32, 2, kind)
                 self.assertAlmostEqual(cost, optimum, places=12)
+
+    def test_definitions_check_intermediate_values_and_prices(self):
+        x = np.arange(1., 9.)
+        c = x[::-1].copy()
+        model = Model(1., c, 0., sparse.eye(8, format="csr"), -x, [("F", 8)], [("L=", 8)])
+        for permuted in (False, True):
+            with self.subTest(permuted=permuted):
+                lifted, point, prices = definitions(model, x, c, 13, permuted)
+                np.testing.assert_array_equal(point[-8:], x)
+                *errors, value = check(lifted, point, prices)
+                self.assertEqual(max(errors), 0.)
+                self.assertEqual(value, c @ x)
+                point[16] += 1.
+                self.assertGreater(check(lifted, point, prices)[0], 1e-4)
+                point[16] -= 1.
+                prices[0] += 1.
+                self.assertGreater(check(lifted, point, prices)[2], 1e-4)
 
     def test_fixed_column_scale(self):
         for exponent in (0, 60):

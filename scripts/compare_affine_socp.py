@@ -17,6 +17,7 @@ from compare_cblib import Model, check, run_jkopt
 
 EXPONENTS = (0, 6, 12, 24, 48, 60)
 LINKS = ("fixed", "chain", "reverse-chain")
+DEFINITIONS = ("definitions", "permuted-definitions")
 COPY_ORDERS = ("forward", "reversed")
 
 
@@ -74,6 +75,45 @@ def fixed_links(model, x, y, seed, kind):
     return lifted, np.r_[x, np.zeros(n), x / scales, x / scales**2], np.r_[prices[::step], y]
 
 
+def definitions(model, x, y, seed, permuted):
+    """Lift the cones through eight steps whose signed increments cancel in pairs."""
+    rng = np.random.default_rng(seed + 73149)
+    n = len(x)
+    depth = 8
+    identity = sparse.eye(n, format="csr")
+    delta = .5 * identity[rng.permutation(n)] - .25 * identity[rng.permutation(n)]
+    blocks = []
+    values = [x, np.zeros(n)]
+    for level in range(depth):
+        sign = 1 if level % 2 == 0 else -1
+        previous = level + 1 if level else 0
+        row = [None] * (depth + 2)
+        row[0] = sign * delta
+        row[1] = sparse.diags(rng.normal(size=n))
+        row[previous] = identity if previous else identity + row[0]
+        row[level + 2] = -identity
+        blocks.append(row)
+        values.append(values[previous] + sign * (delta @ x))
+
+    links = sparse.bmat(blocks, format="csr")
+    tail = sparse.hstack([sparse.csr_matrix((len(y), (depth + 1) * n)), model.a])
+    cost = rng.normal(size=n)
+    order = np.arange(depth * n)
+    if permuted:
+        order = rng.permutation(order)
+        cost = rng.normal(size=n)
+    lifted = model._replace(
+        a=sparse.vstack([links[order], tail], format="csr"),
+        b=np.r_[np.zeros(depth * n), model.b],
+        c=np.r_[model.c, cost, np.zeros(depth * n)],
+        var_cones=[("F", n), ("L=", n), ("F", depth * n)],
+        con_cones=[("L=", depth * n), *model.con_cones],
+    )
+    # Each link transmits the terminal price. The alternating terms cancel
+    # at x and the additional cost is attached to variables fixed at zero.
+    return lifted, np.hstack(values), np.r_[np.tile(model.c, depth)[order], y]
+
+
 def fixed_scale(n, exponent):
     """Minimize the sum of radii for n copies of (r, 3 + 10^e z, 4), z = 0."""
     eye = sparse.eye(n, format="csr")
@@ -97,9 +137,9 @@ def generate(n, seed, kind):
     if kind == "fixed-scale":
         return fixed_scale(n, seed)
     variant = kind
-    if variant in LINKS or variant in COPY_ORDERS:
+    if variant in LINKS or variant in DEFINITIONS or variant in COPY_ORDERS:
         kind = "banded"
-    rng = np.random.default_rng(seed + 51643 if variant in LINKS else seed)
+    rng = np.random.default_rng(seed + 51643 if variant in LINKS + DEFINITIONS else seed)
     x = rng.normal(size=n)
     matrices, offsets, prices, cones = [], [], [], []
     for i in range(n // 2 + 1):
@@ -140,6 +180,8 @@ def generate(n, seed, kind):
         model, x, y = copies(model, x, y, seed, variant == "reversed")
     if variant in LINKS:
         model, x, y = fixed_links(model, x, y, seed, variant)
+    if variant in DEFINITIONS:
+        model, x, y = definitions(model, x, y, seed, variant == "permuted-definitions")
     *errors, optimum = check(model, x, y)
     if not all(r <= 1e-12 for r in errors):
         raise ValueError(f"invalid reference point for {kind=} {n=} {seed=}")
@@ -158,6 +200,8 @@ def main():
                        help="run larger sparse programs with overlapping cone supports")
     suite.add_argument("--copies", action="store_true",
                        help="link shifted copies of banded models in both equality orders")
+    suite.add_argument("--definitions", action="store_true",
+                       help="alternate sparse definitions in ordered and permuted rows")
     suite.add_argument("--fixed-terms", choices=("scale", "links"),
                        help="vary coefficients of zero columns or test scaled equality chains")
     parser.set_defaults(precision="f64", device="cpu", method="auto")
@@ -172,6 +216,9 @@ def main():
                  for order in COPY_ORDERS]
     elif args.fixed_terms == "scale":
         panel = list(product(("fixed-scale",), (112, 256), EXPONENTS))
+    elif args.definitions:
+        panel = [(kind, n, seed) for n in (128, 512, 1024) for seed in range(4)
+                 for kind in DEFINITIONS]
     elif args.fixed_terms == "links":
         panel = [(kind, n, seed) for n in (128, 512, 1024) for seed in range(4)
                  for kind in LINKS]
