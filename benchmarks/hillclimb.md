@@ -1418,3 +1418,67 @@ For the short controls append `--time-limit 0.05` or `--node-limit 2`.
 For fixed work append `--node-limit 480 --time-limit 5 --instructions`
 on macOS. For permutations use one round each with `--column-order`
 set to `reverse`, `317601` and `317602`.
+
+## Large sparse cone systems
+
+The 0.5 s cutoff still defeats the prism and both yield-line models.
+A 12 s diagnostic distinguishes a slow factorization from a model
+that never reaches the sparse solve. These [paired trials](results/climb/cone-projection.tsv)
+include setup, solve and the original CBLIB point check. The time
+limit applies to setup and solve. All runs used automatic selection
+on one CPU thread in f64 at 1e-6.
+
+| Change and model | Before | After | Worst checked error after |
+| --- | ---: | ---: | ---: |
+| Compact factor indices, prism | 5/5, 2.799 s (2.773–2.974) | 5/5, 2.380 s (2.255–2.462) | 8.42e-7 |
+| Eliminate affine copies, yield-line | 0/5, all timed out | 5/5, 3.798 s (3.644–4.148) | 9.25e-7 |
+| Update contiguous factor rows, prism | 5/5, 2.172 s (2.068–2.198) | 5/5, 1.909 s (1.826–2.048) | 8.42e-7 |
+
+The table shows medians and ranges. Each comparison was run separately.
+For the 3,545,868-entry prism factor, storing just the three indices
+per off-diagonal entry put the pattern within the reuse budget.
+Newton steps fell from 36 to 35. The maximum error rose from 5.34e-7
+but stayed below tolerance. Processing consecutive groups of eight
+cut [median instructions](results/climb/cone-factor-work.tsv) from
+50.134 to 37.963 billion at the same 35 steps. Cycles fell 9.4%.
+Process peak memory was 260.2 and 260.3 MB. Caching reciprocal pivots
+as well took 2.013 s, so that variant was dropped.
+
+On yield-line the unreduced equations exceed the dimension limit.
+Eliminating 220,338 zero-cost copies made the direct solve possible.
+The first trial divided by small coefficients and produced terms as
+large as 9.93e12. It failed the original check. Pivoting on a larger
+coefficient limits each substitution slope to magnitude one. Prices
+return through the eliminated equations in reverse order. A separate
+replay after adding cancellation checks went from a timeout to 3.549 s.
+[Four generated models](results/climb/cone-copies.tsv) kept their
+known optima and dual prices across more than 300,000 links in each
+of two row orders. Coverage at 1e-8 and two seconds rose from 0/4 to
+4/4. The largest residual was 4.72e-9 or less.
+
+The controls include a slow interval when both builds missed all five
+shear-wall deadlines at 0.5 s. Both passed 5/5 in the first and last
+comparisons. At 0.4 s both passed 4/5 on qssp90. At 0.5 s both
+passed 5/5. There was no new short-limit success in these trials.
+
+Save the release `cblib` harness with `--features direct,threads`
+at `bb864ad`, then with the cone and sparse factor changes from
+`5bea844`, `9c4bca1` and `62582fb` in order. The table labels the four
+versions `base`, `compact`, `projected` and `blocks8`. The cancellation
+checks were added during review. The rows labeled `copied` and the
+generated cases compare the integrated versions at `8f0e785` and
+`9c4bca1`. The independent checks evaluate primal, cone, dual and
+gap errors after recovery. Neither structural mechanics model in
+the table has a reference objective in the manifest.
+
+```sh
+export RAYON_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+mise exec -- uv run --no-project scripts/compare_cblib.py \
+  --jkopt-pair "$before" "$after" --method auto --rounds 5 \
+  --only db-plane-strain-prism db-shear-wall --time-limit 12
+mise exec -- uv run --no-project scripts/compare_cblib.py \
+  --jkopt-pair "$compact" "$projected" --method auto --rounds 5 \
+  --only db-plate-yield-line --time-limit 12
+mise exec -- uv run --no-project scripts/compare_affine_socp.py \
+  "$compact" "$projected" --copies --rounds 1 --time-limit 2
+```

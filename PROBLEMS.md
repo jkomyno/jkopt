@@ -294,6 +294,9 @@ bounds have no Lean optimality proof.
   [New assignments](benchmarks/hillclimb.md#new-assignments-and-exact-schedule-intervals)
   passed 1,020/1,020 before and after the factor changes. All 16
   schedule intervals replayed in the original and reordered forms.
+  [Large sparse cone systems](benchmarks/hillclimb.md#large-sparse-cone-systems)
+  now include five checked yield-line solves in five 12 s trials,
+  up from zero. The prism and yield-line still miss 0.5 s.
 - [x] **Reduce LP factorization cost.** [Nested dissection](benchmarks/solver-replay.md#sparse-lps)
   took `dfl001` from 1.388 to 0.811 s and peak live solver heap from
   46.34 to 35.23 MB. All 91 Netlib cases and five permutations passed.
