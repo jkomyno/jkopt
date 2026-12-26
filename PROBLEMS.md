@@ -50,7 +50,10 @@ builds on the [plate study](benchmarks/plates.md),
    rose from 349 to 428 ms. The [heavy-job bound](benchmarks/problems.md#mixed-integer-search)
    now accounts for mandatory companions even on interruption, including
    a 32-job asymmetric test. Test residual bounds after partial assignments
-   on fresh partitions near the visit cap. Keep the
+   on fresh partitions near the visit cap. [Repeated exchanges](benchmarks/hillclimb.md#repeated-exchanges)
+   proved 125/125 fresh planted trials by 40 ms. On 45 random load
+   matrices the median incumbent improved on 16 and worsened on one.
+   The 150 timeouts still need stronger residual bounds. Keep the
    [pump time share](benchmarks/speed.md#mixed-integer-programs)
    and weighted branching until a change improves both incumbent and
    bound quality on unseen inputs.

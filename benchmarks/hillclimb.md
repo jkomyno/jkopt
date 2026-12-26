@@ -252,3 +252,49 @@ by 6,000 on the larger model, so that variant was discarded.
 Both tolerance runs for all six models matched the iteration count,
 KKT residuals and objective error in each of the five baseline runs.
 The counts above use the solve scope at 1e-6. They exclude setup.
+
+### Repeated exchanges
+
+Several groups can tie for the highest load. A single exchange may
+leave that peak unchanged. With at least 16 jobs, the solver tries
+up to 127 more starts. Each start moves eight pairs in the best
+assignment found so far and repeats the improving exchanges. Each
+restart preserves group sizes and the best schedule. When every
+resource reaches its proven floor, the assignment proves optimality
+without further enumeration.
+
+The [paired trials](results/climb/peak-restarts.tsv) compare a single
+start (build 0) to repeated starts (build 1) at 40 ms. Each model
+has five trials per build. The fresh seeds were first run after choosing
+the number of starts. Both builds returned checked points on all rows.
+
+| Panel | Cases | On time before | On time after | Lower / tied / higher median cost |
+| --- | ---: | ---: | ---: | ---: |
+| Planted | 15 | 15/75 | 75/75 | 12 / 3 / 0 |
+| Random loads | 45 | 63/225 | 75/225 | 15 / 30 / 0 |
+| Fresh planted | 25 | 30/125 | 125/125 | 19 / 6 / 0 |
+| Fresh random loads | 45 | 65/225 | 75/225 | 16 / 28 / 1 |
+
+All on-time returns were optimal claims. All bounds stayed the same
+by case median. Each random panel still had 150 timeouts per build.
+Build 0 also had 12 and 10 late optimal claims on the two random panels.
+On the eight-resource case with seed 92692 and group sizes 4,7,7,7,7,
+both builds returned costs 249 and 250 at 40 ms. The median rose from
+249 to 250. With the same one-node cap and a ten-second allowance,
+all ten calls ended at the node limit with cost 249 and bound 242
+to displayed precision.
+
+[Five pairs and four row reorderings](results/climb/peak-miplib.tsv)
+from `8cafcdd` to the repeated exchanges still proved 212 and −12 on
+`assign1-5-8` and `cod105`. On the original assignment order, median
+time rose from 560 to 615 ms. The large improvement on planted cases
+does not extend to every workload.
+
+```sh
+mise exec -- python3 scripts/check_peak_partitions.py "$before" "$after" \
+  --seconds .04 --rounds 5 --seed 261301 --count 5
+# For the fresh random panel, use the loop above with --seed 92690.
+mise exec -- uv run --no-project scripts/compare_miplib_root.py "$control" "$after" \
+  --names assign1-5-8 cod105 --nodes 2500 --iterations 10000000 \
+  --gap 1e-6 --seconds 10 --repeat 5
+```

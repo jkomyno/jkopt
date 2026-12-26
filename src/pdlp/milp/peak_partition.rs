@@ -305,11 +305,11 @@ impl Search<'_> {
     // Exchange one job between two groups, preserving their cardinalities.
     // Once the first complete assignment exists, a cheap improvement lets
     // the residual-average test discard more of the tree.
-    fn improve(&mut self) {
+    fn improve(&mut self, mut groups: [u32; 5]) {
         let mut loads = [[0; WIDTH]; 5];
         let jobs = |mask: u32| (0..self.weights.len()).filter(move |&i| mask & (1 << i) != 0);
 
-        for (load, &mask) in loads.iter_mut().zip(&self.winner) {
+        for (load, &mask) in loads.iter_mut().zip(&groups) {
             for i in jobs(mask) {
                 for (v, &w) in load.iter_mut().zip(&self.weights[i]) {
                     *v += w;
@@ -317,20 +317,30 @@ impl Search<'_> {
             }
         }
 
+        let mut peak = self.floor;
+
+        for load in &loads {
+            for (v, &w) in peak.iter_mut().zip(load) {
+                *v = (*v).max(w);
+            }
+        }
+
+        let mut current = total(&peak);
+
         for _ in 0..self.weights.len() {
             if (self.stop)() {
                 break;
             }
 
             let mut swap = None;
-            let mut cost = self.best;
+            let mut cost = current;
 
-            for (g, &mask) in self.winner.iter().enumerate() {
+            for (g, &mask) in groups.iter().enumerate() {
                 if mask == 0 {
                     break;
                 }
 
-                for (h, &other) in self.winner[..g].iter().enumerate() {
+                for (h, &other) in groups[..g].iter().enumerate() {
                     let mut fixed = self.floor;
 
                     for (k, load) in loads.iter().enumerate() {
@@ -364,15 +374,56 @@ impl Search<'_> {
 
             let Some((g, h, i, j)) = swap else { break };
             let mask = (1 << i) | (1 << j);
-            self.winner[g] ^= mask;
-            self.winner[h] ^= mask;
+            groups[g] ^= mask;
+            groups[h] ^= mask;
 
             for r in 0..WIDTH {
                 loads[g][r] = loads[g][r] - self.weights[i][r] + self.weights[j][r];
                 loads[h][r] = loads[h][r] - self.weights[j][r] + self.weights[i][r];
             }
 
-            self.best = cost;
+            current = cost;
+        }
+
+        if current < self.best {
+            self.best = current;
+            self.winner = groups;
+        }
+    }
+
+    // A strict exchange can stall when several groups tie at the peak.
+    // Perturb the best schedule with a few transpositions, preserving
+    // every group size. The fixed sequence makes the search repeatable.
+    fn seed(&mut self) {
+        self.improve(self.winner);
+        let n = self.weights.len();
+
+        if n < 16 {
+            return;
+        }
+
+        let mut state = 17_u64;
+
+        for _ in 1..128 {
+            if self.best == total(&self.floor) || (self.stop)() {
+                break;
+            }
+
+            let mut groups = self.winner;
+
+            for _ in 0..8 {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let i = (state as u32 as usize) % n;
+                let j = (state >> 32) as usize % n;
+
+                for mask in &mut groups {
+                    if (*mask >> i ^ *mask >> j) & 1 != 0 {
+                        *mask ^= (1 << i) | (1 << j);
+                    }
+                }
+            }
+
+            self.improve(groups);
         }
     }
 
@@ -467,10 +518,10 @@ impl Search<'_> {
             self.winner = self.groups;
 
             if initial {
-                self.improve();
+                self.seed();
             }
 
-            return true;
+            return self.best != total(&self.floor);
         }
 
         // Remaining groups are interchangeable. Take the one
@@ -577,7 +628,10 @@ pub(super) fn trial(
         search.cutoff = 0;
         search.limit = 1 << 27;
     }
-    let complete = visit(&mut search);
+
+    // The search can stop early when a feasible point attains every
+    // resource floor. Any other early stop retains the partial bound.
+    let complete = visit(&mut search) || search.best == total(&model.floor);
 
     if search.best == u32::MAX {
         return None;
@@ -724,7 +778,7 @@ mod tests {
             first: &mut || {},
         };
 
-        search.improve();
+        search.improve(search.winner);
         assert_eq!(search.winner.map(u32::count_ones), [2, 2, 3, 0, 0]);
         assert_eq!(search.winner.iter().fold(0, |all, mask| all | mask), 0x7f);
         let loads = search.winner.map(|mask| {
@@ -765,6 +819,20 @@ mod tests {
             let (p, ids) = model(&weights, &sizes, 1.);
             assert!(Model::read(&p, &ids).is_none());
         }
+    }
+
+    #[test]
+    fn four_equal_groups_can_attain_all_eight_resource_floors() {
+        let weights: Vec<_> = (0..32)
+            .map(|i| (0..8).map(|r| 1 + 2 * u8::from(i / 4 == r)).collect())
+            .collect();
+        let (p, ids) = model(&weights, &[8; 4], 0.);
+        let first = std::cell::Cell::new(0);
+        let (point, lower) = trial(&p, &ids, || false, || first.set(first.get() + 1)).unwrap();
+        assert_eq!(first.get(), 1);
+        assert_eq!(point.violation, 0.);
+        assert_eq!(point.objective, 64.);
+        assert_eq!(lower, Some(64.));
     }
 
     #[test]
