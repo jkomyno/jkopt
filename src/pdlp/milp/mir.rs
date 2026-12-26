@@ -8,6 +8,7 @@ mod aggregate;
 mod cover;
 mod flow;
 mod implied;
+mod periodic;
 
 pub(super) type Cut = ((Vec<u32>, Vec<f64>), f64);
 
@@ -425,6 +426,10 @@ pub(super) fn separate(
     let mut candidates = aggregate::candidates(p, &integer[..n], x, rows, &stop);
 
     if !stop() {
+        candidates.extend(periodic::candidates(p, &integer[..n], x, rows, &stop));
+    }
+
+    if !stop() {
         candidates.extend(flow::candidates(p, &integer[..n], x, rows, &stop));
     }
 
@@ -444,6 +449,41 @@ pub(super) fn separate(
 mod tests {
     use super::*;
     use crate::{Bounds, Csr, Settings, Status};
+
+    #[test]
+    fn linked_period_counts_impose_a_minimum_wait_before_branching() {
+        // The signed sum of three waits is 3 modulo 6. Each pair of
+        // equations admits zero waits, so the bound needs all three.
+        let p = Problem::minimize(
+            vec![0., 0., 1., 1., 1., 0., 0.],
+            Csr::from_triplets(
+                3,
+                7,
+                [
+                    (0, 0, 1.),
+                    (0, 2, 1.),
+                    (0, 5, -6.),
+                    (1, 0, -1.),
+                    (1, 1, 1.),
+                    (1, 3, 1.),
+                    (2, 1, 1.),
+                    (2, 4, 1.),
+                    (2, 6, -6.),
+                ],
+            )
+            .unwrap(),
+            Bounds::equal_to(vec![-1., 0., -4.]).unwrap(),
+            Bounds::new(vec![0.; 7], vec![5., 5., 5., 5., 5., 2., 2.]).unwrap(),
+        )
+        .unwrap();
+        let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
+        let root = solver.solve();
+        assert_eq!(root.objective, 0.);
+        let mut next = separate(&solver, &[5, 6], &root.x, 3, || false).unwrap();
+        let lp = next.solve();
+        assert_eq!(lp.status, Status::Optimal);
+        assert!((lp.objective - 3.).abs() < 1e-8, "got {}", lp.objective);
+    }
 
     #[test]
     fn tableau_cuts_close_an_odd_cycle_without_rounding_the_lp_solution() {
