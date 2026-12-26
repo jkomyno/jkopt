@@ -154,7 +154,7 @@ fn replacing_a_unit_respects_setup_resale_and_both_demands() {
         let ids = (0..p.num_vars()).rev().collect::<Vec<_>>();
         let expected = enumerate(seed, 0, [1, 0, 1, 0]) as f64;
         positive += usize::from(expected > 0.);
-        let (point, bound) = trial(&p, &ids, 1e-9, || false).unwrap();
+        let (point, bound) = trial(&p, &ids, 1e-9, |_| false, || {}).unwrap();
         assert_eq!(point.violation, 0.);
         assert_eq!(point.objective, expected);
         let bound = bound.unwrap();
@@ -175,11 +175,11 @@ fn cancellation_during_one_period_does_not_certify_an_incomplete_search() {
     let p = fixture(2, false);
     let ids = (0..p.num_vars()).collect::<Vec<_>>();
     let probes = std::cell::Cell::new(0);
-    let stop = || {
+    let stop = |_| {
         probes.set(probes.get() + 1);
         probes.get() > 1
     };
-    assert!(trial(&p, &ids, 1e-8, stop).is_none());
+    assert!(trial(&p, &ids, 1e-8, stop, || panic!("no complete point")).is_none());
     assert!(probes.get() > 1);
 }
 
@@ -247,4 +247,43 @@ fn retirement_steps_do_not_alias_other_ages_or_the_capped_class() {
     *cash.entry(&stock, None).unwrap() = 25;
     stock[0][1] -= 1;
     assert_eq!(*cash.entry(&stock, None).unwrap(), i64::MIN);
+}
+
+#[test]
+fn interruption_keeps_only_a_checked_point_and_a_full_prefix_bound() {
+    let mut interrupted = 0;
+
+    for seed in 0..17 {
+        let p = fixture(seed, false);
+        let ids = (0..p.num_vars()).collect::<Vec<_>>();
+        let model = Model::read(&p, &ids).unwrap();
+        let calls = std::cell::Cell::new(0);
+        let observed = std::cell::Cell::new(false);
+        let stop = |incumbent| {
+            assert_eq!(incumbent, calls.get() > 0);
+
+            if calls.get() > 0 {
+                observed.set(true);
+            }
+            calls.get() > 0
+        };
+        let (point, lower) = super::search(
+            &p,
+            &ids,
+            1e-9,
+            &model,
+            stop,
+            || calls.set(calls.get() + 1),
+            1,
+        )
+        .unwrap();
+
+        let exact = enumerate(seed, 0, [1, 0, 1, 0]) as f64;
+        assert_eq!(calls.get(), 1);
+        assert!(lower.unwrap() <= exact);
+        assert!(point.objective >= exact);
+        assert_eq!(point.violation, 0.);
+        interrupted += usize::from(observed.get() && point.objective > lower.unwrap());
+    }
+    assert!(interrupted > 0);
 }

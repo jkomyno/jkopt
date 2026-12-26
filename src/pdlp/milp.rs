@@ -1526,12 +1526,16 @@ fn search(
                         problem,
                         integer_columns,
                         settings.tolerance.min(1e-8),
-                        || {
+                        |incumbent| {
+                            // Reserve three quarters for ordinary search until
+                            // the equipment model produces a checked schedule.
                             expired()
-                                || settings
-                                    .time_limit
-                                    .is_some_and(|t| start.elapsed() >= t / 4)
+                                || settings.time_limit.is_some_and(|t| {
+                                    let budget = if incumbent { t - t / 4 } else { t / 4 };
+                                    start.elapsed() >= budget
+                                })
                         },
+                        || first = Some(start.elapsed()),
                     )
                 {
                     return Some(result);

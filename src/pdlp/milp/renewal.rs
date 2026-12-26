@@ -413,80 +413,142 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
     }
 }
 
-impl Model {
-    fn solve(&self, stop: impl Fn() -> bool) -> Option<(Vec<Stock>, f64)> {
-        let mut levels = vec![vec![Label {
-            stock: self.start,
-            parent: 0,
-            cost: 0.,
-            counts: cumulative(self.start),
-        }]];
+impl Period {
+    fn next(&self, prev: &[Label], width: usize, stop: impl Fn() -> bool) -> Option<Vec<Label>> {
+        if stop() {
+            return None;
+        }
+        let mut search = Frontier {
+            period: self,
+            labels: Vec::new(),
+            best: Cash::new(self, prev),
+            work: 0,
+            stop: &stop,
+        };
 
-        for period in &self.periods {
-            if stop() {
-                return None;
-            }
+        // Ties with greater liquidation value first make
+        // more later visits redundant.
+        let mut prices = Vec::with_capacity(prev.len());
 
-            let prev = levels.last()?;
-            let mut search = Frontier {
-                period,
-                labels: Vec::new(),
-                best: Cash::new(period, prev),
-                work: 0,
-                stop: &stop,
-            };
-
-            // Ties with greater liquidation value first make
-            // more later visits redundant.
-            let mut prices = Vec::with_capacity(prev.len());
-
-            for (i, label) in prev.iter().enumerate() {
-                let value = period
-                    .classes
-                    .iter()
-                    .zip(&label.stock)
-                    .flat_map(|(c, stock)| c.credit.iter().zip(stock))
-                    .map(|(&price, &units)| price * i64::from(units))
-                    .sum::<i64>();
-                prices.push((label.cost, -value, i));
-            }
-
-            prices.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-
-            for (_, _, i) in prices {
-                search.advance(i, &prev[i])?;
-            }
-            levels.push(search.finish()?);
+        for (i, label) in prev.iter().enumerate() {
+            let value = self
+                .classes
+                .iter()
+                .zip(&label.stock)
+                .flat_map(|(c, stock)| c.credit.iter().zip(stock))
+                .map(|(&price, &units)| price * i64::from(units))
+                .sum::<i64>();
+            prices.push((label.cost, -value, i));
         }
 
-        let cost = levels.last()?[0].cost;
-        let mut parent = 0;
-        let mut path = Vec::new();
+        prices.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
 
-        for level in levels[1..].iter().rev() {
-            let label = &level[parent];
-            path.push(label.stock);
-            parent = label.parent;
+        for (_, _, i) in prices.into_iter().take(width) {
+            search.advance(i, &prev[i])?;
         }
-        path.reverse();
-        Some((path, cost))
+
+        search.finish()
     }
+}
+
+fn sequence(levels: &[Vec<Label>]) -> Vec<Stock> {
+    let mut parent = 0;
+    let mut path = Vec::new();
+
+    for level in levels[1..].iter().rev() {
+        let label = &level[parent];
+        path.push(label.stock);
+        parent = label.parent;
+    }
+    path.reverse();
+
+    path
 }
 
 pub(super) fn trial(
     p: &Problem,
     ids: &[usize],
     tol: f64,
-    stop: impl Fn() -> bool,
+    stop: impl Fn(bool) -> bool,
+    first: impl FnMut(),
 ) -> Option<(Incumbent, Option<f64>)> {
-    if stop() {
+    if stop(false) {
         return None;
     }
 
     let model = Model::read(p, ids)?;
-    let (path, lower) = model.solve(stop)?;
-    let point = model.point(p, ids, tol, &path)?;
-    Some((point, Some(lower)))
+    search(p, ids, tol, &model, stop, first, 16)
+}
+
+fn search(
+    p: &Problem,
+    ids: &[usize],
+    tol: f64,
+    model: &Model,
+    stop: impl Fn(bool) -> bool,
+    mut first: impl FnMut(),
+    width: usize,
+) -> Option<(Incumbent, Option<f64>)> {
+    let mut levels = vec![vec![Label {
+        stock: model.start,
+        parent: 0,
+        cost: 0.,
+        counts: cumulative(model.start),
+    }]];
+
+    let mut best: Option<Incumbent> = None;
+    let mut checked = |path: &[Vec<Label>]| {
+        if let Some(point) = model.point(p, ids, tol, &sequence(path))
+            && best.as_ref().is_none_or(|b| point.objective < b.objective)
+        {
+            if best.is_none() {
+                first();
+            }
+            best = Some(point);
+        }
+        best.is_some()
+    };
+
+    let mut incumbent = false;
+    let mut tried = false;
+    let mut bound = 0.;
+
+    for (t, period) in model.periods.iter().enumerate() {
+        // If the frontier grows, try completing the schedule once with a
+        // small set of parents. Resume the full search from the same
+        // inventory choices whether or not this succeeds.
+        if !tried && levels[t].len() >= 2 * width && t + 1 < model.periods.len() {
+            let count = levels.len();
+
+            for step in &model.periods[t..] {
+                let Some(next) = step.next(levels.last()?, width, || stop(false)) else {
+                    break;
+                };
+                levels.push(next);
+            }
+            if levels.len() == model.periods.len() + 1 {
+                incumbent = checked(&levels);
+            }
+            levels.truncate(count);
+            tried = true;
+        }
+
+        let Some(next) = period.next(&levels[t], usize::MAX, || stop(incumbent)) else {
+            break;
+        };
+        // Shortages have nonnegative prices. Only complete levels
+        // can raise the lower bound, including on interruption.
+        bound = next[0].cost;
+        levels.push(next);
+    }
+    if levels.len() == model.periods.len() + 1 {
+        checked(&levels);
+    }
+
+    best.map(|p| {
+        let lower = bound.min(p.objective);
+        (p, Some(lower))
+    })
 }
 
 #[cfg(test)]
