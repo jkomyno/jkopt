@@ -234,6 +234,12 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   closed `mad` in 25/25 runs, up from zero. The first point took
   longer. On 96 new cases across three orders and five rounds,
   one-node proofs rose from 90 to 1,440.
+  [Cumulative production](benchmarks/hillclimb.md#inventory-proofs-before-branching)
+  closed `supportcase20` in every one of 25 trials, up from zero.
+  The independent interval bound matches its 45,592 cost. On 96
+  fresh inventory cases, one-node proofs rose from 375 to 1,440.
+  The narrow controls gained no proofs and took 4.8 µs longer
+  at the median.
 - [x] **Resolve the `supportcase26` audit discrepancy.** The
   [archived solution replay](benchmarks/milp-23.md#why-the-official-audit-fails)
   found a fractional switch. Rounding it leaves row `c477` short by

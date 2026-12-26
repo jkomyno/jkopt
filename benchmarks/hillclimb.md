@@ -3460,6 +3460,64 @@ mise exec -- python3 scripts/prove_lots.py
 mise exec -- python3 scripts/test_prove_lots.py
 ```
 
+### Inventory proofs before branching
+
+In [100 public calls](results/climb/lot-search.tsv) the CPU used
+the [production path](lots.md#path-solver-limits) after expanding
+cumulative balances. This change closed `supportcase20` at 45,592
+with zero original violation in all 25 pairs against `1c9a633`.
+The baseline timed out 25 times with median cost 90,404, lower
+bound 10,743.35 and gap 88.12%. The first point moved from 5.83
+to 0.97 ms, median solve time from 1,000.83 to 0.97 ms, median
+process time from 1,011.69 to 11.32 ms and median peak memory
+from 30.03 to 7.03 MiB. The 25 development pairs against only the
+wide-stock change also went from 25 timeouts to 25 proofs.
+
+Each comparison alternated workers five times per order with a
+one-second budget. Both axes used original order, reverse or seeds
+619101 through 619103. The builds used `direct,threads`. For these
+tests `lot0` uses `9461094`, `lot1` adds the wide moving minimum
+(`ac2d113`), and `lot2` adds cumulative balances (`4d1c61c`).
+The development series compares `lot1` with `lot2` and the
+cumulative series compares the starting revision with `lot2`.
+
+The [generated table](results/climb/lot-generated.tsv) includes
+3,264 development calls and 8,640 validation calls. Validation
+used 24 new seeds per family, three orders, five rotating rounds,
+two node caps and three workers. The independent oracle prices
+all pairs of adjacent stock levels. Each of the 8,640 points
+passed the original checks. At the one-node cap the new path
+proved all 1,440 optima, up from 375. At 100,000 nodes all three
+workers proved every optimum. Total nodes fell from 25,545 to
+zero. The narrow controls got slower in 349 of 360 full pairs.
+
+| Fresh cases | One-node proofs before | Wide only | Both changes | Full median before | Full median after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Narrow | 360 | 360 | 360 | 18.73 µs | 23.52 µs |
+| Wide | 0 | 360 | 360 | 799.50 µs | 35.31 µs |
+| Cumulative | 15 | 15 | 360 | 3,170.98 µs | 27.15 µs |
+| Cumulative and wide | 0 | 0 | 360 | 2,233.48 µs | 40.75 µs |
+
+For `unseen` the three workers are `lot0`, `lot1` and `lot2`
+with the four deadline fixes and the early renewal schedule.
+The development series `train0` uses `lot0` alone, `train1` and
+`sizes1` use `lot0` and `lot1`, and `train2` and `sizes2` use
+`lot1` and `lot2`. Comma-separated timing fields follow the
+round and position lists in each row. The compact table expands
+back to all 11,904 original records. No GPU limits changed.
+
+```sh
+mise exec -- uv run --no-project scripts/compare_miplib.py "$lot2" \
+  --baseline "$before" --manifest benchmarks/transfer.tsv --names supportcase20 \
+  --seconds 1 --rounds 5 --baseline-stats --exact-points
+mise exec -- uv run --no-project scripts/check_lot_flows.py "$lot0" "$lot1" "$after" \
+  --suite narrow --seed 619500 --count 24 --orders original reverse 942311 \
+  --nodes 1 100000 --rounds 5
+```
+
+Repeat with `wide`, `cumulative` and `combined` at seeds 619600,
+619700 and 619800, respectively.
+
 ## Skipping equivalent capacity choices
 
 When every remaining schedule of a generator offers the same
