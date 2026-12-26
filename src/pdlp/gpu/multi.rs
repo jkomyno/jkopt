@@ -173,7 +173,8 @@ impl<T: GpuReal> Engine for CudaGrid<T> {
         self.inner = 0;
 
         for tile in &mut self.tiles {
-            tile.local.recenter(&Centered {
+            let e = &mut tile.local;
+            e.recenter(&Centered {
                 objective: &problem.objective[tile.cols.clone()],
                 var_lower: &problem.var_lower[tile.cols.clone()],
                 var_upper: &problem.var_upper[tile.cols.clone()],
@@ -182,6 +183,11 @@ impl<T: GpuReal> Engine for CudaGrid<T> {
                 dual_center: &problem.dual_center[tile.rows.clone()],
                 cone_shift: &[],
             });
+
+            // Grid steps exchange local gradients before calling primal
+            // directly. They bypass the single-device start_epoch kernel.
+            e.x.write(&e.client, vec![T::ZERO; e.cols]);
+            e.y.write(&e.client, vec![T::ZERO; e.rows]);
         }
     }
 
