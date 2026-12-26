@@ -78,6 +78,17 @@ fn check_quadratic(options: Settings) {
         assert_eq!(updated.status, Status::Optimal, "{updated:?}");
         assert!((updated.x[0] - 1.0).abs() < 1e-6);
         assert!(updated.x[1].abs() < 1e-6);
+
+        solver
+            .set_row_bounds(Bounds::new(vec![3.0], vec![4.0]).unwrap())
+            .unwrap();
+        solver
+            .set_var_bounds(Bounds::new(vec![0.25, 0.5], vec![1.25, 2.5]).unwrap())
+            .unwrap();
+        let bounded = solver.solve();
+        assert_eq!(bounded.status, Status::Optimal, "{bounded:?}");
+        assert!((bounded.x[0] - 1.25).abs() < 1e-6);
+        assert!((bounded.x[1] - 1.75).abs() < 1e-6);
     }
 }
 

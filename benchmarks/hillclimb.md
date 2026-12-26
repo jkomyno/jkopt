@@ -212,3 +212,12 @@ the iteration counts, KKT residuals and objective errors common to
 all five runs of each build. A separate experiment sharing the
 matrices through reference counts slowed all six medians and was
 discarded. Timing ranges overlap for the retained change.
+
+### Reusing shifted bounds
+
+One vector per solve holds the four sides of the shifted row and
+variable bounds across restarts. On `cvxqp1_s` the solve went from
+123 allocations to 64 and 69,532 bytes to 38,332. On `cvxqp2_m`
+it went from 139 to 70 and 599,840 bytes to 311,840. Both peaks fell.
+The 120 checks matched the same [KKT values](results/climb/split-kkt.tsv).
+Reusing the solver after changing row and variable bounds also passed.

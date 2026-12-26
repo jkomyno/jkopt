@@ -146,19 +146,31 @@ impl Scaling {
 
     /// Scales row quantities such as row bounds; infinities are preserved.
     pub(crate) fn rows(&self, values: impl Iterator<Item = f64>) -> Vec<f64> {
+        self.scaled_rows(values).collect()
+    }
+
+    pub(super) fn scaled_rows(
+        &self,
+        values: impl Iterator<Item = f64>,
+    ) -> impl Iterator<Item = f64> {
         values
             .zip(&self.row)
             .map(|(value, r)| self.bound * r * value)
-            .collect()
     }
 
     /// Scales variable quantities such as variable bounds; infinities are
     /// preserved.
     pub(crate) fn vars(&self, values: impl Iterator<Item = f64>) -> Vec<f64> {
+        self.scaled_vars(values).collect()
+    }
+
+    pub(super) fn scaled_vars(
+        &self,
+        values: impl Iterator<Item = f64>,
+    ) -> impl Iterator<Item = f64> {
         values
             .zip(&self.col)
             .map(|(value, d)| self.bound * value / d)
-            .collect()
     }
 
     /// Scales row multipliers.

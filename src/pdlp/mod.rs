@@ -1559,6 +1559,7 @@ impl Pdhg {
         // The candidate in original units, the engine's correction, and the
         // products `A x` and `Aᵀ y` at the candidate.
         let mut candidate = Point::zero(problem);
+        let mut shifted_bounds = Vec::new();
         // Take ownership across awaits. A cancelled future leaves an empty
         // workspace, which the next solve can safely grow from scratch.
         let Workspace {
@@ -1742,7 +1743,14 @@ impl Pdhg {
                         problem.cones(),
                     )));
                 }
-                self.recenter(problem, center, &candidate, &products, refinement.as_mut());
+                self.recenter(
+                    problem,
+                    center,
+                    &candidate,
+                    &products,
+                    &mut shifted_bounds,
+                    refinement.as_mut(),
+                );
                 epoch_error = None;
             }
             // Checks are spaced geometrically at the start of an epoch, so a
@@ -2168,6 +2176,7 @@ impl Pdhg {
         center: &mut Point,
         candidate: &Point,
         products: &Products,
+        shifted_bounds: &mut Vec<f64>,
         refinement: Option<&mut Box<dyn Engine>>,
     ) {
         let Point { x, y } = candidate;
@@ -2193,6 +2202,21 @@ impl Pdhg {
             bounds.iter().zip(by).map(|(bound, by)| bound - by)
         }
 
+        shifted_bounds.clear();
+        shifted_bounds.reserve_exact(2 * (x.len() + y.len()));
+
+        for side in [rows.lower(), rows.upper()] {
+            shifted_bounds.extend(self.scaling.scaled_rows(shift(side, &products.activity)));
+        }
+
+        for side in [vars.lower(), vars.upper()] {
+            shifted_bounds.extend(self.scaling.scaled_vars(shift(side, x)));
+        }
+
+        let (row_lower, rest) = shifted_bounds.split_at(y.len());
+        let (row_upper, rest) = rest.split_at(y.len());
+        let (var_lower, var_upper) = rest.split_at(x.len());
+
         let mut reduced_cost: Vec<f64> = reduced_cost.collect();
         LorentzBoost::columns(&self.boosts, &mut reduced_cost, true);
 
@@ -2208,10 +2232,10 @@ impl Pdhg {
 
         refinement.unwrap_or(&mut self.engine).recenter(&Centered {
             objective: &self.scaling.objective(reduced_cost.into_iter()),
-            row_lower: &self.scaling.rows(shift(rows.lower(), &products.activity)),
-            row_upper: &self.scaling.rows(shift(rows.upper(), &products.activity)),
-            var_lower: &self.scaling.vars(shift(vars.lower(), x)),
-            var_upper: &self.scaling.vars(shift(vars.upper(), x)),
+            row_lower,
+            row_upper,
+            var_lower,
+            var_upper,
             dual_center: &self.scaling.duals(dual_center.into_iter()),
             cone_shift: &self.scaling.rows(cone_shift.into_iter()),
         });
