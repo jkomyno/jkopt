@@ -370,6 +370,11 @@ bounds have no Lean optimality proof.
   and 1e-8. On 48 new signed systems the reference checks rose
   from 36 to 47 and 45 to 48. At 1e-4 `held-768-6-3` still misses
   its exact objective by 6.05e-4.
+  [One more common multiplier and a delayed phase one](benchmarks/hillclimb.md#proving-conflicts-with-cancelling-prices)
+  recovered both remaining cycles and raised three-second proofs
+  from 21 to 78 on 78 weighted graphs. All 953 other feasible
+  LPs retained their solutions at both targets. The same 14 of
+  127 archive proofs needed the longer budget on both builds.
 - [ ] **Improve general SOCP coverage.** The [paired audit](benchmarks/results/conic-assignments.tsv)
   at 1e-6 and 0.5 s added eight schedules and retained nine chainsing
   models and sambal. Test assignment recovery on unseen inputs and

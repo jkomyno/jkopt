@@ -3507,3 +3507,82 @@ can be replayed with `git apply --unidiff-zero` at `328e086`.
 Use the [seven-hour commands](#seven-peak-hours-in-unit-commitment)
 for each pair. The fixed controls use `--time-limit 5 --node-limit
 100000`. The `loss-seed` series also uses `--column-order 317602`.
+
+## Proving conflicts with cancelling prices
+
+A cycle of inequalities can have a positive weighted sum that
+cancels every column and contradicts the right-hand sides. With
+free columns even a tiny uncancelled coefficient makes that
+combination insufficient as a proof. Two changes recovered all
+78 [generated conflicts](results/climb/hsd-ratio-proofs.tsv) in
+three seconds apiece.
+
+| Independent exact replays | Before | Common scale | Later phase one |
+| --- | ---: | ---: | ---: |
+| Six weighted cycles | 4 | 6 | 6 |
+| Other generated conflicts and unbounded LPs | 128 | 128 | 128 |
+| Netlib conflicts | 29 | 29 | 29 |
+| Dependency graphs | 8 | 38 | 42 |
+| New graphs with different weights, sizes and edges | 13 | 31 | 36 |
+
+The baseline includes the [earlier row price change](#row-prices-and-early-hsd-refinement).
+After the 64 direct multipliers, `328aee4` tries one additional
+scale computed from the component ratios, capped at 2²⁴.
+The original model checks the resulting vector. In three pairs,
+`balanced-12` went from a timeout after 29–31 million steps to
+411 steps. `balanced-16` went from a timeout after 24–26 million
+steps to 415 steps.
+
+The remaining graph misses all had zero objective. A finite
+candidate could precede a restart with zero homogeneous scale.
+`1d0ca1a` permits the existing single feasibility search when
+both the current and restart scales are zero and the certificate
+signal is strong. The total step and time budgets still apply.
+
+Across the two graph panels the first build also returned 37
+timeouts and [20 numerical optima](results/climb/hsd-ratio-approx.tsv).
+All 20 met the requested relative KKT tolerance of 1e-4. Their
+unscaled primal norms, using exact binary64 products before
+taking the norm, were 0.103 to 1.186. Only strictly separating
+witnesses count in the table. To check for false positives, the
+generator moves one row to equality or gives it 2⁻²² slack.
+All 246 exported graph witnesses across both paired comparisons
+failed on both feasible alternatives. All 1,248 runs on these
+alternatives passed at 1e-4 or 1e-8 with identical paired points.
+
+Across the other 953 feasible LPs, the [7,624 calls](results/climb/hsd-ratio-points.tsv)
+matched on status, iterations, objective, residuals and every
+exported coordinate at both targets. The two comparisons each
+changed total retired instructions by less than 0.011% per target.
+Repeating the middle worker changed them by over 0.06%. This
+does not establish a timing improvement.
+
+The separate 127-case archive gave the same 113 exact replays
+and 110 reference matches at three seconds in each build.
+After 14 retries at 30 seconds, all 127 exact witnesses matched
+byte for byte across the cumulative pair, with 124 reference
+matches. The [three input precision disagreements](hsd-exact.md#decimal-unboundedness)
+remain. Counts here distinguish exact certificate validity,
+elapsed time and agreement with the archive.
+
+For `scaled` series the workers are `base` then `scaled`. For
+`delayed` and `checked` they are `scaled` then `delayed`. For
+`cumulative` they are `base` then `delayed`. The middle worker
+appears twice on controls they share. The point table groups
+identical metrics by model and target. Comma-separated counters,
+times, positions and build indices follow `workers` in each row.
+The three workers used the priced patch on `25b6e41` and then the
+two Rust changes in sequence, with release `direct,threads`.
+
+```sh
+mise exec -- uv run --no-project scripts/replay_infeas.py "$before" "$after" \
+  --generated graph-transfer --seconds 3 --instructions
+mise exec -- uv run --no-project scripts/replay_hsd_controls.py "$before" "$after" \
+  --panel graph-transfer --seconds 3 --tolerance 1e-4 1e-8 \
+  --instructions --point-digest
+```
+
+Repeat with `graph` for the first 42 conflicts. To reproduce the
+cycle repeats use `--generated balanced --seconds 3 --rounds 3
+--instructions`. Run the [archive commands](hsd-exact.md) on
+both workers with `--seconds 3 30`.
