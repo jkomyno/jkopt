@@ -2529,10 +2529,13 @@ fn search(
                     if result.nodes == 1
                         && split.is_some()
                         && !dominated(bound, best)
-                        && let Some(point) =
+                        && let Some(point) = if reoptimize {
+                            repair::roundings(original, integer_columns, &lp.x, best, expired)
+                        } else {
                             repair::choices(original, integer_columns, &lp.x, expired).or_else(
                                 || repair::neighbors(original, integer_columns, &lp, best, expired),
                             )
+                        }
                         && sign * point.objective < best
                         && sign * point.objective >= bound
                     {

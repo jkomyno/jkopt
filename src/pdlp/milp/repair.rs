@@ -341,6 +341,57 @@ pub(super) fn choices(
     best
 }
 
+// The nearest integer in every column can violate a tight row. Try
+// all adjacent roundings of a small fractional root in the original box.
+pub(super) fn roundings(
+    p: &Problem,
+    ids: &[usize],
+    root: &[f64],
+    mut cutoff: f64,
+    stop: impl Fn() -> bool,
+) -> Option<Incumbent> {
+    let choices = ids
+        .iter()
+        .copied()
+        .filter(|&j| (root[j] - root[j].round()).abs() > 1e-6)
+        .take(9)
+        .collect::<Vec<_>>();
+
+    let trials = 1 << choices.len();
+
+    if choices.len() > 8 || p.constraints().nnz() + p.num_vars() + p.num_rows() > 200_000 / trials {
+        return None;
+    }
+
+    let mut x = root.iter().map(|v| v.round()).collect::<Vec<_>>();
+    let sign = p.sense().sign();
+    let mut best = None;
+
+    for mask in 0..trials {
+        if stop() {
+            break;
+        }
+
+        for (i, &j) in choices.iter().enumerate() {
+            x[j] = if mask & (1 << i) == 0 {
+                root[j].floor()
+            } else {
+                root[j].ceil()
+            };
+        }
+
+        if sign * p.objective_value(&x) < cutoff
+            && let Some(point) = candidate(p, x.clone(), ids, 0.)
+            && sign * point.objective < cutoff
+        {
+            cutoff = sign * point.objective;
+            best = Some(point);
+        }
+    }
+
+    best
+}
+
 // Fixing the bits leaves independent intervals if each row contains at
 // most one continuous variable. Search the least expensive bits to change
 // at the LP prices. Only a full candidate check can improve the incumbent.

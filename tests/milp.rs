@@ -2095,6 +2095,43 @@ fn an_exactly_priced_slack_needs_no_finite_cap() {
 }
 
 #[test]
+fn rounding_counts_in_opposite_directions_covers_both_demands_at_the_root() {
+    // The LP buys 4/3 units from each cheap supplier. Rounding both
+    // down misses both demands. Buying one extra unit covers them.
+    let p = Problem::minimize(
+        vec![1., 1., 2., 3., 4., 2., 3., 4.],
+        Csr::from_triplets(
+            2,
+            8,
+            [
+                (0, 0, 2.),
+                (0, 1, 1.),
+                (0, 2, 1.),
+                (0, 3, 1.),
+                (0, 4, 1.),
+                (1, 0, 1.),
+                (1, 1, 2.),
+                (1, 5, 1.),
+                (1, 6, 1.),
+                (1, 7, 1.),
+            ],
+        )
+        .unwrap(),
+        Bounds::at_least(vec![4.; 2]).unwrap(),
+        Bounds::new(vec![0.; 8], vec![3.; 8]).unwrap(),
+    )
+    .unwrap();
+    let ids = (0..8).collect::<Vec<_>>();
+    let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
+    assert_eq!(result.status, MilpStatus::Optimal, "{result:?}");
+    assert!(result.first_incumbent_time.is_some());
+    assert_eq!(result.best_bound, Some(3.));
+    let point = result.incumbent.unwrap();
+    assert_eq!(point.objective, 3.);
+    assert_eq!(point.violation, 0.);
+}
+
+#[test]
 fn root_rounding_can_swap_jobs_and_reprice_overtime_in_both_senses() {
     // At least one job must run. The LP takes (2/3, 1/3), but rounding to
     // (1, 0) costs two hours of overtime. Swapping the jobs avoids both.
