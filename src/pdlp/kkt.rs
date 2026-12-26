@@ -24,6 +24,8 @@ pub(crate) struct Kkt {
     pub(crate) global_primal: f64,
     /// Relative dual infeasibility, scaled by the stationarity terms for QP.
     pub(crate) dual: f64,
+    /// Normwise residual before the per-column and per-cone checks.
+    pub(crate) global_dual: f64,
     /// Objective gap over `1 + |primal| + |dual|`. For quadratic objectives
     /// the gap's terms count at their size, so none can offset another.
     pub(crate) gap: f64,
@@ -366,19 +368,18 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
     } else {
         f64::NAN
     };
+    let global_dual = if dual_scale.is_finite() && cone_dual.is_finite() {
+        dual_norm.with_cones(cone_dual) / (1.0 + dual_scale)
+    } else {
+        f64::NAN
+    };
     Kkt {
         primal_objective: primal,
         dual_objective: dual,
         global_primal,
         primal: worse(global_primal, rowwise),
-        dual: if dual_scale.is_finite() && cone_dual.is_finite() {
-            worse(
-                column_dual,
-                dual_norm.with_cones(cone_dual) / (1.0 + dual_scale),
-            )
-        } else {
-            f64::NAN
-        },
+        global_dual,
+        dual: worse(column_dual, global_dual),
         gap: if gap > 0. && relative_gap == 0. {
             f64::from_bits(1)
         } else {
@@ -779,6 +780,7 @@ mod tests {
             primal: 0.0,
             global_primal: 0.0,
             dual: f64::NAN,
+            global_dual: f64::NAN,
             gap: 0.0,
             #[cfg(feature = "direct")]
             complementarity: 0.0,

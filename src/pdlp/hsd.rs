@@ -1888,14 +1888,15 @@ impl Session {
                 }
 
                 let pivots = 4 * (rows as u64 + cols as u64);
-                // Tiny dual residuals can hide inconsistent rows. Once the
-                // embedding has spent at least one pivot budget, also try
-                // simplex near convergence. Leave another such budget for
-                // HSD if the point still needs work and simplex fails.
-                let suspect = converged
-                    && kkt.primal > settings.tolerance * 0.01
-                    && kkt.dual < settings.tolerance.powi(2);
+                // A tiny normwise dual residual can hide inconsistent rows.
+                // A larger per-column error still counts for convergence,
+                // but must not suppress a search for a separating basis.
+                let check_primal = kkt.primal > settings.tolerance * 0.01;
+                let suspect =
+                    converged && check_primal && kkt.global_dual < settings.tolerance.powi(2);
 
+                // After one pivot budget also try simplex near convergence.
+                // Reserve another budget for HSD if simplex fails.
                 let near = iterations - spent.0 >= pivots
                     && kkt.worst() > settings.tolerance * 0.01
                     && (kkt.worst() <= 8. * settings.tolerance
@@ -1939,6 +1940,13 @@ impl Session {
 
                 if converged {
                     best = Some((x, y, kkt));
+
+                    if check_primal && iterations >= settings.iteration_limit {
+                        break (Status::IterationLimit, None);
+                    }
+                    if check_primal && settings.expired(start) {
+                        break (Status::TimeLimit, None);
+                    }
                     break (Status::Optimal, None);
                 }
 
@@ -2828,6 +2836,51 @@ mod tests {
         )
         .unwrap();
         let solution = solve(&problem);
+        assert_eq!(solution.status, Status::Infeasible);
+        assert!(solution.certificate.unwrap().verify(&problem));
+    }
+
+    #[test]
+    fn a_local_dual_residual_does_not_hide_inconsistent_equalities() {
+        // The free variable dominates the local price error. The unrelated
+        // costs make the normwise residual small at the first loose solution.
+        let mut cost = vec![100.; 150];
+        let mut lower = vec![0.; cost.len()];
+        let mut upper = vec![2.; cost.len()];
+        cost[1] = 1.;
+        lower[1] = f64::NEG_INFINITY;
+        upper[1] = f64::INFINITY;
+
+        let matrix = Csr::from_triplets(
+            2,
+            cost.len(),
+            [(0, 0, 1.), (0, 1, 1.), (1, 0, 1.), (1, 1, 1.)],
+        )
+        .unwrap();
+        let problem = Problem::minimize(
+            cost,
+            matrix,
+            Bounds::equal_to(vec![1., 1.00001]).unwrap(),
+            Bounds::new(lower, upper).unwrap(),
+        )
+        .unwrap();
+        let settings = Settings {
+            tolerance: 1e-4,
+            iteration_limit: 3000,
+            ..Settings::default()
+        };
+
+        for iteration_limit in [500, 600, 601, 602] {
+            let limited = Settings {
+                iteration_limit,
+                ..settings.clone()
+            };
+            let partial = Solver::new_hsd(&problem, limited).unwrap().solve();
+            assert_eq!(partial.status, Status::IterationLimit);
+            assert!(partial.certificate.is_none());
+        }
+
+        let solution = Solver::new_hsd(&problem, settings).unwrap().solve();
         assert_eq!(solution.status, Status::Infeasible);
         assert!(solution.certificate.unwrap().verify(&problem));
     }
