@@ -11,7 +11,7 @@ from pathlib import Path
 import cbf
 
 DATA = Path("benchmarks/results/climb/commitment-points")
-CASES = ("50_0_2_w", "50_0_3_w", "50_0_4_w", "50_0_5_w", "100_0_1_w", "100_0_5_w")
+CASES = ("50_0_1_w", "50_0_2_w", "50_0_3_w", "50_0_4_w", "50_0_5_w", "100_0_1_w", "100_0_5_w")
 
 
 def blocks(cones):

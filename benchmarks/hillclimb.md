@@ -1643,26 +1643,29 @@ together. The original time and node budgets apply separately.
 
 ### Exact feasible points below the reference
 
-The [six saved schedules](results/climb/commitment-points) include
-five one-second exports from the queue build and one from a search
-over simultaneous changes to three switches. Reconstructing
+The [seven saved schedules](results/climb/commitment-points) include
+five one-second exports from the queue build, one from three-switch
+exchanges and one from redistributing projected costs. Reconstructing
 flows from the near-binding rows changed no switches. The largest
-change to any of the 57,600 coordinates was 4.405e-14 or less.
+change to any of the 64,800 coordinates was 4.405e-14 or less.
 [Exact rational replay](results/climb/commitment-primal.tsv) checks all
-rows, variable bounds, rotated cones and 9,600 integer coordinates
-against the original decimal CBF coefficients. On four models the
+rows, variable bounds, rotated cones and 10,800 integer coordinates
+against the original decimal CBF coefficients. On five models the
 new feasible cost is lower than the published reference.
 
 | Model | Feasible cost | Published cost | Difference |
 | --- | ---: | ---: | ---: |
+| `50_0_1_w` | 8,559,848.546435 | 8,560,032.285896 | −183.739461 |
 | `50_0_4_w` | 8,391,124.695020 | 8,391,213.948059 | −89.253038 |
 | `50_0_5_w` | 9,965,933.953771 | 9,966,077.799150 | −143.845380 |
 | `100_0_1_w` | 17,326,134.315941 | 17,326,569.465358 | −435.149417 |
 | `100_0_5_w` | 17,251,496.973396 | 17,251,512.708225 | −15.734828 |
 
-All four exports timed out. The exact points establish upper bounds.
-The reference check and stopping rule are unchanged. The two closed
-cases have small positive differences of 0.02527 and 0.04152.
+Four of these exports timed out. The `50_0_1_w` export reached
+100,000 nodes with a bound of 8,559,269.06. The exact points
+establish upper bounds. The reference check and stopping rule
+are unchanged. On the other two schedules, `50_0_2_w` and
+`50_0_3_w`, costs exceeded the reference by 0.02527 and 0.04152.
 
 After fetching the [MISOCP inputs](misocp.md), regenerate the
 rational vectors and verify them a second time without reconstruction.
