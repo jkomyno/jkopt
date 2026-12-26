@@ -46,6 +46,76 @@ def triangular(index):
     return "\n".join(lines), sum(x * c for x, c in zip(point, cost, strict=True))
 
 
+def differences(magnitude, signs, scales, cost, bounds):
+    """Write signed differences. The diagonal is nonzero, fixing every variable."""
+    n = len(cost)
+    lines = [
+        "NAME difference",
+        "ROWS",
+        " N COST",
+        *(f" E R{i}" for i in range(n)),
+        "COLUMNS",
+    ]
+    for j in range(n):
+        lines.append(f" X{j} R{j} {scales[j] * signs[j]}")
+        if j + 1 < n:
+            lines.append(f" X{j} R{j + 1} {-scales[j + 1] * signs[j]}")
+        if cost[j]:
+            lines.append(f" X{j} COST {cost[j]}")
+    lines.append("RHS")
+    for j, x in enumerate(magnitude):
+        value = scales[j] * (x - (magnitude[j - 1] if j else 0.0))
+        if value:
+            lines.append(f" B R{j} {value}")
+    if bounds:
+        lines.extend(["BOUNDS", *bounds])
+    lines.extend(["ENDATA", ""])
+    return "\n".join(lines), sum(
+        c * x * sign for c, x, sign in zip(cost, magnitude, signs, strict=True)
+    )
+
+
+def sparse(n, stride, block):
+    """Control the density of nonzero prices and finite nonzero bounds."""
+    rng = random.Random((n * 100 + stride) * 100 + block)
+    charge = set(rng.sample(range(n), n // stride))
+    signs = [rng.choice((-1, 1)) for _ in range(n)]
+    scales = [rng.choice((-1, 1)) * 2.0 ** rng.randint(-3, 3) for _ in range(n)]
+    magnitude = [((j // block) * 5 + 3) % 8 / 8.0 for j in range(n)]
+    cost = [0.0] * n
+    bounds = []
+    for j in range(n):
+        if j in charge:
+            if rng.randrange(2):
+                cost[j] = rng.choice((-1, 1)) * rng.randint(1, 63) / 32
+            elif signs[j] > 0:
+                bounds.append(f" UP BOX X{j} 1")
+                continue
+            else:
+                bounds.extend([f" LO BOX X{j} -1", f" UP BOX X{j} 0"])
+                continue
+        if magnitude[j] == 0:
+            bounds.append(f" FX BOX X{j} 0")
+        elif rng.randrange(3) == 0:
+            bounds.append(f" FR BOX X{j}")
+        elif signs[j] < 0:
+            bounds.extend([f" MI BOX X{j}", f" UP BOX X{j} 0"])
+    return differences(magnitude, signs, scales, cost, bounds)
+
+
+def balanced_prices(n, stride, block, style):
+    """Opposing prices can magnify the effect of many small row errors."""
+    scales = (
+        [1.0] if style == 0 else [1.0, 0.03125 if style == 3 else 0.25, 2.0, 0.5, 4.0]
+    )
+    signs = [1.0] if style < 2 else [1.0, -1.0, 1.0]
+    prices = [-1.0, 1.0, 0.5, -0.5] if style != 3 else [1.0, -0.25, -0.5, -0.25]
+    point = [(0.375, 0.125, 0.875, 0.625)[(i // block) % 4] for i in range(n)]
+    cost = [prices[i // stride % 4] if i % stride == 0 else 0.0 for i in range(n)]
+    rows = [scales[i % len(scales)] * signs[i % len(signs)] for i in range(n)]
+    return differences(point, [1] * n, rows, cost, [])
+
+
 def generated(panel):
     if panel in hsd_alternatives.FEASIBLE:
         cases = hsd_alternatives.cases(panel, feasible=True)
@@ -54,6 +124,19 @@ def generated(panel):
     elif panel == "triangular":
         for i in range(24):
             yield f"tri{i}", i, triangular(i)
+    elif panel == "sparse":
+        shapes = product((64, 128, 256, 512), (1, 2, 8, 64), (1, 2, 16))
+        for i, (n, stride, block) in enumerate(shapes):
+            yield f"sparse-{n}-{stride}-{block}", i + 1, sparse(n, stride, block)
+    elif panel == "prices":
+        sizes = (16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512)
+        shapes = product(sizes, (1, 2, 4, 8), (2, 8, 64), range(4))
+        for i, (n, stride, block, style) in enumerate(shapes):
+            yield (
+                f"search-{n}-{stride}-{block}-{style}",
+                i,
+                balanced_prices(n, stride, block, style),
+            )
     else:
         for n, seed, scaled in product((32, 128, 512), range(874331, 874335), (0, 1)):
             yield (
@@ -69,7 +152,14 @@ def main():
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--seconds", type=float, default=60)
     parser.add_argument("--tolerance", type=float, nargs="+", default=[1e-8, 1e-4])
-    panels = ("netlib", "triangular", "flow", *hsd_alternatives.FEASIBLE)
+    panels = (
+        "netlib",
+        "triangular",
+        "flow",
+        "sparse",
+        "prices",
+        *hsd_alternatives.FEASIBLE,
+    )
     parser.add_argument("--panel", choices=panels, default="netlib")
     parser.add_argument(
         "--only", nargs="+", help="restrict to named cases in the panel"

@@ -4,8 +4,10 @@
 # ///
 """Cross-check the planted LP optima with an independent solver."""
 
+import math
 import tempfile
 import unittest
+from fractions import Fraction
 from pathlib import Path
 
 import highspy
@@ -51,12 +53,62 @@ class GeneratedControls(unittest.TestCase):
 
     def test_panel_sizes_and_paired_order(self):
         names = set()
-        for panel in ("triangular", "flow"):
+        counts = {"triangular": 24, "flow": 24, "sparse": 48, "prices": 528}
+        for panel, count in counts.items():
             trials = list(generated(panel))
-            self.assertEqual(len(trials), 24)
-            self.assertEqual(sum(parity % 2 for _, parity, _ in trials), 12)
+            self.assertEqual(len(trials), count)
+            self.assertEqual(sum(parity % 2 for _, parity, _ in trials), count // 2)
             names.update(name for name, _, _ in trials)
-        self.assertEqual(len(names), 48)
+        self.assertEqual(len(names), sum(counts.values()))
+
+    def test_difference_optima_by_rational_forward_substitution(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "differences.mps"
+            for panel in ("sparse", "prices"):
+                for name, _, (text, optimum) in generated(panel):
+                    with self.subTest(name=name):
+                        path.write_text(text)
+                        solver = highspy.Highs()
+                        solver.silent()
+                        self.assertEqual(
+                            solver.readModel(str(path)), highspy.HighsStatus.kOk
+                        )
+                        lp = solver.getLp()
+                        n, stride = map(int, name.split("-")[1:3])
+                        self.assertEqual((lp.num_row_, lp.num_col_), (n, n))
+                        matrix = lp.a_matrix_
+                        self.assertEqual(matrix.format_, highspy.MatrixFormat.kColwise)
+                        rhs = list(map(Fraction, lp.row_lower_))
+                        self.assertEqual(rhs, list(map(Fraction, lp.row_upper_)))
+                        value = terms = 0
+                        for j in range(n):
+                            start, end = matrix.start_[j : j + 2]
+                            column = dict(
+                                zip(
+                                    matrix.index_[start:end],
+                                    matrix.value_[start:end],
+                                    strict=True,
+                                )
+                            )
+                            self.assertEqual(
+                                set(column), {j, j + 1} if j + 1 < n else {j}
+                            )
+                            x = rhs[j] / Fraction(column[j])
+                            lo, hi, cost = (
+                                lp.col_lower_[j],
+                                lp.col_upper_[j],
+                                lp.col_cost_[j],
+                            )
+                            self.assertLessEqual(lo, x)
+                            self.assertLessEqual(x, hi)
+                            value += Fraction(cost) * x
+                            if j + 1 < n:
+                                rhs[j + 1] -= Fraction(column[j + 1]) * x
+                            terms += any(
+                                t != 0 and math.isfinite(t) for t in (lo, hi, cost)
+                            )
+                        self.assertEqual(value, Fraction(optimum))
+                        self.assertEqual(terms, n // stride)
 
     def test_planted_cost(self):
         with tempfile.TemporaryDirectory() as work:
