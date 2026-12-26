@@ -493,3 +493,16 @@ and landed first to protect short calls. Without the guard, 5/10
 calls returned within 50 ms. With it, 10/10 did. At one second all
 ten costs and bounds matched. These are deadline observations on a
 shared machine, with no hard real-time guarantee.
+
+### Transferring output across periods
+
+Starting from a checked schedule, add the same amount to one generator
+and subtract it from another over a contiguous interval. This keeps
+total demand and internal ramps unchanged. The solver minimizes a
+one-dimensional quadratic subject to the capacity limits and both end
+ramps, then rechecks the full schedule before replacing the incumbent.
+
+The `block-guard` build reduced all ten costs while keeping the bounds
+from `fast`. Total cost fell by 2,275.11. The median gap fell from
+0.055459% to 0.053349%. All ten still timed out. Both short panels
+returned ten feasible schedules on time.

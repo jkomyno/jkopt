@@ -353,3 +353,36 @@ pub(super) fn solve(p: &Problem, ints: &[usize], stop: impl Fn() -> bool) -> Opt
     }
     Some(x)
 }
+
+#[cfg(test)]
+fn generator(periods: usize, initial: bool, hold: usize) -> Unit {
+    let cells = (0..periods)
+        .map(|_| Cell {
+            gate: 0,
+            flow: 1,
+            epi: 2,
+            start: 3,
+            charge: 4,
+            capacity: 5,
+            fee: 2.,
+            initial,
+        })
+        .collect();
+    Unit {
+        cells,
+        low: 1.,
+        range: 4.,
+        fixed: 3.,
+        linear: 4.,
+        square: 16.,
+        fee: 2.,
+        initial,
+        hold,
+        up: 2,
+        down: 2,
+        rise: 1.,
+        fall: 1.,
+        from: if initial { 2. } else { 0. },
+        to: if initial { 3. } else { 0. },
+    }
+}

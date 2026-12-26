@@ -312,6 +312,66 @@ impl Fleet {
         Some(x)
     }
 
+    // Clearing individual periods can stall on a chain of tight ramps.
+    // Keep the checked commitment and transfer blocks of power instead.
+    fn redispatch(&self, x: &[f64], work: &mut Work<'_>) -> Option<Vec<f64>> {
+        let mut output = Vec::with_capacity(self.units.len());
+        let mut caps = Vec::with_capacity(self.units.len());
+
+        for unit in &self.units {
+            let mut mask = 0;
+            let mut power = Vec::with_capacity(unit.cells.len());
+
+            for (t, cell) in unit.cells.iter().enumerate() {
+                if x[cell.gate] == 1. {
+                    mask |= 1 << t;
+                }
+                power.push(x[cell.flow] * unit.range);
+            }
+            caps.push(unit.envelope(mask));
+            output.push(power);
+        }
+
+        let mut changed = false;
+
+        for _ in 0..16 {
+            if !work.take() {
+                break;
+            }
+            let mut moved = false;
+
+            for (i, a) in self.units.iter().enumerate() {
+                if (work.stop)() {
+                    return None;
+                }
+                let (left, right) = output.split_at_mut(i + 1);
+
+                for (j, q) in right.iter_mut().enumerate() {
+                    let k = i + 1 + j;
+                    moved |= transfer(a, &mut left[i], &caps[i], &self.units[k], q, &caps[k]);
+                }
+            }
+            if !moved {
+                break;
+            }
+            changed = true;
+        }
+
+        if !changed || (work.stop)() {
+            return None;
+        }
+        let mut candidate = x.to_vec();
+
+        for (unit, power) in self.units.iter().zip(output) {
+            for (cell, q) in unit.cells.iter().zip(power) {
+                let w = q / unit.range;
+                candidate[cell.flow] = w;
+                candidate[cell.epi] = 0.5 * w * w;
+            }
+        }
+        Some(candidate)
+    }
+
     pub(super) fn search(
         &self,
         p: &Problem,
@@ -439,13 +499,108 @@ impl Fleet {
         let lower = self
             .initial_bound(prices.center, work)
             .map_or(prices.lower, |b| prices.lower.max(b));
+
+        if work.nodes < work.limit
+            && !(work.stop)()
+            && let Some(x) = &point
+            && let Some(candidate) = self.redispatch(x, work)
+            && let Some(pt) = lift(p, ints, candidate, tol)
+            && pt.objective < value
+        {
+            point = Some(pt.x);
+        }
         (point, Some((lower + p.offset()).next_down()))
     }
 }
 
+// Add delta to p and subtract it from q throughout [start,end). This
+// preserves the load and all interior ramps. Clip the one-dimensional
+// quadratic minimizer by each output range and the two boundary ramps.
+fn transfer(
+    a: &Unit,
+    p: &mut [f64],
+    cap_a: &[f64],
+    b: &Unit,
+    q: &mut [f64],
+    cap_b: &[f64],
+) -> bool {
+    let (ca, cb) = (a.supply_slope().recip(), b.supply_slope().recip());
+    let mut gain = 0.;
+    let mut best = None;
+
+    for start in 0..p.len() {
+        let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+
+        if start > 0 {
+            let prev = p[start - 1] - p[start];
+            let other = q[start] - q[start - 1];
+            lo = (prev - a.fall).max(other - b.rise);
+            hi = (prev + a.rise).min(other + b.fall);
+        }
+        let mut gradient = 0.;
+
+        for t in start..p.len() {
+            lo = lo.max(a.minimum(t) - p[t]).max(q[t] - cap_b[t]);
+            hi = hi.min(cap_a[t] - p[t]).min(q[t] - b.minimum(t));
+            if lo >= hi {
+                break;
+            }
+            gradient += a.linear / a.range + ca * p[t] - b.linear / b.range - cb * q[t];
+            let (mut l, mut u) = (lo, hi);
+
+            if t + 1 < p.len() {
+                let next = p[t + 1] - p[t];
+                let other = q[t] - q[t + 1];
+                l = l.max(next - a.rise).max(other - b.fall);
+                u = u.min(next + a.fall).min(other + b.rise);
+            }
+            if l >= u {
+                continue;
+            }
+
+            let curvature = (ca + cb) * (t + 1 - start) as f64;
+            let delta = (-gradient / curvature).clamp(l, u);
+            let saving = -delta * (gradient + 0.5 * curvature * delta);
+            if saving > gain {
+                gain = saving;
+                best = Some((start..=t, delta));
+            }
+        }
+    }
+
+    let Some((range, delta)) = best else {
+        return false;
+    };
+    for t in range {
+        p[t] += delta;
+        q[t] -= delta;
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Supply;
+    use super::super::generator;
+    use super::{Supply, transfer};
+
+    #[test]
+    fn paired_transfer_moves_tight_ramps_together() {
+        let mut a = generator(3, true, 3);
+        let mut b = generator(3, true, 3);
+        a.from = 0.;
+        b.from = 0.;
+        b.linear = 44.;
+        let caps = [2., 3., 4.];
+        let mut left = [1., 2., 3.];
+        let mut right = left;
+
+        // Both generators rise at the limit. Moving only one period
+        // would violate one of those ramps.
+        assert!(transfer(&a, &mut left, &caps, &b, &mut right, &caps));
+        assert_eq!(left, [2., 3., 4.]);
+        assert_eq!(right, [0., 1., 2.]);
+        assert!(!transfer(&a, &mut left, &caps, &b, &mut right, &caps));
+    }
 
     #[test]
     fn excluding_a_unit_removes_both_endpoints_and_its_minimum() {
