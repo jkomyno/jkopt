@@ -1738,14 +1738,22 @@ fn phase_one_proof(
     iterations: &mut u64,
 ) -> Option<Certificate> {
     let mut budget = settings.clone();
+    // A wide, bounded LP can need several passes over the columns.
+    // Scale this probe with size while preserving the half-budget cap.
+    let open = open_box(problem);
+    let pivots = if open {
+        32_768
+    } else {
+        (2 * (problem.num_rows() as u64 + problem.num_vars() as u64)).clamp(32_768, 65_536)
+    };
     budget.iteration_limit =
-        *iterations + ((settings.iteration_limit - *iterations) / 2).min(32768);
+        *iterations + ((settings.iteration_limit - *iterations) / 2).min(pivots);
 
     budget.time_limit = settings.time_limit.map(|t| {
         let elapsed = start.elapsed().min(t);
         let third = (t - elapsed) / 3;
 
-        if prices.is_some() && open_box(problem) {
+        if prices.is_some() && open {
             elapsed + third
         } else {
             // Preserve the short probe on small budgets. With more
@@ -1760,7 +1768,7 @@ fn phase_one_proof(
             (phase, Some(rows))
         } else {
             // Before the first HSD step, require a reduction to justify a probe.
-            if (prices.is_none() && open_box(problem)) || budget.expired(start) {
+            if (prices.is_none() && open) || budget.expired(start) {
                 return None;
             }
 
