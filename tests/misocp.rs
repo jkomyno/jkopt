@@ -432,3 +432,12 @@ fn shared_denominator_respects_cardinality_and_objective_offset() {
         assert!((r.incumbent.unwrap().objective - best).abs() < 1e-10);
     }
 }
+
+#[path = "misocp/portfolio.rs"]
+mod portfolio;
+
+#[path = "misocp/service.rs"]
+mod service;
+
+#[path = "misocp/dispatch.rs"]
+mod dispatch;

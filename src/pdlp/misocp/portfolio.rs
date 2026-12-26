@@ -1,13 +1,30 @@
 //! Sparse simplex portfolios with affine risk limits ||V x|| <= r'x - b.
-//! Search small supports on the minimum-variance frontier. No lower bound
-//! is inferred from this local search.
+//! Get a feasible mix on small supports, then bound all supports with
+//! a separating direction for the tightest risk limit.
 
-use super::{Problem, seed::equality};
+mod search;
+
+use super::{Problem, Search, seed::equality};
+
+const MAX_SUPPORT: usize = 20;
 
 struct Risk {
     gram: Vec<f64>,
     floor: f64,
     copies: Vec<(usize, usize)>,
+}
+
+impl Risk {
+    fn exposure(&self, n: usize, ids: &[usize], weights: &[f64]) -> f64 {
+        let mut variance = 0.;
+
+        for (&i, &a) in ids.iter().zip(weights) {
+            for (&j, &b) in ids.iter().zip(weights) {
+                variance += a * b * self.gram[i * n + j];
+            }
+        }
+        variance.max(0.).sqrt() + self.floor
+    }
 }
 
 struct Mix {
@@ -33,6 +50,10 @@ fn risk(
             return None;
         };
         let j = *j as usize;
+
+        if index[j].is_some() {
+            return None;
+        }
         let r = eq[j]?;
         let rhs = equality(p, r)?;
         copies.push((j, r));
@@ -42,6 +63,9 @@ fn risk(
 
         for (&c, &w) in cols.iter().zip(a) {
             if c as usize != j {
+                if w != 0. && !(w * w).is_normal() {
+                    return None;
+                }
                 v[index[c as usize]?] = w;
             }
         }
@@ -63,6 +87,10 @@ fn risk(
                 }
             }
         }
+    }
+
+    if gram.iter().any(|entry| !entry.is_finite()) {
+        return None;
     }
 
     Some(Risk {
@@ -161,16 +189,10 @@ fn improve(best: &mut Mix, ids: &[usize], risks: &[Risk], ret: &[f64]) {
             continue;
         }
 
-        if risks.iter().all(|q| {
-            let mut var = 0.;
-
-            for (&i, &a) in ids.iter().zip(&weights) {
-                for (&j, &b) in ids.iter().zip(&weights) {
-                    var += a * b * q.gram[i * ret.len() + j];
-                }
-            }
-            var.max(0.).sqrt() <= value - q.floor + 1e-11
-        }) {
+        if risks
+            .iter()
+            .all(|q| q.exposure(ret.len(), ids, &weights) <= value + 1e-11)
+        {
             *best = Mix {
                 ids: ids.to_vec(),
                 weights,
@@ -180,7 +202,13 @@ fn improve(best: &mut Mix, ids: &[usize], risks: &[Risk], ret: &[f64]) {
     }
 }
 
-pub(super) fn solve(p: &Problem, ints: &[usize], stop: impl Fn() -> bool) -> Option<Vec<f64>> {
+pub(super) fn solve(
+    p: &Problem,
+    ints: &[usize],
+    tol: f64,
+    budget: u64,
+    stop: impl Fn() -> bool,
+) -> Option<Search> {
     let n = ints.len();
 
     if !(2..=256).contains(&n)
@@ -232,7 +260,12 @@ pub(super) fn solve(p: &Problem, ints: &[usize], stop: impl Fn() -> bool) -> Opt
         }
     }
 
-    let limit = cap?.min(20);
+    let limit = cap?.min(n);
+
+    if !(1..=MAX_SUPPORT).contains(&limit) {
+        return None;
+    }
+
     let assets = assets.into_iter().collect::<Option<Vec<_>>>()?;
     let ret: Vec<_> = assets
         .iter()
@@ -242,7 +275,29 @@ pub(super) fn solve(p: &Problem, ints: &[usize], stop: impl Fn() -> bool) -> Opt
     let mut index = vec![None; p.num_vars()];
 
     for (i, &j) in assets.iter().enumerate() {
-        index[j] = Some(i);
+        if index[j].replace(i).is_some() || gate[j].is_some() || p.var_bounds().lower()[j] < 0. {
+            return None;
+        }
+    }
+
+    // Nonnegative weights with x_i <= z_i and integer z_i need a distinct
+    // gate for each positive weight. No other column may change the return.
+    let simplex = (0..p.num_rows()).any(|r| {
+        let (cols, a) = p.constraints().row(r);
+        equality(p, r) == Some(1.)
+            && cols.len() == n
+            && cols.iter().all(|&j| index[j as usize].is_some())
+            && a.iter().all(|&v| v == 1.)
+    });
+
+    if !simplex
+        || p.objective().iter().enumerate().any(|(j, &c)| {
+            c != 0.
+                && index[j].is_none()
+                && (p.var_bounds().lower()[j] != 0. || p.var_bounds().upper()[j] != 0.)
+        })
+    {
+        return None;
     }
 
     let mut risks = Vec::new();
@@ -299,6 +354,10 @@ pub(super) fn solve(p: &Problem, ints: &[usize], stop: impl Fn() -> bool) -> Opt
         return None;
     }
 
+    let sign = p.sense().sign();
+    let margin = 0.8 * tol * (best.value - sign * p.offset()).abs().max(1.);
+    let (upper, nodes) = search::bound(&risks, &ret, &mut best, limit, margin, budget, stop);
+
     let mut x = vec![0.; p.num_vars()];
 
     for (&i, w) in best.ids.iter().zip(best.weights) {
@@ -318,5 +377,9 @@ pub(super) fn solve(p: &Problem, ints: &[usize], stop: impl Fn() -> bool) -> Opt
         }
     }
 
-    Some(x)
+    Some(Search {
+        point: Some(x),
+        bound: Some(sign * (sign * p.offset() - upper).next_down()),
+        nodes,
+    })
 }

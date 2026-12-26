@@ -1,0 +1,197 @@
+use super::{
+    Bounds, Csr, MilpStatus, MisocpMethod, Problem, SecondOrderCone, Settings, settings,
+    solve_misocp,
+};
+
+fn grid(first_load: f64, omit_transition: bool) -> Problem {
+    let mut lo = vec![];
+    let mut hi = vec![];
+    let mut entries = vec![];
+    let mut row = |l, h, terms: Vec<(usize, f64)>| {
+        let i = lo.len();
+        lo.push(l);
+        hi.push(h);
+        entries.extend(terms.into_iter().map(|(j, a)| (i, j, a)));
+
+        i
+    };
+
+    let mut c = vec![0.; 48];
+    let mut cones = Vec::new();
+    let inf = f64::INFINITY;
+
+    for (t, load) in [first_load, 3., 7., 3.].into_iter().enumerate() {
+        row(
+            load,
+            load,
+            vec![(t, 1.), (4 + t, 1.), (16 + t, 4.), (20 + t, 4.)],
+        );
+    }
+
+    for i in 0..8 {
+        let start = 8 + i;
+        let flow = 16 + i;
+        let cap = 24 + i;
+        let fee = 32 + i;
+        let square = 40 + i;
+        c[i] = if i < 4 { 5. } else { 8. };
+        c[flow] = 4.;
+        c[fee] = 1.;
+        c[square] = 8.;
+        row(-inf, 1., vec![(i, 1.)]);
+        row(-inf, 0., vec![(flow, 1.), (cap, -1.)]);
+        row(0., 0., vec![(i, -1.), (cap, 1.)]);
+        let mut charge = vec![(i, -2.), (fee, 1.)];
+
+        let mut transition = vec![(i, 1.), (start, -1.)];
+
+        let mut up = vec![(i, -1.), (start, 1.)];
+
+        let mut down = vec![(start, 1.)];
+
+        let mut rise = vec![(i, 1.), (start, -1.), (flow, 4.)];
+
+        let mut fall = vec![(i, -4.), (start, -1.), (flow, -4.)];
+
+        if i % 4 != 0 {
+            charge.push((i - 1, 2.));
+            transition.push((i - 1, -1.));
+            up.push((start - 1, 1.));
+            down.push((i - 1, 1.));
+            rise.extend([(i - 1, -5.), (flow - 1, -4.)]);
+            fall.push((flow - 1, 4.));
+        }
+        row(0., inf, charge);
+
+        if !omit_transition || i != 2 {
+            row(-inf, 0., transition);
+        }
+
+        row(-inf, 0., up);
+        row(-inf, 1., down);
+        row(-inf, 0., rise);
+        row(-inf, 0., fall);
+
+        let a = std::f64::consts::FRAC_1_SQRT_2;
+        let first = row(-inf, inf, vec![(i, a), (square, a)]);
+        row(-inf, inf, vec![(i, a), (square, -a)]);
+        row(-inf, inf, vec![(flow, 1.)]);
+        cones.push(SecondOrderCone::new(first, vec![0.; 3]).unwrap());
+    }
+
+    let a = Csr::from_triplets(lo.len(), 48, entries).unwrap();
+
+    Problem::minimize(
+        c,
+        a,
+        Bounds::new(lo, hi).unwrap(),
+        Bounds::new(vec![0.; 48], vec![inf; 48]).unwrap(),
+    )
+    .unwrap()
+    .with_cones(cones)
+    .unwrap()
+    .with_offset(-3.)
+    .unwrap()
+}
+
+#[test]
+fn commitment_respects_starts_shutdowns_and_balance() {
+    // At t=0 only one unit can be on. At t=2 both have to produce above
+    // minimum, so the second must start at t=1 and neither can shut down.
+    // At t=1 the starting unit supplies only its minimum. At t=2 and
+    // t=3 equal marginal costs split the remaining load evenly.
+    let p = grid(1., false);
+    let s = solve_misocp(
+        &p,
+        &[6, 1, 7, 4, 0, 2, 5, 3],
+        settings(),
+        80,
+        MisocpMethod::Auto,
+    )
+    .unwrap();
+
+    let runs = 4. * 5. + 3. * 8. + 2. * 2.;
+    let excess = [0.25, 0.625, 0.625, 0.125, 0.125];
+    let optimum = runs + excess.iter().map(|x| 4. * x * (1. + x)).sum::<f64>() - 3.;
+    let pt = s
+        .incumbent
+        .as_ref()
+        .unwrap_or_else(|| panic!("no dispatch in {s:?}"));
+    assert!((pt.objective - optimum).abs() < 1e-8, "{s:?}");
+    assert_eq!(pt.x[..8], [1., 1., 1., 1., 0., 1., 1., 1.]);
+    assert!(pt.violation < 1e-8);
+    assert!(
+        s.best_bound
+            .is_some_and(|b| b <= optimum + 1e-10 && b > 40.),
+        "{s:?}"
+    );
+
+    if s.status == MilpStatus::Optimal {
+        assert!((s.best_bound.unwrap() - optimum).abs() <= 1e-6 * optimum);
+    }
+
+    assert!(s.nodes <= 80);
+}
+
+#[test]
+fn interrupted_commitment_keeps_the_price_bound_and_counts_work() {
+    let p = grid(1., false);
+    let ids: Vec<_> = (0..8).collect();
+
+    for (limit, iterations, status) in [
+        (1, 100, MilpStatus::NodeLimit),
+        (100, 1, MilpStatus::IterationLimit),
+    ] {
+        let s = solve_misocp(
+            &p,
+            &ids,
+            Settings {
+                iteration_limit: iterations,
+                ..settings()
+            },
+            limit,
+            MisocpMethod::Auto,
+        )
+        .unwrap();
+        assert_eq!(s.status, status);
+        assert_eq!((s.nodes, s.iterations), (1, 1));
+        assert!(
+            s.best_bound.is_some_and(|b| b.is_finite() && b <= 55.5),
+            "{s:?}"
+        );
+        assert!(s.incumbent.is_none());
+    }
+}
+
+#[test]
+fn incomplete_transition_rows_disable_commitment_pricing() {
+    let ids: Vec<_> = (0..8).collect();
+    let s = solve_misocp(
+        &grid(2., true),
+        &ids,
+        Settings {
+            iteration_limit: 1,
+            ..settings()
+        },
+        100,
+        MisocpMethod::Auto,
+    )
+    .unwrap();
+    assert_ne!(s.status, MilpStatus::Optimal, "{s:?}");
+    assert!(s.best_bound.is_none(), "{s:?}");
+}
+
+#[test]
+fn two_nodes_cover_a_feasible_dispatch_and_a_price_pass() {
+    let ids: Vec<_> = (0..8).collect();
+    let s = solve_misocp(&grid(2., false), &ids, settings(), 2, MisocpMethod::Auto).unwrap();
+    assert_eq!(s.status, MilpStatus::NodeLimit);
+    assert_eq!((s.nodes, s.iterations), (2, 2));
+    let pt = s.incumbent.unwrap();
+    assert_eq!(pt.x[..8], [1.; 8]);
+    assert!(pt.violation < 1e-8);
+    assert!(
+        s.best_bound
+            .is_some_and(|b| b.is_finite() && b <= pt.objective)
+    );
+}

@@ -1,9 +1,12 @@
 //! Single-source service assignment. Choose the fastest available tier,
 //! insert the largest jobs first and rebalance by marginal queue cost.
 
-use super::{Problem, seed::equality};
+mod partition;
+
+use super::{Problem, Search, seed::equality};
 
 struct Server {
+    balance: usize,
     rate: f64,
     load: f64,
     utilization: usize,
@@ -20,7 +23,12 @@ impl Server {
     }
 }
 
-pub(super) fn solve(p: &Problem, ints: &[usize], stop: impl Fn() -> bool) -> Option<Vec<f64>> {
+pub(super) fn solve(
+    p: &Problem,
+    ints: &[usize],
+    budget: u64,
+    stop: impl Fn() -> bool,
+) -> Option<Search> {
     if ints.len() <= p.cones().len()
         || ints.len() > 4096
         || p.cones().iter().any(|c| c.offset() != [0.; 3])
@@ -95,6 +103,7 @@ pub(super) fn solve(p: &Problem, ints: &[usize], stop: impl Fn() -> bool) -> Opt
         }
         let u = fastest?;
         servers.push(Server {
+            balance: r,
             rate,
             load: 0.,
             utilization: u,
@@ -158,8 +167,39 @@ pub(super) fn solve(p: &Problem, ints: &[usize], stop: impl Fn() -> bool) -> Opt
         }
     }
 
+    let mut nodes = 0;
+    let mut bound = None;
+
+    if let Some(model) = partition::detect(p, &jobs, &servers, &discrete) {
+        let upper = servers
+            .iter()
+            .map(|s| p.objective()[s.gate] + s.cost(p, s.load))
+            .sum::<f64>()
+            + x.iter().zip(p.objective()).map(|(a, b)| a * b).sum::<f64>();
+        let result = model.solve(upper, budget, &stop);
+        nodes = result.nodes;
+        bound = Some((result.lower + p.offset()).next_down());
+
+        if let Some(groups) = result.groups {
+            for s in &mut servers {
+                s.load = 0.;
+            }
+            for (i, job) in jobs.iter().enumerate() {
+                for &j in *job {
+                    let (site, w) = assignments[j as usize]?;
+                    let chosen = groups[site] & (1 << i) != 0;
+                    x[j as usize] = f64::from(chosen);
+
+                    if chosen {
+                        servers[site].load += w;
+                    }
+                }
+            }
+        }
+    }
+
     for s in servers {
-        x[s.gate] = 1.;
+        x[s.gate] = f64::from(bound.is_none() || s.load > 0.);
         x[s.utilization] = s.load.max(0.) / s.rate;
         x[s.delay] = s.load.max(0.) / (s.rate - s.load);
     }
@@ -182,5 +222,9 @@ pub(super) fn solve(p: &Problem, ints: &[usize], stop: impl Fn() -> bool) -> Opt
         }
     }
 
-    Some(x)
+    Some(Search {
+        point: Some(x),
+        bound,
+        nodes,
+    })
 }

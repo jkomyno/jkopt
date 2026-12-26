@@ -9,6 +9,15 @@ original model, including rotated cones.
 
 ## Automatic selection
 
+The [December 26 comparison](misocp-search.md) revisits all 28 earlier
+timeouts under the same one-second limit. The new portfolio and service
+searches close 18 more numerical gaps. **26 of 47 models pass all checks**.
+Ten unit-commitment gaps remain open. Eleven closed results disagree with
+the published objectives, including four service assignments checked
+separately with [decimal input arithmetic](misocp-search.md#independent-service-check).
+
+## Earlier comparison with SCIP
+
 On the [paired 47-model run](results/misocp-structured.tsv), jkopt
 returned a checked feasible point on every model and closed 19 numerical
 gaps. **12 of 47 passed the unchanged reference check**, up from 1 of 47.
@@ -47,8 +56,8 @@ was below `8e-17` and every integer coordinate was integral.
 | Unit commitment | 10 | 0 | All timed out. Median relative objective error was 11.11%. |
 
 All 47 models informed development. These are measurements on this panel,
-with different settings from ASU's hour-long runs. The 28 timeouts remain
-unresolved. A feasible point alone gives no guarantee of optimality.
+with different settings from ASU's hour-long runs. This version timed out
+28 times. A feasible point alone gives no guarantee of optimality.
 
 ### Independent shipping check
 
@@ -85,11 +94,14 @@ outward to enclose the remaining costs.
   number of further additions. The [primal heuristic](../src/pdlp/misocp/seed.rs)
   propagates equality rows and tightens rotated cones.
 * [Portfolio](../src/pdlp/misocp/portfolio.rs) tries additions and swaps
-  on small supports using their minimum-variance frontiers.
-  [Service assignment](../src/pdlp/misocp/queue.rs) balances jobs by delay
-  cost. [Dispatch](../src/pdlp/misocp/dispatch.rs) projects available
-  generation onto ramp and demand rows. These heuristics supply candidates
-  to check, with the general MILP search still responsible for bounds.
+  on small supports using their minimum-variance frontiers. It bounds
+  unvisited supports with a separating direction.
+* [Service assignment](../src/pdlp/misocp/queue.rs) balances jobs by
+  delay cost, then searches for disjoint groups covering every job.
+* [Unit commitment](../src/pdlp/misocp/dispatch.rs) prices demand and
+  ramp limits, compares schedules and balances actual power output.
+  The [search details](misocp-search.md#how-the-searches-work) explain
+  the model checks, bounds and limits of the three additions.
 
 The solver detects structure from the coefficients and checks reconstructions
 against the original problem. For an incumbent already checked, jkopt reserves
@@ -227,6 +239,7 @@ mise exec -- uv run scripts/compare_misocp.py --fetch-only
 mise exec -- uv run scripts/compare_misocp.py --method auto > /tmp/misocp-structured.tsv
 mise exec -- uv run scripts/compare_misocp.py --solver jkopt --method auto --rounds 2 > /tmp/misocp-structured-repeats.tsv
 mise exec -- python scripts/check_quadratic_shipping.py > /tmp/misocp-shipping-bounds.tsv
+mise exec -- python scripts/check_service_assignment.py > /tmp/misocp-service-bounds.tsv
 mise exec -- uv run scripts/compare_misocp.py --solver jkopt --method auto --case pp-n100-d10 --rounds 5 > /tmp/misocp-allocation.tsv
 mise exec -- uv run scripts/compare_misocp.py --method auto --method oa --method separated --case pp-n100-d10 --rounds 5 > /tmp/misocp-ablation.tsv
 mise exec -- uv run scripts/compare_misocp.py --method oa --method separated --time-limit 1 > /tmp/misocp.tsv

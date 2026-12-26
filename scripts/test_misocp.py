@@ -8,6 +8,7 @@
 
 import tempfile
 from fractions import Fraction
+from itertools import product
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ from unittest.mock import patch
 import bench_binary
 import cbf
 import check_quadratic_shipping as shipping
+import check_service_assignment as service
 import compare_cblib as continuous
 import compare_misocp as mixed
 import numpy as np
@@ -123,6 +125,25 @@ class Misocp(unittest.TestCase):
             self.assertLessEqual(lo, min(values))
             self.assertGreaterEqual(hi, min(values))
             self.assertLess(hi - lo, 10000)
+
+    def test_service_intervals_include_enumerated_optima(self):
+        for n in range(2, 8):
+            weights = [3 + i % 4 for i in range(n)]
+            rates = [12, 14, 17]
+            fees = [23, 45, 37]
+            delays = [83, 91, 73]
+            costs = [[5 + (i*7+s*11) % 17 for i in range(n)] for s in range(3)]
+            values = []
+            for choices in product(range(3), repeat=n):
+                loads = [sum(w for w, j in zip(weights, choices) if j == s) for s in range(3)]
+                if all(w < r for w, r in zip(loads, rates)):
+                    direct = sum(costs[s][i] for i, s in enumerate(choices))
+                    values.append(direct + sum(f + Fraction(d*w, r-w)
+                                               for w, r, f, d in zip(loads, rates, fees, delays) if w))
+            lo, hi = service.enclose(weights, rates, fees, delays, costs)
+            self.assertLessEqual(lo, min(values))
+            self.assertGreaterEqual(hi, min(values))
+            self.assertEqual(hi - lo, len(rates))
 
     def test_bad_archive_is_not_cached(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(mixed, "CACHE", Path(tmp)), \

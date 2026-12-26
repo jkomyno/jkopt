@@ -7,7 +7,7 @@
 | Suite | Local runner and results |
 | --- | --- |
 | [Large SOCP](large-socp.md) | 18 CBLIB models, with a resumable downloader and comparisons against Clarabel, SCS and ECOS |
-| [MISOCP](misocp.md) | 47 mixed-integer models, automatic selection and SCIP, with [independent objective intervals for eight shipping models](misocp.md#independent-shipping-check) |
+| [MISOCP](misocp.md) | [Paired CPU runs](misocp-search.md) on 47 models, earlier SCIP comparisons and independent objective intervals for [shipping](misocp.md#independent-shipping-check) and [service assignment](misocp-search.md#independent-service-check) |
 | [LPfeas, LPopt, MILP, convex QP and NLP](mittelmann.md) | Selected public inputs, LP basis checks and two translated AMPL problems |
 
 ## Compare solvers by family

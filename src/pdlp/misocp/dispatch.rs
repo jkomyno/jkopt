@@ -1,8 +1,181 @@
-//! Try all available units online, recover start-up and capacity variables,
-//! project the remaining flows onto the original linear rows, then lift
-//! their quadratic costs. This heuristic supplies no objective bound.
+//! Unit commitment on a common time grid. Price each period, then repair
+//! the discrete schedule and balance the output with the original ramps.
+//! Other switched cone models still use the projection heuristic.
 
-use super::Problem;
+mod model;
+mod prices;
+mod schedule;
+
+use super::{Problem, Search};
+
+struct Cell {
+    gate: usize,
+    flow: usize,
+    epi: usize,
+    start: usize,
+    charge: usize,
+    capacity: usize,
+    fee: f64,
+    initial: bool,
+}
+
+struct Unit {
+    cells: Vec<Cell>,
+    low: f64,
+    range: f64,
+    fixed: f64,
+    linear: f64,
+    square: f64,
+    fee: f64,
+    initial: bool,
+    hold: usize,
+    up: usize,
+    down: usize,
+    rise: f64,
+    fall: f64,
+    from: f64,
+    to: f64,
+}
+
+struct Fleet {
+    units: Vec<Unit>,
+    demand: Vec<f64>,
+}
+
+struct Pricing {
+    lower: f64,
+    masks: Vec<u64>,
+    choices: Vec<Vec<u64>>,
+}
+
+struct Work<'a> {
+    limit: u64,
+    nodes: u64,
+    stop: &'a dyn Fn() -> bool,
+}
+
+impl Work<'_> {
+    fn take(&mut self) -> bool {
+        if self.nodes >= self.limit || (self.stop)() {
+            return false;
+        }
+        self.nodes += 1;
+        true
+    }
+}
+
+impl Unit {
+    fn supply_slope(&self) -> f64 {
+        self.range * self.range / self.square
+    }
+
+    // A fresh start and the last period before shutdown both have zero
+    // output above minimum. The initial on interval can start above it.
+    fn minimum(&self, t: usize) -> f64 {
+        (self.from - ((t + 1) as f64 * self.fall).next_up())
+            .next_down()
+            .max(0.)
+    }
+
+    fn forward(&self, start: usize, t: usize, initial: bool) -> f64 {
+        let delta = ((t - start) as f64 * self.rise.next_up()).next_up();
+
+        if initial {
+            (self.to.next_up() + delta).next_up()
+        } else {
+            delta
+        }
+    }
+
+    // Dynamic programming on intervals [start,end). An interval reaching
+    // the horizon can finish its minimum on time beyond the last period.
+    fn plan(&self, mut cost: impl FnMut(usize, usize, bool) -> f64) -> (f64, u64) {
+        let h = self.cells.len();
+        let mut suffix = vec![(0_f64, 0_u64); h + 1];
+
+        for i in (0..h).rev() {
+            suffix[i] = suffix[i + 1];
+
+            for end in (i + self.up).min(h)..=h {
+                let (tail, mask) = suffix[h.min(end + self.down)];
+                let v = (cost(i, end, false) + tail).next_down();
+
+                if v < suffix[i].0 {
+                    suffix[i] = (v, mask | ((1 << end) - (1 << i)));
+                }
+            }
+        }
+        if !self.initial {
+            return suffix[self.hold];
+        }
+
+        let mut best = (f64::INFINITY, 0);
+
+        for end in self.hold..=h {
+            if end == 0 && self.from > 0. {
+                continue;
+            }
+            let (tail, mask) = suffix[h.min(end + self.down)];
+            let v = (cost(0, end, true) + tail).next_down();
+
+            if v < best.0 {
+                best = (v, mask | ((1 << end) - 1));
+            }
+        }
+        best
+    }
+
+    fn envelope(&self, mask: u64) -> Vec<f64> {
+        let h = self.cells.len();
+        let mut cap = vec![0.; h];
+
+        for t in 0..h {
+            if mask & (1 << t) != 0 {
+                let hi = if t == 0 {
+                    if self.initial { self.to } else { 0. }
+                } else if mask & (1 << (t - 1)) != 0 {
+                    cap[t - 1] + self.rise
+                } else {
+                    0.
+                };
+                cap[t] = hi.min(self.range);
+            }
+        }
+        for t in (0..h - 1).rev() {
+            if mask & (1 << (t + 1)) == 0 {
+                cap[t] = 0.;
+            } else {
+                cap[t] = cap[t].min(cap[t + 1] + self.fall);
+            }
+        }
+        cap
+    }
+}
+
+pub(super) fn commitment(
+    p: &Problem,
+    ints: &[usize],
+    tol: f64,
+    budget: u64,
+    stop: impl Fn() -> bool,
+) -> Option<Search> {
+    let fleet = model::detect(p, ints)?;
+    let mut work = Work {
+        limit: budget,
+        nodes: 0,
+        stop: &stop,
+    };
+    let (mut point, bound) = fleet.search(p, ints, tol, &mut work);
+
+    if point.is_none() && work.take() {
+        point = solve(p, ints, &stop);
+    }
+    Some(Search {
+        point,
+        bound,
+        nodes: work.nodes,
+    })
+}
 
 pub(super) fn solve(p: &Problem, ints: &[usize], stop: impl Fn() -> bool) -> Option<Vec<f64>> {
     if ints.len() != p.cones().len() || ints.is_empty() {

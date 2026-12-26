@@ -3,7 +3,7 @@
 //! Cauchy-Schwarz gives 1 / sum_open(1/q_ij), attained by shipping
 //! proportional to 1/q_ij. Extra restrictions can only raise this bound.
 
-use super::{Problem, Sense};
+use super::{Problem, Search, Sense};
 
 struct Arc {
     flow: usize,
@@ -156,12 +156,6 @@ struct Node {
     y: Vec<f64>,
     free: u64,
     bound: f64,
-}
-
-pub(super) struct Search {
-    pub point: Vec<f64>,
-    pub bound: f64,
-    pub nodes: u64,
 }
 
 impl Network {
@@ -364,8 +358,8 @@ impl Network {
             }
         }
         Some(Search {
-            point,
-            bound: (lower + p.offset()).next_down(),
+            point: Some(point),
+            bound: Some((lower + p.offset()).next_down()),
             nodes,
         })
     }

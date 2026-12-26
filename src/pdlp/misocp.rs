@@ -36,7 +36,7 @@ pub struct MisocpSolution {
     pub incumbent: Option<Incumbent>,
     /// Best numerical relaxation bound including the objective offset.
     pub best_bound: Option<f64>,
-    /// MILP nodes charged, including at least one per relaxation.
+    /// Structured search nodes and MILP nodes, including at least one per relaxation.
     pub nodes: u64,
     /// Combined continuous and integer iterations.
     pub iterations: u64,
@@ -264,6 +264,12 @@ fn lift(p: &Problem, integers: &[usize], x: Vec<f64>, tol: f64) -> Option<Incumb
     Some(pt)
 }
 
+struct Search {
+    point: Option<Vec<f64>>,
+    bound: Option<f64>,
+    nodes: u64,
+}
+
 fn structured(
     p: &Problem,
     ints: &[usize],
@@ -281,31 +287,44 @@ fn structured(
                 .is_some_and(|t| start.elapsed() >= t / 3)
     };
 
+    let reserve = || {
+        expired()
+            || settings
+                .time_limit
+                .is_some_and(|t| start.elapsed() >= t - t / 6)
+    };
+
     let steps = settings.iteration_limit;
+    let budget = limit.min(steps);
     let (point, bound) = if steps >= ints.len() as u64
         && let Some((pt, lb)) = allocation::solve(p, ints, tol, expired)
     {
         r.nodes = 1;
         r.iterations = ints.len() as u64;
-        (pt.x, Some(lb))
-    } else if let Some(net) = facility::detect(p, ints)
-        && let Some(search) = net.solve(p, ints, limit.min(steps), expired)
+        (Some(pt.x), Some(lb))
+    } else if let Some(search) = facility::detect(p, ints)
+        .and_then(|net| net.solve(p, ints, budget, expired))
+        .or_else(|| portfolio::solve(p, ints, tol, budget, reserve))
+        .or_else(|| queue::solve(p, ints, budget, reserve))
+        .or_else(|| dispatch::commitment(p, ints, tol, budget, reserve))
     {
         r.nodes = search.nodes;
-        r.iterations = search.nodes;
-        (search.point, Some(search.bound))
+        r.iterations = search.nodes.max(1);
+        (search.point, search.bound)
     } else if !enough()
-        && let Some(x) = seed::select(p, ints, enough)
-            .or_else(|| portfolio::solve(p, ints, enough))
-            .or_else(|| queue::solve(p, ints, enough))
-            .or_else(|| dispatch::solve(p, ints, enough))
+        && let Some(x) = seed::select(p, ints, enough).or_else(|| dispatch::solve(p, ints, enough))
     {
         r.iterations = 1;
-        (x, None)
+        (Some(x), None)
     } else {
         return;
     };
 
+    let Some(point) = point else {
+        // Pricing can finish before the first feasible schedule.
+        r.best_bound = bound.filter(|b| b.is_finite());
+        return;
+    };
     let Some(pt) = lift(p, ints, point, tol) else {
         return;
     };
@@ -313,7 +332,7 @@ fn structured(
     let gap = tol * objective.abs().max(1.);
     r.incumbent = Some(pt);
     let bound = bound.or_else(|| {
-        if steps <= r.iterations || expired() {
+        if steps <= r.iterations || r.nodes >= limit || reserve() {
             return None;
         }
 
@@ -322,24 +341,21 @@ fn structured(
             ints,
             objective - gap * 0.9,
             steps - r.iterations,
-            limit,
-            || {
-                expired()
-                    || settings
-                        .time_limit
-                        .is_some_and(|t| start.elapsed() >= t - t / 6)
-            },
+            limit - r.nodes,
+            reserve,
         )?;
-        r.nodes = nodes;
+        r.nodes += nodes;
         r.iterations += it;
 
         Some(lb)
     });
 
-    if let Some(lb) = bound.filter(|b| b.is_finite() && *b <= objective) {
+    let sign = p.sense().sign();
+
+    if let Some(lb) = bound.filter(|b| b.is_finite() && sign * (objective - b) >= 0.) {
         r.best_bound = Some(lb);
 
-        if objective - lb <= gap {
+        if sign * (objective - lb) <= gap {
             r.status = MilpStatus::Optimal;
         }
     }
@@ -357,9 +373,12 @@ fn structured(
 /// continuous iterations on that backend to propose cuts and a rounded
 /// incumbent. The integer search and all stopping decisions stay on the CPU.
 /// [`MisocpMethod::Auto`] in CPU f64 first tries resource allocation,
-/// quadratic shipping, sparse ratio bounds and primal heuristics. A resource
-/// allocation counts as one node and one step per item. Each shipping or
-/// ratio search node, price sweep and primal construction counts as a step.
+/// quadratic shipping, sparse portfolios, service assignment, unit
+/// commitment, sparse ratio bounds and primal heuristics. A resource
+/// allocation counts as one node and one step per item. A shipping, support,
+/// cover or ratio search node costs one step. Each service catalog round,
+/// commitment pricing pass or schedule sweep costs one node and one step.
+/// Ratio pricing sweeps and primal constructions each cost a step.
 /// With a checked incumbent, the MILP budget reserves up to 10% (at most
 /// 150 ms) for cooperative stopping and final checks.
 /// Use [`MisocpMethod::OuterApproximation`] to force the general method.

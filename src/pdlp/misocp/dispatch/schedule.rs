@@ -1,0 +1,402 @@
+//! Improve a commitment one unit at a time. Price the residual demand
+//! against the other online units, then rebalance with ramp limits.
+
+use super::super::lift;
+use super::{Fleet, Problem, Unit, Work};
+
+mod exchange;
+
+#[derive(Clone)]
+struct Plan {
+    mask: u64,
+    cap: Vec<f64>,
+}
+
+impl Plan {
+    fn new(unit: &Unit, mask: u64) -> Self {
+        Self {
+            mask,
+            cap: unit.envelope(mask),
+        }
+    }
+
+    fn on(&self, t: usize) -> bool {
+        self.mask & (1 << t) != 0
+    }
+}
+
+struct Segment {
+    volume: f64,
+    price: f64,
+    slope: f64,
+    cost: f64,
+}
+
+// Each generator's supply increases linearly with price between two
+// breakpoints. Integrating the inverse aggregate curve gives variable cost.
+struct Curve {
+    segments: Vec<Segment>,
+    min: f64,
+    max: f64,
+    total: f64,
+    penalty: f64,
+}
+
+impl Curve {
+    fn build(units: &[Unit], plan: &[Plan], skip: Option<usize>, t: usize, penalty: f64) -> Self {
+        let mut events = Vec::with_capacity(units.len() * 2);
+        let mut min = 0.;
+
+        for (i, (g, p)) in units.iter().zip(plan).enumerate() {
+            if Some(i) == skip || !p.on(t) {
+                continue;
+            }
+            let lo = g.minimum(t);
+            min += g.low + lo;
+
+            if p.cap[t] > lo {
+                let slope = g.supply_slope();
+                let base = g.linear / g.range;
+                events.push((base + lo / slope, slope));
+                events.push((base + p.cap[t] / slope, -slope));
+            }
+        }
+
+        events.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let mut segments = Vec::with_capacity(events.len());
+        let (mut volume, mut cost, mut slope) = (min, 0., 0.);
+
+        for pair in events.windows(2) {
+            let (price, change) = pair[0];
+            slope += change;
+            let next = pair[1].0;
+
+            if slope > 1e-10 && next > price {
+                segments.push(Segment {
+                    volume,
+                    price,
+                    slope,
+                    cost,
+                });
+                let delta = slope * (next - price);
+                cost += 0.5 * (price + next) * delta;
+                volume += delta;
+            }
+        }
+        Self {
+            segments,
+            min,
+            max: volume,
+            total: cost,
+            penalty,
+        }
+    }
+
+    fn cost(&self, demand: f64) -> f64 {
+        if demand >= self.max {
+            return self.total + self.penalty * (demand - self.max);
+        }
+        if demand <= self.min {
+            return self.penalty * (self.min - demand);
+        }
+
+        let k = self.segments.partition_point(|s| s.volume <= demand);
+        let s = &self.segments[k - 1];
+        let delta = demand - s.volume;
+        s.cost + delta * (s.price + 0.5 * delta / s.slope)
+    }
+
+    // Insert the candidate unit at its marginal price, before restricting
+    // output by the start and end of the proposed on interval.
+    fn share(&self, demand: f64, unit: &Unit) -> f64 {
+        let slope = unit.supply_slope();
+        let base = unit.linear / unit.range;
+        let k = self
+            .segments
+            .partition_point(|s| s.volume + ((s.price - base) * slope).max(0.) <= demand);
+
+        if k == 0 {
+            return (demand - self.min).max(0.);
+        }
+        let s = &self.segments[k - 1];
+        let end = self.segments.get(k).map_or(self.max, |p| p.volume);
+        let q = (demand - s.volume + s.slope * (s.price - base)) / (1. + s.slope / slope);
+        q.max(demand - end).max(0.)
+    }
+}
+
+impl Fleet {
+    fn replace(&self, plans: &mut [Plan], i: usize, penalty: f64) -> bool {
+        let unit = &self.units[i];
+        let h = self.demand.len();
+        let mut up = vec![0.; h * h];
+
+        let mut down = vec![0.; h * h];
+
+        let mut first = vec![0.; h];
+
+        for (t, &load) in self.demand.iter().enumerate() {
+            let curve = Curve::build(&self.units, plans, Some(i), t, penalty);
+            let want = curve
+                .share(load - unit.low, unit)
+                .min(unit.range)
+                .max(unit.minimum(t));
+
+            let off = curve.cost(load);
+            let cost = |cap: f64| {
+                let q = want.min(cap);
+                let x = q / unit.range;
+                unit.fixed
+                    + (unit.linear + unit.square * 0.5 * x) * x
+                    + curve.cost(load - unit.low - q)
+                    - off
+            };
+            first[t] = cost(unit.forward(0, t, true));
+
+            for a in 0..=t {
+                up[t * h + a] = cost(unit.rise * (t - a) as f64);
+            }
+
+            for b in t + 1..h {
+                down[t * h + b] = cost(unit.fall * (b - 1 - t) as f64);
+            }
+        }
+
+        let (_, mask) = unit.plan(|a, b, initial| {
+            let mut value = if initial { 0. } else { unit.fee };
+
+            for t in a..b {
+                let cap = unit.fall * (b - 1 - t) as f64;
+
+                if b < h && cap < unit.forward(a, t, initial) {
+                    if cap < unit.minimum(t) {
+                        return f64::INFINITY;
+                    }
+                    value += down[t * h + b];
+                } else {
+                    value += if initial { first[t] } else { up[t * h + a] };
+                }
+            }
+            value
+        });
+
+        if mask == plans[i].mask {
+            return false;
+        }
+        plans[i] = Plan::new(unit, mask);
+        true
+    }
+
+    // Fix both neighboring outputs and clear a single period by bisection
+    // on marginal cost. Every sweep preserves the ramp limits.
+    fn balance(&self, plan: &[Plan], size: usize) -> Option<Vec<f64>> {
+        let h = self.demand.len();
+        let mut output: Vec<_> = plan.iter().map(|p| p.cap.clone()).collect();
+        let mut online = Vec::with_capacity(plan.len());
+
+        for pass in 0..4 {
+            for j in 0..h {
+                let t = if pass % 2 == 0 { j } else { h - 1 - j };
+                let mut target = self.demand[t];
+                let mut high = 0_f64;
+
+                online.clear();
+
+                for (i, (g, z)) in self.units.iter().zip(plan).enumerate() {
+                    if !z.on(t) {
+                        continue;
+                    }
+
+                    target -= g.low;
+                    let p = &output[i];
+                    let mut lo = g.minimum(t);
+                    let mut hi = z.cap[t];
+
+                    if t > 0 {
+                        lo = lo.max(p[t - 1] - g.fall);
+                        hi = hi.min(p[t - 1] + g.rise);
+                    }
+                    if t + 1 < h {
+                        lo = lo.max(p[t + 1] - g.rise);
+                        hi = hi.min(p[t + 1] + g.fall);
+                    }
+
+                    high = high.max((g.linear + g.square) / g.range);
+                    online.push((i, lo, hi, g.linear / g.range, g.supply_slope()));
+                }
+
+                let mut low = 0_f64;
+
+                for _ in 0..56 {
+                    let mid = low.midpoint(high);
+                    let total = online
+                        .iter()
+                        .map(|&(_, l, h, b, s)| ((mid - b) * s).min(h).max(l))
+                        .sum::<f64>();
+
+                    if total > target {
+                        high = mid;
+                    } else {
+                        low = mid;
+                    }
+                }
+
+                let mut sum = 0.;
+
+                for &(i, l, h, b, s) in &online {
+                    let q = ((low - b) * s).min(h).max(l);
+                    output[i][t] = q;
+                    sum += q;
+                }
+                if pass == 3 && (sum - target).abs() > 1e-8 {
+                    return None;
+                }
+            }
+        }
+
+        let mut x = vec![0.; size];
+
+        for ((g, z), p) in self.units.iter().zip(plan).zip(output) {
+            let mut prev = g.initial;
+
+            for (t, c) in g.cells.iter().enumerate() {
+                if z.on(t) {
+                    let q = p[t] / g.range;
+                    x[c.gate] = 1.;
+                    x[c.capacity] = 1.;
+                    x[c.start] = f64::from(!prev);
+                    x[c.charge] = x[c.start] * g.fee;
+                    x[c.flow] = q;
+                    x[c.epi] = 0.5 * q * q;
+                }
+                prev = z.on(t);
+            }
+        }
+        Some(x)
+    }
+
+    pub(super) fn search(
+        &self,
+        p: &Problem,
+        ints: &[usize],
+        tol: f64,
+        work: &mut Work<'_>,
+    ) -> (Option<Vec<f64>>, Option<f64>) {
+        // Check a schedule with every available unit online before spending
+        // the time budget on prices. Fixed startup delays still apply.
+        let mut point = None;
+        let mut value = f64::INFINITY;
+
+        if work.limit > 1 && work.take() {
+            let all = (1_u64 << self.demand.len()) - 1;
+            let plans: Vec<_> = self
+                .units
+                .iter()
+                .map(|g| {
+                    let mask = if g.initial {
+                        all
+                    } else {
+                        all & (u64::MAX << g.hold)
+                    };
+                    Plan::new(g, mask)
+                })
+                .collect();
+
+            if let Some(x) = self.balance(&plans, p.num_vars())
+                && let Some(pt) = lift(p, ints, x, tol)
+            {
+                value = pt.objective;
+                point = Some(pt.x);
+            }
+        }
+        let Some(prices) = self.prices(work) else {
+            return (point, None);
+        };
+        let bound = Some((prices.lower + p.offset()).next_down());
+        let init: Vec<_> = self
+            .units
+            .iter()
+            .zip(prices.masks)
+            .map(|(g, m)| Plan::new(g, m))
+            .collect();
+
+        let scale = self
+            .units
+            .iter()
+            .map(|g| (g.fixed + g.linear + g.square) / (g.range + g.low))
+            .fold(0., f64::max);
+
+        let mut choices = prices.choices;
+        let mut best = init.clone();
+        let mut order: Vec<_> = (0..best.len()).collect();
+        let mut seed = 1_u64;
+        let mut draw = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (seed >> 32) as usize
+        };
+
+        for trial in 0..24 {
+            let mut plan = if trial % 3 == 0 {
+                init.clone()
+            } else {
+                best.clone()
+            };
+
+            if trial % 3 == 2 {
+                for &j in order.iter().take(plan.len().div_ceil(12)) {
+                    plan[j] = init[j].clone();
+                }
+            }
+            for pass in 0..6 {
+                if !work.take() {
+                    return (point, bound);
+                }
+
+                for j in (1..order.len()).rev() {
+                    order.swap(j, draw() % (j + 1));
+                }
+
+                let penalty = if pass > 0 {
+                    scale * 1e4
+                } else if trial == 0 {
+                    scale * 5.
+                } else {
+                    scale * (1.25 + (draw() % 500) as f64 * 0.01)
+                };
+
+                let mut changed = false;
+
+                for &i in &order {
+                    if (work.stop)() {
+                        return (point, bound);
+                    }
+
+                    changed |= self.replace(&mut plan, i, penalty);
+                }
+                if !changed && pass > 0 {
+                    break;
+                }
+            }
+            for (pool, z) in choices.iter_mut().zip(&plan) {
+                if pool.len() < 24 && !pool.contains(&z.mask) {
+                    pool.push(z.mask);
+                }
+            }
+            for _ in 0..12 {
+                if !work.take() || !self.exchange(&mut plan, &choices, work.stop) {
+                    break;
+                }
+            }
+            if !(work.stop)()
+                && let Some(x) = self.balance(&plan, p.num_vars())
+                && let Some(pt) = lift(p, ints, x, tol)
+                && pt.objective < value
+            {
+                value = pt.objective;
+                point = Some(pt.x);
+                best = plan;
+            }
+        }
+        (point, bound)
+    }
+}

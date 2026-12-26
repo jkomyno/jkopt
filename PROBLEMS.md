@@ -91,6 +91,10 @@ builds on the [plate study](benchmarks/plates.md),
    The [paired replay](benchmarks/results/problems/fleet.tsv) closed
    8824, 10445 and 10244 in both orders. Restarting from the best
    exchange hurt forward 8804 and 10110. Reserve seeds above 10550.
+6. **Close the ten remaining [MISOCP gaps](#mixed-integer-conic-programs).**
+   Every remaining timeout is a unit-commitment model. Test stronger bounds
+   for partial schedules while retaining the checked incumbent and sharing
+   the original time, node and iteration budgets.
 
 ## Algorithm and device selection
 
@@ -167,6 +171,37 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   [decimal replay](benchmarks/speed.md#mixed-integer-programs) still differs.
   A [fresh comparison](benchmarks/problems.md#mixed-integer-search)
   still lacks the matching reference point.
+
+## Mixed-integer conic programs
+
+The [December 26 comparison](benchmarks/misocp-search.md) uses the same
+47 models, one CPU thread, one second per solve, 100,000 nodes and 1e-6
+tolerance. Keep numerical gap closure, agreement with published objectives
+and feasibility within the deadline separate. The mixed-integer conic
+bounds have no Lean optimality proof.
+
+- [x] Close all ten shortfall portfolios and all eight service assignments.
+  Numerical closures rose from 19 to 37 and timeouts fell from 28 to 10.
+  The unchanged reference check accepted 26 models, up from 12.
+- [x] Check [service assignments](benchmarks/misocp-search.md#independent-service-check)
+  independently from the decimal CBF inputs. Strong and weak formulations
+  have matching optimum intervals at each size. Four service and seven
+  [shipping](benchmarks/misocp.md#independent-shipping-check) results still
+  fail the published objective check. Keep all eleven rejections visible.
+- [x] Repeat the [28 former timeouts with reordered rows](benchmarks/misocp-search.md#short-limits-and-ordering-controls).
+  All 28 points remained feasible on time with the same 18 closed gaps.
+  At 50 ms and separately at two nodes, all ten unit-commitment models
+  returned feasible schedules.
+- [ ] Close the [ten unit-commitment gaps](benchmarks/misocp-search.md#remaining-unit-commitment-gaps).
+  Across three rounds the median gap fell from 24.18% to 0.0732% and the
+  median difference from the reference fell from 11.11% to 0.0126%.
+  All ten still time out. Start with `50_0_1_w`, the widest gap at 0.1588%.
+  Compare bounds after fixing a start or shutdown against the current
+  period prices. Retain the checked schedules under short limits.
+- [ ] Test these reductions on unseen models and permuted columns. Include
+  non-dominant service tiers, correlated risk columns and varying ramp
+  limits. Check small cases by enumeration and preserve the general
+  outer-approximation fallback for unsupported structure.
 
 ## Continuous solvers
 
