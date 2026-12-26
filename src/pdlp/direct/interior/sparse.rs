@@ -177,6 +177,7 @@ impl Pattern {
             for e in row {
                 x[e.column as usize] = matrix.val().get(e.input as usize).copied().unwrap_or(0.);
             }
+
             for e in row {
                 let j = e.column as usize;
                 let slot = e.slot as usize;
@@ -212,6 +213,7 @@ impl Pattern {
                 d -= coefficient * weighted;
                 values[slot] = coefficient;
             }
+
             if !d.is_finite() {
                 return None;
             }

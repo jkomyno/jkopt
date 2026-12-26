@@ -91,9 +91,13 @@ impl Copies {
 
         let mut columns = Vec::new();
         let mut pivots = Vec::new();
+
         let mut removed = vec![false; m];
+
         let mut index = vec![0; n];
+
         let mut scale = vec![1_f64; n];
+
         let mut bias = vec![0_f64; n];
 
         for (j, info) in define.into_iter().enumerate() {
@@ -178,6 +182,7 @@ impl Copies {
                 (i, index[j], v * scale[j])
             })
         });
+
         if expired() {
             return None;
         }
@@ -192,6 +197,7 @@ impl Copies {
             .iter()
             .map(|&j| p.sense().sign() * p.objective()[j])
             .collect();
+
         let problem = Problem::minimize(
             cost,
             matrix,
@@ -307,6 +313,7 @@ mod tests {
             tolerance: 1e-8,
             ..Settings::default()
         };
+
         let mut used = 0;
         copies.point = solve(
             &copies.problem,

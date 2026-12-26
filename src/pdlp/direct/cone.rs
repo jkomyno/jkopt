@@ -635,6 +635,7 @@ mod tests {
         // padded zeros in the factor even though the input is unchanged.
         let n = 384;
         let mut upper = Upper::<u32>::new(n, n * n / 2);
+
         let mut rhs = vec![2.; n];
 
         for j in 0..n {
