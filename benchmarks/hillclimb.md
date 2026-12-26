@@ -913,3 +913,79 @@ mise exec -- uv run --no-project scripts/replay_socp.py --binary "$after" --both
 mise exec -- uv run --no-project scripts/check_socp_crossings.py --binary "$after" --seed 2631047 --count 1000
 mise exec -- uv run --no-project scripts/check_socp_crossings.py --binary "$after" --seed 2631047 --ties
 ```
+
+## Joint capacity bounds for unit commitment
+
+At a one-second limit all ten models still timed out. [Five alternating
+pairs](results/climb/peak-cover.tsv) improved all 50 lower bounds. The
+median gap fell from 0.043006% to 0.037498%, down 12.8%. Each of the
+five rounds had those same medians and the same ten incumbent costs.
+The sum of per-model median bounds increased by 11,577.00. The sum of
+median node counts rose from 8,967 to 9,347. The widest gap moved from
+`50_0_1_w` at 0.0935% to `50_0_4_w` at 0.0585%.
+
+The [individual trials](results/climb/peak-steps.tsv) isolate each change.
+Tracking the first-period choices while repricing reduced the median
+gap to 0.041219%. Requiring enough capacity at the first period and
+one later peak reduced it to 0.037498%. The search keeps cheaper
+schedules with at least as much capacity at both times. It drops a
+partial calculation when the state limit or deadline intervenes.
+
+On short calls the extra work initially cost all nine available
+bounds in 50 trials. We reused interval costs, skipped a ramp
+calculation when the existing tangent sufficed and saved a complete
+bound halfway through pricing. In the last comparison alone, six
+additional calls returned a bound. Of the 44 common bounds, four
+improved and one weakened by 130.31. Comparing the five changes
+together, bound availability rose from 2/50 to 50/50 within 50 ms.
+All 25 smaller schedules cost less and the larger costs tied.
+The median reference error fell from 7.728% to 3.374%. Two-node
+answers matched. All 300 calls across the three budgets returned
+feasible schedules on time. No gap closed.
+
+### What remains after fixing the switches
+
+In the [per-model comparison](results/climb/peak-gaps.tsv), the ten
+median incumbent costs exceeded the published objectives by a net
+12,150.60. The lower bounds fell short by 32,486.07. Their sum,
+44,636.67, is the open cost across the ten models. These differences
+are signed. The incumbent on `50_0_4_w` cost 38.83 less than the
+published value. The reference values may be approximate.
+
+We [fixed every binary](../scripts/check_commitment.py) to the checked
+one-second schedule and independently minimized continuous production
+costs with Clarabel 0.11.1 on one thread. All ten starting objectives
+matched the paired medians. All ten [fixed solves](results/climb/commitment-fixed.tsv)
+passed at 1e-9, with maximum residual, gap or switch error 2.11e-10.
+The total objective reduction of 185.76 accounts for 0.42% of the open
+cost. The next experiments should change the startup schedules and
+strengthen their lower bounds. These numerical bounds have no Lean
+optimality proof.
+
+The [combined 47-case replay](results/climb/conic-orders.tsv) at
+`a4a21f2` returned 47 feasible points on time, 37 numerical closures
+and 26 strict reference matches in **each** of the original, reverse,
+317601 and 317602 column orders. The four service and seven shipping
+rejections remain. The largest commitment gap over all four orders was
+0.0711%. The earlier portfolio timeout did not recur.
+
+The isolated comparison used the default-feature release `misocp`
+harness at `422026f` and that source with `57ccac1`, `2f00cbc`,
+`4ec2c78`, `f277f13` and `bd43ee2` applied in order. Alternate the
+build order across five rounds. In each round run the ten cases
+first with `--node-limit 2`, then with `--time-limit 0.05`, then with
+the one-second default. Run the independent check on the combined build.
+
+```sh
+set --
+for n in 50 100
+do
+  for i in 1 2 3 4 5
+  do
+    set -- "$@" --case "${n}_0_${i}_w"
+  done
+done
+mise exec -- uv run --no-project scripts/compare_misocp.py --solver jkopt --binary "$build" "$@"
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
+  mise exec -- uv run --no-project scripts/check_commitment.py "$combined"
+```

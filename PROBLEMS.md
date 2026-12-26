@@ -227,6 +227,11 @@ bounds have no Lean optimality proof.
   five pairs. All ten median bounds and costs improved. The 50 ms
   and two-node controls retained 50/50 on-time points each. All ten
   one-second cases still need stronger bounds and feasible schedules.
+  [Joint capacity bounds](benchmarks/hillclimb.md#joint-capacity-bounds-for-unit-commitment)
+  reduced the median gap to 0.0375%, with all 50 paired lower bounds
+  stronger. Reoptimizing production after fixing the switches recovered
+  0.42% of the open cost. Try different starts and multiple peak loads.
+  All ten still time out.
 - [x] Test these reductions on unseen models and permuted columns. Include
   non-dominant service tiers, correlated risk columns and varying ramp
   limits. Check small cases by enumeration and preserve the general
