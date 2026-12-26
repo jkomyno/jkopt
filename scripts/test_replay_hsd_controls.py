@@ -12,6 +12,7 @@ from pathlib import Path
 
 import highspy
 import hsd_alternatives
+import verify_hsd
 from replay_hsd_controls import generated, point_digest
 from replay_infeas import generated as alternatives
 
@@ -25,6 +26,8 @@ class GeneratedControls(unittest.TestCase):
             "boxed": 24,
             "over": 36,
             "large": 12,
+            "graph": 42,
+            "graph-transfer": 36,
         }
         with tempfile.TemporaryDirectory() as work:
             source = Path(work) / "alternative.mps"
@@ -51,6 +54,72 @@ class GeneratedControls(unittest.TestCase):
                         )
                         self.assertEqual(solver.getModelStatus(), expected)
 
+    def graph_prices(self, lp):
+        """Recover the primitive signed row weights from the serialized columns."""
+        self.assertTrue(all(v == -math.inf for v in lp.col_lower_))
+        self.assertTrue(all(v == math.inf for v in lp.col_upper_))
+        self.assertFalse(any(lp.col_cost_))
+        matrix = lp.a_matrix_
+        columns = [[] for _ in range(lp.num_col_)]
+        starts, indices, values = matrix.start_, matrix.index_, matrix.value_
+        for i in range(lp.num_row_):
+            for k in range(starts[i], starts[i + 1]):
+                columns[indices[k]].append((i, Fraction(values[k])))
+        neighbors = [[] for _ in range(lp.num_row_)]
+        for (i, a), (j, b) in columns:
+            neighbors[i].append((j, -a / b))
+            neighbors[j].append((i, -b / a))
+        prices = {0: Fraction(1 if math.isfinite(lp.row_lower_[0]) else -1)}
+        pending = [0]
+        while pending:
+            i = pending.pop()
+            for j, ratio in neighbors[i]:
+                price = prices[i] * ratio
+                if j in prices:
+                    self.assertEqual(prices[j], price)
+                else:
+                    prices[j] = price
+                    pending.append(j)
+        self.assertEqual(len(prices), lp.num_row_)
+        scale = math.lcm(*(price.denominator for price in prices.values()))
+        return [int(prices[i] * scale) for i in range(lp.num_row_)]
+
+    def check_graph_twin(self, twin, prices, target, witness):
+        self.assertEqual(self.graph_prices(twin), prices)
+        lower, upper = twin.row_lower_, twin.row_upper_
+        margin = sum(
+            p * Fraction(lower[i] if p > 0 else upper[i]) for i, p in enumerate(prices)
+        )
+        self.assertEqual(margin, target)
+        with self.assertRaisesRegex(ValueError, "no strict separation"):
+            verify_hsd.check(twin, witness, False)
+
+    def test_graph_proofs_fail_on_both_feasible_twins(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "graph.mps"
+            witness = Path(work) / "witness"
+            for panel in ("graph", "graph-transfer"):
+                twins = {name: text for name, _, (text, _) in generated(panel)}
+                for case in alternatives(panel):
+                    name = case["name"]
+                    with self.subTest(name=name):
+                        path.write_text(case["text"])
+                        lp = verify_hsd.read_lp(path, case["nnz"])
+                        prices = self.graph_prices(lp)
+                        self.assertEqual(min(map(abs, prices)), int(name.split("-")[2]))
+                        witness.write_text(
+                            "".join(f"y\t{i}\t{p}\n" for i, p in enumerate(prices))
+                        )
+                        kind, gap, passes = verify_hsd.check(lp, witness, False)
+                        self.assertEqual((kind, passes), ("infeasible", 0))
+                        self.assertIn(gap, map(abs, prices))
+                        targets = (("boundary", 0), ("interior", -gap / 2**22))
+                        for suffix, target in targets:
+                            path.write_text(twins.pop(f"{name}-{suffix}"))
+                            twin = verify_hsd.read_lp(path, case["nnz"])
+                            self.check_graph_twin(twin, prices, target, witness)
+                self.assertFalse(twins)
+
     def test_only_elapsed_time_is_excluded_from_coordinate_comparison(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "lp.point"
@@ -76,6 +145,8 @@ class GeneratedControls(unittest.TestCase):
             "assorted": 60,
             "forest": 60,
             "prices": 528,
+            "graph": 84,
+            "graph-transfer": 72,
         }
         for panel, count in counts.items():
             trials = list(generated(panel))

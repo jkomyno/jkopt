@@ -224,7 +224,9 @@ def generated(panel):
     if panel in hsd_alternatives.FEASIBLE:
         cases = hsd_alternatives.cases(panel, feasible=True)
         for i, (name, _, text, optimum) in enumerate(cases):
-            yield name, i, (text, optimum)
+            # Keep each graph's twins in the same worker order as its proof.
+            parity = i // 2 + 1 if panel in hsd_alternatives.GRAPH_PANELS else i
+            yield name, parity, (text, optimum)
     elif panel == "triangular":
         for i in range(24):
             yield f"tri{i}", i, triangular(i)

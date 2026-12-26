@@ -3,8 +3,10 @@
 import random
 from fractions import Fraction
 from itertools import product
+from math import gcd
 
-PANELS = ("wide", "balanced", "zero", "boxed", "over", "large")
+GRAPH_PANELS = ("graph", "graph-transfer")
+PANELS = ("wide", "balanced", "zero", "boxed", "over", "large", *GRAPH_PANELS)
 FEASIBLE = tuple(name for name in PANELS if name != "wide")
 
 
@@ -128,6 +130,44 @@ def tall(n, m, degree, mixed, conflict):
     return "\n".join([*lines, "ENDATA", ""]), float(optimum)
 
 
+def graph(n, unit, chords, shift, *, transfer):
+    """Shift a row bound on a connected graph with exactly cancelling row prices."""
+    seed, distance, radius = (1730471, 3, 15) if transfer else (991369, 2, 7)
+    rng = random.Random((seed * n + unit) * 2 + chords)
+    weights = [unit, unit + 1]
+    weights.extend(unit + rng.randrange(2, 4 * unit) for _ in range(n - 2))
+    rng.shuffle(weights)
+    signs = [rng.choice((-1, 1)) for _ in range(n)]
+    order = list(range(n))
+    rng.shuffle(order)
+    edges = [(order[i - 1], order[i]) for i in range(n)]
+    if chords:
+        edges.extend((order[i], order[(i + distance) % n]) for i in range(0, n, 2))
+    rng.shuffle(edges)
+    lines = ["NAME dependency", "ROWS", " N COST"]
+    lines.extend((" G" if s > 0 else " L") + f" R{i}" for i, s in enumerate(signs))
+    lines.append("COLUMNS")
+    rhs = [0.0] * n
+    for j, (a, b) in enumerate(edges):
+        divisor = gcd(weights[a], weights[b])
+        left = signs[a] * (weights[b] // divisor)
+        right = -signs[b] * (weights[a] // divisor)
+        lines.extend((f" X{j} R{a} {left}", f" X{j} R{b} {right}"))
+        x = rng.randint(-radius, radius) / 8
+        rhs[a] += left * x
+        rhs[b] += right * x
+    hit = rng.randrange(n)
+    rhs[hit] += signs[hit] * shift
+    margin = sum(signs[i] * weights[i] * Fraction(rhs[i]) for i in range(n))
+    if margin != weights[hit] * Fraction(shift):
+        raise ValueError("incorrect graph separation margin")
+    lines.append("RHS")
+    lines.extend(f" B R{i} {v}" for i, v in enumerate(rhs) if v)
+    lines.append("BOUNDS")
+    lines.extend(f" FR BOX X{j}" for j in range(len(edges)))
+    return (len(edges), n, 2 * len(edges)), "\n".join([*lines, "ENDATA", ""])
+
+
 def cases(panel, *, feasible=False):
     """Yield the name, original shape, MPS text and known cost for feasible cases."""
     if panel == "wide" and not feasible:
@@ -168,5 +208,19 @@ def cases(panel, *, feasible=False):
             text, cost = tall(n, m, d, mixed, not feasible)
             name = f"{panel}-{n}-{m}-{d}-{mixed}"
             yield name, (n, m, n * d), text, cost if feasible else None
+    elif panel in GRAPH_PANELS:
+        transfer = panel == "graph-transfer"
+        if transfer:
+            prefix, sizes = "transfer", (7, 13, 19)
+            units = (11, 19, 43, 127, 997, 2053)
+        else:
+            prefix, sizes = "dependency", (6, 10, 18)
+            units = (5, 31, 73, 137, 313, 769, 4093)
+        twins = (("-boundary", 0.0), ("-interior", -(2**-22)))
+        shifts = twins if feasible else (("", 1.0),)
+        for n, unit, chords, (suffix, shift) in product(sizes, units, (0, 1), shifts):
+            shape, text = graph(n, unit, chords, shift, transfer=transfer)
+            name = f"{prefix}-{n}-{unit}-{chords}{suffix}"
+            yield name, shape, text, 0 if feasible else None
     else:
         raise ValueError("no such panel")
