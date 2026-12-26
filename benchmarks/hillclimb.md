@@ -1643,13 +1643,14 @@ together. The original time and node budgets apply separately.
 
 ### Exact feasible points below the reference
 
-The [seven saved schedules](results/climb/commitment-points) include
+The [nine saved schedules](results/climb/commitment-points) include
 five one-second exports from the queue build, one from three-switch
-exchanges and one from redistributing projected costs. Reconstructing
+exchanges, one from redistributing projected costs and two from
+repairing missed loads. Reconstructing
 flows from the near-binding rows changed no switches. The largest
-change to any of the 64,800 coordinates was 4.405e-14 or less.
+change to any of the 93,600 coordinates was 4.405e-14 or less.
 [Exact rational replay](results/climb/commitment-primal.tsv) checks all
-rows, variable bounds, rotated cones and 10,800 integer coordinates
+rows, variable bounds, rotated cones and 15,600 integer coordinates
 against the original decimal CBF coefficients. On five models the
 new feasible cost is lower than the published reference.
 
@@ -1664,8 +1665,11 @@ new feasible cost is lower than the published reference.
 Four of these exports timed out. The `50_0_1_w` export reached
 100,000 nodes with a bound of 8,559,269.06. The exact points
 establish upper bounds. The reference check and stopping rule
-are unchanged. On the other two schedules, `50_0_2_w` and
-`50_0_3_w`, costs exceeded the reference by 0.02527 and 0.04152.
+are unchanged. On `50_0_2_w` and `50_0_3_w`, costs exceeded the reference
+by 0.02527 and 0.04152. The 100,000-node exports for
+`100_0_3_w` and `100_0_4_w` cost 16,139,987.570956 and
+15,751,373.511842. Those are 114.995500 and 2.966424 above
+their respective published values.
 
 After fetching the [MISOCP inputs](misocp.md), regenerate the
 rational vectors and verify them a second time without reconstruction.
