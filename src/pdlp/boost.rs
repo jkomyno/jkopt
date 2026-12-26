@@ -289,8 +289,9 @@ fn repair_prices(
                     let i = i as usize;
                     let y = &mut point.y[i];
                     let old = *y;
-                    *y += step * a;
-                    rounded |= outside && *y == old;
+                    let delta = step * a;
+                    *y += delta;
+                    rounded |= outside && delta != 0. && *y == old;
 
                     if (*y > 0. && rows.lower()[i].is_infinite())
                         || (*y < 0. && rows.upper()[i].is_infinite())
@@ -854,19 +855,15 @@ mod tests {
 
     #[test]
     fn price_repair_converges_with_opposing_columns() {
-        // Reflecting across two opposite normals returns the same price.
-        // Oblique normals can also slow down a converging projection.
-        for (columns, y) in [
-            ([(-1., 0.), (1., 0.), (1., 1.)], vec![0., 1.]),
-            ([(-2., -1.), (1., 0.), (-1., 1.)], vec![1., 1.]),
+        // Explicit zeros should not count as lost corrections. Reflecting
+        // across opposing columns can otherwise return the same prices.
+        for (values, y) in [
+            (vec![-1., 1., 1., 0., 0., 1.], vec![0., 1.]),
+            (vec![-2., 1., -1., -1., 0., 1.], vec![1., 1.]),
         ] {
-            let entries = columns
-                .into_iter()
-                .enumerate()
-                .flat_map(|(j, (a, b))| [(0, j, a), (1, j, b)]);
             let p = Problem::minimize(
                 vec![0.; 3],
-                Csr::from_triplets(2, 3, entries).unwrap(),
+                Csr::from_raw_parts(2, 3, vec![0, 3, 6], vec![0, 1, 2, 0, 1, 2], values).unwrap(),
                 Bounds::equal_to(vec![0.; 2]).unwrap(),
                 Bounds::nonnegative(3),
             )
