@@ -668,6 +668,7 @@ impl Fleet {
                 if !work.take() {
                     return None;
                 }
+
                 continue;
             }
 
