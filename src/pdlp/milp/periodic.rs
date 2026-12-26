@@ -35,62 +35,90 @@ impl Row {
     }
 }
 
-pub(super) fn trial(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Incumbent> {
+pub(super) fn trial(
+    p: &Problem,
+    ids: &[usize],
+    tolerance: f64,
+    stop: impl Fn() -> bool,
+) -> Option<Incumbent> {
     let n = p.num_vars();
     let m = p.num_rows();
     let a = p.constraints();
     let b = p.row_bounds();
     let vars = p.var_bounds();
 
-    if ids.is_empty()
-        || ids.len() > m
-        || n > 20_000
-        || m > 20_000
-        || a.nnz() > 100_000
-        || b.lower() != b.upper()
-        || stop()
+    if ids.is_empty() || ids.len() > m || n > 20_000 || m > 20_000 || a.nnz() > 100_000 || stop() {
+        return None;
+    }
+
+    // Side rows may contain additional references to the private
+    // columns. Only the equations drive proposals. Check every row
+    // against the original bounds before accepting a point.
+    let equations = (0..m)
+        .filter(|&i| b.lower()[i] == b.upper()[i])
+        .collect::<Vec<_>>();
+
+    if equations.len() < ids.len()
+        || vars
+            .lower()
+            .iter()
+            .chain(vars.upper())
+            .any(|v| v.fract() != 0. || v.abs() > 10_000.)
     {
         return None;
     }
 
-    // At most 100,000 products of magnitude 10^8 across all rows.
-    // Row activities fit exactly in binary64 and even after 512 weight
-    // increases their aggregate penalty fits in i64.
-    if b.lower()
-        .iter()
-        .chain(a.values())
-        .chain(vars.lower())
-        .chain(vars.upper())
-        .chain(p.objective())
-        .any(|v| v.fract() != 0. || v.abs() > 10_000.)
-    {
-        return None;
+    // At most 100,000 products of magnitude 10^8 across all equations.
+    // Even 513 increments of 256 keep the aggregate penalty in i64.
+    let mut cols = vec![Vec::new(); n];
+
+    for (r, &i) in equations.iter().enumerate() {
+        let rhs = b.lower()[i];
+
+        if rhs.abs() > 10_000. || (rhs - rhs.round()).abs() > tolerance {
+            return None;
+        }
+        let (js, vs) = a.row(i);
+
+        for (&j, &v) in js.iter().zip(vs) {
+            if v.fract() != 0. || v.abs() > 10_000. {
+                return None;
+            }
+            cols[j as usize].push((r, v as i64));
+        }
     }
 
     let mut free = vec![true; n];
-    let cols = a.transpose();
     let mut x = vars.lower().to_vec();
 
     for &j in ids {
-        if cols.row(j).0.len() != 1 || cols.row(j).1[0].abs() <= 1. || p.objective()[j] != 0. {
+        if cols[j].len() != 1 || cols[j][0].1.abs() <= 1 || p.objective()[j] != 0. {
             return None;
         }
         free[j] = false;
     }
 
-    let price = |j: usize| 4 * (p.sense().sign() * p.objective()[j]) as i64;
+    // Keep penalties invariant under a change of currency. One unit
+    // at the largest price initially costs four units of violation.
+    let scale = p
+        .objective()
+        .iter()
+        .map(|v| v.abs())
+        .fold(0., f64::max)
+        .max(f64::MIN_POSITIVE);
+    let price = |j: usize| (p.sense().sign() * p.objective()[j] / scale * 1024.).round() as i64;
     let mut rows = Vec::with_capacity(m);
 
-    for i in 0..m {
+    for i in equations {
         let (js, vs) = a.row(i);
         let mut row = Row {
-            residual: b.lower()[i] as i64,
+            residual: b.lower()[i].round() as i64,
             period: 1,
             steps: 0,
             width: 0,
             slack: None,
             count: None,
-            weight: 1,
+            weight: 256,
             cost: 0,
         };
 
@@ -111,7 +139,7 @@ pub(super) fn trial(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
                 if direction < 0 {
                     x[j] = vars.upper()[j];
                 }
-            } else if v.abs() == 1. && cols.row(j).0.len() == 1 && width > row.width {
+            } else if v.abs() == 1. && cols[j].len() == 1 && width > row.width {
                 row.width = width;
                 row.slack = Some((j, v as i64));
             }
@@ -150,25 +178,24 @@ pub(super) fn trial(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         }
 
         for &j in &order {
-            let (js, vs) = cols.row(j);
+            let column = &cols[j];
             let range = vars.lower()[j] as i64..=vars.upper()[j] as i64;
             let mut score = i64::MAX;
             let mut step = 0;
 
             for val in range {
-                budget = budget.checked_sub(js.len() + 1)?;
+                budget = budget.checked_sub(column.len() + 1)?;
 
                 if stop() {
                     return None;
                 }
 
                 let d = val - x[j] as i64;
-                let cost = js
+                let cost = column
                     .iter()
-                    .zip(vs)
-                    .map(|(&i, &v)| {
-                        let row = &rows[i as usize];
-                        let (error, _, slack) = row.fit(d * v as i64);
+                    .map(|&(i, v)| {
+                        let row = &rows[i];
+                        let (error, _, slack) = row.fit(d * v);
                         row.weight * error + row.cost * slack
                     })
                     .sum::<i64>()
@@ -182,8 +209,8 @@ pub(super) fn trial(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
 
             x[j] += step as f64;
 
-            for (&i, &v) in js.iter().zip(vs) {
-                rows[i as usize].residual -= step * v as i64;
+            for &(i, v) in column {
+                rows[i].residual -= step * v;
             }
         }
 
@@ -191,7 +218,7 @@ pub(super) fn trial(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
 
         for row in &mut rows {
             if row.fit(0).0 != 0 {
-                row.weight += 1;
+                row.weight += 256;
                 feasible = false;
             }
         }
@@ -207,7 +234,7 @@ pub(super) fn trial(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
                     x[j] += (v * s) as f64;
                 }
             }
-            return candidate(p, x, ids, 0.);
+            return candidate(p, x, ids, tolerance);
         }
     }
     None
@@ -252,6 +279,44 @@ mod tests {
     }
 
     #[test]
+    fn verify_the_grid_proposal_against_side_rows_and_the_unrounded_data() {
+        let p = |cap| {
+            Problem::minimize(
+                vec![1.5, 0., 0., 0., 0.],
+                Csr::from_triplets(
+                    3,
+                    5,
+                    [
+                        (0, 0, 1.),
+                        (0, 1, 1.),
+                        (0, 3, -5.),
+                        (1, 0, 1.),
+                        (1, 2, -1.),
+                        (1, 4, 5.),
+                        (2, 1, 2.),
+                        (2, 3, -1.),
+                    ],
+                )
+                .unwrap(),
+                Bounds::new(
+                    vec![-1. + 1e-12, 8., f64::NEG_INFINITY],
+                    vec![-1. + 1e-12, 8., cap],
+                )
+                .unwrap(),
+                Bounds::new(vec![0.; 5], vec![4., 2., 2., 2., 2.]).unwrap(),
+            )
+            .unwrap()
+        };
+        let ids = [3, 4];
+        let point = trial(&p(1.), &ids, 1e-8, || false).unwrap();
+        assert_eq!(point.x, [3., 1., 0., 1., 1.]);
+        assert_eq!(point.objective, 4.5);
+        assert!(point.violation > 0. && point.violation < 1e-8);
+        assert!(trial(&p(1.), &ids, 0., || false).is_none());
+        assert!(trial(&p(0.), &ids, 1e-8, || false).is_none());
+    }
+
+    #[test]
     fn restore_signed_periods_and_slacks_in_original_units() {
         let p = Problem::minimize(
             vec![1., 0., 0., 0., 0.],
@@ -272,10 +337,10 @@ mod tests {
             Bounds::new(vec![0.; 5], vec![4., 2., 2., 2., 2.]).unwrap(),
         )
         .unwrap();
-        let point = trial(&p, &[3, 4], || false).unwrap();
+        let point = trial(&p, &[3, 4], 0., || false).unwrap();
         assert_eq!(point.x, [3., 1., 0., 1., 1.]);
         assert_eq!(point.violation, 0.);
-        assert!(trial(&p, &[3, 4], || true).is_none());
-        assert!(trial(&p, &[0, 3, 4], || false).is_none());
+        assert!(trial(&p, &[3, 4], 0., || true).is_none());
+        assert!(trial(&p, &[0, 3, 4], 0., || false).is_none());
     }
 }
