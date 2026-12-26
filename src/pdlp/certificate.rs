@@ -397,6 +397,30 @@ fn recedes(bounds: &Bounds, i: usize, d: f64) -> bool {
         && (d <= 0.0 || bounds.upper()[i].is_infinite())
 }
 
+// A compensated sum can still round a nonzero row residual to zero.
+// The caller has already checked that every coordinate is finite.
+fn linear_rows_hold(problem: &Problem, point: &[f64], homogeneous: bool) -> bool {
+    let rows = problem.row_bounds();
+    (0..problem.num_rows()).all(|i| {
+        let (cols, values) = problem.constraints().row(i);
+        let compare = |side: f64| {
+            let terms = cols
+                .iter()
+                .zip(values)
+                .map(|(&j, &a)| [a, point[j as usize]]);
+            let rhs = if homogeneous { 0. } else { side };
+            crate::scalar::products::product_sum_sign(terms.chain([[-rhs, 1.]]))
+        };
+        let (lo, hi) = (rows.lower()[i], rows.upper()[i]);
+
+        if lo.is_finite() && hi.is_finite() && (homogeneous || lo == hi) {
+            compare(lo).is_eq()
+        } else {
+            (lo.is_infinite() || !compare(lo).is_lt()) && (hi.is_infinite() || !compare(hi).is_gt())
+        }
+    })
+}
+
 pub(super) fn improves(problem: &Problem, direction: &[f64]) -> bool {
     if direction.len() != problem.num_vars() {
         return false;
@@ -423,13 +447,7 @@ pub(super) fn improves(problem: &Problem, direction: &[f64]) -> bool {
 
     slope.is_finite()
         && problem.sense().sign() * slope < -1e-10 * magnitude
-        && (0..problem.num_rows()).all(|row| {
-            recedes(
-                problem.row_bounds(),
-                row,
-                row_dot(problem, row, direction).value(),
-            )
-        })
+        && linear_rows_hold(problem, direction, true)
 }
 
 pub(super) fn is_feasible(problem: &Problem, x: &[f64]) -> bool {
@@ -444,7 +462,7 @@ pub(super) fn is_feasible(problem: &Problem, x: &[f64]) -> bool {
         && x.iter()
             .enumerate()
             .all(|(i, &v)| inside(problem.var_bounds(), i, v))
-        && (0..problem.num_rows()).all(|i| row_violation(problem, problem.row_bounds(), i, x) == 0.)
+        && linear_rows_hold(problem, x, false)
 }
 
 fn box_price(bounds: &Bounds, i: usize, price: f64) -> f64 {

@@ -215,6 +215,43 @@ fn cancellation_must_not_hide_a_nonzero_coefficient() {
 }
 
 #[test]
+fn residual_beyond_compensated_precision_rejects_both_parts_of_a_half_line() {
+    let small = 2_f64.powi(-60);
+    let model = Problem::minimize(
+        vec![0., 0., 0., 0., 0., -1.],
+        Csr::from_triplets(
+            1,
+            6,
+            [
+                (0, 0, 1.),
+                (0, 1, small),
+                (0, 2, small),
+                (0, 3, -1.),
+                (0, 4, -small),
+            ],
+        )
+        .unwrap(),
+        Bounds::equal_to(vec![0.]).unwrap(),
+        Bounds::nonnegative(6),
+    )
+    .unwrap();
+    let valid = vec![1., 1., 0., 1., 1., 1.];
+    let mut invalid = valid.clone();
+    invalid[2] = small;
+    let verifies = |feasible, direction| {
+        Certificate::Unbounded {
+            feasible,
+            direction,
+        }
+        .verify(&model)
+    };
+
+    assert!(verifies(valid.clone(), valid.clone()));
+    assert!(!verifies(invalid.clone(), valid.clone()));
+    assert!(!verifies(valid, invalid));
+}
+
+#[test]
 fn underflow_does_not_make_a_direction_feasible() {
     let bounded = Problem::minimize(
         vec![-1.0],
