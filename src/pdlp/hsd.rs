@@ -2221,12 +2221,17 @@ impl Session {
                 let resolved = settings.tolerance * 0.01;
                 let suspect = converged && kkt.primal > resolved && kkt.global_dual <= resolved;
 
-                // After one pivot budget also try simplex near convergence.
-                // Reserve another budget for HSD if simplex fails.
-                let near = iterations - spent.0 >= pivots
-                    && kkt.worst() > resolved
-                    && (kkt.worst() <= 8. * settings.tolerance
-                        || (iterations - spent.0 >= (4 * pivots).max(2 * CHECK_EVERY)
+                // A basis has one column per row. After that many HSD
+                // steps, try it early if the normwise dual is within
+                // tolerance. Keep a second budget for HSD on failure.
+                let active = iterations - spent.0;
+                let early = active >= rows as u64
+                    && !converged
+                    && kkt.primal > resolved
+                    && kkt.global_dual <= settings.tolerance;
+                let near = kkt.worst() > resolved
+                    && ((active >= pivots && kkt.worst() <= 8. * settings.tolerance)
+                        || ((early || active >= (4 * pivots).max(2 * CHECK_EVERY))
                             && kkt.worst() <= 0.01))
                     && (converged || settings.iteration_limit - iterations >= 2 * pivots);
 
@@ -3398,6 +3403,36 @@ mod tests {
         let solution = solve(&problem);
         assert_eq!(solution.status, Status::Infeasible);
         assert!(solution.certificate.unwrap().verify(&problem));
+    }
+
+    #[test]
+    fn priced_even_cycle_converges_within_the_pivot_reserve() {
+        // Summing the inequalities gives 2 sum(x) >= 64. Alternating
+        // zeros and ones avoid the premium on x₀ and attain this bound.
+        let mut cost = vec![1.; 64];
+        cost[0] = 8192.;
+        let entries = (0..64).flat_map(|i| [(i, i, 1.), (i, (i + 1) % 64, 1.)]);
+        let problem = Problem::minimize(
+            cost,
+            Csr::from_triplets(64, 64, entries).unwrap(),
+            Bounds::at_least(vec![1.; 64]).unwrap(),
+            Bounds::nonnegative(64),
+        )
+        .unwrap();
+        let settings = Settings {
+            tolerance: 1e-4,
+            iteration_limit: 1650,
+            ..Settings::default()
+        };
+        let result = Solver::new_hsd(&problem, settings).unwrap().solve();
+
+        assert_eq!(result.status, Status::Optimal);
+        assert!(result.iterations <= 1650);
+        assert!((result.objective - 32.).abs() <= 1e-4);
+
+        for (i, &x) in result.x.iter().enumerate() {
+            assert!((x - f64::from(i % 2 == 1)).abs() <= 1e-4);
+        }
     }
 
     #[test]
