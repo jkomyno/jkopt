@@ -732,10 +732,7 @@ impl Solver {
             })
             .or_else(|| super::conic::dense::solve_affine(p, settings, start, &mut iterations))
             .or_else(|| {
-                super::direct::cone::solve(p, settings, start, &mut iterations, &mut partial)
-            })
-            .or_else(|| {
-                super::direct::cone::price_origin(
+                super::direct::cone::solve_with_origin(
                     p,
                     settings,
                     start,

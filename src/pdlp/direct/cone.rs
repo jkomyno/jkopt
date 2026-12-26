@@ -19,7 +19,7 @@ use super::{
     SymbolicCholesky, SymmetricOrdering, Upper,
 };
 use copies::Copies;
-pub(in crate::pdlp) use prices::price_origin;
+pub(in crate::pdlp) use prices::solve_with_origin;
 
 // Static regularization in equilibrated coordinates. Only increase it
 // after a rejected factorization, and refine against the unshifted system.
@@ -430,12 +430,23 @@ impl ProjectionProgress {
     }
 }
 
-pub(in crate::pdlp) fn solve(
+fn solve(
     p: &Problem,
     settings: &Settings,
     start: Instant,
     used: &mut u64,
     partial: &mut Option<(Point, kkt::Kkt)>,
+) -> Option<Point> {
+    trial(p, settings, start, used, partial, false)
+}
+
+fn trial(
+    p: &Problem,
+    settings: &Settings,
+    start: Instant,
+    used: &mut u64,
+    partial: &mut Option<(Point, kkt::Kkt)>,
+    priceable_origin: bool,
 ) -> Option<Point> {
     let expired = |n, finishing| trial_exhausted(settings, start.elapsed(), n, finishing);
 
@@ -493,6 +504,17 @@ pub(in crate::pdlp) fn solve(
 
             compact_factor(&matrix, MAX_REFINEMENT_VALUES)
         })?;
+
+    // When projected setup has used half this trial's initial budget,
+    // a known feasible origin can still be priced without the factor.
+    if priceable_origin
+        && copies.is_some()
+        && settings
+            .time_limit
+            .is_some_and(|t| start.elapsed() >= t / 4)
+    {
+        return None;
+    }
 
     let (factor, pattern) = Pattern::for_cones(symbolic, &matrix, MAX_REFINEMENT_VALUES, stop)?;
 
@@ -724,6 +746,45 @@ mod tests {
     use super::*;
     use crate::{Bounds, Csr, SecondOrderCone};
     use std::time::Duration;
+
+    #[test]
+    fn origin_trial_preserves_the_direct_path_without_a_feasible_alternative() {
+        let p = Problem::minimize(
+            vec![1., 0., 0., 0., 0., 0.],
+            Csr::from_triplets(
+                7,
+                6,
+                (0..5)
+                    .flat_map(|i| [(i, i, 1.), (i, i + 1, -1.)])
+                    .chain([(6, 5, 1.)]),
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![0., 0., 0., 0., 0., f64::NEG_INFINITY, f64::NEG_INFINITY],
+                vec![0., 0., 0., 0., 0., f64::INFINITY, f64::INFINITY],
+            )
+            .unwrap(),
+            Bounds::free(6),
+        )
+        .unwrap()
+        .with_cones(vec![SecondOrderCone::new(5, vec![1., 0.]).unwrap()])
+        .unwrap();
+        let settings = Settings {
+            tolerance: 1e-8,
+            time_limit: Some(Duration::from_secs(12)),
+            ..Settings::default()
+        };
+        let start = Instant::now() - Duration::from_secs(4);
+        let mut used = 0;
+        assert!(trial(&p, &settings, start, &mut used, &mut None, true).is_none());
+        assert_eq!(used, 0);
+
+        let point = trial(&p, &settings, start, &mut used, &mut None, false).unwrap();
+        let check = kkt::evaluate(&p, &point.x, &point.y, &mut kkt::Products::default());
+        assert!(check.worst() <= settings.tolerance);
+        assert!((check.primal_objective + 1.).abs() < 1e-7);
+        assert!(used > 0);
+    }
 
     #[test]
     fn only_a_contracting_projection_can_use_more_of_the_time_reserve() {

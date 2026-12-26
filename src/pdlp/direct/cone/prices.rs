@@ -1,7 +1,8 @@
 //! Equality price recovery at a feasible origin on large affine cone models.
 
 use super::{
-    Instant, MAX_REFINEMENT_VALUES, MAX_SYSTEM, Point, Problem, Settings, kkt, trial_exhausted,
+    Instant, MAX_REFINEMENT_VALUES, MAX_SYSTEM, Point, Problem, Settings, kkt, trial,
+    trial_exhausted,
 };
 
 // At a feasible zero point, prices on homogeneous equality rows do
@@ -161,7 +162,7 @@ fn homogeneous_prices(
     completed.then_some(point)
 }
 
-pub(in crate::pdlp) fn price_origin(
+pub(in crate::pdlp) fn solve_with_origin(
     p: &Problem,
     settings: &Settings,
     start: Instant,
@@ -170,23 +171,34 @@ pub(in crate::pdlp) fn price_origin(
     initial: Option<kkt::Kkt>,
     partial: &mut Option<(Point, kkt::Kkt)>,
 ) -> Option<Point> {
-    let check = initial?;
+    let dimensions = p.num_vars().saturating_add(p.num_rows());
+    let origin = initial.filter(|check| {
+        partial.is_none()
+            && settings.time_limit.is_some()
+            && dimensions > MAX_SYSTEM
+            && dimensions <= MAX_REFINEMENT_VALUES / 5
+            && p.quadratic().is_none()
+            && !p.cones().is_empty()
+            && check.primal == 0.
+            && check.gap == 0.
+            && check.dual.is_finite()
+            && check.dual > settings.tolerance
+            && !settings.expired(start)
+            && center.x.iter().chain(&center.y).all(|&v| v == 0.)
+    });
+    let Some(check) = origin else {
+        return super::solve(p, settings, start, used, partial);
+    };
+    let point = trial(p, settings, start, used, partial, true);
+
+    if point.is_some() || partial.is_some() {
+        return point;
+    }
+
     let limit = settings.time_limit?;
     let elapsed = start.elapsed();
 
-    // A failed projection can still leave a feasible origin. Preserve
-    // any checked direct point and any warm start.
-    if partial.is_some()
-        || p.num_vars().saturating_add(p.num_rows()) <= MAX_SYSTEM
-        || p.quadratic().is_some()
-        || p.cones().is_empty()
-        || trial_exhausted(settings, elapsed, *used, true)
-        || check.primal != 0.
-        || check.gap != 0.
-        || !check.dual.is_finite()
-        || check.dual <= settings.tolerance
-        || center.x.iter().chain(&center.y).any(|&v| v != 0.)
-    {
+    if trial_exhausted(settings, elapsed, *used, true) {
         return None;
     }
 
