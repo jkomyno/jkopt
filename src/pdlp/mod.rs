@@ -1381,19 +1381,36 @@ impl Pdhg {
     async fn new(
         problem: &Problem,
         settings: &Settings,
-        mut boosts: Vec<LorentzBoost>,
+        boosts: Vec<LorentzBoost>,
     ) -> Result<Self, SettingsError> {
+        Ok(Self::new_until(problem, settings, boosts, None)
+            .await?
+            .expect("initial setup has no running deadline"))
+    }
+
+    // Only the automatic cone fallback supplies a running solve clock.
+    // A stopped setup has no usable engine and leaves the center intact.
+    async fn new_until(
+        problem: &Problem,
+        settings: &Settings,
+        mut boosts: Vec<LorentzBoost>,
+        solve_start: Option<Instant>,
+    ) -> Result<Option<Self>, SettingsError> {
         let start = Instant::now();
+        let expired = || solve_start.is_some_and(|s| settings.expired(s));
         let general = problem.quadratic().is_some() || !problem.cones().is_empty();
-        let (scaling, matrix) = LorentzBoost::scaled(&boosts, problem).unwrap_or_else(|| {
+        let Some((scaling, matrix)) = LorentzBoost::scaled(&boosts, problem).or_else(|| {
             boosts.clear();
-            Scaling::new(
-                problem.constraints(),
+            Scaling::from_owned_until(
+                problem.constraints().clone(),
                 problem.row_bounds(),
                 problem.objective(),
                 problem.cones(),
+                expired,
             )
-        });
+        }) else {
+            return Ok(None);
+        };
 
         let quadratic = problem
             .quadratic()
@@ -1426,10 +1443,14 @@ impl Pdhg {
         } else if !problem.cones().is_empty() && matrix.nnz() >= 4096 {
             // Cone rebalancing can repeat setup. Bound the work on clustered
             // singular values and use the scaling pass's unit bound instead.
-            scaling::power_iteration(&matrix, 32).unwrap_or(1.0)
+            scaling::power_iteration_until(&matrix, 32, expired).unwrap_or(1.0)
         } else {
-            scaling::scaled_norm(&matrix)
+            scaling::scaled_norm_until(&matrix, expired)
         };
+
+        if expired() {
+            return Ok(None);
+        }
 
         let quadratic_norm = quadratic
             .as_ref()
@@ -1517,6 +1538,10 @@ impl Pdhg {
             (_, device, _) => return Err(SettingsError::DeviceUnavailable { device }),
         };
 
+        if expired() {
+            return Ok(None);
+        }
+
         let mut cone_offsets = Vec::new();
 
         if !problem.cones().is_empty() {
@@ -1526,7 +1551,7 @@ impl Pdhg {
                 cone_offsets[block.rows()].copy_from_slice(block.offset());
             }
         }
-        Ok(Self {
+        Ok(Some(Self {
             workspace: Workspace::default(),
             scaling,
             engine,
@@ -1539,7 +1564,7 @@ impl Pdhg {
             setup: start.elapsed(),
             weight: PrimalWeight::INITIAL,
             restarted: false,
-        })
+        }))
     }
 
     /// Scales and loads `problem` again with `boosts`, keeping the primal
@@ -2393,6 +2418,50 @@ mod tests {
     use super::engine::{DeviceFailure, Pending};
     use super::*;
     use crate::sparse::Csr;
+
+    #[test]
+    fn cancelled_cone_setup_does_not_install_a_partial_engine() {
+        let p = Problem::minimize(
+            vec![1.],
+            Csr::from_triplets(2, 1, [(1, 0, 1.)]).unwrap(),
+            crate::Bounds::free(2),
+            crate::Bounds::free(1),
+        )
+        .unwrap()
+        .with_cones(vec![crate::SecondOrderCone::new(0, vec![1., 0.]).unwrap()])
+        .unwrap();
+        let control = Control::new();
+        let settings = Settings {
+            control: Some(control.clone()),
+            tolerance: 1e-8,
+            iteration_limit: 1_000,
+            ..Settings::default()
+        };
+        let load = || {
+            block_on(Pdhg::new_until(
+                &p,
+                &settings,
+                Vec::new(),
+                Some(Instant::now()),
+            ))
+            .unwrap()
+        };
+        let mut solver = Solver::new_socp(&p, settings.clone()).unwrap();
+        solver.warm_start(&[0.25], &[0., 0.]).unwrap();
+
+        control.cancel();
+        assert!(load().is_none());
+        let interrupted = solver.solve();
+        assert_eq!(interrupted.status, Status::Interrupted);
+        assert_eq!(interrupted.x, [0.25]);
+        assert_eq!(interrupted.iterations, 0);
+
+        control.reset();
+        assert!(load().is_some());
+        let resumed = solver.solve();
+        assert_eq!(resumed.status, Status::Optimal);
+        assert!((resumed.objective + 1.).abs() < 1e-6);
+    }
 
     #[cfg(feature = "wgpu")]
     #[test]

@@ -761,11 +761,14 @@ impl Solver {
     ) -> Solution {
         // Include scaling, power iteration and any rejected trial in the budget.
         // On fallback the session keeps the PDHG engine and warm starts as usual.
-        let status = if self.settings.expired(start) {
-            Status::TimeLimit
-        } else if let Ok(mut pdhg) =
-            super::Pdhg::new(&self.problem, &self.settings, Vec::new()).await
-        {
+        let setup = if self.settings.expired(start) {
+            Ok(None)
+        } else {
+            let clock = (!self.problem.cones().is_empty()).then_some(start);
+            super::Pdhg::new_until(&self.problem, &self.settings, Vec::new(), clock).await
+        };
+
+        let status = if let Ok(Some(mut pdhg)) = setup {
             let result = pdhg
                 .solve(
                     &self.problem,
@@ -794,8 +797,10 @@ impl Solver {
             }
             self.backend = Backend::Pdhg(pdhg);
             return result;
-        } else {
+        } else if setup.is_err() {
             Status::NumericalError
+        } else {
+            Status::TimeLimit
         };
 
         let check = kkt::evaluate(

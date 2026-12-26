@@ -46,23 +46,48 @@ impl Scaling {
     /// Reuse the transformed sparse storage when a cone boost already
     /// produced a private matrix.
     pub(super) fn from_owned(
-        mut scaled: Csr<f64>,
+        scaled: Csr<f64>,
         rows: &Bounds,
         objective: &[f64],
         cones: &[SecondOrderCone],
     ) -> (Self, Csr<f64>) {
+        Self::from_owned_until(scaled, rows, objective, cones, || false)
+            .expect("unconditional scaling completes every pass")
+    }
+
+    /// A fallback can start late in a solve. Discard its private matrix if
+    /// the deadline passes before equilibration and normalization finish.
+    pub(super) fn from_owned_until(
+        mut scaled: Csr<f64>,
+        rows: &Bounds,
+        objective: &[f64],
+        cones: &[SecondOrderCone],
+        expired: impl Fn() -> bool,
+    ) -> Option<(Self, Csr<f64>)> {
+        if expired() {
+            return None;
+        }
+
         let mut row = vec![1.0; scaled.nrows()];
 
         let mut col = vec![1.0; scaled.ncols()];
-        geometric(&mut scaled, &mut row, &mut col, cones);
+        geometric(&mut scaled, &mut row, &mut col, cones, &expired)?;
 
         for _ in 0..RUIZ_ITERATIONS {
+            if expired() {
+                return None;
+            }
+
             let (mut row_max, col_max) = abs_reduce(&scaled, f64::max);
             equalize_cone_rows(&mut row_max, cones);
 
             if !apply(&mut scaled, &mut row, &mut col, row_max, col_max) {
                 break;
             }
+        }
+
+        if expired() {
+            return None;
         }
 
         let (mut row_sum, col_sum) = abs_reduce(&scaled, |a, b| a + b);
@@ -104,7 +129,7 @@ impl Scaling {
         scaling.bound = 1.0 / (1.0 + magnitude);
         let c_norm = scaling.objective(objective.iter().copied());
         scaling.objective = 1.0 / (1.0 + norm(&c_norm));
-        (scaling, scaled)
+        Some((scaling, scaled))
     }
 
     /// Fixed LP columns contribute a constant. Including their costs can
@@ -254,7 +279,13 @@ fn abs_reduce(matrix: &Csr<f64>, combine: impl Fn(f64, f64) -> f64) -> (Vec<f64>
 
 // Each update also measures the opposite axis for the next update.
 // Keep the two multiplications separate to preserve rounding.
-fn geometric(matrix: &mut Csr<f64>, row: &mut [f64], col: &mut [f64], cones: &[SecondOrderCone]) {
+fn geometric(
+    matrix: &mut Csr<f64>,
+    row: &mut [f64],
+    col: &mut [f64],
+    cones: &[SecondOrderCone],
+    expired: impl Fn() -> bool,
+) -> Option<()> {
     let mut rows: Vec<_> = (0..matrix.nrows())
         .map(|i| range_product(matrix.row(i).1.iter().copied()))
         .collect();
@@ -264,6 +295,10 @@ fn geometric(matrix: &mut Csr<f64>, row: &mut [f64], col: &mut [f64], cones: &[S
     let mut low = vec![f64::INFINITY; col.len()];
 
     for _ in 0..GEOMETRIC_ITERATIONS {
+        if expired() {
+            return None;
+        }
+
         equalize_cone_rows(&mut rows, cones);
         let rows_changed = factors(&mut rows, row);
         low.fill(f64::INFINITY);
@@ -303,6 +338,8 @@ fn geometric(matrix: &mut Csr<f64>, row: &mut [f64], col: &mut [f64], cones: &[S
             }));
         }
     }
+
+    Some(())
 }
 
 fn range_product(values: impl Iterator<Item = f64>) -> f64 {
@@ -422,13 +459,30 @@ pub(crate) fn bound_norm(lower: &[f64], upper: &[f64]) -> f64 {
 /// (Ax)_i² ≤ Σ_j |a_ij| x_j² / c_j for the scaled product. Summing over
 /// rows bounds the norm by one, even if power iteration converges slowly.
 pub(super) fn scaled_norm(matrix: &Csr<f64>) -> f64 {
+    scaled_norm_until(matrix, || false)
+}
+
+pub(super) fn scaled_norm_until(matrix: &Csr<f64>, expired: impl Fn() -> bool) -> f64 {
     let passes = if matrix.nnz() >= 500_000 { 64 } else { 5000 };
-    power_iteration(matrix, passes).unwrap_or(1.0)
+    power_iteration_until(matrix, passes, expired).unwrap_or(1.0)
 }
 
 /// Estimates the largest singular value, returning None on exhaustion.
 pub(super) fn power_iteration(matrix: &Csr<f64>, passes: usize) -> Option<f64> {
+    power_iteration_until(matrix, passes, || false)
+}
+
+pub(super) fn power_iteration_until(
+    matrix: &Csr<f64>,
+    passes: usize,
+    expired: impl Fn() -> bool,
+) -> Option<f64> {
     const TOLERANCE: f64 = 1e-4;
+
+    if expired() {
+        return None;
+    }
+
     let transpose = matrix.transpose();
     // A fixed pseudo-random start in [-1, 1] keeps the estimate deterministic.
     // Mixed signs matter: an all-positive start is orthogonal to the leading
@@ -450,6 +504,10 @@ pub(super) fn power_iteration(matrix: &Csr<f64>, passes: usize) -> Option<f64> {
     let mut atav = vec![0.0; matrix.ncols()];
 
     for _ in 0..passes {
+        if expired() {
+            return None;
+        }
+
         let v_norm = norm(&v);
 
         if v_norm == 0.0 {
@@ -498,7 +556,7 @@ mod tests {
         let mut a = Csr::from_triplets(2, 3, [(0, 0, -2.), (0, 2, 8.)]).unwrap();
         let mut r = [1.; 2];
         let mut c = [1.; 3];
-        geometric(&mut a, &mut r, &mut c, &[]);
+        geometric(&mut a, &mut r, &mut c, &[], || false).unwrap();
         assert_eq!(r, [0.25, 1.]);
         assert_eq!(c, [2., 1., 0.5]);
         assert_eq!(a.values(), &[-1., 1.]);
@@ -524,7 +582,7 @@ mod tests {
         let mut expected = a.clone();
         let mut r = [1.; 4];
         let mut c = [1.; 5];
-        geometric(&mut a, &mut r, &mut c, &cones);
+        geometric(&mut a, &mut r, &mut c, &cones, || false).unwrap();
 
         let mut rows = [1.; 4];
         let mut cols = [1.; 5];
@@ -585,6 +643,23 @@ mod tests {
         for (got, want) in y.iter().zip([0.5, -4.0]) {
             assert!((got - want).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn fallback_passes_can_stop_after_setup_has_started() {
+        let a = Csr::from_triplets(2, 2, [(0, 0, 3.0), (1, 1, 4.0)]).unwrap();
+        let cones = [SecondOrderCone::new(0, vec![0., 0.]).unwrap()];
+        let checks = core::cell::Cell::new(0);
+        let expired = || {
+            checks.set(checks.get() + 1);
+            checks.get() >= 3
+        };
+        let interrupted =
+            Scaling::from_owned_until(a.clone(), &Bounds::free(2), &[1., 0.], &cones, expired);
+        assert!(interrupted.is_none());
+        checks.set(0);
+        assert!(power_iteration_until(&a, 64, expired).is_none());
+        assert!((power_iteration(&a, 64).unwrap() - 4.0).abs() < 1e-3);
     }
 
     #[test]
