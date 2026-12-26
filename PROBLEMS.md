@@ -262,6 +262,11 @@ bounds have no Lean optimality proof.
   On [fresh chains](benchmarks/results/problems/continuous.tsv) HSD
   passed 24/24 but trailed automatic LP. At three seconds HSD replayed
   26/29 Netlib infeasibilities. Automatic LP replayed 29/29.
+  [HSD workspace reuse](benchmarks/hillclimb.md#hsd-allocation-and-accuracy-on-lps)
+  cut cumulative allocation by 49.9% across ten Netlib solves.
+  [Fresh LP networks](benchmarks/hillclimb.md#fresh-lp-networks)
+  passed all 960 checks. Automatic won all 24 median comparisons
+  at both targets. The isolated loose-target test is still open.
 - [ ] **Improve general SOCP coverage.** The [paired audit](benchmarks/results/conic-assignments.tsv)
   at 1e-6 and 0.5 s added eight schedules and retained nine chainsing
   models and sambal. Test assignment recovery on unseen inputs and

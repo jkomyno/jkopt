@@ -989,3 +989,62 @@ mise exec -- uv run --no-project scripts/compare_misocp.py --solver jkopt --bina
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
   mise exec -- uv run --no-project scripts/check_commitment.py "$combined"
 ```
+
+## HSD allocation and accuracy on LPs
+
+The homogeneous self-dual solver now recovers rays in place, shares
+matrix products between checks, computes the restart error without a
+temporary difference vector and reuses the anchor and rounding buffers.
+The changes span `8dfd0f4` through `385b001`.
+
+[Five alternating pairs](results/climb/hsd-heap.tsv) on the CPU compared
+`8f13dbf` with `385b001`. We applied the Netlib method option from
+`52161e1` to both workers and used default features. Each process solved
+one of `afiro`, `kb2`, `adlittle`, `share2b` and `stocfor1`. The table
+gives medians of the sums across those five solves. All 100 solves
+returned optimal status and repeated the same iteration counts.
+
+| Tolerance | Steps | Allocations before | After | Cumulative bytes before | After |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1e-4 | 45,097 | 6,634 | 3,514 | 4,238,473 | 2,125,113 |
+| 1e-8 | 45,697 | 6,711 | 3,539 | 4,255,393 | 2,130,785 |
+
+Across both targets cumulative allocation fell 49.9%, from 8,493,866
+bytes (8,492,978–8,495,026) to 4,255,898 (4,255,770–4,256,530).
+Maximum live storage within a solve fell only 1.2%, from 165,443 to
+163,531 bytes. These are allocations below `Solver::solve` recorded
+by macOS stack logging. They exclude parsing and session construction.
+
+### Fresh LP networks
+
+[The flow generator](../scripts/check_network_optima.py) with zero
+Hessian produced 24 additional LPs at 32, 128 and 512 nodes. Each size
+used four seeds, both with and without row scaling. The [full
+replay](results/climb/network-lp.tsv) used the same exported-point
+checks and one-second timer as the QP networks above. Build 0 is
+`1c9a633` and build 1 is `385b001`, both with `direct,threads`.
+Both automatic and explicit HSD passed all 960 checks together.
+Every pair used the same number of iterations.
+
+| Target | HSD time before, ms | HSD time after, ms | Worst HSD gap | Worst relative cost error |
+| --- | ---: | ---: | ---: | ---: |
+| 1e-4 | 396 (331–406) | 386 (319–427) | 3.42e-6 | 1.03e-6 |
+| 1e-6 | 492 (397–518) | 464 (438–514) | 1.98e-7 | 1.83e-8 |
+
+Times are median totals and ranges across five rounds. The ranges
+overlap. Automatic won every per-model median on either build at both
+targets. This shared machine cannot establish that the earlier loose
+Netlib regression is gone. HSD stays opt-in.
+
+```sh
+# Save each revision's release workers separately. Reverse their order
+# on the second and fourth of five heap runs.
+mise exec -- cargo build --locked --release --bench netlib
+mise exec -- cargo build --locked --release --features direct,threads --bench trace
+for tol in 1e-4 1e-8; do
+  mise exec -- python3 scripts/netlib_heap.py "$before/netlib" "$after/netlib" \
+    --method hsd --tolerance "$tol" --only afiro kb2 adlittle share2b stocfor1
+done
+mise exec -- uv run --no-project scripts/check_network_optima.py \
+  --kind lp --seed 318301 --rounds 5 "$start/trace" "$after/trace"
+```
