@@ -22,7 +22,7 @@ from time import perf_counter
 import highspy
 from check_milp import verify
 from report_miplib import reference_option, reference_rows
-from run_stress import ROOT, measure
+from run_stress import GAP_TIMES, ROOT, measure
 
 TOL = 1e-8
 MANIFEST = ROOT / "benchmarks" / "miplib.tsv"
@@ -51,7 +51,10 @@ FIELDS = [
     "first_incumbent_s",
     "detail",
 ]
-SEARCH_FIELDS = ["root_bound", "strengthened_bound", "tree_lps", "tree_lp_s", "mir_rounds", "mir_s"]
+SEARCH_FIELDS = [
+    "root_bound", "strengthened_bound", "tree_lps", "tree_lp_s", "mir_rounds", "mir_s",
+    *GAP_TIMES,
+]
 
 
 def export(point, columns):

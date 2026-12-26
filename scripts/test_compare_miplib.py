@@ -472,7 +472,8 @@ class RunTest(unittest.TestCase):
 
     def test_jkopt_only_still_checks_the_export(self):
         binary = self.stub(
-            "echo 'status Optimal'\necho 'objective -2'\necho 'best bound -2'\necho 'time 0.1 s'"
+            "echo 'status Optimal'\necho 'objective -2'\necho 'best bound -2'\necho 'time 0.1 s'\n"
+            "echo 'gap_10pct_s 0.05'\necho 'gap_1pct_s 0.07'"
         )
         cache = self.tmp / ".cache" / "benchmarks" / "tiny"
         cache.mkdir(parents=True)
@@ -501,6 +502,10 @@ class RunTest(unittest.TestCase):
         self.assertEqual([row["solver"] for row in rows], ["jkopt"])
         self.assertEqual(float(rows[0]["target_gap"]), 1e-6)
         self.assertEqual(rows[0]["root_bound"], "")
+        self.assertEqual(rows[0]["gap_10pct_s"], "0.05")
+        self.assertEqual(rows[0]["gap_1pct_s"], "0.07")
+        self.assertEqual(rows[0]["gap_0_1pct_s"], "")
+        self.assertEqual(rows[0]["gap_0_01pct_s"], "")
         self.assertEqual(rows[0]["check"], "solution file is missing")
         self.assertEqual(rows[0]["accepted"], "0")
 

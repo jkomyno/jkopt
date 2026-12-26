@@ -15,6 +15,7 @@ from pathlib import Path
 from time import perf_counter
 
 ROOT = Path(__file__).resolve().parents[1]
+GAP_TIMES = ("gap_10pct_s", "gap_1pct_s", "gap_0_1pct_s", "gap_0_01pct_s")
 FIELDS = [
     "suite",
     "name",
@@ -122,6 +123,7 @@ def measure(command, timeout):
         elif key in (
             "objective",
             "first_incumbent_s",
+            *GAP_TIMES,
             "tree_lps", "tree_lp_s", "mir_rounds", "mir_s", "root_bound", "strengthened_bound",
             "iterations",
             "status",
