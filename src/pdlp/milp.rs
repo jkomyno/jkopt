@@ -978,6 +978,19 @@ impl MilpSolution {
         }
     }
 
+    fn presolve_timeout(mut self, sign: f64, bound: f64, elapsed: Duration) -> Self {
+        self.status = MilpStatus::TimeLimit;
+        self.solve_time = elapsed;
+        let cost = self.incumbent.as_ref().map(|p| sign * p.objective);
+
+        if bound.is_finite() && cost.is_none_or(|value| bound <= value) {
+            self.best_bound = Some(sign * bound);
+            self.gap = cost.map(|value| (value - bound) / value.abs().max(1.));
+        }
+
+        self
+    }
+
     fn postsolve(
         mut self,
         start: Instant,
@@ -1693,9 +1706,7 @@ fn search(
         tightened = presolve::propagate(problem, None, expired);
 
         if expired() {
-            result.status = TimeLimit;
-            result.solve_time = start.elapsed();
-            return Ok(result);
+            return Ok(result.presolve_timeout(sign, bound, start.elapsed()));
         }
         if let presolve::Reduction::Conflict(y) = tightened {
             if !(super::Certificate::Infeasible { y }).verify(problem) {
@@ -1724,9 +1735,7 @@ fn search(
         domains::aggregate(problem, integer_columns, &lo, &mut hi, expired);
 
         if expired() {
-            result.status = TimeLimit;
-            result.solve_time = start.elapsed();
-            return Ok(result);
+            return Ok(result.presolve_timeout(sign, bound, start.elapsed()));
         }
     }
 
@@ -3160,6 +3169,36 @@ fn search(
 mod tests {
     use super::*;
     use crate::sparse::Csr;
+
+    #[test]
+    fn interrupted_presolve_retains_the_bound_in_the_original_sense() {
+        let time = Duration::from_millis(40);
+        let initial = || MilpSolution::presolve(MilpStatus::Infeasible, Duration::ZERO);
+        let open = initial().presolve_timeout(1., -7., time);
+        assert_eq!(open.best_bound, Some(-7.));
+        assert_eq!(open.gap, None);
+
+        for sign in [1., -1.] {
+            let mut found = initial();
+            found.incumbent = Some(Incumbent {
+                x: vec![1.],
+                objective: sign * 8.,
+                violation: 0.,
+            });
+            found.first_incumbent_time = Some(Duration::ZERO);
+
+            let stopped = found.presolve_timeout(sign, 6., time);
+            assert_eq!(stopped.status, MilpStatus::TimeLimit);
+            assert_eq!(stopped.first_incumbent_time, Some(Duration::ZERO));
+            assert_eq!(stopped.best_bound, Some(sign * 6.));
+            assert_eq!(stopped.gap, Some(0.25));
+            assert_eq!(stopped.solve_time, time);
+        }
+
+        let unknown = initial().presolve_timeout(1., f64::NEG_INFINITY, time);
+        assert_eq!(unknown.best_bound, None);
+        assert_eq!(unknown.gap, None);
+    }
 
     #[test]
     fn packing_order_preserves_columns_offset_and_row_restrictions() {

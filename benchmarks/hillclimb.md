@@ -126,3 +126,20 @@ checker with a failing executable gave five failures in five tries.
 ```sh
 mise exec -- python3 scripts/check_peak_partitions.py "$before" --seconds .04
 ```
+
+### Interrupted presolve
+
+The partition search returned a finite bound. When propagation of
+unbounded domains then ran out of time, the result lost that bound.
+Both timeout paths now retain it in the original objective sense.
+A gap requires a finite bound and an incumbent.
+
+In [five alternating pairs](results/climb/peak-timeouts.tsv), build 0
+at `8cafcdd` and build 1 with the fix each proved 5 of 75 by 40 ms.
+The other 70 calls on each side returned late with valid incumbents.
+Build 0 reported bounds on 5 calls. Build 1 reported checked bounds
+and gaps on all 75. Both binaries used `--features direct`.
+
+```sh
+mise exec -- python3 scripts/check_peak_partitions.py "$before" "$after" --seconds .04 --rounds 5
+```
