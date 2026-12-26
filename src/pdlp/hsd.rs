@@ -1945,22 +1945,30 @@ pub(super) fn solve(problem: &Problem, settings: &Settings, start: Instant) -> S
     // path runs the same check, and the paper presolves with PSLP.
     let mut spent = (0, 0);
 
-    let proof = presolve::inspect(problem, &mut Point::zero(problem), settings, start)
-        .or_else(|| recession_proof(problem, settings, start, &mut spent))
-        .or_else(|| {
-            // Avoid a second auxiliary solve after a recession search.
-            if spent.0 != 0
-                || problem.num_rows() < 1024
-                || settings.iteration_limit < 2 * CHECK_EVERY
-                || settings.expired(start)
-            {
-                return None;
+    let proof =
+        presolve::inspect(problem, &mut Point::zero(problem), settings, start).or_else(|| {
+            let large = problem.num_rows() >= 1024
+                && settings.iteration_limit >= 2 * CHECK_EVERY
+                && !settings.expired(start);
+            let free = large && mostly_free(problem);
+
+            // Paired rows can bound every free variable. Check this before
+            // spending the auxiliary solve on an impossible improving ray.
+            if free {
+                let proof = phase_one_proof(problem, None, settings, start, &mut spent.0);
+
+                if proof.is_some() || spent.0 != 0 {
+                    return proof;
+                }
             }
-            if mostly_free(problem) {
-                phase_one_proof(problem, None, settings, start, &mut spent.0)
-            } else {
-                elastic_proof(problem, settings, start, &mut spent)
-            }
+
+            recession_proof(problem, settings, start, &mut spent).or_else(|| {
+                if large && !free && spent.0 == 0 && !settings.expired(start) {
+                    elastic_proof(problem, settings, start, &mut spent)
+                } else {
+                    None
+                }
+            })
         });
     if let Some(proof) = proof {
         return finish(
@@ -2550,6 +2558,48 @@ mod tests {
         p.set_row_bounds(Bounds::at_least(lower).unwrap()).unwrap();
         assert!(!proof.verify(&p));
         assert!(phase_one_proof(&p, None, &Settings::default(), Instant::now(), &mut it).is_none());
+    }
+
+    #[test]
+    fn paired_finite_bounds_take_priority_over_an_apparent_improving_ray() {
+        // The first eight rows imply 3|x| + |y| <= t and
+        // 3|z| + |w| <= t. With t <= 1, x + z cannot equal one.
+        let mut entries = Vec::new();
+
+        for i in 0..8 {
+            let j = 2 * (i / 4);
+            entries.extend([
+                (i, j, if i % 4 < 2 { 3. } else { -3. }),
+                (i, j + 1, if i % 2 == 0 { 1. } else { -1. }),
+                (i, 4, -1.),
+            ]);
+        }
+
+        entries.extend([(8, 0, 1.), (8, 2, 1.)]);
+        entries.extend((9..1024).map(|i| (i, 4, 1.)));
+        let mut lower = vec![f64::NEG_INFINITY; 1024];
+        lower[8] = 1.;
+        let mut upper = vec![1.; 1024];
+        upper[..8].fill(0.);
+        let mut lo = vec![f64::NEG_INFINITY; 5];
+        lo[4] = 0.;
+        let mut hi = vec![f64::INFINITY; 5];
+        hi[4] = 1.;
+        let p = Problem::minimize(
+            vec![-1., 0., 0., 0., 0.],
+            Csr::from_triplets(1024, 5, entries).unwrap(),
+            Bounds::new(lower, upper).unwrap(),
+            Bounds::new(lo, hi).unwrap(),
+        )
+        .unwrap();
+        let settings = Settings {
+            iteration_limit: 2 * CHECK_EVERY,
+            ..Settings::default()
+        };
+        let result = super::solve(&p, &settings, Instant::now());
+        assert_eq!(result.status, Status::Infeasible);
+        assert!(result.certificate.unwrap().verify(&p));
+        assert!(result.iterations <= settings.iteration_limit);
     }
 
     #[test]
