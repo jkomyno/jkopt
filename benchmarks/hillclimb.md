@@ -262,6 +262,31 @@ build order with the uncompressed input.
   --node-limit 2500 --iteration-limit 10000000 --time-limit 10 --tolerance 1e-6
 ```
 
+### Testing successive objective bounds
+
+A separate lower bound for each resource can be too optimistic when
+the same job must satisfy several limits. The solver tries the current
+total lower bound first and records the smallest cost bound above it
+among pruned branches. An exhaustive pass can advance to this next
+level or to the cost of a feasible assignment, whichever is smaller.
+An interrupted pass cannot raise the bound. The first 262,144 visits
+include these tests and the earlier two-group pass. The full visit
+limit and clock are shared across all passes.
+
+The [next fresh panel](results/climb/peak-levels.tsv) compares
+`d936a54` with that search. Use the same commands as above with seeds
+261521 and 92810. Both builds met all 125 planted deadlines. Both
+timed out on 150/225 random-load calls. Over 45 random cases,
+24 median lower bounds improved by a total of 255 and none fell.
+All median costs matched. Total cost less bound across the five
+repeats fell from 5,805 to 4,530, a 22.0% reduction. Larger trial
+budgets had weakened some incumbents on the development panel.
+
+[All 44 MIPLIB checks](results/climb/peak-levels-controls.tsv)
+retained the optima. Median solve times on the original
+`assign1-5-8` were 436 and 434 ms. The two ranges overlapped.
+These measurements used less concurrent work than the previous panel.
+
 ## Split PDHG on quadratic programs
 
 Each change was isolated on `1c9a633` with `direct` enabled, using

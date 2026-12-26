@@ -329,6 +329,8 @@ struct Search<'a> {
     groups: [u32; 5],
     winner: [u32; 5],
     best: u32,
+    level: u32,
+    next: u32,
     floor: Loads,
     visited: u32,
     cutoff: usize,
@@ -351,6 +353,21 @@ fn residual_average(rest: u8, groups: usize) -> u8 {
 }
 
 impl Search<'_> {
+    // Until the first feasible partition, allow a branch even if it
+    // exceeds the trial level. An interrupted solve needs that witness.
+    fn skip(&mut self, cost: u32) -> bool {
+        if cost >= self.best {
+            return true;
+        }
+
+        if cost > self.level && self.best != u32::MAX {
+            self.next = self.next.min(cost);
+            return true;
+        }
+
+        false
+    }
+
     fn interrupted(&mut self) -> bool {
         self.visited += 1;
         self.visited.is_multiple_of(8192) && (self.visited >= self.limit || (self.stop)())
@@ -515,7 +532,7 @@ impl Search<'_> {
             let start = available.trailing_zeros() as usize;
             let range = self.suffix[start][left as usize - 1];
 
-            if Self::partial(state, load, range, groups) >= self.best {
+            if self.skip(Self::partial(state, load, range, groups)) {
                 return true;
             }
         }
@@ -567,7 +584,7 @@ impl Search<'_> {
         }
         let cost = total(&minimum);
 
-        if cost >= self.best {
+        if self.skip(cost) {
             return true;
         }
         if groups == self.cutoff {
@@ -662,6 +679,8 @@ pub(super) fn trial(
         groups: [0; 5],
         winner: [0; 5],
         best: u32::MAX,
+        level: u32::MAX,
+        next: u32::MAX,
         floor: model.floor,
         visited: 0,
         cutoff: 0,
@@ -689,24 +708,43 @@ pub(super) fn trial(
 
     // Minimize the residual-average bound over the first two groups.
     // Only an exhaustive pass certifies this stronger lower bound.
-    let mut lower = None;
+    let mut lower = total(&model.floor);
 
     if m >= 4 && model.first_size > search.size {
         search.cutoff = m - 1;
         search.limit = 1 << 16;
 
         if visit(&mut search) {
-            lower = Some(search.best - total(&model.allowance));
+            lower = search.best;
         }
 
         search.best = u32::MAX;
         search.cutoff = 0;
-        search.limit = 1 << 27;
     }
 
-    // The search can stop early when a feasible point attains every
-    // resource floor. Any other early stop retains the partial bound.
-    let complete = visit(&mut search) || search.best == total(&model.floor);
+    // Test whether the resource lower bounds can hold simultaneously.
+    // After a complete pass, any cheaper partition must have been in
+    // a pruned branch. Its cost is at least the smallest bound that
+    // exceeded the trial level. Never advance on an interrupted pass.
+    search.limit = 1 << 18;
+
+    while search.visited < search.limit && lower < search.best && !stop() {
+        search.level = lower;
+        search.next = u32::MAX;
+
+        if !visit(&mut search) {
+            break;
+        }
+
+        lower = search.next.min(search.best);
+    }
+
+    search.level = u32::MAX;
+    search.limit = 1 << 27;
+
+    if lower < search.best && !stop() && visit(&mut search) {
+        lower = search.best;
+    }
 
     if search.best == u32::MAX {
         return None;
@@ -739,13 +777,7 @@ pub(super) fn trial(
         return None;
     }
 
-    let lower = if complete {
-        point.objective
-    } else if let Some(value) = lower {
-        f64::from(value)
-    } else {
-        f64::from(total(&model.floor) - total(&model.allowance))
-    };
+    let lower = f64::from(lower - total(&model.allowance));
 
     Some((point, Some(lower)))
 }
@@ -845,6 +877,8 @@ mod tests {
             groups: [0; 5],
             winner: [0b11, 0b1100, 0b1110000, 0, 0],
             best: 17,
+            level: u32::MAX,
+            next: u32::MAX,
             floor: [0; WIDTH],
             visited: 0,
             cutoff: 0,
@@ -891,6 +925,14 @@ mod tests {
             assert_eq!(point.violation, 0.);
             assert_eq!(point.objective, f64::from(enumerate(&weights, &sizes)));
             assert_eq!(bound, Some(point.objective));
+
+            let first = std::cell::Cell::new(false);
+            let (early, lower) = trial(&p, &ids, || first.get(), || first.set(true)).unwrap();
+
+            assert_eq!(early.violation, 0.);
+            assert!(lower.unwrap() <= point.objective);
+            assert!(point.objective <= early.objective);
+
             let (p, ids) = model(&weights, &sizes, 1.);
             assert!(Model::read(&p, &ids).is_none());
         }
@@ -985,6 +1027,30 @@ mod tests {
         assert!(lower.unwrap() >= f64::from(52 + sum.div_ceil(5) - 4));
         assert!(lower.unwrap() <= point.objective);
         assert_eq!(point.violation, 0.);
+    }
+
+    #[test]
+    fn an_interrupted_search_keeps_only_completed_levels() {
+        use std::cell::Cell;
+
+        // The average load is 13, but every job has even weight.
+        // (8, 4, 2) and (6, 4, 2) attain 14 before the allowance of 2.
+        let weights = [8, 6, 4, 4, 2, 2].map(|x| vec![x]);
+        let (p, ids) = model(&weights, &[3, 3], 0.);
+        let first = Cell::new(false);
+
+        assert_eq!(Model::read(&p, &ids).unwrap().floor[0], 13);
+
+        let (point, lower) = trial(&p, &ids, || first.get(), || first.set(true)).unwrap();
+
+        assert_eq!(point.violation, 0.);
+        assert!(point.objective > 12.);
+        assert_eq!(lower, Some(12.));
+
+        let (point, lower) = trial(&p, &ids, || false, || {}).unwrap();
+
+        assert_eq!(point.objective, 12.);
+        assert_eq!(lower, Some(12.));
     }
 
     #[test]

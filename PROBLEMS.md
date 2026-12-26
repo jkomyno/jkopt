@@ -56,7 +56,9 @@ builds on the [plate study](benchmarks/plates.md),
    [Partial group bounds](benchmarks/hillclimb.md#bounding-incomplete-groups)
    cut instructions on `assign1-5-8` by 34.9%. On another 45 random
    cases they improved five median costs and one bound. Of 225 calls,
-   145 still timed out. Keep the
+   145 still timed out. [Successive objective bounds](benchmarks/hillclimb.md#testing-successive-objective-bounds)
+   tightened 24 of 45 median bounds on new inputs and held all median
+   costs. Both builds timed out on 150/225 random calls. Keep the
    [pump time share](benchmarks/speed.md#mixed-integer-programs)
    and weighted branching until a change improves both incumbent and
    bound quality on unseen inputs.
