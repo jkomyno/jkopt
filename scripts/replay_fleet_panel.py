@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["highspy==1.16.1", "numpy==2.5.5", "pyscipopt==6.3.0"]
 # ///
-"""Repeat shared-slot fleet trials using the checked optima in a panel TSV."""
+"""Repeat fleet trials using the checked optima in a panel TSV."""
 
 import argparse
 import csv
@@ -40,9 +40,16 @@ def main():
         "--panel", type=Path, default=Path("benchmarks/results/problems/fleet.tsv")
     )
     parser.add_argument("--rounds", type=int, default=5)
+    parser.add_argument(
+        "--independent-jobs",
+        type=int,
+        help="use this many jobs with independent slots instead of five per vehicle with a shared pair",
+    )
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("rounds must be positive")
+    if args.independent_jobs is not None and args.independent_jobs < 1:
+        parser.error("independent job count must be positive")
 
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     writer.writerow(
@@ -65,7 +72,10 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "problem.mps"
         for n, seed, order, reference in cases(args.panel):
-            case = fleet.generate(seed, n, 5 * n, 12)._replace(share_first_pair=True)
+            jobs = args.independent_jobs or 5 * n
+            case = fleet.generate(seed, n, jobs, 12)._replace(
+                share_first_pair=args.independent_jobs is None
+            )
             model = fleet.mps(case)
             path.write_text(reverse(model) if order else model)
             for trial in range(args.rounds):
