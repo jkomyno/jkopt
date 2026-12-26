@@ -3459,3 +3459,51 @@ No reference objective enters the calculation.
 mise exec -- python3 scripts/prove_lots.py
 mise exec -- python3 scripts/test_prove_lots.py
 ```
+
+## Skipping equivalent capacity choices
+
+When every remaining schedule of a generator offers the same
+capacity in each projected hour, the projected cost split assigns
+none of its extra fee to those hours. A change from the cheapest
+schedule still has to pay at least the second offer's extra fee.
+If every remaining generator has that property and even the
+smallest such fee would reach the cutoff, only the cheapest
+completion needs a dispatch check.
+
+The [paired records](results/climb/commitment-uniform.tsv) include
+430 calls for this change (`tail`, `6d150c4` to `328e086`) and
+470 for a rejected follow-up (`grouped`). All 900 schedules passed
+the point checks on time. There were 138 numerical closures, 74
+strict matches, 465 node limits and 297 time limits.
+
+On the original ten cases at one second, `tail` kept all 50 costs.
+Of the lower bounds, 23 improved, 25 tied and two worsened on
+`100_0_1_w` by 6.46 and 1.80. Four cases closed in each round and
+two passed the reference test. The median of ten median gaps fell
+from 8.200 to 7.145 parts per million. Median call time rose from
+590 to 615 ms. In five pairs with a five-second ceiling and the
+same 100,000 nodes, `100_0_3_w` had 17.27 open cost, down from
+49.86. At 50 ms one cost improved. At two nodes all costs and
+bounds tied.
+
+The reverse order and permutations 317601 and 317602 gave 15
+stronger bounds and two weaker ones in 30 one-second pairs. One
+cost rose by 88.87 on `100_0_4_w` with 317602. At the five-second
+ceiling that cost tied in all five pairs and its bound improved
+by 1.90. Both measurements remain in the table.
+
+### Why the fifth closure was rejected
+
+Using capacity-sensitive weights for the earlier grouped filter
+closed `100_0_3_w` in all five original trials at 93,121 nodes,
+median 761 ms. All three reordered trials missed that limit. The
+five-second controls also showed a repeatable loss at matched
+work. The `100_0_2_w` bound weakened by 11.10 and on `50_0_4_w`
+with 317602 the cost rose by 146.76 while the bound fell by
+333.34 in all five pairs. The stronger median alone hid those
+losses. The [experiment](results/climb/rejected-grouped.patch)
+can be replayed with `git apply --unidiff-zero` at `328e086`.
+
+Use the [seven-hour commands](#seven-peak-hours-in-unit-commitment)
+for each pair. The fixed controls use `--time-limit 5 --node-limit
+100000`. The `loss-seed` series also uses `--column-order 317602`.

@@ -1,0 +1,70 @@
+--- a/src/pdlp/misocp/dispatch/prices/capacity.rs
++++ b/src/pdlp/misocp/dispatch/prices/capacity.rs
+@@ -26,0 +27,10 @@
++}
++
++// The proposal keeps its original cost split. The grouped filter
++// and the full search use the same capacity-sensitive weights, but
++// only the full search needs distinct masks at equal capacities.
++#[derive(Clone, Copy)]
++enum Projection {
++    Proposal,
++    Grouped,
++    Complete,
+@@ -239 +249 @@
+-        complete: bool,
++        projection: Projection,
+@@ -251,2 +260,0 @@
+-            // The complete search can charge large changes more,
+-            // while the first cover keeps its original proposal order.
+@@ -262 +270 @@
+-                if complete {
++                if !matches!(projection, Projection::Proposal) {
+@@ -777 +785 @@
+-        if let Some(prepared) = graph.prepare(target, work, false) {
++        if let Some(prepared) = graph.prepare(target, work, Projection::Grouped) {
+@@ -960,3 +968,6 @@
+-        let complete = matches!(pass, Pass::Complete(_));
+-
+-        match self.prepare(target, work, complete)? {
++        let projection = match pass {
++            Pass::Projected(_) => Projection::Proposal,
++            Pass::Complete(_) => Projection::Complete,
++        };
++
++        match self.prepare(target, work, projection)? {
+@@ -968 +979,2 @@
+-    fn prepare(&self, target: f64, work: &Work<'_>, complete: bool) -> Option<Prepared> {
++    fn prepare(&self, target: f64, work: &Work<'_>, projection: Projection) -> Option<Prepared> {
++        let complete = matches!(projection, Projection::Complete);
+@@ -1016 +1028 @@
+-            let columns = unit.project(premiums, complete, work)?;
++            let columns = unit.project(premiums, projection, work)?;
+@@ -1048 +1060 @@
+-    use super::{Fleet, PEAKS, PROJECTED, Pass, Peak, Work};
++    use super::{Fleet, PEAKS, PROJECTED, Pass, Peak, Projection, Work};
+@@ -1205,6 +1217,12 @@
+-        let columns = bids.project(prices, true, &work).unwrap();
+-        let first = columns[0][1].1 - 1.;
+-        let second = columns[1][1].1 - 9.;
+-        assert!((first - 3.).abs() < 1e-10);
+-        assert!((second - 9.).abs() < 1e-10);
+-        assert!(first + second <= 12.);
++        let proposal = bids.project(prices, Projection::Proposal, &work).unwrap();
++        assert!((proposal[0][1].1 - 1. - 6.).abs() < 1e-10);
++        assert!((proposal[1][1].1 - 9. - 6.).abs() < 1e-10);
++
++        for mode in [Projection::Grouped, Projection::Complete] {
++            let columns = bids.project(prices, mode, &work).unwrap();
++            let first = columns[0][1].1 - 1.;
++            let second = columns[1][1].1 - 9.;
++            assert!((first - 3.).abs() < 1e-10);
++            assert!((second - 9.).abs() < 1e-10);
++            assert!(first + second <= 12.);
++        }
+@@ -1247 +1265 @@
+-            let columns = unit.project(prices, false, &work).unwrap();
++            let columns = unit.project(prices, Projection::Grouped, &work).unwrap();
+@@ -1320 +1338 @@
+-        let projection = bids.project(prices, true, &work).unwrap();
++        let projection = bids.project(prices, Projection::Complete, &work).unwrap();
