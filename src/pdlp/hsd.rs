@@ -1888,17 +1888,16 @@ impl Session {
                 }
 
                 let pivots = 4 * (rows as u64 + cols as u64);
-                // A tiny normwise dual residual can hide inconsistent rows.
-                // A larger per-column error still counts for convergence,
-                // but must not suppress a search for a separating basis.
-                let check_primal = kkt.primal > settings.tolerance * 0.01;
-                let suspect =
-                    converged && check_primal && kkt.global_dual < settings.tolerance.powi(2);
+                // A well-resolved normwise dual with a material primal
+                // residual can hide inconsistent rows. The local price
+                // error still counts for convergence.
+                let resolved = settings.tolerance * 0.01;
+                let suspect = converged && kkt.primal > resolved && kkt.global_dual <= resolved;
 
                 // After one pivot budget also try simplex near convergence.
                 // Reserve another budget for HSD if simplex fails.
                 let near = iterations - spent.0 >= pivots
-                    && kkt.worst() > settings.tolerance * 0.01
+                    && kkt.worst() > resolved
                     && (kkt.worst() <= 8. * settings.tolerance
                         || (iterations - spent.0 >= (4 * pivots).max(2 * CHECK_EVERY)
                             && kkt.worst() <= 0.01))
@@ -1941,10 +1940,10 @@ impl Session {
                 if converged {
                     best = Some((x, y, kkt));
 
-                    if check_primal && iterations >= settings.iteration_limit {
+                    if suspect && iterations >= settings.iteration_limit {
                         break (Status::IterationLimit, None);
                     }
-                    if check_primal && settings.expired(start) {
+                    if suspect && settings.expired(start) {
                         break (Status::TimeLimit, None);
                     }
                     break (Status::Optimal, None);
@@ -2841,48 +2840,73 @@ mod tests {
     }
 
     #[test]
-    fn a_local_dual_residual_does_not_hide_inconsistent_equalities() {
-        // The free variable dominates the local price error. The unrelated
-        // costs make the normwise residual small at the first loose solution.
-        let mut cost = vec![100.; 150];
-        let mut lower = vec![0.; cost.len()];
-        let mut upper = vec![2.; cost.len()];
-        cost[1] = 1.;
-        lower[1] = f64::NEG_INFINITY;
-        upper[1] = f64::INFINITY;
-
-        let matrix = Csr::from_triplets(
-            2,
-            cost.len(),
-            [(0, 0, 1.), (0, 1, 1.), (1, 0, 1.), (1, 1, 1.)],
-        )
-        .unwrap();
+    fn convergence_on_the_last_step_does_not_require_optional_polishing() {
         let problem = Problem::minimize(
-            cost,
-            matrix,
-            Bounds::equal_to(vec![1., 1.00001]).unwrap(),
-            Bounds::new(lower, upper).unwrap(),
+            vec![0.],
+            Csr::from_triplets(1, 1, [(0, 0, 1.)]).unwrap(),
+            Bounds::equal_to(vec![1.]).unwrap(),
+            Bounds::nonnegative(1),
         )
         .unwrap();
         let settings = Settings {
-            tolerance: 1e-4,
-            iteration_limit: 3000,
+            iteration_limit: 399,
             ..Settings::default()
         };
+        let tolerance = settings.tolerance;
+        let result = Solver::new_hsd(&problem, settings).unwrap().solve();
 
-        for iteration_limit in [500, 600, 601, 602] {
-            let limited = Settings {
-                iteration_limit,
-                ..settings.clone()
+        assert_eq!(result.status, Status::Optimal);
+        assert!(result.iterations <= 399);
+        assert!(result.residuals.primal <= tolerance);
+        assert!(result.residuals.dual <= tolerance);
+        assert!(result.residuals.gap <= tolerance);
+    }
+
+    #[test]
+    fn a_local_dual_residual_does_not_hide_inconsistent_equalities() {
+        // The free variable dominates the local price error. The unrelated
+        // costs make the normwise residual small at the first loose solution.
+        for price in [10., 100.] {
+            let mut cost = vec![price; 150];
+            let mut lower = vec![0.; cost.len()];
+            let mut upper = vec![2.; cost.len()];
+            cost[1] = 1.;
+            lower[1] = f64::NEG_INFINITY;
+            upper[1] = f64::INFINITY;
+
+            let matrix = Csr::from_triplets(
+                2,
+                cost.len(),
+                [(0, 0, 1.), (0, 1, 1.), (1, 0, 1.), (1, 1, 1.)],
+            )
+            .unwrap();
+            let problem = Problem::minimize(
+                cost,
+                matrix,
+                Bounds::equal_to(vec![1., 1.00001]).unwrap(),
+                Bounds::new(lower, upper).unwrap(),
+            )
+            .unwrap();
+            let settings = Settings {
+                tolerance: 1e-4,
+                iteration_limit: 3000,
+                ..Settings::default()
             };
-            let partial = Solver::new_hsd(&problem, limited).unwrap().solve();
-            assert_eq!(partial.status, Status::IterationLimit);
-            assert!(partial.certificate.is_none());
-        }
 
-        let solution = Solver::new_hsd(&problem, settings).unwrap().solve();
-        assert_eq!(solution.status, Status::Infeasible);
-        assert!(solution.certificate.unwrap().verify(&problem));
+            for iteration_limit in [500, 600, 601, 602] {
+                let limited = Settings {
+                    iteration_limit,
+                    ..settings.clone()
+                };
+                let partial = Solver::new_hsd(&problem, limited).unwrap().solve();
+                assert_eq!(partial.status, Status::IterationLimit);
+                assert!(partial.certificate.is_none());
+            }
+
+            let solution = Solver::new_hsd(&problem, settings).unwrap().solve();
+            assert_eq!(solution.status, Status::Infeasible);
+            assert!(solution.certificate.unwrap().verify(&problem));
+        }
     }
 
     #[test]
