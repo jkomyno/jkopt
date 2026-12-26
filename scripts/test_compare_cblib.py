@@ -1,20 +1,24 @@
 """Check the CBF reader and every solver's dual mapping against the shared conic check."""
 
+import csv
+import io
+import os
+import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import numpy as np
-from scipy import sparse
-
 import audit_plate_bounds as plates
 import bench_binary
 import cbf
+import numpy as np
 import trace_cases
-from compare_cblib import ADAPTERS, check, model, run_jkopt, score, solve
+from compare_cblib import ADAPTERS, Score, check, main, model, run_jkopt, score, solve
+from scipy import sparse
 
 # max x0 + x1 - x2 - x5 with x0 free, x1 >= 0, (x2, x3, x4) in Q and (x5, x6, x7) in QR,
 # x3 = 1, x7 = 2, x4 >= 0.5, x6 <= 1, (3 - x0, x1, x0) in Q, (x0 + 1, 1, x1) in QR and a
@@ -193,6 +197,60 @@ class CblibTest(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as work:
                     result = run_jkopt(binary, self.model, options, Path(work))
                 self.assertTrue(score(self.model, CASE, result, options).verified, result[:3])
+
+    def test_paired_counters_keep_timeouts_and_reset_each_run(self):
+        limited = SimpleNamespace(
+            stdout="status\titerations\tsetup_seconds\tseconds\nTimeLimit\t39\t.012\t.489\n",
+            stderr="456 instructions retired\n123 cycles elapsed\n45056 maximum resident set size",
+            returncode=1,
+        )
+        args = ["compare_cblib", "--jkopt-pair", "a", "b", "--only", "qssp90",
+                "--time-limit", ".5", "--counters"]
+        output = io.StringIO()
+        with (
+            patch.dict(os.environ),
+            patch("sys.argv", args),
+            patch("sys.platform", "darwin"),
+            patch("compare_cblib.load", return_value=self.model),
+            patch("subprocess.run", side_effect=[limited, subprocess.TimeoutExpired("b", 30)]),
+            redirect_stdout(output),
+            redirect_stderr(io.StringIO()),
+        ):
+            main()
+        first, second = csv.DictReader(output.getvalue().splitlines(), delimiter="\t")
+        self.assertEqual((first["solver"], first["status"], first["verified"]),
+                         ("before", "TimeLimit", "False"))
+        keys = ("iterations", "setup", "solve", "instructions", "cycles", "rss")
+        self.assertEqual([first[k] for k in keys], ["39", ".012", ".489", "456", "123", "45056"])
+        self.assertEqual((second["status"], second["verified"]), ("Killed", "False"))
+        self.assertFalse(any(second[k] for k in keys))
+
+    def test_default_tsv_has_no_counter_fields(self):
+        args = ["compare_cblib", "--jkopt-pair", "a", "b", "--only", "qssp90"]
+        output = io.StringIO()
+        with (
+            patch.dict(os.environ),
+            patch("sys.argv", args),
+            patch("compare_cblib.load", return_value=self.model),
+            patch("compare_cblib.run_jkopt", return_value=("Killed", False, float("inf"), None, None)),
+            redirect_stdout(output),
+            redirect_stderr(io.StringIO()),
+        ):
+            main()
+        header = next(csv.reader(output.getvalue().splitlines(), delimiter="\t"))
+        self.assertEqual(header, ["round", "solver", "name", "tolerance", "limit", *Score._fields])
+
+    def test_counters_require_a_supported_process(self):
+        for system, solver in (("linux", "jkopt"), ("darwin", "clarabel")):
+            with (
+                self.subTest(system=system, solver=solver),
+                patch("sys.argv", ["compare_cblib", "--solvers", solver, "--counters"]),
+                patch("sys.platform", system),
+                redirect_stderr(io.StringIO()) as log,
+                self.assertRaises(SystemExit),
+            ):
+                main()
+            self.assertIn("--counters requires", log.getvalue())
 
     def test_flipped_duals_fail_the_shared_check(self):
         result = self.check("clarabel", flip=True)

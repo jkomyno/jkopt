@@ -450,6 +450,9 @@ def run_jkopt(binary, m, options, directory, *, counters=None):
                 raise ValueError(f"macOS time did not report {label}")
             counters[key] = int(match[1])
     row = next(csv.DictReader(result.stdout.splitlines(), delimiter="\t"), None)
+    if counters is not None and row:
+        counters.update(iterations=row.get("iterations"), setup=row.get("setup_seconds"),
+                        solve=row.get("seconds"))
     status = row["status"] if row else f"Exit {result.returncode}: {result.stderr.strip()[-200:]}"
     if not point.exists():
         return status, False, math.inf, None, None
@@ -519,6 +522,8 @@ def main():
     parser.add_argument("--direct", action="store_true",
                         help="build jkopt with the sparse solver for --method auto on CPU f64")
     parser.add_argument("--rounds", type=int, default=1)
+    parser.add_argument("--counters", action="store_true",
+                        help="include jkopt steps, stage times and macOS process counters")
     parser.add_argument("--time-limit", type=float, default=10.0)
     parser.add_argument("--tolerance", type=float, default=1e-6)
     parser.add_argument("--device", choices=("cpu", "wgpu", "cuda"), default="cpu",
@@ -535,6 +540,9 @@ def main():
         options.solvers = list(binaries)
     elif options.solvers is None:
         options.solvers = list(SOLVERS)
+    if options.counters and (sys.platform != "darwin" or
+                             (not binaries and options.solvers != ["jkopt"])):
+        parser.error("--counters requires macOS and --jkopt-pair or --solvers jkopt")
     if options.direct and (options.jkopt_pair or "jkopt" not in options.solvers
                            or options.device != "cpu" or options.precision != "f64"
                            or options.method != "auto"):
@@ -564,7 +572,10 @@ def main():
     versions = {name: version(name) for name in options.solvers if name in ADAPTERS}
     print(f"python {sys.version.split()[0]}, {versions}", file=sys.stderr)
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
-    writer.writerow(["round", "solver", "name", "tolerance", "limit", *Score._fields])
+    stages = ("iterations", "setup", "solve") if options.counters else ()
+    work = ("instructions", "cycles", "rss") if options.counters else ()
+    writer.writerow(["round", "solver", "name", "tolerance", "limit",
+                     *stages, *Score._fields, *work])
     samples = {name: {case["name"]: [] for case in cases} for name in options.solvers}
     workers = {name: Worker(name) for name in versions}
     features = [] if options.device == "cpu" else [options.device]
@@ -583,12 +594,17 @@ def main():
                 m = load(case)
                 shift = (trial + index) % len(options.solvers)
                 for name in options.solvers[shift:] + options.solvers[:shift]:
-                    result = (run_jkopt(binaries[name], m, options, directory) if name in binaries
-                              else workers[name].solve(case, options))
+                    counts = {}
+                    if name in binaries:
+                        result = run_jkopt(binaries[name], m, options, directory,
+                                           counters=counts if options.counters else None)
+                    else:
+                        result = workers[name].solve(case, options)
                     row = score(m, case, result, options)
                     samples[name][case["name"]].append(row)
                     writer.writerow([trial + 1, label.get(name, name), case["name"],
-                                     options.tolerance, options.time_limit, *row])
+                                     options.tolerance, options.time_limit,
+                                     *map(counts.get, stages), *row, *map(counts.get, work)])
                     sys.stdout.flush()
     for worker in workers.values():
         if worker.process is not None:
