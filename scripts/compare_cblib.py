@@ -20,6 +20,7 @@ import io
 import math
 import multiprocessing
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -424,7 +425,7 @@ def jkopt_input(m, *, output=None):
     return text, lambda y: turn @ np.asarray(y[:size], dtype=float)
 
 
-def run_jkopt(binary, m, options, directory):
+def run_jkopt(binary, m, options, directory, *, counters=None):
     problem, point = directory / "problem.txt", directory / "point.txt"
     with problem.open("w") as output:
         _, multipliers = jkopt_input(m, output=output)
@@ -434,11 +435,20 @@ def run_jkopt(binary, m, options, directory):
                "--device", options.device, "--point", point]
     if options.method == "auto":
         command.extend(["--method", "auto"])
+    if counters is not None:
+        command = ["/usr/bin/time", "-l", *command]
     try:  # The harness enforces the limit; this only guards against a hang.
         result = subprocess.run(command, capture_output=True, text=True, check=False,
                                 timeout=3 * options.time_limit + (600 if m.a.nnz > 5_000_000 else 30))
     except subprocess.TimeoutExpired:
         return "Killed", False, math.inf, None, None
+    if counters is not None:
+        for key, label in (("instructions", "instructions retired"), ("cycles", "cycles elapsed"),
+                           ("rss", "maximum resident set size")):
+            match = re.search(r"(\d+)\s+" + label, result.stderr)
+            if not match:
+                raise ValueError(f"macOS time did not report {label}")
+            counters[key] = int(match[1])
     row = next(csv.DictReader(result.stdout.splitlines(), delimiter="\t"), None)
     status = row["status"] if row else f"Exit {result.returncode}: {result.stderr.strip()[-200:]}"
     if not point.exists():

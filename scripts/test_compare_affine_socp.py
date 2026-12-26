@@ -7,11 +7,19 @@
 import unittest
 
 import numpy as np
-from scipy import sparse
-
 from compare_affine_socp import (
-    BOUNDED, DEFINITIONS, LINKS, Model, bounded, check, copies, definitions, generate,
+    ASSEMBLY,
+    BOUNDED,
+    DEFINITIONS,
+    LINKS,
+    Model,
+    bounded,
+    check,
+    copies,
+    definitions,
+    generate,
 )
+from scipy import sparse
 
 
 class LinkedCopies(unittest.TestCase):
@@ -35,6 +43,21 @@ class LinkedCopies(unittest.TestCase):
         np.testing.assert_array_equal(x, z)
         self.assertEqual(check(plain, x, y)[-1], check(doubled, z, prices)[-1])
         self.assertLess(max(check(doubled, z, prices)[:-1]), 1e-12)
+
+    def test_extra_rows_are_slack_with_the_same_cost(self):
+        n = 16
+        for seed, kind in enumerate(ASSEMBLY):
+            with self.subTest(kind=kind):
+                plain, x, _ = bounded(n, seed, kind.replace("assembly", "bounds"), levels=12)
+                extra, z, y = bounded(n, seed, kind, levels=12)
+                np.testing.assert_array_equal(x, z)
+                self.assertEqual(extra.a.nnz - plain.a.nnz, 40 * n)
+                self.assertEqual(extra.c @ z, plain.c @ x)
+                rows = slice(-11*n, -3*n)
+                self.assertLess(np.max(extra.a[rows] @ z + extra.b[rows]), -3.)
+                self.assertLess(max(check(extra, z, y)[:-1]), 1e-12)
+                y[-3*n - 1] = -1.
+                self.assertGreater(check(extra, z, y)[2], 1e-4)
 
     def test_fixed_columns_preserve_cost_and_dual(self):
         _, optimum = generate(32, 51645, "banded")

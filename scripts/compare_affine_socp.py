@@ -6,20 +6,21 @@
 
 import argparse
 import math
+import sys
 import tempfile
 from itertools import product
 from pathlib import Path
 
 import numpy as np
-from scipy import sparse
-
 from compare_cblib import Model, check, run_jkopt
+from scipy import sparse
 
 EXPONENTS = (0, 6, 12, 24, 48, 60)
 LINKS = ("fixed", "chain", "reverse-chain")
 DEFINITIONS = ("definitions", "permuted-definitions")
 COPY_ORDERS = ("forward", "reversed")
 BOUNDED = ("upper", "lower", "mixed-bounds", "shifted", "reversed-bounds", "duplicate")
+ASSEMBLY = ("mixed-assembly", "reversed-assembly")
 
 
 def copies(model, x, y, seed, reverse, minimum=300_000):
@@ -142,15 +143,26 @@ def bounded(n, seed, kind, levels=36):
         rows.append(row)
     equations = sparse.bmat(rows, format="csr")
     order = np.arange(equations.shape[0])
-    if kind == "mixed-bounds":
+    if kind in ("mixed-bounds", "mixed-assembly"):
         order = rng.permutation(order)
-    elif kind == "reversed-bounds":
+    elif kind in ("reversed-bounds", "reversed-assembly"):
         order = order[::-1]
     cols = np.arange(n)
     bounds = sparse.csr_matrix((np.ones(n), (cols, cols + (levels + 2) * n)), shape=(n, dim))
     if kind == "duplicate":
         bounds = sparse.vstack([bounds, bounds], format="csr")
         limit = np.r_[limit + 3, limit]
+    if kind in ASSEMBLY:
+        # Five terms collapse to two after substitution. Each total is at most 9
+        # at the minimizer, so the eight extra inequalities have zero prices.
+        extra = []
+        for h in range(8):
+            ids = np.concatenate([(2 + (5*h + q) % levels) * n
+                                  + (cols if q < 3 else (cols + 1) % n) for q in range(5)])
+            data = np.repeat([1., .25, -.25, .25, .25], n)
+            extra.append(sparse.csr_matrix((data, (np.tile(cols, 5), ids)), shape=(n, dim)))
+        bounds = sparse.vstack([bounds, *extra], format="csr")
+        limit = np.r_[limit, np.repeat(np.arange(12, 20), n)]
     cone = sparse.csr_matrix((np.ones(2 * n), (np.r_[3 * cols, 3 * cols + 1],
                               np.r_[cols, cols + (levels + 1) * n])), shape=(3 * n, dim))
     c = rng.uniform(.03, .25, n)
@@ -169,6 +181,8 @@ def bounded(n, seed, kind, levels=36):
     upper = np.minimum(-slope, 0.)
     if kind == "duplicate":
         upper = np.r_[np.zeros(n), upper]
+    if kind in ASSEMBLY:
+        upper = np.r_[upper, np.zeros(8 * n)]
     prices = np.r_[equalities[order], upper,
                    np.column_stack([weight, -slope, -weight * height / radius]).ravel()]
     return model, point, prices
@@ -196,8 +210,8 @@ def fixed_scale(n, exponent):
 def generate(n, seed, kind):
     if kind == "fixed-scale":
         return fixed_scale(n, seed)
-    if kind in BOUNDED:
-        model, x, y = bounded(n, seed, kind)
+    if kind in BOUNDED + ASSEMBLY:
+        model, x, y = bounded(n, seed, kind, levels=12 if kind in ASSEMBLY else 36)
         *errors, optimum = check(model, x, y)
         if not all(r <= 1e-12 for r in errors):
             raise ValueError(f"invalid bounded witness for {kind=} {n=} {seed=}")
@@ -261,6 +275,7 @@ def main():
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--time-limit", type=float, default=.05)
     parser.add_argument("--tolerance", type=float, default=1e-8)
+    parser.add_argument("--counters", action="store_true", help="measure process work on macOS")
     suite = parser.add_mutually_exclusive_group()
     suite.add_argument("--banded", action="store_true",
                        help="run larger sparse programs with overlapping cone supports")
@@ -270,10 +285,14 @@ def main():
                        help="alternate sparse definitions in ordered and permuted rows")
     suite.add_argument("--bounded", action="store_true",
                        help="chain definitions with active upper and lower bounds")
+    suite.add_argument("--assembly", action="store_true",
+                       help="combine several substituted columns per inequality")
     suite.add_argument("--fixed-terms", choices=("scale", "links"),
                        help="vary coefficients of zero columns or test scaled equality chains")
     parser.set_defaults(precision="f64", device="cpu", method="auto")
     args = parser.parse_args()
+    if args.counters and sys.platform != "darwin":
+        parser.error("--counters requires macOS time")
     if args.rounds < 1 or not (0 < args.time_limit < math.inf and 0 < args.tolerance < math.inf):
         parser.error("rounds, time limit and tolerance must be positive and finite")
     pair = [("before", args.before.resolve()), ("after", args.after.resolve())]
@@ -289,6 +308,8 @@ def main():
                  for kind in DEFINITIONS]
     elif args.bounded:
         panel = [(kind, 8192, seed) for seed, kind in enumerate(BOUNDED)]
+    elif args.assembly:
+        panel = [(kind, 20_000, seed) for seed, kind in enumerate(ASSEMBLY)]
     elif args.fixed_terms == "links":
         panel = [(kind, n, seed) for n in (128, 512, 1024) for seed in range(4)
                  for kind in LINKS]
@@ -296,8 +317,9 @@ def main():
         panel = list(product(kinds, sizes, range(4)))
     with tempfile.TemporaryDirectory() as work:
         key = "exponent" if args.fixed_terms == "scale" else "seed"
+        fields = ("instructions", "cycles", "rss") if args.counters else ()
         print("round", "kind", "n", key, "solver", "status", "seconds", "residual",
-              "objective_error", "verified", sep="\t")
+              "objective_error", "verified", *fields, sep="\t")
         for round_id, (kind, n, seed) in product(range(1, args.rounds + 1), panel):
             model, optimum = generate(n, seed, kind)
             parity = kind == "reversed" if args.copies else seed
@@ -305,14 +327,16 @@ def main():
                 parity = EXPONENTS.index(seed)
             order = pair if (parity + round_id) % 2 else reversed(pair)
             for name, binary in order:
-                status, ok, seconds, x, y = run_jkopt(binary, model, args, Path(work))
+                counts = {}
+                status, ok, seconds, x, y = run_jkopt(
+                    binary, model, args, Path(work), counters=counts if args.counters else None)
                 *errors, value = check(model, x, y)
                 relative = abs(value - optimum) / (1. + abs(value) + abs(optimum))
                 verified = (ok and 0 <= seconds <= args.time_limit
                             and all(math.isfinite(r) and r <= args.tolerance
                                     for r in (*errors, relative)))
                 print(round_id, kind, n, seed, name, status, seconds, max(errors), relative,
-                      int(verified), sep="\t", flush=True)
+                      int(verified), *(counts.get(k, "-") for k in fields), sep="\t", flush=True)
 
 
 if __name__ == "__main__":
