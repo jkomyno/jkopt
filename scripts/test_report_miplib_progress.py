@@ -6,6 +6,7 @@ from report_miplib_progress import (
     events,
     families,
     family,
+    normalized,
     report,
     summarize,
 )
@@ -43,6 +44,7 @@ def point(**changes):
         "check": "",
         "point_violation": "0",
         "peak_mib": "7.0",
+        "sense": "min",
         "first_incumbent_s": "0.2",
         **dict.fromkeys(GAP_TIMES, "0.4"),
         **changes,
@@ -54,6 +56,53 @@ def compare(rows, rounds=1):
 
 
 class Progress(unittest.TestCase):
+    def test_raw_and_combined_tables_have_the_same_rows(self):
+        raw = point()
+        for key in ("manifest", "row_order", "column_order"):
+            del raw[key]
+        cases = {"a": CASE}
+        self.assertEqual(list(normalized([raw], cases)), [point()])
+        shuffled = point(row_order="reverse", column_order="reverse")
+        self.assertEqual(list(normalized([shuffled], cases)), [shuffled])
+        for bad in (
+            dict(raw, row_order="reverse"),
+            point(manifest="other"),
+            dict(raw, name="unknown"),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                list(normalized([bad], cases))
+        with self.assertRaises(ValueError):
+            list(normalized([raw, dict(raw, extra="1")], cases))
+
+    def test_compare_minimum_and_maximum_root_bounds_in_the_right_direction(self):
+        for sense, best in (("min", 5), ("max", 3)):
+            before = point(solver="baseline", position="1", sense=sense, root_bound="4")
+            after = point(sense=sense, root_bound=str(best), strengthened_bound="5")
+            b, a = compare([before, after])[:2]
+            self.assertEqual(a["root_bound_wins"], 1)
+            self.assertEqual(b["root_bound_wins"], 0)
+            self.assertEqual(a["strengthened_bound_pairs"], 0)
+
+    def test_paired_statistics_preserve_repetitions_and_exclude_missing_values(self):
+        rows = [
+            point(solver="baseline", position="1", objective="7", gap=".3"),
+            point(),
+            point(round="2", position="1", objective="9", gap=".6"),
+            point(solver="baseline", round="2", position="2"),
+            point(solver="baseline", round="3", position="1", gap="", bound=""),
+            point(round="3"),
+        ]
+        before, after = compare(rows, rounds=3)[:2]
+        for r in (before, after):
+            self.assertEqual(r["objective_pairs"], 3)
+            self.assertEqual(r["objective_wins"], 1)
+            self.assertEqual(r["gap_pairs"], 2)
+            self.assertEqual(r["gap_wins"], 1)
+            self.assertEqual(r["bound_pairs"], 2)
+            self.assertEqual(r["bound_wins"], 0)
+        self.assertEqual(before["median_common_gap"], 0.15)
+        self.assertEqual(after["median_common_gap"], 0.3)
+
     def test_validate_pairs_and_never_fill_missing_times(self):
         before = point(solver="baseline", position="1", **dict.fromkeys(GAP_TIMES, ""))
         rows = compare([before, point()])

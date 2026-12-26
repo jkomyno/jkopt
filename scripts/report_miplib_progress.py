@@ -115,6 +115,28 @@ def families(rows, cases):
     return result
 
 
+def normalized(rows, cases):
+    """Combine raw tables, retaining the exact fields of each solver run."""
+    fields = None
+    for row in rows:
+        name = row["name"]
+        if name not in cases:
+            raise ValueError(f"unknown model {name}")
+        source = cases[name]["manifest"]
+        if row.get("manifest", source) != source:
+            raise ValueError(f"inconsistent source for {name}")
+        if ("row_order" in row) != ("column_order" in row):
+            raise ValueError(f"incomplete order for {name}")
+        data = {"manifest": source, **row}
+        for key in ("row_order", "column_order"):
+            data[key] = data.pop(key, "original")
+        if fields is None:
+            fields = set(data)
+        if set(data) != fields or None in data or None in data.values():
+            raise ValueError(f"inconsistent columns for {name}")
+        yield data
+
+
 def events(row):
     """Missing timestamps give no evidence that a target was reached on time."""
     previous = 0
@@ -214,28 +236,57 @@ def summarize(rows):
     return result
 
 
+def paired(rows):
+    """Compare each round independently, using both workers' checked results."""
+    trials = [dict(r, name=(r["name"], int(r["round"]))) for r in rows]
+    stats = {worker: {} for worker in WORKERS}
+    for field in ("objective", "root_bound", "strengthened_bound", "bound", "gap"):
+        if field in ("root_bound", "strengthened_bound"):
+            pairs = list(
+                mip.pairs([dict(r, bound=r.get(field)) for r in trials], "bound")
+            )
+            metric = "bound"
+        else:
+            pairs = list(mip.pairs(trials, field))
+            metric = field
+        if field == "gap":
+            pairs = [(a, b) for a, b in pairs if a["reference_status"] == "opt"]
+        for index, worker in enumerate(("jkopt", "baseline")):
+            if field == "gap":
+                gaps = [max(0, float(p[index]["gap"])) for p in pairs]
+                stats[worker]["median_common_gap"] = median(gaps) if gaps else ""
+            stats[worker][field + "_pairs"] = len(pairs)
+            stats[worker][field + "_wins"] = sum(
+                mip.verdict(p[index], p[1 - index], metric) == "win" for p in pairs
+            )
+    return stats
+
+
 def report(rows, cases, labels, orders, rounds):
     for order, data in groups(rows, cases, orders, rounds):
         for label in ["all", *sorted(set(labels.values()))]:
+            section = [r for r in data if label == "all" or labels[r["name"]] == label]
+            comparisons = paired(section)
             for worker in WORKERS:
-                part = [
-                    r
-                    for r in data
-                    if r["solver"] == worker
-                    and (label == "all" or labels[r["name"]] == label)
-                ]
+                part = [r for r in section if r["solver"] == worker]
                 yield {
                     "order": order,
                     "family": label,
                     "solver": worker,
                     **summarize(part),
+                    **comparisons[worker],
                 }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("panel", choices=("inventory", "compact", "orion"))
-    parser.add_argument("results", type=Path, nargs="?")
+    parser.add_argument("results", type=Path, nargs="*")
+    parser.add_argument(
+        "--combine",
+        action="store_true",
+        help="emit validated trials instead of the summary",
+    )
     parser.add_argument("--rounds", default=5, type=int)
     args = parser.parse_args()
     if args.panel == "inventory":
@@ -251,7 +302,12 @@ def main():
             if args.panel == "compact"
             else ["original", "reverse", "741607"]
         )
-        rows = list(report(mip.read(args.results), cases, labels, orders, args.rounds))
+        trials = list(
+            normalized((r for path in args.results for r in mip.read(path)), cases)
+        )
+        rows = list(report(trials, cases, labels, orders, args.rounds))
+        if args.combine:
+            rows = trials
     out = csv.DictWriter(sys.stdout, rows[0], delimiter="\t", lineterminator="\n")
     out.writeheader()
     out.writerows(rows)
