@@ -248,6 +248,9 @@ fn repair_prices(
 ) -> bool {
     let rows = problem.row_bounds();
     let vars = problem.var_bounds();
+    let mut rounded = false;
+    let mut previous = f64::INFINITY;
+    let mut reflect = false;
 
     for sweep in 1_usize..=64 {
         if expired() {
@@ -263,20 +266,31 @@ fn repair_prices(
             }
 
             let cost = problem.sense().sign() * problem.objective()[j];
-            let reduced = cost - columns.compensated_row_dot(j, &point.y);
+            let aty = columns.compensated_row_dot(j, &point.y);
+            let reduced = cost - aty;
 
             if (lower && reduced > 0.) || (upper && reduced < 0.) {
                 let (indices, values) = columns.row(j);
-                let step = reduced / values.iter().map(|a| a * a).sum::<f64>();
+
+                // A full reflection can move large, cancelling prices
+                // when a projection rounds away. Keep free variables
+                // on the boundary because they require equality.
+                let weight = if reflect && lower != upper { 2. } else { 1. };
+                let step = weight * (reduced / values.iter().map(|a| a * a).sum::<f64>());
 
                 if !step.is_finite() {
                     return false;
                 }
 
+                let outside =
+                    lower != upper && reduced.abs() > target * (1. + cost.abs().max(aty.abs()));
+
                 for (&i, &a) in indices.iter().zip(values) {
                     let i = i as usize;
                     let y = &mut point.y[i];
+                    let old = *y;
                     *y += step * a;
+                    rounded |= outside && *y == old;
 
                     if (*y > 0. && rows.lower()[i].is_infinite())
                         || (*y < 0. && rows.upper()[i].is_infinite())
@@ -294,6 +308,11 @@ fn repair_prices(
             if check.worst() <= target && check.complementarity <= target {
                 return true;
             }
+
+            // Opposing constraints can cycle under reflection. Resume
+            // projections whenever the dual residual stops decreasing.
+            reflect = rounded && check.dual < previous;
+            previous = check.dual;
         }
     }
 
@@ -791,6 +810,82 @@ mod tests {
         assert!(check.worst() <= settings.tolerance);
         assert!((point.y[0] - 8.).abs() <= 1e-6);
         assert!((check.primal_objective - 24.).abs() <= 1e-6);
+    }
+
+    #[test]
+    fn price_repair_recovers_when_large_prices_round_away_a_projection() {
+        let large = 2_f64.powi(30);
+        let target = 1e-10;
+
+        for (bounds, sign) in [
+            (Bounds::nonnegative(1), 1.),
+            (Bounds::at_most(vec![0.]).unwrap(), -1.),
+        ] {
+            let p = Problem::minimize(
+                vec![0.],
+                Csr::from_triplets(4, 1, [(0, 0, 1.), (1, 0, 1.), (2, 0, -1.), (3, 0, -1.)])
+                    .unwrap(),
+                Bounds::equal_to(vec![0.; 4]).unwrap(),
+                bounds,
+            )
+            .unwrap();
+            // The four shares of this price difference are each too small
+            // to change any stored multiplier.
+            let price = sign * large;
+            let mut point = Point {
+                x: vec![0.],
+                y: vec![price, price, price, sign * large.next_down()],
+            };
+            let mut products = Products::default();
+            let before = kkt::evaluate(&p, &point.x, &point.y, &mut products);
+            assert!(before.dual > target);
+            assert!(repair_prices(
+                &p,
+                &mut point,
+                &p.constraints().transpose(),
+                &mut products,
+                target,
+                || false,
+            ));
+            let after = kkt::evaluate(&p, &point.x, &point.y, &mut products);
+            assert!(after.worst() <= target && after.complementarity <= target);
+        }
+    }
+
+    #[test]
+    fn price_repair_converges_with_opposing_columns() {
+        // Reflecting across two opposite normals returns the same price.
+        // Oblique normals can also slow down a converging projection.
+        for (columns, y) in [
+            ([(-1., 0.), (1., 0.), (1., 1.)], vec![0., 1.]),
+            ([(-2., -1.), (1., 0.), (-1., 1.)], vec![1., 1.]),
+        ] {
+            let entries = columns
+                .into_iter()
+                .enumerate()
+                .flat_map(|(j, (a, b))| [(0, j, a), (1, j, b)]);
+            let p = Problem::minimize(
+                vec![0.; 3],
+                Csr::from_triplets(2, 3, entries).unwrap(),
+                Bounds::equal_to(vec![0.; 2]).unwrap(),
+                Bounds::nonnegative(3),
+            )
+            .unwrap();
+            let mut point = Point { x: vec![0.; 3], y };
+            let mut products = Products::default();
+            let target = 1e-8;
+
+            assert!(repair_prices(
+                &p,
+                &mut point,
+                &p.constraints().transpose(),
+                &mut products,
+                target,
+                || false,
+            ));
+            let after = kkt::evaluate(&p, &point.x, &point.y, &mut products);
+            assert!(after.worst() <= target && after.complementarity <= target);
+        }
     }
 
     #[test]
