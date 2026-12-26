@@ -60,7 +60,7 @@ The Rust harnesses above run separately and print TSV to standard output.
 | Mixed integer | [MIPLIB](milp.md) | [Gap comparisons](solver-recovery.md#mixed-integer-results) · [Holdout](holdout.md) |
 | Control | [MPC and clearance](control.md) | [Robust MPC](robust-mpc.md) |
 | PyTorch | [Layers](layers.md) | [Higher derivatives](layers.md#higher-derivatives-and-replay) · [H100](layers.md#h100-paired-layer-runs) |
-| GPU and browser | [Device comparisons](devices.md) | [Repeated solves](devices.md#repeated-solves) · [Browser](devices.md#browser) |
+| GPU and browser | [Device comparisons](devices.md) | [Repeated solves](devices.md#repeated-solves) · [Changing assignment costs](assignment-sessions.md) · [Browser](devices.md#browser) |
 
 ## Read a comparison
 
