@@ -280,12 +280,16 @@ bounds have no Lean optimality proof.
 - [x] **Reduce LP factorization cost.** [Nested dissection](benchmarks/solver-replay.md#sparse-lps)
   took `dfl001` from 1.388 to 0.811 s and peak live solver heap from
   46.34 to 35.23 MB. All 91 Netlib cases and five permutations passed.
-- [ ] **Reduce scratch allocations in dense block updates.** On
+- [x] **Reduce scratch allocations in dense block updates.** On
   `dfl001`, HiGHS-IPM still leads at 0.624 s. Track allocation volume
   inside numerical factorization separately from peak live storage.
   [Two profiles](benchmarks/results/problems/dfl001.tsv) each attributed
   2.685 GB allocated and 4.85 MB peak live to refactorization.
-  Test reusing matrix multiplication scratch space across updates.
+  [Packed block updates](benchmarks/hillclimb.md#dense-lp-block-updates)
+  eliminated those allocations. Total solve allocation fell 98.64%
+  and peak storage fell 22.91%. Times overlapped. Rechecking prices
+  after rounding raised coverage from 42/55 to 55/55 reordered
+  models, with all 91 original LPs still verified at 1e-8.
 - [x] **Fix the [diagonal QP regression](benchmarks/speed.md#quadratic-programs).**
   At 1e-6, `qpcboei2` took 18,509 iterations instead of 1,063,566.
   The 1e-4 iteration count held. The gap and reference error rose at

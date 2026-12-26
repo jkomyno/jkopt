@@ -1141,3 +1141,89 @@ mise exec -- uv run --no-project scripts/replay_fleet_panel.py "$base" "$early" 
 mise exec -- uv run --no-project scripts/replay_fleet_panel.py "$early" "$defer" \
   --independent-jobs 24 --panel benchmarks/results/climb/fleet-independent-panel.tsv
 ```
+
+## Dense LP block updates
+
+On `dfl001`, [five paired heap traces](results/climb/block-heap.tsv)
+showed 89,137 allocations per numerical refactorization sequence
+before the change and zero after. The [packed update](../src/pdlp/direct/interior/schur/blocks.rs)
+stores the destination indices and both work buffers with the sparse
+factor. It reuses 16-column panels and accumulates 8 × 4 tiles directly
+into the lower triangle. The buffer setup still counts in the total
+solver heap.
+
+| Median over five solves | Before | Packed |
+| --- | ---: | ---: |
+| Numerical refactorization, bytes allocated | 2,685,182,655 | 0 |
+| Numerical refactorization, peak live bytes | 4,845,939 | 0 |
+| Entire solve, bytes allocated | 2,724,418,617 | 37,167,330 |
+| Entire solve, peak live bytes | 31,025,327 | 23,918,660 |
+| Newton steps | 35 | 38 |
+
+These counts cover one CPU thread in the release build with `direct`.
+The [profiler](../scripts/netlib_heap.py) requires a complete allocation
+trace in the surrounding solve. For an empty refactorization trace it
+also requires a separate sampled run with the same iteration count and
+the `Blocks::refactor` frame on a sampled stack. This check distinguishes
+a zero count from a missing trace.
+
+Cumulative allocation fell 98.64% across the solve. Peak live storage
+fell 22.91%. The [uninstrumented runs](results/climb/block-time.tsv)
+all passed the independent objective and KKT checks at 1e-8 within
+five seconds. Median time moved from 1.091 s [1.017, 1.159] to
+1.095 s [0.996, 1.150]. The ranges overlap.
+
+### Price corrections on reordered LPs
+
+Earlier checks on five permutations of `dfl001` verified three baseline
+solves and four packed solves. On seed 401 a nonzero price adjustment
+was too small to change the stored value. The [price correction](../src/pdlp/boost.rs)
+now reflects a one-sided constraint across its boundary after losing
+part of a correction outside tolerance. It returns to ordinary projection
+when the dual residual stops improving. Equality constraints keep their
+original projection rule.
+
+The [paired replay](results/climb/block-orders.tsv) at 1e-8 and five
+seconds verified 42/55 permutations with the packed factor alone
+and 55/55 with the price changes. All 13 misses were timeouts.
+The largest relative objective error in the final 55 was 1.66e-9
+and the largest KKT component was 2.20e-9. A separate three-second
+trace under high system load verified 42 of 54 attempts. Twelve
+timed out and the interrupted run omitted seed 444.
+
+Both the initial and integrated builds verified
+[91/91 unpermuted LPs](results/climb/block-netlib.tsv). On the
+integrated build, `dfl001` took 34 steps. The new
+[refactorization sample](results/climb/block-refactor.tsv)
+still showed zero allocation events. The [full solve](results/climb/block-solve.tsv)
+allocated 37,167,330 bytes and peaked at 23,918,660.
+
+### Repeating the block measurements
+
+The first five pairs used `1c9a633` and that source with the block
+changes in `3267239`, built with `--features direct`. Alternate the
+order for the five heap runs. The combined checks use `direct,threads`
+with `before` at `1c9a633`, `packed` at `3267239` and `after` at
+`bb864ad`. Each variable names a saved release `netlib` executable.
+The macOS heap checks use `malloc_history` and `sample`. The timer
+runs separately with tracing disabled.
+
+```sh
+mise exec -- python3 scripts/netlib_heap.py "$before" "$after" \
+  --only dfl001 --scope refactor --sample-refactor
+mise exec -- python3 scripts/netlib_heap.py "$before" "$after" \
+  --only dfl001 --scope solve
+mise exec -- uv run --no-project scripts/compare_netlib.py \
+  --tier 2 --solvers before auto --before-binary "$before" --auto-binary "$after" \
+  --time-limit 5 --tolerance 1e-8
+for batch in 400-5 405-20 425-10 435-10 445-10
+do
+  mise exec -- uv run --no-project scripts/compare_netlib.py \
+    --tier 2 --solvers before auto --before-binary "$packed" --auto-binary "$after" \
+    --time-limit 5 --tolerance 1e-8 --only dfl001 \
+    --generated-seed "${batch%-*}" --permutations "${batch#*-}"
+done
+```
+
+Each batch starts at the archive order. Successive seeds shuffle
+the preceding row and column order, leaving the objective row in place.
