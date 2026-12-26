@@ -1508,13 +1508,43 @@ fn open_box(problem: &Problem) -> bool {
         .any(|v| !v.is_finite())
 }
 
+fn mostly_free(problem: &Problem) -> bool {
+    let vars = problem.var_bounds();
+    vars.lower()
+        .iter()
+        .zip(vars.upper())
+        .filter(|(l, h)| l.is_infinite() && h.is_infinite())
+        .count()
+        > problem.num_vars() / 2
+}
+
 // On a heavily fixed box, propagation can make most rows redundant.
 // Use ordinary sums to select rows for a cheaper search. Dropping even
 // a necessary row is safe here because this LP only proposes multipliers
 // and each proposal must separate the original model.
-fn reduced_phase(problem: &Problem, expired: impl Fn() -> bool) -> Option<(Problem, Vec<usize>)> {
-    if problem.num_rows() < 1024 {
+fn reduced_phase(
+    problem: &Problem,
+    prices: Option<&[f64]>,
+    expired: impl Fn() -> bool,
+) -> Option<(Problem, Vec<usize>)> {
+    if problem.num_rows() < 1024 || expired() {
         return None;
+    }
+    // When most variables are free, the strongest dual prices can
+    // localize a conflict even when no finite box can be propagated.
+    // Keep at most an eighth of the rows for this auxiliary search.
+    if let Some(y) = prices
+        && mostly_free(problem)
+    {
+        let mut rows: Vec<_> = (0..y.len()).filter(|&i| y[i] != 0.).collect();
+        let limit = problem.num_rows() / 8;
+
+        if rows.len() > limit {
+            rows.select_nth_unstable_by(limit, |&i, &j| y[j].abs().total_cmp(&y[i].abs()));
+            rows.truncate(limit);
+            rows.sort_unstable();
+        }
+        return selected_phase(problem, rows, problem.var_bounds().clone(), expired);
     }
     let paired = open_box(problem);
     let vars = if paired {
@@ -1576,15 +1606,28 @@ fn reduced_phase(problem: &Problem, expired: impl Fn() -> bool) -> Option<(Probl
             }
         }
     }
+    selected_phase(problem, rows, vars, expired)
+}
+
+fn selected_phase(
+    problem: &Problem,
+    rows: Vec<usize>,
+    vars: Bounds,
+    expired: impl Fn() -> bool,
+) -> Option<(Problem, Vec<usize>)> {
     if rows.is_empty() || expired() {
         return None;
     }
-
+    let b = problem.row_bounds();
+    let matrix = problem.constraints();
     let mut offsets = vec![0];
     let mut indices = Vec::new();
     let mut values = Vec::new();
 
-    for &i in &rows {
+    for (k, &i) in rows.iter().enumerate() {
+        if k % 256 == 0 && expired() {
+            return None;
+        }
         let (cols, coeffs) = matrix.row(i);
         indices.extend_from_slice(cols);
         values.extend_from_slice(coeffs);
@@ -1603,6 +1646,7 @@ fn reduced_phase(problem: &Problem, expired: impl Fn() -> bool) -> Option<(Probl
 // for HSD. Never use a point or bound from the zero-cost objective.
 fn phase_one_proof(
     problem: &Problem,
+    prices: Option<&[f64]>,
     settings: &Settings,
     start: Instant,
     iterations: &mut u64,
@@ -1615,7 +1659,7 @@ fn phase_one_proof(
         let elapsed = start.elapsed().min(t);
         let third = (t - elapsed) / 3;
 
-        if *iterations > 0 && open_box(problem) {
+        if prices.is_some() && open_box(problem) {
             elapsed + third
         } else {
             elapsed + (third * 2).min(std::time::Duration::from_secs(2))
@@ -1623,11 +1667,11 @@ fn phase_one_proof(
     });
 
     let (phase, rows) =
-        if let Some((phase, rows)) = reduced_phase(problem, || budget.expired(start)) {
+        if let Some((phase, rows)) = reduced_phase(problem, prices, || budget.expired(start)) {
             (phase, Some(rows))
         } else {
             // Before the first HSD step, require a reduction to justify a probe.
-            if (*iterations == 0 && open_box(problem)) || budget.expired(start) {
+            if (prices.is_none() && open_box(problem)) || budget.expired(start) {
                 return None;
             }
 
@@ -1670,23 +1714,15 @@ pub(super) fn solve(problem: &Problem, settings: &Settings, start: Instant) -> S
         .or_else(|| {
             // A mostly free model may still have a finite implied box.
             // Never replace a failed recession search with another solve.
-            let vars = problem.var_bounds();
-
             if spent.0 != 0
                 || problem.num_rows() < 1024
                 || settings.iteration_limit < 2 * CHECK_EVERY
                 || settings.expired(start)
-                || vars
-                    .lower()
-                    .iter()
-                    .zip(vars.upper())
-                    .filter(|(l, h)| l.is_infinite() && h.is_infinite())
-                    .count()
-                    <= problem.num_vars() / 2
+                || !mostly_free(problem)
             {
                 return None;
             }
-            phase_one_proof(problem, settings, start, &mut spent.0)
+            phase_one_proof(problem, None, settings, start, &mut spent.0)
         });
     if let Some(proof) = proof {
         return finish(
@@ -1910,7 +1946,8 @@ impl Session {
                     let before = iterations;
                     tried_phase = true;
 
-                    if let Some(proof) = phase_one_proof(problem, settings, start, &mut iterations)
+                    if let Some(proof) =
+                        phase_one_proof(problem, Some(&y), settings, start, &mut iterations)
                     {
                         break (Status::Infeasible, Some(proof));
                     }
@@ -2263,16 +2300,49 @@ mod tests {
             Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
         )
         .unwrap();
-        assert!(reduced_phase(&p, || true).is_none());
-        let (_, rows) = reduced_phase(&p, || false).unwrap();
+        assert!(reduced_phase(&p, None, || true).is_none());
+        let (_, rows) = reduced_phase(&p, None, || false).unwrap();
         assert_eq!(rows, [1024, 1025, 1026, 1027]);
         let mut it = 0;
-        let proof = phase_one_proof(&p, &Settings::default(), Instant::now(), &mut it).unwrap();
+        let proof =
+            phase_one_proof(&p, None, &Settings::default(), Instant::now(), &mut it).unwrap();
         assert!(proof.verify(&p));
         lower[1027] = -2.;
         p.set_row_bounds(Bounds::at_least(lower).unwrap()).unwrap();
         assert!(!proof.verify(&p));
-        assert!(phase_one_proof(&p, &Settings::default(), Instant::now(), &mut it).is_none());
+        assert!(phase_one_proof(&p, None, &Settings::default(), Instant::now(), &mut it).is_none());
+    }
+
+    #[test]
+    fn priced_rows_can_isolate_a_free_column_conflict() {
+        let entries = (0..1024).flat_map(|i| [(i, 0, 1.), (i, 1, 1.)]);
+        let mut rhs = vec![0.; 1024];
+        rhs[1023] = 1.;
+        let mut p = Problem::minimize(
+            vec![0.; 2],
+            Csr::from_triplets(1024, 2, entries).unwrap(),
+            Bounds::equal_to(rhs).unwrap(),
+            Bounds::free(2),
+        )
+        .unwrap();
+        let trial = |prices: &[f64]| {
+            phase_one_proof(
+                &p,
+                Some(prices),
+                &Settings::default(),
+                Instant::now(),
+                &mut 400,
+            )
+        };
+        let mut prices = vec![1.; 1024];
+        prices[1023] = 0.;
+        assert!(trial(&prices).is_none());
+        prices[1023] = -2.;
+        let proof = trial(&prices).unwrap();
+        assert!(proof.verify(&p));
+        p.set_row_bounds(Bounds::equal_to(vec![0.; 1024]).unwrap())
+            .unwrap();
+        assert!(!proof.verify(&p));
     }
 
     #[test]
@@ -2384,12 +2454,12 @@ mod tests {
 
         let settings = Settings::default();
         let mut iterations = 400;
-        let proof = phase_one_proof(&p, &settings, Instant::now(), &mut iterations).unwrap();
+        let proof = phase_one_proof(&p, None, &settings, Instant::now(), &mut iterations).unwrap();
         assert!(proof.verify(&p));
         p.set_row_bounds(Bounds::equal_to(vec![1., 1.]).unwrap())
             .unwrap();
         assert!(!proof.verify(&p));
-        assert!(phase_one_proof(&p, &settings, Instant::now(), &mut iterations).is_none());
+        assert!(phase_one_proof(&p, None, &settings, Instant::now(), &mut iterations).is_none());
     }
 
     #[test]
