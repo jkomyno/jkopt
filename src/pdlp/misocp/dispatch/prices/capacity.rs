@@ -194,6 +194,7 @@ struct Choices {
     index: usize,
     offers: Vec<Offer>,
     joint: bool,
+    uniform: bool,
     impact: f64,
 }
 
@@ -214,13 +215,16 @@ impl Choices {
             impact = impact.max(delta / (gap + offer.reduced));
         }
 
+        let changes = varies.into_iter().filter(|v| *v).count();
+
         Self {
             index,
             joint: if complete {
                 offers.len() > 1
             } else {
-                varies.into_iter().filter(|v| *v).count() > 1
+                changes > 1
             },
+            uniform: changes == 0,
             offers,
             impact,
         }
@@ -581,6 +585,25 @@ impl Cover {
         Some(costs)
     }
 
+    // When every remaining unit supplies the same capacities with
+    // all its masks, the projected curves charge no extra mask costs.
+    // Any departure from their cheapest masks must therefore pay at
+    // least the smallest second offer on top of the node bound.
+    fn uniform_tail(&self) -> (usize, f64) {
+        let mut start = self.units.len();
+        let mut extra = f64::INFINITY;
+
+        for unit in self.units.iter().rev().take_while(|u| u.uniform) {
+            start -= 1;
+
+            if let Some(second) = unit.offers.get(1) {
+                extra = extra.min(second.reduced);
+            }
+        }
+
+        (start, extra)
+    }
+
     fn search(
         &self,
         demand: Capacity,
@@ -609,16 +632,20 @@ impl Cover {
         }
 
         let mut masks = cheapest.clone();
+        let (tail, extra) = self.uniform_tail();
 
         while let Some(node) = queue.pop() {
             if node.lower >= answer {
                 break;
             }
 
-            // In the projected search every remaining unit changes at
-            // most one period. In the complete search each has only one
-            // eligible commitment, so the entire mask vector is fixed.
-            if !self.units.get(node.unit).is_some_and(|u| u.joint) {
+            // The projected search stops when each remaining unit
+            // varies in at most one hour. In a complete search only
+            // the cheapest remaining masks can improve the answer
+            // once the cost of any alternative reaches the cutoff.
+            if !self.units.get(node.unit).is_some_and(|u| u.joint)
+                || (node.unit >= tail && (node.lower + extra).next_down() >= answer)
+            {
                 masks.copy_from_slice(&cheapest);
 
                 if node.unit > 0 {
@@ -1081,6 +1108,66 @@ mod tests {
         );
         assert!(visited.into_iter().all(|v| v));
         assert_eq!(work.nodes, 15);
+    }
+
+    #[test]
+    fn unchanged_peak_capacity_reserves_the_entire_alternative_fee() {
+        use super::{Choices, Cover, Curve, Offer};
+
+        // Capacity two against a load of one costs three in surplus.
+        // The second mask costs four more. A lower fee keeps it in
+        // consideration when the default has a hidden dispatch cost.
+        let mut capacity = [0.; PEAKS];
+        capacity[0] = 2.;
+        let mut prices = [0.; PEAKS];
+        prices[0] = 3.;
+        let mut demand = [0.; PEAKS];
+        demand[0] = 1.;
+
+        for (fee, expected, visits) in [(4., 6., 1), (2., 5., 2)] {
+            let offers = vec![
+                Offer {
+                    capacity,
+                    mask: 1,
+                    reduced: 0.,
+                },
+                Offer {
+                    capacity,
+                    mask: 3,
+                    reduced: fee,
+                },
+            ];
+
+            let cover = Cover {
+                units: vec![Choices::new(0, offers, prices, 6., true)],
+                suffix: vec![
+                    std::array::from_fn(|j| {
+                        Curve(Box::new([(capacity[j], prices[j] * capacity[j])]))
+                    }),
+                    std::array::from_fn(|_| Curve(Box::new([(0., 0.)]))),
+                ],
+                prices,
+                target: 6.,
+            };
+
+            let mut work = Work {
+                nodes: 0,
+                limit: 3,
+                stop: &|| false,
+            };
+
+            let mut calls = 0;
+            let mut price = |masks: &[u64], work: &mut Work<'_>| {
+                assert!(work.take());
+                calls += 1;
+                Some(if masks[0] == 1 { 8. } else { 3. + fee })
+            };
+
+            let lower = cover.search(demand, 0., &mut work, Pass::Complete(&mut price));
+            assert_eq!(lower, expected);
+            assert_eq!(calls, visits);
+            assert_eq!(work.nodes, if fee == 4. { 1 } else { 3 });
+        }
     }
 
     #[test]
