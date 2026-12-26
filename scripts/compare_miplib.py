@@ -399,7 +399,7 @@ def solve_checked(binary, path, reference, nodes, point):
 def compare(
     row, index, binary, seconds, wall, cap, cache=None, *,
     others=None, baseline=None, gap=None, search_stats=False, exact_points=False,
-    row_order=None, column_order=None,
+    row_order=None, column_order=None, baseline_stats=False,
 ):
     """Yield one result per solver. The manifest index rotates the order."""
     if others is None:
@@ -450,7 +450,7 @@ def compare(
                     "--solution",
                     point,
                 ]
-                if search_stats and label == "jkopt":
+                if search_stats and (label == "jkopt" or baseline_stats):
                     command.append("--search-stats")
             if gap is not None and label not in ("jkopt", "baseline"):
                 command.extend(["--gap", str(gap)])
@@ -509,12 +509,20 @@ def main():
         help="audit jkopt against the manifest and check exported points without a second solve",
     )
     parser.add_argument("--names", nargs="+")
+    parser.add_argument(
+        "--rounds", type=int, default=1,
+        help="rotate the solver order on each full repetition of the panel",
+    )
     parser.add_argument("--row-order", help="reverse or an integer constraint shuffle seed")
     parser.add_argument(
         "--column-order", help="reverse or an integer shuffle seed within integer marker blocks",
     )
     parser.add_argument("--gap", type=float, help="shared MIP gap target (default legacy 1e-8)")
     parser.add_argument("--search-stats", action="store_true", help="profile the candidate tree search")
+    parser.add_argument(
+        "--baseline-stats", action="store_true",
+        help="profile both jkopt builds when the baseline supports --search-stats",
+    )
     parser.add_argument(
         "--exact-points", action="store_true",
         help="check exported points with exact binary64 products and report the maximum violation",
@@ -547,6 +555,12 @@ def main():
     )
     reference_option(parser)
     args = parser.parse_args()
+    if args.rounds < 1:
+        parser.error("expected at least one round")
+    if args.baseline_stats:
+        if args.baseline is None:
+            parser.error("--baseline-stats requires --baseline")
+        args.search_stats = True
     for order in (args.row_order, args.column_order):
         if order not in (None, "reverse"):
             try:
@@ -598,6 +612,8 @@ def main():
         rows = [(i, row) for i, row in rows if row["name"] in args.names]
     end = None if args.count is None else args.offset + args.count
     fields = FIELDS + (["target_gap"] if args.gap is not None else [])
+    if args.rounds > 1:
+        fields.insert(0, "round")
     if args.search_stats:
         fields += SEARCH_FIELDS
     if args.exact_points:
@@ -609,16 +625,20 @@ def main():
     writer = csv.DictWriter(sys.stdout, fields, delimiter="\t", lineterminator="\n")
     writer.writeheader()
     sys.stdout.flush()
-    for index, row in rows[args.offset : end]:
-        for result in compare(
-            row, index, args.binary.resolve(), args.seconds, wall, args.max_mib << 20,
-            cache, others=others, gap=args.gap, search_stats=args.search_stats,
-            exact_points=args.exact_points,
-            row_order=args.row_order, column_order=args.column_order,
-            baseline=args.baseline.resolve() if args.baseline else None,
-        ):
-            writer.writerow(result)
-            sys.stdout.flush()
+    panel = rows[args.offset : end]
+    for repeat in range(args.rounds):
+        for index, row in panel:
+            for result in compare(
+                row, index + repeat, args.binary.resolve(), args.seconds, wall, args.max_mib << 20,
+                cache, others=others, gap=args.gap, search_stats=args.search_stats,
+                exact_points=args.exact_points, baseline_stats=args.baseline_stats,
+                row_order=args.row_order, column_order=args.column_order,
+                baseline=args.baseline.resolve() if args.baseline else None,
+            ):
+                if args.rounds > 1:
+                    result["round"] = repeat + 1
+                writer.writerow(result)
+                sys.stdout.flush()
 
 
 if __name__ == "__main__":

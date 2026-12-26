@@ -144,3 +144,25 @@ Restore the same bytes from the repository root with
 `mise exec -- uv run scripts/select_holdout.py --restore benchmarks/orion-frozen.tsv`.
 The manifest is independent of the public pilot. A comparison still
 requires both solvers on the same host with the same limits.
+
+### Comparing local builds
+
+For a baseline that accepts `--search-stats`, request
+`--baseline-stats` to record tree information for both builds.
+Use `--search-stats` alone if only the candidate supports it.
+Each round rotates the order for every model. Times to gap targets
+that a build cannot report stay empty. The report validates one
+round against the full manifest at a time.
+
+```sh
+mise exec -- uv run --no-project scripts/compare_miplib.py "$after" \
+  --baseline "$before" --manifest benchmarks/orion-frozen.tsv \
+  --seconds 1 --rounds 5 --baseline-stats --exact-points > "$sweep"
+mise exec -- python3 scripts/report_miplib.py "$sweep" \
+  --manifest benchmarks/orion-frozen.tsv --round 1
+```
+
+Append `--row-order reverse --column-order reverse` to the comparison
+for reversed inputs, or use integers for deterministic shuffles.
+Keep a different file for each order. Local paired tests provide
+no measurement of Orion.

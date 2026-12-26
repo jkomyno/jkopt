@@ -327,16 +327,16 @@ class ReportTest(unittest.TestCase):
             ("c", "inf", "0.7"),
             ("d", "0.1", "0.3"),
         ]:
-            row = dict(name=name, reference_status="opt", check="")
+            row = {"name": name, "reference_status": "opt", "check": ""}
             rows.extend([dict(row, solver="jkopt", gap=ours),
                          dict(row, solver=HIGHS, gap=theirs)])
         rows[-1]["check"] = "bound excludes the reference"
         rows.extend(dict(r, name="e", reference_status="inf") for r in rows[:2])
         report = report_miplib.gap_coverage(rows)
-        self.assertEqual(report["jkopt"], dict(
-            optima=4, finite=3, median=0.1, common=1, median_common=0.01,
-            median_missing_last=0.3,
-        ))
+        self.assertEqual(report["jkopt"], {
+            "optima": 4, "finite": 3, "median": 0.1, "common": 1,
+            "median_common": 0.01, "median_missing_last": 0.3,
+        })
         self.assertEqual(report[HIGHS]["median_common"], 0.02)
         self.assertEqual(report[HIGHS]["median_missing_last"], float("inf"))
         self.assertEqual(report_miplib.gap_coverage(rows[-2:])[HIGHS]["median"], "-")
@@ -526,6 +526,57 @@ class RunTest(unittest.TestCase):
         self.assertEqual(rows[0]["point_violation"], "")
         self.assertEqual(rows[0]["check"], "solution file is missing")
         self.assertEqual(rows[0]["accepted"], "0")
+
+    def test_multi_round_baseline_statistics_and_independent_reports(self):
+        stub = self.stub(
+            "previous=''\nfor flag; do\n"
+            " if [ \"$previous\" = --solution ]; then printf 'x\\t2\\n' > \"$flag\"; fi\n"
+            " if [ \"$flag\" = --search-stats ]; then echo 'gap_10pct_s 0.05'; fi\n"
+            " previous=$flag\ndone\n"
+            "echo 'status Optimal'\necho 'objective -2'\necho 'best bound -2'\necho 'time 0.1 s'"
+        )
+        cache = self.tmp / ".cache" / "benchmarks" / "pair"
+        cache.mkdir(parents=True)
+        (self.tmp / "tiny.mps.gz").rename(cache / "tiny.mps.gz")
+        manifest = self.tmp / "pair.tsv"
+        with manifest.open("w") as out:
+            writer = csv.DictWriter(out, self.row, delimiter="\t")
+            writer.writeheader()
+            writer.writerow(self.row)
+        argv = [
+            "compare_miplib", str(stub), "--manifest", str(manifest),
+            "--baseline", str(stub), "--baseline-stats", "--rounds", "2", "--exact-points",
+        ]
+        with (
+            patch("sys.argv", argv),
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+            patch.object(compare_miplib, "ROOT", self.tmp),
+        ):
+            compare_miplib.main()
+        sweep = self.tmp / "results.tsv"
+        sweep.write_text(output.getvalue())
+        rows = list(csv.DictReader(io.StringIO(output.getvalue()), delimiter="\t"))
+        self.assertEqual(
+            [(r["round"], r["solver"]) for r in rows],
+            [("1", "jkopt"), ("1", "baseline"), ("2", "baseline"), ("2", "jkopt")],
+        )
+        for r in rows:
+            self.assertEqual((r["accepted"], r["point_violation"], r["gap_10pct_s"]),
+                             ("1", "0", "0.05"))
+        report = ["report_miplib", str(sweep), "--manifest", str(manifest)]
+        for extra in ([], ["--round", "3"]):
+            with (
+                patch("sys.argv", report + extra),
+                patch("sys.stderr", new_callable=io.StringIO),
+                self.assertRaises(SystemExit),
+            ):
+                report_miplib.main()
+        with (
+            patch("sys.argv", [*report, "--round", "2"]),
+            patch("sys.stdout", new_callable=io.StringIO) as summary,
+        ):
+            report_miplib.main()
+        self.assertIn("all baseline", summary.getvalue())
 
     def test_reference_disagreement_does_not_skip_the_point_check(self):
         binary = self.stub(

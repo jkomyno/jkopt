@@ -253,12 +253,19 @@ def paired_costs(rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sweep", type=Path)
+    parser.add_argument("--round", type=int, help="select one repetition of a multi-round sweep")
     parser.add_argument("--names", nargs="+", help="require exactly these models")
     parser.add_argument("--manifest", type=Path, action="append",
                         help="repeat for disjoint panels (default miplib.tsv)")
     reference_option(parser)
     args = parser.parse_args()
     rows = read(args.sweep)
+    if args.round is not None:
+        rows = [r for r in rows if r.get("round", "1") == str(args.round)]
+        if not rows or args.round < 1:
+            parser.error("unknown sweep round")
+    elif len({r.get("round") for r in rows}) > 1:
+        parser.error("select an individual sweep with --round")
     manifest = [r for path in args.manifest or [MANIFEST] for r in reference_rows(path, args.exact_references)]
     if args.names:
         names = set(args.names)
