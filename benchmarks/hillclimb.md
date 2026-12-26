@@ -101,3 +101,28 @@ mise exec -- cargo build --locked --release -p jkopt --example audit_simplex
 mise exec -- python3 scripts/check_small_lp.py target/release/examples/audit_simplex --batch --point --start 0 --seeds 6000
 mise exec -- python3 scripts/check_small_lp.py target/release/examples/audit_simplex --batch --point --start 5300000 --seeds 50000
 ```
+
+## Peak partitions
+
+[The generator](../scripts/check_peak_partitions.py) draws a total
+`T` between 16 and 32 for each of 24 resources. It puts `T` units
+in the first group and `T − 1` in every other group, then shuffles
+the jobs. Every partition has peak load at least the ceiling of the
+average, which is exactly `T`. The construction attains that bound
+on all resources together. After a two-unit allowance, the optimum
+is the sum of `T − 2` across resources.
+
+Five group shapes cover 25 to 32 jobs, including a large and a small
+exceptional group. The checker recomputes every assignment, group
+size, peak and cost from the printed point. It checks each reported
+bound and gap, and records missing values as empty cells. `on_time`
+uses the CLI solve duration without a grace period.
+
+All [15 control calls](results/climb/peak-control.tsv) at `1c9a633`
+stopped on time limit after finding a valid point. All returned late,
+between 40 and 47 ms, and none reported a bound. Running the same
+checker with a failing executable gave five failures in five tries.
+
+```sh
+mise exec -- python3 scripts/check_peak_partitions.py "$before" --seconds .04
+```
