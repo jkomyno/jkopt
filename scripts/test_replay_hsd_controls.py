@@ -73,6 +73,8 @@ class GeneratedControls(unittest.TestCase):
             "flow": 24,
             "sparse": 48,
             "transfer": 48,
+            "assorted": 60,
+            "forest": 60,
             "prices": 528,
         }
         for panel, count in counts.items():
@@ -131,10 +133,78 @@ class GeneratedControls(unittest.TestCase):
                         self.assertEqual(value, Fraction(optimum))
                         self.assertEqual(terms, n // stride)
 
+    def test_mixed_optima_by_rational_primal_and_dual_substitution(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "mixed.mps"
+            for panel in ("assorted", "forest"):
+                for name, _, (text, optimum) in generated(panel):
+                    with self.subTest(name=name):
+                        path.write_text(text)
+                        solver = highspy.Highs()
+                        solver.silent()
+                        self.assertEqual(
+                            solver.readModel(str(path)), highspy.HighsStatus.kOk
+                        )
+                        n, density = map(int, name.split("-")[2:4])
+                        extra = density if panel == "forest" else n * density // 8
+                        self.check_mixed_basis(solver.getLp(), n, extra, optimum)
+
+    def check_mixed_basis(self, lp, n, extra, optimum):
+        self.assertEqual((lp.num_row_, lp.num_col_), (n, n + extra))
+        self.assertEqual(list(lp.row_lower_), list(lp.row_upper_))
+        matrix = lp.a_matrix_
+        self.assertEqual(matrix.format_, highspy.MatrixFormat.kColwise)
+        starts, indices = matrix.start_, matrix.index_
+        values = list(map(Fraction, matrix.value_))
+        columns = [
+            dict(zip(indices[a:b], values[a:b], strict=True))
+            for a, b in zip(starts[:-1], starts[1:], strict=True)
+        ]
+        rhs = list(map(Fraction, lp.row_lower_))
+        cost = list(map(Fraction, lp.col_cost_))
+        lower, upper = lp.col_lower_, lp.col_upper_
+
+        # Solve the first n columns for x with the other variables at zero.
+        residual = rhs.copy()
+        x = [0] * (n + extra)
+        for j in range(n):
+            column = columns[j]
+            self.assertEqual(min(column), j)
+            x[j] = residual[j] / column[j]
+            for i, a in column.items():
+                residual[i] -= a * x[j]
+        self.assertEqual(residual, [0] * n)
+
+        # Back substitution fixes y. Check every additional reduced cost
+        # against its active bound, then compare the two exact objectives.
+        y = [0] * n
+        for j in reversed(range(n)):
+            column = columns[j]
+            tail = sum(a * y[i] for i, a in column.items() if i > j)
+            y[j] = (cost[j] - tail) / column[j]
+        for j, column in enumerate(columns):
+            self.assertLessEqual(lower[j], x[j])
+            self.assertLessEqual(x[j], upper[j])
+            reduced = cost[j] - sum(a * y[i] for i, a in column.items())
+            if j < n:
+                self.assertEqual(reduced, 0)
+            else:
+                self.assertIn(len(column), (2, 5, 9))
+                self.assertNotEqual(reduced, 0)
+                self.assertEqual(lower[j] if reduced > 0 else upper[j], 0)
+        self.assertEqual(sum(c * v for c, v in zip(cost, x, strict=True)), optimum)
+        self.assertEqual(sum(b * v for b, v in zip(rhs, y, strict=True)), optimum)
+
     def test_planted_cost(self):
         with tempfile.TemporaryDirectory() as work:
             source = Path(work) / "control.mps"
-            for panel in ("triangular", "flow", *hsd_alternatives.FEASIBLE):
+            for panel in (
+                "triangular",
+                "flow",
+                "assorted",
+                "forest",
+                *hsd_alternatives.FEASIBLE,
+            ):
                 for name, _, (text, optimum) in generated(panel):
                     with self.subTest(name=name):
                         source.write_text(text)

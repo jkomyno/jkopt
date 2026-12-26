@@ -115,6 +115,98 @@ def sparse(n, stride, block, *, transfer=False):
     return differences(magnitude, signs, scales, cost, bounds)
 
 
+def mixed(panel, seed, n, density, profile):
+    """Plant an optimum on a signed difference chain or forest with extra columns."""
+    rng = random.Random((seed * n + 12 * density) * 31 + profile)
+    stride = rng.choice((3, 6, 12))
+    if panel == "forest":
+        block = rng.choice((2, 3, 4))
+        parent = [
+            rng.randrange(max(j // 32 * 32, j - 8), j) if j % 32 else None
+            for j in range(n)
+        ]
+        extra = density
+        ratio, extreme = 16.0, 64.0
+    else:
+        block = rng.choice((3, 6, 12))
+        parent = [None, *range(n - 1)]
+        extra = n * density // 8
+        ratio, extreme = 8.0, 32.0
+    point_scale, cost_scale = (
+        (1.0, 1.0),
+        (1 / ratio, ratio),
+        (ratio, 1 / ratio),
+        (1.0, extreme),
+        (1 / extreme, 1.0),
+    )[profile]
+    charge = set(rng.sample(range(n), n // stride))
+    signs = [rng.choice((-1, 1)) for _ in range(n)]
+    row_scale = [rng.choice((-1, 1)) * 2.0 ** rng.randint(-3, 3) for _ in range(n)]
+    values = [point_scale * ((j // block * 3 + 5) % 8) / 8 for j in range(n)]
+    cost = [0.0] * n
+    bounds = []
+    for j in range(n):
+        if j in charge:
+            cost[j] = cost_scale * rng.choice((-1, 1)) * rng.randint(1, 63) / 32
+        if values[j] == 0:
+            bounds.append(f" FX BOX X{j} 0")
+        elif rng.randrange(3) == 0:
+            bounds.append(f" FR BOX X{j}")
+        elif signs[j] < 0:
+            bounds.extend([f" MI BOX X{j}", f" UP BOX X{j} 0"])
+        elif rng.randrange(3) == 0:
+            bounds.append(f" UP BOX X{j} {point_scale}")
+
+    # Solve Aᵀ y = c on the triangular columns by summing subtree costs.
+    subtree = [signs[j] * cost[j] for j in range(n)]
+    columns = [{j: row_scale[j] * signs[j]} for j in range(n)]
+    y = [0.0] * n
+    for j in reversed(range(n)):
+        y[j] = subtree[j] / row_scale[j]
+        p = parent[j]
+        if p is not None:
+            subtree[p] += subtree[j]
+            columns[p][j] = -row_scale[j] * signs[p]
+
+    # Pick each reduced cost to support its active bound at zero.
+    for j in range(n, n + extra):
+        rows = rng.sample(range(n), rng.choice((2, 5, 9)))
+        column = {
+            i: row_scale[i] * rng.choice((-1, 1)) * 2.0 ** rng.randint(-2, 1)
+            for i in rows
+        }
+        columns.append(column)
+        direction = rng.choice((-1, 1))
+        if direction == -1:
+            bounds.append(
+                f" MI BOX X{j}" if rng.randrange(2) else f" LO BOX X{j} {-point_scale}"
+            )
+            bounds.append(f" UP BOX X{j} 0")
+        elif rng.randrange(2):
+            bounds.append(f" UP BOX X{j} {point_scale}")
+        reduced = direction * cost_scale * rng.randint(1, 7) / 8
+        cost.append(sum(y[i] * a for i, a in column.items()) + reduced)
+
+    lines = [
+        f"NAME {panel}",
+        "ROWS",
+        " N COST",
+        *(f" E R{i}" for i in range(n)),
+        "COLUMNS",
+    ]
+    for j, column in enumerate(columns):
+        lines.extend(f" X{j} R{i} {a}" for i, a in column.items())
+        if cost[j]:
+            lines.append(f" X{j} COST {cost[j]}")
+    lines.append("RHS")
+    for j, p in enumerate(parent):
+        rhs = row_scale[j] * (values[j] - (values[p] if p is not None else 0))
+        if rhs:
+            lines.append(f" B R{j} {rhs}")
+    lines.extend(["BOUNDS", *bounds, "ENDATA", ""])
+    return "\n".join(lines), sum(cost[j] * signs[j] * values[j] for j in range(n))
+
+
 def balanced_prices(n, stride, block, style):
     """Opposing prices can magnify the effect of many small row errors."""
     scales = (
@@ -148,6 +240,18 @@ def generated(panel):
                 i + 1,
                 sparse(n, stride, block, transfer=True),
             )
+    elif panel in ("assorted", "forest"):
+        if panel == "forest":
+            seed, sizes, counts = 897421, (320, 640, 960, 1280), (1, 8, 64)
+        else:
+            seed, sizes, counts = 319737, (96, 288, 576, 864), (0, 1, 4)
+        shapes = product(sizes, counts, range(5))
+        for i, (n, density, profile) in enumerate(shapes):
+            yield (
+                f"{panel}-{seed}-{n}-{density}-{profile}",
+                i + 1,
+                mixed(panel, seed, n, density, profile),
+            )
     elif panel == "prices":
         sizes = (16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512)
         shapes = product(sizes, (1, 2, 4, 8), (2, 8, 64), range(4))
@@ -178,6 +282,8 @@ def main():
         "flow",
         "sparse",
         "transfer",
+        "assorted",
+        "forest",
         "prices",
         *hsd_alternatives.FEASIBLE,
     )
