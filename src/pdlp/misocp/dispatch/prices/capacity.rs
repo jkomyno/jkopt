@@ -297,11 +297,13 @@ impl Curve {
     }
 }
 
-// An expanded node shares its prefix with all its children. Each
-// child stores only its last choice and an index into the prefix list.
+// Retain the last choice and only the earlier deviations from each
+// unit's cheapest mask. Parent links are one-based, with zero at the
+// root. Both the prefix count and the unit count are at most MAX_STATES.
 #[derive(Clone, Copy, Default)]
 struct Choice {
-    parent: usize,
+    parent: u32,
+    unit: u32,
     mask: u64,
 }
 
@@ -398,16 +400,18 @@ impl Cover {
         let mut queue = BinaryHeap::from([root]);
 
         let mut answer = self.target;
-        let mut prefixes = Vec::new();
-        let mut masks = Vec::new();
+        let mut prefixes = Vec::<Choice>::new();
+        let mut cheapest = Vec::new();
 
         if price.is_some() {
-            masks.resize(self.units.len(), 0);
+            cheapest.resize(self.units.len(), 0);
 
             for unit in &self.units {
-                masks[unit.index] = unit.offers[0].mask;
+                cheapest[unit.index] = unit.offers[0].mask;
             }
         }
+
+        let mut masks = cheapest.clone();
 
         while let Some(node) = queue.pop() {
             if node.lower >= answer {
@@ -422,11 +426,19 @@ impl Cover {
                     return node.lower;
                 };
 
-                let mut choice = node.choice;
+                masks.copy_from_slice(&cheapest);
 
-                for unit in self.units[..node.unit].iter().rev() {
-                    masks[unit.index] = choice.mask;
-                    choice = prefixes[choice.parent];
+                if node.unit > 0 {
+                    let mut choice = node.choice;
+
+                    loop {
+                        masks[choice.unit as usize] = choice.mask;
+
+                        if choice.parent == 0 {
+                            break;
+                        }
+                        choice = prefixes[choice.parent as usize - 1];
+                    }
                 }
 
                 // A fixed-schedule bound covers just this leaf. Keep the
@@ -439,14 +451,21 @@ impl Cover {
                 continue;
             }
 
-            if !work.take() || prefixes.len() >= MAX_STATES {
+            if !work.take() {
                 return node.lower;
             }
 
-            let parent = prefixes.len();
+            let mut parent = node.choice.parent;
 
-            if price.is_some() {
+            if price.is_some()
+                && node.unit > 0
+                && node.choice.mask != cheapest[node.choice.unit as usize]
+            {
+                if prefixes.len() == MAX_STATES {
+                    return node.lower;
+                }
                 prefixes.push(node.choice);
+                parent = prefixes.len() as u32;
             }
 
             let choices = &self.units[node.unit];
@@ -461,6 +480,7 @@ impl Cover {
                 let mut child = State {
                     choice: Choice {
                         parent,
+                        unit: choices.index as u32,
                         mask: offer.mask,
                     },
                     unit: node.unit + 1,
@@ -728,6 +748,69 @@ impl Relaxation {
 mod tests {
     use super::super::super::generator;
     use super::{Fleet, PEAKS, Peak, Work};
+
+    #[test]
+    fn default_choices_are_restored_between_reordered_schedules() {
+        use super::{Choices, Cover, Curve, Offer};
+        let prices = [1.; PEAKS];
+        let units = [2, 0, 3, 1]
+            .into_iter()
+            .map(|index| {
+                let offers = vec![
+                    Offer {
+                        mask: 1 << index,
+                        ..Offer::default()
+                    },
+                    Offer {
+                        mask: 0,
+                        reduced: 1.,
+                        ..Offer::default()
+                    },
+                ];
+                Choices::new(index, offers, prices, 10., true)
+            })
+            .collect();
+
+        let suffix = (0..=4)
+            .map(|_| std::array::from_fn(|_| Curve(Box::new([(0., 0.)]))))
+            .collect();
+
+        let cover = Cover {
+            units,
+            suffix,
+            prices,
+            target: 10.,
+        };
+
+        let mut work = Work {
+            nodes: 0,
+            limit: 100,
+            stop: &|| false,
+        };
+
+        let mut visited = [false; 16];
+
+        let mut price = |masks: &[u64], _: &mut Work<'_>| {
+            let mut mask = 0;
+
+            for (j, &v) in masks.iter().enumerate() {
+                assert!(v == 0 || v == 1 << j);
+                mask |= v;
+            }
+            assert!(!visited[mask as usize]);
+            visited[mask as usize] = true;
+            Some(10.)
+        };
+
+        // Four independent binary choices, with the cheaper mask
+        // setting a different bit for each generator.
+        assert_eq!(
+            cover.search([0.; PEAKS], 0., &mut work, Some(&mut price)),
+            10.
+        );
+        assert!(visited.into_iter().all(|v| v));
+        assert_eq!(work.nodes, 15);
+    }
 
     #[test]
     fn an_infeasible_initial_ramp_does_not_retry_at_a_lower_target() {
