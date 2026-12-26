@@ -348,16 +348,42 @@ impl Unit {
             })
             .collect();
 
-        let mut bounds = Vec::new();
+        // A later shutdown never changes the costs or ramp tests
+        // before the tail where its capacity can bind. Extend that
+        // prefix as the end of the run advances.
+        #[derive(Default)]
+        struct Prefix {
+            start: usize,
+            initial: bool,
+            end: usize,
+            previous: f64,
+            ramp: bool,
+            value: f64,
+        }
+
+        let tail = periods.iter().take_while(|p| p.fall < self.range).count();
+        let mut saved = Prefix::default();
+        let mut bounds = Vec::with_capacity(h);
+
         move |start: usize, end: usize, initial: bool, cutoff: f64| {
-            let mut ramp = false;
-            let mut prev = 0.;
+            let tail_start = end.saturating_sub(tail).max(start);
 
-            bounds.clear();
+            if saved.start != start || saved.initial != initial || saved.end > tail_start {
+                saved = Prefix {
+                    start,
+                    initial,
+                    end: start,
+                    ..Prefix::default()
+                };
+            }
 
-            let mut value = 0.;
+            bounds.truncate(saved.end - start);
 
-            for t in start..end {
+            let mut ramp = saved.ramp;
+            let mut prev = saved.previous;
+            let mut value = saved.value;
+
+            for t in saved.end..end {
                 let lo = periods[t].minimum;
                 let mut hi = self.range.min(if initial {
                     periods[t].initial
@@ -383,6 +409,13 @@ impl Unit {
                     value = (value + self.lower(prices[t], w, lo, hi)).next_down();
                 } else {
                     value += self.estimate(prices[t], w);
+                }
+
+                if t + 1 == tail_start {
+                    saved.end = tail_start;
+                    saved.previous = prev;
+                    saved.ramp = ramp;
+                    saved.value = value;
                 }
             }
 
@@ -927,6 +960,31 @@ mod tests {
                     (price - direct.0).abs() < 1e-10,
                     "{prices:?}: {price} vs {direct:?}, {mask}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn shorter_and_longer_runs_keep_their_own_ramp_prices() {
+        let prices = [4., 12., -1., 8., 1., 10., 4., 0.];
+        let mut unit = generator(prices.len(), true, 0);
+        unit.fall = 2.;
+
+        for mode in [Mode::Ramps(Demand::Relaxed), Mode::Bound] {
+            let mut reuse = unit.interval_cost(&prices, mode);
+
+            for (start, ends, initial) in unit.runs() {
+                for end in ends.clone().chain(ends.rev()) {
+                    // The preceding interval may have failed its
+                    // shutdown ramp, or skipped tightening at a cutoff.
+                    for cutoff in [f64::NEG_INFINITY, f64::INFINITY] {
+                        let mut direct = unit.interval_cost(&prices, mode);
+                        assert_eq!(
+                            reuse(start, end, initial, cutoff),
+                            direct(start, end, initial, cutoff),
+                        );
+                    }
+                }
             }
         }
     }
