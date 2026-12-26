@@ -194,3 +194,57 @@ fn cumulative_counts_compare_all_ages_without_carrying_across_classes() {
     two[1][0] = 1;
     assert!(!dominates(cumulative(one), cumulative(two)));
 }
+
+#[test]
+fn retirement_steps_do_not_alias_other_ages_or_the_capped_class() {
+    let p = fixture(1, false);
+    let ids = (0..p.num_vars()).collect::<Vec<_>>();
+    let mut model = Model::read(&p, &ids).unwrap();
+    let period = &mut model.periods[1];
+    let mut old = super::Label {
+        stock: Stock::default(),
+        counts: 0,
+        cost: 0.,
+        parent: 0,
+    };
+
+    // Two ages, three and eleven units, and two inventories of
+    // the capped class. The second row crosses a page boundary.
+    period.classes[0].active.resize(3, 0);
+    old.stock[0][..2].copy_from_slice(&[3, 11]);
+    let mut cash = super::Cash::new(period, std::slice::from_ref(&old));
+    let mut stock = Stock::default();
+
+    for b in 0..=1 {
+        stock[1][1] = b;
+
+        for i in 0..=3 {
+            stock[0][1] = i;
+
+            for j in 0..=11 {
+                stock[0][2] = j;
+                let key = cash.key(&stock).unwrap();
+                let entry = cash.entry(&stock, Some(key)).unwrap();
+                assert_eq!(*entry, i64::MIN);
+                *entry = i64::from(j);
+
+                if j > 0 {
+                    let mut sold = stock;
+                    sold[0][2] -= 1;
+                    let after = key - cash.stride[2];
+                    assert_eq!(cash.key(&sold), Some(after));
+                    assert_eq!(*cash.entry(&sold, Some(after)).unwrap(), i64::from(j - 1));
+                }
+            }
+        }
+    }
+
+    // Too many possible combinations for one row.
+    period.classes[0].active.resize(8, 0);
+    old.stock[0][..7].fill(12);
+    let mut cash = super::Cash::new(period, &[old]);
+    assert!(cash.key(&stock).is_none());
+    *cash.entry(&stock, None).unwrap() = 25;
+    stock[0][1] -= 1;
+    assert_eq!(*cash.entry(&stock, None).unwrap(), i64::MIN);
+}

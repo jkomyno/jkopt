@@ -151,10 +151,99 @@ struct Label {
     counts: u128,
 }
 
+const PAGE: usize = 32;
+
+// One row per retained inventory of the capped class. Within a row
+// the independent counts of the other class form a mixed-radix
+// index. Selling one unit subtracts the stride for its age.
+#[derive(Default)]
+struct Cash {
+    pages: Vec<Option<Box<[i64; PAGE]>>>,
+    stride: [usize; LIFE],
+    width: usize,
+    rows: HashMap<[u8; LIFE], usize>,
+    sparse: HashMap<Stock, i64>,
+}
+
+impl Cash {
+    fn new(period: &Period, previous: &[Label]) -> Self {
+        let c = &period.classes[0];
+        let mut stride = [0; LIFE];
+        let mut width = 1;
+
+        for (j, step) in stride.iter_mut().enumerate().take(c.active.len()).skip(1) {
+            let maximum = previous
+                .iter()
+                .map(|l| l.stock[0][j - 1])
+                .max()
+                .unwrap_or(0);
+
+            *step = width;
+            width *= 1 + usize::from(maximum.min(c.initial_cap[j]));
+
+            if width > 65_536 {
+                return Self::default();
+            }
+        }
+
+        Self {
+            stride,
+            width,
+            ..Self::default()
+        }
+    }
+
+    fn key(&mut self, stock: &Stock) -> Option<usize> {
+        if self.width == 0 {
+            return None;
+        }
+
+        let offset = if let Some(&offset) = self.rows.get(&stock[1]) {
+            offset
+        } else {
+            // Reserve indices only for inventories we see. Very
+            // wide or numerous rows still use the full stock key.
+            let offset = self.rows.len() * self.width;
+            let end = offset + self.width;
+
+            if end > 1_048_576 || self.rows.len() >= 131_072 {
+                return None;
+            }
+
+            self.pages.resize_with(end.div_ceil(PAGE), || None);
+            self.rows.insert(stock[1], offset);
+
+            offset
+        };
+        let column = self
+            .stride
+            .iter()
+            .zip(&stock[0])
+            .map(|(&s, &n)| s * usize::from(n))
+            .sum::<usize>();
+
+        debug_assert!(column < self.width);
+
+        Some(offset + column)
+    }
+
+    fn entry(&mut self, stock: &Stock, key: Option<usize>) -> Option<&mut i64> {
+        if let Some(index) = key {
+            let page = self.pages[index / PAGE].get_or_insert_with(|| Box::new([i64::MIN; PAGE]));
+            Some(&mut page[index % PAGE])
+        } else {
+            if self.sparse.len() >= 131_072 {
+                return None;
+            }
+            Some(self.sparse.entry(*stock).or_insert(i64::MIN))
+        }
+    }
+}
+
 struct Frontier<'a, F> {
     period: &'a Period,
     labels: Vec<Label>,
-    best: HashMap<Stock, i64>,
+    best: Cash,
     work: usize,
     stop: F,
 }
@@ -202,7 +291,8 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
         let c = &self.period.classes[1];
 
         if j == c.active.len() || room == 0 {
-            return self.retain(parent, old.cost, cash, stock);
+            let key = self.best.key(stock);
+            return self.retain(parent, old.cost, cash, stock, key);
         }
         let limit = old.stock[1][j - 1].min(c.initial_cap[j]);
         let price = c.keep[j];
@@ -222,16 +312,19 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
         Some(())
     }
 
-    fn retain(&mut self, parent: usize, cost: f64, cash: i64, stock: &mut Stock) -> Option<()> {
+    fn retain(
+        &mut self,
+        parent: usize,
+        cost: f64,
+        cash: i64,
+        stock: &mut Stock,
+        key: Option<usize>,
+    ) -> Option<()> {
         self.spend(1)?;
-
         // Parent schedules arrive in increasing cost order. At
         // identical holdings an earlier visit with at least this
         // much cash covers every way to sell further units too.
-        if self.best.len() >= 131_072 {
-            return None;
-        }
-        let best = self.best.entry(*stock).or_insert(i64::MIN);
+        let best = self.best.entry(stock, key)?;
 
         if cash <= *best {
             return Some(());
@@ -242,10 +335,17 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
         if cash >= 0 {
             self.buy(parent, cost, cash, *stock)?;
         }
+
         for j in 1..self.period.classes[0].active.len() {
             if stock[0][j] != 0 {
                 stock[0][j] -= 1;
-                self.retain(parent, cost, cash + self.period.classes[0].keep[j], stock)?;
+                self.retain(
+                    parent,
+                    cost,
+                    cash + self.period.classes[0].keep[j],
+                    stock,
+                    key.map(|i| i - self.best.stride[j]),
+                )?;
                 stock[0][j] += 1;
             }
         }
@@ -326,15 +426,16 @@ impl Model {
             if stop() {
                 return None;
             }
+
+            let prev = levels.last()?;
             let mut search = Frontier {
                 period,
                 labels: Vec::new(),
-                best: HashMap::new(),
+                best: Cash::new(period, prev),
                 work: 0,
                 stop: &stop,
             };
 
-            let prev = levels.last()?;
             // Ties with greater liquidation value first make
             // more later visits redundant.
             let mut prices = Vec::with_capacity(prev.len());
