@@ -95,10 +95,11 @@ as a disagreement in the scorecard.
 
 ## Recovery
 
-For integral LPs the solver uses simplex to select active rows, then
-reconstructs small bases with fraction-free elimination. The verifier
-checks the entire half-line on the original matrix with checked integer
-products and sums. A nonpositive denominator, nonintegral coefficient
+The solver uses simplex to select active rows, then reconstructs small
+bases with fraction-free elimination. It clears powers of two separately
+for the fixed variables, each active row and the recession direction.
+The verifier checks both halves against the original binary64 matrix
+using integer significands and powers of two. A nonpositive denominator
 or overflow rejects the witness. The common denominator for
 `30n20b8_ub` is 456189073074373301520.
 
@@ -109,6 +110,44 @@ propagation pass give a finite box. Searching 5,473 homogeneous upper
 rows and equalities supplied multipliers. Replay derives bounds anew
 from the original rows. The independent check sums pairs as fractions
 and obtains a strictly positive margin after one propagation pass.
+
+### Exact anchors on the new models
+
+The first `leo1_ub` point missed the first balance equation by about
+1.47 × 10⁻²³. A compensated sum lost the residual. LP half-lines with
+floating coordinates now compare each row to its endpoints by the exact
+sign of the sum of products. This rejected the point and left both
+models unsolved at 30 seconds. The following rational points pass the
+independent [fraction replay](../scripts/verify_hsd.py).
+
+| Model | Basis order | Point denominator | Iterations |
+| --- | ---: | ---: | ---: |
+| [leo1_ub](results/hsd-exact/leo1_ub.tsv) | 48 | 372787402737815912448 | 213 |
+| [leo2_ub](results/hsd-exact/leo2_ub.tsv) | 43 | 654896826968702976 | 63 |
+
+On the [22 additional dual archives](results/climb/hsd-anchors.tsv),
+build 0 includes strict row checks (`380d339`). Build 1 adds rational
+replay and reconstruction (`dd89186`). Verified half-lines rose from
+10 to 12 in one three-second trial per model, alternating order. Both
+also returned the binary64 contradiction for `dws008-03_ub`. Each
+remaining case timed out, eleven before and nine after. Removing or
+zeroing the denominator, dropping the final direction entry and removing
+the first point coordinate each failed replay on both new witnesses.
+
+Use the default-feature release `trace` binaries as the first two
+arguments below. For both builds the timer includes solver construction
+and solving. Model parsing, file I/O and independent replay are outside
+the timer. The [runner](../scripts/replay_infeas.py) checks the compressed
+hash and expected matrix dimensions. It restores small coefficients
+that HiGHS omits before replaying the witnesses. It records a decimal
+slope only after separate verification of a pinned decimal witness.
+
+```sh
+mise exec -- python3 scripts/fetch_infeas.py --additional
+mise exec -- uv run --no-project scripts/replay_infeas.py "$before" "$after" \
+  --additional --seconds 3 --only $(awk '$2 == "dual" {print $1}' benchmarks/miplib-infeas-next.tsv)
+mise exec -- uv run --no-project scripts/test_replay_infeas.py
+```
 
 ## Reproduction
 

@@ -1,0 +1,45 @@
+name	reference	build	limit	status	iterations	seconds	rust_replay	agreement	on_time	fraction_replay	margin	passes	paired	decimal_slope	accepted	error
+ex1010-pi_ub	unbounded	0	3.0	Unbounded	21341	1.286128417	unbounded	True	True	unbounded	1	0	False		True	-
+ex1010-pi_ub	unbounded	1	3.0	Unbounded	21341	1.060002125	unbounded	True	True	unbounded	1	0	False		True	-
+leo1_ub	unbounded	1	3.0	Unbounded	213	0.008121	unbounded	True	True	unbounded	397772608650609	0	False		True	-
+leo1_ub	unbounded	0	3.0	TimeLimit	17872	3.022442958			False						False	-
+neos-498623_ub	unbounded	0	3.0	TimeLimit	25453	3.005715208			False						False	-
+neos-498623_ub	unbounded	1	3.0	TimeLimit	25453	3.016357791			False						False	-
+neos-4954274-beardy_ub	unbounded	1	3.0	TimeLimit	22214	3.042448458			False						False	-
+neos-4954274-beardy_ub	unbounded	0	3.0	TimeLimit	22619	3.031371916			False						False	-
+iis-hc-cov_ub	unbounded	0	3.0	Unbounded	2924	1.35141425	unbounded	True	True	unbounded	3	0	False		True	-
+iis-hc-cov_ub	unbounded	1	3.0	Unbounded	2924	1.323081667	unbounded	True	True	unbounded	3	0	False		True	-
+neos-953928_ub	unbounded	1	3.0	TimeLimit	10000	3.061806917			False						False	-
+neos-953928_ub	unbounded	0	3.0	TimeLimit	9000	3.057704209			False						False	-
+opm2-z8-s0_ub	unbounded	0	3.0	Unbounded	1	0.020555959	unbounded	True	True	unbounded	7795480308896163/281474976710656	0	False		True	-
+opm2-z8-s0_ub	unbounded	1	3.0	Unbounded	1	0.020819625	unbounded	True	True	unbounded	7795480308896163/281474976710656	0	False		True	-
+bab5_ub	unbounded	1	3.0	Unbounded	24631	0.72909675	unbounded	True	True	unbounded	360	0	False		True	-
+bab5_ub	unbounded	0	3.0	Unbounded	24631	0.7411335	unbounded	True	True	unbounded	360	0	False		True	-
+cmflsp50-24-8-8_ub	unbounded	0	3.0	TimeLimit	39112	3.013384708			False						False	-
+cmflsp50-24-8-8_ub	unbounded	1	3.0	TimeLimit	38084	3.031628833			False						False	-
+dws008-03_ub	unbounded	1	3.0	Infeasible	0	0.008986875	infeasible	False	True	infeasible	1/2251799813685248	0	False	-26284201096791138024325904679821/1149239951985350000000000000	False	-
+dws008-03_ub	unbounded	0	3.0	Infeasible	0	0.009151833	infeasible	False	True	infeasible	1/2251799813685248	0	False	-26284201096791138024325904679821/1149239951985350000000000000	False	-
+stockholm_ub	unbounded	0	3.0	TimeLimit	4400	3.08453675			False						False	-
+stockholm_ub	unbounded	1	3.0	TimeLimit	4400	3.046863791			False						False	-
+ger50-17-trans-dfn-3t_ub	unbounded	1	3.0	TimeLimit	10200	3.003098375			False						False	-
+ger50-17-trans-dfn-3t_ub	unbounded	0	3.0	TimeLimit	10200	3.008195166			False						False	-
+ger50-17-trans-pop-3t_ub	unbounded	0	3.0	TimeLimit	10400	3.018875333			False						False	-
+ger50-17-trans-pop-3t_ub	unbounded	1	3.0	TimeLimit	10600	3.013687833			False						False	-
+bppc6-06_ub	unbounded	1	3.0	Unbounded	61	0.004698666	unbounded	True	True	unbounded	5246688	0	False		True	-
+bppc6-06_ub	unbounded	0	3.0	Unbounded	61	0.005354042	unbounded	True	True	unbounded	5246688	0	False		True	-
+eilC76-2_ub	unbounded	0	3.0	Unbounded	55	0.005067583	unbounded	True	True	unbounded	463839516375507820709999/70368744177664	0	False		True	-
+eilC76-2_ub	unbounded	1	3.0	Unbounded	55	0.005238333	unbounded	True	True	unbounded	463839516375507820709999/70368744177664	0	False		True	-
+nursesched-sprint02_ub	unbounded	1	3.0	Unbounded	15587	0.543170958	unbounded	True	True	unbounded	5	0	False		True	-
+nursesched-sprint02_ub	unbounded	0	3.0	Unbounded	15587	0.634565417	unbounded	True	True	unbounded	5	0	False		True	-
+nursesched-sprint-hidden09_ub	unbounded	0	3.0	TimeLimit	21870	3.025888792			False						False	-
+nursesched-sprint-hidden09_ub	unbounded	1	3.0	TimeLimit	21870	3.0384915			False						False	-
+tbfp-network_ub	unbounded	1	3.0	TimeLimit	9602	3.10004525			False						False	-
+tbfp-network_ub	unbounded	0	3.0	TimeLimit	9909	3.141853			False						False	-
+thor50dday_ub	unbounded	0	3.0	Unbounded	110	0.057108625	unbounded	True	True	unbounded	47887418209205818789/144115188075855872	0	False		True	-
+thor50dday_ub	unbounded	1	3.0	Unbounded	110	0.031884958	unbounded	True	True	unbounded	95774836418411637578	0	False		True	-
+leo2_ub	unbounded	1	3.0	Unbounded	63	0.00838775	unbounded	True	True	unbounded	32525543206666895	0	False		True	-
+leo2_ub	unbounded	0	3.0	TimeLimit	9608	3.054771542			False						False	-
+ns1905797_ub	unbounded	0	3.0	Unbounded	9455	0.830727958	unbounded	True	True	unbounded	48458731990506537/18014398509481984	0	False		True	-
+ns1905797_ub	unbounded	1	3.0	Unbounded	9455	0.684385333	unbounded	True	True	unbounded	48458731990506537/18014398509481984	0	False		True	-
+neos9_ub	unbounded	1	3.0	Unbounded	18570	0.214449625	unbounded	True	True	unbounded	2	0	False		True	-
+neos9_ub	unbounded	0	3.0	Unbounded	18570	0.223021125	unbounded	True	True	unbounded	2	0	False		True	-
