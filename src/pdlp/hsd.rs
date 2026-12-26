@@ -261,6 +261,7 @@ fn box_cone_scale(
                 add(v, lower, upper);
             }
         }
+
         (value - s * slope, slope)
     })
 }
@@ -3396,11 +3397,13 @@ mod tests {
                 vec![inf, inf, inf, 0., 1., 0., inf, inf],
             ),
         );
+
         let steps = Steps {
             primal: 0.5,
             dual: 0.5,
             homogeneous: 0.5,
         };
+
         let mut z = Homogeneous {
             tau: 2.,
             x: vec![0.],
@@ -3432,6 +3435,7 @@ mod tests {
             let terms = scale_terms(&lower, &upper, len / 4, |_| false);
             let (s, _) =
                 box_cone_scale(t, &v, &lower, &upper, terms.as_deref(), rng.range(0.0, 3.0));
+
             let expected = brute_force_scale(t, &v, &lower, &upper);
 
             assert!(
@@ -3742,6 +3746,7 @@ mod tests {
         let rhs = (0..n)
             .map(|i| point(i) - if i == 0 { 0. } else { point(i - 1) })
             .collect();
+
         let cost = (0..n)
             .map(|i| match i % 16 {
                 0 => -1.,
@@ -3751,9 +3756,11 @@ mod tests {
                 _ => 0.,
             })
             .collect();
+
         let entries = (0..n)
             .map(|i| (i, i, 1.))
             .chain((1..n).map(|i| (i, i - 1, -1.)));
+
         let problem = Problem::minimize(
             cost,
             Csr::from_triplets(n, n, entries).unwrap(),

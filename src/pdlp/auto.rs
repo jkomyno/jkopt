@@ -1421,6 +1421,7 @@ mod tests {
         .unwrap()
         .with_cones(vec![crate::SecondOrderCone::new(0, vec![1., 0.]).unwrap()])
         .unwrap();
+
         let mut solver = Solver::new_socp(
             &p,
             Settings {

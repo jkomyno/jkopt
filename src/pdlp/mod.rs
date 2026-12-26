@@ -2430,6 +2430,7 @@ mod tests {
         .unwrap()
         .with_cones(vec![crate::SecondOrderCone::new(0, vec![1., 0.]).unwrap()])
         .unwrap();
+
         let control = Control::new();
         let settings = Settings {
             control: Some(control.clone()),
@@ -2437,6 +2438,7 @@ mod tests {
             iteration_limit: 1_000,
             ..Settings::default()
         };
+
         let load = || {
             block_on(Pdhg::new_until(
                 &p,
@@ -2446,6 +2448,7 @@ mod tests {
             ))
             .unwrap()
         };
+
         let mut solver = Solver::new_socp(&p, settings.clone()).unwrap();
         solver.warm_start(&[0.25], &[0., 0.]).unwrap();
 
