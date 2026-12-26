@@ -341,6 +341,112 @@ pub(super) fn choices(
     best
 }
 
+// Fixing the bits leaves independent intervals if each row contains at
+// most one continuous variable. Search the least expensive bits to change
+// at the LP prices. Only a full candidate check can improve the incumbent.
+pub(super) fn neighbors(
+    p: &Problem,
+    ids: &[usize],
+    lp: &crate::Solution,
+    mut cutoff: f64,
+    stop: impl Fn() -> bool,
+) -> Option<Incumbent> {
+    let n = p.num_vars();
+    let a = p.constraints();
+    let b = p.row_bounds();
+    let vars = p.var_bounds();
+    let width = ids.len().min(8);
+    let trials = 1 << width;
+
+    if a.nnz() + n + p.num_rows() > 200_000 / trials
+        || lp.y.len() < p.num_rows()
+        || !super::neighborhood::mixed_binary(p, ids)
+        || stop()
+    {
+        return None;
+    }
+
+    let mut continuous = vec![true; n];
+    let mut start = vars.lower().to_vec();
+    let mut reduced: Vec<_> = (0..n).map(|j| cost(p, j)).collect();
+
+    for (j, &c) in reduced.iter().enumerate() {
+        if c < 0. {
+            start[j] = vars.upper()[j];
+        }
+    }
+
+    for &j in ids {
+        continuous[j] = false;
+        start[j] = lp.x[j].round();
+    }
+
+    let mut sides = Vec::new();
+
+    for (i, &price) in lp.y.iter().take(p.num_rows()).enumerate() {
+        let (cols, vals) = a.row(i);
+        let mut free = None;
+
+        for (&j, &v) in cols.iter().zip(vals) {
+            let j = j as usize;
+
+            if continuous[j] && free.replace((j, v)).is_some() {
+                return None;
+            }
+            reduced[j] -= price * v;
+        }
+
+        if let Some((j, v)) = free {
+            let lower = cost(p, j) >= 0.;
+            let side = if lower == (v > 0.) {
+                b.lower()[i]
+            } else {
+                b.upper()[i]
+            };
+            sides.push((i, j, v, lower, side));
+        }
+    }
+
+    let mut order = ids.to_vec();
+    order.sort_by(|&j, &k| reduced[j].abs().total_cmp(&reduced[k].abs()));
+    let mut best = None;
+    let sign = p.sense().sign();
+
+    for mask in 0..trials {
+        if mask % 16 == 0 && stop() {
+            break;
+        }
+        let mut x = start.clone();
+
+        for (k, &j) in order[..width].iter().enumerate() {
+            if mask & (1 << k) != 0 {
+                x[j] = 1. - x[j];
+            }
+        }
+
+        for &(i, j, v, lower, side) in &sides {
+            let old = std::mem::take(&mut x[j]);
+            let bound = (side - a.row_dot(i, &x)) / v;
+            x[j] = if lower {
+                old.max(bound)
+            } else {
+                old.min(bound)
+            };
+        }
+
+        if x.iter().all(|v| v.is_finite())
+            && sign * p.objective_value(&x) < cutoff
+            && let Some(point) = candidate(p, x, ids, 0.)
+            && sign * point.objective < cutoff
+        {
+            cutoff = sign * point.objective;
+            best = Some(point);
+        }
+    }
+
+    best
+}
+
 fn cost(p: &Problem, j: usize) -> f64 {
     p.sense().sign() * p.objective()[j]
 }

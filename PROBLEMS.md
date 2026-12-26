@@ -151,7 +151,11 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   on both builds. On [16 mixed models](benchmarks/results/problems/mixed.tsv)
   with nonconstant objectives the first node found 16 feasible points,
   eight optimal by enumeration and zero proved. Test larger cases
-  where an empty assignment is infeasible.
+  where an empty assignment is infeasible. A [32-model extension](benchmarks/hillclimb.md#repair-at-the-first-node)
+  now requires at least ten selections. On the combined 48, the first
+  node reached 48 optimal objectives, up from 26, with 16 proofs.
+  Both versions found 48 feasible points. Time to first feasibility on
+  other mixed families remains open.
 - [ ] **Improve incumbent quality and bounds.** On [72 compact models](benchmarks/choices.md#four-solvers-on-72-compact-models),
   Gurobi won 31 paired objective comparisons to jkopt's six and 35 bound
   comparisons to 11. HiGHS and SCIP each won 27 bound comparisons.
@@ -162,7 +166,9 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   accepted 25 results with 60 finite gaps. Twelve gaps improved and
   fourteen worsened relative to the release. On the mixed panel, the
   first node left 22 total objective excess and 75.57 total bound
-  shortfall. All 16 closed within 2,500 nodes.
+  shortfall. All 16 closed within 2,500 nodes. The [extended trial](benchmarks/hillclimb.md#integral-overtime-costs)
+  cut the shortfall across 48 cases from 136.59 to 118.64 and
+  total nodes from 877 to 618. Test the changes on other families.
 - [x] **Resolve the `supportcase26` audit discrepancy.** The
   [archived solution replay](benchmarks/milp-23.md#why-the-official-audit-fails)
   found a fractional switch. Rounding it leaves row `c477` short by

@@ -2052,6 +2052,36 @@ fn an_exactly_priced_slack_needs_no_finite_cap() {
 }
 
 #[test]
+fn root_rounding_can_swap_jobs_and_reprice_overtime_in_both_senses() {
+    // At least one job must run. The LP takes (2/3, 1/3), but rounding to
+    // (1, 0) costs two hours of overtime. Swapping the jobs avoids both.
+    for (sign, build) in [
+        (1., Problem::minimize as fn(_, _, _, _) -> _),
+        (-1., Problem::maximize),
+    ] {
+        let p = build(
+            vec![-21. * sign, -8. * sign, 8. * sign],
+            Csr::from_triplets(
+                2,
+                3,
+                [(0, 0, 11.), (0, 1, 5.), (0, 2, -1.), (1, 0, 1.), (1, 1, 1.)],
+            )
+            .unwrap(),
+            Bounds::new(vec![f64::NEG_INFINITY, 1.], vec![9., f64::INFINITY]).unwrap(),
+            Bounds::new(vec![0.; 3], vec![1., 1., f64::INFINITY]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(0.125)
+        .unwrap();
+        let result = solve_milp(&p, &[0, 1], Settings::default(), 1).unwrap();
+        let point = result.incumbent.unwrap();
+        assert_eq!(point.x, [0., 1., 0.]);
+        assert_eq!(point.objective, 0.125 - 8. * sign);
+        assert_eq!(point.violation, 0.);
+    }
+}
+
+#[test]
 fn fractional_overtime_endpoints_keep_the_continuous_bound() {
     for (load, coefficient, rhs, slack, floor) in [
         (2., 2., 1., 0., 0.),

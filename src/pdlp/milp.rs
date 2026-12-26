@@ -2521,7 +2521,9 @@ fn search(
                         && split.is_some()
                         && !dominated(bound, best)
                         && let Some(point) =
-                            repair::choices(original, integer_columns, &lp.x, expired)
+                            repair::choices(original, integer_columns, &lp.x, expired).or_else(
+                                || repair::neighbors(original, integer_columns, &lp, best, expired),
+                            )
                         && sign * point.objective < best
                         && sign * point.objective >= bound
                     {

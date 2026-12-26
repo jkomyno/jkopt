@@ -55,6 +55,31 @@ from 122.856587 to 118.636364. All objectives stayed the same and
 all 48 cases closed in 679 total nodes. See the [paired
 records](results/climb/mixed-endpoints.tsv).
 
+### Repair at the first node
+
+When each row has at most one continuous variable, fixing the binary
+choices gives independent intervals. The solver tries the rounded LP
+choice and flips subsets of up to eight binaries with the smallest
+absolute reduced costs. It recomputes the cheapest continuous values
+and checks every improving candidate against the original rows and box.
+It limits the panel to 256 trials and skips large models.
+
+In [five more pairs](results/climb/mixed-endpoints.tsv), `mixed3`
+improved 22 first-node objectives over `mixed2` and left all bounds
+unchanged. A two-bit swap had found 45 of 48 optima in a preliminary
+trial. Ranking found all 48 without using the oracle in the search.
+
+| Build | First-node optima | First-node proofs | Objective excess | Bound shortfall | Nodes to close all 48 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 26 | 13 | 307 | 136.59 | 877 |
+| Integral endpoints | 26 | 14 | 307 | 122.86 | 680 |
+| Exact cancellation | 26 | 14 | 307 | 118.64 | 679 |
+| Ranked flips | 48 | 16 | 0 | 118.64 | 618 |
+
+These trials measure objective quality at one node. Both builds had
+already found feasible points on all models within that node. The
+additional work may affect the time to the first point on other inputs.
+
 ## Simplex replay
 
 I could not identify the two missing LPs in the repository history.
