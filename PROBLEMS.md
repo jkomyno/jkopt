@@ -240,6 +240,11 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   fresh inventory cases, one-node proofs rose from 375 to 1,440.
   The narrow controls gained no proofs and took 4.8 µs longer
   at the median.
+  In [five paired rounds on all 72](benchmarks/hillclimb.md#all-72-compact-integer-models)
+  strict acceptances rose from 26 to 30 in every round. No accepted
+  case was lost. Median gap on 300 comparable pairs fell from 1.83%
+  to 1.26%. Eleven median final bounds weakened despite no median
+  root loss. The median objective rose from 28 to 41 on `markshare2`.
 - [x] **Resolve the `supportcase26` audit discrepancy.** The
   [archived solution replay](benchmarks/milp-23.md#why-the-official-audit-fails)
   found a fractional switch. Rounding it leaves row `c477` short by

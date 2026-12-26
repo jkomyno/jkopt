@@ -4004,3 +4004,92 @@ for fixed-work comparisons on macOS and `--column-order` for
 reorders. `normal` uses one second, `short` uses 50 ms, `two` caps
 the search at two nodes, and `all-fixed` covers all ten cases.
 The one-second comparisons exclude trace instrumentation.
+
+## All 72 compact integer models
+
+The [five paired rounds](results/climb/mip-cumulative.tsv) compared
+`1c9a633` with `e0a0a96`. Both used `direct,threads` in release mode,
+one solver thread, a one-second limit and tolerance 1e-8. Each pair
+swapped order between rounds. All five rounds gave **26 → 30 accepted
+results out of 72**. The four gains were `mad`, `neos-2657525-crna`,
+`neos-2652786-brda` and `supportcase20`. No accepted case was lost.
+
+| Across five rounds | Starting build | Final build |
+| --- | ---: | ---: |
+| Accepted optimum / infeasibility | 100 / 30 | 120 / 30 |
+| Time limit / returned after 1 s | 220 / 220 | 195 / 195 |
+| Rejected by the catalog | 10 | 15 |
+| Exported points with a measured residual | 315 | 315 |
+| Usable points / bounds | 305 / 320 | 300 / 315 |
+| Median gap on 300 shared pairs | 1.8261% | 1.2624% |
+| Median gap on all 320 known optima, missing last | 6.2022% | 1.5912% |
+| Maximum input violation | 1.79e-9 | 1.79e-9 |
+| Peak process memory | 126.34 MiB | 128.64 MiB |
+
+The checker evaluated every exported point against the original model
+with exact products of the binary64 inputs. Both builds lacked a point
+on `pb-market-split8-70-4`. The strict check excludes both builds on
+[`noswot`](solver-followup.md#independent-proof-of-the-optimum-on-noswot)
+and [`supportcase26`](milp-23.md#why-the-official-audit-fails).
+It also excludes the final build on
+[`neos-3754480-nidda`](#the-integral-optimum-of-neos-3754480-nidda).
+The earlier timeout on this model had a usable partial point. The
+new integer optimum rules out the catalog value. This explains the
+five fewer usable points and bounds. No corrected references were
+used. No input failed to load.
+
+### Root and search progress
+
+The [family report](results/climb/mip-cumulative-summary.tsv) uses
+one pair per model and round. The counts below favor the final build
+on a win. The comparison uses 1e-8 absolute and relative tolerances.
+Only finite, unflagged data enter each row.
+
+| Measure | Pairs | Wins | Ties | Losses |
+| --- | ---: | ---: | ---: | ---: |
+| Incumbent | 300 | 38 | 253 | 9 |
+| First root bound | 220 | 15 | 205 | 0 |
+| Last root bound | 220 | 26 | 191 | 3 |
+| Final bound | 315 | 54 | 218 | 43 |
+| Final gap | 300 | 55 | 202 | 43 |
+
+The two root rows cover searches that reported a root relaxation on
+both builds. A model solved during presolve may have no root sample.
+Across cases with five complete pairs, three median first bounds
+and five median last root bounds improved. None weakened. Final
+median bounds improved on eight models and weakened on eleven. Seven
+median objectives improved and one worsened, `markshare2` from 28 to 41.
+Nine median gaps improved and ten worsened. The remainder tied.
+
+On 300 paired points, median first point time fell from 1.424 to
+0.671 ms. The final build still arrived later in 174 pairs. For each
+of the five rounds the median was between 1.305 and 1.747 ms before
+and 0.649 and 0.891 ms after. The starting build did not record gap
+times. The final build recorded 198, 135, 120 and 120 checked crossings
+of 10%, 1%, 0.1% and 0.01% by one second. A crossing measures progress
+during the solve. The strict acceptance count also requires an on-time
+return. The largest overruns were 4.94 and 4.44 ms.
+
+### Repeating the compact comparison
+
+Use the release CLI from each revision as `before` and `after`. The
+[domain inventory](results/climb/mip-families.tsv) comes from checked
+archive hashes and the MPS variable domains. A general integer
+variable takes precedence over a binary variable in the family name.
+The original selection comes from the earlier 72-model audit.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 RAYON_NUM_THREADS=1
+work=$(mktemp -d)
+for group in miplib holdout unseen transfer difficult; do
+  awk -v g="$group" '$1==g {print $2}' benchmarks/results/solver-audit/mip-final.tsv |
+    sort -u > "$work/$group.names"
+  xargs mise exec -- uv run --no-project scripts/compare_miplib.py "$after" \
+    --baseline "$before" --manifest "benchmarks/$group.tsv" --seconds 1 \
+    --rounds 5 --baseline-stats --exact-points --names \
+    < "$work/$group.names" > "$work/$group.tsv"
+done
+mise exec -- python3 scripts/report_miplib_progress.py compact "$work"/*.tsv \
+  --combine > "$work/combined.txt"
+mise exec -- python3 scripts/report_miplib_progress.py compact "$work/combined.txt"
+```
