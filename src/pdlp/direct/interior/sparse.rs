@@ -9,13 +9,14 @@ use faer::sparse::linalg::cholesky::SymbolicCholeskyRaw;
 // sides. Three times the system limit fits in 21 bits. A simplicial
 // column and its later neighbors form a clique, so a 4097-wide column
 // alone would require more than 8,388,608 factor slots. Check both limits
-// before packing, leaving 31 bits for the input position or a fill mark.
+// before packing, leaving 30 bits for the input or fill and one pair bit.
 const COLUMN_BITS: u32 = 21;
 const OFFSET_BITS: u32 = 12;
 const COLUMN_LIMIT: usize = 1 << COLUMN_BITS;
 const OFFSET_LIMIT: usize = 1 << OFFSET_BITS;
 const INPUT_SHIFT: u32 = COLUMN_BITS + OFFSET_BITS;
-const FILL: usize = (u64::MAX >> INPUT_SHIFT) as usize;
+const PAIR: u64 = 1 << 63;
+const FILL: usize = ((PAIR - 1) >> INPUT_SHIFT) as usize;
 
 #[derive(Clone, Copy, Default)]
 struct Entry(u64);
@@ -23,7 +24,7 @@ struct Entry(u64);
 impl Entry {
     fn new(column: usize, offset: usize) -> Self {
         debug_assert!(column < COLUMN_LIMIT && offset < OFFSET_LIMIT);
-        Self((u64::MAX << INPUT_SHIFT) | ((offset as u64) << COLUMN_BITS) | column as u64)
+        Self(((FILL as u64) << INPUT_SHIFT) | ((offset as u64) << COLUMN_BITS) | column as u64)
     }
 
     fn column(&self) -> usize {
@@ -35,14 +36,14 @@ impl Entry {
     }
 
     fn input(&self) -> usize {
-        (self.0 >> INPUT_SHIFT) as usize
+        (self.0 >> INPUT_SHIFT) as usize & FILL
     }
 
     fn set_input(&mut self, index: usize) -> Option<()> {
         if self.input() != FILL || index >= FILL {
             return None;
         }
-        self.0 = (self.0 & ((1 << INPUT_SHIFT) - 1)) | ((index as u64) << INPUT_SHIFT);
+        self.0 = (self.0 & !((FILL as u64) << INPUT_SHIFT)) | ((index as u64) << INPUT_SHIFT);
         Some(())
     }
 }
@@ -167,10 +168,20 @@ impl Pattern {
 
             let column = &rows[ptr[j].zx() + 1..ptr[j + 1].zx()];
 
+            // The next column starts with its diagonal. Equal lists
+            // guarantee that every later row has both predecessors in
+            // sequence and that their updates target the same entries.
+            let paired = j + 1 < n && column == &rows[ptr[j + 1].zx()..ptr[j + 2].zx()];
+
             for (offset, &i) in column.iter().enumerate() {
                 let end = &mut ends[i.zx()];
-                entries[*end as usize] = Entry::new(j, offset);
+                let mut entry = Entry::new(j, offset);
 
+                if paired && offset > 0 {
+                    entry.0 |= PAIR;
+                }
+
+                entries[*end as usize] = entry;
                 *end += 1;
             }
         }
@@ -252,13 +263,40 @@ impl Pattern {
                 x[e.column()] = matrix.val().get(e.input()).copied().unwrap_or(0.);
             }
 
-            for e in row {
+            let mut predecessors = row.iter();
+
+            while let Some(e) = predecessors.next() {
                 let j = e.column();
                 let weighted = x[j];
                 let coefficient = weighted * values[ptr[j].zx()].recip();
 
                 let start = ptr[j].zx() + 1;
                 let slot = start + e.offset();
+
+                if e.0 & PAIR != 0 {
+                    let next = predecessors.next()?;
+                    debug_assert_eq!(next.column(), j + 1);
+                    let diagonal = ptr[j + 1].zx();
+                    let second = diagonal + 1 + next.offset();
+                    let w = x[j + 1] - values[start] * weighted;
+                    let c = w * values[diagonal].recip();
+
+                    // Apply both updates in the same arithmetic order as
+                    // two scalar pivots, reading each row and target once.
+                    update_pair(
+                        x,
+                        &rows[start + 1..slot],
+                        weighted,
+                        &values[start + 1..slot],
+                        w,
+                        &values[diagonal + 1..second],
+                    );
+                    d -= coefficient * weighted;
+                    d -= c * w;
+                    values[slot] = coefficient;
+                    values[second] = c;
+                    continue;
+                }
 
                 // Sparse Cholesky rows are strictly increasing in each
                 // column. For a consecutive run the two endpoints suffice
@@ -301,6 +339,40 @@ impl Pattern {
             };
         }
         Some(())
+    }
+}
+
+#[inline]
+fn update_pair<I: faer::Index>(
+    x: &mut [f64],
+    rows: &[I],
+    a: f64,
+    first: &[f64],
+    b: f64,
+    second: &[f64],
+) {
+    let (indices, tail) = rows.as_chunks::<8>();
+    let (left, l) = first.as_chunks::<8>();
+    let (right, r) = second.as_chunks::<8>();
+
+    for ((ids, p), q) in indices.iter().zip(left).zip(right) {
+        let head = ids[0].zx();
+
+        if ids[7].zx() == head + 7 {
+            for ((target, &u), &v) in x[head..head + 8].iter_mut().zip(p).zip(q) {
+                *target = (*target - u * a) - v * b;
+            }
+        } else {
+            for ((&row, &u), &v) in ids.iter().zip(p).zip(q) {
+                let target = &mut x[row.zx()];
+                *target = (*target - u * a) - v * b;
+            }
+        }
+    }
+
+    for ((&row, &u), &v) in tail.iter().zip(l).zip(r) {
+        let target = &mut x[row.zx()];
+        *target = (*target - u * a) - v * b;
     }
 }
 
@@ -420,6 +492,8 @@ mod tests {
     #[test]
     fn predecessor_limits_preserve_the_position_and_reject_duplicate_sources() {
         let mut entry = Entry::new(COLUMN_LIMIT - 1, OFFSET_LIMIT - 1);
+        assert_eq!(entry.0 & PAIR, 0);
+        entry.0 |= PAIR;
         assert_eq!(entry.input(), FILL);
         assert!(entry.set_input(FILL).is_none());
         entry.set_input(FILL - 1).unwrap();
@@ -428,6 +502,7 @@ mod tests {
         assert_eq!(entry.input(), FILL - 1);
         assert!(entry.set_input(0).is_none());
         assert_eq!(entry.input(), FILL - 1);
+        assert_ne!(entry.0 & PAIR, 0);
     }
 
     #[test]
@@ -520,9 +595,23 @@ mod tests {
             let a = upper.finish();
             let symbolic = symbolic(&a);
             let (mut factor, plan) = Pattern::for_cones(symbolic, &a, N * N * 2, || false).unwrap();
-            let plan = plan.unwrap();
+            let mut plan = plan.unwrap();
             plan.factor_cones(&mut factor, &a, &signs, &mut [f64::NAN; N])
                 .unwrap();
+            let together = factor.values.clone();
+
+            if !gaps {
+                assert!(plan.entries.iter().any(|entry| entry.0 & PAIR != 0));
+            }
+
+            for entry in &mut plan.entries {
+                entry.0 &= !PAIR;
+            }
+
+            factor.values.fill(f64::NAN);
+            plan.factor_cones(&mut factor, &a, &signs, &mut [f64::NAN; N])
+                .unwrap();
+            assert_eq!(together, factor.values);
             factor.solve_in_place(&mut rhs);
 
             for (actual, expected) in rhs.into_iter().zip(x) {
