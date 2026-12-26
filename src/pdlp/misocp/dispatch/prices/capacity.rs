@@ -445,6 +445,44 @@ impl Cover {
         lower.max(state.lower)
     }
 
+    // Bound the charges that remain after removing one unit's
+    // extra cost. Replace its capacity q by its cheapest b in each
+    // projected hour and shift demand by b - q. The replacement
+    // carries no extra charge, and the total surplus is unchanged.
+    // Taking the least result over q covers every eligible schedule.
+    fn other_costs(&self, demand: Capacity, floor: f64, work: &Work<'_>) -> Option<Vec<f64>> {
+        let mut costs = vec![self.target; self.units.len()];
+
+        for unit in &self.units {
+            let base = unit.offers[0].capacity;
+            let cost = &mut costs[unit.index];
+
+            for (i, offer) in unit.offers.iter().enumerate() {
+                if i.is_multiple_of(256) && (work.stop)() {
+                    return None;
+                }
+
+                let q = offer.capacity;
+                let state = State {
+                    choice: Choice::default(),
+                    unit: 0,
+                    low: std::array::from_fn(|j| {
+                        ((demand[j] - q[j]).next_down() + base[j]).next_down()
+                    }),
+                    high: std::array::from_fn(|j| {
+                        ((demand[j] - q[j]).next_up() + base[j]).next_up()
+                    }),
+                    spent: floor,
+                    lower: floor,
+                };
+
+                *cost = cost.min(self.lower(&state));
+            }
+        }
+
+        Some(costs)
+    }
+
     fn search(
         &self,
         demand: Capacity,
@@ -583,6 +621,14 @@ struct Relaxation {
     demand: Capacity,
     premiums: Capacity,
     floor: f64,
+    // When available, these per-unit floors also apply at every
+    // smaller target because the eligible schedules form a subset.
+    other_costs: Vec<f64>,
+}
+
+enum Prepared {
+    AtTarget,
+    Ready(Cover),
 }
 
 impl Fleet {
@@ -598,11 +644,31 @@ impl Fleet {
         price: &mut PriceSchedule<'_>,
     ) -> Option<f64> {
         let mut target = gap.end;
-        let graph = self.capacity_graph(prices, startup_price, target, work, PEAKS)?;
+        let mut graph = self.capacity_graph(prices, startup_price, target, work, PEAKS)?;
 
         loop {
             if let Some(lower) = graph.solve(target, work, Pass::Complete(price)) {
                 return Some(lower);
+            }
+
+            // Before shrinking the global target, try the cheaper
+            // grouped offers once. Independent hourly covers can
+            // leave much less room for any one unit's extra cost.
+            if target == gap.end
+                && graph.other_costs.is_empty()
+                && work.take()
+                && let Some(prepared) = graph.prepare(target, work, false)
+            {
+                let Prepared::Ready(cover) = prepared else {
+                    return Some(target);
+                };
+
+                graph.other_costs = cover.other_costs(graph.demand, graph.floor, work)?;
+
+                if !work.take() {
+                    return None;
+                }
+                continue;
             }
 
             let next = gap.start.midpoint(target);
@@ -757,25 +823,41 @@ impl Fleet {
                 demand,
                 premiums,
                 floor,
+                other_costs: Vec::new(),
             })
     }
 }
 
 impl Relaxation {
     fn solve(&self, target: f64, work: &mut Work<'_>, pass: Pass<'_, '_>) -> Option<f64> {
+        let complete = matches!(pass, Pass::Complete(_));
+
+        match self.prepare(target, work, complete)? {
+            Prepared::AtTarget => Some(target),
+            Prepared::Ready(cover) => Some(cover.search(self.demand, self.floor, work, pass)),
+        }
+    }
+
+    fn prepare(&self, target: f64, work: &Work<'_>, complete: bool) -> Option<Prepared> {
         let gap = (target - self.floor).next_up();
 
         if gap <= 0. {
-            return Some(target);
+            return Some(Prepared::AtTarget);
         }
 
-        let complete = matches!(pass, Pass::Complete(_));
         let premiums = self.premiums;
         let mut units = Vec::with_capacity(self.paths.len());
         let mut choices = 0;
 
-        for path in &self.paths {
-            let offers = path.offers(gap, complete, work)?;
+        for (i, path) in self.paths.iter().enumerate() {
+            let floor = self.other_costs.get(i).copied().unwrap_or(self.floor);
+            let budget = (target - floor).next_up();
+
+            if budget <= 0. {
+                return Some(Prepared::AtTarget);
+            }
+
+            let offers = path.offers(budget, complete, work)?;
 
             choices += offers.len();
 
@@ -784,9 +866,9 @@ impl Relaxation {
             }
 
             if offers.is_empty() {
-                return Some(target);
+                return Some(Prepared::AtTarget);
             }
-            units.push(Choices::new(units.len(), offers, premiums, gap, complete));
+            units.push(Choices::new(i, offers, premiums, gap, complete));
         }
 
         units.sort_unstable_by(|a, b| b.joint.cmp(&a.joint).then(b.impact.total_cmp(&a.impact)));
@@ -824,7 +906,7 @@ impl Relaxation {
             target,
         };
 
-        Some(cover.search(self.demand, self.floor, work, pass))
+        Some(Prepared::Ready(cover))
     }
 }
 
@@ -1008,6 +1090,49 @@ mod tests {
 
         assert!(result.is_none());
         assert_eq!(work.nodes, 1);
+    }
+
+    #[test]
+    fn mandatory_second_start_restores_the_original_cutoff_after_overflow() {
+        let mut units = vec![generator(17, false, 0), generator(17, false, 0)];
+
+        for unit in &mut units {
+            unit.up = 1;
+            unit.down = 1;
+            unit.linear = 0.;
+            unit.square = 1.;
+        }
+
+        units[1].fixed = 100.;
+
+        let mut demand = vec![0.; 17];
+        demand[0] = 2.;
+        let fleet = Fleet { units, demand };
+        let mut prices = vec![0.; 17];
+        prices[1..7].fill(0.5);
+
+        let mut work = Work {
+            nodes: 0,
+            limit: 32,
+            stop: &|| false,
+        };
+
+        // Every one of the first unit's 2^17 masks is cheap in
+        // isolation. Both units must start to supply the first load,
+        // at cost 5 + 102. No later on period is needed.
+        let mut visits = 0;
+        let mut price = |masks: &[u64], _: &mut Work<'_>| {
+            assert_eq!(masks, [1, 1]);
+            visits += 1;
+            Some(107.)
+        };
+
+        let lower = fleet
+            .complete_bound(&prices, 20., 0.0..108., &mut work, &mut price)
+            .unwrap();
+
+        assert_eq!(visits, 1);
+        assert!(lower <= 107. && 107. - lower < 1e-10);
     }
 
     #[test]
