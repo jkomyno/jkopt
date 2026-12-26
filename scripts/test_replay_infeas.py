@@ -4,9 +4,15 @@
 # ///
 """Controls for the LP certificate and timing audit."""
 
+import csv
+import gzip
+import hashlib
+import io
 import subprocess
+import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -29,7 +35,68 @@ WITNESS = "q\t0\t2\nx\t0\t1\nd\t2\t1\n"
 
 
 class Replay(unittest.TestCase):
-    def trial(self, elapsed=100, witness=WITNESS, reference="dual", marker=True, model_text=MODEL):
+    def test_hash_covers_the_original_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            for suffix, key, data in (
+                (".mps", "mps_sha256", MODEL.encode()),
+                (".mps.gz", "sha256", gzip.compress(MODEL.encode())),
+            ):
+                case = {"name": "a", key: hashlib.sha256(data).hexdigest()}
+                source = path / ("a" + suffix)
+                source.write_bytes(data)
+                self.assertEqual(replay_infeas.archive(path, case), MODEL.encode())
+                source.write_bytes(data + b"\n")
+                with self.assertRaisesRegex(ValueError, "archive hash mismatch"):
+                    replay_infeas.archive(path, case)
+
+    def test_paired_orders_and_distinct_witnesses(self):
+        def proof(binary, case, mps, directory, seconds, build, **kwargs):
+            self.assertEqual(case["subset"], "primal")
+            self.assertEqual(case["n_vars"], case["cols"])
+            (directory / "witness").write_text(binary.name)
+            return {"rust_replay": "infeasible", "build": build, "error": "-"}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "points"
+            args = [
+                "replay",
+                "old",
+                "new",
+                "--netlib",
+                "--only",
+                "klein1",
+                "--rounds",
+                "2",
+                "--witnesses",
+                str(dest),
+                "--seconds",
+                "3",
+                "30",
+            ]
+            out = io.StringIO()
+            with (
+                patch.object(sys, "argv", args),
+                patch.object(replay_infeas, "archive", return_value=b""),
+                patch.object(replay_infeas, "trial", side_effect=proof),
+                redirect_stdout(out),
+                redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(replay_infeas.main(), 0)
+            rows = list(csv.DictReader(out.getvalue().splitlines(), delimiter="\t"))
+            self.assertEqual([r["build"] for r in rows], ["0", "1", "1", "0"])
+            self.assertEqual([r["position"] for r in rows], ["1", "2", "1", "2"])
+            self.assertEqual(len(list(dest.iterdir())), 4)
+            self.assertEqual((dest / "klein1-0-2.tsv").read_text(), "old")
+
+    def trial(
+        self,
+        elapsed=100,
+        witness=WITNESS,
+        reference="dual",
+        marker=True,
+        model_text=MODEL,
+    ):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             model = directory / "test.mps"

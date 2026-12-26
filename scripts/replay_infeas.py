@@ -10,6 +10,7 @@ import gzip
 import hashlib
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -73,7 +74,7 @@ def replay(case, mps, witness, row):
     row["accepted"] = row["on_time"] and row["agreement"]
 
 
-def trial(binary, case, mps, directory, seconds, build):
+def trial(binary, case, mps, directory, seconds, build, *, instructions=False):
     marker = directory / "marker"
     witness = directory / "witness"
     for path in (marker, witness):
@@ -88,17 +89,20 @@ def trial(binary, case, mps, directory, seconds, build):
         "accepted": False,
     }
     try:
+        command = [
+            binary.resolve(),
+            "relaxation",
+            mps,
+            str(seconds),
+            "1e-4",
+            "0",
+            marker,
+            witness,
+        ]
+        if instructions:
+            command = ["/usr/bin/time", "-l", *command]
         run = subprocess.run(
-            [
-                binary.resolve(),
-                "relaxation",
-                mps,
-                str(seconds),
-                "1e-4",
-                "0",
-                marker,
-                witness,
-            ],
+            command,
             env=dict(
                 os.environ,
                 JKOPT_DEVICE="cpu",
@@ -111,6 +115,11 @@ def trial(binary, case, mps, directory, seconds, build):
             timeout=seconds * 3 + 15,
             check=True,
         )
+        if instructions:
+            counter = re.search(r"(\d+)\s+instructions retired", run.stderr)
+            if not counter:
+                raise ValueError("macOS time did not report retired instructions")
+            row["instructions"] = int(counter[1])
         _, ns, status, steps, _, _, _, method = run.stdout.strip().split("\t")
         elapsed = int(ns) / 1e9
         if method != "hsd" or elapsed < 0:
@@ -141,12 +150,28 @@ def trial(binary, case, mps, directory, seconds, build):
     return row
 
 
+def archive(path, case):
+    """Verify the cached file in its original format before preparing the LP."""
+    netlib = "mps_sha256" in case
+    suffix = ".mps" if netlib else ".mps.gz"
+    data = (path / (case["name"] + suffix)).read_bytes()
+    if hashlib.sha256(data).hexdigest() != case["mps_sha256" if netlib else "sha256"]:
+        raise ValueError(f"{case['name']} archive hash mismatch")
+    return data if netlib else gzip.decompress(data)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workers", type=Path, nargs="+", help="saved trace workers")
-    parser.add_argument("--additional", action="store_true")
+    suite = parser.add_mutually_exclusive_group()
+    suite.add_argument("--additional", action="store_true")
+    suite.add_argument(
+        "--netlib", action="store_true", help="use Netlib's 29 infeasible LPs"
+    )
+    parser.add_argument("--cache", type=Path)
+    parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument(
-        "--cache", type=Path, default=ROOT / ".cache/benchmarks/miplib2017-infeas"
+        "--instructions", action="store_true", help="count full process work on macOS"
     )
     parser.add_argument(
         "--seconds",
@@ -160,36 +185,63 @@ def main():
         "--witnesses", type=Path, help="new directory for exported witnesses"
     )
     args = parser.parse_args()
+    if args.rounds < 1:
+        parser.error("rounds must be positive")
+    if args.instructions and sys.platform != "darwin":
+        parser.error("--instructions requires macOS time")
     if (
         not all(0 < x < math.inf for x in args.seconds)
         or sorted(set(args.seconds)) != args.seconds
     ):
         parser.error("budgets must be positive, finite and strictly increasing")
     manifest = "miplib-infeas-next.tsv" if args.additional else "miplib-infeas.tsv"
+    if args.netlib:
+        manifest = "infeasible.tsv"
+    cache = args.cache or ROOT / ".cache/benchmarks" / (
+        "infeasible" if args.netlib else "miplib2017-infeas"
+    )
     with (ROOT / "benchmarks" / manifest).open() as f:
         cases = list(csv.DictReader(f, delimiter="\t"))
+    if args.netlib:
+        for case in cases:
+            case.update(subset="primal", n_vars=case["cols"], n_cons=case["rows"])
     if args.only:
         cases = [c for c in cases if c["name"] in args.only]
         if len(cases) != len(set(args.only)):
             parser.error("unknown archive name")
     if args.witnesses:
         args.witnesses.mkdir(parents=True)
-    writer = csv.DictWriter(sys.stdout, HEADER, delimiter="\t", lineterminator="\n")
+    fields = ["round", "position"] if args.rounds > 1 else []
+    if args.instructions:
+        fields.append("instructions")
+    writer = csv.DictWriter(
+        sys.stdout, fields + HEADER, delimiter="\t", lineterminator="\n"
+    )
     writer.writeheader()
     workers = list(enumerate(args.workers))
     errors = trials = proofs = 0
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
-        for i, case in enumerate(cases):
+        for index in range(args.rounds * len(cases)):
+            rep, i = divmod(index, len(cases))
+            case = cases[i]
             name = case["name"]
-            data = (args.cache / (name + ".mps.gz")).read_bytes()
-            if hashlib.sha256(data).hexdigest() != case["sha256"]:
-                raise ValueError(f"{name} archive hash mismatch")
             mps = directory / "input.mps"
-            mps.write_bytes(gzip.decompress(data))
-            for build, binary in workers[:: (-1 if i % 2 else 1)]:
+            mps.write_bytes(archive(cache, case))
+            order = -1 if (rep + i) % 2 else 1
+            for position, (build, binary) in enumerate(workers[::order], 1):
                 for seconds in args.seconds:
-                    row = trial(binary, case, mps, directory, seconds, build)
+                    row = trial(
+                        binary,
+                        case,
+                        mps,
+                        directory,
+                        seconds,
+                        build,
+                        instructions=args.instructions,
+                    )
+                    if args.rounds > 1:
+                        row.update(round=rep + 1, position=position)
                     writer.writerow(row)
                     sys.stdout.flush()
                     trials += 1
@@ -197,8 +249,9 @@ def main():
                     if "rust_replay" in row:
                         proofs += 1
                         if args.witnesses and (directory / "witness").exists():
+                            tag = f"-{rep + 1}" if args.rounds > 1 else ""
                             (directory / "witness").replace(
-                                args.witnesses / f"{name}-{build}.tsv"
+                                args.witnesses / f"{name}-{build}{tag}.tsv"
                             )
                         break
     print(f"{trials} trials, {proofs} Rust proofs, {errors} errors", file=sys.stderr)
