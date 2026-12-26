@@ -1,0 +1,29 @@
+diff --git a/src/pdlp/misocp/dispatch/prices/fixed.rs b/src/pdlp/misocp/dispatch/prices/fixed.rs
+index 9b6d010..03c7f67 100644
+--- a/src/pdlp/misocp/dispatch/prices/fixed.rs
++++ b/src/pdlp/misocp/dispatch/prices/fixed.rs
+@@ -214 +214,24 @@ impl Fleet {
++        if lower.is_finite() {
++            eprintln!("checked {lower:?} {target:?} {} {} {h}", work.nodes, intervals.len());
++            for (&d, &p) in self.demand.iter().zip(&center) {
++                eprintln!("price {d:?} {p:?}");
++            }
++            for run in &intervals {
++                let g = &self.units[run.unit];
++                let end = run.start + run.bounds.len();
++                let p = &center[run.start..end];
++                let output = &best[run.unit][run.start..end];
++                let shifts = g.ramp_prices(p, &run.bounds, output);
++                let fee = if run.start == 0 && g.initial { 0. } else { g.fee };
++                let bound = g.tangent_bound(p, &run.bounds, &shifts);
++                eprintln!(
++                    "run {} {} {} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {fee:?} {bound:?} {:?}",
++                    run.unit, run.start, end, g.range, g.low, g.fixed, g.linear, g.square,
++                    g.rise, g.fall, shifts[0]
++                );
++                for (i, &(lo, hi)) in run.bounds.iter().enumerate() {
++                    eprintln!("hour {lo:?} {hi:?} {:?}", shifts[i + 1]);
++                }
++            }
++        }
+         lower.is_finite().then_some((lower, best))

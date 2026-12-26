@@ -175,7 +175,7 @@ def scip(m, integers, options):
                   np.array([solver.getSolVal(solution, v) for v in x]) if solution is not None else None)
 
 
-def jkopt(binary, m, integers, method, options, directory, *, instructions=False):
+def jkopt(binary, m, integers, method, options, directory, *, instructions=False, diagnostics=None):
     model, columns, point = (directory / name for name in ("model", "integers", "point"))
     model.write_text(continuous.jkopt_input(m)[0])
     columns.write_text(" ".join(map(str, integers)))
@@ -190,6 +190,8 @@ def jkopt(binary, m, integers, method, options, directory, *, instructions=False
         run = subprocess.run(command, capture_output=True, text=True, timeout=3 * options.time_limit + 5)
     except subprocess.TimeoutExpired:
         return Result("Killed", 0, math.inf, None, None, None, None)
+    if diagnostics is not None:
+        diagnostics.write(run.stderr)
     if run.returncode:
         print(run.stderr[-500:], file=sys.stderr)
         return Result(f"Exit{run.returncode}", 0, math.inf, None, None, None, None)
