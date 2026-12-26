@@ -1188,6 +1188,7 @@ mod tests {
             demand: vec![1., 2.5, 1., 0.],
             units: vec![tail, spare],
         };
+
         let peaks = [
             Peak {
                 hour: 0,
@@ -1205,6 +1206,7 @@ mod tests {
                 limit: 10,
                 stop: &|| false,
             };
+
             let mut visits = 0;
 
             let mut price = |masks: &[u64], _: &mut Work<'_>| {
