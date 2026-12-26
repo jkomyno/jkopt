@@ -269,7 +269,11 @@ bounds have no Lean optimality proof.
   cut cumulative allocation by 49.9% across ten Netlib solves.
   [Fresh LP networks](benchmarks/hillclimb.md#fresh-lp-networks)
   passed all 960 checks. Automatic won all 24 median comparisons
-  at both targets. The isolated loose-target test is still open.
+  at both targets. [Five alternating Netlib rounds](benchmarks/hillclimb.md#repeating-the-loose-hsd-refinement-comparison)
+  verified all 770 points at 1e-4. The historical refinement reduced
+  instructions by 15.7% and median paired time by 14.2%. The three
+  largest previous slowdowns did not repeat clearly. The isolated
+  loose-target test is still open.
 - [ ] **Improve general SOCP coverage.** The [paired audit](benchmarks/results/conic-assignments.tsv)
   at 1e-6 and 0.5 s added eight schedules and retained nine chainsing
   models and sambal. Test assignment recovery on unseen inputs and

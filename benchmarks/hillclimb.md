@@ -1227,3 +1227,40 @@ done
 
 Each batch starts at the archive order. Successive seeds shuffle
 the preceding row and column order, leaving the objective row in place.
+
+## Repeating the loose HSD refinement comparison
+
+The [earlier measurements](solver-follow-up.md#hsd-proof-recovery-and-refinement) compared
+separate runs at 1e-4. The sum rose from 28.2 to 28.9 seconds. We rebuilt
+the two historical revisions and [alternated them](results/climb/hsd-loose.tsv)
+across five rounds on the same 77 feasible LPs. Build 0 is `ba1acb9`
+and build 1 is `401a324`. Both use the `direct` feature, f64 and a
+60-second limit per solve.
+
+| Sum over 77 LPs | Before | After |
+| --- | ---: | ---: |
+| On-time, independently verified points over five rounds | 385/385 | 385/385 |
+| Iterations in each round | 1,740,563 | 1,211,862 |
+| Process instructions, median | 679.69 billion | 573.22 billion |
+| Solver seconds, median and range | 30.32 (28.96–31.16) | 26.17 (25.06–27.88) |
+
+The later worker used fewer iterations on 17 cases, more on seven and
+the same number on 53. Its full-process instruction count fell 15.7%.
+Each round finished sooner, with a median paired time reduction of 14.2%.
+The largest earlier losses were `fit2d`, `woodw` and `sierra`.
+All three kept their iteration counts and showed overlapping time and
+instruction ranges. Across the 77 cases, 29 individual time medians
+rose, all with overlapping ranges. Both workers had a worst primal
+residual of 9.60e-5 or less and relative objective error below 2.34e-5.
+
+The timer covers construction and solve. macOS `time -l` also counts
+parsing and export. The checker rereads each point and the original
+model after the worker exits. The workers ran one at a time. Other jobs
+shared this host, so the isolated-machine repeat remains open.
+
+```sh
+# Save the trace binary from each revision separately.
+mise exec -- cargo build --locked --release --features direct --bench trace --message-format=json
+mise exec -- uv run --no-project scripts/replay_hsd_controls.py \
+  "$before/trace" "$after/trace" --tolerance 1e-4 --rounds 5 --instructions
+```
