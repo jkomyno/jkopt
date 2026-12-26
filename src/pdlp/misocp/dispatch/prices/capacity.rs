@@ -697,9 +697,12 @@ mod tests {
 
         // Generator 0 has the smaller fixed cost, but producing the
         // required extra unit of power makes it dearer in every hour.
-        let mut visits = 0;
-        let mut price = |masks: &[u64], _: &mut Work<'_>| {
-            visits += 1;
+        let visits = std::cell::Cell::new(0);
+        let mut price = |masks: &[u64], work: &mut Work<'_>| {
+            if !work.take() {
+                return None;
+            }
+            visits.set(visits.get() + 1);
             let mut value = 0.;
 
             for t in 0..7 {
@@ -719,8 +722,24 @@ mod tests {
             .cover_hours(&[0.; 7], &peaks, 100., &mut work, Some(&mut price))
             .unwrap();
 
-        assert!(visits > 1);
+        assert!(visits.get() > 1);
         assert!(lower <= 28. && 28. - lower < 1e-10, "{lower}");
+
+        // A cut just before the last leaf still needs to account for
+        // all the previously priced leaves and the unexplored frontier.
+        let nodes = work.nodes;
+        let stride = nodes.div_ceil(32) as usize;
+
+        for limit in (1..nodes).step_by(stride).chain([nodes - 1]) {
+            work.nodes = 0;
+            work.limit = limit;
+            let partial = fleet
+                .cover_hours(&[0.; 7], &peaks, 100., &mut work, Some(&mut price))
+                .unwrap();
+
+            assert!(partial <= 28., "limit {limit}, partial bound {partial}");
+            assert_eq!(work.nodes, limit);
+        }
     }
 
     #[test]
