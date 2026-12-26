@@ -21,6 +21,8 @@ explains the error estimates, limits and solver choices.
 
 ## Run a benchmark
 
+[December 26 experiments](hillclimb.md) include mixed models with a minimum selection and independently enumerated optima.
+
 From the repository root, run `mise trust` once in a fresh clone.
 
 | Goal | Command |

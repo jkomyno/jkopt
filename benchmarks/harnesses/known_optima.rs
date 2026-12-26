@@ -162,12 +162,11 @@ fn continuous() {
 
 // Choose jobs with two limited resources and continuous paid overtime.
 // For fixed bits the cheapest overtime is exactly the positive excess.
-fn mixed() {
+fn mixed<const N: usize>(seeds: std::ops::Range<u64>, minimum: u32) {
     println!(
         "seed\tnode_limit\tstatus\tnodes\tfirst_us\tobjective\tbound\toracle\tchecked_point\tvalid_bound"
     );
-    const N: usize = 16;
-    for seed in 24901..24917 {
+    for seed in seeds {
         let mut r = Random(seed);
         let jobs: Vec<_> = (0..N)
             .map(|_| [1 + r.draw(25), 1 + r.draw(17), 3 + r.draw(32)])
@@ -197,6 +196,7 @@ fn mixed() {
 
         let oracle = f64::from(
             (0..1u32 << N)
+                .filter(|bits| bits.count_ones() >= minimum)
                 .map(|bits| {
                     let [a, b, p] = evaluate(&|i| bits & (1 << i) != 0);
                     2 * a + 3 * b - p
@@ -207,10 +207,21 @@ fn mixed() {
         cost.extend([2., 3.]);
         let mut upper = vec![1.; N];
         upper.extend([f64::INFINITY; 2]);
+        let rows = if minimum == 0 {
+            Bounds::at_most(vec![91., 65.]).unwrap()
+        } else {
+            entries.extend((0..N).map(|j| (2, j, 1.)));
+            Bounds::new(
+                vec![f64::NEG_INFINITY, f64::NEG_INFINITY, f64::from(minimum)],
+                vec![91., 65., f64::INFINITY],
+            )
+            .unwrap()
+        };
+
         let p = Problem::minimize(
             cost,
-            Csr::from_triplets(2, N + 2, entries).unwrap(),
-            Bounds::at_most(vec![91., 65.]).unwrap(),
+            Csr::from_triplets(rows.len(), N + 2, entries).unwrap(),
+            rows,
             Bounds::new(vec![0.; N + 2], upper).unwrap(),
         )
         .unwrap();
@@ -223,6 +234,7 @@ fn mixed() {
                 let [a, b, profit] = evaluate(&|i| x[i] == 1.);
                 objective = point.objective;
                 x[..N].iter().all(|&v| v == 0. || v == 1.)
+                    && x[..N].iter().sum::<f64>() >= f64::from(minimum)
                     && x[N] + 1e-8 >= f64::from(a)
                     && x[N + 1] + 1e-8 >= f64::from(b)
                     && (2. * x[N] + 3. * x[N + 1] - f64::from(profit) - objective).abs() <= 1e-8
@@ -247,8 +259,9 @@ fn mixed() {
 fn main() {
     match std::env::args().skip(1).find(|a| a != "--bench").as_deref() {
         None | Some("games") => games(),
-        Some("mixed") => mixed(),
+        Some("mixed") => mixed::<16>(24901..24917, 0),
+        Some("mixed-required") => mixed::<20>(26101..26133, 10),
         Some("continuous") => continuous(),
-        _ => panic!("choose games, mixed or continuous"),
+        _ => panic!("choose games, mixed, mixed-required or continuous"),
     }
 }
