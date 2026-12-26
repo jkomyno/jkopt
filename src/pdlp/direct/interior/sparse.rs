@@ -48,9 +48,38 @@ impl Entry {
     }
 }
 
+// If the ordinary plan does not fit, omit sources for fill. A short
+// record uses the same column bits, a nine-bit offset and two flags.
+const PRESENT: u32 = 1 << 30;
+const PAIRED: u32 = 1 << 31;
+const SHORT_LIMIT: usize = (PRESENT >> COLUMN_BITS) as usize;
+
+#[derive(Clone, Copy, Default)]
+struct Short(u32);
+
+impl From<Entry> for Short {
+    fn from(entry: Entry) -> Self {
+        debug_assert!(entry.offset() < SHORT_LIMIT);
+        let location = entry.0 as u32 & (PRESENT - 1);
+        Self(location | if entry.0 & PAIR == 0 { 0 } else { PAIRED })
+    }
+}
+
+impl From<Short> for Entry {
+    fn from(entry: Short) -> Self {
+        let location = u64::from(entry.0 & (PRESENT - 1));
+        Self(location | if entry.0 & PAIRED == 0 { 0 } else { PAIR })
+    }
+}
+
+enum Storage {
+    Packed(Vec<Entry>),
+    Compact(Vec<Short>, Vec<u32>),
+}
+
 pub(in crate::pdlp::direct) struct Pattern {
     ends: Vec<u32>,
-    entries: Vec<Entry>,
+    entries: Storage,
 }
 
 impl Pattern {
@@ -118,17 +147,24 @@ impl Pattern {
         let n = matrix.ncols();
         let fill = symbolic.len_val();
 
-        // One location and one input per off-diagonal, plus one row end.
-        // Dense factors stay on the general faer path.
-        if n > COLUMN_LIMIT
-            || matrix.val().len() > FILL
-            || fill > 16 * n
-            || fill - n + n.div_ceil(2) > spare
-        {
+        let nnz = matrix.val().len();
+
+        if n > COLUMN_LIMIT || nnz > FILL || fill > 16 * n {
             return None;
         }
 
-        let (_, inverse) = symbolic.perm()?.arrays();
+        // Keep the ordinary layout whenever its complete map fits.
+        // The alternative has one u32 per factor entry, including
+        // the row end, and one per off-diagonal matrix coefficient.
+        let compact = fill - n + n.div_ceil(2) > spare;
+        let inputs = nnz.checked_sub(n)?;
+
+        if compact && (fill + inputs).div_ceil(2) > spare {
+            return None;
+        }
+
+        let limit = if compact { SHORT_LIMIT } else { OFFSET_LIMIT };
+        let (order, inverse) = symbolic.perm()?.arrays();
         let rows = l.row_idx();
         let ptr = l.col_ptr();
 
@@ -141,7 +177,7 @@ impl Pattern {
 
             let column = &rows[ptr[j].zx() + 1..ptr[j + 1].zx()];
 
-            if column.len() > OFFSET_LIMIT {
+            if column.len() > limit {
                 return None;
             }
 
@@ -160,32 +196,43 @@ impl Pattern {
             total += count;
         }
 
-        let mut entries = vec![Entry::default(); fill - n];
+        if compact {
+            let mut entries = Self::positions::<I, Short>(&mut ends, ptr, rows, &stop)?;
+            let mut sources = Vec::with_capacity(inputs);
+            let mut begin = 0;
 
-        for j in 0..n {
-            if j.is_multiple_of(4096) && stop() {
-                return None;
-            }
-
-            let column = &rows[ptr[j].zx() + 1..ptr[j + 1].zx()];
-
-            // The next column starts with its diagonal. Equal lists
-            // guarantee that every later row has both predecessors in
-            // sequence and that their updates target the same entries.
-            let paired = j + 1 < n && column == &rows[ptr[j + 1].zx()..ptr[j + 2].zx()];
-
-            for (offset, &i) in column.iter().enumerate() {
-                let end = &mut ends[i.zx()];
-                let mut entry = Entry::new(j, offset);
-
-                if paired && offset > 0 {
-                    entry.0 |= PAIR;
+            for (i, (&r, &end)) in order.iter().zip(&ends).enumerate() {
+                if i.is_multiple_of(4096) && stop() {
+                    return None;
                 }
 
-                entries[*end as usize] = entry;
-                *end += 1;
+                // Visit the predecessor list in order so that explicit
+                // inputs can be read sequentially on every later step.
+                for e in &mut entries[begin..end as usize] {
+                    let c = order[Entry::from(*e).column()];
+                    let column = matrix.col_range(c.max(r).zx());
+                    let ids = &matrix.row_idx()[column.clone()];
+
+                    if let Ok(pos) = ids.binary_search(&c.min(r)) {
+                        if sources.len() == inputs {
+                            return None;
+                        }
+
+                        e.0 |= PRESENT;
+                        sources.push((column.start + pos) as u32);
+                    }
+                }
+
+                begin = end as usize;
             }
+
+            return (sources.len() == inputs).then_some(Self {
+                ends,
+                entries: Storage::Compact(entries, sources),
+            });
         }
+
+        let mut entries = Self::positions::<I, Entry>(&mut ends, ptr, rows, &stop)?;
 
         // A missing input denotes fill. Other entries read the current
         // coefficient, including cone blocks that change between steps.
@@ -212,7 +259,47 @@ impl Pattern {
             }
         }
 
-        Some(Self { ends, entries })
+        Some(Self {
+            ends,
+            entries: Storage::Packed(entries),
+        })
+    }
+
+    fn positions<I: faer::Index, T: From<Entry> + Default + Copy>(
+        ends: &mut [u32],
+        ptr: &[I],
+        rows: &[I],
+        stop: &impl Fn() -> bool,
+    ) -> Option<Vec<T>> {
+        let n = ends.len();
+        let mut entries = vec![T::default(); rows.len() - n];
+
+        for j in 0..n {
+            if j.is_multiple_of(4096) && stop() {
+                return None;
+            }
+
+            let column = &rows[ptr[j].zx() + 1..ptr[j + 1].zx()];
+
+            // The next column starts with its diagonal. Equal lists
+            // guarantee that every later row has both predecessors in
+            // sequence and that their updates target the same entries.
+            let paired = j + 1 < n && column == &rows[ptr[j + 1].zx()..ptr[j + 2].zx()];
+
+            for (offset, &i) in column.iter().enumerate() {
+                let end = &mut ends[i.zx()];
+                let mut entry = Entry::new(j, offset);
+
+                if paired && offset > 0 {
+                    entry.0 |= PAIR;
+                }
+
+                entries[*end as usize] = entry.into();
+                *end += 1;
+            }
+        }
+
+        Some(entries)
     }
 
     pub(super) fn factor(
@@ -242,6 +329,32 @@ impl Pattern {
         sign: impl Fn(usize) -> f64,
         x: &mut [f64],
     ) -> Option<()> {
+        match &self.entries {
+            Storage::Packed(entries) => {
+                self.refactor_rows(factor, matrix, sign, x, entries, |e| Some(e.input()))
+            }
+            Storage::Compact(entries, sources) => {
+                let mut next = sources.iter();
+                self.refactor_rows(factor, matrix, sign, x, entries, |e| {
+                    if e.0 & PRESENT == 0 {
+                        Some(FILL)
+                    } else {
+                        next.next().map(|&k| k as usize)
+                    }
+                })
+            }
+        }
+    }
+
+    fn refactor_rows<I: faer::Index, T: Into<Entry> + Copy>(
+        &self,
+        factor: &mut Factorization<I>,
+        matrix: &SparseColMat<I, f64>,
+        sign: impl Fn(usize) -> f64,
+        x: &mut [f64],
+        entries: &[T],
+        mut input: impl FnMut(T) -> Option<usize>,
+    ) -> Option<()> {
         let SymbolicCholeskyRaw::Simplicial(l) = factor.symbolic.raw() else {
             return None;
         };
@@ -257,14 +370,14 @@ impl Pattern {
 
         for (i, (&original, &end)) in order.iter().zip(&self.ends).enumerate() {
             let mut d = matrix.val()[matrix.col_range(original.zx()).end - 1];
-            let row = &self.entries[begin..end as usize];
+            let row = &entries[begin..end as usize];
             begin = end as usize;
 
-            for e in row {
-                x[e.column()] = matrix.val().get(e.input()).copied().unwrap_or(0.);
+            for &e in row {
+                x[e.into().column()] = matrix.val().get(input(e)?).copied().unwrap_or(0.);
             }
 
-            let mut predecessors = row.iter();
+            let mut predecessors = row.iter().copied().map(Into::<Entry>::into);
 
             while let Some(e) = predecessors.next() {
                 let j = e.column();
@@ -382,6 +495,16 @@ mod tests {
     use super::*;
     use crate::pdlp::direct::{SymmetricOrdering, Upper};
 
+    fn plan_bytes(plan: &Pattern) -> usize {
+        size_of_val(plan.ends.as_slice())
+            + match &plan.entries {
+                Storage::Packed(entries) => size_of_val(entries.as_slice()),
+                Storage::Compact(entries, inputs) => {
+                    size_of_val(entries.as_slice()) + size_of_val(inputs.as_slice())
+                }
+            }
+    }
+
     fn symbolic(matrix: &SparseColMat<u32, f64>) -> SymbolicCholesky<u32> {
         Factorization::symbolic(matrix, usize::MAX, SymmetricOrdering::Amd).unwrap()
     }
@@ -408,7 +531,7 @@ mod tests {
         let fill = full.values.len();
         assert!(Pattern::for_cones(symbolic(&a), &a, fill - 1, || false).is_none());
         let (factor, plan) = cached(&a);
-        let bytes = size_of_val(plan.entries.as_slice()) + size_of_val(plan.ends.as_slice());
+        let bytes = plan_bytes(&plan);
         assert_eq!(factor.values.len(), fill);
         assert!(factor.workspace.len() + bytes <= full.workspace.len());
 
@@ -481,7 +604,7 @@ mod tests {
 
         let a = upper.finish();
         let (factor, plan) = cached(&a);
-        let bytes = size_of_val(plan.entries.as_slice()) + size_of_val(plan.ends.as_slice());
+        let bytes = plan_bytes(&plan);
         assert_eq!(
             bytes,
             (2 * (factor.values.len() - 5) + 5) * size_of::<u32>()
@@ -505,6 +628,26 @@ mod tests {
         assert!(entry.set_input(0).is_none());
         assert_eq!(entry.input(), FILL - 1);
         assert_ne!(entry.0 & PAIR, 0);
+    }
+
+    #[test]
+    fn short_positions_keep_the_pair_flag_separate_from_the_input() {
+        for paired in [false, true] {
+            let mut entry = Entry::new(COLUMN_LIMIT - 1, SHORT_LIMIT - 1);
+
+            if paired {
+                entry.0 |= PAIR;
+            }
+
+            let mut short = Short::from(entry);
+            assert_eq!(short.0 & PRESENT, 0);
+            short.0 |= PRESENT;
+
+            let location = Entry::from(short);
+            assert_eq!(location.column(), entry.column());
+            assert_eq!(location.offset(), entry.offset());
+            assert_eq!(location.0 & PAIR, entry.0 & PAIR);
+        }
     }
 
     #[test]
@@ -602,11 +745,30 @@ mod tests {
                 .unwrap();
             let together = factor.values.clone();
 
-            if !gaps {
-                assert!(plan.entries.iter().any(|entry| entry.0 & PAIR != 0));
+            if gaps {
+                let words = factor.values.len() + a.val().len() - N;
+                let compact =
+                    Pattern::build(&factor.symbolic, &a, words.div_ceil(2), || false).unwrap();
+                let Storage::Compact(short, _) = &compact.entries else {
+                    panic!("the gapped system has fill");
+                };
+                assert!(short.iter().any(|e| e.0 & PAIRED != 0));
+                factor.values.fill(f64::NAN);
+                compact
+                    .factor_cones(&mut factor, &a, &signs, &mut [f64::NAN; N])
+                    .unwrap();
+                assert_eq!(factor.values, together);
             }
 
-            for entry in &mut plan.entries {
+            let Storage::Packed(entries) = &mut plan.entries else {
+                panic!("the complete map fits");
+            };
+
+            if !gaps {
+                assert!(entries.iter().any(|entry| entry.0 & PAIR != 0));
+            }
+
+            for entry in entries {
                 entry.0 &= !PAIR;
             }
 
@@ -619,6 +781,60 @@ mod tests {
             for (actual, expected) in rhs.into_iter().zip(x) {
                 assert!((actual - expected).abs() < 1e-12);
             }
+        }
+    }
+
+    #[test]
+    fn compact_rows_reuse_changed_inputs_only_under_the_smaller_budget() {
+        // A cycle requires fill even after a minimum-degree ordering.
+        const N: usize = 48;
+        let mut upper = Upper::<u32>::new(N, N);
+
+        for j in 0..N {
+            if j == N - 1 {
+                upper.push(0, -0.5);
+            }
+
+            if j > 0 {
+                upper.push(j - 1, 0.25);
+            }
+
+            upper.diagonal(2.);
+        }
+
+        let mut a = upper.finish();
+        let (mut factor, complete) = cached(&a);
+        let fill = factor.values.len();
+        let words = fill + a.val().len() - N;
+        let slots = words.div_ceil(2);
+        assert!(slots * size_of::<f64>() < plan_bytes(&complete));
+        assert!(matches!(complete.entries, Storage::Packed(_)));
+        assert!(Pattern::build(&factor.symbolic, &a, slots - 1, || false).is_none());
+        let compact = Pattern::build(&factor.symbolic, &a, slots, || false).unwrap();
+        assert_eq!(plan_bytes(&compact), words * size_of::<u32>());
+        assert!(matches!(compact.entries, Storage::Compact(_, _)));
+
+        let checks = core::cell::Cell::new(0);
+        let expired = || {
+            checks.set(checks.get() + 1);
+            checks.get() == 3
+        };
+        assert!(Pattern::build(&factor.symbolic, &a, slots, expired).is_none());
+        let mut scratch = vec![f64::NAN; N];
+
+        for shift in [0., -0.125, 0.25] {
+            let k = a.col_range(N - 1).start;
+            a.val_mut()[k] = shift;
+            complete
+                .factor_cones(&mut factor, &a, &[1; N], &mut scratch)
+                .unwrap();
+            let expected = factor.values.clone();
+            factor.values.fill(f64::NAN);
+            scratch.fill(f64::NAN);
+            compact
+                .factor_cones(&mut factor, &a, &[1; N], &mut scratch)
+                .unwrap();
+            assert_eq!(factor.values, expected);
         }
     }
 
