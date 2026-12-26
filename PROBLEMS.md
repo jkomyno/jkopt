@@ -226,6 +226,10 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   unchanged catalog check rejects all 25. On 119 new inputs with
   three orders and five rounds, first-node closures rose from
   315 to 1,785. One-node costs rose on two small families.
+  [Proportional assignments](benchmarks/hillclimb.md#assigning-jobs-to-proportional-loads)
+  closed `mad` in 25/25 runs, up from zero. The first point took
+  longer. On 96 new cases across three orders and five rounds,
+  one-node proofs rose from 90 to 1,440.
 - [x] **Resolve the `supportcase26` audit discrepancy.** The
   [archived solution replay](benchmarks/milp-23.md#why-the-official-audit-fails)
   found a fractional switch. Rounding it leaves row `c477` short by

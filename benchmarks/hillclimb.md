@@ -2838,3 +2838,114 @@ mise exec -- python3 scripts/check_commitment_points.py --case 100_0_3_w \
 mise exec -- python3 scripts/check_commitment_points.py --case 100_0_3_w \
   --replay "$points"
 ```
+
+## Assigning jobs to proportional loads
+
+On `mad` the [one-second comparison](results/climb/mad-search.tsv)
+went from 25 timeouts to 25 checked optima. The assignments agree
+with an [independent proof](results/climb/mad-proof.tsv) for both
+the archive decimals and their binary64 values. The published
+objective of 0.0268 passed the original check.
+
+| Metric across five orders and five rounds | Before | With load covers |
+| --- | ---: | ---: |
+| Median first feasible point | 1.476 ms | 2.769 ms |
+| Median objective | 0.3544 | 0.0268 |
+| Median lower bound | 0 | 0.0268 |
+| Median nodes | 20,235 | 0 |
+| Median solve time | 1,000.66 ms | 3.600 ms |
+| Median peak memory | 14.34 MiB | 7.27 MiB |
+| Largest point violation | 6.35e-16 | 2.17e-19 |
+
+The new calls took 3.235 to 8.267 ms with gaps of 1.04e-14.
+The first point arrived later at the median. One other CPU
+benchmark ran during this comparison. The timed-out baseline
+solutions cost 0.2374 to 0.4268. All had a zero lower bound.
+
+### Why there is exactly one best assignment
+
+Each of 20 jobs goes to one of ten bins. Its load depends on the
+chosen bin. In hundredths of load let `q[i]` be the amount sent to
+bin `i`, `S` their sum and `k[i]` the desired percentage. The cost
+in ten-thousandths is the sum of `abs(100 q[i] − k[i] S)`, up to
+input rounding. The signed differences sum to zero. At total cost
+at most 268 each magnitude is at most 134.
+
+[The proof script](../scripts/prove_proportions.py) reads the pinned
+archive directly. For each bin and load it tabulates possible job
+counts under that bin's capacity. It first allows jobs to appear in
+more than one bin, requiring only that both loads and counts add
+up correctly. This leaves 75 possible totals and 223 load vectors.
+Requiring disjoint subsets that cover all 20 jobs leaves one assignment.
+
+All other assignments cost at least 269 on the integer scale. For
+each job, take the largest sum of absolute coefficient discrepancies
+over its possible destinations. The sum over jobs bounds the effect of
+input rounding by 2.41e-15 in the original objective. This separates
+the winner from every alternative on both sets of coefficients.
+Evaluating the slacks as fractions gives 0.02680000000000018 for the
+decimal model and 0.02680000000000016 for the binary64 model.
+Separate exports at one and 100,000 nodes matched all 200 switches.
+Their largest binary64 row error was 2⁻⁶².
+
+### Generated proportional assignments
+
+The solver infers the proportions and load unit from the assignment
+and deviation rows. It charges the discrepancies of all coefficients
+to the lower bound. For each candidate total it prices the remaining
+number of jobs before testing disjoint sets. It checks every proposed
+point against the original rows. When the number of placements is at
+most 65,536, enumeration can finish even if the best load is far from
+its target. An interruption of this enumeration leaves a zero lower
+bound.
+
+[The transfer panel](results/climb/proportions-transfer.tsv) used 48
+new cases per family, three orders, five rotating rounds and a one-second
+budget per call. The small panel has four to seven jobs and an exhaustive
+oracle. For ten to twenty jobs, each total is odd by construction. The
+checker minimizes the rounding loss over all odd residues and evaluates
+a feasible assignment attaining that lower bound.
+
+| Panel and node cap | Before | Load covers | With small enumeration |
+| --- | ---: | ---: | ---: |
+| Small, 1 | 90/720 | 330/720 | 720/720 |
+| Small, 100,000 | 720/720 | 720/720 | 720/720 |
+| Odd totals, 1 | 0/720 | — | 720/720 |
+
+All 5,760 calls returned checked points. All final costs matched the
+exact optima, with zero row violations. Small complete runs visited
+61,640, 29,795 and zero nodes respectively. Median total solve time
+per 144-call round fell from 528 to 355 to 37 ms. On odd totals it
+fell from 343 to 149 ms at one node. First points there took longer
+in 663/720 pairs, with the median rising from 0.312 to 0.680 ms.
+
+For replay, build `jkopt` in release mode with `direct,threads`.
+Set `before` to `d4b076d`, `covers` to `2ca6656` and `small` to
+`1534beb`. The measured candidates used the corresponding search
+patches on `1097f23` before formatting. The small panel numbers
+builds 0, 1 and 2 in this order. The odd-total panel uses 0 and 1 for
+the endpoints. Comma-separated rounds, positions, times and memory
+retain their matching order when other fields repeat.
+
+```sh
+mise exec -- python3 scripts/prove_proportions.py
+mise exec -- python3 scripts/test_prove_proportions.py
+mise exec -- uv run --no-project scripts/test_check_proportions.py
+for order in original reverse 591420 591421 591422
+do
+  set --
+  if [ "$order" != original ]
+  then
+    set -- --row-order "$order" --column-order "$order"
+  fi
+  mise exec -- uv run --no-project scripts/compare_miplib.py "$small" \
+    --baseline "$before" --seconds 1 --rounds 5 --baseline-stats --search-stats \
+    --exact-points --names mad "$@" > "mad-$order.tsv"
+done
+mise exec -- uv run --no-project scripts/check_proportions.py \
+  "$before" "$covers" "$small" --suite small --seed 914000 --count 48 \
+  --rounds 5 --orders original reverse 721900 --nodes 1 100000 > small.tsv
+mise exec -- uv run --no-project scripts/check_proportions.py \
+  "$before" "$small" --suite rounding --seed 914100 --count 48 \
+  --rounds 5 --orders original reverse 721900 --nodes 1 > rounding.tsv
+```
