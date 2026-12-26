@@ -42,35 +42,53 @@ struct Curve {
     penalty: f64,
 }
 
-impl Curve {
-    fn build(units: &[Unit], plan: &[Plan], skip: Option<usize>, t: usize, penalty: f64) -> Self {
+// A replacement changes only some periods. Cache the sorted endpoints
+// until a change in online status or a new ramp envelope affects them.
+struct Supply {
+    events: Vec<(f64, f64, usize)>,
+    minimum: Vec<f64>,
+}
+
+impl Supply {
+    fn new(units: &[Unit], plan: &[Plan], t: usize) -> Self {
         let mut events = Vec::with_capacity(units.len() * 2);
-        let mut min = 0.;
+        let mut minimum = vec![0.; units.len()];
 
         for (i, (g, p)) in units.iter().zip(plan).enumerate() {
-            if Some(i) == skip || !p.on(t) {
+            if !p.on(t) {
                 continue;
             }
             let lo = g.minimum(t);
-            min += g.low + lo;
+            minimum[i] = g.low + lo;
 
             if p.cap[t] > lo {
                 let slope = g.supply_slope();
                 let base = g.linear / g.range;
-                events.push((base + lo / slope, slope));
-                events.push((base + p.cap[t] / slope, -slope));
+                events.push((base + lo / slope, slope, i));
+                events.push((base + p.cap[t] / slope, -slope, i));
             }
         }
 
         events.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-        let mut segments = Vec::with_capacity(events.len());
+        Self { events, minimum }
+    }
+
+    fn curve(&self, skip: Option<usize>, penalty: f64) -> Curve {
+        let min = self
+            .minimum
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| Some(i) != skip)
+            .map(|(_, v)| v)
+            .sum();
+        let mut segments = Vec::with_capacity(self.events.len());
         let (mut volume, mut cost, mut slope) = (min, 0., 0.);
+        let mut price = 0.;
 
-        for pair in events.windows(2) {
-            let (price, change) = pair[0];
-            slope += change;
-            let next = pair[1].0;
-
+        for &(next, change, i) in &self.events {
+            if Some(i) == skip {
+                continue;
+            }
             if slope > 1e-10 && next > price {
                 segments.push(Segment {
                     volume,
@@ -82,8 +100,10 @@ impl Curve {
                 cost += 0.5 * (price + next) * delta;
                 volume += delta;
             }
+            price = next;
+            slope += change;
         }
-        Self {
+        Curve {
             segments,
             min,
             max: volume,
@@ -91,7 +111,9 @@ impl Curve {
             penalty,
         }
     }
+}
 
+impl Curve {
     fn cost(&self, demand: f64) -> f64 {
         if demand >= self.max {
             return self.total + self.penalty * (demand - self.max);
@@ -126,7 +148,13 @@ impl Curve {
 }
 
 impl Fleet {
-    fn replace(&self, plans: &mut [Plan], i: usize, penalty: f64) -> bool {
+    fn replace(
+        &self,
+        plans: &mut [Plan],
+        i: usize,
+        penalty: f64,
+        supply: &mut [Option<Supply>],
+    ) -> bool {
         let unit = &self.units[i];
         let h = self.demand.len();
         let mut up = vec![0.; h * h];
@@ -136,21 +164,24 @@ impl Fleet {
         let mut first = vec![0.; h];
 
         for (t, &load) in self.demand.iter().enumerate() {
-            let curve = Curve::build(&self.units, plans, Some(i), t, penalty);
+            let curve = supply[t]
+                .get_or_insert_with(|| Supply::new(&self.units, plans, t))
+                .curve(Some(i), penalty);
             let want = curve
                 .share(load - unit.low, unit)
                 .min(unit.range)
                 .max(unit.minimum(t));
 
             let off = curve.cost(load);
-            let cost = |cap: f64| {
-                let q = want.min(cap);
+            let dispatch_cost = |q: f64| {
                 let x = q / unit.range;
                 unit.fixed
                     + (unit.linear + unit.square * 0.5 * x) * x
                     + curve.cost(load - unit.low - q)
                     - off
             };
+            let free = dispatch_cost(want);
+            let cost = |cap: f64| if cap < want { dispatch_cost(cap) } else { free };
             first[t] = cost(unit.forward(0, t, true));
 
             for a in 0..=t {
@@ -183,7 +214,13 @@ impl Fleet {
         if mask == plans[i].mask {
             return false;
         }
-        plans[i] = Plan::new(unit, mask);
+        let new = Plan::new(unit, mask);
+        for (t, cached) in supply.iter_mut().enumerate() {
+            if plans[i].on(t) != new.on(t) || plans[i].cap[t] != new.cap[t] {
+                *cached = None;
+            }
+        }
+        plans[i] = new;
         true
     }
 
@@ -347,6 +384,8 @@ impl Fleet {
                     plan[j] = init[j].clone();
                 }
             }
+            let mut supply: Vec<_> = (0..self.demand.len()).map(|_| None).collect();
+
             for pass in 0..6 {
                 if !work.take() {
                     return (point, bound);
@@ -371,7 +410,7 @@ impl Fleet {
                         return (point, bound);
                     }
 
-                    changed |= self.replace(&mut plan, i, penalty);
+                    changed |= self.replace(&mut plan, i, penalty, &mut supply);
                 }
                 if !changed && pass > 0 {
                     break;
@@ -397,6 +436,34 @@ impl Fleet {
                 best = plan;
             }
         }
-        (point, bound)
+        let lower = self
+            .initial_bound(prices.center, work)
+            .map_or(prices.lower, |b| prices.lower.max(b));
+        (point, Some((lower + p.offset()).next_down()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Supply;
+
+    #[test]
+    fn excluding_a_unit_removes_both_endpoints_and_its_minimum() {
+        let supply = Supply {
+            events: vec![(1., 1., 0), (2., 2., 1), (3., -1., 0), (4., -2., 1)],
+            minimum: vec![1., 2.],
+        };
+
+        // Unit 1 alone supplies 2 to 6 at marginal prices 2 to 4.
+        let second = supply.curve(Some(0), 10.);
+        assert_eq!((second.min, second.max), (2., 6.));
+        assert_eq!(second.cost(4.), 5.);
+        assert_eq!(second.cost(7.), 22.);
+
+        // Reusing the endpoints must permit either exclusion.
+        let first = supply.curve(Some(1), 10.);
+        assert_eq!((first.min, first.max), (1., 3.));
+        assert_eq!(first.cost(2.), 1.5);
+        assert_eq!(first.cost(4.), 14.);
     }
 }

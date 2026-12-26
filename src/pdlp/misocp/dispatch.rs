@@ -43,6 +43,7 @@ struct Fleet {
 }
 
 struct Pricing {
+    center: Vec<f64>,
     lower: f64,
     masks: Vec<u64>,
     choices: Vec<Vec<u64>>,
@@ -89,23 +90,44 @@ impl Unit {
 
     // Dynamic programming on intervals [start,end). An interval reaching
     // the horizon can finish its minimum on time beyond the last period.
-    fn plan(&self, mut cost: impl FnMut(usize, usize, bool) -> f64) -> (f64, u64) {
+    fn plan(&self, cost: impl FnMut(usize, usize, bool) -> f64) -> (f64, u64) {
+        self.intervals(cost, |_, _| {})
+    }
+
+    // Also report the cheapest continuation of each possible initial on
+    // interval. End zero means the first period is offline.
+    fn intervals(
+        &self,
+        mut cost: impl FnMut(usize, usize, bool) -> f64,
+        mut first: impl FnMut(usize, f64),
+    ) -> (f64, u64) {
         let h = self.cells.len();
         let mut suffix = vec![(0_f64, 0_u64); h + 1];
 
-        for i in (0..h).rev() {
+        // An initially online unit needs a full shutdown before restarting.
+        let earliest = if self.initial {
+            self.hold + self.down
+        } else {
+            self.hold
+        };
+
+        for i in (earliest..h).rev() {
             suffix[i] = suffix[i + 1];
 
             for end in (i + self.up).min(h)..=h {
                 let (tail, mask) = suffix[h.min(end + self.down)];
                 let v = (cost(i, end, false) + tail).next_down();
 
+                if i == 0 {
+                    first(end, v);
+                }
                 if v < suffix[i].0 {
                     suffix[i] = (v, mask | ((1 << end) - (1 << i)));
                 }
             }
         }
         if !self.initial {
+            first(0, suffix[self.hold.max(1)].0);
             return suffix[self.hold];
         }
 
@@ -118,6 +140,7 @@ impl Unit {
             let (tail, mask) = suffix[h.min(end + self.down)];
             let v = (cost(0, end, true) + tail).next_down();
 
+            first(end, v);
             if v < best.0 {
                 best = (v, mask | ((1 << end) - 1));
             }

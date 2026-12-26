@@ -165,29 +165,57 @@ impl Unit {
     }
 
     fn price<const VERIFY: bool>(&self, prices: &[f64]) -> (f64, u64) {
+        self.price_intervals::<VERIFY>(prices, |_, _| {})
+    }
+
+    fn price_intervals<const VERIFY: bool>(
+        &self,
+        prices: &[f64],
+        first: impl FnMut(usize, f64),
+    ) -> (f64, u64) {
         let h = prices.len();
-        let desired: Vec<_> = prices
+        // A start or shutdown cap depends only on distance to the
+        // boundary. Reuse its outward rounding across all intervals.
+        struct Period {
+            desired: f64,
+            minimum: f64,
+            initial: f64,
+            rise: f64,
+            fall: f64,
+        }
+        let periods: Vec<_> = prices
             .iter()
-            .map(|&v| ((v * self.range - self.linear) / self.square).clamp(0., 1.))
+            .enumerate()
+            .map(|(t, &v)| Period {
+                desired: ((v * self.range - self.linear) / self.square).clamp(0., 1.),
+                minimum: self.minimum(t),
+                initial: self.forward(0, t, true),
+                rise: self.forward(0, t, false),
+                fall: (self.fall * t as f64).next_up(),
+            })
             .collect();
 
         let mut bounds = Vec::new();
-        self.plan(|start, end, initial| {
+        let cost = |start: usize, end: usize, initial| {
             bounds.clear();
 
             let mut value = 0.;
 
             for t in start..end {
-                let lo = self.minimum(t);
-                let mut hi = self.range.min(self.forward(start, t, initial));
+                let lo = periods[t].minimum;
+                let mut hi = self.range.min(if initial {
+                    periods[t].initial
+                } else {
+                    periods[t - start].rise
+                });
 
                 if end < h {
-                    hi = hi.min((self.fall * (end - 1 - t) as f64).next_up());
+                    hi = hi.min(periods[end - 1 - t].fall);
                 }
                 if lo > hi || hi < 0. {
                     return f64::INFINITY;
                 }
-                let w = desired[t].min(hi / self.range).max(lo / self.range);
+                let w = periods[t].desired.min(hi / self.range).max(lo / self.range);
 
                 if VERIFY {
                     bounds.push((lo, hi));
@@ -205,7 +233,44 @@ impl Unit {
             } else {
                 (value + self.fee).next_down()
             }
-        })
+        };
+        self.intervals(cost, first)
+    }
+
+    // Estimate a price for running at the initial maximum. With a
+    // binding downward ramp, another unit of power may have to be
+    // produced in later periods at a loss. This is only a trial price.
+    fn initial_price(&self, prices: &[f64]) -> f64 {
+        let marginal = |q| (self.linear + self.square * q / self.range) / self.range;
+        let mut power = self.range.min(self.to);
+        let mut price = marginal(power);
+
+        for &p in &prices[1..] {
+            power -= self.fall;
+            if power <= 0. {
+                break;
+            }
+            price += (marginal(power) - p).max(0.);
+        }
+        price
+    }
+
+    // A startup produces exactly the minimum. An initially online unit
+    // may produce more, but must return to minimum before shutting down.
+    fn initial_capacity(&self, end: usize) -> f64 {
+        if end == 0 {
+            return 0.;
+        }
+        if !self.initial {
+            return self.low;
+        }
+
+        let mut hi = self.range.min(self.to.next_up());
+
+        if end < self.cells.len() {
+            hi = hi.min((self.fall * (end - 1) as f64).next_up());
+        }
+        (self.low + hi).next_up()
     }
 }
 
@@ -296,16 +361,111 @@ impl Fleet {
             lower = (lower + g.price::<true>(&center).0).next_down();
         }
         lower.is_finite().then_some(Pricing {
+            center,
             masks: schedule,
             lower,
             choices,
         })
     }
+
+    // Relaxing the first balance can ask for very high startup prices.
+    // Instead require enough initial capacity across the fleet, keeping
+    // the original price term for each actual output. This is valid for
+    // any prices, including a lower first price based on marginal costs.
+    pub(super) fn initial_bound(&self, mut prices: Vec<f64>, work: &mut Work<'_>) -> Option<f64> {
+        if !work.take() {
+            return None;
+        }
+        prices[0] = self
+            .units
+            .iter()
+            .filter(|g| g.initial)
+            .map(|g| g.initial_price(&prices))
+            .fold(0., f64::max);
+        self.cover(&prices, work)
+    }
+
+    fn cover(&self, prices: &[f64], work: &Work<'_>) -> Option<f64> {
+        let h = prices.len();
+        let mut remaining = vec![0.; self.units.len() + 1];
+
+        for (i, unit) in self.units.iter().enumerate().rev() {
+            let cap = if unit.initial || unit.hold == 0 {
+                unit.initial_capacity(h)
+            } else {
+                0.
+            };
+            remaining[i] = (remaining[i + 1] + cap).next_up();
+        }
+
+        let base = self
+            .demand
+            .iter()
+            .zip(prices)
+            .fold(0., |s, (d, p)| d.mul_add(*p, s).next_down());
+        let mut states = vec![(0_f64, base)];
+        let mut offers = Vec::new();
+        let mut next = Vec::new();
+
+        for (i, unit) in self.units.iter().enumerate() {
+            if (work.stop)() {
+                return None;
+            }
+
+            offers.clear();
+            unit.price_intervals::<true>(prices, |end, cost| {
+                let cap = unit.initial_capacity(end);
+                if offers.iter().any(|&(c, v)| c >= cap && v <= cost) {
+                    return;
+                }
+                offers.retain(|&(c, v)| c > cap || v < cost);
+                offers.push((cap, cost));
+            });
+            // A large frontier can grow exponentially. Abandon the
+            // entire refinement instead of truncating a valid choice.
+            if states.len() * offers.len() > 16384 {
+                return None;
+            }
+            next.clear();
+
+            for &(capacity, cost) in &offers {
+                for &(s, v) in &states {
+                    let total = (s + capacity).next_up();
+
+                    if (total + remaining[i + 1]).next_up() < self.demand[0] {
+                        break;
+                    }
+                    next.push((total, (v + cost).next_down()));
+                }
+            }
+
+            // Keep a cheaper state only when it sacrifices capacity.
+            // Every feasible prefix still has a representative with
+            // at least its capacity and at most its reduced cost.
+            next.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.total_cmp(&b.1)));
+            let mut best = f64::INFINITY;
+
+            next.retain(|&(_, v)| {
+                if v < best {
+                    best = v;
+                    true
+                } else {
+                    false
+                }
+            });
+            if next.is_empty() {
+                return None;
+            }
+            std::mem::swap(&mut states, &mut next);
+        }
+        let lower = states.last()?.1;
+        lower.is_finite().then_some(lower)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Cell, Unit};
+    use super::super::{Cell, Fleet, Unit, Work};
 
     fn generator(periods: usize, initial: bool, hold: usize) -> Unit {
         let cells = (0..periods)
@@ -355,10 +515,11 @@ mod tests {
 
     // Enumerate zero (offline) and five possible online power levels.
     // Check transitions directly, independently of the interval recurrence.
-    fn sampled(g: &Unit, prices: &[f64]) -> f64 {
-        let mut best = f64::INFINITY;
+    fn sampled_by_first(g: &Unit, prices: &[f64]) -> [f64; 6] {
+        let mut best = [f64::INFINITY; 6];
 
         'schedule: for mut code in 0..6_usize.pow(prices.len() as u32) {
+            let first = code % 6;
             let mut last = if g.initial { 3_i32 } else { 0 };
             let mut locked = g.hold;
             let mut value = 0.;
@@ -386,9 +547,73 @@ mod tests {
                 }
                 last = power;
             }
-            best = best.min(value);
+            best[first] = best[first].min(value);
         }
         best
+    }
+
+    fn sampled(g: &Unit, prices: &[f64]) -> f64 {
+        sampled_by_first(g, prices)
+            .into_iter()
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    #[test]
+    fn first_load_can_force_two_expensive_starts() {
+        let fleet = Fleet {
+            units: vec![generator(2, false, 0), generator(2, false, 0)],
+            demand: vec![2., 2.],
+        };
+        let mut work = Work {
+            limit: 1,
+            nodes: 0,
+            stop: &|| false,
+        };
+
+        // At zero prices each independent unit stays off. Each must
+        // start at one and run twice to cover the load at time zero.
+        assert_eq!(fleet.units[0].price::<true>(&[0.; 2]).0, 0.);
+        let lower = fleet.cover(&[0.; 2], &work).unwrap();
+
+        assert!((15.9999999999..=16.).contains(&lower), "{lower}");
+        assert!(fleet.initial_bound(vec![0.; 2], &mut work).is_some());
+        assert!(fleet.initial_bound(vec![0.; 2], &mut work).is_none());
+        assert_eq!(work.nodes, 1);
+    }
+
+    #[test]
+    fn first_load_bound_covers_all_sampled_pairs() {
+        let work = Work {
+            limit: 1,
+            nodes: 0,
+            stop: &|| false,
+        };
+
+        for (initial, hold) in [(false, 0), (false, 2), (true, 0), (true, 4)] {
+            let mut fleet = Fleet {
+                units: vec![generator(4, true, 0), generator(4, initial, hold)],
+                demand: vec![1.; 4],
+            };
+
+            for prices in [[0.; 4], [11., 9., 7., -3.], [-1., 5., -4., 8.]] {
+                let left = sampled_by_first(&fleet.units[0], &prices);
+                let right = sampled_by_first(&fleet.units[1], &prices);
+
+                for (i, a) in left.iter().enumerate() {
+                    for (j, b) in right.iter().enumerate() {
+                        if !(a + b).is_finite() {
+                            continue;
+                        }
+                        fleet.demand[0] = (i + j) as f64;
+
+                        let lower = fleet.cover(&prices, &work).unwrap();
+                        let upper = a + b + super::dot(&prices, &fleet.demand);
+
+                        assert!(lower <= upper, "{i} + {j}, {prices:?}: {lower} > {upper}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

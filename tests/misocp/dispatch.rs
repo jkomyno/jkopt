@@ -195,3 +195,29 @@ fn two_nodes_cover_a_feasible_dispatch_and_a_price_pass() {
             .is_some_and(|b| b.is_finite() && b <= pt.objective)
     );
 }
+
+#[test]
+fn two_forced_starts_preserve_the_optimum_and_offset_after_pricing() {
+    // At t=0 both units start at minimum. Demand at t=2 exceeds the
+    // maximum of one unit plus the minimum of the other, so neither
+    // can shut down before t=3. Equal marginal costs split the load.
+    let p = grid(2., false);
+    let ids: Vec<_> = (0..8).collect();
+    let optimum = 4. * (5. + 8.) + 2. * 2. + 4. * 0.5625 + 2. * 4.0625 - 3.;
+
+    // Give the initial schedule and 74 price proposals the same
+    // budget, then end just before and just after the capacity pass.
+    for limit in [147, 148] {
+        let options = Settings {
+            iteration_limit: limit,
+            ..settings()
+        };
+        let s = solve_misocp(&p, &ids, options, limit, MisocpMethod::Auto).unwrap();
+        let pt = s.incumbent.as_ref().unwrap();
+        assert_eq!(pt.x[..8], [1.; 8]);
+        assert!((pt.objective - optimum).abs() < 1e-8, "{s:?}");
+        assert!(pt.violation < 1e-8);
+        assert!(s.best_bound.is_some_and(|b| b <= optimum + 1e-10), "{s:?}");
+        assert!(s.nodes <= limit && s.iterations <= limit);
+    }
+}

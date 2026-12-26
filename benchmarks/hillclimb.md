@@ -457,3 +457,23 @@ From `before` to `shift`, the median gap fell from 0.073179% to
 0.064301%. All ten bounds improved, with identical schedules by cost.
 Both builds returned ten checked points in each control.
 All ten normal runs per build reached the time limit.
+
+### Initial capacity
+
+A generator that starts in period one must run at its minimum. A unit
+that is already online can have more capacity, but a planned shutdown
+may cap its initial output. The new pass keeps the cheapest continuation
+for each length of the initial run. It combines generators while keeping
+enough capacity to cover initial demand. A state can be discarded if
+another offers at least its capacity at no greater reduced cost. If the
+next set would require over 16,384 combinations, the solver keeps the
+earlier bound.
+
+The `fast` build also reuses each period's sorted supply curve when
+excluding one generator. It prices pairs of schedule changes only
+after checking that they can cover one another's deficits. This keeps
+time for the additional bound. The ten lower bounds rose by a total
+of 15,664.50 over `shift`. All checked costs held and the median gap
+fell from 0.064301% to 0.055459%. The ten normal solves still timed
+out. All 20 short and two-node controls returned feasible schedules
+within budget. The tests include forced startups and a nonzero offset.
