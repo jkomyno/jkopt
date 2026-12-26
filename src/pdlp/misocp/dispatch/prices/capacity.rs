@@ -248,10 +248,10 @@ impl Choices {
                 return None;
             }
 
-            // The complete search can charge large changes more,
-            // while the first cover keeps its original proposal order.
-            // Square roots temper large changes. Only the ratio of
-            // these nonnegative weights matters for the bound.
+            // Larger changes can carry more of a shared startup.
+            // Temper the combined weight too, so expensive hours
+            // leave more of the fee for the other changed hours.
+            // Only the ratios of the weights affect the split.
             let weights: Capacity = std::array::from_fn(|j| {
                 let price = prices[j];
 
@@ -261,7 +261,7 @@ impl Choices {
 
                 if complete {
                     let change = (offer.capacity[j] - base[j]).abs();
-                    let weight = price * change.sqrt();
+                    let weight = (price * change.sqrt()).sqrt();
 
                     if weight.is_finite() {
                         return weight;
@@ -1175,10 +1175,10 @@ mod tests {
         use super::{Choices, Offer};
 
         // An extra twelve buys one unit of power in the first
-        // hour and nine in the next. At equal premiums, the two
+        // hour and 81 in the next. At equal premiums, the two
         // charges above capacity should be three and nine.
         let mut capacity = [0.; PEAKS];
-        capacity[..2].copy_from_slice(&[1., 9.]);
+        capacity[..2].copy_from_slice(&[1., 81.]);
 
         let prices = [1.; PEAKS];
         let bids = Choices::new(
@@ -1204,10 +1204,45 @@ mod tests {
 
         let columns = bids.project(prices, true, &work).unwrap();
         let first = columns[0][1].1 - 1.;
-        let second = columns[1][1].1 - 9.;
+        let second = columns[1][1].1 - 81.;
         assert!((first - 3.).abs() < 1e-10);
         assert!((second - 9.).abs() < 1e-10);
         assert!(first + second <= 12.);
+    }
+
+    #[test]
+    fn small_premiums_keep_a_share_of_a_joint_startup() {
+        use super::{Choices, Offer};
+
+        // An offline unit starts for twelve and supplies one at
+        // both loads. The initial cover uses the 1 to 9 premiums.
+        // The complete search tempers that ratio to 1 to 3.
+        let mut capacity = [0.; PEAKS];
+        capacity[..2].fill(1.);
+
+        let mut prices = [0.; PEAKS];
+        prices[..2].copy_from_slice(&[1., 9.]);
+
+        let start = Offer {
+            capacity,
+            reduced: 12.,
+            mask: 3,
+        };
+
+        let unit = Choices::new(0, vec![Offer::default(), start], prices, 13., true);
+        let work = Work {
+            nodes: 0,
+            limit: 1,
+            stop: &|| false,
+        };
+
+        for (complete, expected) in [(false, 1.2), (true, 3.)] {
+            let columns = unit.project(prices, complete, &work).unwrap();
+            let first = columns[0][1].1 - prices[0];
+            let second = columns[1][1].1 - prices[1];
+            assert!((first - expected).abs() < 1e-10);
+            assert!(first + second <= 12. && 12. - first - second < 1e-10);
+        }
     }
 
     #[test]
