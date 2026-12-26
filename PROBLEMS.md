@@ -247,6 +247,9 @@ bounds have no Lean optimality proof.
   selection unchanged until an unseen QP panel includes all fallback time.
   The [138 verified automatic solves](benchmarks/solver-regressions.md)
   use `direct` and a two-second budget. Report explicit split results separately.
+  [The new split measurements](benchmarks/hillclimb.md#split-pdhg-on-quadratic-programs)
+  cut total solve allocations from 123 to 52 and 139 to 56 on two QPs
+  at 1e-6. Six models retained their KKT values at 1e-6 and 1e-8.
 - [x] **Reuse centered bounds and prices.** The [two split QPs](benchmarks/results/problems/split-heap.tsv)
   kept their iteration counts and used 96 and 112 allocations, down from
   168 and 196. [Automatic replay](benchmarks/results/problems/maros.tsv)

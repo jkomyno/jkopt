@@ -23,3 +23,11 @@ store	solve	cvxqp1_s	before	844	64	38332	9336
 store	solve	cvxqp1_s	after	844	65	38460	9336
 store	solve	cvxqp2_m	before	830	70	311840	78072
 store	solve	cvxqp2_m	after	830	70	311840	78072
+recycle	pdlp	cvxqp1_s	before	844	167	158492	58848
+recycle	pdlp	cvxqp1_s	after	844	155	148892	58848
+recycle	pdlp	cvxqp2_m	before	830	186	1237424	505072
+recycle	pdlp	cvxqp2_m	after	830	172	1125424	501072
+recycle	solve	cvxqp1_s	before	844	64	38332	9336
+recycle	solve	cvxqp1_s	after	844	52	28732	9336
+recycle	solve	cvxqp2_m	before	830	70	311840	78072
+recycle	solve	cvxqp2_m	after	830	56	199840	74072

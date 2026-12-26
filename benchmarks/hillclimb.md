@@ -236,3 +236,19 @@ at 1e-6, each build passed 59/60 and timed out once on `qsctap3`.
 One solve trace on `cvxqp1_s` recorded an extra 128 bytes after the
 change. Three more paired profiles each recorded 64 allocations
 and 38,332 bytes on both builds. There is no consistent heap change.
+
+### Reusing corrections
+
+A restart discards the old corrections. Reusing them for the boosted
+objective and dual center saved another 12 and 14 solve allocations.
+Packing those values next to the bounds had increased peak live bytes
+by 6,000 on the larger model, so that variant was discarded.
+
+| Model | Solve allocations | Solve bytes | Peak live bytes in solve |
+| --- | ---: | ---: | ---: |
+| `cvxqp1_s` | 123 → 52 | 69,532 → 28,732 | 9,736 → 9,336 |
+| `cvxqp2_m` | 139 → 56 | 599,840 → 199,840 | 80,072 → 74,072 |
+
+Both tolerance runs for all six models matched the iteration count,
+KKT residuals and objective error in each of the five baseline runs.
+The counts above use the solve scope at 1e-6. They exclude setup.

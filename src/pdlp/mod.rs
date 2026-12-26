@@ -1748,7 +1748,7 @@ impl Pdhg {
                     center,
                     &candidate,
                     &products,
-                    &mut shifted_bounds,
+                    (&mut shifted_bounds, &mut correction_x, &mut correction_y),
                     refinement.as_mut(),
                 );
                 epoch_error = None;
@@ -2176,7 +2176,7 @@ impl Pdhg {
         center: &mut Point,
         candidate: &Point,
         products: &Products,
-        shifted_bounds: &mut Vec<f64>,
+        (shifted_bounds, objective, dual_center): (&mut Vec<f64>, &mut [f64], &mut [f64]),
         refinement: Option<&mut Box<dyn Engine>>,
     ) {
         let Point { x, y } = candidate;
@@ -2217,11 +2217,18 @@ impl Pdhg {
         let (row_upper, rest) = rest.split_at(y.len());
         let (var_lower, var_upper) = rest.split_at(x.len());
 
-        let mut reduced_cost: Vec<f64> = reduced_cost.collect();
-        LorentzBoost::columns(&self.boosts, &mut reduced_cost, true);
+        // A restart discards the previous corrections. The next engine
+        // read will overwrite both buffers before they are used again.
+        for (c, cost) in objective.iter_mut().zip(reduced_cost) {
+            *c = cost;
+        }
 
-        let mut dual_center = y.clone();
-        LorentzBoost::rows(&self.boosts, &mut dual_center, true);
+        dual_center.copy_from_slice(y);
+
+        LorentzBoost::columns(&self.boosts, objective, true);
+        LorentzBoost::rows(&self.boosts, dual_center, true);
+        self.scaling.scale_center(objective, dual_center);
+
         let mut cone_shift: Vec<f64> = self
             .cone_offsets
             .iter()
@@ -2231,12 +2238,12 @@ impl Pdhg {
         LorentzBoost::rows(&self.boosts, &mut cone_shift, false);
 
         refinement.unwrap_or(&mut self.engine).recenter(&Centered {
-            objective: &self.scaling.objective(reduced_cost.into_iter()),
+            objective,
             row_lower,
             row_upper,
             var_lower,
             var_upper,
-            dual_center: &self.scaling.duals(dual_center.into_iter()),
+            dual_center,
             cone_shift: &self.scaling.rows(cone_shift.into_iter()),
         });
     }

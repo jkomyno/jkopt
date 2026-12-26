@@ -140,7 +140,7 @@ impl Scaling {
     /// Scales objective coefficients given in minimization form.
     pub(crate) fn objective(&self, c: impl Iterator<Item = f64>) -> Vec<f64> {
         c.zip(&self.col)
-            .map(|(c, d)| self.objective * d * c)
+            .map(|(c, d)| self.scaled_cost(c, *d))
             .collect()
     }
 
@@ -177,8 +177,27 @@ impl Scaling {
     pub(crate) fn duals(&self, values: impl Iterator<Item = f64>) -> Vec<f64> {
         values
             .zip(&self.row)
-            .map(|(value, r)| self.objective * value / r)
+            .map(|(value, r)| self.scaled_price(value, *r))
             .collect()
+    }
+
+    fn scaled_cost(&self, cost: f64, col: f64) -> f64 {
+        self.objective * col * cost
+    }
+
+    fn scaled_price(&self, price: f64, row: f64) -> f64 {
+        self.objective * price / row
+    }
+
+    /// The boosted objective and row prices already occupy the restart buffer.
+    pub(super) fn scale_center(&self, objective: &mut [f64], dual: &mut [f64]) {
+        for (c, d) in objective.iter_mut().zip(&self.col) {
+            *c = self.scaled_cost(*c, *d);
+        }
+
+        for (y, r) in dual.iter_mut().zip(&self.row) {
+            *y = self.scaled_price(*y, *r);
+        }
     }
 
     /// Maps the products `A'x'` and `A'ᵀy'` with the scaled matrix to `Ax`
@@ -516,7 +535,14 @@ mod tests {
         }
 
         let mut x = scaling.vars([1.0, -2.0, 3.0].into_iter());
-        let mut y = scaling.duals([0.5, -4.0].into_iter());
+        let mut costs = [1.0, -2.0, 3.0];
+        let mut prices = [0.5, -4.0];
+        let objective = scaling.objective(costs.into_iter());
+        let mut y = scaling.duals(prices.into_iter());
+        scaling.scale_center(&mut costs, &mut prices);
+        assert_eq!(costs.as_slice(), objective.as_slice());
+        assert_eq!(prices.as_slice(), y.as_slice());
+
         scaling.to_original(&mut x, &mut y);
 
         for (got, want) in x.iter().zip([1.0, -2.0, 3.0]) {
