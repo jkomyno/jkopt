@@ -171,6 +171,10 @@ fn varying_ramps_match_enumeration_after_column_permutations() {
                 assert!((bound - optimum).abs() <= settings().tolerance * optimum);
             }
             assert_eq!(s.cuts, 0);
+
+            let full = solve_misocp(&p, &ids, settings(), 400, MisocpMethod::Auto).unwrap();
+            check_optimum(&p, &ids, &full, optimum);
+            assert_eq!(full.cuts, 0);
         }
     }
 }

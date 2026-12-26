@@ -487,12 +487,15 @@ impl Fleet {
         if !work.take() {
             return None;
         }
+        // With only startups, each unit supplies its full initial capacity.
+        // A negative price penalizes excess capacity in the relaxed cover.
+        let startup_price = prices[0].min(0.);
         prices[0] = self
             .units
             .iter()
             .filter(|g| g.initial)
             .map(|g| g.initial_price(&prices))
-            .fold(0., f64::max);
+            .fold(startup_price, f64::max);
         self.cover(&prices, work)
     }
 
