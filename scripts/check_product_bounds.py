@@ -218,6 +218,27 @@ def sorted_optimum(problem):
     return best
 
 
+def rescale(problem, units, scale):
+    """Change factor units and multiply every loss and price by scale.
+
+    Replacing (u, v) by (units[0]*u, units[1]*v) gives a bijection of
+    feasible points. Threshold and slack coordinates scale with the cost.
+    """
+
+    def plane(values):
+        a, b, c = values
+        return scale * a, scale * b / units[0], scale * c / units[1]
+
+    return problem._replace(
+        caps=tuple(x * y for x, y in zip(problem.caps, units, strict=True)),
+        cost=plane(problem.cost),
+        switches=[
+            Switch(plane(s.cost), [(plane(off), plane(on)) for off, on in s.losses])
+            for s in problem.switches
+        ],
+    )
+
+
 def mps(problem, order=None):
     caps, threshold, base, variables, constraints = problem
     letters = "uv" if caps[1] else "u"
@@ -297,6 +318,12 @@ def cases(suite, seed, count):
         elif suite == "overlap":
             p = overlapping(seed + i, i // 8 % 5 + 4, i // 4 % 2 + 1)
             yield seed + i, p, exhaustive(p)
+        elif suite == "dyadic":
+            p = small(seed + i, i % 6 + 3, 2)
+            rng = Random(seed + i)
+            units = tuple(2.0 ** rng.randint(-6, 6) for _ in range(2))
+            scale = 2.0 ** rng.randint(-5, -1)
+            yield seed + i, rescale(p, units, scale), exhaustive(p) * Fraction(scale)
         else:
             p = grouped(seed + i, (16, 24, 32, 48, 64)[i % 5])
             yield seed + i, p, sorted_optimum(p)
@@ -308,7 +335,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binaries", type=Path, nargs="+")
     parser.add_argument(
-        "--suite", choices=["small", "overlap", "grouped"], default="small"
+        "--suite", choices=["small", "overlap", "dyadic", "grouped"], default="small"
     )
     parser.add_argument("--seed", type=int, default=472010)
     parser.add_argument("--count", type=int, default=24)

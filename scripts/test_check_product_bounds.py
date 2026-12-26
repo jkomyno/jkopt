@@ -11,11 +11,24 @@ from check_product_bounds import (
     grouped,
     mps,
     overlapping,
+    rescale,
     sorted_optimum,
 )
 
 
 class ProductTest(unittest.TestCase):
+    def test_change_factor_units_and_loss_scale(self):
+        item = Switch((4, 3, -1), [((6, -2, 1), (-4, 3, -2))])
+        case = Case((3, 2), 1, (0, 4, -2), [item], [([1], 1)])
+        scaled = rescale(case, (4, 0.125), 0.25)
+        self.assertEqual(scaled.caps, (12, 0.25))
+        self.assertEqual(scaled.cost, (0, 0.25, -4))
+        self.assertEqual(scaled.switches[0].cost, (1, 0.1875, -2))
+        self.assertEqual(
+            scaled.switches[0].losses, [((1.5, -0.125, 2), (-1, 0.1875, -4))]
+        )
+        self.assertEqual(scaled.budgets, case.budgets)
+
     def test_loss_crossings_zero_and_box_boundaries(self):
         # The three losses coincide at u = v = 3/5.
         slopes = [(0, 3, 0), (0, 0, 3), (3, -1, -1)]
