@@ -2,10 +2,28 @@
 
 import unittest
 
-from netlib_heap import node_limit_iterations, summarize
+from netlib_heap import MissingFrame, check_sample, node_limit_iterations, summarize
 
 
 class HeapTest(unittest.TestCase):
+    def test_empty_scope_needs_visible_numeric_work_on_the_same_solve(self):
+        symbol = "_RN...5schur6blocksNtB2_6Blocks8refactor"
+        row = "dfl001\t10\t15\t123\tOptimal\t38"
+        check_sample(symbol, row, "dfl001", 38)
+        for bad in (row.replace("38", "35"), row.replace("Optimal", "TimeLimit"),
+                    row.replace("dfl001", "afiro"), row + "\n" + row, ""):
+            with self.assertRaises(ValueError):
+                check_sample(symbol, bad, "dfl001", 38)
+        with self.assertRaises(MissingFrame):
+            check_sample("6Solver5solve other_refactor", row, "dfl001", 38)
+
+    def test_truncated_trace_is_never_an_empty_scope(self):
+        with self.assertRaises(MissingFrame):
+            summarize([], "refactor")
+        with self.assertRaises(ValueError) as error:
+            summarize(["ALLOC 0x10-0x1f [size=16]: refactor"], "refactor")
+        self.assertNotIsInstance(error.exception, MissingFrame)
+
     def test_fixed_work_requires_requested_node_limit(self):
         report = "status  NodeLimit\nnodes  2\niterations  31\n"
         self.assertEqual(node_limit_iterations(report, 2), 31)

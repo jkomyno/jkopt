@@ -10,6 +10,9 @@ also captures setup and other calls into the solver module. The refactor
 scope isolates numeric refactorization when its stack frame is visible. Frees
 are matched by address regardless of the freeing stack. Excludes parsing,
 preexisting buffers, anonymous VM regions and allocator overhead.
+On Netlib, --sample-refactor permits an empty refactor trace only after
+checking the enclosing solve trace and sampling the same factorization
+in a second run with the same iteration count.
 """
 
 import argparse
@@ -20,6 +23,10 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+
+class MissingFrame(ValueError):
+    """The selected stack frame had no allocation events."""
 
 
 def summarize(events, frame="6Solver5solve"):
@@ -41,14 +48,47 @@ def summarize(events, frame="6Solver5solve"):
             current += size
             peak = max(peak, current)
     if not count:
-        raise ValueError(f"no {frame} events found, check symbols and stack logging")
+        raise MissingFrame(f"no {frame} events found, check symbols and stack logging")
     if live:
         raise ValueError("unmatched allocations at exit, check trace completeness")
     return count, total, peak
 
 
+def allocation_stats(graph, frame):
+    with subprocess.Popen(["malloc_history", graph, "-allEvents"],
+                          stdout=subprocess.PIPE, text=True) as history:
+        try:
+            return summarize(history.stdout, frame)
+        finally:
+            history.stdout.close()
+            if history.wait():
+                raise RuntimeError("malloc_history failed")
+
+
+def check_sample(stack, output, name, iterations):
+    rows = [line.split("\t") for line in output.splitlines() if line.startswith(name + "\t")]
+    if len(rows) != 1 or rows[0][4:6] != ["Optimal", str(iterations)]:
+        raise ValueError("the sampled LP did not reproduce the traced solve")
+    if not any("5schur" in line and "6Blocks8refactor" in line for line in stack.splitlines()):
+        raise MissingFrame("sample did not observe Blocks::refactor")
+
+
+def confirm_refactor(binary, options, name, iterations, graph):
+    # First require a complete, symbolized history around the empty scope.
+    allocation_stats(graph, "6Solver5solve")
+    stack = graph.with_suffix(".sample")
+    with subprocess.Popen([binary.resolve(), *options], stdout=subprocess.PIPE,
+                          text=True) as solver:
+        subprocess.run(["sample", str(solver.pid), "1", "1", "-file", stack], check=True)
+        output, _ = solver.communicate()
+        if solver.returncode:
+            raise RuntimeError("sampled Netlib solve failed")
+    check_sample(stack.read_text(), output, name, iterations)
+    return 0, 0, 0
+
+
 def profile(binary, name, *, maros=False, method="auto", tolerance=None, scope="solve",
-            milp_nodes=None, cblib=False, allow_optimal=False):
+            milp_nodes=None, cblib=False, allow_optimal=False, sample_refactor=False):
     if milp_nodes is not None:
         options = ["solve", name, "--method", "milp", "--node-limit", str(milp_nodes),
                    "--tolerance", tolerance or "1e-6"]
@@ -88,12 +128,13 @@ def profile(binary, name, *, maros=False, method="auto", tolerance=None, scope="
             if len(rows) != 1 or rows[0][status] != "Optimal":
                 raise ValueError(f"expected one optimal solve for {name}")
             iterations = int(rows[0][status + 1])
-        with subprocess.Popen(["malloc_history", graph, "-allEvents"],
-                              stdout=subprocess.PIPE, text=True) as history:
-            frame = {"solve": "6Solver5solve", "pdlp": "pdlp", "refactor": "refactor"}[scope]
-            stats = summarize(history.stdout, frame)
-            if history.wait():
-                raise RuntimeError("malloc_history failed")
+        frame = {"solve": "6Solver5solve", "pdlp": "pdlp", "refactor": "refactor"}[scope]
+        try:
+            stats = allocation_stats(graph, frame)
+        except MissingFrame:
+            if not sample_refactor or scope != "refactor":
+                raise
+            stats = confirm_refactor(binary, options, name, iterations, graph)
         return iterations, *stats
 
 
@@ -122,9 +163,14 @@ def main():
     parser.add_argument("--method", choices=("auto", "hsd", "pdhg"), default="auto")
     parser.add_argument("--tolerance")
     parser.add_argument("--scope", choices=("solve", "pdlp", "refactor"), default="solve")
+    parser.add_argument("--sample-refactor", action="store_true",
+                        help="confirm empty refactor traces by sampling a second Netlib solve")
     parser.add_argument("--allow-optimal", action="store_true",
                         help="also accept MILP optimality at or before the specified node limit")
     args = parser.parse_args()
+    if args.sample_refactor and (args.scope != "refactor" or args.maros or args.cblib
+                                or args.milp_nodes is not None):
+        parser.error("--sample-refactor requires --scope refactor on Netlib")
     if args.method == "hsd" and (args.maros or args.cblib or args.milp_nodes is not None):
         parser.error("--method hsd requires Netlib LPs")
     if args.allow_optimal and args.milp_nodes is None:
@@ -148,7 +194,7 @@ def main():
             stats = profile(getattr(args, label), name, maros=args.maros,
                             method=args.method, tolerance=args.tolerance, scope=args.scope,
                             milp_nodes=args.milp_nodes, cblib=args.cblib,
-                            allow_optimal=args.allow_optimal)
+                            allow_optimal=args.allow_optimal, sample_refactor=args.sample_refactor)
             writer.writerow([Path(name).stem if args.milp_nodes or args.cblib else name, label, *stats])
 
 
