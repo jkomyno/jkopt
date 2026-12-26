@@ -352,6 +352,11 @@ bounds have no Lean optimality proof.
   from 44 to 48 on signed differences and from 526 to 528 on a
   separate price sweep at 1e-4. On signed cases this used 1.70%
   more instructions. Automatic LP selection is unchanged.
+  [Combining these changes](benchmarks/hillclimb.md#combined-hsd-changes-on-new-inputs)
+  cut aggregate Netlib instructions by 8.77% and 9.56% at 1e-4
+  and 1e-8. On 48 new signed systems the reference checks rose
+  from 36 to 47 and 45 to 48. At 1e-4 `held-768-6-3` still misses
+  its exact objective by 6.05e-4.
 - [ ] **Improve general SOCP coverage.** The [paired audit](benchmarks/results/conic-assignments.tsv)
   at 1e-6 and 0.5 s added eight schedules and retained nine chainsing
   models and sambal. Test assignment recovery on unseen inputs and

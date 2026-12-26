@@ -2687,6 +2687,71 @@ mise exec -- uv run --no-project scripts/replay_hsd_controls.py \
   "$quarter" "$polish" --panel prices --rounds 1 --tolerance 1e-4
 ```
 
+### Combined HSD changes on new inputs
+
+The [combined comparison](results/climb/hsd-cumulative.tsv) uses
+the HSD sources at `2229f02` and `bba2084`. The 48 additional
+signed difference systems use 96, 192, 384 or 768 rows and a
+different price distribution, step sequence and random seed.
+The inputs were fixed before this comparison. The `held` labels
+refer to this first comparison only. Subsequent work prompted by
+the failure below counts as development.
+
+| Family | Rounds | Verified at 1e-4 | At 1e-8 | Instructions at 1e-4 | At 1e-8 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Netlib | 5 | 77 → 77 | 77 → 77 | −8.77% | −9.56% |
+| Original signed systems | 3 | 44 → 48 | 48 → 48 | −2.01% | −3.41% |
+| New signed systems | 3 | 36 → 47 | 45 → 48 | −3.57% | −5.61% |
+| Triangular | 5 | 24 → 24 | 24 → 24 | −4.31% | −6.46% |
+| Flow | 5 | 24 → 24 | 24 → 24 | −5.22% | −4.78% |
+
+Counts repeated in each round. Percentages use the median paired
+change in the sum of process instructions. On the new systems,
+steps rose by 15.17% at 1e-4 and 2.68% at 1e-8. At 1e-4 three
+inputs used over 1% more instructions. The remaining miss,
+`held-768-6-3`, stopped at 600 steps with primal error 4.85e-5,
+dual error 1.75e-5 and gap 4.36e-5. Its cost was 0.03185497
+against an exact 0.03125. The 6.05e-4 difference fails the
+original check. At 1e-8 the later build took 2,126 steps and
+returned the exact objective.
+
+On Netlib, all 1,540 calls verified with identical step counts
+and recorded numerical results. A [separate comparison](results/climb/hsd-coordinates.tsv)
+of 308 exports matched all 266,104 primal and dual coordinates
+byte for byte after excluding the elapsed time. At each tolerance
+64 of 77 models used over 1% fewer instructions and none used over
+1% more. Excluding the five largest savings still reduced aggregate
+work by 4.64% and 4.78%. In the first three rounds, median time
+over all 77 solves fell from 16.46 to 14.84 s and 22.03 to 19.63 s.
+Concurrent builds during the last two rounds pushed one baseline
+round to 55.76 s. Both rounds retained the instruction savings.
+
+In the [archive recheck](results/climb/hsd-archive-recheck.tsv),
+both builds returned 114 fraction-verified proofs in three seconds.
+All 13 retries passed at 30 seconds. Of 127 verified proofs, 124
+matched the archive, with the [same three input precision differences](hsd-exact.md#additional-archive-replays).
+Steps on the 124 common matches rose from 1,070,795 to 1,070,829.
+The `worker` column identifies the build across both budgets.
+`build` is the argument position in the individual invocation.
+
+Use the same release workers as above. The transfer command
+returns a failure status after logging the reference misses.
+The optional `--point-digest` records the number of coordinates
+and a digest of their ordered names and values.
+
+```sh
+mise exec -- uv run --no-project scripts/replay_hsd_controls.py \
+  "$before" "$after" --panel netlib --rounds 5 --instructions
+mise exec -- uv run --no-project scripts/replay_hsd_controls.py \
+  "$before" "$after" --panel netlib --point-digest
+mise exec -- uv run --no-project scripts/replay_hsd_controls.py \
+  "$before" "$after" --panel transfer --rounds 3 --instructions
+mise exec -- uv run --no-project scripts/replay_infeas.py \
+  "$before" "$after" --seconds 3 30
+mise exec -- uv run --no-project scripts/replay_infeas.py \
+  "$before" "$after" --additional --seconds 3 30
+```
+
 ## Repairing loads outside the projected hours
 
 A schedule that supplies all selected peaks can fall short in other
