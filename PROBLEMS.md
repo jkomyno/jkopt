@@ -298,7 +298,9 @@ bounds have no Lean optimality proof.
   schedule intervals replayed in the original and reordered forms.
   [Large sparse cone systems](benchmarks/hillclimb.md#large-sparse-cone-systems)
   now include five checked yield-line solves in five 12 s trials,
-  up from zero. The prism and yield-line still miss 0.5 s.
+  up from zero. [Fox](benchmarks/hillclimb.md#reducing-fill-on-the-fox-plate)
+  also rose from 0/5 to 5/5 at 12 s within the same storage cap.
+  The prism and both yield-line models still miss 0.5 s.
 - [x] **Reduce LP factorization cost.** [Nested dissection](benchmarks/solver-replay.md#sparse-lps)
   took `dfl001` from 1.388 to 0.811 s and peak live solver heap from
   46.34 to 35.23 MB. All 91 Netlib cases and five permutations passed.

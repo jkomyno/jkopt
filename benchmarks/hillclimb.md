@@ -1543,3 +1543,26 @@ between the recomputed and reported schedule bounds was 1.13575e-7
 across 14 evaluations. This checks the arithmetic given the emitted
 intervals. The separate search tests cover branch enumeration and
 interruption. A formal optimality proof remains open.
+
+## Reducing fill on the Fox plate
+
+`db-plate-yield-line-fox` reached the sparse solve after affine
+substitution. The default supernode merges still required 9,337,882
+factor entries. Restricting merges to small blocks with fewer zeros
+brought that count to 7,377,776, below the existing cap of 8,388,608.
+The retry runs only when a reduced model fails symbolic analysis and
+still has time. Trying the smaller merges first added 5.5% instructions
+on the other yield-line model.
+
+[Five alternating pairs](results/climb/cone-fox.tsv) went from five
+timeouts to five verified answers in 62 iterations each at 12 s.
+Median time was 4.239 s (4.051–4.661 s), with worst error 4.01e-7
+or less. The manifest supplies no reference objective for this case.
+At 0.5 s all ten Fox calls still missed. Both builds also missed all
+five shear-wall deadlines in this busy interval. Shear-wall has no
+affine projection and does not take this retry.
+
+Repeat the [large cone comparison](#large-sparse-cone-systems) at
+`62582fb` and with the `5421bfc` change to `cone.rs`. Use
+`--only db-plate-yield-line-fox` at 12 seconds and add
+`db-shear-wall` for the half-second control.
