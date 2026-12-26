@@ -221,6 +221,11 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   exceeds the published objective by 1.984375. The archived point
   has two fractional switches. Preserve the published score and
   report the integer proof separately.
+  [Shared-product bounds](benchmarks/hillclimb.md#solving-shared-products-before-the-first-lp)
+  reached that integer optimum on 25/25 runs, up from zero. The
+  unchanged catalog check rejects all 25. On 119 new inputs with
+  three orders and five rounds, first-node closures rose from
+  315 to 1,785. One-node costs rose on two small families.
 - [x] **Resolve the `supportcase26` audit discrepancy.** The
   [archived solution replay](benchmarks/milp-23.md#why-the-official-audit-fails)
   found a fractional switch. Rounding it leaves row `c477` short by

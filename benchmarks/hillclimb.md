@@ -2055,6 +2055,147 @@ mise exec -- python3 scripts/test_check_shared_products.py
 mise exec -- python3 scripts/test_prove_shared_products.py
 ```
 
+### Solving shared products before the first LP
+
+The [one-second replay](results/climb/nidda-search.tsv) repeated
+`neos-3754480-nidda` five times in each of five orders. Build
+`66dcbbc` timed out on all 25. With the new product bounds
+(`d4b076d`), all 25 returned the integral optimum above before
+the first LP. Every point had zero violation when checked by
+rational dot products on the original binary64 rows. The strict
+v38 score remains **0/25 for both builds**. The new lower bounds
+exclude the published reference in all 25 calls.
+
+| Measure | Before | With product bounds |
+| --- | ---: | ---: |
+| Median objective | 13,831.1 | 12,941.738385617775 |
+| Median lower bound | −846,909 | 12,941.7383856170 |
+| Median nodes | 4,509 | 0 |
+| Median first feasible point | 6.580 ms | 0.129 ms |
+| Solve time, minimum / median / maximum | 1,000.13 / 1,000.21 / 1,000.42 ms | 5.54 / 5.64 / 8.12 ms |
+| Median process time including startup | 1,006.11 ms | 11.00 ms |
+| Median peak RSS | 13.06 MiB | 4.67 MiB |
+
+The detector checks the three inequalities for each binary
+product, the bounds, the loss rows, the objective and up to two
+budgets. Names and row order play no role. A candidate has to
+satisfy the original rows after restoring all products and slacks.
+These are numerical MILP gap closures. The rational proof above
+checks this particular public input independently.
+
+1. For a fixed switch pattern, each selected loss inequality
+   spends one unit of the common threshold cost and at most one
+   unit of its own slack cost. Adding at most the integer part of
+   the threshold cost gives an affine lower bound. On a rectangle
+   in `(u − v, v)` its minimum occurs at a corner. At each corner
+   `4d1c7cb` prices the two budgets and checks switch changes in
+   order of their extra cost. Subdividing the interval with the
+   weakest bound sharpens this estimate. A work limit leaves the
+   lower bound of every unresolved region in force.
+2. With two count limits, `2037117` can instead split at `u = v`
+   and bound the common part of the factors separately in each
+   term. For fixed switches this leaves a piecewise linear
+   objective in the absolute difference and the threshold. At
+   each intersection, try every allowed count in the overlap of
+   the two groups. Within a group the cheapest prefix gives the
+   best cost for its count.
+3. For at most eight switches and twelve losses, `28463c8`
+   encloses the vertices in both factors and the threshold.
+   It checks all feasible masks at each vertex. Floating-point
+   error widens the enclosure. A development version that always
+   rounded exact cancellations downward closed only 42 of 80
+   overlapping orders, down from 46. Keeping exact sums and
+   rounding only when needed recovered all 80.
+
+### New shared-product models
+
+[The transfer panel](results/climb/products-transfer.tsv) uses
+119 new inputs, the original order, reversal and shuffle 712701,
+five rounds and two node limits. All 10,260 calls used a one-second
+budget and 1e-8 tolerance. The starting build rotates with the
+seed and round. The first three rows compare the original build,
+the count and interval bounds and then the full vertex method.
+The larger grouped models exceed the eight-switch limit, so only
+the first two builds ran there.
+
+| Model family | Trials per build and limit | First-node points | First-node closures | Closures at 100,000 nodes |
+| --- | ---: | ---: | ---: | ---: |
+| Weighted budgets | 600 | 150 → 600 → 600 | 90 → 320 → 600 | 600 → 600 → 600 |
+| Overlapping counts | 600 | 240 → 600 → 600 | 150 → 340 → 600 | 600 → 600 → 600 |
+| Rescaled factors | 360 | 135 → 360 → 360 | 75 → 100 → 360 | 360 → 360 → 360 |
+| Groups of 16 to 64 switches | 225 | 225 → 225 | 0 → 225 | 210 → 225 |
+
+Every final call finished with zero search nodes and zero measured
+point violation. All lower bounds were below the independently
+computed optima, with maximum absolute objective error 9.10e-13.
+The first-node controls hit the node limit on 1,470 calls. Of
+those, 1,035 had no feasible point. At 100,000 nodes the 15
+baseline misses were timeouts.
+
+| Family | First-node solve time per round, ms | Full solve time per round, ms | First point at the larger limit, ms |
+| --- | ---: | ---: | ---: |
+| Weighted | 18.66 → 25.42 → 20.10 | 91.08 → 81.20 → 20.10 | 0.340 → 0.052 → 0.057 |
+| Overlap | 18.73 → 28.77 → 26.43 | 65.94 → 62.59 → 26.35 | 0.254 → 0.058 → 0.065 |
+| Rescaled | 112.65 → 22.43 → 51.91 | 164.98 → 74.47 → 52.09 | 0.335 → 0.052 → 0.062 |
+| Grouped | 259.57 → 93.94 | 9,187.28 → 93.60 | 0.134 → 0.107 |
+
+Solve times are medians of five sums over all inputs and orders in
+a family. First points use the median of individual calls. Finding
+the optimum up front cost more than stopping after one node on
+weighted and overlapping cases. At the larger limit the first
+point still arrived later in 190 of 1,785 final calls than in the
+original build.
+
+The small reference enumerates masks and intersects integer lines
+where losses tie, hit zero or meet the box. It sums the largest
+positive losses at each intersection. Powers of two change factor
+units and cost scale in the rescaled trial. The grouped reference
+uses exact intersections and sorted incremental costs in two
+disjoint groups. The tests cross-check it against enumeration on
+32 small inputs.
+
+Build `jkopt` in release mode with `direct,threads` at `66dcbbc`,
+`d4b076d` and `28463c8`. The measured vertex build used the
+equivalent implementation before name and formatting edits.
+In the data, builds 0, 1 and 2 follow this order. Rows with equal
+outcomes store comma-separated rounds, positions, times and memory
+in matching order. A dash denotes a missing field.
+
+```sh
+mise exec -- cargo build --locked --release -p jkopt --features direct,threads --bin jkopt
+mise exec -- uv run --no-project scripts/test_check_product_bounds.py
+for order in original reverse 608461 608462 608463
+do
+  set --
+  if [ "$order" != original ]
+  then
+    set -- --row-order "$order" --column-order "$order"
+  fi
+  mise exec -- uv run --no-project scripts/compare_miplib.py "$counts" \
+    --baseline "$before" --seconds 1 --rounds 5 --baseline-stats --search-stats \
+    --exact-points --names neos-3754480-nidda "$@" > "nidda-$order.tsv"
+done
+for suite in small overlap dyadic grouped
+do
+  set -- "$before" "$counts" "$vertices"
+  seed=479000
+  n=40
+  if [ "$suite" = dyadic ]
+  then
+    seed=479801
+    n=24
+  elif [ "$suite" = grouped ]
+  then
+    set -- "$before" "$counts"
+    seed=479501
+    n=15
+  fi
+  mise exec -- uv run --no-project scripts/check_product_bounds.py "$@" \
+    --suite "$suite" --seed "$seed" --count "$n" --rounds 5 \
+    --nodes 1 100000 --orders original reverse 712701 > "$suite.tsv"
+done
+```
+
 ## Third unit-commitment closure
 
 Three of ten models now close in one second or less at 100,000
