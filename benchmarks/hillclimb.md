@@ -3901,3 +3901,44 @@ mise exec -- uv run --no-project "$scripts/check_dispatch_offers.py" "$instrumen
   --balance --case 100_0_5_w --case 100_0_3_w --case 50_0_4_w --case 50_0_2_w \
   --case 50_0_3_w --case 50_0_5_w --case 100_0_1_w --case 50_0_1_w
 ```
+
+## Replaying all ten power schedules
+
+[The 29 one-second exports](results/climb/commitment-stable-points.tsv)
+are separate from the paired trials. Two passes cover all ten
+original models and three column permutations each cover three
+inputs. Reversing the column map for all nine permutations gave
+the saved coordinates exactly. The full passes closed four and
+six gaps, respectively. All other calls in those passes hit the
+solver's internal time limit.
+
+Reconstruction from the original decimal CBF checked 971,746
+rows and 324,000 variables. Every one of the 54,000 binary
+entries was preserved. The largest adjustment on a continuous
+variable was 9.01e-10 on `100_0_2_w`. Its reconstructed objective
+differs from the submitted floating point value by 1.08e-7.
+Replaying the exact rational vectors without another repair gave
+the same answers.
+
+In the second pass six feasible costs fell below the reference,
+including `100_0_1_w` by 435.15. The other four were higher.
+Two open models, `100_0_2_w` and `100_0_4_w`, were above the
+reference by 1,712.6942 and 0.06024. A feasible schedule establishes
+an upper bound for these minimizations. It does not certify the
+reported lower bound.
+
+The [12 distinct vectors](results/climb/commitment-points/stable/)
+include two extra outcomes on `100_0_3_w` and `100_0_4_w` under
+higher host load. Each row links to the vector with its original
+variable ordering. Identical coordinates share an archive.
+Use `seconds` in the table for each run. The first number in a
+shared archive belongs to the representative export. The checker
+skips it.
+
+```sh
+r=benchmarks/results/climb/commitment-points/stable
+mise exec -- python3 scripts/check_commitment_points.py --points "$r"
+mise exec -- python3 scripts/check_commitment_points.py --points "$r" --case 100_0_2_w
+mise exec -- python3 scripts/check_commitment_points.py --points "$r/loaded" \
+  --case 100_0_3_w --case 100_0_4_w
+```

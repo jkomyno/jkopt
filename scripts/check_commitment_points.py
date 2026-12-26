@@ -11,7 +11,7 @@ from pathlib import Path
 import cbf
 
 DATA = Path("benchmarks/results/climb/commitment-points")
-CASES = (
+DEFAULT_CASES = (
     "50_0_1_w", "50_0_2_w", "50_0_3_w", "50_0_4_w", "50_0_5_w",
     "100_0_1_w", "100_0_3_w", "100_0_4_w", "100_0_5_w",
 )
@@ -196,11 +196,11 @@ def main():
     source.add_argument("--points", type=Path, default=DATA, help="directory of .point or .point.gz files")
     source.add_argument("--replay", type=Path, help="check exact points without any repair")
     parser.add_argument("--emit", type=Path, help="write the checked rational coordinates")
-    parser.add_argument("--case", choices=CASES, action="append")
+    parser.add_argument("--case", choices=(*DEFAULT_CASES, "100_0_2_w"), action="append")
     args = parser.parse_args()
     with Path("benchmarks/misocp.tsv").open() as f:
         manifest = {c["name"]: c for c in csv.DictReader(f, delimiter="\t")}
-    rows = [replay(manifest[name], args) for name in args.case or CASES]
+    rows = [replay(manifest[name], args) for name in args.case or DEFAULT_CASES]
     writer = csv.DictWriter(sys.stdout, rows[0], delimiter="\t", lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
