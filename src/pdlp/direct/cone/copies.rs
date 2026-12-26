@@ -152,8 +152,14 @@ impl Copies {
             }
 
             rows.push(i);
-            lo.push(bounds.lower()[i] - shift);
-            hi.push(bounds.upper()[i] - shift);
+
+            let shifted = |bound: f64| {
+                let value = bound - shift;
+                (value.is_finite() == bound.is_finite()).then_some(value)
+            };
+
+            lo.push(shifted(bounds.lower()[i])?);
+            hi.push(shifted(bounds.upper()[i])?);
 
             if let Some(cone) = cone_iter.peek()
                 && cone.rows().contains(&i)
@@ -364,6 +370,44 @@ mod tests {
         upper[1] = 1.;
         let bounds = Bounds::new(p.var_bounds().lower().to_vec(), upper).unwrap();
         p.set_var_bounds(bounds).unwrap();
+        assert!(Copies::reduce(&p, || false).is_none());
+    }
+
+    #[test]
+    fn finite_bound_cannot_become_unbounded_after_projection() {
+        // y = 1e308 - x and y >= -1e308. The shifted lower bound
+        // overflows, so this projection is unavailable in f64.
+        let p = Problem::minimize(
+            vec![1., 0., 0.],
+            Csr::from_triplets(
+                5,
+                3,
+                [(0, 1, 1.), (0, 2, 1.), (1, 2, 1.), (2, 0, 1.), (3, 1, 1.)],
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![
+                    1e308,
+                    -1e308,
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                ],
+                vec![
+                    1e308,
+                    f64::INFINITY,
+                    f64::INFINITY,
+                    f64::INFINITY,
+                    f64::INFINITY,
+                ],
+            )
+            .unwrap(),
+            Bounds::free(3),
+        )
+        .unwrap()
+        .with_cones(vec![SecondOrderCone::new(2, vec![0., 0., 1.]).unwrap()])
+        .unwrap();
+
         assert!(Copies::reduce(&p, || false).is_none());
     }
 }
