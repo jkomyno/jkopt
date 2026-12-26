@@ -575,3 +575,34 @@ additional trials improved costs on three models, by 744.30 in total.
 Each of the other seven matched the previous cost. All bounds held
 and the median reference error fell from 0.011994% to 0.011104%.
 The median gap remained 0.047519%. Ten one-second timeouts remain.
+
+### Five paired commitment trials
+
+We compared `1c9a633` with the combined commitment changes, alternating
+which build ran the ten cases first. [The 300 trials](results/climb/dispatch-pairs.tsv)
+include all three budgets. Take the median across five trials of each
+model first, then across the ten models. At one second all ten median
+costs fell and all ten median lower bounds rose. The median gap fell from
+0.073179% to 0.043006%, a 41.2% reduction. The median reference error
+fell from 0.012648% to 0.006668%. The widest median gap, on `50_0_1_w`,
+fell from 0.158802% to 0.093496%. All 100 one-second calls timed out
+with a checked incumbent and a bound. The additional trials that fit
+after the first 24 depend on system load.
+
+| Budget | Checked points on time before | After | Bound available before / after |
+| --- | ---: | ---: | ---: |
+| 1 s | 50/50 | 50/50 | 50 / 50 |
+| 50 ms | 45/50 | 50/50 | 0 / 0 |
+| Two nodes | 50/50 | 50/50 | 50 / 50 |
+
+The five late calls returned feasible points, the latest after 50.76 ms.
+The two-node costs and bounds matched. In a separate [47-model run](results/climb/commitment-47.tsv)
+all points were feasible on time, 37 returned numerically closed gaps
+and 26 met the published objective check. Four service and seven shipping
+references still disagreed. All ten remaining timeouts were unit
+commitments.
+
+For each build, use the command above with `--case` repeated for the
+five `50_0_i_w` and five `100_0_i_w` models, with i from 1 to 5.
+For the short controls change only `--time-limit` to .05 or only
+`--node-limit` to 2. Omit `--case` for the full suite.

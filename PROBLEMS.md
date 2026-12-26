@@ -207,8 +207,11 @@ bounds have no Lean optimality proof.
   Across three rounds the median gap fell from 24.18% to 0.0732% and the
   median difference from the reference fell from 11.11% to 0.0126%.
   All ten still time out. Start with `50_0_1_w`, the widest gap at 0.1588%.
-  Compare bounds after fixing a start or shutdown against the current
-  period prices. Retain the checked schedules under short limits.
+  [Initial capacity and ramp pricing](benchmarks/hillclimb.md#five-paired-commitment-trials)
+  reduced the median gap to 0.0430% and the widest to 0.0935% over
+  five pairs. All ten median bounds and costs improved. The 50 ms
+  and two-node controls retained 50/50 on-time points each. All ten
+  one-second cases still need stronger bounds and feasible schedules.
 - [ ] Test these reductions on unseen models and permuted columns. Include
   non-dominant service tiers, correlated risk columns and varying ramp
   limits. Check small cases by enumeration and preserve the general
