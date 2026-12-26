@@ -9,6 +9,8 @@ The [December 24 replay](benchmarks/problems.md) includes commands, limits,
 [raw measurements](benchmarks/results/problems/) and rejected changes.
 Use the [solver audit](benchmarks/solver-audit.md), [regression cases](benchmarks/solver-regressions.md)
 and [minimax study](benchmarks/minimax.md) for the larger baselines.
+The [December 26 summary](benchmarks/hillclimb.md#results-by-problem)
+links each comparison to its inputs, limits, gains and regressions.
 The earlier timings below are historical controls. A checked box records a
 specific result for its stated panel. Preserve failures, independent checks
 and original tolerances when extending a panel.

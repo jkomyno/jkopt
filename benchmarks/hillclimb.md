@@ -4,6 +4,49 @@ All CPU trials use the Apple M5 Pro, Rust 1.100.0 and one solver thread.
 The starting revision is `1c9a633`. Each experiment below names its own
 settings and checks. Shared machine load can affect the deadlines.
 
+## Results by problem
+
+The three full panels compare `1c9a633` with `e0a0a96`. They use five
+pairs per input, rotating the order of the builds. The time limit
+applies to each solve. A strict pass requires an on-time return
+and the original checks, including the reference comparison where
+applicable. The final build kept every earlier strict pass and
+added 40 across 800 pairs. That is 410 → 450 accepted calls, a
+9.8% increase in the count. The panels have different deadlines
+and checks. This total counts calls on these inputs only.
+
+| Full panel | Strict passes per round | Remaining limitation |
+| --- | ---: | --- |
+| [72 compact MILPs, 1 s](#all-72-compact-integer-models) | 26 → 30 | Eleven median final bounds weakened. One median cost rose. |
+| [41 continuous cone models, 0.5 s](#final-half-second-cone-comparison) | 30 → 31 | Ten models timed out. Peak memory rose 16.3%. |
+| [47 mixed-integer cone models, 1 s](#final-one-second-mixed-integer-cone-comparison) | 26 → 29 | 79 of 224 numerical closures missed the published objective tolerance. |
+
+Other studies use the controls named in their sections. The data
+include timeouts, missing values and experiments that lost accuracy
+or time. Each row describes its own panel.
+
+| Problem | Measured result | Limit of the result |
+| --- | --- | --- |
+| [Frozen mixed-integer inputs](orion.md#local-check-on-the-frozen-inputs) | Both local builds passed 20/60 for each of three layouts | No same-host Orion comparison. The starting build won more bound comparisons. |
+| [Short integer searches](#short-general-integer-searches) | 54 → 178 first-node points on 179 cases | Both `gen-ip` controls remained node-limited. |
+| [Timetables](#public-schedules-and-transfer) | All 30 new paired bounds improved. Median first point time fell from 37.50 to 6.42 ms. | All 60 calls hit the one-second limit. |
+| [Shared fleet slots](#repairing-shared-fleet-schedules) | 84 → 180 on-time proofs in 210 difficult trials | The separate 600 new nine-vehicle orders retained 17 timeouts. |
+| [LP certificates](#proving-conflicts-with-cancelling-prices) | 21 → 78 exact proofs on 78 generated graphs | All 127 archive proofs replayed after retries. Three differed from the [decimal interpretation](hsd-exact.md#decimal-unboundedness). |
+| [Dense LP factorization](#dense-lp-block-updates) | `dfl001` solve allocation fell 98.64% | Timing ranges overlapped. |
+| [Split quadratic solves](#full-panels-and-fresh-networks) | 330 → 331 verified in 415 timed calls. Two allocation profiles improved. | Automatic selection retained 138/138 in a separate panel. |
+| [Metal sessions](assignment-sessions.md#reusing-a-pdhg-session-when-costs-change) | 25 → 64 passes on 64 calls in two random streams | The loaded run missed 17 of 288 deadlines. |
+| [Device choice](assignment-sessions.md#fresh-device-test) | The selected Metal auction won 49/50 process comparisons on new sizes | One GPU, with calibration cost excluded. Default routing is unchanged. |
+
+For numerical discrepancies, see the independent checks of
+[`supportcase26`](milp-23.md#why-the-official-audit-fails),
+[shared products](#the-integral-optimum-of-neos-3754480-nidda),
+[job proportions](#assigning-jobs-to-proportional-loads),
+[equipment purchases](#equipment-renewal-under-a-spending-limit)
+and [inventory](#inventory-proofs-before-branching).
+The [simplex replay](#simplex-replay) still lacks the two original LP
+inputs and oracle outputs. The [open problems](../PROBLEMS.md) track
+remaining work and hardware requirements.
+
 ## Mixed models with a minimum selection
 
 [The new panel](results/climb/mixed-required.tsv) requires at least ten
