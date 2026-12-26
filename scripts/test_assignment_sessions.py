@@ -56,7 +56,7 @@ class Calibration(unittest.TestCase):
             if device == "metal":
                 if size in options.test:
                     return [None] * pairs, .4, "Rejected"
-                return [.15, .01, .01, .01], .3, "Checked"
+                return [.15, .01, .01, .01], .6, "Checked"
             return [.1] * pairs, .5, "Checked"
 
         with tempfile.TemporaryDirectory() as work, patch(
@@ -68,9 +68,21 @@ class Calibration(unittest.TestCase):
         self.assertEqual(len(held), 40)
         for row in held:
             self.assertEqual(row["choice"], "cpu" if row["count"] == 1 else "metal")
+            self.assertEqual(row["process_choice"], "" if row["count"] == 1 else "cpu")
             if row["device"] == "metal":
                 self.assertEqual(row["checked"], 0)
                 self.assertIsNone(row["seconds"])
+
+    def test_explicit_device_does_not_run_calibration(self):
+        options = SimpleNamespace(cpu=None, metal="metal", train=[8], test=[5],
+                                  levels=[32], lengths=[2], seed=0, device="metal", rounds=1)
+        with tempfile.TemporaryDirectory() as work, patch(
+                "compare_assignment_sessions.measure",
+                return_value=([.04, .03], .12, "Checked")) as runner:
+            row, = batches(options, Path(work) / "prices")
+        runner.assert_called_once()
+        self.assertEqual(row["choice"], "metal")
+        self.assertEqual(row["process_choice"], "metal")
 
 
 if __name__ == "__main__":

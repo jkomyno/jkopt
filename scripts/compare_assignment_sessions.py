@@ -81,6 +81,8 @@ def measure(binary, device, file, size, pairs):
 
 def batches(args, path):
     history = defaultdict(list)
+    process_history = defaultdict(list)
+    batch_size = max(args.lengths)
     devices = ["cpu", "metal"] if args.device == "auto" else [args.device]
     for phase, sizes, seed in (("train", args.train, args.seed), ("test", args.test, args.seed + 1)):
         if phase == "train" and args.device != "auto":
@@ -91,16 +93,22 @@ def batches(args, path):
                 # starts with a new session and returns all requested prefixes.
                 routes = {length: choose(history, size, levels, length, args.device)
                           for length in args.lengths} if phase == "test" else {}
+                # Only the entire batch has a measured process lifetime.
+                process_route = (choose(process_history, size, levels, batch_size, args.device)
+                                 if phase == "test" else "")
                 for trial in range(1, args.rounds + 1):
                     number = seed + 2 * ((2 * size + int(levels == 32)) * args.rounds + trial)
                     with path.open("w") as stream:
-                        for optimum, cost in cases(size, max(args.lengths), number, levels):
+                        for optimum, cost in cases(size, batch_size, number, levels):
                             print(levels, optimum, " ".join(map(str, cost.ravel().tolist())),
                                   file=stream)
                     order = devices if trial % 2 else devices[::-1]
                     for position, device in enumerate(order, 1):
                         times, wall, status = measure(getattr(args, device), device, path,
-                                                      size, max(args.lengths))
+                                                      size, batch_size)
+                        if phase == "train":
+                            key = (size, levels, batch_size, device)
+                            process_history[key].append(wall if status == "Checked" else None)
                         for count in args.lengths:
                             prefix = times[:count]
                             checked = count - prefix.count(None)
@@ -111,7 +119,8 @@ def batches(args, path):
                                        seed=number, position=position, device=device, count=count,
                                        checked=checked, seconds=elapsed, first_s=times[0],
                                        process_s=wall, process_status=status,
-                                       choice=routes.get(count, ""))
+                                       choice=routes.get(count, ""),
+                                       process_choice=process_route if count == batch_size else "")
 
 
 def main():
