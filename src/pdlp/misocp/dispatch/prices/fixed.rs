@@ -2,7 +2,7 @@
 //! the generators. For each on interval, project the desired outputs onto
 //! the box and adjacent ramps, then price the remaining load imbalance.
 
-use super::{Fleet, Plane, Unit, Work, dot, next};
+use super::{Fleet, Unit, Work};
 
 impl Unit {
     // At a fixed price each quadratic has the same curvature within a run.
@@ -149,6 +149,103 @@ impl Fleet {
             .all(|(&(lo, hi), &d)| lo <= d && d <= hi)
     }
 
+    // On a binding ramp, adjacent outputs move together. If any
+    // output of the resulting block is fixed, the whole block is
+    // fixed. Otherwise each price moves every output in the block
+    // by the unit's supply slope divided by the block length.
+    //
+    // This local derivative only proposes prices. Every accepted
+    // lower bound still comes from the outward tangent calculation.
+    fn price_change(
+        &self,
+        intervals: &[Interval],
+        output: &[Vec<f64>],
+        mut mismatch: Vec<f64>,
+        penalty: f64,
+    ) -> Option<Vec<f64>> {
+        let h = mismatch.len();
+        let mut matrix = vec![0.; h * h];
+
+        for t in 0..h {
+            matrix[t * h + t] = penalty;
+        }
+
+        for run in intervals {
+            let g = &self.units[run.unit];
+            let y = &output[run.unit][run.start..run.start + run.bounds.len()];
+            let tie = h as f64 * f64::EPSILON * g.range.max(g.rise).max(g.fall);
+            let mut first = 0;
+
+            while first < y.len() {
+                let mut end = first;
+                let mut fixed = false;
+
+                loop {
+                    let q = y[end];
+                    let (lo, hi) = run.bounds[end];
+                    fixed |= q <= lo + tie || q >= hi - tie;
+                    end += 1;
+
+                    if end == y.len() || (y[end] - q < g.rise - tie && q - y[end] < g.fall - tie) {
+                        break;
+                    }
+                }
+
+                if !fixed {
+                    let slope = g.supply_slope() / (end - first) as f64;
+                    let block = run.start + first..run.start + end;
+
+                    for t in block.clone() {
+                        for j in block.clone() {
+                            matrix[t * h + j] += slope;
+                        }
+                    }
+                }
+
+                first = end;
+            }
+        }
+
+        // Each block contributes a positive semidefinite outer
+        // product. The positive penalty makes the system definite.
+        // If a pivot is lost to rounding, keep the last valid bound.
+        for t in 0..h {
+            let (done, rows) = matrix.split_at_mut((t + 1) * h);
+            let pivot = &done[t * h..];
+
+            if pivot[t] <= 0. || !pivot[t].is_finite() {
+                return None;
+            }
+
+            for (j, row) in rows.chunks_exact_mut(h).enumerate() {
+                let factor = row[t] / pivot[t];
+
+                if factor == 0. {
+                    continue;
+                }
+
+                for (x, y) in row[t + 1..].iter_mut().zip(&pivot[t + 1..]) {
+                    *x -= factor * y;
+                }
+
+                mismatch[t + 1 + j] -= factor * mismatch[t];
+            }
+        }
+
+        for t in (0..h).rev() {
+            let row = &matrix[t * h..(t + 1) * h];
+            let mut rhs = mismatch[t];
+
+            for (x, y) in row[t + 1..].iter().zip(&mismatch[t + 1..]) {
+                rhs -= x * y;
+            }
+
+            mismatch[t] = rhs / row[t];
+        }
+
+        Some(mismatch)
+    }
+
     // The lower bound applies only to these particular on/off masks.
     // Keep the corresponding response for the caller's primal repair.
     pub(in super::super) fn fixed_prices(
@@ -191,7 +288,11 @@ impl Fleet {
 
         let mut center = prices.clone();
         let mut lower = f64::NEG_INFINITY;
-        let mut planes = Vec::new();
+        // Start at the original gradient step and let successful
+        // updates reduce damping. Bound the largest step along a
+        // flat direction by the square of the horizon times step.
+        let mut penalty = step.recip();
+        let minimum = (step * (h * h) as f64).recip();
 
         let mut response = vec![vec![0.; h]; self.units.len()];
         let mut best = Vec::new();
@@ -226,21 +327,36 @@ impl Fleet {
             if !value.is_finite() {
                 break;
             }
+
             if value > lower {
                 lower = value;
                 center.clone_from(&prices);
                 best.clone_from(&response);
-            }
-            if lower >= target {
-                break;
+
+                if lower >= target {
+                    break;
+                }
+
+                let Some(change) = self.price_change(&intervals, &response, slope, penalty) else {
+                    break;
+                };
+
+                for (p, d) in prices.iter_mut().zip(change) {
+                    *p += d;
+                }
+
+                penalty = (penalty * 0.5).max(minimum);
+            } else {
+                for (p, &x) in prices.iter_mut().zip(&center) {
+                    *p = p.midpoint(x);
+                }
+
+                penalty = (penalty * 2.).min(step.recip());
             }
 
-            planes.push(Plane {
-                intercept: value - dot(&slope, &prices),
-                slope,
-                weight: f64::from(planes.is_empty()),
-            });
-            prices = next(&mut planes, &center, step);
+            if prices == center || prices.iter().any(|p| !p.is_finite()) {
+                break;
+            }
         }
 
         lower.is_finite().then_some((lower, best))
@@ -303,6 +419,45 @@ mod tests {
             .sum();
 
         assert!(lower <= cost && cost - lower < 1e-10);
+    }
+
+    #[test]
+    fn fixed_prices_clear_a_ramp_block_against_a_flexible_unit() {
+        let mut slow = generator(3, true, 3);
+        slow.from = 1.;
+        slow.to = 2.;
+        let mut fast = generator(3, true, 3);
+        fast.from = 0.;
+        fast.to = 4.;
+        fast.rise = 4.;
+        fast.fall = 4.;
+        fast.linear = 8.;
+
+        let fleet = Fleet {
+            units: vec![slow, fast],
+            demand: vec![3., 5., 9.],
+        };
+
+        // Prices [-1, 3, 7] support outputs above minimum of
+        // [1, 2, 3] and [0, 1, 4], costing 22 and 27.5. Both
+        // ramps bind for the first unit. The second reaches its
+        // lower and upper limits at opposite ends of the horizon.
+        let mut work = Work {
+            nodes: 0,
+            limit: 128,
+            stop: &|| false,
+        };
+
+        let (lower, response) = fleet
+            .fixed_prices(&[7, 7], vec![0.; 3], 1., 100., &mut work)
+            .unwrap();
+
+        assert!(lower <= 49.5 && 49.5 - lower < 1e-10, "{lower}");
+
+        for t in 0..3 {
+            let total = 2. + response[0][t] + response[1][t];
+            assert!((total - fleet.demand[t]).abs() < 1e-6);
+        }
     }
 
     #[test]
