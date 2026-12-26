@@ -125,6 +125,7 @@ fn main() -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         return changed_costs(size, pairs, &devices, settings, input);
     }
+
     if cost_file.is_some() {
         return Err("--cost-file requires --updates".to_owned());
     }
@@ -183,16 +184,20 @@ fn read_costs(line: &str, n: usize) -> Result<(Vec<f64>, f64), String> {
         s.parse::<u64>()
             .map_err(|_| "expected unsigned integer costs".to_owned())
     });
+
     let missing = || "missing scale or optimum".to_owned();
     let scale = fields.next().ok_or_else(missing)??;
     let optimum = fields.next().ok_or_else(missing)??;
+
     if !matches!(scale, 32 | 65_536) || !(n as u64..=scale * n as u64).contains(&optimum) {
         return Err("invalid scale or optimum".to_owned());
     }
 
     let mut costs = Vec::with_capacity(n * n);
+
     for value in fields {
         let v = value?;
+
         if v == 0 || v > scale || costs.len() >= n * n {
             return Err("cost out of range or too many costs".to_owned());
         }
