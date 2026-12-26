@@ -6,7 +6,10 @@
 # ///
 """Regression checks for the mixed-integer cone benchmark and checker."""
 
+import csv
+import io
 import tempfile
+from contextlib import redirect_stdout
 from fractions import Fraction
 from itertools import product
 import unittest
@@ -119,6 +122,29 @@ class Misocp(unittest.TestCase):
                     result = mixed.jkopt(binary, self.model, self.integers, method, OPTIONS, directory)
                     checked = mixed.score(self.model, self.integers, result, 8, OPTIONS)
                     self.assertTrue(checked.accepted, (result, checked))
+
+    def test_paired_runs_alternate_and_check_both_answers(self):
+        case = {"name": "single", "copt_objective": "8"}
+        output = io.StringIO()
+        calls = []
+
+        def worker(exe, *args, **kwargs):
+            calls.append(exe.name)
+            x = np.array([1., 1., 1. if exe.name == "new" else 0.5])
+            return mixed.Result("Optimal", 1, 0.1, -1, -1, 0, x)
+
+        with (
+            patch("sys.argv", ["compare", "--jkopt-pair", "old", "new", "--rounds", "2"]),
+            patch.object(mixed, "cases", return_value=[case]),
+            patch.object(mixed, "load", return_value=(self.model, self.integers)),
+            patch.object(mixed, "jkopt", side_effect=worker),
+            redirect_stdout(output),
+        ):
+            mixed.main()
+        rows = list(csv.DictReader(output.getvalue().splitlines(), delimiter="\t"))
+        self.assertEqual(calls, ["old", "new", "new", "old"])
+        self.assertEqual([r["build"] for r in rows], ["before", "after", "after", "before"])
+        self.assertEqual([r["accepted"] for r in rows], ["False", "True", "True", "False"])
 
     def test_manifest(self):
         rows = mixed.cases()

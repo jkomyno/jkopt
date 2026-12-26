@@ -229,6 +229,9 @@ bounds have no Lean optimality proof.
   [Small enumeration and four column orders](benchmarks/hillclimb.md#conic-checks-in-original-coordinates)
   retained 188/188 feasible points. Both shuffles lost one numerical
   closure on `shortfall_100_2`.
+  [Repeated pricing checks](benchmarks/hillclimb.md#shortfall-portfolio-pricing)
+  on the ten portfolios passed 200/200 on each build and cut median
+  total solve time by 17.2%. Three new shuffles passed 30/30.
 - [ ] Investigate forced outer approximation on single-job service
   models with several tiers. At 1e-9 it reported numerical errors
   on twelve examples that automatic selection solved.

@@ -762,3 +762,47 @@ mise exec -- uv run --no-project --python 3.14 scripts/integer_trials.py "$befor
 mise exec -- uv run --no-project --python 3.14 scripts/integer_trials.py "$before" "$after" out/finalold --suites old
 mise exec -- python3 scripts/integer_summary.py out/final out/finalexact out/finalold
 ```
+
+## Shortfall portfolio pricing
+
+With only one asset left to choose, each candidate faces the same
+fixed assets. We computed their common multiplier interval once, deferred
+full pricing until a candidate survived and read prices in place. Reusing
+all parent prices unconditionally lost 83 solved cases on generated
+problems. Restricting that shortcut to one remaining slot still lost 11.
+We dropped both shortcuts.
+
+[Five alternating pairs](results/climb/portfolio-pairs.tsv) cover ten
+portfolios in the original order, reverse order and shuffles 317601 and
+317602. We compared `385b001` to the same build with only `10c8e73`,
+`6f2e30c` and `9beeac4`. Both default-feature builds met the one-second
+deadline, closed the gap and passed the reference check in 200/200
+solves each. Every paired objective matched. Three more shuffles
+(982451653, 961748941 and 15485863) passed 30/30 on the new build.
+
+Median total solve time over the 40 cases fell from 4.526 s (4.465–4.561)
+to 3.747 s (3.715–3.775), down 17.2%. Retired instructions per round
+fell from 83.30 to 70.64 billion, down 15.2%. Every pair used fewer
+instructions and 197/200 took less time. The counter covers the full
+process including input and output. Times come from the solve timer.
+
+For `shortfall_100_2`, median time over 20 pairs fell from 429 ms
+(380–436) to 310 ms (285–320). Shuffle 317601 visited 45,511 nodes
+instead of 51,023. The earlier deadline misses under load did not recur
+on either build. Another run under load had overlapping time ranges.
+
+Build the release `misocp` bench on each revision. On macOS, run the
+command below once as written and again with each `--column-order`.
+Omit `--instructions` on other platforms. For the last three shuffles
+use `--solver jkopt --binary "$after" --rounds 1` in place of the pair
+and its round count.
+
+```sh
+set --
+for i in 0 1 2 3 4 5 6 7 8 9
+do
+  set -- "$@" --case "shortfall_100_$i"
+done
+mise exec -- uv run --no-project scripts/compare_misocp.py "$@" \
+  --jkopt-pair "$before" "$after" --rounds 5 --instructions
+```

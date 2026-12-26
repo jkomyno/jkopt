@@ -11,6 +11,7 @@ import argparse
 import csv
 import gzip
 import math
+import re
 import subprocess
 import sys
 import tempfile
@@ -86,6 +87,7 @@ class Result(NamedTuple):
     bound: float | None
     cuts: int | None
     x: np.ndarray | None
+    instructions: int | None = None
 
 
 class Score(NamedTuple):
@@ -173,7 +175,7 @@ def scip(m, integers, options):
                   np.array([solver.getSolVal(solution, v) for v in x]) if solution is not None else None)
 
 
-def jkopt(binary, m, integers, method, options, directory):
+def jkopt(binary, m, integers, method, options, directory, *, instructions=False):
     model, columns, point = (directory / name for name in ("model", "integers", "point"))
     model.write_text(continuous.jkopt_input(m)[0])
     columns.write_text(" ".join(map(str, integers)))
@@ -182,6 +184,8 @@ def jkopt(binary, m, integers, method, options, directory):
                "--time-limit", str(options.time_limit), "--node-limit", str(options.node_limit),
                "--tolerance", str(options.tolerance), "--device", options.device,
                "--precision", options.precision]
+    if instructions:
+        command = ["/usr/bin/time", "-l", *command]
     try:
         run = subprocess.run(command, capture_output=True, text=True, timeout=3 * options.time_limit + 5)
     except subprocess.TimeoutExpired:
@@ -190,6 +194,12 @@ def jkopt(binary, m, integers, method, options, directory):
         print(run.stderr[-500:], file=sys.stderr)
         return Result(f"Exit{run.returncode}", 0, math.inf, None, None, None, None)
     row = next(csv.DictReader(run.stdout.splitlines(), delimiter="\t"))
+    count = None
+    if instructions:
+        match = re.search(r"(\d+)\s+instructions retired", run.stderr)
+        if not match:
+            raise ValueError("macOS time did not report retired instructions")
+        count = int(match[1])
     values = np.array([float(v) for v in point.read_text().split()]) if point.exists() else None
     seconds = float(row["seconds"])
     x = None
@@ -198,14 +208,19 @@ def jkopt(binary, m, integers, method, options, directory):
         x = values[1:] if values.size > 1 else None
     return Result(row["status"], int(row["nodes"]), seconds,
                   float(row["objective"]) if row["objective"] else None,
-                  float(row["bound"]) if row["bound"] else None, int(row["cuts"]), x)
+                  float(row["bound"]) if row["bound"] else None, int(row["cuts"]), x, count)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", action="append", choices=[row["name"] for row in cases()])
     parser.add_argument("--fetch-only", action="store_true", help="validate archives and Berkeley aliases")
-    parser.add_argument("--binary", type=Path)
+    binary = parser.add_mutually_exclusive_group()
+    binary.add_argument("--binary", type=Path)
+    binary.add_argument("--jkopt-pair", nargs=2, type=Path, metavar=("BEFORE", "AFTER"),
+                        help="alternate two builds for each case and method")
+    parser.add_argument("--instructions", action="store_true",
+                        help="include retired instructions for the full jkopt process on macOS")
     parser.add_argument("--time-limit", type=float, default=1.0)
     parser.add_argument("--node-limit", type=int, default=100000)
     parser.add_argument("--rounds", type=int, default=1)
@@ -214,8 +229,15 @@ def main():
     parser.add_argument("--device", choices=("cpu", "wgpu", "cuda"), default="cpu")
     parser.add_argument("--precision", choices=("f32", "f64"), default="f64")
     parser.add_argument("--method", choices=("auto", "oa", "separated"), action="append")
-    parser.add_argument("--solver", choices=("jkopt", "scip"), nargs="+", default=["jkopt", "scip"])
+    parser.add_argument("--solver", choices=("jkopt", "scip"), nargs="+")
     args = parser.parse_args()
+    if args.jkopt_pair or args.instructions:
+        if args.solver and args.solver != ["jkopt"]:
+            parser.error("--jkopt-pair and --instructions require jkopt alone")
+        args.solver = ["jkopt"]
+    if args.instructions and sys.platform != "darwin":
+        parser.error("--instructions requires macOS time")
+    args.solver = args.solver or ["jkopt", "scip"]
     if args.column_order not in (None, "reverse") and not args.column_order.isdecimal():
         parser.error("--column-order must be reverse or a nonnegative integer")
     if not (0 < args.time_limit < math.inf and 0 < args.tolerance < 1 and
@@ -237,11 +259,16 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         binary = args.binary
-        if binary is None and "jkopt" in args.solver:
+        if binary is None and not args.jkopt_pair and "jkopt" in args.solver:
             features = [] if args.device == "cpu" else [args.device]
             binary = bench_binary.build(directory, "misocp", features)
+        builds = list(zip(("before", "after"), args.jkopt_pair)) if args.jkopt_pair else [("", binary)]
         writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
         extra = ["column_order"] if args.column_order else []
+        if args.jkopt_pair:
+            extra.append("build")
+        if args.instructions:
+            extra.append("instructions")
         writer.writerow(["round", "name", "solver", "method", "device", "precision", "limit",
                          "node_limit", "tolerance", "status", "nodes", "seconds", "cuts", *Score._fields,
                          *extra])
@@ -252,19 +279,23 @@ def main():
                 if args.column_order:
                     model, integers, inverse = permute_columns(original, ids, args.column_order)
                 offset = (trial + i) % len(solvers)
-                for method in solvers[offset:] + solvers[:offset]:
+                order = builds[::-1] if (trial + i) % 2 else builds
+                pairs = ((method, build, exe) for method in solvers[offset:] + solvers[:offset]
+                         for build, exe in order)
+                for method, build, exe in pairs:
                     if method == "scip":
                         config = ["scip", "default", "cpu", "f64"]
                         result = scip(model, integers, args)
                     else:
                         config = ["jkopt", method, args.device, args.precision]
-                        result = jkopt(binary, model, integers, method, args, directory)
+                        result = jkopt(exe, model, integers, method, args, directory, instructions=args.instructions)
                     if inverse is not None and result.x is not None and result.x.shape == model.c.shape:
                         result = result._replace(x=result.x[inverse])
                     checked = score(original, ids, result, float(case["copt_objective"]), args)
+                    details = dict(column_order=args.column_order, build=build, instructions=result.instructions)
                     writer.writerow([trial + 1, case["name"], *config, args.time_limit, args.node_limit,
                                      args.tolerance, result.status, result.nodes, result.seconds,
-                                     result.cuts, *checked, *([args.column_order] if extra else [])])
+                                     result.cuts, *checked, *(details[key] for key in extra)])
                     sys.stdout.flush()
 
 
