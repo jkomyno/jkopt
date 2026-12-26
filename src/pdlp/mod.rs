@@ -2391,6 +2391,7 @@ mod tests {
             Bounds::nonnegative(2),
         )
         .unwrap();
+
         let settings = Settings {
             device: Device::Wgpu,
             precision: Precision::F32,

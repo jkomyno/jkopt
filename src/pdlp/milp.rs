@@ -859,6 +859,7 @@ fn solve(
     let first = hint.as_ref().map(|_| start.elapsed());
     let sign = problem.sense().sign();
     let cutoff = hint.as_ref().map(|p| p.objective);
+
     if let Some(control) = &control {
         control.report(Progress {
             incumbent: cutoff,
@@ -964,11 +965,13 @@ fn solve(
     }
 
     report(result.progress());
+
     if result.status == MilpStatus::NumericalError
         && let Some(control) = &control
     {
         control.clear_gap_times();
     }
+
     result.solve_time = start.elapsed();
 
     Ok(result)

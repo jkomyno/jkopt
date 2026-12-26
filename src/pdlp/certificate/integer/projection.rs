@@ -47,6 +47,7 @@ impl Projection {
 
     fn remove(&mut self, i: usize) -> Equation {
         let row = std::mem::take(&mut self.rows[i]);
+
         for &j in row.terms.keys() {
             if self.free[j] {
                 self.columns[j].remove(&i);
@@ -57,11 +58,14 @@ impl Projection {
 
     fn project(&mut self, j: usize, limit: usize) -> Option<()> {
         let ids = &self.columns[j];
+
         if ids.is_empty() || ids.len() > 64 {
             return Some(());
         }
+
         let mut upper = Vec::new();
         let mut lower = Vec::new();
+
         for &i in ids {
             match self.rows[i].terms[&j] {
                 1 => upper.push(i),
@@ -69,6 +73,7 @@ impl Projection {
                 _ => return Some(()),
             }
         }
+
         let equality = upper.iter().find_map(|&i| {
             let a = &self.rows[i];
             lower
@@ -85,6 +90,7 @@ impl Projection {
                 })
                 .map(|k| (i, k))
         });
+
         if equality.is_none() && (limit == 0 || upper.len() * lower.len() > limit) {
             return Some(());
         }
@@ -96,6 +102,7 @@ impl Projection {
                 if equality.is_some_and(|(a, b)| i != a && k != b) {
                     continue;
                 }
+
                 let mut row = self.rows[i].clone();
                 row.subtract(&self.rows[k], 1, -1)?;
                 self.insert(row)?;
@@ -109,10 +116,12 @@ impl Projection {
         } else {
             upper.clone()
         };
+
         let mut bounds = Vec::new();
 
         for i in upper.into_iter().chain(lower) {
             let row = self.remove(i);
+
             if keep.contains(&i) {
                 bounds.push(row);
             }
@@ -128,6 +137,7 @@ fn project(p: &Problem, bits: i32, expired: impl Fn() -> bool) -> Option<Project
     let free = (0..p.num_vars())
         .map(|j| v.lower()[j].is_infinite() && v.upper()[j].is_infinite())
         .collect();
+
     let mut system = Projection {
         rows: Vec::new(),
         columns: vec![BTreeSet::new(); p.num_vars()],
@@ -135,6 +145,7 @@ fn project(p: &Problem, bits: i32, expired: impl Fn() -> bool) -> Option<Project
         lifts: Vec::new(),
         capacity: MAX_ENTRIES,
     };
+
     for i in 0..p.num_rows() {
         if i % 256 == 0 && expired() {
             return None;
@@ -153,6 +164,7 @@ fn project(p: &Problem, bits: i32, expired: impl Fn() -> bool) -> Option<Project
                 terms: BTreeMap::new(),
                 rhs: integer(side, bits)?,
             };
+
             for (&j, &value) in cols.iter().zip(a) {
                 row.terms.insert(j as usize, integer(value * sign, 0)?);
             }
@@ -163,13 +175,16 @@ fn project(p: &Problem, bits: i32, expired: impl Fn() -> bool) -> Option<Project
     // Substitute equalities first. Increase the per-column fill bound
     // only after cheaper eliminations have removed their neighbors.
     let mut order: Vec<_> = (0..p.num_vars()).filter(|&j| system.free[j]).collect();
+
     for limit in [0, 0, 1, 2, 4, 8, 16, 32] {
         order.retain(|&j| !system.columns[j].is_empty());
         order.sort_by_key(|&j| system.columns[j].len());
+
         for &j in &order {
             if expired() {
                 return None;
             }
+
             system.project(j, limit)?;
         }
     }
@@ -187,10 +202,12 @@ fn reduced_lp(
     let v = p.var_bounds();
     // Merge duplicate left sides and retain the strongest upper bound.
     let mut reduced = BTreeMap::new();
+
     for (i, row) in rows.into_iter().enumerate() {
         if i % 256 == 0 && expired() {
             return None;
         }
+
         if row.terms.is_empty()
             || (row.rhs >= 0
                 && row
@@ -203,14 +220,17 @@ fn reduced_lp(
         let rhs = reduced.entry(row.terms).or_insert(row.rhs);
         *rhs = (*rhs).min(row.rhs);
     }
+
     let mut map = vec![None; p.num_vars()];
     let mut active = Vec::new();
     let mut rhs = Vec::new();
     let mut entries = Vec::new();
+
     for (row, mut bound) in reduced {
         if expired() {
             return None;
         }
+
         for (j, a) in row {
             bound = bound.checked_sub(a.checked_mul(shift[j])?)?;
             let k = *map[j].get_or_insert_with(|| {
@@ -219,8 +239,10 @@ fn reduced_lp(
             });
             entries.push((rhs.len(), k, a as f64));
         }
+
         rhs.push((bound as f64 / unit as f64 * GRID).floor() / GRID);
     }
+
     let select = |s: &[f64], sign: f64| {
         active
             .iter()
@@ -236,6 +258,7 @@ fn reduced_lp(
         Bounds::new(select(v.lower(), -1.), select(v.upper(), 1.)).ok()?,
     )
     .ok()?;
+
     Some((phase, active))
 }
 
@@ -248,6 +271,7 @@ fn repair_singletons(
 ) -> Option<()> {
     let b = p.row_bounds();
     let v = p.var_bounds();
+
     // A one-sided singleton can move toward its favorable endpoint
     // without disturbing any other row, absorbing last-bit violations.
     for i in 0..p.num_rows() {
@@ -255,16 +279,20 @@ fn repair_singletons(
             return None;
         }
         let (js, a) = p.constraints().row(i);
+
         if b.lower()[i].is_finite() == b.upper()[i].is_finite() {
             continue;
         }
         for (&j, &coef) in js.iter().zip(a) {
             let j = j as usize;
+
             if incidence[j] != 1 {
                 continue;
             }
+
             let up = (coef > 0.) == b.lower()[i].is_finite();
             let endpoint = if up { v.upper()[j] } else { v.lower()[j] };
+
             if endpoint.is_finite() {
                 if let Some(t) = integer(endpoint, 0) {
                     x[j] = t.checked_mul(denominator)?;
@@ -305,23 +333,29 @@ pub(in crate::pdlp) fn projected_anchor(
             .filter(|x| x.is_finite()),
     )?;
     let unit = integer(1., bits)?;
+
     // A repeated column can carry the common offset of many rows.
     // Translate before rounding to keep equal and opposite sums at zero.
     let mut shift = vec![0i128; p.num_vars()];
+
     let mut incidence = vec![0usize; p.num_vars()];
+
     for j in p.constraints().col_idx() {
         incidence[*j as usize] += 1;
     }
+
     for i in 0..p.num_rows() {
         if i % 256 == 0 && expired() {
             return None;
         }
         let (js, a) = p.constraints().row(i);
+
         if !js.is_empty() && b.upper()[i].is_finite() && b.upper()[i] != 0. {
             let (&j, &coef) = js
                 .iter()
                 .zip(a)
                 .max_by_key(|&(&j, _)| incidence[j as usize])?;
+
             if coef.abs() == 1. {
                 shift[j as usize] = integer(b.upper()[i] * coef, bits)?;
             }
@@ -334,7 +368,9 @@ pub(in crate::pdlp) fn projected_anchor(
     // Use one integer denominator for the vertex and the eliminated rows.
     let factor = unit / gcd(unit, q);
     let denominator = q.checked_mul(factor)?;
+
     let mut x = vec![0i128; p.num_vars()];
+
     for (j, value) in active.into_iter().zip(point) {
         x[j] = value
             .checked_mul(factor)?
@@ -344,10 +380,13 @@ pub(in crate::pdlp) fn projected_anchor(
         if expired() {
             return None;
         }
+
         let mut limit = i128::MAX;
         let sign = rows.first()?.terms[&j];
+
         for row in rows {
             let mut value = row.rhs.checked_mul(denominator / unit)?;
+
             for (&k, &a) in &row.terms {
                 value = value.checked_sub(a.checked_mul(x[k])?)?;
             }
@@ -397,11 +436,13 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
+
         let ray = [0., 0., 0., 1.];
         let mut settings = Settings {
             iteration_limit: 0,
             ..Settings::default()
         };
+
         let mut used = 0;
         assert!(projected_anchor(&p, &ray, &settings, Instant::now(), &mut used).is_none());
         assert_eq!(used, 0);

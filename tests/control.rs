@@ -140,11 +140,13 @@ fn gap_times_include_presolve_and_reset_between_solves() {
         Bounds::new(vec![0.], vec![1.]).unwrap(),
     )
     .unwrap();
+
     let control = Control::new();
     let answer = solve_milp(&problem, &[0], controlled(&control), 10).unwrap();
     assert_eq!(answer.status, MilpStatus::Optimal);
 
     let times = control.progress().gap_times;
+
     for time in times {
         let time = time.expect("a proof reaches every gap target");
         assert!(time >= answer.first_incumbent_time.unwrap());

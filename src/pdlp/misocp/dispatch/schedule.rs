@@ -158,6 +158,7 @@ impl Residual<'_> {
             .supply
             .segments
             .partition_point(|s| self.volume(s) <= demand);
+
         let s = &self.supply.segments[k - 1];
         let cost = s.cost - self.variable(self.output(s.price));
         let slope = self.slope(s);
@@ -193,6 +194,7 @@ impl Residual<'_> {
             .map_or(self.supply.max - self.minimum - self.capacity, |next| {
                 self.volume(next)
             });
+
         let other = self.slope(s);
         let q = (demand - self.volume(s) + other * (s.price - base)) / (1. + other / slope);
         q.max(demand - end).max(0.)

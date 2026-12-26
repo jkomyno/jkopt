@@ -78,6 +78,7 @@ pub(super) fn trial(
         if rhs.abs() > 10_000. || (rhs - rhs.round()).abs() > tolerance {
             return None;
         }
+
         let (js, vs) = a.row(i);
 
         for (&j, &v) in js.iter().zip(vs) {
@@ -106,6 +107,7 @@ pub(super) fn trial(
         .map(|v| v.abs())
         .fold(0., f64::max)
         .max(f64::MIN_POSITIVE);
+
     let price = |j: usize| (p.sense().sign() * p.objective()[j] / scale * 1024.).round() as i64;
     let mut rows = Vec::with_capacity(m);
 
@@ -307,6 +309,7 @@ mod tests {
             )
             .unwrap()
         };
+
         let ids = [3, 4];
         let point = trial(&p(1.), &ids, 1e-8, || false).unwrap();
         assert_eq!(point.x, [3., 1., 0., 1., 1.]);

@@ -206,6 +206,7 @@ impl Control {
         }
 
         let mut elapsed = None;
+
         for (limit, time) in [0.1, 0.01, 0.001, 0.0001]
             .into_iter()
             .zip(&self.shared.gap_times)
@@ -213,6 +214,7 @@ impl Control {
             if gap > limit {
                 break;
             }
+
             if time.load(Relaxed) == UNREACHED {
                 let ns = elapsed.get_or_insert_with(|| start.elapsed().as_nanos() as u64);
                 time.store(*ns, Relaxed);

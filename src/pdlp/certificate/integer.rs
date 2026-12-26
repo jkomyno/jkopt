@@ -143,6 +143,7 @@ impl Equation {
             let value = self.terms.entry(j).or_default();
             *value = value.checked_sub(u.checked_mul(b)?)?;
         }
+
         self.terms.retain(|_, v| *v != 0);
 
         let g = self.terms.values().copied().fold(self.rhs, gcd);
@@ -288,6 +289,7 @@ fn reconstruct(
         if i % 256 == 0 && expired() {
             return None;
         }
+
         if s == BasisStatus::Basic {
             continue;
         }
@@ -362,6 +364,7 @@ pub(in crate::pdlp) fn recover(
     if rewarding.next().is_some() {
         cone.set_objective(vec![0.; active.len()]).ok()?;
     }
+
     lo[j] = -cost.signum();
     hi[j] = lo[j];
     cone.set_var_bounds(Bounds::new(lo, hi).ok()?).ok()?;
@@ -412,8 +415,10 @@ pub(in crate::pdlp) fn on_grid(
         if j % 256 == 0 && expired() {
             return None;
         }
+
         q *= super::denominator(v * q, 1e-8, (1u64 << 32) as f64 / q)?;
     }
+
     let numerators = point
         .iter()
         .map(|&v| integer((v * q).round(), 0))
@@ -496,6 +501,7 @@ mod tests {
         let entries = [(0, 0, 3.)]
             .into_iter()
             .chain((1..300).flat_map(|i| [(i, i, 1.), (i, i - 1, -1.)]));
+
         let mut p = Problem::minimize(
             cost,
             Csr::from_triplets(300, 301, entries).unwrap(),
@@ -664,6 +670,7 @@ mod tests {
             terms: BTreeMap::from([(0, a), (1, b)]),
             rhs,
         };
+
         let a = vec![row(3, 1, 1), row(1, -2, 0)];
         let (x, q) = eliminate(a.clone(), || false).unwrap();
         assert_eq!(3 * x[0] + x[1], q);

@@ -1163,9 +1163,11 @@ fn interior_anchor(
             {
                 return None;
             }
+
             sums = true;
         }
     }
+
     if !sums || spent.0 >= budget.iteration_limit || budget.expired(start) {
         return None;
     }
@@ -1174,6 +1176,7 @@ fn interior_anchor(
     if result.status != Status::Optimal || budget.expired(start) {
         return None;
     }
+
     // About one hundred times the requested residual on a unit sum.
     // The correction LP permits one grid unit per coordinate.
     let grid = (1u64 << 20) as f64;
@@ -1186,6 +1189,7 @@ fn interior_anchor(
         start,
         &mut spent.0,
     )?;
+
     certificate::integer::on_grid(problem, &point, grid, direction, || budget.expired(start))
 }
 
@@ -1248,6 +1252,7 @@ fn recover_anchor(
     if spent.0 >= budget.iteration_limit || budget.expired(start) {
         return None;
     }
+
     let mut simplex = super::simplex::Simplex::new(&phase).ok()?;
     let result = simplex.solve_after(&phase, &budget, start, spent.0);
     spent.0 = result.iterations;
@@ -1464,6 +1469,7 @@ fn correct_anchor(
     let mut budget = budget.clone();
     budget.iteration_limit = budget.iteration_limit.min(iterations.saturating_add(8192));
     let mut point = grid_point(problem, phase, x, GRID, &budget, start, iterations)?;
+
     if certificate::is_feasible(problem, &point) {
         return Some(point);
     }
@@ -1649,6 +1655,7 @@ fn reduced_phase(
     if problem.num_rows() < 1024 || expired() {
         return None;
     }
+
     // When most variables are free, the strongest dual prices can
     // localize a conflict even when no finite box can be propagated.
     // Keep at most an eighth of the rows for this auxiliary search.
@@ -1737,6 +1744,7 @@ fn selected_phase(
     if rows.is_empty() || expired() {
         return None;
     }
+
     let b = problem.row_bounds();
     let matrix = problem.constraints();
     let mut offsets = vec![0];
@@ -1747,6 +1755,7 @@ fn selected_phase(
         if k % 256 == 0 && expired() {
             return None;
         }
+
         let (cols, coeffs) = matrix.row(i);
         indices.extend_from_slice(cols);
         values.extend_from_slice(coeffs);
@@ -1779,6 +1788,7 @@ fn phase_one_proof(
     } else {
         (2 * (problem.num_rows() as u64 + problem.num_vars() as u64)).clamp(32_768, 65_536)
     };
+
     budget.iteration_limit =
         *iterations + ((settings.iteration_limit - *iterations) / 2).min(pivots);
 
@@ -1858,6 +1868,7 @@ fn elastic_proof(
     let presolve::Reduction::Tightened(tight) = presolve::propagate(problem, None, expired) else {
         return None;
     };
+
     let newly_fixed = (0..n)
         .filter(|&j| {
             vars.upper()[j] - vars.lower()[j] > 1e-8 && tight.upper()[j] - tight.lower()[j] <= 1e-8
@@ -1897,8 +1908,10 @@ fn elastic_proof(
 
     let mut costs = vec![0.; n];
     costs.push(1.);
+
     let mut lower = tight.lower().to_vec();
     let mut upper = tight.upper().to_vec();
+
     lower.push(0.);
     upper.push(f64::INFINITY);
     let phase = Problem::minimize(
@@ -2094,6 +2107,7 @@ impl Session {
         } else {
             settings.tolerance
         };
+
         let mut tried_phase = false;
         let mut best: Option<(Vec<f64>, Vec<f64>, Kkt)> = None;
 
@@ -2544,6 +2558,7 @@ mod tests {
         // in total. The last row fixes three other columns to zero.
         let entries =
             (0..3).flat_map(|i| [(i, i, 1.), (i, (i + 1) % 3, 1.), (3, i, 1.), (4, i + 3, 1.)]);
+
         let rows = |total| {
             Bounds::new(
                 vec![1., 1., 1., total, f64::NEG_INFINITY],
@@ -2562,10 +2577,12 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
+
         let settings = Settings {
             iteration_limit: 1024,
             ..Settings::default()
         };
+
         let mut spent = (0, 0);
         let proof = elastic_proof(&p, &settings, Instant::now(), &mut spent).unwrap();
         assert!(spent.0 > 0 && spent.0 <= settings.iteration_limit / 2);
@@ -2587,6 +2604,7 @@ mod tests {
             Bounds::free(2),
         )
         .unwrap();
+
         let trial = |prices: &[f64]| {
             phase_one_proof(
                 &p,
@@ -2596,6 +2614,7 @@ mod tests {
                 &mut 400,
             )
         };
+
         let mut prices = vec![1.; 1024];
         prices[1023] = 0.;
         assert!(trial(&prices).is_none());
@@ -2647,6 +2666,7 @@ mod tests {
             iteration_limit: 6,
             ..Settings::default()
         };
+
         let direction = [0., 0., 1.];
         assert!(
             interior_anchor(
@@ -2787,6 +2807,7 @@ mod tests {
             Bounds::at_most(vec![2.; 17]).unwrap(),
         )
         .unwrap();
+
         let settings = Settings {
             tolerance: 1e-4,
             iteration_limit: 1000,
@@ -3397,6 +3418,7 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
+
         let settings = Settings {
             iteration_limit: 3000,
             ..Settings::default()

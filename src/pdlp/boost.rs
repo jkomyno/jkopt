@@ -830,6 +830,7 @@ mod tests {
                 bounds,
             )
             .unwrap();
+
             // The four shares of this price difference are each too small
             // to change any stored multiplier.
             let price = sign * large;
@@ -837,6 +838,7 @@ mod tests {
                 x: vec![0.],
                 y: vec![price, price, price, sign * large.next_down()],
             };
+
             let mut products = Products::default();
             let before = kkt::evaluate(&p, &point.x, &point.y, &mut products);
             assert!(before.dual > target);
@@ -868,6 +870,7 @@ mod tests {
                 Bounds::nonnegative(3),
             )
             .unwrap();
+
             let mut point = Point { x: vec![0.; 3], y };
             let mut products = Products::default();
             let target = 1e-8;
