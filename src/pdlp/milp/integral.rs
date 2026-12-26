@@ -409,6 +409,65 @@ fn opposing(
     Some(())
 }
 
+// Fixing the integer columns leaves an independent interval for each
+// priced continuous variable when every incident row has just that one
+// continuous term with a unit coefficient. Integral endpoints put the
+// cheapest completion on the same cost grid in every integer branch.
+fn objective_step(p: &Problem, discrete: &[bool], expired: &impl Fn() -> bool) -> Option<i64> {
+    let integral = |b: &Bounds, i: usize| {
+        [b.lower()[i], b.upper()[i]]
+            .into_iter()
+            .all(|v| v.is_infinite() || v.fract() == 0.)
+    };
+
+    let mut step = 0;
+    let mut mixed = false;
+
+    for (j, &c) in p.objective().iter().enumerate() {
+        if c == 0. {
+            continue;
+        }
+        if c.fract() != 0. || c.abs() > (1_u64 << 51) as f64 {
+            return None;
+        }
+
+        if !discrete[j] {
+            if !integral(p.var_bounds(), j) {
+                return None;
+            }
+
+            mixed = true;
+        }
+
+        step = gcd(step, c.abs() as i64);
+    }
+
+    if mixed {
+        for i in 0..p.num_rows() {
+            if i % 128 == 0 && expired() {
+                return None;
+            }
+            let (cols, values) = p.constraints().row(i);
+            let Some(k) = cols
+                .iter()
+                .position(|&j| !discrete[j as usize] && p.objective()[j as usize] != 0.)
+            else {
+                continue;
+            };
+
+            if values[k].abs() != 1.
+                || !integral(p.row_bounds(), i)
+                || values.iter().any(|a| a.fract() != 0.)
+                || cols.iter().any(|&j| j != cols[k] && !discrete[j as usize])
+            {
+                return None;
+            }
+        }
+    }
+
+    (step > 0).then_some(step)
+}
+
 pub(super) struct Cuts {
     pub rows: Bounds,
     pub matrix: Option<Csr<f64>>,
@@ -431,21 +490,7 @@ impl Cuts {
             discrete[j] = true;
         }
 
-        let objective_step = problem
-            .objective()
-            .iter()
-            .zip(discrete.iter())
-            .try_fold(0, |d, (&c, &integer)| {
-                if c == 0. {
-                    Some(d)
-                } else if integer && c.fract() == 0. && c.abs() <= (1_u64 << 51) as f64 {
-                    Some(gcd(d, c.abs() as i64))
-                } else {
-                    None
-                }
-            })
-            .filter(|&step| step > 0);
-
+        let objective_step = objective_step(problem, &discrete, &expired);
         let mut lower = problem.row_bounds().lower().to_vec();
         let mut upper = problem.row_bounds().upper().to_vec();
         let mut parity = Vec::new();

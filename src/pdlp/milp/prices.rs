@@ -18,7 +18,7 @@ pub(super) fn project(p: &Problem, prices: &mut [f64]) {
     }
 }
 
-// If every priced variable is integer, c'x is a multiple of the gcd.
+// The cheapest completion of every integer assignment lies on the cost grid.
 // Recompute the dual minimum without the offset, rounding outwards after
 // each fused operation. A one-ulp overestimate must never cross a multiple.
 fn objective_cut(p: &Problem, vars: &Bounds, y: &[f64], step: i64) -> Option<f64> {

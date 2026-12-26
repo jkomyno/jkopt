@@ -22,3 +22,21 @@ The original 16 optional selections still had 22 total excess and
 mise exec -- cargo bench --locked -p jkopt --features direct --bench known_optima -- mixed
 mise exec -- cargo bench --locked -p jkopt --features direct --bench known_optima -- mixed-required
 ```
+
+### Integral overtime costs
+
+Fix the integer variables. If each priced continuous variable has
+integral finite bounds and every row that touches it has integral
+data, a unit coefficient on that variable and no other continuous
+term, its cheapest finite endpoint is integral. This permits the same
+rounding of a certified objective bound as for integer costs. The
+offset stays outside the rounding. Fractional data and coupled slacks
+continue to use the continuous bound.
+
+In [five alternating pairs](results/climb/mixed-endpoints.tsv),
+`mixed0` is the control at `5793580` and `mixed1` uses that rule.
+The file records the values shared by all five runs. At one node, 24
+of 48 bounds improved, none weakened and all objectives stayed the
+same. The sum of bound shortfalls fell from 136.593793 to 122.856587.
+Proofs rose from 13 to 14. With a 2,500-node cap, all 48 still closed
+and total nodes fell from 877 to 680. These are counts of search work.

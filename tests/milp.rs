@@ -1996,6 +1996,67 @@ fn objective_cut_uses_cost_gcd_and_excludes_the_offset() {
 }
 
 #[test]
+fn continuous_overtime_has_an_integral_cheapest_endpoint_for_each_job_count() {
+    for (sign, build) in [
+        (1., Problem::minimize as fn(_, _, _, _) -> _),
+        (-1., Problem::maximize),
+    ] {
+        let p = build(
+            vec![-3. * sign, 6. * sign],
+            Csr::from_triplets(1, 2, [(0, 0, 3.), (0, 1, -1.)]).unwrap(),
+            Bounds::at_most(vec![5.]).unwrap(),
+            Bounds::new(vec![0.; 2], vec![5., 10.]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(0.125)
+        .unwrap();
+
+        let result =
+            solve_milp_with_hint(&p, &[0], Settings::default(), 1, Some(&[1., 0.])).unwrap();
+
+        let optimum = 0.125 - 3. * sign;
+        assert_eq!(result.status, MilpStatus::Optimal, "{result:?}");
+        assert_eq!(result.incumbent.unwrap().objective, optimum);
+        assert!((result.best_bound.unwrap() - optimum).abs() <= 1e-12);
+    }
+}
+
+#[test]
+fn fractional_overtime_endpoints_keep_the_continuous_bound() {
+    for (load, coefficient, rhs, slack, floor) in [
+        (2., 2., 1., 0., 0.),
+        (2., 1., 1.5, 0., 0.),
+        (1.5, 1., 1., 0., 0.),
+        (2., 1., 1., 0.5, 0.),
+        (2., 1., 2., 0., 0.5),
+    ] {
+        let mut row = vec![(0, 0, load), (0, 1, -coefficient)];
+
+        if slack > 0. {
+            row.push((0, 2, -1.));
+        }
+
+        let p = Problem::minimize(
+            vec![-1., 1., 0.],
+            Csr::from_triplets(1, 3, row).unwrap(),
+            Bounds::at_most(vec![rhs]).unwrap(),
+            Bounds::new(vec![0., floor, 0.], vec![1., 2., slack]).unwrap(),
+        )
+        .unwrap();
+
+        for budget in [1, 100] {
+            let result = solve_milp(&p, &[0], Settings::default(), budget).unwrap();
+            assert!(result.best_bound.unwrap() <= -0.5 + 1e-12, "{result:?}");
+
+            if budget == 100 {
+                assert_eq!(result.status, MilpStatus::Optimal);
+                assert_eq!(result.incumbent.unwrap().objective, -0.5);
+            }
+        }
+    }
+}
+
+#[test]
 fn root_cuts_prove_a_fixed_charge_node_with_fractional_capacities() {
     // Three arcs with capacity 10.5 meet a demand of 7.25 and cost 10, 11
     // and 12 to open. The relaxation opens the cheapest arc 0.69 for 6.9.
