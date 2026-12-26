@@ -3426,3 +3426,36 @@ mise exec -- uv run --no-project scripts/check_renewals.py "$before" "$after" \
 Repeat with `benchmarks/transfer.tsv` for `neos-2652786-brda`.
 Set `--row-order` and `--column-order` to the same value to
 repeat each permutation.
+
+## Production with a setup charge
+
+### Independent bound on 300 periods
+
+On `supportcase20` the [exported schedule](results/climb/lot-point.tsv)
+produces 15,107 units. The 66 starts cost 26,400 and storage costs
+19,192, for a total of 45,592. The largest lot is 361 units and
+the most stock carried is 261. [The checker](../scripts/prove_lots.py)
+verifies the input digest, objective, 903 variables and 903 constraints
+with integer arithmetic. The data and exported values are exactly
+representable in binary64.
+
+Dropping production and storage ceilings gives a lower bound. Keep
+the requirement to open a period before producing in it. For fixed
+opening dates each demand can be supplied on the last open date up
+to that demand. Moving production later only saves storage, and
+any terminal surplus can be removed. This argument also covers
+continuous production. The best cost through period `t` is therefore
+the minimum over starts `s` of the best cost through `s−1`, one
+setup for positive demand in `s..t` and the sum of `(j−s) demand[j]`
+over those periods. A range of zero demand can be skipped for free.
+
+The [prefix bounds](results/climb/lot-proof.tsv) end at 45,592
+after checking 45,150 intervals. `last_start` belongs to the
+relaxed prefix. The remaining columns describe the actual
+capacitated schedule, which attains the same final cost.
+No reference objective enters the calculation.
+
+```sh
+mise exec -- python3 scripts/prove_lots.py
+mise exec -- python3 scripts/test_prove_lots.py
+```
