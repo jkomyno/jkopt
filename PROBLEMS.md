@@ -114,7 +114,9 @@ builds on the [plate study](benchmarks/plates.md),
    now proves both orders of 10554, 10559 and 10631. The 200
    nine-vehicle orders all closed. On 300 new nine-vehicle seeds,
    on-time optima rose from 571 to 583 of 600. Seventeen timeouts
-   remain. Recheck 10727 and 10942. Reserve seeds above 10950.
+   remain. In [15 more pairs per order](benchmarks/hillclimb.md#replaying-both-orders-on-fresh-schedules),
+   median costs tied on 10727 and 10942 in both orders. All 120
+   calls timed out. Reserve seeds above 10950.
 6. **Close the ten remaining [MISOCP gaps](#mixed-integer-conic-programs).**
    Every remaining timeout is a unit-commitment model. Test stronger bounds
    for partial schedules while retaining the checked incumbent and sharing

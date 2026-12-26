@@ -1110,6 +1110,17 @@ from 640 to 642 and forward 10942 from 643 to 646. Across 15 further
 pairs the medians tied at 644 and 646. All 120 calls in the latter
 check timed out. The two reference values are 633 and 641.
 
+The [sensitivity rows](results/climb/fleet-paired.tsv) also cover
+the opposite order for each seed. Each cell below is the median
+of 15 calls. The reference gives the optimum in either order.
+
+| Seed | Order | Before | After | Reference |
+| --- | --- | ---: | ---: | ---: |
+| 10727 | Forward | 641 | 641 | 633 |
+| 10727 | Reverse | 644 | 644 | 633 |
+| 10942 | Forward | 646 | 646 | 641 |
+| 10942 | Reverse | 651 | 651 | 641 |
+
 ### Independent slots
 
 The early search slowed down the [456 independent
