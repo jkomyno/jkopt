@@ -7,6 +7,8 @@ use super::{Fleet, Problem, Unit, Work};
 
 mod exchange;
 
+use exchange::Exchange;
+
 #[derive(Clone)]
 struct Plan {
     mask: u64,
@@ -691,7 +693,7 @@ impl Fleet {
                 }
             }
             for _ in 0..12 {
-                if !work.take() || !self.exchange(&mut plan, &choices, work.stop) {
+                if !work.take() || !self.exchange(&mut plan, &choices, work.stop, Exchange::Pair) {
                     break;
                 }
             }
@@ -802,6 +804,39 @@ impl Fleet {
             // The incumbent's own bound is conditional on its masks.
             // A global bound must also account for every other schedule.
             refine(&masks, &mut value, work);
+
+            // One shutdown can require two simultaneous starts. Check
+            // this larger neighborhood only around the best commitment.
+            let mut plan: Vec<_> = self
+                .units
+                .iter()
+                .zip(&masks)
+                .map(|(g, &mask)| Plan::new(g, mask))
+                .collect();
+
+            for _ in 0..5 {
+                if bound.is_some_and(|b| value - b <= tol * value.abs().max(1.))
+                    || !work.take()
+                    || !self.exchange(&mut plan, &choices, work.stop, Exchange::Triple)
+                {
+                    break;
+                }
+                for _ in 0..4 {
+                    if !work.take()
+                        || !self.exchange(&mut plan, &choices, work.stop, Exchange::Pair)
+                    {
+                        break;
+                    }
+                }
+
+                let trial: Vec<_> = plan.iter().map(|z| z.mask).collect();
+                let previous = value;
+                refine(&trial, &mut value, work);
+
+                if value >= previous {
+                    break;
+                }
+            }
 
             if let Some(b) = bound
                 && value - b > tol * value.abs().max(1.)
