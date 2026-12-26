@@ -222,11 +222,16 @@ impl Choices {
     // Split each extra reduced cost among just the hours changed from
     // the cheapest path. Each hour can then choose a different offer.
     // The shares sum to at most the original extra cost.
-    fn project(&self, prices: Capacity) -> [Vec<(f64, f64)>; PEAKS] {
+    fn project(&self, prices: Capacity, work: &Work<'_>) -> Option<[Vec<(f64, f64)>; PEAKS]> {
         let base = self.offers[0].capacity;
         let mut columns = std::array::from_fn(|_| Vec::<(f64, f64)>::new());
+        let mut rows = Vec::with_capacity(self.offers.len());
 
-        for offer in &self.offers {
+        for (i, offer) in self.offers.iter().enumerate() {
+            if i.is_multiple_of(256) && (work.stop)() {
+                return None;
+            }
+
             let mut total = 0.;
 
             for j in 0..PEAKS {
@@ -234,6 +239,9 @@ impl Choices {
                     total = (total + prices[j]).next_up();
                 }
             }
+
+            // One index per hour, at most MAX_STATES distinct offers.
+            let mut row = [0_u16; PEAKS];
 
             for j in 0..PEAKS {
                 let q = offer.capacity[j];
@@ -245,17 +253,64 @@ impl Choices {
                         .max(0.)
                 };
 
-                let cost = prices[j].mul_add(q, share).next_down();
+                let column = &mut columns[j];
 
-                if let Some((_, v)) = columns[j].iter_mut().find(|(cap, _)| *cap == q) {
-                    *v = v.min(cost);
+                row[j] = if let Some(k) = column.iter().position(|&(v, _)| v == q) {
+                    column[k].1 = column[k].1.min(share);
+                    u16::try_from(k).ok()?
                 } else {
-                    columns[j].push((q, cost));
-                }
+                    column.push((q, share));
+                    u16::try_from(column.len() - 1).ok()?
+                };
+            }
+
+            rows.push((offer.reduced, row));
+        }
+
+        // Taking a minimum at each capacity can leave part of the
+        // offer's cost unused. Track what can still be charged.
+        for (spare, row) in &mut rows {
+            for j in 0..PEAKS {
+                *spare = (*spare - columns[j][row[j] as usize].1).next_down().max(0.);
             }
         }
 
-        columns
+        // In descending premium order, raise each charge by at most
+        // the smallest amount available in every offer using it.
+        // Keep the capacity of the cheapest path free of extras.
+        for (j, column) in columns.iter_mut().enumerate() {
+            if column.len() == 1 || prices[j] == 0. {
+                continue;
+            }
+
+            if (work.stop)() {
+                return None;
+            }
+
+            let mut extra = vec![f64::INFINITY; column.len()];
+            extra[0] = 0.;
+
+            for &(spare, row) in &rows {
+                let k = row[j] as usize;
+                extra[k] = extra[k].min(spare);
+            }
+
+            for ((_, share), &delta) in column.iter_mut().zip(&extra) {
+                *share = share.max((*share + delta).next_down());
+            }
+
+            for (spare, row) in &mut rows {
+                *spare = (*spare - extra[row[j] as usize]).next_down().max(0.);
+            }
+        }
+
+        for (column, price) in columns.iter_mut().zip(prices) {
+            for (capacity, cost) in column {
+                *cost = price.mul_add(*capacity, *cost).next_down();
+            }
+        }
+
+        Some(columns)
     }
 }
 
@@ -744,7 +799,7 @@ impl Relaxation {
                 return None;
             }
 
-            let columns = unit.project(premiums);
+            let columns = unit.project(premiums, work)?;
             let tail = suffix.last()?;
             let mut curves = Vec::with_capacity(PEAKS);
 
@@ -839,6 +894,47 @@ mod tests {
         );
         assert!(visited.into_iter().all(|v| v));
         assert_eq!(work.nodes, 15);
+    }
+
+    #[test]
+    fn cheaper_single_hour_offer_leaves_room_to_charge_the_second_hour() {
+        use super::{Choices, Offer};
+
+        // Serving the first load alone costs one. Serving either
+        // the second alone or both costs one hundred. Equal shares
+        // would charge only 1 + 50 for the two loads together.
+        let offer = |first, second, cost| {
+            let mut capacity = [0.; PEAKS];
+            capacity[0] = first;
+            capacity[1] = second;
+
+            Offer {
+                capacity,
+                reduced: cost,
+                mask: 0,
+            }
+        };
+
+        let offers = vec![
+            Offer::default(),
+            offer(1., 0., 1.),
+            offer(1., 1., 100.),
+            offer(0., 1., 100.),
+        ];
+
+        let prices = [1.; PEAKS];
+        let bids = Choices::new(0, offers, prices, 101., true);
+        let work = Work {
+            nodes: 0,
+            limit: 1,
+            stop: &|| false,
+        };
+        let projection = bids.project(prices, &work).unwrap();
+
+        // Subtract the capacity premiums at exact demand.
+        let both = projection[0][1].1 + projection[1][1].1 - 2.;
+        assert!(projection[0][1].1 <= 2.);
+        assert!(both <= 100. && 100. - both < 1e-10);
     }
 
     #[test]
