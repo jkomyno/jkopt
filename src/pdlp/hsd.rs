@@ -208,15 +208,38 @@ fn scaled_box(lower: f64, upper: f64, s: f64) -> (f64, f64) {
     (lo, hi)
 }
 
+/// A coordinate with only zero or infinite bounds and no cost contributes
+/// zero to both Newton sums. Preserve the order of the remaining terms
+/// and use contiguous slices for denser systems.
+fn scale_terms(
+    lower: &[f64],
+    upper: &[f64],
+    limit: usize,
+    priced: impl Fn(usize) -> bool,
+) -> Option<Vec<usize>> {
+    let nonzero = |v: f64| v != 0. && !v.is_infinite();
+    let terms = (0..lower.len()).filter(|&j| nonzero(lower[j]) || nonzero(upper[j]) || priced(j));
+
+    (terms.clone().count() <= limit).then(|| terms.collect())
+}
+
 /// The scale `s` of the Euclidean projection of `(t, v)` onto `K[ℓ, u]`,
 /// which is `(s, clamp(v, ℓs, us))`, and the root find's evaluations. The
 /// squared distance is 1-strongly convex in `s` with slope `1 + Σ b²` in
 /// between kinks, where `b` is the bound a coordinate meets (eq. 37).
-fn box_cone_scale(t: f64, v: &[f64], lower: &[f64], upper: &[f64], start: f64) -> (f64, u32) {
+fn box_cone_scale(
+    t: f64,
+    v: &[f64],
+    lower: &[f64],
+    upper: &[f64],
+    rows: Option<&[usize]>,
+    start: f64,
+) -> (f64, u32) {
+    let rows = rows.filter(|_| start.is_finite() && v.iter().all(|v| v.is_finite()));
+
     root(start, 1.0, t, |s| {
         let (mut value, mut slope) = (t, 1.0);
-
-        for ((&v, &lower), &upper) in v.iter().zip(lower).zip(upper) {
+        let mut add = |v: f64, lower: f64, upper: f64| {
             let (lo, hi) = scaled_box(lower, upper, s);
             let bound = if lower == upper || v > hi {
                 upper
@@ -227,6 +250,16 @@ fn box_cone_scale(t: f64, v: &[f64], lower: &[f64], upper: &[f64], start: f64) -
             };
             value += bound * v;
             slope += bound * bound;
+        };
+
+        if let Some(rows) = rows {
+            for &i in rows {
+                add(v[i], lower[i], upper[i]);
+            }
+        } else {
+            for ((&v, &lower), &upper) in v.iter().zip(lower).zip(upper) {
+                add(v, lower, upper);
+            }
         }
         (value - s * slope, slope)
     })
@@ -242,6 +275,7 @@ struct Embedding {
     scale_columns: Option<Vec<usize>>,
     row_lower: Vec<f64>,
     row_upper: Vec<f64>,
+    scale_rows: Option<Vec<usize>>,
 }
 
 impl Embedding {
@@ -251,12 +285,10 @@ impl Embedding {
         vars: (Vec<f64>, Vec<f64>),
         rows: (Vec<f64>, Vec<f64>),
     ) -> Self {
-        // An unpriced column with only zero or infinite bounds contributes
-        // zero to both Newton sums. Retain the original order of additions.
-        let nonzero = |v: f64| v != 0. && !v.is_infinite();
-        let columns =
-            (0..cost.len()).filter(|&j| cost[j] != 0. || nonzero(vars.0[j]) || nonzero(vars.1[j]));
-        let scale_columns = (columns.clone().count() <= cost.len() / 2).then(|| columns.collect());
+        // Row terms cost less than column terms, so gathering their
+        // indices pays off only on sparser systems.
+        let scale_columns = scale_terms(&vars.0, &vars.1, cost.len() / 2, |j| cost[j] != 0.);
+        let scale_rows = scale_terms(&rows.0, &rows.1, rows.0.len() / 4, |_| false);
 
         Self {
             at: a.transpose(),
@@ -267,6 +299,7 @@ impl Embedding {
             scale_columns,
             row_lower: rows.0,
             row_upper: rows.1,
+            scale_rows,
         }
     }
 
@@ -359,6 +392,7 @@ impl Embedding {
             &out.y,
             &self.row_lower,
             &self.row_upper,
+            self.scale_rows.as_deref(),
             histories[0].start(),
         );
         histories[0].push(s);
@@ -3350,6 +3384,43 @@ mod tests {
     }
 
     #[test]
+    fn rows_with_zero_bounds_still_project_each_multiplier() {
+        let inf = f64::INFINITY;
+        let embedding = Embedding::new(
+            Csr::from_triplets(8, 1, []).unwrap(),
+            vec![0.],
+            (vec![0.], vec![inf]),
+            (
+                vec![-inf, 2., 0., -inf, 1., 0., 0., -inf],
+                vec![inf, inf, inf, 0., 1., 0., inf, inf],
+            ),
+        );
+        let steps = Steps {
+            primal: 0.5,
+            dual: 0.5,
+            homogeneous: 0.5,
+        };
+        let mut z = Homogeneous {
+            tau: 2.,
+            x: vec![0.],
+            alpha: 0.,
+            y: vec![-3., -1., 1., -2., -3., -5., -4., 7.],
+        };
+
+        // The lower endpoint 2 and the fixed row 1 give s = (1 + 2 + 3) / (1 + 4 + 1).
+        let next = image(&embedding, steps, &z);
+
+        assert_eq!(next.alpha, 0.);
+        assert_eq!(next.y, [0., 1., 1., -2., -2., -5., 0., 0.]);
+
+        z.alpha = 8.;
+        let next = image(&embedding, steps, &z);
+
+        assert_eq!(next.alpha, 7.);
+        assert_eq!(next.y, [0., 0., 1., -2., -3., -5., 0., 0.]);
+    }
+
+    #[test]
     fn the_box_cone_projection_matches_a_brute_force_minimizer() {
         let mut rng = Rng(11);
 
@@ -3357,7 +3428,9 @@ mod tests {
             let len = 1 + (rng.unit() * 8.0) as usize;
             let (lower, upper) = rng.bounds(len);
             let (t, v) = (rng.range(-3.0, 3.0), rng.vector(len, 4.0));
-            let (s, _) = box_cone_scale(t, &v, &lower, &upper, rng.range(0.0, 3.0));
+            let terms = scale_terms(&lower, &upper, len / 4, |_| false);
+            let (s, _) =
+                box_cone_scale(t, &v, &lower, &upper, terms.as_deref(), rng.range(0.0, 3.0));
             let expected = brute_force_scale(t, &v, &lower, &upper);
 
             assert!(
