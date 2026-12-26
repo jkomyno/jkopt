@@ -9,8 +9,8 @@ mod ratios;
 mod seed;
 
 use super::{
-    Control, Device, Instant, Precision, Problem, Progress, Settings, SettingsError, Solver,
-    certificate, milp, validate_settings,
+    Control, Device, Duration, Instant, Precision, Problem, Progress, Settings, SettingsError,
+    Solver, certificate, milp, validate_settings,
 };
 use crate::{Bounds, Csr, Incumbent, MilpError, MilpStatus, Sense, solve_milp};
 
@@ -270,6 +270,15 @@ struct Search {
     nodes: u64,
 }
 
+const MAX_EXPORT_RESERVE: Duration = Duration::from_millis(150);
+
+// Constructing the first outer-approximation master copies the model
+// before simplex can observe the deadline. Once a point has been checked,
+// keep the structured solver's reserve for that setup and final export.
+fn reserve_setup(limit: Option<Duration>, elapsed: Duration, checked: bool) -> bool {
+    checked && limit.is_some_and(|t| elapsed >= t - (t / 6).min(MAX_EXPORT_RESERVE))
+}
+
 fn structured(
     p: &Problem,
     ints: &[usize],
@@ -490,6 +499,10 @@ pub fn solve_misocp(
             r.status = status;
             return Ok(r);
         }
+        if reserve_setup(settings.time_limit, start.elapsed(), r.incumbent.is_some()) {
+            r.status = TimeLimit;
+            return Ok(r);
+        }
     }
 
     let mut master = Master::new(p, method);
@@ -500,9 +513,9 @@ pub fn solve_misocp(
             // Leave time to export an already checked point after cooperative
             // simplex stopping and the final original-model checks.
             let reserve = if has_incumbent {
-                (t / 10).min(super::Duration::from_millis(150))
+                (t / 10).min(MAX_EXPORT_RESERVE)
             } else {
-                super::Duration::ZERO
+                Duration::ZERO
             };
             t.saturating_sub(start.elapsed()).saturating_sub(reserve)
         })
@@ -638,8 +651,20 @@ pub fn solve_misocp(
 
 #[cfg(test)]
 mod tests {
-    use super::{Bounds, Csr, Master, MisocpMethod, Problem};
+    use super::{Bounds, Csr, Duration, Master, MisocpMethod, Problem, reserve_setup};
     use crate::SecondOrderCone;
+
+    #[test]
+    fn setup_reserve_only_protects_checked_points_and_has_a_cap() {
+        let ms = Duration::from_millis;
+
+        assert!(!reserve_setup(None, ms(1000), true));
+        assert!(!reserve_setup(Some(ms(60)), ms(59), false));
+        assert!(!reserve_setup(Some(ms(60)), ms(49), true));
+        assert!(reserve_setup(Some(ms(60)), ms(50), true));
+        assert!(!reserve_setup(Some(ms(3000)), ms(2849), true));
+        assert!(reserve_setup(Some(ms(3000)), ms(2850), true));
+    }
 
     #[test]
     fn subnormal_tail_cannot_generate_an_invalid_direction() {

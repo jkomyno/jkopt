@@ -477,3 +477,19 @@ of 15,664.50 over `shift`. All checked costs held and the median gap
 fell from 0.064301% to 0.055459%. The ten normal solves still timed
 out. All 20 short and two-node controls returned feasible schedules
 within budget. The tests include forced startups and a nonzero offset.
+
+### Reserving time to return a point
+
+With a checked schedule, copying the entire model for the first
+outer-approximation master can exhaust the time remaining before
+simplex checks its deadline. The solver now stops with `TimeLimit`
+before that copy if no more than one sixth of the budget remains,
+capped at 150 ms. This check applies only after the structured search
+and only with a checked incumbent. The ordinary master still handles
+unsupported structure.
+
+This guard was measured on the longer schedule search described below
+and landed first to protect short calls. Without the guard, 5/10
+calls returned within 50 ms. With it, 10/10 did. At one second all
+ten costs and bounds matched. These are deadline observations on a
+shared machine, with no hard real-time guarantee.
