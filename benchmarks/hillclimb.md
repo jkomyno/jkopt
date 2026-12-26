@@ -2949,3 +2949,100 @@ mise exec -- uv run --no-project scripts/check_proportions.py \
   "$before" "$small" --suite rounding --seed 914100 --count 48 \
   --rounds 5 --orders original reverse 721900 --nodes 1 > rounding.tsv
 ```
+
+## Fourth unit-commitment closure
+
+`100_0_5_w` first reached the 1e-6 gap target with a change to the
+price calculation. Five one-second calls closed at 100,000 nodes with
+a gap of 0.859 parts per million. Checking individual capacity offers
+then closed all five at 58,286 nodes with an absolute cost difference
+of 0.00001402, in 577 ms at the median (570–616). A repeat with three
+different column orders went from 10/15 closures to 15/15. All
+15 still failed the published objective test.
+
+The [point replay](results/climb/commitment-conditional-points.tsv)
+uses exact fractions for the archived decimal data. It preserves all
+2,400 switches in each of two new schedules and moves continuous
+coordinates by at most 3.78e-14. Rechecking the two resulting vectors
+without further repairs passed all 87,276 rows.
+
+| Point | Exact replay cost, rounded for display | Cost minus reference |
+| --- | ---: | ---: |
+| [100_0_3_w](results/climb/commitment-points/conditional/100_0_3_w.point.gz) | 16,139,865.74083716 | −6.83461919 |
+| [100_0_5_w](results/climb/commitment-points/conditional/100_0_5_w.point.gz) | 17,251,477.32484544 | −35.38337910 |
+
+These are feasible costs. The solver bounds are separate. The first
+case remains open. On the second the reference error exceeds 1e-6,
+even though the reported gap meets 1e-6.
+
+### Which change closed the gap
+
+The [paired records](results/climb/commitment-conditional.tsv) cover
+1,250 on-time feasible points. Each row below compares adjacent builds
+in five alternating rounds on the ten original inputs, at one second
+and 100,000 nodes. The gap is the median of the ten model medians in
+parts per million. The cost reduction is the median change in the sum
+of incumbent minus bound per round. Each comparison starts a new set
+of runs. The previous row's final times and gaps need not repeat.
+
+| Change | Gap before → after | Open cost removed | Closed before → after | Timeouts before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Weight by capacity change | 21.41 → 17.74 | 700.77 | 15 → 15 | 14 → 18 |
+| Price binding ramps together | 14.57 → 11.68 | 151.22 | 15 → 20 | 19 → 15 |
+| Condition on each capacity vector | 9.58 → 8.75 | 919.55 | 20 → 20 | 5 → 7 |
+
+- `2dc9eca` allocates a generator's surcharge in proportion to each
+  hourly premium times the square root of the absolute change from
+  its cheapest capacity. Only the complete search uses these weights.
+  31 bounds rose and one fell by 14.71. The three column orders had
+  21 stronger bounds and no losses across 30 pairs.
+- `67f5a21` solves a damped Newton system to propose prices for fixed
+  switches. When adjacent outputs are separated by a binding ramp,
+  they move together. A block with a fixed output cannot move. Each
+  free block contributes its supply slope divided by its length to
+  the corresponding square in the response matrix. Only the original
+  tangents certify a bound. All 50 costs fell. At changes above 1e-7,
+  33 bounds rose and four fell by up to 17.28. One reordered cost rose
+  by 0.002582. The two reordered bound losses reached 150.70.
+- `6d150c4` keeps the [shifted demand bound](#tightening-the-limit-for-each-generator)
+  for each capacity vector even when the complete search fits in
+  memory. It drops a schedule if this bound plus that schedule's
+  extra cost reaches the cutoff. All 50 costs held, 35 bounds rose
+  and none fell. Among 30 reordered pairs, four costs fell, 18 bounds
+  rose and three fell by up to 142.37.
+
+All three one-second comparisons retained ten strict passes per 50
+and six per 30 reordered calls. At two nodes the results were identical.
+At 50 ms the three changes gave three, one and two cheaper schedules,
+respectively, and two, zero and two dearer ones. No lower bound changed.
+Matched node caps of 212 and 213 also retained all objectives and bounds.
+They test startup work limits. A wall clock can interrupt a different step.
+
+### Work needed for the two larger schedules
+
+Five more pairs per stage used a five-second ceiling. `100_0_3_w` hit
+100,000 nodes throughout. Its remaining cost was 284.37, 78.36, 72.63
+and 49.86 in sequence. Paired instruction changes were +15.48%,
+−5.83% and +0.65%. On `100_0_5_w` the differences were 156.59,
+36.75, 14.81 and 0.00001402. Instruction changes were +2.02%,
+−6.62% and −4.98%. The last comparison includes the earlier stop.
+A separate CPU benchmark overlapped part of the first two comparisons.
+The table retains all 595 node limits, 449 time limits and 206
+closures. Across both sides and all budgets, 96 calls passed the
+strict reference test.
+
+Repeat the [seven-hour commands](#seven-peak-hours-in-unit-commitment)
+for each change against its parent. Select `--case 100_0_3_w --case
+100_0_5_w --time-limit 5 --node-limit 100000 --instructions` for the
+longer runs. Repeat just `100_0_5_w` at one second with each of
+`--column-order reverse`, `--column-order 317601` and `--column-order
+317602` for the last comparison. The additional startup studies
+compare `2dc9eca` and `6d150c4` separately against `489ba04`.
+
+```sh
+mise exec -- python3 scripts/check_commitment_points.py \
+  --case 100_0_3_w --case 100_0_5_w \
+  --points benchmarks/results/climb/commitment-points/conditional --emit "$scratch"
+mise exec -- python3 scripts/check_commitment_points.py \
+  --case 100_0_3_w --case 100_0_5_w --replay "$scratch"
+```

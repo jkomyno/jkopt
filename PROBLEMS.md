@@ -297,6 +297,11 @@ bounds have no Lean optimality proof.
   reduced the median gap to 0.00177%. On `100_0_3_w` the checked
   cost is now 6.83 below the reference. At fixed work the open
   cost fell from 664.63 to 284.37, with 15.35% more time.
+  [Pricing binding ramps](benchmarks/hillclimb.md#fourth-unit-commitment-closure)
+  closed `100_0_5_w`. Per-capacity bounds retained all five
+  closures and 15/15 reordered repeats. The checked cost is 35.38
+  below the reference. Four of ten gaps closed and two passed
+  the strict comparison. Six gaps remain open.
 - [x] Test these reductions on unseen models and permuted columns. Include
   non-dominant service tiers, correlated risk columns and varying ramp
   limits. Check small cases by enumeration and preserve the general
