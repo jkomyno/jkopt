@@ -44,7 +44,7 @@ pub enum Certificate {
     /// A feasible half-line on an LP, checked with integer arithmetic.
     /// The point at parameter `t >= 0` is `numerators / denominator + t * direction`.
     /// Replay uses the exact binary64 coefficients and finite bounds.
-    /// It fails if a required signed significand overflows an `i128`.
+    /// It rejects a nonpositive denominator or a non-improving direction.
     ///
     /// ```
     /// use jkopt::{Bounds, Certificate, Csr, Problem};

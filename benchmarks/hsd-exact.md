@@ -99,8 +99,10 @@ The solver uses simplex to select active rows, then reconstructs small
 bases with fraction-free elimination. It clears powers of two separately
 for the fixed variables, each active row and the recession direction.
 The verifier checks both halves against the original binary64 matrix
-using integer significands and powers of two. A nonpositive denominator
-or overflow rejects the witness. The common denominator for
+using integer significands and powers of two. Elimination stops if its
+integer operations overflow. Replay splits each signed integer into up
+to four exact 32-bit terms and accumulates the products before comparing
+with a bound. It rejects a nonpositive denominator. The common denominator for
 `30n20b8_ub` is 456189073074373301520.
 
 For `eva1aprime6x6opt_if`, ordinary propagation left open columns.

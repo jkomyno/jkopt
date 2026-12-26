@@ -5,6 +5,7 @@
 use super::super::{Instant, simplex::Simplex};
 use super::balance::Sum;
 use super::{Bounds, Certificate, Problem};
+use crate::scalar::products::product_sum_sign;
 use crate::{BasisStatus, Settings, Status};
 
 const MAX_ORDER: usize = 256;
@@ -25,70 +26,75 @@ fn integer(x: f64, scale: i32) -> Option<i128> {
     term.value.checked_mul(1_i128 << shift)
 }
 
-// Keep powers of two out of the significand. A common denominator can
-// introduce many trailing zeros when only one row has fractional prices.
-fn product(coefficient: f64, value: i128) -> Option<Sum> {
-    if value == 0 {
-        return Some(Sum::default());
-    }
-    let factor = Sum::from_float(coefficient)?;
-    let shift = value.trailing_zeros();
-    Some(Sum {
-        value: factor.value.checked_mul(value >> shift)?,
-        exponent: factor.exponent + shift as i32,
+// Split each integer into at most four exactly representable binary64
+// terms. The product accumulator handles cancellation before comparing
+// signs, even when individual products exceed the range of i128 or f64.
+fn product(coefficient: f64, value: i128) -> impl Iterator<Item = [f64; 2]> + Clone {
+    let mut magnitude = value.unsigned_abs();
+    let mut scale = if value < 0 { -1. } else { 1. };
+
+    core::iter::from_fn(move || {
+        if magnitude == 0 {
+            return None;
+        }
+        let digit = f64::from(magnitude as u32) * scale;
+        magnitude >>= 32;
+        scale *= f64::from(u32::MAX) + 1.;
+        Some([coefficient, digit])
     })
 }
 
-fn within(bounds: &Bounds, i: usize, x: Sum, q: i128) -> Option<()> {
-    let compare = |side: f64| {
-        let mut difference = x;
-        difference.add(product(-side, q)?)?;
-        Some(difference.value)
-    };
+fn within(
+    bounds: &Bounds,
+    i: usize,
+    terms: impl Iterator<Item = [f64; 2]> + Clone,
+    q: i128,
+) -> bool {
     let (lo, hi) = (bounds.lower()[i], bounds.upper()[i]);
+    let compare = |side: f64| product_sum_sign(terms.clone().chain(product(-side, q)));
 
-    if (lo.is_finite() && compare(lo)? < 0) || (hi.is_finite() && compare(hi)? > 0) {
-        return None;
+    if lo == hi {
+        return compare(lo).is_eq();
     }
-    Some(())
+    (lo.is_infinite() || !compare(lo).is_lt()) && (hi.is_infinite() || !compare(hi).is_gt())
 }
 
 // q = 0 replaces every finite endpoint with zero for recession.
-fn contains(p: &Problem, x: &[i128], q: i128) -> Option<()> {
+fn contains(p: &Problem, x: &[i128], q: i128) -> bool {
     if x.len() != p.num_vars() {
-        return None;
+        return false;
     }
     for (j, &v) in x.iter().enumerate() {
-        within(p.var_bounds(), j, product(1., v)?, q)?;
-    }
-    for i in 0..p.num_rows() {
-        let (cols, a) = p.constraints().row(i);
-        let mut sum = Sum::default();
-
-        for (&j, &v) in cols.iter().zip(a) {
-            sum.add(product(v, x[j as usize])?)?;
+        if !within(p.var_bounds(), j, product(1., v), q) {
+            return false;
         }
-        within(p.row_bounds(), i, sum, q)?;
     }
-    Some(())
+
+    (0..p.num_rows()).all(|i| {
+        let (cols, a) = p.constraints().row(i);
+        let terms = cols
+            .iter()
+            .zip(a)
+            .flat_map(|(&j, &v)| product(v, x[j as usize]));
+        within(p.row_bounds(), i, terms, q)
+    })
 }
 
 pub(super) fn verifies(p: &Problem, x: &[i128], q: i128, d: &[i128]) -> Option<()> {
-    if q <= 0 {
+    if q <= 0 || !contains(p, x, q) || !contains(p, d, 0) {
         return None;
     }
-    contains(p, x, q)?;
-    contains(p, d, 0)?;
 
-    let mut slope = Sum::default();
-
-    for (&c, &v) in p.objective().iter().zip(d) {
-        slope.add(product(c, v)?)?;
-    }
+    let slope = product_sum_sign(
+        p.objective()
+            .iter()
+            .zip(d)
+            .flat_map(|(&c, &v)| product(c, v)),
+    );
     (if p.sense().sign() > 0. {
-        slope.value < 0
+        slope.is_lt()
     } else {
-        slope.value > 0
+        slope.is_gt()
     })
     .then_some(())
 }
@@ -443,6 +449,47 @@ mod tests {
         )
         .unwrap();
         assert!(verifies(&rounded, &[3, 0], 1, &[0, 1]).is_none());
+    }
+
+    #[test]
+    fn rational_witnesses_use_the_full_signed_range() {
+        let free = Problem::minimize(
+            vec![1., 1.],
+            Csr::from_triplets(0, 2, []).unwrap(),
+            Bounds::free(0),
+            Bounds::free(2),
+        )
+        .unwrap();
+        assert!(verifies(&free, &[0, 0], 1, &[i128::MIN, 1]).is_some());
+        assert!(verifies(&free, &[0, 0], 1, &[i128::MAX, i128::MIN]).is_some());
+        assert!(verifies(&free, &[0, 0], 1, &[i128::MAX, 1]).is_none());
+
+        let positive = Problem::minimize(
+            vec![-1.],
+            Csr::from_triplets(0, 1, []).unwrap(),
+            Bounds::free(0),
+            Bounds::at_least(vec![-1.]).unwrap(),
+        )
+        .unwrap();
+        assert!(verifies(&positive, &[i128::MAX], 1, &[1]).is_some());
+        assert!(verifies(&positive, &[i128::MIN], i128::MAX, &[1]).is_none());
+    }
+
+    #[test]
+    fn rational_rows_detect_a_one_bit_change_across_widely_spaced_exponents() {
+        let tiny = f64::from_bits(1);
+        let p = Problem::minimize(
+            vec![0., 0., -tiny],
+            Csr::from_triplets(1, 3, [(0, 0, f64::MAX), (0, 1, -f64::MAX), (0, 2, tiny)]).unwrap(),
+            Bounds::at_least(vec![tiny]).unwrap(),
+            Bounds::free(3),
+        )
+        .unwrap();
+        let q = i128::MAX;
+        let x = [q, q, q];
+        assert!(verifies(&p, &x, q, &[q, q, 1]).is_some());
+        assert!(verifies(&p, &[q, q, q - 1], q, &[q, q, 1]).is_none());
+        assert!(verifies(&p, &x, q, &[q - 1, q, 1]).is_none());
     }
 
     #[test]
