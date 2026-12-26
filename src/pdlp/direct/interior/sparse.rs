@@ -185,7 +185,27 @@ impl Pattern {
 
                 let start = ptr[j].zx() + 1;
 
-                for (&row, &v) in rows[start..slot].iter().zip(&values[start..slot]) {
+                // Sparse Cholesky rows are strictly increasing in each
+                // column. For a consecutive run the two endpoints suffice
+                // to prove we can update a dense slice without scattering.
+                let (indices, tail) = rows[start..slot].as_chunks::<8>();
+                let (groups, rest) = values[start..slot].as_chunks::<8>();
+
+                for (ids, group) in indices.iter().zip(groups) {
+                    let head = ids[0].zx();
+
+                    if ids[7].zx() == head + 7 {
+                        for (r, &v) in x[head..head + 8].iter_mut().zip(group) {
+                            *r -= v * weighted;
+                        }
+                    } else {
+                        for (&row, &v) in ids.iter().zip(group) {
+                            x[row.zx()] -= v * weighted;
+                        }
+                    }
+                }
+
+                for (&row, &v) in tail.iter().zip(rest) {
                     x[row.zx()] -= v * weighted;
                 }
 
@@ -313,6 +333,49 @@ mod tests {
                     (x - y).abs() < 1e-12,
                     "shift {shift}, got {x}, expected {y}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn wide_signed_factors_handle_contiguous_and_gapped_rows() {
+        const N: usize = 23;
+
+        let mut signs = [-1; N];
+        signs[N / 2..].fill(1);
+
+        let x: [f64; N] = std::array::from_fn(|j| (j % 7) as f64 - 2.);
+
+        for gaps in [false, true] {
+            let mut upper = Upper::<u32>::new(N, N * (N - 1) / 2);
+            let mut rhs = [0.; N];
+
+            for j in 0..N {
+                for i in 0..j {
+                    if gaps && (i + 2 * j) % 5 == 0 {
+                        continue;
+                    }
+
+                    let a = ((i + 3 * j) % 11 + 1) as f64 / 256.;
+                    upper.push(i, a);
+                    rhs[i] += a * x[j];
+                    rhs[j] += a * x[i];
+                }
+
+                let d = 2. * f64::from(signs[j]);
+                upper.diagonal(d);
+                rhs[j] += d * x[j];
+            }
+
+            let a = upper.finish();
+            let mut factor = Factorization::analyze(&a, usize::MAX).unwrap();
+            let plan = Pattern::for_cones(&factor, &a).unwrap();
+            plan.factor_cones(&mut factor, &a, &signs, &mut [f64::NAN; N])
+                .unwrap();
+            factor.solve_in_place(&mut rhs);
+
+            for (actual, expected) in rhs.into_iter().zip(x) {
+                assert!((actual - expected).abs() < 1e-12);
             }
         }
     }
