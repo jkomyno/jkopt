@@ -154,6 +154,11 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   Two gaps increased at 10,000 nodes and three bounds weakened at
   100,000 nodes. Test other general integer families before expanding
   the change to mixed models.
+  [General integer trials](benchmarks/hillclimb.md#short-general-integer-searches)
+  found first-node points on 178/179 models, up from 54. At 10,000
+  nodes, 17 bounds improved and none weakened. All 14 new proofs came
+  from exact quarter prices. Both `gen-ip` controls still hit the cap.
+  Test other price distributions and keep mixed-model rounding separate.
 - [ ] **Find feasible points earlier.** The [one-second study](benchmarks/choices.md)
   found points on 30 of 88 difficult development inputs and proved two
   results. All three gains came from one scheduling family. Test whether

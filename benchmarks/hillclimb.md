@@ -697,3 +697,68 @@ persisted. These are single trials per order on a shared machine.
 Run the 47-model command above with `--column-order reverse`, then with
 `--column-order 317601` and `--column-order 317602`. For the small cases
 run `mise exec -- cargo test --locked --test misocp`.
+
+## Short general-integer searches
+
+The [generator](../scripts/integer_trials.py) makes 179 minimization problems
+with 13 integer quantities, five rows and upper bounds from two to six.
+The families cover resource limits, minimum demands, a fixed total,
+signed coefficients and exact multiples of 1.25. HiGHS ran to optimality
+at zero relative gap to supply references. Another 256 instances have
+eight quantities in {0, 1, 2} and signed rows. Their references come from
+all 6,561 assignments each. We checked exported points on the original
+MPS inputs and rejected bounds on the wrong side of the reference.
+
+The fractional-price bound scales prices by 2²⁰ only if all scaled values
+are small exact integers and all variables are integer with at least one
+general domain. It rounds the checked lower bound outward before restoring
+the objective offset. In a separate experiment, extending the cost cut to
+every child on whole-price problems raised work from 132,130 to 132,967
+nodes. Removing the short-step safeguard also increased the gap sum on
+25 cases from 0.007033 to 0.007444. We kept both previous policies.
+
+At the first node, up to eight fractional quantities give at most 256
+adjacent roundings. If no checked point exists, unused trials can move
+one other quantity by a unit. The search caps work at 200,000 combined
+row, variable and matrix-entry visits as estimated from the model size.
+Every point competes using the original objective and constraints.
+
+[Five alternating pairs](results/climb/integer-summary.tsv) compared
+`f01493e` with these three changes in isolation. One further replay
+through 10,000 nodes with the combined changes through `98c3ea2` matched
+all reported counts, bounds, gap sums and node totals on the generated
+panels. At a fixed cap each row reports one run's counts. All five
+repeats agreed on the deterministic results.
+
+| Node limit | Feasible before / after | Proved before / after | Total nodes before / after |
+| ---: | ---: | ---: | ---: |
+| 1 | 54 / 178 | 14 / 16 | 179 / 179 |
+| 10,000 | 179 / 179 | 153 / 167 | 546,580 / 476,105 |
+| 100,000 | 179 / 179 | 179 / 179 | 686,107 / 523,779 |
+
+At 10,000 nodes all incumbent objectives tied. Bounds improved on 17
+models and weakened on zero. The 23 quarter-price cases account for
+all 14 additional proofs. The sum of relative gaps fell from 0.054295
+to 0.028634. Taking each round's median time to first solution across
+all 179 models, the median fell from 0.311 ms (0.291–0.357) to 0.129 ms
+(0.123–0.152). Fifteen models took more nodes at 10,000 and 16 did at
+100,000. First-node gap sums cover different sets of points, so they
+cannot establish improvement.
+
+On the enumerated panel the first node found 45/256 points before and
+246/256 after. Both matched all 256 optima by 10,000 nodes. The four
+binary and four mixed controls matched on both builds. `gen-ip002`
+and `gen-ip054` remained node-limited at both 10,000 and 100,000.
+Their gap sums stayed at 0.029255 and 0.018126 respectively.
+
+Build release `jkopt` binaries with `--features direct,threads`. Use a new
+directory for each output. The CLI has one thread, a 15-second safety
+limit and tolerance 1e-8 (0.001 for the two MIPLIB controls).
+
+```sh
+mise exec -- uv run --no-project --python 3.14 scripts/integer_trials.py "$before" "$after" out/final
+mise exec -- uv run --no-project --python 3.14 scripts/integer_trials.py "$before" "$after" out/finalexact \
+  --suites tiny dyadic_audit extra_small --caps 1 10000 --repeats 1
+mise exec -- uv run --no-project --python 3.14 scripts/integer_trials.py "$before" "$after" out/finalold --suites old
+mise exec -- python3 scripts/integer_summary.py out/final out/finalexact out/finalold
+```
