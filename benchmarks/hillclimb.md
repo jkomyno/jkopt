@@ -2725,3 +2725,51 @@ Repeat the [seven-hour commands](#seven-peak-hours-in-unit-commitment)
 with the dispatch code before and after `eb263df`. For the fixed
 node comparison pass only `--case 100_0_3_w --case 100_0_4_w`
 with `--node-limit 35000 --time-limit 5 --instructions`.
+
+### Screening two additional hours
+
+After the eight priced hours, the final search checks whether
+the remaining generators can supply the next two selected loads.
+These hours keep their original market prices. A shortfall in
+either rules out that branch without evaluating a conditional
+dispatch. The preliminary search still uses seven loads.
+
+[Five alternating pairs](results/climb/commitment-support.tsv)
+at one second on each of ten models reduced the median of the
+model medians from 28.96 to 17.74 ppm. Total open cost fell by
+423.18 to 430.94 per round, with a median reduction of 428.45.
+The median of median times rose from 558 to 581 ms. Both builds
+closed 15/50 gaps and passed 10/50 strict comparisons. Among the
+50 bounds, 21 gained more than 1e-7 and four fell by up to 6.65.
+Five other gains were at the last binary digit.
+
+Every round saved 121.82790 on `100_0_3_w` and raised its bound
+by 258.43239. Five pairs with the same 100,000 nodes and a
+five-second limit repeated both gains. The open cost fell from
+664.63 to 284.37. The additional work raised median time from
+607.45 to 699.18 ms, with a paired increase of 15.35% and 12.90%
+more instructions. The [new point](results/climb/commitment-points/support/100_0_3_w.point.gz)
+is separate from the earlier repair. Its [exact decimal replay](results/climb/commitment-support-primal.tsv)
+keeps all 2,400 switches and moves the remaining coordinates by
+at most 3.48e-14. The cost of 16,139,865.74305644 is 6.83240
+below the published reference. The optimality gap remains open.
+
+The cost gain did not repeat after reordering. In the 30 permuted
+pairs, all costs tied, ten bounds rose and seven fell. The median
+gap for shuffle 317602 increased from 44.729 to 44.757 ppm even
+though the sum of open costs fell by 167.63. At two nodes and
+separately at 50 ms, costs and bounds matched. All 370 points
+were feasible on time. The 198 node limits and 124 time limits
+remain in the results.
+
+Compare `489ba04` to its parent with the [seven-hour commands](#seven-peak-hours-in-unit-commitment).
+For the fixed comparison select `--case 100_0_3_w --node-limit 100000
+--time-limit 5 --instructions`. To rebuild and then independently
+check the exact point, use the same cached CBF as the benchmark.
+
+```sh
+mise exec -- python3 scripts/check_commitment_points.py --case 100_0_3_w \
+  --points benchmarks/results/climb/commitment-points/support --emit "$points"
+mise exec -- python3 scripts/check_commitment_points.py --case 100_0_3_w \
+  --replay "$points"
+```

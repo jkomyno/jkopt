@@ -289,6 +289,10 @@ bounds have no Lean optimality proof.
   [Repairing uncovered hours](benchmarks/hillclimb.md#repairing-loads-outside-the-projected-hours)
   reduced the median gap to 0.00289%. Two schedules cost less in all
   five original pairs. On three permutations all 30 costs tied.
+  [Two additional capacity checks](benchmarks/hillclimb.md#screening-two-additional-hours)
+  reduced the median gap to 0.00177%. On `100_0_3_w` the checked
+  cost is now 6.83 below the reference. At fixed work the open
+  cost fell from 664.63 to 284.37, with 15.35% more time.
 - [x] Test these reductions on unseen models and permuted columns. Include
   non-dominant service tiers, correlated risk columns and varying ramp
   limits. Check small cases by enumeration and preserve the general
