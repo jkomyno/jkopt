@@ -190,6 +190,6 @@ impl Exchange {
     }
 }
 
-fn tie(state: u32) -> u32 {
+pub(super) fn tie(state: u32) -> u32 {
     state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223)
 }

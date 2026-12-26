@@ -647,6 +647,111 @@ fn priced_out(jobs: &[&Job], loads: &[usize], stop: &impl Fn() -> bool) -> bool 
     false
 }
 
+// Allow temporary overloads, but never use this search to exclude a profile.
+fn rebalance(
+    jobs: &[&Job],
+    loads: &[usize],
+    x: &mut [f64],
+    budget: &mut usize,
+    stop: &impl Fn() -> bool,
+) -> bool {
+    let mut excess = [0i32; 16];
+    let mut occupied = [0i32; 128];
+    let mut chosen = [0; 64];
+    let mut release = [0; 64];
+    let mut state = 1u32;
+    let mut draw = || {
+        state = exchange::tie(state);
+        state >> 8
+    };
+
+    for (balance, &target) in excess.iter_mut().zip(loads) {
+        *balance = -(target as i32);
+    }
+
+    for (j, job) in jobs.iter().enumerate() {
+        chosen[j] = draw() as usize % job.options.len();
+        let opt = &job.options[chosen[j]];
+        excess[opt.machine] += job.load as i32;
+
+        for slot in slots(opt.conflicts) {
+            occupied[slot] += 1;
+        }
+    }
+
+    for step in 0..PLACEMENTS.min(*budget) {
+        if step % PROBE == 0 && stop() {
+            break;
+        }
+
+        *budget -= 1;
+
+        let mut blocked = 0u64;
+        let mut available = 0u64;
+
+        for (j, job) in jobs.iter().enumerate() {
+            let opt = &job.options[chosen[j]];
+
+            if excess[opt.machine] > 0 || slots(opt.conflicts).any(|s| occupied[s] > 1) {
+                blocked |= 1 << j;
+
+                if release[j] <= step {
+                    available |= 1 << j;
+                }
+            }
+        }
+
+        // Total job load equals total requested load. With no excess,
+        // every machine must therefore meet its target exactly.
+        if blocked == 0 {
+            for (j, job) in jobs.iter().enumerate() {
+                x[job.options[chosen[j]].column] = 1.;
+            }
+            return true;
+        }
+
+        // Let other jobs move before undoing the last few changes.
+        if available == 0 {
+            available = blocked;
+        }
+        let pick = (draw() % available.count_ones()) as usize;
+        let j = slots(available.into())
+            .nth(pick)
+            .expect("nonempty selection");
+
+        let job = jobs[j];
+        release[j] = step + 4;
+        let old = &job.options[chosen[j]];
+        excess[old.machine] -= job.load as i32;
+
+        for s in slots(old.conflicts) {
+            occupied[s] -= 1;
+        }
+
+        // Minimize total absolute load error plus a charge for each
+        // colliding pair. Only the ordering depends on the weight.
+        let mut best = (i32::MAX, u32::MAX, chosen[j]);
+
+        for (i, opt) in job.options.iter().enumerate() {
+            if i != chosen[j] {
+                let conflicts = slots(opt.conflicts).map(|s| occupied[s]).sum::<i32>();
+                let load = excess[opt.machine];
+                let score = (load + job.load as i32).abs() - load.abs() + 4 * conflicts;
+                best = best.min((score, draw(), i));
+            }
+        }
+
+        chosen[j] = best.2;
+        let next = &job.options[best.2];
+        excess[next.machine] += job.load as i32;
+
+        for s in slots(next.conflicts) {
+            occupied[s] += 1;
+        }
+    }
+    false
+}
+
 struct Profiles<'a> {
     model: &'a Model,
     layers: Vec<Layer>,
@@ -772,6 +877,11 @@ impl Profiles<'_> {
                     return false;
                 }
             }
+
+            if !shared && rebalance(&jobs, loads, &mut self.x, &mut self.budget, stop) {
+                return true;
+            }
+
             // Bound all additional visits, including paths through
             // the price DP, so reverse traversal still has time to run.
             self.deferred = true;
@@ -1340,6 +1450,45 @@ mod tests {
             if let Some(point) = result {
                 assert_eq!(point.objective, 29.);
             }
+        }
+    }
+
+    #[test]
+    fn rebalancing_preserves_fixed_columns_and_only_writes_a_feasible_schedule() {
+        let option = |column, machine, conflicts| Placement {
+            column,
+            machine,
+            conflicts,
+        };
+        let jobs = [
+            Job {
+                load: 3,
+                skip: None,
+                options: vec![option(0, 0, 1 << 127), option(1, 1, 1)],
+            },
+            Job {
+                load: 2,
+                skip: None,
+                options: vec![option(2, 1, 1 << 127), option(3, 0, 2)],
+            },
+        ];
+        let jobs = [&jobs[0], &jobs[1]];
+        let original = [0., 0., 0., 0., 1.];
+
+        for (loads, expected) in [
+            ([3, 2], None),
+            ([2, 3], Some([0., 1., 0., 1., 1.])),
+            ([0, 5], Some([0., 1., 1., 0., 1.])),
+        ] {
+            let mut x = original;
+            let mut work = 32;
+            assert!(!rebalance(&jobs, &loads, &mut x, &mut work, &|| true));
+            assert_eq!(x, original);
+            assert_eq!(
+                rebalance(&jobs, &loads, &mut x, &mut work, &|| false),
+                expected.is_some()
+            );
+            assert_eq!(x, expected.unwrap_or(original));
         }
     }
 
