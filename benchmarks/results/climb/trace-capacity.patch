@@ -1,0 +1,21 @@
+--- a/src/pdlp/misocp/dispatch/prices/capacity.rs
++++ b/src/pdlp/misocp/dispatch/prices/capacity.rs
+@@ -79,0 +80,18 @@
++                {
++                    use std::io::Write;
++                    let limits: Vec<_> = (start..end)
++                        .map(|t| (self.minimum(t), self.run_limit(start, end, initial, t)))
++                        .collect();
++                    let shifts = self.shifts(&prices[start..end], &limits);
++                    let fee = if initial { 0. } else { self.fee };
++                    let mut out = std::io::BufWriter::new(std::io::stderr().lock());
++                    writeln!(out, "arc {start} {end} {} {h} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {fee:?} {reduced:?} {} {:?}",
++                             u8::from(initial), self.low, self.range, self.rise, self.fall,
++                             self.from, self.to, self.fixed, self.linear, self.square, peaks.len(), shifts[0]).unwrap();
++                    for (t, &(lo, hi)) in limits.iter().enumerate() {
++                        writeln!(out, "slot {lo:?} {hi:?} {:?} {:?}", prices[start+t], shifts[t+1]).unwrap();
++                    }
++                    for (p, q) in peaks.iter().zip(capacity) {
++                        writeln!(out, "peak {} {:?} {q:?}", p.hour, p.premium).unwrap();
++                    }
++                }

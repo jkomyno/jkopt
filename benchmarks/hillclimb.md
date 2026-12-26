@@ -2133,3 +2133,43 @@ with the dispatch changes in `6444980`, `3fd8a35`, `ba158ab`,
 `07a059b`, `8a602c8`, `df28f36`, `5d00238` and `dbc6435` applied
 in that order after `ff7ff6b`. The fixed-work controls use
 `--time-limit 5` and the node limit in the corresponding file.
+
+### Checking the extra load and the reported prices
+
+On a default-feature release build at `dbc6435`, all
+[188 results](results/climb/dispatch-orders.tsv) on the 47 mixed
+conic models and four column orders passed the original point
+check in time. The largest linear and cone residuals were
+1.46e-16 and 7.73e-17 or less. Each order closed 40 gaps and
+passed 28 strict tests. Across orders there were 21 timeouts,
+seven node limits and 48 reference disagreements on closed gaps.
+
+A separate [rational check](results/climb/dispatch-arcs.tsv)
+covered 47,650 operating intervals in the seven and eight hour
+projections for the three closed commitment models. Given the unit
+parameters, it reconstructs the physical output limits, checks all
+357,375 capacity terms including 7,190 zero premiums, and minimizes
+each priced quadratic over the relaxed interval. The smallest
+difference between that cost and the reported lower bound was
+2.27e-13. Replaying all 1,739 fixed schedules covered 96,758 runs
+and 1,632,686 operating periods. The smallest schedule margin was
+1.03e-7 to three significant figures. These checks cover the
+emitted terms. They do not prove that the search visited or
+correctly ruled out every schedule.
+
+Run the four original-order and reordered tests as in
+[the conic comparison](#conic-checks-in-original-coordinates).
+For diagnostics only, start at `dbc6435` and apply the following
+patches from this revision in a separate checkout. The patched
+benchmark emits its intermediate values on standard error. Use a
+30 s diagnostic allowance and keep its times out of the comparison.
+
+```sh
+git apply --unidiff-zero "$results/trace-dispatch.patch" "$results/trace-capacity.patch"
+mise exec -- cargo build --locked --release --bench misocp --message-format=json
+mise exec -- uv run --no-project "$scripts/check_dispatch_arcs.py" "$instrumented"
+```
+
+Here `results` is the absolute path to `benchmarks/results/climb`,
+`scripts` is the directory with both Python price checkers and
+`instrumented` is the executable from the Cargo build.
