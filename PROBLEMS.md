@@ -146,6 +146,14 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
 - [x] **Measure sessions across cost changes.** The [library experiment](benchmarks/problems.md#changing-assignment-costs)
   covers up to 768×768. CPU passed 70/70 checks. Metal PDHG initially
   passed 25/35 cold and 11/35 with a persistent session.
+  The [buffer and pipeline trace](benchmarks/assignment-sessions.md#gpu-buffer-and-pipeline-reuse)
+  covered 16 solves without cones. Matrix uploads fell from 96 to six.
+  [Resetting the step ratio](benchmarks/assignment-sessions.md#reusing-a-pdhg-session-when-costs-change)
+  raised coverage on two large random streams from 25/64 to 64/64
+  in a quiet replay. At 256 workers median paired time for eight
+  updates fell 57.8%. Maximum violation rose to 9.76e-5 at 1e-4.
+  The loaded replay still missed 17 of 288 persistent deadlines.
+  Explicit device choices are unchanged.
 - [x] **Check unit sums and costs before accepting PDHG assignments.**
   [Metal replay](benchmarks/problems.md#follow-up-on-december-25) passed
   35/35 cold and 35/35 persistent calls. Total iterations rose by 7.7%.

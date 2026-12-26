@@ -122,6 +122,76 @@ With a fresh log path for each process, set `CUBECL_DEBUG_LOG`
 to its absolute path and repeat with one and four pairs, counting
 `START_KERNEL_COMPILATION` records and kernel names.
 
+### Reusing a PDHG session when costs change
+
+A point that worked for one cost vector can be useful on the next
+solve. Its final ratio of primal to dual step sizes can be a poor
+fit. For GPU linear programs whose nonnegative variables sum to
+one in each row, `Solver::set_objective` keeps the point. After a
+restart, it resets the step ratio when the objective changes and
+the cosine between the costs is at most 0.8 or undefined. The
+setting has no effect on a fresh session. Explicit device choices
+still select the requested device.
+
+The [cost replay](results/climb/assignment-reuse.tsv) includes
+planted permutations and independent 32-level and 65,536-level
+random costs. The independent assignment optimum comes from
+SciPy for the random matrices. A pass requires an optimal status
+within three seconds including setup or replacement, and an
+independent check of nonnegativity, row sums, column sums and
+relative objective error at 1e-4. The check runs after the timer.
+Use the separate [device study](#fresh-device-test) for comparisons
+including the audit and process startup.
+
+In the first sweep of 16 solves per size and distribution, the
+prototype raised persistent Metal coverage from 261/288 to 288/288.
+Cold coverage moved from 288/288 to 287/288. One 708-worker cold
+call timed out. A full rerun of the integrated build during heavy
+system load passed 269/288 cold and 271/288 persistent calls. All
+misses in these sweeps were on the two largest sizes at 65,536
+levels. The CPU matching controls passed all 576 calls in each
+sweep. The GPU timings below use separate paired replays.
+
+I repeated the most difficult streams after pausing other builds
+and benchmarks. The second seed had already been used to check
+the prototype. The order of the two executables alternated. Each
+line is one batch per build, so the table reports coverage only.
+
+| Workers | Seed | Old cold | New cold | Old session | New session |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 708 | 765417 | 15/16 | 16/16 | 1/16 | 16/16 |
+| 708 | 765493 | 16/16 | 16/16 | 2/16 | 16/16 |
+| 512 | 765417 | 16/16 | 16/16 | 7/16 | 16/16 |
+| 512 | 765493 | 16/16 | 16/16 | 15/16 | 16/16 |
+| Total | | 63/64 | 64/64 | 25/64 | 64/64 |
+
+At 256 workers, five alternating pairs used the first eight
+objectives of seed 765417. All 160 calls passed. Per session,
+iterations fell from 53,895 to 18,538 in every pair. Median
+time for the eight calls fell from 3.880 s (3.826–3.946) to
+1.636 s (1.622–1.666). Median paired time fell 57.8%.
+Maximum violation rose from 9.40e-5 to 9.76e-5 and maximum
+relative objective error rose from 8.66e-6 to 8.79e-6. Cold
+iterations held at 21,088 and the time ranges overlapped.
+
+The full log retains 1,984 CPU passes and 2,600 Metal calls
+including the short batches and single-objective retries. Of
+those Metal calls, 2,348 passed, 246 timed out and six reported
+optimal after the deadline. The runs have different loads, cost
+distributions and sample counts. The totals describe the log.
+Use the paired batches for comparisons. Neither the CPU nor the
+device selection rule uses this GPU weight change.
+
+Use the [matching build and input commands](#repeating-the-matching-tests)
+with `--devices wgpu`. Build the old assignment harness at
+`fb66829` and the integrated harness at `b706446`. The prototype
+(`opt3`) tested the weight change in `366f309` before its final
+input-length guard. The `matrix` rows used `--devices cpu,wgpu` at
+32, 64, 128, 256, 512 and 708 workers. For `repeat-hard` and
+`recheck-hard` use line 13 of the original 708-worker random input
+with `--pairs 1`. For `repeat-mid` and `quiet-mid` use `--pairs 8`.
+The other `quiet` runs used 16 calls per mode and seed.
+
 ## Exact prices in the Metal auction
 
 The [standalone auction](metal_auction.swift) uses an integer scale
