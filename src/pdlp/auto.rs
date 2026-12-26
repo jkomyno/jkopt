@@ -3,7 +3,7 @@
 #[cfg(feature = "direct")]
 mod absolute;
 mod active;
-mod assignment;
+pub(super) mod assignment;
 #[cfg(feature = "direct")]
 mod band;
 mod corner;
@@ -1196,7 +1196,7 @@ impl Solver {
         self.solution_at(&self.center, check, iterations, start, status)
     }
 
-    fn trial(&self, start: Instant, iterations: &mut u64) -> Option<Point> {
+    fn trial(&mut self, start: Instant, iterations: &mut u64) -> Option<Point> {
         let mut opts = self.settings.clone();
         opts.iteration_limit /= 2;
         opts.time_limit = opts.time_limit.map(|t| t / 2);
@@ -1207,8 +1207,21 @@ impl Solver {
 
         let expired = || opts.expired(start);
 
-        if let Some(point) =
-            assignment::solve(&self.problem, iterations, opts.iteration_limit, expired)
+        if !expired()
+            && matches!(self.backend, Backend::Auto)
+            && let Some(graph) = assignment::graph(&self.problem)
+        {
+            self.backend = Backend::Matching(graph);
+        }
+
+        if let Backend::Matching(graph) = &self.backend
+            && let Some(point) = assignment::solve(
+                &self.problem,
+                graph,
+                iterations,
+                opts.iteration_limit,
+                expired,
+            )
         {
             return Some(point);
         }
@@ -1265,8 +1278,18 @@ impl Solver {
                 }
 
                 if let Some(r) = Reduction::new(&self.problem, expired, plan) {
+                    if expired() {
+                        return None;
+                    }
+
                     let point = if assignment::candidate(&r.problem) {
-                        assignment::solve(&r.problem, iterations, opts.iteration_limit, expired)?
+                        assignment::solve(
+                            &r.problem,
+                            &assignment::graph(&r.problem)?,
+                            iterations,
+                            opts.iteration_limit,
+                            expired,
+                        )?
                     } else {
                         // With fixed columns removed and few nonzero costs,
                         // zero prices leave most bound pairs close to the

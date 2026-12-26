@@ -762,6 +762,63 @@ fn check_assignment(costs: Vec<f64>, optimum: f64, expected: [f64; 9]) {
 }
 
 #[test]
+fn assignment_cost_updates_and_bound_changes_match_fresh_solves() {
+    let entries = (0..16).flat_map(|j| [(j / 4, j, 1.), (4 + j % 4, j, 1.)]);
+    let costs = |offset| {
+        (0..16)
+            .map(|j| {
+                if (j / 4 + offset) % 4 == j % 4 {
+                    0.
+                } else {
+                    1.
+                }
+            })
+            .collect()
+    };
+    let lp = Problem::minimize(
+        costs(0),
+        Csr::from_triplets(8, 16, entries).unwrap(),
+        Bounds::equal_to(vec![1.; 8]).unwrap(),
+        Bounds::nonnegative(16),
+    )
+    .unwrap();
+
+    for edit_rows in [false, true] {
+        let mut solver = Solver::new_auto(&lp, settings()).unwrap();
+
+        for offset in 0..4 {
+            solver.set_objective(costs(offset)).unwrap();
+            let result = solver.solve();
+            assert_eq!(result.status, Status::Optimal);
+            assert_eq!(result.objective, 0.);
+
+            for i in 0..4 {
+                assert_eq!(result.x[4 * i + (i + offset) % 4], 1.);
+            }
+        }
+
+        if edit_rows {
+            solver
+                .set_row_bounds(Bounds::equal_to(vec![2.; 8]).unwrap())
+                .unwrap();
+        } else {
+            solver
+                .set_var_bounds(Bounds::new(vec![0.; 16], vec![0.5; 16]).unwrap())
+                .unwrap();
+        }
+        let result = solver.solve();
+        let fresh = Solver::new_auto(solver.problem(), settings())
+            .unwrap()
+            .solve();
+        assert_eq!(result.status, Status::Optimal);
+        assert_eq!(result.objective, if edit_rows { 0. } else { 2. });
+        assert_eq!(result.objective, fresh.objective);
+        assert_eq!(result.dual_objective, fresh.dual_objective);
+        assert!(result.residuals.primal <= settings().tolerance);
+    }
+}
+
+#[test]
 fn odd_cycles_require_fractional_assignments() {
     let lp = Problem::minimize(
         vec![1.; 6],

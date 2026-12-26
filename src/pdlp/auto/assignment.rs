@@ -11,7 +11,7 @@ pub(super) fn candidate(p: &Problem) -> bool {
         && p.row_bounds().lower() == p.row_bounds().upper()
 }
 
-struct Graph {
+pub(in crate::pdlp) struct Graph {
     edges: Vec<[usize; 2]>,
     left: Vec<usize>,
     scale: Vec<f64>,
@@ -23,7 +23,7 @@ struct Graph {
 // Normalize each equality by its RHS. Every variable must link two
 // different rows with coefficient one on each end. Color each component
 // independently so row and column permutations do not affect recognition.
-fn graph(p: &Problem) -> Option<Graph> {
+pub(super) fn graph(p: &Problem) -> Option<Graph> {
     let (m, n) = (p.num_rows(), p.num_vars());
     let a = p.constraints();
     let vars = p.var_bounds();
@@ -158,6 +158,7 @@ fn graph(p: &Problem) -> Option<Graph> {
 
 pub(super) fn solve(
     p: &Problem,
+    graph: &Graph,
     iterations: &mut u64,
     limit: u64,
     expired: impl Fn() -> bool,
@@ -174,7 +175,7 @@ pub(super) fn solve(
         scale,
         supplies,
         fixed,
-    } = graph(p)?;
+    } = graph;
 
     if left.len() as u64 > limit {
         return None;
@@ -224,7 +225,7 @@ pub(super) fn solve(
     let mut reached = Vec::new();
     let mut touched = Vec::new();
 
-    for &root in &left {
+    for &root in left {
         if expired() {
             return None;
         }
@@ -342,10 +343,10 @@ pub(super) fn solve(
 
     let mut x = vec![0.; p.num_vars()];
 
-    for i in left {
+    for &i in left {
         x[mate[i]?] = 1.;
     }
-    for (j, r, i) in supplies {
+    for &(j, r, i) in supplies {
         x[j] = 1.;
         y[r] = cost(j) + y[i];
     }

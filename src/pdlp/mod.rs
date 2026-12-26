@@ -491,6 +491,9 @@ pub struct Solver {
 
 enum Backend {
     Auto,
+    // Row and variable bounds determine the graph. Costs only affect
+    // the augmenting paths and prices of the next matching.
+    Matching(auto::assignment::Graph),
     Pdhg(Pdhg),
     Simplex(simplex::Simplex),
     #[cfg(feature = "direct")]
@@ -896,7 +899,9 @@ impl Solver {
     ///
     /// Fails as [`Problem::set_row_bounds`] does, leaving the session unchanged.
     pub fn set_row_bounds(&mut self, rows: Bounds) -> Result<(), ProblemError> {
-        self.problem.set_row_bounds(rows)
+        self.problem.set_row_bounds(rows)?;
+        self.invalidate_matching();
+        Ok(())
     }
 
     /// Replaces the bounds on `x`; the next solve starts from the current
@@ -906,7 +911,15 @@ impl Solver {
     ///
     /// Fails as [`Problem::set_var_bounds`] does, leaving the session unchanged.
     pub fn set_var_bounds(&mut self, vars: Bounds) -> Result<(), ProblemError> {
-        self.problem.set_var_bounds(vars)
+        self.problem.set_var_bounds(vars)?;
+        self.invalidate_matching();
+        Ok(())
+    }
+
+    fn invalidate_matching(&mut self) {
+        if matches!(self.backend, Backend::Matching(_)) {
+            self.backend = Backend::Auto;
+        }
     }
 
     /// Starts the next solve from `x` and `y`, given in the units and sign
@@ -1254,7 +1267,7 @@ impl Solver {
 
         match &mut self.backend {
             Backend::Auto if !self.problem.cones().is_empty() => self.solve_socp().await,
-            Backend::Auto => self.solve_auto().await,
+            Backend::Auto | Backend::Matching(_) => self.solve_auto().await,
             Backend::Simplex(simplex) => simplex.solve(&self.problem, &self.settings),
             Backend::Pdhg(pdhg) => {
                 pdhg.solve(
