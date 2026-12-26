@@ -2,6 +2,8 @@
 //! the remaining problem is a network flow with integral bounds and supply.
 //! An integral optimal flow exists even when production and stock are continuous.
 
+mod cumulative;
+
 use std::collections::VecDeque;
 
 use super::{Device, MilpError, MilpSolution, MilpStatus, Problem, candidate};
@@ -21,6 +23,8 @@ pub(super) struct Flow {
     stages: Vec<Stage>,
     starts: Vec<usize>,
     width: usize,
+    // Defining row and output column of each cost total, in evaluation order.
+    totals: Vec<(usize, usize)>,
 }
 
 fn small(v: f64) -> Option<u32> {
@@ -78,6 +82,23 @@ fn wide_step(
     }
 }
 
+fn gate(problem: &Problem, i: usize, binary: &[bool]) -> Option<(usize, usize, u32)> {
+    let (col, val) = problem.constraints().row(i);
+    let rows = problem.row_bounds();
+
+    if rows.lower()[i] != f64::NEG_INFINITY || rows.upper()[i] != 0. || col.len() != 2 {
+        return None;
+    }
+    let b = usize::from(binary[col[1] as usize]);
+    let (y, x) = (col[b] as usize, col[1 - b] as usize);
+
+    if !binary[y] || binary[x] || val[1 - b] != 1. {
+        return None;
+    }
+    let cap = small(-val[b])?.min(small(problem.var_bounds().upper()[x])?);
+    Some((x, y, cap))
+}
+
 impl Flow {
     pub fn recognize(problem: &Problem, integers: &[usize], device: Device) -> Option<Self> {
         let n = integers.len();
@@ -86,6 +107,10 @@ impl Flow {
         let costs = problem.objective();
         let a = problem.constraints();
         let m = problem.num_vars();
+
+        if device == Device::Cpu && m >= 3 * n {
+            return cumulative::read(problem, integers);
+        }
 
         if !(1..=4096).contains(&n)
             || problem.num_rows() != 2 * n
@@ -112,18 +137,11 @@ impl Flow {
             if rows.lower()[i] == rows.upper()[i] {
                 continue;
             }
-            let (col, val) = a.row(i);
+            let (x, y, cap) = gate(problem, i, &binary)?;
 
-            if rows.lower()[i] != f64::NEG_INFINITY || rows.upper()[i] != 0. || col.len() != 2 {
+            if used[y] || switches[x].is_some() {
                 return None;
             }
-            let b = usize::from(binary[col[1] as usize]);
-            let (y, x) = (col[b] as usize, col[1 - b] as usize);
-
-            if !binary[y] || binary[x] || used[y] || switches[x].is_some() || val[1 - b] != 1. {
-                return None;
-            }
-            let cap = small(-val[b])?.min(small(vars.upper()[x])?);
             switches[x] = Some((y, cap));
             used[y] = true;
         }
@@ -215,6 +233,7 @@ impl Flow {
             stages,
             starts,
             width,
+            totals: Vec::new(),
         })
     }
 
@@ -330,6 +349,16 @@ impl Flow {
         Some(total)
     }
 
+    fn point(&self, problem: &Problem, table: &[u32], x: &mut [f64]) -> Option<u32> {
+        let cost = self.recover(table, x)?;
+
+        for &(i, j) in &self.totals {
+            x[j] = problem.constraints().row_dot(i, x);
+        }
+
+        Some(cost)
+    }
+
     pub fn solve(
         &self,
         problem: &Problem,
@@ -377,7 +406,7 @@ impl Flow {
         let mut x = vec![0.; problem.num_vars()];
         result.status = MilpStatus::NumericalError;
 
-        if let Some(cost) = self.recover(&table, &mut x)
+        if let Some(cost) = self.point(problem, &table, &mut x)
             && let Some(point) = candidate(problem, x, integers, 0.)
             && point.objective == f64::from(cost) + problem.offset()
         {
