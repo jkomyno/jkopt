@@ -1,0 +1,56 @@
+diff --git a/benchmarks/harnesses/assignment.rs b/benchmarks/harnesses/assignment.rs
+--- a/benchmarks/harnesses/assignment.rs
++++ b/benchmarks/harnesses/assignment.rs
+@@ -266,2 +266,3 @@ fn changed_costs(
+                 let mode = if reuse { "session" } else { "cold" };
++                eprintln!("EV begin {n} {round} {mode}");
+                 let start = Instant::now();
+@@ -284,3 +285,4 @@ fn changed_costs(
+                 let micros = elapsed.as_micros();
++                eprintln!("EV end {}", s.iterations);
+-
++
+                 let mut sums = vec![0.; 2 * n];
+diff --git a/src/pdlp/gpu.rs b/src/pdlp/gpu.rs
+--- a/src/pdlp/gpu.rs
++++ b/src/pdlp/gpu.rs
+@@ -408,3 +408,6 @@ impl<E: CubeElement + Default> Buffer<E> {
+         Self {
+-            handle: client.create_from_slice(E::as_bytes(data)),
++            handle: {
++                eprintln!("EV upload {}", size_of_val(data));
++                client.create_from_slice(E::as_bytes(data))
++            },
+             len: data.len(),
+@@ -424,3 +427,6 @@ impl<E: CubeElement + Default> Buffer<E> {
+         Self {
+-            handle: client.empty(len * size_of::<E>()),
++            handle: {
++                eprintln!("EV reserve {}", len * size_of::<E>());
++                client.empty(len * size_of::<E>())
++            },
+             len,
+@@ -442,2 +448,3 @@ impl<T: GpuReal> Buffer<T> {
+         if !values.is_empty() {
++            eprintln!("EV write {}", values.len() * size_of::<T>());
+             client.write(&self.handle, cubecl::bytes::Bytes::from_elems(values));
+@@ -728,2 +735,3 @@ impl<T: GpuReal, M: GpuReal> GpuEngine<T, M> {
+         let (rows, cols) = (scaled_matrix.nrows(), scaled_matrix.ncols());
++        eprintln!("EV engine 1");
+         let matrix: Csr<M> = scaled_matrix.cast();
+@@ -956,2 +964,3 @@ impl<T: GpuReal, M: GpuReal> GpuEngine<T, M> {
+             .map_err(|_| DeviceFailure)?;
++        eprintln!("EV read {}", bytes.iter().map(|b| b.len()).sum::<usize>());
+         let mut iter = bytes.iter();
+@@ -988,4 +997,10 @@ impl<T: GpuReal, M: GpuReal> GpuEngine<T, M> {
+-
++
++impl<T, M> Drop for GpuEngine<T, M> {
++    fn drop(&mut self) {
++        eprintln!("EV drop 1");
++    }
++}
+ impl<T: GpuReal, M: GpuReal> Engine for GpuEngine<T, M> {
+     fn recenter(&mut self, problem: &Centered<'_>) {
++        eprintln!("EV recenter 1");
+         let interleave = |first: &[f64], second: &[f64], third: &[f64]| -> Vec<T> {
