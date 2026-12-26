@@ -414,6 +414,28 @@ impl Embedding {
         }
     }
 
+    fn displacement(&self, image: &Homogeneous, anchor: &Homogeneous) -> (Vec<f64>, Vec<f64>) {
+        let x = (0..image.x.len())
+            .map(|j| {
+                recession(
+                    image.x[j] - anchor.x[j],
+                    self.var_lower[j],
+                    self.var_upper[j],
+                )
+            })
+            .collect();
+        let y = (0..image.y.len())
+            .map(|i| {
+                multiplier(
+                    image.y[i] - anchor.y[i],
+                    self.row_lower[i],
+                    self.row_upper[i],
+                )
+            })
+            .collect();
+        (x, y)
+    }
+
     /// The relaxed gap `κ = −cᵀx − p(−y) − p(−r)` with `r = Π_R(cτ − Aᵀy)`,
     /// given `Aᵀy`.
     fn relaxed_gap(&self, z: &Homogeneous, aty: &[f64]) -> f64 {
@@ -2001,7 +2023,6 @@ impl Session {
         start: Instant,
     ) -> Evaluation {
         let embedding = &self.embedding;
-        let (rows, cols) = (problem.num_rows(), problem.num_vars());
         embedding.at.mul_vec(&image.y, &mut products.aty);
         let kappa = embedding.relaxed_gap(image, &products.aty).max(0.0);
         let ratio = if kappa + image.tau > 0.0 {
@@ -2027,34 +2048,32 @@ impl Session {
             };
         }
 
-        let (var_lower, var_upper) = (&embedding.var_lower, &embedding.var_upper);
-        let (row_lower, row_upper) = (&embedding.row_lower, &embedding.row_upper);
-        let mut rays: Vec<(Vec<f64>, Vec<f64>)> = Vec::with_capacity(2);
-        let normalized = image.tau / scaling::norm(&image.x).max(scaling::norm(&image.y));
-
-        // Rounding can already separate the boxes before the homogeneous
-        // gap dominates, even when the unrounded ray fails the screen.
-        if ratio > CERTIFICATE_GATE || normalized < 1e-10 || candidate.is_some() {
-            rays.push((image.x.clone(), image.y.clone()));
-        }
-
-        rays.push((
-            (0..cols)
-                .map(|j| recession(image.x[j] - anchor.x[j], var_lower[j], var_upper[j]))
-                .collect(),
-            (0..rows)
-                .map(|i| multiplier(image.y[i] - anchor.y[i], row_lower[i], row_upper[i]))
-                .collect(),
-        ));
-
+        // A candidate still needs the rounding trials even if the raw
+        // prices fail the residual screen.
+        let direct = candidate.is_some()
+            || ratio > CERTIFICATE_GATE
+            || image.tau / scaling::norm(&image.x).max(scaling::norm(&image.y)) < 1e-10;
         let mut certificate = None;
+        let ax = &mut products.activity;
+        let aty: &mut [f64] = if candidate.is_some() {
+            &mut []
+        } else {
+            &mut products.aty
+        };
 
-        let Products {
-            activity: ax, aty, ..
-        } = products;
+        for base in [None, Some(anchor)] {
+            let (mut x, mut y) = match base {
+                None if direct => (image.x.clone(), image.y.clone()),
+                None => continue,
+                Some(base) => embedding.displacement(image, base),
+            };
 
-        for (mut x, mut y) in rays {
-            embedding.at.mul_vec(&y, aty);
+            // The gap already supplied the direct product. A KKT check
+            // overwrites it only when the residual screen is bypassed.
+            if base.is_some() && candidate.is_none() {
+                embedding.at.mul_vec(&y, aty);
+            }
+
             embedding.a.mul_vec(&x, ax);
             self.scaling.to_original(&mut x, &mut y);
             self.scaling.original_products(ax, aty);
@@ -2689,6 +2708,44 @@ mod tests {
         Solver::new_hsd(problem, Settings::default())
             .expect("an LP on one CPU thread")
             .solve()
+    }
+
+    #[test]
+    fn restart_prices_can_separate_by_displacement_or_rounding() {
+        let p = Problem::minimize(
+            vec![0.],
+            Csr::from_triplets(2, 1, [(0, 0, 1.), (1, 0, 1.)]).unwrap(),
+            Bounds::equal_to(vec![1., 0.]).unwrap(),
+            Bounds::free(1),
+        )
+        .unwrap();
+        let session = Session::new(&p);
+        let mut work = session.embedding.work();
+        let mut evaluate = |tau, prices, previous| {
+            let mut image = Homogeneous::anchor(1, 2);
+            let mut anchor = image.clone();
+            image.tau = tau;
+            image.y = prices;
+            anchor.y = previous;
+            session
+                .evaluate(
+                    &p,
+                    &Settings::default(),
+                    &image,
+                    &anchor,
+                    &mut work,
+                    &None,
+                    Instant::now(),
+                )
+                .certificate
+        };
+
+        // The free column requires exact cancellation of the two prices.
+        assert!(evaluate(0., vec![2., 0.], vec![0., 0.]).is_none());
+        let delta = evaluate(0., vec![2., 0.], vec![1., 1.]).unwrap();
+        assert!(delta.verify(&p));
+        let rounded = evaluate(1., vec![1., -0.999], vec![1., -0.999]).unwrap();
+        assert!(rounded.verify(&p));
     }
 
     #[test]
