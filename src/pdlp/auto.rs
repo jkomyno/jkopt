@@ -660,8 +660,14 @@ impl Solver {
                 miss / (1. + miss) > self.settings.tolerance
             });
 
-        if !zero_infeasible && let Some(result) = self.accept(&self.center, 0, start) {
-            return result;
+        // A failed trial never changes the center. Keep its original KKT
+        // check in case the deadline expires before PDHG can start.
+        let initial = (!zero_infeasible).then(|| self.check_center());
+
+        if let Some(check) = initial
+            && check.worst() <= self.settings.tolerance
+        {
+            return self.solution_at(&self.center, check, 0, start, Status::Optimal);
         }
 
         let mut iterations = 0;
@@ -670,12 +676,7 @@ impl Solver {
 
         if let Some(proof) = super::conic::ellipsoids::separate(p, settings, start, &mut iterations)
         {
-            let check = kkt::evaluate(
-                p,
-                &self.center.x,
-                &self.center.y,
-                &mut kkt::Products::default(),
-            );
+            let check = initial.unwrap_or_else(|| self.check_center());
             let mut answer =
                 self.solution_at(&self.center, check, iterations, start, Status::Infeasible);
 
@@ -747,16 +748,27 @@ impl Solver {
         self.pdhg_fallback(
             start,
             iterations,
+            initial,
             #[cfg(feature = "direct")]
             partial,
         )
         .await
     }
 
+    fn check_center(&self) -> kkt::Kkt {
+        kkt::evaluate(
+            &self.problem,
+            &self.center.x,
+            &self.center.y,
+            &mut kkt::Products::default(),
+        )
+    }
+
     async fn pdhg_fallback(
         &mut self,
         start: Instant,
         iterations: u64,
+        initial: Option<kkt::Kkt>,
         #[cfg(feature = "direct")] partial: Option<(Point, kkt::Kkt)>,
     ) -> Solution {
         // Include scaling, power iteration and any rejected trial in the budget.
@@ -803,12 +815,7 @@ impl Solver {
             Status::TimeLimit
         };
 
-        let check = kkt::evaluate(
-            &self.problem,
-            &self.center.x,
-            &self.center.y,
-            &mut kkt::Products::default(),
-        );
+        let check = initial.unwrap_or_else(|| self.check_center());
 
         // A sparse factorization can consume the remaining deadline
         // before PDHG starts. Keep the best checked point in that case too.
@@ -1020,7 +1027,7 @@ impl Solver {
 
         #[cfg(not(feature = "direct"))]
         if self.problem.quadratic().is_some() {
-            return self.pdhg_fallback(start, 0).await;
+            return self.pdhg_fallback(start, 0, None).await;
         }
 
         if let Some(point) = super::face::trial(&self.problem, || {
@@ -1404,6 +1411,39 @@ mod tests {
     use crate::{Bounds, Csr};
 
     #[test]
+    fn expired_cone_solve_keeps_the_current_warm_center_and_original_prices() {
+        let p = Problem::maximize(
+            vec![1.],
+            Csr::from_triplets(2, 1, [(1, 0, 1.)]).unwrap(),
+            Bounds::free(2),
+            Bounds::free(1),
+        )
+        .unwrap()
+        .with_cones(vec![crate::SecondOrderCone::new(0, vec![1., 0.]).unwrap()])
+        .unwrap();
+        let mut solver = Solver::new_socp(
+            &p,
+            Settings {
+                time_limit: Some(std::time::Duration::ZERO),
+                ..Settings::default()
+            },
+        )
+        .unwrap();
+
+        solver.warm_start(&[0.75], &[-1., 1.]).unwrap();
+        let result = solver.solve();
+        assert_eq!(result.status, Status::TimeLimit);
+        assert_eq!(result.iterations, 0);
+        assert_eq!(result.x, [0.75]);
+        assert_eq!(result.y, [-1., 1.]);
+        assert_eq!(result.objective, 0.75);
+        assert_eq!(result.dual_objective, 1.);
+        assert_eq!(result.residuals.primal, 0.);
+        assert_eq!(result.residuals.dual, 0.);
+        assert!((result.residuals.gap - 1. / 11.).abs() < 1e-14);
+    }
+
+    #[test]
     fn expired_cone_fallback_keeps_the_better_point_without_claiming_success() {
         let p = Problem::minimize(
             vec![1.],
@@ -1428,8 +1468,12 @@ mod tests {
         point.x[0] = 1.01;
         point.y.copy_from_slice(&[1., -1.]);
         let check = kkt::evaluate(&p, &point.x, &point.y, &mut kkt::Products::default());
-        let result =
-            super::super::block_on(solver.pdhg_fallback(Instant::now(), 7, Some((point, check))));
+        let result = super::super::block_on(solver.pdhg_fallback(
+            Instant::now(),
+            7,
+            None,
+            Some((point, check)),
+        ));
         assert_eq!(result.status, Status::TimeLimit);
         assert_eq!(result.iterations, 7);
         assert_eq!(result.x, [1.01]);
