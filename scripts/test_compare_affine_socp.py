@@ -9,10 +9,33 @@ import unittest
 import numpy as np
 from scipy import sparse
 
-from compare_affine_socp import DEFINITIONS, LINKS, Model, check, copies, definitions, generate
+from compare_affine_socp import (
+    BOUNDED, DEFINITIONS, LINKS, Model, bounded, check, copies, definitions, generate,
+)
 
 
 class LinkedCopies(unittest.TestCase):
+    def test_bounded_prices_and_links(self):
+        n = 16
+        for seed, kind in enumerate(BOUNDED):
+            with self.subTest(kind=kind):
+                model, x, y = bounded(n, seed, kind)
+                *errors, value = check(model, x, y)
+                self.assertLess(max(errors), 1e-12)
+                self.assertGreater(value, 0)
+                x[2 * n] += 1.
+                self.assertGreater(check(model, x, y)[0], 1e-4)
+                x[2 * n] -= 1.
+                y[-3 * n - 1] = 1.
+                self.assertGreater(check(model, x, y)[2], 1e-4)
+
+    def test_redundant_bound_leaves_the_witness_unchanged(self):
+        plain, x, y = bounded(12, 3, "reversed-bounds", levels=2)
+        doubled, z, prices = bounded(12, 3, "duplicate", levels=2)
+        np.testing.assert_array_equal(x, z)
+        self.assertEqual(check(plain, x, y)[-1], check(doubled, z, prices)[-1])
+        self.assertLess(max(check(doubled, z, prices)[:-1]), 1e-12)
+
     def test_fixed_columns_preserve_cost_and_dual(self):
         _, optimum = generate(32, 51645, "banded")
         for kind in LINKS + DEFINITIONS:

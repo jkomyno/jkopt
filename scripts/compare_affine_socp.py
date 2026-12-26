@@ -19,6 +19,7 @@ EXPONENTS = (0, 6, 12, 24, 48, 60)
 LINKS = ("fixed", "chain", "reverse-chain")
 DEFINITIONS = ("definitions", "permuted-definitions")
 COPY_ORDERS = ("forward", "reversed")
+BOUNDED = ("upper", "lower", "mixed-bounds", "shifted", "reversed-bounds", "duplicate")
 
 
 def copies(model, x, y, seed, reverse, minimum=300_000):
@@ -114,6 +115,65 @@ def definitions(model, x, y, seed, permuted):
     return lifted, np.hstack(values), np.r_[np.tile(model.c, depth)[order], y]
 
 
+def bounded(n, seed, kind, levels=36):
+    """Minimize shifted radii over 0 <= u <= limit, with z[k] = x - u."""
+    rng = np.random.default_rng(seed + 197519)
+    limit = rng.uniform(1, 5, n)
+    sign = (1 if kind == "upper" else -1 if kind == "lower" else rng.choice([1, -1], n))
+    delta = rng.uniform(.25, 6, n) * sign
+    u = np.where(delta > 0, limit, 0)
+    x = u + delta
+    height = rng.uniform(1, 4, n)
+    shift = np.where(rng.random(n) < .5, 0, 10) if kind == "shifted" else np.zeros(n)
+    radius = np.hypot(height, delta)
+    t = np.maximum(0, radius - shift)
+    dim = (levels + 4) * n
+    eye = sparse.eye(n, format="csr")
+    zero = sparse.csr_matrix((n, n))
+    rows = [[zero, eye] + [None] * (levels + 2)]
+    for i in range(levels):
+        # z[1] = x - u up to a fixed zero. Later z[i] average z[i-1] and x - u.
+        row = [zero, -eye] + [None] * levels + [eye, None]
+        if i == 0:
+            row[2] = eye
+            row[-1] = sparse.diags(rng.normal(size=n))
+        else:
+            row[i + 1], row[i + 2] = -eye, 2 * eye
+        rows.append(row)
+    equations = sparse.bmat(rows, format="csr")
+    order = np.arange(equations.shape[0])
+    if kind == "mixed-bounds":
+        order = rng.permutation(order)
+    elif kind == "reversed-bounds":
+        order = order[::-1]
+    cols = np.arange(n)
+    bounds = sparse.csr_matrix((np.ones(n), (cols, cols + (levels + 2) * n)), shape=(n, dim))
+    if kind == "duplicate":
+        bounds = sparse.vstack([bounds, bounds], format="csr")
+        limit = np.r_[limit + 3, limit]
+    cone = sparse.csr_matrix((np.ones(2 * n), (np.r_[3 * cols, 3 * cols + 1],
+                              np.r_[cols, cols + (levels + 1) * n])), shape=(3 * n, dim))
+    c = rng.uniform(.03, .25, n)
+    model = Model(1., np.r_[c, np.zeros((levels + 2) * n), rng.normal(size=n)], 0.,
+                  sparse.vstack([equations[order], bounds, cone], format="csr"),
+                  np.r_[np.r_[-x, np.zeros(levels * n)][order], -limit,
+                        np.column_stack([shift, np.zeros(n), height]).ravel()],
+                  [("L+", n), ("F", (levels + 1) * n), ("L+", n), ("L=", n)],
+                  [("L=", len(order)), ("L-", len(limit))] + [("Q", 3)] * n)
+    point = np.r_[t, x, np.tile(delta, levels), u, np.zeros(n)]
+    weight = np.where(t > 0, c, 0.)
+    slope = weight * delta / radius
+    # Each average halves the downstream price. The first link transmits it in full.
+    links = [slope / 2.**i for i in range(levels - 1, 0, -1)]
+    equalities = np.concatenate([slope, slope / 2.**(levels - 1), *links])
+    upper = np.minimum(-slope, 0.)
+    if kind == "duplicate":
+        upper = np.r_[np.zeros(n), upper]
+    prices = np.r_[equalities[order], upper,
+                   np.column_stack([weight, -slope, -weight * height / radius]).ravel()]
+    return model, point, prices
+
+
 def fixed_scale(n, exponent):
     """Minimize the sum of radii for n copies of (r, 3 + 10^e z, 4), z = 0."""
     eye = sparse.eye(n, format="csr")
@@ -136,6 +196,12 @@ def fixed_scale(n, exponent):
 def generate(n, seed, kind):
     if kind == "fixed-scale":
         return fixed_scale(n, seed)
+    if kind in BOUNDED:
+        model, x, y = bounded(n, seed, kind)
+        *errors, optimum = check(model, x, y)
+        if not all(r <= 1e-12 for r in errors):
+            raise ValueError(f"invalid bounded witness for {kind=} {n=} {seed=}")
+        return model, optimum
     variant = kind
     if variant in LINKS or variant in DEFINITIONS or variant in COPY_ORDERS:
         kind = "banded"
@@ -202,6 +268,8 @@ def main():
                        help="link shifted copies of banded models in both equality orders")
     suite.add_argument("--definitions", action="store_true",
                        help="alternate sparse definitions in ordered and permuted rows")
+    suite.add_argument("--bounded", action="store_true",
+                       help="chain definitions with active upper and lower bounds")
     suite.add_argument("--fixed-terms", choices=("scale", "links"),
                        help="vary coefficients of zero columns or test scaled equality chains")
     parser.set_defaults(precision="f64", device="cpu", method="auto")
@@ -219,6 +287,8 @@ def main():
     elif args.definitions:
         panel = [(kind, n, seed) for n in (128, 512, 1024) for seed in range(4)
                  for kind in DEFINITIONS]
+    elif args.bounded:
+        panel = [(kind, 8192, seed) for seed, kind in enumerate(BOUNDED)]
     elif args.fixed_terms == "links":
         panel = [(kind, n, seed) for n in (128, 512, 1024) for seed in range(4)
                  for kind in LINKS]
