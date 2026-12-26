@@ -175,6 +175,36 @@ fn box_proximal<F: Float>(rows: &[F], y: F, row: usize, activity: F, sigma: F, i
     proximal
 }
 
+/// The first correction starts at zero on both sides. The transpose
+/// and Hessian products therefore vanish. Reset y in the same dispatch.
+#[cube(launch)]
+fn start_epoch<F: Float + LaunchArg>(
+    cols: &[F],
+    x: &mut [F],
+    y: &mut [F],
+    candidate: &mut [F],
+    reflected: &mut [F],
+    delta: &mut [F],
+    tau: F,
+    weight: F,
+    #[comptime] smooth: bool,
+) {
+    let i = ABSOLUTE_POS;
+    if i < y.len() {
+        y[i] = F::new(0.0_f32);
+    }
+    // A matrix with no columns has one unused element in each buffer.
+    if i < cols.len() / 3 {
+        let v = F::new(0.0_f32) - tau * cols[3 * i];
+        let proximal = clamp(v, cols[3 * i + 1], cols[3 * i + 2]);
+        let mirrored = F::new(2.0_f32) * proximal;
+        candidate[i] = proximal;
+        delta[i] = proximal;
+        reflected[i] = mirrored;
+        x[i] = weight * if smooth { proximal } else { mirrored };
+    }
+}
+
 /// A plain primal step: the reflected point for the dual step, and the next
 /// Halpern iterate in place.
 #[cube(launch)]
@@ -762,7 +792,23 @@ impl<T: GpuReal, M: GpuReal> GpuEngine<T, M> {
     fn step(&mut self, steps: Steps, record: bool) {
         let weight = self.next_weight();
 
-        if self.cols > 0 {
+        if self.inner == 1 {
+            let (count, dim) = grid(&self.client, self.cols.max(self.rows).max(1));
+            start_epoch::launch::<T>(
+                &self.client,
+                count,
+                dim,
+                self.col_data.arg(),
+                self.x.arg(),
+                self.y.arg(),
+                self.candidate_x.arg(),
+                self.reflected.arg(),
+                self.delta_x.arg(),
+                T::from_f64(steps.primal),
+                weight,
+                self.quadratic.is_some(),
+            );
+        } else if self.cols > 0 {
             let gradient = self.transpose.times(&self.client, &self.y);
             self.primal(steps, weight, gradient, record);
         }
@@ -1011,8 +1057,6 @@ impl<T: GpuReal, M: GpuReal> Engine for GpuEngine<T, M> {
             client,
             interleave(problem.row_lower, problem.row_upper, problem.dual_center),
         );
-        self.x.write(client, vec![T::ZERO; self.cols]);
-        self.y.write(client, vec![T::ZERO; self.rows]);
         self.inner = 0;
     }
 
@@ -1267,6 +1311,12 @@ mod tests {
                 for iterations in [1, 1, 6] {
                     advance_both(&mut gpu, &mut cpu, iterations, tolerance);
                 }
+
+                // Recenter over nonzero iterates, this time without a
+                // recorded first step.
+                gpu.recenter(&vectors.centered());
+                cpu.recenter(&vectors.centered());
+                advance_both(&mut gpu, &mut cpu, 4, tolerance);
             }
         }
     }
